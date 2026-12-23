@@ -26,9 +26,12 @@ const working = () => stuck({ status: "Working", text: "build", resume: null, an
 /** The folder of hive's space with this name. */
 const spaceAt = (name: string) => `/Users/me/.hive/spaces/${name}`;
 /** What the panel last read, in the repo at /code/api of hive's space s, for the Herdr space s1. `more` is what differs. */
-const reads = (cards: object[], more: object = {}) => (world.kept["hive-seen"] = { repo: "/code/api", label: "Space/s", hiveSpace: spaceAt("s"), cards, watch: null, space: "s1", ...more });
+const reads = (cards: object[], more: { labels?: string[] } = {}) => {
+  const { labels = ["Space/s"] } = more;
+  world.kept["hive-seen"] = { repo: "/code/api", label: labels.length === 1 ? labels[0] : null, labels, hiveSpace: spaceAt("s"), cards, watch: null, space: "s1", ...more };
+};
 /** What differs with no repo to read. */
-const NONE = { repo: null, label: null };
+const NONE = { repo: null, labels: [] };
 /** What differs in the folder of a space with several repos. */
 const SEVERAL = { repo: null, repos: ["api", "web"].map((name) => ({ name, folder: `/code/${name}` })), noRepo: "The space /s has more than one repo." };
 const CLOSED = "fatal: detected dubious ownership in repository";
@@ -288,13 +291,14 @@ const STOPS: [what: string, first: object, cards: object[], then: object, says: 
   ["is of another Herdr space than the panel's, whose folder can't be used", {}, [], { ...NONE, noRepo: NO_LINK, space: "s2" }, ELSEWHERE],
   ["is of another space of hive's than the panel's, which can't be used", {}, [], { ...NONE, noRepo: NO_LINK, hiveSpace: spaceAt("t") }, ELSEWHERE],
   ["is of another space of hive's than the panel's, with a repo of the same name that can't be read", SEVERAL, [], { ...NONE, noRepo: "none", hiveSpace: spaceAt("t"), unread: [{ name: "web", why: CLOSED }] }, ELSEWHERE],
-  ["is of another space of hive's than the panel's, each repo of which is in several", { label: null }, [], { ...NONE, noRepo: NO_LINK, hiveSpace: spaceAt("t") }, ELSEWHERE],
+  ["is of another space of hive's than the panel's, and its repo is in several", { labels: ["Space/s", "Space/u"] }, [], { ...NONE, noRepo: NO_LINK, hiveSpace: spaceAt("t") }, ELSEWHERE],
   ["is gone from the panel, whose next look fails", {}, [], { problem: "node ended with 1" }, "Couldn't read the cards: node ended with 1"],
   ["is gone from the panel of several repos, whose next look fails", SEVERAL, [], { repo: null, problem: "node ended with 1" }, "Couldn't read the cards: node ended with 1"],
   ["is of a space that can't be used now", {}, [], { ...NONE, noRepo: NO_LINK }, NO_LINK],
   ["is of a space that can't be used now, with a slash after its folder", {}, [], { ...NONE, noRepo: NO_LINK, hiveSpace: `${spaceAt("s")}/` }, NO_LINK],
   ["is of a space that can't be used now, and was read from a terminal in its repo, with one in another space", { hiveSpace: spaceAt("t") }, [], { ...NONE, noRepo: NO_LINK }, NO_LINK],
-  ["is of a repo in several spaces, whose folder can't be used now", { label: null }, [], { ...NONE, noRepo: NO_LINK }, NO_LINK],
+  ["is of a repo in several spaces, one of which can't be used now", { labels: ["Space/s", "Space/u"] }, [], { ...NONE, noRepo: NO_LINK }, NO_LINK],
+  ["is of a repo in several spaces, and was read from a terminal there, with one of the spaces' folder deciding now, which can't be used", { labels: ["Space/s", "Space/u"], hiveSpace: null }, [], { ...NONE, noRepo: NO_LINK }, NO_LINK],
   ["is of a space with several repos that can't be used now", SEVERAL, [], { ...NONE, noRepo: NO_LINK }, NO_LINK],
   ["is of the one repo of a space, which git can't open now", {}, [], { ...NONE, noRepo: "The space /s has no repo.", unread: [{ name: "api", why: CLOSED }] }, `Couldn't read the cards of api: ${CLOSED}\nThe space /s has no repo.`],
   ["is of the one repo of a space, beside one that git can't open, and is gone", { unread: [{ name: "web", why: CLOSED }] }, [], { unread: [{ name: "web", why: CLOSED }] }, "The card is gone."],
@@ -302,7 +306,7 @@ const STOPS: [what: string, first: object, cards: object[], then: object, says: 
   ["is of a repo that is no longer in the space", SEVERAL, [], { ...SEVERAL, repos: ["api", "docs"].map((name) => ({ name, folder: `/code/${name}` })) }, ELSEWHERE],
   ["is of the one repo of a space, which has another now that can't be read, and is gone", {}, [], { ...SEVERAL, unread: [{ name: "web", why: CLOSED }] }, "The card is gone."],
   ["is of one of two repos, neither of which git can open now", SEVERAL, [], { ...NONE, noRepo: "The space /s has no repo.", unread: ["api", "web"].map((name) => ({ name, why: CLOSED })) }, `Couldn't read the cards of web: ${CLOSED}`],
-  ["is of another space of hive's than the panel's, with one repo, beside one of the same name that can't be read", SEVERAL, [], { repo: "/code/docs", label: "Space/t", hiveSpace: spaceAt("t"), unread: [{ name: "web", why: CLOSED }] }, ELSEWHERE],
+  ["is of another space of hive's than the panel's, with one repo, beside one of the same name that can't be read", SEVERAL, [], { repo: "/code/docs", labels: ["Space/t"], hiveSpace: spaceAt("t"), unread: [{ name: "web", why: CLOSED }] }, ELSEWHERE],
   ["is in a worktree that hive runs no git in now", {}, [], { ...NONE, hiveSpace: null, ...replaced() }, replaced().noRepo],
   ["is read no more, since the only terminal is in another worktree, which hive runs no git in", {}, [], { ...NONE, hiveSpace: null, ...replaced("/code/sort-2") }, ELSEWHERE],
   ["is read no more, since hive can't read its spaces", SEVERAL, [], { ...NONE, hiveSpace: null, ...NO_SPACES }, NO_SPACES.noRepo],
@@ -338,10 +342,15 @@ const ONLY_WEB = { repo: "/code/web", unread: [{ name: "api", why: CLOSED }] };
 const NO_REPO = { ...NONE, noRepo: "The space /s has no repo.", unread: ["api", "web"].map((name) => ({ name, why: CLOSED })) };
 const NO_WEB = { ...SEVERAL, unread: [{ name: "web", why: CLOSED }] };
 /** What differs in a terminal in web, which is in two of hive's spaces, with none in the folder of either. */
-const IN_WEB = { repo: "/code/web", label: null, hiveSpace: null };
-const IN_T = { label: "Space/t", hiveSpace: spaceAt("t") };
-/** Each row is where a card was read since its dialog opened, what the panel then reads without the card, what the dialog says, where it was read first, each as what differs, and the name of its repo in each of these. The name is null as of one repo. */
-const AFTER: [what: string, first: object, name: string | null, later: [more: object, name: string | null][], then: object, says: string][] = [
+const IN_WEB = { repo: "/code/web", labels: ["Space/s", "Space/t"], hiveSpace: null };
+/** What differs in the folder of hive's space t: with its one repo, web, with the repos docs and site, where site leads to web, and when it can't be used. */
+const ONE_IN_T = { ...IN_WEB, hiveSpace: spaceAt("t") };
+const IN_T = { ...SEVERAL, labels: ["Space/t"], hiveSpace: spaceAt("t"), repos: ["docs", "site"].map((name) => ({ name, folder: name === "site" ? "/code/web" : "/code/docs" })) };
+const BAD_T = { ...NONE, hiveSpace: spaceAt("t"), noRepo: NO_LINK };
+/** What differs in the folder of hive's space t when it has the repos docs and more, of which docs can't be read, and never the card's. */
+const NOT_IN_T = { ...IN_T, repos: ["docs", "more"].map((name) => ({ name, folder: `/code/${name}` })), unread: [{ name: "docs", why: CLOSED }] };
+/** Each row is where a card was read since its dialog opened, what the panel then reads without the card, what the dialog says, where it was read first, each as what differs, and the name of its repo in each of these. The name is null as of one repo, and undefined where the card isn't there. */
+const AFTER: [what: string, first: object, name: string | null | undefined, later: [more: object, name: string | null][], then: object, says: string][] = [
   ["as of the only repo that git opened, and goes", SEVERAL, "web", [[ONLY_WEB, null]], ONLY_WEB, "The card is gone."],
   ["as of the only repo that git opened, and the next look fails", SEVERAL, "web", [[ONLY_WEB, null]], { ...ONLY_WEB, ...FAILED }, NOT_READ],
   ["as of the only repo that git opened, which can't be read once it opens both", SEVERAL, "web", [[ONLY_WEB, null]], NO_WEB, `Couldn't read the cards of web: ${CLOSED}`],
@@ -353,11 +362,20 @@ const AFTER: [what: string, first: object, name: string | null, later: [more: ob
   ["in two other Herdr spaces, and is gone back in the second", {}, null, [[{ space: "s2" }, null], [{ space: "s3" }, null]], { space: "s2" }, "The card is gone."],
   ["in another Herdr space, and the panel is in a third", {}, null, [[{ space: "s2" }, null]], { space: "s3" }, ELSEWHERE],
   ["from a terminal in its repo, which can't be read back in the space's folder", SEVERAL, "web", [[IN_WEB, null]], { repo: "/code/api", unread: [{ name: "web", why: CLOSED }] }, `Couldn't read the cards of web: ${CLOSED}`],
-  ["in another of hive's spaces under another name, and can't be read back in the first", SEVERAL, "web", [[{ ...SEVERAL, ...IN_T, repos: ["docs", "site"].map((name) => ({ name, folder: name === "site" ? "/code/web" : "/code/docs" })) }, "site"]], NO_REPO, `Couldn't read the cards of web: ${CLOSED}`],
+  ["in another of hive's spaces under another name, and can't be read back in the first", SEVERAL, "web", [[IN_T, "site"]], NO_REPO, `Couldn't read the cards of web: ${CLOSED}`],
+  ["in another of hive's spaces, which can't be used any more", SEVERAL, "web", [[IN_T, "site"]], BAD_T, NO_LINK],
+  ["as of the one repo of another of hive's spaces, which can't be used any more", SEVERAL, "web", [[{ ...ONE_IN_T, space: "s2" }, null]], { ...BAD_T, space: "s2" }, NO_LINK],
+  ["as of the one repo of another of hive's spaces, which git can't open any more", SEVERAL, "web", [[ONE_IN_T, null]], { ...BAD_T, noRepo: "The space /t has no repo.", unread: [{ name: "site", why: CLOSED }] }, `Couldn't read the cards of site: ${CLOSED}\nThe space /t has no repo.`],
+  ["in its space's folder, and the panel is in that of a space that a terminal beside its repo was in, which can't be used", { ...IN_WEB, labels: ["Space/s", "Space/u"], hiveSpace: spaceAt("t") }, null, [[SEVERAL, "web"]], BAD_T, ELSEWHERE],
+  ["in the same space, where its repo has another name now, and git opens neither repo any more", SEVERAL, "web", [[{ ...SEVERAL, repos: [{ name: "api", folder: "/code/api" }, { name: "site", folder: "/code/web" }] }, "site"]], { ...NO_REPO, unread: ["api", "site"].map((name) => ({ name, why: CLOSED })) }, `Couldn't read the cards of site: ${CLOSED}`],
+  ["for the first time, and the panel is back in the Herdr space that the dialog opened in, where the card never was", { ...NOT_IN_T, space: "s2" }, undefined, [[SEVERAL, "web"]], { ...NOT_IN_T, space: "s2" }, ELSEWHERE],
+  ["for the first time, and the panel is back in the space of hive's that the dialog opened in, where the card never was", NOT_IN_T, undefined, [[SEVERAL, "web"]], { ...BAD_T, unread: NOT_IN_T.unread }, ELSEWHERE],
+  ["for the first time, by a look that failed, and the panel is back in the repo that the dialog opened in, where the card never was", { repo: "/code/docs", hiveSpace: null }, undefined, [[{ repo: null, ...FAILED }, "web"]], { repo: "/code/docs", hiveSpace: null }, ELSEWHERE],
 ];
 for (const [what, first, name, later, then, note] of AFTER) {
   test(`when a card was read since its dialog opened ${what}, the dialog says so`, async () => {
-    const { says } = await v3([stuck({ repo: name })], first);
+    const { says } = await v3(name === undefined ? [] : [stuck({ repo: name })], first);
+    says(); // Drawn once, before anything changes.
     for (const [more, name] of later) {
       reads([{ ...working(), repo: name }], more);
       assert.ok(says().includes("The card is no longer stuck. It is Working: build"));
@@ -374,6 +392,7 @@ const BEFORE: [what: string, at: object, says: string][] = [
   ["couldn't be read any more", { ...SEVERAL, unread: [{ name: "web", why: CLOSED }] }, `Couldn't read the cards of web: ${CLOSED}`],
   ["may be in a repo that git can't open, beside the only one that it opens,", { unread: [{ name: "web", why: CLOSED }] }, `Couldn't read the cards of web: ${CLOSED}`],
   ["may be in either of two repos that git can't open", { unread: ["docs", "web"].map((name) => ({ name, why: CLOSED })) }, `Couldn't read the cards of docs: ${CLOSED}\nCouldn't read the cards of web: ${CLOSED}`],
+  ["was in a space that couldn't be used any more", { ...NONE, noRepo: NO_LINK }, NO_LINK],
   ["is in a worktree that hive ran no git in any more", { ...NONE, hiveSpace: null, ...replaced() }, replaced().noRepo],
 ];
 for (const [what, at, note] of BEFORE) {

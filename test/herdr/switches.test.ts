@@ -398,14 +398,14 @@ test("the panel says which of hive's spaces it read the cards for, apart from He
       world.reads.shift()(end);
     }
     await Promise.all(cx.spawned);
-    const { space, hiveSpace, problem } = world.kept["hive-seen"];
-    return [space, hiveSpace, problem];
+    const { space, hiveSpace, labels, problem } = world.kept["hive-seen"];
+    return [space, hiveSpace, labels, problem];
   };
-  const read = { ...FOUND, stdout: JSON.stringify({ ...JSON.parse(FOUND.stdout), space: "/s" }) };
-  assert.deepEqual(await looks((cx) => hive.init({}, cx), [read]), [HERE.id, "/s", undefined]);
-  assert.deepEqual(await looks((cx) => hive.look(cx), [FAILS, FOUND]), [HERE.id, "/s", "Error: broken"]);
-  const unsure = { ...FOUND, stdout: JSON.stringify({ ...JSON.parse(FOUND.stdout), space: "/home", spaceUnsure: true }) };
-  assert.deepEqual(await looks((cx) => hive.look(cx), [unsure]), [HERE.id, null, undefined], "a folder that hive can't tell to be a space's is none");
+  const read = { ...FOUND, stdout: JSON.stringify({ ...JSON.parse(FOUND.stdout), space: "/s", labels: ["Space/s"] }) };
+  assert.deepEqual(await looks((cx) => hive.init({}, cx), [read]), [HERE.id, "/s", ["Space/s"], undefined]);
+  assert.deepEqual(await looks((cx) => hive.look(cx), [FAILS, FOUND]), [HERE.id, "/s", ["Space/s"], "Error: broken"]);
+  const unsure = { ...FOUND, stdout: JSON.stringify({ ...JSON.parse(FOUND.stdout), space: "/home", spaceUnsure: true, labels: [] }) };
+  assert.deepEqual(await looks((cx) => hive.look(cx), [unsure]), [HERE.id, null, [], undefined], "a folder that hive can't tell to be a space's is none");
 });
 
 /** Each row is the space you are in, how each read of it ends, the folders that each is given, what the panel then says of the cards, and the dispatcher, and the notifier. */

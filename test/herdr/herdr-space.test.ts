@@ -262,6 +262,22 @@ for (const [what, watchesApi, watchesOwn, words] of WATCHED) {
   });
 }
 
+test("the panel has the labels of the spaces that its cards are known to be of, and not that of a space whose folder a farther terminal is in", (t) => {
+  const { checkout } = clonedRepo(t);
+  const space = ownSpaceFolder(checkout);
+  const own = `Space/${path.basename(space)}`;
+  const acme = inSpace(t, checkout);
+  const beta = inSpace(t, clonedRepo(t, { space: false }).checkout, { name: "beta" });
+  assert.deepEqual(cardsOf([acme]).labels, ["Space/acme", own].sort(), "with one repo, of all of its spaces");
+  assert.deepEqual(cardsOf([checkout, beta]).labels, ["Space/acme", own].sort());
+  symlinkSync("loop", path.join(beta, "repos/loop"));
+  assert.deepEqual([cardsOf([acme]).labels, cardsOf([checkout, acme]).labels], [["Space/acme"], []], "while hive can't read another space, only the one whose folder decided is known");
+  assert.deepEqual(cardsOf([beta]).labels, []);
+  rmSync(path.join(beta, "repos/loop"));
+  linkSecondRepo(t, acme, checkout);
+  assert.deepEqual(cardsOf([acme]).labels, ["Space/acme"], "with several repos, of that space");
+});
+
 test("when hive can't open the folder of its spaces, the panel says why, and that the folder that decides may be no space's", (t) => {
   const { checkout } = clonedRepo(t);
   const space = ownSpaceFolder(checkout);

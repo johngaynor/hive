@@ -36,7 +36,7 @@ import { readRuns } from "../../../src/runner/runs.ts";
 import { standsHere } from "../../../src/runner/stands.ts";
 import { HiveError, saidBy } from "../../../src/error.ts";
 import { plain } from "../../../src/plain.ts";
-import { SpacesUnread, linkedRepos, openedRepos, repoOfSpace, spaceAt, spaceLabel } from "../../../src/space/space.ts";
+import { SpacesUnread, linkedRepos, openedRepos, repoOfSpace, spaceAt, spaceLabel, spaceLabels } from "../../../src/space/space.ts";
 import type { LinkedRepo, OtherRepo } from "../../../src/space/space.ts";
 import { checkoutOf, git, works } from "../../../src/git/git.ts";
 import { routineRunning } from "../../../src/routine/routine-note.ts";
@@ -265,9 +265,10 @@ export interface Dispatcher {
  * `watches` says whether a watch runs for each repo of a space with several, and as which process, by name, also for one that git can't open or whose cards can't be read. It is null wherever `repos` is.
  * `did` has what the watches of each repo of such a space did, by repo and then the newest first, whether or not one runs now, without those of a repo whose lines can't be read, or that git can't open, which `didUnread` has, each with why. Both are null wherever `repos` is.
  * The label is null when the repo is in no space or in several, so that the panel can't tell which issues are its own. `space` is the first of the folders that is a space's folder, or null when none is. When hive can't tell whether a folder is one, since it can't open ~/.hive, say, that counts as one too, and `spaceUnsure` is true.
+ * `labels` has the labels of the spaces that the cards are known to be of, in order: with one repo, of each space that it is in, and with those of a space with several, of that space. While hive can't read one of its spaces, a repo's are only that of the folder that decided, if it was a space's.
  * `noGitIn` is the worktree that `noRepo` says hive runs no git in, and whether that has no .git at all, as while hive clears it away. It is null when `noRepo` says anything else.
  */
-export function cardsOf(folders: string[]): { repo: string | null; label: string | null; cards: Card[]; watch: Watch | null; space: string | null; spaceUnsure: boolean; noRepo: string | null; noGitIn: { folder: string; gone: boolean } | null; repos: OtherRepo[] | null; across: Across | null; unread: UnreadRepo[]; watches: RepoWatch[] | null; did: RepoDid[] | null; didUnread: UnreadRepo[] | null } {
+export function cardsOf(folders: string[]): { repo: string | null; label: string | null; labels: string[]; cards: Card[]; watch: Watch | null; space: string | null; spaceUnsure: boolean; noRepo: string | null; noGitIn: { folder: string; gone: boolean } | null; repos: OtherRepo[] | null; across: Across | null; unread: UnreadRepo[]; watches: RepoWatch[] | null; did: RepoDid[] | null; didUnread: UnreadRepo[] | null } {
   const own = folders.at(-1) ?? "";
   folders = folders.filter((folder) => folder !== "");
   const spaces = folders.map(oneRepoOf);
@@ -285,17 +286,17 @@ export function cardsOf(folders: string[]): { repo: string | null; label: string
   if (folders.length > 1 && whole !== null && whole.repo === null && whole.repos !== null && !isInCheckout(own)) return cardsOf([own]);
   const space = folders.find((_, i) => spaces[i] !== null) ?? null;
   const spaceUnsure = space !== null && !canTellSpace(space);
-  const none = { repo: null, label: null, cards: [], watch: null, space, spaceUnsure, noGitIn: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null };
+  const none = { repo: null, label: null, labels: [], cards: [], watch: null, space, spaceUnsure, noGitIn: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null };
   for (const [i, folder] of folders.entries()) {
     if (isInCheckout(folder)) return { ...cardsIn(folder), space, spaceUnsure, noRepo: null, noGitIn: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null };
     const found = spaces[i] ?? null;
     if (found === null) continue;
-    if (found.repo !== null) return { ...cardsIn(found.repo), space, spaceUnsure, noRepo: null, noGitIn: null, repos: null, across: null, unread: found.unread, watches: null, did: null, didUnread: null };
-    if (found.repos === null) return { ...none, noRepo: found.noRepo, unread: found.unread };
-    const { cards, unread } = cardsAcross(found.repos);
     // Not by spaceLabel, which can't tell the space of a repo that is in another one too.
     const label = `Space/${path.basename(path.resolve(folder))}`;
-    return { ...none, label, cards, noRepo: found.noRepo, repos: found.repos, across: acrossOf(folder, found.unread), unread: [...found.unread, ...unread], watches: watchesOf(found.repos, found.unread), ...didAcross(found.repos, found.unread) };
+    if (found.repo !== null) return { ...cardsIn(found.repo, label), space, spaceUnsure, noRepo: null, noGitIn: null, repos: null, across: null, unread: found.unread, watches: null, did: null, didUnread: null };
+    if (found.repos === null) return { ...none, noRepo: found.noRepo, unread: found.unread };
+    const { cards, unread } = cardsAcross(found.repos);
+    return { ...none, label, labels: [label], cards, noRepo: found.noRepo, repos: found.repos, across: acrossOf(folder, found.unread), unread: [...found.unread, ...unread], watches: watchesOf(found.repos, found.unread), ...didAcross(found.repos, found.unread) };
   }
   const [first] = refused;
   if (first === undefined) return { ...none, noRepo: null };
@@ -422,13 +423,15 @@ function byNeed(a: Card, b: Card): number {
   return STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || b.since - a.since;
 }
 
-/** All that cardsOf gives of the repo that `checkout` is of. */
-function cardsIn(checkout: string) {
+/** All that cardsOf gives of the repo that `checkout` is of. `decided` is the label of the space whose folder stands for it, if one does. */
+function cardsIn(checkout: string, decided?: string) {
   const { repo, worktrees } = worktreesOf(checkout);
   const log = stepsLogged(repo);
   const watch = readWatch(repo);
   const cards = worktrees.flatMap((worktree) => look(repo, worktree, log, watch.running) ?? []);
-  return { repo, label: unlessGone(() => spaceLabel(checkout)), cards: cards.sort(byNeed), watch };
+  // That of the folder too, since spaceLabels goes by links to the main folder, and one to a worktree leads to the repo as well.
+  const labels = new Set([...(unlessGone(() => spaceLabels(repo)) ?? []), ...(decided === undefined ? [] : [decided])]);
+  return { repo, label: unlessGone(() => spaceLabel(checkout)), labels: [...labels].sort(), cards: cards.sort(byNeed), watch };
 }
 
 /** How long the dispatcher has to say which runs go on, in milliseconds, since the cards wait for that too. */

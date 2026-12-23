@@ -23,7 +23,7 @@ const working = () => asking("q1", { status: "Working", text: "build", at: 1, as
 const stuck = () => asking("q1", { status: "Stuck", text: "build failed", asks: null, resume: { key: "r1", command: ["node", "cli.ts", "resume"] } });
 
 /** What the panel last read, in the repo at `repo` of hive's space s, for the Herdr space with the id `space`. `more` is what differs. */
-const tells = (cards: object[], repo: string | null = "/code/api", space = "s1", more: object = {}) => (world.kept["hive-seen"] = { repo, label: "Space/s", hiveSpace: "/Users/me/.hive/spaces/s", cards, watch: null, space, ...more });
+const tells = (cards: object[], repo: string | null = "/code/api", space = "s1", more: object = {}) => (world.kept["hive-seen"] = { repo, labels: ["Space/s"], hiveSpace: "/Users/me/.hive/spaces/s", cards, watch: null, space, ...more });
 
 /** V3 with these cards, whose tile Needs you is drawn, and the dialog of the card in /code/export over it. `first` is what differs in where the panel read them. */
 async function v3(cards: object[], kept: object = {}, first: object = {}) {
@@ -320,7 +320,7 @@ const NO_LINK = "The space s can't be used, since hive can't follow its link web
 /** Each row is how a card stops asking, what the panel then reads, what the dialog says, and what differs in where the panel read it first, when it isn't one repo. */
 const STOPS: [what: string, reads: () => void, says: string, first?: typeof SEVERAL][] = [
   ["can't be read, as its repo can't", () => tells([], null, "s1", { ...SEVERAL, ...UNREAD }), "Couldn't read the cards of web: fatal: not yours", SEVERAL],
-  ["is in a space that can't be used now", () => tells([], null, "s1", { label: null, noRepo: NO_LINK }), NO_LINK],
+  ["is in a space that can't be used now", () => tells([], null, "s1", { labels: [], noRepo: NO_LINK }), NO_LINK],
   ["is of another repo than the panel's, whose next look fails", () => tells([], "/code/web", "s1", { problem: "node ended with 1" }), "The panel has the cards of another place now, so this one can't be answered here."],
   ["runs, and is of the one repo that git still opens", () => tells([working()], "/code/web", "s1", { unread: [{ name: "api", why: "fatal: not yours" }] }), "The card is running already.", SEVERAL],
   ["runs", () => tells([working()]), "The card is running already."],
@@ -350,31 +350,33 @@ for (const [what, reads, note, first] of STOPS) {
   });
 }
 
-test("the open dialog of a card of a space with two repos, read later as of the only one that git opens, still knows its repo when the card goes and when a look fails", async () => {
-  const { says } = await v3([asking("q1", { repo: "web" })], {}, SEVERAL);
-  const left = { unread: [{ name: "api", why: "fatal: not yours" }] };
-  tells([working()], "/code/web", "s1", left);
-  assert.ok(says().includes("The card is running already."));
-  tells([], "/code/web", "s1", left);
-  assert.ok(says().includes("The card is gone."), says().join("\n"));
-  tells([], "/code/web", "s1", { problem: "node ended with 1" });
-  assert.ok(says().includes("Couldn't read the cards: node ended with 1"), says().join("\n"));
-});
-
-test("the open dialog of a card that was read in another Herdr space too says that it is gone once you are back, and not that you are elsewhere", async () => {
-  const { says } = await v3([asking()]);
-  tells([working()], "/code/api", "s2");
-  assert.ok(says().includes("The card is running already."));
-  tells([]);
-  assert.ok(says().includes("The card is gone."), says().join("\n"));
-});
+const ONLY_WEB = { repo: "/code/web", unread: [{ name: "api", why: "fatal: not yours" }] };
+/** What differs in another Herdr space, in the folder of hive's space t, one of whose repos can't be read, and which never has the card's. */
+const NOT_IN_T = { ...SEVERAL, space: "s2", labels: ["Space/t"], hiveSpace: "/Users/me/.hive/spaces/t", repos: ["docs", "more"].map((name) => ({ name, folder: `/code/${name}` })), unread: [{ name: "docs", why: "fatal: not yours" }] };
+/** Each row is where a card was read since its dialog opened, where the panel was first, with the name of the card's repo there, which is null as of one repo and undefined where the card isn't there, where it is read later, what the panel then reads without the card, and what the dialog says. Each place is what differs. The rows of stuck-dialog.test.ts have all that the two dialogs tell apart. */
+const AFTER: [what: string, first: object, name: string | null | undefined, later: object, then: object, says: string][] = [
+  ["as of the only repo that git opened, and goes", SEVERAL, "web", ONLY_WEB, ONLY_WEB, "The card is gone."],
+  ["as of the only repo that git opened, and the next look fails", SEVERAL, "web", ONLY_WEB, { ...ONLY_WEB, problem: "node ended with 1" }, "Couldn't read the cards: node ended with 1"],
+  ["in another Herdr space, and is gone back in the first", {}, null, { space: "s2" }, {}, "The card is gone."],
+  ["for the first time, and the panel is back where the dialog opened, where the card never was", NOT_IN_T, undefined, {}, NOT_IN_T,"The panel has the cards of another place now, so this one can't be answered here."],
+];
+for (const [what, first, name, later, then, note] of AFTER) {
+  test(`when a card was read since its dialog opened ${what}, the dialog says so`, async () => {
+    const { says } = await v3(name === undefined ? [] : [asking("q1", { repo: name })], {}, first);
+    says(); // Drawn once, before anything changes.
+    tells([working()], undefined, undefined, later);
+    assert.ok(says().some((text) => text === "The card is running already." || text === "Working"));
+    tells([], undefined, undefined, then);
+    assert.ok(says().includes(note), says().join("\n"));
+  });
+}
 
 /** Each row is what became of a card just before its dialog opened, what differs in what the panel had read, and what the dialog says. */
 const BEFORE: [what: string, first: object, says: string][] = [
   ["went", {}, "The card is gone."],
   ["may be in a repo that git can't open", UNREAD, "Couldn't read the cards of web: fatal: not yours"],
   ["may be in either of two repos that git can't open", { unread: ["docs", "web"].map((name) => ({ name, why: "fatal: not yours" })) }, "Couldn't read the cards of docs: fatal: not yours\nCouldn't read the cards of web: fatal: not yours"],
-  ["is in a worktree that hive ran no git in any more", { repo: null, label: null, hiveSpace: null, ...REPLACED }, REPLACED.noRepo],
+  ["is in a worktree that hive ran no git in any more", { repo: null, labels: [], hiveSpace: null, ...REPLACED }, REPLACED.noRepo],
 ];
 for (const [what, first, note] of BEFORE) {
   test(`the dialog of a card that ${what} before it could read it says so`, async () => {

@@ -32,29 +32,34 @@ export function handOver(taken, folder) {
   tellToSend([...toSend(), taken]);
 }
 
-/** The card in `folder` that a dialog is of, and everywhere that it was read, which tells what a look without it means. What is known of that only grows, since a later look can say less of the same card. */
+/**
+ * The card in `folder` that a dialog is of, and everywhere that it was read, which tells what a look without it means. What
+ * is known of that only grows, since a later look can say less of the same card. Until it is first read, the place that the
+ * dialog opened in stands for it, as a guess, since the row that was clicked was there a moment before.
+ */
 export class Followed {
   /** Whether it was read at all since the dialog opened. */
   wasRead = false;
-  /** The ids of the Herdr spaces that it was read in, and of the one that the dialog opened in. */
+  /** The ids of the Herdr spaces that it was read in. */
   spaces = new Set();
-  /** The labels of the hive spaces that it was read in, and of the one that the dialog opened in, each with the name of its repo there, or null while it was only read as of one repo. */
+  /** The labels of the hive spaces that it is known to be of, each with the name of its repo there, or null while that isn't known, as when it was only read as of one repo. */
   names = new Map();
+  /** The main folder of its repo, or null when that can't be told. */
+  home = null;
 
   constructor(folder) {
     this.folder = folder;
     const at = seen();
-    /** The main folder of its repo, or null when that can't be told. Of a card that was never read, it is the one repo that the panel had, if any. */
     this.home = at.repo ?? null;
     this.note(at, null);
+    // With no repo and no cards, only the folder says which space it is.
+    if (!at.repo && at.hiveSpace) this.names.set(labelOf(at), null);
   }
 
   /** Notes the places of what the panel has read `at` a look, where the card's repo has this `name`. */
   note(at, name) {
     this.spaces.add(at.space);
-    // A repo's label names its space, wherever the terminals are, but it has none in several spaces. Only then does the space of a folder stand for it, while no label is known.
-    const label = at.label ?? (this.names.size === 0 ? labelOf(at) : null);
-    if (label !== null) this.names.set(label, name ?? this.names.get(label) ?? null);
+    for (const label of at.labels ?? []) this.names.set(label, name ?? this.names.get(label) ?? null);
   }
 
   /** The card as it was last read, or undefined when it wasn't among those. */
@@ -62,6 +67,11 @@ export class Followed {
     const at = seen();
     const card = at.cards?.find(({ folder }) => folder === this.folder);
     if (card === undefined) return undefined;
+    if (!this.wasRead) {
+      this.spaces.clear();
+      this.names.clear();
+      this.home = null;
+    }
     this.wasRead = true;
     // Once a repo is the only one of its space that git opens, its cards don't have its name any more, and after a look that failed, no folder is known.
     this.note(at, card.repo ?? null);

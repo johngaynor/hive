@@ -800,7 +800,7 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   assert.equal(watch!.running, null);
   assert.equal(dispatcher.running, null);
   assert.deepEqual(notifier, { running: null, start: ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "notifier"], folder: dispatcher.folder });
-  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, space: null, spaceUnsure: false, noRepo: null, noGitIn: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null, routines: { running: [], ended: [], can: [], start: null, issues: null, unread: [] }, dispatcher, notifier, version: hive.version }, "the dispatcher and the notifier are the same with no repo");
+  assert.deepEqual(read(nowhere), { repo: null, label: null, labels: [], cards: [], watch: null, space: null, spaceUnsure: false, noRepo: null, noGitIn: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null, routines: { running: [], ended: [], can: [], start: null, issues: null, unread: [] }, dispatcher, notifier, version: hive.version }, "the dispatcher and the notifier are the same with no repo");
 });
 
 /** Each row is what became of the .git of a card's worktree that a terminal is in, how, how the panel has that card, or null when it has it no more, and whether the .git is gone, as it is while hive clears a worktree away. */
@@ -834,17 +834,18 @@ test("with no folder at all, the panel is for no repo, and not for that of the f
   assert.deepEqual(cardsOf([""]), cardsOf([]));
 });
 
-test("the panel has the label of the repo's space, from a card's worktree too, and none when the repo is in no space or in several", (t) => {
+test("the panel has the label of the repo's space, from a card's worktree too, and none when the repo is in no space or in several, and those of all of them", (t) => {
   const { checkout } = clonedRepo(t);
   const { folder } = cardAt(checkout, "A card", []);
-  const label = () => [cardsOf([checkout]).label, cardsOf([folder]).label];
-  assert.deepEqual(label(), Array(2).fill(`Space/${path.basename(path.dirname(checkout))}`));
+  const labels = () => [checkout, folder].map((at) => cardsOf([at])).map(({ label, labels }) => [label, labels]);
+  const own = `Space/${path.basename(path.dirname(checkout))}`;
+  assert.deepEqual(labels(), Array(2).fill([own, [own]]));
   leaveSpace(checkout);
-  assert.deepEqual(label(), [null, null]);
+  assert.deepEqual(labels(), Array(2).fill([null, []]));
   inSpace(t, checkout);
-  assert.deepEqual(label(), ["Space/acme", "Space/acme"]);
+  assert.deepEqual(labels(), Array(2).fill(["Space/acme", ["Space/acme"]]));
   inSpace(t, checkout, { name: "beta" });
-  assert.deepEqual(label(), [null, null]);
+  assert.deepEqual(labels(), Array(2).fill([null, ["Space/acme", "Space/beta"]]));
 });
 
 /** Each row is a service of which this computer has one, the file of its lock, what that lock says, and what its command says when another runs. */

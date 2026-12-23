@@ -474,6 +474,11 @@ export function spaceLabel(checkout: string): string {
   return `Space/${path.basename(spaceOf(checkout))}`;
 }
 
+/** The labels of all the spaces that the repo whose main folder is `repo` is in, in order. It throws a SpacesUnread when it can't read one of the spaces. */
+export function spaceLabels(repo: string): string[] {
+  return spacesWith(repo, path.join(homedir(), ".hive/spaces")).map((space) => `Space/${path.basename(space)}`);
+}
+
 /** A repo of a space, by its main folder and the names of all the links in the space's repos/ that lead there, in order. The first of them is its `name`. */
 export interface LinkedRepo extends OtherRepo {
   links: string[];
