@@ -11,7 +11,7 @@ import { dispatcherFile } from "../../src/runner/reach.ts";
 import { standsHere } from "../../src/runner/stands.ts";
 import { repoWithFile, startTest, test, until } from "../dispatching.ts";
 import { MINUTE } from "./dispatcher-shared.ts";
-import { LOOK, allEnded, busyMini, cantReach, isFree, names, sceneOf, sorted } from "./rent-level-shared.ts";
+import { LOOK, allEnded, busyMini, cantReach, drawn, isFree, names, sceneOf, sorted } from "./rent-level-shared.ts";
 import type { Scene, Working } from "./rent-level-shared.ts";
 
 /** Each row is how things stand, the level, or null when none was set, and what happens then. */
@@ -24,20 +24,20 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       await busyMini(scene);
       const run = await handsIn("a");
       for (let i = 0; i < 3; i++) await look(); // Neither is connected yet, and no more are rented for that.
-      assert.deepEqual(cloud.launched(), ["rent-1", "rent-2"]);
-      const first = await works("ubuntu@rent-1");
-      await until("rent-1 has the run", () => first.has() !== null);
-      await works("ubuntu@rent-2");
+      assert.deepEqual(cloud.launched(), drawn(2));
+      const first = await works("ubuntu@rent-10001");
+      await until("rent-10001 has the run", () => first.has() !== null);
+      await works("ubuntu@rent-10002");
       for (const ms of [LOOK, 10 * MINUTE, 30 * MINUTE, LOOK]) assert.deepEqual(await look(ms), []);
-      assert.deepEqual(cloud.launched(), ["rent-1", "rent-2"]);
+      assert.deepEqual(cloud.launched(), drawn(2));
       first.passAll();
       await allEnded([run]);
-      await until("rent-1 has no run", isFree("ubuntu@rent-1"));
+      await until("rent-10001 has no run", isFree("ubuntu@rent-10001"));
       assert.deepEqual(await look(10 * MINUTE - LOOK), []);
-      assert.deepEqual(sorted(await look()), ["rent-1", "rent-2"]);
+      assert.deepEqual(sorted(await look()), drawn(2));
       await until("both are terminated", () => cloud.terminated().length >= 2);
-      assert.deepEqual(sorted(cloud.terminated()), ["rent-1", "rent-2"]);
-      assert.deepEqual(cloud.launched(), ["rent-1", "rent-2"]);
+      assert.deepEqual(sorted(cloud.terminated()), drawn(2));
+      assert.deepEqual(cloud.launched(), drawn(2));
     },
   ],
   ...([
@@ -52,19 +52,19 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       const mini = await busyMini(scene);
       await handsIn("a");
       await look();
-      assert.deepEqual(cloud.launched(), ["rent-1", "rent-2"]);
-      const first = await works("ubuntu@rent-1");
-      await until("rent-1 has the run", () => first.has() !== null);
+      assert.deepEqual(cloud.launched(), drawn(2));
+      const first = await works("ubuntu@rent-10001");
+      await until("rent-10001 has the run", () => first.has() !== null);
       mini.passAll();
       await until("mini has no run", isFree("mini"));
-      for (const name of ["ubuntu@rent-2", ...others]) (await works(name)).passAll();
+      for (const name of ["ubuntu@rent-10002", ...others]) (await works(name)).passAll();
       const { machines, renting } = (await standsHere())!;
       assert.deepEqual([machines.filter(({ state }) => state === "idle").length, renting], [2 + others.length, { rented: 2, why: null, spare: 1 }]);
       const split = startTest(t, repoWithFile(t, 3).checkout);
       assert.equal(await split.ended, 0, split.said());
       assert.deepEqual(split.said().match(/^The tests run as .*$/gm), [says]);
       first.passAll();
-      await until("rent-1 has no run", isFree("ubuntu@rent-1"));
+      await until("rent-10001 has no run", isFree("ubuntu@rent-10001"));
       assert.deepEqual((await standsHere())!.renting, { rented: 2, why: null }, "no machine is spare once none is in use");
     },
   ]),
