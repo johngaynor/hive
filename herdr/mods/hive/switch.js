@@ -95,7 +95,7 @@ export function small(t, id, label, tip, click) {
 
 /** The small button at work, which takes no click: its label says what is happening, after a square that is `faint` for half of each blink. */
 export function smallAtWork(t, id, label, faint) {
-  return frame(t, id).gap(6).bg(t.raised).text_color(t.muted).child(mark(t, true).opacity(faint ? BLINKED : 1)).child(label);
+  return frame(t, id).gap(6).bg(t.raised).text_color(t.muted).child(mark(t).opacity(faint ? BLINKED : 1)).child(label);
 }
 
 /** One of a few choices, in the form of the small button, drawn lit when it is the chosen one. */
