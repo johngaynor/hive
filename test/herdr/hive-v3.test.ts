@@ -91,15 +91,15 @@ function start(name: string, kept: string, more: object = {}) {
 const BUTTONS = ["view-layout-vibe", "view-layout-v3"];
 
 for (const kept of ["vibe", "work"]) {
-  test(`in hive-v3, with ${kept} kept, the head row has only the two layout buttons, with V3 lit, and the gear, and nothing opens a view`, async () => {
+  test(`in hive-v3, with ${kept} kept, the head row has only the four counts, the two layout buttons, with V3 lit, and the gear, and nothing opens a view`, async () => {
     start("hive-v3", kept);
     const { ViewsHead, show }: any = await import("../../herdr/mods/hive/views.js");
     const { openSettings }: any = await import("../../herdr/mods/hive/settings.js");
     const { togglePixel }: any = await import("../../herdr/mods/hive/pixel.js");
     const { applyLayout }: any = await import("../../herdr/mods/hive/layout.js");
     const { texts, ids } = drawn(new ViewsHead().draw(THEME));
-    assert.deepEqual(texts.map(({ text }) => text), ["Vibe", "V3"]);
-    assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), [...BUTTONS, "view-settings"]);
+    assert.deepEqual(texts.map(({ text }) => text), ["–", "need you", "–", "working", "–", "tests", "–", "weekly", "Vibe", "V3"]);
+    assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["v3-counts", "v3-count-needs", "v3-count-working", "v3-count-tests", "v3-count-weekly", ...BUTTONS, "view-settings"]);
     assert.deepEqual(BUTTONS.filter((id) => ids.get(id).fill === "selected"), ["view-layout-v3"]);
     assert.equal(ids.get("view-settings").click, openSettings);
     await ids.get("view-layout-v3").click({}, context());
