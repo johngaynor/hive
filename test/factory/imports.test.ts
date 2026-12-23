@@ -5,13 +5,13 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { expanded } from "../../src/factory/expand.ts";
-import { FactoryError } from "../../src/factory/factory.ts";
+import { FactoryError, readFactory } from "../../src/factory/factory.ts";
 import { fetchImport, readImports } from "../../src/factory/imports.ts";
 import type { Import } from "../../src/factory/imports.ts";
 import { readOwnRoutine } from "../../src/routine/routine.ts";
 import { copyOfFactory, setEnv, swap, waitLess } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
-import { sharedRepo, sharedRoutine, tempFolder, withImports, writeWorker } from "./imports-shared.ts";
+import { sharedDefault, sharedRepo, sharedRoutine, strict, tempFolder, withImports, writeWorker } from "./imports-shared.ts";
 
 const SHA = "131a6e04ef01c287967a0470a55a9cf48b05b907";
 const RIGHT = `source: acme/parts@${SHA}\n`;
@@ -178,6 +178,15 @@ test("a routine with a good x-pulls and x-uses of its own can be used, though th
   topped("x-pulls: 5\nx-uses: 7")(folder);
   const { pulls, uses } = readOwnRoutine(folder);
   assert.deepEqual([pulls, uses], [5, 7]);
+});
+
+test("a factory is told nothing of a runner in its import's folder that breaks its schema", (t) => {
+  const { sha } = sharedDefault(t, (factory) => {
+    mkdirSync(path.join(factory, "runners"));
+    writeFileSync(path.join(factory, "runners/big.yaml"), "cpu: 4\n");
+  });
+  const { agents } = readFactory(expanded(strict(path.join(tempFolder(t), "strict"), sha)));
+  assert.deepEqual(Object.keys(agents).sort(), ["foreman", "reviewer"]);
 });
 
 /** The repo of sharedRepo, with a few files. `old` is a commit of it that is the tip of no branch, and `tip` is the one after it. */
