@@ -7,7 +7,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
-import { NAMED, SAYS_SHARD, WAITS, cardAt, didFor, dispatchHere, firstIn, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownHome, portOf, repoWithFile, shardsIn, startDispatcher, startTest, startUnfit, startWorker, startedBy, statuses, tokenOf, uses } from "../dispatching.ts";
+import { NAMED, SAYS_SHARD, SAYS_WITHOUT, WAITS, cardAt, didFor, dispatchHere, firstIn, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownHome, portOf, repoWithFile, shardsIn, startDispatcher, startTest, startUnfit, startWorker, startedBy, statuses, tokenOf, uses, withoutIn } from "../dispatching.ts";
 import { hiveFolder, save } from "../../src/files.ts";
 import { OWN, dispatcherFile } from "../../src/runner/reach.ts";
 import { standsHere } from "../../src/runner/stands.ts";
@@ -16,7 +16,7 @@ import { NONE_FOR_LONG, clock } from "../fake-machines.ts";
 import { remember } from "../leftovers.ts";
 import { MINUTE, ofRoutine, startAll, test } from "./dispatcher-shared.ts";
 
-/** Each row is a run that goes as one, as it did before shards: whether its repo's hive.yaml on origin splits the tests, the areas that it runs, whether it is a routine's, and whether a dispatcher runs. */
+/** Each row is a run that goes as one, as it did before shards: whether its repo's hive.yaml on origin splits the tests, the areas that it runs, whether it is a routine's, and whether a dispatcher runs. The last two are in a repo that pins an area too, which does nothing to them. */
 const AS_ONE: [what: string, shards: number | undefined, areas: string[], routine: boolean, dispatcher: boolean][] = [
   ["a run of a repo with no test-shards", undefined, [], false, true],
   ["a run of some areas", 3, ["tests"], false, true],
@@ -25,14 +25,16 @@ const AS_ONE: [what: string, shards: number | undefined, areas: string[], routin
 ];
 
 for (const [what, shards, areas, routine, dispatcher] of AS_ONE) {
-  test(`${what} goes as one, and its tests get no TEST_SHARD, also when hive's own environment has one`, async (t) => {
+  test(`${what} goes as one, and its tests get no TEST_SHARD and no TEST_WITHOUT, also when hive's own environment has them`, async (t) => {
     setEnv(t, "TEST_SHARD", "9/9");
-    const home = dispatcher ? (await startDispatcher(t, SAYS_SHARD)).home : ownHome(t, SAYS_SHARD);
-    const { checkout } = repoWithFile(t, shards);
+    setEnv(t, "TEST_WITHOUT", "card watch");
+    const says = `${SAYS_SHARD}\n${SAYS_WITHOUT}`;
+    const home = dispatcher ? (await startDispatcher(t, says)).home : ownHome(t, says);
+    const { checkout } = repoWithFile(t, shards, routine || !dispatcher ? "this Mac" : undefined);
     if (routine) ofRoutine(home, checkout);
     const { status, stdout, stderr } = hiveTest(checkout, ...areas);
     assert.equal(status, 0, stdout + stderr);
-    assert.deepEqual(shardsIn(home), ["none"]);
+    assert.deepEqual([shardsIn(home), withoutIn(home)], [["none"], [`${areas.join(" ") || "all"}: none`]]);
     if (dispatcher) assert.deepEqual(statuses(home), ["passed"]);
     assert.deepEqual(uses().map((use) => "shard" in use), [false], "it is counted once, and not as a shard");
   });

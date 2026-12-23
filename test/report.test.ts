@@ -9,14 +9,14 @@ import { test } from "node:test";
 import { until } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
 
-// With NODE_TEST_CONTEXT, node takes what is run here for a test file of the run that it is in. CI sets TEST_SHARD, which would have run.sh run only some of the tests here, and TEST_TIMES, which would have it print more. Only the tests of the limit set TEST_TIMEOUT.
-const { NODE_TEST_CONTEXT: _, TEST_SHARD: __, TEST_TIMEOUT: ___, TEST_TIMES: ____, ...env } = process.env;
+// With NODE_TEST_CONTEXT, node takes what is run here for a test file of the run that it is in. CI sets TEST_SHARD, and hive's dispatcher that and TEST_WITHOUT, which would have run.sh run only some of the tests here, and CI sets TEST_TIMES, which would have it print more. Only the tests of the limit set TEST_TIMEOUT.
+const { NODE_TEST_CONTEXT: _, TEST_SHARD: __, TEST_TIMEOUT: ___, TEST_TIMES: ____, TEST_WITHOUT: _____, ...env } = process.env;
 
 /** The tests in each file of a folder where run.sh runs them. */
 const AREAS: Record<string, string[]> = { "test/one.test.ts": ["a", "b"], "test/two.test.ts": ["c"], "test/more/three.test.ts": ["d"], "test/more.test.ts": ["e"], "test/only/four.test.ts": ["f"] };
 
-/** Each row is the areas that run.sh is given, its TEST_SHARD, the tests that it then runs, and what it says when it runs none. The two shards of every file have each test once between them. */
-const RUN: [what: string, areas: string[], shard: string, ran: string[], says: string][] = [
+/** Each row is the areas that run.sh is given, its TEST_SHARD, the tests that it then runs, what it says when it refuses to run, and its TEST_WITHOUT, when it has one. The two shards of every file have each test once between them, and so do those of every file but the ones that are left out. */
+const RUN: [what: string, areas: string[], shard: string, ran: string[], says: string, without?: string][] = [
   ["the files of the areas it is given", ["one", "more/three"], "", ["a", "b", "d"], ""],
   ["every file in the folder of an area with no file of that name beside it", ["only"], "", ["f"], ""],
   ["every file in the folder of an area, and the file of that name beside it", ["more"], "", ["d", "e"], ""],
@@ -25,9 +25,16 @@ const RUN: [what: string, areas: string[], shard: string, ran: string[], says: s
   ["the first of two shards", [], "1/2", ["a", "b", "c", "e"], ""],
   ["the second of two shards", [], "2/2", ["d", "f"], ""],
   ["the first of two shards of the areas it is given", ["one", "more/three"], "1/2", ["d"], ""],
+  ["every file but that of an area that is left out", [], "", ["a", "b", "d", "e", "f"], "", "two"],
+  ["every file but those of a folder that is left out, and the file of that name beside it", [], "", ["a", "b", "c", "f"], "", "more"],
+  ["the files of an area but that of one inside it that is left out", ["more"], "", ["e"], "", "more/three"],
+  ["every file but those of two areas that are left out", [], "", ["c", "d", "e"], "", "one only"],
+  ["the first of two shards of every file but one that is left out", [], "1/2", ["e", "f"], "", "more/three"],
+  ["the second of two shards of every file but one that is left out", [], "2/2", ["a", "b", "c"], "", "more/three"],
+  ["no file of an area whose only one is left out, and pass", ["only"], "", [], "", "only/four"],
 ];
 
-for (const [what, areas, shard, ran, says] of RUN) {
+for (const [what, areas, shard, ran, says, without] of RUN) {
   test(`hive's own tests run ${what}, and report how many tests those have`, (t) => {
     const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
     t.after(() => rmSync(folder, { recursive: true }));
@@ -35,12 +42,12 @@ for (const [what, areas, shard, ran, says] of RUN) {
     for (const [file, names] of Object.entries(AREAS)) writeFileSync(path.join(folder, file), `import { test } from "node:test";\n${names.map((name) => `test("${name}", () => {});\n`).join("")}`);
     const report = path.join(folder, "report.txt");
     writeFileSync(report, "");
-    const { status, stdout, stderr } = spawnSync("sh", [path.join(import.meta.dirname, "run.sh"), ...areas], { cwd: folder, env: { ...env, TEST_SHARD: shard, HIVE_TESTS_REPORT: report }, encoding: "utf8" });
+    const { status, stdout, stderr } = spawnSync("sh", [path.join(import.meta.dirname, "run.sh"), ...areas], { cwd: folder, env: { ...env, TEST_SHARD: shard, TEST_WITHOUT: without, HIVE_TESTS_REPORT: report }, encoding: "utf8" });
     assert.deepEqual([status, stderr], [says === "" ? 0 : 1, says]);
     const lines = readFileSync(report, "utf8").split("\n");
     assert.deepEqual(lines.filter((line) => line.startsWith("passed ")).sort(), ran.map((name) => `passed ${name}`));
-    assert.deepEqual(lines.filter((line) => line.startsWith("total ")), ran.length === 0 ? [] : [`total ${ran.length}`]);
-    if (ran.length === 0) assert.equal(stdout, "");
+    assert.deepEqual(lines.filter((line) => line.startsWith("total ")), says !== "" ? [] : [`total ${ran.length}`]);
+    if (says !== "") assert.equal(stdout, "");
     else assert.match(stdout, new RegExp(`^ℹ tests ${ran.length}$`, "m"), "it prints them too");
   });
 }
