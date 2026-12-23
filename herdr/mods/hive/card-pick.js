@@ -4,13 +4,15 @@
 // It is kept only here, so it lasts while Herdr runs, also when a tile is made anew.
 // Herdr would keep it over a restart with setShared.
 //
-// It ends once the card is no longer under way. main.js has each new read of the cards
-// looked at for that, so it ends whichever view shows. A read that can't tell whether the
-// card is still there, as one that failed or one of another space or repo, leaves it.
+// It ends once a read in the Herdr space that it was picked in says that the card is no
+// longer under way. main.js has each new read of the cards looked at for that, so it ends
+// whichever view shows. A read of another space leaves it, also when it has the card as
+// Finished. So does one that can't tell whether the card is still there: one that failed,
+// one without the cards of its repo, and one that couldn't open its worktree.
 import { isUnderWay } from "./pipeline.js";
 import { seen } from "./seen.js";
 
-/** The picked card, or null: its `folder`, which no other card has, the id of the Herdr `space` that it was picked in, and the repo that it was last read in, as `repo`, or in a space with several repos by its name there, as `name`. */
+/** The picked card, or null: its `folder`, which no other card has, the id of the Herdr `space` that it was picked in, the main folder of its repo, as `repo`, or null when that isn't known, and the repo's `name` in a space with several repos, or null in one with one. The last two are as the card was last read. */
 let picked = null;
 /** What to call when the pick changes. */
 const listeners = new Set();
@@ -41,12 +43,17 @@ export function lookAtPick(at, cx) {
   else if (card !== undefined) picked = pickOf(card, at); // The space can have got a second repo meanwhile.
 }
 
-const pickOf = (card, at) => ({ folder: card.folder, space: at.space, repo: at.repo ?? null, name: card.repo ?? null });
+function pickOf({ folder, repo: name = null }, { space, repo, repos }) {
+  return { folder, space, repo: repo ?? repos?.find((one) => one.name === name)?.folder ?? null, name };
+}
 
-/** Whether the cards of the repo that the pick is of are among those that were read as `at`. In the same Herdr space, they can be those of another repo, or none, when hive can't use the space. */
-function hasReadOf({ repo, repos, unread }, { repo: its, name }) {
+/** Whether the read `at`, which hasn't the picked card, had its repo's cards and could open its worktree if that were there. In the same Herdr space, the cards can be those of another repo, or none, when hive can't use the space. */
+function hasReadOf({ repo, repos, unread, closed }, { folder, repo: its, name }) {
+  if (closed?.includes(folder)) return false;
   if (repo) return repo === its;
-  return Boolean(repos?.some((one) => one.name === name)) && !unread?.some((one) => one.name === name);
+  // By its main folder when the card had no name for it, since the space had one repo then.
+  const now = repos?.find((one) => (name === null ? one.folder === its : one.name === name));
+  return now !== undefined && !unread?.some((one) => one.name === now.name);
 }
 
 function change(pick, cx) {

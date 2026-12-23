@@ -10,8 +10,8 @@
 // that it is given as the space's own, so that one always comes last, also when
 // it is empty or there already. cards.ts works out how each card stands, with hive's own code, and reads
 // the version, and whether this computer's dispatcher and notifier run. Those
-// three are of no repo, so they are read also where the cards can't be. Each new read
-// is also what ends the pick of a card in hive-v3, as card-pick.js says.
+// three are of no repo, so they are read also where the cards can't be. A new read
+// is also what can end the pick of a card in hive-v3, as card-pick.js says.
 //
 // The layout hive has this mod fifteen times: for the word, the Agents section, which agents.js draws, the section of
 // Dependencies and Issues, which issues-section.js draws with the two lists of issues.js, the two parts of the Chat section, which chat.js draws, the Tests section,

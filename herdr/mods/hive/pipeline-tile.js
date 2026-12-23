@@ -14,7 +14,7 @@
 // tile goes to another only once neither the space nor a card has that one any more. While
 // that can't be told, as when hive can't tell the space or not all cards could be read, it stays.
 //
-// A click on a card picks it, which frames it in the accent. card-pick.js keeps the pick,
+// A click on a card picks it, which frames and tints it in the accent. card-pick.js keeps the pick,
 // for other tiles to read too.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
@@ -42,6 +42,8 @@ const LINE = 15;
 const LINES = 2;
 /** The size of a light. */
 const LIGHT = 7;
+/** How strong the tint of the picked card is, as the design has it. */
+const TINT = 0.13;
 
 /** The folder of the factory that shows, by the id of the Herdr space. */
 const kept = new Map();
@@ -139,13 +141,14 @@ function column(t, { step, cards, needs }, known, now, picked) {
       .children(cards.map((one) => card(t, one, now, one.folder === picked))));
 }
 
-/** A card: its light, which is hollow while it works, as in the design, and whose tooltip has the status, since a state is never told by its colour alone, and its title, then its name and how long it has stood so, and its text, if any. Its frame is in the accent when it is the picked one, and a click picks it. */
+/** A card: its light, which is hollow while it works, as in the design, and whose tooltip has the status, since a state is never told by its colour alone, and its title, then its name and how long it has stood so, and its text, if any. The picked one has its frame in the accent, and a faint tint of it behind its words, which takes no room. A click picks it. */
 function card(t, { id, name, title, folder, status, since, text }, now, isPicked) {
   const color = t[COLORS[status]];
   const needs = needsYou({ status });
   const light = div().id(`pipeline-light-${folder}`).flex_none().size(LIGHT).tooltip(status);
-  return v_flex().id(`pipeline-card-${folder}`).flex_none().w_full().gap(3).px(9).py(7).rounded(7).bg(t.chrome).border_1().border_color(isPicked ? t.accent : needs ? color : t.border)
+  return v_flex().id(`pipeline-card-${folder}`).relative().flex_none().w_full().gap(3).px(9).py(7).rounded(7).bg(t.chrome).border_1().border_color(isPicked ? t.accent : needs ? color : t.border)
     .cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_event, cx) => pickCard(folder, cx))
+    .when(isPicked, (el) => el.child(div().id(`pipeline-tint-${folder}`).absolute().top(0).left(0).size_full().rounded(6).bg(t.accent).opacity(TINT)))
     .child(h_flex().w_full().gap(6).items_start()
       .child(h_flex().flex_none().h(LINE).items_center()
         .child(status === "Working" ? light.border_1().border_color(color) : light.bg(color)))

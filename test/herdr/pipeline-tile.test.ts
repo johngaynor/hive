@@ -138,7 +138,14 @@ test("a card in the Pipeline tile has a light in its status's colour, which is h
 
 test("a click on a card in the Pipeline tile picks it and frames it in the accent, also one that needs you, and a click on another moves the pick there, which a tile made anew still has", async (t) => {
   const its = await pipeline(t, { repo: "/code/api", cards: [card("pick-works", "Working", 1), card("pick-asks", "Asking", 1)] }); // No other test has these cards, since the pick outlasts this one.
-  const edges = ({ ids }: Drawn) => ["pick-works", "pick-asks"].map((name) => ids.get(`pipeline-card-/code/${name}`).edge);
+  /** The colour of each card's frame. Only a card framed in the accent has a tint of it, as in the design, and that is behind its words and moves nothing. */
+  const edges = ({ ids }: Drawn) => ["pick-works", "pick-asks"].map((name) => {
+    const { edge, holds, kids } = ids.get(`pipeline-card-/code/${name}`);
+    const tint = ids.get(`pipeline-tint-/code/${name}`);
+    assert.equal(tint !== undefined, edge === "accent", name);
+    if (tint !== undefined) assert.deepEqual([kids[0] === tint, holds, tint.apartFromFlow, tint.whole, tint.fill, tint.alpha], [true, true, true, true, "accent", 0.13]);
+    return edge;
+  });
   const click = (name: string): number => {
     const cx = context();
     its.draw().ids.get(`pipeline-card-/code/${name}`).click({}, cx);

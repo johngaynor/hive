@@ -78,6 +78,25 @@ test("from the folder of a space with two repos, the panel has the cards of both
   for (const part of [`The space ${space} has more than one repo`, `\n  api → ${api}\n`, `\n  ${name} → ${own}\n`]) assert.ok(noRepo?.includes(part), `${part} is in ${noRepo}`);
 });
 
+for (const where of ["one repo", "a space with two repos"]) {
+  test(`in ${where}, the panel names the worktree of a card that can't be opened, and not one that is gone, since neither card is among the others`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const space = ownSpaceFolder(checkout);
+    if (where !== "one repo") linkSecondRepo(t, space, checkout);
+    const [open, shut, gone] = ["A card", "A shut card", "A gone card"].map((title) => cardAt(checkout, title, []).folder) as [string, string, string];
+    rmSync(gone, { recursive: true });
+    const undo = closed(shut);
+    try {
+      const { cards, closed, unread } = printed<ReturnType<typeof cardsOf>>(space);
+      assert.deepEqual([cards.map(({ folder }) => folder), closed, unread], [[open], [shut], []]);
+    } finally {
+      undo();
+    }
+    const again = cardsOf([space]);
+    assert.deepEqual([again.cards.map(({ folder }) => folder).sort(), again.closed], [[open, shut].sort(), []]);
+  });
+}
+
 /** Each row is what became of the .git of a worktree that a space links to, how, and what hive says that it leads to. */
 const REPLACED: [what: string, replace: (dotGit: string) => void, leads: RegExp][] = [
   ["was replaced", (dotGit) => writeFileSync(dotGit, "gitdir: /elsewhere\n"), /^hive runs no git in the worktree .*, since its \.git leads to "\/elsewhere", /],
