@@ -51,7 +51,6 @@
 0.6 test/herdr/balance-tile.test.ts
 0.4 test/herdr/bar.test.ts
 0.2 test/herdr/cells.test.ts
-0.1 test/herdr/chart.test.ts
 0.8 test/herdr/chats.test.ts
 2.5 test/herdr/closing.test.ts
 0.2 test/herdr/ended.test.ts

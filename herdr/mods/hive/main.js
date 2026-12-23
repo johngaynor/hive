@@ -12,7 +12,7 @@
 // the version, and whether this computer's dispatcher and notifier run. Those
 // three are of no repo, so they are read also where the cards can't be.
 //
-// The layout hive has this mod twenty times, and Herdr shows it once more as the settings dialog,
+// The layout hive has this mod nineteen times, and Herdr shows it once more as the settings dialog,
 // which settings.js draws, with the Linear team of each space, how hive's agents
 // are billed, and whether the keys for both are set: for the word, the Agents section, which agents.js draws, the section of
 // Dependencies and Issues, which issues-section.js draws with the two lists of issues.js, the two parts of the Chat section, which chat.js draws, the Tests section,
@@ -21,9 +21,9 @@
 // view, which all-spaces.js draws, the Routines tab, which
 // routineview.js draws, the Services tab, which
 // services-tab.js draws, the pixel hive, which
-// pixel.js draws, the Tests view, which runs.js draws, the Machines tab, which
+// pixel.js draws, the Machines tab, which
 // machines.js draws, the Rented tab, which rented.js draws, the Factories tab, which
-// factories.js draws, and the row of tabs and icons that switches between those ten and your terminals, which views.js draws.
+// factories.js draws, and the row of tabs and icons that switches between those nine and your terminals, which views.js draws.
 // The Dashboard, Space, Services and Rented have a word there, the All spaces view has nothing there, and the others an icon.
 // Under the sidebar and the body is the bar along the bottom, which bar.js draws, and which
 // the word's view also applies as Herdr starts, shown or hidden, as the settings chose.
@@ -44,7 +44,8 @@
 // tile Test runs, which runs-tile.js draws, `balance` is the tile Test balance, which
 // balance.js draws and reads for, `mac` is the tile This Mac, which mac-tile.js
 // draws and reads for, and `services-tile` is the tile Services, which
-// services-tile.js draws.
+// services-tile.js draws. The part `space-menu` is in no layout: Herdr shows it as a
+// dialog too, the menu of the space selector of the head row, which space-menu.js draws.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
@@ -65,7 +66,6 @@ import { NeedsSection } from "./needs.js";
 import { PixelHive, togglePixel } from "./pixel.js";
 import { RentedView } from "./rented.js";
 import { RoutinesView } from "./routineview.js";
-import { RunsView } from "./runs.js";
 import { RunsTile } from "./runs-tile.js";
 import { tell } from "./seen.js";
 import { ServicesSection } from "./services.js";
@@ -73,6 +73,7 @@ import { ServicesView } from "./services-tab.js";
 import { ServicesTile } from "./services-tile.js";
 import { Settings } from "./settings.js";
 import { SpaceView } from "./space.js";
+import { SpaceMenu } from "./space-menu.js";
 import { closeIdle } from "./tabs.js";
 import { TestsSection, machines, waiting } from "./tests.js";
 import { LIMITS_MS, UsageReads, tellUsage } from "./usage.js";
@@ -100,7 +101,6 @@ const SECTIONS = {
   routines: () => new RoutinesView(),
   "services-tab": (cx) => new ServicesView(cx),
   pixel: () => new PixelHive(),
-  runs: (cx) => new RunsView(cx),
   machines: (cx) => new MachinesView(cx),
   rented: (cx) => new RentedView(cx),
   factories: (cx) => new FactoriesView(cx),
@@ -113,6 +113,7 @@ const SECTIONS = {
   balance: (cx) => new BalanceTile(cx),
   mac: (cx) => new MacTile(cx),
   "services-tile": () => new ServicesTile(),
+  "space-menu": () => new SpaceMenu(),
 };
 
 /** The folders for cards.ts: those of the space's terminals, the nearest first, and then always the space's own, or "" when it has none, since cards.ts takes the last one for that. So the space's own can be there twice. */

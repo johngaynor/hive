@@ -281,7 +281,7 @@ Add the port when it isn't 4483, as in `100.101.102.103:5000`. Each machine runs
   - A name, such as `mac.local`, is judged by all the addresses that it leads to, and one that may not encrypt is enough for the warning.
   - When the name can't be looked up within 2 seconds, they say that hive can't tell whether the network encrypts, and go on too.
   - A worker warns once at each start, and not again for each run. It looks a name up again each time that it reaches the dispatcher, but doesn't judge it again. So when the name leads to another address later, on a network that may not encrypt, the worker uses that with no warning until its next start. An IP address in place of the name closes that gap.
-- **You can name the dispatcher's computer too,** so that `hive test`, the dispatcher's terminal, the report of a [routine](routines.md#routines), [the log](the-log.md#the-log), [`hive compute`](#what-the-tests-use), the watch and [the Herdr panel](your-cards-in-herdr.md#your-cards-in-herdr), with its Tests view, name every machine in one way. Put the name in the file `~/.hive/name` on that computer:
+- **You can name the dispatcher's computer too,** so that `hive test`, the dispatcher's terminal, the report of a [routine](routines.md#routines), [the log](the-log.md#the-log), [`hive compute`](#what-the-tests-use), the watch and [the Herdr panel](your-cards-in-herdr.md#your-cards-in-herdr) name every machine in one way. Put the name in the file `~/.hive/name` on that computer:
 
   ```sh
   echo john-ms-m5m > ~/.hive/name
@@ -436,8 +436,6 @@ could be, since you also pay for a VM while it starts and while its tests wait.
 - **Rent is the least it could be.** It is the price of Linux on AWS, which is `RENT` in [`src/runner/compute.ts`](../src/runner/compute.ts), for VMs that are never idle. You also pay for one while it starts and while its tests wait. A vCPU isn't as fast as a Mac's processor for everything either, so take it as a rough figure.
 
 Each run is a line in `~/.hive/compute.jsonl`, with its repo, its machine, how many seconds it took and how many of processor time. It also has how many whole seconds it waited, from when it was started until it had the machine that ran it to its end. That counts the time on a machine that couldn't, and the wait for [the dispatcher](#taking-turns-with-the-tests) to have its turn come. It is 0 with no dispatcher. It has whether the tests passed, how many ended when they [report it](#how-far-the-tests-are), and, when a step of a card ran them, the card's title, and its ID when it came from an issue. Lines from before hive kept these don't have them. A run of only [some areas](#the-tests) has their names as `areas`. Each shard of a run that went in shards has a line of its own, with which one it was as `shard`, such as `2/4`. A shard from before hive kept that has no such mark. The file stays on the computer that started the run, and only you can read it, as all in `~/.hive`.
-
-The **Tests** view [in Herdr](your-cards-in-herdr.md#your-cards-in-herdr) has the same by machine, for all the runs since the first one and for the last 24 hours, charts of when each machine ran them, and how the last runs went.
 
 ## What rented machines cost
 
