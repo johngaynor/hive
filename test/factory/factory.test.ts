@@ -1021,10 +1021,17 @@ for (const [what, file, from, to] of PASSED_OVER) {
 /** The git blob hash of each file that schemas/ofs-0.2.0 copies from OFS, as the card that brought it gives it. */
 const SCHEMA_FILES: Record<string, string> = {
   "automation.schema.json": "52f8317b3d11a7a363a64ff6919660713fadc676",
+  "benchmark-suite.schema.json": "c0adf76df419b8b68fd3dd658febd822d0be84df",
+  "benchmark-task.schema.json": "9ebf5aa1f9b876e2ccf333232cf9c2a9f51ae461",
   "common.schema.json": "206fb4ff231ff3441cbcbc8fcdd4477cffefb026",
+  "component-exports.schema.json": "ef3fa532b25256ccb268d01829e1dfcd791cae54",
   "factory.schema.json": "77bfb995401537c6120b498dfec5c2add2e1bcfe",
   "worker.schema.json": "e3a1e4e1bb1bbcac15f52502db9eebb889c1f6fa",
   "import.schema.json": "4608cead5576e46b53f787cf3782eb369db725dd",
+  "runner.schema.json": "8a5b44fab96c677214b74d780ee956dd7873a6a1",
+  "scorer.schema.json": "d52765d0e6fd81469f5cd558ddbdc242d4a2f677",
+  "settings.schema.json": "96d25c229968f6e4fd5e6864c95102a9151eb5db",
+  "webhook.schema.json": "720944cf7a8052655268e8b656731d4cab86d621",
   LICENSE: "a279af8db574102f4cf33648c1f8fa8095cf2fd7",
 };
 
