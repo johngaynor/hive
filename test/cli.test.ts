@@ -475,21 +475,31 @@ for (const [what, remotes, repos, through, refusal] of FOR_REPOS) {
   });
 }
 
-test("a card under way goes on with resume when its factory has come to be for another repo", (t) => {
-  const claude = fakeClaude(t, [answered("main", { status: "failed", handoff: "It can't be planned." }), asks]);
-  const { checkout } = clonedRepo(t);
-  git(checkout, "remote", "add", "upstream", "https://github.com/acme/api.git");
-  const factory = copyOfFactory(t);
-  isFor(factory, "acme/api");
-  assert.equal(hive(checkout, "run", factory, "A card").status, 1);
-  assert.equal(claude.calls().length, 1, "the card started");
+for (const required of [false, true]) {
+  test(`a card under way ${required ? "goes on with resume only once its factory can be used again, when a worker requires the repo that the factory is no longer for" : "goes on with resume when its factory has come to be for another repo"}`, (t) => {
+    const claude = fakeClaude(t, [answered("main", { status: "failed", handoff: "It can't be planned." }), asks]);
+    const { checkout } = clonedRepo(t);
+    git(checkout, "remote", "add", "upstream", "https://github.com/acme/api.git");
+    const factory = copyOfFactory(t);
+    isFor(factory, "acme/api");
+    if (required) swap(factory, "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nrequiredRepos: [{ owner: acme, name: api }]");
+    assert.equal(hive(checkout, "run", factory, "A card").status, 1);
+    assert.equal(claude.calls().length, 1, "the card started");
 
-  isFor(factory, "acme/web");
-  const { status, stdout, stderr } = hive(`${checkout}-worktrees/a-card`, "resume");
-  assert.equal(status, 0, stderr);
-  assert.match(stdout, /^Running plan/);
-  assert.equal(claude.calls().length, 2);
-});
+    isFor(factory, "acme/web");
+    const resume = () => hive(`${checkout}-worktrees/a-card`, "resume");
+    if (required) {
+      const refused = resume();
+      assert.deepEqual([refused.status, refused.stdout, refused.stderr], [1, "", `${factory} can't be used:\n- workers/reviewer: its requiredRepos has acme/api, which the factory's repositories doesn't have\n`]);
+      assert.equal(claude.calls().length, 1, "no session starts");
+      swap(factory, "workers/reviewer/worker.md", "name: api", "name: web");
+    }
+    const { status, stdout, stderr } = resume();
+    assert.equal(status, 0, stderr);
+    assert.match(stdout, /^Running plan/);
+    assert.equal(claude.calls().length, 2);
+  });
+}
 
 test("a card through a factory that imports stays with what that expanded to, says whose factory it is, and moving the import counts for the next card", (t) => {
   fakeClaude(t, [asks]);
