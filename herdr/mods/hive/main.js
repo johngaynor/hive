@@ -47,7 +47,7 @@
 // switch in its head row, which views.js draws as the rest of that row, shows the
 // view Compute in their place, with the parts `fleet`, `autoscaler` and
 // `scaling-trends`, which fleet-tile.js, autoscaler-tile.js and scaling-tile.js draw,
-// the last of which also reads for its own while Compute shows,
+// the last two of which also read for their own while Compute shows,
 // or the view Settings, with the part `settings-space`, which settings-space-tile.js draws,
 // and `settings`, the tiles Linear, Bottom bar, Claude and Notifications, which settings.js draws.
 // The part `space-menu` is in no layout: Herdr shows it as a dialog too, the menu of
@@ -125,7 +125,7 @@ const SECTIONS = {
   mac: (cx) => new MacTile(cx),
   "services-tile": () => new ServicesTile(),
   fleet: () => new FleetTile(),
-  autoscaler: () => new AutoscalerTile(),
+  autoscaler: (cx) => new AutoscalerTile(cx),
   "scaling-trends": (cx) => new ScalingTile(cx),
   "space-menu": () => new SpaceMenu(),
 };
