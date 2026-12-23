@@ -35,7 +35,7 @@ export class IssuesSection {
     /** Which list shows: the issues by how many steps they wait ("deps"), or by status ("issues"). */
     this.shows = "deps";
     this.issues = new Issues();
-    /** The id of the issue whose card the pointer is on in Dependencies, which lights it, its lines, the cards they join and those of its sub-issues, or null. */
+    /** The id of the issue whose card the pointer is on in Dependencies, which lights it, the cards that its lines join it to and those of its sub-issues, makes its lines thicker and fades the others, or null. */
     this.lit = null;
     if (checking()) return;
     cx.timer.every(ISSUES_MS, (cx) => this.issues.open(cx));
