@@ -33,7 +33,7 @@ Put your repo in [a space](docs/spaces.md#spaces), which names the factory that 
 hive run "Add a --json flag"
 ```
 
-To try another factory out, give its folder before the card, as in `hive run <folder> "Add a --json flag"`. The card then goes through that one, whichever the space names. The repo has to be in a space all the same.
+To try another factory out, give its folder before the card, as in `hive run <folder> "Add a --json flag"`. The card then goes through that one, whichever the space names. The repo must still be in a space.
 
 The card gets a worktree and a branch of its own, named after its first line.
 This one gets the folder `<repo>-worktrees/add-a-json-flag`, beside the repo, and the branch `card/add-a-json-flag`.
