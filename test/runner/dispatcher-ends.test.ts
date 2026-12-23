@@ -16,7 +16,7 @@ import { dispatch } from "../../src/runner/dispatcher.ts";
 import { DISPATCHING, HOST, asText, dispatcherFile } from "../../src/runner/reach.ts";
 import { git } from "../../src/git/git.ts";
 import { lock } from "../../src/lock.ts";
-import { HERE, LOST, NAMED, RUNS_HERE, WAITS, cardAt, didFor, didIn, dispatchHere, hiveTest, isGoing, letEnd, logOf, ownHome, repoWithFile, rowsIn, startDispatcher, startTest, startedBy, uses } from "../dispatching.ts";
+import { HERE, LOST, NAMED, PINNED_AREA, RUNS_HERE, WAITS, cardAt, didFor, didIn, dispatchHere, hiveTest, isGoing, letEnd, logOf, ownHome, pinnedRepo, pinsTo, repoWithFile, rowsIn, startDispatcher, startTest, startedBy, uses } from "../dispatching.ts";
 import type { Named } from "../dispatching.ts";
 import { clonedRepo, setEnv, until } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
@@ -186,14 +186,18 @@ for (const [when, begins, says, code] of RESETS) {
 
 const TOO_OLD = "The dispatcher runs an older hive, which can't run the tests by area. Start the dispatcher again, then run the tests again.\n";
 
-/** Each row is when the dispatcher is one that knows no areas, the requests whose answer says that it does, what hive test then says, and what it has asked for. */
-const OLDER: [when: string, knows: string[], says: string, asks: string[]][] = [
-  ["takes a run", [], TOO_OLD, ["POST /runs", "DELETE /runs/7"]],
-  ["is there after a newer one that took a run", ["POST"], `${WAITS}${LOST}${TOO_OLD}`, ["POST /runs", "GET /runs/7", "DELETE /runs/7"]],
+const TOO_OLD_TO_PIN = TOO_OLD.replace("by area", "on the machine that an area is pinned to");
+
+/** Each row is what the run is of, when the dispatcher is an older one, the headers by which each of its answers says what it knows, the requests whose answer says all that this hive needs, what hive test then says, and what it has asked for. A pinned run is of the one area that the repo's hive.yaml pins to mini. */
+const OLDER: [of: "areas" | "a pinned area", when: string, older: Record<string, string>, knows: string[], says: string, asks: string[]][] = [
+  ["areas", "takes a run", {}, [], TOO_OLD, ["POST /runs", "DELETE /runs/7"]],
+  ["areas", "is there after a newer one that took a run", {}, ["POST"], `${WAITS}${LOST}${TOO_OLD}`, ["POST /runs", "GET /runs/7", "DELETE /runs/7"]],
+  ["a pinned area", "takes a run", { "x-areas": "yes" }, [], `${pinsTo("mini")}${TOO_OLD_TO_PIN}`, ["POST /runs", "DELETE /runs/7"]],
+  ["a pinned area", "is there after a newer one that took a run", { "x-areas": "yes" }, ["POST"], `${pinsTo("mini")}${WAITS}${LOST}${TOO_OLD_TO_PIN}`, ["POST /runs", "GET /runs/7", "DELETE /runs/7"]],
 ];
 
-for (const [when, knows, says, asks] of OLDER) {
-  test(`hive test with areas cancels its run and says why when a dispatcher of an older hive ${when}`, async (t) => {
+for (const [of, when, older, knows, says, asks] of OLDER) {
+  test(`hive test with ${of} cancels its run and says why when a dispatcher of an older hive ${when}`, async (t) => {
     const asked: string[] = [];
     const sent = new Set<string | undefined>();
     const answers = (answer: ServerResponse, { method, url, headers }: IncomingMessage) => {
@@ -201,8 +205,8 @@ for (const [when, knows, says, asks] of OLDER) {
       sent.add(headers.authorization);
       answer.end();
     };
-    await standIn(t, asText({ waiting: true }), answers, ({ method }) => ({ "x-run": "7", ...(knows.includes(method!) ? { "x-areas": "yes" } : {}) }));
-    const { said, ended } = startTest(t, undefined, "tests", "step");
+    await standIn(t, asText({ waiting: true }), answers, ({ method }) => ({ "x-run": "7", ...older, ...(knows.includes(method!) ? { "x-areas": "yes", "x-pinned": "yes" } : {}) }));
+    const { said, ended } = of === "areas" ? startTest(t, undefined, "tests", "step") : startTest(t, pinnedRepo(t, "mini").checkout, PINNED_AREA);
     assert.equal(await ended, 1);
     assert.deepEqual([said(), asked], [says, asks]);
     assert.deepEqual([...sent], ["Bearer a token"], "the only token that an older dispatcher has");
@@ -248,22 +252,29 @@ test("a run of all the tests goes as the shards that test-shards says, and no mo
   assert.deepEqual(shards.sort(), ["1/2", "2/2"]);
 });
 
-/** Each row is why hive test can't split the tests into shards, the repo's hive.yaml, how the dispatcher's machines stand, and what hive test prints of the control characters in it. */
-const CANT_SPLIT: [why: string, file: string, state: typeof TWO_FREE, says: RegExp][] = [
+/** Each row is why hive test can't split the tests into shards, or tell whether the one area that it runs is pinned, the repo's hive.yaml, how the dispatcher's machines stand, what hive test prints of the control characters in it, and that area. */
+const CANT_TELL: [why: string, file: string, state: typeof TWO_FREE, says: RegExp, ...area: string[]][] = [
+  ["a hive.yaml with a key that hive doesn't know, for a run of one area", '"a\\e[2Kb": 1\ntest-on: {tests: mini}\n', TWO_FREE, /^The tests run with no area pinned, since hive can't tell which are: .*\n- hive doesn't know the key a␛\[2Kb$/m, "tests"],
   ["a hive.yaml with a key that hive doesn't know", '"a\\e[2Kb": 1\n', TWO_FREE, /^The tests run as one, since hive can't tell whether to run them in shards: .*\n- hive doesn't know the key a␛\[2Kb$/m],
   ["a dispatcher whose answer isn't JSON", "test-shards: 2\n", (answer) => answer.writeHead(200).end("\u001b[2Kb"), /^The tests run as one, since the dispatcher can't say which machines are free: .*␛\[2Kb/m],
 ];
 
-for (const [why, file, state, says] of CANT_SPLIT) {
-  test(`why the tests run as one can't act on the terminal, with ${why}`, async (t) => {
-    await standIn(t, `${asText({ running: true })}${asText({ code: 0 })}`, (answer) => answer.end(), () => ({ "x-run": "7" }), state);
+for (const [why, file, state, says, ...area] of CANT_TELL) {
+  test(`why the tests run as one and with nothing pinned can't act on the terminal, with ${why}`, async (t) => {
+    const asked: URLSearchParams[] = [];
+    const answers = (answer: ServerResponse, { method, url }: IncomingMessage) => {
+      if (method === "POST") asked.push(new URL(url!, "http://dispatcher").searchParams);
+      answer.end();
+    };
+    await standIn(t, `${asText({ running: true })}${asText({ code: 0 })}`, answers, () => ({ "x-run": "7", "x-areas": "yes" }), state);
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("justfile");
     commitToOrigin("hive.yaml", file);
     git(checkout, "pull", "--quiet");
-    const { said, ended } = startTest(t, checkout);
+    const { said, ended } = startTest(t, checkout, ...area);
     assert.equal(await ended, 0, said());
     assert.match(said(), says);
+    assert.deepEqual(asked.map((query) => [query.get("shard"), query.get("pinned")]), [[null, null]]);
     assert.doesNotMatch(said(), /[^\P{Cc}\n\t]/u, "no control character is left but line breaks and tabs");
   });
 }
