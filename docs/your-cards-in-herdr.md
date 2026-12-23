@@ -41,6 +41,14 @@ Fleet goes by what the tile Test runs reads every 2 seconds, also while Compute 
 - **Whether a dispatcher runs:** a green light with `Running`, or a hollow grey one with `Not running`. When one runs but can't answer, it is a red one with `Unknown`, which says why when you hover it.
 - **What the rented machines cost together for an hour,** such as `$1.36 an hour now`, by the prices of those that are connected. It is a dash when no dispatcher runs, when it can't answer, and when it is of an older hive, which doesn't say.
 
+Under that, the section **Level** has a row for each level, Off, Low, Moderate, Aggressive and Max, with what [each level does](rented-machines.md#let-hive-rent-by-itself):
+
+- **Rents a machine for** says which runs a machine is rented for, such as `each run that waits 5 min, or at once when 5 wait`. Pointing at it shows the whole of it when it is cut short.
+- **Most** is how many machines are rented at most.
+- **Idle for** is how long a machine has no run before it is given back, such as `10 min`, `at once` or `never`.
+
+The row of the level that holds is filled, and none is when the level can't be read. The rows show with no dispatcher too.
+
 Under that, **Now** says how things stand, with how long ago the tile last read at its right, such as `looked 6s ago`. That goes on between two reads. It has three cells:
 
 - **`runs wait`** is how many runs wait for a machine, which is also `in the queue` in Overview's Test runs tile.

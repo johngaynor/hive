@@ -1,14 +1,16 @@
 // The tile Autoscaler of the layout hive-v3, at the top right of its view Compute.
 // Its head row has the level at which the dispatcher rents machines by itself, with
 // until when it holds, whether a dispatcher runs, and what the rented machines cost
-// together for an hour. Under it, Now has how many runs wait, how many of the rented
-// machines have a run and are idle, and why a rent was refused. At the bottom is a
-// list of what the scaler did, and why.
+// together for an hour. Under it, the section Level has a row for each level with
+// what it does, and that of the level that holds is marked. Under that, Now has how
+// many runs wait, how many of the rented machines have a run and are idle, and why a
+// rent was refused. At the bottom is a list of what the scaler did, and why.
 //
 // autoscaler.ts reads that from the level's file, the dispatcher and scaler.jsonl,
-// and never asks AWS. The tile reads as Compute comes on and then every 15 seconds,
-// only while Compute shows and the window can be seen. Between two reads it is drawn
-// again every 2 seconds, since Now says how long ago it last read.
+// and never asks AWS. It also puts what each level does in words. The tile reads as
+// Compute comes on and then every 15 seconds, only while Compute shows and the
+// window can be seen. Between two reads it is drawn again every 2 seconds, since
+// Now says how long ago it last read.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, window } from "herdr";
@@ -91,7 +93,7 @@ function tile(t, data, ago) {
   const why = (problem) => div().flex_none().w_full().text_color(t.ansi1).child(problem);
   if (data === null) return box.child(title).child("Looking…");
   if (data.problem !== undefined) return box.child(title).child(why(data.problem));
-  const { level, dispatcher, did } = data;
+  const { levels, level, dispatcher, did } = data;
   return box
     .child(h_flex().id("autoscaler-head").flex_none().w_full().gap(12).items_center()
       .child(title)
@@ -104,6 +106,9 @@ function tile(t, data, ago) {
     // In a low window this scrolls, since the list keeps its least height.
     .child(v_flex().id("autoscaler-body").flex_1().min_h(0).w_full().gap(8).overflow_y_scrollbar()
       .when(level.level === null, (el) => el.child(why(level.problem)))
+      .child(heading(t, "Level"))
+      .child(columns("Level", "Rents a machine for", "Most", "Idle for").h(16).text_size(10).text_color(t.dim))
+      .child(v_flex().flex_none().w_full().gap(1).children(levels.map((row) => levelRow(t, row, row.level === level.level))))
       .children(standsNow(t, dispatcher, ago))
       .child(v_flex().id("autoscaler-did").flex_1().min_h(LEAST).w_full().gap(4)
         .child(h_flex().flex_none().w_full().gap(8).items_center()
@@ -162,14 +167,37 @@ function row(t, { time, did, what, why }, i) {
     .child(div().id(`autoscaler-did-why-${i}`).flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).tooltip(why).child(why.replace(/\s+/g, " ")));
 }
 
+/** The name of a section, with a thin line after it to the tile's edge. */
+const heading = (t, name) => h_flex().flex_none().w_full().gap(8).items_center().text_size(10).text_color(t.dim).child(name).child(div().flex_1().h(1).bg(t.border));
+
+/** A row of the table of the levels, or its heads, with what goes in each of its four columns. */
+const columns = (level, rents, most, idle) => h_flex().flex_none().w_full().px(9).gap(10).items_center()
+  .child(div().flex_none().w(74).child(level))
+  .child(div().flex_1().min_w(0).child(rents))
+  .child(h_flex().flex_none().w(26).justify_end().child(most))
+  .child(h_flex().flex_none().w(50).justify_end().child(idle));
+
+/** What a level does, as autoscaler.ts puts it. That of the level that holds is filled, as a pill of agents.js is. */
+function levelRow(t, { level, rents, most, idle }, marked) {
+  const color = (usual) => (marked ? t.background : usual);
+  const small = (usual, text) => div().text_size(11).text_color(color(usual)).child(text);
+  return columns(
+    div().font_semibold().text_color(color(t.foreground)).child(capital(level)),
+    small(t.muted, rents).id(`autoscaler-rents-${level}`).truncate().tooltip(rents),
+    small(t.foreground, most).font_family(MONO),
+    small(t.muted, idle).font_family(MONO),
+  ).id(`autoscaler-level-${level}`).h(30).rounded(6).when(marked, (el) => el.bg(t.foreground));
+}
+
+const capital = (level) => `${level[0].toUpperCase()}${level.slice(1)}`;
+
 const figure = (size, color, text) => div().flex_none().font_family(MONO).text_size(size).line_height(1).font_semibold().text_color(color).child(text);
 const words = (t, text) => div().flex_none().text_size(11).text_color(t.muted).child(text);
 
 /** The level in large letters, and until when it holds, as only the time, which is the last word of the moment. The tooltip has the day too. A level that can't be read is a dash. */
 function holds(t, { level, until }) {
-  const name = level === null ? "–" : `${level[0].toUpperCase()}${level.slice(1)}`;
   return h_flex().flex_none().gap(6).items_baseline()
-    .child(figure(18, t.accent, name).id("autoscaler-level"))
+    .child(figure(18, t.accent, level === null ? "–" : capital(level)).id("autoscaler-level"))
     .when(level !== null, (el) => el.child(until === null
       ? words(t, "from now on")
       : words(t, `until ${until.split(" ").at(-1)}`).id("autoscaler-until").tooltip(`until ${until}`)));
@@ -189,6 +217,14 @@ function state(t, { state, problem }) {
     .child(word);
 }
 
+/** The rows of the levels in the samples, as autoscaler.ts prints them. */
+const ROWS = [
+  { level: "off", rents: "nothing", most: "0", idle: "at once" },
+  { level: "low", rents: "each run that waits 10 min", most: "5", idle: "3 min" },
+  { level: "moderate", rents: "each run that waits 5 min, or at once when 5 wait", most: "8", idle: "10 min" },
+  { level: "aggressive", rents: "each waiting run, plus 1 spare", most: "32", idle: "10 min" },
+  { level: "max", rents: "nothing: all at once, for a set time", most: "32", idle: "never" },
+];
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, a level with no end and one for a while, no dispatcher, one of an older hive, one that can't answer, a level that can't be read, a rent that was refused, and a script that failed. The list has a line of each kind, none, 200, or why it can't be read. */
 const MODERATE = { level: "moderate", until: null };
 const RUNNING = { state: "running", hour: 1.36, waiting: 9, busy: 5, idle: 1, why: null };
@@ -214,5 +250,5 @@ const SAMPLES = [
 ];
 
 export function samples(t) {
-  return SAMPLES.map((data, i) => div().id(`autoscaler-tile-sample-${i}`).w(600).h(360).flex_none().child(tile(t, data, "6s ago")));
+  return SAMPLES.map((data, i) => div().id(`autoscaler-tile-sample-${i}`).w(600).h(480).flex_none().child(tile(t, data && { levels: ROWS, ...data }, "6s ago")));
 }
