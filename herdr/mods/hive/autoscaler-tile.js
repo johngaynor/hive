@@ -103,7 +103,7 @@ function tile(t, data, ago) {
 /** The section Now: its head, its cells, and why a rent was refused when the dispatcher gives a reason. */
 function standsNow(t, { waiting, busy, idle, why }, ago) {
   return [
-    h_flex().id("autoscaler-now").flex_none().w_full().gap(8).items_center().text_size(10)
+    h_flex().id("autoscaler-now").flex_none().w_full().gap(8).items_center().text_size(10).text_color(t.dim)
       .child("Now")
       .child(div().flex_1().h(1).bg(t.border))
       .child(`looked ${ago}`),
@@ -125,11 +125,12 @@ function cell(t, color, count, says) {
 /** Why a rent was refused, on one line, though AWS's words can have several. The tooltip has them as they are. */
 function refused(t, why) {
   return h_flex().id("autoscaler-refused").relative().flex_none().w_full().gap(8).px(9).py(5).items_center().text_size(11)
-    // The edge is apart from the text, since only it is thinned, as the design has it.
+    // The tint and the edge are apart from the text, since only they are thinned, each as the design has it.
+    .child(div().id("autoscaler-refused-tint").absolute().top(0).left(0).size_full().rounded(6).bg(t.ansi1).opacity(0.05))
     .child(div().id("autoscaler-refused-edge").absolute().top(0).left(0).size_full().rounded(6).border_1().border_color(t.ansi1).opacity(0.4))
     .child(div().flex_none().size(8).child(diamond(t)))
     .child(div().flex_none().font_semibold().text_color(t.ansi1).child("Rent refused"))
-    .child(div().id("autoscaler-refused-why").flex_1().min_w(0).truncate().tooltip(why).child(why.replace(/\s+/g, " ")));
+    .child(div().id("autoscaler-refused-why").flex_1().min_w(0).truncate().text_color(t.foreground).tooltip(why).child(why.replace(/\s+/g, " ")));
 }
 
 const figure = (size, color, text) => div().flex_none().font_family(MONO).text_size(size).line_height(1).font_semibold().text_color(color).child(text);

@@ -24,11 +24,11 @@ const worker = (name: string, price?: number): WorkerState => ({ name, state: "i
 /** What a dispatcher answers that has a machine of its own, one with no price, and one with each of `prices`. */
 const having = (...prices: number[]) => ({ workers: [worker(OWN), worker("mini-1"), ...prices.map((price, i) => worker(`rent-${i + 1}`, price))], waiting: [], rentedCost: { today: 4.2, week: 11.05 } });
 const { rentedCost: _, ...OLDER } = having(0.5);
-/** Of the four rented machines, two are busy, one is idle and one can't be reached. The other busy one isn't rented. */
+/** Of the five rented machines, two are busy, one of them switched off meanwhile, one is idle, one can't be reached and one is switched off. The other busy one isn't rented. */
 const MIXED = {
   ...having(),
   waiting: ["/code/export", "/code/totals", "/code/login"],
-  workers: [worker(OWN), worker("mini-1"), { ...worker("mini-2"), state: "busy" }, worker("rent-1", 0.5), { ...worker("rent-2", 0.5), state: "busy" }, { ...worker("rent-3", 0.5), state: "busy" }, { ...worker("rent-4", 0.5), state: "unreachable", why: "It has gone." }],
+  workers: [worker(OWN), worker("mini-1"), { ...worker("mini-2"), state: "busy" }, worker("rent-1", 0.5), { ...worker("rent-2", 0.5), state: "busy" }, { ...worker("rent-3", 0.5), state: "busy", isOff: true }, { ...worker("rent-4", 0.5), state: "unreachable", why: "It has gone." }, { ...worker("rent-5", 0.5), state: "off", isOff: true }],
 };
 const REFUSED = "No machine was rented as rent-5. AWS said:\n  hive-rent-arm64: You have requested more vCPU capacity than your current limit";
 /** What autoscaler.ts prints of a dispatcher that runs, with no run that waits and no rented machine but for what `more` has. */
@@ -39,7 +39,7 @@ const ANSWERED_500 = "The dispatcher didn't say how its machines stand. It answe
 /** Each row is the file with the level, or null for none, what the dispatcher answers, or 500 for an error, or null when none runs, and what autoscaler.ts prints, with ~ for the test's home folder. */
 const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | null, prints: object][] = [
   ["a level with no end, and the sum of the prices", "moderate\n", having(0.5, 0.25), { level: { level: "moderate", until: null }, dispatcher: running(0.75, { idle: 2 }) }],
-  ["how many runs wait, and how many of the rented machines alone have a run and are idle", "low\n", MIXED, { level: { level: "low", until: null }, dispatcher: running(2, { waiting: 3, busy: 2, idle: 1 }) }],
+  ["how many runs wait, and how many of the rented machines alone have a run and are idle", "low\n", MIXED, { level: { level: "low", until: null }, dispatcher: running(2.5, { waiting: 3, busy: 2, idle: 1 }) }],
   ["why a rent was refused", "low\n", { ...having(0.5), renting: { rented: 1, why: REFUSED } }, { level: { level: "low", until: null }, dispatcher: running(0.5, { idle: 1, why: REFUSED }) }],
   ["until when a level for a while holds", "low 2099-12-22T10:32:00.000Z\noff\n", having(), { level: { level: "low", until: "22 Dec 16:02" }, dispatcher: running(0) }],
   ["the last level once the one for a while is over", "low 2020-12-22T10:32:00.000Z\nmoderate\n", having(), { level: { level: "moderate", until: null }, dispatcher: running(0) }],
@@ -104,7 +104,7 @@ const HOLDS: Text[] = [["Moderate", "accent"], ["from now on", "muted"]];
 const RUNNING: Text = ["Running", "ansi2"];
 const costs = (sum: string): Text[] => [[sum, "foreground"], ["an hour now", "muted"]];
 /** The section Now, with the figures of its three cells, just after a read. */
-const now = (waiting: string, busy: string, idle: string): Text[] => [["Now", "muted"], ["looked 0s ago", "muted"], [waiting, "blocked"], ["runs wait", "muted"], [busy, "accent"], ["with a run", "muted"], [idle, "foreground"], ["idle", "muted"]];
+const now = (waiting: string, busy: string, idle: string): Text[] => [["Now", "dim"], ["looked 0s ago", "dim"], [waiting, "blocked"], ["runs wait", "muted"], [busy, "accent"], ["with a run", "muted"], [idle, "foreground"], ["idle", "muted"]];
 const START = 1_000_000_000_000;
 /** How the light is drawn: its fill, the colour of its border, and that of the diamond in it, each null for none. */
 type Light = [fill: string | null, edge: string | null, diamond: string | null];
@@ -194,9 +194,16 @@ test("the Autoscaler tile says how long ago it last read, which goes on between 
   }
   world.layout = v3("compute");
   assert.equal(drawnAt(16_000), 1);
+  for (const dispatcher of [{ state: "off" }, { state: "unknown", problem: ANSWERED_500 }]) {
+    timers[0]!.tick(context());
+    await answer(says({ level: MODERATE, dispatcher }));
+    assert.deepEqual(looked(), ["looked 0s ago"]);
+    assert.equal(drawnAt(Date.now() - START + 4000), 1, `it goes on too when the dispatcher is ${dispatcher.state}`);
+    assert.deepEqual(looked(), ["looked 4s ago"]);
+  }
   timers[0]!.tick(context());
   await answer({ code: 1, stdout: "", stderr: "" });
-  assert.equal(drawnAt(18_000), 0, "it couldn't read, so it says no time");
+  assert.equal(drawnAt(26_000), 0, "it couldn't read, so it says no time");
 });
 
 test("the Autoscaler tile says in red why a rent was refused, cut short, with the whole of it in the tooltip, only while there is a reason", async () => {
@@ -204,8 +211,9 @@ test("the Autoscaler tile says in red why a rent was refused, cut short, with th
   see();
   await answer(says({ level: MODERATE, dispatcher: running(0.5, { idle: 1, why: REFUSED }) }));
   const { texts, ids } = see();
-  assert.deepEqual(texts.slice(-3).map(({ text, color }) => [text, color]), [["idle", "muted"], ["Rent refused", "ansi1"], [REFUSED.replace("\n  ", " "), "muted"]], "under the cells, on one line");
+  assert.deepEqual(texts.slice(-3).map(({ text, color }) => [text, color]), [["idle", "muted"], ["Rent refused", "ansi1"], [REFUSED.replace("\n  ", " "), "foreground"]], "under the cells, on one line");
   assert.equal(ids.get("autoscaler-refused-edge").edge, "ansi1");
+  assert.deepEqual([ids.get("autoscaler-refused-tint")?.fill, ids.get("autoscaler-refused-tint")?.alpha], ["ansi1", 0.05]);
   const why = ids.get("autoscaler-refused-why");
   assert.deepEqual([why.cut, why.tip], [true, REFUSED]);
   timers[0]!.tick(context());
