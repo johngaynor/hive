@@ -934,6 +934,10 @@ const GUARDED: [command: string, says: string][] = [
   ["git grep -f -- -f../outside.txt", "refused"],
   ["cd .. && git grep -f outside.txt", "refused"],
   ["git grep -e -f../foo", "nothing"],
+  ["git grep --no-index -h . -- ../outside.txt", "refused"],
+  ["git grep --no-ind -h . -- ../outside.txt", "refused"],
+  ["cd .. && git grep --no-index -h . -- outside.txt", "refused"],
+  ["git grep -e --no-index", "nothing"],
   ["git blame --contents package.json README.md", "nothing"],
   ["git blame --contents - README.md <<'EOF'\nfoo\nEOF", "nothing"],
   // An option of git log that blame takes, whose value is the next word, whatever that is.
@@ -1084,7 +1088,7 @@ const GUARDED: [command: string, says: string][] = [
   ["xargs nice <<< '-n 5 git grep -f ../outside.txt'", "refused"],
   ["if true; then parallel nice <<< '-n 5 git grep -f ../outside.txt'; fi", "refused"],
   ["xargs echo <<< 'a digit'", "nothing"],
-  [". /dev/stdin <<< cd; git grep --no-index -f .netrc x", "refused"],
+  [". /dev/stdin <<< cd; git grep -f .netrc x", "refused"],
   ["source /dev/stdin <<< 'cd ..'; git grep -f outside.txt", "refused"],
   ["if true; then . /dev/stdin <<< 'cd ..'; fi; git diff outside.txt README.md", "refused"],
   // The target of a redirection is no word of the command, whatever it is called.
@@ -2100,6 +2104,7 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   assert.ok((await guardWhy(args, folder, { command: "hive test watch/*" })).includes(`: ${TEST_FORM}; `), "a name with a * is refused with the forms that are taken");
   for (const command of OTHER_REPO) assert.match(await guardWhy(args, folder, { command }), /could pick another repo/, `${command} is refused with why`);
   assert.match(await guardWhy(args, folder, { command: "git commit -F ../outside.txt" }), /`-m/, "a refusal says what to use instead");
+  assert.match(await guardWhy(args, folder, { command: "git grep --no-index -h . -- ../outside.txt" }), /plain `git grep`.*`grep -r`/, "git grep --no-index is refused with what to search with instead");
   assert.match(await guardWhy(args, folder, { command: "git hash-object --stdin-paths" }), /name them as words, as in `git hash-object src\/a\.ts`/, "and so does that of --stdin-paths");
   for (const command of ["git blame --contents ../outside.txt README.md", "git grep -f ../outside.txt", "git hash-object ../outside.txt"]) assert.match(await guardWhy(args, folder, { command }), /only a file in the card's folder/, `${command} is refused with which files git may read`);
   for (const command of ["! git fetch origin", "! hive test", "! gh pr view 1", 'until git grep -q -e "$X"; do git status; done']) assert.match(await guardWhy(args, folder, { command }), /^Run this on its own/, `${command} is refused as a command to run on its own`);
