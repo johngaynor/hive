@@ -28,9 +28,9 @@
 // look can. In its middle are four counts: how many cards need you, as the tile Needs you has
 // it, how many are working, how many machines run tests out of those that can, as the tile
 // Test runs has it, with how many runs wait, and how much of the weekly limit is used, as the
-// bar's Usage widget has it. They are from what those parts read and share, so nothing is read
-// for them here. One that isn't known is a dash. When the row doesn't fit, the counts are cut
-// off from the right end, and the rest keeps its room.
+// bar's Usage widget has it at Regular. They are from what those parts read and share, so
+// nothing is read for them here. One that isn't known is a dash. When the row doesn't fit, the
+// counts are cut off from the right end, and the rest keeps its room.
 import { div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { layout, run } from "herdr";
@@ -98,7 +98,7 @@ export function samples(t) {
 /**
  * The counts of the head row of hive-v3, in their order, each with its id, its figure and that one's colour, and its words.
  * `at` is what the panel last read and `answers` what was answered, as seen.js has them, `rows` the machines and `waits` how
- * many runs wait, as tests.js shares them, and `account` the account that the Usage widget shows, undefined before the first read.
+ * many runs wait, as tests.js shares them, and `account` the account that the Usage widget shows at Regular, undefined before the first read.
  */
 function countsOf(t, { at, answers, rows, waits, account }) {
   const needs = needsOf(at, answers);
