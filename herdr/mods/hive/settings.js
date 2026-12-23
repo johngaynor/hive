@@ -1146,7 +1146,10 @@ const section = (t, box, title, body) => box.gap(APART)
 /** What is under the title of the section `name`. Whoever draws it says how high it is. */
 const sectionBody = (name) => v_flex().id(`settings-${name}-body`).w_full().gap(8).overflow_y_scrollbar();
 
-/** What the Bottom bar section holds: the choice of the bar's size, in a box, then the switch of the bar, and below it one for each of its widgets, with what it shows, in another, as the design has them, and under that how many of the widgets show. `bar` has whether the bar is on, the names of the widgets switched off, and its size. The size and the widgets' switches are dimmed while the bar is off. */
+/** The least room that the words of the bar's Size have. Where the two sizes don't fit beside that, they go under the words. With no least width, the words would be squeezed to a sliver before that. */
+const SIZE_WORDS = 120;
+
+/** What the Bottom bar section holds:the choice of the bar's size, in a box, then the switch of the bar, and below it one for each of its widgets, with what it shows, in another, as the design has them, and under that how many of the widgets show. `bar` has whether the bar is on, the names of the widgets switched off, and its size. The size and the widgets' switches are dimmed while the bar is off. */
 function barPart(t, bar, switchBar, sizeBar, switchWidget) {
   const names = Object.keys(WIDGETS);
   const shown = names.filter((name) => !bar.off.includes(name)).length;
@@ -1159,7 +1162,7 @@ function barPart(t, bar, switchBar, sizeBar, switchWidget) {
   return [
     div().text_color(t.muted).child("A bar along the bottom of the window, on this computer, in every space. It changes at once."),
     h_flex().flex_none().flex_wrap().gap(16).px(16).py(14).items_center().rounded(12).bg(t.chrome).border_1().border_color(t.border)
-      .child(v_flex().flex_1().min_w(0)
+      .child(v_flex().flex_1().min_w(SIZE_WORDS)
         .child(div().font_semibold().text_color(t.foreground).child("Size"))
         .child(div().text_size(12).text_color(t.muted).child("Thin has room for one line. Regular has room for two, and for charts.")))
       .child(h_flex().id("settings-bar-size").max_w_full().p(3).rounded(10).bg(t.background).border_1().border_color(t.border).opacity(bar.on ? 1 : 0.5)

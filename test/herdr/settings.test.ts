@@ -1015,7 +1015,7 @@ for (const [what, kept, widget, dimmed, sets, before, after, on] of WIDGET_CLICK
   });
 }
 
-test("in a column about 220 pixels wide, as in a window 1512 wide, no row of the settings needs more room than it has", async () => {
+test("in a narrow column, a new API key's name has its own line, the Billing and Telegram buttons wrap, and the bar's two sizes shrink or go under their words, which keep room to be read", async () => {
   const { settings } = await open();
   const { ids } = read(settings.draw(THEME));
   /** The element that has the one with this id right in it. */
@@ -1032,6 +1032,10 @@ test("in a column about 220 pixels wide, as in a window 1512 wide, no row of the
     const { wide, leastWide, ...box } = ids.get(`settings-bar-${size}`);
     assert.deepEqual([wide, leastWide, "fixed" in box], [96, 0, false], size);
   }
+  // The row wraps once its words at their least width, the gap and both sizes don't fit. It has about 220 pixels in a window 1920 wide, and about 159 in one 1512 wide.
+  const sizes = rowOf("settings-bar-size");
+  const [words] = sizes.kids;
+  assert.deepEqual([sizes.wraps, words.grows, words.leastWide], [true, true, 120], "the words of Size aren't squeezed to a sliver beside the sizes");
   for (const id of ["settings-billing-api", "settings-notifier-test"]) assert.equal(rowOf(id).wraps, true, `the buttons beside ${id} wrap`);
 });
 
