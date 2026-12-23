@@ -24,6 +24,34 @@ factory.yaml: its schemaVersion is "0.1", and hive reads only "0.2.0", so change
 
 hive reads no older version beside it. A factory of 0.1 needs only that first line changed, unless it has keys that 0.2.0 doesn't, which the schema then names.
 
+## The foreman
+
+A worker of a factory is a folder in `workers/` with a `worker.md`, whose settings can give it a role, as `workerRole`. One with no `workerRole` is `custom`. The one that drives the blueprint is the `foreman`:
+
+```markdown
+---
+description: Takes a card from its plan to its pull request.
+workerRole: foreman
+---
+You take one card from its title to its pull request.
+```
+
+The spec has two rules on it, which its schemas don't check, in `SPEC.md` §5.2 and §5.3 at the commit [named above](#the-schemas). hive refuses a factory, or a routine, that breaks one:
+
+- "A Factory MUST have at least one effective worker and exactly **one** effective foreman, after resolving any shared components. Without shared components, a local worker MUST declare `workerRole: foreman`."
+- "**Root scope:** The effective root scope's `worker` MUST resolve to the `foreman` worker."
+
+| When | Problem |
+| -- | -- |
+| No worker has `workerRole: foreman` | `factory.yaml: no worker is the foreman, and one has to have workerRole: foreman` |
+| More than one has it, also one that does no step | `factory.yaml: it has 2 foremen, foreman and lead, and can have only one`, with how many there are and their names |
+| The blueprint's `worker` isn't the foreman | `factory.yaml blueprint: its worker judge isn't the foreman, which is lead` |
+
+- **Only one of the three is given at a time,** the first that holds.
+- **They hold for what a factory [expands to](#the-expanded-factory),** so the foreman can come from an import.
+- **An import isn't checked for them by itself,** since the factory that takes its workers can have a foreman of its own. So an import can have no foreman, or two. It is checked once it is a card's own factory, or a routine.
+- **hive does nothing else by this role.** The main agent is the blueprint's `worker`, which is now always the foreman too.
+
 ## Steps inside a step
 
 A step of a factory has either a `prompt`, which an agent does, or steps of its own inside it, with a `start` and `stages` as the `blueprint` has them. Those can have steps inside them in turn, at any depth. Here `ship` has `build` and `check` inside it:
@@ -427,7 +455,7 @@ blueprint:
 - **`base/default`** is the import's alias, and the name of a blueprint that its import file selects.
 - **A blueprint goes by the name of its folder in the shared repo.** With `path: factories/default`, the import gives the blueprint `default`, the one in `factories/default/factory.yaml`, and no other. So an import that selects a blueprint needs a `path`. One that selects only workers can go without, and takes them from the `workers/` at the repo's root.
 - **Each worker that an import selects is a worker of the factory,** with nothing more to write. A factory with a blueprint of its own can import workers too.
-- **A worker of the factory's own can extend a shared one,** with `extends: base/reviewer` at the top of its `worker.md`. Each setting that it has takes the place of the shared one's, and a `model` or a `harness` of its own takes the place of both. So a `harness` with only a `reasoningLevel` loses the shared worker's model, and has to name the model too to keep it. Its prompt is the shared one's, which its `params` and its own text can fill, as [said below](#filling-a-shared-workers-parameters). It takes the shared worker's place only when it has the same name. Under any other name, it is one more worker.
+- **A worker of the factory's own can extend a shared one,** with `extends: base/reviewer` at the top of its `worker.md`. Each setting that it has takes the place of the shared one's, and a `model` or a `harness` of its own takes the place of both. So a `harness` with only a `reasoningLevel` loses the shared worker's model, and has to name the model too to keep it. Its prompt is the shared one's, which its `params` and its own text can fill, as [said below](#filling-a-shared-workers-parameters). It takes the shared worker's place only when it has the same name. Under any other name, it is one more worker. Its role comes from the shared one too, so one that extends the shared foreman under another name is [a second foreman](#the-foreman), unless it sets another `workerRole` or the shared one is no longer a foreman in the factory.
 
 **A factory can give steps of the shared blueprint to other workers,** with `staffing`, and take the rest as it is:
 
@@ -452,6 +480,15 @@ blueprint:
     build: lead
 ```
 
+- **The new worker has to be [the foreman](#the-foreman), and the only one.** So `workers/lead/worker.md` has `workerRole: foreman`. The shared `foreman` still does the other steps, so it has to stay, with another role. The factory gives it one in a `workers/foreman/worker.md` of its own, which has only this:
+
+  ```markdown
+  ---
+  extends: base/foreman
+  workerRole: custom
+  ---
+  ```
+
 - **Each step keeps the worker that it had,** unless `staffing` or `workers` changes that one too. So the steps of the shared blueprint's own worker stay with that one, which is then no longer the main agent.
 - **Such a step may then only read.** One with no `x-may` becomes `read`, and one whose `x-may` is `edit` or `change` is a problem of the factory. So `staffing` has to give each step that changes files to the new worker as well. With `base/default` in place of `base/small`, hive refuses the example, since more steps than build have `edit` or `change` there.
 - **To change the worker in all of its places at once,** use `workers`, as follows.
@@ -465,6 +502,7 @@ blueprint:
     foreman: lead
 ```
 
+- **One that takes the foreman's place has to be [the foreman](#the-foreman) itself.** So `lead` has `workerRole: foreman`, and `imports/base.yaml` selects only `reviewer`. With the shared `foreman` still selected, the factory would have two, though that one does no step.
 - **It changes the blueprint's own worker too,** when that is the one named. So the new one is then the main agent, and the steps that change files stay with it.
 - **It comes after `staffing`.** So it changes a step that `staffing` gave to the worker named, and not one that `staffing` took from it. In the same way, it changes the blueprint's own worker that `staffing.foreman` put there only when it names that one.
 - **All are replaced at once,** so `{ foreman: reviewer, reviewer: foreman }` swaps the two.
@@ -559,6 +597,7 @@ A card goes through triage, the steps of the shared blueprint, and release. In t
 - **The import gives the step its `worker`, `start` and `stages`,** so the schema refuses these, and a `prompt`, beside `extends`. Its prompt files come with them, each parameter with its default unless `params` fills it, and so do the workers that the import file selects. Nothing else comes, such as a routine's `x-pulls`.
 - **Each prompt file stays apart.** Those of a step that extends go in a folder of their own in the expanded factory, `extended/1/` for the first such step, `extended/2/` for the next and so on. When one of the factory's own prompts is in a folder `extended`, it is `extended-2/1/`. So a `stages/look.md` of the import and one of the factory's own are two files.
 - **Its worker can't be the blueprint's own, and its steps may only read,** unless they are of the blueprint's worker, as for any step inside a step. The example below shows what a shared blueprint whose steps change files needs for that.
+- **Its workers can't bring a second [foreman](#the-foreman).** When a worker that the import selects has `workerRole: foreman` and isn't the blueprint's own worker here, the factory gives it another role, in a worker of its own of the same name, with `extends: shared/<name>` and `workerRole: custom`.
 - **Each step's name can be used only once,** so two steps can't extend the same blueprint, and none of the factory's own can have the name of one that comes from an import.
 
 **The step can change what it brings,** with `staffing`, `workers`, `gateOverrides` and `params` beside its `extends`. Here `ship` has all the steps of `base/default`, between a triage and a release of the factory's own. `foreman` and `reviewer` are imported from `base`, and `shepherd` is a worker of the factory's own:
@@ -649,9 +688,9 @@ These are problems of the factory, beside those of its import files above. `<rep
 | -- | -- |
 | An import selects a blueprint and has no `path` | `<file>: it selects a blueprint and has no path, and hive takes a blueprint by the name of its folder` |
 | There is no `factory.yaml` in the import's folder, also when it selects only workers | `<file>: <repo> has no factory.yaml in <path>` |
-| The factory there can't be used itself, and imports and extends nothing | `<file>: the factory in <path> of <repo> can't be used:`, and then each of its problems as `<file>: <problem>` |
+| The factory there can't be used itself, and imports and extends nothing | `<file>: the factory in <path> of <repo> can't be used:`, and then each of its problems as `<file>: <problem>`, but for those of [its foreman](#the-foreman), which an import isn't checked for |
 | hive can't look into its folder, such as when it was closed after it was fetched | `<file>: the factory in <path> of <repo> can't be read: `, and then why |
-| It can't be used, and has an import file, or an `extends` anywhere | `<file>: <repo>: <problem>`, one for each problem that it would have as a card's own factory, but for those of its automations and skills, as in `imports/base.yaml: acme/parts at <sha>: factory.yaml blueprint: it extends more/default, and there is no imports/more.yaml`. At each depth, one more `<file>: <repo>: ` comes before it |
+| It can't be used, and has an import file, or an `extends` anywhere | `<file>: <repo>: <problem>`, one for each problem that it would have as a card's own factory, but for those of its automations, its skills and [its foreman](#the-foreman), as in `imports/base.yaml: acme/parts at <sha>: factory.yaml blueprint: it extends more/default, and there is no imports/more.yaml`. At each depth, one more `<file>: <repo>: ` comes before it |
 | An import leads back to a factory that the chain has already been through | `<file>: it comes back to a factory that it has already been through: acme/one at <sha>, its folder factories/a, then acme/two at <sha>, its folder factories/b, then acme/one at <sha>, its folder factories/a`, after the `<file>: <repo>: ` of each factory on the way, as above |
 | The import selects a blueprint of another name than its folder's | `<file>: it selects the blueprint strict, and <path> gives only default` |
 | It selects a worker that isn't there | `<file>: it selects the worker auditor, and <path> has no workers/auditor/worker.md` |

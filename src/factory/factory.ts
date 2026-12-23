@@ -131,6 +131,9 @@ export const END = "end";
 /** OFS's `workerRole` of a worker that reviews, which is how hive tells a reviewer, whatever the factory names its steps and workers. */
 export const REVIEW_ROLE = "review";
 
+/** OFS's `workerRole` of the one worker of a factory that drives its blueprint. */
+const FOREMAN_ROLE = "foreman";
+
 /** How a problem ends that only leads to those after it, which are what is wrong with a factory that this one imports. */
 export const LEADS = "can't be used:";
 
@@ -148,8 +151,8 @@ export class FactoryError extends HiveError {
   }
 }
 
-/** Reads the factory in `folder`, or throws a FactoryError that lists every problem it has. It refuses every `extends`, and doesn't look at import files, so a factory that may import something is read from the folder that `expanded` gives for it. With `ofRoutine`, for the spec of a routine, it leaves out what is wrong with a step for having steps inside it, since readWork refuses each such step, and advice on what goes on a step inside would be wrong there. */
-export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?: boolean } = {}): Factory {
+/** Reads the factory in `folder`, or throws a FactoryError that lists every problem it has. It refuses every `extends`, and doesn't look at import files, so a factory that may import something is read from the folder that `expanded` gives for it. With `ofRoutine`, for the spec of a routine, it leaves out what is wrong with a step for having steps inside it, since readWork refuses each such step, and advice on what goes on a step inside would be wrong there. With `ofImport`, for a factory that another one imports, it leaves out what is wrong with its foreman, since OFS's rules on that hold for what the other one expands to, which can have a foreman of its own. */
+export function readFactory(folder: string, { ofRoutine = false, ofImport = false }: { ofRoutine?: boolean; ofImport?: boolean } = {}): Factory {
   const spec = readSpec(folder);
   const { workers: read, problems: ofWorkers } = readWorkers(folder);
   const workers = read ?? [];
@@ -186,6 +189,7 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
     if (!Object.hasOwn(agents, worker)) problems.push(`${where}: there is no agent ${worker} in workers/`);
   };
   checkAgent(blueprint.worker, `${SPEC} blueprint`);
+  if (!ofImport) problems.push(...foremanProblems(Object.values(agents), blueprint.worker));
 
   const names = stagesIn(blueprint).map(({ name }) => name);
   const twice = new Set(names.filter((name, index) => names.indexOf(name) !== index));
@@ -343,6 +347,16 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
     innerLabels: [...innerLabels],
     steps,
   };
+}
+
+/** What is wrong with the foreman of a factory with `agents`, whose blueprint has `worker` as its own: OFS has exactly one, and that is the blueprint's worker. A `worker` that isn't one of `agents` is told already. */
+function foremanProblems(agents: Agent[], worker: string): string[] {
+  const foremen = agents.filter(({ role }) => role === FOREMAN_ROLE).map(({ name }) => name).sort();
+  const [foreman] = foremen;
+  if (foreman === undefined) return [`${SPEC}: no worker is the foreman, and one has to have workerRole: ${FOREMAN_ROLE}`];
+  if (foremen.length > 1) return [`${SPEC}: it has ${foremen.length} foremen, ${listed(foremen)}, and can have only one`];
+  if (worker === foreman || !agents.some(({ name }) => name === worker)) return [];
+  return [`${SPEC} blueprint: its worker ${worker} isn't the foreman, which is ${foreman}`];
 }
 
 /** The steps of the blueprint itself, or those inside one of its steps, with where a card starts among them. */

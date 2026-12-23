@@ -35,7 +35,7 @@ import { mapping, parseYaml } from "./schema.ts";
 const EXPANDED = "expanded";
 
 /** What the records go by. It has to change with what hive makes of the same files, or refuses in them, so that no record of an older hive is taken for this one's. */
-const RECORDS = "22";
+const RECORDS = "23";
 
 /** The folder of an expanded factory for the prompts of the steps that extend, unless one of its own prompts is in a folder of that name. */
 const STEP_PROMPTS = "extended";
@@ -51,6 +51,12 @@ const EXTENDS_KEYS = ["extends", "staffing", "workers", "gateOverrides", "params
 
 /** The files of a factory, by their paths from its folder. */
 type Files = Map<string, Buffer>;
+
+/** What readFactory is told of the factory that it reads. */
+interface Reading {
+  ofRoutine: boolean;
+  ofImport: boolean;
+}
 
 /** A factory as its own files have it. */
 interface Own {
@@ -106,7 +112,8 @@ type Extended = { from: Import; name: string } | { problem: string } | null;
  * or its skills, with what readFactory finds beside that, and otherwise leaves
  * any problem to readFactory, or to readRoutine for a routine. `ofRoutine` is as
  * for readFactory, for what is told beside those automations and skills, and of
- * what `folder` expands to. What it imports is read as a factory all the same.
+ * what `folder` expands to. What it imports is read as a factory all the same,
+ * but for what is wrong with its foreman, which only `folder` itself is told.
  */
 export function expanded(folder: string, { fetch = true, ofRoutine = false }: { fetch?: boolean; ofRoutine?: boolean } = {}): string {
   return expandedAfter(folder, [], fetch, ofRoutine);
@@ -175,7 +182,8 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, ofRoutin
   const own: Own = { folder, spec, workers, files };
   const record = problems.length > 0 ? null : recordOf(files);
   const known = record === null ? null : folderIn(record);
-  if (known !== null) return checked(known, folder, ofRoutine);
+  const reading: Reading = { ofRoutine, ofImport: chain.length > 0 };
+  if (known !== null) return checked(known, folder, reading);
 
   const shared = new Map<Import, Shared>();
   for (const one of read.imports) {
@@ -219,7 +227,7 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, ofRoutin
   // With no problem, each `extends` names what an import selects, each import is read, and `staffing`, `workers` and `params` name only what is there.
   const plain = result(own, changed, whole?.theirs.keys ?? {}, merging, shared);
   try {
-    return keep(plain, folder, record!, ofRoutine);
+    return keep(plain, folder, record!, reading);
   } catch (error) {
     if (!isOfFiles(error)) throw error;
     throw new FactoryError(folder, [`hive can't keep the expanded factory in ~/.hive/${EXPANDED}: ${error.message}`]);
@@ -538,7 +546,7 @@ function readShared(one: Import, chain: Import[], fetch: boolean): Shared | { pr
     let itsProblems: string[] = [];
     try {
       if (!isPlain) from = expandedAfter(root, [...chain, one], fetch);
-      readFactory(from); // Also for one that isn't plain, since one that only extends settings comes back as it is.
+      readFactory(from, { ofImport: true }); // Also for one that isn't plain, since one that only extends settings comes back as it is.
     } catch (error) {
       if (!(error instanceof FactoryError)) throw error;
       itsProblems = error.problems;
@@ -955,21 +963,21 @@ function folderIn(record: string): string | null {
   }
 }
 
-/** Puts `files` in the folder of their hash, whole or not at all, unless it is there already, and notes it in `record`. Throws a FactoryError for `folder`, the factory's own, when hive can't use what they make. `ofRoutine` is as for readFactory. */
-function keep(files: Files, folder: string, record: string, ofRoutine: boolean): string {
+/** Puts `files` in the folder of their hash, whole or not at all, unless it is there already, and notes it in `record`. Throws a FactoryError for `folder`, the factory's own, when hive can't use what they make, as readFactory finds when it is told `reading`. */
+function keep(files: Files, folder: string, record: string, reading: Reading): string {
   const all = hiveFolder(EXPANDED);
   const hash = hashOf(files);
   const plain = path.join(all, hash);
   const partial = mkdtempSync(path.join(all, `${hash}.`));
   try {
-    if (isFolder(plain)) checked(plain, folder, ofRoutine);
+    if (isFolder(plain)) checked(plain, folder, reading);
     else {
       const writing = path.join(partial, "factory");
       for (const [name, bytes] of files) {
         mkdirSync(path.dirname(path.join(writing, name)), { recursive: true });
         writeFileSync(path.join(writing, name), bytes);
       }
-      checked(writing, folder, ofRoutine);
+      checked(writing, folder, reading);
       try {
         renameSync(writing, plain);
       } catch (error) {
@@ -988,10 +996,10 @@ function keep(files: Files, folder: string, record: string, ofRoutine: boolean):
   }
 }
 
-/** Gives back `plain`, an expanded factory, once readFactory has read it. What is wrong with it is told of `folder`, the factory that it comes from. `ofRoutine` is as for readFactory, so a plain one that a routine kept is still checked in full when a factory comes to the same one. */
-function checked(plain: string, folder: string, ofRoutine: boolean): string {
+/** Gives back `plain`, an expanded factory, once readFactory has read it. What is wrong with it is told of `folder`, the factory that it comes from. `reading` is what readFactory is told, so a plain one that was kept for a routine or an import is still checked in full when a card's own factory comes to the same one. */
+function checked(plain: string, folder: string, reading: Reading): string {
   try {
-    readFactory(plain, { ofRoutine });
+    readFactory(plain, reading);
   } catch (error) {
     throw error instanceof FactoryError ? new FactoryError(folder, error.problems) : error;
   }

@@ -90,12 +90,12 @@ export const AUDITED = `blueprint:
         - { stage: audit, when: It needs another audit. }
 `;
 
-/** Makes a factory called Nested in `folder`, in place of what is there, with `blueprint` and the workers lead, shipper, checker, tester and auditor, and gives back `folder`. */
+/** Makes a factory called Nested in `folder`, in place of what is there, with `blueprint` and the workers lead, its foreman, shipper, checker, tester and auditor, and gives back `folder`. */
 export function nested(folder: string, blueprint = NESTED): string {
   rmSync(folder, { recursive: true, force: true });
   for (const worker of ["lead", "shipper", "checker", "tester", "auditor"]) {
     mkdirSync(path.join(folder, "workers", worker), { recursive: true });
-    writeFileSync(path.join(folder, "workers", worker, "worker.md"), `You are the ${worker}.\n`);
+    writeFileSync(path.join(folder, "workers", worker, "worker.md"), `${worker === "lead" ? "---\nworkerRole: foreman\n---\n" : ""}You are the ${worker}.\n`);
   }
   writeFileSync(path.join(folder, "factory.yaml"), `schemaVersion: "0.2.0"\nname: Nested\nrepositories: []\nworkerDefaults: { model: opus }\n${blueprint}`);
   return folder;
