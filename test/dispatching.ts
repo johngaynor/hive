@@ -194,7 +194,7 @@ until [ -e "$HOME/go-$n" ]; do sleep 0.05; done
 kill $started
 echo "$n is done"`;
 
-/** A card's worktree where a step is running, the test factory's first or else `start`, with a file that has `name`, which isn't committed, in a repo whose tests run in that many shards, when it is given a number. The card is "A card" unless it is given another, which the Dispatcher tab then calls by its worktree, as a-card. */
+/** A card's worktree where a step is running, the test factory's first or else `start`, with a file that has `name`, which isn't committed, in a repo whose tests run in that many shards, when it is given a number. The card is "A card" unless it is given another, which the Services tile then calls by its worktree, as a-card. */
 export function cardAt(t: TestContext, name: string, shards?: number, card = "A card", start?: string): { repo: string; folder: string } {
   const { checkout: repo } = repoWithFile(t, shards);
   const { folder } = makeWorktree(repo, card);
@@ -277,7 +277,7 @@ export function rowsIn(home: string): string[][] {
   }
 }
 
-/** What the dispatcher of that home folder did, as Herdr's Dispatcher tab is told of it, in the order it did it. A card that cardAt makes is called a-card there. */
+/** What the dispatcher of that home folder did, as Herdr's Services tile is told of it, in the order it did it. A card that cardAt makes is called a-card there. */
 export function didIn(home: string): string[] {
   const file = path.join(home, ".hive/dispatcher/did.jsonl");
   if (!existsSync(file)) return [];
