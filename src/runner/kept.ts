@@ -7,15 +7,18 @@ import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, readSync,
 import path from "node:path";
 import { markReader } from "./marks.ts";
 import type { MarkReader } from "./marks.ts";
-import { asText, dispatcherFile } from "./reach.ts";
+import { asText, dispatcherFile, isLine } from "./reach.ts";
 import type { Line, Tally } from "./reach.ts";
 
 /** How much of a log is read at a time, in bytes. */
 const PART = 1024 * 1024;
 
-/** How a line of output starts in the log, and the one that says that a worker has the run, as asText writes them. */
-const PRINTED = ['{"out":', '{"err":'];
-const STARTED = '{"running":';
+/** A whole line of a run's log can't be read, so no one can go on with the run. The message says which line and why, and has nothing of what the line says, since the tests may have written that. */
+export class DamagedLog extends Error {
+  constructor(line: number, why: string) {
+    super(`line ${line} of its log can't be read: ${why}`);
+  }
+}
 
 export interface Kept {
   /** The checkout as it stood, as a gzipped tar. */
@@ -52,7 +55,7 @@ export function keep(id: number, files: Buffer): Kept {
   return open(folder, { size: 0, printed: 0, last: null, counter: newCounter() });
 }
 
-/** What an earlier dispatcher kept of the run, or null when it kept nothing. */
+/** What an earlier dispatcher kept of the run, or null when it kept nothing. It throws a DamagedLog when a line of the log can't be read. */
 export function keptOf(id: number): Kept | null {
   const folder = folderOf(id);
   const log = path.join(folder, "log");
@@ -111,6 +114,12 @@ function newCounter(): Counter {
   };
 }
 
+/** How many lines of output there are from the worker that has the run, once `line` is there too, with `before` of them until then. */
+function printedBy(line: Line, before: number): number {
+  if ("running" in line) return 0;
+  return "out" in line || "err" in line ? before + 1 : before;
+}
+
 function open(folder: string, { size, printed, last, counter }: Log): Kept {
   const log = path.join(folder, "log");
   /** The last line, when the disk didn't take it. */
@@ -129,8 +138,7 @@ function open(folder: string, { size, printed, last, counter }: Log): Kept {
     }
     size += Buffer.byteLength(text);
     last = line;
-    if ("running" in line) printed = 0;
-    else if ("out" in line || "err" in line) printed++;
+    printed = printedBy(line, printed);
     counter.hear(line);
   };
   return {
@@ -163,11 +171,22 @@ function readPart(file: string, from: number, most: number): Buffer {
   }
 }
 
-/** Goes through a log, up to the end of its last whole line. */
+/** The line of a log that `text` is, where each byte is a character of its own. `number` is which line it is, from 1 up. */
+function lineIn(text: string, number: number): Line {
+  let line: unknown;
+  try {
+    line = JSON.parse(Buffer.from(text, "latin1").toString());
+  } catch {
+    throw new DamagedLog(number, "it isn't JSON");
+  }
+  if (!isLine(line)) throw new DamagedLog(number, "it isn't a line of a run");
+  return line;
+}
+
+/** Goes through a log, up to the end of its last whole line. It throws a DamagedLog when one of those can't be read. */
 function look(file: string): Log {
   const found: Log = { size: 0, printed: 0, last: null, counter: newCounter() };
-  const lineIn = (text: string) => JSON.parse(Buffer.from(text, "latin1").toString()) as Line;
-  let last = "";
+  let count = 0;
   let begun = "";
   for (let at = 0; ; ) {
     const part = readPart(file, at, PART);
@@ -175,16 +194,13 @@ function look(file: string): Log {
     at += part.length;
     const lines = (begun + part.toString("latin1")).split("\n"); // Each byte is a character of its own.
     begun = lines.pop()!;
-    for (const line of lines) {
-      found.size += line.length + 1;
-      const isStart = line.startsWith(STARTED);
-      const isPrinted = PRINTED.some((start) => line.startsWith(start));
-      if (isStart) found.printed = 0;
-      else if (isPrinted) found.printed++;
-      if (isStart || isPrinted) found.counter.hear(lineIn(line));
-      last = line;
+    for (const text of lines) {
+      const line = lineIn(text, ++count);
+      found.size += text.length + 1;
+      found.printed = printedBy(line, found.printed);
+      found.counter.hear(line);
+      found.last = line;
     }
   }
-  if (last !== "") found.last = lineIn(last);
   return found;
 }

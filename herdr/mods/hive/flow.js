@@ -59,7 +59,7 @@ const MOST_LANES = 3;
 export function layoutOf({ steps, starts, edges }, { cards = false } = {}) {
   const back = backEdges(steps, starts, edges);
   const forward = edges.filter((edge) => !back.has(edge));
-  const columns = columnsOf(steps, starts, forward);
+  const columns = columnsOf(steps, forward);
   const endColumn = Math.max(0, ...steps.map(({ name }) => columns.get(name) ?? 1)) + 1;
   columns.set(END, endColumn);
   const column = (name) => (name === START ? 0 : columns.get(name) ?? 1);
@@ -190,7 +190,7 @@ function backEdges(steps, starts, edges) {
 }
 
 /** Each step's longest distance from the start, along the ways in and the edges that aren't back. */
-function columnsOf(steps, starts, forward) {
+function columnsOf(steps, forward) {
   const columns = new Map(steps.map(({ name }) => [name, 1]));
   // With no edges back, the longest distances settle within as many rounds as there are steps.
   for (let round = 0; round <= steps.length; round++) {
@@ -198,7 +198,6 @@ function columnsOf(steps, starts, forward) {
       if (to !== END && columns.has(from) && columns.has(to)) columns.set(to, Math.max(columns.get(to), columns.get(from) + 1));
     }
   }
-  for (const { step } of starts) if (!columns.has(step)) columns.set(step, 1);
   return columns;
 }
 

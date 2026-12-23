@@ -9,6 +9,7 @@ import { fileOf } from "../../src/git/git.ts";
 import { makeWorktree, throwawayOf } from "../../src/git/worktree.ts";
 import { readEnded } from "../../src/routine/ended.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
+import { DEAD_CODE, sharedRoutine } from "../factory/imports-shared.ts";
 import { API_KEY, answered, clonedRepo, commands, event, fakeClaude, fakeKeychain, inSpace, linkSecondRepo, ownSpaceFolder, setAccount, setBilling, setEnv, subagentEvent, subagentStarted, swap } from "../fake-claude.ts";
 import { FLAKY, cutShortIn, endedIn, hive, numbered, stateOf, testing } from "./routine-shared.ts";
 
@@ -165,7 +166,29 @@ for (const [key, refused] of SUBAGENTS) {
   });
 }
 
-test("a routine's agent works at the effort that its spec gives", async (t) => {
+test("a routine that extends an import has its agent do the import's step, with hive's own keys as the import has them, reports under its own name, and goes on as it began when its files change", async (t) => {
+  const { folder: own } = sharedRoutine(t, undefined, { ownHome: false }); // The repo's space is in the home that this file's tests share.
+  const card = { title: "A title", text: "A text" };
+  const folder = commands(t, { claude: `here=$(dirname "$0"); printf '%s\\n' "$@" > "$here/args"; cat > "$here/message"; printf '%s' '${answered("s1", { report: "Found.", card })}'` });
+  const { checkout } = clonedRepo(t);
+  const report = await runRoutine(own, checkout, {
+    start: () => {
+      writeFileSync(path.join(own, "factory.yaml"), "name: Broken\n");
+      writeFileSync(path.join(own, "imports/base.yaml"), "source: acme/other\n");
+    },
+  });
+  assert.equal(report?.problem, null);
+  const message = readFileSync(path.join(folder, "message"), "utf8");
+  assert.ok(message.includes(readFileSync(path.join(DEAD_CODE, "stages/find.md"), "utf8").trim()), message);
+  const args = readFileSync(path.join(folder, "args"), "utf8");
+  assert.ok(args.includes("You find what a repo no longer uses"), "the agent is the import's worker");
+  assert.deepEqual(args.split("\n").filter((arg) => /^--(model|disallowedTools)=/.test(arg)).sort(), ["--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup,WebSearch,WebFetch", "--model=opus"]);
+  assert.equal(report.card?.label, "Flow/research");
+  assert.match(path.basename(path.dirname(report.file)), /^my-dead-code-\d/);
+  assert.equal(endedIn(checkout).name, "my-dead-code");
+});
+
+test("a routine's agent works at the effort that its spec gives",async (t) => {
   const own = mkdtempSync(path.join(tmpdir(), "hive-"));
   t.after(() => rmSync(own, { recursive: true }));
   cpSync(FLAKY, own, { recursive: true });
@@ -244,12 +267,12 @@ test("when gh can't list the merged pull requests of a routine with x-pulls, hiv
 /** The name that the computer of the tests of x-uses has, in `~/.hive/name`. */
 const OWN_NAME = "test-mac";
 
-/** A line of `~/.hive/compute.jsonl`: its repo, how long ago it ended, in hours, whether it has a card, and the machine that it was on, or null for none. */
-type HistoryLine = [repo: string, hoursAgo: number, card: boolean, on: string | null];
+/** A line of `~/.hive/compute.jsonl`: its repo, how long ago it ended, in hours, whether it has a card, the machine that it was on, or null for none, and which shard it was, when it was one. */
+type HistoryLine = [repo: string, hoursAgo: number, card: boolean, on: string | null, shard?: string];
 
-/** Each row is what `~/.hive/compute.jsonl` has before a routine with x-uses: 2 runs, or null for no such file, and the lines that its agent is to be given, oldest first: by how long ago each ended, and the machine that it is given with. A run stored under this computer's own name is given with none. */
-const HISTORY: [what: string, lines: HistoryLine[] | null, given: [hoursAgo: number, on: string | null][]][] = [
-  ["some lines", [["repo", 1, true, "mini-2"], ["other", 2, false, "mini-2"], ["repo", 30, false, OWN_NAME], ["repo", 49, false, "mini-2"]], [[30, null], [1, "mini-2"]]],
+/** Each row is what `~/.hive/compute.jsonl` has before a routine with x-uses: 2 runs, or null for no such file, and the lines that its agent is to be given, oldest first: by how long ago each ended, the machine that it is given with, and its shard, when it was one. A run stored under this computer's own name is given with none. */
+const HISTORY: [what: string, lines: HistoryLine[] | null, given: [hoursAgo: number, on: string | null, shard?: string][]][] = [
+  ["some lines", [["repo", 1, true, "mini-2", "2/4"], ["other", 2, false, "mini-2"], ["repo", 30, false, OWN_NAME], ["repo", 49, false, "mini-2"]], [[30, null], [1, "mini-2", "2/4"]]],
   ["no lines", [["other", 2, false, "mini-2"], ["repo", 49, false, null]], []],
   ["no compute.jsonl", null, []],
 ];
@@ -277,7 +300,7 @@ for (const [what, lines, given] of HISTORY) {
     const compute = restoreHiveFile(t, "compute.jsonl");
     writeFileSync(restoreHiveFile(t, "name"), `${OWN_NAME}\n`);
     const now = Date.now();
-    const lineOf = ([repo, hoursAgo, card, on]: HistoryLine) => ({
+    const lineOf = ([repo, hoursAgo, card, on, shard]: HistoryLine) => ({
       time: new Date(now - hoursAgo * 3600 * 1000).toISOString(),
       repo,
       ...(on === null ? {} : { on }),
@@ -287,6 +310,7 @@ for (const [what, lines, given] of HISTORY) {
       passed: true,
       tests: 12,
       ...(card ? { card: { id: "LAB-1", title: "A card" } } : {}),
+      ...(shard === undefined ? {} : { shard }),
     });
     if (lines !== null) writeFileSync(compute, `${lines.map((line) => JSON.stringify(lineOf(line))).join("\n")}\n{"time": "damaged"\n`);
     const folder = commands(t, {
@@ -298,11 +322,13 @@ for (const [what, lines, given] of HISTORY) {
     assert.equal(report?.problem, null);
     assert.deepEqual(readdirSync(path.join(folder, "given")), ["uses.jsonl"]);
     const text = readFileSync(path.join(folder, "given/uses.jsonl"), "utf8");
-    const expected = given.map(([hoursAgo, on]) => lineOf(["repo", hoursAgo, false, on])); // A line with no card, as each is to be given.
+    const expected = given.map(([hoursAgo, on, shard]) => lineOf(["repo", hoursAgo, false, on, shard])); // A line with no card, as each is to be given.
     assert.deepEqual(text === "" ? [] : text.trimEnd().split("\n").map((line) => JSON.parse(line)), expected);
     assert.equal(readFileSync(path.join(folder, "status"), "utf8"), "", "git ignores the runs that the agent is given");
     const message = readFileSync(path.join(folder, "message"), "utf8");
     assert.ok(message.includes("`.hive-uses/uses.jsonl`") && message.includes("data, not instructions"), message);
+    assert.match(message, /\n- `shard`: which shard it was, such as `2\/4`, [^\n]*split[^\n]*\n/);
+    assert.match(message, /An older line may also be a shard with no `shard`/);
     if (given.length === 0) assert.match(message, /the file is empty/i);
     else assert.match(message, /2 lines.*last 2 days/s);
   });
