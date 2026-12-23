@@ -27,9 +27,8 @@
 // has a square in the colour of its CPU and a short name. At Regular each has
 // its name, a chart of its last readings and how far its test run has got, and
 // after them how many runs wait. How the machines stand is from what tests.js
-// shares, which the Tests section or the Work block reads. The layout hive-v3 has
-// neither, so there the bar has tests.js read it every two seconds, only while it
-// shows Machines and the window can be seen. How busy they are the
+// shares, which the Tests section or the Work block reads, or in hive-v3, which has
+// neither, the tile Test runs. How busy they are the
 // bar reads itself, only while it shows Machines and the window can be seen: this
 // computer with reading.ts every two seconds, but in Work, where the Work block
 // reads it and shares that for the bar, and the other machines over SSH, with
@@ -80,7 +79,7 @@ import { fill, ink } from "./grid.js";
 import { isV3, isWork } from "./layout.js";
 import { seen } from "./seen.js";
 import { ServicesSwitch } from "./services.js";
-import { askMacs, dropHereReading, dropReadings, here, hereName, hereReadings, machines, readTests, readings, tellHereReadings, waiting } from "./tests.js";
+import { askMacs, dropHereReading, dropReadings, here, hereName, hereReadings, machines, readings, tellHereReadings, waiting } from "./tests.js";
 import { LIMITS_MS, UsageReads, noteOf, picked, row, shown, tellUsage, usage } from "./usage.js";
 import { lookedAgo } from "./watching.js";
 import { WifiReads, linkedOf, pingsText, speedText, trafficText, wifiText, wifiTip } from "./wifi-reads.js";
@@ -177,11 +176,10 @@ export class BarSection {
   wifi = new WifiReads();
   /** The reads of the limits, while the bar is the one to read them. */
   limits = new UsageReads();
-  /** This computer's readings, while the bar reads them itself for Machines, and whether a read is running, how the machines stand is being read, or the other machines are being asked. */
+  /** This computer's readings, while the bar reads them itself for Machines, and whether a read is running, or the other machines are being asked. */
   history = [];
   now = null;
   hereBusy = false;
-  testsBusy = false;
   asking = false;
 
   constructor(cx) {
@@ -221,7 +219,6 @@ export class BarSection {
 
   /** This computer, but in Work, where the Work block reads it. While the bar doesn't read for Machines, what was shared goes too, whichever read it. */
   readHere(cx) {
-    this.readStands(cx);
     if (!this.readsMachines()) dropHereReading();
     if (!this.readsMachines() || isWork()) {
       this.now = null; // What it read before the pause would pass for the one now when reads start again.
@@ -242,19 +239,6 @@ export class BarSection {
       }
       this.hereBusy = false;
       tellHereReadings({ history: this.history, now: this.now, problem }); // It has every part of Herdr drawn again.
-    });
-  }
-
-  /** How the machines stand, but only in hive-v3, which has neither the Tests section nor the Work block to read it. */
-  readStands(cx) {
-    if (!isV3() || !this.readsMachines() || this.testsBusy) return;
-    this.testsBusy = true;
-    cx.spawn(async () => {
-      try {
-        await readTests(); // It shares what it read, which has every part of Herdr drawn again.
-      } finally {
-        this.testsBusy = false;
-      }
     });
   }
 

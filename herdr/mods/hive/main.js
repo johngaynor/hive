@@ -43,8 +43,9 @@
 // sidebar, and draws only the row's background. It also reads the limits of the
 // Claude accounts every 2 minutes, as the Usage section does elsewhere, for the
 // settings and the bar. The part `tile` is a tile there
-// that has only its title for now, which tile.js draws. The part `services-tile`
-// is the Services tile there, which services-tile.js draws.
+// that has only its title for now, which tile.js draws. The part `test-runs` is the
+// tile Test runs, which runs-tile.js draws, and the part `services-tile` is the
+// Services tile, which services-tile.js draws.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
@@ -62,6 +63,7 @@ import { PixelHive, togglePixel } from "./pixel.js";
 import { RentedView } from "./rented.js";
 import { RoutinesView } from "./routineview.js";
 import { RunsView } from "./runs.js";
+import { RunsTile } from "./runs-tile.js";
 import { tell } from "./seen.js";
 import { ServicesSection } from "./services.js";
 import { ServicesView } from "./services-tab.js";
@@ -107,6 +109,7 @@ const SECTIONS = {
   settings: (cx) => new Settings(cx),
   bar: (cx) => new BarSection(cx),
   tile: () => new Tile(props().title),
+  "test-runs": (cx) => new RunsTile(cx),
   "services-tile": () => new ServicesTile(),
 };
 

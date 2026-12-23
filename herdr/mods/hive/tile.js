@@ -1,8 +1,8 @@
 // A tile of the layout hive-v3 that has nothing in it yet: only its title, at the
-// top left. The layout has it four times, each with a title of its own: Needs
-// you, Test runs, Test balance and This Mac. Its frame is the design's: a
-// thin border with corners of 8, where Chat and Issues beside it have Vibe's, of 11.
-// The Services tile, which services-tile.js draws, has the same frame.
+// top left. The layout has it three times, each with a title of its own: Needs
+// you, Test balance and This Mac. Its frame, which the tiles Test runs of
+// runs-tile.js and Services of services-tile.js have too, is the design's: a thin
+// border with corners of 8, where Chat and Issues beside it have Vibe's, of 11.
 import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 
@@ -25,10 +25,10 @@ export function samples(t) {
 const CORNER = 8;
 
 /** The frame of a tile, with nothing in it. */
-export function frame(t, id) {
+export function frame(t, id = "tile") {
   return v_flex().id(id).size_full().overflow_hidden().rounded(CORNER).border_1().border_color(t.border).px(12).py(10).bg(t.background).text_size(12).text_color(t.muted);
 }
 
 function tile(t, title) {
-  return frame(t, "tile").child(div().flex_none().truncate().child(title));
+  return frame(t).child(div().flex_none().truncate().child(title));
 }

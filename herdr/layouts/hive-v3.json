@@ -272,8 +272,7 @@
                               "content": {
                                 "mod": "hive",
                                 "props": {
-                                  "part": "tile",
-                                  "title": "Test runs"
+                                  "part": "test-runs"
                                 }
                               }
                             }
