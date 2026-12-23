@@ -29,8 +29,7 @@ import { plain } from "../plain.ts";
 import { runToReport } from "../routine/report-card.ts";
 import { readOwnRoutine, routines } from "../routine/routine.ts";
 import { readRepo } from "../repo/commands.ts";
-import { expanded } from "../factory/expand.ts";
-import { readFactory } from "../factory/factory.ts";
+import { readForCards } from "../factory/expand.ts";
 import type { Routine } from "../factory/factory.ts";
 import { factoryOf, linkedRepos, repoInSpace, reposToWatch, severalOrClosed, spaceLabel, spaceOf, whoseFactory } from "../space/space.ts";
 import type { SpaceOfRepos } from "../space/space.ts";
@@ -79,7 +78,7 @@ export async function run(text: string, name?: string): Promise<void> {
 
 /** Starts the card in the repo that `from` is of, through the factory in `folder`. `own` is that factory's own folder when `folder` is what it was expanded into, as the hive that starts a sub-issue says. `card` is what `text` leads to, when that was read already. */
 export async function start(folder: string, text: string, from?: string, own?: string, card: Card | null = null): Promise<void> {
-  readFactory(expanded(folder)); // As startCard does, but before the card is read, and so is spaceOf below, so that what is said is the same whatever its tracker says.
+  readForCards(folder); // As startCard does, but before the card is read, and so is spaceOf below, so that what is said is the same whatever its tracker says.
   from ??= checkout();
   spaceOf(from);
   await begin(from, folder, card ?? (await readCard(text)), (run) => goOn(moveRun(run), run, tell), say, own);

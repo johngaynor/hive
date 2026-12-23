@@ -8,7 +8,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { factoryOf } from "../../src/space/space.ts";
 import { git } from "../../src/git/git.ts";
-import { DEFAULT, clonedHive, clonedRepo, inSpace, linkLost, linkSecondRepo, whyRefused } from "../fake-claude.ts";
+import { DEFAULT, clonedHive, clonedRepo, inSpace, linkLost, linkSecondRepo, swap, whyRefused } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
 import { strict } from "../factory/imports-shared.ts";
 import "../leftovers.ts";
@@ -475,6 +475,15 @@ const REFUSED_FACTORY: [what: string, ask: (t: TestContext, checkout: string) =>
       return ["acme", "space:broken"];
     },
     ["the space acme's factory broken, which it names, can't be used:\n- factory.yaml: "],
+  ],
+  [
+    "the space's own factory has x-pulls, which only a routine has",
+    (t, checkout) => {
+      const space = inSpace(t, checkout, { factories: ["broken"] });
+      swap(path.join(space, "factories/broken"), "factory.yaml", "repositories: []", "repositories: []\nx-pulls: 3");
+      return ["acme", "space:broken"];
+    },
+    ["the space acme's factory broken, which it names, can't be used:\n- factory.yaml: it has x-pulls, and only a routine has that key"],
   ],
   [
     "the space's own factory has an import with a problem",

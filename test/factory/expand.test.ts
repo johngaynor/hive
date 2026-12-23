@@ -8,7 +8,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { parse, stringify } from "yaml";
-import { expanded } from "../../src/factory/expand.ts";
+import { expanded, readForCards } from "../../src/factory/expand.ts";
 import { FactoryError, readFactory } from "../../src/factory/factory.ts";
 import type { Factory } from "../../src/factory/factory.ts";
 import { fetchImport, readImports } from "../../src/factory/imports.ts";
@@ -1000,6 +1000,42 @@ for (const [what, middle, outer, gives] of KEYS) {
     withKeys(...outer)(folder);
     const { blueprint: _, ...top } = parse(readFileSync(path.join(expanded(folder), "factory.yaml"), "utf8"));
     assert.deepEqual(top, { schemaVersion: "0.2.0", name: "Strict", repositories: [], workerDefaults: { harness: { type: "claude-code", model: "" } }, ...gives });
+  });
+}
+
+/** Each row is where a key that only a routine has is, the factory with it there, and the key. */
+const NOT_FOR_CARDS: [where: string, make: (t: TestContext) => string, key: string][] = [
+  ...["x-pulls: 3", "x-uses: 2", "x-test-runs: 2"].map((line): (typeof NOT_FOR_CARDS)[number] => [
+    "at its own top",
+    (t) => {
+      const folder = copyOfFactory(t);
+      withKeys(line)(folder);
+      return folder;
+    },
+    line.split(":")[0]!,
+  ]),
+  ["at the top of the import whose blueprint it extends", (t) => strictOf(t, withKeys("x-pulls: 3")).folder, "x-pulls"],
+];
+for (const [where, make, key] of NOT_FOR_CARDS) {
+  test(`a factory with ${key} ${where} can't be used for cards, and says so for its own folder`, (t) => {
+    const folder = make(t);
+    assert.throws(() => readForCards(folder), (error) => {
+      assert.ok(error instanceof FactoryError, String(error));
+      assert.deepEqual(error.problems, [`factory.yaml: it has ${key}, and only a routine has that key`]);
+      assert.ok(error.message.startsWith(`${folder} can't be used:\n- `), error.message);
+      return true;
+    });
+  });
+}
+
+/** Each row is a routine that hive ships with a key that only a routine has. */
+for (const [name, key] of [["lessons", "x-pulls"], ["test-analysis", "x-uses"]] as const) {
+  test(`hive show prints the step of the routine ${name}, which has ${key}`, (t) => {
+    const folder = path.join(DEAD_CODE, "..", name);
+    const [step] = Object.keys(parse(readFileSync(path.join(folder, "factory.yaml"), "utf8")).blueprint.stages);
+    const { status, stdout, stderr } = hive(tempFolder(t), "show", folder);
+    assert.deepEqual([status, stderr], [0, ""]);
+    assert.ok(stdout.includes(`\nStarts at ${step}\n`), stdout);
   });
 }
 
