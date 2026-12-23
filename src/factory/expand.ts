@@ -10,11 +10,12 @@
 // one is expanded first, in the same way, into a folder and with a record of its
 // own. All of this goes for a routine too, which is written as a factory is. What
 // only a routine may not have, readRoutine refuses in what it expands to, and
-// what only a factory that cards go through may not have, readForCards does. A
-// skill, or an automation that is on, in the own folder of a factory or a routine
-// is refused here, since readFactory reads imports too, whose automations and
-// skills are let be. Only a routine may have one that is on, with hive's own
-// trigger, which stands for a start by hand. Nothing in hive starts by reading it.
+// what only a factory that cards go through may not have, readForCards does. An
+// automation that is on or breaks its schema, or a skill, in the own folder of a
+// factory or a routine is refused here, since readFactory reads imports too, whose
+// automations and skills are let be. Only a routine may have an automation that is
+// on, with hive's own trigger, which stands for a start by hand. Nothing in hive
+// starts by reading it.
 
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -30,13 +31,13 @@ import { filledWith, readParameters, tagIn } from "./parameters.ts";
 import type { Given, Piece } from "./parameters.ts";
 import { isMissing, isThere, readFile } from "./read.ts";
 import type { Reader } from "./read.ts";
-import { mapping, parseYaml } from "./schema.ts";
+import { mapping, readYaml } from "./schema.ts";
 
 /** The folder in ~/.hive that the expanded factories are in. */
 const EXPANDED = "expanded";
 
 /** What the records go by. It has to change with what hive makes of the same files, or refuses in them, so that no record of an older hive is taken for this one's. */
-const RECORDS = "22";
+const RECORDS = "23";
 
 /** The folder of an expanded factory for the prompts of the steps that extend, unless one of its own prompts is in a folder of that name. */
 const STEP_PROMPTS = "extended";
@@ -236,12 +237,13 @@ function expandedAfter(folder: string, chain: Import[], { fetch, ofRoutine = fal
 
 /**
  * What is wrong with the automations of the factory or routine in `folder`: what
- * `wrongWith` gives for each that is on, by its settings, after the automation's
- * name, and why hive can't tell whether one is on. The spec has one on unless its
- * `enabled` is false, and of one that is off, hive checks nothing else. It reads
- * them with no Reader that keeps them, or they would go into the expanded factory.
+ * breaks the spec's schema in the settings of each, on or off, and then, for one
+ * that is on, what `wrongWith` gives for its settings, after the automation's name.
+ * The spec has one on unless its `enabled` is false. One that can't be read, or
+ * whose settings aren't YAML, has only that problem. It reads them with no Reader
+ * that keeps them, or they would go into the expanded factory.
  */
-function problemsOfThoseOn(folder: string, wrongWith: (settings: Record<string, unknown>) => string[]): string[] {
+function checkAutomations(folder: string, wrongWith: (settings: Record<string, unknown>) => string[]): string[] {
   const all = path.join(folder, "automations");
   let names: string[];
   try {
@@ -254,10 +256,10 @@ function problemsOfThoseOn(folder: string, wrongWith: (settings: Record<string, 
     const bytes = readFile(path.join(folder, file));
     if (bytes === null) return [];
     if ("why" in bytes) return [`${file}: it can't be read: ${bytes.why}`];
-    const { data, problems } = parseYaml(splitTop(bytes.toString()).top, file);
-    if (problems.length > 0) return problems;
+    const { data, problems } = readYaml(splitTop(bytes.toString()).top, file, "automation.schema.json");
     const settings = mapping(data) ?? {};
-    return settings.enabled === false ? [] : wrongWith(settings).map((problem) => `automations/${name}: ${problem}`);
+    if (data === undefined || settings.enabled === false) return problems; // It is undefined when it isn't YAML.
+    return [...problems, ...wrongWith(settings).map((problem) => `automations/${name}: ${problem}`)];
   });
 }
 
@@ -269,10 +271,10 @@ function problemsOfThoseOn(folder: string, wrongWith: (settings: Record<string, 
  * show and hive expand can't tell which `folder` has.
  */
 function automationProblems(folder: string, ownTrigger: boolean): string[] {
-  if (!ownTrigger) return problemsOfThoseOn(folder, () => ["it has triggers, which hive can't carry out yet"]);
+  if (!ownTrigger) return checkAutomations(folder, () => ["it has triggers, which hive can't carry out yet"]);
   const refused = (what: string) => `it has ${what}, and hive starts only a routine from an automation, with provider ${OWN_TRIGGER.provider} and event ${OWN_TRIGGER.event}`;
   const named = (key: string, value: unknown) => (value == null ? `no ${key}` : `${key} ${shown(value)}`);
-  return problemsOfThoseOn(folder, ({ triggers }) => {
+  return checkAutomations(folder, ({ triggers }) => {
     if (!Array.isArray(triggers) || triggers.length === 0) return [refused("no trigger")];
     return triggers
       .map((trigger) => mapping(trigger) ?? {})
@@ -283,7 +285,7 @@ function automationProblems(folder: string, ownTrigger: boolean): string[] {
 
 /** What is wrong with the stages that the automations of the routine in `folder` name, whose one step is `step`: each that is on has to name that one. `folder` is the routine's own, since an expanded one has no automations. */
 export function stageProblems(folder: string, step: string): string[] {
-  return problemsOfThoseOn(folder, ({ stage }) => (stage === step ? [] : [`${stage == null ? "it has no stage" : `its stage is ${shown(stage)}`}, and it must be ${step}, the routine's one step`]));
+  return checkAutomations(folder, ({ stage }) => (stage === step ? [] : [`${stage == null ? "it has no stage" : `its stage is ${shown(stage)}`}, and it must be ${step}, the routine's one step`]));
 }
 
 /** A value of an automation in a problem: a text as it is, and anything else, or a blank text, as JSON. */
