@@ -183,8 +183,6 @@ interface Word {
   quoted: boolean;
   /** Whether the shell would change it: a variable, a substitution, `$'…'`, a glob, a brace, a tilde, or a `=` at its start, as in `=git`, which zsh makes into the full path of the program `git`. */
   expands: boolean;
-  /** The same, but for a `=` at its start: whether the shell would change what comes after that. */
-  expandsAfter: boolean;
   /** Whether the shell could make several words of it: by a variable or a substitution outside quotes, or by a list such as `"$@"` or `"${X[@]}"`, or zsh's `"${=X}"`, inside them too. */
   splits: boolean;
   /** Whether it has a glob outside quotes, which the shell could make the names of several files. */
@@ -326,7 +324,7 @@ function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; 
   let dotAt = -1; // How long the word's `raw` was after its last unquoted dot.
   const current = (): Word => {
     if (word === null) {
-      word = { kind: "word", text: "", raw: "", quoted: false, expands: false, expandsAfter: false, splits: false, globs: false, range: false, braces: false, inner: [] };
+      word = { kind: "word", text: "", raw: "", quoted: false, expands: false, splits: false, globs: false, range: false, braces: false, inner: [] };
       open = [];
       dotAt = -1;
     }
@@ -344,10 +342,6 @@ function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; 
     if (char === ".") dotAt = w.raw.length + 1;
   };
   const end = () => {
-    if (word !== null) {
-      word.expandsAfter = word.expands;
-      if (word.raw.startsWith("=")) word.expands = true;
-    }
     if (word !== null && targetless !== null) {
       targetless.target = word;
       targetless = null;
@@ -538,7 +532,7 @@ function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; 
       backtick(w);
     } else {
       const w = current();
-      if ("*?[{~".includes(char)) w.expands = true;
+      if ("*?[{~".includes(char) || (char === "=" && w.raw === "")) w.expands = true;
       if ("*?[".includes(char)) w.globs = true;
       brace(w, char);
       w.text += char;
@@ -594,7 +588,10 @@ function unbraced(word: Word): Word {
 const hasEquals = (word: Word) => word.raw.length > 1 && word.raw.startsWith("=");
 
 /** The word as the name of the program that zsh runs for it: without the `=` of `=git` or `="git"`. Any other word stays as it is. */
-const unequaled = (word: Word): Word => (hasEquals(word) ? { ...word, raw: word.raw.slice(1), text: word.text.slice(1), expands: word.expandsAfter } : word);
+const unequaled = (word: Word): Word => (hasEquals(word) ? { ...word, raw: word.raw.slice(1), text: word.text.slice(1) } : word);
+
+/** Whether the word starts with an unquoted `=`, and what is after that could name one of `programs`, as `couldBe` has it. It goes by the text, since zsh takes the quotes off, as in `="g"{i..i}t`, before it looks for the program. */
+const couldRunByEquals = (word: Word, programs: string[]) => hasEquals(word) && couldBe(word.text.slice(1), programs);
 
 /** The name of the program that the word is, where a command can start, without its folder, and without what `unbraced` and `unequaled` take off. */
 const programOf = (word: Word) => path.basename(unequaled(unbraced(word)).text);
@@ -897,11 +894,13 @@ function kindOf(part: Token[], from: "own" | "command" | "piece"): Kind | null {
   while (words[start]?.raw === "{") start++;
   const first = words.findIndex((word, at) => at >= start && !isAssignment(word));
   if (first < 0) return null;
-  const program = unequaled(words[first]!);
+  const program = words[first]!;
   // The agent's own shell leaves a `{fd}` as it is, where it takes none for a descriptor. In a command within, csh would make `{git}` into `git`, and xargs or find put a name in place of it.
   if (from === "own" && /^\{[A-Za-z_]\w*(\[\w*\])?\}$/.test(program.raw)) return null;
-  if (program.expands) return couldBe(program.raw, GUARDED) ? "hidden" : null;
-  const name = path.basename(program.text);
+  const name = path.basename(unequaled(program).text);
+  if (program.expands && !hasEquals(program)) return couldBe(program.raw, GUARDED) ? "hidden" : null;
+  // One such as `=GIT`, which a Mac's disk usually takes for git. `=git` itself, or `=env`, is judged below by its name.
+  if (!GUARDED.includes(name) && couldRunByEquals(program, GUARDED)) return "hidden";
   const rest = words.slice(first + 1);
   if (RUNS_ANOTHER.has(name)) {
     const piece = from === "piece";
@@ -1262,8 +1261,9 @@ function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place,
       return words.slice(at + 1);
     };
     if (WORDS_FROM_ELSEWHERE.has(program) && (lastGit > at || here.some(({ text }) => mentions(text, ["git"])))) return { why: `Run git on its own, not through ${program}, which gives it words that hive can't see.`, moved };
+    if (couldRunByEquals(word, ["git"])) return { why: `${PLAIN_GIT}.`, moved };
     if (program === "git") {
-      if (hasEquals(word) || (at > 0 && /^[A-Za-z_]\w*\+?=/.test(unbraced(words[at - 1]!).text))) return { why: `${PLAIN_GIT}.`, moved };
+      if (at > 0 && /^[A-Za-z_]\w*\+?=/.test(unbraced(words[at - 1]!).text)) return { why: `${PLAIN_GIT}.`, moved };
       const why = gitReadsIn(after(), place, cwd, moved, stdin);
       if (why !== null) return { why, moved };
     } else if (TAKES_C.has(program) || JOINS_WORDS.has(program) || program === "env") {
@@ -1326,8 +1326,9 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, fed
       const runs = program === undefined ? "" : programOf(program);
       const stdin = (runs === "git" || runs === "-" || RUNS_ANOTHER.has(runs)) && (around || part.some(isFromFile)); // A git after any other program is taken for its argument, as in `do grep git "$f"`.
       if (stdin && runs === "git") return NO_STDIN_FILE;
+      if (couldRunByEquals(unbraced(words[first]!), ["git"])) return `${PLAIN_GIT}.`; // Only zsh runs `=git`, and plain `git` does the same.
       if (name === "git") {
-        if (first > 0 || hasEquals(unbraced(words[first]!))) return `${PLAIN_GIT}.`; // Only zsh runs `=git`, and plain `git` does the same.
+        if (first > 0) return `${PLAIN_GIT}.`;
         const why = gitReadsIn(words.slice(1), place, cwd, moved, stdin);
         if (why !== null) return why;
       } else if (name === "-" || RUNS_ANOTHER.has(name) || COMES_BEFORE.has(raw) || isOtherShell(unbraced(words[first]!))) {
