@@ -82,11 +82,10 @@ aws iam create-instance-profile --instance-profile-name hive-rent
 aws iam add-role-to-instance-profile --instance-profile-name hive-rent --role-name hive-rent
 ```
 
-**The tests that run on such a machine can read these parameters too,** the OAuth client's secret or the auth key among them. Whoever has it can join machines of their own to your Tailscale.
+**The tests run as a user of their own there,** `hive-tests`, which [`rent/image.sh`](#the-user-that-the-tests-run-as) makes. That user can't use `sudo`, and can't read the workers' token in `~/.hive/dispatcher/token` or anything else in the home folder of the machine's own user. A firewall rule also keeps it from the address that hands out the machine's role, so the tests can't read these parameters while the rule is there. [After a reboot](#the-user-that-the-tests-run-as), it may not be there yet.
 
-**The tests run as a user of their own there,** `hive-tests`, which [`rent/image.sh`](#the-user-that-the-tests-run-as) makes. That user can't use `sudo`, and can't read the workers' token in `~/.hive/dispatcher/token` or anything else in the home folder of the machine's own user.
-
-- **A machine from an image that was made before the script did that** still runs its tests as its own user, who can use `sudo` with no password, so they can do anything on that machine. An update of hive doesn't change that. Make a new image, as below, and [a launch template](#make-an-image) that uses it.
+- **On a machine from an image that was made before `rent/boot.sh` set that rule, tests can still read these parameters,** the OAuth client's secret or the auth key among them. Whoever has it can join machines of their own to your Tailscale. So make a new image, as below.
+- **A machine from an image that was made before `rent/image.sh` made that user** still runs its tests as its own user, who can use `sudo` with no password, so they can do anything on that machine. An update of hive doesn't change that. Make a new image, as below, and [a launch template](#make-an-image) that uses it.
 - **The same goes for a machine that you set up by hand,** without `rent/image.sh`.
 
 **So have your access rules in Tailscale let `tag:rent` reach only the dispatcher's port on the dispatcher's computer,** and give an auth key that tag too when you make it. The port is 4483, unless `HIVE_DISPATCHER_PORT` says another. The second of these rules does that, and the first has your own machines reach everything, `tag:rent` among it, as for `ssh`:
@@ -108,7 +107,7 @@ aws iam add-role-to-instance-profile --instance-profile-name hive-rent --role-na
 ~/projects/hive/rent/image.sh
 ```
 
-The script installs Tailscale and the AWS CLI, makes [the user that the tests run as](#the-user-that-the-tests-run-as), and has `rent/boot.sh` run at each boot from then on. It refuses a machine that has the workers' token, is joined to Tailscale or has a worker, since an image would hold that too. It also removes the key by which Tailscale knows this machine, so that each machine from the image gets one of its own.
+The script installs Tailscale, the AWS CLI and, where it is missing, `iptables`, makes [the user that the tests run as](#the-user-that-the-tests-run-as), and has `rent/boot.sh` run at each boot from then on. It refuses a machine that has the workers' token, is joined to Tailscale or has a worker, since an image would hold that too. It also removes the key by which Tailscale knows this machine, so that each machine from the image gets one of its own.
 
 **Stop it, and make the image.** `create-image` prints the image's ID, which the commands after it need. The machine has done its work then, so terminate it:
 
@@ -120,7 +119,7 @@ aws ec2 wait image-available --image-ids <image>
 aws ec2 terminate-instances --instance-ids <instance>
 ```
 
-**Each kind of processor needs an image of its own:** one made on an arm64 machine, such as a `c8g.2xlarge`, and one made on an x86_64 machine, such as a `c7i.2xlarge`. Each needs a launch template too. An image costs a little for its storage for as long as you keep it. Make a new one when a file in `rent/` has changed: at its first boot, a machine runs the `rent/boot.sh` that the image has, and one that is out of date may fail before it updates hive. The image stays good when anything else in hive changes, since that script updates it before the worker starts. A machine [ends itself](#when-a-machine-ends-itself) also when its image was made before there was a `rent/end.sh`, since the install of the worker sets it up at the first boot. If that boot fails before the install, nothing ends such a machine. Only a new image gives the tests [a user of their own](#the-user-that-the-tests-run-as) when the one that you have was made without it.
+**Each kind of processor needs an image of its own:** one made on an arm64 machine, such as a `c8g.2xlarge`, and one made on an x86_64 machine, such as a `c7i.2xlarge`. Each needs a launch template too. An image costs a little for its storage for as long as you keep it. Make a new one when a file in `rent/` has changed: at its first boot, a machine runs the `rent/boot.sh` that the image has, and one that is out of date may fail before it updates hive. The image stays good when anything else in hive changes, since that script updates it before the worker starts. A machine [ends itself](#when-a-machine-ends-itself) also when its image was made before there was a `rent/end.sh`, since the install of the worker sets it up at the first boot. If that boot fails before the install, nothing ends such a machine. Only a new image gives the tests [a user of their own](#the-user-that-the-tests-run-as) when the one that you have was made without it, and keeps them from the machine's role from the first boot on.
 
 **Make a launch template,** with a security group that lets nothing in but SSH from your own address:
 
@@ -166,6 +165,9 @@ aws ec2 run-instances --launch-template LaunchTemplateName=hive-rent-arm64 --tag
 - **The runs have their folders in `/var/lib/hive-tests`,** not in `~/hive-tests`. In a run's folder, the tests own only the checkout. They can add to their report beside it, but can't put a link in its place.
 - **They get the environment of a login shell that reads only the system's profile,** and none of the worker's. Tests can write a profile in the home folder of `hive-tests`, so the shells that the worker starts as that user don't read it.
 - **When a run ends or is stopped, all that `hive-tests` still runs is stopped,** and the run's folder goes. When something can't be stopped, such as what starts new processes faster than they can be killed, the run says so. The next run stops it first, and when it can't, doesn't start and says why.
+- **A firewall rule keeps the user from `169.254.169.254`,** where AWS hands out [the machine's role](#make-an-image). `rent/boot.sh` sets it at each boot, since a reboot takes it away, and installs no worker when it can't.
+- **After a reboot, tests may run without that rule.** The worker that an earlier boot installed starts by itself, and doesn't wait for the rule. So a run can start in the moment before the rule is set. When the rule can't be set, that worker goes on without it, and tests can reach the role. `~/.hive/rent-boot.log` then says `keeping the tests from this machine's AWS role still fails after 5 minutes`. Give such a machine back, and rent another.
+- **The rule covers IPv4 alone,** so don't turn on `HttpProtocolIpv6` in the launch template, which offers the same over IPv6.
 - **The user can't use `cron` or `at`, and has no systemd of its own,** also with lingering, so a test can't have one of these start something later.
 - **What tests leave in the home folder of `hive-tests` or in `/tmp` stays,** as on any other computer. So a test can still change how a later run there goes, such as with a config that its tools read.
 - **When the tests can't run as `hive-tests`,** such as when `sudo` refuses, the machine takes no runs, and says `can't run the tests: its tests can't run as the user that rent/image.sh made for them:` with why. They never run as the machine's own user instead.
@@ -308,7 +310,7 @@ The sign-in needs these permissions, as a policy. The last lets it give the mach
 | Level | A machine is rented for | Most machines | No run before it is given back |
 |---|---|---|---|
 | `max` | nothing: all 32 are rented at once | 32 | never, while the level holds |
-| `aggressive` | each waiting run, plus 1 spare | 10 | 10 minutes |
+| `aggressive` | each waiting run, plus 1 spare | 32 | 10 minutes |
 | `moderate` | each waiting run | 8 | 10 minutes |
 | `low` | each waiting run | 5 | 3 minutes |
 | `off` | nothing | 0 | none: it is given back at once |
@@ -321,7 +323,7 @@ At every level, a machine stays while a run waits that it could take, as the rul
 
 - **It is there while a run waits or a rented machine has one,** and isn't given back for being idle meanwhile. When it takes a run, the dispatcher rents another one.
 - **It is given back 10 minutes after the last of those runs ended,** if no other run has come by then.
-- **The cap counts it.** With 10 machines that all have a run, there is no spare.
+- **The cap counts it.** With 32 machines that all have a run, there is no spare.
 - **It doesn't count as a free machine when a run is split into [shards](tests.md#taking-turns-with-the-tests).**
 
 **`max` rents 32 machines at once and holds them for a while,** whether runs wait or not:
@@ -357,13 +359,15 @@ The time is a whole number from 1 up with `m` for minutes or `h` for hours, such
 
 The dispatcher looks every 15 seconds which runs wait and which machines AWS lists. At `off`, it asks AWS only while a machine whose name is `rent-` and a number from 1, such as `rent-7` or `rent-48213`, has [a price](tests.md#what-rented-machines-cost). Each that hive rents has one until it is given back. So while none is rented, it doesn't call `aws` at all.
 
+**At `low`, `moderate` and `aggressive`, the machines that one look rents are launched one after another,** which can be 32 at `aggressive`. Once the first is being launched, the others are too, unless AWS refuses one, which ends it. That is so also when you set another level meanwhile, such as `off`, when the level's time is over or when the runs no longer wait. Only then does the dispatcher look again, and give back what isn't needed by the rules of the level that holds by then. To have it launch no more, stop the dispatcher.
+
 **A run counts as waiting** when no machine has it and its `hive test` is still there, but for these:
 
 - **A run that one of your own machines is free to take** doesn't count. A machine is your own when it has no price.
 - **A run in [shards](tests.md#taking-turns-with-the-tests) counts as one,** and only while no machine has any of its shards.
 - **A run for which a rented machine is free or on its way** has no other one rented. A machine is on its way from its launch until its worker has connected. A machine isn't free for a run that couldn't be started there, or that [went back from there](tests.md#running-the-tests-on-other-machines) and is to go to another machine. While such a run waits, the dispatcher gives that machine's name to no new one, except at `max`, where such a run keeps no name from being rented.
 
-The cap counts every machine with the tag `hive-rent=yes` that is pending or running, also one that is still starting, is switched off, is [held](tests.md#running-the-tests-on-other-machines) or can't run tests. Those last three take no waiting run.
+The cap counts every machine with the tag `hive-rent=yes` that is pending or running, also one that is still starting, is switched off, is [held](tests.md#running-the-tests-on-other-machines) or can't run tests. Those last three take no waiting run. A machine without that tag isn't counted, but while its worker is connected as one of `rent-1` to `rent-32`, no other machine gets that name. The dispatcher then rents only as many as there are names left.
 
 **These rules hold for machines that you rented by hand too,** but only for those with the tag `hive-rent=yes`:
 
