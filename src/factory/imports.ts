@@ -33,6 +33,8 @@ export interface Import {
   blueprints: string[];
   /** The same for workers. */
   workers: string[];
+  /** The same for settings blocks. */
+  settings: string[];
 }
 
 const FOLDER = "imports";
@@ -47,7 +49,7 @@ const EXACT = "exact";
 const KEPT = ["warp", "team"];
 
 /** The kinds of part that an import can select, and that hive can't read yet. */
-const UNREAD = ["settings", "runners", "automations", "scorers", "routers", "skills"];
+const UNREAD = ["runners", "automations", "scorers", "routers", "skills"];
 
 /** Reads the import files of the factory or routine in `folder`, by alias, each once, with `read`. `imports` has each with nothing wrong, and `problems` all that is wrong with the others. */
 export function readImports(folder: string, read: Reader = readFile): { imports: Import[]; problems: string[] } {
@@ -213,8 +215,8 @@ function readImport(folder: string, file: string, alias: string, reader: Reader)
   for (const kind of UNREAD) if (Object.hasOwn(spec, kind)) problems.push(`${file}: it selects ${kind}, which hive can't read yet`);
   if (source === null || problems.length > 0) return { problems };
   const { host, owner, repo, ref } = source;
-  const [blueprints, workers] = [selected(spec.blueprints), selected(spec.workers)];
-  return { found: { alias, file, host, owner, repo, commit: ref!, ...(spec.path === undefined ? {} : { path: spec.path as string }), blueprints, workers }, problems };
+  const [blueprints, workers, settings] = [selected(spec.blueprints), selected(spec.workers), selected(spec.settings)];
+  return { found: { alias, file, host, owner, repo, commit: ref!, ...(spec.path === undefined ? {} : { path: spec.path as string }), blueprints, workers, settings }, problems };
 }
 
 /** The names that one kind of part's selector, once its schema has passed it, includes and doesn't exclude, each once. */

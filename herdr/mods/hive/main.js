@@ -12,14 +12,13 @@
 // the version, and whether this computer's dispatcher and notifier run. Those
 // three are of no repo, so they are read also where the cards can't be.
 //
-// The layout hive has this mod fifteen times: for the word, the Agents section, which agents.js draws, the section of
+// The layout hive has this mod fourteen times: for the word, the Agents section, which agents.js draws, the section of
 // Dependencies and Issues, which issues-section.js draws with the two lists of issues.js, the two parts of the Chat section, which chat.js draws, the Tests section,
 // which tests.js draws, the Services section, which services.js draws, the
 // Usage section, which limits.js draws, the Dashboard, which dashboard.js draws, the All spaces
 // view, which all-spaces.js draws, the Routines tab, which
 // routineview.js draws, the Hive view, which
-// pixel.js draws, the Factories tab, which
-// factories.js draws, and the row of tabs and icons that switches between those five and your terminals, which views.js draws.
+// pixel.js draws, and the row of tabs and icons that switches between those four and your terminals, which views.js draws.
 // The Dashboard has a word there, the All spaces view has nothing there, and the others an icon.
 // Under the sidebar and the body is the bar along the bottom, which bar.js draws, and which
 // the word's view also applies as Herdr starts, shown or hidden, as the settings chose.
@@ -55,7 +54,8 @@
 // `settings`, the tiles Linear, Bottom bar, Claude and Notifications, which settings.js draws,
 // and under them `settings-factory`, the tile Factory, which factory-tile.js draws from what the tile Space read.
 // The part `space-menu` is in no layout: Herdr shows it as a dialog too, the menu of
-// the space selector of the head row, which space-menu.js draws.
+// the space selector of the head row, which space-menu.js draws. So is `level-menu`, the
+// menu of the Scaler dropdown in the tile Test balance, which level-menu.js draws.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
@@ -69,12 +69,12 @@ import { beeIn } from "./bee.js";
 import { CardTimelineTile } from "./card-timeline-tile.js";
 import { ChatHead, NoChat } from "./chat.js";
 import { Dashboard } from "./dashboard.js";
-import { FactoriesView } from "./factories.js";
 import { FactoryTile } from "./factory-tile.js";
 import { FleetTile } from "./fleet-tile.js";
 import { FlowTile } from "./flow-tile.js";
 import { RENTED_MS, RentedReads, tellRentedTotals } from "./head-rented.js";
 import { IssuesSection } from "./issues-section.js";
+import { LevelMenu } from "./level-menu.js";
 import { LimitsSection } from "./limits.js";
 import { MacTile } from "./mac-tile.js";
 import { NeedsSection } from "./needs.js";
@@ -117,7 +117,6 @@ const SECTIONS = {
   "all-spaces": (cx) => new AllSpacesView(cx),
   routines: () => new RoutinesView(),
   pixel: (cx) => new PixelHive(cx),
-  factories: (cx) => new FactoriesView(cx),
   views: () => new ViewsHead(),
   settings: (cx) => new Settings(cx),
   "settings-space": (cx) => new SettingsSpaceTile(cx),
@@ -138,6 +137,7 @@ const SECTIONS = {
   autoscaler: (cx) => new AutoscalerTile(cx),
   "scaling-trends": (cx) => new ScalingTile(cx),
   "space-menu": () => new SpaceMenu(),
+  "level-menu": () => new LevelMenu(),
 };
 
 /** The folders for cards.ts: those of the space's terminals, the nearest first, and then always the space's own, or "" when it has none, since cards.ts takes the last one for that. So the space's own can be there twice. */

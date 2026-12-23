@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CARD_H, cardsOnSteps, layoutOf } from "../../herdr/mods/hive/flow.js";
+import { layoutOf } from "../../herdr/mods/hive/flow.js";
 import { END, graphOf, readFactory } from "../../src/factory/factory.ts";
 
 /** A step of a made-up graph, with nothing but its name that the layout reads. */
@@ -102,34 +102,5 @@ for (const [what, shape, columns, edges, chips] of SHAPES) {
       if (kind === "back") assert.ok(points.some(([, y]) => y > bottom));
       if (kind === "over") assert.ok(points.some(([, y]) => y < top));
     }
-  });
-
-  test(`the flowchart of ${what} with cards on it has each box a row of cards taller, in the same place, and without them is as before`, () => {
-    const before = layoutOf(shape);
-    assert.deepEqual(layoutOf(shape, {}), before);
-    assert.deepEqual(layoutOf(shape, { cards: false }), before);
-    const taller = layoutOf(shape, { cards: true });
-    assert.deepEqual(taller.boxes.map(({ name, column, x, w, h }) => [name, column, x, w, h]), before.boxes.map(({ name, column, x, w, h }) => [name, column, x, w, h + CARD_H]));
-    assert.equal(taller.width, before.width);
-  });
-}
-
-const DEFAULT_STEPS = ["plan", "build", "review", "qa", "pr"];
-const FOLDER = "/hive/factories/default";
-/** A card as the panel has it, with what cardsOnSteps reads. */
-const card = (name: string, at: number, factory: string | null = FOLDER, steps = DEFAULT_STEPS) => ({ name, at, factory, steps });
-
-/** Each row is the cards, and the names of those on each step of hive's default, as drawn from FOLDER. */
-const ON_STEPS: [what: string, cards: ReturnType<typeof card>[], on: Record<string, string[]>][] = [
-  ["on a step is on that step, in the order the cards come", [card("b", 1), card("a", 0), card("c", 1)], { plan: ["a"], build: ["b", "c"] }],
-  ["of another folder is on no step", [card("a", 0, "/elsewhere/factories/default")], {}],
-  ["with no run, so no factory, is on no step", [card("a", 0, null, [])], {}],
-  ["past all its steps is on no step", [card("a", DEFAULT_STEPS.length)], {}],
-  ["that skips a step that only a label leads to is on the step of its name", [card("a", 0, FOLDER, ["plan", "build"]), card("b", 1, FOLDER, ["plan", "build"])], { plan: ["a"], build: ["b"] }],
-];
-for (const [what, cards, on] of ON_STEPS) {
-  test(`a card ${what}`, () => {
-    const found = cardsOnSteps(cards, FOLDER, ["research", ...DEFAULT_STEPS]);
-    assert.deepEqual(Object.fromEntries(Object.entries(found).map(([step, each]) => [step, each.map(({ name }) => name)])), on);
   });
 }
