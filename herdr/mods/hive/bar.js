@@ -16,7 +16,10 @@
 //
 // Services is from what the sidebar's Services section reads, which main.js
 // shares through seen.js. At Thin it is a light and a name for the watch, the
-// dispatcher and the notifier, green for each that runs and grey else. At
+// dispatcher and the notifier, green for each that runs and grey else. In the
+// folder of a space with several repos, the watch's light is for the watches of
+// all of them, as watching.js's spaceWatch sums them up: also orange when only
+// some run, and a red diamond when one can't be read, with a tooltip unless all run. At
 // Regular it has two lines: the watch with when it last looked, and the
 // dispatcher and the notifier, with "· off" for one that is off. Beside them is
 // the Start or Stop button that the sidebar's Services section has, which
@@ -77,9 +80,9 @@ import { fill, ink } from "./grid.js";
 import { isV3 } from "./layout.js";
 import { seen } from "./seen.js";
 import { ServicesSwitch } from "./services.js";
-import { askMacs, dropHereReading, dropReadings, here, hereName, hereReadings, machines, readings, tellHereReadings, waiting } from "./tests.js";
+import { askMacs, diamond, dropHereReading, dropReadings, here, hereName, hereReadings, machines, readings, tellHereReadings, waiting } from "./tests.js";
 import { LIMITS_MS, UsageReads, noteOf, picked, row, shown, tellUsage, usage } from "./usage.js";
-import { lookedAgo } from "./watching.js";
+import { ONE_UNREAD, SOME_WATCHED, lookedAgo, spaceWatch } from "./watching.js";
 import { WifiReads, linkedOf, pingsText, speedText, trafficText, wifiText, wifiTip } from "./wifi-reads.js";
 
 /** How often the bar reads this computer, and asks the others. */
@@ -339,27 +342,36 @@ function bar(t, read, off, size) {
     }));
 }
 
-/** A service's light: green while it runs, and grey else. */
-function light(t, name, service) {
-  return div().id(`bar-${name}`).flex_none().w(7).h(7).rounded(4).bg(service?.running ? t.ansi2 : t.dim);
+/**
+ * A service's light: green while it runs, and grey else. In the folder of a space with
+ * several repos, the watch's is for the `watches` of all of them: in the colour that spaceWatch
+ * gives, with its words as the tooltip unless all of them run. When one can't be read, it
+ * is a diamond in place of a dot, as the design has a light that is unknown.
+ */
+function light(t, name, service, watches) {
+  const box = div().id(`bar-${name}`).flex_none().w(7).h(7);
+  if (!watches) return box.rounded(4).bg(service?.running ? t.ansi2 : t.dim);
+  const { words, color } = spaceWatch(watches);
+  const drawn = watches.some(({ running }) => running === null) ? box.child(diamond(t)) : box.rounded(4).bg(t[color]);
+  return drawn.when(!watches.every(({ running }) => running), (el) => el.tooltip(words));
 }
 
 /** The Services widget at Thin: the watch, the dispatcher and the notifier, each with its light. */
-function services(t, { seen: { watch, dispatcher, notifier } }) {
-  const all = [["Watch", watch], ["Dispatcher", dispatcher], ["Notifier", notifier]];
+function services(t, { seen: { watch, watches, dispatcher, notifier } }) {
+  const all = [["Watch", watch, watches], ["Dispatcher", dispatcher], ["Notifier", notifier]];
   return h_flex().id("bar-services").flex_none().gap(12).items_center().text_color(t.muted)
-    .children(all.map(([name, service]) => h_flex().flex_none().gap(5).items_center()
-      .child(light(t, name.toLowerCase(), service))
+    .children(all.map(([name, service, several]) => h_flex().flex_none().gap(5).items_center()
+      .child(light(t, name.toLowerCase(), service, several))
       .child(name)));
 }
 
 /** The Services widget at Regular: a line for the watch, with when it last looked, and one for the dispatcher and the notifier, each with its light, and "· off" for one that was read and doesn't run. Beside them is the button. */
-function servicesRegular(t, { seen: { watch, dispatcher, notifier }, button, now }) {
+function servicesRegular(t, { seen: { watch, watches, dispatcher, notifier }, button, now }) {
   const off = (service) => (service && !service.problem && !service.running ? " · off" : "");
-  const named = (name, service, words) => h_flex().flex_none().gap(6).items_center().child(light(t, name, service)).child(words);
+  const named = (name, service, words, several) => h_flex().flex_none().gap(6).items_center().child(light(t, name, service, several)).child(words);
   return h_flex().id("bar-services").flex_none().gap(12).items_center()
     .child(v_flex().flex_none().gap(2).text_color(t.muted)
-      .child(named("watch", watch, `Watch${watch?.looked == null ? "" : ` · ${lookedAgo(watch.looked, now)}`}`))
+      .child(named("watch", watch, `Watch${watch?.looked == null ? "" : ` · ${lookedAgo(watch.looked, now)}`}`, watches))
       // The design has 6 between the dispatcher's words and the notifier's light, and 6 more before that light.
       .child(h_flex().flex_none().gap(12).items_center()
         .child(named("dispatcher", dispatcher, `Dispatcher${off(dispatcher)}`))
@@ -511,7 +523,7 @@ function usageRegular(t, { usage: account }) {
       .when(resets !== "", (el) => el.child(div().id("bar-usage-resets").min_w(0).truncate().tooltip(resets).child(resets))))));
 }
 
-/** What `herdr-app check` draws: Services at Thin with nothing read, all running, some running, and Usage with figures, with none, and with a problem, at both sizes, with a Stop and a Start that can't be pressed at Regular, and Machines in each state, this computer first, with Services and Usage or without. Wi-Fi is connected in each of those, with a usual latency, and then each of its states, of the measured test, of the latency and of the traffic in use is drawn alone. They are few, since the check stops a drawing that takes too long. */
+/** What `herdr-app check` draws: Services at Thin with nothing read, all running, some running, and Usage with figures, with none, and with a problem, at both sizes, with a Stop and a Start that can't be pressed at Regular, and Machines in each state, this computer first, with Services and Usage or without. Wi-Fi is connected in each of those, with a usual latency, and then each of its states, of the measured test, of the latency and of the traffic in use is drawn alone, and last Services alone with the watches of a space with several repos. They are few, since the check stops a drawing that takes too long. */
 const RUNNING = { running: { pid: 7, since: 0 } };
 const NOW = 1_000_000;
 /** Each state of the Wi-Fi as wifi.ts says it, or null while it is first read. */
@@ -576,6 +588,9 @@ const SAMPLES = [
   ...["thin", "regular"].flatMap((size) => LATENCY_SAMPLES.slice(1).map((latency) => [{}, ["services", "machines", "usage"], size, null, WIFI_SAMPLES[2], TEST_SAMPLES[0], TRAFFIC_SAMPLES[0], latency])),
   // Each state of the traffic in use at Regular, alone.
   ...TRAFFIC_SAMPLES.map((traffic) => [{}, ["services", "machines", "usage"], "regular", null, WIFI_SAMPLES[2], TEST_SAMPLES[0], traffic]),
+  // The watches of a space with several repos, only some of which run, and one of which can't be read, with Services alone.
+  [{ watch: null, watches: SOME_WATCHED, dispatcher: RUNNING, notifier: RUNNING }, ["machines", "wifi", "usage"], "thin"],
+  [{ watch: null, watches: ONE_UNREAD, dispatcher: RUNNING, notifier: RUNNING }, ["machines", "wifi", "usage"], "regular", { label: "Stop", can: true, tip: "", click() {} }],
 ];
 
 export function samples(t) {

@@ -254,8 +254,13 @@ function tag(areas = [], shard = "") {
 
 /** A shape for each state, so that it can be told without its colour. The Machines and Rented tabs draw it too. */
 export function light(t, { state }) {
-  if (state === "unreachable") return div().flex_none().size(8).mx(-1).child(paint(DIAMOND, t.ansi1));
+  if (state === "unreachable") return div().flex_none().size(8).mx(-1).child(diamond(t));
   return state === "busy" ? div().flex_none().size(6).bg(t.accent) : div().flex_none().size(6).border_1().border_color(t.dim);
+}
+
+/** The red diamond of a light that is unknown or out of reach, as big as what it is in. The bar's Watch light draws it too. */
+export function diamond(t) {
+  return paint(DIAMOND, t.ansi1);
 }
 
 /** How far a run is, as a bar, striped while no one knows how many tests there are. The tile Test runs draws it too. */
