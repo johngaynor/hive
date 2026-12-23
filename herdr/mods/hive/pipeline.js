@@ -1,6 +1,6 @@
-// What the tile Pipeline of the layout hive-v3 shows: which factory, how many of its
-// cards are under way and need you, a column for each step with the cards on it, and the
-// step where they pile up. It imports nothing of Herdr's, so that the tests can run it.
+// What the tile Pipeline of the layout hive-v3 shows: which factory and repo, and those
+// to choose from, how many of their cards are under way and need you, a column for each
+// step with the cards on it, and the step where they pile up. It imports nothing of Herdr's, so that the tests can run it.
 // pipeline-tile.js draws it.
 import { NEEDS } from "./answers.js";
 
@@ -8,7 +8,7 @@ import { NEEDS } from "./answers.js";
 const PILE = 3;
 
 /**
- * @typedef {{ id: string | null, name: string, status: string, since: number, steps: string[], at: number, factory: string | null }} Card
+ * @typedef {{ id: string | null, name: string, status: string, since: number, steps: string[], at: number, factory: string | null, repo?: string | null }} Card
  * @typedef {{ steps: { name: string }[], starts: { step: string, label?: string }[], edges: { from: string, to: string, label?: string }[] }} Graph
  * @typedef {{ uses?: { folder: string }, unsure?: true }} Named
  * @typedef {Named & { name: string, repos?: (Named & { name: string })[] }} Space
@@ -47,15 +47,71 @@ export function usedIn(spaces, name) {
  * @param {boolean} sure
  */
 export function factoryToShow(cards, used, kept, sure) {
+  const counts = countsOf(cards, used);
+  if (kept !== null && (!sure || counts.has(kept))) return kept;
+  const [first] = [...counts].sort(([a, m], [b, n]) => n - m || byName(a, b));
+  return first?.[0] ?? null;
+}
+
+/**
+ * The factories to choose from, each with its folder and that folder's name, by name: those in `used`, which the space
+ * uses, any other that a card under way has, and `shows`, the one that factoryToShow gives, which can be missing from
+ * both while not all of them are known.
+ * @param {Card[]} cards
+ * @param {string[]} used
+ * @param {string | null} shows
+ */
+export function factoriesOf(cards, used, shows) {
+  const folders = countsOf(cards, shows === null ? used : [...used, shows]).keys();
+  return [...folders].sort(byName).map((folder) => ({ folder, name: nameOf(folder) }));
+}
+
+/**
+ * How many cards under way each factory has, by its folder, with those in `used` also when they have none.
+ * @param {Card[]} cards
+ * @param {string[]} used
+ */
+function countsOf(cards, used) {
   /** @type {Map<string, number>} */
   const counts = new Map(used.map((folder) => [folder, 0]));
   for (const { factory } of cards.filter(isUnderWay)) if (factory !== null) counts.set(factory, (counts.get(factory) ?? 0) + 1);
-  if (kept !== null && (!sure || counts.has(kept))) return kept;
-  const nameOf = (/** @type {string} */ folder) => folder.split("/").at(-1) ?? "";
-  const compare = (/** @type {string} */ a, /** @type {string} */ b) => (a < b ? -1 : a > b ? 1 : 0);
-  const [first] = [...counts].sort(([a, m], [b, n]) => n - m || compare(nameOf(a), nameOf(b)) || compare(a, b));
-  return first?.[0] ?? null;
+  return counts;
 }
+
+/** @param {string} folder */
+const nameOf = (folder) => folder.split("/").at(-1) ?? "";
+/** @type {(a: string, b: string) => number} */
+const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+/**
+ * The order of two factories by the names of their folders, and by their paths when these are the same.
+ * @param {string} a
+ * @param {string} b
+ */
+const byName = (a, b) => compare(nameOf(a), nameOf(b)) || compare(a, b);
+
+/**
+ * The names of the repos to choose from, of the `repos` that the panel read, which only a space with several has.
+ * @param {{ name: string }[] | null | undefined} repos
+ */
+export function reposOf(repos) {
+  const names = (repos ?? []).map(({ name }) => name);
+  return names.length > 1 ? names : [];
+}
+
+/**
+ * The name of the repo to show, or null for all of them: the `picked` one, while it is among `names`, those to choose from.
+ * @param {string[]} names
+ * @param {string | null} picked
+ */
+export const repoToShow = (names, picked) => (picked !== null && names.includes(picked) ? picked : null);
+
+/**
+ * The cards of the repo of that name, or all of them with null.
+ * @template {Card} C
+ * @param {C[]} cards
+ * @param {string | null} repo
+ */
+export const cardsOfRepo = (cards, repo) => (repo === null ? cards : cards.filter((card) => card.repo === repo));
 
 /**
  * What the tile shows of the factory in `folder`, whose `graph` is as factories.ts gives it, or null when it isn't
