@@ -103,11 +103,8 @@ async function fleet(t: TestContext, said: object | null, { view = "compute", ke
       const { view } = part("v3-fleet-tile");
       return drawn(view.render(context()));
     },
-    /** Has Fleet be as wide as it is in a window of that width, by the layout, and gives how wide. */
-    widen(window: number): number {
-      const beside = ["v3-compute-left", "v3-compute-right", "v3-autoscaler"].reduce((sum, id) => sum + find(layout, id).size.px, find(layout, "v3-compute-upper").divider.width);
-      return (its.view.width = window - beside);
-    },
+    /** Has Fleet be that wide. */
+    widen: (width: number) => void (its.view.width = width),
     tick,
     blink: () => tick(440),
     /** Has Herdr make Fleet anew, as when you come back from Vibe. */
@@ -240,17 +237,17 @@ test("a row of the Fleet tile has a bar and a percentage for its CPU and its mem
   }
 });
 
-/** Each row is how wide the window is, how much of a row is left for what the machine runs, whether it has Up and Per hour, and how wide the bars are. The tile is 1100 wide in a window of 1718. */
-const WINDOWS: [window: number, left: number, hasAll: boolean, track: number][] = [
-  [1920, 313, true, 46],
-  [1718, 111, true, 46],
-  [1717, 300, false, 16],
-  [1512, 95, false, 16],
+/** Each row is how wide the tile is, how much of a row is left for what the machine runs, whether it has Up and Per hour, and how wide the bars are. */
+const WIDTHS: [tile: number, left: number, hasAll: boolean, track: number][] = [
+  [1302, 313, true, 46],
+  [1100, 111, true, 46],
+  [1099, 300, false, 16],
+  [894, 95, false, 16],
 ];
-for (const [window, left, hasAll, track] of WINDOWS) {
-  test(`in a window ${window} wide, a row of the Fleet tile fits beside the pane with ${left} left for what the machine runs, ${hasAll ? "with" : "without"} Up and Per hour`, async (t) => {
+for (const [tile, left, hasAll, track] of WIDTHS) {
+  test(`in a Fleet tile ${tile} wide, a row fits beside the pane with ${left} left for what the machine runs, ${hasAll ? "with" : "without"} Up and Per hour`, async (t) => {
     const { draw, widen } = await fleet(t, says([row("this Mac", "busy", { text: "a-card · build" }), row("rent-8", "idle", rented(0.17))]));
-    const tile = widen(window);
+    widen(tile);
     const { ids } = draw();
     const wide = (el: any): number => ("wide" in el ? el.wide : "side" in el ? el.side : 0);
     const both = ids.get("tile").kids.find(({ kids }: any) => kids?.includes(ids.get("fleet-picked")));

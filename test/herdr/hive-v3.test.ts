@@ -13,7 +13,7 @@ function nodes(node: any): any[] {
 
 const byId = (layout: any, id: string) => nodes(layout).find((node) => node.id === id);
 
-test("hive-v3 has the root of hive, no sidebar, a head row, and under it a stack of Overview, with Chat and the tiles in two columns, Cards and Compute, each with its three tiles, each at its size, and Settings, with the tile Space and the block of the other columns over the tile Factory, which is as wide as all of them", () => {
+test("hive-v3 has the root of hive, no sidebar, a head row, and under it Needs you over Chat at the left, and at the right a stack of Overview, Cards and Compute, each with its tiles, each at its size, and Settings, with the tile Space and the block of the other columns over the tile Factory, which is as wide as all of them", () => {
   const v3 = layoutOf("hive-v3");
   const hive = layoutOf("hive");
   const { children: [window, bar, ...more], ...root } = v3;
@@ -28,6 +28,7 @@ test("hive-v3 has the root of hive, no sidebar, a head row, and under it a stack
   // The whole of each node is compared, so that one that is hidden, or has any other setting, fails.
   const gap = (id: string) => ({ id, type: "row", size: { px: 6 }, children: [] });
   const box = (id: string, type: string, size: object, children: object[]) => ({ id, type, size, resizable: false, divider: { width: 6, color: "chrome" }, children });
+  const view = (id: string, children: object[]) => ({ id, type: "row", resizable: false, children });
   const tile = (id: string, size: object, props: object) => ({
     id,
     type: "column",
@@ -53,121 +54,79 @@ test("hive-v3 has the root of hive, no sidebar, a head row, and under it a stack
           { id: "right-head", type: "block", size: { weight: 1 }, window_drag: true, content: { mod: "hive", props: { part: "views" } } },
         ],
       },
+      gap("v3-body-top"),
       {
-        id: "v3-views",
-        type: "stack",
-        active: "v3-overview",
+        id: "v3-body",
+        type: "row",
+        resizable: false,
         children: [
-          {
-            id: "v3-overview",
-            type: "column",
-            resizable: false,
-            children: [
-              gap("v3-body-top"),
-              {
-                id: "v3-body",
-                type: "row",
-                resizable: false,
-                children: [
-                  gap("v3-body-left"),
-                  box("v3-columns", "row", { weight: 1 }, [
-                    box("v3-left", "column", { weight: 2 }, [tile("v3-needs", { px: 240 }, { part: "needs" }), byId(hive, "chat")]),
-                    box("v3-right", "column", { weight: 3 }, [
-                      box("v3-top", "row", { px: 220 }, [tile("v3-runs", { weight: 1 }, { part: "test-runs" }), tile("v3-balance", { px: 480 }, { part: "balance" })]),
-                      box("v3-lower", "row", { weight: 1 }, [
-                        byId(hive, "issues"),
-                        box("v3-side", "column", { px: 420 }, [tile("v3-mac", { px: 158 }, { part: "mac" }), tile("v3-services", { weight: 1 }, { part: "services-tile" })]),
+          gap("v3-body-left"),
+          box("v3-columns", "row", { weight: 1 }, [
+            box("v3-left", "column", { weight: 2 }, [tile("v3-needs", { px: 240 }, { part: "needs" }), byId(hive, "chat")]),
+            {
+              id: "v3-right",
+              type: "column",
+              size: { weight: 3 },
+              resizable: false,
+              children: [
+                {
+                  id: "v3-views",
+                  type: "stack",
+                  active: "v3-overview",
+                  // Each view has the 6 pixels at the window's right edge itself, since the columns of Settings have theirs already.
+                  children: [
+                    view("v3-overview", [
+                      box("v3-overview-tiles", "column", { weight: 1 }, [
+                        box("v3-top", "row", { px: 220 }, [tile("v3-runs", { weight: 1 }, { part: "test-runs" }), tile("v3-balance", { px: 480 }, { part: "balance" })]),
+                        box("v3-lower", "row", { weight: 1 }, [
+                          byId(hive, "issues"),
+                          box("v3-side", "column", { px: 420 }, [tile("v3-mac", { px: 158 }, { part: "mac" }), tile("v3-services", { weight: 1 }, { part: "services-tile" })]),
+                        ]),
                       ]),
+                      gap("v3-overview-right"),
                     ]),
-                  ]),
-                  gap("v3-body-right"),
-                ],
-              },
-              gap("v3-body-bottom"),
-            ],
-          },
-          {
-            id: "v3-cards",
-            type: "column",
-            resizable: false,
-            children: [
-              gap("v3-cards-top"),
-              {
-                id: "v3-cards-body",
-                type: "row",
-                resizable: false,
-                children: [
-                  gap("v3-cards-left"),
-                  box("v3-cards-tiles", "column", { weight: 1 }, [
-                    tile("v3-pipeline", { weight: 1 }, { part: "pipeline" }),
-                    box("v3-cards-lower", "row", { px: 400 }, [tile("v3-card-timeline", { weight: 1 }, { part: "card-timeline" }), tile("v3-flow", { px: 560 }, { part: "flow" })]),
-                  ]),
-                  gap("v3-cards-right"),
-                ],
-              },
-              gap("v3-cards-bottom"),
-            ],
-          },
-          {
-            id: "v3-compute",
-            type: "column",
-            resizable: false,
-            children: [
-              gap("v3-compute-top"),
-              {
-                id: "v3-compute-body",
-                type: "row",
-                resizable: false,
-                children: [
-                  gap("v3-compute-left"),
-                  box("v3-compute-tiles", "column", { weight: 1 }, [
-                    box("v3-compute-upper", "row", { weight: 1 }, [tile("v3-fleet", { weight: 1 }, { part: "fleet" }), tile("v3-autoscaler", { px: 600 }, { part: "autoscaler" })]),
-                    tile("v3-scaling", { px: 320 }, { part: "scaling-trends" }),
-                  ]),
-                  gap("v3-compute-right"),
-                ],
-              },
-              gap("v3-compute-bottom"),
-            ],
-          },
-          {
-            id: "v3-settings",
-            type: "column",
-            resizable: false,
-            children: [
-              gap("v3-settings-top"),
-              {
-                id: "v3-settings-body",
-                type: "column",
-                resizable: false,
-                children: [
-                  {
-                    id: "v3-settings-upper",
-                    type: "row",
-                    size: { weight: 3 },
-                    resizable: false,
-                    children: [
-                      gap("v3-settings-left"),
-                      // Each of the four columns has its 6 pixels at its right in its own quarter, so that all four are as wide. The block has three.
-                      { id: "v3-settings-first", type: "row", size: { weight: 1 }, resizable: false, children: [tile("v3-settings-space", { weight: 1 }, { part: "settings-space" }), gap("v3-settings-space-right")] },
-                      { id: "v3-settings-rest", type: "block", size: { weight: 3 }, content: { mod: "hive", props: { part: "settings" } } },
-                    ],
-                  },
-                  gap("v3-settings-between"),
-                  {
-                    id: "v3-settings-lower",
-                    type: "row",
-                    size: { weight: 2 },
-                    resizable: false,
-                    children: [gap("v3-settings-lower-left"), tile("v3-settings-factory", { weight: 1 }, { part: "settings-factory" }), gap("v3-settings-lower-right")],
-                  },
-                ],
-              },
-              gap("v3-settings-bottom"),
-            ],
-          },
+                    view("v3-cards", [
+                      box("v3-cards-tiles", "column", { weight: 1 }, [
+                        tile("v3-pipeline", { weight: 1 }, { part: "pipeline" }),
+                        box("v3-cards-lower", "row", { px: 400 }, [tile("v3-card-timeline", { weight: 1 }, { part: "card-timeline" }), tile("v3-flow", { px: 400 }, { part: "flow" })]),
+                      ]),
+                      gap("v3-cards-right"),
+                    ]),
+                    view("v3-compute", [
+                      box("v3-compute-tiles", "column", { weight: 1 }, [
+                        box("v3-compute-upper", "row", { weight: 1 }, [tile("v3-fleet", { weight: 1 }, { part: "fleet" }), tile("v3-autoscaler", { px: 600 }, { part: "autoscaler" })]),
+                        tile("v3-scaling", { px: 320 }, { part: "scaling-trends" }),
+                      ]),
+                      gap("v3-compute-right"),
+                    ]),
+                    {
+                      id: "v3-settings",
+                      type: "column",
+                      resizable: false,
+                      children: [
+                        {
+                          id: "v3-settings-upper",
+                          type: "row",
+                          size: { weight: 3 },
+                          resizable: false,
+                          children: [
+                            // Each of the four columns has its 6 pixels at its right in its own quarter, so that all four are as wide. The block has three.
+                            { id: "v3-settings-first", type: "row", size: { weight: 1 }, resizable: false, children: [tile("v3-settings-space", { weight: 1 }, { part: "settings-space" }), gap("v3-settings-space-right")] },
+                            { id: "v3-settings-rest", type: "block", size: { weight: 3 }, content: { mod: "hive", props: { part: "settings" } } },
+                          ],
+                        },
+                        gap("v3-settings-between"),
+                        { id: "v3-settings-lower", type: "row", size: { weight: 2 }, resizable: false, children: [tile("v3-settings-factory", { weight: 1 }, { part: "settings-factory" }), gap("v3-settings-lower-right")] },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ]),
         ],
       },
+      gap("v3-body-bottom"),
       { id: "hive-v3", type: "row", size: { px: 0 }, hidden: true, children: [] },
     ],
   });
@@ -212,7 +171,7 @@ for (const kept of ["vibe", "work"]) {
       assert.deepEqual([pressButton, cx.stopped], ["left", true], `a press on ${id} doesn't drag the window`);
     }
     await ids.get("view-layout-v3").click({}, context());
-    for (const view of ["dashboard", "routines", "factories", "work", "pixel"]) show(view);
+    for (const view of ["dashboard", "routines", "work", "pixel"]) show(view);
     togglePixel();
     applyLayout();
     assert.deepEqual(world.runs, [], "nor does Herdr get asked to show or hide what V3 hasn't");
@@ -419,7 +378,7 @@ test("the block beside Space in Settings has three columns as wide as each other
   assert.ok(!("mostHigh" in draw(Infinity).get("settings-linear-body")), "until the block has been measured, it is as high as it needs");
 });
 
-test("the Chat section asks Herdr to show and focus the chat while Overview shows, and in Vibe whichever view was chosen, and for nothing while Cards or Compute shows or Compute has yet to show again after a visit to Vibe", async (t) => {
+test("the Chat section asks Herdr to show and focus the chat whichever view shows, in Vibe too, and while Herdr has yet to show the one that was chosen", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: NOW }); // Chat asks for the same again after 200 ms.
   backAfter(t);
   const folder = "/code/api";
@@ -437,25 +396,17 @@ test("the Chat section asks Herdr to show and focus the chat while Overview show
     return world.runs;
   };
   const shown = [["layout.select", { stack: "chat-body", child: "chat-pane" }], ["agent.focus", { terminal: "t1" }]];
-  assert.deepEqual(asks(), shown);
-  await goTo("cards");
-  assert.deepEqual(asks(), [], "in Cards");
-  await goTo("compute");
-  assert.deepEqual(asks(), []);
+  for (const view of ["overview", "cards", "settings", "compute"]) {
+    await goTo(view);
+    byId(world.layout, "chat-body").active = "chat-none"; // As Herdr loads it, so that each view has the same to ask for.
+    assert.equal(byId(world.layout, "v3-views").active, `v3-${view}`);
+    assert.deepEqual(asks(), shown, view);
+  }
   world.layout = layoutOf("hive");
   assert.deepEqual(asks(), shown, "in Vibe, with Compute chosen");
   world.layout = layoutOf("hive-v3");
-  assert.deepEqual(asks(), [], "with Overview active for a moment");
-
-  byId(world.layout, "v3-views").active = "v3-compute";
-  const { answer } = world;
-  world.answer = null;
-  await goTo("overview");
-  assert.equal(byId(world.layout, "v3-views").active, "v3-compute");
-  assert.deepEqual(asks(), [], "with Overview chosen, which Herdr has yet to show");
-  world.answer = answer;
-  byId(world.layout, "v3-views").active = "v3-overview";
-  assert.deepEqual(asks(), shown);
+  assert.equal(byId(world.layout, "v3-views").active, "v3-overview");
+  assert.deepEqual(asks(), shown, "with Compute chosen, which Herdr has yet to show");
 });
 
 /** `count` spaces of Herdr, s1 and on, of which the one called `active` is, if any. */

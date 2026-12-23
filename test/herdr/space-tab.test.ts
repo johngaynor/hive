@@ -375,9 +375,11 @@ const told = (space: string, label: string | null, more: object = {}) => ({ "hiv
 const layoutOf = (name: string) => JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", `herdr/layouts/${name}.json`), "utf8"));
 /** Has V3 show a view, as a click on it in the switch does. It is there once `tile` was called. */
 let showView: (view: string) => void;
+/** The node `id` in `node`, or undefined. */
+const find = (node: any, id: string): any => (node.id === id ? node : (node.children ?? []).map((kid: any) => find(kid, id)).find(Boolean));
 /** Does what Herdr is asked to do, which is to show another view of V3. */
 const herdrDoes = (what: string, asked: { child: string }) => {
-  if (what === "layout.select") world.layout.children[0].children.find(({ id }: { id: string }) => id === "v3-views").active = asked.child;
+  if (what === "layout.select") find(world.layout, "v3-views").active = asked.child;
 };
 
 /** The tile in V3's Settings, in Herdr's space s1, with what `more` changes of the world. What it says is without its title. */
@@ -495,26 +497,39 @@ test("a design's link in the Space tile is in its box and whole when that is hov
   assert.deepEqual(["click" in row, "hover" in row], [false, false]);
 });
 
-/** Each row is how a design stands, what space.ts prints of it, and what the second line of its row says. */
-const SECOND_LINES: [what: string, design: object, texts: string[]][] = [
+/** Each row is how a design stands, what space.ts prints of it, and what the last line of its row says. */
+const LAST_LINES:[what: string, design: object, texts: string[]][] = [
   ["saved", { link: LINK, saved: "2026-12-19 16:46 UTC" }, ["Saved 2026-12-19 16:46 UTC", "Remove"]],
   ["not saved", { link: LINK }, ["Not saved", "Remove"]],
   ["not named", {}, ["None named"]],
   ["not readable", { link: LINK, problem: "EACCES" }, ["Can't be read", "Remove"]],
 ];
-for (const [what, design, texts] of SECOND_LINES) {
-  test(`the row of a design that is ${what} is in two lines, each with one part that gives way, so that a tile a quarter of the window wide cuts off no button`, async () => {
+for (const [what, design, texts] of LAST_LINES) {
+  test(`the row of a design that is ${what} has its kind over two lines, each as wide as the row and with one part that gives way, so that the box has room and no button is cut off in a tile about 220 pixels wide`, async () => {
     const { see, answer } = await tile();
     see();
     await answer(says({ space: { ...ACME.space, designs: [{ kind: "system", ...design }, { kind: "prototypes" }] } }));
     const { ids } = see();
-    const lines = ids.get("space-design-system").kids.slice(0, 2);
-    assert.deepEqual(lines.map((line: any) => drawn(line).texts.map(({ text }) => text)), [["system", "Set"], texts]);
+    const [kind, ...lines] = ids.get("space-design-system").kids.slice(0, 3);
+    assert.deepEqual([kind, ...lines].map((line: any) => drawn(line).texts.map(({ text }) => text)), [["system"], ["Set"], texts]);
+    assert.deepEqual(lines.map((line: any) => [line.spans, "padLeft" in line]), [[true, false], [true, false]]);
     const givesWay = lines.map((line: any) => line.kids.filter((part: any) => "grows" in part && part.leastWide === 0));
     assert.deepEqual(givesWay.map((parts: any[]) => parts.map(({ elementId }) => elementId)), [["space-design-system-box"], [what === "not readable" ? "space-design-system-unreadable" : "space-design-system-state"]]);
     assert.ok(!("cut" in givesWay[1][0]), "the state wraps, so all of it can be read");
   });
 }
+
+test("in a tile about 220 pixels wide, a repo's tags are cut before Remove beside them is, with the whole of each in its tooltip, and Apply and Cancel of a look wrap", async () => {
+  const { see, answer } = await tile();
+  see();
+  await answer(says({ space: { ...ACME.space, repos: [{ ...ONE_REPO[0], label: "Repo/a-long-name" }] } }));
+  const { ids } = see();
+  assert.deepEqual(ids.get("space-repo-0-tags").kids.map(({ cut, tip }: any) => [cut, tip]), [[true, "Repo/a-long-name"], [true, "LAB"], [true, "watch on"]]);
+  ids.get("space-repo-0-remove").click({}, context());
+  await answer(says({ hiveYaml: { removed: [], added: [] }, links: { made: [], removed: [{ link: "repos/api", to: "/code/api" }] } }));
+  const buttons = see().ids.get("space-look").kids.at(-1);
+  assert.deepEqual([drawn(buttons).texts.map(({ text }) => text), buttons.wraps], [["Apply", "Cancel"], true]);
+});
 
 /** What space.ts prints of the space `name` with these links, or of one whose designs can't be used. */
 const linking = (system: string | undefined, prototypes: string | undefined, name = "acme") => says({ space: { ...ACME.space, name, designs: [{ kind: "system", link: system }, { kind: "prototypes", link: prototypes }] } });
@@ -1273,7 +1288,7 @@ const BUTTONS: [button: string, id: string, said: object, folder: string, first:
   ["New space…", "space-new-space", { space: null }, "/code/s1", FIRST_NEW],
 ];
 for (const [button, id, said, folder, first] of BUTTONS) {
-  test(`a click on ${button} in the Space tile starts a chat in ${folder} and has V3 show Overview, and one that can't start says why in red`, async () => {
+  test(`a click on ${button} in the Space tile starts a chat in ${folder} and leaves Settings showing, and one that can't start says why in red`, async () => {
     const { see, answer } = await tile({ hcEnds: { code: 1, stdout: "", stderr: "no room\n" } });
     see();
     await answer(says(said));
@@ -1283,11 +1298,12 @@ for (const [button, id, said, folder, first] of BUTTONS) {
       const { ids } = see();
       while (world.reads.length > 0) await answer(says(said)); // The read as Settings came to show again.
       ids.get(id).click({}, context());
-      assert.deepEqual(world.runs, [["layout.select", { stack: "v3-views", child: "v3-overview" }]], "where Chat is");
+      assert.deepEqual(world.runs, [], "Chat is beside it");
       ids.get(id).click({}, context()); // While the first one starts, so it starts no other.
       await answer({ code: 1, stdout: "", stderr: "" }); // What the chat is told of the space.
       await answer({ code: 0, stdout: "null\n", stderr: "" }); // The folder of the account that it runs on, which is claude's own.
       await new Promise(setImmediate);
+      assert.deepEqual(world.runs, [], "nor is another view asked for once the chat has started or failed");
     };
     await press();
     assert.equal(world.hcs.length, 1);
@@ -1302,6 +1318,35 @@ for (const [button, id, said, folder, first] of BUTTONS) {
     assert.ok(!see().texts.some(({ text }) => text.startsWith("Couldn't start a chat")));
     assert.deepEqual(world.written, [], "the tile writes nothing");
   });
+}
+
+/** What each of those buttons says when pointed at, while a click on it starts a chat. */
+const TIPS: Record<string, string> = {
+  "space-change": "Claude Code in this space's folder, to change it with hive space",
+  "space-fix": "Claude Code in this space's folder, told why no card of it starts, to fix it with hive space",
+  "space-new-space": "Claude Code in this Herdr space's folder, to make a hive space for its repo with hive space new",
+};
+/** Each row is why no chat can start, which Herdr spaces there are then, the Herdr space that main.js looked at, and what a button says when pointed at. */
+const NO_CHAT: [what: string, spaces: object[], looked: string | null, tip: string][] = [
+  ["with no Herdr space open", [herdrSpace("s1", { active: false })], null, "Open a space to chat in it."],
+  ["once the Herdr space is on another computer", [herdrSpace("s1", { machine: "you@mini-1" })], "s1", "Chats run only on this computer, and this space is on another one."],
+];
+for (const [button, id, said] of BUTTONS) {
+  for (const [what, spaces, looked, tip] of NO_CHAT) {
+    test(`${button} in the Space tile is dimmed ${what}, says why when pointed at, and a click on it starts nothing and stays in Settings`, async () => {
+      const { see, answer } = await tile(looked === null ? { spaces, kept: { "hive-seen": { space: null, label: "Space/acme", cards: [] } } } : {});
+      see();
+      await answer(says(said));
+      if (looked !== null) {
+        const { tip, color } = see().ids.get(id);
+        assert.deepEqual([tip, color], [TIPS[id], "foreground"], "before that, a click starts a chat");
+      }
+      world.spaces = spaces;
+      const shown = see().ids.get(id);
+      assert.deepEqual([shown.tip, shown.color, "click" in shown, "pointer" in shown], [tip, "dim", false, false]);
+      assert.deepEqual([world.hcs, world.runs, world.asked.length], [[], [], 1]);
+    });
+  }
 }
 
 /** What repo.ts prints when it is given `args`. */

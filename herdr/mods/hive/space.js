@@ -20,7 +20,7 @@
 // space.ts reads it with hive's own code, each time Settings comes to show, every few
 // seconds while it shows, and at once in another space. Nothing is read while another
 // view of V3 or Vibe shows, though Herdr may draw the tile then. space.ts is given
-// the name of the space of the repo you are in, which the Factories tab puts first,
+// the name of the space of the repo you are in, as space-chat.js has it,
 // and the folder of the Herdr space, which it goes by when there is no such name. This works out nothing about spaces. It only
 // says which one to read, and draws what that says. A name, a folder or a link that
 // has a control character comes twice from there: as it is, which goes back to a
@@ -46,18 +46,18 @@
 // over what the tile showed last, but only in the same Herdr space.
 //
 // At the end of Space's head is Change…, or Fix in chat when no card of the space
-// starts, and with no space there is New space…: the Factories tab's buttons,
-// which factories.js draws, and which start the same chats. Chat shows only in the
-// view Overview, so a click on one here has V3 show that too.
+// starts, and with no space there is New space…: the buttons that start a chat,
+// which space-chat.js draws. Chat is at the left of every view of V3, so Settings
+// goes on showing.
 import { div } from "gpui-kit";
 import { Input, InputState, h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, window } from "herdr";
 import { panel } from "./dashboard.js";
 import { BLINK_MS, button } from "./dropdown.js";
-import { ChatStarter, changeButton, fixButton, newSpaceButton } from "./factories.js";
+import { ChatStarter, changeButton, fixButton, newSpaceButton } from "./space-chat.js";
 import { ELSEWHERE, LOOKING, NO_SPACE, click, clicked, clickedIn, factoryDrawn, knownHere, tellSpaceRead, unreadLine, where } from "./space-read.js";
 import { tag } from "./switch.js";
-import { asks, pickV3View, v3Shows } from "./v3-view.js";
+import { asks, v3Shows } from "./v3-view.js";
 import { ONE_UNREAD, spaceWatch } from "./watching.js";
 
 /** The view that the tile is in, among those of v3-view.js. */
@@ -96,8 +96,6 @@ const ROW_GAP = 10;
 // Several tags in a row, as the design system has them: `space-1_5` between them, and `space-0_5` between their lines.
 const TAG_GAP = 6;
 const TAG_LINE_GAP = 2;
-/** How wide the kinds of the designs are, so that their boxes start in line. */
-const KIND_WIDTH = 80;
 /** How far in what is under a factory's name starts, which is under the name itself. */
 const UNDER_NAME = 20;
 
@@ -320,18 +318,6 @@ export class SpaceView {
     this.editOf = id;
   }
 
-  /** What the buttons that start a chat need, as ChatStarter has it, but a click also has V3 show Overview, where Chat is. */
-  chat() {
-    const here = this.chats.here();
-    return {
-      ...here,
-      change: (...asked) => {
-        here.change(...asked);
-        pickV3View("overview");
-      },
-    };
-  }
-
   /** Closes the look and drops the lines after a change, but not that a script runs that the buttons wait for. */
   rest() {
     this.giveUp();
@@ -469,7 +455,7 @@ export class SpaceView {
     const at = where();
     if (this.due || JSON.stringify([at.id, at.ask]) !== this.read) this.look(cx);
     const known = knownHere(this.known, at);
-    return page(t, ID, known, this.chat(), this.editing(this.edit), { at: clicked(), draws: (folder, cx) => this.draws(known, folder, cx) });
+    return page(t, ID, known, this.chats.here(), this.editing(this.edit), { at: clicked(), draws: (folder, cx) => this.draws(known, folder, cx) });
   }
 
   /** Has the tile Factory draw the factory in `folder`, of the space that is `known`. */
@@ -482,7 +468,7 @@ export class SpaceView {
 /** No factory clicked, and nothing that a click on one does, as the samples have it. */
 const UNCLICKED = { at: null, draws: () => {} };
 
-/** All that is under the tile's title, as high as the tile has room for, which scrolls when the sections are higher. `space` is the space as space.ts prints it, null when you are in none, or undefined before it was read, `problem` why the last read failed, if it did, `chat` what the buttons that start one need, as factories.js has it, `edit` what changing the space needs, as SpaceView's `editing` gives it, `at` the factory that was clicked, as space-read.js has it, and `draws` what a click on one calls with its folder. */
+/** All that is under the tile's title, as high as the tile has room for, which scrolls when the sections are higher. `space` is the space as space.ts prints it, null when you are in none, or undefined before it was read, `problem` why the last read failed, if it did, `chat` what the buttons that start one need, as space-chat.js has it, `edit` what changing the space needs, as SpaceView's `editing` gives it, `at` the factory that was clicked, as space-read.js has it, and `draws` what a click on one calls with its folder. */
 function page(t, id, known, chat, edit, { at, draws } = UNCLICKED) {
   const { space, problem } = known;
   const factories = { shows: factoryDrawn(known, at)?.folder ?? null, draws };
@@ -571,7 +557,7 @@ function lookPart(t, id, { look, busy, faint, apply, close }) {
     .when(goes !== undefined, (el) => el.child(div().id(`${id}-only-link`).w_full().child(ONLY_LINK)))
     .when(noRepoLeft === true, (el) => el.child(div().id(`${id}-no-repo-left`).w_full().child(NO_REPO_LEFT)))
     .when(repoLabels !== undefined, (el) => el.child(div().id(`${id}-labels`).w_full().child(`${NEEDS_LABEL} ${repoLabels.join(", ")}`)))
-    .child(h_flex().gap(8).child(button(t, `${id}-apply`, applies ? "Applying…" : "Apply", { busy: applies, faint }, apply)).child(shut("Cancel")));
+    .child(h_flex().w_full().flex_wrap().gap(8).child(button(t, `${id}-apply`, applies ? "Applying…" : "Apply", { busy: applies, faint }, apply)).child(shut("Cancel")));
 }
 
 /** What goes under the row of `value`, which is a factory or the kind of a design, as `key` says, "factory" or "design": the look at it, or that hive still looks, with Cancel, or nothing. */
@@ -586,10 +572,12 @@ function repoRow(t, id, { name, shownName = name, main, label, team, teamProblem
   const looks = busy === "look" && at === name;
   const { words, below } = usable ? spaceWatch([watch]) : { words: null, below: null };
   const red = [problem, teamProblem === undefined ? undefined : `Couldn't read the team: ${teamProblem}`, below ?? undefined].filter((line) => line !== undefined);
+  // One that is wider than the room beside Remove is cut there, so it says all of it when hovered.
+  const whole = (of, text) => tag(t, `${id}-${of}`, text).max_w_full().truncate().tooltip(text);
   const tags = [
-    ...(label === undefined ? [] : [tag(t, `${id}-label`, label)]),
-    ...(usable && teamProblem === undefined ? [tag(t, `${id}-team`, team ?? NO_TEAM)] : []),
-    ...(usable && below === null ? [tag(t, `${id}-watch`, words)] : []),
+    ...(label === undefined ? [] : [whole("label", label)]),
+    ...(usable && teamProblem === undefined ? [whole("team", team ?? NO_TEAM)] : []),
+    ...(usable && below === null ? [whole("watch", words)] : []),
   ];
   return v_flex().id(id).w_full().min_h(ROW_HEIGHT).px(8).py(4).gap(2).justify_center().rounded(RADIUS_CONTROL)
     .child(h_flex().w_full().gap(ROW_GAP).items_center()
@@ -636,7 +624,7 @@ function designsSection(t, id, { designs, designsProblem }, edit) {
     .when(designsProblem !== undefined && edit.look?.design !== undefined, (el) => el.child(lookPart(t, `${id}-look`, edit)));
 }
 
-/** A design: its kind, the box for its link, which says the whole link that the space names for it when hovered, if there is one, with Set beside it, on a second line, since the tile is too narrow for one, when its files were saved from there, if they were, and at that line's end Remove when it has a link, and under them why they can't be read, when they can't, the line after its link was set or taken out, and the look at it, with the id `lookId`. It takes no click but on the box, Set and Remove. Those two take none while the buttons wait, nor does Set while it has nothing to set. */
+/** A design, in lines of their own, since the tile is too narrow for fewer: its kind, the box for its link, which says the whole link that the space names for it when hovered, if there is one, with Set beside it, and when its files were saved from there, if they were, with Remove at that line's end when it has a link, and under them why they can't be read, when they can't, the line after its link was set or taken out, and the look at it, with the id `lookId`. It takes no click but on the box, Set and Remove. Those two take none while the buttons wait, nor does Set while it has nothing to set. */
 function designRow(t, id, { kind, link, shownLink = link, saved, problem }, lookId, edit) {
   const { waits, linkBoxes, setLink, takeOut } = edit;
   const box = linkBoxes[kind];
@@ -647,15 +635,15 @@ function designRow(t, id, { kind, link, shownLink = link, saved, problem }, look
     ...lookUnder(t, lookId, "design", kind, edit),
   ];
   return v_flex().id(id).w_full().min_h(ROW_HEIGHT).px(8).py(4).gap(2).justify_center().rounded(RADIUS_CONTROL)
+    .child(div().id(`${id}-kind`).text_size(13).text_color(t.muted).child(kind))
     .child(h_flex().w_full().gap(ROW_GAP).items_center()
-      .child(div().id(`${id}-kind`).flex_none().w(KIND_WIDTH).text_size(13).text_color(t.muted).child(kind))
       .child(field(t, `${id}-box`, box).when(link !== undefined, (el) => el.tooltip(shownLink)))
       .child(button(t, `${id}-set`, "Set", { busy: false }, sets ? (cx) => setLink(kind, cx) : undefined)))
-    .child(h_flex().w_full().pl(KIND_WIDTH + ROW_GAP).gap(ROW_GAP).items_center()
+    .child(h_flex().w_full().gap(ROW_GAP).items_center()
       .child(problem === undefined
         ? div().id(`${id}-state`).flex_1().min_w(0).text_size(12).text_color(t.dim).child(state)
         : div().id(`${id}-unreadable`).flex_1().min_w(0).text_size(12).font_semibold().text_color(t.ansi1).child("Can't be read"))
       .when(link !== undefined, (el) => el.child(button(t, `${id}-remove`, "Remove", { busy: false }, waits ? undefined : (cx) => takeOut(kind, cx)))))
-    .when(problem !== undefined, (el) => el.child(div().id(`${id}-problem`).pl(KIND_WIDTH + ROW_GAP).text_size(11).text_color(t.ansi1).child(`- ${problem}`)))
-    .children(under.map((part) => div().w_full().pl(KIND_WIDTH + ROW_GAP).pb(4).child(part)));
+    .when(problem !== undefined, (el) => el.child(div().id(`${id}-problem`).text_size(11).text_color(t.ansi1).child(`- ${problem}`)))
+    .children(under.map((part) => div().w_full().pb(4).child(part)));
 }
