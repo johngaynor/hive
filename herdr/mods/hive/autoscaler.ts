@@ -1,11 +1,12 @@
 // Prints the level at which the dispatcher rents machines by itself, with until
 // when it holds, and whether this computer's dispatcher runs, with what the rented
-// machines cost together for an hour, as JSON. autoscaler-tile.js draws it. It goes
-// by the level's file and the dispatcher alone, and never asks AWS.
+// machines cost together for an hour, and what each level does, as JSON.
+// autoscaler-tile.js draws it. It goes by the level's file, the dispatcher and
+// LEVELS alone, and never asks AWS.
 
 import { HiveError } from "../../../src/error.ts";
 import { plain } from "../../../src/plain.ts";
-import { holdsAt, readLevels } from "../../../src/runner/level.ts";
+import { LEVELS, holdsAt, readLevels } from "../../../src/runner/level.ts";
 import type { Level } from "../../../src/runner/level.ts";
 import { momentOf } from "../../../src/runner/prices.ts";
 import { standsHere } from "../../../src/runner/stands.ts";
@@ -19,10 +20,38 @@ interface Holds {
 /** Whether a dispatcher runs. `hour` is what all rented machines cost for an hour, in dollars, or null from a dispatcher of an older hive, which doesn't say. */
 type Dispatcher = { state: "off" } | { state: "running"; hour: number | null };
 
-/** What the Autoscaler tile draws: the level, or why it can't be read, and the dispatcher, or why it can't answer. */
+/** What a level does, in words: what a machine is rented for, how many are at most, and how long one has no run before it is given back. */
+interface LevelRow {
+  level: string;
+  rents: string;
+  most: string;
+  idle: string;
+}
+
+/** What the Autoscaler tile draws: what each level does, the level that holds, or why it can't be read, and the dispatcher, or why it can't answer. */
 export interface Autoscaler {
+  levels: LevelRow[];
   level: Holds | { level: null; problem: string };
   dispatcher: Dispatcher | { state: "unknown"; problem: string };
+}
+
+/** What each level does, in words, with off first and the others in the order that they are given in. */
+export function levelRows({ off, ...others }: typeof LEVELS): LevelRow[] {
+  return Object.entries({ off, ...others }).map(([level, figures]) => ({ level, rents: rentsFor(figures), most: String(figures.most), idle: idleFor(figures.idle) }));
+}
+
+const minutes = (ms: number) => `${ms / 60_000} min`;
+
+function rentsFor({ most, spares, wait, burst, holds }: (typeof LEVELS)[Level]): string {
+  if (most === 0) return "nothing";
+  if (holds) return "nothing: all at once, for a set time";
+  const runs = wait === 0 ? "each waiting run" : `each run that waits ${minutes(wait)}${burst === Infinity ? "" : `, or at once when ${burst} wait`}`;
+  return spares === 0 ? runs : `${runs}, plus ${spares} ${spares === 1 ? "spare" : "spares"}`;
+}
+
+function idleFor(idle: number): string {
+  if (idle === 0) return "at once";
+  return idle === Infinity ? "never" : minutes(idle);
 }
 
 async function levelHere(): Promise<Holds> {
@@ -52,7 +81,7 @@ async function autoscaler(): Promise<Autoscaler> {
     unless(levelHere(), (problem) => ({ level: null, problem })),
     unless(dispatcherHere(), (problem) => ({ state: "unknown" as const, problem })),
   ]);
-  return { level, dispatcher };
+  return { levels: levelRows(LEVELS), level, dispatcher };
 }
 
 // Each text shows control characters as signs, as all that hive prints in a terminal does.
