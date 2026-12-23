@@ -34,6 +34,7 @@ import { readOwnRoutine, routines } from "../../../src/routine/routine.ts";
 import { readRuns } from "../../../src/runner/runs.ts";
 import { standsHere } from "../../../src/runner/stands.ts";
 import { HiveError, saidBy } from "../../../src/error.ts";
+import { plain } from "../../../src/plain.ts";
 import { SpacesUnread, linkedRepos, openedRepos, repoOfSpace, spaceLabel } from "../../../src/space/space.ts";
 import type { LinkedRepo, OtherRepo } from "../../../src/space/space.ts";
 import { checkoutOf, git, works } from "../../../src/git/git.ts";
@@ -269,7 +270,7 @@ export function cardsOf(folders: string[]): { repo: string | null; label: string
       return checkoutOf(folder) !== null;
     } catch (error) {
       if (!(error instanceof HiveError)) throw error;
-      refused.push(error.message);
+      refused.push(plain(error.message));
       return false;
     }
   };
@@ -300,7 +301,7 @@ function acrossOf(folder: string, closed: UnreadRepo[]): Across {
       const place = placeAcross(main);
       if (place !== null && place !== "github") teams.add(place);
     } catch (error) {
-      unread.push({ name, why: saidBy(error) }); // Any error, as one from git, which isn't a HiveError.
+      unread.push({ name, why: whyOf(error) }); // Any error, as one from git, which isn't a HiveError.
     }
   }
   return { folder, watch: [...HIVE, "watch"], teams: [...teams], repos, unread };
@@ -326,14 +327,30 @@ export function placeAcross(repo: string): string | null {
 function oneRepoOf(folder: string): { repo: string; noRepo: null; unread: UnreadRepo[] } | { repo: null; noRepo: string; repos: OtherRepo[] | null; unread: UnreadRepo[] } | null {
   try {
     const repo = repoOfSpace(folder, true); // `unread` has the link that it passes over, with why.
-    return repo === null ? null : { repo, noRepo: null, unread: openedRepos(folder).closed };
+    return repo === null ? null : { repo, noRepo: null, unread: shownWhys(openedRepos(folder).closed) };
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
-    if (error instanceof SpacesUnread) return { repo: null, noRepo: error.message, repos: null, unread: [] }; // openedRepos would throw the same again.
+    const noRepo = plain(error.message);
+    if (error instanceof SpacesUnread) return { repo: null, noRepo, repos: null, unread: [] }; // openedRepos would throw the same again.
     const { repos, closed } = openedRepos(folder);
     // One repo that is linked twice is no several, also beside one that git can't open.
-    return { repo: null, noRepo: error.message, repos: repos.length > 1 ? repos.map(({ name, main }) => ({ name, folder: main })) : null, unread: closed };
+    return { repo: null, noRepo, repos: repos.length > 1 ? repos.map(({ name, main }) => ({ name, folder: main })) : null, unread: shownWhys(closed) };
   }
+}
+
+/** Why something can't be read, as saidBy has it, to be shown: with signs for the control characters, as others wrote it. */
+function whyOf(error: unknown): string {
+  return plain(saidBy(error));
+}
+
+/** The same `unread`, with each why to be shown, as whyOf has it. */
+function shownWhys(unread: UnreadRepo[]): UnreadRepo[] {
+  return unread.map(({ name, why }) => ({ name, why: plain(why) }));
+}
+
+/** The `lines` of what a service did, which are from the oldest to the newest, as the panel shows them: the newest first, with signs for the control characters. The `pull` has them too, so that it is still in the text. */
+function shownDid(lines: Did[]): Did[] {
+  return lines.reverse().map((line) => ({ ...line, name: plain(line.name), text: plain(line.text), ...(line.pull === undefined ? {} : { pull: plain(line.pull) }) }));
 }
 
 /** The cards of all of `repos`, each with its repo's name, in the order of one repo's. One whose cards can't be read leaves the others as they are, and is in `unread` with why. */
@@ -344,7 +361,7 @@ function cardsAcross(repos: OtherRepo[]): { cards: Card[]; unread: UnreadRepo[] 
     try {
       cards.push(...cardsIn(folder).cards.map((card) => ({ ...card, repo: name })));
     } catch (error) {
-      unread.push({ name, why: saidBy(error) }); // Any error, as one from git, which isn't a HiveError.
+      unread.push({ name, why: whyOf(error) }); // Any error, as one from git, which isn't a HiveError.
     }
   }
   return { cards: cards.sort(byNeed), unread };
@@ -357,7 +374,7 @@ export function watchesOf(repos: OtherRepo[], closed: UnreadRepo[]): RepoWatch[]
       const process = inMilliseconds(watchOf(folder));
       return { name, running: process !== null, process, why: null };
     } catch (error) {
-      return { name, running: null, process: null, why: saidBy(error) }; // Any error, as in cardsAcross.
+      return { name, running: null, process: null, why: whyOf(error) }; // Any error, as in cardsAcross.
     }
   });
   return [...opened, ...closed.map(({ name, why }) => ({ name, running: null, process: null, why }))].sort((a, b) => (a.name < b.name ? -1 : 1));
@@ -369,12 +386,13 @@ function didAcross(repos: OtherRepo[], closed: UnreadRepo[]): { did: RepoDid[]; 
   const didUnread = [...closed];
   for (const { name, folder } of repos) {
     try {
-      did.push(...readDidOrThrow(folder).reverse().map((line) => ({ ...line, repo: name })));
+      did.push(...shownDid(readDidOrThrow(folder)).map((line) => ({ ...line, repo: name })));
     } catch (error) {
-      didUnread.push({ name, why: saidBy(error) }); // Any error, as in cardsAcross.
+      didUnread.push({ name, why: whyOf(error) }); // Any error, as in cardsAcross.
     }
   }
-  return { did, didUnread: didUnread.sort((a, b) => (a.name < b.name ? -1 : 1)) };
+  // Those names are only shown, while the one of a line of `did` is looked up in `watches`.
+  return { did, didUnread: didUnread.sort((a, b) => (a.name < b.name ? -1 : 1)).map(({ name, why }) => ({ name: plain(name), why })) };
 }
 
 /** Orders cards by status, those that need the human first, and then the newest first. */
@@ -410,7 +428,7 @@ export async function routinesHere({ repo, repos, unread }: Pick<ReturnType<type
   // The others in it are repos whose cards can't be read, though their routines may be.
   const missing = unread.filter(({ name }) => !repos.some((repo) => repo.name === name));
   const missedOn = (name: string): Missed => (error) => {
-    if (!missing.some((repo) => repo.name === name)) missing.push({ name, why: saidBy(error) }); // Any error, as in cardsAcross.
+    if (!missing.some((repo) => repo.name === name)) missing.push({ name, why: whyOf(error) }); // Any error, as in cardsAcross.
   };
   const found = repos.flatMap(({ name, folder }) => {
     try {
@@ -534,9 +552,9 @@ function readWatch(repo: string): Watch {
 /** What `read` gives of what a service did, the newest first, or why it can't be read, which leaves the rest of the service as it is. */
 function didOrWhy(read: () => Did[]): { did: Did[]; didProblem: string | null } {
   try {
-    return { did: read().reverse(), didProblem: null };
+    return { did: shownDid(read()), didProblem: null };
   } catch (error) {
-    return { did: [], didProblem: firstLine(saidBy(error)) };
+    return { did: [], didProblem: firstLine(whyOf(error)) };
   }
 }
 
@@ -553,7 +571,7 @@ function readNotifier(): Notifier | { problem: string } {
   try {
     return { running: inMilliseconds(notifierOf()), start: [...HIVE, "notifier"], folder: homedir() };
   } catch (error) {
-    return { problem: firstLine((error as Error).message) };
+    return { problem: firstLine(plain((error as Error).message)) };
   }
 }
 
@@ -562,7 +580,7 @@ function readDispatcher(): Dispatcher | { problem: string } {
   try {
     return { running: inMilliseconds(dispatcherOf()), ...didOrWhy(readDispatched), start: [...HIVE, "dispatcher"], folder: homedir() };
   } catch (error) {
-    return { problem: firstLine((error as Error).message) };
+    return { problem: firstLine(plain((error as Error).message)) };
   }
 }
 
@@ -730,6 +748,12 @@ function showNewest(panel: string): void {
 
 if (import.meta.main) {
   showNewest(path.dirname(process.argv[1]!)); // By the path it was run with, which goes through the link.
-  const read = cardsOf(process.argv.slice(2));
-  console.log(JSON.stringify({ ...read, routines: await routinesHere(read), dispatcher: readDispatcher(), notifier: readNotifier(), version: hiveVersion() }));
+  try {
+    const read = cardsOf(process.argv.slice(2));
+    console.log(JSON.stringify({ ...read, routines: await routinesHere(read), dispatcher: readDispatcher(), notifier: readNotifier(), version: hiveVersion() }));
+  } catch (error) {
+    // main.js shows the first line of this that has an Error in it.
+    console.error(plain((error as Error).stack ?? String(error)));
+    process.exitCode = 1;
+  }
 }

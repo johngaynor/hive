@@ -920,6 +920,7 @@ const DONE: [what: string, file: string | null, runs: boolean, did: object[]][] 
   ["when nothing is noted", null, true, []],
   ["without a line that was cut off", `${STARTED}${MERGED.slice(0, 30)}`, true, [DID[0]!]],
   ["without lines that have something else in them", `null\n"text"\n{"time":"soon","name":"repo","text":"a"}\n{"time":"2026-01-05T13:40:00.000Z","name":"repo"}\n${MERGED}`, true, [DID[1]!]],
+  ["with signs for the control characters", `${JSON.stringify({ ...DID[1], name: "LAB\u001b[31m-12", text: "Merged,\r #1\u0007.", pull: "#1\u0007" })}\n`, true, [{ ...DID[1], name: "LAB␛[31m-12", text: "Merged,␍ #1␇.", pull: "#1␇" }]],
 ];
 for (const [what, file, runs, did] of DONE) {
   test(`the panel has what the watches did, the newest first, ${what}`, (t) => {
@@ -966,6 +967,25 @@ for (const [service, read] of DID_UNREAD) {
     assert.match(didProblem!, /^EISDIR: /);
   });
 }
+
+test("why the repo, the dispatcher or the notifier can't be read has signs for its control characters", (t) => {
+  const { checkout } = clonedRepo(t);
+  for (const file of [dispatcherFile("lock"), notifierFile("lock")]) {
+    mkdirSync(path.dirname(file), { recursive: true });
+    t.after(() => rmSync(path.dirname(file), { recursive: true }));
+  }
+  t.after(lockWatch(checkout)!);
+  t.after(lock(dispatcherFile("lock"), DISPATCHING)!);
+  t.after(lock(notifierFile("lock"), NOTIFYING)!);
+  commands(t, { ps: "printf 'It is \\033[31mbroken.' >&2; exit 1" });
+  const { dispatcher, notifier } = printed<{ dispatcher: { problem: string }; notifier: { problem: string } }>();
+  const says = /^(Error: )?Couldn't tell whether .*, since ps failed: It is ␛\[31mbroken\.$/;
+  for (const { problem } of [dispatcher, notifier]) assert.match(problem, says);
+  // The panel takes the first line with an Error in it for why the repo can't be read.
+  const { status, stderr } = spawnSync(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/cards.ts"), checkout], { encoding: "utf8" });
+  assert.equal(status, 1);
+  assert.match(stderr.split("\n").find((line) => line.includes("Error"))!, says);
+});
 
 /** A line of the record of routines on what became of the card of one. */
 const becomes = (id: string, card: unknown) => `${JSON.stringify({ time: "2026-01-05T13:41:00.000Z", id, card })}\n`;

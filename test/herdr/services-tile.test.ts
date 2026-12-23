@@ -67,8 +67,7 @@ async function tile(seen: object) {
     pause: () => click("services-tile-pause"),
     see: (seen: object) => void (world.kept["hive-seen"] = seen),
     /** Each row of the list, in order. */
-    rows: (): Row[] => {
-      const { ids } = draw();
+    rows: ({ ids } = draw()): Row[] => {
       const rows: Row[] = [];
       for (let i = 0; ids.has(`services-tile-row-${i}`); i++) {
         const row = ids.get(`services-tile-row-${i}`);
@@ -77,6 +76,8 @@ async function tile(seen: object) {
       }
       return rows;
     },
+    /** Each reason above the list, with its colour. */
+    whys: ({ ids } = draw()) => (ids.has("services-tile-unread") ? read(ids.get("services-tile-unread")).texts.map(({ text, color }) => [text, color]) : []),
     pressed: (drawn = draw()) => PILLS.filter((pill) => drawn.ids.get(`tab-${pill}`).fill === "foreground"),
     /** What the light says, with its fill, if any, and what the button at the right reads. */
     state: () => {
@@ -93,7 +94,7 @@ test("the Services tile has its title, a green light with Live, the pills All, W
   assert.deepEqual(texts.map(({ text }) => text), ["Services", "Live", ...PILLS, "Pause", "Nothing yet."]);
   assert.deepEqual([pressed(), state()], [["All"], ["Live", "ansi2", "Pause"]]);
   const { edge, corner } = ids.get("services-tile");
-  assert.deepEqual([edge, corner], ["border", 8]);
+  assert.deepEqual([edge, corner, ids.get("services-tile-pause").textSize], ["border", 8, 11]);
 });
 
 const OFF = { running: null };
@@ -118,14 +119,23 @@ test("the Services tile lists what the watch and the dispatcher did, the newest 
   const { made, draw, pick, rows, pressed } = await tile(seenIn({ did: WATCHED }, { did: DISPATCHED }));
   assert.deepEqual(rows(), [D1, W1, D2, W2]);
   const { ids } = draw();
-  const text = ids.get("services-tile-text-1");
-  assert.deepEqual([text.cut, text.tip], [true, LONG]);
-  assert.deepEqual([0, 1, 2, 3].map((i) => ids.get(`services-tile-row-${i}`).edge), ["accent", "border", "border", "border"], "the newest is marked");
+  const cutOf = (id: string) => [ids.get(id).cut, ids.get(id).tip];
+  assert.deepEqual([cutOf("services-tile-text-1"), cutOf("services-tile-name-1")], [[true, LONG], [true, "LAB-141"]]);
   for (const [pill, listed] of [["Watch", [W1, W2]], ["Dispatcher", [D1, D2]], ["All", [D1, W1, D2, W2]], ["Watch", [W1, W2]]] as const) {
     pick(pill);
     assert.deepEqual([pressed(), rows()], [[pill], listed]);
   }
   assert.deepEqual(pressed(made()()), ["Watch"]);
+});
+
+test("the newest row of the Services tile has the theme's accent as a line at its left and faintly behind it, and the columns of every row line up, also of one with no name", async () => {
+  const { ids } = (await tile(seenIn({ did: WATCHED }, { did: DISPATCHED }))).draw();
+  const rows = [0, 1, 2, 3].map((i) => ids.get(`services-tile-row-${i}`));
+  const marks = rows.map(({ kids }) => kids.slice(0, -4).map((mark: any) => [mark.fill, "alpha" in mark ? mark.alpha : 1, mark.atLeft, mark.atTop]));
+  assert.deepEqual(marks, [[["accent", 0.08, 0, 0], ["accent", 1, 0, 0]], [], [], []]);
+  const columns = rows.map(({ kids, ...row }) => ["padLeft" in row, ...kids.slice(-4).map((column: any) => ("wide" in column ? column.wide : null))]);
+  assert.deepEqual(columns, Array(4).fill([false, 58, null, 56, null]), "of the time, the icon, the name and the text");
+  assert.equal(rows[0].kids.at(-4).padLeft, 6, "within the 58, clear of the line");
 });
 
 test("the Services tile lists the newest 200 of what the pressed pill has, in a list that scrolls in the height that is left", async () => {
@@ -134,7 +144,7 @@ test("the Services tile lists the newest 200 of what the pressed pill has, in a 
   const texts = () => rows().map((row) => row.at(-1));
   const newest = Array.from({ length: 200 }, (_, i) => `14: ${i}`);
   assert.deepEqual(texts(), newest);
-  const { scrollsY, leastHigh } = draw().ids.get("services-tile-list");
+  const { scrollsY, leastHigh } = draw().ids.get("services-tile-scroll");
   assert.deepEqual([scrollsY, leastHigh], [true, 0]);
   pick("Dispatcher");
   assert.equal(texts().length, 100, "a busy watch doesn't push them out");
@@ -164,42 +174,57 @@ test("the Services tile says Nothing yet. before the first look, and when the pr
 });
 
 const FOLDER = "EISDIR: illegal operation on a directory, read";
-/** Each row is what the panel read, whose service it couldn't read, what the tile says of it, in which colour, and the other's rows. */
-const UNREAD: [what: string, seen: object, of: "Watch" | "Dispatcher", says: string, color: string, rows: Row[]][] = [
-  ["the repo", { repo: "/code/api", watch: null, problem: "node ended with 1", dispatcher: { running: RUNS, did: DISPATCHED } }, "Watch", "Couldn't read the watch: node ended with 1", "ansi1", [D1, D2]],
-  ["a space on another computer", { repo: null, watch: null, problem: "this space is on another computer", away: true, dispatcher: { running: RUNS, did: DISPATCHED } }, "Watch", "Couldn't read the watch: this space is on another computer", "dim", [D1, D2]],
-  ["what the watch did", seenIn({ didProblem: FOLDER }, { did: DISPATCHED }), "Watch", `Couldn't read what the watch did: ${FOLDER}`, "ansi1", [D1, D2]],
-  ["what the watch of one of several repos did", { repo: null, watch: null, watches: WATCHES, did: [], didUnread: [{ name: "web", why: FOLDER }], dispatcher: { running: RUNS, did: DISPATCHED } }, "Watch", `Couldn't read what the watch of web did: ${FOLDER}`, "ansi1", [D1, D2]],
-  ["the dispatcher", { ...seenIn({ did: WATCHED }, {}), dispatcher: { problem: "EACCES" } }, "Dispatcher", "Couldn't read the dispatcher: EACCES", "ansi1", [W1, W2]],
-  ["what the dispatcher did", seenIn({ did: WATCHED }, { didProblem: FOLDER }), "Dispatcher", `Couldn't read what the dispatcher did: ${FOLDER}`, "ansi1", [W1, W2]],
+/** What cards.ts says of the folder of a space that has no repo, and of one that it can't use. */
+const [NO_REPO, SHUT] = ["The space /s has no repo.\nTo add one, link to the repo's main folder:\n  hive space repo \"s\" \"<repo's main folder>\"", "hive can't read your spaces, so it can't tell which factory this repo's cards go through: EACCES: permission denied"];
+const SEVERAL = "The space /s has more than one repo.";
+/** What is said and listed of one service: each reason with its colour, and the rows. */
+type Side = [whys: [text: string, color: string][], rows: Row[]];
+const WATCHES_DID: Side = [[], [W1, W2]];
+const DISPATCHER_DID: Side = [[], [D1, D2]];
+const DOES = { running: RUNS, did: DISPATCHED };
+/** Each row is what can't be read, what the panel read, and what the tile then says and lists of the watch and of the dispatcher. */
+const UNREAD: [what: string, seen: object, watch: Side, dispatcher: Side][] = [
+  ["the repo", { repo: "/code/api", watch: null, problem: "node ended with 1", dispatcher: DOES }, [[["Couldn't read the watch: node ended with 1", "ansi1"]], []], DISPATCHER_DID],
+  ["a space on another computer", { repo: null, watch: null, problem: "this space is on another computer", away: true, dispatcher: DOES }, [[["Couldn't read the watch: this space is on another computer", "dim"]], []], DISPATCHER_DID],
+  ["the repo of a space that has none", { repo: null, watch: null, noRepo: NO_REPO, watches: null, did: null, didUnread: null, dispatcher: DOES }, [[[`Couldn't read what the watch did: ${NO_REPO}`, "dim"]], []], DISPATCHER_DID],
+  ["the folder of a space", { repo: null, watch: null, noRepo: SHUT, watches: null, did: null, didUnread: null, dispatcher: { ...DOES, did: [] } }, [[[`Couldn't read what the watch did: ${SHUT}`, "dim"]], []], [[], []]],
+  ["what the watch did", seenIn({ didProblem: FOLDER }, { did: DISPATCHED }), [[[`Couldn't read what the watch did: ${FOLDER}`, "ansi1"]], []], DISPATCHER_DID],
+  ["what the watch of one of several repos did", { repo: null, watch: null, noRepo: SEVERAL, watches: WATCHES, did: WATCHED.map((line) => ({ ...line, repo: "api" })), didUnread: [{ name: "web", why: FOLDER }], dispatcher: DOES }, [[[`Couldn't read what the watch of web did: ${FOLDER}`, "ansi1"]], [W1, W2]], DISPATCHER_DID],
+  ["what the watches of two repos did", { repo: null, watch: null, noRepo: SEVERAL, watches: WATCHES, did: [], didUnread: [{ name: "api", why: "EACCES" }, { name: "web", why: FOLDER }], dispatcher: DOES }, [[["Couldn't read what the watch of api did: EACCES", "ansi1"], [`Couldn't read what the watch of web did: ${FOLDER}`, "ansi1"]], []], DISPATCHER_DID],
+  ["the dispatcher", { ...seenIn({ did: WATCHED }, {}), dispatcher: { problem: "EACCES" } }, WATCHES_DID, [[["Couldn't read the dispatcher: EACCES", "ansi1"]], []]],
+  ["what the dispatcher did", seenIn({ did: WATCHED }, { didProblem: FOLDER }), WATCHES_DID, [[[`Couldn't read what the dispatcher did: ${FOLDER}`, "ansi1"]], []]],
+  ["what either did", seenIn({ didProblem: "EACCES" }, { didProblem: FOLDER }), [[["Couldn't read what the watch did: EACCES", "ansi1"]], []], [[[`Couldn't read what the dispatcher did: ${FOLDER}`, "ansi1"]], []]],
 ];
-for (const [what, seen, of, says, color, listed] of UNREAD) {
-  test(`when ${what} can't be read, the Services tile says why above the list and still lists the other's: ${says}`, async () => {
-    const { draw, pick, rows } = await tile(seen);
-    const whys = () => {
+for (const [what, seen, watch, dispatcher] of UNREAD) {
+  test(`when ${what} can't be read, the Services tile says why above the list, cut to two lines with all of it in its tooltip, and still lists what can be`, async () => {
+    const { draw, pick, rows, whys } = await tile(seen);
+    const both: Side = [[...watch[0], ...dispatcher[0]], [...watch[1], ...dispatcher[1]].sort(([a], [b]) => (a < b ? 1 : -1))];
+    for (const [pill, [said, listed]] of [["All", both], ["Watch", watch], ["Dispatcher", dispatcher]] as const) {
+      pick(pill);
+      assert.deepEqual([whys(), rows()], [said, listed], pill);
       const { ids } = draw();
-      return ids.has("services-tile-unread") ? read(ids.get("services-tile-unread")).texts : [];
-    };
-    assert.deepEqual([whys(), rows()], [[{ text: says, color }], listed]);
-    const order = [...draw().ids.keys()];
-    assert.ok(order.indexOf("services-tile-unread") < order.indexOf("services-tile-list"));
-    pick(of);
-    assert.deepEqual([whys(), rows(), draw().ids.has("services-tile-none")], [[{ text: says, color }], [], false], "it may have done something");
-    pick(of === "Watch" ? "Dispatcher" : "Watch");
-    assert.deepEqual([whys(), rows()], [[], listed]);
+      assert.equal(ids.has("services-tile-none"), said.length + listed.length === 0, "with a reason, there may be something");
+      said.forEach(([text], i) => {
+        const why = ids.get(`services-tile-why-${i}`);
+        assert.deepEqual([why.mostHigh, why.clips, why.tip], [30, true, text]);
+      });
+      if (said.length === 0 || listed.length === 0) continue;
+      const order = [...ids.keys()];
+      assert.ok(order.indexOf("services-tile-unread") < order.indexOf("services-tile-row-0"));
+    }
   });
 }
 
 test("Pause keeps the Services tile's list and what couldn't be read through later reads, also in a later view, while the icons go on, and Resume shows the list as it stands now", async () => {
-  const { made, draw, pick, pause, see, rows, state } = await tile(seenIn({ did: WATCHED }, { did: [DISPATCHED[1]!] }));
+  const { made, draw, pick, pause, see, rows, whys, state } = await tile(seenIn({ did: WATCHED }, { did: [], didProblem: FOLDER }));
+  const why = [[`Couldn't read what the dispatcher did: ${FOLDER}`, "ansi1"]];
   pause();
-  see(seenIn({ running: null, did: [], didProblem: FOLDER }, { did: DISPATCHED }));
-  assert.deepEqual([state(), rows()], [["Paused", "hollow muted", "Resume"], [W1, D2, W2]]);
-  assert.deepEqual([draw().ids.has("services-tile-unread"), draw().ids.get("watch-icon").color], [false, "dim"]);
-  assert.deepEqual(read(made()().ids.get("services-tile-state")).texts.map(({ text }) => text), ["Paused"]);
+  see(seenIn({ running: null, did: [], didProblem: "EACCES" }, { did: DISPATCHED }));
+  assert.deepEqual(state(), ["Paused", "hollow muted", "Resume"]);
+  for (const view of [draw, made()]) assert.deepEqual([whys(view()), rows(view()), view().ids.get("watch-icon").color], [why, [W1, W2], "dim"]);
   pick("Dispatcher");
-  assert.deepEqual(rows(), [D2], "a pill goes by the kept list");
+  assert.deepEqual([whys(), rows()], [why, []], "a pill goes by the kept list");
   pick("All");
   pause();
-  assert.deepEqual([state(), rows(), draw().ids.has("services-tile-unread")], [["Live", "ansi2", "Pause"], [D1, D2], true]);
+  assert.deepEqual([state(), whys(), rows()], [["Live", "ansi2", "Pause"], [["Couldn't read what the watch did: EACCES", "ansi1"]], [D1, D2]]);
 });

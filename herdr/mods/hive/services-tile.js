@@ -21,6 +21,7 @@ import { DISPATCHER, NOTIFIER, ServicesSwitch, WATCH } from "./services.js";
 import { didOf } from "./services-tab.js";
 import { small, statusIcon } from "./switch.js";
 import { frame } from "./tile.js";
+import { NO_REPO } from "./watching.js";
 
 /** The pills, each with the icon of the lines that it keeps, or null for all. */
 const PILLS = { All: null, Watch: WATCH.icon, Dispatcher: DISPATCHER.icon };
@@ -52,11 +53,12 @@ function listOf(at) {
   return { did: didOf(at), unread: unreadOf(at) };
 }
 
-/** Why what a service did can't be read, for each of which it can't, with the service's icon. It is `calm` when nothing is wrong, since the space is on another computer. An older cards.ts gives no `didProblem`. */
-function unreadOf({ problem, away, watch, didUnread, dispatcher }) {
+/** Why what a service did can't be read, for each of which it can't, with the service's icon. It is `calm`, as the watch's icon is then, when the space is on another computer, and when there is no repo whose watch to read, for which `noRepo` says why. A space with several repos has that too, but its watches are read. An older cards.ts gives no `didProblem`. */
+function unreadOf({ repo, noRepo, watches, problem, away, watch, didUnread, dispatcher }) {
   const [eye, queue] = [WATCH.icon, DISPATCHER.icon];
   return [
     ...(problem ? [{ icon: eye, text: `Couldn't read the watch: ${problem}`, calm: Boolean(away) }] : []),
+    ...(!problem && repo === null && noRepo && !watches ? [{ icon: eye, text: `Couldn't read what the watch did: ${noRepo}`, calm: true }] : []),
     ...(watch?.didProblem ? [{ icon: eye, text: `Couldn't read what the watch did: ${watch.didProblem}` }] : []),
     ...(didUnread ?? []).map(({ name, why }) => ({ icon: eye, text: `Couldn't read what the watch of ${name} did: ${why}` })),
     ...(dispatcher?.problem ? [{ icon: queue, text: `Couldn't read the dispatcher: ${dispatcher.problem}` }] : []),
@@ -78,10 +80,10 @@ function tile(t, services, { did, unread }, shows, paused, clicks = {}) {
     .child(h_flex().flex_none().gap(2).items_center()
       .children(Object.keys(PILLS).map((name) => pill(t, name, name === shows, 0, (cx) => clicks.pick?.(name, cx))))
       .child(div().flex_1())
-      .child(small(t, "services-tile-pause", paused ? "Resume" : "Pause", paused ? "Show the list as it stands now" : "Keep the list as it is", (_event, cx) => clicks.pause?.(cx))))
-    .when(whys.length > 0, (el) => el.child(v_flex().id("services-tile-unread").flex_none().gap(2).text_size(11)
-      .children(whys.map(({ text, calm }) => div().text_color(calm ? t.dim : t.ansi1).child(text)))))
-    .when(lines.length > 0, (el) => el.child(v_flex().id("services-tile-list").flex_1().min_h(0).overflow_y_scrollbar()
+      .child(small(t, "services-tile-pause", paused ? "Resume" : "Pause", paused ? "Show the list as it stands now" : "Keep the list as it is", (_event, cx) => clicks.pause?.(cx)).text_size(11)))
+    // The reasons scroll with the list, so that many of them leave it room.
+    .when(whys.length + lines.length > 0, (el) => el.child(v_flex().id("services-tile-scroll").flex_1().min_h(0).overflow_y_scrollbar()
+      .when(whys.length > 0, (el) => el.child(v_flex().id("services-tile-unread").flex_none().w_full().gap(2).pb(4).children(whys.map((why, i) => reason(t, why, i)))))
       .children(lines.map((line, i) => row(t, line, i)))))
     .when(lines.length === 0 && whys.length === 0, (el) => el.child(div().id("services-tile-none").flex_none().text_color(t.dim).child("Nothing yet."))); // With a reason, there may be something.
 }
@@ -94,13 +96,24 @@ function state(t, paused) {
     .child(paused ? "Paused" : "Live");
 }
 
-/** One thing that was done. The newest, which is the first, has a line at its left. */
+/** Why what a service did can't be read, in the two lines that it has room for, since git can say many. */
+function reason(t, { text, calm }, i) {
+  return div().id(`services-tile-why-${i}`).flex_none().w_full().max_h(30).overflow_hidden().text_size(11).line_height(1.35).text_color(calm ? t.dim : t.ansi1).tooltip(text).child(text);
+}
+
+/** One thing that was done. The newest, which is the first, has a line at its left and a tint, which take no room, so that its columns are those of the others. One with no name keeps that column empty. */
 function row(t, { time, name, text, icon }, i) {
-  const it = h_flex().id(`services-tile-row-${i}`).flex_none().w_full().h(21).gap(8).items_center();
-  return (i === 0 ? it.pl(4).border_l(2).border_color(t.accent) : it.pl(6).border_t(1).border_color(t.border))
-    .child(div().flex_none().w(56).font_family(MONO).text_size(11).text_color(t.dim).child(new Date(time).toTimeString().slice(0, 8)))
+  const newest = i === 0;
+  const mark = () => div().absolute().left(0).top(0).bg(t.accent);
+  // The time is in an element that doesn't shrink, or it would break in two beside the line, where it is a little wider than its room.
+  const clock = h_flex().flex_none().w(58).font_family(MONO).text_size(11).text_color(t.dim).child(div().flex_none().child(new Date(time).toTimeString().slice(0, 8)));
+  const named = div().flex_none().w(56);
+  return h_flex().id(`services-tile-row-${i}`).relative().flex_none().w_full().h(21).gap(8).items_center()
+    .when(!newest, (el) => el.border_t(1).border_color(t.border))
+    .when(newest, (el) => el.child(mark().size_full().opacity(0.08)).child(mark().w(2).h_full()))
+    .child(newest ? clock.pl(6) : clock)
     .child(div().flex_none().child(svg(`mods/hive/${icon}.svg`).size(14)))
-    .when(name !== "", (el) => el.child(div().id(`services-tile-name-${i}`).flex_none().w(60).truncate().text_size(11).font_semibold().text_color(t.foreground).tooltip(name).child(name)))
+    .child(name === "" ? named : named.id(`services-tile-name-${i}`).truncate().text_size(11).font_semibold().text_color(t.foreground).tooltip(name).child(name))
     .child(div().id(`services-tile-text-${i}`).flex_1().min_w(0).truncate().tooltip(text).child(text));
 }
 
@@ -117,7 +130,8 @@ const SAMPLES = [
   [{ watch: { running: null, did: done(2, "", "The watch started") }, dispatcher: { running: RUNS, did: DISPATCHED } }, "Watch", true],
   [{ watch: { running: RUNS, did: [], didProblem: WHY }, dispatcher: { running: RUNS, did: [], didProblem: WHY } }, "All", false],
   [{ watch: null, problem: "this space is on another computer", away: true, dispatcher: { problem: "node ended with 1" } }, "All", false],
-  [{ watch: null, watches: [], did: [], didUnread: [{ name: "web", why: WHY }], dispatcher: { running: null, did: DISPATCHED } }, "Dispatcher", false],
+  [{ repo: null, watch: null, noRepo: NO_REPO, dispatcher: { running: null, did: DISPATCHED } }, "All", false],
+  [{ repo: null, watch: null, watches: [], did: [], didUnread: [{ name: "web", why: WHY }], dispatcher: { running: null, did: DISPATCHED } }, "Dispatcher", false],
 ];
 
 export function samples(t) {
