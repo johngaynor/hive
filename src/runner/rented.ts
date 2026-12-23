@@ -14,7 +14,7 @@ import { dispatcherFile, isName } from "./reach.ts";
 import type { RentedCost } from "./reach.ts";
 
 /** How long a worker can be gone and still have been up all along, in milliseconds. docs/tests.md names it too. */
-export const GONE = 5 * 60_000;
+const GONE = 5 * 60_000;
 
 /** How far off the file can be from when a worker was last heard from, in milliseconds, for a dispatcher that is killed. */
 const SAVE = 10_000;
@@ -67,13 +67,13 @@ export interface Stretch {
 }
 
 /** The times that go on, and the stretches that have ended. */
-export interface Rented {
+interface Rented {
   times: UpTime[];
   ended: Stretch[];
 }
 
 /** The price of a worker for an hour, null when it has none, or undefined when no one can tell, which leaves the one that it had. */
-export type PriceOf = (worker: string) => number | null | undefined;
+type PriceOf = (worker: string) => number | null | undefined;
 
 /** What the worker has cost so far, in dollars. */
 export function costOf({ heard, price, from, before }: UpTime): number {

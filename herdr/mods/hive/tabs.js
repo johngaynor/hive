@@ -6,7 +6,7 @@ import { answerTabs, seen, tabOf, tellAnswerTabs } from "./seen.js";
 import { show } from "./views.js";
 import { age } from "./watching.js";
 
-export { age, tabName };
+export { age };
 
 /** Whether tabs are being looked at, so that two looks don't close the same tab twice. */
 let looking = false;

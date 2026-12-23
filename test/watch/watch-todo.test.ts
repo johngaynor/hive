@@ -454,6 +454,16 @@ for (const [what, told, why] of PUT) {
   });
 }
 
+test("an issue that has left Todo by the time that it is read isn't started, and the watch says nothing of it", async (t) => {
+  const { checkout, watch, said } = todoRepo(t);
+  const { asked, changes } = fakeTodo(t, [{ told: { ...FREE, state: "backlog" } }]);
+  await pass(watch);
+  await pass(watch);
+  await idle(watch);
+  assert.equal(histories(asked()).length, 2, "each pass asks who put it in its status");
+  assert.deepEqual([said, didFor(checkout, "LAB-5"), changes(), worktreesOf(checkout).worktrees], [[], [], [], []]);
+});
+
 test("an issue in Todo that someone else moved there starts on the first pass after the owner of hive's key moves it there", async (t) => {
   const { checkout, watch, said } = todoRepo(t);
   const told: Told = { ...FREE, moves: [["backlog", ME], ["unstarted", SOMEONE]] };
