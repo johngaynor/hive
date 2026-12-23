@@ -17,7 +17,7 @@ const graph = (names: string[], edges: string[]) => ({
 });
 
 /** Each row is a shape of factory, the column of each step and of the end, each edge from a step as `from>to kind lane`, and the chips, or null. */
-const SHAPES: [what: string, graph: any, columns: Record<string, number>, edges: string[], chips: Record<string, { to: string; when?: string }[]> | null][] = [
+const SHAPES: [what: string, graph: any, columns: Record<string, number>, edges: string[], chips: Record<string, { to: string; when?: string; label?: string }[]> | null][] = [
   [
     "the test factory",
     graphOf(readFactory("test/fixture/factory")),
@@ -60,6 +60,20 @@ const SHAPES: [what: string, graph: any, columns: Record<string, number>, edges:
     { a: 1, b: 2, c: 3, d: 4, e: 5, [END]: 6 },
     ["start>a straight 0", "a>b straight 0", "b>c straight 0", "c>d straight 0", "d>e straight 0", "e>end straight 0"],
     { e: [{ to: "a" }, { to: "b" }, { to: "c" }, { to: "d" }] },
+  ],
+  [
+    "a label on an edge between two steps, and on one back",
+    { ...graph(["a", "b", "c"], []), edges: [{ from: "a", to: "b", label: "Flow/fast", when: "It is clear." }, { from: "a", to: "c" }, { from: "b", to: "c" }, { from: "c", to: "b", label: "Flow/fast" }, { from: "c", to: "end" }] },
+    { a: 1, b: 2, c: 3, [END]: 4 },
+    ["start>a straight 0", "a>b straight 0 [Flow/fast]: It is clear.", "a>c over 0", "b>c straight 0", "c>end straight 0", "c>b back 0 [Flow/fast]"],
+    null,
+  ],
+  [
+    "a label on an edge back that is a chip",
+    { ...graph(["a"], []), edges: [{ from: "a", to: "a", label: "Flow/fast", when: "It fails." }, { from: "a", to: "end" }] },
+    { a: 1, [END]: 2 },
+    ["start>a straight 0", "a>end straight 0"],
+    { a: [{ to: "a", label: "Flow/fast", when: "It fails." }] },
   ],
 ];
 for (const [what, shape, columns, edges, chips] of SHAPES) {
