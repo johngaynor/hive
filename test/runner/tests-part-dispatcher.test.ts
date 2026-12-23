@@ -1,9 +1,16 @@
 // Starts hive: test, dispatcher, worker
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
+import type { ServerResponse } from "node:http";
 import path from "node:path";
-import { HERE, PINNED_AREA, TAKES, WAITS, cardAt, hiveTest, logOf, otherComputer, pinsTo, portOf, runsOn, startDispatcher, startWorker, test, tokenOf, until, uses } from "../dispatching.ts";
-import { setEnv } from "../fake-claude.ts";
+import type { TestContext } from "node:test";
+import { setTimeout } from "node:timers/promises";
+import { git } from "../../src/git/git.ts";
+import { AREAS, OWN, PINNED, SHARDS as TAKES_SHARDS, WITHOUT, asText } from "../../src/runner/reach.ts";
+import { HERE, PINNED_AREA, RUNS_HERE, TAKES, WAITS, cardAt, hiveTest, logOf, otherComputer, ownHome, pinsTo, portOf, runsOn, startDispatcher, startTest, startWorker, test, tokenOf, until, uses } from "../dispatching.ts";
+import type { Started } from "../dispatching.ts";
+import { clonedRepo, setEnv } from "../fake-claude.ts";
+import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { DISPATCHED } from "../fake-machines.ts";
 import { HEADING, lists, prints } from "../last-part.ts";
 import "../leftovers.ts";
@@ -73,5 +80,84 @@ for (const [what, parts, fails, forAgent] of SHARDED) {
     const counted = parts.map((n) => ({ ...NAMES[n]!.counted, ...(isPinned && n !== "pinned" ? { without: [PINNED_AREA] } : {}), tests: fails.includes(n) ? 2 : 1 }));
     const inOrder = (all: object[]) => all.map((one) => JSON.stringify(Object.entries(one).sort())).sort();
     assert.deepEqual(inOrder(uses().map((use) => Object.fromEntries(Object.entries(use).filter(([name]) => ["areas", "shard", "without", "tests"].includes(name))))), inOrder(counted), "each part is counted by itself, in the order they ended");
+  });
+}
+
+/** A second area that a repo can pin. */
+const OTHER_AREA = "herdr/other";
+
+/** A part that was handed in: its shard, its areas, or else rest, and the answer that it waits for. */
+interface HandedIn {
+  part: string;
+  to: ServerResponse;
+}
+
+/** Starts hive test of `areas`, or of all the tests, in a repo that pins `pins` to this Mac and has 2 shards when `isSplit`. The dispatcher is a fake with 2 idle machines, which notes each part that is handed in, and leaves the answer to the test. */
+async function handsIn(t: TestContext, pins: string[], isSplit: boolean, areas: string[]): Promise<{ handedIn: HandedIn[]; run: Started }> {
+  ownHome(t, "echo printed"); // For its just. The fake has a home folder of its own.
+  const handedIn: HandedIn[] = [];
+  await fakeDispatcher(t, (to) => {
+    const { method, url } = to.req;
+    const { pathname, searchParams } = new URL(url!, "http://dispatcher");
+    to.req.resume();
+    if (method === "POST" && pathname === "/runs") handedIn.push({ part: searchParams.get("shard") ?? searchParams.get("areas") ?? "rest", to });
+    else if (pathname === "/state") to.writeHead(200).end(JSON.stringify({ workers: [OWN, "mini"].map((name) => ({ name, state: "idle", why: null, since: 5, checkout: null })), waiting: [] }));
+    else to.writeHead(204).end(); // Any other request, such as one that cancels a run.
+  });
+  const { checkout, commitToOrigin } = clonedRepo(t);
+  commitToOrigin("justfile");
+  commitToOrigin("hive.yaml", `${isSplit ? "test-shards: 2\n" : ""}${pins.length === 0 ? "" : `test-on:\n${pins.map((area) => `  ${area}: ${OWN}\n`).join("")}`}`);
+  git(checkout, "pull", "--quiet");
+  return { handedIn, run: startTest(t, checkout, ...areas) };
+}
+
+const partsIn = (handedIn: HandedIn[]) => handedIn.map(({ part }) => part).sort();
+
+/** Answers as the dispatcher does once it has taken the part and a machine has it. Its tests go on. */
+const takes = ({ to }: HandedIn, id: number) => void to.writeHead(200, { "x-run": id, [AREAS]: "yes", [TAKES_SHARDS]: "yes", [PINNED]: "yes", [WITHOUT]: "yes" }).write(asText({ running: true }));
+
+/** Each row is the areas that the repo pins, whether it has shards, the areas that are asked for, the parts that are handed in at once, and those that are only once each of the first was taken. */
+const ORDER: [what: string, pins: string[], isSplit: boolean, areas: string[], first: string[], then: string[]][] = [
+  ["a pinned area before the 2 shards", [PINNED_AREA], true, [], [PINNED_AREA], ["1/2", "2/2"]],
+  ["a pinned area before the rest", [PINNED_AREA], false, [], [PINNED_AREA], ["rest"]],
+  ["two pinned areas before the rest, which waits for both", [PINNED_AREA, OTHER_AREA], false, [], [PINNED_AREA, OTHER_AREA], ["rest"]],
+  ["2 shards with no pinned area at once", [], true, [], ["1/2", "2/2"], []],
+  ["two pinned areas that were asked for alone at once", [PINNED_AREA, OTHER_AREA], false, [PINNED_AREA, OTHER_AREA], [PINNED_AREA, OTHER_AREA], []],
+];
+
+for (const [what, pins, isSplit, areas, first, then] of ORDER) {
+  test(`hive test hands in ${what}`, async (t) => {
+    const { handedIn, run } = await handsIn(t, pins, isSplit, areas);
+    await until("the first parts are handed in", () => handedIn.length >= first.length);
+    for (let taken = 0; taken < first.length; taken++) {
+      await setTimeout(1000); // Any other part would have come by then.
+      assert.deepEqual(partsIn(handedIn), [...first].sort(), `with ${taken} taken`);
+      takes(handedIn[taken]!, taken + 1);
+    }
+    await until("the others are handed in, while the tests of the first go on", () => handedIn.length === first.length + then.length);
+    assert.deepEqual(partsIn(handedIn), [...first, ...then].sort());
+    for (const [i, one] of handedIn.entries()) {
+      if (i >= first.length) takes(one, i + 1);
+      one.to.end(asText({ code: 0 }));
+    }
+    assert.equal(await run.ended, 0, run.said());
+  });
+}
+
+/** Each row is what comes of a pinned area that is handed in, in place of that the dispatcher takes it, and how hive test ends then: its code, and the last that it says. */
+const NOT_TAKEN: [what: string, comes: (to: ServerResponse, run: Started) => void, code: number, says: string][] = [
+  ["the dispatcher refuses", (to) => to.writeHead(507).end("The disk is full."), 1, "The dispatcher didn't take the tests. The disk is full.\n"],
+  ["the dispatcher ends before it has answered for", (to) => to.destroy(), 0, `${RUNS_HERE}printed\n`],
+  ["hive test is stopped before the dispatcher has answered for", (_, run) => run.process.kill("SIGTERM"), 1, "The tests go as 2 runs, and what they print shows once all have ended.\n"],
+];
+
+for (const [what, comes, code, says] of NOT_TAKEN) {
+  test(`hive test hands in no other part of a run with a pinned area that ${what}`, async (t) => {
+    const { handedIn, run } = await handsIn(t, [PINNED_AREA], false, []);
+    await until("the pinned area is handed in", () => handedIn.some(({ part }) => part === PINNED_AREA));
+    comes(handedIn.find(({ part }) => part === PINNED_AREA)!.to, run);
+    assert.equal(await run.ended, code, run.said());
+    assert.ok(run.said().endsWith(says), run.said());
+    assert.deepEqual(partsIn(handedIn), [PINNED_AREA]);
   });
 }

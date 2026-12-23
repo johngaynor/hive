@@ -2,7 +2,7 @@
 // What the tile Fleet of the layout hive-v3 shows, worked out from the rows of tests.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fleetOf, pickedOf } from "../../herdr/mods/hive/fleet.js";
+import { fleetOf, pickedOf, withReading } from "../../herdr/mods/hive/fleet.js";
 
 const NOW = 1_000_000_000_000;
 const MINUTE = 60_000;
@@ -39,6 +39,44 @@ for (const [what, machine, isRented, says] of MACHINES) {
   });
 }
 
+const reading = (cpu: number, memory: number, pressure: string | null = null) => ({ cpu, memory, pressure });
+const NONE = ["–", 0, "none"];
+/** Each row is another machine, what was read of it, and the text, share and level of its CPU and of its memory. */
+const LOADS: [what: string, machine: ReturnType<typeof row>, read: ReturnType<typeof reading> | null | undefined, cpu: unknown[], memory: unknown[]][] = [
+  ["with 74% and 75%", busy("mini"), reading(74, 75), ["74%", 74, "ok"], ["75%", 75, "warning"]],
+  ["with 75% and 90%", row("rent-1", "idle", rented(1)), reading(75, 90), ["75%", 75, "warning"], ["90%", 90, "critical"]],
+  ["with 90% and 74%", row("mini", "off"), reading(90, 74), ["90%", 90, "critical"], ["74%", 74, "ok"]],
+  ["with 74.6%, which shows as 75%, and 89.4%", busy("mini"), reading(74.6, 89.4), ["75%", 74.6, "warning"], ["89%", 89.4, "warning"]],
+  ["with little memory in use, though macOS finds the pressure critical", busy("mini"), reading(5, 20, "critical"), ["5%", 5, "ok"], ["20%", 20, "ok"]],
+  ["whose read gave nothing", busy("mini"), null, NONE, NONE],
+  ["that wasn't read", busy("mini"), undefined, NONE, NONE],
+  ["that is lost since it was read", lost("mini"), reading(50, 60), NONE, NONE],
+];
+for (const [what, machine, read, cpu, memory] of LOADS) {
+  test(`in Fleet, a machine ${what} has the CPU ${cpu[0]}, ${cpu[2]}, and the memory ${memory[0]}, ${memory[2]}`, () => {
+    const { sections } = fleetOf([MAC, machine], null, NOW, "all", { here: reading(1, 2), others: read === undefined ? {} : { [machine.name]: read } });
+    const says = ({ cpu, memory }: any) => [cpu, memory].map(({ text, share, level }) => [text, share, level]);
+    assert.deepEqual(says(sections.at(-1)!.rows.at(-1)), [cpu, memory]);
+    assert.deepEqual(says(sections[0]!.rows[0]), [["1%", 1, "ok"], ["2%", 2, "ok"]], "this Mac has its own");
+  });
+}
+
+test("this Mac keeps its CPU and memory in Fleet while it can't run the tests, since it is still read", () => {
+  const [mac] = fleetOf([lost("this Mac")], null, NOW, "all", { here: reading(50, 60), others: {} }).sections[0]!.rows;
+  assert.deepEqual([mac!.cpu.text, mac!.memory.text], ["50%", "60%"]);
+});
+
+test("the history of a machine has its readings of the last 30 minutes with their times, and none for a read that failed", () => {
+  const at = (minutes: number) => NOW + minutes * MINUTE;
+  let history: any[] = [];
+  for (const [minutes, read] of [[0, reading(1, 2)], [10, reading(3, 4)], [20, null]] as const) history = withReading(history, read, at(minutes));
+  const [first, second] = [{ time: at(0), cpu: 1, memory: 2 }, { time: at(10), cpu: 3, memory: 4 }];
+  assert.deepEqual(history, [first, second]);
+  assert.deepEqual(withReading(history, null, at(30)), [first, second]);
+  assert.deepEqual(withReading(history, reading(5, 6), at(30) + 1), [second, { time: at(30) + 1, cpu: 5, memory: 6 }]);
+  assert.deepEqual(withReading(history, null, at(41)), [], "also when nothing new comes");
+});
+
 test("Fleet counts the machines by their state, one that is off among the machines only, and sums up the prices of the rented ones, also of one that is lost", () => {
   const rows = [busy("this Mac"), busy("mini-1"), row("mini-2", "idle"), lost("mini-3"), row("mini-4", "off"), busy("rent-1", rented(0.17)), lost("rent-2", rented(0.357, null)), row("rent-3", "off", rented(0.17)), row("rent-4", "off", rented(1))];
   assert.deepEqual(fleetOf(rows, null, NOW).counts, { machines: 9, running: 3, idle: 1, trouble: 2, rented: 4, hour: "$1.70" });
@@ -66,6 +104,12 @@ for (const [filter, count, expected] of FILTERED) {
     assert.deepEqual(counts, { machines: 11, running: 3, idle: 2, trouble: 4, rented: 5, hour: "$0.85" });
   });
 }
+
+test("a machine has its own CPU and memory in Fleet also under a filter that leaves out this Mac", () => {
+  const readings = { here: reading(1, 2), others: { "mini-2": reading(3, 4), "rent-2": reading(5, 6) } };
+  const { sections } = fleetOf(EACH, "john-ms-m5m", NOW, "idle", readings);
+  assert.deepEqual(sections.map(({ rows }) => rows.map(({ name, cpu, memory }) => [name, cpu.text, memory.text])), [[["mini-2", "3%", "4%"]], [["rent-2", "5%", "6%"]]]);
+});
 
 test("Fleet has no section under any filter and counts nothing with no machine at all", () => {
   for (const [filter] of FILTERED) {
