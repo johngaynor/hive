@@ -29,8 +29,8 @@
 // has Fix in chat in its place, whose chat has hive's reason as its first
 // message. Below the groups, also with none, New space… starts a chat in the
 // folder of the Herdr space you are in, whose first message says that you want
-// a new hive space, so that it makes one with hive space new. The Space tab,
-// which space.js draws, has the same three buttons.
+// a new hive space, so that it makes one with hive space new. The tile
+// Space of V3's view Settings, which space.js fills, has the same three buttons.
 import { PathBuilder, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces, window } from "herdr";
@@ -178,7 +178,7 @@ export function current() {
   return typeof label === "string" && label.startsWith(SPACE) ? label.slice(SPACE.length) : null;
 }
 
-/** Starts the chats of Change…, Fix in chat and New space…, one at a time. Each tab with those buttons has one. */
+/** Starts the chats of Change…, Fix in chat and New space…, one at a time. The Factories tab and the tile Space, which have those buttons, have one each. */
 export class ChatStarter {
   /** Whether a chat is starting, and why the last one couldn't, or null. */
   starting = false;
