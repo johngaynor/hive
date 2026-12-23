@@ -21,8 +21,8 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { stringify } from "yaml";
 import { hiveFolder, writeOwn } from "../files.ts";
-import { FactoryError, LABEL, LEADS, ROUTINE_KEYS, SPEC, notYet, readFactory, readSpec, readWorkers, splitTop, stagesIn } from "./factory.ts";
-import type { Factory, Worker } from "./factory.ts";
+import { FactoryError, LABEL, LEADS, OURS, ROUTINE_KEYS, SPEC, nameOf, notYet, readFactory, readSpec, readWorkers, settingOf, splitTop, stagesIn } from "./factory.ts";
+import type { Factory, Setting, Worker } from "./factory.ts";
 import { fetchImport, folderOf, importLinks, leadTo, linkProblems, linkTo, loopsOf, readImports, unreadable, whereOf } from "./imports.ts";
 import type { Import } from "./imports.ts";
 import { filledWith, readParameters, tagIn } from "./parameters.ts";
@@ -35,7 +35,7 @@ import { mapping, parseYaml } from "./schema.ts";
 const EXPANDED = "expanded";
 
 /** What the records go by. It has to change with what hive makes of the same files, or refuses in them, so that no record of an older hive is taken for this one's. */
-const RECORDS = "22";
+const RECORDS = "23";
 
 /** The folder of an expanded factory for the prompts of the steps that extend, unless one of its own prompts is in a folder of that name. */
 const STEP_PROMPTS = "extended";
@@ -66,8 +66,8 @@ interface Shared {
   /** The folder that the blueprint and its prompts are from: the one that the import was expanded into when its blueprint, or a step of it, extends another, or else the import's own, where the prompts still declare their parameters. */
   root: string;
   blueprint: Record<string, unknown>;
-  /** Those of ROUTINE_KEYS that are at the top of the factory.yaml that the blueprint is from, with their values, which only readRoutine checks. */
-  keys: Record<string, unknown>;
+  /** Those of ROUTINE_KEYS that are at the top of the factory.yaml that the blueprint is from, flat or under OURS, as they are written there, with their values, which only readRoutine checks. */
+  keys: Map<string, Setting>;
   workers: Map<string, Worker>;
   /** Each worker.md, as it was read for `workers`, from the import's own folder or the one that it was expanded into. */
   files: Files;
@@ -122,7 +122,7 @@ export function readForCards(folder: string): { plain: string; factory: Factory 
   const plain = expanded(folder);
   const factory = readFactory(plain);
   const spec = mapping(readSpec(plain).data) ?? {};
-  const problems = ROUTINE_KEYS.filter((key) => Object.hasOwn(spec, key)).map((key) => `${SPEC}: it has ${key}, and only a routine has that key`);
+  const problems = ROUTINE_KEYS.flatMap((key) => settingOf(spec, key)?.as ?? []).map((as) => `${SPEC}: it has ${as}, and only a routine has that key`);
   if (problems.length > 0) throw new FactoryError(folder, problems);
   return { plain, factory };
 }
@@ -217,7 +217,7 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, ofRoutin
   if (problems.length > 0) throw new FactoryError(folder, problems);
 
   // With no problem, each `extends` names what an import selects, each import is read, and `staffing`, `workers` and `params` name only what is there.
-  const plain = result(own, changed, whole?.theirs.keys ?? {}, merging, shared);
+  const plain = result(own, changed, whole?.theirs.keys ?? new Map(), merging, shared);
   try {
     return keep(plain, folder, record!, ofRoutine);
   } catch (error) {
@@ -562,7 +562,10 @@ function readShared(one: Import, chain: Import[], fetch: boolean): Shared | { pr
     // A blueprint of its own in which no step extends is the same once expanded, but for the parameters of its prompts, which are then settled, and which the factory that extends it may fill.
     const extendsOne = [itsBlueprint, ...stagesIn(itsBlueprint).map(({ stage }) => stage)].some((part) => Object.hasOwn(part, "extends"));
     const spec = extendsOne ? (mapping(readSpec(from).data) ?? {}) : written;
-    const keys = Object.fromEntries(ROUTINE_KEYS.filter((key) => Object.hasOwn(spec, key)).map((key) => [key, spec[key]]));
+    const keys = new Map(ROUTINE_KEYS.flatMap((key): [string, Setting][] => {
+      const setting = settingOf(spec, key);
+      return setting === undefined ? [] : [[key, setting]];
+    }));
     return { root: extendsOne ? from : root, blueprint: mapping(spec.blueprint) ?? {}, keys, workers: new Map(workers.map((worker) => [worker.name, worker])), files };
   } catch (error) {
     if (!isOfFiles(error)) throw error;
@@ -710,6 +713,12 @@ function withGates(blueprint: Record<string, unknown>, overrides: unknown, name:
       if (typeof written.when === "string" && written.when.trim() === "") {
         delete made.when;
         delete made[LABEL];
+        const ours = mapping(made[OURS]);
+        if (ours !== null && Object.hasOwn(ours, nameOf(LABEL))) {
+          const { [nameOf(LABEL)]: _, ...rest } = ours; // A new mapping, since another gate can share this one.
+          if (Object.keys(rest).length > 0) made[OURS] = rest;
+          else delete made[OURS];
+        }
       }
       gates.set(gate, made);
     }
@@ -893,16 +902,23 @@ function withOwn(shared: Worker, local: Worker, name: string): { prompt: string;
   return { prompt: filledWith(pieces, values).trim(), problems };
 }
 
-/** The files of the plain factory that `own` expands to, with `changed` as its blueprint and prompts, whether they are its own or an import's, or null when it has no blueprint, `keys` the ROUTINE_KEYS of the import whose blueprint it extends, of which its own take the place, and `merging` the worker.md of each of its own workers that extends a shared one, by its name. */
-function result(own: Own, changed: Prompted | null, keys: Record<string, unknown>, merging: Map<string, Buffer>, shared: Map<Import, Shared>): Files {
+/** The files of the plain factory that `own` expands to, with `changed` as its blueprint and prompts, whether they are its own or an import's, or null when it has no blueprint, `keys` the ROUTINE_KEYS of the import whose blueprint it extends, of which its own take the place, whichever of the two is flat or under OURS, and `merging` the worker.md of each of its own workers that extends a shared one, by its name. */
+function result(own: Own, changed: Prompted | null, keys: Map<string, Setting>, merging: Map<string, Buffer>, shared: Map<Import, Shared>): Files {
   const files: Files = new Map([...own.files].filter(([name]) => !/^imports\//i.test(name)));
   if (changed !== null) {
     const { blueprint, prompts } = changed;
     // Its own factory.yaml stays as it is written when nothing in it changes.
     if (blueprint !== own.spec.blueprint) {
-      const added = Object.entries(keys).filter(([key]) => !Object.hasOwn(own.spec, key));
-      // Above the blueprint, which can be long.
-      const top = Object.fromEntries(Object.entries(own.spec).flatMap((entry) => (entry[0] === "blueprint" ? [...added, entry] : [entry])));
+      const theirs = [...keys].filter(([key]) => settingOf(own.spec, key) === undefined);
+      const added = theirs.filter(([key, { as }]) => as === key).map(([key, { value }]): [string, unknown] => [key, value]);
+      const under = Object.fromEntries(theirs.filter(([key, { as }]) => as !== key).map(([key, { value }]) => [nameOf(key), value]));
+      if (Object.keys(under).length > 0 && !Object.hasOwn(own.spec, OURS)) added.push([OURS, under]);
+      // Above the blueprint, which can be long. An OURS of its own that is no mapping stays, for readFactory to refuse.
+      const top = Object.fromEntries(Object.entries(own.spec).flatMap(([key, value]): [string, unknown][] => {
+        if (key === "blueprint") return [...added, [key, value]];
+        const ours = key === OURS ? mapping(value) : null;
+        return [[key, ours === null ? value : { ...ours, ...under }]];
+      }));
       files.set(SPEC, Buffer.from(stringify({ ...top, blueprint }, { lineWidth: 0, aliasDuplicateObjects: false })));
     }
     for (const [name, bytes] of prompts) files.set(name, bytes);
