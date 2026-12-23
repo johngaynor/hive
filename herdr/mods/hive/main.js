@@ -12,16 +12,16 @@
 // the version, and whether this computer's dispatcher and notifier run. Those
 // three are of no repo, so they are read also where the cards can't be.
 //
-// The layout hive has this mod eighteen times: for the word, the Agents section, which agents.js draws, the section of
+// The layout hive has this mod seventeen times: for the word, the Agents section, which agents.js draws, the section of
 // Dependencies and Issues, which issues-section.js draws with the two lists of issues.js, the two parts of the Chat section, which chat.js draws, the Tests section,
 // which tests.js draws, the Services section, which services.js draws, the
-// Usage section, which limits.js draws, the Dashboard, which dashboard.js draws, the Space tab, which space.js draws, the All spaces
+// Usage section, which limits.js draws, the Dashboard, which dashboard.js draws, the All spaces
 // view, which all-spaces.js draws, the Routines tab, which
 // routineview.js draws, the pixel hive, which
 // pixel.js draws, the Machines tab, which
 // machines.js draws, the Rented tab, which rented.js draws, the Factories tab, which
-// factories.js draws, and the row of tabs and icons that switches between those eight and your terminals, which views.js draws.
-// The Dashboard, Space and Rented have a word there, the All spaces view has nothing there, and the others an icon.
+// factories.js draws, and the row of tabs and icons that switches between those seven and your terminals, which views.js draws.
+// The Dashboard and Rented have a word there, the All spaces view has nothing there, and the others an icon.
 // Under the sidebar and the body is the bar along the bottom, which bar.js draws, and which
 // the word's view also applies as Herdr starts, shown or hidden, as the settings chose.
 //
@@ -36,8 +36,9 @@
 // for the window's own buttons. It reads and applies all that it does in the
 // sidebar, and draws only the row's background. It also reads the limits of the
 // Claude accounts every 2 minutes, as the Usage section does elsewhere, for the
-// settings, the bar and the head row's counts, which views.js draws. As it starts, it
-// clears the cards and the limits that Herdr kept from its last run. The part `needs` is the tile
+// settings, the bar and the head row's counts, which views.js draws, and every 15
+// seconds what is rented, for two of those counts, as head-rented.js says. As it starts, it
+// clears the cards, the limits and what was rented that Herdr kept from its last run. The part `needs` is the tile
 // Needs you there, which needs.js draws, and `ask` and `stands` are the dialogs that a click on one of its rows
 // opens, which ask-dialog.js and stands-dialog.js draw and Herdr shows as this mod once more. The part `test-runs` is the
 // tile Test runs, which runs-tile.js draws, `balance` is the tile Test balance, which
@@ -48,7 +49,7 @@
 // view Compute in their place, with the parts `fleet`, `autoscaler` and
 // `scaling-trends`, which fleet-tile.js, autoscaler-tile.js and scaling-tile.js draw,
 // the last two of which also read for their own while Compute shows,
-// or the view Settings, with the part `settings-space`, which settings-space-tile.js draws,
+// or the view Settings, with the part `settings-space`, which settings-space-tile.js draws with what space.js has of the space you are in,
 // and `settings`, the tiles Linear, Bottom bar, Claude and Notifications, which settings.js draws.
 // The part `space-menu` is in no layout: Herdr shows it as a dialog too, the menu of
 // the space selector of the head row, which space-menu.js draws.
@@ -66,6 +67,7 @@ import { ChatHead, NoChat } from "./chat.js";
 import { Dashboard } from "./dashboard.js";
 import { FactoriesView } from "./factories.js";
 import { FleetTile } from "./fleet-tile.js";
+import { RENTED_MS, RentedReads, tellRentedTotals } from "./head-rented.js";
 import { IssuesSection } from "./issues-section.js";
 import { LimitsSection } from "./limits.js";
 import { MacTile } from "./mac-tile.js";
@@ -106,7 +108,6 @@ const SECTIONS = {
   chat: (cx) => new ChatHead(cx),
   "no-chat": () => new NoChat(),
   dashboard: (cx) => new Dashboard(cx),
-  space: (cx) => new SpaceView(cx),
   "all-spaces": (cx) => new AllSpacesView(cx),
   routines: () => new RoutinesView(),
   pixel: () => new PixelHive(),
@@ -115,7 +116,7 @@ const SECTIONS = {
   factories: (cx) => new FactoriesView(cx),
   views: () => new ViewsHead(),
   settings: (cx) => new Settings(cx),
-  "settings-space": () => new SettingsSpaceTile(),
+  "settings-space": (cx) => new SettingsSpaceTile(cx),
   bar: (cx) => new BarSection(cx),
   needs: (cx) => new NeedsSection(cx),
   ask: (cx) => new AskDialog(cx),
@@ -124,7 +125,7 @@ const SECTIONS = {
   balance: (cx) => new BalanceTile(cx),
   mac: (cx) => new MacTile(cx),
   "services-tile": () => new ServicesTile(),
-  fleet: () => new FleetTile(),
+  fleet: (cx) => new FleetTile(cx),
   autoscaler: (cx) => new AutoscalerTile(cx),
   "scaling-trends": (cx) => new ScalingTile(cx),
   "space-menu": () => new SpaceMenu(),
@@ -178,18 +179,19 @@ export default class Hive extends View {
     this.busy = false;
     if (checking()) {
       this.version = "10.23.456789";
-      this.agents = new AgentsSection(cx); // It has a search box, which can't be made while drawing. Nor can that of the issues, or the boxes of the settings and the Space tab.
+      this.agents = new AgentsSection(cx); // It has a search box, which can't be made while drawing. Nor can that of the issues, or the boxes of the settings and the tile Space.
       this.issues = new IssuesSection(cx);
       this.settings = new Settings(cx);
-      this.spaceTab = new SpaceView(cx); // `space` is the Herdr space that was last looked at.
+      this.spaceView = new SpaceView(cx); // `space` is the Herdr space that was last looked at.
       return;
     }
     applyLayout(); // Only for what an older hive hid.
     applyBar(); // As the settings chose it, which Herdr kept over a restart.
     if (this.wordless) {
-      // Herdr keeps both from its last run, when they would pass for the cards and the figures now, as in the head row's counts.
+      // Herdr keeps these from its last run, when they would pass for the cards and the figures now, as in the head row's counts.
       tell({});
       tellUsage(null);
+      tellRentedTotals(null);
     }
     cx.timer.every(READ_MS, (cx) => this.look(cx));
     this.look(cx);
@@ -197,6 +199,9 @@ export default class Hive extends View {
     this.limits = new UsageReads();
     cx.timer.every(LIMITS_MS, (cx) => this.limits.look(cx, isV3(), true));
     this.limits.look(cx, isV3(), true);
+    this.rented = new RentedReads();
+    cx.timer.every(RENTED_MS, (cx) => this.rented.look(cx, isV3(), true));
+    this.rented.look(cx, isV3(), true);
   }
 
   /** Reads the repo's cards and watch, and this computer's dispatcher and notifier, and tells the other sections. */
@@ -233,7 +238,7 @@ export default class Hive extends View {
   render(cx) {
     const t = theme();
     if (this.section === null && !checking() && activeSpace()?.id !== this.space?.id) this.look(cx);
-    this.limits?.look(cx, isV3(), false); // At once when V3 is on again.
+    for (const reads of [this.limits, this.rented]) reads?.look(cx, isV3(), false); // At once when V3 is on again.
     const narrow = this.width < NARROW;
     // `herdr-app check` draws this once, and stops it after about 50 ms, with "interrupted" wherever it then is. All the
     // samples together don't fit in that, so the check runs once for each group of samples.js, which checked.js names in a

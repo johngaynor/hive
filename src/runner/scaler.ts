@@ -14,7 +14,7 @@
 // while a run waits goes to the events file too, for the human's phone.
 
 import { noteEvent } from "../card/events.ts";
-import { AwsError, NoAws } from "./aws.ts";
+import { AwsError, NoAws, UnreadableProfile, profileMark } from "./aws.ts";
 import { LEVELS, NEVER_SET, levelAt, readLevels } from "./level.ts";
 import type { Level } from "./level.ts";
 import { StillKept, SwitchedOn, forgetGone, giveBack, keptByName, keptFor, mayBeRented, mayBeRenting, mayHaveRented, rentUpTo, rentedInstances, rentedNamesOf, workerOn } from "./instances.ts";
@@ -275,7 +275,9 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
   };
   const isPaused = (what: string) => Date.now() < (failed.get(what)?.until ?? 0);
 
-  /** Why AWS can't be reached, and whether the events file has it, or null once AWS has answered a look. At off, where AWS may not be asked, it stays as it was. */
+  /** The profile with which a look last asked AWS for the machines, as profileMark has it. Once another holds, a look doesn't wait for AGAIN after that failed. */
+  let askedWith: string | null = null;
+  /** Why AWS can't be reached, or the profile to ask it with can't be read, and whether the events file has it, or null once AWS has answered a look. At off, where AWS may not be asked, it stays as it was. */
   let outage: { why: string; isTold: boolean } | null = null;
   /** Writes to the events file that no machine can be rented, once for each outage, at the first look at which a run waits and the level isn't off. */
   const tellOutage = () => {
@@ -452,7 +454,9 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       for (const name of [...stuck.keys()]) isDone(name);
       return;
     }
-    if (isPaused("list")) return tellOutage();
+    const profile = profileMark(); // Read before AWS is asked, so that one that is set while aws runs counts as another.
+    if (isPaused("list") && profile === askedWith) return tellOutage();
+    askedWith = profile;
     const wasRenting = mayBeRenting();
     let instances: Instance[];
     try {
@@ -464,7 +468,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       missing.clear(); // Whether a machine by one of the names was there meanwhile can't be told.
       if (wouldRent()) keep(refusedLine(null, error));
       fails("list", error);
-      outage = error instanceof AwsError || error instanceof NoAws ? { why: error.message, isTold: outage?.isTold ?? false } : null; // Any other error is of what AWS answered.
+      outage = error instanceof AwsError || error instanceof NoAws || error instanceof UnreadableProfile ? { why: error.message, isTold: outage?.isTold ?? false } : null; // Any other error is of what AWS answered.
       return tellOutage();
     }
     const now = facts();

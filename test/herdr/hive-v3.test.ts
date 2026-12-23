@@ -149,15 +149,15 @@ const BUTTONS = ["view-layout-vibe", "view-layout-v3"];
 const SWITCH = ["v3-view-overview", "v3-view-compute", "v3-view-settings"];
 
 for (const kept of ["vibe", "work"]) {
-  test(`in hive-v3, with ${kept} kept, the head row has the logo, the space selector and the switch, with Overview lit, at the left, the four counts in its middle, and the two layout buttons, with V3 lit, and no gear at the right, and nothing opens a view of Vibe`, async () => {
+  test(`in hive-v3, with ${kept} kept, the head row has the logo, the space selector and the switch, with Overview lit, at the left, the six counts in its middle, and the two layout buttons, with V3 lit, and no gear at the right, and nothing opens a view of Vibe`, async () => {
     start("hive-v3", kept);
     const { ViewsHead, show }: any = await import("../../herdr/mods/hive/views.js");
     const { togglePixel }: any = await import("../../herdr/mods/hive/pixel.js");
     const { applyLayout }: any = await import("../../herdr/mods/hive/layout.js");
     const row = new ViewsHead().draw(THEME);
     const { texts, ids } = drawn(row);
-    assert.deepEqual(texts.map(({ text }) => text), ["Space", "api", "Overview", "Compute", "Settings", "–", "need you", "–", "working", "–", "tests", "–", "weekly", "Vibe", "V3"]);
-    assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["v3-logo", "space-selector", "space-selector-face", "v3-switch", ...SWITCH, "v3-counts", "v3-count-needs", "v3-count-working", "v3-count-tests", "v3-count-weekly", ...BUTTONS]);
+    assert.deepEqual(texts.map(({ text }) => text), ["Space", "api", "Overview", "Compute", "Settings", "–", "need you", "–", "working", "–", "rented", "–/h", "–", "tests", "–", "weekly", "–", "rented today", "Vibe", "V3"]);
+    assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["v3-logo", "space-selector", "space-selector-face", "v3-switch", ...SWITCH, "v3-counts", "v3-count-needs", "v3-count-working", "v3-count-rented", "v3-count-tests", "v3-count-weekly", "v3-count-today", ...BUTTONS]);
     assert.deepEqual([...SWITCH, ...BUTTONS].filter((id) => ids.get(id).fill === "selected"), ["v3-view-overview", "view-layout-v3"]);
     const [logo, selector, toggle, , counts, , end] = row.kids;
     assert.deepEqual([row.kids.length, logo.elementId, selector.elementId, toggle.elementId, counts.elementId], [7, "v3-logo", "space-selector", "v3-switch", "v3-counts"], "the counts, with free room on both sides, are between the switch and the buttons at the end");
@@ -182,7 +182,7 @@ for (const kept of ["vibe", "work"]) {
 }
 
 /** The ids in the row of V3 after those of the word and the version. */
-const AFTER_LOGO = ["space-selector", "space-selector-face", "v3-switch", ...SWITCH, "v3-counts", "v3-count-needs", "v3-count-working", "v3-count-tests", "v3-count-weekly", ...BUTTONS];
+const AFTER_LOGO = ["space-selector", "space-selector-face", "v3-switch", ...SWITCH, "v3-counts", "v3-count-needs", "v3-count-working", "v3-count-rented", "v3-count-tests", "v3-count-weekly", "v3-count-today", ...BUTTONS];
 
 test("in hive-v3, with the version 1.2.3 read, it stands 6 after the word hive, in pixels whose bottom is level with the word's", async () => {
   start("hive-v3", "vibe");
@@ -298,21 +298,30 @@ test("Compute shows again after a visit to Vibe, though Herdr loads the layout w
   assert.deepEqual(world.sets, []);
 });
 
-for (const [id, title, view] of [["v3-fleet", "Fleet", "Compute"], ["v3-settings-space", "Space", "Settings"]] as const) {
-  test(`the tile ${title} of ${view} has only its title, in the design's frame, and reads nothing`, async () => {
-    start("hive-v3", "vibe");
-    world.props = byId(world.layout, `${id}-tile`).content.props;
-    const Hive = (await import("../../herdr/mods/hive/main.js")).default;
-    const cx = context();
-    const tile: any = new Hive();
-    tile.init({}, cx);
-    const { texts, ids } = drawn(tile.render(cx));
-    assert.deepEqual(texts, [{ text: title, color: "foreground" }]);
-    const { edge, corner, kids: [head] } = ids.get("tile");
-    assert.deepEqual([edge, corner, head.textSize, head.bold], ["border", 8, 13, true]);
-    assert.deepEqual([world.asked, world.runs, cx.timers], [[], [], []]);
-  });
-}
+test("the tile Space of Settings has its title and under it the sections Space, Factory, Repos and Designs of the space that is picked, in the design's frame, and scrolls by itself", async (t) => {
+  start("hive-v3", "vibe", { spaces: [{ id: "s1", name: "api", folder: "/code/api", active: true, tabs: [] }] });
+  world.kept["hive-seen"] = { space: "s1", label: "Space/acme", cards: [] };
+  const { pickV3View }: any = await import("../../herdr/mods/hive/v3-view.js");
+  t.after(() => pickV3View("overview")); // The mod keeps the choice for as long as it runs, so for the next test too.
+  pickV3View("settings");
+  world.props = byId(world.layout, "v3-settings-space-tile").content.props;
+  const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+  const cx = context();
+  const tile: any = new Hive();
+  tile.init({}, cx);
+  tile.render(cx);
+  assert.deepEqual(world.asked, [["node", ["/home/herdr/mods/hive/space.ts", "acme", "/code/api"]]]);
+  const space = { name: "acme", folder: "/spaces/acme", label: "Space/acme", claudeMd: false, uses: "the space acme's factory small", factories: [{ name: "small", whose: "space", used: true }], repos: [], designs: [{ kind: "system" }, { kind: "prototypes" }] };
+  world.reads.shift()({ code: 0, stdout: JSON.stringify({ space }), stderr: "" });
+  await Promise.all(cx.spawned);
+
+  const { ids } = drawn(tile.render(context()));
+  const { edge, corner, fill, kids: [head, body, ...more] } = ids.get("tile");
+  assert.deepEqual([edge, corner, fill, head.kids, head.color, head.textSize, head.bold, more], ["border", 8, "background", ["Space"], "foreground", 13, true, []]);
+  assert.deepEqual([body.elementId, body.scrollsY, body.grows, body.leastHigh], ["space", true, true, 0], "it is as high as the tile has room for, and not as what it holds");
+  assert.deepEqual(body.kids.map((section: any) => [section.elementId, drawn(section).texts[0]!.text]), [["space-about", "Space"], ["space-factories", "Factory"], ["space-repos", "Repos"], ["space-designs", "Designs"]]);
+  assert.ok(body.kids.every(({ fixed }: any) => fixed), "none is squeezed");
+});
 
 test("the block beside Space in Settings has three columns as wide as each other, Linear over Bottom bar, Claude, and Notifications, each a tile in the design's frame that scrolls by itself, with Linear at most half as high as its column, and no chat", async () => {
   start("hive-v3", "vibe");
@@ -579,6 +588,57 @@ for (const [what, bar, meanwhile, runs] of LIMITS) {
   });
 }
 
+test("what is rented is read as hive-v3 comes on and then every 15 seconds, in Overview and in Compute, but not in Vibe, while the window is hidden or while a read goes on, and is shared only when it has changed", async () => {
+  start("hive-v3", "vibe");
+  world.props = { part: "reader" };
+  const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+  const cx = context();
+  const reader: any = new Hive();
+  reader.init({}, cx);
+  const asked = (): number[] => world.asked.flatMap(([, [file]]: [string, string[]], i: number) => (path.basename(file!) === "rented-totals.ts" ? [i] : []));
+  const reads = () => asked().length;
+  const shares = () => world.sets.filter(([key]: [string]) => key === "hive-rented-totals").length;
+  const end = async (today: number) => {
+    world.reads[asked().at(-1)!]({ code: 0, stdout: JSON.stringify({ count: 1, hour: 0.17, today }), stderr: "" });
+    await new Promise(setImmediate);
+  };
+  const tick = () => {
+    for (const { ms, tick } of cx.timers) if (ms === 15_000) tick(context());
+  };
+  const draw = () => reader.render(context());
+
+  draw();
+  assert.equal(reads(), 1, "V3 has come on");
+  tick();
+  assert.equal(reads(), 1, "it waits for the read that goes on");
+  await end(4.2);
+  assert.deepEqual([world.kept["hive-rented-totals"], shares()], [{ count: 1, hour: 0.17, today: 4.2 }, 1]);
+  draw();
+  assert.equal(reads(), 1, "it only draws again");
+  tick();
+  assert.equal(reads(), 2, "in Overview");
+  await end(4.2);
+  assert.equal(shares(), 1, "each share has all of Herdr drawn again");
+
+  byId(world.layout, "v3-views").active = "v3-compute";
+  tick();
+  assert.equal(reads(), 3, "in Compute");
+  await end(4.21);
+  assert.equal(shares(), 2);
+
+  world.visible = false;
+  tick();
+  assert.equal(reads(), 3, "the window is hidden");
+  world.visible = true;
+  world.layout = layoutOf("hive");
+  draw();
+  tick();
+  assert.equal(reads(), 3, "Vibe is on");
+  world.layout = layoutOf("hive-v3");
+  draw();
+  assert.equal(reads(), 4, "V3 has come on again");
+});
+
 test("in hive-v3, when limits.ts fails, the settings say why", async () => {
   start("hive-v3", "vibe");
   world.props = { part: "reader" };
@@ -586,7 +646,7 @@ test("in hive-v3, when limits.ts fails, the settings say why", async () => {
   const { Settings }: any = await import("../../herdr/mods/hive/settings.js");
   const reader: any = new Hive();
   reader.init({}, context());
-  world.reads.at(-1)({ code: 1, stdout: "", stderr: "file:///x\nError: claude isn't installed\n" });
+  world.reads[world.asked.findIndex(([, [file]]: [string, string[]]) => path.basename(file!) === "limits.ts")]({ code: 1, stdout: "", stderr: "file:///x\nError: claude isn't installed\n" });
   await new Promise(setImmediate);
   assert.ok(drawn(new Settings(context()).draw(THEME)).texts.some(({ text }) => text === "claude isn't installed"));
 });
@@ -600,11 +660,12 @@ test("in hive-v3, the block at the left of the head row reads the cards of the s
   const reader: any = new Hive();
   reader.init({}, cx);
   assert.deepEqual(world.runs, [["layout.show", { id: "hive-bar" }]], "and it asks for nothing else, though an older hive kept work");
-  assert.deepEqual(world.asked.map(([, [file, ...folders]]: [string, string[]]) => [path.basename(file!), ...folders]), [["cards.ts", "/code/api"], ["limits.ts"]]);
-  assert.deepEqual(cx.timers.map(({ ms }: { ms: number }) => ms), [5000, 120_000], "and again every 5 seconds, and the limits every 2 minutes");
+  assert.deepEqual(world.asked.map(([, [file, ...folders]]: [string, string[]]) => [path.basename(file!), ...folders]), [["cards.ts", "/code/api"], ["limits.ts"], ["rented-totals.ts"]]);
+  assert.deepEqual(cx.timers.map(({ ms }: { ms: number }) => ms), [5000, 120_000, 15_000], "and again every 5 seconds, the limits every 2 minutes, and what is rented every 15 seconds");
   const found = { repo: "/code/api", label: "Space/api", cards: [], watch: null, version: "1.2.3" };
   world.reads.shift()({ code: 0, stdout: JSON.stringify(found), stderr: "" });
   world.reads.shift()({ code: 0, stdout: JSON.stringify({ accounts: [] }), stderr: "" });
+  world.reads.shift()({ code: 0, stdout: "null", stderr: "" });
   await Promise.all(cx.spawned);
   assert.deepEqual(world.kept["hive-seen"], { ...found, space: "read" });
   const { texts, ids } = drawn(reader.render(cx));

@@ -113,8 +113,8 @@ const SAMPLES = [
   [{ machines: [], cost: null, chart: { problem: "EACCES: permission denied, open '/Users/you/.hive/dispatcher/load.jsonl'" } }, 1000, 120],
 ];
 
-/** Has level.ts set the level, for that time or with none from now on, and gives back why it couldn't, or null. */
-async function setTo(level, ...time) {
+/** Has level.ts set the level, for that time or with none from now on, and gives back why it couldn't, or null. autoscaler-tile.js has it too. */
+export async function setTo(level, ...time) {
   try {
     const { code, stderr } = await exec("node", [`${appHome()}/mods/hive/level.ts`, level, ...time]);
     return code === 0 ? null : stderr.trim() || `node ended with ${code}`;

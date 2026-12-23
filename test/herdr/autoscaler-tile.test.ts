@@ -1,7 +1,8 @@
 // Starts hive: none
-// The Autoscaler tile of hive-v3's Compute: what autoscaler.ts prints of the level
-// and of the dispatcher, with no question to AWS, what the tile draws of that, and
-// when it reads.
+// The Autoscaler tile of hive-v3's Compute: what autoscaler.ts says that each level
+// does, what it prints of that, of the level that holds, of the dispatcher and of
+// what the scaler did, with no question to AWS, what the tile draws of it all, when
+// it reads, and how it sets the level that is picked, through level.ts.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -10,7 +11,9 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { promisify } from "node:util";
+import { levelRows } from "../../herdr/mods/hive/autoscaler.ts";
 import { plain } from "../../src/plain.ts";
+import { LEVELS } from "../../src/runner/level.ts";
 import { OWN, dispatcherFile } from "../../src/runner/reach.ts";
 import type { WorkerState } from "../../src/runner/reach.ts";
 import { fakeAws } from "../fake-aws.ts";
@@ -26,9 +29,78 @@ const having = (...prices: number[]) => ({ workers: [worker(OWN), worker("mini-1
 const { rentedCost: _, ...OLDER } = having(0.5);
 const NO_LEVEL = "~/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate, aggressive, max and off. Set one with hive rent level <level>.";
 const ANSWERED_500 = "The dispatcher didn't say how its machines stand. It answered with 500.";
+const FOLDER = "EISDIR: illegal operation on a directory, read";
 
-/** Each row is the file with the level, or null for none, what the dispatcher answers, or 500 for an error, or null when none runs, and what autoscaler.ts prints, with ~ for the test's home folder. */
-const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | null, prints: object][] = [
+const MINUTE = 60_000;
+type Row = [level: string, rents: string, most: string, idle: string];
+/** What each level does, as the table is to say it. */
+const TABLE: Row[] = [
+  ["off", "nothing", "0", "at once"],
+  ["low", "each run that waits 10 min", "5", "3 min"],
+  ["moderate", "each run that waits 5 min, or at once when 5 wait", "8", "10 min"],
+  ["aggressive", "each waiting run, plus 1 spare", "32", "10 min"],
+  ["max", "nothing: all at once, for a set time", "32", "never"],
+];
+/** The same as autoscaler.ts prints it. */
+const ROWS = TABLE.map(([level, rents, most, idle]) => ({ level, rents, most, idle, needsTime: level === "max" }));
+/** The same for a hive with other figures. */
+const CHANGED: Row[] = [
+  ["off", "nothing", "0", "2 min"],
+  ["low", "each waiting run", "6", "at once"],
+  ["moderate", "each run that waits 4 min, or at once when 7 wait, plus 1 spare", "9", "never"],
+  ["aggressive", "each run that waits 1 min, plus 2 spares", "40", "15 min"],
+  ["max", "nothing: all at once, for a set time", "50", "20 min"],
+];
+const OTHER: typeof LEVELS = {
+  low: { ...LEVELS.low, most: 6, idle: 0, wait: 0 },
+  moderate: { ...LEVELS.moderate, most: 9, spares: 1, idle: Infinity, wait: 4 * MINUTE, burst: 7 },
+  aggressive: { ...LEVELS.aggressive, most: 40, spares: 2, idle: 15 * MINUTE, wait: MINUTE },
+  max: { ...LEVELS.max, most: 50, idle: 20 * MINUTE },
+  off: { ...LEVELS.off, idle: 2 * MINUTE },
+};
+for (const [what, levels, rows] of [["hive's levels", LEVELS, TABLE], ["levels with other figures", OTHER, CHANGED]] as const) {
+  test(`autoscaler.ts says in words what each level does, off first, from ${what}`, () => {
+    assert.deepEqual(levelRows(levels).map(({ level, rents, most, idle }) => [level, rents, most, idle]), rows);
+  });
+}
+
+test("autoscaler.ts says that a level needs a time by what LEVELS has, and not by its name", () => {
+  const levels = { ...LEVELS, low: { ...LEVELS.low, holds: true }, max: { ...LEVELS.max, holds: false } };
+  assert.deepEqual(levelRows(levels).filter(({ needsTime }) => needsTime).map(({ level }) => level), ["low"]);
+});
+
+/** A home folder of its own with a dispatcher's folder, in which no dispatcher runs. Its name has a control character, which is in why the level can't be read. */
+function homeAlone(t: TestContext): void {
+  const home = mkdtempSync(path.join(tmpdir(), "hive-\u001bhome-"));
+  t.after(() => rmSync(home, { recursive: true }));
+  setEnv(t, "HOME", home);
+  mkdirSync(path.dirname(dispatcherFile("rent-level")), { recursive: true });
+}
+
+/** What autoscaler.ts prints. Not by execFileSync, since a fake dispatcher answers from this process. */
+async function printed(): Promise<string> {
+  const { stdout } = await promisify(execFile)(process.execPath, [path.join(ROOT, "herdr/mods/hive/autoscaler.ts")], { timeout: 60_000, killSignal: "SIGKILL" });
+  return stdout;
+}
+
+const asFile = (lines: object[]) => lines.map((line) => `${JSON.stringify(line)}\n`).join("");
+/** What scaler.jsonl has of each kind, the oldest first, and one of a kind that the tile doesn't know. */
+const KINDS = asFile([
+  { time: "2026-12-22T14:05:41.000Z", did: "level", from: "low", to: "moderate", why: "you set it, from now on" },
+  { time: "2026-12-22T14:21:02.000Z", did: "rented", machines: ["rent-15", "rent-16"], why: "2 runs waited, with 6 of 8 rented" },
+  { time: "2026-12-22T14:22:00.000Z", did: "kept", machines: ["rent-4"], why: "a run waits" },
+  { time: "2026-12-22T15:02:17.000Z", did: "gave-back", machines: ["rent-15"], why: "idle for 10 min, with no run waiting" },
+  { time: "2026-12-22T17:05:47.000Z", did: "refused", machines: [], why: "AWS said:\n  \u001bno" },
+]);
+const KINDS_SAID = [
+  { time: "2026-12-22T17:05:47.000Z", did: "refused", what: "", why: "AWS said:\n  ␛no" },
+  { time: "2026-12-22T15:02:17.000Z", did: "gave-back", what: "rent-15", why: "idle for 10 min, with no run waiting" },
+  { time: "2026-12-22T14:21:02.000Z", did: "rented", what: "rent-15, rent-16", why: "2 runs waited, with 6 of 8 rented" },
+  { time: "2026-12-22T14:05:41.000Z", did: "level", what: "low → moderate", why: "you set it, from now on" },
+];
+
+/** Each row is the file with the level, or null for none, what the dispatcher answers, or 500 for an error, or null when none runs, and what autoscaler.ts prints beside what each level does, with ~ for the test's home folder. `scaler` is what scaler.jsonl has, or null for a folder in its place. With none there is no such file, and no line. */
+const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | null, prints: object, scaler?: string | null][] = [
   ["a level with no end, and the sum of the prices", "moderate\n", having(0.5, 0.25), { level: { level: "moderate", until: null }, dispatcher: { state: "running", hour: 0.75 } }],
   ["until when a level for a while holds", "low 2099-12-22T10:32:00.000Z\noff\n", having(), { level: { level: "low", until: "22 Dec 16:02" }, dispatcher: { state: "running", hour: 0 } }],
   ["the last level once the one for a while is over", "low 2020-12-22T10:32:00.000Z\nmoderate\n", having(), { level: { level: "moderate", until: null }, dispatcher: { state: "running", hour: 0 } }],
@@ -38,22 +110,20 @@ const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | nul
   ["why the dispatcher can't answer, beside the level", "low\n", 500, { level: { level: "low", until: null }, dispatcher: { state: "unknown", problem: ANSWERED_500 } }],
   ["no sum from a dispatcher of an older hive, which doesn't say what machines cost", "low\n", OLDER, { level: { level: "low", until: null }, dispatcher: { state: "running", hour: null } }],
   ["a sign for each control character", "fast\n", null, { level: { level: null, problem: NO_LEVEL }, dispatcher: { state: "off" } }],
+  ["what the scaler did of the four kinds, the newest first, while no dispatcher runs", "low\n", null, { level: { level: "low", until: null }, dispatcher: { state: "off" }, did: { lines: KINDS_SAID } }, KINDS],
+  ["why what the scaler did can't be read, beside the level and the dispatcher", "low\n", having(0.5), { level: { level: "low", until: null }, dispatcher: { state: "running", hour: 0.5 }, did: { lines: [], problem: FOLDER } }, null],
 ];
-for (const [what, file, dispatcher, prints] of PRINTS) {
+for (const [what, file, dispatcher, prints, scaler] of PRINTS) {
   test(`autoscaler.ts prints ${what}, and doesn't call aws`, async (t) => {
     if (dispatcher !== null) await fakeDispatcher(t, (to) => to.writeHead(dispatcher === 500 ? 500 : 200).end(JSON.stringify(dispatcher === 500 ? {} : dispatcher)));
-    else {
-      const home = mkdtempSync(path.join(tmpdir(), "hive-\u001bhome-")); // Which is in why the level can't be read.
-      t.after(() => rmSync(home, { recursive: true }));
-      setEnv(t, "HOME", home);
-      mkdirSync(path.dirname(dispatcherFile("rent-level")), { recursive: true });
-    }
+    else homeAlone(t);
     if (file !== null) writeFileSync(dispatcherFile("rent-level"), file);
+    if (scaler === null) mkdirSync(dispatcherFile("scaler.jsonl"));
+    else if (scaler !== undefined) writeFileSync(dispatcherFile("scaler.jsonl"), scaler);
     setEnv(t, "TZ", "Asia/Kolkata");
     const called = fakeAws(t, "never");
-    // Not execFileSync, since the dispatcher answers from this process.
-    const { stdout } = await promisify(execFile)(process.execPath, [path.join(ROOT, "herdr/mods/hive/autoscaler.ts")], { timeout: 60_000, killSignal: "SIGKILL" });
-    assert.deepEqual(JSON.parse(stdout.replaceAll(plain(process.env.HOME!), "~")), prints);
+    const stdout = await printed();
+    assert.deepEqual(JSON.parse(stdout.replaceAll(plain(process.env.HOME!), "~")), { levels: ROWS, did: { lines: [] }, ...prints });
     assert.equal(called().length, 0);
   });
 }
@@ -82,10 +152,16 @@ async function tile(layout: object) {
     world.reads.shift()(said);
     await new Promise(setImmediate);
   };
-  return { see, answer, timers: start.timers };
+  /** Ends what was started last. */
+  const endLast = async (said: object) => {
+    world.reads.pop()(said);
+    await new Promise(setImmediate);
+  };
+  return { see, answer, endLast, timers: start.timers };
 }
 
-const says = (data: object) => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
+/** How autoscaler.ts ends when it prints `data` beside what each level does, in which the scaler did nothing unless it says so. */
+const says = (data: object) => ({ code: 0, stdout: JSON.stringify({ levels: ROWS, did: { lines: [] }, ...data }), stderr: "" });
 const MODERATE = { level: "moderate", until: null };
 const running = (hour: number | null) => ({ state: "running", hour });
 type Text = [text: string, color: string];
@@ -93,24 +169,42 @@ const TITLE: Text = ["Autoscaler", "foreground"];
 const HOLDS: Text[] = [["Moderate", "accent"], ["from now on", "muted"]];
 const RUNNING: Text = ["Running", "ansi2"];
 const costs = (sum: string): Text[] => [[sum, "foreground"], ["an hour now", "muted"]];
+const DID: Text = ["What it did, and why", "dim"];
+const NOTHING: Text[] = [DID, ["Nothing yet.", "dim"]];
 /** How the light is drawn: its fill, the colour of its border, and that of the diamond in it, each null for none. */
 type Light = [fill: string | null, edge: string | null, diamond: string | null];
 const ON: Light = ["ansi2", null, null];
 const HOLLOW: Light = [null, "muted", null];
 const DIAMOND: Light = [null, null, "ansi1"];
+/** A time of January 5, on this computer's clock, as hive notes it. */
+const at = (hour: number, minute: number, second: number) => new Date(2026, 0, 5, hour, minute, second).toISOString();
+const SPARE = { time: at(14, 21, 2), did: "rented", what: "rent-15", why: "a spare, with 9 of 32 rented" };
+const SPARE_DRAWN: Text[] = [["14:21:02", "dim"], ["Rented", "accent"], ["rent-15", "foreground"], ["a spare, with 9 of 32 rented", "muted"]];
 
-/** Each row is how autoscaler.ts ended, all that the tile says then, with the colour of each, how the light is drawn, or null for none, and the tooltips of the end and of the light, or null. */
-const DRAWN: [what: string, said: object, texts: Text[], light: Light | null, tips: [until: string | null, state: string | null]][] = [
-  ["a level has no end, and two machines are rented", says({ level: MODERATE, dispatcher: running(0.357 + 1) }), [TITLE, ...HOLDS, RUNNING, ...costs("$1.36")], ON, [null, null]],
-  ["a level is set for a while, and none is rented", says({ level: { level: "low", until: "22 Dec 16:02" }, dispatcher: running(0) }), [TITLE, ["Low", "accent"], ["until 16:02", "muted"], RUNNING, ...costs("$0.00")], ON, ["until 22 Dec 16:02", null]],
-  ["no dispatcher runs", says({ level: MODERATE, dispatcher: { state: "off" } }), [TITLE, ...HOLDS, ["Not running", "muted"], ...costs("–")], HOLLOW, [null, null]],
-  ["the dispatcher is of an older hive, which doesn't say what machines cost", says({ level: MODERATE, dispatcher: running(null) }), [TITLE, ...HOLDS, RUNNING, ...costs("–")], ON, [null, null]],
-  ["the dispatcher can't answer", says({ level: MODERATE, dispatcher: { state: "unknown", problem: ANSWERED_500 } }), [TITLE, ...HOLDS, ["Unknown", "ansi1"], ...costs("–")], DIAMOND, [null, ANSWERED_500]],
-  ["the level can't be read", says({ level: { level: null, problem: NO_LEVEL }, dispatcher: running(0.5) }), [TITLE, ["–", "accent"], RUNNING, ...costs("$0.50"), [NO_LEVEL, "ansi1"]], ON, [null, null]],
-  ["autoscaler.ts fails", { code: 1, stdout: "", stderr: "file:///level.ts:1\n\nError: it broke\n    at readLevels" }, [TITLE, ["it broke", "ansi1"]], null, [null, null]],
-  ["autoscaler.ts ends without a word", { code: 137, stdout: "", stderr: "" }, [TITLE, ["node ended with 137", "ansi1"]], null, [null, null]],
+/** All that the section Level says while no time is picked, with the row of the level `marked` in the colour of a filled one. */
+const section = (marked: string): Text[] => [
+  ...["Level", "Level", "Rents a machine for", "Most", "Idle for"].map((text): Text => [text, "dim"]),
+  ...TABLE.flatMap(([level, rents, most, idle]): Text[] => {
+    const name = `${level[0]!.toUpperCase()}${level.slice(1)}`;
+    if (level === marked) return [name, rents, most, idle].map((text) => [text, "background"]);
+    return [[name, "foreground"], [rents, "muted"], [most, "foreground"], [idle, "muted"]];
+  }),
+  ["Holds", "muted"], ["now on", "background"], ["30m", "muted"], ["1h", "muted"], ["2h", "muted"], ["4h", "muted"], ["Set", "foreground"],
 ];
-for (const [what, said, texts, light, tips] of DRAWN) {
+
+/** Each row is how autoscaler.ts ended, all that the tile says then but for the section Level, with the colour of each, how the light is drawn, or null for none, the tooltips of the end and of the light, or null, and the level whose row is marked, or "none", or null when there are no rows. The section comes before that of what the scaler did. */
+const DRAWN: [what: string, said: object, texts: Text[], light: Light | null, tips: [until: string | null, state: string | null], marked: string | null][] = [
+  ["a level has no end, two machines are rented, and the scaler did nothing", says({ level: MODERATE, dispatcher: running(0.357 + 1) }), [TITLE, ...HOLDS, RUNNING, ...costs("$1.36"), ...NOTHING], ON, [null, null], "moderate"],
+  ["a level is set for a while, and none is rented", says({ level: { level: "low", until: "22 Dec 16:02" }, dispatcher: running(0) }), [TITLE, ["Low", "accent"], ["until 16:02", "muted"], RUNNING, ...costs("$0.00"), ...NOTHING], ON, ["until 22 Dec 16:02", null], "low"],
+  ["no dispatcher runs, and the scaler did something before", says({ level: MODERATE, dispatcher: { state: "off" }, did: { lines: [SPARE] } }), [TITLE, ...HOLDS, ["Not running", "muted"], ...costs("–"), DID, ...SPARE_DRAWN], HOLLOW, [null, null], "moderate"],
+  ["the dispatcher is of an older hive, which doesn't say what machines cost", says({ level: MODERATE, dispatcher: running(null) }), [TITLE, ...HOLDS, RUNNING, ...costs("–"), ...NOTHING], ON, [null, null], "moderate"],
+  ["the dispatcher can't answer", says({ level: MODERATE, dispatcher: { state: "unknown", problem: ANSWERED_500 } }), [TITLE, ...HOLDS, ["Unknown", "ansi1"], ...costs("–"), ...NOTHING], DIAMOND, [null, ANSWERED_500], "moderate"],
+  ["the level can't be read", says({ level: { level: null, problem: NO_LEVEL }, dispatcher: running(0.5) }), [TITLE, ["–", "accent"], RUNNING, ...costs("$0.50"), [NO_LEVEL, "ansi1"], ...NOTHING], ON, [null, null], "none"],
+  ["what the scaler did can't be read", says({ level: MODERATE, dispatcher: running(0.5), did: { lines: [], problem: FOLDER } }), [TITLE, ...HOLDS, RUNNING, ...costs("$0.50"), DID, [FOLDER, "ansi1"]], ON, [null, null], "moderate"],
+  ["autoscaler.ts fails", { code: 1, stdout: "", stderr: "file:///level.ts:1\n\nError: it broke\n    at readLevels" }, [TITLE, ["it broke", "ansi1"]], null, [null, null], null],
+  ["autoscaler.ts ends without a word", { code: 137, stdout: "", stderr: "" }, [TITLE, ["node ended with 137", "ansi1"]], null, [null, null], null],
+];
+for (const [what, said, texts, light, tips, marked] of DRAWN) {
   test(`the Autoscaler tile says only what is so now, in the frame of the other tiles, when ${what}`, async () => {
     const { see, answer, timers } = await tile(v3("compute"));
     const all = () => see().texts.map(({ text, color }) => [text, color]);
@@ -120,17 +214,69 @@ for (const [what, said, texts, light, tips] of DRAWN) {
     timers[0]!.tick(cx);
     await answer(said);
     assert.equal(cx.later.notified, 1, "Herdr is asked to draw it again");
-    assert.deepEqual(all(), texts);
+    const before = texts.indexOf(DID);
+    assert.deepEqual(all(), marked === null ? texts : [...texts.slice(0, before), ...section(marked), ...texts.slice(before)]);
     const { ids } = see();
     // Any name that isn't there reads as a method of the kit's.
     const its = (el: any, name: string) => (el !== undefined && name in el ? el[name] : null);
     const drawnLight = ids.get("autoscaler-light");
     assert.deepEqual(drawnLight === undefined ? null : [its(drawnLight, "fill"), its(drawnLight, "edge"), its(drawnLight.kids[0], "painted")], light);
     assert.deepEqual(["autoscaler-until", "autoscaler-state"].map((id) => its(ids.get(id), "tip")), tips);
+    const looks = TABLE.map(([level]) => [its(ids.get(`autoscaler-level-${level}`), "fill"), its(ids.get(`autoscaler-rents-${level}`), "tip")]);
+    assert.deepEqual(looks, TABLE.map(([level, rents]) => [level === marked ? "foreground" : null, marked === null ? null : rents]), "only the row of the level that holds is filled, and each has the whole of what it rents for in a tooltip");
     if (light !== null) assert.ok(ids.get("autoscaler-level").textSize > ids.get("autoscaler-title").textSize, "the level is in large letters");
     assert.deepEqual([ids.get("tile").edge, ids.get("tile").corner], ["border", 8]);
   });
 }
+
+test("each line of the Autoscaler tile's list has its time, what was done in its colour, the machines or the levels, and the reason on one line, cut to fit with the whole of it in its tooltip", async () => {
+  const { see, answer } = await tile(v3("compute"));
+  see();
+  const REFUSED = "hive can't reach AWS:\n  Unable to locate credentials.";
+  await answer(says({ level: MODERATE, dispatcher: running(0), did: { lines: [
+    { time: at(14, 21, 2), did: "rented", what: "rent-15, rent-16", why: "2 runs waited, with 6 of 8 rented" },
+    { time: at(14, 12, 11), did: "refused", what: "", why: REFUSED },
+    { time: at(9, 2, 48), did: "gave-back", what: "rent-2", why: "idle for 10 min, with no run waiting" },
+    { time: new Date(2025, 11, 30, 23, 58, 20).toISOString(), did: "level", what: "low → moderate", why: "you set it, for 2h" },
+  ] } }));
+  const { ids } = see();
+  const rows = [0, 1, 2, 3].map((i) => drawn(ids.get(`autoscaler-did-${i}`)).texts.map(({ text, color }) => [text, color]));
+  assert.deepEqual(rows, [
+    [["14:21:02", "dim"], ["Rented", "accent"], ["rent-15, rent-16", "foreground"], ["2 runs waited, with 6 of 8 rented", "muted"]],
+    [["14:12:11", "dim"], ["Refused", "ansi1"], ["hive can't reach AWS: Unable to locate credentials.", "muted"]],
+    [["09:02:48", "dim"], ["Gave back", "foreground"], ["rent-2", "foreground"], ["idle for 10 min, with no run waiting", "muted"]],
+    [["23:58:20", "dim"], ["Level", "accent"], ["low → moderate", "foreground"], ["you set it, for 2h", "muted"]],
+  ]);
+  const cutOf = (id: string) => [ids.get(id).cut, ids.get(id).tip];
+  assert.deepEqual([cutOf("autoscaler-did-what-0"), cutOf("autoscaler-did-why-1")], [[true, "rent-15, rent-16"], [true, REFUSED]]);
+});
+
+test("the Autoscaler tile lists the newest 200 of 250 lines, the newest first whatever their order in the file, in a list that scrolls in the height that is left", async (t) => {
+  homeAlone(t);
+  const line = (second: number, why: string) => ({ time: new Date(Date.UTC(2026, 11, 22, 14) + second * 1000).toISOString(), did: "rented", machines: ["rent-1"], why });
+  const lines = Array.from({ length: 248 }, (_, i) => line((i * 97) % 248, `second ${(i * 97) % 248}`)); // Each second once, since 97 and 248 share no factor.
+  lines.splice(40, 0, line(300, "the earlier in the file"));
+  lines.splice(200, 0, line(300, "the later in the file"));
+  writeFileSync(dispatcherFile("scaler.jsonl"), asFile(lines));
+  const stdout = await printed();
+  const { see, answer } = await tile(v3("compute"));
+  see();
+  await answer({ code: 0, stdout, stderr: "" });
+  const { ids } = see();
+  const rows = ids.get("autoscaler-did-rows").kids;
+  assert.deepEqual(rows.map((row: any) => drawn(row).texts.at(-1)!.text), ["the later in the file", "the earlier in the file", ...Array.from({ length: 198 }, (_, i) => `second ${247 - i}`)]);
+  // Any name that isn't there reads as a method of the kit's.
+  const has = (el: any, ...names: string[]) => Object.fromEntries(names.filter((name) => name in el).map((name) => [name, el[name]]));
+  const fits = (id: string) => has(ids.get(id), "grows", "leastHigh", "scrollsY");
+  const { leastHigh: least, ...list } = fits("autoscaler-did");
+  assert.deepEqual({ body: fits("autoscaler-body"), list, rows: fits("autoscaler-did-rows"), shrink: rows.filter((row: any) => !("fixed" in row)).length }, {
+    body: { grows: true, leastHigh: 0, scrollsY: true }, // As high as the tile has room for, and not as what it holds, so that it scrolls in a low window.
+    list: { grows: true }, // All the height that is left in a tall one.
+    rows: { grows: true, leastHigh: 0, scrollsY: true },
+    shrink: 0, // Or they would all be squeezed in, with nothing to scroll.
+  });
+  assert.ok(least >= 3 * rows[0].high, "in a low window the list keeps room for a few lines");
+});
 
 test("the Autoscaler tile is drawn again after the first read, and then only when what it read has changed", async () => {
   const { see, answer, timers } = await tile(v3("compute"));
@@ -145,11 +291,14 @@ test("the Autoscaler tile is drawn again after the first read, and then only whe
   timers[0]!.tick(cx);
   await answer(says({ level: MODERATE, dispatcher: running(0.5) }));
   assert.equal(cx.later.notified, 1);
+  timers[0]!.tick(cx);
+  await answer(says({ level: MODERATE, dispatcher: running(0.5), did: { lines: [SPARE] } }));
+  assert.equal(cx.later.notified, 2);
 });
 
 test("the Autoscaler tile reads as Compute comes on and then every 15 seconds, but not while Overview or Vibe shows or the window is hidden", async () => {
   const { see, answer, timers } = await tile(v3("overview"));
-  assert.deepEqual(timers.map(({ ms }: { ms: number }) => ms), [15_000]);
+  assert.deepEqual(timers.map(({ ms }: { ms: number }) => ms), [15_000, 440], "the second is for the square of Set, and reads nothing");
   const tick = () => timers[0]!.tick(context());
   const GOOD = says({ level: MODERATE, dispatcher: running(0) });
   const asked = () => world.asked.length;
@@ -186,3 +335,289 @@ test("the Autoscaler tile reads as Compute comes on and then every 15 seconds, b
     await answer(GOOD);
   }
 });
+
+const TIMES = ["now", "30m", "1h", "2h", "4h"];
+type Holding = { level: string; until: string | null } | null;
+/** What autoscaler.ts prints while that level holds, or with none that can be read, with a dispatcher that runs or none. */
+const holding = (level: Holding, isRunning = true) => says({ level: level ?? { level: null, problem: NO_LEVEL }, dispatcher: isRunning ? running(0.5) : { state: "off" } });
+const LOW = { level: "low", until: null };
+const LOW_FOR_NOW = { level: "low", until: "22 Dec 16:02" };
+const MAX_FOR_NOW = { level: "max", until: "22 Dec 16:02" };
+
+/** The tile once it has read `said`, with clicks on what is in it, by the end of its id, such as level-low, time-30m or set. */
+async function setting(said: object) {
+  const it = await tile(v3("compute"));
+  it.see();
+  await it.answer(said);
+  const has = (el: any, name: string) => (el !== undefined && name in el ? el[name] : null); // Any name that isn't there reads as a method of the kit's.
+  const el = (id: string) => it.see().ids.get(`autoscaler-${id}`);
+  const clickable = () => [...it.see().ids].filter(([, element]) => "click" in element).map(([id]) => id.replace("autoscaler-", ""));
+  /** The level and the time that are filled. */
+  const marked = () => [TABLE.map(([level]) => `level-${level}`), TIMES.map((time) => `time-${time}`)].map((ids) => ids.filter((id) => has(el(id), "fill") === "foreground").join());
+  /** Runs what a click on an element does, as it was drawn then. */
+  const run = (element: any) => {
+    const cx = context();
+    element.click({}, cx);
+    cx.open = false; // The call has returned, as it does before level.ts ends.
+    return cx;
+  };
+  const click = (id: string) => run(el(id));
+  const texts = (id: string) => (el(id) === undefined ? null : drawn(el(id)).texts.map(({ text }) => text).join(" "));
+  /** The words in red under the row, or null for none. */
+  const why = () => (el("why") === undefined ? null : [texts("why"), el("why").color]);
+  /** What level.ts was run with, each time. */
+  const sets = () => world.asked.filter(([, [script]]: [string, string[]]) => script!.endsWith("/level.ts"));
+  return { ...it, has, el, clickable, marked, run, click, texts, why, sets };
+}
+const DONE = { code: 0, stdout: "The level is set.\n", stderr: "" };
+
+/** Each row is the level that holds, or null for none that can be read, what is clicked, the level and the time that are then marked, and what a click on Set gives level.ts, or null when Set is dimmed. */
+const PICKS: [holds: Holding, clicks: string[], marked: [level: string, time: string], args: string[] | null][] = [
+  [MODERATE, [], ["level-moderate", "time-now"], null],
+  [MODERATE, ["level-low"], ["level-low", "time-now"], ["low"]],
+  [MODERATE, ["level-low", "level-moderate"], ["level-moderate", "time-now"], null],
+  [MODERATE, ["time-30m"], ["level-moderate", "time-30m"], ["moderate", "30m"]],
+  [MODERATE, ["time-30m", "time-now"], ["level-moderate", "time-now"], null],
+  [MODERATE, ["level-low", "time-30m"], ["level-low", "time-30m"], ["low", "30m"]],
+  [MODERATE, ["time-1h", "level-off"], ["level-off", "time-1h"], ["off", "1h"]],
+  [MODERATE, ["level-aggressive", "time-2h"], ["level-aggressive", "time-2h"], ["aggressive", "2h"]],
+  [MODERATE, ["level-max", "time-4h"], ["level-max", "time-4h"], ["max", "4h"]],
+  [LOW_FOR_NOW, [], ["level-low", "time-now"], ["low"]],
+  [LOW_FOR_NOW, ["level-off"], ["level-off", "time-now"], ["off"]],
+  [LOW_FOR_NOW, ["time-2h"], ["level-low", "time-2h"], ["low", "2h"]],
+  [MAX_FOR_NOW, [], ["level-max", "time-now"], null],
+  [null, [], ["", "time-now"], null],
+  [null, ["time-30m"], ["", "time-30m"], null],
+  [null, ["level-low"], ["level-low", "time-now"], ["low"]],
+];
+for (const [holds, clicks, marked, args] of PICKS) {
+  test(`Set of the Autoscaler tile ${args === null ? "is dimmed" : `runs level.ts with ${args.join(" ")}`} with ${clicks.join(" and ") || "nothing"} clicked while ${holds?.level ?? "no known level"} holds${holds?.until ? " for a while" : ""}`, async () => {
+    const it = await setting(holding(holds));
+    for (const id of clicks) assert.equal(it.click(id).notified, 1, "it is drawn again");
+    assert.deepEqual(it.marked(), marked);
+    assert.deepEqual([it.texts("set"), it.has(it.el("set"), "alpha"), it.clickable().includes("set")], args === null ? ["Set", 0.45, false] : ["Set", null, true]);
+    if (args !== null) it.click("set");
+    assert.deepEqual(it.sets(), args === null ? [] : [["node", ["/home/herdr/mods/hive/level.ts", ...args]]]);
+  });
+}
+
+test("the marked row of the Autoscaler tile follows the level that holds until one is picked", async () => {
+  const it = await setting(holding(MODERATE));
+  const reads = async (level: Holding) => {
+    it.timers[0]!.tick(context());
+    await it.answer(holding(level));
+    return it.marked()[0];
+  };
+  assert.equal(await reads(LOW), "level-low");
+  it.click("level-off");
+  assert.equal(await reads(MODERATE), "level-off");
+});
+
+/** Each row is whether a dispatcher runs. */
+for (const isRunning of [true, false]) {
+  test(`while level.ts runs with ${isRunning ? "a" : "no"} dispatcher, nothing in the Autoscaler tile takes a click, and then the tile reads the new level at once and the picks are forgotten`, async () => {
+    const it = await setting(holding(MODERATE, isRunning));
+    it.click("level-low");
+    it.click("time-30m");
+    const { ids: before } = it.see(); // As they were drawn before the click.
+    const set = it.click("set");
+    assert.equal(set.notified, 1);
+    assert.deepEqual([it.texts("set"), it.clickable()], ["Setting…", []]);
+    const waits = [...TABLE.map(([level]) => `level-${level}`), ...TIMES.map((time) => `time-${time}`)];
+    assert.deepEqual(waits.map((id) => it.has(it.el(id), "alpha")), waits.map(() => 0.45));
+    for (const id of ["autoscaler-level-off", "autoscaler-time-2h", "autoscaler-set"]) it.run(before.get(id));
+    assert.deepEqual([it.sets().length, it.marked()], [1, ["level-low", "time-30m"]]);
+
+    const asked = world.asked.length;
+    await it.endLast(DONE);
+    assert.deepEqual(world.asked.slice(asked), [["node", ["/home/herdr/mods/hive/autoscaler.ts"]]], "with no tick of the timer");
+    assert.equal(set.later.notified, 1, "it is drawn again, whatever the read then gives");
+    assert.deepEqual([it.texts("set"), it.marked()], ["Set", ["level-moderate", "time-now"]]);
+    await it.endLast(holding(LOW_FOR_NOW, isRunning));
+    assert.deepEqual([it.texts("level"), it.texts("until"), it.marked(), it.why()], ["Low", "until 16:02", ["level-low", "time-now"], null]);
+  });
+}
+
+/** Each row is whether the old read began before the click on Set, or else while level.ts ran, and whether it ends before the new one. */
+const OLD_READS: [isBeforeClick: boolean, isOldFirst: boolean][] = [[true, true], [true, false], [false, true], [false, false]];
+for (const [isBeforeClick, isOldFirst] of OLD_READS) {
+  test(`the Autoscaler tile never shows what a read gives that began ${isBeforeClick ? "before the click on Set" : "while level.ts ran"}, when it ends ${isOldFirst ? "before" : "after"} the one that Set started`, async () => {
+    const it = await setting(holding(MODERATE));
+    const tick = () => it.timers[0]!.tick(context());
+    it.click("level-low");
+    if (isBeforeClick) tick();
+    it.click("set");
+    if (!isBeforeClick) tick();
+    if (isBeforeClick) await it.endLast(DONE);
+    else await it.answer(DONE);
+    assert.equal(world.reads.length, 2, "the new one doesn't wait for the old one");
+    if (isOldFirst) {
+      await it.answer(holding({ level: "aggressive", until: null }));
+      assert.equal(it.texts("level"), "Moderate");
+      tick();
+      assert.equal(world.reads.length, 1, "the new one still goes on");
+    }
+    await it.endLast(holding(LOW));
+    if (!isOldFirst) await it.answer(holding({ level: "aggressive", until: null }));
+    assert.equal(it.texts("level"), "Low");
+    tick();
+    assert.equal(world.reads.length, 1, "it goes on reading");
+  });
+}
+
+test("a Set of the Autoscaler tile that ends while Overview shows reads nothing until Compute comes on again", async () => {
+  const it = await setting(holding(MODERATE));
+  it.click("level-low");
+  it.click("set");
+  world.layout = v3("overview");
+  await it.endLast(DONE);
+  assert.equal(world.reads.length, 0);
+  world.layout = v3("compute");
+  it.see();
+  await it.endLast(holding(LOW));
+  assert.equal(it.texts("level"), "Low");
+});
+
+const OFF = { level: "off", until: null };
+type Gap = "at once" | "once Compute shows again" | "once the window can be seen again";
+/** Each row is the level that holds before a Set of Off, and when the read that follows begins. */
+const GAPS: [holds: { level: string; until: string }, reads: Gap][] = [
+  [LOW_FOR_NOW, "at once"],
+  [MAX_FOR_NOW, "at once"],
+  [LOW_FOR_NOW, "once Compute shows again"],
+  [LOW_FOR_NOW, "once the window can be seen again"],
+];
+for (const [holds, reads] of GAPS) {
+  test(`after a Set that worked, Set of the Autoscaler tile never acts on the old level, ${holds.level}, until it is read anew, which begins ${reads}`, async () => {
+    const it = await setting(holding(holds));
+    it.click("level-off");
+    const { ids: before } = it.see(); // As Set was drawn while it took a click.
+    it.click("set");
+    if (reads === "once Compute shows again") world.layout = v3("overview");
+    if (reads === "once the window can be seen again") world.visible = false;
+    await it.endLast(DONE);
+    assert.equal(world.reads.length, reads === "at once" ? 1 : 0);
+    world.layout = v3("compute");
+    world.visible = true;
+    const isDimmed = () => {
+      assert.deepEqual([it.texts("set"), it.has(it.el("set"), "alpha"), it.clickable().includes("set"), it.texts("needs-time")], ["Set", 0.45, false, null]);
+      it.run(before.get("autoscaler-set"));
+      assert.equal(it.sets().length, 1);
+    };
+    isDimmed();
+    it.click("time-30m");
+    isDimmed();
+    if (reads === "once the window can be seen again") it.timers[0]!.tick(context());
+    await it.endLast(holding(OFF));
+    assert.deepEqual(it.marked(), ["level-off", "time-30m"], "a time that was picked meanwhile stays");
+    it.click("set");
+    assert.deepEqual(it.sets().at(-1), ["node", ["/home/herdr/mods/hive/level.ts", "off", "30m"]]);
+  });
+}
+
+test("Set of the Autoscaler tile is lit again, and drawn so, once a read has followed a Set, also when that gives what the last one gave", async () => {
+  const it = await setting(holding(LOW_FOR_NOW));
+  const set = it.click("set");
+  await it.endLast(DONE);
+  assert.deepEqual([set.later.notified, it.clickable().includes("set")], [1, false]);
+  await it.endLast(holding(LOW_FOR_NOW));
+  assert.deepEqual([set.later.notified, it.clickable().includes("set")], [2, true]);
+});
+
+test("the square before Setting… in the Autoscaler tile blinks while level.ts runs and the tile can be seen, and nothing is drawn again for it else", async () => {
+  const it = await setting(holding(LOW_FOR_NOW));
+  /** Whether the timer has the tile drawn again, and how strong the square is then, or null for none. */
+  const blink = () => {
+    const cx = context();
+    it.timers[1]!.tick(cx);
+    const [square] = it.el("set").kids[0].kids;
+    return [cx.notified, typeof square === "string" ? null : square.alpha];
+  };
+  assert.deepEqual(blink(), [0, null]);
+  it.click("set");
+  assert.deepEqual([blink(), blink(), blink()], [[1, 0.25], [1, 1], [1, 0.25]]);
+  world.visible = false;
+  assert.equal(blink()[0], 0, "the window is hidden");
+  world.visible = true;
+  for (const layout of [v3("overview"), layoutOf("hive")]) {
+    world.layout = layout;
+    assert.equal(blink()[0], 0, "another view shows");
+  }
+  world.layout = v3("compute");
+  await it.endLast(DONE);
+  assert.deepEqual(blink(), [0, null]);
+});
+
+/** Each row is a level that needs a time by what autoscaler.ts says, and the words beside Set. */
+for (const [level, words] of [["max", "Max needs a time."], ["low", "Low needs a time."]] as const) {
+  test(`Set of the Autoscaler tile is dimmed beside ${words} until a time is picked, when autoscaler.ts says so of ${level}`, async () => {
+    const it = await setting(says({ levels: ROWS.map((row) => ({ ...row, needsTime: row.level === level })), level: MODERATE, dispatcher: running(0.5) }));
+    const now = () => [it.texts("needs-time"), it.clickable().includes("set")];
+    assert.deepEqual(now(), [null, false]);
+    it.click("level-aggressive");
+    assert.deepEqual(now(), [null, true]);
+    const { ids: before } = it.see(); // As Set was drawn while it took a click.
+    it.click(`level-${level}`);
+    assert.deepEqual(now(), [words, false]);
+    it.run(before.get("autoscaler-set"));
+    assert.deepEqual(it.sets(), [], "nor does a click that comes before Set is drawn anew");
+    it.click("time-2h");
+    assert.deepEqual(now(), [null, true]);
+    it.click("time-now");
+    assert.deepEqual(now(), [words, false]);
+  });
+}
+
+const REFUSED = "The level can't be saved to /Users/you/.hive/dispatcher/rent-level: EACCES: permission denied";
+/** Each row is how level.ts ended, and why the tile then says that nothing was set. */
+const FAILED: [what: string, ended: () => object, why: string][] = [
+  ["says why", () => ({ code: 1, stdout: "", stderr: `${REFUSED}\n` }), REFUSED],
+  ["is killed", () => ({ code: 137, stdout: "", stderr: "" }), "node ended with 137"],
+  ["can't be started", () => Promise.reject(new Error("No such program: node")), "No such program: node"],
+];
+for (const [what, ended, why] of FAILED) {
+  test(`the Autoscaler tile says in red under the row of Set why nothing was set, until the next pick or Set, and keeps the picks, when level.ts ${what}`, async () => {
+    const it = await setting(holding(MODERATE));
+    it.click("level-low");
+    it.click("time-30m");
+    const fails = async () => {
+      const set = it.click("set");
+      assert.equal(it.why(), null, "a new Set takes the last reason away");
+      await it.endLast(ended());
+      assert.equal(set.later.notified, 1, "it is drawn again, or it would stay at Setting…");
+      assert.deepEqual([it.why(), it.marked()], [[why, "ansi1"], ["level-low", "time-30m"]]);
+    };
+    await fails();
+    await it.endLast(holding(MODERATE));
+    assert.deepEqual([it.why(), it.marked()], [[why, "ansi1"], ["level-low", "time-30m"]], "the read that follows leaves them there");
+    const under = it.el("body").kids.map((kid: any) => kid.elementId);
+    assert.equal(under.indexOf("autoscaler-why"), under.indexOf("autoscaler-holds") + 1);
+    await fails();
+    it.click("time-1h");
+    assert.deepEqual([it.why(), it.marked()], [null, ["level-low", "time-1h"]]);
+    it.click("set");
+    assert.deepEqual(it.sets().map(([, [, ...args]]: [string, string[]]) => args.join(" ")), ["low 30m", "low 30m", "low 1h"]);
+  });
+}
+
+/** Each row is whether a Set was refused before autoscaler.ts fails, or else a level and a time were only picked. */
+for (const isRefused of [false, true]) {
+  test(`the Autoscaler tile has only why autoscaler.ts failed and sets nothing then, and at the next read that works has ${isRefused ? "why the last Set was refused and the picks" : "the picks"} again`, async () => {
+    const it = await setting(holding(MODERATE));
+    it.click("level-low");
+    it.click("time-30m");
+    const { ids: before } = it.see(); // As Set was drawn while it took a click.
+    if (isRefused) {
+      it.click("set");
+      await it.endLast({ code: 1, stdout: "", stderr: `${REFUSED}\n` });
+    } else it.timers[0]!.tick(context());
+    await it.endLast({ code: 1, stdout: "", stderr: "Error: it broke\n" });
+    assert.deepEqual(it.see().texts.map(({ text }) => text), ["Autoscaler", "it broke"]);
+    const count = it.sets().length;
+    it.run(before.get("autoscaler-set"));
+    assert.equal(it.sets().length, count, "a click that comes before the tile is drawn anew");
+    it.timers[0]!.tick(context());
+    await it.endLast(holding(MODERATE));
+    assert.deepEqual([it.why(), it.marked(), it.clickable().includes("set")], [isRefused ? [REFUSED, "ansi1"] : null, ["level-low", "time-30m"], true]);
+  });
+}

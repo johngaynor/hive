@@ -82,6 +82,7 @@ type Heard = "own" | "either" | "workers";
 /** Each row is a route with what would do something there, who is heard on it, and a request there that changes nothing, with the status that it gets when it is heard. */
 const ROUTES: [method: string, route: string, heard: Heard, harmless: string, status: number, body?: string][] = [
   ["POST", "/runs?queue=mine&checkout=/tmp", "own", "/runs?queue=mine", 400, "files"],
+  ["POST", "/runs?queue=mine&checkout=/tmp&without=herdr", "own", "/runs?queue=mine&checkout=/tmp&without=herdr+-x", 400, "files"], // An area has no - at its start.
   ["GET", "/state", "own", "/state", 200],
   ["POST", "/purge", "own", "/purge?then=no", 400],
   ["POST", "/purge?waiting", "own", "/purge?waiting&then=no", 400],

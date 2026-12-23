@@ -70,12 +70,14 @@ interface Made {
   mark?: string | null;
   /** Which shard its runs are, such as 2/4. */
   shard?: string;
+  /** The areas that its runs are to leave out, with a space between them. */
+  without?: string;
   /** How many more bytes the archive of a run is said to have than come, for which its unpacking waits. */
   missing?: number;
 }
 
 /** A rented machine whose tests do `just`. */
-function machine(t: TestContext, just: string, { mark = "tester\n", shard = "", missing = 0 }: Made = {}): Machine {
+function machine(t: TestContext, just: string, { mark = "tester\n", shard = "", without = "", missing = 0 }: Made = {}): Machine {
   const box = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-box-")));
   t.after(() => rmSync(box, { recursive: true, force: true }));
   const at = (...parts: string[]) => path.join(box, ...parts);
@@ -89,7 +91,7 @@ function machine(t: TestContext, just: string, { mark = "tester\n", shard = "", 
     id: '[ "$2" != tester ] || set -- "$1"; exec /usr/bin/id "$@"',
     pgrep: `BOX='${box}'\n[ "$*" = "-U tester" ] || exit 2\nleft=$(${RUNNING})\n[ -n "$left" ] && echo "$left"`,
   });
-  let text = `shard=${shard}\n${runScript()}`; // As worker.ts gives it.
+  let text = `shard=${shard}\nwithout='${without}'\n${runScript()}`; // As worker.ts gives it.
   for (const [real, own] of [["/usr/bin/sandbox-exec", "no-sandbox"], ["/etc/hive-tests-user", "mark"], ["/var/lib/hive-tests", "runs"]] as const) {
     assert.ok(text.includes(`=${real}\n`), `the script names ${real}`);
     text = text.replaceAll(`=${real}\n`, `=${at(own)}\n`);
@@ -113,16 +115,16 @@ function machine(t: TestContext, just: string, { mark = "tester\n", shard = "", 
 const steady = (said: string) => said.replace(/\x1e\d+m[^\x1e]*\x1e/g, "<time>").replace(/\x1eload\n[^\x1e]*\x1e/g, "<load>").replace(/\x1e0 0 0\x1e|\x1e1 1 2\x1e(?=.*\x1e1 1 2\x1e)/gs, "");
 
 const REPORTS = `echo "$RUNS_AS" >> "$BOX/ran-as"
-echo "given: $*, shard \${TEST_SHARD-none}, token \${GH_TOKEN-none}"
+echo "given: $*, shard \${TEST_SHARD-none}, without \${TEST_WITHOUT-none}, token \${GH_TOKEN-none}"
 git log --format=%s; git status --porcelain; ls
 printf 'total 2\\npassed one\\nfailed two\\n  a.test.ts:1\\n  no\\n' >> "$HIVE_TESTS_REPORT"
 exit 3`;
 
-test("the tests run as the user that the image made for them, with the output, count, areas, shard and result that they have without one", async (t) => {
+test("the tests run as the user that the image made for them, with the output, count, areas, shard, areas to leave out and result that they have without one", async (t) => {
   const results: string[] = [];
   const ranAs: string[] = [];
   for (const mark of ["tester\n", null, `${userInfo().username}\n`]) {
-    const { at, start, calls } = machine(t, REPORTS, { mark, shard: "2/4" });
+    const { at, start, calls } = machine(t, REPORTS, { mark, shard: "2/4", without: "herdr/mod-check watch/watch-main" });
     const run = start("run", "card", "watch");
     assert.equal(await run.ended, 3, run.said());
     results.push(steady(run.said()));
@@ -132,7 +134,7 @@ test("the tests run as the user that the image made for them, with the output, c
     if (mark !== "tester\n") assert.deepEqual(calls(), [], "sudo isn't called with no mark, or when the script runs as that user already");
   }
   assert.deepEqual(ranAs, ["tester", "", ""]);
-  assert.match(results[0]!, /given: test card watch, shard 2\/4, token none\nThe checkout as it stood\njustfile\n/);
+  assert.match(results[0]!, /given: test card watch, shard 2\/4, without herdr\/mod-check watch\/watch-main, token none\nThe checkout as it stood\njustfile\n/);
   assert.match(results[0]!, /\x1e1 1 2\x1e/);
   assert.match(results[0]!, /\x1efailed\nfailed two\n {2}a\.test\.ts:1\n {2}no\n\x1e/);
   assert.deepEqual(results.slice(1), [results[0], results[0]]);
