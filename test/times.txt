@@ -63,6 +63,7 @@
 0.1 test/herdr/layout.test.ts
 3.3 test/herdr/limits.test.ts
 0.2 test/herdr/load.test.ts
+0.1 test/herdr/mac-tile.test.ts
 1.7 test/herdr/machine.test.ts
 0.2 test/herdr/machines-switch.test.ts
 0.2 test/herdr/machines-tier.test.ts

@@ -5,9 +5,10 @@
 // hive-v3 has no sidebar, so the space can't be changed in it: a head row with only the
 // buttons and the gear, and under it Chat on the left, below the tile Needs you, and
 // on the right the tiles Test runs and Test balance over Issues, This Mac and
-// Services. Chat and Issues are Vibe's, Test runs is what runs-tile.js draws, and the
-// other tiles, which tile.js draws, have only a title for now. hive tells it by a hidden empty row, whose id is
-// hive-v3. It has no other view and no terminals. What the word's view in the sidebar
+// Services. Chat and Issues are Vibe's, Test runs is what runs-tile.js draws, This
+// Mac is mac-tile.js's, and the other tiles, which tile.js draws, have only a title
+// for now. hive tells it by a hidden empty row, whose id is hive-v3. It has no
+// other view and no terminals. What the word's view in the sidebar
 // reads for the other parts, the block at the left of the head row reads there, and
 // the limits of the Claude accounts too, which the Usage section reads in Vibe.
 //
