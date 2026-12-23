@@ -68,23 +68,12 @@ export function summary(text: string): string {
  * A line for each pair of steps where a card was sent back from the one to the
  * other, with how often and on how many cards, or one line that says 0 when
  * none was. They go by count, largest first, and then by the names of the two
- * steps. A done line is a send-back when the same card, by its name and when
- * its run began, first finished the step it goes to before it first finished
- * the step it leaves. Going by the first finishes leaves out the way forward
- * again after a send-back. It names no step: it reads only what the lines have.
+ * steps.
  */
 function sentBackLines(entries: Entry[]): string[] {
-  /** Where in `done` each step of each card was first done, by the card, its run and the step. */
-  const firstDone = new Map<string, number>();
   const pairs = new Map<string, { from: string; to: string; on: Entry[] }>();
-  const done = entries.filter(({ card, event }) => typeof card === "string" && event === "done");
-  for (const [i, entry] of done.entries()) {
-    const { card, run, step: from, next: to } = entry;
-    const of = (step: string) => `${card}\n${run}\n${step}`;
-    if (!firstDone.has(of(from))) firstDone.set(of(from), i);
-    if (typeof to !== "string") continue;
-    const reached = firstDone.get(of(to));
-    if (reached === undefined || reached >= firstDone.get(of(from))!) continue;
+  for (const { entry, to } of sendBacks(entries)) {
+    const from = entry.step;
     const pair = pairs.get(`${from}\n${to}`);
     if (pair === undefined) pairs.set(`${from}\n${to}`, { from, to, on: [entry] });
     else pair.on.push(entry);
@@ -93,6 +82,30 @@ function sentBackLines(entries: Entry[]): string[] {
   return [...pairs.values()]
     .sort((a, b) => b.on.length - a.on.length || order(a.from, b.from) || order(a.to, b.to))
     .map(({ from, to, on }) => `Sent back from ${from} to ${to}: ${times(on.length)}, on ${cards(on)}`);
+}
+
+/**
+ * The lines of `entries` that sent a card back to an earlier step, each with
+ * that step, in the log's order. A done line is a send-back when the same card,
+ * by its name and when its run began, first finished the step it goes to before
+ * it first finished the step it leaves. Going by the first finishes leaves out
+ * the way forward again after a send-back. It names no step: it reads only what
+ * the lines have. The tile Flow in Herdr goes by it too.
+ */
+export function sendBacks(entries: Entry[]): { entry: Entry; to: string }[] {
+  /** Where in `done` each step of each card was first done, by the card, its run and the step. */
+  const firstDone = new Map<string, number>();
+  const found: { entry: Entry; to: string }[] = [];
+  const done = entries.filter(({ card, event }) => typeof card === "string" && event === "done");
+  for (const [i, entry] of done.entries()) {
+    const { card, run, step: from, next: to } = entry;
+    const of = (step: string) => `${card}\n${run}\n${step}`;
+    if (!firstDone.has(of(from))) firstDone.set(of(from), i);
+    if (typeof to !== "string") continue;
+    const reached = firstDone.get(of(to));
+    if (reached !== undefined && reached < firstDone.get(of(from))!) found.push({ entry, to });
+  }
+  return found;
 }
 
 /** The most kinds of finding that findingLines shows. */
