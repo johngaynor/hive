@@ -100,7 +100,19 @@ export async function setTier(given: string, tier: string): Promise<string> {
   const stands = await standsHere();
   const before = tiersText();
   const { text, said } = tiered(before, stands === null ? null : stands.machines.slice(1).map(({ name }) => name), given, tier, ownName());
-  if (text === before) return said;
+  keep(before, text);
+  return said;
+}
+
+/** Takes the tier of the machine called `given` away, as setTier does for 1, but without asking the dispatcher, so that it also works when that can't answer. It throws a HiveError when no worker can have the name, and when the file can't be read or saved. */
+export function removeTier(given: string): void {
+  const before = tiersText();
+  keep(before, tiered(before, null, given, "1", ownName()).text);
+}
+
+/** Saves the file as `text`, when that isn't what it was `before`. It throws a HiveError when it can't. */
+function keep(before: string, text: string): void {
+  if (text === before) return;
   const file = dispatcherFile("tiers");
   try {
     hiveFolder("dispatcher");
@@ -108,5 +120,4 @@ export async function setTier(given: string, tier: string): Promise<string> {
   } catch (error) {
     throw new HiveError(`The tiers of the machines can't be saved to ${file}: ${(error as Error).message}`);
   }
-  return said;
 }

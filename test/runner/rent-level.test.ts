@@ -9,12 +9,13 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { USAGE } from "../../src/cli/usage.ts";
 import { lock } from "../../src/lock.ts";
+import { giveBack } from "../../src/runner/instances.ts";
 import { levelNow, setLevel } from "../../src/runner/level.ts";
 import { switchMachine } from "../../src/runner/off.ts";
 import { momentOf, pricesNow } from "../../src/runner/prices.ts";
@@ -146,7 +147,7 @@ async function sceneOf(t: TestContext, level: string | null): Promise<Scene> {
       },
       vanish: async () => {
         breaks.abort();
-        await until(`${name} has gone`, async () => (await standOf(name))?.isConnected === false);
+        await until(`${name} has gone`, async () => (await standOf(name))?.isConnected !== true); // It may be listed no more by then.
       },
     };
   };
@@ -191,7 +192,21 @@ const sorted = (all: string[]) => [...all].sort();
 const allEnded = (runs: HandedIn[]) => until("every run has ended", () => runs.every(({ hasEnded }) => hasEnded()));
 /** How the dispatcher says that the worker of that name stands, or undefined when it doesn't list it. */
 const standOf = async (name: string) => (await standsHere())!.machines.find((one) => one.name === name);
+/** What all rented machines have cost in the last 7 days, as the dispatcher says it. */
+const weekNow = async () => (await standsHere())!.rentedCost!.week;
 const listedNoMore = (name: string) => `${name} was given back, so it is listed no more.\n`;
+
+/** The files in which hive keeps something for a machine's name. */
+const FILES: ("tiers" | "prices" | "off" | "held")[] = ["tiers", "prices", "off", "held"];
+
+/** Has each of those files have a line for the worker of that name. */
+function keepFor(name: string): void {
+  for (const [file, line] of [["tiers", `4 ${name}`], ["prices", `6 ${name}`], ["off", name], ["held", name]] as const) appendFileSync(dispatcherFile(file), `${line}\n`);
+}
+
+/** Which of those files have a line for the worker of that name. */
+const keptFor = (name: string, files = FILES) => files.filter((file) => existsSync(dispatcherFile(file)) && readFileSync(dispatcherFile(file), "utf8").split("\n").some((line) => line.split(" ").at(-1) === name));
+
 const isFree = (name: string) => async () => (await standsHere())!.machines.some((one) => one.name === name && one.state === "idle");
 
 /** Waits until the machine, which has no run any more, is given back by the rules of off: within a minute by the test's clock, where low takes 3. The first look can come before its worker has asked for another run. */
@@ -1071,6 +1086,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     ["with no instance at off, where one has a price", "off", "ubuntu@rent-1", () => writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-2\n")],
     ["whose instance has no tag", "low", "ubuntu@rent-1", (cloud) => cloud.add("rent-1", false)],
     ["whose name has no user", "low", "rent-32", () => {}],
+    ...["ubuntu@rent-7", "ubuntu@rent-33", "ubuntu@rent-48213"].map((name) => [`called ${name}`, "low", name, () => {}]),
   ] as [string, string, string, (cloud: Cloud) => void][]).map(([what, level, name, arrange]): (typeof SCENES)[number] => [
     `a rented worker that has gone, ${what}, is listed no more from the next look on`,
     level,
@@ -1085,7 +1101,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
   ...([
     ["a rented worker whose instance still runs", "low", "ubuntu@rent-1", (cloud) => cloud.add("rent-1"), LOOK],
     ["a rented worker at off, where no machine has a price and AWS isn't asked,", "off", "ubuntu@rent-1", () => {}, 60 * MINUTE],
-    ...["mini-1", "ubuntu@rent-33", "rent-1@mini-1", "ubuntu@my-rent-1"].map((name) => [`a worker called ${name}`, "low", name, () => {}, 60 * MINUTE]),
+    ...["mini-1", "ubuntu@rent-0", "ubuntu@rent-01", "rent-1@mini-1", "ubuntu@my-rent-1"].map((name) => [`a worker called ${name}`, "low", name, () => {}, 60 * MINUTE]),
   ] as [string, string, string, (cloud: Cloud) => void, number][]).map(([what, level, name, arrange, ms]): (typeof SCENES)[number] => [
     `${what} stays listed as unreachable once it has gone`,
     level,
@@ -1127,23 +1143,142 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       assert.equal(said(), 1, here.said());
     },
   ],
-  [
-    "a machine that is listed no more keeps its tier, its price and what it has cost",
-    "low",
-    async ({ look, works }) => {
-      const files = [["tiers", "4 ubuntu@rent-1\n"], ["prices", "6 ubuntu@rent-1\n"]] as const;
-      for (const [file, text] of files) writeFileSync(dispatcherFile(file), text);
-      const first = await works("ubuntu@rent-1");
-      await look(4 * MINUTE);
-      await first.vanish();
-      await (await works("ubuntu@rent-1")).vanish(); // It was last heard from just now, so it has cost 4 minutes.
-      const before = (await standsHere())!.rentedCost!.week;
-      assert.equal(before.toFixed(2), "0.40");
+  ...([
+    ["by the dispatcher", async ({ cloud, look }, machine) => {
+      assert.deepEqual(await look(3 * MINUTE), ["rent-1"]);
+      await until("it is terminated", () => cloud.terminated().length > 0);
+      const cost = await weekNow();
+      await machine.leave();
+      return cost;
+    }],
+    ["by hive rent down", async ({ cloud, look }, machine) => {
+      assert.deepEqual(await look(2 * MINUTE), []);
+      const giving = giveBack("rent-1", { say: () => {}, stop: new AbortController().signal });
+      await until("it is terminated", () => cloud.terminated().length > 0);
+      const cost = await weekNow();
+      await machine.leave();
+      await giving;
+      return cost;
+    }],
+    ["at AWS, so that it is listed no more", async ({ cloud, look, works }, machine) => {
+      assert.deepEqual(await look(2 * MINUTE), []);
+      cloud.takesBack("rent-1");
+      await machine.vanish();
+      await (await works("ubuntu@rent-1")).vanish(); // It was last heard from just now, so its cost counts up to here.
+      const cost = await weekNow();
       await look();
       assert.equal(await standOf("ubuntu@rent-1"), undefined);
-      assert.equal((await standsHere())!.rentedCost!.week, before);
-      for (const [file, text] of files) assert.equal(readFileSync(dispatcherFile(file), "utf8"), text);
-      assert.match(await pricesNow(), /^ubuntu@rent-1 +\$6 an hour +not connected +\$0\.40$/m);
+      return cost;
+    }],
+  ] as [string, (scene: Scene, machine: Working) => Promise<number>][]).map(([what, goes]): (typeof SCENES)[number] => [
+    `a machine that is given back ${what} has no tier, no price and no mark any more, and what it cost stays`,
+    "low",
+    async (scene) => {
+      const { cloud, works } = scene;
+      for (const name of ["rent-1", "rent-10"]) {
+        cloud.add(name);
+        keepFor(`ubuntu@${name}`);
+      }
+      const before = await goes(scene, await works("ubuntu@rent-1"));
+      assert.ok(before > 0.19, `it has cost $${before}`); // 2 minutes at $6 an hour.
+      await until("nothing is kept for it", () => keptFor("ubuntu@rent-1").length === 0);
+      assert.deepEqual(keptFor("ubuntu@rent-10"), FILES);
+      assert.equal((await weekNow()).toFixed(6), before.toFixed(6)); // By now the dispatcher has read that it has no price.
+      const [line, ...more] = readFileSync(path.join(process.env.HOME!, ".hive/rented.jsonl"), "utf8").trim().split("\n").map((text) => JSON.parse(text) as { name: string; price: number; cost: number });
+      assert.deepEqual([line!.name, line!.price, line!.cost.toFixed(6), more], ["ubuntu@rent-1", 6, before.toFixed(6), []]);
+      const list = await pricesNow();
+      assert.ok(!/rent-1\b/.test(list) && list.endsWith(`\n7 days   $${before.toFixed(2)}`), list);
+    },
+  ]),
+  ...([
+    ["whose worker left and whose instance is gone", async ({ cloud, works }) => {
+      cloud.add("rent-7");
+      const machine = await works("ubuntu@rent-7");
+      cloud.takesBack("rent-7");
+      await machine.leave();
+    }],
+    ["that has no worker and no instance", async () => {}],
+  ] as [string, (scene: Scene) => Promise<void>][]).map(([what, arrange]): (typeof SCENES)[number] => [
+    `what is kept for a rented machine ${what} goes after 10 minutes, but not for one whose worker is connected or that has another name`,
+    "low",
+    async (scene) => {
+      const { look, works } = scene;
+      const others = ["ubuntu@rent-2", "ubuntu@rent-0", "ubuntu@rent-01", "ubuntu@my-rent-1", "rent-7@mini-1"];
+      for (const name of ["ubuntu@rent-7", ...others]) keepFor(name);
+      await works("ubuntu@rent-2"); // Its instance has no tag, so AWS doesn't list it.
+      await arrange(scene);
+      await look();
+      await look(10 * MINUTE - SECOND);
+      assert.deepEqual(keptFor("ubuntu@rent-7"), FILES, "it isn't 10 minutes yet");
+      await look();
+      assert.deepEqual(keptFor("ubuntu@rent-7"), []);
+      for (const name of others) assert.deepEqual(keptFor(name), FILES, name);
+    },
+  ]),
+  [
+    "what is kept for a machine that has gone stays while another hive rents machines, and goes once that is done",
+    "low",
+    async ({ look, works }) => {
+      for (const name of ["ubuntu@rent-1", "ubuntu@rent-2"]) keepFor(name);
+      const free = lock(dispatcherFile("renting"), "another hive is renting machines")!;
+      await (await works("ubuntu@rent-2")).vanish();
+      for (const ms of [LOOK, 11 * MINUTE]) {
+        await look(ms);
+        assert.equal(await standOf("ubuntu@rent-2"), undefined);
+        for (const name of ["ubuntu@rent-1", "ubuntu@rent-2"]) assert.deepEqual(keptFor(name), FILES, name);
+      }
+      free();
+      await look();
+      for (const name of ["ubuntu@rent-1", "ubuntu@rent-2"]) assert.deepEqual(keptFor(name), [], name);
+    },
+  ],
+  [
+    "a price that is set at off for a machine that is still to be launched stays, though the last one of its name went long before",
+    "off",
+    async ({ cloud, look }) => {
+      writeFileSync(dispatcherFile("prices"), "6 ubuntu@rent-1\n");
+      await look();
+      assert.equal(cloud.calls(), 1);
+      writeFileSync(dispatcherFile("prices"), "");
+      await look(20 * MINUTE);
+      assert.equal(cloud.calls(), 1);
+      writeFileSync(dispatcherFile("prices"), "6 ubuntu@rent-1\n");
+      await look();
+      assert.equal(cloud.calls(), 2);
+      assert.deepEqual(keptFor("ubuntu@rent-1"), ["prices"]);
+    },
+  ],
+  [
+    "that what is kept for a machine that has gone can't be taken away is said once, and its price goes once it can",
+    "low",
+    async ({ here, look }) => {
+      writeFileSync(dispatcherFile("prices"), "6 ubuntu@rent-1\n");
+      mkdirSync(dispatcherFile("held"));
+      await look();
+      for (const ms of [10 * MINUTE, 5 * MINUTE]) await look(ms);
+      assert.deepEqual(keptFor("ubuntu@rent-1", ["prices"]), ["prices"]);
+      assert.equal(here.said().split("Whether rent-1 is held can't be told").length - 1, 1, here.said());
+      rmSync(dispatcherFile("held"), { recursive: true });
+      await look(5 * MINUTE);
+      assert.deepEqual(keptFor("ubuntu@rent-1"), []);
+    },
+  ],
+  [
+    "at off, the last machine with a price is given back, also as rent-48213, and is listed no more once its price is gone, without asking AWS again",
+    "off",
+    async ({ cloud, here, look, works }) => {
+      cloud.add("rent-48213");
+      writeFileSync(dispatcherFile("prices"), "6 ubuntu@rent-48213\n");
+      const machine = await works("ubuntu@rent-48213");
+      assert.deepEqual(await look(MINUTE), ["rent-48213"]);
+      await until("it is terminated", () => cloud.terminated().length > 0);
+      await machine.vanish();
+      await until("its price is gone", () => keptFor("ubuntu@rent-48213").length === 0);
+      const calls = cloud.calls();
+      await until("it is listed no more", async () => (await standOf("ubuntu@rent-48213")) === undefined);
+      for (let i = 0; i < 3; i++) await look();
+      assert.equal(cloud.calls(), calls);
+      assert.equal(here.said().split(listedNoMore("rent-48213")).length - 1, 1, here.said());
     },
   ],
 ];

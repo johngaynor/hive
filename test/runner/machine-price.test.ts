@@ -183,7 +183,7 @@ test("hive machine price sums up what all rented machines cost, also the time th
   const off = await machine("price");
   assert.ok(off.stdout.includes("not connected") && off.stdout.endsWith(sums), off.stdout);
   assert.equal((await machine("price", "mini", "0")).status, 0);
-  assert.equal((await machine("price")).stdout, NONE);
+  assert.equal((await machine("price")).stdout, `${NONE.trimEnd()}${sums}`, "what was spent shows also once no machine has a price");
 });
 
 const TIMES = "Since when the rented machines are up can't be read from";

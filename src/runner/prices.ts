@@ -70,6 +70,11 @@ export function pricesIn(text: string, here = hereNow()): (worker: string) => nu
   return (worker) => priceOf(lines, worker);
 }
 
+/** The names of the machines that have a price by the text of the file, as it has them. */
+export function pricedNames(text: string): string[] {
+  return priceLines(text, hereNow()).map(({ name }) => name);
+}
+
 /** Those that are connected first, so that a name that two have stands for one that is there. */
 export function connectedFirst(others: Listed[]): Listed[] {
   return [...others].sort((a, b) => Number(b.isConnected === true) - Number(a.isConnected === true)); // Which is stable.
@@ -127,7 +132,7 @@ function upOf(known: Listed[], gone: UpTime[], name: string): { stands: string; 
   return { stands: `since ${momentOf(its.rented.since)}`, cost: its.rented.cost };
 }
 
-/** A line for each rented machine by name, with its price, since when it is up and its cost so far, and then what all cost, or what to say when there is none. `gone` are the times of the machines that aren't connected. The dispatcher's own name for a machine comes before the file's. It throws a HiveError when the dispatcher can't say how one of them stands, or what they cost, for which `cost` is undefined. */
+/** A line for each rented machine by name, with its price, since when it is up and its cost so far, and then what all cost. With none, it is what to say of that, and then what all cost if that is anything in the last 7 days. `gone` are the times of the machines that aren't connected. The dispatcher's own name for a machine comes before the file's. It throws a HiveError when the dispatcher can't say how one of them stands, or what they cost, for which `cost` is undefined. */
 export function listed(text: string, others: Listed[], gone: UpTime[], cost: RentedCost | undefined, here: Here): string {
   const lines = priceLines(text, here);
   const known = connectedFirst(others);
@@ -138,9 +143,10 @@ export function listed(text: string, others: Listed[], gone: UpTime[], cost: Ren
       return [known.find((one) => isOf(one.name, name))?.name ?? name, `$${price} an hour`, stands, `$${cost.toFixed(2)}`];
     })
     .sort(([a], [b]) => (a! < b! ? -1 : 1));
-  if (rows.length === 0) return "No machine has a price, so none counts as rented. Set one with hive machine price <name> <dollars>.";
+  const totals = ({ today, week }: RentedCost) => `\n\n${table([["Today", `$${today.toFixed(2)}`], ["7 days", `$${week.toFixed(2)}`]])}`;
+  if (rows.length === 0) return `No machine has a price, so none counts as rented. Set one with hive machine price <name> <dollars>.${cost !== undefined && cost.week > 0 ? totals(cost) : ""}`;
   if (cost === undefined) throw new HiveError("The dispatcher is of an older hive, so it can't say what the rented machines cost. Stop it, then start it again.");
-  return `${table(rows)}\n\n${table([["Today", `$${cost.today.toFixed(2)}`], ["7 days", `$${cost.week.toFixed(2)}`]])}`;
+  return `${table(rows)}${totals(cost)}`;
 }
 
 /** Lines the cells of each column up on the left. */
@@ -165,6 +171,9 @@ export function othersIn(stands: Stands | null): Listed[] {
 }
 
 const hereNow = (): Here => ({ own: ownName(), host: hostname() });
+
+/** Whether that name stands for this computer, also by its hostname, so that it can't have a price. */
+export const isThisComputer = (name: string) => isHere(name, hereNow());
 
 /** Gives the machine that the user named that price for an hour, or none for 0, and says what it did. It throws a HiveError as priced does, and when the file can't be read or saved. */
 export async function setPrice(given: string, price: string): Promise<string> {
