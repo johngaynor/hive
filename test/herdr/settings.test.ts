@@ -950,7 +950,7 @@ const WIFI_SAYS = "Wi-Fi, or \"Ethernet\" while the Mac is on Ethernet, and the 
 const SIZE_LINE = "Thin is one line of text. Regular has room for charts and meters.";
 /** All that the section says, with how many widgets show, at Thin: Services, Machines, Wi-Fi, then Usage. */
 const MACHINES_SAYS = "Each machine's CPU / memory. Regular adds the chart of its last readings and how far its test run has got, and how many runs wait.";
-const USAGE_SAYS = "The weekly limit. Regular adds a meter, and when the week starts again.";
+const USAGE_SAYS = "Each Claude account's email and weekly limit, with a meter and when the week starts again. Regular shows only the account picked under Claude.";
 const BAR_SAID = (count: string) => [["Bottom bar", "foreground"], [BAR_LINE, "muted"], ["Size", "foreground"], [SIZE_LINE, "muted"], ["Thin", "accent_foreground"], ["Regular", "muted"], ["Show the bar", "foreground"], ["Services", "foreground"], [SERVICES_SAYS, "muted"], ["Machines", "foreground"], [MACHINES_SAYS, "muted"], ["Wi-Fi", "foreground"], [WIFI_SAYS, "muted"], ["Usage", "foreground"], [USAGE_SAYS, "muted"], [count, "dim"]];
 /** Each row is what is kept of the bar as the dialog opens, the widget whose switch is clicked, whether that switch is dimmed, what a click on it then keeps, how many widgets show before and after, and whether the widget is then on. */
 const WIDGET_CLICKS: [what: string, kept: object, widget: "services" | "machines" | "wifi" | "usage", dimmed: boolean, sets: unknown[][], before: string, after: string, on: boolean][] = [
