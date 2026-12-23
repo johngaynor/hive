@@ -78,14 +78,14 @@ interface Mac extends Computer {
   login: string;
 }
 
-/** A Mac with a launchctl, and a login shell that alone sets the PATH on which node is, and does `sets`, such as a port for the dispatcher, which is any that is free. */
-function mac(t: TestContext, kind: Kind = "worker", token?: string, sets = "HIVE_DISPATCHER_PORT=0"): Mac {
+/** A Mac with a launchctl, and a login shell that alone sets the PATH on which node is, and the dispatcher's port, which is any that is free. */
+function mac(t: TestContext, kind: Kind = "worker", token?: string): Mac {
   const computer = otherComputer(t, token);
   const { home, env, put } = computer;
   const folder = path.join(home, "launchd");
   mkdirSync(folder);
   put("launchctl", launchctlOf(kind));
-  put("login", `${sets} PATH='${path.dirname(process.execPath)}:${env.PATH}' exec sh -c "$2"`);
+  put("login", `HIVE_DISPATCHER_PORT=0 PATH='${path.dirname(process.execPath)}:${env.PATH}' exec sh -c "$2"`);
   const login = path.join(home, "bin/login");
   env.SHELL = login;
   env.HIVE_SYSTEM = "darwin"; // CI runs these on Linux too.
