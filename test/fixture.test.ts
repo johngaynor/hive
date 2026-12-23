@@ -23,6 +23,7 @@ const NAMES_SHIPPED: Record<string, string> = {
   "fake-claude.ts": "DEFAULT and DOCS, the folders of the shipped factories, for the tests here",
   "fixture.test.ts": "this check itself",
   "herdr/all-spaces.test.ts": "what the panel says of a space that names hive's factory",
+  "herdr/factory-tile.test.ts": "what the Factory tile says of a made-up space that uses hive's factory",
   "herdr/flow.test.ts": "a path that is only an example",
   "herdr/space-tab.test.ts": "what the Space tile says of a made-up space that uses hive's factory",
   "herdr/used.test.ts":"what the Factories tab says of a made-up space that uses hive's factory",

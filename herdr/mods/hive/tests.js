@@ -62,7 +62,7 @@ function keep(said) {
   if (JSON.stringify(now) !== JSON.stringify(shared(READINGS))) setShared(READINGS, now); // It has every part of Herdr drawn again.
 }
 
-/** The machines and how each stands, this computer first, for the pixel hive, the bar's Machines widget, and the head row and the tiles Fleet and Needs you of hive-v3. None until that is known, or when the dispatcher can't say. */
+/** The machines and how each stands, this computer first, for the Hive view, the bar's Machines widget, and the head row and the tiles Fleet and Needs you of hive-v3. None until that is known, or when the dispatcher can't say. */
 export function machines() {
   return shared(STANDS) ?? [];
 }
@@ -123,7 +123,7 @@ export function dropHereReading() {
   if (hereReadings() !== null) tellHereReadings({ ...hereReadings(), now: null });
 }
 
-/** How a machine stands, as the pixel hive, the bar and the tile Fleet have it, with how far its run is for the bar's Machines widget. One that is switched off and has no run is `off`. While a dispatcher runs, each has `isOff`, also while it has a run, and `tier`. For the tile Fleet, a run of a shard has `shard`, and a rented machine `rented`, as tests.ts has them. For the tile Needs you, each has `isRented`, but not when the dispatcher doesn't say it. */
+/** How a machine stands, as the Hive view, the bar and the tile Fleet have it, with how far its run is for the bar's Machines widget. One that is switched off and has no run is `off`. While a dispatcher runs, each has `isOff`, also while it has a run, and `tier`. For the tile Fleet, a run of a shard has `shard`, and a rented machine `rented`, as tests.ts has them. For the tile Needs you and the Hive view, each has `isRented`, but not when the dispatcher doesn't say it. */
 const stands = ({ name, state, text, more, since, id = null, tests = null, isOff, tier, shard, rented, isRented }) => ({
   name, state, text, more, since, id, tests,
   ...(typeof isOff === "boolean" ? { isOff } : {}), ...(typeof tier === "number" ? { tier } : {}), ...(shard ? { shard } : {}), ...(rented ? { rented } : {}),
@@ -222,7 +222,7 @@ export function samples(t) {
 
 /**
  * Reads tests.ts, and shares how the machines stand, this computer and its
- * name, for the pixel hive, the bar and the tile Fleet, and
+ * name, for the Hive view, the bar and the tile Fleet, and
  * how many runs wait, for the line under the word, and
  * whether a dispatcher runs or why it can't say, for the tile Fleet. It gives
  * what tests.ts said, with `problem` when the dispatcher couldn't say or the read failed. The Tests section reads it, and
