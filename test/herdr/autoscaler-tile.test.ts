@@ -487,7 +487,9 @@ async function setting(said: object) {
   const why = () => (el("why") === undefined ? null : [texts("why"), el("why").color]);
   /** What level.ts was run with, each time. */
   const sets = () => world.asked.filter(([, [script]]: [string, string[]]) => script!.endsWith("/level.ts"));
-  return { ...it, has, el, clickable, marked, run, click, texts, why, sets };
+  /** The background that the pointer lays over Set, or null for none. */
+  const lit = () => has(el("set").kids[0], "hovered")?.({ bg: (color: string) => color }) ?? null;
+  return { ...it, has, el, clickable, marked, run, click, texts, why, sets, lit };
 }
 const DONE = { code: 0, stdout: "The level is set.\n", stderr: "" };
 
@@ -516,6 +518,7 @@ for (const [holds, clicks, marked, args] of PICKS) {
     for (const id of clicks) assert.equal(it.click(id).notified, 1, "it is drawn again");
     assert.deepEqual(it.marked(), marked);
     assert.deepEqual([it.texts("set"), it.has(it.el("set"), "alpha"), it.clickable().includes("set")], args === null ? ["Set", 0.45, false] : ["Set", null, true]);
+    assert.equal(it.lit(), args === null ? null : "hover", "only a Set that takes a click lightens under the pointer");
     if (args !== null) it.click("set");
     assert.deepEqual(it.sets(), args === null ? [] : [["node", ["/home/herdr/mods/hive/level.ts", ...args]]]);
   });
@@ -542,7 +545,7 @@ for (const isRunning of [true, false]) {
     const { ids: before } = it.see(); // As they were drawn before the click.
     const set = it.click("set");
     assert.equal(set.notified, 1);
-    assert.deepEqual([it.texts("set"), it.clickable()], ["Setting…", []]);
+    assert.deepEqual([it.texts("set"), it.clickable(), it.lit()], ["Setting…", [], null]);
     const waits = [...TABLE.map(([level]) => `level-${level}`), ...TIMES.map((time) => `time-${time}`)];
     assert.deepEqual(waits.map((id) => it.has(it.el(id), "alpha")), waits.map(() => 0.45));
     for (const id of ["autoscaler-level-off", "autoscaler-time-2h", "autoscaler-set"]) it.run(before.get(id));
