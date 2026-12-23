@@ -2392,7 +2392,7 @@ const GUARDED: [command: string, says: string][] = [
   // And a program that runs another, by its name or its path, which is read as it is without the `=`.
   ...["=/usr/bin/env", "=env", "=nice"].map((program): [string, string] => [`${program} git log --output=x`, "refused"]),
   ...["=/usr/bin/env", "=env"].map((program): [string, string] => [`${program} git push --force origin main`, "refused"]),
-  ...["=/bin/sh -c", "=sh -c", "=sh <<<", "repeat 1 =sh -c", "repeat 1 =sh <<<"].map((shell): [string, string] => [`${shell} 'git commit -F ../outside.txt'`, "refused"]),
+  ...["=/bin/sh -c", "=sh -c", "=sh <<<", "repeat 1 =sh -c"].map((shell): [string, string] => [`${shell} 'git commit -F ../outside.txt'`, "refused"]),
   ["=tcsh -c 'ls > x'", "refused"],
   ["=xargs git status", "refused"],
   ["watch '=xargs' git status", "refused"],
@@ -2400,8 +2400,10 @@ const GUARDED: [command: string, says: string][] = [
   // One that gets its commands on stdin, or gives them to another.
   ...["=sh", "=env -Ssh", "xargs =env", "=watch 'sh -s'"].map((program): [string, string] => [`${program} <<'EOF'\ngit commit -n -m x\nEOF`, "refused"]),
   ["xargs =find . -name <<'EOF'\nDon't run git by hand.\nEOF", "nothing"],
-  ["GIT_DIR=../x =osascript -e 'do shell script \"git log\"'", "refused"],
-  ["=env git commit --allow-empty -F - < ../outside.txt", "refused"],
+  ["GIT_DIR=../x =osascript -e 'tell me to do shell script \"git log\"'", "refused"],
+  // Where `programsIn` doesn't find the shell, or the git, so that only `readsAround` sees them.
+  ["{=sh <<< 'env g${x}it log --output=x; ls (#i)readme'; }", "refused"],
+  ["=env flock l git commit --allow-empty -F - < ../outside.txt", "refused"],
   ["time -o git =osascript -e 'do shell script \"git log --output=x\"'", "refused"],
   ["=security find-generic-password -s hive", "refused"],
   ["=gh pr merge 5", "refused"],
