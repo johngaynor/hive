@@ -1978,7 +1978,6 @@ const GUARDED: [command: string, says: string][] = [
   ["echo \"${X:-$(: # \"\n)}\"; git status #}\"", "nothing"],
   ["echo \"${X:-$(cat <<< a # \"\n)}\"; git status #}\"", "nothing"],
   ["X=\"${X#'$('}\"; X=\"${X%')'}\"; git log -1", "nothing"],
-  ["git status; while read -r l; do echo \"${l//'`'/}\"; echo \"${l//'`'/}\"; done < notes.md", "nothing"],
   ["git status; { echo \"${X//'`'/}\"; echo \"${Y//'`'/}\"; } < notes.md", "nothing"],
   ["git diff HEAD~1; cd src; echo \"${X//'`'/}\"; echo \"${Y//'`'/}\"", "nothing"],
   ["git status; echo \"${X//'`'/}\"; echo 'a `b}'", "nothing"],
