@@ -84,6 +84,23 @@ export function pickedOf(rows, picked, own, now) {
   return { name, full, state, word, isRented, lines };
 }
 
+/**
+ * What the row of a run that ended says, from the run as machine-runs.ts prints it:
+ * its card's title, or its repo when it has no card, that with the card's ID for the
+ * tooltip, and how it went. A line from before hive kept that says neither.
+ *
+ * @param {{ card?: { id: string | null, title: string }, repo: string, passed?: boolean, tests?: number }} run
+ * @returns {{ text: string, tip: string, word: string }}
+ */
+export function ranOf({ card, repo, passed, tests }) {
+  const text = card?.title ?? repo;
+  return {
+    text,
+    tip: [card?.id, text].filter(Boolean).join(" · "),
+    word: passed === undefined ? NONE : !passed ? "failed" : tests === undefined ? "passed" : `${tests} passed`,
+  };
+}
+
 /** How many of a run's tests have ended, and of how many when that is known, or "" when there is nothing to say of it. */
 function countOf(tests) {
   if (!tests || (tests.all === null && tests.ended === 0)) return "";

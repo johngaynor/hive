@@ -46,6 +46,14 @@ Click a row to pick its machine. The row is then marked, and the pane at the rig
 
 Point at a line that is cut short for the whole of it. A filter that leaves your picked machine out of the list doesn't change the pane, which goes on showing it. With no machine picked, or once the picked one is no longer listed, the pane says `Pick a machine.` Your pick lasts while Herdr runs, so a machine that comes back is picked again.
 
+Under those lines, **Its runs** lists the test runs that ended on that machine, the newest first and 20 at most. The list scrolls when they don't all fit. Each has:
+
+- **The title of the card** that the tests ran for, or the name of the repo for a run with no card, such as one by hand. Point at it for the whole of it, with the card's ID.
+- **How it went,** with a light: `185 passed` in green, or `failed` in red. A run whose tests didn't report how many there were says only `passed`. One from before hive kept how a run went has a dash.
+- **How long it took,** such as `6m 02s`, without its wait in line.
+
+The runs come from [`~/.hive/compute.jsonl`](tests.md#what-the-tests-use), so only those that were started on this Mac are there, and none that was stopped. Each shard of a run is one of its own. Your Mac has the runs from before you gave it its name too. The tile reads them when you pick the machine, and again within a few seconds of the end of a run on it. The run that goes on now is in the line Running, and not in the list. Before the first read the list says `Looking…`, and with no run `No runs yet.` When the runs can't be read, it says why, in red. Click the machine's row to have them read again.
+
 **A click on Give back returns a machine that `hive rent` lists to AWS,** as [`hive rent down`](rented-machines.md#rent-and-give-back-with-hive) does. The machine gets no new runs, and one that began just before the click ends first. The machine leaves the list once the dispatcher no longer has it.
 
 - **While it is on its way, the button says `Giving back…`** and can't be clicked, also when the machine shows as `Off` meanwhile, and after a visit to Vibe. One that is `Off` isn't under the filter **Idle**, so pick **All** or **Rented** to see it.

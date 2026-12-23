@@ -239,7 +239,7 @@ test("a click on a row of the Fleet tile picks its machine: that row alone is ma
 
   assert.equal(click("fleet-yours-1"), 1);
   assert.deepEqual(marked(), ["fleet-yours-1:selected"]);
-  assert.deepEqual(words(pane()), ["pick-mini:foreground", "Running:accent", "Running:muted", "d-card · build · 41 of 96 tests:foreground", "Kind:muted", "yours:foreground"]);
+  assert.deepEqual(words(pane()), ["pick-mini:foreground", "Running:accent", "Running:muted", "d-card · build · 41 of 96 tests:foreground", "Kind:muted", "yours:foreground", "Its runs:dim", "Looking…:muted"]);
   const icon = () => {
     const [drawing] = draw().ids.get("fleet-picked-head").kids;
     return [drawing.file, drawing.color];
@@ -253,7 +253,7 @@ test("a click on a row of the Fleet tile picks its machine: that row alone is ma
 
   assert.equal(click("fleet-rented-0"), 1);
   assert.deepEqual(marked(), ["fleet-rented-0:selected"]);
-  assert.deepEqual(words(pane()), ["pick-rent:foreground", "Lost:ansi1", "Kind:muted", "rented:foreground", "Up:muted", "52m · $0.15 so far at $0.17 an hour:foreground"]);
+  assert.deepEqual(words(pane()), ["pick-rent:foreground", "Lost:ansi1", "Kind:muted", "rented:foreground", "Up:muted", "52m · $0.15 so far at $0.17 an hour:foreground", "Its runs:dim", "Looking…:muted"]);
   assert.deepEqual(icon(), ["mods/hive/cloud.svg", "accent"]);
 
   await readAgain(says([MAC, MINI, row("pick-a-first", "idle", rented(1)), RENT]));
@@ -277,7 +277,7 @@ test("a filter of the Fleet tile that leaves out the picked machine keeps it in 
   const now = draw();
   assert.ok(!now.ids.has("fleet-rented-0"), "the filter leaves it out");
   assert.equal(words(now.ids.get("fleet-picked"))[0], "hidden-rent:foreground");
-  const up = () => words(draw().ids.get("fleet-picked")).at(-1);
+  const up = () => words(draw().ids.get("fleet-picked-line-2"))[0];
   assert.equal(up(), "38m · $0.10 so far at $0.17 an hour:foreground");
   assert.equal(tick(), 0, "no time has changed");
   t.mock.timers.setTime(NOW + MINUTE);
@@ -285,6 +285,174 @@ test("a filter of the Fleet tile that leaves out the picked machine keeps it in 
   assert.equal(up(), "39m · $0.10 so far at $0.17 an hour:foreground");
   assert.equal(tick(), 0, "its time is now the one that it shows");
 });
+
+/** The Fleet tile with this Mac and those machines, whose names no test before had, and what is there to pick one and to end the reads of its runs. */
+async function picking(t: TestContext, machines: object[]) {
+  const saying = (machines: object[]) => says([row("this Mac", "idle"), ...machines]);
+  const it = await fleet(t, saying(machines));
+  /** Where in world.asked each read of a machine's runs is. */
+  const places = () => world.asked.flatMap(([, [script]]: [string, string[]], i: number) => (script!.endsWith("/machine-runs.ts") ? [i] : []));
+  return {
+    ...it,
+    /** Clicks the machine's row, the first of which is 1, after this Mac's. */
+    click(at: number) {
+      const cx = context();
+      it.draw().ids.get(`fleet-yours-${at}`).click({}, cx);
+      cx.open = false;
+      return cx;
+    },
+    /** The machines whose runs were read, one for each read. */
+    asked: () => places().map((i: number) => world.asked[i][1][1]),
+    /** Ends the read of that number, from 0, or the last one. */
+    async end(ended: object, read = -1) {
+      world.reads[places().at(read)](ended);
+      await new Promise(setImmediate);
+    },
+    /** Has the dispatcher say that the machines stand so. */
+    stand: (...machines: object[]) => it.readAgain(saying(machines)),
+    /** What the pane says under Its runs. */
+    list: () => words(it.draw().ids.get("fleet-picked-runs")),
+  };
+}
+const CARD = { id: "LAB-7", title: "Cache the order list" };
+/** Each row is a run as machine-runs.ts prints it, the colour of its light, which is only an edge for a run that says neither, its words, and its tooltip. */
+const RUNS: [run: object, light: string, words: string[], tip: string][] = [
+  [{ card: CARD, repo: "api", passed: true, tests: 185, seconds: 362 }, "ansi2", ["Cache the order list:foreground", "185 passed:ansi2", "6m 02s:dim"], "LAB-7 · Cache the order list"],
+  [{ card: { id: null, title: "Export as JSON" }, repo: "api", passed: false, tests: 92, seconds: 3900 }, "ansi1", ["Export as JSON:foreground", "failed:ansi1", "1h 05m:dim"], "Export as JSON"],
+  [{ repo: "api", passed: true, seconds: 8.4 }, "ansi2", ["api:foreground", "passed:ansi2", "0m 08s:dim"], "api"],
+  [{ repo: "web", seconds: 60 }, "dim", ["web:foreground", "–:dim", "1m 00s:dim"], "web"],
+];
+
+test("the pane of the Fleet tile lists the runs of the picked machine under Its runs, each with its card or repo, how it went and how long it took, scrolls them under what stays, and says when there is none", async (t) => {
+  const it = await picking(t, [row("runs-1", "idle")]);
+  const click = it.click(1);
+  assert.deepEqual(it.list(), ["Looking…:muted"]);
+  await it.end(ends({ runs: RUNS.map(([run]) => run) }));
+  assert.equal(click.later.notified, 1, "it is drawn again once they are read");
+  const { ids } = it.draw();
+  RUNS.forEach(([, light, says, tip], i) => {
+    const run = ids.get(`fleet-picked-run-${i}`);
+    const [lamp, what] = run.kids;
+    assert.deepEqual([words(run), "fill" in lamp ? lamp.fill : lamp.edge, run.tip, what.cut, run.fixed, run.high], [says, light, tip, true, true, 21]);
+  });
+  const list = ids.get("fleet-picked-runs");
+  assert.deepEqual([list.scrollsY, list.grows, list.leastHigh, list.kids.length], [true, true, 0, RUNS.length], "it is as high as the room that is left");
+  const pane = ids.get("fleet-picked");
+  assert.equal(pane.kids.at(-1), list);
+  assert.ok(pane.kids.slice(0, -1).every((kid: any) => kid.fixed), "what is over it stays");
+  it.click(1);
+  assert.equal(it.list().length, 3 * RUNS.length, "a new read of the same machine leaves them until it ends");
+  await it.end(ends({ runs: [] }));
+  assert.deepEqual(it.list(), ["No runs yet.:muted"]);
+});
+
+test("the runs of a machine are read once as it is picked, and twice once it stands in another way, as when a run on it has ended, since the line of that may come late, and not else", async (t) => {
+  const NAME = "you@runs-2";
+  const other = row("runs-3", "idle", { since: NOW });
+  const busy = (since: number) => row(NAME, "busy", { since });
+  const idle = (since: number) => row(NAME, "idle", { since });
+  const runs = (count: number) => ends({ runs: Array.from({ length: count }, () => ({ repo: "api", passed: true, tests: 1, seconds: 1 })) });
+  const it = await picking(t, [busy(NOW), other]);
+  it.tick();
+  it.click(1);
+  assert.deepEqual(world.asked.at(-1), ["node", ["/home/herdr/mods/hive/machine-runs.ts", NAME]]);
+  await it.end(runs(0));
+  /** How often they are read in four looks of the tile, each of which ends with that many runs. */
+  const reads = async (count: number) => {
+    const before = it.asked().length;
+    for (let i = 0; i < 4; i++) {
+      const had = it.asked().length;
+      it.tick();
+      if (it.asked().length > had) await it.end(runs(count));
+    }
+    assert.ok(it.asked().every((name: string) => name === NAME));
+    return it.asked().length - before;
+  };
+  assert.equal(await reads(0), 0, "nothing has changed");
+  await it.stand(busy(NOW), row("runs-3", "busy", { since: NOW + 1 }));
+  assert.equal(await reads(0), 0, "another machine has");
+  await it.stand({ ...busy(NOW), tests: { ended: 5, failed: 0, all: 9 } }, other);
+  assert.equal(await reads(0), 0, "its run goes on");
+
+  await it.stand(idle(NOW + 2), other);
+  it.tick();
+  await it.end(runs(0)); // The line of the run isn't there yet.
+  assert.deepEqual(it.list(), ["No runs yet.:muted"]);
+  assert.equal(await reads(1), 1);
+  assert.equal(it.list().length, 3);
+
+  await it.stand(idle(NOW + 3), other);
+  assert.equal(await reads(2), 2, "a run came and went between two looks");
+  await it.stand(busy(NOW + 4), other);
+  await reads(2);
+  it.show("overview");
+  await it.stand(idle(NOW + 5), other);
+  assert.equal(await reads(3), 0, "Overview shows");
+  it.show("compute");
+  world.visible = false;
+  assert.equal(await reads(3), 0, "the window is out of sight");
+  world.visible = true;
+  assert.equal(await reads(3), 2);
+  assert.equal(it.list().length, 9);
+  await it.stand(other);
+  assert.equal(await reads(3), 0, "it is gone");
+});
+
+test("what a read says of a machine that was picked before is dropped, and so is what an older read of the picked one says after a newer one", async (t) => {
+  const it = await picking(t, [row("runs-4", "idle"), row("runs-5", "idle")]);
+  const says = (repo: string) => ends({ runs: [{ repo, passed: true, seconds: 1 }] });
+  it.click(1);
+  await it.end(says("first"));
+  it.click(1);
+  const click = it.click(2);
+  assert.deepEqual(it.list(), ["Looking…:muted"], "not those of the machine before");
+  await it.end(says("late"), 1);
+  assert.deepEqual(it.list(), ["Looking…:muted"]);
+  await it.end(says("second"));
+  assert.equal(click.later.notified, 1);
+  assert.equal(it.list()[0], "second:foreground");
+  it.click(1);
+  it.click(2);
+  it.click(2);
+  await it.end(says("newest"), 5);
+  for (const old of [3, 4]) await it.end(says("late"), old);
+  assert.equal(it.list()[0], "newest:foreground");
+});
+
+test("a Fleet tile that is made anew while the runs of the picked machine are read shows them once that has ended", async (t) => {
+  const it = await picking(t, [row("runs-6", "idle")]);
+  it.click(1);
+  it.remake();
+  it.draw();
+  assert.equal(it.tick(), 0);
+  await it.end(ends({ runs: [] }));
+  assert.equal(it.tick(), 1);
+  assert.deepEqual(it.list(), ["No runs yet.:muted"]);
+  assert.deepEqual([it.tick(), it.asked().length], [0, 1]);
+});
+
+/** Each row is how machine-runs.ts ended, and why the runs couldn't be read. */
+const UNREAD: [what: string, ended: () => object, why: string][] = [
+  ["can't read the file", () => ends({ problem: "EACCES: permission denied" }), "EACCES: permission denied"],
+  ["fails", () => ({ code: 1, stdout: "", stderr: "file:///x\nError: it broke\n" }), "it broke"],
+  ["can't be started", () => Promise.reject(new Error("No such program: node")), "No such program: node"],
+];
+for (const [what, ended, why] of UNREAD) {
+  test(`when machine-runs.ts ${what}, the pane of the Fleet tile says why in red in place of the runs, until a read works`, async (t) => {
+    const it = await picking(t, [row(`unread-${why}`, "idle")]);
+    it.click(1);
+    await it.end(ends({ runs: [] }));
+    it.click(1);
+    await it.end(ended());
+    const said = `Couldn't read its runs: ${why}`;
+    assert.deepEqual(it.list(), [`${said}:ansi1`]);
+    const { tip, cut } = it.draw().ids.get("fleet-picked-problem");
+    assert.deepEqual([tip, cut], [said, true]);
+    it.click(1);
+    await it.end(ends({ runs: [] }));
+    assert.deepEqual(it.list(), ["No runs yet.:muted"]);
+  });
+}
 
 /** What Herdr kept from its last run. */
 const OLD = { "hive-machines": [row("mini-0", "busy")], "hive-standing": { problem: "It was long ago." } };
