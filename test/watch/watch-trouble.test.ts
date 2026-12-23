@@ -44,7 +44,10 @@ function unreadRecord(folder: string): void {
   assert.throws(() => saveRun(run), /EISDIR/);
 }
 
-const commondirOf = (folder: string) => path.join(git(folder, "rev-parse", "--absolute-git-dir"), "commondir");
+/** What hive says of a card after unreadRecord, whether its run is there or gone. */
+const UNREAD_RECORD = /^hive can't tell whether the run in .*hive-run\.json is as it saved it, so this card can't go on, since its record in .*\/\.hive\/saved-runs\/[0-9a-f]{64} can't be read\. EISDIR: .*\. Let hive read the record, or delete it if the run is there and right as it is, and go on with the card\. Otherwise, start it again once its worktree and branch are gone\.$/;
+
+const commondirOf =(folder: string) => path.join(git(folder, "rev-parse", "--absolute-git-dir"), "commondir");
 
 /** Each row is a commondir with which git itself can't list the worktrees of the repo, what makes it so, and what hive says of where it leads. Git waits for good at the last. */
 const NO_LIST: [what: string, spoil: (file: string) => void, leads: string][] = [
@@ -62,8 +65,8 @@ const WRONG: [what: string, spoil: (folder: string, t: TestContext) => void, tex
   ["has a damaged run", (folder) => writeRun(folder, '{ "factory"'), /^The run in .*hive-run\.json can't be read/],
   ["has a run that hive trips over", (folder) => writeRun(folder, "{}"), /^hive itself went wrong: ./],
   ["has a run that something else changed", (folder) => writeFileSync(runFile(folder), JSON.stringify({ ...readRun(folder)!, card: "Another card" })), /^The run in .*hive-run\.json was changed by something other than hive, .* delete .* and go on with the card\. Otherwise, start it again once its worktree and branch are gone\.$/],
-  ["has a run whose record can't be read", (folder) => unreadRecord(folder), /^hive can't tell whether the run in .*hive-run\.json is as it saved it, .* EISDIR/],
-  ["has a run that is gone and whose record can't be read", (folder) => (unreadRecord(folder), rmSync(runFile(folder))), /^hive can't tell whether the run in .*hive-run\.json is as it saved it, .* EISDIR/],
+  ["has a run whose record can't be read", (folder) => unreadRecord(folder), UNREAD_RECORD],
+  ["has a run that is gone and whose record can't be read", (folder) => (unreadRecord(folder), rmSync(runFile(folder))), UNREAD_RECORD],
   ["has a worktree whose .git was replaced",(folder) => writeFileSync(path.join(folder, ".git"), `gitdir: ${path.join(folder, "theirs")}\n`), /^hive runs no git in the worktree .*\/a-card, since its \.git leads to ".*\/a-card\/theirs", and should lead to .*\/\.git\/worktrees\/a-card\. /],
   ["has a worktree whose .git is a link that leads nowhere", (folder) => (rmSync(path.join(folder, ".git")), symlinkSync("gone", path.join(folder, ".git"))), null],
   ["lost its worktree, but for a folder that something made again", (folder) => (rmSync(folder, { recursive: true }), mkdirSync(`${folder}/node_modules`, { recursive: true })), null],

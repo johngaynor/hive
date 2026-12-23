@@ -96,7 +96,7 @@ function recordedOf(file: string): string[] | null {
   try {
     return recorded(record);
   } catch (error) {
-    throw new ChangedRun(`hive can't tell whether the run in ${file} is as it saved it, so this card can't go on, since its record can't be read. ${(error as Error).message}.`);
+    throw new ChangedRun(`hive can't tell whether the run in ${file} is as it saved it, so this card can't go on, since its record in ${record} can't be read. ${(error as Error).message}. Let hive read the record, or delete it if the run is there and right as it is, and go on with the card. Otherwise, start it again once its worktree and branch are gone.`);
   }
 }
 
