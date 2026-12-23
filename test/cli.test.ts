@@ -75,6 +75,18 @@ for (const [what, from, to, problem] of UNREAD_KEYS) {
   });
 }
 
+test("show says that a factory can't be used while a worker requires a repo that its repositories doesn't have, and prints it once the worker requires one that it has", (t) => {
+  const folder = copyOfFactory(t);
+  swap(folder, "factory.yaml", "repositories: []", "repositories: [{ owner: acme, name: api }]");
+  swap(folder, "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nrequiredRepos: [{ owner: acme, name: web }]");
+  const refused = hive(folder, "show", folder);
+  assert.deepEqual([refused.status, refused.stdout, refused.stderr], [1, "", `${folder} can't be used:\n- workers/reviewer: its requiredRepos has acme/web, which the factory's repositories doesn't have\n`]);
+  swap(folder, "workers/reviewer/worker.md", "name: web", "name: api");
+  const { status, stdout, stderr } = hive(folder, "show", folder);
+  assert.deepEqual([status, stderr], [0, ""]);
+  assert.ok(stdout.startsWith("Default, for acme/api\nStarts at plan\n"), stdout);
+});
+
 /** The lines of the test factory's flowchart. */
 const FLOWCHART = [
   "flowchart LR",
