@@ -491,7 +491,7 @@ for (const [view, between] of PLACED) {
   });
 }
 
-for (const view of EVERY) test(`the Test balance tile's bars go up for the machines that are up, yours and on them the rented ones, each with the idle ones in a lighter colour, and down for runs that wait, and each says its figures under the pointer, when ${view} shows`, async (t) => {
+for (const view of EVERY) test(`the Test balance tile's bars go up for the machines that are up, yours and on them the rented ones, each with the idle ones in a lighter colour, and down for runs that wait, fill the chart's width, and each says its figures under the pointer, when ${view} shows`, async (t) => {
   const { see, answer, show } = await tile();
   show(t, view);
   await answer(says(SAID));
@@ -512,6 +512,12 @@ for (const view of EVERY) test(`the Test balance tile's bars go up for the machi
 
   const places = ids.get("balance-places").kids.map((place: any) => ("tip" in place ? [place.tip, place.high, place.hovered({ bg: (color: string) => color })] : null));
   assert.deepEqual(places, [...none.map(() => null), ...TIPS[view].map((tip) => [tip, "100%", "hover"])], "the whole height takes the pointer, also at zero, and nothing where there is no line");
+
+  /** The different widths that the children of that row have: whether each grows, from how wide on, and its own width, if it has one. */
+  const widths = (id: string) => [...new Set(ids.get(id).kids.map((kid: any) => JSON.stringify(its(kid, "grows", "leastWide", "wide"))))];
+  const share = [JSON.stringify([true, 0, null])];
+  assert.deepEqual({ up: widths("balance-up"), down: widths("balance-down"), places: widths("balance-places") }, { up: share, down: share, places: share }, "each bar has the same share of the width, also one with no line");
+  assert.deepEqual([...["balance-up", "balance-down", "balance-times"].map((id) => ids.get(id).spans), ids.get("balance-places").whole], [true, true, true, true], "the bars fill the chart's width, which is that of the times");
 });
 
 test("the Test balance tile reads as it starts and once a minute, only while hive-v3 is on, and at once when it is on again", async () => {
