@@ -1,6 +1,6 @@
 # Map the promises of the docs to the tests
 
-Find every promise that this repo's docs make, find the test that shows each, and say which promises no test shows, which a test shows only in part, and where a doc says more than the code does.
+Find every promise that this repo's docs make, find the test that shows each, and say which promises no test shows, which a test shows only in part, and where a doc says more than the code does. List apart those about a factory that this repo only imports, since their code and tests are in another repo.
 
 Run no tests. You only read: all that you need is in the files.
 
@@ -43,7 +43,10 @@ These are no promises, so leave them out:
 3. Put the promise in one of these:
    - **Shown:** a test asserts all of it.
    - **In part:** a test asserts only part of it. Say what is missing.
-   - **Not shown:** no test asserts any of it.
+   - **Imported:** no test asserts any of it, it says what the steps, prompts or workers of a factory do, and this repo holds only an import of what does it: a file under that factory's `imports/` whose `source` names another repo. Open that file to see that it does, and don't look for the other repo.
+   - **Not shown:** no test asserts any of it, and it isn't imported.
+
+   A promise that this repo's own files keep, or do otherwise, is not shown rather than imported, also when it is about a factory with an import: what the factory's own files here set is this repo's code. So is one about a factory that has no such file.
 4. For each promise that is in part or not shown, read the code, and give it one of these three kinds:
    - **the code does it:** the code does what the doc says, and no test shows it, or not all of it.
    - **the doc says more than the code:** the doc says more than the code does, or something other than it. Say what the code does.
@@ -62,7 +65,7 @@ Go through every line of your part, and check every promise in it. Don't stop at
 
 # Your answer
 
-First one line with four numbers: how many promises you found, and how many of them are shown, in part and not shown. The last three add up to the first.
+First one line with five numbers: how many promises you found, and how many of them are shown, in part, imported and not shown. The last four add up to the first.
 
 Then one line for each promise that is in part, and one for each that is not shown, in two lists, in the order of the doc. Each line has:
 
@@ -72,6 +75,8 @@ Then one line for each promise that is in part, and one for each that is not sho
 - the code's file and line, as `src/start.ts:34`, or that you found none
 - for one in part: the test's file and line, and what is missing
 - for one where the doc says more than the code: what the code does
+
+Last, in a third list, one line for each promise that is imported, with the doc's file and line, the promise as a short quote, and the file with the import, as `factories/main/imports/base.yaml`.
 
 Don't list the promises that are shown. Only count them.
 ````
@@ -83,33 +88,35 @@ When a subagent gives no answer, or one that lacks the numbers or the lists, sta
 Check each of these yourself before you report it. Read the doc's line, with what is around it, and then the code, also what calls it, since the doc can be right about something that the code does elsewhere.
 
 - **It holds:** keep it, and correct what the subagent said of the code where that is off.
-- **It doesn't:** move it to the kind that you do find, or count the promise as shown when you find the test that shows it.
+- **It doesn't:** move it to the kind that you do find, count the promise as shown when you find the test that shows it, or count it as imported when it is that by the rules above.
 - **You can't tell:** keep it, with a note that you aren't sure and what would settle it.
 
-Then add up the counts, for each doc and for all, with what you moved. In each row and in the whole, the promises shown, in part and shown by none add up to all the promises.
+Then add up the counts, for each doc and for all, with what you moved. In each row and in the whole, the promises shown, in part, imported and shown by none add up to all the promises.
 
 ## 5. Report
 
-The report has these five, in this order:
+The report has these six, in this order:
 
-1. **One line with the counts,** in this form: `2799 promises: 2361 shown by a test, 236 in part, 202 by none. 13 where the doc says more than the code.` The last number counts promises that are among those in part or by none.
-2. **A table with a row for each doc:** how many promises it has, how many are shown in part, and how many by none.
+1. **One line with the counts,** in this form: `2799 promises: 2361 shown by a test, 236 in part, 52 on an imported factory, 150 by none. 13 where the doc says more than the code.` Those on an imported factory are not among those by none, and their count is there also when it is 0. The last number counts promises that are among those in part or by none.
+2. **A table with a row for each doc:** how many promises it has, how many are shown in part, how many are on an imported factory, and how many by none.
 3. **Each place where the doc says more than the code,** with the doc's file and line, what the doc says, what the code does, the code's file and line, and what you aren't sure of, if anything.
-4. **Each promise that no test shows,** by doc, one line each: the doc's line, the promise in a short quote, its kind, and the code's file and line. Those of the third part that no test shows are here too, in as few words.
+4. **Each promise that no test shows,** but those of the sixth part, by doc, one line each: the doc's line, the promise in a short quote, its kind, and the code's file and line. Those of the third part that no test shows are here too, in as few words.
 5. **Each promise that a test shows in part,** by doc, one line each: the doc's line, the promise in a short quote, and what is missing.
+6. **Each promise on an imported factory that no test here shows,** by doc, one line each: the doc's line, the promise in a short quote, and the file with the import. Above them, say which repo the `source` of each such file names.
 
-Keep the lines of the last two short, since there can be hundreds, but leave none out and don't sum any up. The promises that a test shows in full are only counted, and not listed. When a part has nothing in it, say so there.
+Keep the lines of the last three short, since there can be hundreds, but leave none out and don't sum any up. The promises that a test shows in full are only counted, and not listed. When a part has nothing in it, say so there.
 
 ## 6. The card
 
-Make one card when no test shows at least one promise, or when the doc says more than the code somewhere. Otherwise there is no card.
+Make one card when no test shows at least one promise that isn't imported, or when the doc says more than the code somewhere. Otherwise there is no card, also when promises on an imported factory are all that there is.
 
-Its title says that the docs promise what no test shows, with how many promises that is. When there is none of those, it says in how many places the docs say more than the code. Its text has, in this order:
+Its title says that the docs promise what no test shows, with how many promises that is, without those on an imported factory. When that number is 0, it says in how many places the docs say more than the code. Its text has, in this order:
 
 1. Which commit you read, and that the findings come from reading and that no test was run.
 2. The line with the counts, and which lines weren't read, if any.
-3. The third part of the report in full: each place where the doc says more than the code.
-4. The fourth part of the report in full: each promise that no test shows.
+3. How many promises are on an imported factory, and which repo the import names, when there are any. Don't list them: their code and tests are in that repo.
+4. The third part of the report in full: each place where the doc says more than the code.
+5. The fourth part of the report in full: each promise that no test shows.
 
 Don't say which of them to fix. Whoever works on the card checks them first, and asks.
 
