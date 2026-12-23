@@ -47,6 +47,8 @@ const acme = (file: string, factories: string[]) => (t: TestContext, checkout: s
 const UNUSABLE: [what: string, make: (t: TestContext, checkout: string) => void, says: (checkout: string) => string[], givenToo?: true][] = [
   ["there are no spaces", () => {}, noSpace, true],
   ["the only space is another repo's", (t) => void clonedRepo(t), noSpace, true],
+  ["the only space is one that a killed hive space new left half-made", (t, checkout) => void inSpace(t, checkout, { name: ".acme.new-123" }), noSpace, true],
+  ["the only space is one that a killed hive space remove left half-removed", (t, checkout) => void inSpace(t, checkout, { name: ".acme.removing-123" }), noSpace, true],
   [
     "the repo is in two spaces",
     (t, checkout) => ["acme", "other"].forEach((name) => inSpace(t, checkout, { name })),
@@ -809,6 +811,7 @@ test("a space's other keys, a second link to the repo, and what else is among th
   symlinkSync(checkout, path.join(space, "repos/again"));
   symlinkSync(path.join(checkout, "gone"), path.join(space, "repos/gone"));
   symlinkSync(path.join(checkout, "gone"), path.join(inSpace(t, clonedRepo(t).checkout, { name: "another", file: null }), "repos/gone"));
+  for (const left of [".acme.new-123", ".acme.removing-123"]) inSpace(t, checkout, { name: left, file: null });
   const [empty, stray] = [path.join(SPACES, "empty"), path.join(SPACES, ".DS_Store")];
   t.after(() => [empty, stray].forEach((one) => rmSync(one, { recursive: true, force: true })));
   mkdirSync(empty);
