@@ -112,7 +112,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       await scene.again();
       await busyMini(scene);
       await handsIn("a");
-      await look();
+      await look(10 * MINUTE); // At low, it would have a machine by now.
       await look();
       assert.deepEqual(cloud.launched(), []);
     },

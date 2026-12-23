@@ -33,6 +33,8 @@ export interface Working {
   passAll: () => void;
   /** Ends the run that it has with that. */
   ends: (how: Line) => void;
+  /** Has the run that it has pass, and doesn't ask for another, as while a worker looks at its tools after a run. With `unable`, it then says that it can't run the tests any more, and why. */
+  rests: (unable?: string) => Promise<void>;
   /** Stops it, as a machine does that shuts down. */
   leave: () => Promise<void>;
   /** Breaks its connection while it waits for a run, as when its machine is terminated, and waits until the dispatcher has it as gone. */
@@ -128,6 +130,12 @@ export async function sceneOf(t: TestContext, level: string | null, just = "exit
         ends({ code: 0 });
       },
       ends: (how) => ends(how),
+      rests: async (unable) => {
+        hasLeft = true; // It is still connected, and only asks no more.
+        ends({ code: 0 });
+        await until(`${name} has no run`, () => has === null);
+        if (unable !== undefined) (await answered("GET", "token", "/work", { ...self, unable })).resume();
+      },
       leave: async () => {
         hasLeft = true;
         (await answered("POST", "token", "/leave", self)).resume();

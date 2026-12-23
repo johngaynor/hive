@@ -12,7 +12,7 @@ import type { Line } from "../../src/runner/reach.ts";
 import { standsHere } from "../../src/runner/stands.ts";
 import { startTest, test, until } from "../dispatching.ts";
 import { MINUTE } from "./dispatcher-shared.ts";
-import { LOOK, busyMini, isFree, names, sceneOf } from "./rent-level-shared.ts";
+import { LOOK, SECOND, busyMini, isFree, names, sceneOf } from "./rent-level-shared.ts";
 import type { Scene } from "./rent-level-shared.ts";
 
 /** What the tests of a run do in a scene that keeps the dispatcher's own worker busy: they say in the home folder that they began, and go on until a file there lets them end. */
@@ -28,7 +28,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       await handsIn("a");
       await until("mini has it", () => mini.has() !== null);
       await look();
-      await look();
+      await look(10 * MINUTE); // A run that waited would have a machine by now.
       await look();
       assert.deepEqual(cloud.launched(), []);
     },
@@ -169,10 +169,15 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       await handsIn("b");
       await until("mini has another run", () => mini.has() === "/b");
     }],
-    ["can't take, since it is switched off", async (scene) => {
+    ...([["switched off", "off", "this Mac\nmini\n"], ["held", "held", "mini\n"]] as const).map(([what, file, text]) => [`can't take, since it is ${what}`, async (scene: Scene) => {
       await busyMini(scene);
-      writeFileSync(dispatcherFile("off"), "this Mac\nmini\n");
+      writeFileSync(dispatcherFile(file), text);
       await scene.handsIn("a");
+    }]),
+    ["can't take, since it says after its run that it can't run the tests", async (scene) => {
+      const mini = await busyMini(scene);
+      await scene.handsIn("a");
+      await mini.rests("just isn't installed");
     }],
   ] as [string, (scene: Scene) => Promise<void>][]).map(([what, arrange]): (typeof SCENES)[number] => [
     `a machine is rented at once for a run that the one busy machine ${what}`,
@@ -184,6 +189,48 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       assert.deepEqual(scene.cloud.launched(), ["rent-1"]);
     },
   ]),
+  ...([
+    ["the human's own", "mini", ["a"], "rent-1"],
+    ["a rented one", "ubuntu@rent-1", ["a", "b"], "rent-2"], // As one that is about to ask for a run, it takes one of the two in any case.
+  ] as [string, string, string[], string][]).flatMap(([what, name, waiting, next]): (typeof SCENES)[number][] => {
+    /** Has that machine take a run, and the others wait for it. */
+    const busy = async ({ cloud, works, handsIn }: Scene) => {
+      if (name !== "mini") {
+        cloud.add("rent-1");
+        writeFileSync(dispatcherFile("prices"), `0.16 ${name}\n`);
+      }
+      const machine = await works(name);
+      await handsIn("first");
+      await until("it has a run", () => machine.has() !== null);
+      for (const run of waiting) await handsIn(run);
+      return machine;
+    };
+    return [
+      [
+        `runs wait 10 minutes while the one busy machine is ${what}`,
+        "low",
+        async (scene) => {
+          await busy(scene);
+          await scene.look(10 * MINUTE - LOOK);
+          assert.deepEqual(scene.cloud.launched(), []);
+          await scene.look();
+          assert.equal(scene.cloud.launched()[0], next);
+        },
+      ],
+      [
+        `no machine is rented while the one machine, ${what}, has just ended a run and is about to ask for the next, for a minute at most`,
+        "low",
+        async (scene) => {
+          const machine = await busy(scene);
+          await machine.rests();
+          for (const ms of [LOOK, MINUTE - LOOK - SECOND]) await scene.look(ms);
+          assert.deepEqual(scene.cloud.launched(), []);
+          await scene.look();
+          assert.deepEqual(scene.cloud.launched(), [next]);
+        },
+      ],
+    ];
+  }),
   [
     "a run waits 10 minutes for the dispatcher's own worker while that is the one busy machine",
     "low",

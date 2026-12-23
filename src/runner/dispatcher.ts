@@ -58,7 +58,7 @@ import { inTierOrder, isOf, tierIn, tierLines, tiersText } from "./tiers.ts";
 import { pricedNames, pricesIn, pricesText } from "./prices.ts";
 import { costOf, openTimes } from "./rented.ts";
 import { rentedNameOf, rentedNamesOf } from "./instances.ts";
-import { openScaler } from "./scaler.ts";
+import { ASKS, openScaler } from "./scaler.ts";
 import type { Facts, WorkerFact } from "./scaler.ts";
 
 const OWN_WORKER = path.join(import.meta.dirname, "own-worker.ts");
@@ -182,6 +182,8 @@ interface Standing {
   why: string | null;
   /** Since when it stands so with no run, in milliseconds since 1970. */
   since: number;
+  /** When it last ended a run, in milliseconds since 1970, or null when it has ended none since it connected. */
+  ranAt: number | null;
   /** What it runs the tests with, as it said when it last asked for work, or "" when it didn't. A run that it has began with that. */
   tools: string;
 }
@@ -515,7 +517,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   const drop = (number: string) => {
     const { worker } = takes.get(number)!;
     const standing = workers.get(worker);
-    if (standing !== undefined) standing.since = Date.now();
+    if (standing !== undefined) standing.since = standing.ranAt = Date.now();
     takes.delete(number);
     lookPrices(); // So that its time goes up to now.
     times.ran(worker, Date.now());
@@ -787,7 +789,8 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     const before = workers.get(name);
     const now = Date.now();
     const isSame = before !== undefined && !before.isGone && before.why === why;
-    workers.set(name, { id, heard: now, isHeard: true, isGone: false, why, since: isSame ? before.since : now, tools });
+    const ranAt = before === undefined || before.isGone ? null : before.ranAt;
+    workers.set(name, { id, heard: now, isHeard: true, isGone: false, why, since: isSame ? before.since : now, ranAt, tools });
     lookPrices();
     if (isSame) return;
     refusals.delete(name);
@@ -865,7 +868,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     } else {
       takes.set(by.take, { run: id, worker: by.worker, since: Date.now(), output: null, isBack: false, isOver: false, stop: () => {} });
       times.goesOn(by.worker, Date.now());
-      workers.set(by.worker, { id: by.process, heard: Date.now(), isHeard: false, isGone: false, why: null, since: Date.now(), tools: by.tools }); // So that no other one gets its name meanwhile.
+      workers.set(by.worker, { id: by.process, heard: Date.now(), isHeard: false, isGone: false, why: null, since: Date.now(), ranAt: null, tools: by.tools }); // So that no other one gets its name meanwhile.
       queue.renew(id, Date.now() + lease);
     }
   }
@@ -927,8 +930,10 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     const asking = [...new Set(free.map(({ worker }) => worker))];
     const getsNone = (worker: string) => isOff(worker) || isHeld(worker);
     const priceOf = pricesNow === null ? () => null : pricesIn(pricesNow);
-    /** Those that have a run and can take another after it, the dispatcher's own too. */
-    const goingOn = [...busy].filter((worker) => !getsNone(worker) && workers.get(worker)?.why === null);
+    /** It has ended a run and is about to ask for the next, once it has looked at its tools. */
+    const isBetween = (worker: string, standing: Standing) => isThere(standing) && !asking.includes(worker) && standing.ranAt !== null && Date.now() - standing.ranAt < ASKS;
+    /** Those that have a run and can take another after it, and those between two runs, the dispatcher's own too. */
+    const goingOn = [...workers].flatMap(([worker, standing]) => (standing.why === null && !getsNone(worker) && (busy.has(worker) || isBetween(worker, standing)) ? [worker] : []));
     const own = asking.filter((worker) => !getsNone(worker) && priceOf(worker) === null);
     const standsAs = (name: string, why: string | null): WorkerFact["stands"] => {
       if (busy.has(name)) return "busy";

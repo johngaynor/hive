@@ -33,7 +33,7 @@ const HOLD_AGAIN = 60_000;
 const CONNECTS = 10 * 60_000;
 
 /** How long a worker that is connected has to ask for a run, in milliseconds. It looks at its tools first, at its start and after each run. While a run waits, one that says that it can't run tests has as long, since it looks again every few seconds. docs/rented-machines.md names it too. */
-const ASKS = 60_000;
+export const ASKS = 60_000;
 
 /** A run that the dispatcher has and that hasn't ended. */
 export interface RunFact {
@@ -45,7 +45,7 @@ export interface RunFact {
   isWanted: boolean;
   /** Whether a machine with no price is free to take it. */
   hasFree: boolean;
-  /** Whether a machine that has a run now, rented or not, could take it after that. */
+  /** Whether a machine that has a run now, rented or not, could take it after that, or one that has just ended a run and is about to ask for the next. */
   hasBusy: boolean;
   /** Whether the worker of that name isn't to get it, such as one that couldn't start it. */
   isRuledOut: (worker: string) => boolean;
