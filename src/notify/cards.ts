@@ -14,7 +14,7 @@ import type { Offer } from "./merge.ts";
 import type { Button, Sending } from "./notifier.ts";
 
 /** The events that the human is pinged for, with sound. The others come with none. */
-export const PINGS: EventName[] = ["needs-human", "failed", "waiting-on-you"];
+const PINGS: EventName[] = ["needs-human", "failed", "waiting-on-you"];
 
 /** What a button does, by the letter that its data ends with. No button of an event's message is made with `g` or `x` any more: they are the Merge and Cancel under the question that Merge asked before it merged in one tap, which older messages may still show. The brief's Help all is `h`, which asks first, and the Help all under that question is `d`, beside its Cancel, `x`. */
 const ACTIONS = { y: "Yes", a: "Approve", r: "Resume", s: "Stop", m: "Merge", g: "Merge", x: "Cancel", h: "Help all", d: "Help all" } as const;
@@ -27,7 +27,7 @@ export const MERGING: Letter[] = ["m", "g", "x"];
 export const buttonsOf = (n: number, letters: Letter[]): Button[] => letters.map((letter) => ({ text: ACTIONS[letter], data: `${n}:${letter}` }));
 
 /** What tells whether the card still stands as it did when its message was sent: the keys of the Dashboard's ways to go on with it, or to stop it. */
-export interface Keys {
+interface Keys {
   /** Of the question or the gate that it waits at. */
   asks?: string;
   /** Of the stop that `hive answer` tells what to do differently. */
@@ -77,7 +77,7 @@ export interface Listed {
 }
 
 /** The letters of the actions that Help all takes: Yes, Approve and Resume. It never merges, and never stops a card. */
-export type Helping = "y" | "a" | "r";
+type Helping = "y" | "a" | "r";
 export const HELPING: Helping[] = ["y", "a", "r"];
 
 /** What Help all says it would do with the letter `action`, such as `Yes on LAB-12`. */

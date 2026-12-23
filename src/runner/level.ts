@@ -36,7 +36,7 @@ const WORDS = Object.keys(LEVELS);
 const NAMED = `The levels are ${WORDS.slice(0, -1).join(", ")} and ${WORDS.at(-1)}.`;
 
 /** The levels as the file has them: those that were set for a while, the newest first, and then the one with no end. */
-export interface Levels {
+interface Levels {
   /** Each with when it ends, in milliseconds since 1970. */
   forAWhile: { level: Level; ends: number }[];
   last: Level;
