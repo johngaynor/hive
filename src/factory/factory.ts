@@ -370,6 +370,14 @@ export function readRoutine(folder: string): Routine {
 
 /** The one step of the routine in `folder` and its agent, or null when its spec can't be read as a factory's. Why hive can't run it is added to `problems`. */
 function readWork(folder: string, spec: OfsFactory, problems: string[]): Pick<Routine, "step" | "agent"> | null {
+  // Before readFactory, whose problem with such a key's value would alone have its author mend a key that does nothing. That is still so for a routine that imports something, since `expanded` has readFactory read it before this does. The blueprint has passed only its schema here, so one that extends another has no start and no stages.
+  const { start, stages = {} }: Partial<NonNullable<OfsFactory["blueprint"]>> = spec.blueprint ?? {};
+  for (const [name, stage] of Object.entries(stages)) {
+    for (const key of CARD_KEYS) if (Object.hasOwn(stage, key)) problems.push(`${SPEC} ${name}: it has ${key}, which does nothing in a routine`);
+  }
+  for (const edge of Array.isArray(start?.to) ? start.to : []) {
+    if (Object.hasOwn(edge, LABEL)) problems.push(`${SPEC} start: its edge to ${edge.stage} has ${LABEL}, which does nothing in a routine`);
+  }
   let factory: Factory;
   try {
     factory = readFactory(folder);
@@ -446,12 +454,17 @@ export function readWorkers(folder: string, reader: Reader = readFile): { worker
     const bytes = reader(path.join(folder, file));
     if (bytes === null) return [];
     if ("why" in bytes) return [{ name, settings: undefined, prompt: "", problems: [`${file}: it can't be read: ${bytes.why}`] }];
-    const text = bytes.toString();
-    const [, top = "", prompt = text] = /^---\r?\n([\s\S]*?\r?\n)?---(?:\r?\n([\s\S]*))?$/.exec(text) ?? [];
+    const { top, prompt } = splitTop(bytes.toString());
     const { data, problems } = readYaml(top, file, "worker.schema.json");
     return [{ name, settings: data, prompt: prompt.trim(), problems }];
   });
   return { workers, problems: workers.flatMap(({ problems }) => problems) };
+}
+
+/** Splits `text`, of a file such as a worker.md, into the settings at its top, as YAML, and the prompt below them. With no settings, `top` is empty and all of it is the prompt. */
+export function splitTop(text: string): { top: string; prompt: string } {
+  const [, top = "", prompt = text] = /^---\r?\n([\s\S]*?\r?\n)?---(?:\r?\n([\s\S]*))?$/.exec(text) ?? [];
+  return { top, prompt };
 }
 
 /** `text`, a prompt, with the default of each parameter that it declares in its place. What is wrong with its declarations is added to `problems`, as of `where`, but for what is there already, since two steps can share a file. */
@@ -550,6 +563,9 @@ const MOST_USES = 365;
 
 /** The keys at the top of a routine's spec that go with its blueprint, so that one that extends the blueprint gets them too. TEST_RUNS is one so that readRoutine refuses it there as well. */
 export const ROUTINE_KEYS = [PULLS, USES, TEST_RUNS];
+
+/** hive's own keys of a stage that only a card's factory has a use for. A routine whose step has one is refused, whatever its value. */
+const CARD_KEYS = ["x-services", "x-keep-services", "x-tests", "x-findings"];
 
 /** hive's own key on an edge of the start, for the label of the cards that take it, and on a gate, for that of the cards that it asks. */
 export const LABEL = "x-label";
