@@ -19,7 +19,7 @@
 // dispatcher and the notifier, green for each that runs and grey else. In the
 // folder of a space with several repos, the watch's light is for the watches of
 // all of them, as watching.js's spaceWatch sums them up: also orange when only
-// some run and red when one can't be read, with a tooltip unless all run. At
+// some run, and a red diamond when one can't be read, with a tooltip unless all run. At
 // Regular it has two lines: the watch with when it last looked, and the
 // dispatcher and the notifier, with "· off" for one that is off. Beside them is
 // the Start or Stop button that the sidebar's Services section has, which
@@ -80,7 +80,7 @@ import { fill, ink } from "./grid.js";
 import { isV3 } from "./layout.js";
 import { seen } from "./seen.js";
 import { ServicesSwitch } from "./services.js";
-import { askMacs, dropHereReading, dropReadings, here, hereName, hereReadings, machines, readings, tellHereReadings, waiting } from "./tests.js";
+import { askMacs, diamond, dropHereReading, dropReadings, here, hereName, hereReadings, machines, readings, tellHereReadings, waiting } from "./tests.js";
 import { LIMITS_MS, UsageReads, noteOf, picked, row, shown, tellUsage, usage } from "./usage.js";
 import { ONE_UNREAD, SOME_WATCHED, lookedAgo, spaceWatch } from "./watching.js";
 import { WifiReads, linkedOf, pingsText, speedText, trafficText, wifiText, wifiTip } from "./wifi-reads.js";
@@ -345,13 +345,15 @@ function bar(t, read, off, size) {
 /**
  * A service's light: green while it runs, and grey else. In the folder of a space with
  * several repos, the watch's is for the `watches` of all of them: in the colour that spaceWatch
- * gives, with its words as the tooltip unless all of them run.
+ * gives, with its words as the tooltip unless all of them run. When one can't be read, it
+ * is a diamond in place of a dot, as the design has a light that is unknown.
  */
 function light(t, name, service, watches) {
-  const dot = div().id(`bar-${name}`).flex_none().w(7).h(7).rounded(4);
-  if (!watches) return dot.bg(service?.running ? t.ansi2 : t.dim);
+  const box = div().id(`bar-${name}`).flex_none().w(7).h(7);
+  if (!watches) return box.rounded(4).bg(service?.running ? t.ansi2 : t.dim);
   const { words, color } = spaceWatch(watches);
-  return dot.bg(t[color]).when(!watches.every(({ running }) => running), (el) => el.tooltip(words));
+  const drawn = watches.some(({ running }) => running === null) ? box.child(diamond(t)) : box.rounded(4).bg(t[color]);
+  return drawn.when(!watches.every(({ running }) => running), (el) => el.tooltip(words));
 }
 
 /** The Services widget at Thin: the watch, the dispatcher and the notifier, each with its light. */
