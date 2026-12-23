@@ -254,7 +254,7 @@ const isOtherShell = (program: Word) => OTHER_SHELLS.includes(path.basename(prog
 /** Those of the shells that could each read the command in a way of its own: one stands for them all when it has no redirection. */
 const shellsFor = (command: string) => (/[<>]/.test(command) ? SHELLS : SHELLS.slice(0, 1));
 
-/** The command as each shell reads it, with null for one that can't read it, as each is judged by itself: another may still run it. A heredoc with no end gives null beside its reading: the shell runs what is beside it, but the guard may have missed its end, as when its word has a space in quotes, and taken a command after it for its text. So does one with a substitution in its text whose end the guard can't be sure of. `piece` is as in `lex`. It throws BrokenLine for a command that is refused whatever it runs. */
+/** The command as each shell reads it, with null for one that can't read it, as each is judged by itself: another may still run it. A heredoc with no end gives null beside its reading: the shell runs what is beside it, but the guard may have missed its end, as when its word has a space in quotes, and taken a command after it for its text. So does one with a substitution in its text whose end the guard can't be sure of, when what follows could run one of the programs that it has a word on. `piece` is as in `lex`. It throws BrokenLine for a command that is refused whatever it runs. */
 const readingsOf = (command: string, piece = false) =>
   shellsFor(command).flatMap((shell) => {
     try {
@@ -273,7 +273,7 @@ class Unreadable extends Error {}
 class BrokenLine extends Error {}
 
 const NO_BROKEN_LINE = "hive can't tell where the words of this command end, since a line in it ends with a `\\` in a variable or a substitution. Write what follows the `$` on the same line.";
-const CANT_READ = "hive can't read this command. Write it plainly, with each quote closed and each heredoc ended.";
+const CANT_READ = "hive can't read this command. Write it plainly, with each quote closed and each heredoc ended. If a heredoc's text has a substitution, quote the heredoc's end word, as in `<<'EOF'`, or keep the substitution plain, with no `case`, comment, `$'…'` or other heredoc in it.";
 
 /** Where the bracket is that closes one just before `start`, with what is quoted in between skipped over. */
 function closing(text: string, start: number, open: string, close: string): number {
@@ -321,43 +321,114 @@ function closingBacktick(text: string, start: number): number {
   return at;
 }
 
-/** What `closing` doesn't follow in a command, so that it could take a bracket or a quote there for one that counts: a `case`, a heredoc and a comment. */
-const HIDES_END = /(^|[\s;&|(){])case\s|<<|(^|[\s;&|()<>])#/;
+/** How deep `sureEnd` follows brackets and substitutions within others, so that a command with very many costs little time. */
+const DEEPEST = 20;
+
+/** A `${…}` with nothing in it that could hide its end. */
+const PLAIN_BRACES = /\$\{[^'"`\\(){}$]*\}/y;
+
+/**
+ * Where the bracket is that closes one just before `start`, in a command with
+ * its lines joined. `closing` finds one too, but it can take a wrong one, since
+ * it doesn't know all that hides a bracket or a quote. This throws Unreadable
+ * where it could: at a `case`, a heredoc, a comment, a `$'…'` or a `${…}` that
+ * isn't plain, or where `closing` finds another end for this bracket or for one
+ * inside it, since `lex` goes by that.
+ */
+function sureEnd(text: string, start: number, depth: number): number {
+  if (depth > DEEPEST) throw new Unreadable();
+  const at = closing(text, start, "(", ")");
+  if (isSum(text.slice(start, at))) return at;
+  for (let i = start; i < text.length; i++) {
+    const char = text[i]!;
+    if (char === ")") {
+      if (i !== at) break;
+      return at;
+    }
+    const isFirst = i === start || /[\s;&|()<>{}]/.test(text[i - 1]!); // Whether a word can start here.
+    if (isFirst && (char === "#" || /^case\s/.test(text.slice(i, i + 5)))) break;
+    if (text.startsWith("<<", i) || text.startsWith("$'", i)) break;
+    if (char === "'") {
+      i = text.indexOf("'", i + 1);
+      if (i < 0) break;
+    } else if (char === '"') {
+      for (i++; i < text.length && text[i] !== '"'; i++) i = sureEndOfPart(text, i, depth);
+    } else i = char === "(" ? sureEnd(text, i + 1, depth + 1) : sureEndOfPart(text, i, depth);
+  }
+  throw new Unreadable();
+}
+
+/** Where what starts at `at` ends, when that is a pair with a backslash, a substitution or a `${…}`, which are the same in double quotes as outside any, or `at` for any other character. It throws Unreadable as `sureEnd` does. */
+function sureEndOfPart(text: string, at: number, depth: number): number {
+  if (text[at] === "\\") return at + 1;
+  if (text[at] === "`") {
+    const end = closingBacktick(text, at + 1);
+    const inside = text.slice(at + 1, end);
+    if (sureEnd(`${inside})`, 0, depth + 1) !== inside.length) throw new Unreadable();
+    return end;
+  }
+  if (text.startsWith("$(", at)) return sureEnd(text, at + 2, depth + 1);
+  if (!text.startsWith("${", at)) return at;
+  PLAIN_BRACES.lastIndex = at;
+  if (!PLAIN_BRACES.test(text)) throw new Unreadable();
+  return PLAIN_BRACES.lastIndex - 1;
+}
 
 /**
  * The commands that the substitutions run in the text of a heredoc whose end
- * word isn't quoted, and whether the guard is `unsure` that these are all.
- * Quotes mean nothing in such a text, and neither does a `${…}` around a
- * substitution: only a backslash keeps the shell from running one. What is after
- * a substitution is only text, so one that `closing` ends too early would hide
- * the rest of its command. That is so when a part of it hides its end, or when
- * the command can't be read up to there.
+ * word isn't quoted, with its lines joined, and whether the guard is `unsure`
+ * that these are all. Quotes mean nothing in such a text, and neither does a
+ * `${…}` around a substitution: only a backslash keeps the shell from running
+ * one. What is after a substitution is only text, so a wrong end would hide a
+ * command. Where the end isn't sure, all from there on could be one, so this is
+ * unsure when that could run a program that the guard has a word on.
  */
-function innerOfText(text: string, shell: Shell): { inner: string[]; unsure: boolean } {
-  const joined = text.replace(/\\([^])/g, (pair, next) => (next === "\n" ? "" : pair)); // The shell joins the lines first, inside a substitution too.
+function innerOfText(text: string): { inner: string[]; unsure: boolean } {
   const inner: string[] = [];
-  let unsure = false;
-  try {
-    for (let i = 0; i < joined.length; i++) {
-      if (joined[i] === "\\") i++;
-      else if (joined[i] === "`") {
-        const at = closingBacktick(joined, i + 1);
-        inner.push(joined.slice(i + 1, at));
-        i = at;
-      } else if (joined.startsWith("$(", i)) {
-        const found = substitutionAt(joined, i + 2);
-        i = found.at;
-        if (found.inner === undefined) continue;
-        inner.push(found.inner);
-        if (HIDES_END.test(found.inner)) unsure = true;
-        else lex(found.inner, shell, true); // It has no heredoc, so this goes no deeper.
-      }
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "\\") {
+      i++;
+      continue;
     }
-  } catch (error) {
-    if (!(error instanceof Unreadable)) throw error;
-    unsure = true;
+    const isBacktick = text[i] === "`";
+    if (!isBacktick && !text.startsWith("$(", i)) continue;
+    const start = i + (isBacktick ? 1 : 2);
+    try {
+      const run = isBacktick ? text.slice(start, closingBacktick(text, start)) : substitutionAt(text, start).inner;
+      if (run !== undefined) inner.push(run); // It counts also when its end isn't sure.
+      i = sureEndOfPart(text, i, 0);
+    } catch (error) {
+      if (!(error instanceof Unreadable)) throw error;
+      return { inner, unsure: couldRun(text.slice(start), GUARDED) };
+    }
   }
-  return { inner, unsure };
+  return { inner, unsure: false };
+}
+
+/** Whether the line goes on in the next one, as it does when it ends in a backslash that isn't itself escaped. */
+const goesOn = (line: string) => /(?<!\\)(\\\\)*\\$/.test(line);
+
+/**
+ * The text of a heredoc from the lines after it, how many of them it takes with
+ * the one that ends it, and whether the guard is `unsure` of its end. Unless its
+ * end word is quoted, the shell first joins the lines that a backslash cuts. Then
+ * it takes the tabs, and only tabs, off the start of each line of a `<<-`, and
+ * then looks for the end word. Not every shell may end it at a line that was
+ * joined.
+ */
+function heredocIn(written: string[], delimiter: string, quoted: boolean, tabbed: boolean): { body: string; taken: number; unsure: boolean } {
+  const lines: string[] = [];
+  let taken = 0;
+  while (taken < written.length) {
+    const from = taken;
+    while (!quoted && taken < written.length - 1 && goesOn(written[taken]!)) taken++;
+    const parts = written.slice(from, ++taken);
+    const joined = parts.map((part, at) => (at < parts.length - 1 ? part.slice(0, -1) : part)).join("");
+    const line = tabbed ? joined.replace(/^\t+/, "") : joined;
+    if (line === delimiter) return { body: lines.join("\n"), taken, unsure: parts.length > 1 };
+    lines.push(line);
+  }
+  return { body: lines.join("\n"), taken, unsure: true };
 }
 
 /** A `$…` that the shell can make several words of inside double quotes too: `$@`, `$X[@]` of zsh, `$=X`, `$^X` and `$~X` of zsh, and a `${…}` with an `@`, with one of zsh's flags or with `!`, which names another variable, maybe a list. */
@@ -367,7 +438,7 @@ const LISTS = /^(?:@|\w+\[\s*[@(]|[=^~]+[\w@*{]|\{[=^~(!])/;
 const BROKEN = /\$(?:[{=^~]*\\\n|\w+(?:\\\n)+\[)/;
 const BROKEN_HERE = new RegExp(`^${BROKEN.source}`);
 
-/** The command in words, operators and redirections, as the shell reads it, and whether it is `unsure` of a heredoc: one with no line that ends it, which goes on to the end of the command, one that the shell could end at a later line, or one with a substitution in its text that `innerOfText` is unsure of. `piece` is whether it is only a piece of text, which may be no command, so that a `#` that zsh could read differently in one doesn't make it unreadable. */
+/** The command in words, operators and redirections, as the shell reads it, and whether it is `unsure` of a heredoc: one with no line that ends it, which goes on to the end of the command, one that ends at a line that was joined, which not every shell may end there, or one with a substitution in its text that `innerOfText` is unsure of. `piece` is whether it is only a piece of text, which may be no command, so that a `#` that zsh could read differently in one doesn't make it unreadable. */
 function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; unsure: boolean } {
   const tokens: Token[] = [];
   const waiting: Redir[] = []; // Heredocs, whose text starts on the next line.
@@ -474,19 +545,12 @@ function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; 
       i++;
       for (const { text, heredoc } of waiting.splice(0)) {
         const written = command.slice(i).split("\n");
-        // The shell takes the tabs, and only tabs, off each line of a `<<-`, its last one too.
-        const lines = text === "<<-" ? written.map((line) => line.replace(/^\t+/, "")) : written;
-        const found = lines.indexOf(heredoc!.delimiter);
-        if (found < 0) unsure = true;
-        const last = found < 0 ? lines.length : found;
-        heredoc!.body = lines.slice(0, last).join("\n");
-        if (!heredoc!.quoted) {
-          const read = innerOfText(heredoc!.body, shell);
-          heredoc!.inner = read.inner;
-          // A line that ends in a backslash goes on in the next one, which then doesn't end the heredoc.
-          if (read.unsure || /(?<!\\)(\\\\)*\\$/.test(heredoc!.body)) unsure = true;
-        }
-        i += written.slice(0, last + 1).join("\n").length + 1;
+        const found = heredocIn(written, heredoc!.delimiter, heredoc!.quoted, text === "<<-");
+        const read = heredoc!.quoted ? { inner: [], unsure: false } : innerOfText(found.body);
+        heredoc!.body = found.body;
+        heredoc!.inner = read.inner;
+        if (found.unsure || read.unsure) unsure = true;
+        i += written.slice(0, found.taken).join("\n").length + 1;
       }
       operator("\n");
     } else if (char === "#" && word === null) {

@@ -1183,6 +1183,29 @@ const GUARDED: [command: string, says: string][] = [
   ["cat <<EOF\n$(echo $'\\' )'; git push origin main)\nEOF", "refused"],
   ['cat <<EOF\n$(echo "$(echo ")")"; git push origin main)\nEOF', "refused"],
   ["cat <<EOF\n$(git push origin main\nEOF", "refused"],
+  // Also where the guard would take a later bracket for its end, or the wrong one is that of a substitution inside it.
+  ["cat <<EOF\n$(echo $'\\'')' $(git push origin main) \\')\nEOF", "refused"],
+  ["cat <<EOF\n$(echo ${x:-(})'$(git push origin main)')\nEOF", "refused"],
+  [`cat <<EOF\n$(echo "$(echo '"')") '$(git push origin main)' "$(echo '"')")\nEOF`, "refused"],
+  ["cat <<EOF\n$(echo $(echo $'\\'))') ; git push origin main)\nEOF", "refused"],
+  ['cat <<EOF\n$(echo "$(echo "$(echo ")"))")"; git push origin main)\nEOF', "refused"],
+  ["cat <<EOF\n`echo $(echo $'\\'')' $(git push origin main) \\')`\nEOF", "refused"],
+  ["cat <<EOF\n$(echo ${X:-$(git push origin main)})\nEOF", "refused"],
+  // With such an end, only what is in the text from there on counts, by a program's name or by a variable where one could be.
+  ["cat <<EOF\n$(echo a # b)\n$GIT push origin main\n)\nEOF", "refused"],
+  ["cat <<EOF\n$(date # now)\nEOF", "nothing"],
+  ["cat <<EOF\ngit at $(date # now)\nEOF", "nothing"],
+  ["cat <<EOF\n$(date # now) git\nEOF", "refused"],
+  [`cat <<EOF\n${"$(echo ".repeat(30)}a${")".repeat(30)} git\nEOF`, "refused"],
+  // A second one, after a command or a sum.
+  ["cat <<EOF\n$(date) $(git push origin main)\nEOF", "refused"],
+  ["cat <<EOF\n$((1<<2)) $(git push origin main)\nEOF", "refused"],
+  // Lines that a backslash joins, before the tabs are taken off and the end word is looked for, but not one that is itself escaped.
+  ["cat <<-EOF\n\t$(git\\\n\tpush origin main)\n\tEOF", "refused"],
+  ["cat <<-EOF\n\t$(git log\\\n\t--output=x)\n\tEOF", "refused"],
+  ["cat <<EOF\nEO\\\nF\ngit push origin main\nEOF", "refused"],
+  ["cat <<EOF\na\\\\\n$(git push origin main)\nEOF", "refused"],
+  ["cat <<EOF\na\\\\\nEOF\necho git", "nothing"],
   // And where the shell runs none of it, or nothing that the guard has a word on.
   ["cat <<'EOF'\n$(git push origin main)\nEOF", "nothing"],
   ["cat <<'EOF'\n`git push origin main`\nEOF", "nothing"],
