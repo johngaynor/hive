@@ -565,6 +565,7 @@ function readWork(folder: string, spec: OfsFactory, problems: string[]): Pick<Ro
     problems.push(...error.problems);
     return null;
   }
+  if (factory.repos.length > 0) problems.push(`${SPEC}: it has repositories, and a routine works in the repo that it is started in`);
   if (outer.length > 0) return null; // What is below looks its step up beside the blueprint's own.
   const steps = Object.values(factory.steps);
   if (steps.length > 1) problems.push(`${SPEC}: it has ${steps.length} steps, and hive runs only one in a routine`);

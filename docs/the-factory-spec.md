@@ -239,6 +239,18 @@ hive refuses one of [its own keys](step-keys.md#every-key-that-hive-reads) in th
 - **The retired `x-push` and `x-test-runs` are refused in these places too,** and the problem says what took the key's place. Two places are left to checks of their own. `x-push` on a step is refused with [what to write instead](step-keys.md#what-a-steps-agent-may-do), and in a factory, on a step with steps inside it, with [what goes on a step inside](#steps-inside-a-step). `x-test-runs` at the top is refused in [a routine](routines.md#what-a-routine-does-and-keeps), and in [a factory that cards go through](#what-hive-refuses-of-020) only as a key that a routine has, which `hive show` doesn't tell.
 - **Inside the spec's other mappings hive doesn't look,** such as a `harness`, `integrations` or `scorerDefaults`, nor in an import file.
 
+## The repos of a factory: `repositories` and `requiredRepos`
+
+In the spec, `repositories` in `factory.yaml` is the list of repos that a factory works on, and a worker's `requiredRepos` names those of them that it needs.
+
+**A routine has `repositories: []`,** since [a routine](routines.md) works in whichever repo you start it in. One with an entry would promise that it is only for some repos, which hive wouldn't hold to. So hive refuses it, with one problem however many entries there are:
+
+```
+factory.yaml: it has repositories, and a routine works in the repo that it is started in
+```
+
+A routine with an entry on another forge than GitHub is told only [that hive can't work with that forge](#what-hive-refuses-of-020), until that is put right. For a routine that extends an import, only its own `repositories` counts, since the import's [doesn't come with the blueprint](#what-a-factory-can-extend). `hive show` and `hive expand` don't tell this problem, since they read a routine's folder as a factory's.
+
 ## What another runtime does with hive's keys
 
 The limits of a hive factory are hive's own. The ones that a factory sets are in keys that start with `x-`, which the spec leaves to each tool, so another runtime of the spec takes the same `factory.yaml` and passes over them. The graph, the workers and the prompts still hold there. Each of these limits is then at most asked for in the prompts, where they speak of it at all, and nothing enforces it.
