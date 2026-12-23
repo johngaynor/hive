@@ -14,7 +14,7 @@
 // under way are those that main.js last read. The tile reads as Cards can be seen again,
 // as the repos change, and once a minute while Cards shows and the window can be seen.
 // While main.js can't read the cards, it says why and reads nothing, and the figures from
-// before stay. The flowchart of the Factories tab is another thing, which flow.js works out.
+// before stay. The flowchart of the tile Factory is another thing, which flow.js works out.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";

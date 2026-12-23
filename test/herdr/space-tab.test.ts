@@ -1304,6 +1304,35 @@ for (const [button, id, said, folder, first] of BUTTONS) {
   });
 }
 
+/** What each of those buttons says when pointed at, while a click on it starts a chat. */
+const TIPS: Record<string, string> = {
+  "space-change": "Claude Code in this space's folder, to change it with hive space",
+  "space-fix": "Claude Code in this space's folder, told why no card of it starts, to fix it with hive space",
+  "space-new-space": "Claude Code in this Herdr space's folder, to make a hive space for its repo with hive space new",
+};
+/** Each row is why no chat can start, which Herdr spaces there are then, the Herdr space that main.js looked at, and what a button says when pointed at. */
+const NO_CHAT: [what: string, spaces: object[], looked: string | null, tip: string][] = [
+  ["with no Herdr space open", [herdrSpace("s1", { active: false })], null, "Open a space to chat in it."],
+  ["once the Herdr space is on another computer", [herdrSpace("s1", { machine: "you@mini-1" })], "s1", "Chats run only on this computer, and this space is on another one."],
+];
+for (const [button, id, said] of BUTTONS) {
+  for (const [what, spaces, looked, tip] of NO_CHAT) {
+    test(`${button} in the Space tile is dimmed ${what}, says why when pointed at, and a click on it starts nothing and stays in Settings`, async () => {
+      const { see, answer } = await tile(looked === null ? { spaces, kept: { "hive-seen": { space: null, label: "Space/acme", cards: [] } } } : {});
+      see();
+      await answer(says(said));
+      if (looked !== null) {
+        const { tip, color } = see().ids.get(id);
+        assert.deepEqual([tip, color], [TIPS[id], "foreground"], "before that, a click starts a chat");
+      }
+      world.spaces = spaces;
+      const shown = see().ids.get(id);
+      assert.deepEqual([shown.tip, shown.color, "click" in shown, "pointer" in shown], [tip, "dim", false, false]);
+      assert.deepEqual([world.hcs, world.runs, world.asked.length], [[], [], 1]);
+    });
+  }
+}
+
 /** What repo.ts prints when it is given `args`. */
 const added = (...args: string[]) => JSON.parse(execFileSync(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/repo.ts"), ...args], { encoding: "utf8" }));
 /** Each link in the repos/ of `space`, with where it leads. */

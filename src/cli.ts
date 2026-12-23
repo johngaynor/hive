@@ -34,8 +34,8 @@ process.on("uncaughtException", crash); // Such as one thrown in a callback, whi
 const [command, ...args] = process.argv.slice(2);
 try {
   if (command !== "space" && !(command === "rent" && (args[0] === "profile" || args[0] === "spike")) && args.some((arg) => arg.trim() === "")) fail(USAGE, 2); // hive space and hive rent profile say themselves what is wrong with an empty name, and hive rent spike ends with 1 for any argument.
-  else if (command === "show" && args.length === 1) say(show(readFactory(expanded(args[0]!))));
-  else if (command === "show" && args.length === 2 && args[1] === "--mermaid") say(mermaid(graphOf(readFactory(expanded(args[0]!)))));
+  else if (command === "show" && args.length === 1) say(show(readFactory(expanded(args[0]!, { ownTrigger: true }))));
+  else if (command === "show" && args.length === 2 && args[1] === "--mermaid") say(mermaid(graphOf(readFactory(expanded(args[0]!, { ownTrigger: true })))));
   else if (command === "expand" && args.length === 1) say(expandedText(args[0]!));
   else if (command === "factories" && args.length === 0) say(factoriesText(listSpaces()));
   else if (command === "factories" && args.length === 1 && args[0] === "--json") say(JSON.stringify({ spaces: listSpaces() }, null, 2));

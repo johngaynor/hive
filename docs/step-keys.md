@@ -257,7 +257,7 @@ ship:
 - **The labels are those that the issue had as the run began.** The run keeps those that such a start asks for, so a label put on the issue or taken off it later moves nothing. A run that began before hive kept them goes by the edge with no `x-label`.
 - **The agent of the step before has no say in it.** It is told only of the step that its card goes to, as if there were no other.
 - **An edge with a label can lead to a step whose own start has labels.** A card then needs both labels for the inner one.
-- **`hive show` says which label leads where** under the step before, as `then fast, for a card with the label Flow/fast`, and above the steps, as for any other start, when the blueprint's own start leads there. The flowcharts of `hive show --mermaid` and [the Factories tab](your-cards-in-herdr.md#your-cards-in-herdr) have the label on the edge from triage to fast.
+- **`hive show` says which label leads where** under the step before, as `then fast, for a card with the label Flow/fast`, and above the steps, as for any other start, when the blueprint's own start leads there. The flowcharts of `hive show --mermaid` and [V3's tile Factory](your-cards-in-herdr.md#your-cards-in-herdr) have the label on the edge from triage to fast.
 
 ## Asking at a gate only by a label
 
