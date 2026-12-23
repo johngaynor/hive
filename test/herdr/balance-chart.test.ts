@@ -14,7 +14,8 @@ const BARS: [what: string, lines: Line[], bars: Record<number, [own: number, ren
   ["only your own idle machines with none rented", [line(14, 1, 3, 0, 1)], { 0: [2, 0, 0] }],
   ["the rented machines as the first of the idle ones", [line(14, 1, 3, 2, 2)], { 0: [1, 2, 0] }],
   ["no more idle rented machines than are idle at all", [line(14, 1, 3, 3, 5)], { 0: [0, 1, 0] }],
-  ["the runs that no machine is there for, also with rented ones", [line(14, 1, 3, 1, 4, 3)], { 0: [0, 0, 3] }],
+  ["shares of a scale above 4", [line(14, 1, 5, 2, 1)], { 0: [4, 2, 0] }],
+  ["the runs that no machine is there for, which aren't all that wait, also with rented ones", [line(14, 1, 3, 1, 3, 6)], { 0: [0, 0, 5] }],
   ["nothing above or below the middle at a balance of zero, which isn't a bar that is missing", [line(14, 1, 3, 1, 3, 1)], { 0: [0, 0, 0] }],
   ["no bar for 5 minutes with no line", [line(13, 44, 1, 0), line(14, 1, 2, 0)], { 0: [2, 0, 0], 4: [1, 0, 0] }],
   ["the last line of 5 minutes, wherever it is in the list", [line(14, 0, 4, 0), line(14, 2, 1, 0), line(14, 1, 3, 0)], { 0: [1, 0, 0] }],
@@ -36,7 +37,7 @@ const SCALES: [what: string, own: number, running: number, waiting: number, mark
   ["of 3", 3, 0, 0, ["+4", "+2", "0", "−2", "−4"]],
   ["of 5", 5, 0, 0, ["+6", "+3", "0", "−3", "−6"]],
   ["of 6", 6, 0, 0, ["+6", "+3", "0", "−3", "−6"]],
-  ["of 9 below zero", 1, 1, 9, ["+10", "+5", "0", "−5", "−10"]],
+  ["of 7 below zero", 3, 1, 9, ["+8", "+4", "0", "−4", "−8"]],
 ];
 for (const [what, own, running, waiting, marks] of SCALES) {
   test(`the balance chart's scale for a largest balance ${what} goes to ${marks[0]} and ${marks.at(-1)}`, () => assert.deepEqual(balanceChart([line(9, 0, 0, 0), line(9, 5, own, 0, running, waiting)], NOW)!.marks, marks));
@@ -45,7 +46,7 @@ for (const [what, own, running, waiting, marks] of SCALES) {
 /** Each row is a line of the first bar, and what pointing at that says. */
 const TIPS: [what: string, line: Line, tip: string][] = [
   ["how many are idle above zero", line(6, 9, 3, 0, 1), "06:05 · 1 running, 0 in the queue · 3 machines up (0 rented) · 2 idle"],
-  ["how many wait below zero", line(6, 9, 3, 1, 4, 3), "06:05 · 4 running, 3 in the queue · 4 machines up (1 rented) · 3 waiting"],
+  ["how many wait below zero", line(6, 9, 3, 1, 3, 6), "06:05 · 3 running, 6 in the queue · 4 machines up (1 rented) · 5 waiting"],
   ["neither at zero", line(6, 9, 0, 1, 1), "06:05 · 1 running, 0 in the queue · 1 machine up (1 rented)"],
 ];
 for (const [what, its, tip] of TIPS) {

@@ -95,21 +95,38 @@ for (const [what, said, texts] of DRAWN) {
   });
 }
 
+/** What those are of the element, or null for one that it wasn't given, since any name that isn't there reads as a method of the kit's. */
+const its = (el: any, ...names: string[]) => names.map((name) => (name in el ? el[name] : null));
+
+test("the Test balance tile has each time where its bar starts, and the design's room between the figures and the chart", async () => {
+  const { see, answer } = await tile();
+  await answer(says(CHART));
+  const { ids } = see();
+  const times = ids.get("balance-times").kids.map((time: any) => its(time, "atLeft", "wide", "centred", "atRight"));
+  assert.deepEqual({ times, room: [...its(ids.get("balance"), "apart"), ...its(ids.get("balance-chart"), "padTop")] }, {
+    // The first is at the left edge, the last ends at the right one, and the others have their middle at 25%, 50% and 75%.
+    times: [[0, null, null, null], ["12.5%", "25%", true, null], ["37.5%", "25%", true, null], ["62.5%", "25%", true, null], [null, null, null, 0]],
+    room: [8, 8],
+  });
+});
+
 test("the Test balance tile's bars go up for idle machines, the rented ones in a colour of their own on yours, and down for runs that wait, and each says its figures under the pointer", async () => {
   const { see, answer } = await tile();
   await answer(says(CHART));
   const { ids } = see();
-  const parts = (id: string) => ids.get(id).kids.map((bar: any) => bar.kids.map((part: any) => [part.fill, part.high]));
-  const none = Array.from({ length: 93 }, () => []);
-  assert.deepEqual(parts("balance-up"), [...none, [], [], [["dim", "50%"], ["accent", "25%"]]], "from the middle up");
-  assert.deepEqual(parts("balance-down"), [...none, [["blocked", "75%"]], [], []], "from the middle down");
+  /** Which way each bar with something in it goes, and its parts from the middle on: how high each is, its colour, and what it leaves free below and above that, so that the line at zero shows and the parts don't touch. */
+  const parts = (id: string) => ids.get(id).kids.map((bar: any) => (bar.kids.length === 0 ? null : [bar.stacked, ...bar.kids.map((part: any) => [part.high, part.kids[0]?.fill, ...its(part, "padBottom", "padTop")])]));
+  const none = Array.from({ length: 93 }, () => null);
+  assert.deepEqual(parts("balance-up"), [...none, null, null, ["up", ["50%", "dim", 1, null], ["25%", "accent", 1, null]]], "from the middle up");
+  assert.deepEqual(parts("balance-down"), [...none, ["down", ["75%", "blocked", null, 1]], null, null], "from the middle down");
+  assert.equal(ids.get("balance-up").kids.at(-1).kids[0].kids[0].leastHigh, 1, "a part that is lower than what it leaves free still shows");
   assert.deepEqual(["balance-up", "balance-down"].map((id) => [ids.get(id).atTop, ids.get(id).high]), [[0, "50%"], ["50%", "50%"]]);
 
   const lines = ids.get("balance-lines").kids.map((line: any) => [line.atTop, line.fill]);
   assert.deepEqual(lines, [["0%", "border"], ["25%", "border"], ["50%", "input"], ["75%", "border"], ["100%", "border"]]);
   assert.deepEqual(ids.get("balance-marks").kids.map((mark: any) => mark.atTop), ["0%", "25%", "50%", "75%", "100%"]);
 
-  const places = ids.get("balance-places").kids.map((place: any) => ("tip" in place ? [place.tip, place.high, place.hovered({ bg: (color: string) => color })] : null)); // Any name that isn't there reads as a method of the kit's.
+  const places = ids.get("balance-places").kids.map((place: any) => ("tip" in place ? [place.tip, place.high, place.hovered({ bg: (color: string) => color })] : null));
   assert.deepEqual(places, [...none.map(() => null), ...TIPS.map((tip) => [tip, "100%", "hover"])], "the whole height takes the pointer, also at zero, and nothing where there is no line");
 });
 

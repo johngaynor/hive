@@ -1,9 +1,9 @@
 // What the Test balance tile of the layout hive-v3 shows of the last 8 hours: a bar
-// for each 5 minutes, up for the machines that were idle and down for the runs that
-// waited, with what pointing at it says, the marks of the scale, the times below,
-// and the figures over the chart. It imports nothing of Herdr's, so that the tests
-// can run it. balance.ts reads the lines that the dispatcher keeps, and balance.js
-// draws.
+// for each 5 minutes, up for the machines beyond the runs and down for the runs
+// beyond the machines, with what pointing at it says, the marks of the scale, the
+// times below, and the figures over the chart. It imports nothing of Herdr's, so
+// that the tests can run it. balance.ts reads the lines that the dispatcher keeps,
+// and balance.js draws.
 import { timeOf } from "./chart.js";
 
 /** How long a bar is, in milliseconds. */
@@ -23,13 +23,14 @@ const LEAST = 4;
  * `waiting` goes down from it.
  *
  * The lines don't say which machines were idle, so the rented ones count as the
- * first of them. That is mostly so, since a rented machine is in a higher tier than
- * your own, and gets only the runs that those have no room for.
+ * first of them. That is mostly so where the rented ones are in a higher tier than
+ * your own, and get only the runs that those have no room for.
  *
  * `marks` are those of the scale, from the top down, and `times` are 2 hours apart,
  * from the first bar's on. `rented` is how many rented machines the newest line has,
  * `mean` the mean of all the lines, and `waited` for how many minutes runs waited,
- * added up over the runs, since each line is of one minute.
+ * added up over the runs, as each line counts for one minute. A run in shards is one
+ * there, and only while no machine has any of its shards.
  *
  * @param {{ time: string, own: number, rented: number, running: number, waiting: number }[]} lines
  * @param {number} now
@@ -67,7 +68,14 @@ export function balanceChart(lines, now) {
 }
 
 /**
- * How many machines were there beyond those that the runs wanted, or below zero, how many too few.
+ * How many machines the line has beyond its runs, or below zero, how many runs beyond
+ * its machines. The tile calls the first idle and the second waiting, which isn't
+ * always so, since the line doesn't say which machines can take a run. One that is
+ * held or can't run the tests, or a rented one that is switched off, is in it and gets
+ * no run, so it counts as idle, or makes up for a run that waits. And a run can be on
+ * a machine that isn't in it, as when one of your own is switched off meanwhile, or
+ * when the dispatcher has started again and hasn't heard from the machine yet. That
+ * run then counts as one that waits.
  *
  * @param {{ own: number, rented: number, running: number, waiting: number }} line
  */

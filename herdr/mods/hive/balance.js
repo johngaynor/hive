@@ -1,8 +1,10 @@
 // The Test balance tile of the layout hive-v3: whether there were too many machines
 // for the test runs of the last 8 hours, or too few. Its bars go up from the middle
-// for idle machines, your own in grey and on them the rented ones, which cost more,
-// in the accent colour, and down for runs that waited. Over the chart is how many
-// machines are rented now and were on average, and for how long runs waited.
+// for the machines beyond those that the runs wanted, your own in grey and on them
+// the rented ones, which cost more, in the accent colour, and down for the runs
+// beyond the machines. The tile says idle and waiting for these, which is mostly
+// so: balance-chart.js has when it isn't. Over the chart is how many machines are
+// rented, by the newest line, and were on average, and for how long runs waited.
 // Pointing at a bar says its figures.
 //
 // balance.ts reads that from the lines that the dispatcher keeps, a line a minute,
@@ -19,6 +21,8 @@ const NONE_RAN = "No dispatcher ran in the last 8 hours.";
 const MONO = "JetBrains Mono";
 /** How round the corners are, as the layout cuts them. */
 const CORNER = 8;
+/** The room between the figures and the chart, and again over the chart's highest line, where half of its mark is. */
+const GAP = 8;
 /** The chart's height, the width of its marks and the gap after them, and the height of a mark and of a time. */
 const PLOT = 108;
 const MARKS = 26;
@@ -37,7 +41,7 @@ async function take() {
 }
 
 export class BalanceTile {
-  /** What balance.ts last said, which is null when no dispatcher ran, and undefined before the first read. */
+  /** What balance.ts last said, which is null when there is no line of the 8 hours, and undefined before the first read. */
   data = undefined;
   busy = false;
   /** Whether hive-v3 was on when last looked. */
@@ -92,7 +96,7 @@ export function samples(t) {
 
 /** `data` is what `take` gives, or undefined before the first read. */
 function tile(t, id, data) {
-  const box = v_flex().id(id).size_full().overflow_hidden().rounded(CORNER).border_1().border_color(t.border).px(12).py(10).gap(10).bg(t.background).text_size(12).text_color(t.muted);
+  const box = v_flex().id(id).size_full().overflow_hidden().rounded(CORNER).border_1().border_color(t.border).px(12).py(10).gap(GAP).bg(t.background).text_size(12).text_color(t.muted);
   if (data === undefined) return box.child("Looking…");
   if (data === null) return box.child(NONE_RAN);
   if (data.problem !== undefined) return box.child(div().text_color(t.ansi1).child(`Couldn't read the last 8 hours: ${data.problem}`));
@@ -103,7 +107,7 @@ function tile(t, id, data) {
 function head(t, { rented, mean, waited }) {
   const number = (text, color) => div().flex_none().text_color(color).child(text);
   const figure = (words, ...numbers) => v_flex().flex_none().gap(1)
-    .child(h_flex().gap(5).font_family(MONO).font_semibold().text_size(18).line_height(1.1).children(numbers))
+    .child(h_flex().gap(5).font_family(MONO).font_semibold().text_size(18).line_height(1).children(numbers))
     .child(div().text_size(11).child(words));
   return h_flex().flex_none().gap(20).items_end()
     .child(figure("rented · 8 h avg", number(String(rented), t.foreground), number(`/ ${mean}`, t.dim)))
@@ -115,7 +119,7 @@ function plot(t, id, { bars, marks, times }) {
   const at = (i) => `${(100 * i) / (marks.length - 1)}%`;
   /** One half of the chart, with a part of each bar for each key and its colour, in the order from the middle. */
   const half = (name, top, parts) => div().id(`${id}-${name}`).absolute().left(0).top(top).w_full().h("50%").flex().children(bars.map((bar) => column(t, bar, name === "up", parts)));
-  return h_flex().id(`${id}-chart`).flex_none().w_full().gap(MARKS_GAP).items_start().font_family(MONO).text_size(11).text_color(t.dim)
+  return h_flex().id(`${id}-chart`).flex_none().w_full().pt(GAP).gap(MARKS_GAP).items_start().font_family(MONO).text_size(11).text_color(t.dim)
     .child(div().id(`${id}-marks`).relative().flex_none().w(MARKS).h(PLOT)
       .children(marks.map((mark, i) => h_flex().absolute().right(0).top(at(i)).mt(-TEXT / 2).h(TEXT).items_center().child(mark))))
     .child(v_flex().flex_1().min_w(0).gap(4)
@@ -126,16 +130,30 @@ function plot(t, id, { bars, marks, times }) {
         .child(half("down", "50%", [["waiting", "blocked"]]))
         // It is the last, so that nothing keeps the pointer from it.
         .child(div().id(`${id}-places`).absolute().left(0).top(0).size_full().flex().children(bars.map((bar, i) => place(t, `${id}-bar-${i}`, bar)))))
-      .child(h_flex().id(`${id}-times`).flex_none().w_full().h(TEXT).justify_between().children(times.map((time) => div().flex_none().child(time)))));
+      // Each of the times has its middle where its bar starts, but for the first and the last, which are at the edges.
+      .child(div().id(`${id}-times`).relative().flex_none().w_full().h(TEXT).children(times.map((time, i) => {
+        const apart = 100 / (times.length - 1);
+        const box = h_flex().absolute().top(0).h(TEXT).items_center();
+        const placed = i === 0 ? box.left(0) : i === times.length - 1 ? box.right(0) : box.left(`${(i - 0.5) * apart}%`).w(`${apart}%`).justify_center();
+        return placed.child(time);
+      }))));
 }
 
-/** The part of a bar in one half of the chart, from the middle up or down. It is as wide as its share of the chart, and empty for one with no line, or with nothing on that side. */
+/**
+ * The part of a bar in one half of the chart, from the middle up or down. It is as
+ * wide as its share of the chart, and empty for one with no line, or with nothing on
+ * that side. Each of its parts leaves 1 free on the side of the middle, so that the
+ * line at zero shows and the rented machines don't touch your own, but always shows.
+ */
 function column(t, bar, isUp, parts) {
   const box = div().flex_1().min_w(0);
   const its = bar === null ? [] : parts.filter(([key]) => bar[key] > 0);
   if (its.length === 0) return box;
   return box.h_full().pr(1).flex().when(isUp, (el) => el.flex_col_reverse()).when(!isUp, (el) => el.flex_col()).overflow_hidden()
-    .children(its.map(([key, color]) => div().flex_none().w_full().h(`${bar[key]}%`).bg(t[color])));
+    .children(its.map(([key, color]) => {
+      const part = v_flex().flex_none().w_full().h(`${bar[key]}%`);
+      return (isUp ? part.pb(1) : part.pt(1)).child(div().flex_1().min_h(1).w_full().bg(t[color]));
+    }));
 }
 
 /** The place of a bar, which takes the pointer over the whole height of the chart, also at zero. One with no line says nothing. */
