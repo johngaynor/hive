@@ -127,6 +127,7 @@
 20.8 test/runner/dispatcher-restart-waits.test.ts
 46.2 test/runner/dispatcher-shards.test.ts
 53.2 test/runner/dispatcher-shown.test.ts
+3.5 test/runner/escapes.test.ts
 6.1 test/runner/flaky-filed.test.ts
 1.6 test/runner/in-use.test.ts
 13.6 test/runner/load.test.ts
