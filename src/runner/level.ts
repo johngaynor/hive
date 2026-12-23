@@ -48,7 +48,7 @@ interface Levels {
 export const NEVER_SET: Levels = { forAWhile: [], last: "off" };
 
 /** The level that holds at that moment, with when it ends, or null when it has no end. At the moment itself, it is over. */
-function holdsAt({ forAWhile, last }: Levels, at: number): { level: Level; ends: number | null } {
+export function holdsAt({ forAWhile, last }: Levels, at: number): { level: Level; ends: number | null } {
   return forAWhile.find(({ ends }) => ends > at) ?? { level: last, ends: null };
 }
 
