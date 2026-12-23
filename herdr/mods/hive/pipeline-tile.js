@@ -27,9 +27,8 @@
 // by them as they are, and draws them with signs for their control characters.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { checking, window } from "herdr";
+import { appHome, checking, exec, window } from "herdr";
 import { AGE_MS, COLORS, noCardsNote, pill, unreadRepos } from "./agents.js";
-import { current, take } from "./factories.js";
 import { MONO } from "./issues.js";
 import { figureOf, needsOf } from "./needs.js";
 import { cardsOfRepo, factoriesOf, factoryToShow, needsYou, pipelineOf, repoToShow, reposOf, stoodFor, usedIn } from "./pipeline.js";
@@ -37,6 +36,7 @@ import { plain } from "./plain.js";
 import { Reads } from "./reads.js";
 import { figure } from "./runs-tile.js";
 import { seen, sent } from "./seen.js";
+import { current } from "./space-chat.js";
 import { frame } from "./tile.js";
 import { v3View } from "./v3-view.js";
 
@@ -57,6 +57,17 @@ const kept = { factories: new Map(), repos: new Map() };
 
 /** The key of a pick of a repo: the Herdr space `space`, and the folder of the hive space whose repos there are to choose from, as two of those can have repos of the same name. */
 const keyOf = (space, hiveSpace) => JSON.stringify([space ?? null, hiveSpace ?? null]);
+
+/** What factories.ts says, or `{ problem }` when the factories couldn't be read. An old list would pass for the one now. */
+async function take() {
+  try {
+    const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/factories.ts`]);
+    if (code !== 0) throw new Error(stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`);
+    return JSON.parse(stdout);
+  } catch (error) {
+    return { problem: error.message };
+  }
+}
 
 /** The reads of the factories. */
 class FactoryReads extends Reads {

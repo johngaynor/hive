@@ -1,0 +1,72 @@
+// The buttons that start a chat on a hive space, which the tile Space of V3's view
+// Settings has, as space.js draws it, and which space you are in, by its name.
+//
+// Change… starts a chat in the space's folder, as the Chat section starts one, and
+// picks it there in the Herdr space you are in. The chat changes the space with
+// hive space, as chat.md says. A space that can start no card has Fix in chat in its
+// place, whose chat has hive's reason as its first message. New space… starts a chat
+// in the folder of the Herdr space you are in, whose first message says that you
+// want a new hive space, so that it makes one with hive space new.
+import { h_flex } from "gpui-base";
+import { ELSEWHERE, NO_SPACE, here as chatHere, startChat } from "./chat.js";
+import { seen } from "./seen.js";
+
+const SPACE = "Space/";
+const CHANGE = "Claude Code in this space's folder, to change it with hive space";
+const FIX = "Claude Code in this space's folder, told why no card of it starts, to fix it with hive space";
+const NEW_SPACE = "Claude Code in this Herdr space's folder, to make a hive space for its repo with hive space new";
+/** The first message of the chat that New space… starts. */
+const FIRST_NEW = "I want to make a new hive space.";
+
+/** The name of the space of the repo you are in, from its label in Linear, or null when that can't be told. */
+export function current() {
+  const { label } = seen();
+  return typeof label === "string" && label.startsWith(SPACE) ? label.slice(SPACE.length) : null;
+}
+
+/** Starts the chats of Change…, Fix in chat and New space…, one at a time. */
+export class ChatStarter {
+  /** Whether a chat is starting, and why the last one couldn't, or null. */
+  starting = false;
+  problem = null;
+
+  /** What the buttons need in the Herdr space you are in: its folder, or null, whether it is on another computer, why the last chat couldn't start, or null, and what a click calls with the chat's folder, the click's cx and the chat's first message, if any. */
+  here() {
+    const { folder, away } = chatHere();
+    return { folder, away, problem: this.problem, change: (space, cx, first) => this.start(folder, space, cx, first) };
+  }
+
+  /** Starts a chat in the folder `space`, of a hive space or for New space… the Herdr space's own, picked in the Chat section of the Herdr space whose folder is `at`, with `first` as its first message, if any. A click while one starts does nothing. */
+  start(at, space, cx, first) {
+    if (this.starting) return;
+    this.starting = true;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        await startChat(at, space, first);
+        this.problem = null;
+      } catch (error) {
+        this.problem = `Couldn't start a chat: ${error.message}`;
+      }
+      this.starting = false;
+      cx.notify();
+    });
+  }
+}
+
+/** Change… of the hive space in `folder`. The id of each of these three starts with `id`, and `chat` is what ChatStarter's `here` gives. */
+export const changeButton = (t, id, folder, chat) => change(t, `${id}-change`, folder, chat, "Change…", CHANGE);
+
+/** Fix in chat of the hive space in `folder`, whose chat has why no card of it starts, `problem`, as its first message. */
+export const fixButton = (t, id, folder, chat, problem) => change(t, `${id}-fix`, folder, chat, "Fix in chat", FIX, problem);
+
+/** New space…, for the Herdr space you are in. */
+export const newSpaceButton = (t, id, chat) => change(t, `${id}-new-space`, chat.folder, chat, "New space…", NEW_SPACE, FIRST_NEW);
+
+/** Change…, Fix in chat or New space…, as `label` says, drawn as Start a chat is in chat.js, which starts a chat in `folder`, the space's or for New space… the Herdr space's, with `first` as its first message, if any, and says `tip` when pointed at. With no Herdr space here to show the chat in, it is dimmed, says why when pointed at, and a click does nothing. A press on it is kept from what is around it. */
+function change(t, id, folder, { folder: at, away, change }, label, tip, first) {
+  const button = h_flex().id(id).flex_none().h(26).px(12).items_center().rounded(6).border_1().border_color(t.input).bg(t.raised)
+    .on_mouse_down("left", (_event, cx) => cx.stop_propagation());
+  if (at === null) return button.text_color(t.dim).tooltip(away ? ELSEWHERE : NO_SPACE).child(label);
+  return button.text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(tip).on_click((_event, cx) => change(folder, cx, first)).child(label);
+}

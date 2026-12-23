@@ -833,7 +833,7 @@ test("hive factories says for a person which factory each space uses, which of i
     assert.ok(stdout.includes(part), `${part} is in ${stdout}`);
 });
 
-test("the Factories tab's factories.ts prints what hive factories --json does, for a space with factories of its own", (t) => {
+test("the Pipeline tile's factories.ts prints what hive factories --json does, for a space with factories of its own", (t) => {
   const { checkout } = clonedRepo(t, { space: false });
   const space = inSpace(t, checkout, { factories: ["default", "small"] });
   inSpace(t, checkout, { name: "broken", factories: ["small"] });
