@@ -457,7 +457,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       const { cloud, look, pass, handsIn } = scene;
       await busyMini(scene);
       await handsIn("a");
-      cloud.hides(true);
+      cloud.hides();
       for (const [i, run] of [null, "b"].entries()) {
         if (run !== null) await handsIn(run);
         pass(LOOK);
