@@ -13,6 +13,7 @@ import { runStep } from "../../src/card/step.ts";
 import { git } from "../../src/git/git.ts";
 import { KEY, answered, clonedRepo, commitAll, copyOfFactory, fakeClaude, leaveSpace, newRun, ownSpaceFolder, setEnv, swap } from "../fake-claude.ts";
 import { sharedDefault, strict, tempFolder, writeWorker } from "../factory/imports-shared.ts";
+import { NESTED, nested } from "../factory/nested-shared.ts";
 import { SECRETS, factory, toldAsAllowed } from "./step-shared.ts";
 
 /** What Claude Code is told that the main agent may run, in a repo that names no commands. */
@@ -63,6 +64,18 @@ test("any other agent may only read, and a step with more than one way on choose
   assert.deepEqual(Object.keys(settings).sort(), ["hooks", "permissions", "sandbox"], "it has only the sandbox, the guard and the rules that keep the keys from the file tools");
   assert.deepEqual(settings.permissions, { deny: SECRETS });
   assert.deepEqual(settings.hooks.PreToolUse.map((entry: { hooks: { if?: string }[] }) => entry.hooks[0]!.if), [undefined]);
+});
+
+test("the agent of a step inside a step chooses among the ways of the inner step joined with those of the outer one", async (t) => {
+  const blueprint = NESTED.replace("      to: release\n", "      to: [{ stage: release, when: It is big. }, { stage: end, when: It is small. }]\n");
+  const its = readFactory(nested(copyOfFactory(t), blueprint));
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Met.", next: "end" })]);
+  const { next } = await runStep(its, its.steps.check!, newRun("Ship it", claude.folder));
+  assert.equal(next, "end");
+  const { args, message } = claude.calls()[0]!;
+  assert.ok(message.includes("\n  - release: It holds. And: It is big.\n  - end: It holds. And: It is small.\n  - build: It doesn't hold.\n"), message);
+  const schema = JSON.parse(args.find((arg) => arg.startsWith("--json-schema="))!.slice("--json-schema=".length));
+  assert.deepEqual(schema.properties.next.enum, ["release", "end", "build"]);
 });
 
 test("the hand-off of any other agent than the main one has the commit that the worktree was at as it began", async (t) => {
