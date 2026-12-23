@@ -9,7 +9,8 @@
 // be of a factory that imports and extends itself. That one is expanded first, in
 // the same way, into a folder and with a record of its own. All of this goes for
 // a routine too, which is written as a factory is. What only a routine may not
-// have, readRoutine refuses in what it expands to.
+// have, readRoutine refuses in what it expands to, and what only a factory that
+// cards go through may not have, readForCards does.
 
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -18,7 +19,7 @@ import path from "node:path";
 import { stringify } from "yaml";
 import { hiveFolder, writeOwn } from "../files.ts";
 import { FactoryError, LABEL, LEADS, ROUTINE_KEYS, SPEC, notYet, readFactory, readSpec, readWorkers } from "./factory.ts";
-import type { Worker } from "./factory.ts";
+import type { Factory, Worker } from "./factory.ts";
 import { fetchImport, folderOf, importLinks, leadTo, linkProblems, linkTo, loopsOf, readImports, unreadable, whereOf } from "./imports.ts";
 import type { Import } from "./imports.ts";
 import { filledWith, readParameters, tagIn } from "./parameters.ts";
@@ -82,6 +83,21 @@ type Extended = { from: Import; name: string } | { problem: string } | null;
  */
 export function expanded(folder: string, { fetch = true }: { fetch?: boolean } = {}): string {
   return expandedAfter(folder, [], fetch);
+}
+
+/**
+ * Reads the factory in `folder` for cards to go through, from `plain`, the
+ * folder that `expanded` gives for it. It throws a FactoryError for `folder` as
+ * `expanded` and readFactory do, and when one of ROUTINE_KEYS is at the top of
+ * the factory.yaml, its own or from the import whose blueprint it extends.
+ */
+export function readForCards(folder: string): { plain: string; factory: Factory } {
+  const plain = expanded(folder);
+  const factory = readFactory(plain);
+  const spec = mapping(readSpec(plain).data) ?? {};
+  const problems = ROUTINE_KEYS.filter((key) => Object.hasOwn(spec, key)).map((key) => `${SPEC}: it has ${key}, and only a routine has that key`);
+  if (problems.length > 0) throw new FactoryError(folder, problems);
+  return { plain, factory };
 }
 
 /** Does what `expanded` says for the factory in `folder`, which the imports of `chain` led to, from the outermost on. */
