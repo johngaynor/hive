@@ -72,7 +72,7 @@ export async function closeIdle(id, cards) {
 
 /**
  * Runs `argv` in a new tab for the card's answer, in the space with the id
- * `spaceId`, which is the one that the answer was sent from, however long the
+ * `spaceId`, which is the one that the card was read in, however long the
  * looks since have taken. Idle tabs of the card are closed first, so that it has
  * one at most.
  */

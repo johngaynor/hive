@@ -44,7 +44,8 @@
 // tile Test runs, which runs-tile.js draws, `balance` is the tile Test balance, which
 // balance.js draws and reads for, `mac` is the tile This Mac, which mac-tile.js
 // draws and reads for, and `services-tile` is the tile Services, which
-// services-tile.js draws.
+// services-tile.js draws. The part `space-menu` is in no layout: Herdr shows it as a
+// dialog too, the menu of the space selector of the head row, which space-menu.js draws.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
@@ -72,6 +73,7 @@ import { ServicesView } from "./services-tab.js";
 import { ServicesTile } from "./services-tile.js";
 import { Settings } from "./settings.js";
 import { SpaceView } from "./space.js";
+import { SpaceMenu } from "./space-menu.js";
 import { closeIdle } from "./tabs.js";
 import { TestsSection, machines, waiting } from "./tests.js";
 import { LIMITS_MS, UsageReads, tellUsage } from "./usage.js";
@@ -111,6 +113,7 @@ const SECTIONS = {
   balance: (cx) => new BalanceTile(cx),
   mac: (cx) => new MacTile(cx),
   "services-tile": () => new ServicesTile(),
+  "space-menu": () => new SpaceMenu(),
 };
 
 /** The folders for cards.ts: those of the space's terminals, the nearest first, and then always the space's own, or "" when it has none, since cards.ts takes the last one for that. So the space's own can be there twice. */
