@@ -8,6 +8,7 @@
 // have others run tests. It asks no other machine, so a bar keeps moving while
 // one gives no answer. This only draws what it prints. While the sidebar is in
 // Work, which hides the section, it doesn't read it: the Work block does then.
+// The layout hive-v3 has neither, so there the bar along the bottom reads it.
 //
 // This also keeps and shares what other parts of the panel show of the machines:
 // how each stands, from tests.ts, and how busy each is, which the section
@@ -186,7 +187,8 @@ export function samples(t) {
  * name, for the pixel hive, the Work block, the bar and the Machines tab, and
  * how many runs wait, for the line under the word. It
  * gives what tests.ts said, with `problem` when the dispatcher couldn't say or
- * the read failed. The Tests section reads it, and the Work block while that is on.
+ * the read failed. The Tests section reads it, the Work block while that is on, and
+ * in hive-v3 the bar.
  */
 export async function readTests() {
   let at;

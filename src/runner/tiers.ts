@@ -12,7 +12,7 @@ import { OWN, bare, dispatcherFile, isName, isOwnName, ownName } from "./reach.t
 import { standsHere } from "./stands.ts";
 
 /** A machine's tier as the file gives it. */
-export interface TierLine {
+interface TierLine {
   tier: number;
   name: string;
 }

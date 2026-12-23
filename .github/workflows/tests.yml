@@ -1,4 +1,5 @@
-# Runs the tests and the typecheck on each pull request, so that neither a failing test nor a type error reaches main.
+# Runs the tests and the typecheck on each pull request, so that a failing test or a type error shows before it reaches main.
+# Runs them on each push to main too, since two pull requests that each pass alone can fail together, and the commit that breaks main then shows it.
 # The tests run as 12 shards side by side, each with its own part of the test files, and the check tests waits for all 12.
 # test/shards.ts deals the files out by how long each takes, which test/times.txt lists, so that the shards end at about the same time.
 # Each shard prints at the end of npm test how long each of its files took, as that list has it.
@@ -6,14 +7,18 @@
 # The shards don't check the types themselves, though just test on a developer's machine does.
 name: Tests
 
-on: pull_request
+on:
+  pull_request:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
 # A newer push to the same pull request cancels the run before it.
+# Each commit pushed to main has a group of its own, so a later merge doesn't cancel the run of the one before.
 concurrency:
-  group: tests-${{ github.event.pull_request.number }}
+  group: tests-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 jobs:
