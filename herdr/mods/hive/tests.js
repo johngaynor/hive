@@ -59,7 +59,7 @@ function keep(said) {
   if (JSON.stringify(now) !== JSON.stringify(shared(READINGS))) setShared(READINGS, now); // It has every part of Herdr drawn again.
 }
 
-/** The machines and how each stands, this computer first, for the pixel hive, the bar's Machines widget and the Machines tab. None until that is known, or when the dispatcher can't say. */
+/** The machines and how each stands, this computer first, for the pixel hive, the bar's Machines widget, the Machines tab and the head row of hive-v3. None until that is known, or when the dispatcher can't say. */
 export function machines() {
   return shared(STANDS) ?? [];
 }
@@ -136,13 +136,19 @@ function tellName(name = null) {
   if (name !== hereName()) setShared(NAME, name);
 }
 
-/** How many test runs wait in the dispatcher's queue, for the line under the word. None until that is known, or when the dispatcher can't say. */
+/** How many test runs wait in the dispatcher's queue, for the line under the word, the bar and the head row of hive-v3. None until that is known, or when the dispatcher can't say. */
 export function waiting() {
   return shared(WAITING) ?? 0;
 }
 
 function tellWaiting(count = 0) {
   if (count !== waiting()) setShared(WAITING, count);
+}
+
+/** Has no machine and no waiting run known, as before the first read. Herdr keeps them from its last run, when they would pass for the ones now. The tile Test runs does this as it starts in hive-v3. How this computer last stood stays, as `here` says. */
+export function forgetMachines() {
+  tell();
+  tellWaiting();
 }
 
 export class TestsSection {
