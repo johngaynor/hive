@@ -135,7 +135,7 @@ test("40 machines in the Fleet tile scroll under the head row and the column hea
   assert.deepEqual(words(ids.get("fleet-head")).slice(-4), ["0:foreground", "in trouble:muted", "$0.00:accent", "an hour for 0 rented:muted"]);
 });
 
-test("a click on a row of the Fleet tile picks its machine: that row alone is marked, and the pane beside the list has the machine for as long as it is there", async (t) => {
+test("a click on a row of the Fleet tile picks its machine: that row alone is marked, and the pane at the right of the list has the machine for as long as it is there, and again once it is back", async (t) => {
   const MINI = row("you@pick-mini", "busy", { text: "d-card · build", since: NOW, tests: { ended: 41, failed: 0, all: 96 } });
   const RENT = row("you@pick-rent", "unreachable", { more: WHY, rented: { price: 0.17, since: NOW - 52 * MINUTE, cost: 0.15 } });
   const MAC = row("this Mac", "idle");
@@ -152,7 +152,10 @@ test("a click on a row of the Fleet tile picks its machine: that row alone is ma
   const NONE = ["Pick a machine.:muted"];
   assert.deepEqual([words(pane()), marked()], [NONE, []]);
   assert.deepEqual([pane().wide, pane().fixed, pane().padLeft, pane().edge], [330, true, 16, "border"]);
-  assert.ok(!drawn(draw().ids.get("fleet-list")).ids.has("fleet-picked"), "it doesn't scroll with the list");
+  const { ids } = draw();
+  const both = ids.get("tile").kids.find(({ kids }: any) => kids?.includes(ids.get("fleet-picked")));
+  assert.equal(both.stacked, "across");
+  assert.deepEqual(both.kids.map((kid: any) => ["fleet-columns", "fleet-list", "fleet-picked"].filter((id) => drawn(kid).ids.has(id))), [["fleet-columns", "fleet-list"], ["fleet-picked"]], "the pane is at the right of the list, and doesn't scroll with it");
 
   assert.equal(click("fleet-yours-1"), 1);
   assert.deepEqual(marked(), ["fleet-yours-1:selected"]);
@@ -178,6 +181,12 @@ test("a click on a row of the Fleet tile picks its machine: that row alone is ma
   assert.equal(words(pane())[0], "pick-rent:foreground");
   await readAgain(says([MAC, MINI, row("pick-a-first", "idle", rented(1))]));
   assert.deepEqual([words(pane()), marked()], [NONE, []], "it is gone");
+  await readAgain(says([MAC, MINI, RENT]));
+  assert.deepEqual([words(pane())[0], marked()], ["pick-rent:foreground", ["fleet-rented-0:selected"]], "it is back");
+  await readAgain(ends({ name: null, problem: "The dispatcher gave no answer." }));
+  assert.deepEqual([draw().ids.has("fleet-picked"), marked()], [false, []], "the dispatcher can't say");
+  await readAgain(says([MAC, MINI, RENT]));
+  assert.deepEqual([words(pane())[0], marked()], ["pick-rent:foreground", ["fleet-rented-0:selected"]], "the dispatcher can say again");
 });
 
 /** What Herdr kept from its last run. */
