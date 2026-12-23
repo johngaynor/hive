@@ -3,79 +3,17 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { usedOf } from "../../herdr/mods/hive/used.js";
 import { graphOf, readFactory } from "../../src/factory/factory.ts";
 import { AUDITED, nested } from "../factory/nested-shared.ts";
 import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
 
 (globalThis as any).window = { paint_path: () => ({ size_full: () => ({ kids: [] }) }) }; // Herdr's own.
 
-/** What runs.ts prints, for machines that each used 1 vCPU-hour in one run, with `more` on top. */
-const machine = (on: string | null, more: object = {}) => ({ on, hours: 1, day: 0, runs: 1, cpu: 3600, ...more });
-const lastRun = (on: string | null = null, more: object = {}) => ({ time: new Date(2026, 11, 14, 9, 0).toISOString(), repo: "api", on, waited: null, waitedLong: false, seconds: 60, cpu: 3600, passed: null, tests: null, card: null, ...more });
-const usage = (more: object = {}) => ({ since: new Date(2026, 11, 14, 9, 0).toISOString(), hours: 1, runs: 1, waited: 0, rent: 0.04, name: null, machines: [machine(null)], last: [lastRun()], ran: [], ...more });
-
-/** Each row is the vCPU-hours, the runs, how many of them waited and the rent, how the tab has them, and how many runs it says that it lists and that waited. */
-const TOTALS: [hours: number, runs: number, waited: number, rent: number, total: string, about: string, count: string][] = [
-  [6.051, 170, 6, 0.242, "6.05", "over 170 runs, $0.24 to rent", "the last 15 of 170, 6 waited for a machine"],
-  [205.37, 5122, 460, 8.2148, "205.37", "over 5,122 runs, $8.21 to rent", "the last 15 of 5,122, 460 waited for a machine"],
-  [1234567.891, 1234567, 12345, 49382.7, "1,234,567.89", "over 1,234,567 runs, $49,382.70 to rent", "the last 15 of 1,234,567, 12,345 waited for a machine"],
-  [0.02, 1, 0, 0.0008, "0.02", "over 1 run, <$0.01 to rent", "1 run, 0 waited for a machine"],
-  [0.5, 4, 1, 0.02, "0.50", "over 4 runs, $0.02 to rent", "4 runs, 1 waited for a machine"],
-  [1, 15, 0, 0.04, "1.00", "over 15 runs, $0.04 to rent", "15 runs, 0 waited for a machine"],
-];
-for (const [hours, runs, waited, rent, total, about, count] of TOTALS) {
-  test(`${runs} runs show as ${total} vCPU-hours ${about}, and the list has ${count}`, () => {
-    const used = usedOf(usage({ hours, runs, waited, rent, last: Array.from({ length: Math.min(runs, 15) }, () => lastRun()) }), []);
-    assert.deepEqual([used.since, used.total, used.about, used.count], ["since 14 Dec", total, about, count]);
-  });
-}
-
-test("a run's row has when it ended in local time, its card or else its repo, its machine as in the row above, its wait, its whole seconds, its tests and its result", () => {
-  const { rows, last } = usedOf(usage({
-    machines: [machine("gone"), machine("you@mini-1")],
-    last: [
-      lastRun("you@mini-1", { time: new Date(2026, 11, 14, 3, 6).toISOString(), repo: "web", waited: 12, waitedLong: true, seconds: 70, cpu: 125.6, passed: true, tests: 1668, card: { id: "LAB-1", title: "A title" } }),
-      lastRun("gone", { waited: 0, passed: false, card: { id: null, title: "A card of my own" } }),
-      lastRun("gone", { seconds: 1205, cpu: 2410.2 }),
-    ],
-  }), ["you@mini-1"]);
-  assert.deepEqual(last, [
-    { ended: "03:06", id: "LAB-1", title: "A title", name: "mini-1", full: "you@mini-1", color: "#875f00", waited: "12s", waitedLong: true, took: "70s", cpu: "126s", tests: "1,668", result: "passed" },
-    { ended: "09:00", id: "", title: "A card of my own", name: "gone", full: "gone", color: "#ffffd7", waited: "0s", waitedLong: false, took: "60s", cpu: "3,600s", tests: "–", result: "failed" },
-    { ended: "09:00", id: "", title: "api", name: "gone", full: "gone", color: "#ffffd7", waited: "–", waitedLong: false, took: "1,205s", cpu: "2,410s", tests: "–", result: "–" },
-  ]);
-  assert.deepEqual(rows.map(({ name, color }) => [name, color]), [["mini-1", "#875f00"], ["gone", "#ffffd7"]]);
-});
-
-test("a machine's row has its short name, its figures, and a bar that is full for the highest total", () => {
-  const { rows } = usedOf(usage({ machines: [machine("you@mini-1", { hours: 47.08, day: 6.53, runs: 962, cpu: 117.4 }), machine(null, { hours: 94.16, day: 19.21, runs: 2374, cpu: 142.8 })] }), ["you@mini-1"]);
-  assert.deepEqual(rows, [
-    { name: "This Mac", full: "This Mac", color: "#ffaf00", share: 100, total: "94.16", day: "19.21", runs: "2,374", cpu: "143s" },
-    { name: "mini-1", full: "you@mini-1", color: "#875f00", share: 50, total: "47.08", day: "6.53", runs: "962", cpu: "117s" },
-  ]);
-});
-
-test("the machines are this Mac, the dispatcher's others and any more with runs, and a colour stays when one before it has no run", () => {
-  const others = ["mini-1", "mini-2", "mini-3"];
-  const ran = ["gone-1", "mini-3", "gone-2", null, "mini-2", "gone-3", "gone-4"];
-  const { rows } = usedOf(usage({ machines: ran.map((on) => machine(on)) }), others);
-  assert.deepEqual(rows.map(({ name, color }) => [name, color]), [
-    ["This Mac", "#ffaf00"],
-    ["mini-2", "#ffffd7"],
-    ["mini-3", "#949494"],
-    ["gone-1", "#d78700"],
-    ["gone-2", "#585858"],
-    ["gone-3", "#ffd787"],
-    ["gone-4", "#ffaf00"], // The eighth, with the colours from the start again.
-  ]);
-});
-
 const stack = (active: string) => ({ id: "right-body", active, children: [] });
 
 const asksFor = (view: string) => ["layout.select", { stack: "right-body", child: view }];
 
-test("the row has the tabs Dashboard with its count, Space and Rented, and none for All spaces, then the icons of the routines, with no count while routines run and have ended, the machines with their count, the factories, the tests, the terminals, the pixel hive and the settings, and each part of the layout but All spaces has one that asks for it", async () => {
+test("the row has the tabs Dashboard with its count, Space and Rented, and none for All spaces, then the icons of the routines, with no count while routines run and have ended, the machines with their count, the factories, the terminals, the pixel hive and the settings, and each part of the layout but All spaces has one that asks for it", async () => {
   fakeHerdr();
   const routines = { running: [{ name: "flaky-tests", pid: 7, since: 1, ended: 4, waiting: 2 }], ended: [{ id: "flaky-tests-1", name: "flaky-tests", how: "stopped", runs: 4 }] };
   newWorld({ layout: stack("dashboard"), kept: { "hive-seen": { cards: [{ asks: { key: "q1" } }, { asks: { key: "q2" } }], routines }, "hive-all-machines": { count: 3, level: "critical" } } });
@@ -83,10 +21,10 @@ test("the row has the tabs Dashboard with its count, Space and Rented, and none 
   const draw = () => drawn(new ViewsHead().draw(THEME));
   const { texts, ids } = draw();
   assert.deepEqual(texts.map(({ text }) => text), ["Dashboard", "2", "Space", "Rented", "Vibe", "V3", "3"]);
-  const icons = ["view-routines", "view-machines", "view-factories", "view-runs", "view-work", "view-pixel", "view-settings"];
+  const icons = ["view-routines", "view-machines", "view-factories", "view-work", "view-pixel", "view-settings"];
   assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["view-tabs", "view-dashboard", "view-space", "view-rented", "view-layout-vibe", "view-layout-v3", ...icons]);
-  assert.deepEqual(icons.map((id) => ids.get(id).tip), ["Routines", "Machines", "Factories", "Tests", "Terminals", "Hive", "Settings"]);
-  for (const [id, file] of [["view-routines", "cycle"], ["view-machines", "machine"], ["view-factories", "factory"], ["view-runs", "report"]]) {
+  assert.deepEqual(icons.map((id) => ids.get(id).tip), ["Routines", "Machines", "Factories", "Terminals", "Hive", "Settings"]);
+  for (const [id, file] of [["view-routines", "cycle"], ["view-machines", "machine"], ["view-factories", "factory"]]) {
     const [picture] = ids.get(id!).kids;
     assert.equal(picture.file, `mods/hive/${file}.svg`);
     assert.ok(existsSync(path.join(import.meta.dirname, "../../herdr", picture.file)));
@@ -103,8 +41,8 @@ test("the row has the tabs Dashboard with its count, Space and Rented, and none 
   const { active, children } = find(layout, "right-body");
   const parts = children.map(({ id }: { id: string }) => id);
   assert.equal(active, "dashboard", "Herdr opens on it");
-  assert.deepEqual(parts, ["work", "dashboard", "space", "all-spaces", "routines", "pixel", "runs", "machines", "rented", "factories"]);
-  for (const part of ["space", "all-spaces", "routines", "runs", "rented", "factories"]) assert.deepEqual(find(layout, part).content, { mod: "hive", props: { part } });
+  assert.deepEqual(parts, ["work", "dashboard", "space", "all-spaces", "routines", "pixel", "machines", "rented", "factories"]);
+  for (const part of ["space", "all-spaces", "routines", "rented", "factories"]) assert.deepEqual(find(layout, part).content, { mod: "hive", props: { part } });
   assert.equal(ids.get("view-all-spaces"), undefined, "the All spaces view is still in the layout, with no tab");
   for (const part of parts.filter((part: string) => part !== active && part !== "all-spaces")) {
     world.runs = [];
@@ -123,7 +61,7 @@ test("the row has the tabs Dashboard with its count, Space and Rented, and none 
       return isLit;
     });
   };
-  assert.deepEqual(parts.map(lit), [["view-work"], [], [], [], ["view-routines"], ["view-pixel"], ["view-runs"], ["view-machines"], [], ["view-factories"]]);
+  assert.deepEqual(parts.map(lit), [["view-work"], [], [], [], ["view-routines"], ["view-pixel"], ["view-machines"], [], ["view-factories"]]);
 });
 
 test("Herdr's first draws, before it knows its spaces and tabs, leave the Dashboard, and going to another tab then shows the terminals", async () => {
@@ -153,171 +91,12 @@ test("a click on the word hive opens the pixel hive, and the next one puts it aw
   assert.deepEqual(world.runs, [asksFor("pixel"), asksFor("work")]);
 });
 
-/** The tab, as it is when Herdr starts, over the terminals, and so many pixels wide. `see` draws it, `draw` does too and gives its words, and `tick` is its timer. */
-async function tab(width = 800) {
-  fakeHerdr();
-  newWorld({ layout: stack("work"), tabs: [{ id: "t1", active: true }] });
-  const { RunsView }: any = await import("../../herdr/mods/hive/runs.js"); // TypeScript takes it for runs.ts, which is beside it.
-  const start = context();
-  const view = new RunsView(start);
-  const see = (cx = context()) => drawn(view.draw(THEME, false, width, 600, cx));
-  const draw = (cx = context()) => see(cx).texts.map(({ text }) => text);
-  const answer = async (said: object) => {
-    const cx = context();
-    draw(cx);
-    world.reads.shift()(said);
-    await Promise.all(cx.spawned);
-    return draw();
-  };
-  return { see, draw, answer, tick: (cx = context()) => start.timers[0]!.tick(cx) };
-}
-
 const says = (data: object) => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
-
-test("the Tests view draws both charts above the vCPU-hours, each with its own scale, with one key and each machine's colour, this Mac at the bottom", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 11, 15, 10, 37) });
-  const { see, answer } = await tab();
-  world.layout = stack("runs");
-  const first = new Date(2026, 11, 15, 9, 30).toISOString();
-  const ended = new Date(2026, 11, 15, 10, 36).toISOString();
-  const ran = [{ on: null, ended: first, seconds: 60 * 60 }, { on: "you@mini-1", ended, seconds: 9 * 60 }, { on: null, ended, seconds: 19 * 60 }];
-  const words = await answer(says(usage({ since: first, machines: [machine("you@mini-1"), machine(null)], ran })));
-  assert.deepEqual(words.slice(0, words.indexOf("vCPU-hours used") + 1), [
-    "When each machine was running tests", "This Mac", "mini-1",
-    "Last 24 hours", "minutes in each half hour",
-    "0", "10", "20", "30", "40", "nothing counted before 15 Dec",
-    "24h ago", "10:37", "18h ago", "16:37", "12h ago", "22:37", "6h ago", "04:37", "now", "10:37",
-    "Last 5 days", "minutes in each 2½ hours",
-    "0", "30", "60", "90", "120", "nothing counted before 15 Dec",
-    "5d ago", "Thu", "4d ago", "Fri", "3d ago", "Sat", "2d ago", "Sun", "1d ago", "Mon", "now", "Tue",
-    "vCPU-hours used",
-  ]);
-  const { ids } = see();
-  for (const [bar, tip] of [["runs-bar", "10:07 to now · 28m · This Mac 19m · mini-1 9m"], ["runs-days-bar", "Tue 08:07 to now · 1h 28m · This Mac 1h 19m · mini-1 9m"]]) {
-    assert.equal([...ids.keys()].filter((id) => new RegExp(`^${bar}-\\d+$`).test(id)).length, 48);
-    const last = ids.get(`${bar}-47`);
-    assert.equal(last.tip, tip);
-    assert.deepEqual(drawn(last).fills, ["#ffaf00", "#875f00"], "from the bottom up");
-  }
-});
-
-test("with a name for this computer, the Tests view has it in place of This Mac in the key, the bars, the machines and the last runs, first and at the bottom", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 11, 15, 10, 37) });
-  const { see, answer } = await tab();
-  world.layout = stack("runs");
-  const ended = new Date(2026, 11, 15, 10, 36).toISOString();
-  const ran = [{ on: "you@mini-1", ended, seconds: 9 * 60 }, { on: null, ended, seconds: 19 * 60 }];
-  const words = await answer(says(usage({ name: "you@john-ms-m5m", runs: 2, machines: [machine("you@mini-1"), machine(null)], last: [lastRun("you@mini-1"), lastRun()], ran })));
-  const names = (from: string, to?: string) => words.slice(words.indexOf(from), to === undefined ? undefined : words.indexOf(to)).filter((word) => /This Mac|john-ms-m5m|mini-1/.test(word));
-  assert.deepEqual(names("When each machine was running tests", "Last 24 hours"), ["john-ms-m5m", "mini-1"], "the key");
-  assert.deepEqual(names("vCPU-hours used", "Test runs"), ["john-ms-m5m", "mini-1"], "the machines");
-  assert.deepEqual(names("Test runs"), ["mini-1", "john-ms-m5m"], "the last runs");
-  const { ids } = see();
-  for (const [bar, tip] of [["runs-bar", "10:07 to now · 28m · john-ms-m5m 19m · mini-1 9m"], ["runs-days-bar", "Tue 08:07 to now · 28m · john-ms-m5m 19m · mini-1 9m"]]) {
-    const last = ids.get(`${bar}-47`);
-    assert.equal(last.tip, tip);
-    assert.deepEqual(drawn(last).fills, ["#ffaf00", "#875f00"], "from the bottom up");
-  }
-});
-
-/** Each row is how wide the tab is, and the charts in each row of it. At 724 each chart is 340 wide, beside the gap between them and the tab's sides. */
-const ACROSS: [width: number, rows: string[][]][] = [
-  [724, [["runs-plot", "runs-days-plot"]]],
-  [723, [["runs-plot"], ["runs-days-plot"]]],
-];
-for (const [width, rows] of ACROSS) {
-  test(`in a tab ${width} wide the two charts are ${rows.length === 1 ? "side by side" : "one above the other"}`, async () => {
-    const { see, answer } = await tab(width);
-    world.layout = stack("runs");
-    await answer(says(usage()));
-    const { ids } = see();
-    const found = [...ids.keys()].filter((id) => /^runs-charts-\d+$/.test(id)).map((id) => [...drawn(ids.get(id)).ids.keys()].filter((id) => /-plot$/.test(id)));
-    assert.deepEqual(found, rows);
-  });
-}
-
-test("the chart goes on to now once a minute has passed, also with no new run, and isn't drawn again before", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 11, 15, 10, 37) });
-  const { draw, answer, tick } = await tab();
-  world.layout = stack("runs");
-  await answer(says(usage()));
-  /** The tab's timer, after so many seconds. Gives how often that had it drawn again, and the time at the chart's end. */
-  const after = async (seconds: number) => {
-    t.mock.timers.tick(seconds * 1000);
-    const cx = context();
-    tick(cx);
-    world.reads.at(-1)(says(usage()));
-    await Promise.all(cx.spawned);
-    return [cx.later.notified, draw()[draw().indexOf("now") + 1]];
-  };
-  assert.deepEqual(await after(55), [0, "10:37"]);
-  assert.deepEqual(await after(5), [1, "10:38"]);
-});
-
-test("the Tests view reads the runs as it is opened and then by its timer, but not while another shows or the window is hidden", async () => {
-  const { draw, tick } = await tab();
-  draw();
-  tick();
-  assert.equal(world.reads.length, 0, "the terminals show");
-  world.layout = stack("runs");
-  assert.ok(draw().includes("Looking…"));
-  assert.equal(world.reads.length, 1, "it was opened");
-  tick();
-  assert.equal(world.reads.length, 1, "it waits for the read that goes on");
-  world.reads[0]({ code: 0, stdout: JSON.stringify(usage()), stderr: "" });
-  await new Promise(setImmediate);
-  assert.ok(draw().includes("over 1 run, $0.04 to rent"));
-  assert.equal(world.reads.length, 1, "it only draws again");
-  world.visible = false;
-  tick();
-  assert.equal(world.reads.length, 1, "the window is hidden");
-  world.visible = true;
-  tick();
-  assert.equal(world.reads.length, 2);
-});
-
-test("the Tests view lists the last runs below the machines, in the order that runs.ts has them", async () => {
-  const { see, answer } = await tab();
-  world.layout = stack("runs");
-  const last = [
-    lastRun(null, { waited: 12, waitedLong: true, seconds: 70, cpu: 126, passed: true, tests: 668, card: { id: "LAB-1", title: "A title" } }),
-    lastRun(null, { waited: 2, seconds: 80, cpu: 130, passed: false, tests: 670, card: { id: null, title: "A card of my own" } }),
-    lastRun(null, { time: new Date(2026, 11, 14, 3, 6).toISOString(), seconds: 124, cpu: 162 }),
-  ];
-  const texts = await answer(says(usage({ runs: 170, waited: 6, last })));
-  assert.deepEqual(texts.slice(texts.indexOf("Test runs")), [
-    "Test runs", "the last 3 of 170, 6 waited for a machine",
-    "Ended", "Card", "", "Machine", "Waited", "Took", "CPU", "Tests", "Result",
-    "09:00", "LAB-1", "A title", "This Mac", "12s", "70s", "126s", "668", "passed",
-    "09:00", "", "A card of my own", "This Mac", "2s", "80s", "130s", "670", "failed",
-    "03:06", "", "api", "This Mac", "–", "124s", "162s", "–", "–",
-  ]);
-  const { ids } = see();
-  const waits = [0, 1, 2].map((i) => ids.get(`runs-run-${i}-waited`)).map((cell) => [cell.color, "bold" in cell]);
-  assert.deepEqual(waits, [["foreground", true], ["dim", false], ["dim", false]], "bright and bold only when it was long");
-  const lights = [0, 1, 2].map((i) => ids.get(`runs-run-${i}-light`)).map((light) => light && drawn(light).fills);
-  assert.deepEqual(lights, [["accent"], [], undefined], "filled, empty, and none");
-});
-
-/** Each row is how runs.ts ended, what the tab says, and whether it has the chart, which would pass for idle machines when the runs couldn't be read. */
-const SAYS: [what: string, said: object, text: string, chart: boolean][] = [
-  ["no run has been counted", says(usage({ since: null, hours: 0, runs: 0, rent: 0, machines: [], last: [] })), "No run of the tests has been counted yet. From now on, each hive test is.", true],
-  ["the runs can't be read", { code: 1, stdout: "", stderr: "node:fs:1\n\nError: EACCES: permission denied, open 'compute.jsonl'\n    at open" }, "Couldn't read the runs: EACCES: permission denied, open 'compute.jsonl'", false],
-];
-for (const [what, said, text, chart] of SAYS) {
-  test(`the Tests view says so when ${what}`, async () => {
-    const { see, answer } = await tab();
-    world.layout = stack("runs");
-    assert.deepEqual((await answer(said)).slice(-1), [text]);
-    assert.equal(see().ids.has("runs-bar-47"), chart);
-  });
-}
 
 /** Each row is a view, its part of the stack, and the file and the class that draw it. The Dashboard has a case of its own above. */
 const VIEWS: [what: string, part: string, file: string, name: string][] = [
   ["the Space tab", "space", "space.js", "SpaceView"],
   ["the Routines tab", "routines", "routineview.js", "RoutinesView"],
-  ["the Tests view", "runs", "runs.js", "RunsView"],
   ["the Machines tab", "machines", "machines.js", "MachinesView"],
   ["the Rented tab", "rented", "rented.js", "RentedView"],
   ["the Factories tab", "factories", "factories.js", "FactoriesView"],

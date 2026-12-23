@@ -19,10 +19,10 @@ import { samples as needsSamples } from "./needs.js";
 import { samples as pixelSamples } from "./pixel.js";
 import { samples as rentedSamples } from "./rented.js";
 import { acrossSamples as routinesAcrossSamples, samples as routinesSamples } from "./routineview.js";
-import { samples as runsSamples } from "./runs.js";
 import { samples as runsTileSamples } from "./runs-tile.js";
 import { samples as servicesSamples } from "./services.js";
 import { samples as servicesTileSamples } from "./services-tile.js";
+import { samples as spaceMenuSamples } from "./space-menu.js";
 import { samples as testsSamples } from "./tests.js";
 import { samples as viewsSamples } from "./views.js";
 
@@ -48,7 +48,6 @@ export const GROUPS = {
   routines: routinesSamples,
   "routines-across": routinesAcrossSamples,
   "services-tile": servicesTileSamples,
-  runs: runsSamples,
   machines: machinesSamples,
   rented: rentedSamples,
   factories: factoriesSamples,
@@ -58,6 +57,7 @@ export const GROUPS = {
   balance: balanceSamples,
   "mac-tile": macTileSamples,
   views: viewsSamples,
+  "space-menu": spaceMenuSamples,
   bar: barSamples,
   settings: (t, { settings }) => settings.samples(t),
 };
