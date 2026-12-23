@@ -46,8 +46,8 @@ export interface Update {
   text: string;
   /** The id of the message that it replies to, or null when it is no reply. */
   replyTo: number | null;
-  /** The button that was pressed, or null when it is no press: the press's own id, what the button holds, and the message that the button is under. */
-  press: { id: string; data: string; message: number | null } | null;
+  /** The button that was pressed, or null when it is no press: the press's own id, and what the button holds. */
+  press: { id: string; data: string } | null;
 }
 
 /** A refusal that won't change when the same is asked again, such as of a message that the service can't take. */

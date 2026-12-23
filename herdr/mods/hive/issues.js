@@ -23,7 +23,7 @@
 // card is on, or a parent's status and how far its sub-issues are, and a click
 // opens it in Linear.
 //
-// issues.ts reads them, with hive's own code, as load.ts does for load.js. It is
+// issues.ts reads them, with hive's own code. It is
 // one read for both lists. They are read whichever shows, since the Issues pill always
 // has their count: when the section starts, every minute, which issues-section.js times,
 // and when you go to a space with another team, or set another one in the

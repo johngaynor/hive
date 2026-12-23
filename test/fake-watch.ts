@@ -176,8 +176,8 @@ export const GITHUB: Chained = {
   name: (number) => `#${number}`,
   link: ghLink,
   place: "repo",
-  tell: (_, gh, issues) => {
-    gh.tell(issues);
+  tell: (_, gh, issues, fails) => {
+    gh.tell(issues, fails);
     return { requests: [], changes: () => [...gh.closes().map((issue) => ({ issue, state: "done" })), ...gh.makes()] };
   },
 };

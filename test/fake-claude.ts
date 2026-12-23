@@ -120,6 +120,8 @@ interface Call {
   tokens: string[];
   /** The CLAUDE_CODE_RETRY_WATCHDOG in its environment, or null when that had none. */
   watchdog: string | null;
+  /** The CLAUDE_CODE_SUBPROCESS_ENV_SCRUB in its environment, or null when that had none. */
+  scrub: string | null;
   /** The CLAUDE_CODE_EFFORT_LEVEL in its environment, or null when that had none. */
   effortLevel: string | null;
   /** When it was called, in milliseconds. */
@@ -165,11 +167,13 @@ export interface Told {
   labels?: { name: string; group?: string }[];
   /** The moves of it in Linear's history, the oldest first, each to a status of that type and by that user, or by no one that Linear names when that is null. By default the owner of hive's key moved it to the status it has. */
   moves?: [to: string, by: string | null][];
-  /** Who made it in Linear, or no one that Linear names, as an integration, when that is null. By default the owner of hive's key. */
+  /** Who made it, or no one that its tracker names, such as an integration in Linear, when that is null. By default the owner of hive's key, or the account that gh is signed in as. */
   creator?: string | null;
+  /** Who was the last to edit its text on GitHub, or no one that GitHub names when that is null. By default no one has edited it. */
+  editor?: string | null;
 }
 
-/** The user that hive's Linear key belongs to, and another one. */
+/** The user that hive's Linear key belongs to, which is also the account that gh is signed in as, and another one. */
 export const ME = "me";
 export const SOMEONE = "someone";
 
@@ -180,8 +184,12 @@ export function ghLink(number: number, repo = "home"): string {
 
 /** What gh prints when hive asks it for the issue, or for what that blocks, which is `blocked`. */
 export function ghIssue(told: Told, blocked: Told[] = []): string {
-  const issue = ({ number, title, text = "", closed = false, team = "home", blockers = [], parent, subIssues = [] }: Told): object => ({
+  const issue = ({ number, title, text = "", closed = false, team = "home", blockers = [], parent, subIssues = [], creator = ME, editor }: Told): object => ({
     __typename: "Issue",
+    viewerDidAuthor: creator === ME,
+    author: creator && { login: creator },
+    editor: editor ? { login: editor } : null,
+    lastEditedAt: editor === undefined ? null : "2026-01-01T00:00:00Z",
     id: `id-${number}`,
     repository: { id: team, viewerPermission: "WRITE" },
     number,
@@ -449,7 +457,7 @@ function fakeCommand(t:TestContext, name: string, outputs: (string | Error)[], c
 const fs = require("node:fs");
 const [log, outputs, complaint] = ${JSON.stringify([log, outputs.map((output) => (output instanceof Error ? { error: output.message } : output)), complaint])};
 const before = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\\n").length : 0;
-const call = { args: process.argv.slice(2), message: ${message}, cwd: process.cwd(), hadKey: "LINEAR_API_KEY" in process.env, billedTo: process.env.ANTHROPIC_API_KEY ?? null, configDir: process.env.CLAUDE_CONFIG_DIR ?? null, tokens: ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"].filter((name) => name in process.env), watchdog: process.env.CLAUDE_CODE_RETRY_WATCHDOG ?? null, effortLevel: process.env.CLAUDE_CODE_EFFORT_LEVEL ?? null, at: Date.now() };
+const call = { args: process.argv.slice(2), message: ${message}, cwd: process.cwd(), hadKey: "LINEAR_API_KEY" in process.env, billedTo: process.env.ANTHROPIC_API_KEY ?? null, configDir: process.env.CLAUDE_CONFIG_DIR ?? null, tokens: ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"].filter((name) => name in process.env), watchdog: process.env.CLAUDE_CODE_RETRY_WATCHDOG ?? null, scrub: process.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB ?? null,effortLevel: process.env.CLAUDE_CODE_EFFORT_LEVEL ?? null, at: Date.now() };
 fs.appendFileSync(log, JSON.stringify(call) + "\\n");
 const output = outputs[Math.min(before, outputs.length - 1)];
 process.stdout.write(output.error === undefined ? output : "");
@@ -589,7 +597,8 @@ export function setEnv(t: TestContext, name: string, value: string | undefined):
  * how many commits its base has and it doesn't, none when left out, or an error
  * to fail with. `updates` is the link of each that it was asked to update the
  * branch of, which changes nothing, or fails with its `refusesUpdate`. It also
- * tells of the issues that `tell` was last given, each by its number or its id.
+ * tells of the issues that `tell` was last given, each by its number or its id,
+ * and fails to read what the `fails` given with them matches, as linearWith has it.
  * As in linearWith, an issue blocks those that name it in their `blockers`, and
  * once it is closed, it is closed wherever it is named. `closes` is the id of
  * each that it was asked to close. It makes sub-issues as linearWith does, and
@@ -611,7 +620,7 @@ export function fakeGh(t: TestContext): {
   set: (pulls: Record<string, object | string>) => void;
   merges: () => { asked: string; at: number }[];
   updates: () => string[];
-  tell: (issues: Told[]) => void;
+  tell: (issues: Told[], fails?: RegExp) => void;
   closes: () => string[];
   makes: () => object[];
   rule: (rules: object[] | string, protection?: object | string) => void;
@@ -635,10 +644,10 @@ export function fakeGh(t: TestContext): {
   };
   const set = (pulls: Record<string, object | string>) => save(file, JSON.stringify(pulls));
   const closes = () => readFileSync(closed, "utf8").split("\n").slice(0, -1);
-  const tell = (known: Told[]) => {
+  const tell = (known: Told[], fails?: RegExp) => {
     const blockedBy = (blocker: Told) => known.filter(({ blockers = [] }) => blockers.some(({ number }) => number === blocker.number));
     const answers = Object.fromEntries(known.map((told) => [`id-${told.number}`, ghIssue(told, blockedBy(told))]));
-    save(issues, JSON.stringify({ answers, done: known.filter((told) => told.closed).map(({ number }) => `id-${number}`) }));
+    save(issues, JSON.stringify({ answers, fails: fails?.source, done: known.filter((told) => told.closed).map(({ number }) => `id-${number}`) }));
   };
   const branch = path.join(folder, "branch.json");
   const ruleLog = path.join(folder, "rule-asks.txt");
@@ -720,6 +729,9 @@ if (pr === "api") {
     process.exit();
   }
   const home = { id: "home", nameWithOwner: "acme/api", viewerPermission: "WRITE" };
+  const viewer = { login: JSON.parse(fs.readFileSync(${JSON.stringify(user)}, "utf8")) };
+  // Whoever is signed in wrote the issues that this gh makes, and no one has edited them.
+  const own = { viewerDidAuthor: true, author: viewer, editor: null, lastEditedAt: null };
   // The repo has no open issue that hive made, and no label at all.
   if (given.query.includes("issues(states: OPEN")) {
     console.log(JSON.stringify({ data: { repository: { ...home, issues: { nodes: [], pageInfo: { hasNextPage: false } } } } }));
@@ -734,7 +746,7 @@ if (pr === "api") {
     fs.appendFileSync(${JSON.stringify(made)}, JSON.stringify(asked) + "\\n");
     const known = JSON.parse(fs.readFileSync(${JSON.stringify(issues)}, "utf8"));
     const number = Math.max(20, ...Object.keys(known.answers).map((id) => Number(id.slice(3)))) + 1;
-    const issue = { __typename: "Issue", id: "id-" + number, number, title: asked.title, url: "https://github.com/acme/api/issues/" + number, state: "OPEN", body: asked.text, blockedBy: { nodes: [] }, repository: { id: "home", viewerPermission: "WRITE" }, parent: null, subIssues: { nodes: [] } };
+    const issue = { __typename: "Issue", ...own, id: "id-" + number, number, title: asked.title, url: "https://github.com/acme/api/issues/" + number, state: "OPEN", body: asked.text, blockedBy: { nodes: [] }, repository: { id: "home", viewerPermission: "WRITE" }, parent: null, subIssues: { nodes: [] } };
     known.answers[issue.id] = JSON.stringify({ data: { repository: { nameWithOwner: "acme/api", issueOrPullRequest: issue }, node: { blocking: { nodes: [], pageInfo: { hasNextPage: false } } } } });
     fs.writeFileSync(${JSON.stringify(issues)}, JSON.stringify(known));
     console.log(JSON.stringify({ data: { createIssue: { issue } } }));
@@ -754,7 +766,7 @@ if (pr === "api") {
     if (query.includes("createIssue(")) {
       const parent = { ...read(asked.parent), subIssues: { nodes: [] } };
       const number = Math.max(...Object.keys(known.answers).map((id) => Number(id.slice(3)))) + 1;
-      const issue = { ...parent, id: "id-" + number, number, title: asked.title, body: asked.text, url: parent.url.replace(/\\d+$/, number), blockedBy: { nodes: [] }, parent: null };
+      const issue = { ...parent, ...own, id: "id-" + number, number, title: asked.title, body: asked.text, url: parent.url.replace(/\\d+$/, number), blockedBy: { nodes: [] }, parent: null };
       change(asked.parent, ({ subIssues }) => subIssues.nodes.push(issue));
       const blocking = { nodes: [], pageInfo: { hasNextPage: false } };
       known.answers[issue.id] = JSON.stringify({ data: { repository: { issueOrPullRequest: { ...issue, parent } }, node: { blocking } } });
@@ -775,9 +787,15 @@ if (pr === "api") {
     console.log("{}");
     process.exit();
   }
-  const { answers, done } = JSON.parse(fs.readFileSync(${JSON.stringify(issues)}, "utf8"));
+  const { answers, done, fails } = JSON.parse(fs.readFileSync(${JSON.stringify(issues)}, "utf8"));
+  const { query, ...variables } = given;
+  if (fails !== undefined && new RegExp(fails).test(query + " " + JSON.stringify(variables))) {
+    console.error("It is down.");
+    process.exit(1);
+  }
   const closed = [...done, ...fs.readFileSync(${JSON.stringify(closed)}, "utf8").split("\\n")];
   const answer = JSON.parse(answers[given.id ?? "id-" + given.number]);
+  answer.data.viewer = viewer;
   console.log(JSON.stringify(answer, (_, value) => (closed.includes(value?.id) ? { ...value, state: "CLOSED" } : value)));
   process.exit();
 }

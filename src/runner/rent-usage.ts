@@ -81,7 +81,8 @@ const dollars = (amount: number) => `$${amount.toFixed(2)}`;
 const percent = ({ up, busy }: Sums) => (up === 0 ? "-" : `${Math.round((busy / up) * 100)}%`);
 
 /** What hive rent usage prints: the figures, and which time they leave out. It throws a HiveError when the lines can't be read, or when there are figures and the file of the machines that were up can't be. */
-export function usageText(now = Date.now()): string {
+export function usageText(): string {
+  const now = Date.now();
   const stretches = endedStretches();
   const periods = usageAt(stretches, now);
   const { count, cost } = beforeAt(stretches, now);

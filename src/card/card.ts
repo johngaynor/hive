@@ -395,17 +395,18 @@ export async function whoMovedToTodo(link: string): Promise<Mover> {
 }
 
 /**
- * Who put the issue at `link` in its present status, as whoPutThere says it, or
- * null when it isn't in one that a watch starts an issue in any more. It is
- * "unchecked" for a tracker that doesn't say, such as one with no Todo. Throws a
- * HiveError that says why when that can't be read.
+ * Who put the issue at `link` in its present status, or who wrote it, whichever
+ * its tracker goes by. `put` says it as the tracker's whoPutThere does, and is
+ * null when the issue isn't in a status that a watch starts one in any more. It
+ * throws a HiveError that says why when that can't be read. This throws one
+ * itself when no tracker has the link, so that no issue starts unchecked.
  */
-export async function whoPutThere(link: string): Promise<PutThere | null | "unchecked"> {
+export function whoPutThere(link: string): { goesBy: Tracker["goesBy"]; put: Promise<PutThere | null> } {
   for (const tracker of TRACKERS) {
-    const asked = tracker.whoPutThere?.(new URL(link)) ?? null;
-    if (asked !== null) return asked;
+    const put = tracker.whoPutThere(new URL(link));
+    if (put !== null) return { goesBy: tracker.goesBy, put };
   }
-  return "unchecked";
+  throw new HiveError(`hive can't tell whose issue it is, since it knows no tracker that has ${link}`);
 }
 
 /** An issue that another one blocked. */

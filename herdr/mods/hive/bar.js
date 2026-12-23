@@ -525,7 +525,7 @@ function usageThin(t, { usage: account }) {
   return box.children(rows.map(({ id, name, figure, ink: color, resets }) => h_flex().id(`bar-usage-${id}`).flex_none().gap(4).items_center()
     .child(name)
     .child(div().font_semibold().text_color(color).child(figure))
-    .when(id === "weekly" && resets !== "", (el) => el.child(`· ${resets}`))));
+    .when(resets !== "", (el) => el.child(`· ${resets}`))));
 }
 
 /** The Usage widget at Regular: a line for the weekly limit, with its name, its figure, a meter filled to it and when the week starts again, as the design has them. */
@@ -538,7 +538,7 @@ function usageRegular(t, { usage: account }) {
     .child(div().flex_none().w(28).font_semibold().text_color(color).child(figure))
     .child(div().flex_1().min_w(0).h(4).rounded(2).overflow_hidden().bg(t.surface).child(div().id(`bar-usage-${id}-meter`).h_full().w(`${used}%`).rounded(2).bg(meter)))
     .child(h_flex().flex_none().w(48).justify_end().text_color(t.dim)
-      .when(id === "weekly" && resets !== "", (el) => el.child(div().id("bar-usage-resets").min_w(0).truncate().tooltip(resets).child(resets))))));
+      .when(resets !== "", (el) => el.child(div().id("bar-usage-resets").min_w(0).truncate().tooltip(resets).child(resets))))));
 }
 
 /** What `herdr-app check` draws: Services at Thin with nothing read, all running, some running, and Usage with figures, with none, and with a problem, at both sizes, with a Stop and a Start that can't be pressed at Regular, and Machines in each state, this computer first, with Services and Usage or without. Wi-Fi is connected in each of those, with a usual latency, and then each of its states, of the measured test, of the latency and of the traffic in use is drawn alone. They are few, since the check stops a drawing that takes too long. */

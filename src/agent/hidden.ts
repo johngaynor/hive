@@ -24,7 +24,8 @@ export function movedIn(env: NodeJS.ProcessEnv): { gh?: string; gitCredentials?:
  * agents' sandbox may read, nor the tests in theirs on a Mac: hive's own; those of ssh
  * and gh; git's stored passwords (`~/.netrc`, `~/.git-credentials`,
  * `~/.config/git/credentials`); the tokens of npm, Docker and Kubernetes; the
- * sign-ins of AWS, Google Cloud and Azure; Claude Code's own sign-in, history
+ * sign-ins of AWS, Google Cloud, Azure, Okta, Vault and Terraform; the keys of
+ * GnuPG; the passwords of PostgreSQL and PyPI; Claude Code's own sign-in, history
  * and transcripts; and the shell's history. Git in the sandbox could otherwise
  * read them by an option that names a file, which the guard also refuses. The
  * sandbox covers only commands, so SECRETS keeps the Read tool from the keys.
@@ -56,7 +57,15 @@ const HIDDEN = [
   "~/.aws",
   "~/.config/gcloud",
   "~/.azure",
+  "~/.okta",
+  "~/.vault-token",
+  "~/.terraform.d",
+  "~/.terraformrc",
+  "~/.gnupg",
+  "~/.pgpass",
+  "~/.pypirc",
   "~/.claude.json",
+  "~/.claude/.credentials.json*",
   "~/.claude/history.jsonl",
   "~/.claude/projects",
   "~/.zsh_history",

@@ -343,7 +343,7 @@ function short(text: string): string {
   return line.length <= 100 ? line : `${line.slice(0, 99)}…`;
 }
 
-/** `own`, which gitEnv gives, with this hive as its `hive`. Of Anthropic's it has only `key`, or none when that is null, so that a key which the shell happens to set doesn't pay. With a `folder`, Claude Code goes by the sign-in there. Claude Code's retry watchdog is always on. Claude Code hands this on to each command, also outside the sandbox. */
+/** `own`, which gitEnv gives, with this hive as its `hive`. Of Anthropic's it has only `key`, or none when that is null, so that a key which the shell happens to set doesn't pay. With a `folder`, Claude Code goes by the sign-in there. Claude Code's retry watchdog is always on. Claude Code hands this on to each command, also outside the sandbox, but with a `key` it keeps that, other credentials and CLAUDE_CONFIG_DIR from them. */
 function sessionEnv({ key, folder }: Payer, own: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const bin = path.join(import.meta.dirname, "../../bin");
   const env: NodeJS.ProcessEnv = {
@@ -356,7 +356,11 @@ function sessionEnv({ key, folder }: Payer, own: NodeJS.ProcessEnv): NodeJS.Proc
   };
   // Claude Code would put it before `--effort`, and the shell that hive runs in doesn't say how hard an agent thinks.
   delete env.CLAUDE_CODE_EFFORT_LEVEL;
-  if (key !== null) env[ANTHROPIC_KEY] = key;
+  if (key !== null) {
+    env[ANTHROPIC_KEY] = key;
+    // Claude Code then keeps the key from what it runs, so that a misled agent can't put it in a commit or a pull request.
+    env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB = "1";
+  }
   if (folder !== null) {
     env.CLAUDE_CONFIG_DIR = folder;
     // Claude Code would put either before the folder's sign-in, and so run on another account.
@@ -433,8 +437,8 @@ export const TESTS = "hive test";
  * `CLAUDE_CONFIG_DIR`, they keep it from those there too. An absolute path
  * starts with `//` in a rule.
  */
-function secrets(env: NodeJS.ProcessEnv = process.env): string[] {
-  const { gh, claude } = movedIn(env);
+function secrets(): string[] {
+  const { gh, claude } = movedIn(process.env);
   return [...SECRETS, ...(gh === undefined ? [] : [`Read(/${gh}/**)`]), ...(claude === undefined ? [] : [`Read(/${path.join(claude, ".credentials.json*")})`])];
 }
 
