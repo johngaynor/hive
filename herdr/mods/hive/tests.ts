@@ -45,6 +45,8 @@ export interface Row {
   tier?: number;
   /** What a rented machine costs for an hour in dollars, since when it is up and what it has cost since then, to the cent. Those two are null when the dispatcher doesn't say them, as for one that isn't connected. Left out for a machine of the user's own. */
   rented?: { price: number; since: number | null; cost: number | null };
+  /** Whether it is rented and connected, by the dispatcher alone. So it is false for one that is lost, which can still have `rented`. Left out when a dispatcher of an older hive doesn't say which are rented. */
+  isRented?: boolean;
 }
 
 export interface Line {
@@ -57,11 +59,12 @@ export interface Line {
 /** How many runs wait, and a row for this computer and for each of the dispatcher's others. With no dispatcher, none waits and there are no others. It throws a HiveError when the dispatcher can't say. */
 export async function lineNow(): Promise<Line> {
   const stands = await standsHere();
-  if (stands === null) return { waiting: 0, rows: [rowHere()], dispatcher: false };
+  if (stands === null) return { waiting: 0, rows: [{ ...rowHere(), isRented: false }], dispatcher: false };
   const priceOf = pricesNow();
+  const saysRented = stands.rentedCost !== undefined;
   const rows = stands.machines.map((stand) => {
     const rented = rentedOf(stand, priceOf);
-    return { ...rowIn(stand), ...(rented === undefined ? {} : { rented }) };
+    return { ...rowIn(stand), ...(rented === undefined ? {} : { rented }), ...(saysRented ? { isRented: stand.rented !== undefined } : {}) };
   });
   return { waiting: stands.waiting, rows, dispatcher: true };
 }

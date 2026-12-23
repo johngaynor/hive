@@ -61,7 +61,7 @@ function keep(said) {
   if (JSON.stringify(now) !== JSON.stringify(shared(READINGS))) setShared(READINGS, now); // It has every part of Herdr drawn again.
 }
 
-/** The machines and how each stands, this computer first, for the pixel hive, the bar's Machines widget, the Machines tab, and the head row and the tile Fleet of hive-v3. None until that is known, or when the dispatcher can't say. */
+/** The machines and how each stands, this computer first, for the pixel hive, the bar's Machines widget, the Machines tab, and the head row and the tiles Fleet and Needs you of hive-v3. None until that is known, or when the dispatcher can't say. */
 export function machines() {
   return shared(STANDS) ?? [];
 }
@@ -107,10 +107,11 @@ export function otherNames() {
   return machines().slice(1).map(({ name }) => name);
 }
 
-/** How a machine stands, as the pixel hive, the bar and the tab have it, with how far its run is for the bar's Machines widget. One that is switched off and has no run is `off`, which each shows as idle with the word off. While a dispatcher runs, each has `isOff`, also while it has a run, for the Machines tab's switch, and `tier`, for its tag. For the tile Fleet, a run of a shard has `shard`, and a rented machine `rented`, as tests.ts has them. */
-const stands = ({ name, state, text, more, since, id = null, tests = null, isOff, tier, shard, rented }) => ({
+/** How a machine stands, as the pixel hive, the bar and the tab have it, with how far its run is for the bar's Machines widget. One that is switched off and has no run is `off`, which each shows as idle with the word off. While a dispatcher runs, each has `isOff`, also while it has a run, for the Machines tab's switch, and `tier`, for its tag. For the tile Fleet, a run of a shard has `shard`, and a rented machine `rented`, as tests.ts has them. For the tile Needs you, each has `isRented`, but not when the dispatcher doesn't say it. */
+const stands = ({ name, state, text, more, since, id = null, tests = null, isOff, tier, shard, rented, isRented }) => ({
   name, state, text, more, since, id, tests,
   ...(typeof isOff === "boolean" ? { isOff } : {}), ...(typeof tier === "number" ? { tier } : {}), ...(shard ? { shard } : {}), ...(rented ? { rented } : {}),
+  ...(typeof isRented === "boolean" ? { isRented } : {}),
 });
 
 function tell(rows = []) {

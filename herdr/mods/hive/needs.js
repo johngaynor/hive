@@ -1,20 +1,21 @@
 // The tile Needs you of the layout hive-v3, over Chat: how many cards are under
-// way, how many of them need you and why, the hive scene of hive-scene.js, with a
-// cell for each card under way, and a row for each card that needs you, with its
-// steps and how long it has stood so. A click on the row of a card that asks
-// something opens the dialog that ask-dialog.js draws, where you answer it, and one
-// on that of a stuck card the one that stuck-dialog.js draws, where you get it going
-// again. One on a See PR or No PR row opens the dialog that stands-dialog.js draws,
-// on how the card stands.
+// way, how many of them need you and why, how many machines are rented, the hive scene
+// of hive-scene.js, with a cell for each card under way and a comb on a cloud for each
+// rented machine, and a row for each card that needs you, with its steps and how long
+// it has stood so. A click on the row of a card that asks something opens the dialog
+// that ask-dialog.js draws, where you answer it, and one on that of a stuck card the
+// one that stuck-dialog.js draws, where you get it going again. One on a See PR or No PR
+// row opens the dialog that stands-dialog.js draws, on how the card stands.
 //
 // The scene is drawn as big as the tile's width lets it. The tile asks Herdr to be
 // higher when that is bigger than its own size, so that the rows keep their room.
 // The scene moves, as moving.js says. So the tile is drawn again many times a second,
 // which has Herdr draw its whole window again, but only while the tile can be seen.
 //
-// main.js reads the cards. This draws them, and says why there are none in the
-// words of the Agents section. A card whose answer or resume is on its way counts
-// as Working, as it does there.
+// main.js reads the cards, and the tile Test runs reads the machines, which tests.js
+// shares. This draws them, and says why there are no cards in the words of the Agents
+// section. A card whose answer or resume is on its way counts as Working, as it does
+// there.
 //
 // This also sends the answers and resumes that the dialogs took, as sending.js says,
 // since a dialog can be closed by then. Why one wasn't sent is over the rows, until
@@ -28,16 +29,17 @@ import { checking, run, window } from "herdr";
 import { AGE_MS, COLORS, noCardsNote, stepBars, stepsTip, unreadRepos } from "./agents.js";
 import { shownAs } from "./answers.js";
 import { openAsk } from "./ask-dialog.js";
-import { LAYOUTS, combsOf, stripOf } from "./combs.js";
+import { LAYOUTS, cloudsOf, combsOf, rentedCount, stripOf } from "./combs.js";
 import { DARK } from "./hive-art.js";
 import { SAMPLED, strip } from "./hive-scene.js";
 import { MONO } from "./issues.js";
 import { isV3 } from "./layout.js";
-import { Moving, risen } from "./moving.js";
+import { CLOUDS, Moving, risen } from "./moving.js";
 import { seen, sent, tellToSend, tellUnsent, toSend, unsent } from "./seen.js";
 import { Sending, letGo, placeOf, sharedFailures, unsentLine } from "./sending.js";
 import { openStands } from "./stands-dialog.js";
 import { openStuck } from "./stuck-dialog.js";
+import { machines } from "./tests.js";
 import { frame } from "./tile.js";
 import { overviewHidden } from "./v3-view.js";
 import { NO_REPO } from "./watching.js";
@@ -52,6 +54,8 @@ const STATUS = 54;
 const NAME = 110;
 /** What stands for a figure that isn't known. */
 export const UNKNOWN = "–";
+/** Out of how many machines the head row says how many are rented, as the scene's design has it. */
+const MOST_MACHINES = 32;
 /** How often it looks for an answer or a resume to send. */
 const SEND_MS = 300;
 /** How often the scene is drawn again, which is about 16 times a second, as in its design. */
@@ -62,8 +66,11 @@ export class NeedsSection {
   seats = new Map();
   /** How the combs rise and sink. It starts afresh with the seats, so that what is there then stands already. */
   moving = new Moving();
-  /** The Herdr space and the repo that both are of. */
+  /** The Herdr space and the repo that these two are of. */
   of = null;
+  /** The slot of each rented machine in the scene, as cloudsOf gives them, and how the combs on clouds come and go. The machines are the same in every space and repo, so these go on when you go to another. */
+  slots = new Map();
+  clouds = new Moving(CLOUDS);
   /** The time in the scene, in seconds, and the computer's at the last draw. It never goes back, as the computer's can, which would sink the combs that rose since. */
   now = 0;
   last = Date.now();
@@ -92,20 +99,30 @@ export class NeedsSection {
     this.fit(width);
     const at = seen();
     this.move(at);
-    return tile(t, at, { combs: this.moving.at(this.now), now: this.now }, width);
+    return tile(t, at, { combs: [...this.moving.at(this.now), ...this.clouds.at(this.now)], now: this.now, rented: rentedCount(machines()) }, width);
   }
 
-  /** Lets the time go on to now, and has the combs rise and sink for the cards of `at`, what the panel last read. */
+  /** Lets the time go on to now, and has the combs rise and sink for the cards of `at`, what the panel last read, and for the rented machines. */
   move(at) {
     const now = Date.now();
     this.now += Math.max(0, now - this.last) / 1000;
     this.last = now;
+    this.moveClouds();
     const of = `${at.space} ${at.repo}`;
     if (of !== this.of) Object.assign(this, { of, seats: new Map(), moving: new Moving() });
     if (at.cards === undefined || (at.problem && at.cards.length === 0)) return; // Not read yet, so the first cards that are stand already.
     const { seats, combs } = combsOf(at.cards, sent(), this.seats);
     this.seats = seats;
     this.moving.look(combs, this.now);
+  }
+
+  /** Has the clouds come and go for the rented machines, as tests.js last shared them. While it isn't known which are rented, none shows, since old ones would pass for the ones now, but each keeps its slot. The first that are known stand already. */
+  moveClouds() {
+    if (rentedCount(machines()) !== null) {
+      const { seats, combs } = cloudsOf(machines(), this.slots);
+      this.slots = seats;
+      this.clouds.look(combs, this.now);
+    } else if (!this.clouds.first) this.clouds.look([], this.now);
   }
 
   /** Herdr is asked to resize the tile when its width gives the scene another size that needs it. */
@@ -160,7 +177,12 @@ export function samples(t) {
     [{ repo: null, cards: [], noRepo: NO_REPO }],
     [{ repo: null, repos, cards: [], noRepo: NO_REPO, unread: [{ name: "docs", why: "fatal: detected dubious ownership in repository at '/code/docs'" }] }],
     [{ repo: "/code/api", cards }, {}, 300],
-  ].map(([at, failures = {}, width = 760], i) => div().id(`needs-sample-${i}`).w(width).h(stripOf(width).height).flex_none().child(tile(t, at, { combs: risen(combsOf(at.cards, {}).combs), now: SAMPLED }, width, failures)));
+  ].map(([at, failures = {}, width = 760], i) => {
+    // The first has rented machines, the second none, and of the others that isn't known.
+    const machines = i > 1 ? [] : [{ name: "this Mac", state: "idle", isRented: false }, ...(i === 0 ? ["busy", "idle", "busy"] : []).map((state, i) => ({ name: `rent-${i + 1}`, state, isRented: true }))];
+    const combs = [...risen(combsOf(at.cards, {}).combs), ...risen(cloudsOf(machines).combs, CLOUDS)];
+    return div().id(`needs-sample-${i}`).w(width).h(stripOf(width).height).flex_none().child(tile(t, at, { combs, now: SAMPLED, rented: rentedCount(machines) }, width, failures));
+  });
 }
 
 /** A count of cards as it shows. When not all of the cards could be read, `known` is false. A 0 could then hide a card, so a dash stands for it. */
@@ -180,7 +202,7 @@ export function needsOf(at, answers) {
   return { cards, rows, known, figure: figureOf(rows.length, known), color: rows.length > 0 ? "blocked" : "muted" };
 }
 
-/** `at` is what the panel last read, as seen.js has it, `moment` the `combs` of its cards, as `at` of Moving gives them, and the time in the scene as `now`, `width` how wide the tile is, and `failures` the answers that hive didn't get, as `unsent` there has them. Those that were sent from another place aren't shown. */
+/** `at` is what the panel last read, as seen.js has it, `moment` the `combs` of its cards and of the rented machines, as `at` of Moving gives them, the time in the scene as `now`, and how many machines are `rented`, as rentedCount gives it, `width` how wide the tile is, and `failures` the answers that hive didn't get, as `unsent` there has them. Those that were sent from another place aren't shown. */
 function tile(t, at, moment, width, failures = unsent()) {
   const lost = Object.entries(failures).filter(([, { place }]) => place === placeOf(at));
   const needs = needsOf(at, sent());
@@ -190,7 +212,7 @@ function tile(t, at, moment, width, failures = unsent()) {
   const none = known && rows.length === 0;
   const names = nameWidth(rows);
   return frame(t).gap(8)
-    .child(head(t, needs))
+    .child(head(t, needs, moment.rented))
     .child(scene(moment, width))
     // The notes scroll with the rows, since why a space can't be used can be longer than the tile.
     .when(!none || lost.length > 0, (el) => el.child(v_flex().id("needs-rows").flex_1().min_h(0).pr(8).overflow_y_scrollbar()
@@ -228,9 +250,10 @@ function notSent(t, key, failure) {
 
 /**
  * The title, how many of the `cards` are under way and how many need you, which have the `rows`, and how many of those for each reason,
- * from what needsOf gives. It wraps where the tile is narrow, so that no count is cut off.
+ * from what needsOf gives, and at the right end how many machines are `rented`, or null when that isn't known.
+ * It wraps where the tile is narrow, so that no count is cut off.
  */
-function head(t, { cards, rows, known, figure: need, color: needColor }) {
+function head(t, { cards, rows, known, figure: need, color: needColor }, rented) {
   const under = cards.filter(({ status }) => status !== "Finished").length;
   const said = (count) => figureOf(count, known);
   const all = `${under} ${under === 1 ? "card" : "cards"} under way, ${rows.length} of them need you`;
@@ -248,7 +271,9 @@ function head(t, { cards, rows, known, figure: need, color: needColor }) {
       return h_flex().id(`needs-count-${word}`).flex_none().gap(4).items_baseline().text_size(11)
         .child(div().font_semibold().text_color(count > 0 ? t[color] : t.muted).child(said(count)))
         .child(div().text_color(t.muted).child(word));
-    }));
+    }))
+    .child(div().flex_1())
+    .child(div().id("needs-rented").flex_none().text_size(11).text_color(t.muted).child(`${rented ?? UNKNOWN} of ${MOST_MACHINES} machines rented`));
 }
 
 /** How wide the column of names is, the same for each of `rows`, so that the titles line up. */

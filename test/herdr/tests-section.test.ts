@@ -32,9 +32,10 @@ test("the Tests section has the dispatcher's machines and never asks how busy th
   assert.deepEqual([timers.map(({ ms }: any) => ms), scripts()], [[2000], ["tests.ts"]], "it reads only tests.ts");
   const line = {
     dispatcher: true, waiting: 1,
-    rows: [row("this Mac", "busy", "a-card · build", { tests: { ended: 2, failed: 0, all: 9 } }), row("you@mini", "unreachable", "unreachable", { more: "can't run the tests: it has gone" })],
+    rows: [row("this Mac", "busy", "a-card · build", { tests: { ended: 2, failed: 0, all: 9 }, isRented: false }), row("you@mini", "unreachable", "unreachable", { more: "can't run the tests: it has gone", isRented: true })],
   };
   await answer("tests.ts", says(line));
+  assert.deepEqual(panel.machines().map(({ isRented }: any) => isRented), [false, true], "the hive scene and Needs you read it");
   assert.deepEqual(words(), ["Tests", "1 of 2 busy, 1 in queue", "this Mac", "a-card · build", "", "2 of 9", "mini", "unreachable", "", ""]);
   assert.deepEqual(panel.machines().map(({ name, state }: any) => [name, state]), [["this Mac", "busy"], ["you@mini", "unreachable"]]);
   assert.deepEqual(panel.otherNames(), ["you@mini"], "the Machines tab reads it");
@@ -65,6 +66,7 @@ test("the Tests section has the dispatcher's machines and never asks how busy th
     await answer("tests.ts", says({ dispatcher: false, waiting: 0, rows: [row("this Mac", state, text, isOff === undefined ? {} : { isOff, tier })] }));
     assert.deepEqual(words(), ["Tests", ...shown, HOW]);
     assert.deepEqual(panel.machines().map(({ name, state, isOff, tier }: any) => [name, state, isOff, tier]), [["this Mac", state, isOff, tier]]);
+    assert.ok(!("isRented" in panel.machines()[0]), "a dispatcher of an older hive doesn't say which are rented");
     assert.deepEqual(panel.otherNames(), []);
   }
 });
