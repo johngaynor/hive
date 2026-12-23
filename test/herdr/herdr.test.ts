@@ -10,7 +10,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
-import { cardsOf, routinesHere, routinesOf } from "../../herdr/mods/hive/cards.ts";
+import { cardsOf, routinesHere, routinesOf, routinesToStart } from "../../herdr/mods/hive/cards.ts";
 import type { RoutinesHere, UnreadRepo } from "../../herdr/mods/hive/cards.ts";
 import { answer, reasonOf } from "../../herdr/mods/hive/issues.ts";
 import { SessionError } from "../../src/agent/claude.ts";
@@ -33,7 +33,7 @@ import { lockRoutine } from "../../src/routine/routine-note.ts";
 import { lockWatch, saveSeen } from "../../src/watch/file.ts";
 import { underWayThrough } from "../../src/space/edit.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
-import { sharedDefault, strict } from "../factory/imports-shared.ts";
+import { sharedDefault, sharedRoutine, strict } from "../factory/imports-shared.ts";
 import { PLAN_GATE, all, clonedRepo, commands, copyOfFactory, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, setEnv, spoilRecords } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { BROKEN, CAN, DO, HUNDRED, cardAt, ends, handoff, holding, printed, record, routineAt, worker } from "./herdr-shared.ts";
@@ -1003,6 +1003,13 @@ test("in a repo, the panel lists each routine that hive do lists, in its order, 
   assert.match(can[0]!.description, /^Finds the code, tests, files and dependencies /);
   assert.deepEqual(start, DO);
   assert.deepEqual(await routinesOf(null), { running: [], ended: [], can: [], start: null, issues: null });
+});
+
+test("the panel fetches nothing for a routine that extends an import, leaves it out until that is fetched, and then lists it under its own name", (t) => {
+  const { folder, kept } = sharedRoutine(t);
+  assert.deepEqual([routinesToStart([folder]), kept()], [[], []]);
+  expanded(folder);
+  assert.deepEqual(routinesToStart([folder]), [{ name: "my-dead-code", description: "", card: true }]);
 });
 
 /** Each row is the hive.yaml on origin's default branch, or null for none, and where the panel says that a routine's card goes. */

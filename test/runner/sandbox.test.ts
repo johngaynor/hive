@@ -157,11 +157,14 @@ test("the tests can't read what the agents can't, at its default place in the ho
     env: { ...env, PATH: process.env.PATH },
   });
   assert.equal(said.status, 0, said.stderr);
-  const defaults = hidden({}).map((place) => path.join(home, place.slice("~/".length)));
+  const all = hidden({}).map((place) => path.join(home, place.slice("~/".length)));
+  const defaults = all.filter((place) => !place.endsWith("*"));
+  const defaultStarts = all.filter((place) => place.endsWith("*")).map((place) => place.slice(0, -1));
   const moved = [path.join(home, "gh-link"), path.join(elsewhere, "xdg/git/credentials"), ...[".claude.json", "history.jsonl", "projects"].map((file) => path.join(home, "claude-link", file))];
   const unreadable = [...defaults, ...moved, path.join(home, "Library/Keychains"), sealed].flatMap(placesOf);
   assert.ok(unreadable.includes(path.join(elsewhere, "gh")) && unreadable.includes(path.join(elsewhere, "claude/projects")), "where a link leads is there");
-  assert.ok(defaults.includes(path.join(home, ".aws")), "the cloud sign-ins are among them");
-  const start = placesOf(path.join(home, "claude-link/.credentials.json")).map((place) => `^${plain(place)}`);
+  for (const place of [".aws", ".gnupg", ".vault-token", ".terraform.d", ".terraformrc", ".okta", ".pgpass", ".pypirc"]) assert.ok(defaults.includes(path.join(home, place)), `${place} is among them`);
+  assert.deepEqual(defaultStarts, [path.join(home, ".claude/.credentials.json")], "Claude Code's sign-in is the start of a path");
+  const start = [...defaultStarts, path.join(home, "claude-link/.credentials.json")].flatMap(placesOf).map((place) => `^${plain(place)}`);
   assert.deepEqual(said.stdout.split("\n--\n"), [`UNREADABLE=${unreadable.join("\n")}`, `UNREADABLE_START=${start.join("\n")}`, ""]);
 });

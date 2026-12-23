@@ -7,7 +7,7 @@ import { keepDesign, keptDesignFolder, ownDesignFolder } from "../../src/repo/de
 import { HiveError } from "../../src/error.ts";
 import { git, ignoreFolder } from "../../src/git/git.ts";
 import { cardName, dropWorktree, makeWorktree, pullDefaultBranch } from "../../src/git/worktree.ts";
-import { REAL_COMMANDS, TAMPERED, clonedRepo, setEnv, tamperedRepo } from "../fake-claude.ts";
+import { REAL_COMMANDS, TAMPERED, clonedRepo, modeOf, setEnv, tamperedRepo } from "../fake-claude.ts";
 
 const CARD = "Add a --json flag";
 const BRANCH = "card/add-a-json-flag";
@@ -79,6 +79,7 @@ for (const [what, own, kept] of KEEPS) {
     for (const [file, text] of Object.entries(files)) {
       mkdirSync(path.dirname(path.join(design, file)), { recursive: true });
       writeFileSync(path.join(design, file), text);
+      chmodSync(path.join(design, file), 0o644); // Whatever the umask is.
     }
     const card = `${PARENT}See ${DESIGN} and ${PROTOTYPES}.`;
     keepDesign({ card, folder }, { prototypes: PROTOTYPES });
@@ -91,6 +92,9 @@ for (const [what, own, kept] of KEEPS) {
     const record = JSON.parse(readFileSync(path.join(folderOf, "kept.json"), "utf8"));
     assert.deepEqual({ ...record, at: undefined }, { parent: { name: "LAB-12", link: "https://linear.app/acme/issue/LAB-12/orders" }, links: [DESIGN], at: undefined }, "the card's designs, not the repo's prototypes doc");
     assert.ok(!Number.isNaN(Date.parse(record.at)));
+    const all = readdirSync(folderOf, { recursive: true, withFileTypes: true }).map((entry) => ({ at: path.join(entry.parentPath, entry.name), isFolder: entry.isDirectory() }));
+    const modes = [{ at: folderOf, isFolder: true }, ...all].map(({ at, isFolder }) => ({ at, isFolder, mode: modeOf(at).toString(8) }));
+    assert.deepEqual(modes, modes.map((one) => ({ ...one, mode: one.isFolder ? "700" : "600" })), "only the user can read what is kept");
 
     writeFileSync(path.join(design, "project/A.dc.html"), "<html>Changed</html>");
     keepDesign({ card, folder }, { prototypes: PROTOTYPES });
