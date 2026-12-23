@@ -1,8 +1,10 @@
 // The tile This Mac of the layout hive-v3: a head row with what this Mac is and
 // how it stands, over three cells in one row, CPU, Memory and Disk. machine.ts
 // takes the readings, as it does for the Machines tab, and readings.js says what
-// they mean. The verdict is the Machines tab's for this Mac, so it also counts the
-// GPU and an update that is ready, which the tile doesn't show.
+// they mean. The verdict goes by those readings alone, as the Machines tab's does, so
+// it also counts the GPU and an update that is ready, which the tile doesn't show.
+// While a dispatcher runs and this Mac can't run its tests, that tab says
+// `unreachable` instead. The tile doesn't, since it doesn't know of that.
 //
 // The tile reads by itself, whether or not the bottom bar is on, and only while
 // hive-v3 is. It keeps the bars of its two charts itself too: one each 30 seconds,
@@ -148,10 +150,10 @@ function tile(t, id, data, bars) {
       .child(cell(t, `${id}-disk`, "DISK", disk, volume === undefined ? "" : `${Math.round(volume.free / DISK_GB)} GB free`)
         .when(volume !== undefined, (el) => el
           .child(parts(t, `${id}-disk-bar`, disk))
-          .child(under(t, `${Math.round((volume.total - volume.free) / DISK_GB)} GB used`, "")))));
+          .child(line(10, t.muted).child(div().flex_1().min_w(0).truncate().child(`${Math.round((volume.total - volume.free) / DISK_GB)} GB used`))))));
 }
 
-/** What the Mac is, and at the right a light and the verdict, in the words and colours of the Machines tab. The light is green when all is fine. */
+/** What the Mac is, and at the right a light and the verdict on its readings, worded and coloured as the Machines tab does that. The light is green when all is fine. */
 function head(t, id, data) {
   const { level, text } = verdictOf(readingsOf(data), data?.update);
   const ink = level === "ok" ? t.dim : inkOf(t, level);
@@ -168,12 +170,11 @@ function head(t, id, data) {
 /** A cell, with its name, its figure at the top right and its share. What is put in it after that is at its bottom. One that couldn't be read says why when it is hovered. */
 function cell(t, id, name, { level, share, problem }, figure) {
   const isRead = shareOf({ level, share }) !== null;
-  return v_flex().id(id).flex_1().min_w(0).min_h(0).overflow_hidden().px(7).py(6).rounded(7).border_1().border_color(t.border).bg(t.chrome)
+  return v_flex().id(id).flex_1().min_w(0).min_h(0).overflow_hidden().p(6).rounded(7).border_1().border_color(t.border).bg(t.chrome)
     .when(problem !== null, (el) => el.tooltip(problem))
-    // The room is just enough for "10 of 12 cores" beside CPU.
-    .child(h_flex().flex_none().h(14).gap(4).items_center().text_size(10)
+    // A cell is 114 wide inside. "10 of 12 cores" takes 84 of that and "100/128 GB" 60, which leaves some 5 beside CPU and MEMORY, with one gap.
+    .child(h_flex().flex_none().h(14).gap(4).justify_between().items_center().text_size(10)
       .child(div().flex_none().child(name))
-      .child(div().flex_1())
       .when(figure !== "", (el) => el.child(div().min_w(0).truncate().font_family(MONO).child(figure))))
     .child(div().id(`${id}-share`).flex_none().font_family(MONO).text_size(20).line_height(1).font_semibold().text_color(inkOf(t, level)).child(isRead ? `${Math.round(share)}%` : "–"))
     .child(div().flex_1());
@@ -198,9 +199,12 @@ function parts(t, id, { share, level }) {
     .child(div().h_full().flex_1().rounded(2).bg(t.selected));
 }
 
-/** The line under a chart or a bar. */
+/** The line at the bottom of a cell, for what is said there. */
+const line = (size, ink) => h_flex().flex_none().h(13).items_end().text_size(size).line_height(1.1).text_color(ink);
+
+/** The line under a chart. */
 function under(t, left, right) {
-  return h_flex().flex_none().h(13).items_end().text_size(9).line_height(1.1).text_color(t.dim)
+  return line(9, t.dim)
     .child(div().flex_1().min_w(0).truncate().when(left !== "", (el) => el.child(left)))
-    .when(right !== "", (el) => el.child(div().flex_none().child(right)));
+    .child(div().flex_none().child(right));
 }
