@@ -69,6 +69,7 @@ const factory: Factory = {
   agents: { main: agent("main"), reviewer: agent("reviewer") },
   first: "build",
   labelled: [],
+  innerLabels: [],
   steps: { build: step("build", "main"), review: step("review", "reviewer") },
 };
 

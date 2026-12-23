@@ -25,6 +25,25 @@ export const NESTED = `blueprint:
     release: { worker: lead, prompt: Release it., to: end }
 `;
 
+/** A blueprint of triage, then ship, whose start leads to fast by the label Flow/fast and to plan for any other card, then release. */
+export const BY_LABEL = `blueprint:
+  worker: lead
+  start: { to: triage }
+  stages:
+    triage: { worker: lead, prompt: Triage it., to: ship }
+    ship:
+      worker: shipper
+      start:
+        to:
+          - { stage: plan, when: Any other card. }
+          - { stage: fast, when: The card has the label fast of the group Flow., x-label: Flow/fast }
+      stages:
+        fast: { worker: lead, prompt: Do it fast., to: end }
+        plan: { worker: lead, prompt: Plan it., to: end }
+      to: release
+    release: { worker: lead, prompt: Release it., to: end }
+`;
+
 /** Makes a factory called Nested in `folder`, in place of what is there, with `blueprint` and the workers lead, shipper, checker and tester, and gives back `folder`. */
 export function nested(folder: string, blueprint = NESTED): string {
   rmSync(folder, { recursive: true, force: true });

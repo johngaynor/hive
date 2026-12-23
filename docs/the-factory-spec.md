@@ -46,7 +46,7 @@ blueprint:
 
 A card goes through triage, build, check and release.
 
-- **The outer step runs no agent.** A card that goes to it goes to the first step inside it. When a step inside goes to `end`, the card goes by the outer step's `to`.
+- **The outer step runs no agent.** A card that goes to it goes to the step that the `start` inside it leads to. That can be [another one for a card with a label](step-keys.md#starting-at-another-step-by-a-label), as at the blueprint's own `start`. When a step inside goes to `end`, the card goes by the outer step's `to`.
 - **Each step inside goes by its own name,** with nothing before it, in `hive show`, the Dashboard, the events file and the log. None of them has the outer step. So each name can be used only once in the whole blueprint, whatever step it is in.
 - **A step goes only to one beside it, or to `end`.** So `build` can go to `check`, and not to `release` or `ship`.
 - **Where both edges have a `when`, the agent chooses among the joined ways.** When `check` goes to `end` with `It holds.`, and `ship` goes to `release` with `It is big.` and to `end` with `It is small.`, the agent of `check` has the ways `It holds. And: It is big.` to `release` and `It holds. And: It is small.` to the end. With a `when` on only one of the two edges, the way has that one.
@@ -71,8 +71,8 @@ Each of these is a problem of the factory, listed with the others of its steps:
 | An outer step has `gates`, or one of the `x-` keys that [hive reads on a step](step-keys.md#every-key-that-hive-reads), whatever its value | `factory.yaml ship: it has steps inside it, so no agent runs at it: put its x-model on a step inside it`, one for each |
 | An outer step has `x-push`, which no step can have any more | `factory.yaml ship: x-push is gone: write x-may: edit on a step inside it in place of x-push: false, and take out x-push: true` |
 | An outer step, or an edge of the `start` inside it, has an `x-` key that hive doesn't know | As [the part on such keys](#an-x--key-that-hive-doesnt-know) says |
-| The `start` inside a step has an `x-label` | `factory.yaml ship start: it has an x-label, which hive can't read yet inside a step` |
-| The `start` inside a step has more than one edge | `factory.yaml ship start: it has 2 edges, and hive can follow only one yet inside a step` |
+| The `start` inside a step has no edge without an `x-label`, or more than one, as the blueprint's own can't either | `factory.yaml ship start: it needs exactly one edge without an x-label, for a card with none of the labels, and has 2` |
+| An `x-label` on the `start` inside a step isn't the name of a label | `factory.yaml ship start: the x-label of its edge to build must be the name of a label` |
 
 **hive takes two things that the spec doesn't.** The spec says that the blueprint's worker must not do anything inside a step. In hive it can do steps there, as `lead` does `build` above, since no other worker may change files. And the spec lets no two workers hold each other's steps in a circle. hive refuses that only where one of a worker's outer steps is inside another of its own, and not where `shipper` has an outer step of `checker` inside one step, and `checker` one of `shipper` inside another.
 
@@ -140,7 +140,7 @@ Every other key of the spec that hive doesn't read, such as `integrations` or `r
 
 ### An `x-` key that hive doesn't know
 
-The spec leaves keys that start with `x-` to each tool, so its schema lets any of them through. hive refuses one that it doesn't know in the four places where it reads [keys of its own](step-keys.md#every-key-that-hive-reads), and in two where it reads none: on a step with [steps inside it](#steps-inside-a-step), and on an edge of the `start` inside such a step. Otherwise a misspelt [`x-may`](step-keys.md#what-a-steps-agent-may-do), such as `x-mya: edit`, would leave its step at `change`, able to push, and nobody would be told. The problem names the key and those that hive reads there:
+The spec leaves keys that start with `x-` to each tool, so its schema lets any of them through. hive refuses one that it doesn't know in the five places where it reads [keys of its own](step-keys.md#every-key-that-hive-reads), and in one where it reads none: on a step with [steps inside it](#steps-inside-a-step). Otherwise a misspelt [`x-may`](step-keys.md#what-a-steps-agent-may-do), such as `x-mya: edit`, would leave its step at `change`, able to push, and nobody would be told. The problem names the key and those that hive reads there:
 
 | Where | Problem |
 | -- | -- |
@@ -149,7 +149,7 @@ The spec leaves keys that start with `x-` to each tool, so its schema lets any o
 | A gate | `factory.yaml plan: its gate approve-plan has x-lable, which hive doesn't know. On a gate, hive reads only x-label, and not in a routine` |
 | The top of `factory.yaml` | `factory.yaml: it has x-pull, which hive doesn't know. At the top, hive reads only x-pulls and x-uses, and only in a routine` |
 | A step with steps inside it | `factory.yaml ship: it has x-mya, which hive doesn't know. On a step with steps inside it, hive reads no key of its own` |
-| An edge of the `start` inside a step | `factory.yaml ship start: its edge to build has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads no key of its own` |
+| An edge of the `start` inside a step | `factory.yaml ship start: its edge to build has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads only x-label` |
 
 - **It holds for a factory and a routine alike,** and for one that is imported. The problem is the same in both, and says which keys are for only one of them, since hive doesn't always know which of the two it has when it makes this check. Where [an import is involved](#steps-inside-a-step), steps inside a step are refused before it. What follows from that is checked after it: [a routine](routines.md#what-a-routine-does-and-keeps) has refusals of its own for the keys that only a card's factory has a use for, and [a factory that cards go through](#what-hive-refuses-of-020) for those that only a routine has.
 - **A key that holds a mapping passes,** as in `x-warp: { team: ours }`, since that is the spec's form for another tool's settings. With any other value, also a list or `null`, it is refused.

@@ -7,7 +7,7 @@ import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { expanded, filesIn } from "../factory/expand.ts";
-import { SPEC, readFactory } from "../factory/factory.ts";
+import { SPEC, allOf, readFactory } from "../factory/factory.ts";
 import type { Factory } from "../factory/factory.ts";
 import { fetchAll } from "../factory/imports.ts";
 import { isMisnamed } from "../space/space.ts";
@@ -37,7 +37,8 @@ export function expandedText(folder: string): string {
 
 export function show(factory: Factory): string {
   const lines = [`${factory.name}, for ${factory.repos.join(", ") || "any repo"}`, `Starts at ${factory.first}`];
-  for (const { label, step } of factory.labelled) lines.push(`Starts at ${step}, for a card with the label ${label}`);
+  const forLabels = (labels: string[]) => `, for a card with the ${labels.length === 1 ? "label" : "labels"} ${allOf(labels)}`;
+  for (const { labels, step } of factory.labelled) lines.push(`Starts at ${step}${forLabels(labels)}`);
   for (const step of Object.values(factory.steps)) {
     const own = step.agent === factory.mainAgent ? "the main agent" : "a fresh session";
     lines.push("", `${step.name} (${step.agent}, ${own})`);
@@ -50,7 +51,10 @@ export function show(factory: Factory): string {
     if (step.services !== "none") lines.push(`  brings up services: ${typeof step.services === "string" ? step.services : step.services.join(", ")}`);
     if (step.keepServices) lines.push("  keeps its services up while its pull request is open");
     for (const gate of step.gates) lines.push(`  asks you: ${gate.prompt}${gate.when === undefined ? "" : ` When: ${gate.when}`}${gate.label === undefined ? "" : ` Only for a card with the label ${gate.label}`}`);
-    for (const { step: name, when } of step.next) lines.push(`  then ${name}${when === undefined ? "" : `: ${when}`}`);
+    for (const { step: name, labelled = [], when } of step.next) {
+      const end = when === undefined ? "" : `: ${when}`;
+      lines.push(...labelled.map((way) => `  then ${way.step}${forLabels(way.labels)}${end}`), `  then ${name}${end}`);
+    }
   }
   return lines.join("\n");
 }

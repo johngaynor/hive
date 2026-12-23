@@ -34,7 +34,7 @@ import { lockWatch, saveSeen } from "../../src/watch/file.ts";
 import { underWayThrough } from "../../src/space/edit.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { sharedDefault, sharedRoutine, strict } from "../factory/imports-shared.ts";
-import { nested } from "../factory/nested-shared.ts";
+import { BY_LABEL, nested } from "../factory/nested-shared.ts";
 import { PLAN_GATE, all, clonedRepo, commands, copyOfFactory, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, setEnv, spoilRecords } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { BROKEN, CAN, DO, HUNDRED, cardAt, ends, handoff, holding, printed, record, routineAt, worker } from "./herdr-shared.ts";
@@ -456,6 +456,21 @@ test("the panel has the steps inside a step of a card's factory by their own nam
   const [card] = cardsOf([checkout]).cards;
   assert.deepEqual([card!.steps, card!.at, card!.text], [["triage", "build", "check", "release"], 2, "stopped before check was done"]);
 });
+
+/** Each row is the labels that a card's run kept, and the steps that the panel has for it at triage, before a step whose start leads to fast by the label Flow/fast. */
+const AT_TRIAGE: [labels: string[] | undefined, steps: string[]][] = [
+  [["Flow/fast"], ["triage", "fast", "plan", "release"]],
+  [undefined, ["triage", "plan", "release"]],
+];
+for (const [labels, steps] of AT_TRIAGE) {
+  test(`the panel has a card at triage with ${labels?.join() ?? "no labels"} with ${steps.includes("fast") ? "" : "out "}the step inside a step that only a label leads to`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const { run } = cardAt(checkout, "A card", []);
+    saveRun({ ...run, factory: nested(copyOfFactory(t), BY_LABEL), ...(labels === undefined ? {} : { labels }) });
+    const [card] = cardsOf([checkout]).cards;
+    assert.deepEqual([card!.steps, card!.at], [steps, 0]);
+  });
+}
 
 const MODELS: [what: string, handoffs: Handoff[], model: string][] = [
   ["on a step with a model has that model", [], "fable"],

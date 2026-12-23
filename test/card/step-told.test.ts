@@ -78,6 +78,50 @@ test("the agent of a step inside a step chooses among the ways of the inner step
   assert.deepEqual(schema.properties.next.enum, ["release", "end", "build"]);
 });
 
+/** A blueprint whose step look is inside begin, which leads to ship. The start in ship goes by labels, and one of them leads to make, whose own start does too. */
+const DEEP = `blueprint:
+  worker: lead
+  start: { to: begin }
+  stages:
+    begin:
+      worker: tester
+      start: { to: look }
+      stages: { look: { worker: lead, prompt: Look., to: [{ stage: end, when: It holds. }] } }
+      to: [{ stage: ship, when: It is big. }, { stage: end, when: It is small. }]
+    ship:
+      worker: shipper
+      start: { to: [{ stage: make, when: Deep., x-label: Flow/deep }, { stage: quick, when: Fast., x-label: Flow/fast }, { stage: plan, when: Any other. }] }
+      stages:
+        make:
+          worker: checker
+          start: { to: [{ stage: rush, when: Fast., x-label: Flow/fast }, { stage: walk, when: Any other. }] }
+          stages: { rush: { worker: lead, prompt: Rush., to: end }, walk: { worker: lead, prompt: Walk., to: end } }
+          to: end
+        quick: { worker: lead, prompt: Do it., to: end }
+        plan: { worker: lead, prompt: Plan., to: end }
+      to: end
+`;
+/** Each row is the labels that a run kept, or undefined for one that began before hive kept them, and the step in ship that look leads to in it. */
+const INNER: [labels: string[] | undefined, step: string][] = [
+  [undefined, "plan"],
+  [["Bug"], "plan"],
+  [["Flow/fast"], "quick"],
+  [["Flow/deep"], "walk"],
+  [["Flow/fast", "Flow/deep"], "rush"],
+];
+for (const [labels, step] of INNER) {
+  test(`a run with ${labels?.join(" and ") ?? "no labels kept"} goes into a step with steps inside at ${step}, and its agent is told of no other way in`, async (t) => {
+    const its = readFactory(nested(copyOfFactory(t), DEEP));
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Seen.", next: step })]);
+    const { next } = await runStep(its, its.steps.look!, { ...newRun("Ship it", claude.folder), ...(labels === undefined ? {} : { labels }) });
+    assert.equal(next, step);
+    const { args, message } = claude.calls()[0]!;
+    assert.ok(message.includes(`it isn't used.\n  - ${step}: It holds. And: It is big.\n  - end: It holds. And: It is small.\n- **brief:**`), message);
+    const schema = JSON.parse(args.find((arg) => arg.startsWith("--json-schema="))!.slice("--json-schema=".length));
+    assert.deepEqual(schema.properties.next.enum, [step, "end"]);
+  });
+}
+
 test("the hand-off of any other agent than the main one has the commit that the worktree was at as it began", async (t) => {
   const { checkout } = clonedRepo(t);
   const before = git(checkout, "rev-parse", "HEAD");

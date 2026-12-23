@@ -4,8 +4,8 @@
 // asks how a card stands needs none of run.ts or step.ts.
 
 import { HiveError } from "../error.ts";
-import { END } from "../factory/factory.ts";
-import type { Factory, Gate, Step } from "../factory/factory.ts";
+import { END, stepFor } from "../factory/factory.ts";
+import type { Factory, Gate, Next, Step } from "../factory/factory.ts";
 import type { Note, Run, Slice } from "./run-types.ts";
 import type { IssueName } from "../trackers/tracker.ts";
 
@@ -45,6 +45,11 @@ export function position(factory: Factory, run: Run): { next: string; gate?: Gat
 /** The gates of `step` that ask in `run`: those with no label, and those whose label its card had as it began. */
 export function gatesOf({ gates }: Pick<Step, "gates">, { labels = [] }: Pick<Run, "labels">): Gate[] {
   return gates.filter(({ label }) => label === undefined || labels.includes(label));
+}
+
+/** Where a card can go from `step` in `run`, in order: each way to a step whose own start has labels leads where those that its card had as it began have it go. */
+export function nextOf({ next }: Pick<Step, "next">, { labels = [] }: Pick<Run, "labels">): Next[] {
+  return next.map((way) => ({ step: stepFor(way, labels), ...(way.when === undefined ? {} : { when: way.when }) }));
 }
 
 /** The step that the watch sends a card back to for what it saw on its pull request: the last that ran with the main agent and has `change`, so may push, or else the card's last step. */
