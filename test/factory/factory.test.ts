@@ -348,6 +348,21 @@ for (const [what, rule] of LINKS) {
   });
 }
 
+/** Each row is what the test-analysis routine is told under "Processors left idle", and the rule that says so. */
+const IDLE: [what: string, rule: RegExp][] = [
+  ["to take a run's use from the processor seconds that runs.txt gives it", /the average use over the whole run, which is the processor seconds that its line in `\.hive-runs\/runs\.txt` ends with over its seconds\b/],
+  ["to take the cost from the same processor seconds", /\bits seconds less those same processor seconds over half its processors\./],
+  ["never to take them from the samples", /\bNever take the processor seconds from the samples\b/],
+  ["that a run without them, or without its number of processors, lacks the facts, and to say so", /\bA run whose line has no processor seconds, or that has no `run-N-load\.txt` to give its number of processors, lacks the facts for this heading: say so\b/],
+];
+for (const [what, rule] of IDLE) {
+  test(`the test-analysis routine is told, of processors left idle, ${what}`, () => {
+    const { prompt } = readFactory(path.join(import.meta.dirname, "../../routines/test-analysis")).steps.analyse!;
+    const [, idle] = /\n### Processors left idle\n([^]*?)\n### /.exec(prompt) ?? assert.fail("the prompt has the heading");
+    assert.match(idle!, rule);
+  });
+}
+
 /** Each row is what the doc-promises routine is told of the promises on a factory that the repo only imports, who is told it, which is its agent or each of its subagents, and the rule that says so. */
 const IMPORTED: [what: string, who: "agent" | "subagent", rule: RegExp][] = [
   ["to count a promise as imported when no test shows any of it and the repo holds only an import of what does it", "subagent", /\n   - \*\*Imported:\*\* no test asserts any of it, it says what the steps, prompts or workers of a factory do, and this repo holds only an import of what does it: a file under that factory's `imports\/` whose `source` names another repo\./],

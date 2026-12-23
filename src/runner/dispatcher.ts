@@ -47,7 +47,7 @@ import { noteDispatched } from "../card/log.ts";
 import { plain } from "../plain.ts";
 import { openQueue } from "./queue.ts";
 import type { End, Queue } from "./queue.ts";
-import { AREAS, DISPATCHING, HOST, IS_SHARD, LIMIT, MOST_WAITING, OTHER_HIVE, OWN, PORT, PROTOCOL, SHARD, SHARDS, addressFile, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, ownAddress, ownName, shownName, textsFrom, tokenHere, workerKey, workerLine } from "./reach.ts";
+import { AREAS, DISPATCHING, HOST, IS_SHARD, LIMIT, LONGEST_LINE, MOST_WAITING, OTHER_HIVE, OWN, PORT, PROTOCOL, SHARD, SHARDS, addressFile, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, ownAddress, ownName, shownName, textsFrom, tokenHere, workerKey, workerLine } from "./reach.ts";
 import type { Line, Purged, State, WorkerState } from "./reach.ts";
 import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";
@@ -90,7 +90,7 @@ const NAME_TAKEN = "the dispatcher's own computer has this name, in its ~/.hive/
 /** Why a worker gets no runs that is held. */
 const HELD = "2 runs failed on it before any test started";
 
-/** Why a worker doesn't get a run again of which it sent a line that no worker sends. It has nothing of that line. */
+/** Why a worker doesn't get a run again of which it sent a line that no worker sends, such as one that is too long. It has nothing of that line. */
 const BAD_LINE = "sent a line that isn't valid";
 
 /** Of how many queues a run has to go back from a machine, since it failed there before any test, until the machine is held. HELD says it too. */
@@ -1053,10 +1053,10 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       let next = Number(query.get("from"));
       let isRefused = false;
       try {
-        for await (const { text } of textsFrom(request)) {
+        for await (const { text, isTooLong } of textsFrom(request, LONGEST_LINE)) {
           if (isRefused) continue; // To return would close the connection, maybe before the worker has its answer.
           if (!isOwn()) return; // The worker has been told, or knows.
-          const line = workerLine(text);
+          const line = isTooLong ? null : workerLine(text);
           if (line === null) {
             isRefused = true;
             const { id: process } = workers.get(worker)!;
