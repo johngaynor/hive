@@ -290,19 +290,32 @@ const UNUSABLE: [file: string, stderr: string][] = [
 ];
 
 for (const [file, stderr] of UNUSABLE) {
-  test(`hive rent up says why and launches nothing when ~/.hive/dispatcher/${file.replace(".new", "")} can't be ${file.endsWith(".new") ? "saved" : "read"}, with exit 1, leaves a price that it didn't set, and gives no tier`, async (t) => {
+  test(`hive rent up says why and launches nothing when ~/.hive/dispatcher/${file.replace(".new", "")} can't be ${file.endsWith(".new") ? "saved" : "read"}, with exit 1, leaves the price of another machine, and gives no tier`, async (t) => {
     await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [], waiting: [] })));
     const folder = path.join(process.env.HOME!, ".hive/dispatcher");
-    if (file !== "prices") writeFileSync(path.join(folder, "prices"), "0.5 ubuntu@rent-10001\n");
+    if (file !== "prices") writeFileSync(path.join(folder, "prices"), "0.5 ubuntu@rent-7\n");
     mkdirSync(path.join(folder, file));
     const launches = launchingAws(t, {});
     const ended = await rentUp();
     assert.deepEqual({ ...ended, stderr: ended.stderr.replaceAll(process.env.HOME!, "~") }, { status: 1, stdout: "", stderr });
     assert.deepEqual(launches(), []);
-    if (file !== "prices") assert.equal(kept("prices"), "0.5 ubuntu@rent-10001\n");
+    if (file !== "prices") assert.equal(kept("prices"), "0.5 ubuntu@rent-7\n");
     if (file !== "tiers") assert.ok(!kept("tiers"), "no tier is left");
   });
 }
+
+test("hive rent up doesn't say that a price may still be there when the prices can't be read any more as it sets the first one", async (t) => {
+  let asked = 0;
+  await fakeDispatcher(t, (to) => {
+    if (++asked === 2) mkdirSync(path.join(process.env.HOME!, ".hive/dispatcher/prices")); // It asks for the names first, then for the tier, then for the price.
+    to.writeHead(200).end(JSON.stringify({ workers: [], waiting: [] }));
+  });
+  const launches = launchingAws(t, {});
+  const ended = await rentUp();
+  assert.deepEqual({ ...ended, stderr: ended.stderr.replaceAll(process.env.HOME!, "~") }, { status: 1, stdout: "", stderr: `The prices of the rented machines can't be read from ~/.hive/dispatcher/prices: ${IS_FOLDER}` });
+  assert.deepEqual([launches(), asked], [[], 3]);
+  assert.equal(kept("tiers"), "", "the tier was set, and is taken away");
+});
 
 /** Each row is how aws fails to list the machines after a launch. */
 for (const [what, listing] of [["fails", "Unable to locate credentials"], ["never answers", "never"]] as const) {
@@ -323,6 +336,15 @@ for (const [what, listing] of [["fails", "Unable to locate credentials"], ["neve
 const names = (count: number) => Array.from({ length: count }, (_, i) => `rent-${i % 2 === 0 ? i + 1 : 48213 + i}`);
 const full = (count: number) => `hive rents 32 machines at most, and ${count} are rented now.\n`;
 const noCount = (count: string) => `hive rent up takes a whole number from 1 up, such as 2, and ${count} is none.\n`;
+
+test("hive rent up rents the 32nd machine, since a worker and a price of a machine that AWS doesn't list don't count", async (t) => {
+  await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [{ ...worker, name: "this Mac", isConnected: true }, { ...worker, name: "ubuntu@rent-50", isConnected: true }], waiting: [] })));
+  writeFileSync(path.join(process.env.HOME!, ".hive/dispatcher/prices"), "0.5 ubuntu@rent-60\n");
+  setEnv(t, "NODE_OPTIONS", drawing());
+  const launches = launchingAws(t, { rented: names(31) });
+  assert.deepEqual(await rentUp(), { status: 0, stdout: rented("rent-10001") + AT_OFF, stderr: "" });
+  assert.deepEqual(launches().map(({ args }) => args), [launch(ARM, "rent-10001")]);
+});
 
 /** Each row is the arguments, the stand-in for aws, which gives back the launches that were tried, what the command says, and the status and the workers that a dispatcher answers with, where one runs. */
 const REFUSED: [what: string, args: string[], aws: (t: TestContext) => () => unknown[], stderr: string, dispatcher?: [status: number, workers: object[]]][] = [

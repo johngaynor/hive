@@ -154,7 +154,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     },
   ],
   [
-    "a launch that AWS refuses is said once and tried again after 5 minutes under another name, with nothing kept for the first, while a machine that never connected is still given back",
+    "a launch that AWS refuses is said once for the same reason and tried again after 5 minutes under another name, with nothing kept for the first, while a machine that never connected is still given back",
     "low",
     async (scene) => {
       const { cloud, here, look, handsIn } = scene;
@@ -179,9 +179,13 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       assert.deepEqual([cloud.calls("run-instances"), said()], [2, 1]);
       assert.deepEqual((await standsHere())!.renting, { rented: 0, why: why("rent-10002", "def") });
       assert.deepEqual(kept(), ["", ""]);
+      const OTHER = "An error occurred (InvalidParameterValue) when calling the RunInstances operation: The key pair does not exist";
+      cloud.fails(OTHER, "run-instances");
+      await look(5 * MINUTE);
+      assert.deepEqual([cloud.calls("run-instances"), said(), here.said().split(OTHER).length - 1], [3, 1, 1], "another reason is said");
       cloud.fails(null, "run-instances");
       await look(5 * MINUTE);
-      assert.deepEqual(cloud.launched(), drawn(2, 3), "both runs have a machine on its way"); // The third name was drawn beside the second, and not tried.
+      assert.deepEqual(cloud.launched(), drawn(2, 5), "both runs have a machine on its way"); // Two names were drawn at each of the two tries before, and only the first of them tried.
     },
   ],
   [

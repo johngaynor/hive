@@ -214,8 +214,10 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
   const stuck = new Map<string, string>();
   /** What failed last, by what was tried, with when it may be tried again. `reason` is what tells whether it was said: `why`, or what reasonOf makes of it for a launch. */
   const failed = new Map<string, { why: string; reason: string; until: number }>();
-  /** The names whose machine couldn't be launched, or for which that can't be told, or whose machine is no longer there, while the level holds its machines, with when another may be rented in its place. `refused` is null for one that is no longer there. Otherwise it has why the machine couldn't be launched, or why that can't be told, and as `reason` what reasonOf makes of that. One whose time is over stays until another launch was tried in its place, so that it still counts as said. */
-  const again = new Map<string, { until: number; refused: { why: string; reason: string } | null }>();
+  /** The names whose machine couldn't be launched, or for which that can't be told, or whose machine is no longer there, while the level holds its machines, with when another may be rented in its place. `refused` is null for one that is no longer there. Otherwise it is why the machine couldn't be launched, or why that can't be told. One whose time is over stays until another launch was tried in its place. */
+  const again = new Map<string, { until: number; refused: string | null }>();
+  /** Each reason that was said for a launch that failed while the level holds its machines, as reasonOf has it. They are kept until no name is left in `again`, and not by name, since the launch in place of one that failed can fail for another reason. */
+  const saidReasons = new Set<string>();
   /** What was said of launch templates that aren't there while the level holds its machines. */
   const skipped = new Set<string>();
 
@@ -243,9 +245,10 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
   /** Whether no machine is to be rented yet in place of the one of that name. */
   const isLater = (name: string) => Date.now() < (again.get(name)?.until ?? 0);
 
-  /** Takes out so many of the names in whose place a machine may be rented by now, the first ones first. */
-  const takeOut = (count: number) => {
-    for (const name of [...again.keys()].filter((one) => !isLater(one)).slice(0, count)) again.delete(name);
+  /** Takes out the first of the names in whose place a machine may be rented by now, if there is one. */
+  const takeOutOne = () => {
+    const name = [...again.keys()].find((one) => !isLater(one));
+    if (name !== undefined) again.delete(name);
   };
 
   /** How rentUpTo rents at a level that holds its machines. */
@@ -258,10 +261,10 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       if (signal.aborted || !holding.goesOn()) return; // The launch was held back, or what came of it isn't said, since no other is tried in its place.
       const why = error instanceof Error ? error.message : String(error);
       const reason = reasonOf(why);
-      const isSaid = [...again.values()].some(({ refused }) => refused?.reason === reason);
-      takeOut(1);
-      again.set(name, { until: Date.now() + HOLD_AGAIN, refused: { why, reason } });
-      if (!isSaid) says(why);
+      takeOutOne();
+      again.set(name, { until: Date.now() + HOLD_AGAIN, refused: why });
+      if (!saidReasons.has(reason)) says(why);
+      saidReasons.add(reason);
     },
     onMissing: (line: string) => {
       if (!skipped.has(line)) says(line);
@@ -359,6 +362,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     else {
       failed.delete("hold");
       again.clear();
+      saidReasons.clear();
       skipped.clear();
     }
     if (levelAt(levels, Date.now()) === "off" && !mayHaveRented()) {
@@ -391,7 +395,8 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     const level = levelAt(levels, Date.now()); // It may have ended while AWS answered.
     const { holds, most } = LEVELS[level];
     for (const name of rented) again.delete(name);
-    if (rented.length >= most) takeOut(again.size); // None is missing any more, such as when the last ones were rented by hand.
+    if (rented.length >= most) again.clear(); // None is missing any more, such as when the last ones were rented by hand.
+    if (again.size === 0) saidReasons.clear();
     if (holds) for (const name of before) if (!rented.includes(name) && !leaving.has(name) && !again.has(name)) again.set(name, { until: Date.now() + HOLD_AGAIN, refused: null }); // Such as one that AWS took back, or that someone gave back by hand.
     const { rent, idle, silent } = decide(level, now, machines, Date.now(), used, awaitedAt);
     for (const name of idle) startGivingBack(name, false);
@@ -414,7 +419,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     const onLaunch = (name: string, isSure: boolean) => {
       launched.set(name, Date.now());
       rented.push(name);
-      if (isSure) takeOut(1); // For one that may not be there, onRefused does.
+      if (isSure) takeOutOne(); // For one that may not be there, onRefused does.
     };
     try {
       await rentUpTo(many, { says, onLaunch, stop: signal, ...(holds ? { holds: holding } : {}) });
@@ -447,7 +452,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       const names = known(now);
       const spare = now !== null && isInUse(now, names) ? sparesOf(levelAt(levels, Date.now()), now.workers, names.filter((name) => !leaving.has(name))).length : 0;
       const refused = [...again.values()].flatMap((one) => one.refused ?? [])[0];
-      return { rented: isListed ? rented.length : null, why: (failed.get("list") ?? failed.get("rent") ?? failed.get("hold") ?? refused)?.why ?? null, ...(spare === 0 ? {} : { spare }) };
+      return { rented: isListed ? rented.length : null, why: (failed.get("list") ?? failed.get("rent") ?? failed.get("hold"))?.why ?? refused ?? null, ...(spare === 0 ? {} : { spare }) };
     },
     stop: async () => {
       stopping.abort();

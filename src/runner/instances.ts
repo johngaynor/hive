@@ -80,9 +80,9 @@ interface GivingBack {
 
 /**
  * Gives the rented machine called `only` back, or every one for null, all at the same time. Each gets no new runs, and
- * its instance is terminated once it has no run. What hive keeps for its name goes once its worker has gone, so that
- * another machine can have the name. It throws a HiveError when no machine is called so, when aws can't say which there are,
- * and, once it is done with the others, for those that couldn't be given back.
+ * its instance is terminated once it has no run. What hive keeps for its name goes once its worker has gone. It
+ * throws a HiveError when no machine is called so, when aws can't say which there are, and, once it is done with the
+ * others, for those that couldn't be given back.
  */
 export async function giveBack(only: string | null, how: GivingBack): Promise<void> {
   let instances: Instance[];
@@ -602,7 +602,7 @@ async function launch(name: string, template: Template, limit: number, stop?: Ab
   await aws(["ec2", "run-instances", "--launch-template", `LaunchTemplateName=${template.name}`, "--tag-specifications", tags], limit, stop);
 }
 
-/** Waits until AWS lists each of those machines, or for `listed` at most, or until `stop`. It may do so only some time after a launch, and the next hive that rents would give their names again before that. */
+/** Waits until AWS lists each of those machines, or for `listed` at most, or until `stop`. It may do so only some time after a launch, and before that the next hive that rents wouldn't count them, so that there could be more than MOST. */
 async function untilListed(names: Set<string>, { listed, look }: typeof WAITS, stop?: AbortSignal): Promise<void> {
   const left = new Set(names);
   const end = Date.now() + listed;

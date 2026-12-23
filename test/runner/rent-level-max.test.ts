@@ -110,9 +110,45 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       await setLevel("max", "2h");
       await look();
       for (const name of ["rent-1", "rent-2"]) cloud.add(name);
+      for (const ms of [LOOK, MINUTE]) { // Before the minute of the refused ones is over, and after it.
+        await look(ms);
+        assert.deepEqual(sorted(cloud.launched()), ALL.filter((name) => !refused.includes(name)));
+        assert.deepEqual((await standsHere())!.renting, { rented: 32, why: null });
+      }
+    },
+  ],
+  [
+    "at max, when AWS refuses machines for two reasons in turn, each is said once",
+    "off",
+    async ({ cloud, here, look }) => {
+      const OTHER = refusal("InvalidParameterValue", "The key pair does not exist");
+      const said = () => [NOT_ALLOWED, OTHER].map((why) => here.said().split(why).length - 1);
+      for (const [name, why] of [["rent-10005", NOT_ALLOWED], ["rent-10033", OTHER], ["rent-10034", NOT_ALLOWED]] as const) cloud.refuses(name, why);
+      await setLevel("max", "2h");
+      await look();
+      assert.deepEqual([cloud.launched().length, said()], [31, [1, 0]]);
+      await look(); // It sees that AWS lists the others.
+      cloud.takesBack("rent-10001");
+      await look(); // It notices that one, whose minute ends 30 seconds after that of rent-10005.
+      await look(30 * SECOND);
+      assert.deepEqual([cloud.tries().slice(32), said()], [[`${ARM} rent-10033`], [1, 1]]);
+      await look(30 * SECOND);
+      assert.deepEqual([cloud.tries().slice(33), said()], [[`${ARM} rent-10034`], [1, 1]]);
+    },
+  ],
+  [
+    "at max, a launch that hive can't tell about takes the place of one refused machine, and why the other was refused is still given",
+    "off",
+    async ({ cloud, here, look }) => {
+      for (const name of ["rent-10005", "rent-10007"]) cloud.refuses(name, NOT_ALLOWED);
+      cloud.garbles("rent-10033");
+      await setLevel("max", "2h");
+      await look();
+      cloud.add("rent-1"); // So that only one is tried again.
       await look(MINUTE);
-      assert.deepEqual(sorted(cloud.launched()), ALL.filter((name) => !refused.includes(name)));
-      assert.deepEqual((await standsHere())!.renting, { rented: 32, why: null });
+      assert.deepEqual(cloud.tries().slice(32), [`${ARM} rent-10033`]);
+      assert.ok(here.said().includes("hive can't tell whether rent-10033 was launched from hive-rent-arm64."), here.said());
+      assert.match((await standsHere())!.renting!.why!, /^No machine was rented as rent-1000[57]\. /);
     },
   ],
   [
