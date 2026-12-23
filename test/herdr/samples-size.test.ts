@@ -29,7 +29,7 @@ const { GROUPS } = await import("../../herdr/mods/hive/samples.js");
 for (const [name, draw] of Object.entries(GROUPS) as [string, (t: object, sections: object) => unknown[]][]) {
   test(`the check of the samples' group ${name} draws at most ${LIMIT} builder calls`, (t) => {
     newWorld();
-    const sections = { agents: new AgentsSection(context()), issues: new IssuesSection(context()), settings: new Settings(context()), spaceTab: new SpaceView(context()) };
+    const sections = { agents: new AgentsSection(context()), issues: new IssuesSection(context()), settings: new Settings(context()), spaceView: new SpaceView(context()) };
     newWorld(); // What the sections made in main.js's init isn't drawn by the check's render.
     draw(THEME, sections);
     const { calls, elements } = world;

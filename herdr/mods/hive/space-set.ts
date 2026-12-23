@@ -1,7 +1,7 @@
 // Changes what the hive.yaml of a space names, or with look only says what that
 // would change and writes nothing, and prints the change as JSON, as hive space
-// factory --json does. The Space tab runs it, so that hive's own code makes each
-// check and writes the file, and the tab works out nothing about hive.yaml.
+// factory --json does. The tile Space of V3's view Settings runs it, so that
+// hive's own code makes each check and writes the file, and the tile works out nothing about hive.yaml.
 //
 // It is given look or apply, and then what to change: factory, the space's name and
 // the factory, as in look factory acme hive:docs, or design, the space's name, the

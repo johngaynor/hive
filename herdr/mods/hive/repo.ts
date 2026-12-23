@@ -4,8 +4,8 @@
 // It makes the change only with --apply at the end, and without it only looks at
 // what that would change. It prints the change as JSON, or { refused } with why
 // when hive refuses it or can't take what it was given. On any other error, it
-// prints that on stderr and ends with 1. The Space tab runs this, so that hive's
-// own code makes or removes the link. It has no way to put one repo in place of all
+// prints that on stderr and ends with 1. The tile Space of V3's view Settings
+// runs this, so that hive's own code makes or removes the link. It has no way to put one repo in place of all
 // of them, or to take all of them out: it refuses --remove with no name itself,
 // since changeRepo then takes every link out.
 //
