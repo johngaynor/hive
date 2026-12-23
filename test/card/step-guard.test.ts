@@ -14,7 +14,7 @@ import { git } from "../../src/git/git.ts";
 import { KEY, answered, clonedRepo, commands, fakeClaude, inSpace, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";
 import { CARD, SECRETS, allows, factory, rulesIn, settingsIn, toldAsAllowed } from "./step-shared.ts";
 
-/** What no command in the sandbox may read: the keys and sign-ins of hive, ssh, gh, git, npm, Docker, Kubernetes, AWS, Google Cloud, Azure and Claude Code, and Claude Code's and the shell's history. */
+/** What no command in the sandbox may read: the keys and sign-ins of hive, ssh, gh, git, npm, Docker, Kubernetes, AWS, Google Cloud, Azure, Okta, Vault, Terraform, GnuPG, PostgreSQL, PyPI and Claude Code, and Claude Code's and the shell's history. */
 const HIDDEN = [
   "~/.hive",
   "~/.ssh",
@@ -28,7 +28,15 @@ const HIDDEN = [
   "~/.aws",
   "~/.config/gcloud",
   "~/.azure",
+  "~/.okta",
+  "~/.vault-token",
+  "~/.terraform.d",
+  "~/.terraformrc",
+  "~/.gnupg",
+  "~/.pgpass",
+  "~/.pypirc",
   "~/.claude.json",
+  "~/.claude/.credentials.json*",
   "~/.claude/history.jsonl",
   "~/.claude/projects",
   "~/.zsh_history",
@@ -706,6 +714,25 @@ const OTHER_REPO = [
   "gh pr list --search 'repo:other/repo'",
   "gh pr list -S 'is:open REPO:other/repo'",
   "gh issue list --search 'repo:other/repo'",
+  "gh pr list --search org:other-owner",
+  "gh issue list --search 'user:other-owner'",
+  "gh pr list -S 'is:open owner:other-owner'",
+  "gh pr list --search='is:open ORG:other-owner'",
+  "gh issue list --search 'is:open -user:other-owner'",
+  // A `)` that closes the bracket that gh puts around the search.
+  "gh pr list --search 'x ) OR ( is:open'",
+  "gh issue list --search 'x ) OR ( is:open'",
+  // The same after a `(` that is only text in quotes, also where a `\"` ends the quotes or doesn't.
+  `gh pr list --search '"(" ) OR ( is:open'`,
+  `gh pr list --search '"\\"(" ) OR ( is:open'`,
+  `gh pr list --search '"\\" "(" ) OR ( is:open'`,
+  // The same where it can't be told what is in quotes, or whether a `(` counts: a `\` outside quotes, a quote that never closes, and one inside a word.
+  `gh pr list --search '\\" "(" ) OR ( is:open'`,
+  "gh pr list --search '\\( ) OR ( is:open'",
+  `gh issue list --search '"( ) OR ( is:open'`,
+  `gh pr list --search 'x"y "(" z" ) OR ( is:open'`,
+  // One whose brackets are all in quotes, which counts as if the quotes weren't there too.
+  `gh pr list --search '" ) OR ( is:open "'`,
 ];
 
 /** The redirections that write to a file, those of bash first and then those that only zsh has. */
@@ -732,6 +759,11 @@ const GUARDED: [command: string, says: string][] = [
   [`gh pr list --head ${CARD} --json url --jq '.[0].url'`, "nothing"],
   ["gh pr list --search 'is:open timer'", "nothing"],
   ["gh issue list --search 'label:bug'", "nothing"],
+  [`gh pr list --search '(is:open OR is:closed) "fix (a)"'`, "nothing"],
+  [`gh issue list --search '(label:"a (b)" OR -"c d") e'`, "nothing"],
+  ["gh pr create --title x --body y --editor", "refused"],
+  ["gh pr create --title x --body y -e", "refused"],
+  ["gh pr edit 1 --editor", "refused"],
   ["gh pr create --title 'Refuse repo:other/repo' --body 'A search with repo:other/repo is refused'", "nothing"],
   ["gh pr checks", "nothing"],
   ["gh pr create --body-file -", "nothing"],
@@ -1233,6 +1265,86 @@ const GUARDED: [command: string, says: string][] = [
   ["! git fetch origin", "refused"],
   ["! hive test", "refused"],
   ["! gh pr view 1", "refused"],
+  // The files that git ls-files, git config and git hash-object read.
+  ["git ls-files --others -X ../outside.txt", "refused"],
+  ["git ls-files --others -X../outside.txt", "refused"],
+  ["git ls-files -oX ../outside.txt", "refused"],
+  ["git ls-files --others --exclude-from ../outside.txt", "refused"],
+  ["git ls-files --others --exclude-from=../outside.txt", "refused"],
+  ["git ls-files --others --exclude-f=../outside.txt", "refused"],
+  ["git ls-files --others --exclude-per-directory ../outside.txt", "refused"],
+  ["git ls-files --others --exclude-per-directory=../outside.txt", "refused"],
+  ["git ls-files --others --exclude-p=../outside.txt", "refused"],
+  ["git ls-files --others -X outside-link", "refused"],
+  ["git ls-files --others --exclude-per-directory=outside-link", "refused"],
+  ["cd .. && git ls-files --others -X outside.txt", "refused"],
+  ["git config -f ../outside.txt --list", "refused"],
+  ["git config -f../outside.txt --list", "refused"],
+  ["git config -lf ../outside.txt", "refused"],
+  ["git config --file ../outside.txt --list", "refused"],
+  ["git config --file=../outside.txt --list", "refused"],
+  ["git config --fil=../outside.txt --list", "refused"],
+  ["git config list --file ../outside.txt", "refused"],
+  ["git config -f outside-link --list", "refused"],
+  ["cd .. && git config -f outside.txt --list", "refused"],
+  ["git hash-object ../outside.txt", "refused"],
+  ["git hash-object -w ../outside.txt", "refused"],
+  ["git hash-object -t blob ../outside.txt", "refused"],
+  ["git hash-object README.md ../outside.txt", "refused"],
+  ["git hash-object -- ../outside.txt", "refused"],
+  ["git hash-object outside-link", "refused"],
+  ["git hash-object -- -link", "refused"],
+  ["git hash-object --end-of-options -link", "refused"],
+  // Only the first `--` ends the options, and one after it, or after `--end-of-options`, is a path.
+  ["git hash-object -w -- --", "refused"],
+  ["git hash-object --end-of-options --", "refused"],
+  ["cd .. && git hash-object -- --", "refused"],
+  // Braces in quotes, in the name of a file that is judged.
+  ["git hash-object 'src/{a,b}.ts'", "refused"],
+  ["git config -f 'x{a,b}' --list", "refused"],
+  ["git ls-files -o -X 'x{a,b}'", "refused"],
+  ["cd .. && git hash-object outside.txt", "refused"],
+  ["git hash-object --stdin-paths <<'EOF'\nREADME.md\nEOF", "refused"],
+  ["git hash-object --stdin-p <<'EOF'\nREADME.md\nEOF", "refused"],
+  // A `-`, which these two take as the name of a file, here a link to one outside.
+  ["git ls-files --others -X -", "refused"],
+  ["git hash-object -", "refused"],
+  // An option that is the value of the one before it, so that the word after it is an option too.
+  ["git ls-files --with-tree -X -X ../outside.txt", "refused"],
+  ["git ls-files --with-tree -x -X../outside.txt", "refused"],
+  ["git ls-files --exclude-from --exclude -X../outside.txt", "refused"],
+  ["git config --default -f -f ../outside.txt", "refused"],
+  ["git hash-object --path -t ../outside.txt", "refused"],
+  // Words that the shell could make an option or another path of.
+  ["git ls-files $X", "refused"],
+  ['git ls-files -x "$X"', "refused"],
+  ['git ls-files "$@"', "refused"],
+  ["git ls-files *.ts", "refused"],
+  ["git ls-files src/{a,b}.ts", "refused"],
+  ["git ls-files -- src/{a,b}.ts", "refused"],
+  ["git config --get $X", "refused"],
+  ["git hash-object src/*.ts", "refused"],
+  ['git hash-object ./"$X"', "refused"],
+  ["git ls-files --others -X patterns.txt", "nothing"],
+  ["git ls-files --others --exclude-from=patterns.txt", "nothing"],
+  ["git ls-files --others --exclude-per-directory=.gitignore", "nothing"],
+  ["git ls-files --others --exclude-standard", "nothing"],
+  ["git ls-files --exclude='*.log'", "nothing"],
+  ["git ls-files --exclude '*.log'", "nothing"],
+  ["git ls-files -x '*.log'", "nothing"],
+  ["git ls-files -x'*.Xlog'", "nothing"],
+  ['git ls-files -x"$X"', "nothing"],
+  ["git ls-files '*.ts'", "nothing"],
+  ["git ls-files src/*.ts", "nothing"],
+  ["git config -f .gitmodules --list", "nothing"],
+  ["git config --file=.gitmodules --list", "nothing"],
+  ["git config -f - --list <<'EOF'\n[a]\nb = c\nEOF", "nothing"],
+  ["git config --get user.name", "nothing"],
+  ["git hash-object README.md", "nothing"],
+  ["git hash-object -t blob README.md", "nothing"],
+  ["git hash-object -- README.md", "nothing"],
+  ["git hash-object --end-of-options README.md", "nothing"],
+  ["git hash-object --stdin <<'EOF'\nfoo\nEOF", "nothing"],
   // The quoted forms that a refusal advises.
   ['git blame -L"$A,$B" README.md', "nothing"],
   ['git blame ./"$X"', "nothing"],
@@ -1780,6 +1892,9 @@ const GUARDED: [command: string, says: string][] = [
   ["git log -O =hive", "refused"],
   ["git blame --contents =hive README.md", "refused"],
   ["git grep -f =hive", "refused"],
+  ["git ls-files -o -X =hive", "refused"],
+  ["git config --list -f =hive", "refused"],
+  ["git hash-object =hive", "refused"],
   ["=git push origin main", "refused"],
   ["=\"git\" push origin main", "refused"],
   ["=git log --output=x", "refused"],
@@ -1930,6 +2045,21 @@ const GUARDED: [command: string, says: string][] = [
   ["git diff HEAD@{1}..HEAD@{2}", "nothing"],
 ];
 
+/** Each row is a command that is refused, and one that its refusal advises in its place, which the guard takes. */
+const ADVISED: [command: string, instead: string][] = [
+  ["git ls-files -o -X ../outside.txt", "git ls-files -o -X patterns.txt"],
+  ["git ls-files -o --exclude-from=../outside.txt", "git ls-files -o -x'*.log'"],
+  ["git ls-files -o --exclude-per-directory=../outside.txt", "git ls-files -o -x'*.log'"],
+  ["git hash-object ../outside.txt", "git hash-object src/a.ts"],
+  ['git hash-object "$X"', "git hash-object src/a.ts"],
+  ["git hash-object $X", "git hash-object src/a.ts"],
+  ["git hash-object *.ts", "git hash-object src/a.ts"],
+  ["git hash-object 'src/{a,b}.ts'", "git hash-object src/a.ts"],
+  ["git hash-object --path=$X README.md", 'git hash-object --path="$FILE" src/a.ts'],
+  ['git config --get "$X"', 'git config --get user."$KEY"'],
+  ["git config --get *", 'git config --get user."$KEY"'],
+];
+
 /** Commands that run only in the card's own folder, with the git folders that the session began with. */
 const PLACED = ["git fetch origin", "gh pr view 1", "hive test", "hive test watch", "hive test --changed"];
 
@@ -1937,7 +2067,7 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   const { args, folder, checkout } = await cardSession(t);
   const outsideFile = path.join(path.dirname(folder), "outside.txt");
   writeFileSync(outsideFile, "A secret\n");
-  symlinkSync(outsideFile, path.join(folder, "outside-link")); // A link in the folder to a file outside it.
+  for (const name of ["outside-link", "-link", "-", "--"]) symlinkSync(outsideFile, path.join(folder, name)); // Links in the folder to a file outside it, three of them with a name that could be taken for an option, for stdin or for the end of the options.
   // A few at a time, since each has its 30 seconds from when it starts: started all at once, the last ones would spend them waiting for the others.
   const said: [string, string][] = [];
   let next = 0;
@@ -1950,7 +2080,13 @@ test("only the safe forms of the commands that run outside the sandbox are taken
     }),
   );
   const wrong = said.flatMap(([command, says], at) => (says === GUARDED[at]![1] ? [] : [`${command!.slice(0, 100)} is ${says}`]));
-  assert.equal(wrong.join("\n"), "", "each command is taken or refused as its row says");
+  for (const [command, instead] of ADVISED) {
+    const why = await guardWhy(args, folder, { command });
+    // Neither a `-` for stdin as git grep takes it, nor a path that starts with `./`, is of use in any of these.
+    if (!why.includes(`\`${instead}\``) || /git grep|\.\//.test(why)) wrong.push(`${command} is refused with other advice: ${why}`);
+    if ((await guardSays(args, folder, { command: instead })) !== "nothing") wrong.push(`${instead} is advised, and refused`);
+  }
+  assert.equal(wrong.join("\n"), "", "each command is taken or refused as its row says, and a refusal advises what is taken");
   assert.match(await guardWhy(args, folder, { command: "env ksh -c 'ls > x'" }), /how ksh reads .* Run the command in bash/, "a refusal names the shell, and says what to use instead");
   const wrappedGh = await guardWhy(args, folder, { command: "timeout 5 gh pr merge 5" });
   assert.match(wrappedGh, /^Run this /, "gh behind a wrapper is refused as a command to run on its own");
@@ -1964,7 +2100,8 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   assert.ok((await guardWhy(args, folder, { command: "hive test watch/*" })).includes(`: ${TEST_FORM}; `), "a name with a * is refused with the forms that are taken");
   for (const command of OTHER_REPO) assert.match(await guardWhy(args, folder, { command }), /could pick another repo/, `${command} is refused with why`);
   assert.match(await guardWhy(args, folder, { command: "git commit -F ../outside.txt" }), /`-m/, "a refusal says what to use instead");
-  for (const command of ["git blame --contents ../outside.txt README.md", "git grep -f ../outside.txt"]) assert.match(await guardWhy(args, folder, { command }), /only a file in the card's folder/, `${command} is refused with which files git may read`);
+  assert.match(await guardWhy(args, folder, { command: "git hash-object --stdin-paths" }), /name them as words, as in `git hash-object src\/a\.ts`/, "and so does that of --stdin-paths");
+  for (const command of ["git blame --contents ../outside.txt README.md", "git grep -f ../outside.txt", "git hash-object ../outside.txt"]) assert.match(await guardWhy(args, folder, { command }), /only a file in the card's folder/, `${command} is refused with which files git may read`);
   for (const command of ["! git fetch origin", "! hive test", "! gh pr view 1", 'until git grep -q -e "$X"; do git status; done']) assert.match(await guardWhy(args, folder, { command }), /^Run this on its own/, `${command} is refused as a command to run on its own`);
   for (const command of ['git grep -n"$X"', "git blame -L $A,$B README.md", 'git blame -L "$A,$B" README.md', 'git grep "$X"']) assert.match(await guardWhy(args, folder, { command }), /Write each option of git out.*`git blame -L"\$FROM,\$TO"`/, `${command} is refused with how to write it`);
   for (const command of ['echo "$\\\nx"', `sh -c 'git log; echo "$\\\nx"'`]) assert.match(await guardWhy(args, folder, { command }), /Write what follows the `\$` on the same line/, `${command} is refused with how to write its lines`);
@@ -1983,6 +2120,11 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   const below = path.join(folder, "below");
   mkdirSync(below);
   assert.match(await guardWhy(args, below, { command: "hive test" }), /^hive test runs only in the card's own folder, not in one below it, /);
+  // git ls-files takes these paths from the top of the worktree, wherever it runs, so there they lead outside it.
+  for (const option of ["-X ", "--exclude-per-directory="]) assert.equal(await guardSays(args, below, { command: `git ls-files --others ${option}../outside.txt` }), "refused", `${option} is judged from the top of the worktree too`);
+  symlinkSync(outsideFile, path.join(below, "link"));
+  assert.equal(await guardSays(args, below, { command: "git ls-files --others -X link" }), "refused", "and from the folder that it runs in");
+  assert.equal(await guardSays(args, below, { command: "git hash-object ../README.md" }), "nothing", "a path of git hash-object is judged from the folder that it runs in");
   const dotGit = path.join(folder, ".git");
   const own = readFileSync(dotGit, "utf8");
   writeFileSync(dotGit, `gitdir: ${path.join(checkout, ".git")}\n`); // As an agent could, to have git run the hooks and settings of another git folder.

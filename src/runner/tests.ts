@@ -21,6 +21,7 @@ import { countUse } from "./compute.ts";
 import type { Use } from "./compute.ts";
 import { HiveError, saidBy } from "../error.ts";
 import { factoryFor } from "../card/run-factory.ts";
+import { escapeReader } from "./escapes.ts";
 import { failedPart, forAgent } from "./failed.ts";
 import { noteInUse } from "./in-use.ts";
 import { hidden } from "../agent/hidden.ts";
@@ -479,6 +480,13 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
     return written;
   };
   let printed = shown();
+  /** What the tests write to stderr comes by itself, with no marks in it. Gives back false when whoever reads it is slower than the tests. */
+  const errors = escapeReader();
+  const printError = (text: string) => {
+    if (output.file === undefined) return process.stderr.write(text, "latin1");
+    writeSync(output.file, text, null, "latin1");
+    return true;
+  };
   let began = since;
   let code = null as number | null; // Or TypeScript takes it for null for good, as it doesn't see that follow sets it.
   const tested = (code: number) => ({ code, stopped: signal.aborted, on, waited: Math.floor((began - since) / 1000), seconds: Math.round((Date.now() - began) / 1000), cpu, tests, report, failed: counts.failed, overdue }); // Not counted in the checkout's own report, which other runs of a routine share.
@@ -509,6 +517,7 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
     } else if ("back" in line) {
       printed.end();
       await finished(printed, { signal });
+      printError(errors.rest());
       output.startAnew();
       printed = shown();
       [cpu, tests, report, loaded, timed] = [undefined, 0, "", undefined, undefined]; // Of the run that was lost.
@@ -521,9 +530,8 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
     } else if ("out" in line) {
       if (!printed.write(Buffer.from(line.out, "base64"))) await once(printed, "drain", { signal });
     } else if ("err" in line) {
-      const said = Buffer.from(line.err, "base64");
-      if (output.file !== undefined) writeSync(output.file, said);
-      else if (!process.stderr.write(said)) await once(process.stderr, "drain", { signal });
+      const said = errors.read(Buffer.from(line.err, "base64").toString("latin1"));
+      if (!printError(said)) await once(process.stderr, "drain", { signal });
     } else if ("failed" in line) throw new HiveError(out !== undefined && shard === undefined && line.why ? line.why.join("\n") : line.failed); // The file of a routine's run that has no result isn't kept, so no one sees there what its workers said.
     else if ("code" in line) [code, overdue] = [line.code, line.overdue === true];
   };
@@ -586,6 +594,7 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
     for (const name of STOPS) process.off(name, onStop);
     shard?.joint.stop.removeEventListener("abort", onStop);
     printed.end();
+    printError(errors.rest());
     if (!signal.aborted || output.file !== undefined) await finished(printed); // A file holds nothing up, as whoever reads the output may, and is closed after this.
   }
   if (code === NOT_RUN) throw new HiveError("The tests couldn't be run."); // Why is printed already.
@@ -817,7 +826,7 @@ function localTime(date: Date): string {
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}-${two(date.getMinutes())}-${two(date.getSeconds())}`;
 }
 
-/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. They aren't told whether an agent runs them, or hive's own would run as if each were an agent's. Nor do they get a TEST_SHARD, since this is a run of all of them. They get none of hive's keys, since they could print them, nor the hooks folder that hive sets for an agent's git, since they may make repos with hooks of their own. On a Mac, they run in hive's sandbox, as sandboxed says. `env` has more variables for them, which can't take the place of hive's own. With `load`, overdue.sh notes the load of the run in a file of git's folder that the tests can't write, as all of hive's there start alike, and `load` is told what it says once the run has ended by itself. It notes there when each test file ran too, and `filesRan` is told that. */
+/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. They aren't told whether an agent runs them, or hive's own would run as if each were an agent's. Nor do they get a TEST_SHARD, since this is a run of all of them. They get none of hive's keys, since they could print them, nor the tokens for GitHub and Claude, since what they run would use the human's accounts with them, though this process keeps both in its own environment, where a test that means harm may read them, nor the hooks folder that hive sets for an agent's git, since they may make repos with hooks of their own. On a Mac, they run in hive's sandbox, as sandboxed says. `env` has more variables for them, which can't take the place of hive's own. With `load`, overdue.sh notes the load of the run in a file of git's folder that the tests can't write, as all of hive's there start alike, and `load` is told what it says once the run has ended by itself. It notes there when each test file ran too, and `filesRan` is told that. */
 async function testInto(folder: string, out: number | "inherit", areas: string[], env: Record<string, string>, load?: (lines: string) => void, filesRan?: (lines: string) => void): Promise<Tested> {
   const { shell, script, done } = sandboxed(folder);
   const loadFile = load === undefined ? undefined : fileOf(folder, `hive-routine-load-${process.pid}.txt`);
@@ -826,7 +835,7 @@ async function testInto(folder: string, out: number | "inherit", areas: string[]
     const report = testsReport(folder);
     if (loadFile !== undefined) rmSync(loadFile, { force: true }); // A hive that was killed may have left it.
     const watch = await watchRun(report, out, loadFile);
-    const tests = spawn(shell, ["-c", script, "hive", ...areas], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: { ...withoutHooksEntry(keylessEnv()), ...env, HIVE_FOR_AGENT: undefined, TEST_SHARD: undefined, HIVE_TESTS_REPORT: report } });
+    const tests = spawn(shell, ["-c", script, "hive", ...areas], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: { ...withoutHooksEntry(keylessEnv()), ...env, GH_TOKEN: undefined, GITHUB_TOKEN: undefined, CLAUDE_CODE_OAUTH_TOKEN: undefined, ANTHROPIC_AUTH_TOKEN: undefined, HIVE_FOR_AGENT: undefined, TEST_SHARD: undefined, HIVE_TESTS_REPORT: report } });
     watch.begin(tests);
     let times = "";
     tests.stdio[3]!.on("data", (chunk: Buffer) => (times += chunk));
@@ -983,7 +992,7 @@ function inLine(ahead: number): string {
   return `waiting to run the tests, ${ahead === 0 ? "next" : nth(ahead + 1)} in line`;
 }
 
-/** Shows what tests print elsewhere, as it comes, or puts it in the file of `to`, and takes out the marks. */
+/** Shows what tests print elsewhere, as it comes, or puts it in the file of `to`, and takes out the marks, and then each sequence that starts with an escape character, but for colours. */
 function show(output: Readable, marks: Marks, to: Output): void {
   const print = (text: string) => {
     if (to.file === undefined) return process.stdout.write(text, "latin1");
@@ -998,12 +1007,13 @@ function show(output: Readable, marks: Marks, to: Output): void {
     }
   };
   const { read, rest } = markReader({ ...marks, count });
+  const escapes = escapeReader();
   output.on("data", (chunk: Buffer) => {
-    if (print(read(chunk))) return;
+    if (print(escapes.read(read(chunk)))) return;
     output.pause(); // Whoever reads this is slower than the tests.
     process.stdout.once("drain", () => output.resume());
   });
-  output.on("end", () => print(rest())); // It was the tests' own after all.
+  output.on("end", () => print(escapes.read(rest()) + escapes.rest())); // It was the tests' own after all.
   output.resume();
 }
 

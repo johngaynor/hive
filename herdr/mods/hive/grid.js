@@ -20,10 +20,10 @@ export const ink = (t, level) => ({ normal: t.foreground, warning: t.blocked, cr
 const faded = (level) => (level === "off" ? 0.5 : 1);
 
 /** One machine, as high as it is wide. */
-export function square(t, cell, at, side) {
+export function square(t, cell, side) {
   // The newest bar is the last, so only as many as fit are kept.
   const fits = Math.max(1, Math.floor((side - 2 * PAD - 2 + 1) / (BAR + 1)));
-  return v_flex().id(`machine-${at}`).flex_none().w(side).h(side).p(PAD).gap(6).overflow_hidden().rounded(6).border_1().border_color(t.border).tooltip(cell.tip)
+  return v_flex().id("machine-0").flex_none().w(side).h(side).p(PAD).gap(6).overflow_hidden().rounded(6).border_1().border_color(t.border).tooltip(cell.tip)
     .child(h_flex().flex_none().gap(6).items_center()
       .child(light(t, { state: cell.light }))
       .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(cell.name))

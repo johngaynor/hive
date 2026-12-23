@@ -66,22 +66,22 @@ for (const [what, state] of [["", "idle"], [", also while it is switched off for
     const history = [reading(10, 30), reading(55, 45), reading(92, 60)];
     const [cell] = cellsOf([row("this Mac", state!)], { "this Mac": gauge(history) }, 0, null, NOW);
     assert.deepEqual(
-      [cell!.cpu, cell!.cpuLevel, cell!.memory, cell!.memoryShare, cell!.memoryLevel, cell!.bars, cell!.unreachable, cell!.light],
-      ["92%", "critical", "60%", 60, "normal", [{ percent: 10, level: "normal" }, { percent: 55, level: "normal" }, { percent: 92, level: "critical" }], false, "idle"],
+      [cell!.cpu, cell!.cpuLevel, cell!.memory, cell!.memoryShare, cell!.memoryLevel, cell!.bars, cell!.light],
+      ["92%", "critical", "60%", 60, "normal", [{ percent: 10, level: "normal" }, { percent: 55, level: "normal" }, { percent: 92, level: "critical" }], "idle"],
     );
   });
 }
 
 test("a machine that is reachable but gave no reading has dashes, and keeps its chart", () => {
   const [cell] = cellsOf([row("mini", "idle")], { mini: gauge([reading(10), reading(80)], null) }, 0, null, NOW);
-  assert.deepEqual([cell!.cpu, cell!.memory, cell!.memoryLevel, cell!.bars.map(({ percent }) => percent), cell!.unreachable], ["–", "–", "off", [10, 80], false]);
+  assert.deepEqual([cell!.cpu, cell!.memory, cell!.memoryLevel, cell!.bars.map(({ percent }) => percent)], ["–", "–", "off", [10, 80]]);
 });
 
 test("a machine that can't be reached keeps its last readings, greyed, with a dash for its processors", () => {
   const [cell] = cellsOf([row("mini", "unreachable")], { mini: gauge([reading(10, 30), reading(95, 88)], null) }, 0, null, NOW);
   assert.deepEqual(
-    [cell!.cpu, cell!.cpuLevel, cell!.memory, cell!.memoryLevel, cell!.bars, cell!.light, cell!.unreachable],
-    ["–", "off", "88%", "off", [{ percent: 10, level: "off" }, { percent: 95, level: "off" }], "unreachable", true],
+    [cell!.cpu, cell!.cpuLevel, cell!.memory, cell!.memoryLevel, cell!.bars, cell!.light],
+    ["–", "off", "88%", "off", [{ percent: 10, level: "off" }, { percent: 95, level: "off" }], "unreachable"],
   );
 });
 
