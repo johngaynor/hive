@@ -34,6 +34,8 @@ hive refuses a `runner` in the same way. The spec's runners are cloud sandboxes 
 
 The spec also lets a factory say where its repos are hosted. hive works with GitHub alone, so it refuses any other forge in the same way, rather than let a card find that out only partway. `github` passes, and so does an empty `codeForges`.
 
+In the spec, a model can also be a shared model router, as `router:<alias>/<name>`. hive reads no routers, and Claude Code has no model of that name, so the step would fail partway through a card. So hive refuses any model that starts with `router:`, also as [a step's `x-model`](step-keys.md#setting-a-steps-model).
+
 | In | Key | Problem |
 | -- | -- | -- |
 | `factory.yaml` | `hooks`, also an empty list | `factory.yaml: it has hooks, which hive can't run yet` |
@@ -48,6 +50,9 @@ The spec also lets a factory say where its repos are hosted. hive works with Git
 | `workers/<name>/worker.md` | `networkPolicy`, also an empty `{}`, but not `null` | `workers/<name>: it has a networkPolicy, which hive can't carry out yet` |
 | `factory.yaml`, in `workerDefaults` | `runner`, unless it is `null` | `factory.yaml workerDefaults: it names a runner, and hive runs every agent on this computer` |
 | `workers/<name>/worker.md` | `runner`, unless it is `null` | `workers/<name>: it names a runner, and hive runs every agent on this computer` |
+| `factory.yaml`, in `workerDefaults` | A `model` or `harness.model` that starts with `router:` | `factory.yaml workerDefaults: its model is a router, which hive can't read yet` |
+| `workers/<name>/worker.md` | A `model` or `harness.model` that starts with `router:` | `workers/<name>: its model is a router, which hive can't read yet` |
+| `factory.yaml`, in a step | An `x-model` that starts with `router:` | `factory.yaml <step>: its x-model is a router, which hive can't read yet` |
 | `factory.yaml` | `extends` | `factory.yaml: it extends shared settings, which hive can't read yet` |
 | `factory.yaml`, in a step | `extends` | `factory.yaml <step>: it extends a shared blueprint, which hive can't read yet` |
 | `factory.yaml`, in a `blueprint` that extends | `staffing.foreman` | `factory.yaml blueprint: it has staffing.foreman, which hive can't read yet` |
