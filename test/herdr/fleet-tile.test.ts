@@ -211,21 +211,21 @@ for (const state of STATES) {
 }
 
 let used = 100;
-/** The Fleet tile with this Mac and a rented machine that no test before had, since the tile keeps what became of each, and what is there to give it back. The machine's row is found by its name. */
+/** The Fleet tile with this Mac and two rented machines that no test before had, since the tile keeps what became of each, and what is there to give them back. `aws` is the one that a test is of, and `other` the one after it, which stays idle. A machine's row is found by its name. */
 async function giving(t: TestContext) {
-  const aws = `rent-${used++}`;
-  const name = `ubuntu@${aws}`;
-  const saying = (state: string, more: object = rented(0.17)) => says([row("this Mac", "idle"), row(name, state, more)]);
+  const [aws, other] = [`rent-${used++}`, `rent-${used++}`];
+  /** What tests.ts says with the machine in that state, or without it for null. */
+  const saying = (state: string | null, more: object = rented(0.17)) => says([row("this Mac", "idle"), ...(state === null ? [] : [row(`ubuntu@${aws}`, state, more)]), row(`ubuntu@${other}`, "idle", rented(0.17))]);
   const it = await fleet(t, saying("idle"));
-  /** The elements of the machine's row, or of what is with it, by the end of their ids. */
-  const its = () => {
+  /** The elements of a machine's row, or of what is with it, by the end of their ids, with "" for the row itself, and all that the list has. */
+  const its = (which = aws) => {
     const { ids } = it.draw();
-    const [id] = [...ids].find(([, el]) => el.tip === name) ?? assert.fail("it has no row");
-    return (what: string) => ids.get(id.replace(/-name$/, `-${what}`));
+    const [id] = [...ids].find(([, el]) => el.tip === `ubuntu@${which}`) ?? assert.fail("it has no row");
+    return Object.assign((what: string) => ids.get(id.replace(/-name$/, what && `-${what}`)), { list: ids.get("fleet-list").kids as any[] });
   };
   /** Its button: what it says, and whether it takes a click. */
-  const button = () => {
-    const el = its()("back");
+  const button = (which = aws) => {
+    const el = its(which)("back");
     return el === undefined ? null : [words(el).join(" "), "click" in el, "pointer" in el];
   };
   /** Runs what a click on that button does, as it was drawn then. */
@@ -235,19 +235,22 @@ async function giving(t: TestContext) {
     cx.open = false; // The call has returned, as it does before the command ends.
     return cx;
   };
-  /** Why it couldn't be given back: what shows, its colour, whether that is cut short, and its tooltip. */
-  const failure = () => {
-    const el = its()("failed");
-    return el === undefined ? null : [...words(el), el.cut, el.tip];
+  /** Why it couldn't be given back, which is right under its row: what shows, its colour, whether that is cut short, and its tooltip. */
+  const failure = (which = aws) => {
+    const found = its(which);
+    const el = found("failed");
+    if (el === undefined) return null;
+    assert.ok(found.list[found.list.indexOf(found("")) + 1] === el, "it comes right after the machine's row");
+    return [...words(el), el.cut, el.tip];
   };
   /** What give-back.ts was run with, each time. */
   const given = () => world.asked.filter(([, [script]]: [string, string[]]) => script!.endsWith("/give-back.ts"));
-  /** Ends the give-back that was started last. */
-  const end = async (ended: object) => {
-    world.reads[world.asked.lastIndexOf(given().at(-1))](ended);
+  /** Ends the give-back of a machine that was started last. */
+  const end = async (ended: object, which = aws) => {
+    world.reads[world.asked.lastIndexOf(given().findLast(([, [, name]]: [string, string[]]) => name === which))](ended);
     await new Promise(setImmediate);
   };
-  return { ...it, aws, saying, its, button, run, click: () => run(its()("back")), failure, given, end };
+  return { ...it, aws, other, saying, its, button, run, click: (which = aws) => run(its(which)("back")), failure, given, end };
 }
 const IDLE_BUTTON = ["Give back:foreground", true, true];
 const AT_WORK = ["Giving back…:muted", false, false];
@@ -286,6 +289,48 @@ test("Giving back… stays and takes no click whatever state the machine has mea
   assert.equal(it.button(), null);
 });
 
+test("each rented machine has its own Give back, Giving back… and failure, and two can be on their way at once", async (t) => {
+  const it = await giving(t);
+  /** The button and the failure of the machine, and those of the other one. */
+  const both = () => [it.aws, it.other].map((which) => [it.button(which), it.failure(which)?.at(-1) ?? null]);
+  it.click();
+  assert.deepEqual(both(), [[AT_WORK, null], [IDLE_BUTTON, null]]);
+  it.click(it.other);
+  assert.deepEqual(it.given().map(([, [, name]]: [string, string[]]) => name), [it.aws, it.other]);
+  assert.deepEqual(both(), [[AT_WORK, null], [AT_WORK, null]]);
+  await it.end({ code: 1, stdout: "", stderr: "The first." });
+  assert.deepEqual(both(), [[IDLE_BUTTON, "The first."], [AT_WORK, null]]);
+  await it.end({ code: 1, stdout: "", stderr: "The other." }, it.other);
+  assert.deepEqual(both(), [[IDLE_BUTTON, "The first."], [IDLE_BUTTON, "The other."]]);
+  it.click(it.other);
+  assert.deepEqual(both(), [[IDLE_BUTTON, "The first."], [AT_WORK, null]]);
+});
+
+const CANT_SAY = ends({ name: null, problem: "The dispatcher gave no answer." });
+const NO_DISPATCHER = says([row("this Mac", "idle")], { dispatcher: false });
+/** Each row is why a machine that is on its way isn't listed for a while, and what tests.ts then says, given what it says without the machine. */
+const UNLISTED: [what: string, said: (without: object) => object][] = [
+  ["the dispatcher doesn't have it, as just after a restart", (without) => without],
+  ["the dispatcher can't say", () => CANT_SAY],
+  ["no dispatcher runs", () => NO_DISPATCHER],
+];
+for (const [what, said] of UNLISTED) {
+  test(`a machine on its way back that isn't listed for a while, since ${what}, comes back with Giving back…, and the window isn't drawn again for its square meanwhile`, async (t) => {
+    const it = await giving(t);
+    const before = it.its()("back");
+    it.click();
+    await it.readAgain(said(it.saying(null)));
+    it.draw();
+    assert.equal(it.blink(), 0);
+    await it.readAgain(it.saying("idle"));
+    assert.deepEqual(it.button(), AT_WORK);
+    it.run(before);
+    assert.equal(it.given().length, 1, "no second command starts while the first one runs");
+    await it.end(DONE);
+    assert.deepEqual(it.button(), IDLE_BUTTON);
+  });
+}
+
 test("a give-back that ends while the tile isn't there leaves no Giving back… for when it is made anew", async (t) => {
   const it = await giving(t);
   const el = it.its()("back");
@@ -303,6 +348,7 @@ test("the square before Giving back… blinks while a machine is on its way back
   const square = () => it.its()("back").kids[0].alpha;
   assert.equal(it.blink(), 0);
   it.click();
+  assert.equal(it.its()("back").apart, 6, "the design's room between the square and the label");
   const seen = [square()];
   for (let i = 0; i < 2; i++) {
     assert.equal(it.blink(), 1);
@@ -348,13 +394,13 @@ test("why a machine couldn't be given back goes once the dispatcher no longer ha
   const it = await giving(t);
   it.click();
   await it.end({ code: 1, stdout: "", stderr: REFUSED });
-  for (const said of [ends({ name: null, problem: "The dispatcher gave no answer." }), says([row("this Mac", "idle")], { dispatcher: false })]) {
+  for (const said of [CANT_SAY, NO_DISPATCHER]) {
     await it.readAgain(said);
     it.draw();
     await it.readAgain(it.saying("idle"));
     assert.equal(it.failure()?.at(-1), REFUSED);
   }
-  await it.readAgain(says([row("this Mac", "idle")]));
+  await it.readAgain(it.saying(null));
   it.draw();
   await it.readAgain(it.saying("idle"));
   assert.equal(it.failure(), null);
