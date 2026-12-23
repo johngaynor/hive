@@ -1,10 +1,11 @@
 // Starts hive: none
 // The chart of the Scaling trends tile of hive-v3, for each of its ranges: its bars,
 // scales, marks of the time and what pointing at a bar says. Then its grid of when runs
-// wait: its rows, how opaque each cell is and what pointing at one says.
+// wait: its rows, how opaque each cell is and what pointing at one says. Then what the
+// rented machines did in each range: the two figures, and the bars of Cost a day.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { scalingChart, waitsGrid } from "../../herdr/mods/hive/scaling-chart.js";
+import { rentedCost, scalingChart, waitsGrid } from "../../herdr/mods/hive/scaling-chart.js";
 import { setEnv } from "../fake-claude.ts";
 
 const [DAY, WEEK, MONTH] = ["24 hours", "7 days", "30 days"] as const;
@@ -132,6 +133,87 @@ const NONE: [what: string, range: Range, lines: Line[]][] = [
 ];
 for (const [what, range, lines] of NONE) {
   test(`there is no scaling chart of ${range} with ${what}`, () => assert.equal(scalingChart(lines, NOW, range), null));
+}
+
+const HOUR = 60 * 60_000;
+/** A stretch of a rented machine between two moments, at that price for an hour, with a run for that many hours of it. */
+const stretch = (from: number, to: number, price: number, busy: number) => ({ from: new Date(from).toISOString(), to: new Date(to).toISOString(), price, busy: busy * 3600 });
+/** The same, by how many hours before NOW it is. */
+const ago = (from: number, to: number, price: number, busy: number) => stretch(NOW - from * HOUR, NOW - to * HOUR, price, busy);
+/** Each row is the stretches in a range of `long` hours, and the two figures. */
+const FIGURES: [what: string, stretches: (long: number) => ReturnType<typeof stretch>[], share: string, idle: string][] = [
+  ["a stretch inside it", () => [ago(5, 1, 0.5, 3)], "75%", "$0.50"],
+  ["stretches at two prices", () => [ago(5, 1, 0.5, 3), ago(4, 2, 2, 1)], "67%", "$2.50"],
+  ["a stretch that starts before it, for its part inside", (long) => [ago(long + 3, long - 1, 1, 1), ago(5, 1, 0.5, 3)], "65%", "$1.25"],
+  ["a stretch that ends after now, since the clock was set back, for its part before", () => [ago(1, -3, 1, 1), ago(5, 1, 0.5, 3)], "65%", "$1.25"],
+  ["no idle time", () => [ago(3, 1, 1, 2)], "100%", "$0.00"],
+  ["no run", () => [ago(3, 1, 1, 0)], "0%", "$2.00"],
+  ["no stretch", () => [], "–", "–"],
+  ["only stretches from before it", (long) => [ago(long + 3, long, 1, 1)], "–", "–"],
+];
+for (const [what, stretches, share, idle] of FIGURES) {
+  test(`the rented time with a run and the idle cost of each range are ${share} and ${idle} with ${what}`, () => {
+    for (const [range, long] of [[DAY, 24], [WEEK, 7 * 24], [MONTH, 30 * 24]] as const) {
+      const cost = rentedCost(stretches(long), NOW, range);
+      assert.deepEqual([cost.share, cost.idle, cost.bars === null], [share, idle, share === "–"], range);
+    }
+  });
+}
+
+/** Each row is the stretches in a range of `long` hours that say nothing of their runs, and whether the range has some of their time. */
+const LEFT_OUT: [what: string, left: (long: number) => ReturnType<typeof stretch>[], uncounted: boolean][] = [
+  ["one inside it", () => [ago(5, 1, 5, 0)], true],
+  ["one that starts before it", (long) => [ago(long + 3, long - 1, 5, 0)], true],
+  ["one that ends as it starts", (long) => [ago(long + 3, long, 5, 0)], false],
+  ["one that starts after now, since the clock was set back", () => [ago(-1, -3, 5, 0)], false],
+  ["none", () => [], false],
+];
+for (const [what, left, uncounted] of LEFT_OUT) {
+  test(`of the stretches that aren't counted, each range ${uncounted ? "says that it has" : "has no"} time with ${what}, and they change no figure`, () => {
+    for (const [range, long] of [[DAY, 24], [WEEK, 7 * 24], [MONTH, 30 * 24]] as const) {
+      assert.deepEqual(rentedCost([], NOW, range, left(long)), { share: "–", idle: "–", bars: null, uncounted }, range);
+      const counted = [ago(5, 1, 0.5, 3)];
+      assert.deepEqual(rentedCost(counted, NOW, range, left(long)), { ...rentedCost(counted, NOW, range, []), uncounted }, range);
+    }
+  });
+}
+
+/** A moment of a day of December by the local time. */
+const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute).getTime();
+const EACH = [DAY, WEEK, MONTH];
+/** Each row is the ranges, the stretches, and the bars that aren't empty, by how many days before today each is: its two parts in percent of the dearest day, and what pointing at it says. */
+const COSTS: [what: string, ranges: Range[], stretches: ReturnType<typeof stretch>[], bars: Record<number, [running: number, idle: number, tip: string]>][] = [
+  ["a stretch over midnight on both of its days", EACH, [stretch(at(21, 20), at(22, 2), 1, 3)], { 0: [25, 25, "Tue 22 · $2.00"], 1: [50, 50, "Mon 21 · $4.00"] }],
+  ["the stretches of a day together, each at its price", EACH, [stretch(at(22, 1), at(22, 3), 1, 2), stretch(at(22, 2), at(22, 4), 3, 0)], { 0: [25, 75, "Tue 22 · $8.00"] }],
+  ["also the days before the range, at 24 hours", EACH, [stretch(at(16, 0), at(16, 2), 3, 1), stretch(at(22, 10), at(22, 12), 1.5, 2)], { 0: [50, 0, "Tue 22 · $3.00"], 6: [50, 50, "Wed 16 · $6.00"] }],
+  ["nothing from after now", EACH, [stretch(at(22, 13, 3), at(22, 17, 3), 1, 4)], { 0: [100, 0, "Tue 22 · $1.00"] }],
+  ["nothing with rented time only between the range's start and the first day's", [WEEK], [stretch(at(15, 16), at(15, 20), 1, 2)], {}],
+  ["nothing with rented time only between the range's start and the first day's", [MONTH], [stretch(at(-8, 16), at(-8, 20), 1, 2)], {}],
+];
+for (const [what, ranges, stretches, has] of COSTS) {
+  test(`Cost a day of ${ranges.join(", ")} has ${what}`, () => {
+    for (const range of ranges) {
+      const bars = rentedCost(stretches, NOW, range).bars!;
+      assert.equal(bars.length, range === MONTH ? 30 : 7, range);
+      const all = bars.map(({ running, idle, tip }) => [near(running), near(idle), tip]);
+      const names = bars.map((_, i) => new Date(2026, 11, 22 - (bars.length - 1 - i))).map((date) => [["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][date.getDay()]!, date.getDate()] as const);
+      assert.deepEqual(all, names.map(([name, day], i) => has[bars.length - 1 - i] ?? [0, 0, `${name} ${day} · $0.00`]), range);
+      assert.deepEqual(bars.map(({ day, sum }) => [day, sum]), names.map(([name], i) => [name, all[i]![2]!.toString().split(" · ")[1]]), "the day and the sum by themselves");
+    }
+  });
+}
+
+/** Each row is now, and a stretch from one midnight in New York to the next, on a day of so many hours. */
+const LONG_DAYS: [hours: number, now: string, from: string, to: string, tip: string][] = [
+  [23, "2026-03-09T16:00:00Z", "2026-03-08T05:00:00Z", "2026-03-09T04:00:00Z", "Sun 8 · $23.00"],
+  [25, "2026-11-02T17:00:00Z", "2026-11-01T04:00:00Z", "2026-11-02T05:00:00Z", "Sun 1 · $25.00"],
+];
+for (const [hours, now, from, to, tip] of LONG_DAYS) {
+  test(`Cost a day has a whole day of ${hours} hours in one bar`, (t) => {
+    setEnv(t, "TZ", "America/New_York");
+    const { bars } = rentedCost([stretch(Date.parse(from), Date.parse(to), 1, 0)], Date.parse(now), WEEK);
+    assert.deepEqual(bars!.filter(({ idle }) => idle > 0).map((bar) => bar.tip), [tip]);
+  });
 }
 
 /** A line of when that many runs waited. */
