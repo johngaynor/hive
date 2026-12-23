@@ -454,12 +454,17 @@ export function readWorkers(folder: string, reader: Reader = readFile): { worker
     const bytes = reader(path.join(folder, file));
     if (bytes === null) return [];
     if ("why" in bytes) return [{ name, settings: undefined, prompt: "", problems: [`${file}: it can't be read: ${bytes.why}`] }];
-    const text = bytes.toString();
-    const [, top = "", prompt = text] = /^---\r?\n([\s\S]*?\r?\n)?---(?:\r?\n([\s\S]*))?$/.exec(text) ?? [];
+    const { top, prompt } = splitTop(bytes.toString());
     const { data, problems } = readYaml(top, file, "worker.schema.json");
     return [{ name, settings: data, prompt: prompt.trim(), problems }];
   });
   return { workers, problems: workers.flatMap(({ problems }) => problems) };
+}
+
+/** Splits `text`, of a file such as a worker.md, into the settings at its top, as YAML, and the prompt below them. With no settings, `top` is empty and all of it is the prompt. */
+export function splitTop(text: string): { top: string; prompt: string } {
+  const [, top = "", prompt = text] = /^---\r?\n([\s\S]*?\r?\n)?---(?:\r?\n([\s\S]*))?$/.exec(text) ?? [];
+  return { top, prompt };
 }
 
 /** `text`, a prompt, with the default of each parameter that it declares in its place. What is wrong with its declarations is added to `problems`, as of `where`, but for what is there already, since two steps can share a file. */

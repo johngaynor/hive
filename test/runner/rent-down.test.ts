@@ -56,6 +56,8 @@ const SOME = {
   ],
 };
 const TWO = { Reservations: [{ Instances: [instance("i-01", "rent-1"), instance("i-02", "rent-2")] }] };
+/** Machines with an old name and with one that hive drew, in another order than by their numbers. */
+const MIXED = { Reservations: [{ Instances: [instance("i-02", "rent-48213"), instance("i-03", "rent-9"), instance("i-01", "rent-1")] }] };
 
 /** The IDs of each call that terminates instances. */
 const terminated = (calls: AwsCall[]) => calls.flatMap(({ args }) => /^ec2 terminate-instances --instance-ids (.+) --output json$/.exec(args)?.[1] ?? []);
@@ -188,6 +190,7 @@ const NAMES: [what: string, instances: object, status: number, stdout: string[],
   ["i-03", SOME, 0, ["Gave i-03 back."], "", ["i-03"]],
   ["twice", SOME, 0, ["Gave twice back."], "", ["i-04 i-05"]],
   ["this Mac", SOME, 0, ["Gave this Mac back."], "", ["i-06"]],
+  ["rent-48213", MIXED, 0, ["Gave rent-48213 back."], "", ["i-02"]],
   ["--all", { Reservations: [] }, 0, ["No machine is rented."], "", []],
   ["--all", TWO, 0, ["Gave rent-1 back.", "Gave rent-2 back."], "", ["i-01", "i-02"]],
 ];
@@ -267,7 +270,7 @@ for (const [what, workers, why, ids] of UNSWITCHED) {
 
 /** Each row is the file that is a folder instead, so that it can't be read or written, what is given back, the workers, whether AWS refuses, what is printed, what is said on stderr for the path of that file, the IDs that aws was to terminate, and those that are off after it. */
 const UNREADABLE: [what: string, file: string, which: string, workers: () => object[], refuses: boolean, stdout: string[], stderr: (file: string) => string, ids: string[], off: string[] | null][] = [
-  ["held can't be read, and no worker is connected", "held", "--all", () => [], false, ["Gave rent-1 back.", "Gave rent-2 back."], (file) => ["rent-1", "rent-2"].map((name) => `${name} was given back. ${MAY_BE_THERE} ${unheld(file, name)}\n`).join(""), ["i-01", "i-02"], []],
+  ["held can't be read, and no worker is connected", "held", "--all", () => [], false, ["Gave rent-1 back.", "Gave rent-48213 back.", "Gave rent-9 back."], (file) => ["rent-1", "rent-9", "rent-48213"].map((name) => `${name} was given back. ${MAY_BE_THERE} ${unheld(file, name)}\n`).join(""), ["i-01", "i-02", "i-03"], []],
   ["held can't be read, and AWS refuses", "held", "rent-1", () => [free()], true, [], (file) => `${REFUSED}rent-1 wasn't given back. It is switched on again. ${unheld(file)}\n`, ["i-01"], []],
   ["off can't be read", "off", "rent-1", () => [worker("ubuntu@rent-1", "idle", true, false)], false, [], (file) => `Which machines are switched off can't be told, since ${file} can't be read: EISDIR: illegal operation on a directory, read\nrent-1 wasn't given back.\n`, [], null],
   ["off can't be written", "off.new", "rent-1", () => [worker("ubuntu@rent-1", "idle")], false, [], (file) => `EISDIR: illegal operation on a directory, open '${file}'\nrent-1 wasn't given back.\n`, [], []],
@@ -282,7 +285,7 @@ for (const [what, file, which, workers, refuses, stdout, stderr, ids, off] of UN
     await answering(t, workers);
     const folder = path.join(path.dirname(dispatcherFile("off")), file);
     mkdirSync(folder);
-    const calls = fakeAws(t, { prints: TWO }, refuses ? REFUSES : undefined);
+    const calls = fakeAws(t, { prints: MIXED }, refuses ? REFUSES : undefined);
     const ended = await startDown(t, which).ended;
     assert.deepEqual({ ...ended, stdout: ended.stdout.split("\n").filter(Boolean).sort() }, { status: 1, stdout, stderr: stderr(folder) });
     assert.deepEqual(terminated(calls()).sort(), ids);
