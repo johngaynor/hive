@@ -43,9 +43,25 @@ async function fleet(t: TestContext, said: object | null, { view = "compute", ke
   const its = part("v3-fleet-tile");
   if (said !== null) world.reads[0](said);
   await new Promise(setImmediate);
+  const draw = () => drawn(its.view.render(context()));
+  const pick = (filter: string) => {
+    const cx = context();
+    draw().ids.get(`tab-${filter}`).click({}, cx);
+    assert.equal(cx.notified, 1, "it is drawn again");
+  };
   return {
     show,
-    draw: () => drawn(its.view.render(context())),
+    draw,
+    /** Clicks a filter. The pick lasts as long as the module, so All is picked again once the test ends. */
+    pick(filter: string) {
+      pick(filter);
+      t.after(() => pick("All"));
+    },
+    /** Another view of the tile, as Herdr makes one each time that the layout is switched to. */
+    again() {
+      const { view } = part("v3-fleet-tile");
+      return drawn(view.render(context()));
+    },
     /** Has the timers of Fleet go off, and gives how often it asked to be drawn again. */
     tick() {
       const cx = context();
@@ -65,6 +81,11 @@ async function fleet(t: TestContext, said: object | null, { view = "compute", ke
   };
 }
 const words = (tree: any) => drawn(tree).texts.map(({ text, color }) => `${text}:${color}`);
+const FILTERS = ["All", "Running", "Idle", "In trouble", "Yours", "Rented"];
+/** The filters that are lit. */
+const lit = ({ ids }: ReturnType<typeof drawn>) => FILTERS.filter((name) => ids.get(`tab-${name}`).fill === "foreground");
+/** The name in each machine's row, in order. */
+const names = ({ ids }: ReturnType<typeof drawn>) => [...ids].filter(([id]) => /^fleet-(yours|rented)-\d+-name$/.test(id)).map(([, name]) => drawn(name).texts[0]!.text);
 
 const WHY = "can't run the tests: it has gone, and no one knows where to";
 const OFF = "switched off for test runs";
@@ -85,6 +106,7 @@ const ROWS = [
 test("the Fleet tile has the figures in its head row, in the design's sizes, the column heads, and a row for each machine under Yours and Rented, says nothing of no dispatcher while one runs, and reads nothing itself", async (t) => {
   const { draw, tick, reads } = await fleet(t, says(ROWS, { name: OWN }));
   const { ids } = draw();
+  assert.deepEqual(lit(draw()), ["All"], "nothing has been picked since the mod was loaded");
   assert.deepEqual(words(ids.get("fleet-head")), [
     "Fleet:foreground", "9:foreground", "machines:muted", "3:accent", "running:muted", "1:foreground", "idle:muted", "2:ansi1", "in trouble:muted", "$1.73:accent", "an hour for 4 rented:muted",
   ]);
@@ -122,7 +144,55 @@ test("the Fleet tile has the figures in its head row, in the design's sizes, the
   assert.equal(reads(), 0);
 });
 
-test("40 machines in the Fleet tile scroll under the head row and the column heads, which stay in place, with no section Rented when none is", async (t) => {
+/** Each row is a filter, and the sections and the machines that a click on it leaves. */
+const PICKS: [filter: string, sections: string[], machines: string[]][] = [
+  ["Running", ["Yours · 1", "Rented · 2"], [OWN, "rent-8", "rent-11"]],
+  ["Idle", ["Yours · 1"], ["mini-1"]],
+  ["In trouble", ["Yours · 1", "Rented · 1"], ["mini-2", "rent-9"]],
+  ["Yours", ["Yours · 5"], [OWN, "mini-1", "mini-2", "mini-3", "mini-4"]],
+  ["Rented", ["Rented · 4"], ["rent-8", "rent-9", "rent-10", "rent-11"]],
+  ["All", ["Yours · 5", "Rented · 4"], [OWN, "mini-1", "mini-2", "mini-3", "mini-4", "rent-8", "rent-9", "rent-10", "rent-11"]],
+];
+test("the Fleet tile has four filters at the left and two at the right, each with its count, and a click on one lights it alone and keeps only its rows, with the head row as it was", async (t) => {
+  const { draw, pick } = await fleet(t, says(ROWS, { name: OWN }));
+  const before = draw().ids;
+  const row = before.get("fleet-filters");
+  assert.deepEqual(row.kids.map((kid: any) => drawn(kid).texts.map(({ text }) => text).join(" ")), ["All 9", "Running 3", "Idle 1", "In trouble 2", "", "Yours 5", "Rented 4"]);
+  assert.deepEqual(row.kids.map((kid: any) => kid.grows === true), [false, false, false, false, true, false, false], "all the free room is between the two groups");
+  assert.deepEqual(row.kids.map((kid: any) => drawn(kid.kids[0]).ids.get("diamond")?.color), [undefined, undefined, undefined, "ansi1", undefined, undefined, undefined], "only In trouble has a light, before its word");
+  for (const [filter, sections, machines] of PICKS) {
+    pick(filter);
+    const now = draw();
+    assert.deepEqual([lit(now), names(now)], [[filter], machines]);
+    assert.deepEqual(["yours", "rented"].flatMap((key) => (now.ids.has(`fleet-${key}`) ? [drawn(now.ids.get(`fleet-${key}`)).texts[0]!.text] : [])), sections, filter);
+    for (const id of ["fleet-head", "fleet-filters"]) assert.deepEqual(drawn(now.ids.get(id)).texts.map(({ text }) => text), drawn(before.get(id)).texts.map(({ text }) => text), `${id} under ${filter}`);
+  }
+});
+
+test("a filter of the Fleet tile that keeps no machine says 0, picked or not, has no light, and leaves the list empty", async (t) => {
+  const { draw, pick } = await fleet(t, says([row("this Mac", "idle")]));
+  const filters = () => drawn(draw().ids.get("fleet-filters"));
+  const says0 = () => assert.deepEqual(filters().texts.map(({ text }) => text), ["All", "1", "Running", "0", "Idle", "1", "In trouble", "0", "Yours", "1", "Rented", "0"]);
+  says0();
+  pick("In trouble");
+  says0();
+  assert.ok(!filters().ids.has("diamond"), "nothing is in trouble");
+  const now = draw();
+  assert.deepEqual([lit(now), drawn(now.ids.get("fleet-list")).texts], [["In trouble"], []]);
+});
+
+test("the filter picked in the Fleet tile lasts over a visit to Overview and one to Vibe, and Herdr isn't told to keep it", async (t) => {
+  const { draw, pick, show, again } = await fleet(t, says(ROWS, { name: OWN }));
+  const sets = world.sets.length;
+  pick("Idle");
+  assert.equal(world.sets.length, sets, "or it would outlive a restart of Herdr");
+  show("overview");
+  draw();
+  show("compute");
+  for (const now of [draw(), again()]) assert.deepEqual([lit(now), names(now)], [["Idle"], ["mini-1"]]);
+});
+
+test("40 machines in the Fleet tile scroll under the head row, the filters and the column heads, which stay in place, with no section Rented when none is", async (t) => {
   const { draw } = await fleet(t, says([row("this Mac", "idle"), ...Array.from({ length: 39 }, (_, i) => row(`mini-${i}`, "idle"))]));
   const { ids } = draw();
   const list = ids.get("fleet-list");
@@ -130,7 +200,7 @@ test("40 machines in the Fleet tile scroll under the head row and the column hea
   const rows = [...drawn(list).ids].filter(([id]) => /^fleet-yours-\d+$/.test(id));
   assert.equal(rows.length, 40);
   assert.ok(rows.every(([, { fixed }]) => fixed), "none is squeezed");
-  for (const id of ["fleet-head", "fleet-columns"]) assert.deepEqual([ids.get(id).fixed, drawn(list).ids.has(id)], [true, false], id);
+  for (const id of ["fleet-head", "fleet-filters", "fleet-columns"]) assert.deepEqual([ids.get(id).fixed, drawn(list).ids.has(id)], [true, false], id);
   assert.ok(!ids.has("fleet-rented"));
   assert.deepEqual(words(ids.get("fleet-head")).slice(-4), ["0:foreground", "in trouble:muted", "$0.00:accent", "an hour for 0 rented:muted"]);
 });
@@ -229,17 +299,20 @@ test("the Fleet tile follows the dispatcher from one read to the next: one that 
 
 const IDLE = [row("this Mac", "idle", { since: NOW - 6 * MINUTE })];
 const UP = [row("this Mac", "off"), row("rent-8", "busy", { text: "b-card · build", since: NOW, ...rented(0.17) })];
-/** Each row is what is so once some time has gone by since the tile was drawn, the machines, how much time, and whether the tile is then drawn again. */
-const LATER: [what: string, rows: object[], ms: number, view: string, visible: boolean, again: number][] = [
+/** Each row is what is so once some time has gone by since the tile was drawn, the machines, how much time, and whether the tile is then drawn again, with the filter that is picked when it isn't All. */
+const LATER: [what: string, rows: object[], ms: number, view: string, visible: boolean, again: number, filter?: string][] = [
   ["a minute, with Compute showing and a machine idle", IDLE, MINUTE, "compute", true, 1],
   ["a minute, with Compute showing and a rented machine up", UP, MINUTE, "compute", true, 1],
   ["too little for a time to change", ROWS, 2000, "compute", true, 0],
   ["a minute, with Overview showing", ROWS, MINUTE, "overview", true, 0],
   ["a minute, with the window out of sight", ROWS, MINUTE, "compute", false, 0],
+  ["a minute, with a filter that keeps a machine whose time changed", IDLE, MINUTE, "compute", true, 1, "Idle"],
+  ["a minute, with a filter that leaves out the machines whose times changed", ROWS, MINUTE, "compute", true, 0, "In trouble"],
 ];
-for (const [what, rows, ms, view, visible, again] of LATER) {
+for (const [what, rows, ms, view, visible, again, filter] of LATER) {
   test(`after ${what}, the Fleet tile is ${again === 1 ? "drawn again, once" : "not drawn again"}`, async (t) => {
-    const { draw, tick, show } = await fleet(t, says(rows));
+    const { draw, tick, show, pick } = await fleet(t, says(rows));
+    if (filter !== undefined) pick(filter);
     draw();
     show(view);
     world.visible = visible;

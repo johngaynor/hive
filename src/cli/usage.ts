@@ -99,6 +99,7 @@ export const USAGE = `Usage:
                               Then say what all rented machines cost today and in the last 7 days, also those that have left
   hive rent                   List the machines that are rented at AWS now, each with its kind, spot or on demand, since when it is up
                               and whether its worker is connected. It asks the aws command, with this computer's own sign-in
+                              or the profile that hive rent profile set
   hive rent up [<n>]          Rent 1 machine at AWS, or <n>, from the launch templates that docs/rented-machines.md names.
                               It gives each its name, tier 4 and its price, and each takes runs a minute or two later.
                               At the level off, the dispatcher gives each back once it has no run and no run waits for it
@@ -116,6 +117,8 @@ export const USAGE = `Usage:
                               max is only ever set so: it rents 32 at once, on spot only, whether runs wait or not, and holds them until then
   hive rent level             Say the level, until when it holds if it was set for a while, how many machines are rented,
                               and why when AWS can't be reached
+  hive rent profile <name>    Have hive ask AWS with that profile of the aws command from now on, also the dispatcher that runs,
+                              once AWS has answered with it. With one whose key doesn't expire, hive still rents when your sign-in ends
   hive rent usage             Say for how many hours the rented machines were up and had a run, what they cost, and how much of that
                               was for the time with no run, today and in the last 7 and 30 days. Then say the same for each rent level,
                               in the last 30 days. A machine counts once it has left
