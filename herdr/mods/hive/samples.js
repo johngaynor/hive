@@ -6,6 +6,7 @@
 // A new samples function goes in here, as a group of its own or in one with room.
 import { CHECKED } from "./checked.js";
 import { samples as allSpacesSamples } from "./all-spaces.js";
+import { samples as balanceSamples } from "./balance.js";
 import { samples as barSamples } from "./bar.js";
 import { samples as chatSamples } from "./chat.js";
 import { samples as dashboardSamples } from "./dashboard.js";
@@ -20,6 +21,7 @@ import { samples as runsSamples } from "./runs.js";
 import { samples as runsTileSamples } from "./runs-tile.js";
 import { samples as servicesSamples } from "./services.js";
 import { samples as servicesTabSamples } from "./services-tab.js";
+import { samples as servicesTileSamples } from "./services-tile.js";
 import { samples as testsSamples } from "./tests.js";
 import { samples as tileSamples } from "./tile.js";
 import { samples as viewsSamples } from "./views.js";
@@ -45,12 +47,14 @@ export const GROUPS = {
   routines: routinesSamples,
   "routines-across": routinesAcrossSamples,
   "services-tab": servicesTabSamples,
+  "services-tile": servicesTileSamples,
   runs: runsSamples,
   machines: machinesSamples,
   rented: rentedSamples,
   factories: factoriesSamples,
   tile: tileSamples,
   "test-runs": runsTileSamples,
+  balance: balanceSamples,
   "mac-tile": macTileSamples,
   views: viewsSamples,
   bar: barSamples,

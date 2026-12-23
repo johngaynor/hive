@@ -302,8 +302,7 @@
                               "content": {
                                 "mod": "hive",
                                 "props": {
-                                  "part": "tile",
-                                  "title": "Test balance"
+                                  "part": "balance"
                                 }
                               }
                             }
@@ -419,8 +418,7 @@
                                   "content": {
                                     "mod": "hive",
                                     "props": {
-                                      "part": "tile",
-                                      "title": "Services"
+                                      "part": "services-tile"
                                     }
                                   }
                                 }

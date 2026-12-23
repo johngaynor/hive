@@ -22,7 +22,7 @@ function counted(method: (...args: any[]) => any): (...args: any[]) => any {
   };
 }
 
-/** An element that takes every method of the kit's, and keeps its text, colour, the size of its text as `textSize`, whether it is bold, font, background, border colour as `edge`, width, height, both as `side` when `size` gives them, whether it is as big as what it is in as `whole`, whether it is placed apart from what is beside it as `apartFromFlow`, whether what is in it and so placed goes by its corner as `holds`, the gap between what is in it as `apart`, how round its corners are as `corner`, place as `atLeft` and `atTop`, padding at the left that `pl` gives as `padLeft` and at the right that `pr` gives as `padRight`, whether what is in it wraps as `wraps`, least width as `leastWide`, whether it neither grows nor shrinks as `fixed`, cuts off what is outside it as `clips`, cuts its text on one line as `cut`, scrolls sideways as `scrollsX` and up and down as `scrollsY`, id, opacity, tooltip, what a click does, what a key pressed in it does, as `keyDown`, what the pointer coming onto it or leaving it does, as `hover`, what changes its look under the pointer, as `hovered`, and for a path the points that `move_to` and `line_to` give, as `through`, and its dashes, as `dashes`. */
+/** An element that takes every method of the kit's, and keeps its text, colour, the size of its text as `textSize`, whether it is bold, font, background, border colour as `edge`, width, height, both as `side` when `size` gives them, whether it is as big as what it is in as `whole`, whether it is placed apart from what is beside it as `apartFromFlow`, whether what is in it and so placed goes by its corner as `holds`, the gap between what is in it as `apart`, how round its corners are as `corner`, place as `atLeft`, `atRight` and `atTop`, padding at the left that `pl` gives as `padLeft`, at the right that `pr` gives as `padRight`, at the top that `pt` gives as `padTop` and at the bottom that `pb` gives as `padBottom`, which way `flex_col` and `flex_col_reverse` stack what is in it, "down" or "up", as `stacked`, whether `justify_center` centres that as `centred`, whether what is in it wraps as `wraps`, least width as `leastWide`, least height as `leastHigh`, most height as `mostHigh`, whether it neither grows nor shrinks as `fixed`, cuts off what is outside it as `clips`, cuts its text on one line as `cut`, scrolls sideways as `scrollsX` and up and down as `scrollsY`, id, opacity, tooltip, what a click does, what a key pressed in it does, as `keyDown`, what the pointer coming onto it or leaving it does, as `hover`, what changes its look under the pointer, as `hovered`, and for a path the points that `move_to` and `line_to` give, as `through`, and its dashes, as `dashes`. */
 function element(): any {
   world.elements = (world.elements ?? 0) + 1;
   world.calls = (world.calls ?? 0) + 1;
@@ -55,11 +55,19 @@ function element(): any {
     if (name === "rounded") return (corner: number) => ((target.corner = corner), proxy);
     if (name === "left") return (left: number) => ((target.atLeft = left), proxy);
     if (name === "top") return (top: number) => ((target.atTop = top), proxy);
+    if (name === "right") return (right: number) => ((target.atRight = right), proxy);
+    if (name === "pt") return (top: number) => ((target.padTop = top), proxy);
+    if (name === "pb") return (bottom: number) => ((target.padBottom = bottom), proxy);
+    if (name === "flex_col") return () => ((target.stacked = "down"), proxy);
+    if (name === "flex_col_reverse") return () => ((target.stacked = "up"), proxy);
+    if (name === "justify_center") return () => ((target.centred = true), proxy);
+    if (name === "min_h") return (height: number) => ((target.leastHigh = height), proxy);
     if (name === "min_w") return (width: number) => ((target.leastWide = width), proxy);
     if (name === "flex_none") return () => ((target.fixed = true), proxy);
     if (name === "overflow_hidden") return () => ((target.clips = true), proxy);
     if (name === "overflow_x_scroll") return () => ((target.scrollsX = true), proxy);
     if (name === "overflow_y_scrollbar") return () => ((target.scrollsY = true), proxy);
+    if (name === "max_h") return (height: number) => ((target.mostHigh = height), proxy);
     if (name === "pl") return (left: number) => ((target.padLeft = left), proxy);
     if (name === "pr") return (right: number) => ((target.padRight = right), proxy);
     if (name === "flex_wrap") return () => ((target.wraps = true), proxy);
