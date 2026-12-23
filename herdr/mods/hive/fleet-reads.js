@@ -7,9 +7,10 @@
 // readings that the bar shares, since the bar drops those while it doesn't show its
 // Machines widget. But both have tests.js run macs.ts, which has one run at a time.
 //
-// The figures go once the reads pause, and after more than a minute with no look, as
-// when the Mac slept. A read from before that counts for nothing when it ends, and is
-// followed by another at once. The readings of the last 30 minutes stay, for charts.
+// The figures go at the first look that finds that the reads have paused, or that
+// more than a minute went by with no look, as when the Mac slept. A read that the tile
+// started before that counts for nothing when it ends, and is followed by another at
+// once while Compute shows. The readings of the last 30 minutes stay, for charts.
 import { window } from "herdr";
 import { take } from "./balance.js";
 import { withReading } from "./fleet.js";
@@ -21,10 +22,10 @@ export const READ_MS = 5000;
 /** After this long with no look, as when the Mac slept, the figures are old. */
 const STALE_MS = 60_000;
 
-/** The readings of the last 30 minutes, as withReading keeps them: this computer's, and the others' by name. They outlive the tile. */
+/** The readings that are kept, as withReading keeps them: this computer's, and the others' by name. They outlive the tile. */
 let history = { here: [], others: {} };
 
-/** The readings of the last 30 minutes, each with its time: this computer's as `here`, and the `others` by name. */
+/** The readings of the 30 minutes up to the last read, each with its time: this computer's as `here`, and the `others` by name. Older ones go only when a read ends, so after a pause some can be from longer ago. */
 export const fleetHistory = () => history;
 
 function keepHere(reading) {

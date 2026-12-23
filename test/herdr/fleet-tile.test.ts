@@ -68,6 +68,13 @@ async function fleet(t: TestContext, said: object | null, { view = "compute", ke
     every: its.cx.timers.map(({ ms }: { ms: number }) => ms),
     /** Has the timer of Fleet that reads go off. */
     round: () => its.cx.timers.find(({ ms }: { ms: number }) => ms === 5000).tick(call()),
+    /** Has only the timer of Fleet that looks every 2 seconds go off, and gives how often it asked to be drawn again. */
+    look: () => lookOf(its.cx, call()),
+    /** Has Herdr make the tile anew, beside the first, and gives its look. */
+    another() {
+      const { cx } = part("v3-fleet-tile");
+      return () => lookOf(cx, context());
+    },
     draw: () => drawn(its.view.render(call())),
     /** How often a read that ended has had Herdr draw the tile again. */
     redrawn: (): number => calls.reduce((sum, { later }) => sum + later.notified, 0),
@@ -89,6 +96,13 @@ async function fleet(t: TestContext, said: object | null, { view = "compute", ke
     },
   };
 }
+/** Has the timer of 2 seconds that a tile asked for with `made` go off with `cx`, and gives how often it asked to be drawn again. */
+function lookOf(made: any, cx: any): number {
+  made.timers.find(({ ms }: { ms: number }) => ms === 2000).tick(cx);
+  return cx.notified;
+}
+/** What fleet-reads.js keeps of the machines. It outlives a tile, and so a test. */
+const kept = async () => ((await import("../../herdr/mods/hive/fleet-reads.js")) as any).fleetHistory();
 const words = (tree: any) => drawn(tree).texts.map(({ text, color }) => `${text}:${color}`);
 /** The scripts that were run, by their names. */
 const scripts = (): string[] => world.asked.map(([, [script]]: [string, [string]]) => path.basename(script));
@@ -190,8 +204,8 @@ test("a row of the Fleet tile has a bar and a percentage for its CPU and its mem
 });
 
 for (const bar of [false, true]) {
-  test(`with the bottom bar ${bar ? "on" : "off"}, the Fleet tile reads this Mac and the others as Compute comes on and then every 5 seconds, but not while Overview or Vibe shows or the window is hidden`, async (t) => {
-    const { draw, round, show, vibe, every } = await fleet(t, says(TWO), { view: "overview", kept: { "hive-bar": bar } });
+  test(`with the bottom bar ${bar ? "on" : "off"}, the Fleet tile reads this Mac and the others as Compute comes on and then every 5 seconds, but not while Overview, Settings or Vibe shows or the window is hidden`, async (t) => {
+    const { draw, round, look, show, vibe, every } = await fleet(t, says(TWO), { view: "overview", kept: { "hive-bar": bar } });
     assert.ok(every.includes(5000));
     draw();
     round();
@@ -206,8 +220,13 @@ for (const bar of [false, true]) {
     round();
     assert.deepEqual(counts(), [2, 2]);
     await endBoth(30);
-    const { ids } = draw();
-    assert.deepEqual([loads(ids, "yours-0"), loads(ids, "yours-1")], [["30%", "31%"], ["40%", "41%"]]);
+    for (const ms of [0, 5000]) {
+      t.mock.timers.setTime(NOW + ms);
+      look();
+      const { ids } = draw();
+      assert.deepEqual([loads(ids, "yours-0"), loads(ids, "yours-1")], [["30%", "31%"], ["40%", "41%"]], `${ms} ms later`);
+    }
+    assert.deepEqual(counts(), [2, 2], "a look alone reads nothing");
     let count = 2;
     for (const [what, pause, resume] of PAUSES) {
       pause({ show, vibe });
@@ -227,18 +246,19 @@ type Views = { show: (view: string) => void; vibe: (isOn: boolean) => void };
 /** Each row is how the reads pause, and how they start again. */
 const PAUSES: [what: string, pause: (views: Views) => void, resume: (views: Views) => void][] = [
   ["Overview showed", ({ show }) => show("overview"), ({ show }) => show("compute")],
+  ["Settings showed", ({ show }) => show("settings"), ({ show }) => show("compute")],
   ["Vibe was on", ({ vibe }) => vibe(true), ({ vibe }) => vibe(false)],
   ["the window was hidden", () => (world.visible = false), () => (world.visible = true)],
 ];
 
 test("the Fleet tile that starts with Compute showing reads without a drawing, and its look every 2 seconds sees Compute come on", async (t) => {
-  const { tick, show } = await fleet(t, says(TWO));
+  const { look, show } = await fleet(t, says(TWO));
   assert.deepEqual(counts(), [1, 1]);
   await endBoth(20);
   show("overview");
-  tick();
+  look();
   show("compute");
-  tick();
+  look();
   assert.deepEqual(counts(), [2, 2]);
 });
 
@@ -276,13 +296,20 @@ test("the Fleet tile and the bottom bar's Machines widget share one run of macs.
   assert.deepEqual(loads(draw().ids, "yours-1"), ["30%", "31%"], "and the tile keeps its own");
 });
 
-/** Each row is a read that fails after one that didn't, what each script then gives, and the figures of this Mac and mini-1 after it. */
-const BROKEN: [what: string, here: object, others: object, loads: string[][]][] = [
-  ["reading.ts fails", FAILS, ends([{ name: "mini-1", reading: reading(40, 41) }]), [DASHES, ["40%", "41%"]]],
-  ["macs.ts fails", ends(reading(40, 41)), FAILS, [["40%", "41%"], DASHES]],
-  ["macs.ts prints no JSON", ends(reading(40, 41)), { code: 0, stdout: "oh no", stderr: "" }, [["40%", "41%"], DASHES]],
-  ["a machine gives no reading", ends(reading(40, 41)), ends([{ name: "mini-1", reading: null }]), [["40%", "41%"], DASHES]],
-  ["macs.ts leaves out a machine", ends(reading(40, 41)), ends([]), [["40%", "41%"], DASHES]],
+const MAC_READ = () => ends(reading(40, 41));
+const MINI_READ = () => ends([{ name: "mini-1", reading: reading(40, 41) }]);
+const NO_JSON = { code: 0, stdout: "oh no", stderr: "" };
+const NO_NODE = () => Promise.reject(new Error("No such program: node"));
+/** Each row is a read that fails after one that didn't, how each script then ends, and the figures of this Mac and mini-1 after it. */
+const BROKEN: [what: string, here: () => object, others: () => object, loads: string[][]][] = [
+  ["reading.ts fails", () => FAILS, MINI_READ, [DASHES, ["40%", "41%"]]],
+  ["reading.ts prints no JSON", () => NO_JSON, MINI_READ, [DASHES, ["40%", "41%"]]],
+  ["reading.ts can't be started", NO_NODE, MINI_READ, [DASHES, ["40%", "41%"]]],
+  ["macs.ts fails", MAC_READ, () => FAILS, [["40%", "41%"], DASHES]],
+  ["macs.ts prints no JSON", MAC_READ, () => NO_JSON, [["40%", "41%"], DASHES]],
+  ["macs.ts can't be started", MAC_READ, NO_NODE, [["40%", "41%"], DASHES]],
+  ["a machine gives no reading", MAC_READ, () => ends([{ name: "mini-1", reading: null }]), [["40%", "41%"], DASHES]],
+  ["macs.ts leaves out a machine", MAC_READ, () => ends([]), [["40%", "41%"], DASHES]],
 ];
 for (const [what, here, others, expected] of BROKEN) {
   test(`when ${what}, the Fleet tile has dashes for what wasn't read and no old figure, and reads again`, async (t) => {
@@ -291,8 +318,8 @@ for (const [what, here, others, expected] of BROKEN) {
     const figures = () => ["yours-0", "yours-1"].map((id) => loads(draw().ids, id));
     assert.deepEqual(figures(), [["20%", "21%"], ["30%", "31%"]]);
     round();
-    await end("reading.ts", here);
-    await end("macs.ts", others);
+    await end("reading.ts", here());
+    await end("macs.ts", others());
     assert.deepEqual(figures(), expected);
     round();
     await endBoth(50);
@@ -302,19 +329,23 @@ for (const [what, here, others, expected] of BROKEN) {
 
 for (const [what, pause, resume] of [...PAUSES, ["the Mac slept", () => {}, () => {}]] as typeof PAUSES) {
   test(`after ${what}, the Fleet tile has dashes and no old figure, also when a read from before that ends, until it has read again`, async (t) => {
-    const { draw, round, tick, show, vibe } = await fleet(t, says(TWO));
+    const { draw, round, look, show, vibe } = await fleet(t, says(TWO));
+    const slept = what === "the Mac slept";
     const figures = () => ["yours-0", "yours-1"].map((id) => loads(draw().ids, id));
     await endBoth(20);
     figures();
     round(); // Its reads run on into the pause.
     pause({ show, vibe });
-    t.mock.timers.setTime(NOW + (what === "the Mac slept" ? MINUTE + 1 : 2000));
-    tick();
+    t.mock.timers.setTime(NOW + (slept ? MINUTE + 1 : 2000));
+    assert.equal(look(), slept ? 1 : 0, "the look every 2 seconds has the tile drawn again, unless it doesn't show");
     resume({ show, vibe });
+    if (!slept) assert.equal(look(), 1, "and then once it shows again");
     assert.deepEqual(figures(), [DASHES, DASHES]);
     assert.deepEqual(counts(), [2, 2], "no second read while the old ones run");
+    const before = await kept();
     await endBoth(60);
     assert.deepEqual(figures(), [DASHES, DASHES], "the old reads count for nothing");
+    assert.deepEqual(await kept(), before, "nor are they kept");
     assert.deepEqual(counts(), [3, 3], "it reads again at once");
     await endBoth(70);
     assert.deepEqual(figures(), [["70%", "71%"], ["80%", "81%"]]);
@@ -322,10 +353,12 @@ for (const [what, pause, resume] of [...PAUSES, ["the Mac slept", () => {}, () =
 }
 
 test("a read of the Fleet tile that ends while Overview shows is dropped, and starts no other", async (t) => {
-  const { draw, tick, show } = await fleet(t, says(TWO));
+  const { draw, look, show } = await fleet(t, says(TWO));
   show("overview");
-  tick();
+  look();
+  const before = await kept();
   await endBoth(20);
+  assert.deepEqual(await kept(), before);
   assert.deepEqual(counts(), [1, 1]);
   show("compute");
   assert.deepEqual(loads(draw().ids, "yours-0"), DASHES);
@@ -335,22 +368,21 @@ test("a read of the Fleet tile that ends while Overview shows is dropped, and st
 test("the Fleet tile is drawn again after a read only when a figure that it shows has changed", async (t) => {
   const { draw, round, redrawn } = await fleet(t, says(TWO));
   draw();
-  for (const [cpu, times] of [[20, 2], [20.3, 0], [21, 2]] as const) {
+  for (const [cpu, memory, times] of [[20, 60, 2], [20.3, 60.3, 0], [21, 60, 2], [21, 95, 2]] as const) {
     if (cpu !== 20) round();
     const before = redrawn();
-    await end("reading.ts", ends(reading(cpu, 5)));
+    await end("reading.ts", ends(reading(cpu, memory)));
     draw();
-    await end("macs.ts", ends([{ name: "mini-1", reading: reading(cpu, 5) }]));
+    await end("macs.ts", ends([{ name: "mini-1", reading: reading(cpu, memory) }]));
     draw();
-    assert.equal(redrawn() - before, times, `at ${cpu}%`);
+    assert.equal(redrawn() - before, times, `at ${cpu}% and ${memory}%`);
   }
 });
 
 test("the Fleet tile keeps the readings of the last 30 minutes with their times, this Mac's apart from the others', also over a pause and another tile", async (t) => {
-  const { round, show, tick } = await fleet(t, says(TWO));
-  const { fleetHistory }: any = await import("../../herdr/mods/hive/fleet-reads.js");
+  const { round, show, look, another } = await fleet(t, says(TWO));
   /** Those of this test, since the history outlives a tile. */
-  const cpus = () => [fleetHistory().here, fleetHistory().others["mini-1"] ?? []].map((history) => history.filter(({ cpu }: any) => cpu > 90).map(({ time, cpu }: any) => [time - NOW, cpu]));
+  const cpus = async () => [(await kept()).here, (await kept()).others["mini-1"] ?? []].map((history) => history.filter(({ cpu }: any) => cpu > 90).map(({ time, cpu }: any) => [time - NOW, cpu]));
   const second = 1000;
   await end("reading.ts", ends(reading(91, 1)));
   await end("macs.ts", ends([{ name: "mini-1", reading: reading(92, 1) }]));
@@ -358,21 +390,20 @@ test("the Fleet tile keeps the readings of the last 30 minutes with their times,
   round();
   await end("reading.ts", FAILS);
   await end("macs.ts", ends([{ name: "mini-1", reading: reading(93, 1) }]));
-  assert.deepEqual(cpus(), [[[0, 91]], [[0, 92], [5 * second, 93]]]);
+  const both = [[[0, 91]], [[0, 92], [5 * second, 93]]];
+  assert.deepEqual(await cpus(), both);
   show("overview");
-  tick();
-  assert.deepEqual(cpus(), [[[0, 91]], [[0, 92], [5 * second, 93]]]);
+  look();
+  assert.deepEqual(await cpus(), both, "over a pause");
+  const lookAnew = another();
+  assert.deepEqual(await cpus(), both, "over another tile");
   t.mock.timers.setTime(NOW + 30 * MINUTE + second);
-  await fleetAgain(show, tick);
-  assert.deepEqual(cpus(), [[[30 * MINUTE + second, 94]], [[5 * second, 93]]], "one that is gone from the others' answer ages out");
-});
-/** Has Compute on again, whose reads give this Mac's alone. */
-async function fleetAgain(show: (view: string) => void, tick: () => unknown) {
   show("compute");
-  tick();
+  lookAnew();
   await end("reading.ts", ends(reading(94, 1)));
   await end("macs.ts", ends([]));
-}
+  assert.deepEqual(await cpus(), [[[30 * MINUTE + second, 94]], [[5 * second, 93]]], "the other tile adds to it, and one that is gone from the others' answer ages out");
+});
 
 test("40 machines in the Fleet tile scroll under the head row and the column heads, which stay in place, with no section Rented when none is", async (t) => {
   const { draw } = await fleet(t, says([row("this Mac", "idle"), ...Array.from({ length: 39 }, (_, i) => row(`mini-${i}`, "idle"))]));
