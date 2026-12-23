@@ -1,10 +1,12 @@
 // Starts hive: none
-// Which combs and cells of the hive scene show for the cards, how big its strip is
-// drawn, and that its shapes are the same pixels once they are joined into paths.
+// Which combs and cells of the hive scene show for the cards, how they rise and sink,
+// which bees there are, how big its strip is drawn, and that its shapes are the same
+// pixels once they are joined into paths.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SLOT, combsOf, stripOf } from "../../herdr/mods/hive/combs.js";
-import { bubbleShapes, cellShapes, cellsOf, hiveShapes, layersOf, outlineOf } from "../../herdr/mods/hive/hive-art.js";
+import { beeShapes, bubbleShapes, cellShapes, cellsOf, hiveShapes, layersOf, outlineOf } from "../../herdr/mods/hive/hive-art.js";
+import { Moving, beesOf, blinkOf, flyingAt, risen } from "../../herdr/mods/hive/moving.js";
 
 /** A card in the folder of its name. */
 const card = (name: string, status = "Working", more: object = {}) => ({ folder: `/code/${name}`, status, asks: null, resume: null, ...more });
@@ -71,6 +73,120 @@ test("a card keeps its cell in the hive scene for as long as each look has it un
   assert.equal(seats.get("/code/card-49"), 9, "until one is free");
 });
 
+/** The scene after these looks at the cards, each with its time in seconds. */
+function after(...looks: [at: number, cards: object[]][]) {
+  const moving = new Moving();
+  let seats = new Map<string, number>();
+  for (const [at, now] of looks) {
+    const found = combsOf(now, {}, seats);
+    seats = found.seats;
+    moving.look(found.combs, at);
+  }
+  return moving;
+}
+
+const [one, two] = [card("one"), card("two")];
+const asks = card("one", "Asking", { asks: { key: "q1" } });
+const NEW: [number, object[]][] = [[0, []], [10, [one]]];
+const LEFT: [number, object[]][] = [[0, [asks]], [10, []]];
+/**
+ * Each row is the looks at the cards, when the scene is drawn, and how high the first comb
+ * then is, in the design's pixels, or null when it is gone: its core, and its cells in the
+ * order that they fill, each with its state while it has some of a card. The heights are
+ * worked out by hand from the design's times: a place of the comb takes 1 second to rise,
+ * the core at once and the cells from 0.15 seconds on, each 0.12 after the one before. A
+ * card then adds 12 to its cell in 0.9 seconds, the first from 1.3 seconds on.
+ */
+const HEIGHTS: [what: string, looks: [number, object[]][], at: number, core: string | null, cells: string][] = [
+  ["what is there at the first look stands", [[10, [one]]], 10, "21.0", "work 18.0, 6.0, 6.0, 6.0, 6.0, 6.0"],
+  ["a new comb isn't up at once", NEW, 10, "0.0", "0.0, 0.0, 0.0, 0.0, 0.0, 0.0"],
+  ["a new comb is half up, the core first", NEW, 10.5, "10.5", "1.7, 0.8, 0.2, 0.0, 0.0, 0.0"],
+  ["a new comb is up, and its card half", NEW, 11.75, "21.0", "work 12.0, 6.0, 6.0, 6.0, 6.0, 6.0"],
+  ["a new comb and its card are up", NEW, 12.2, "21.0", "work 18.0, 6.0, 6.0, 6.0, 6.0, 6.0"],
+  ["the second card of a new comb comes up 0.4 seconds after the first", [[0, []], [10, [one, two]]], 12.15, "21.0", "work 17.9, work 12.0, 6.0, 6.0, 6.0, 6.0"],
+  ["a card joins a comb that stands", [[0, [one]], [10, [one, two]]], 10.45, "21.0", "work 18.0, work 12.0, 6.0, 6.0, 6.0, 6.0"],
+  ["one of two cards leaves", [[0, [one, two]], [10, [one]]], 10.4, "21.0", "work 18.0, work 12.0, 6.0, 6.0, 6.0, 6.0"],
+  ["one of two cards has left", [[0, [one, two]], [10, [one]]], 10.8, "21.0", "work 18.0, 6.0, 6.0, 6.0, 6.0, 6.0"],
+  ["the last card leaves, and sinks as it last looked", LEFT, 10.4, "21.0", "ask 12.0, 6.0, 6.0, 6.0, 6.0, 6.0"],
+  ["the last card has sunk, and the comb follows, the core first", LEFT, 10.8, "13.9", "4.7, 5.1, 5.5, 5.8, 6.0, 6.0"],
+  ["a comb is there until all of it has sunk", LEFT, 11.72, "0.0", "0.0, 0.0, 0.0, 0.0, 0.0, 0.0"],
+  ["a comb that has sunk is gone", LEFT, 11.73, null, ""],
+  ["a card that comes back to a sinking comb doesn't make it jump", [...LEFT, [10.8, [one]]], 10.8, "13.9", "4.7, 5.1, 5.5, 5.8, 6.0, 6.0"],
+  ["a comb rises again from where it is", [...LEFT, [10.8, [one]]], 11.3, "10.5", "1.7, 0.8, 1.1, 1.6, 2.2, 2.8"],
+  ["a comb that came back stands", [...LEFT, [10.8, [one]]], 13, "21.0", "work 18.0, 6.0, 6.0, 6.0, 6.0, 6.0"],
+];
+for (const [what, looks, at, core, cells] of HEIGHTS) {
+  test(`in the hive scene, ${what}`, () => {
+    const [comb, ...others] = after(...looks).at(at);
+    assert.deepEqual(others, []);
+    if (core === null) return assert.equal(comb, undefined);
+    assert.equal(comb!.cells[3]!.high.toFixed(1), core);
+    assert.equal(SLOT.map((place) => comb!.cells[place]!).map(({ kind, high }) => `${kind === "empty" ? "" : `${kind} `}${high.toFixed(1)}`).join(", "), cells);
+  });
+}
+
+/** This many cards of a status. */
+const some = (count: number, status: string) => Array.from({ length: count }, (_, i) => card(`${status}-${i}`, status));
+/** Each row is the cards, and the bees beside the two around the hive: what each does, and the comb and the cell in it that it is for, counted from 0. */
+const BEES: [what: string, cards: object[], bees: string[]][] = [
+  ["no card", [], []],
+  ["a working card", some(1, "Working"), ["commutes 0/0"]],
+  ["a card with a pull request on its way", some(1, "On PR"), ["commutes 0/0"]],
+  ["three working cards in a comb", some(3, "Working"), ["commutes 0/0", "commutes 0/1"]],
+  ["two combs of working cards", some(9, "Working"), ["commutes 0/0", "commutes 0/1", "commutes 1/0", "commutes 1/1"]],
+  ["a card that asks", some(1, "Asking"), ["circles 0/0"]],
+  ["a card to approve", some(1, "Approve?"), ["circles 0/0"]],
+  ["a card with a pull request to see", some(1, "See PR"), ["circles 0/0"]],
+  ["a card with no pull request", some(1, "No PR"), ["circles 0/0"]],
+  ["a stuck card", some(1, "Stuck"), ["sits 0/0"]],
+  ["three cards that ask and two stuck ones", [...some(3, "Asking"), ...some(2, "Stuck")], ["circles 0/0", "circles 0/1", "circles 0/2", "sits 0/3", "sits 0/4"]],
+];
+const beesIn = (combs: any[]) => beesOf(combs).map((bee: any) => (bee.does === "home" ? "home" : `${bee.does} ${combs.findIndex(({ cells }) => cells.includes(bee.cell))}/${bee.cell.id % 10}`));
+for (const [what, cards, bees] of BEES) {
+  test(`the hive scene with ${what} has ${bees.length} bees for the cards, and two around the hive`, () => {
+    assert.deepEqual(beesIn(risen(combsOf(cards, {}).combs)), [...bees, "home", "home"]);
+  });
+}
+
+test("a card has no bee in the hive scene while its cell rises or sinks", () => {
+  const moving = after(...NEW);
+  assert.deepEqual([11.9, 12.1].map((at) => beesIn(moving.at(at))), [["home", "home"], ["commutes 0/0", "home", "home"]]);
+  assert.deepEqual(beesIn(after(...LEFT).at(10.4)), ["home", "home"]);
+});
+
+/** Where the bee of a card with this status is over 60 seconds, at 50 times each, but while it is in the hive. */
+function ways(status: string) {
+  const [bee] = beesOf(risen(combsOf(some(1, status), {}).combs));
+  return Array.from({ length: 3000 }, (_, i) => flyingAt(bee as any, i / 50));
+}
+/** The top of the first cell of the first comb, in the design's strip, and the hive's door, where a bee starts. */
+const TOP = [268, 112 - 18] as const;
+const DOOR = [345, 86] as const;
+
+test("a bee flies between the hive's door and a working cell in the hive scene, and comes back with honey", () => {
+  const all = ways("Working");
+  const out = all.filter((way) => way !== null);
+  assert.ok(out.length < all.length, "it is in the hive for a time");
+  const near = (honey: boolean, [x, y]: readonly [number, number]) => out.some((way) => way.honey === honey && Math.hypot(way.x - x, way.y - y) <= 3);
+  assert.deepEqual([near(false, DOOR), near(false, [TOP[0], TOP[1] - 3]), near(true, [TOP[0], TOP[1] - 3]), near(true, DOOR)], [true, true, true, true]);
+  assert.ok(out.every(({ x }) => x >= TOP[0] - 2 && x <= DOOR[0] + 2), "and nowhere past either");
+  assert.ok(out.every(({ flip, honey }) => flip !== honey), "it faces left on its way to a comb at the left, and right on its way back");
+});
+
+test("a bee circles over a card that needs you in the hive scene, and one sits still on a stuck card", () => {
+  const circles = ways("Asking");
+  const spread = (of: "x" | "y") => [Math.min(...circles.map((way) => way![of])), Math.max(...circles.map((way) => way![of]))];
+  assert.deepEqual([spread("x"), spread("y")], [[TOP[0] - 13, TOP[0] + 13], [TOP[1] - 10, TOP[1] - 2]]);
+  assert.deepEqual([...new Set(ways("Stuck").map((way) => `${way!.x},${way!.y}`))], [`${TOP[0] + 1},${TOP[1] - 2}`]);
+});
+
+/** Each row is a cell's kind, and what blinks on it over 6 seconds. */
+const BLINKS: [kind: string, blinks: (string | null)[]][] = [["work", [null, "pulse"]], ["stuck", ["bright", "dim"]], ["core", ["off", "on"]], ["ask", [null]], ["merge", [null]], ["nopr", [null]], ["empty", [null]]];
+test("the working and the stuck cells and the light of a core blink in the hive scene, and no other cell does", () => {
+  const over = (kind: string) => [...new Set(Array.from({ length: 300 }, (_, i) => blinkOf({ kind, id: 0 } as any, i / 50)))].sort((a, b) => String(a).localeCompare(String(b)));
+  assert.deepEqual(BLINKS.map(([kind]) => [kind, over(kind)]), BLINKS);
+});
+
 /** Each row is the width of the tile, how big each pixel of the strip is drawn, where its left edge is, and how high the tile is. */
 const WIDTHS: [width: number, size: number, left: number, height: number][] = [
   [300, 0.5, -46, 240],
@@ -94,8 +210,11 @@ const sorted = (pixels: Map<string, string>) => [...pixels].sort(([a], [b]) => (
 
 /** Each row is a part of the scene, and its shapes. */
 const ARTS: [what: string, shapes: Shape[]][] = [
-  ...["work", "stuck", "ask", "merge", "nopr"].map((state): [string, Shape[]] => [`a cell that is ${state}`, cellShapes(state) as Shape[]]),
+  ...["work", "stuck", "ask", "merge", "nopr"].map((state): [string, Shape[]] => [`a cell that is ${state}`, cellShapes(state, 18) as Shape[]]),
+  ["a cell that is still rising", cellShapes("work", 12) as Shape[]],
   ["the hive", hiveShapes() as Shape[]],
+  ["a bee", beeShapes(false, false) as Shape[]],
+  ["a bee that flies back with honey", beeShapes(true, true) as Shape[]],
   ["the bubble of a card that asks", bubbleShapes("ask") as Shape[]],
 ];
 for (const [what, shapes] of ARTS) {

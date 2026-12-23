@@ -101,7 +101,16 @@ The tile reads all of this as Compute comes on, every 15 seconds and after each 
 - **Cream, with a tick,** is **See PR**.
 - **Dark and open, with an amber edge and a small square over it,** is **No PR**.
 
-The low, dark cells of a comb have no card, and the grey one in its middle is no card either. With no card under way, there is no comb. There is room for 8 combs, which is 48 cards, and any past those aren't drawn. When a card's status changes, it keeps its cell while the tile goes on showing it, and a new card takes the first free one. A card can get another cell when the tile stopped showing it for a time, as when you come back from another space or from Vibe, when Herdr restarts, or when the card's repo couldn't be read. Nothing in the picture moves, and a click on it does nothing. It is drawn as big as fits the width of the tile, at whole and half sizes, and the tile gets higher for a big one, so that the rows keep their room. In a very narrow tile it is cut off at both sides.
+The low, dark cells of a comb have no card, and the grey one in its middle is no card either. With no card under way, there is no comb. There is room for 8 combs, which is 48 cards, and any past those aren't drawn. When a card's status changes, it keeps its cell while the tile goes on showing it, and a new card takes the first free one. A card can get another cell when the tile stopped showing it for a time, as when you come back from another space or from Vibe, when Herdr restarts, or when the card's repo couldn't be read. A click on the picture does nothing. It is drawn as big as fits the width of the tile, at whole and half sizes, and the tile gets higher for a big one, so that the rows keep their room. In a very narrow tile it is cut off at both sides.
+
+**The hive in Needs you moves as your cards change.** A comb rises out of the floor when it gets its first card, the grey core first and then the cells around it, and the cell of a new card rises above the empty ones. When a card is no longer under way, its cell sinks, still in its last colour, and a comb with no card left sinks into the floor and is gone in under 2 seconds. What was there when the tile came on, or when you go to another space or repo, stands at once. The middle of an amber cell pulses, that of a red one blinks, and the light of each core blinks whatever its cards do. The bees show what goes on:
+
+- **A bee that flies between the hive and an amber cell** is work under way. It comes back with a drop of honey. At most 2 fly for each comb, also with more cards working there.
+- **A bee that circles a cell** is a card that waits for you: one that is **Asking**, **Approve?**, **See PR** or **No PR**.
+- **A bee that sits on a red cell** is a card that is **Stuck**.
+- **Two bees always fly around the hive,** and stand for no card.
+
+A cell has its bee once it has risen. The picture moves only while Herdr's window can be seen and hive-v3 shows Overview.
 
 **The dialog of a card that asks** opens over hive-v3. It has the card's status, name, title and steps, what the card asks, with which step asked and how long ago, the step it is on, and the model of that step when the factory names one. It starts on the step's brief, and **Show all** and **Show less** go to the whole of what it asks and back, as in the Dashboard. A question with no brief shows whole. You answer with these:
 
