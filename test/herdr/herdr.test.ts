@@ -51,17 +51,17 @@ const waiting = handoff("pr", null, { needsHuman: true, cards: [{ title: FLAKY.t
 /** What a card asks before review sends it back to build a 4th time. */
 const ASKS_FIRST = "review has sent this card back to build 3 times with no word from you in between, and sends it back again. Approve to have build go on with it, or say what to do instead.";
 
-/** Each row ends with which of `hive resume` and `hive answer` go on with the card, when it is stuck, and the step that spoke last. The one whose factory can't be read is stuck with none. */
-const STANDS: [handoffs: Handoff[], status: string, text: string, goesOn: ("resume" | "answer")[], said: string | null][] = [
-  [[], "Stuck", "stopped before plan was done", ["resume", "answer"], null],
+/** Each row ends with which of `hive resume` and `hive answer` go on with the card, when it is stuck, the step that spoke last, and the step that a resume runs, or null when it runs none. The one whose factory can't be read is stuck with none. */
+const STANDS: [handoffs: Handoff[], status: string, text: string, goesOn: ("resume" | "answer")[], said: string | null, runs?: string | null][] = [
+  [[], "Stuck", "stopped before plan was done", ["resume", "answer"], null, "plan"],
   [[handoff("plan", null, { needsHuman: true })], "Asking", "plan asks: What plan said.", [], null],
-  [[handoff("plan", null, { needsHuman: true, answers: ["yes"] })], "Stuck", "stopped before plan was done", ["resume", "answer"], "plan"],
-  [[handoff("build", "review")], "Stuck", "stopped before review was done", ["resume", "answer"], "build"],
-  [[handoff("build", null)], "Stuck", "build failed: What build said.", ["resume", "answer"], "build"],
-  [Array.from({ length: MOST_TIMES }, () => handoff("build", "build")), "Stuck", `stopped, since build has run ${MOST_TIMES} times with no word from you in between`, ["resume", "answer"], "build"],
+  [[handoff("plan", null, { needsHuman: true, answers: ["yes"] })], "Stuck", "stopped before plan was done", ["resume", "answer"], "plan", "plan"],
+  [[handoff("build", "review")], "Stuck", "stopped before review was done", ["resume", "answer"], "build", "review"],
+  [[handoff("build", null)], "Stuck", "build failed: What build said.", ["resume", "answer"], "build", "build"],
+  [Array.from({ length: MOST_TIMES }, () => handoff("build", "build")), "Stuck", `stopped, since build has run ${MOST_TIMES} times with no word from you in between`, ["resume", "answer"], "build", "build"],
   [[handoff("gone", "plan")], "Stuck", "Default has no step gone any more, so this run can't go on. Start it again.", [], null],
-  [[handoff("plan", END, { slices: [SLICE] })], "Stuck", "its breakdown into sub-issues isn't finished", ["resume", "answer"], "plan"],
-  [[handoff("plan", END, { slices: [{ ...SLICE, linked: true }] })], "Stuck", "broken down, but its worktree is still there", ["resume"], "plan"],
+  [[handoff("plan", END, { slices: [SLICE] })], "Stuck", "its breakdown into sub-issues isn't finished", ["resume", "answer"], "plan", null],
+  [[handoff("plan", END, { slices: [{ ...SLICE, linked: true }] })], "Stuck", "broken down, but its worktree is still there", ["resume"], "plan", null],
   [[handoff("pr", END)], "On PR", "ended after pr. Only hive watch can say how its pull request stands.", [], null],
   [[waiting], "On PR", `waits for #21 ${FLAKY.title}, ${FLAKY.link}, before its failed check is seen to. Only hive watch can say whether it is closed, and see to the card once it is.`, [], null],
   [Array.from({ length: 4 }, () => [handoff("build", "review"), handoff("review", "build")]).flat(), "Approve?", `after review: ${ASKS_FIRST}`, [], null],
@@ -71,7 +71,7 @@ const ASKED: Record<string, [text: string, quick: string]> = {
   Asking: ["What plan said.\nMore.", "yes"],
   "Approve?": [`What review said.\nMore.\n\n${ASKS_FIRST}`, "approve"],
 };
-for (const [handoffs, status, text, goesOn, saidBy] of STANDS) {
+for (const [handoffs, status, text, goesOn, saidBy, runs] of STANDS) {
   test(`the panel says of a card that ${text}`, (t) => {
     const { checkout } = clonedRepo(t);
     cardAt(checkout, "A card", handoffs);
@@ -79,6 +79,7 @@ for (const [handoffs, status, text, goesOn, saidBy] of STANDS) {
     const { asks, resume, answer, said, link } = cardsOf([checkout]).cards[0]!;
     assert.deepEqual(asks && [asks.text, asks.quick], ASKED[status] ?? null);
     assert.deepEqual([resume && "resume", answer && "answer"].filter((way) => way !== null), goesOn);
+    assert.equal(resume?.step, runs);
     if (answer !== null) assert.equal(answer.key, resume!.key, "so that sending one keeps the other from being sent");
     assert.deepEqual(said, saidBy && { step: saidBy, text: `What ${saidBy} said.\nMore.`, session: "main" });
     assert.equal(link, null);
@@ -799,27 +800,31 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   assert.equal(watch!.running, null);
   assert.equal(dispatcher.running, null);
   assert.deepEqual(notifier, { running: null, start: ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "notifier"], folder: dispatcher.folder });
-  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, space: null, noRepo: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null, routines: { running: [], ended: [], can: [], start: null, issues: null, unread: [] }, dispatcher, notifier, version: hive.version }, "the dispatcher and the notifier are the same with no repo");
+  assert.deepEqual(read(nowhere), { repo: null, label: null, labels: [], allLabels: false, namesIn: {}, cards: [], watch: null, space: null, spaceUnsure: false, noRepo: null, noGitIn: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null, routines: { running: [], ended: [], can: [], start: null, issues: null, unread: [] }, dispatcher, notifier, version: hive.version }, "the dispatcher and the notifier are the same with no repo");
 });
 
-/** Each row is what became of the .git of a card's worktree that a terminal is in, how, and how the panel has that card, or null when it has it no more. */
-const REPLACED: [what: string, replace: (dotGit: string) => void, text: RegExp | null][] = [
-  ["was replaced", (dotGit) => writeFileSync(dotGit, "gitdir: /elsewhere\n"), /^hive runs no git in the worktree .*\/a-card, since its \.git leads to "\/elsewhere", /],
-  ["is gone", (dotGit) => rmSync(dotGit), null],
+/** Each row is what became of the .git of a card's worktree that a terminal is in, how, how the panel has that card, or null when it has it no more, and whether the .git is gone, as it is while hive clears a worktree away. */
+const REPLACED: [what: string, replace: (dotGit: string) => void, text: RegExp | null, gone: boolean][] = [
+  ["was replaced", (dotGit) => writeFileSync(dotGit, "gitdir: /elsewhere\n"), /^hive runs no git in the worktree .*\/a-card, since its \.git leads to "\/elsewhere", /, false],
+  ["names no folder", (dotGit) => writeFileSync(dotGit, ""), /^hive runs no git in the worktree .*\/a-card, since its \.git leads to no git folder, /, false],
+  ["is a link that leads nowhere", (dotGit) => (rmSync(dotGit), symlinkSync("/nowhere/at/all", dotGit)), null, false],
+  ["is gone", (dotGit) => rmSync(dotGit), null, true],
 ];
 
-for (const [what, replace, text] of REPLACED) {
+for (const [what, replace, text, gone] of REPLACED) {
   test(`with a terminal in a card's worktree whose .git ${what}, the panel goes on to the next folder, and with no other says why it has no cards`, (t) => {
     const { checkout } = clonedRepo(t);
     const { folder } = cardAt(checkout, "A card", []);
     cardAt(checkout, "Another card", []);
     replace(path.join(folder, ".git"));
     const read = printed<ReturnType<typeof cardsOf>>(folder, checkout);
-    assert.deepEqual([read.repo, read.noRepo, read.cards.map(({ name }) => name).sort()], [checkout, null, text === null ? ["another-card"] : ["a-card", "another-card"]]);
+    assert.deepEqual([read.repo, read.noRepo, read.noGitIn, read.cards.map(({ name }) => name).sort()], [checkout, null, null, text === null ? ["another-card"] : ["a-card", "another-card"]]);
     if (text !== null) assert.match(read.cards.find(({ name }) => name === "a-card")!.text, text);
-    for (const folders of [[folder], [folder, ""]]) {
+    const below = path.join(folder, "below");
+    mkdirSync(below);
+    for (const folders of [[folder], [folder, ""], [below]]) {
       const alone = printed<ReturnType<typeof cardsOf>>(...folders);
-      assert.deepEqual([alone.repo, alone.cards], [null, []]);
+      assert.deepEqual([alone.repo, alone.cards, alone.noGitIn], [null, [], { folder, gone }]);
       assert.match(alone.noRepo!, /^hive runs no git in the worktree .*\/a-card, since its \.git leads to /);
     }
   });
@@ -829,17 +834,18 @@ test("with no folder at all, the panel is for no repo, and not for that of the f
   assert.deepEqual(cardsOf([""]), cardsOf([]));
 });
 
-test("the panel has the label of the repo's space, from a card's worktree too, and none when the repo is in no space or in several", (t) => {
+test("the panel has the label of the repo's space, from a card's worktree too, and none when the repo is in no space or in several, and those of all of them", (t) => {
   const { checkout } = clonedRepo(t);
   const { folder } = cardAt(checkout, "A card", []);
-  const label = () => [cardsOf([checkout]).label, cardsOf([folder]).label];
-  assert.deepEqual(label(), Array(2).fill(`Space/${path.basename(path.dirname(checkout))}`));
+  const labels = () => [checkout, folder].map((at) => cardsOf([at])).map(({ label, labels }) => [label, labels]);
+  const own = `Space/${path.basename(path.dirname(checkout))}`;
+  assert.deepEqual(labels(), Array(2).fill([own, [own]]));
   leaveSpace(checkout);
-  assert.deepEqual(label(), [null, null]);
+  assert.deepEqual(labels(), Array(2).fill([null, []]));
   inSpace(t, checkout);
-  assert.deepEqual(label(), ["Space/acme", "Space/acme"]);
+  assert.deepEqual(labels(), Array(2).fill(["Space/acme", ["Space/acme"]]));
   inSpace(t, checkout, { name: "beta" });
-  assert.deepEqual(label(), [null, null]);
+  assert.deepEqual(labels(), Array(2).fill([null, ["Space/acme", "Space/beta"]]));
 });
 
 /** Each row is a service of which this computer has one, the file of its lock, what that lock says, and what its command says when another runs. */

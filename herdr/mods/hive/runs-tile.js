@@ -65,8 +65,8 @@ export class RunsTile {
 /** The machines that run tests, which are those with a row. */
 const busyOf = (rows) => rows.filter(({ state }) => state === "busy");
 
-/** How long a run has run, such as 0m 35s, 5m 08s or 1h 05m, and nothing when no one knows since when. */
-function ranFor(since, now) {
+/** How long a run has run, such as 0m 35s, 5m 08s or 1h 05m, and nothing when no one knows since when. The pane of the tile Fleet has it too. */
+export function ranFor(since, now) {
   if (since === null || since === undefined) return "";
   const seconds = Math.max(0, Math.floor((now - since) / 1000));
   const two = (figure) => String(figure).padStart(2, "0");

@@ -1,7 +1,7 @@
 // What the dialogs of the layout hive-v3 share that a click on a row of the tile
-// Needs you opens, ask-dialog.js and stands-dialog.js: the frame, the head with ×,
-// the card's steps, a fact about it, and the buttons. The ids of each start with
-// the `id` of the dialog, `ask` or `stands`.
+// Needs you opens, ask-dialog.js, stuck-dialog.js and stands-dialog.js: the frame,
+// the head with ×, the card's steps, a fact about it, and the buttons. The ids of
+// each start with the `id` of the dialog, `ask`, `stuck` or `stands`.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { COLORS, stepBars, stepsTip } from "./agents.js";
@@ -23,7 +23,7 @@ export function dialogOf(t, id, card, close) {
       .child(div().flex_1().min_w(0).text_color(t.muted).child(card.steps.join(" · ")))));
 }
 
-/** One line on the card: the name of what it says, and that. */
+/** One line on the card: the name of what it says, and that, as a text or as an element. */
 export function fact(t, name, text) {
   return h_flex().flex_none().h(19).gap(8).items_center().text_size(11)
     .child(div().flex_none().w(74).text_color(t.muted).child(name)).child(div().flex_1().min_w(0).truncate().child(text));
