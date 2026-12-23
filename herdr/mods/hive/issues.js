@@ -18,10 +18,12 @@
 // has a rectangle for each step under its status, as its row in Agents
 // has. A parent, which has sub-issues that hive builds in its place, says how many
 // of them are done where its status would be, and has a rectangle for each of them
-// in place of the steps. A curve in the dim colour, behind the cards, joins each
-// blocker to what it blocks, and ends there in an open chevron. Pointing at
-// a card shows its title, and the step its card is on, or a parent's status and how
-// far its sub-issues are, and a click opens it in Linear.
+// in place of the steps. A curve behind the cards joins each blocker to what it
+// blocks, and ends there in an open chevron. Its colour and stroke say whether the
+// blocker is being worked on, stuck or not started. Pointing at a card makes its
+// lines thicker and fades the others, and shows its title, and the step its card is
+// on, or a parent's status and how far its sub-issues are, and a click opens it in
+// Linear.
 //
 // issues.ts reads them, with hive's own code. It is
 // one read for both lists. They are read whichever shows, since the Issues pill always
@@ -249,7 +251,8 @@ function row(t, { issue, depth, hasCard, noSpace }, width, repos) {
  * by how many steps they wait, as graphOf in graph.js places them, with those that have no relations in rows under
  * the graph. `width` is the panel's, which those rows wrap to. `lit` has the id of the issue that the pointer is on, or
  * null, as `id`, and what the pointer coming onto a card and leaving it do with the card's id, as `enter` and `leave`.
- * That card, its lines, the cards at their other ends and the cards of its sub-issues are in the accent colour.
+ * While that card shows, it, the cards at the other ends of its lines and the cards of its sub-issues are in the accent
+ * colour, its lines are thicker, and all the other lines are faded.
  */
 export function dependenciesBody(t, state, search, cards, width, lit = { id: null, enter() {}, leave() {} }) {
   const { shown, el } = noted(t, state, search);
@@ -257,35 +260,59 @@ export function dependenciesBody(t, state, search, cards, width, lit = { id: nul
   const litLinks = new Set(graph.links.filter(({ from, to }) => lit.id !== null && (from === lit.id || to === lit.id)));
   const litCards = new Set([...litLinks].flatMap(({ from, to }) => [from, to]));
   const showing = [...graph.cards, ...graph.free].map(({ issue }) => issue);
-  if (showing.some(({ id }) => id === lit.id)) {
+  const pointed = showing.some(({ id }) => id === lit.id); // Not when a search has hidden the card that the pointer was on.
+  if (pointed) {
     litCards.add(lit.id);
     for (const { id, parent } of showing) if (parent?.id === lit.id) litCards.add(id);
   }
   // The repo's card of each issue, by its identifier, as cardedBy in groups.js tells it. One with no number is of no issue.
   const byIdentifier = new Map(cards.filter(({ id }) => id != null).map((one) => [one.id, one]));
-  const card = (one) => depCard(t, one, byIdentifier.get(one.issue.identifier) ?? null, litCards.has(one.issue.id), lit);
+  const cardOf = ({ identifier }) => byIdentifier.get(identifier) ?? null;
+  const card = (one) => depCard(t, one, cardOf(one.issue), litCards.has(one.issue.id), lit);
+  const issueOf = new Map(showing.map((issue) => [issue.id, issue]));
+  const line = (link) => {
+    const blocker = issueOf.get(link.from);
+    const isLit = litLinks.has(link);
+    return connector(t, link, graph, LINES[standOf(blocker, cardOf(blocker))], isLit, pointed && !isLit);
+  };
   const heading = (text, { left, width: wide }, top) => div().absolute().left(left).top(top).w(wide).text_size(11).font_semibold().text_color(t.muted).truncate().child(text);
   return el.child(div().id("deps").flex_1().min_h(0).w_full().p(6).overflow_scroll()
     .child(div().relative().flex_none().w(graph.width).h(graph.height)
-      .children(graph.links.map((link) => connector(t, link, graph, litLinks.has(link))))
+      .children(graph.links.map(line))
       .children(graph.columns.map((column) => heading(column.heading, column, column.top)))
       .children(graph.cards.map(card))
       .when(graph.free.length > 0, (el) => el.child(heading("No relations", graph.free[0], graph.freeTop)))
       .children(graph.free.map(card))));
 }
 
-/** How thick the line of a relation and its chevron are. */
-const LINE = 1.5;
+/** The line of a relation by how its blocker stands, as standOf tells it: its colour in the theme, how thick it is, and its dashes, or null when it is solid. */
+const LINES = {
+  inProgress: { color: "accent", thick: 2, dashes: null },
+  stuck: { color: "ansi1", thick: 1.5, dashes: null },
+  notStarted: { color: "dim", thick: 1.5, dashes: [4, 4] },
+};
+/** How much thicker the lines of the card that the pointer is on are. */
+const LIT_MORE = 0.5;
+/** The opacity of the other lines meanwhile. */
+const FADED = 0.18;
 
-/** The line from a blocker to what it blocks, in Dependencies, as graphOf works it out: the curve through its points, and the open chevron at its end, in the dim colour, or the accent colour when it is `lit`. They are in one element as big as the `graph`, under the cards, so that the relation has one id. */
-function connector(t, { from, to, points, chevron }, { width, height }, lit) {
+/** How the issue of a blocker stands, by the repo's card of it, `card`, and by its status in Linear when it has none, which is null then. */
+function standOf({ state }, card) {
+  if (card?.status === "Stuck") return "stuck";
+  return card !== null || state.type === "started" ? "inProgress" : "notStarted";
+}
+
+/** The line from a blocker to what it blocks, in Dependencies, as graphOf works it out: the curve through its points, and the open chevron at its end, which is never dashed. Its `color`, how `thick` it is and its `dashes` are those of one of LINES. A `lit` line is thicker, and its chevron isn't. A `faded` one is faint with its chevron. They are in one element as big as the `graph`, under the cards, so that the relation has one id. */
+function connector(t, { from, to, points, chevron }, { width, height }, { color, thick, dashes }, lit, faded) {
   const place = ([x, y]) => [`${(100 * x) / width}%`, `${(100 * y) / height}%`];
-  const painted = ([first, ...rest]) => {
-    const path = rest.reduce((path, point) => path.line_to(...place(point)), PathBuilder.stroke(LINE).move_to(...place(first))).build();
+  const painted = ([first, ...rest], thick, dashes) => {
+    const path = rest.reduce((path, point) => path.line_to(...place(point)), PathBuilder.stroke(thick).move_to(...place(first)));
     // Herdr's own window takes the name here, so the kit's goes by this one.
-    return div().absolute().left(0).top(0).size_full().child(globalThis.window.paint_path(path, lit ? t.accent : t.dim).size_full());
+    return div().absolute().left(0).top(0).size_full().child(globalThis.window.paint_path((dashes === null ? path : path.dash_array(dashes)).build(), t[color]).size_full());
   };
-  return div().id(`link-${from}-${to}`).absolute().left(0).top(0).w(width).h(height).children([points, chevron].map(painted));
+  return div().id(`link-${from}-${to}`).absolute().left(0).top(0).w(width).h(height).opacity(faded ? FADED : 1)
+    .child(painted(points, lit ? thick + LIT_MORE : thick, dashes))
+    .child(painted(chevron, thick, null));
 }
 
 /** The colour of a parent's bar for a sub-issue, by how far that is, as subIssueKinds in graph.js has it. */
