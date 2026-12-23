@@ -2,8 +2,11 @@
 // Its head row has the level at which the dispatcher rents machines by itself, with
 // until when it holds, whether a dispatcher runs, and what the rented machines cost
 // together for an hour. Under it, the section Level has a row for each level with
-// what it does, and that of the level that holds is marked. At the bottom is a list
-// of what the scaler did, and why.
+// what it does, and that of the level that holds is marked until you click another.
+// Under the rows is Holds, with a choice of how long, and the button Set, which sets
+// what is picked through level.ts, as hive rent level does. The tile then reads again
+// at once. Why it was refused shows until the next pick or Set. At the bottom is a
+// list of what the scaler did, and why.
 //
 // autoscaler.ts reads that from the level's file, the dispatcher and scaler.jsonl,
 // and never asks AWS. It also puts what each level does in words. The tile reads as
@@ -12,8 +15,10 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, window } from "herdr";
+import { BLINK_MS, WAITING, button } from "./dropdown.js";
 import { MONO } from "./issues.js";
 import { isV3 } from "./layout.js";
+import { setTo } from "./rented.js";
 import { diamond } from "./tests.js";
 import { frame } from "./tile.js";
 import { v3View } from "./v3-view.js";
@@ -23,6 +28,19 @@ const READ_MS = 15_000;
 const ROW = 23;
 /** The least height of the list with its title, which leaves room for four lines. */
 const LEAST = 20 + 4 * ROW;
+/** The time that stands for none, so that a level holds from now on, and the choices, each with its key and its word. The key of any other is what level.ts takes. */
+const NOW_ON = "now";
+const TIMES = [[NOW_ON, "now on"], ["30m", "30m"], ["1h", "1h"], ["2h", "2h"], ["4h", "4h"]];
+/** How setting a level stands at first: no level picked, so that the one that holds is marked, and none refused. While level.ts runs it is `busy`, and the square of Set is `faint` for half of each blink. */
+const AT_REST = { picked: null, time: NOW_ON, busy: false, faint: false, why: null };
+
+/** The level that is marked, or null for none, whether it needs a time and has none, and whether Set has something to do, by what `take` gave and how setting stands. Any time differs from what holds, and so does none from a level that was set for a while. */
+function toSet({ levels, level }, { picked, time }) {
+  const chosen = picked ?? level.level;
+  const lacksTime = time === NOW_ON && levels.some((row) => row.level === chosen && row.needsTime);
+  const differs = chosen !== level.level || time !== NOW_ON || level.until !== null;
+  return { chosen, lacksTime, can: chosen !== null && !lacksTime && differs };
+}
 
 /** What autoscaler.ts says, or `{ problem }` when it couldn't be run. Old figures would pass for those now. */
 async function take() {
@@ -41,10 +59,22 @@ export class AutoscalerTile {
   busy = false;
   /** Whether Compute showed when last looked. */
   open = false;
+  /** How setting a level stands, as AT_REST has it. */
+  set = AT_REST;
+  /** How many Sets have ended. A read that began before the last of them did may have the old level. */
+  sets = 0;
 
   constructor(cx) {
     if (checking()) return;
     cx.timer.every(READ_MS, (cx) => this.look(cx, true));
+    cx.timer.every(BLINK_MS, (cx) => this.blink(cx));
+  }
+
+  /** Turns the square of Set faint or back, only while level.ts runs and the tile can be seen, since a redraw draws the whole window again. */
+  blink(cx) {
+    if (!this.set.busy || !isV3() || v3View() !== "compute" || window()?.visible === false) return;
+    this.set = { ...this.set, faint: !this.set.faint };
+    cx.notify();
   }
 
   /** Reads while Compute shows: on the timer, or else at once when it has just come on. */
@@ -57,28 +87,57 @@ export class AutoscalerTile {
   read(cx) {
     if (this.busy || window()?.visible === false) return;
     this.busy = true;
+    const { sets } = this;
     cx.spawn(async (cx) => {
+      const data = await take();
+      if (sets !== this.sets) return; // Another read goes on in its place, or the next one is to come.
       const before = JSON.stringify(this.data);
-      this.data = await take();
+      this.data = data;
       this.busy = false;
-      if (JSON.stringify(this.data) !== before) cx.notify(); // A redraw draws the whole window again.
+      if (JSON.stringify(data) !== before) cx.notify(); // A redraw draws the whole window again.
+    });
+  }
+
+  /** Picks a level or a time, but not while level.ts runs, since a click can come before they are drawn as dimmed. Why the last Set was refused is over then. */
+  pick(more, cx) {
+    if (this.set.busy) return;
+    this.set = { ...this.set, ...more, why: null };
+    cx.notify();
+  }
+
+  /** Sets what is picked, once at a time, and then reads again at once if Compute still shows. It looks here too whether there is something to set, since a click can come before Set is drawn anew. The picks are forgotten, unless it was refused. */
+  apply(cx) {
+    if (this.set.busy || this.data?.levels === undefined) return;
+    const { chosen, can } = toSet(this.data, this.set);
+    if (!can) return;
+    const { picked, time } = this.set;
+    this.set = { ...AT_REST, picked, time, busy: true };
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const why = await setTo(chosen, ...(time === NOW_ON ? [] : [time]));
+      this.set = why === null ? AT_REST : { ...AT_REST, picked, time, why };
+      this.sets += 1;
+      this.busy = false;
+      this.look(cx, true);
+      cx.notify();
     });
   }
 
   draw(t, _narrow, _width, _height, cx) {
     this.look(cx, false); // It is also drawn while it doesn't show.
-    return tile(t, this.data);
+    return tile(t, this.data, this.set, { pick: (more, cx) => this.pick(more, cx), apply: (cx) => this.apply(cx) });
   }
 }
 
-/** `data` is what `take` gives, or null before the first read. */
-function tile(t, data) {
+/** `data` is what `take` gives, or null before the first read. `set` is how setting a level stands, and `on` what a click on a row, a time and Set does. */
+function tile(t, data, set, on) {
   const box = frame(t).gap(8);
   const title = div().id("autoscaler-title").flex_none().text_size(13).font_semibold().text_color(t.foreground).child("Autoscaler");
   const why = (problem) => div().flex_none().w_full().text_color(t.ansi1).child(problem);
   if (data === null) return box.child(title).child("Looking…");
   if (data.problem !== undefined) return box.child(title).child(why(data.problem));
   const { levels, level, dispatcher, did } = data;
+  const its = toSet(data, set);
   return box
     .child(h_flex().id("autoscaler-head").flex_none().w_full().gap(12).items_center()
       .child(title)
@@ -93,7 +152,9 @@ function tile(t, data) {
       .when(level.level === null, (el) => el.child(why(level.problem)))
       .child(heading(t, "Level"))
       .child(columns("Level", "Rents a machine for", "Most", "Idle for").h(16).text_size(10).text_color(t.dim))
-      .child(v_flex().flex_none().w_full().gap(1).children(levels.map((row) => levelRow(t, row, row.level === level.level))))
+      .child(v_flex().flex_none().w_full().gap(1).children(levels.map((row) => choice(t, levelRow(t, row, row.level === its.chosen), row.level === its.chosen, set.busy, (cx) => on.pick({ picked: row.level }, cx)))))
+      .child(setRow(t, its, set, on))
+      .when(set.why !== null, (el) => el.child(why(set.why).id("autoscaler-why")))
       .child(v_flex().id("autoscaler-did").flex_1().min_h(LEAST).w_full().gap(4)
         .child(h_flex().flex_none().w_full().gap(8).items_center()
           .child(div().flex_none().text_size(10).text_color(t.dim).child("What it did, and why"))
@@ -128,7 +189,28 @@ const columns = (level, rents, most, idle) => h_flex().flex_none().w_full().px(9
   .child(h_flex().flex_none().w(26).justify_end().child(most))
   .child(h_flex().flex_none().w(50).justify_end().child(idle));
 
-/** What a level does, as autoscaler.ts puts it. That of the level that holds is filled, as a pill of agents.js is. */
+/** A level's row or a time, filled when it is `marked`, as a pill of agents.js is. Only one that isn't takes a click, and none while level.ts runs, when all are dimmed. */
+const choice = (t, el, marked, busy, click) => el
+  .when(marked, (el) => el.bg(t.foreground))
+  .when(busy, (el) => el.opacity(WAITING))
+  .when(!marked && !busy, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_event, cx) => click(cx)));
+
+/** The row under the levels: for how long, in the segments that scaling-tile.js has too, and Set at the right, with what the picked level lacks before it. */
+function setRow(t, { chosen, lacksTime, can }, { time, busy, faint }, { pick, apply }) {
+  const segment = ([key, word]) => {
+    const marked = key === time;
+    const el = h_flex().id(`autoscaler-time-${key}`).flex_none().h(20).px(9).items_center().rounded(5).text_size(11).text_color(marked ? t.background : t.muted).when(marked, (el) => el.font_semibold()).child(word);
+    return choice(t, el, marked, busy, (cx) => pick({ time: key }, cx));
+  };
+  return h_flex().id("autoscaler-holds").flex_none().w_full().gap(8).items_center()
+    .child(words(t, "Holds"))
+    .child(h_flex().flex_none().p(2).gap(2).rounded(7).border_1().border_color(t.input).children(TIMES.map(segment)))
+    .child(div().flex_1())
+    .when(lacksTime, (el) => el.child(words(t, `${capital(chosen)} needs a time.`).id("autoscaler-needs-time")))
+    .child(button(t, "autoscaler-set", busy ? "Setting…" : "Set", { busy, faint }, can ? apply : undefined));
+}
+
+/** What a level does, as autoscaler.ts puts it, in the colours of a filled row when it is `marked`. */
 function levelRow(t, { level, rents, most, idle }, marked) {
   const color = (usual) => (marked ? t.background : usual);
   const small = (usual, text) => div().text_size(11).text_color(color(usual)).child(text);
@@ -137,7 +219,7 @@ function levelRow(t, { level, rents, most, idle }, marked) {
     small(t.muted, rents).id(`autoscaler-rents-${level}`).truncate().tooltip(rents),
     small(t.foreground, most).font_family(MONO),
     small(t.muted, idle).font_family(MONO),
-  ).id(`autoscaler-level-${level}`).h(30).rounded(6).when(marked, (el) => el.bg(t.foreground));
+  ).id(`autoscaler-level-${level}`).h(30).rounded(6);
 }
 
 const capital = (level) => `${level[0].toUpperCase()}${level.slice(1)}`;
@@ -170,13 +252,13 @@ function state(t, { state, problem }) {
 
 /** The rows of the levels in the samples, as autoscaler.ts prints them. */
 const ROWS = [
-  { level: "off", rents: "nothing", most: "0", idle: "at once" },
-  { level: "low", rents: "each run that waits 10 min", most: "5", idle: "3 min" },
-  { level: "moderate", rents: "each run that waits 5 min, or at once when 5 wait", most: "8", idle: "10 min" },
-  { level: "aggressive", rents: "each waiting run, plus 1 spare", most: "32", idle: "10 min" },
-  { level: "max", rents: "nothing: all at once, for a set time", most: "32", idle: "never" },
+  { level: "off", rents: "nothing", most: "0", idle: "at once", needsTime: false },
+  { level: "low", rents: "each run that waits 10 min", most: "5", idle: "3 min", needsTime: false },
+  { level: "moderate", rents: "each run that waits 5 min, or at once when 5 wait", most: "8", idle: "10 min", needsTime: false },
+  { level: "aggressive", rents: "each waiting run, plus 1 spare", most: "32", idle: "10 min", needsTime: false },
+  { level: "max", rents: "nothing: all at once, for a set time", most: "32", idle: "never", needsTime: true },
 ];
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, a level with no end and one for a while, no dispatcher, one that can't answer, a level that can't be read, and a script that failed. The list has a line of each kind, none, 200, or why it can't be read. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, a level with no end and one for a while, no dispatcher, one that can't answer, a level that can't be read, and a script that failed. The list has a line of each kind, none, 200, or why it can't be read. Those after them have how setting a level stands too, where that isn't as at first: with a level and a time picked, with Max and no time, while Set runs, and with a refusal. */
 const MODERATE = { level: "moderate", until: null };
 const RUNNING = { state: "running", hour: 1.36 };
 const NOW = new Date(2026, 0, 5, 14, 21, 2).getTime();
@@ -188,16 +270,24 @@ const KINDS = [
   done(3, "level", "low → moderate", "you set it, for 2h"),
 ];
 const NONE = { lines: [] };
+const USUAL = { level: MODERATE, dispatcher: RUNNING, did: { lines: KINDS } };
 const SAMPLES = [
   null,
-  { level: MODERATE, dispatcher: RUNNING, did: { lines: KINDS } },
+  USUAL,
   { level: { level: "aggressive", until: "22 Dec 16:02" }, dispatcher: { state: "running", hour: 13.44 }, did: { lines: Array.from({ length: 200 }, (_, i) => done(i, "rented", "rent-12, rent-13, rent-14, rent-15", "9 runs waited, with 3 of 32 rented")) } },
   { level: MODERATE, dispatcher: { state: "off" }, did: NONE },
   { level: MODERATE, dispatcher: { state: "unknown", problem: "The dispatcher gave no answer in 5 seconds." }, did: { lines: [], problem: "EISDIR: illegal operation on a directory, read" } },
   { level: { level: null, problem: "/Users/you/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate, aggressive, max and off. Set one with hive rent level <level>." }, dispatcher: RUNNING, did: NONE },
   { problem: "node ended with 1" },
 ];
+const SET_SAMPLES = [
+  { picked: "low", time: "30m" },
+  { picked: "max" },
+  { picked: "low", time: "30m", busy: true, faint: true },
+  { picked: "low", time: "30m", why: "The level can't be saved to /Users/you/.hive/dispatcher/rent-level: EACCES: permission denied, open '/Users/you/.hive/dispatcher/rent-level'" },
+];
 
 export function samples(t) {
-  return SAMPLES.map((data, i) => div().id(`autoscaler-tile-sample-${i}`).w(600).h(480).flex_none().child(tile(t, data && { levels: ROWS, ...data })));
+  const all = [...SAMPLES.map((data) => [data, AT_REST]), ...SET_SAMPLES.map((set) => [USUAL, { ...AT_REST, ...set }])];
+  return all.map(([data, set], i) => div().id(`autoscaler-tile-sample-${i}`).w(600).h(480).flex_none().child(tile(t, data && { levels: ROWS, ...data }, set, {})));
 }
