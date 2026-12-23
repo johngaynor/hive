@@ -394,7 +394,7 @@ const NO_TEMPLATE = "InvalidLaunchTemplateName.NotFoundException";
 /** What is so while the lock of rentMachines is held. */
 const RENTING = "another hive is renting machines";
 
-/** How many machines are launched at the same time at most, at a level that holds its machines. docs/rented-machines.md names it too. */
+/** How many machines are launched at the same time at most, at a level that holds its machines and for a spike. docs/rented-machines.md names it too. */
 const AT_ONCE = 8;
 
 /** How long rentMachines waits, in milliseconds. */
@@ -448,13 +448,13 @@ interface Renting {
   /** Told of each machine whose launch was begun and failed, was held back since `stop` or `goesOn` of `holds` ended it, or can't be told to have worked, and why. The names whose turn hadn't come by then aren't told. */
   onRefused?: (name: string, error: unknown) => void;
   stop?: AbortSignal;
-  /** That a level has it rent which holds its machines. */
+  /** That a level has it rent which holds its machines, or a spike. */
   holds?: Holding;
 }
 
-/** What rentLocked asks and tells while a level holds its machines. */
+/** What rentLocked asks and tells while it rents for a level that holds its machines, or for a spike. */
 interface Holding {
-  /** Whether the level still holds. It is asked before each launch. */
+  /** Whether it is still to rent for that. It is asked before each launch. */
   goesOn: () => boolean;
   /** Told that a launch template isn't there, each time that this is found. */
   onMissing: (line: string) => void;
@@ -471,7 +471,7 @@ async function rentLocked(free: () => void, count: (rented: Instance[]) => numbe
     const missing = new Map<string, string>();
     const names = await freeNames(count, how);
     const { holds, stop } = how;
-    /** Rents one after the other, until no name is left, `stop` ends it or the level no longer holds. Without `holds`, it throws at the first that can't be launched. */
+    /** Rents one after the other, until no name is left, or `stop` or `goesOn` of `holds` ends it. Without `holds`, it throws at the first that can't be launched. */
     const rentsOn = async () => {
       while (names.length > 0 && !stop?.aborted && holds?.goesOn() !== false) {
         const name = names.shift()!;

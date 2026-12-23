@@ -466,8 +466,12 @@ for (const [what, rule] of MACHINES) {
 
 const INSIDE = "factory.yaml look: it has steps inside it, and hive runs only one step, with none inside it, in a routine";
 
-/** Each row ends the spec of a routine in a way that hive can't take, and has the problem that it gives. */
-const NO_ROUTINE: [what: string, end: string, problem: string][] = [
+const HAS_REPOS = "factory.yaml: it has repositories, and a routine works in the repo that it is started in";
+
+/** Each row ends the spec of a routine in a way that hive can't take, and has the problem that it gives. One with `repos`, in YAML, has those as its repositories, and every other has none. */
+const NO_ROUTINE: [what: string, end: string, problem: string, repos?: string][] = [
+  ["an entry in repositories", blueprint("to: end"), HAS_REPOS, "{ owner: acme, name: api }"],
+  ["an entry in repositories, and steps inside its step", withInside({}), `${INSIDE}\n${HAS_REPOS}`, "{ owner: acme, name: api }"],
   ["x-test-runs", `x-test-runs: 2\n${blueprint("to: end")}`, "factory.yaml: x-test-runs is gone, and the prompt of its step says how many runs of the tests to make"],
   ...["0", "many", "1001", "2.5"].map((value): [string, string, string] => [`x-pulls: ${value}`, `x-pulls: ${value}\n${blueprint("to: end")}`, "factory.yaml: its x-pulls must be a whole number from 1 to 1000"]),
   ...["0", "many", "366", "2.5"].map((value): [string, string, string] => [`x-uses: ${value}`, `x-uses: ${value}\n${blueprint("to: end")}`, "factory.yaml: its x-uses must be a whole number from 1 to 365"]),
@@ -805,11 +809,11 @@ function startingAt(edges: string): string {
   return blueprint("to: end").replace("to: look", `to: [${edges}]`);
 }
 
-for (const [what, end, problem] of NO_ROUTINE) {
+for (const [what, end, problem, repos = ""] of NO_ROUTINE) {
   test(`a routine with ${what} is refused`, (t) => {
     const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
     t.after(() => rmSync(folder, { recursive: true }));
-    writeFileSync(path.join(folder, "factory.yaml"), `schemaVersion: "0.2.0"\nname: A routine\nrepositories: []\nworkerDefaults: { model: opus }\n${end}\n`);
+    writeFileSync(path.join(folder, "factory.yaml"), `schemaVersion: "0.2.0"\nname: A routine\nrepositories: [${repos}]\nworkerDefaults: { model: opus }\n${end}\n`);
     for (const worker of ["one", "other"]) {
       mkdirSync(path.join(folder, "workers", worker), { recursive: true });
       writeFileSync(path.join(folder, "workers", worker, "worker.md"), `---\n${worker === "one" ? "workerRole: foreman\n" : ""}---\nYou look.`);
@@ -1080,10 +1084,10 @@ test("a factory or a routine with a router as the x-model of a step inside a ste
   }
 });
 
-/** Each row is a factory.yaml down to its blueprint, and the top of worker one's worker.md where it has one, with something that hive lets pass, and runs on opus. */
-const TAKEN: [what: string, head: string, worker?: string][] = [
-  ["a repo on github", `${withRepos("{ owner: acme, name: api, codeForge: github }")}${DEFAULTS}`],
-  ["requiredRepos that its repositories has", `${withRepos("{ owner: acme, name: api }, { owner: acme, name: web }, { owner: acme, name: app }")}${DEFAULTS}`, "requiredRepos: [{ owner: acme, name: web }, { owner: acme, name: api }]\n"],
+/** Each row is a factory.yaml down to its blueprint, and the top of worker one's worker.md where it has one, with something that hive lets pass, and runs on opus. It is read as a routine too, but for one with `only`, which a routine can't have. */
+const TAKEN: [what: string, head: string, worker?: string, only?: "factory"][] = [
+  ["a repo on github", `${withRepos("{ owner: acme, name: api, codeForge: github }")}${DEFAULTS}`, "", "factory"],
+  ["requiredRepos that its repositories has", `${withRepos("{ owner: acme, name: api }, { owner: acme, name: web }, { owner: acme, name: app }")}${DEFAULTS}`, "requiredRepos: [{ owner: acme, name: web }, { owner: acme, name: api }]\n", "factory"],
   ["codeForges: [github]", `${SPEC_HEAD}codeForges: [github]\n${DEFAULTS}`],
   ["codeForges: []", `${SPEC_HEAD}codeForges: []\n${DEFAULTS}`],
   ["runner: null in workerDefaults", `${SPEC_HEAD}workerDefaults: { model: opus, runner: null }\n`],
@@ -1105,11 +1109,11 @@ const TAKEN: [what: string, head: string, worker?: string][] = [
   ["another tool's settings at its top", `${SPEC_HEAD}x-warp: { team: ours }\n${DEFAULTS}`],
 ];
 
-for (const [what, head, worker] of TAKEN) {
-  test(`a factory or a routine with ${what} can be used`, (t) => {
+for (const [what, head, worker, only] of TAKEN) {
+  test(`a factory ${only === undefined ? "or a routine " : ""}with ${what} can be used`, (t) => {
     const folder = oneStep(t, `${head}${blueprint("to: end")}`, worker);
     assert.equal(readFactory(folder).agents.one!.model, "opus");
-    assert.equal(readRoutine(folder).agent.model, "opus");
+    if (only === undefined) assert.equal(readRoutine(folder).agent.model, "opus");
   });
 }
 

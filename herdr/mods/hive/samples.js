@@ -14,14 +14,16 @@ import { samples as cardTimelineTileSamples } from "./card-timeline-tile.js";
 import { samples as chatSamples } from "./chat.js";
 import { samples as dashboardSamples } from "./dashboard.js";
 import { samples as factoriesSamples } from "./factories.js";
+import { samples as factoryTileSamples } from "./factory-tile.js";
 import { samples as fleetTileSamples } from "./fleet-tile.js";
 import { samples as flowTileSamples } from "./flow-tile.js";
 import { cloudSamples as sceneCloudSamples, moreCloudSamples as sceneMoreCloudSamples, movingCloudSamples as sceneMovingCloudSamples, movingSamples as sceneMovingSamples, samples as sceneSamples } from "./hive-scene.js";
+import { samples as levelMenuSamples } from "./level-menu.js";
 import { samples as limitsSamples } from "./limits.js";
 import { samples as macTileSamples } from "./mac-tile.js";
 import { samples as needsSamples } from "./needs.js";
 import { samples as pipelineTileSamples } from "./pipeline-tile.js";
-import { samples as pixelSamples } from "./pixel.js";
+import { fullSamples as pixelFullSamples, moreSamples as pixelMoreSamples, samples as pixelSamples } from "./pixel.js";
 import { acrossSamples as routinesAcrossSamples, samples as routinesSamples } from "./routineview.js";
 import { samples as runsTileSamples } from "./runs-tile.js";
 import { daySamples as scalingDaySamples, monthSamples as scalingMonthSamples, samples as scalingTileSamples } from "./scaling-tile.js";
@@ -48,7 +50,15 @@ export const GROUPS = {
   services: servicesSamples,
   limits: limitsSamples,
   chat: chatSamples,
-  pixel: () => pixelSamples(),
+  "pixel-panel": () => pixelSamples("panel"),
+  "pixel-panel-full": () => pixelFullSamples("panel"),
+  "pixel-panel-more": () => pixelMoreSamples("panel"),
+  "pixel-strip": () => pixelSamples("strip"),
+  "pixel-strip-full": () => pixelFullSamples("strip"),
+  "pixel-strip-more": () => pixelMoreSamples("strip"),
+  "pixel-square": () => pixelSamples("square"),
+  "pixel-square-full": () => pixelFullSamples("square"),
+  "pixel-square-more": () => pixelMoreSamples("square"),
   "hive-scene": () => sceneSamples(),
   "hive-scene-moving": () => sceneMovingSamples(),
   "hive-scene-clouds": () => sceneCloudSamples(),
@@ -80,9 +90,11 @@ export const GROUPS = {
   "scaling-trends-month": scalingMonthSamples,
   views: viewsSamples,
   "space-menu": spaceMenuSamples,
+  "level-menu": levelMenuSamples,
   bar: barSamples,
   settings: (t, { settings }) => settings.samples(t),
   "settings-space": settingsSpaceTileSamples,
+  "factory-tile": factoryTileSamples,
 };
 
 /** The samples of the group that checked.js names, or of all of them when it names none. */

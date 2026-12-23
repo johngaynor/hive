@@ -370,7 +370,7 @@ The time is a whole number from 1 up with `m` for minutes or `h` for hours, such
 - **A level that you set for a while over another one for a while** goes back to that one when its time isn't over yet, and otherwise to the one before it.
 - **When the file can't be read or has no level in it,** `--for` is refused, since the level to go back to isn't known. Set one without `--for` first.
 
-`hive rent level` alone says the level, until when it holds and which one is next if it was set for a while, how many machines are rented, and why when AWS can't be reached or when a machine couldn't be rented. In [Herdr](your-cards-in-herdr.md#your-cards-in-herdr), the tile Autoscaler, in the view Compute of hive-v3, shows the level and until when it holds, and sets it too, from now on or for 30 minutes, 1, 2 or 4 hours. The tile Test balance of hive-v3 sets a level with one click, max for 10 minutes and any other from now on, but not the level that holds already. So to keep a level that you set for a while, use `hive rent level` or Autoscaler.
+`hive rent level` alone says the level, until when it holds and which one is next if it was set for a while, how many machines are rented, and why when AWS can't be reached or when a machine couldn't be rented. In [Herdr](your-cards-in-herdr.md#your-cards-in-herdr), the tile Autoscaler, in the view Compute of hive-v3, shows the level and until when it holds, and sets it too, from now on or for 30 minutes, 1, 2 or 4 hours. The tile Test balance of hive-v3 shows the level too, in the dropdown under **Scaler**, and sets the one that you pick from its menu, max for 10 minutes and any other from now on, but not the level that holds already. So to keep a level that you set for a while, use `hive rent level` or Autoscaler.
 
 The dispatcher looks every 15 seconds which runs wait and which machines AWS lists. At `off`, it asks AWS only while a machine whose name is `rent-` and a number from 1, such as `rent-7` or `rent-48213`, has [a price](tests.md#what-rented-machines-cost). Each that hive rents has one until it is given back. So while none is rented, it doesn't call `aws` at all.
 
@@ -421,6 +421,42 @@ The cap counts every machine with the tag `hive-rent=yes` that is pending or run
 
 **A dispatcher that [starts by itself](tests.md#a-dispatcher-that-starts-by-itself) has the `PATH` of your login shell,** so `aws` has to be on that.
 
+## Rent a spike
+
+`hive rent spike` gets you through a burst of test runs. It has the dispatcher rent machines once, until 32 are rented in all, and leaves [the level](#let-hive-rent-by-itself) as it is:
+
+```sh
+hive rent spike
+```
+
+It says `Asked the dispatcher to rent up to 32 machines. The level stays low, which gives each back after 3 minutes with no run.`, with the level that holds.
+
+**With no run, 32 machines cost about 7 cents a minute** for as long as they are up, since they are about $4.20 an hour.
+
+- **It rents what is missing to 32,** whatever the level's most, so at `low` it goes past the 5. It counts every machine that the level's cap counts: each with the tag `hive-rent=yes` that is pending or running. With 32 or more, it rents none. So a second spike while the machines of the first are up rents only as many as have gone.
+- **It rents as `max` does:** on spot only, from `hive-rent-arm64`, then from `hive-rent-x86_64`, and never from the template on demand. It launches up to 8 machines at the same time, and runs are given out meanwhile.
+- **It begins at the dispatcher's next look,** which is up to 15 seconds later, or once the launches of the look that goes on are over. While another hive rents, such as `hive rent up`, it waits for a later look.
+- **It is one shot.** A machine that AWS refuses isn't tried again for that spike. The level doesn't wait 5 minutes after that, as it does after a launch of its own, and goes on renting for the runs that wait at the next look. A dispatcher that starts again rents no more for a spike that was taken before.
+- **Why AWS refused a machine of a spike** is in what the dispatcher prints, once for each reason, and in [`scaler.jsonl`](#see-what-the-dispatcher-rented-and-gave-back-and-why), for each machine. `hive rent level` doesn't say it, since it has only what keeps the level from renting.
+- **When you set the level to `off` while the machines are being launched,** no more are.
+
+**The level gives the machines back by [its own rules](#let-hive-rent-by-itself),** as any other rented machine. At `low`, `moderate` and `aggressive`, each goes once it has been connected with no run for 3 minutes, and none goes while a run waits that it could take. None is given back for being over the level's most, and the level itself rents no more until fewer than that are rented. After a change of the level, each goes by the new one.
+
+**It is refused, ends with 1 and asks for nothing** in these cases:
+
+- With no dispatcher running: `No dispatcher is running, so nothing was rented. Start it, then spike again.`
+- At `off`: `The level is off, which gives each machine back as soon as it has no run, so a spike would rent for nothing. Set another level with hive rent level, then spike again.`
+- At `max`: `The level is max, which holds 32 machines already.`
+- With a dispatcher of an older hive that rents nothing by itself: `The dispatcher is of an older hive, so it can't rent a spike, and nothing was rented. Stop it, then start it again.`
+- When the dispatcher can't answer, when the file with the level can't be read or has no level in it, or when the spike can't be saved. It then says why.
+- With any argument after `spike`, for which it prints the usage.
+
+**The dispatcher drops a spike that it can't take in time:**
+
+- **When it reads the spike more than 2 minutes after you asked,** it says `A spike that was asked for at 22 Dec 16:02 was too old, so nothing was rented.`
+- **When the level is `off` or `max` by then,** it says nothing.
+- **When AWS can't be reached,** the spike has [a line](#see-what-the-dispatcher-rented-and-gave-back-and-why) that says why. The dispatcher asks AWS for a spike at once, also while it would wait 5 minutes to ask again.
+
 ## See what the dispatcher rented and gave back, and why
 
 The file `~/.hive/dispatcher/scaler.jsonl` has which machines the dispatcher [rented and gave back by itself](#let-hive-rent-by-itself) and which rents were refused, each with when and why, and [when the level changed](#when-the-level-changed). Only you can read it. The dispatcher adds a line for each look that rents, once that look's launches are over and AWS lists the machines, or a minute later when it doesn't:
@@ -437,6 +473,12 @@ The file `~/.hive/dispatcher/scaler.jsonl` has which machines the dispatcher [re
 
 A look at `aggressive` that rents for runs and for the spare adds a line for each. The first machines that it launched count for the runs.
 
+[A spike](#rent-a-spike) has one line for all of its machines. Its `why` says how many were rented before, of the 32 that it rents up to:
+
+```
+{"time":"2026-12-22T17:20:09.000Z","did":"rented","machines":["rent-60417","rent-28835"],"why":"you spiked, with 30 of 32 rented"}
+```
+
 **Each try to rent that failed has a line too,** so you can count how often AWS had no machine for you, and why:
 
 ```
@@ -450,11 +492,11 @@ A look at `aggressive` that rents for runs and for the spare adds a line for eac
 
 Which tries have a line:
 
-- **Each try has one line,** and the looks while the dispatcher [waits to try again](#let-hive-rent-by-itself) have none. At `max`, each machine that is refused has a line of its own, so one look can add 32, and so can the next try a minute later.
-- **While AWS can't be reached,** the dispatcher asks again every 5 minutes, also at `max`, and at its next look once the profile is another. It adds a line each time that the level would rent a machine, and none when it wouldn't, as at `low` with no run waiting.
+- **Each try has one line,** and the looks while the dispatcher [waits to try again](#let-hive-rent-by-itself) have none. At `max`, each machine that is refused has a line of its own, so one look can add 32, and so can the next try a minute later. So can [a spike](#rent-a-spike), which has no next try.
+- **While AWS can't be reached,** the dispatcher asks again every 5 minutes, also at `max`, and at its next look once the profile is another. It adds a line each time that the level would rent a machine or a spike was asked for, and none otherwise, as at `low` with no run waiting.
 - **A machine that has gone while AWS can't be reached** still counts as on its way, since the dispatcher can't tell. That holds for each machine with no worker connected that was rented when AWS last answered, or that has [a price](tests.md#what-rented-machines-cost), also after 10 minutes. So a run that it could take adds no line, however long it waits, and the machine still counts towards the most that the level rents, such as the 32 of `max`.
 - **A launch for which hive can't tell whether it worked** counts as refused, and `why` says so. So does a rent that fails for a reason on this computer, such as prices that can't be read or saved.
-- **A launch that fails as the dispatcher stops, or once `max` has ended,** has no line.
+- **A launch that fails as the dispatcher stops, once `max` has ended, or for a spike once the level is `off`,** has no line.
 
 **A machine that you rent with `hive rent up` has no line,** also when it is refused, since that doesn't go through the dispatcher.
 

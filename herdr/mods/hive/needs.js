@@ -27,14 +27,14 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, run, window } from "herdr";
 import { AGE_MS, COLORS, noCardsNote, stepBars, stepsTip, unreadRepos } from "./agents.js";
-import { shownAs } from "./answers.js";
+import { NEEDS, shownAs } from "./answers.js";
 import { openAsk } from "./ask-dialog.js";
 import { LAYOUTS, cloudsOf, combsOf, rentedCount, stripOf } from "./combs.js";
 import { DARK } from "./hive-art.js";
-import { SAMPLED, strip } from "./hive-scene.js";
+import { SAMPLED, SCENE_MS, paintScene } from "./hive-scene.js";
 import { MONO } from "./issues.js";
 import { isV3 } from "./layout.js";
-import { CLOUDS, Moving, risen } from "./moving.js";
+import { CLOUDS, Scene, risen } from "./moving.js";
 import { seen, sent, tellToSend, tellUnsent, toSend, unsent } from "./seen.js";
 import { Sending, letGo, placeOf, sharedFailures, unsentLine } from "./sending.js";
 import { openStands } from "./stands-dialog.js";
@@ -44,8 +44,6 @@ import { frame } from "./tile.js";
 import { overviewHidden } from "./v3-view.js";
 import { NO_REPO } from "./watching.js";
 
-/** The statuses of a card that needs you, in the order of the rows. */
-const NEEDS = ["Asking", "Approve?", "Stuck", "See PR", "No PR"];
 /** The counts of the head row: the word of each, the statuses that it counts, and its colour when it isn't 0. */
 const COUNTS = [["asking", ["Asking", "Approve?"], "blocked"], ["stuck", ["Stuck"], "ansi1"], ["to merge", ["See PR"], "foreground"], ["no PR", ["No PR"], "foreground"]];
 /** How wide the column of the statuses is, which "Approve?" fits in. */
@@ -58,22 +56,9 @@ export const UNKNOWN = "–";
 const MOST_MACHINES = 32;
 /** How often it looks for an answer or a resume to send. */
 const SEND_MS = 300;
-/** How often the scene is drawn again, which is about 16 times a second, as in its design. */
-const SCENE_MS = 62;
 
 export class NeedsSection {
-  /** The cell of each card in the scene, as combsOf gives them, so that a card keeps its own from one draw to the next. A tile made anew, and one that goes to another space or repo, gives the cells out afresh. */
-  seats = new Map();
-  /** How the combs rise and sink. It starts afresh with the seats, so that what is there then stands already. */
-  moving = new Moving();
-  /** The Herdr space and the repo that these two are of. */
-  of = null;
-  /** The slot of each rented machine in the scene, as cloudsOf gives them, and how the combs on clouds come and go. The machines are the same in every space and repo, so these go on when you go to another. */
-  slots = new Map();
-  clouds = new Moving(CLOUDS);
-  /** The time in the scene, in seconds, and the computer's at the last draw. It never goes back, as the computer's can, which would sink the combs that rose since. */
-  now = 0;
-  last = Date.now();
+  scene = new Scene();
   height = null; // What the layout was last asked for, so that the first draw at a known width always asks, since Herdr may have kept another.
 
   constructor(cx) {
@@ -98,31 +83,8 @@ export class NeedsSection {
   draw(t, _narrow, width) {
     this.fit(width);
     const at = seen();
-    this.move(at);
-    return tile(t, at, { combs: [...this.moving.at(this.now), ...this.clouds.at(this.now)], now: this.now, rented: rentedCount(machines()) }, width);
-  }
-
-  /** Lets the time go on to now, and has the combs rise and sink for the cards of `at`, what the panel last read, and for the rented machines. */
-  move(at) {
-    const now = Date.now();
-    this.now += Math.max(0, now - this.last) / 1000;
-    this.last = now;
-    this.moveClouds();
-    const of = `${at.space} ${at.repo}`;
-    if (of !== this.of) Object.assign(this, { of, seats: new Map(), moving: new Moving() });
-    if (at.cards === undefined || (at.problem && at.cards.length === 0)) return; // Not read yet, so the first cards that are stand already.
-    const { seats, combs } = combsOf(at.cards, sent(), this.seats);
-    this.seats = seats;
-    this.moving.look(combs, this.now);
-  }
-
-  /** Has the clouds come and go for the rented machines, as tests.js last shared them. While it isn't known which are rented, none shows, since old ones would pass for the ones now, but each keeps its slot. The first that are known stand already. */
-  moveClouds() {
-    if (rentedCount(machines()) !== null) {
-      const { seats, combs } = cloudsOf(machines(), this.slots);
-      this.slots = seats;
-      this.clouds.look(combs, this.now);
-    } else if (!this.clouds.first) this.clouds.look([], this.now);
+    this.scene.look(at, sent(), machines());
+    return tile(t, at, { combs: this.scene.combs(), now: this.scene.now, rented: rentedCount(machines()) }, width);
   }
 
   /** Herdr is asked to resize the tile when its width gives the scene another size that needs it. */
@@ -227,7 +189,7 @@ function scene({ combs, now }, width) {
   const room = div().id("needs-hive").relative().flex_none().w_full().overflow_hidden().bg(DARK);
   if (!Number.isFinite(width)) return room.h(LAYOUTS.strip.height);
   const { size, left } = stripOf(width);
-  return room.h(LAYOUTS.strip.height * size).child(strip(combs, now, size).absolute().left(left).top(0));
+  return room.h(LAYOUTS.strip.height * size).child(paintScene(combs, now, size, "strip").absolute().left(left).top(0));
 }
 
 /** A line in place of the rows, or above them. */
