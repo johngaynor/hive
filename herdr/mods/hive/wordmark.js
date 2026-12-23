@@ -99,8 +99,8 @@ export function pixelsOf(version) {
 
 /**
  * What to draw of `pixels`, as `pixelsOf` gives them, under a word of this width,
- * each with its colour, and how high that is. The shadow ends where the word
- * does, as the word's own does, and comes first, so that it is never over a digit.
+ * each with its colour. The shadow ends where the word does, as the word's own
+ * does, and comes first, so that it is never over a digit.
  */
 export function rectanglesOf(pixels, width) {
   const scale = width / WORD.width;
@@ -108,7 +108,7 @@ export function rectanglesOf(pixels, width) {
   const scaled = (r, color) => ({ left: (start + r.left) * scale, top: (top + r.top) * scale, width: r.width * scale, height: r.height * scale, color });
   const shadows = pixels.shadows.map((line) => scaled(line, SHADE));
   const digits = pixels.runs.map((run) => scaled({ left: run.left * PIXEL, top: run.top * PIXEL, width: run.width * PIXEL, height: PIXEL }, COLORS[run.top]));
-  return { height: (ROW + SHADOW) * scale, rectangles: [...shadows, ...digits] };
+  return { rectangles: [...shadows, ...digits] };
 }
 
 /** How high the line is, at the bottom of the row. */
@@ -126,7 +126,7 @@ const PICTURES = { up: "bee-beat.gif", flat: "bee-flat.svg" };
  * stand on it, from its left: wings up for each of the runs that `running` counts,
  * then wings flat for each that is `waiting`, as many whole ones as fit. The tops
  * are from the top of the row, so a bee's top is above it, in GAP. The height is
- * the row's, as `rectanglesOf` has it.
+ * the row's, with the version's shadow below it.
  *
  * Each bee has the picture to draw it from: a running one's is bee-beat.gif,
  * whose wings beat by themselves, as Herdr plays it, with no redraw. It is twice
@@ -141,6 +141,6 @@ export function lineOf(pixels, width, running, waiting) {
   return {
     height: (ROW + SHADOW) * scale, // As high as the version, with its shadow, so that the row is as high with no version.
     line: { left: 0, top: (ROW - LINE) * scale, width: length * scale, height: LINE * scale, color: SHADE },
-    bees: wings.map((wing, i) => ({ left: (FIRST + STEP * i) * scale, top: (ROW - LINE - BEE) * scale, size: BEE * scale, wings: wing, picture: PICTURES[wing] })),
+    bees: wings.map((wing, i) => ({ left: (FIRST + STEP * i) * scale, top: (ROW - LINE - BEE) * scale, size: BEE * scale, picture: PICTURES[wing] })),
   };
 }

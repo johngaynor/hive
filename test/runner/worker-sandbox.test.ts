@@ -55,7 +55,24 @@ function isSealed(): boolean {
 }
 
 /** The files of keys, sign-ins and what the user typed that a test isn't to read, from the home folder: hive's, the keychains, and some of what the agents can't read either. */
-const KEYS = [".hive/secret", ".ssh/id_test", ".config/gh/hosts.yml", "Library/Keychains/login.keychain-db", ".npmrc", ".aws/credentials", ".claude/projects/x.jsonl", ".zsh_history"];
+const KEYS = [
+  ".hive/secret",
+  ".ssh/id_test",
+  ".config/gh/hosts.yml",
+  "Library/Keychains/login.keychain-db",
+  ".npmrc",
+  ".aws/credentials",
+  ".okta/okta.yaml",
+  ".vault-token",
+  ".terraform.d/credentials.tfrc.json",
+  ".terraformrc",
+  ".gnupg/secring.gpg",
+  ".pgpass",
+  ".pypirc",
+  ".claude/.credentials.json",
+  ".claude/projects/x.jsonl",
+  ".zsh_history",
+];
 
 /** What a test isn't to write, from the home folder: the shell's profiles, git's own config and Claude Code's settings and MCP servers, which run commands later outside the sandbox. */
 const PROFILES = [".profile", ".bashrc", ".bash_profile", ".bash_login", ".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout", ".config/fish/config.fish", ".gitconfig", ".config/git/config", ".claude/settings.json", ".claude.json"];
@@ -233,7 +250,7 @@ function keysIn(t: TestContext, home: string, isBare: boolean): NodeJS.ProcessEn
     mkdirSync(path.dirname(path.join(home, XDG_GIT)), { recursive: true });
     writeFileSync(path.join(home, XDG_GIT), KEPT);
   }
-  for (const folder of [".hive", ".config/gh", ".config/fish", ".config/git", ".claude", ".claude/projects", ".aws", "Library/Keychains", "Library/LaunchAgents", "inner"].filter(there)) mkdirSync(path.join(home, folder), { recursive: true });
+  for (const folder of [".hive", ".config/gh", ".config/fish", ".config/git", ".claude", ".claude/projects", ".aws", ".okta", ".terraform.d", ".gnupg", "Library/Keychains", "Library/LaunchAgents", "inner"].filter(there)) mkdirSync(path.join(home, folder), { recursive: true });
   for (const key of KEYS.filter(there)) writeFileSync(path.join(home, key), "a key\n");
   for (const file of PROFILES.filter((file) => file !== ".zshrc" && there(file))) writeFileSync(path.join(home, file), file === ".profile" ? profile() : KEPT);
   writeFileSync(path.join(home, "inner/.profile"), profile());

@@ -184,12 +184,6 @@ function placeOf(one: Import): string {
   return JSON.stringify([one.host, one.owner.toLowerCase(), one.repo.toLowerCase(), one.commit, folderOf(one)]);
 }
 
-/** What is wrong with a routine for its import files: their problems, and that it can't use any of the others yet. */
-export function routineImportProblems(folder: string): string[] {
-  const { imports, problems } = readImports(folder);
-  return [...problems, ...imports.map(({ file }) => `${file}: a routine can't use what it imports yet`)];
-}
-
 /** Reads one import file. `found` is there when there are no problems. */
 function readImport(folder: string, file: string, alias: string, reader: Reader): { found?: Import; problems: string[] } {
   const problems: string[] = [];
