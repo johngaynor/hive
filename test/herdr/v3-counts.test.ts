@@ -30,7 +30,7 @@ async function v3(kept: object, ends: Partial<Ends>) {
   newWorld({ layout: structuredClone(V3), kept: { "hive-bar-off": ["machines", "wifi"], ...kept } });
   const Hive = (await import("../../herdr/mods/hive/main.js")).default;
   const cxs: ReturnType<typeof context>[] = [];
-  const parts = Object.fromEntries(["reader", "views", "needs", "test-runs", "bar"].map((part) => {
+  const parts = Object.fromEntries(["reader", "views", "needs", "test-runs", "bar", "issues", "services-tile"].map((part) => {
     world.props = { part };
     const cx = context();
     cxs.push(cx);
@@ -42,16 +42,23 @@ async function v3(kept: object, ends: Partial<Ends>) {
     world.reads[world.asked.map(([, [file]]: [string, string[]]) => path.basename(file!)).lastIndexOf(script)](how);
     await new Promise(setImmediate);
   };
-  for (let round = 0; round < Math.max(0, ...Object.values(ends).map(({ length }) => length)); round++) {
-    if (round > 0) for (const cx of cxs) for (const { tick } of cx.timers) tick(cx);
-    for (const [script, all] of Object.entries(ends)) {
-      const how = all[round];
-      if (how === undefined) continue;
-      await end(script, how);
-      if (script === "cards.ts" && how === FAILS) await end(script, FAILS); // It then reads what is of no repo.
+  /** Has the reads that run now end as the first of each script in `ends` says, and then, each time after the timers have gone off once, as the next ones say. */
+  const rounds = async (ends: Partial<Ends>) => {
+    for (let round = 0; round < Math.max(0, ...Object.values(ends).map(({ length }) => length)); round++) {
+      if (round > 0) tick();
+      for (const [script, all] of Object.entries(ends)) {
+        const how = all[round];
+        if (how === undefined) continue;
+        await end(script, how);
+        if (script === "cards.ts" && how === FAILS) await end(script, FAILS); // It then reads what is of no repo.
+      }
     }
-  }
-  return { draw: (part: string) => drawn(parts[part].render(context())) };
+  };
+  const tick = () => {
+    for (const cx of cxs) for (const { tick } of cx.timers) tick(cx);
+  };
+  await rounds(ends);
+  return { draw: (part: string) => drawn(parts[part].render(context())), tick, rounds };
 }
 
 const NAMES = ["needs", "working", "tests", "weekly"];
@@ -93,7 +100,7 @@ for (const [waiting, bar, words] of WAITS) {
 }
 
 test("in hive-v3, the head row has the same counts while Compute shows, and goes on with what is read then", async (t) => {
-  const { draw } = await v3({}, { ...ZERO, "cards.ts": [cardsOf(CARDS)] });
+  const { draw, tick, rounds } = await v3({}, { ...ZERO, "cards.ts": [cardsOf(CARDS)] });
   world.answer = (what: string, asked: any) => {
     if (what === "layout.select") world.layout.children[0].children.find(({ id }: any) => id === asked.stack).active = asked.child;
   };
@@ -103,8 +110,48 @@ test("in hive-v3, the head row has the same counts while Compute shows, and goes
   await pick("compute");
   assert.equal(draw("views").ids.get("v3-view-compute").fill, "selected");
   assert.deepEqual(counts(draw("views")), before);
-  world.kept["hive-waiting"] = 2;
-  assert.equal(counts(draw("views"))[2], "0/1 tests, 2 wait");
+  assert.deepEqual(before, ["4 need you", "4 working", "0/1 tests", "0% weekly"]);
+  tick();
+  await rounds({ "cards.ts": [cardsOf(BUSY)], "tests.ts": [testsOf(2, "busy", "idle", "idle")], "limits.ts": [limitsOf(account("me@acme.test", 56))] });
+  assert.deepEqual(counts(draw("views")), ["1 need you", "1 working", "1/3 tests, 2 wait", "56% weekly"]);
+});
+
+/** A space with several repos, whose hive.yaml files name the teams LAB and WEB, as cards.ts gives it. */
+const SHOP = { repo: null, label: "Space/shop", noRepo: "The space /s/shop has more than one repo.", repos: [{ name: "api", folder: "/code/api" }, { name: "web", folder: "/code/web" }], across: { folder: "/s/shop", teams: ["LAB", "WEB"], repos: [], unread: [] }, watches: [{ name: "api", running: false, process: null, why: null }], did: [], didUnread: [], dispatcher: { running: null, did: [] } };
+/** Each row is the teams that are set in the settings, by the id of the space. */
+const SET: [what: string, teams: object][] = [["no team", {}], ["another team", { s1: "OPS" }]];
+for (const [what, teams] of SET) {
+  test(`as hive-v3 starts in a space whose repos name their teams, with ${what} set in the settings, no part says of what isn't read yet that there is none, and the issues of the repos' teams are the first to be read`, async () => {
+    const { draw, rounds } = await v3({ "hive-seen": { ...SHOP, space: "s1", cards: [] }, "hive-waiting": 4, "hive-machines": [machine("mini-0", "busy")], "hive-teams": teams, "hive-bar": true, "hive-bar-size": "regular", "hive-bar-off": ["wifi"] }, {});
+    const says = (part: string) => draw(part).texts.map(({ text }) => text);
+    const waits = () => drawn(draw("bar").ids.get("bar-waits")).texts.map(({ text }) => text).join("");
+    const teamsRead = () => world.asked.map(([, args]: [string, string[]]) => args).filter(([file]: string[]) => path.basename(file!) === "issues.ts").map((args: string[]) => args.slice(1));
+    const LOOKING = "Looking for the space's Linear team.";
+    const none = (texts: string[]) => texts.filter((text) => /^(This space has no Linear team|Reading the open issues|Nothing yet)/.test(text));
+
+    assert.deepEqual([says("issues").includes(LOOKING), none(says("issues")), teamsRead()], [true, [], []]);
+    assert.deepEqual([says("services-tile").includes("Looking…"), none(says("services-tile"))], [true, []]);
+    assert.ok(!("click" in draw("services-tile").ids.get("services-tile-pause")), "an empty list can't be kept");
+    assert.equal(waits(), "– runs wait");
+
+    await rounds({ "cards.ts": [cardsOf([], SHOP)], "tests.ts": [testsOf(2, "busy")] });
+    assert.ok(says("issues").includes("Reading the open issues of LAB and WEB."));
+    assert.deepEqual(teamsRead(), [["LAB", "WEB"]]);
+    assert.deepEqual([says("services-tile").includes("Nothing yet."), "click" in draw("services-tile").ids.get("services-tile-pause")], [true, true]);
+    assert.equal(waits(), "2 runs wait");
+
+    world.space = "s2"; // What was read is still of the space before.
+    assert.deepEqual([says("issues").includes(LOOKING), none(says("issues"))], [true, []]);
+  });
+}
+
+test("a Test runs tile that is made while Vibe is on leaves the machines and the queue that the Tests section shares", async () => {
+  fakeHerdr();
+  const machines = [machine("mini-0", "busy")];
+  newWorld({ layout: JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", "herdr/layouts/hive.json"), "utf8")), kept: { "hive-machines": machines, "hive-waiting": 2 } });
+  const { RunsTile }: any = await import("../../herdr/mods/hive/runs-tile.js");
+  new RunsTile(context());
+  assert.deepEqual([world.kept["hive-machines"], world.kept["hive-waiting"]], [machines, 2]);
 });
 
 const IDLE = [card("pull-open", "On PR"), card("done", "Finished")];
@@ -119,6 +166,7 @@ const OLD = {
 };
 /** Reads that find that everything is 0. */
 const ZERO: Ends = { "cards.ts": [cardsOf([])], "tests.ts": [testsOf(0, "idle")], "limits.ts": [limitsOf(account("me@acme.test", 0))] };
+const USED = limitsOf(account("me@acme.test", 56));
 const NO_FIGURES = ["– need you", "– working", "– tests", "– weekly"];
 /** Each row is what Herdr kept, how the reads end, and the four counts. */
 const KNOWN: [what: string, kept: object, ends: Partial<Ends>, counts: string[]][] = [
@@ -130,10 +178,10 @@ const KNOWN: [what: string, kept: object, ends: Partial<Ends>, counts: string[]]
   ["a read of the cards that failed after one of cards that need you and work", {}, { ...ZERO, "cards.ts": [cardsOf(BUSY), FAILS] }, ["1 need you", "1 working", "0/1 tests", "0% weekly"]],
   ["a repo that can't be read beside one with a stuck card", {}, { ...ZERO, "cards.ts": [cardsOf([card("stuck", "Stuck")], SEVERAL)] }, ["1 need you", "– working", "0/1 tests", "0% weekly"]],
   ["a dispatcher that can't say, after runs that waited", {}, { ...ZERO, "tests.ts": [testsOf(2, "busy"), says({ name: null, problem: "The dispatcher gave no answer." })] }, ["0 need you", "0 working", "– tests", "0% weekly"]],
-  ["a read of the machines that failed", {}, { ...ZERO, "tests.ts": [FAILS] }, ["0 need you", "0 working", "– tests", "0% weekly"]],
+  ["a read of the machines that failed after one with runs that waited", {}, { ...ZERO, "tests.ts": [testsOf(2, "busy"), FAILS] }, ["0 need you", "0 working", "– tests", "0% weekly"]],
   ["machines that are all off or unreachable", {}, { ...ZERO, "tests.ts": [testsOf(0, "off", "unreachable")] }, ["0 need you", "0 working", "0/0 tests", "0% weekly"]],
-  ["an account that is signed out", {}, { ...ZERO, "limits.ts": [limitsOf({ name: null, folders: [null], limits: null, problem: null })] }, ["0 need you", "0 working", "0/1 tests", "– weekly"]],
-  ["a read of the limits that failed", {}, { ...ZERO, "limits.ts": [FAILS] }, ["0 need you", "0 working", "0/1 tests", "– weekly"]],
+  ["an account that is signed out after a read of its figure", {}, { ...ZERO, "limits.ts": [USED, limitsOf({ name: null, folders: [null], limits: null, problem: null })] }, ["0 need you", "0 working", "0/1 tests", "– weekly"]],
+  ["a read of the limits that failed after one with a figure", {}, { ...ZERO, "limits.ts": [USED, FAILS] }, ["0 need you", "0 working", "0/1 tests", "– weekly"]],
   ["a week that has started again since", {}, { ...ZERO, "limits.ts": [limitsOf(account("me@acme.test", 56, 1))] }, ["0 need you", "0 working", "0/1 tests", "– weekly"]],
 ];
 for (const [what, kept, ends, expected] of KNOWN) {

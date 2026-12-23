@@ -159,14 +159,14 @@ test("in the folder of a space with several repos, the Services tile lists what 
   assert.deepEqual(rows(), [W1, web, W2]);
 });
 
-test("the Services tile says Nothing yet. before the first look, and when the pressed pill's service did nothing", async () => {
+test("the Services tile says Looking… before the first look, and Nothing yet. when the pressed pill's service did nothing", async () => {
   const { draw, pick, see } = await tile({});
   const says = () => {
     const { ids } = draw();
     return ids.has("services-tile-none") ? read(ids.get("services-tile-none")).texts : null;
   };
   const NONE = [{ text: "Nothing yet.", color: "dim" }];
-  assert.deepEqual(says(), NONE);
+  assert.deepEqual(says(), [{ text: "Looking…", color: "dim" }]);
   see(seenIn({ did: WATCHED }, {}));
   assert.equal(says(), null);
   pick("Dispatcher");

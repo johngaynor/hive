@@ -41,9 +41,11 @@ function listed(teams) {
  * What the Issues tab says in place of the list, or above it, and null when there is nothing to say. `teams` has the
  * keys of the teams that it is of, and `count` is how many issues it lists, or null before it has read any. `unread` has
  * the repos of a space with several whose team can't be told, each with why. Then no issues are read, so that comes first.
- * @param {{ teams: string[], count: number | null, problem: string | null, unread?: { name: string, why: string }[] }} at
+ * While `looking`, the space's teams aren't known yet, so with no list from before there is nothing to say of them.
+ * @param {{ teams: string[], count: number | null, problem: string | null, unread?: { name: string, why: string }[], looking?: boolean }} at
  */
-export function issuesNote({ teams, count, problem, unread = [] }) {
+export function issuesNote({ teams, count, problem, unread = [], looking = false }) {
+  if (looking && count === null && !problem) return "Looking for the space's Linear team.";
   if (unread.length > 0) return unread.map(({ name, why }) => `Couldn't tell which Linear team ${name} names, so no issues are read: ${why}`).join("\n");
   if (teams.length === 0) return "This space has no Linear team. Set one in the settings, with the gear at the end of the row of tabs: type the team's key, such as LAB.";
   if (problem) return `Couldn't read the issues of ${listed(teams)}: ${problem}`;
