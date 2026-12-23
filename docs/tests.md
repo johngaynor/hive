@@ -27,7 +27,7 @@ It has about 5,000 characters at most, and cuts a long error short. So when many
 
 **An agent always sees that part whole.** Claude Code shows an agent only some of a long output when a command fails. So when an agent's run fails, `hive test` prints 10,000 characters at most: the start and the end of what the tests printed, with a line that says how much was left out between them, and then the failed tests. It prints that once the run has ended. When a machine was lost and the tests started again elsewhere, it has only what the last start printed. An agent's run that passed, and any run of yours, has all that the tests printed.
 
-**A card's agent runs only some areas of the tests while it builds,** with `hive test --changed`, also as its last run, once its work is committed and merged with origin's default branch. When that run fails, it runs the areas of the tests that failed after its fix, and then `hive test --changed` again. The pull request's checks run all the tests. hive tells it to run `hive test --changed`, or to name [areas](#test-areas), to run fewer tests, and never to change how the repo runs them, such as the `test` script. Where hive can't pick areas, `hive test --changed` runs all the tests by itself each time.
+**A card's agent runs only some areas of the tests while it builds,** with `hive test --changed`, also as its last run, once its work is committed and merged with origin's default branch. When that run fails, it runs the areas of the tests that failed after its fix, and then `hive test --changed` again. The pull request's checks run all the tests. What hive itself adds to a step's prompt tells the agent, to run fewer tests, only to name [areas](#test-areas), and never to change how the repo runs them, such as the `test` script. That part of the prompt names `--changed` only at a step that may push, as a form of `hive test` that runs outside the agent's sandbox. Where hive can't pick areas, `hive test --changed` runs all the tests by itself each time.
 
 You can run `hive test` yourself, from any checkout with a `just test`. Such a run isn't logged, since no step made it, but it counts in [`hive compute`](#what-the-tests-use).
 It also works from a git hook or `git rebase --exec`: the tests run on the checkout that it is run in, and get none of the variables, such as `GIT_DIR`, that git sets to say which repo it is in.
@@ -216,14 +216,14 @@ The file `up` there has [since when each other machine is up](#what-rented-machi
 The file `load.jsonl` there has how many machines and runs there were, for [the chart of the Rented tab in Herdr](your-cards-in-herdr.md#your-cards-in-herdr). While it runs, the dispatcher adds a line to it once a minute, which only you can read, such as `{"time":"2026-12-22T14:15:00.000Z","own":4,"rented":6,"running":6,"waiting":3}`. `own` is how many machines without a price are connected and not switched off, with this computer, and `rented` how many with a price are connected, also one that is switched off. `running` is how many runs a machine has, where each shard is one, and `waiting` how many wait, where a run in shards is one, and only while no machine has any of its shards. The time while no dispatcher ran has no lines. When a line can't be written, the dispatcher leaves it out, and says why once. The file has the last 7 days: the dispatcher drops the lines that are older as it starts, and once a day while it runs. When it can't, it goes on, leaves the file as it was, and says why once.
 It also makes two tokens there on its first start, which only you can read, and refuses every request without the one that it takes. hive reads them from there by itself, and never prints them:
 
-- **`token` is for the workers.** It can only take runs and say how they went. It is the one that you [copy to each of the other machines](#running-the-tests-on-other-machines).
+- **`token` is for the workers.** From another computer, it can only take runs and say how they went. From the dispatcher's own, it can also read a run's output and cancel a run, which is kept for an older `hive test`. It is the one that you [copy to each of the other machines](#running-the-tests-on-other-machines).
 - **`own-token` is for this computer alone,** where `hive test`, the watch and the Herdr panel use it. Whoever has it here can run any command as you, on each machine that takes runs. So never copy it. The dispatcher takes it from no other computer.
 
 For a new one of either, stop the dispatcher, remove the file and start the dispatcher again. After a new `token`, copy that to each of the other machines again.
 
 ### A dispatcher that starts by itself
 
-On a Mac, one command has launchd start the dispatcher at once, at each login, and again about 10 seconds after it crashes, is killed or ends with an error:
+On a Mac, one command has launchd start the dispatcher at once, at each login, and again when it crashes, is killed or ends with an error. launchd leaves at least 10 seconds between two starts, so one that ran for longer starts again at once:
 
 ```sh
 hive install dispatcher
@@ -349,7 +349,7 @@ The tests run there as they do [on the dispatcher's computer](#taking-turns-with
 
 ### A worker that starts by itself
 
-One command has the worker start at once, at each login, and again about 10 seconds after it ends, such as when it crashed or was killed. On a Mac launchd starts it, and on Linux systemd does, there also at boot with nobody signed in:
+One command has the worker start at once, at each login, and again after it ends, such as when it crashed or was killed. On a Mac launchd starts it, with at least 10 seconds between two starts, so one that ran for longer starts again at once. On Linux systemd does, 10 seconds after it ended, and there also at boot with nobody signed in:
 
 ```sh
 hive install worker 100.101.102.103 mini-1
@@ -395,6 +395,7 @@ Until you do, it listens on `127.0.0.1` alone, so no other machine can reach it,
 
 - **Start each worker with that address,** as in `hive worker 100.101.102.103`. A name such as `mac.local` may lead to another address of the computer, which refuses it.
 - **Nothing changes on the computer itself.** The dispatcher also listens on `127.0.0.1`, which no other machine can reach, for `hive test`, its own worker, the watch and the Herdr panel there. It takes the name of its own worker, `this Mac`, from this computer alone, also when another one has the right token.
+- **The dispatcher warns of a network that may not encrypt.** It does so at each start when the address is neither the computer's own loopback, such as `127.0.0.1` or `::1`, nor one of Tailscale's, which are those in `100.64.0.0/10` and `fd7a:115c:a1e0::/48`. The warning says that the workers' token and your code cross that network unencrypted unless something else encrypts it, and advises the computer's Tailscale address. The dispatcher then runs all the same. hive goes by the address alone, so it can't tell another VPN from a network that doesn't encrypt, and warns of both. When your VPN encrypts what crosses it, you can leave the address as it is.
 - **The dispatcher doesn't start without the address.** When the computer doesn't have it just then, such as while Tailscale is off, or when the file has something that isn't an IP address, such as a name, it says so and ends. It never listens on every network instead.
 
 Remove the file, or empty it, and start the dispatcher again, to have it listen on `127.0.0.1` alone, where no other machine reaches it.
@@ -406,16 +407,19 @@ Remove the file, or empty it, and start the dispatcher again, to have it listen 
 ```
 vCPU-hours that the tests used
 
-            today    7 days   30 days
-here         3.10     21.40     80.25
-mini-1       1.85      9.02     31.70
+           today    7 days   30 days
+here        3.10     21.40     80.25
+mini-1      1.85      9.02     31.70
 
-api          4.10     24.22     90.45
-web          0.85      6.20     21.50
+api         4.10     24.22     90.45
+web         0.85      6.20     21.50
 
-All          4.95     30.42    111.95
-Runs           31       212       840
-Rent        $0.20     $1.22     $4.48
+All         4.95     30.42    111.95
+Runs          31       212       840
+Rent       $0.20     $1.22     $4.48
+
+Rent is what Linux VMs on AWS would cost, at $0.04 for each vCPU-hour. That is the least it
+could be, since you also pay for a VM while it starts and while its tests wait.
 ```
 
 - **`here` is your own computer.** Once you [name it](#running-the-tests-on-other-machines) in `~/.hive/name`, its row has that name, with all its runs, also those from before. Nothing in the file of the runs changes for that.
