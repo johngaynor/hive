@@ -156,6 +156,7 @@ export function readFactory(folder: string): Factory {
   };
   const defaultEffort = effortOf(workerDefaults.harness, `${SPEC} workerDefaults`, "");
   problems.push(...unknownKeys(spec.data as OfsFactory, `${SPEC}: it`, `At the top, hive reads only ${listed(TOP_KEYS)}, and only in a routine`));
+  problems.push(...misplacedKeys(spec.data as OfsFactory, `${SPEC}: it`, ROUTINE_KEYS));
 
   const agents: Record<string, Agent> = {};
   for (const { name: worker, settings: passed, prompt } of workers) {
@@ -188,8 +189,9 @@ export function readFactory(folder: string): Factory {
     if (typeof subagents !== "boolean") problems.push(`${where}: its x-subagents must be true or false`);
     if (typeof findings !== "boolean") problems.push(`${where}: its x-findings must be true or false`);
     // Refused rather than ignored, since an x-push: false that went unread would let the step push.
-    if (Object.hasOwn(stage, "x-push")) problems.push(`${where}: x-push is gone: write x-may: edit in place of x-push: false, and take out x-push: true`);
+    if (Object.hasOwn(stage, PUSH)) problems.push(`${where}: x-push is gone: write x-may: edit in place of x-push: false, and take out x-push: true`);
     problems.push(...unknownKeys(stage, `${where}: it`, `On a step, hive reads ${listed(STEP_KEYS)}, and outside a routine also ${listed(CARD_STEP_KEYS)}`));
+    problems.push(...misplacedKeys(stage, `${where}: it`, [...STEP_KEYS, ...CARD_STEP_KEYS, PUSH]));
     const isMain = stage.worker === blueprint.worker;
     const may = Object.hasOwn(stage, "x-may") ? stage["x-may"] : isMain ? "change" : "read";
     if (!MAYS.includes(may as May)) problems.push(`${where}: its x-may must be read, edit or change`);
@@ -220,6 +222,7 @@ export function readFactory(folder: string): Factory {
       outputs: stage.outputs ?? "",
       gates: Object.entries(stage.gates ?? {}).map(([gateName, gate]): Gate => {
         problems.push(...unknownKeys(gate, `${where}: its gate ${gateName}`, `On a gate, hive reads only ${listed(GATE_KEYS)}, and not in a routine`));
+        problems.push(...misplacedKeys(gate, `${where}: its gate ${gateName}`, GATE_KEYS));
         const read = { name: gateName, ...only(gate, "prompt", "outputs", "when") };
         if (!(LABEL in gate)) return read;
         const label = gate[LABEL];
@@ -239,6 +242,7 @@ export function readFactory(folder: string): Factory {
   const labelled = starts.flatMap((edge): Labelled[] => {
     if (!Object.hasOwn(steps, edge.stage)) problems.push(`${SPEC} start: it goes to ${edge.stage}, which isn't a step`);
     problems.push(...unknownKeys(edge, `${SPEC} start: its edge to ${edge.stage}`, `On an edge of the start, hive reads only ${listed(START_KEYS)}, and not in a routine`));
+    problems.push(...misplacedKeys(edge, `${SPEC} start: its edge to ${edge.stage}`, START_KEYS));
     if (!(LABEL in edge)) return [];
     const label = edge[LABEL];
     // OFS's schema lets a tool's own keys hold anything.
@@ -574,7 +578,10 @@ const CARD_KEYS = ["x-services", "x-keep-services", "x-tests", "x-findings"];
 /** hive's own key on an edge of the start, for the label of the cards that take it, and on a gate, for that of the cards that it asks. */
 export const LABEL = "x-label";
 
-/** hive's own keys in each of the four places where it reads some, in the order that a refusal names them: on a step, also those that a routine's step can't have, on an edge of the start, on a gate, and at the top. readFactory can't tell a routine from a factory, so its refusal says which keys are for only one of the two. */
+/** A key that a stage once had for whether its agent may push. */
+const PUSH = "x-push";
+
+/** hive's own keys in each of the four places where it reads some, in the order that a refusal names them: on a step, also those that a routine's step can't have, on an edge of the start, on a gate, and at the top. A key in any other place is refused, by misplacedKeys. readFactory can't tell a routine from a factory, so its refusal says which keys are for only one of the two. */
 const STEP_KEYS = ["x-model", "x-subagents", "x-card"];
 const CARD_STEP_KEYS = ["x-web", "x-may", ...CARD_KEYS];
 const START_KEYS = [LABEL];
@@ -582,13 +589,29 @@ const GATE_KEYS = [LABEL];
 const TOP_KEYS = [PULLS, USES];
 
 /** Every key that hive knows, with the two that are gone, which each have a refusal of their own. */
-const KNOWN_KEYS = new Set([...STEP_KEYS, ...CARD_STEP_KEYS, ...START_KEYS, ...GATE_KEYS, ...TOP_KEYS, "x-push", TEST_RUNS]);
+const KNOWN_KEYS = new Set([...STEP_KEYS, ...CARD_STEP_KEYS, ...START_KEYS, ...GATE_KEYS, ...TOP_KEYS, PUSH, TEST_RUNS]);
 
 /** A problem for each `x-` key of `from` that hive doesn't know, since a misspelt x-may that went unread would leave a step able to push. `it` is what has the key, and `reads` says which keys hive reads there. A key that holds a mapping is another tool's settings, as OFS has them, so it passes. */
 function unknownKeys(from: object, it: string, reads: string): string[] {
   return Object.entries(from)
     .filter(([key, value]) => key.startsWith("x-") && !KNOWN_KEYS.has(key) && mapping(value) === null)
     .map(([key]) => `${it} has ${key}, which hive doesn't know. ${reads}`);
+}
+
+/** A problem for each of hive's own keys that `from` has and that isn't one of `here`, those with a meaning or a refusal of their own in that place, since an x-may that went unread would look like a limit that holds. `it` is as unknownKeys has it. What the key holds doesn't matter, since the name is hive's. */
+function misplacedKeys(from: object, it: string, here: string[] = []): string[] {
+  return Object.keys(from)
+    .filter((key) => KNOWN_KEYS.has(key) && !here.includes(key))
+    .map((key) => `${it} has ${key}, which does nothing there. ${placeOf(key)}`);
+}
+
+/** Where `key`, one of KNOWN_KEYS, belongs, as a sentence. */
+function placeOf(key: string): string {
+  if (key === PUSH) return "It is gone, and x-may on a step took its place";
+  if (key === TEST_RUNS) return "It is gone, and the prompt of a routine's step says how many runs of the tests to make";
+  if (key === LABEL) return "hive reads it only on an edge of the start or on a gate, and not in a routine";
+  if (TOP_KEYS.includes(key)) return "hive reads it only at the top of a routine";
+  return `hive reads it only on a step${CARD_STEP_KEYS.includes(key) ? ", and not in a routine" : ""}`;
 }
 
 /** `names` as a sentence lists them. */
@@ -622,7 +645,10 @@ function only<T extends object, K extends keyof T>(from: T, ...keys: K[]): Pick<
  * promise it, but not when they are empty, which promises nothing. `agentDefaults`
  * is refused too, since hive reads only `workerDefaults`. So is a forge other than
  * GitHub, for a repo or in `codeForges`, since hive works with GitHub alone, and a
- * card would find that out only partway. With `follows`, the `extends` of the
+ * card would find that out only partway. And so is one of hive's own `x-` keys in
+ * each place where hive reads none: the blueprint, its start, an edge of a stage,
+ * `workerDefaults` and a worker. That is checked here, since those of a blueprint
+ * that extends are gone once it is expanded. With `follows`, the `extends` of the
  * blueprint and of the workers are left out, for the one that follows them.
  */
 export function notYet(spec: unknown, workers: { name: string; settings: unknown }[], follows = false): string[] {
@@ -653,6 +679,7 @@ export function notYet(spec: unknown, workers: { name: string; settings: unknown
   if (hasPolicy(factory)) problems.push(`${SPEC}: ${policy}`);
   promised(factory, SPEC, "mcpServers", "secrets", "cloudProviders");
   promised(defaults, `${SPEC} workerDefaults`, "mcpServers", "secrets");
+  problems.push(...misplacedKeys(defaults ?? {}, `${SPEC} workerDefaults: it`));
   // What isn't as OFS shapes it has a problem from the schema already.
   const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
   const isText = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
@@ -668,8 +695,13 @@ export function notYet(spec: unknown, workers: { name: string; settings: unknown
   if (has(factory, "agentDefaults")) problems.push(`${SPEC}: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults`);
   const blueprint = mapping(factory?.blueprint);
   if (!follows && has(blueprint, "extends")) problems.push(`${SPEC} blueprint: ${EXTENDS}`);
+  problems.push(...misplacedKeys(blueprint ?? {}, `${SPEC} blueprint: it`), ...misplacedKeys(mapping(blueprint?.start) ?? {}, `${SPEC} start: it`));
   for (const [stageName, stage] of Object.entries(mapping(blueprint?.stages) ?? {})) {
     if (has(mapping(stage), "extends")) problems.push(`${SPEC} ${stageName}: ${EXTENDS}`);
+    for (const edge of list(mapping(stage)?.to)) {
+      const to = mapping(edge)?.stage;
+      if (isText(to)) problems.push(...misplacedKeys(edge as object, `${SPEC} ${stageName}: its edge to ${to}`));
+    }
   }
   for (const { name, settings } of workers) {
     if (has(mapping(settings), "hooks")) problems.push(`workers/${name}: ${hooks}`);
@@ -677,6 +709,7 @@ export function notYet(spec: unknown, workers: { name: string; settings: unknown
     if (hasPolicy(mapping(settings))) problems.push(`workers/${name}: ${policy}`);
     if (mapping(settings)?.runner != null) problems.push(`workers/${name}: ${runner}`);
     promised(mapping(settings), `workers/${name}`, "mcpServers", "secrets");
+    problems.push(...misplacedKeys(mapping(settings) ?? {}, `workers/${name}: it`));
     if (!follows && has(mapping(settings), "extends")) problems.push(`workers/${name}: it extends a shared worker, which hive can't read yet`);
   }
   return problems;

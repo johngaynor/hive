@@ -96,7 +96,27 @@ The spec leaves keys that start with `x-` to each tool, so its schema lets any o
 
 - **It holds for a factory and a routine alike,** and for one that is imported. hive makes this check before it knows which of the two it has, so the problem is the same in both, and says which keys are for only one of them. What follows from that is checked after it: [a routine](routines.md#what-a-routine-does-and-keeps) has refusals of its own for the keys that only a card's factory has a use for, and [a factory that cards go through](#what-hive-refuses-of-020) for those that only a routine has.
 - **A key that holds a mapping passes,** as in `x-warp: { team: ours }`, since that is the spec's form for another tool's settings. With any other value, also a list or `null`, it is refused.
-- **An unknown key anywhere else passes,** such as in a `worker.md` or on an edge from one step to another. So does one of hive's own keys in a place where hive reads it in neither a factory nor a routine, such as `x-may` at the top.
+- **An unknown key anywhere else passes,** such as in a `worker.md` or on an edge from one step to another, since hive reads none of its own there. One of hive's own keys doesn't, as the next part says.
+
+### One of hive's own keys in the wrong place
+
+hive refuses one of [its own keys](step-keys.md#every-key-that-hive-reads) in a place where it does nothing. Otherwise `x-may: read` at the top of a `worker.md` would look like a limit, and hold the worker to nothing. The problem names the key, where it is and where it belongs:
+
+| Where | Which of hive's keys are refused | Such as |
+| -- | -- | -- |
+| An edge from one step to another | All | `factory.yaml build: its edge to review has x-label, which does nothing there. hive reads it only on an edge of the start or on a gate, and not in a routine` |
+| The `start` itself | All | `factory.yaml start: it has x-label, which does nothing there. hive reads it only on an edge of the start or on a gate, and not in a routine` |
+| The `blueprint` | All | `factory.yaml blueprint: it has x-model, which does nothing there. hive reads it only on a step` |
+| `workerDefaults` | All | `factory.yaml workerDefaults: it has x-web, which does nothing there. hive reads it only on a step, and not in a routine` |
+| A `worker.md` | All | `workers/reviewer: it has x-may, which does nothing there. hive reads it only on a step, and not in a routine` |
+| A step | Those of the start, a gate and the top | `factory.yaml plan: it has x-pulls, which does nothing there. hive reads it only at the top of a routine` |
+| An edge of the start, or a gate | All but `x-label` | `factory.yaml plan: its gate approve-plan has x-tests, which does nothing there. hive reads it only on a step, and not in a routine` |
+| The top of `factory.yaml` | All but those of a routine | `factory.yaml: it has x-may, which does nothing there. hive reads it only on a step, and not in a routine` |
+
+- **What the key holds doesn't matter,** so one with a mapping or `null` is refused too.
+- **It holds for a factory and a routine alike,** for one that is imported, and for a `blueprint` or a `worker.md` that [extends an import](#what-a-factory-can-extend).
+- **The retired `x-push` and `x-test-runs` are refused everywhere,** and the problem says what took their place.
+- **Inside the spec's other mappings hive doesn't look,** such as a `harness`, `integrations` or `scorerDefaults`, nor in an import file.
 
 ## What another runtime does with hive's keys
 

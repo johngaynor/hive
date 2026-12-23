@@ -234,6 +234,7 @@ const LET_THROUGH: [what: string, records: string, change: (factory: string) => 
   ["has a wrong declaration in a worker that isn't selected", "4", (factory) => writeWorker(factory, "other", "description: Theirs.", "<slot/>"), "workers/other/worker.md: its tag <slot/> has no name"],
   ["has secrets in workerDefaults", "5", harnessEnd('model: "" }\n  secrets: [NPM_TOKEN]'), "factory.yaml workerDefaults: it has secrets, which hive can't give an agent yet"],
   ["has an x- key at its top that hive doesn't know", "12", withKeys("x-other: 1"), "factory.yaml: it has x-other, which hive doesn't know. At the top, hive reads only x-pulls and x-uses, and only in a routine"],
+  ["has x-may in workerDefaults", "13", harnessEnd('model: "" }\n  x-may: read'), "factory.yaml workerDefaults: it has x-may, which does nothing there. hive reads it only on a step, and not in a routine"],
 ];
 
 for (const [what, records, change, problem] of LET_THROUGH) {
@@ -715,6 +716,7 @@ const closedOnceFetched = (file: string) => (folder: string, sha: string) => {
 };
 const inPlace = (prompt: string) => [`factory.yaml plan: its prompt ${prompt} is where the expanded factory keeps a file of its own`];
 const planIs = (prompt: string) => swapped("prompt: { file: stages/plan.md }", `prompt: { file: ${prompt} }`);
+const NOT_THERE = "it has x-may, which does nothing there. hive reads it only on a step, and not in a routine";
 
 const WRONG: [what: string, wrong: Wrong][] = [
   // What hive checks of the import, in the order of the card's table.
@@ -908,6 +910,15 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ],
   ...["warp/default", "warp/default@1", "team/default"].map((from): [string, Wrong] => [`extends ${from}`, { local: blueprint(from), problems: () => [`factory.yaml blueprint: it extends ${from}, and hive has none of the spec's own parts`] }]),
   ["has a worker that extends one of the spec's own", { local: reviewer("extends: warp/roster/reviewer@1"), problems: () => ["workers/reviewer: it extends warp/roster/reviewer@1, and hive has none of the spec's own parts"] }],
+  ["has x-may beside the extends of its blueprint", { local: blueprint("base/default", ", x-may: read"), problems: () => [`factory.yaml blueprint: ${NOT_THERE}`] }],
+  ["has x-may beside the extends of a worker", { shared: slotted("reviewer"), local: reviewer("extends: base/reviewer\nx-may: read"), problems: () => [`workers/reviewer: ${NOT_THERE}`] }],
+  [
+    "imports a factory that has x-may beside the extends of its blueprint",
+    {
+      shared: blueprint("more/default", ", x-may: read"),
+      problems: (sha) => inner(sha, `factory.yaml blueprint: ${NOT_THERE}`, "factory.yaml blueprint: it extends more/default, and there is no imports/more.yaml"),
+    },
+  ],
   // What its params can't fill, in a shared factory whose plan declares `how`, whose pr has a prompt in factory.yaml that declares `link`, and whose build declares nothing.
   ...([
     ["name a stage that the import doesn't have", "{ deploy: { how: Ours. } }", ["blueprint: its params names the stage deploy, which base/default doesn't have"]],
