@@ -80,6 +80,16 @@ The row of the level that holds is filled until you click another, and none is w
 - **When it can't be set,** the tile says why in red under that, until you pick something else or click Set again. What you picked stays. While the tile can't be read at all, it says only why that is, and has both again once it can be read.
 - **A level that is set elsewhere,** such as with `hive rent level`, shows at the next read. Until then a click on Set still sets the level whose row is filled.
 
+Under that, **Now** says how things stand, with how long ago the tile last read at its right, such as `looked 6s ago`. That goes on between two reads. It has three cells:
+
+- **`runs wait`** is how many runs wait for a machine, which is also `in the queue` in Overview's Test runs tile.
+- **`with a run`** is how many of the rented machines have a run.
+- **`idle`** is how many of the rented machines are idle.
+
+A machine that isn't rented counts in neither of the last two, nor does a rented one that can't be reached or is switched off with no run. Each cell is a dash when no dispatcher runs and when it can't answer. When it is of an older hive, which doesn't say which machines are rented, the last two are.
+
+While the dispatcher has a reason why it couldn't rent a machine, or why AWS can't be reached, a red row under the cells says `Rent refused` and the reason, cut short. Pointing at the reason shows the whole of it.
+
 Under that is the list **What it did, and why**, which has [what the dispatcher keeps in `scaler.jsonl`](rented-machines.md#see-what-the-dispatcher-rented-and-gave-back-and-why), also while no dispatcher runs. It has the newest 200 lines, the newest first, and scrolls. In a low window it keeps room for a few lines, and the tile scrolls. Each line has these:
 
 - **The time,** such as `14:21:02`, with no day, also for a line from an earlier day.
