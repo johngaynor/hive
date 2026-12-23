@@ -1,10 +1,13 @@
 // The tile Needs you of the layout hive-v3, over Chat: how many cards are under
-// way, how many of them need you and why, and a row for each that does, with its
+// way, how many of them need you and why, the hive scene of hive-scene.js, with a
+// cell for each card under way, and a row for each card that needs you, with its
 // steps and how long it has stood so. A click on the row of a card that asks
 // something opens the dialog that ask-dialog.js draws, where you answer it, and one
 // on a See PR or No PR row the dialog that stands-dialog.js draws, on how the card
-// stands. A click on a Stuck row does nothing yet. While no card needs you, it has
-// the pixel hive of pixel.js in place of the rows.
+// stands. A click on a Stuck row does nothing yet.
+//
+// The scene is drawn as big as the tile's width lets it. The tile asks Herdr to be
+// higher when that is bigger than its own size, so that the rows keep their room.
 //
 // main.js reads the cards. This draws them, and says why there are none in the
 // words of the Agents section. A card whose answer or resume is on its way counts
@@ -18,17 +21,17 @@
 // resumes still under way then.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { checking, window } from "herdr";
+import { checking, run, window } from "herdr";
 import { AGE_MS, COLORS, noCardsNote, stepBars, stepsTip, unreadRepos } from "./agents.js";
 import { shownAs } from "./answers.js";
 import { openAsk } from "./ask-dialog.js";
+import { LAYOUTS, combsOf, stripOf } from "./combs.js";
+import { DARK } from "./hive-art.js";
+import { strip } from "./hive-scene.js";
 import { MONO } from "./issues.js";
-import { PICTURE, moodCounts } from "./pieces.js";
-import { DARK, picture } from "./pixel.js";
 import { seen, sent, tellToSend, tellUnsent, toSend, unsent } from "./seen.js";
 import { Sending, letGo, placeOf, sharedFailures, unsentLine } from "./sending.js";
 import { openStands } from "./stands-dialog.js";
-import { machines } from "./tests.js";
 import { frame } from "./tile.js";
 import { NO_REPO } from "./watching.js";
 
@@ -40,14 +43,16 @@ const COUNTS = [["asking", ["Asking", "Approve?"], "blocked"], ["stuck", ["Stuck
 const STATUS = 54;
 /** How wide the column of the names gets at most for a card with no issue, whose name can be long. An issue's name always shows whole. */
 const NAME = 110;
-/** How big each pixel of the pixel hive is, whose picture is too high for the tile at its own size. */
-const SCALE = 0.5;
 /** What stands for a figure that isn't known. */
 export const UNKNOWN = "–";
 /** How often it looks for an answer to send. */
 const SEND_MS = 300;
 
 export class NeedsSection {
+  /** The cell of each card in the scene, as combsOf gives them, so that a card keeps its own from one draw to the next. A tile made anew, and one that has shown another space, gives the cells out afresh. */
+  seats = new Map();
+  height = null; // What the layout was last asked for, so that the first draw at a known width always asks, since Herdr may have kept another.
+
   constructor(cx) {
     if (checking()) return;
     this.sending = new Sending(cx, sharedFailures);
@@ -64,8 +69,21 @@ export class NeedsSection {
     });
   }
 
-  draw(t) {
-    return tile(t, seen());
+  draw(t, _narrow, width) {
+    this.fit(width);
+    const at = seen();
+    const { seats, combs } = combsOf(at.cards ?? [], sent(), this.seats);
+    this.seats = seats;
+    return tile(t, at, combs, width);
+  }
+
+  /** Herdr is asked to resize the tile when its width gives the scene another size that needs it. */
+  fit(width) {
+    if (!Number.isFinite(width)) return; // Herdr has yet to say how wide it is.
+    const { height } = stripOf(width);
+    if (height === this.height) return;
+    this.height = height;
+    if (!checking()) run("layout.resize", { id: "v3-needs", px: height });
   }
 }
 
@@ -87,7 +105,7 @@ export function stoodFor(since, now = Date.now()) {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
-/** What `herdr-app check` draws, so that a mistake in the tile fails it. */
+/** What `herdr-app check` draws, so that a mistake in the tile fails it. Each is as wide as the scene at its own size needs, but the last, where the scene is cut off. */
 export function samples(t) {
   const steps = ["plan", "build", "review", "pr"];
   const cards = [
@@ -110,7 +128,8 @@ export function samples(t) {
     [{ repo: "/code/api", cards: [] }, failures],
     [{ repo: null, cards: [], noRepo: NO_REPO }],
     [{ repo: null, repos, cards: [], noRepo: NO_REPO, unread: [{ name: "docs", why: "fatal: detected dubious ownership in repository at '/code/docs'" }] }],
-  ].map(([at, failures = {}], i) => div().id(`needs-sample-${i}`).h(240).flex_none().child(tile(t, at, failures)));
+    [{ repo: "/code/api", cards }, {}, 300],
+  ].map(([at, failures = {}, width = 760], i) => div().id(`needs-sample-${i}`).w(width).h(stripOf(width).height).flex_none().child(tile(t, at, combsOf(at.cards, {}).combs, width, failures)));
 }
 
 /** A count of cards as it shows. When not all of the cards could be read, `known` is false. A 0 could then hide a card, so a dash stands for it. */
@@ -130,32 +149,32 @@ export function needsOf(at, answers) {
   return { cards, rows, known, figure: figureOf(rows.length, known), color: rows.length > 0 ? "blocked" : "muted" };
 }
 
-/** `at` is what the panel last read, as seen.js has it, and `failures` the answers that hive didn't get, as `unsent` there has them. Those that were sent from another place aren't shown. */
-function tile(t, at, failures = unsent()) {
+/** `at` is what the panel last read, as seen.js has it, `combs` those of its cards, as combsOf gives them, `width` how wide the tile is, and `failures` the answers that hive didn't get, as `unsent` there has them. Those that were sent from another place aren't shown. */
+function tile(t, at, combs, width, failures = unsent()) {
   const lost = Object.entries(failures).filter(([, { place }]) => place === placeOf(at));
   const needs = needsOf(at, sent());
   const { rows, known } = needs;
   const note = noCardsNote(at);
   const unread = unreadRepos(at);
   const none = known && rows.length === 0;
-  const width = nameWidth(rows);
+  const names = nameWidth(rows);
   return frame(t).gap(8)
     .child(head(t, needs))
+    .child(scene(combs, width))
     // The notes scroll with the rows, since why a space can't be used can be longer than the tile.
     .when(!none || lost.length > 0, (el) => el.child(v_flex().id("needs-rows").flex_1().min_h(0).pr(8).overflow_y_scrollbar()
       .when(note !== null, (el) => el.child(line(at.problem ? t.ansi1 : t.muted, note)))
       .children(unread.map((why) => line(t.ansi1, why)))
       .children(lost.map(([key, failure]) => notSent(t, key, failure)))
-      .children(rows.map((card) => row(t, card, width)))))
-    .when(none, (el) => el.child(hive(at.cards ?? [], lost.length > 0)));
+      .children(rows.map((card) => row(t, card, names)))));
 }
 
-/** The pixel hive, in the middle of the room under the head row, with a bee for each of the `cards` that is working. `under` says whether it is under answers that weren't sent, and then it is only as high as its picture, which leaves them the rest of the room. */
-function hive(cards, under) {
-  return h_flex().id("needs-hive").w_full().items_center().justify_center().overflow_hidden().bg(DARK)
-    .when(under, (el) => el.flex_none().h(PICTURE.height * SCALE))
-    .when(!under, (el) => el.flex_1().min_h(0))
-    .child(picture(machines(), moodCounts(cards, sent()), SCALE).relative().flex_none());
+/** The hive scene with these `combs`, in the middle of a tile that is `width` wide, which cuts it off at both sides when it is narrower. It has only its dark before Herdr has said how wide the tile is. */
+function scene(combs, width) {
+  const room = div().id("needs-hive").relative().flex_none().w_full().overflow_hidden().bg(DARK);
+  if (!Number.isFinite(width)) return room.h(LAYOUTS.strip.height);
+  const { size, left } = stripOf(width);
+  return room.h(LAYOUTS.strip.height * size).child(strip(combs, size).absolute().left(left).top(0));
 }
 
 /** A line in place of the rows, or above them. */
