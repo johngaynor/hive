@@ -1569,6 +1569,7 @@ test("a name, a folder and a design's link with a control character show its sig
   await it.answer(change(`space:${small}`));
   it.click("space-change");
   await it.answer({ code: 1, stdout: "", stderr: "" }); // What the chat is told of the space.
+  await it.answer({ code: 0, stdout: "null\n", stderr: "" }); // The folder of the account that it runs on, which is claude's own.
   assert.deepEqual(world.hcs[0][0].slice(4, 6), ["--cwd", folder]);
 });
 
