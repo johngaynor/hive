@@ -50,16 +50,29 @@ test("show prints the effort of each step whose worker has one, and nothing abou
   assert.equal(stdout.match(/effort/g)?.length, 1, "only the reviewer's step says so");
 });
 
-test("show says that a factory with a misspelt x-may can't be used, with the step, the key and the keys that hive reads there", (t) => {
-  const folder = copyOfFactory(t);
-  swap(folder, "factory.yaml", "x-may: edit ", "x-mya: edit ");
-  const { status, stdout, stderr } = hive(folder, "show", folder);
-  assert.deepEqual([status, stdout, stderr], [
-    1,
-    "",
-    `${folder} can't be used:\n- factory.yaml research: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-services, x-keep-services, x-tests and x-findings\n`,
-  ]);
-});
+/** Each row is an x- key that hive reads nothing from in a copy of the test factory: what to swap for what in its factory.yaml, and the problem. */
+const UNREAD_KEYS: [what: string, from: string, to: string, problem: string][] = [
+  [
+    "a misspelt x-may",
+    "x-may: edit ",
+    "x-mya: edit ",
+    "factory.yaml research: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-services, x-keep-services, x-tests and x-findings",
+  ],
+  [
+    "x-label on an edge from one step to another",
+    "when: Nothing must be fixed. }",
+    "when: Nothing must be fixed., x-label: Flow/fast }",
+    "factory.yaml review: its edge to qa has x-label, which does nothing there. hive reads it only on an edge of the start or on a gate, and not in a routine",
+  ],
+];
+for (const [what, from, to, problem] of UNREAD_KEYS) {
+  test(`show says that a factory with ${what} can't be used, with the step, the key and what hive reads`, (t) => {
+    const folder = copyOfFactory(t);
+    swap(folder, "factory.yaml", from, to);
+    const { status, stdout, stderr } = hive(folder, "show", folder);
+    assert.deepEqual([status, stdout, stderr], [1, "", `${folder} can't be used:\n- ${problem}\n`]);
+  });
+}
 
 /** The lines of the test factory's flowchart. */
 const FLOWCHART = [
