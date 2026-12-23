@@ -68,7 +68,8 @@ export interface Scene {
   works: (name: string) => Promise<Working>;
   /** Has a worker of that name connect without asking for a run, as one does first. With `unable`, it says that it can't run the tests, and why. */
   connects: (name: string, unable?: string) => Promise<Connected>;
-  handsIn:(name: string, shard?: string) => Promise<HandedIn>;
+  /** Hands in a run, or a shard of one, and has it go only to the machine `pinned` when that is given. */
+  handsIn: (name: string, shard?: string, pinned?: string) => Promise<HandedIn>;
   /** Starts the dispatcher again. */
   again: () => Promise<void>;
 }
@@ -148,8 +149,8 @@ export async function sceneOf(t: TestContext, level: string | null, just = "exit
       },
     };
   };
-  const handsIn = async (name: string, shard?: string): Promise<HandedIn> => {
-    const answer = await answered("POST", "own-token", "/runs", { queue: name, checkout: `/${name}`, ...(shard === undefined ? {} : { shard }) });
+  const handsIn = async (name: string, shard?: string, pinned?: string): Promise<HandedIn> => {
+    const answer = await answered("POST", "own-token", "/runs", { queue: name, checkout: `/${name}`, ...(shard === undefined ? {} : { shard }), ...(pinned === undefined ? {} : { pinned }) });
     let hasEnded = false;
     answer.resume().on("end", () => (hasEnded = true));
     return { hasEnded: () => hasEnded };

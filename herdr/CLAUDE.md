@@ -2,17 +2,17 @@
 
 ## The mod check
 
-Herdr's own check of the mod, `herdr-app check herdr/mods/hive`, runs as a test: `test/herdr/mod-check.test.ts`, in the area `herdr`. So every step sees it through `hive test herdr`, and through `hive test --changed` for a change under `herdr/`. An agent can also name the check's own area, `herdr/mod-check`. The run shows what the check printed when it passed, and fails when it fails or hasn't ended within 60 seconds.
+Herdr's own check of the mod, `herdr-app check herdr/mods/hive`, runs as a test: `test/herdr/mod-check.test.ts`, in the area `herdr`. So every step sees it through `hive test herdr`, and through `hive test --changed` for a change under `herdr/`. An agent can also name the check's own area: `hive test herdr/mod-check` goes through the dispatcher only to the dispatcher's own computer, whichever other machines are free, since `test-on` in `hive.yaml` pins it there. When that computer can't take the run, it fails and says why. Only when hive can't read `hive.yaml` on GitHub does it go to any machine, where the check may be skipped, and it then says `The tests run with no area pinned`, with why. A wider run, such as `hive test herdr` or `hive test --changed`, goes to any machine, so it may still skip the check for now. The run shows what the check printed when it passed, and fails when it fails or hasn't ended within 60 seconds.
 
 - **The check runs once for each group of samples.** Herdr stops the one drawing that the check makes after about 50 ms, with "interrupted", and all the samples together don't fit in that. So `mods/hive/samples.js` holds the samples in groups, by name, and the test checks a copy of the mod for each group, one at a time, with that copy's `mods/hive/checked.js` naming the group. Keep `checked.js` at `null` in the repo, which draws every group.
 - **A new `samples` function goes in a group of `mods/hive/samples.js`,** of its own or one with room, and not in `main.js`.
 - **Each group stays under 20,000 builder calls,** each element made and each method called on one. `test/herdr/samples-size.test.ts` counts them with the stand-in kit, on every machine, also where the real check is skipped, and fails naming the group and how far over it is. Split a group that goes over.
 
 - **Don't run `herdr-app check` yourself.** In the agents' sandbox it hangs, after "launchd checker submission failed … Operation not permitted" and "Connection Invalid error for service com.apple.hiservices-xpcservice". `hive test` runs it outside that sandbox.
-- **Don't leave the check to the human,** and don't plan it as theirs to run. `hive test herdr` shows it.
-- **A run that says "herdr-app isn't on the PATH, so the Herdr mod check was skipped"** ran on a machine without Herdr, such as CI's Linux, or a worker of the dispatcher whose PATH lacks it. The check wasn't shown there.
+- **Don't leave the check to the human,** and don't plan it as theirs to run. `hive test herdr/mod-check` shows it.
+- **A run that says "herdr-app isn't on the PATH, so the Herdr mod check was skipped"** ran on a machine without Herdr, such as CI's Linux, and didn't show the check. After a wider run that says so, run `hive test herdr/mod-check`. The skip is no reason to ask the human.
 
-When the check can't run even under `hive test`, as when it is skipped on every machine that the tests run on, or fails or times out for a reason outside the mod, such as a machine with no window server, the build step asks the human before going on. Once they agree to go on without it, the plan writes the item as `Shown by: nobody`, naming `hive test herdr` and saying that the human agreed, so that no later card asks again.
+When `hive test herdr/mod-check` itself can't show the check, as when it says that the tests couldn't be run, or the check is skipped, or fails or times out for a reason outside the mod, the build step asks the human before going on. It quotes the lines that `hive test` printed, and doesn't guess at why. Once they agree to go on without it, the plan writes the item as `Shown by: nobody`, naming `hive test herdr/mod-check` and saying that the human agreed, so that no later card asks again.
 
 ## What only real Herdr or a live chat shows
 
