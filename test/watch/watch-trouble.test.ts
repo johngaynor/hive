@@ -47,7 +47,7 @@ function unreadRecord(folder: string): void {
 /** What hive says of a card after unreadRecord, whether its run is there or gone. */
 const UNREAD_RECORD = /^hive can't tell whether the run in .*hive-run\.json is as it saved it, so this card can't go on, since its record in .*\/\.hive\/saved-runs\/[0-9a-f]{64} can't be read\. EISDIR: .*\. Let hive read the record, or delete it if the run is there and right as it is, and go on with the card\. Otherwise, start it again once its worktree and branch are gone\.$/;
 
-const commondirOf =(folder: string) => path.join(git(folder, "rev-parse", "--absolute-git-dir"), "commondir");
+const commondirOf = (folder: string) => path.join(git(folder, "rev-parse", "--absolute-git-dir"), "commondir");
 
 /** Each row is a commondir with which git itself can't list the worktrees of the repo, what makes it so, and what hive says of where it leads. Git waits for good at the last. */
 const NO_LIST: [what: string, spoil: (file: string) => void, leads: string][] = [
