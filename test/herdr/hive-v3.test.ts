@@ -145,7 +145,8 @@ for (const kept of ["vibe", "work"]) {
     assert.deepEqual([row.kids.length, logo.elementId, selector.elementId, toggle.elementId], [5, "v3-logo", "space-selector", "v3-switch"], "the free room is between the switch and the buttons at the end");
     assert.deepEqual([logo, selector, toggle, end].map(({ fixed }) => fixed), [true, true, true, true], "which all stay whole");
     const [picture] = logo.kids;
-    assert.deepEqual([picture.file, picture.wide, picture.high], ["mods/hive/hive.svg", 54, 21]);
+    assert.deepEqual([picture.file, picture.wide, picture.high], ["mods/hive/hive.svg", 72, 28]);
+    assert.equal(row.middled, true, "the word is centred in the height of the row");
     assert.ok(existsSync(path.join(import.meta.dirname, "../../herdr", picture.file)));
     assert.deepEqual([toggle.high, toggle.edge, toggle.fill], [32, "border", "chrome"], "one frame, which fits in the row");
     for (const id of SWITCH) {
