@@ -8,7 +8,7 @@ First make a bot with [@BotFather](https://t.me/BotFather) in Telegram, and save
 security add-generic-password -U -s hive-telegram -a "$USER" -w
 ```
 
-hive reads `HIVE_TELEGRAM_TOKEN` first when that is set, and the keychain item `hive-telegram` otherwise. No agent, test, worker or chat gets either, and hive never prints the token or logs it. Without one, each command below says so, with the line above.
+hive reads `HIVE_TELEGRAM_TOKEN` first when that is set, and the keychain item `hive-telegram` otherwise. No agent, test, worker or chat gets either, and hive never prints the token or logs it. Without one, each command below says so, with the line above, but for `hive install notifier` and `hive uninstall notifier`, which don't look for it.
 
 Then run the notifier, which reads what is sent to the bot until you stop it:
 
