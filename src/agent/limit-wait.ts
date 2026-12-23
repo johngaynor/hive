@@ -40,8 +40,8 @@ function limitName(type: unknown): string {
 }
 
 /** Such as `the weekly limit, until Mon 6am`. */
-export function limitWaitText({ limit, resets }: LimitWait, now = new Date()): string {
-  return `the ${limit} limit, until ${clock(resets, now)}`;
+export function limitWaitText({ limit, resets }: LimitWait): string {
+  return `the ${limit} limit, until ${clock(resets, new Date())}`;
 }
 
 /** Notes that this process's session in `checkout` waits for `wait`. */
