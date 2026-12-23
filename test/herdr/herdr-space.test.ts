@@ -262,20 +262,70 @@ for (const [what, watchesApi, watchesOwn, words] of WATCHED) {
   });
 }
 
-test("the panel has the labels of the spaces that its cards are known to be of, and not that of a space whose folder a farther terminal is in", (t) => {
+/** Each row is what is in the folder repos of the space beta, how it comes to that, given that folder and the main folder and a worktree of the repo that the panel is for, whether that repo may be in beta, and what puts right again what would keep the space from being cleared away. */
+const LINKS: [what: string, make: (t: TestContext, repos: string, checkout: string, worktree: string) => void | (() => void), may: boolean][] = [
+  ["a link to another repo", () => {}, false],
+  ["a link to the repo's main folder, beside one that leads to itself", (_, repos, checkout) => {
+    symlinkSync(checkout, path.join(repos, "web"));
+    symlinkSync("loop", path.join(repos, "loop"));
+  }, true],
+  ["only one more link, which leads to itself, and may have been the repo's", (_, repos) => symlinkSync("loop", path.join(repos, "loop")), true],
+  ["a link that leads nowhere", (_, repos) => symlinkSync("gone", path.join(repos, "lost")), false],
+  ["a link to a worktree of the repo", (_, repos, _checkout, worktree) => symlinkSync(worktree, path.join(repos, "web")), true],
+  ["a link to a folder in the repo", (_, repos, checkout) => {
+    mkdirSync(path.join(checkout, "docs"));
+    symlinkSync(path.join(checkout, "docs"), path.join(repos, "web"));
+  }, true],
+  ["a link to another repo that is in the repo's folder", (_, repos, checkout) => {
+    git(checkout, "init", "--quiet", "vendored");
+    symlinkSync(path.join(checkout, "vendored"), path.join(repos, "web"));
+  }, false],
+  ["links that hive may not list", (_, repos) => {
+    chmodSync(repos, 0o000);
+    return () => chmodSync(repos, 0o755);
+  }, true],
+];
+for (const [what, make, may] of LINKS) {
+  test(`with ${what} in another space, the panel ${may ? "has" : "doesn't have"} that space's label among those that the cards of a repo may be of`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const { folder: worktree } = cardAt(checkout, "A card", []);
+    const own = ownSpaceFolder(checkout);
+    const beta = inSpace(t, clonedRepo(t, { space: false }).checkout, { name: "beta" });
+    const restore = make(t, path.join(beta, "repos"), checkout, worktree);
+    try {
+      const labels = [`Space/${path.basename(own)}`, ...(may ? ["Space/beta"] : [])].sort();
+      for (const folders of [[checkout], [worktree], [checkout, beta, ""], [own]]) {
+        const read = cardsOf(folders);
+        assert.deepEqual([read.repo, read.labels, read.allLabels], [checkout, labels, true], folders.join(" and "));
+      }
+    } finally {
+      restore?.();
+    }
+  });
+}
+
+test("while hive can't list its spaces, the panel has the labels of those whose folders you are in, and says that there may be more", (t) => {
   const { checkout } = clonedRepo(t);
-  const space = ownSpaceFolder(checkout);
-  const own = `Space/${path.basename(space)}`;
-  const acme = inSpace(t, checkout);
+  const own = ownSpaceFolder(checkout);
   const beta = inSpace(t, clonedRepo(t, { space: false }).checkout, { name: "beta" });
-  assert.deepEqual(cardsOf([acme]).labels, ["Space/acme", own].sort(), "with one repo, of all of its spaces");
-  assert.deepEqual(cardsOf([checkout, beta]).labels, ["Space/acme", own].sort());
-  symlinkSync("loop", path.join(beta, "repos/loop"));
-  assert.deepEqual([cardsOf([acme]).labels, cardsOf([checkout, acme]).labels], [["Space/acme"], []], "while hive can't read another space, only the one whose folder decided is known");
-  assert.deepEqual(cardsOf([beta]).labels, []);
-  rmSync(path.join(beta, "repos/loop"));
+  const spaces = path.dirname(own);
+  const { mode } = statSync(spaces);
+  chmodSync(spaces, 0o311); // A folder in it can still be opened by its name.
+  try {
+    const labels = (...folders: string[]) => [cardsOf(folders)].map(({ repo, labels, allLabels }) => [repo, labels, allLabels])[0];
+    assert.deepEqual(labels(checkout, own), [checkout, [`Space/${path.basename(own)}`], false]);
+    assert.deepEqual(labels(checkout, beta), [checkout, [], false], "not that of a space that has only another repo");
+  } finally {
+    chmodSync(spaces, mode);
+  }
+});
+
+test("in the folder of a space with several repos, the panel has the label of that space alone, and says that there may be more", (t) => {
+  const { checkout } = clonedRepo(t);
+  const acme = inSpace(t, checkout);
   linkSecondRepo(t, acme, checkout);
-  assert.deepEqual(cardsOf([acme]).labels, ["Space/acme"], "with several repos, of that space");
+  const { labels, allLabels } = cardsOf([acme]);
+  assert.deepEqual([labels, allLabels], [["Space/acme"], false]);
 });
 
 test("when hive can't open the folder of its spaces, the panel says why, and that the folder that decides may be no space's", (t) => {

@@ -33,16 +33,16 @@ export function handOver(taken, folder) {
 }
 
 /**
- * The card in `folder` that a dialog is of, and everywhere that it was read, which tells what a look without it means. What
- * is known of that only grows, since a later look can say less of the same card. Until it is first read, the place that the
- * dialog opened in stands for it, as a guess, since the row that was clicked was there a moment before.
+ * The card in `folder` that a dialog is of, and everywhere that it was read, which tells what a look without it means. A later
+ * look can say less of the same card, so what is known of its places is kept until a look tells otherwise. Until it is first
+ * read, the place that the dialog opened in stands for it, as a guess, since the row that was clicked was there a moment before.
  */
 export class Followed {
   /** Whether it was read at all since the dialog opened. */
   wasRead = false;
-  /** The ids of the Herdr spaces that it was read in. */
+  /** The ids of the Herdr spaces that it was read in, and of the one that the dialog opened in. */
   spaces = new Set();
-  /** The labels of the hive spaces that it is known to be of, each with the name of its repo there, or null while that isn't known, as when it was only read as of one repo. */
+  /** The labels of the hive spaces that it is or may be of, each with the name of its repo there, or null while that isn't known, as when it was only read as of one repo. */
   names = new Map();
   /** The main folder of its repo, or null when that can't be told. */
   home = null;
@@ -59,7 +59,10 @@ export class Followed {
   /** Notes the places of what the panel has read `at` a look, where the card's repo has this `name`. */
   note(at, name) {
     this.spaces.add(at.space);
-    for (const label of at.labels ?? []) this.names.set(label, name ?? this.names.get(label) ?? null);
+    const labels = at.labels ?? [];
+    for (const label of labels) this.names.set(label, name ?? this.names.get(label) ?? null);
+    // Its repo has left the others since.
+    if (at.allLabels) for (const label of [...this.names.keys()]) if (!labels.includes(label)) this.names.delete(label);
   }
 
   /** The card as it was last read, or undefined when it wasn't among those. */
@@ -67,8 +70,8 @@ export class Followed {
     const at = seen();
     const card = at.cards?.find(({ folder }) => folder === this.folder);
     if (card === undefined) return undefined;
+    // The Herdr space stays, since the card may have been there, and only its repo or hive's space tells that it wasn't.
     if (!this.wasRead) {
-      this.spaces.clear();
       this.names.clear();
       this.home = null;
     }

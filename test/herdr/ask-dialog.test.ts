@@ -358,7 +358,7 @@ const AFTER: [what: string, first: object, name: string | null | undefined, late
   ["as of the only repo that git opened, and goes", SEVERAL, "web", ONLY_WEB, ONLY_WEB, "The card is gone."],
   ["as of the only repo that git opened, and the next look fails", SEVERAL, "web", ONLY_WEB, { ...ONLY_WEB, problem: "node ended with 1" }, "Couldn't read the cards: node ended with 1"],
   ["in another Herdr space, and is gone back in the first", {}, null, { space: "s2" }, {}, "The card is gone."],
-  ["for the first time, and the panel is back where the dialog opened, where the card never was", NOT_IN_T, undefined, {}, NOT_IN_T,"The panel has the cards of another place now, so this one can't be answered here."],
+  ["for the first time, and the panel is back in the folder of hive's space that the dialog opened in, where the card never was", NOT_IN_T, undefined, {}, NOT_IN_T, "The panel has the cards of another place now, so this one can't be answered here."],
 ];
 for (const [what, first, name, later, then, note] of AFTER) {
   test(`when a card was read since its dialog opened ${what}, the dialog says so`, async () => {
@@ -371,16 +371,21 @@ for (const [what, first, name, later, then, note] of AFTER) {
   });
 }
 
-/** Each row is what became of a card just before its dialog opened, what differs in what the panel had read, and what the dialog says. */
-const BEFORE: [what: string, first: object, says: string][] = [
+/** Each row is what became of a card just before its dialog opened, what differs in what the panel had read, what the dialog says, and what differs in a look after that, if there is one before it says so. */
+const BEFORE: [what: string, first: object, says: string, then?: object][] = [
   ["went", {}, "The card is gone."],
   ["may be in a repo that git can't open", UNREAD, "Couldn't read the cards of web: fatal: not yours"],
   ["may be in either of two repos that git can't open", { unread: ["docs", "web"].map((name) => ({ name, why: "fatal: not yours" })) }, "Couldn't read the cards of docs: fatal: not yours\nCouldn't read the cards of web: fatal: not yours"],
   ["is in a worktree that hive ran no git in any more", { repo: null, labels: [], hiveSpace: null, ...REPLACED }, REPLACED.noRepo],
+  ["went from a repo, with a terminal in another space's folder, which then can't be used,", { hiveSpace: NOT_IN_T.hiveSpace }, "The panel has the cards of another place now, so this one can't be answered here.", { repo: null, labels: [], hiveSpace: NOT_IN_T.hiveSpace, noRepo: NO_LINK }],
 ];
-for (const [what, first, note] of BEFORE) {
+for (const [what, first, note, then] of BEFORE) {
   test(`the dialog of a card that ${what} before it could read it says so`, async () => {
     const { says } = await v3([], {}, first);
+    if (then !== undefined) {
+      says(); // Drawn once, before anything changes.
+      tells([], undefined, undefined, then);
+    }
     assert.deepEqual(says(), ["×", note]);
   });
 }

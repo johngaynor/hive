@@ -474,9 +474,44 @@ export function spaceLabel(checkout: string): string {
   return `Space/${path.basename(spaceOf(checkout))}`;
 }
 
-/** The labels of all the spaces that the repo whose main folder is `repo` is in, in order. It throws a SpacesUnread when it can't read one of the spaces. */
-export function spaceLabels(repo: string): string[] {
-  return spacesWith(repo, path.join(homedir(), ".hive/spaces")).map((space) => `Space/${path.basename(space)}`);
+/**
+ * The labels of all the spaces that a repo is in, or may be in, in order. `checkouts` are its main folder and its
+ * worktrees. A link to any of them, or to a folder in one, leads to the repo, and a space may have it when hive can't
+ * list the space's links or follow one of them. When hive can't list the spaces themselves, `all` is false, and the
+ * labels are only of those whose folder is among `folders`.
+ */
+export function spaceLabels(checkouts: string[], folders: string[]): { labels: string[]; all: boolean } {
+  const own = checkouts.flatMap((checkout) => orUnread(() => ifThere(() => realpathSync.native(checkout)), null) ?? []);
+  const isOwn = (at: string) => own.includes(at) || (own.some((root) => at.startsWith(`${root}/`)) && ownsFolder(own, at));
+  const mayHave = (space: string) => orUnread(() => linkNames(space).some((link) => orUnread(() => {
+    const at = ifThere(() => realpathSync.native(path.join(space, "repos", link)));
+    return at !== null && isOwn(at);
+  }, true)), true);
+  const all = path.join(homedir(), ".hive/spaces");
+  const names = orUnread(() => (ifThere(() => readdirSync(all)) ?? []).filter((name) => !name.startsWith(".")), null);
+  const spaces = names?.map((name) => path.join(all, name)) ?? folders.flatMap((folder) => orUnread(() => spaceAt(folder), null) ?? []);
+  const labels = spaces.filter(mayHave).map((space) => `Space/${path.basename(space)}`);
+  return { labels: [...new Set(labels)].sort(), all: names !== null };
+}
+
+/** Whether the folder `at`, which is in one of the checkouts `own` of a repo, is of that repo, and not of another one that is in there. It counts as the repo's when git can't tell. */
+function ownsFolder(own: string[], at: string): boolean {
+  try {
+    const checkout = checkoutOf(at);
+    return checkout === null || own.includes(realpathSync.native(checkout));
+  } catch {
+    return true; // hive runs no git there, or the folder has just gone.
+  }
+}
+
+/** What `read` gives, or `otherwise` when it throws a SpacesUnread. */
+function orUnread<T, U>(read: () => T, otherwise: U): T | U {
+  try {
+    return read();
+  } catch (error) {
+    if (error instanceof SpacesUnread) return otherwise;
+    throw error;
+  }
 }
 
 /** A repo of a space, by its main folder and the names of all the links in the space's repos/ that lead there, in order. The first of them is its `name`. */
