@@ -14,6 +14,7 @@ import { fakeAws, launchingAws } from "../fake-aws.ts";
 import type { Launching } from "../fake-aws.ts";
 import { commands, setEnv } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
+import { drawing, fakeRandom } from "../fake-random.ts";
 
 /** Runs hive rent up. It doesn't block this process, in which fakeDispatcher answers. */
 function rentUp(...args: string[]): Promise<{ status: number | null; stdout: string; stderr: string }> {
@@ -50,29 +51,45 @@ function keepBefore(): void {
 
 const worker = { state: "idle", why: null, isOff: false, tier: 4, since: 5, checkout: null };
 
-test("hive rent up 2 gives each machine the lowest name that no instance and no connected worker has, and sets its tier and price before its launch", async (t) => {
-  const workers = [
-    { ...worker, name: "this Mac", isConnected: true },
-    { ...worker, name: "ubuntu@rent-2", isConnected: true },
-    { ...worker, name: "ubuntu@rent-3", isConnected: false, state: "unreachable", why: "it has gone" },
-  ];
-  await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers, waiting: [] })));
-  const launches = launchingAws(t, { rented: ["rent-1"] });
-  assert.deepEqual(await rentUp("2"), { status: 0, stdout: rented("rent-3") + rented("rent-4") + AT_OFF, stderr: "" });
+test("hive rent up 2 gives each machine a name of its own with a random number of 5 digits, and sets its tier and price before its launch", async (t) => {
+  await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [{ ...worker, name: "this Mac", isConnected: true }], waiting: [] })));
+  setEnv(t, "NODE_OPTIONS", drawing(48213, 48213, 99999));
+  const launches = launchingAws(t, {});
+  assert.deepEqual(await rentUp("2"), { status: 0, stdout: rented("rent-48213") + rented("rent-99999") + AT_OFF, stderr: "" });
   assert.deepEqual(launches(), [
-    { args: launch(ARM, "rent-3"), tiers: "4 ubuntu@rent-3\n", prices: "0.16 ubuntu@rent-3\n", off: "", held: "" },
-    { args: launch(ARM, "rent-4"), tiers: "4 ubuntu@rent-3\n4 ubuntu@rent-4\n", prices: "0.16 ubuntu@rent-3\n0.16 ubuntu@rent-4\n", off: "", held: "" },
+    { args: launch(ARM, "rent-48213"), tiers: "4 ubuntu@rent-48213\n", prices: "0.16 ubuntu@rent-48213\n", off: "", held: "" },
+    { args: launch(ARM, "rent-99999"), tiers: "4 ubuntu@rent-48213\n4 ubuntu@rent-99999\n", prices: "0.16 ubuntu@rent-48213\n0.16 ubuntu@rent-99999\n", off: "", held: "" },
   ]);
 });
 
+/** Each row is what has the name rent-48213 already: an instance, a worker that the dispatcher lists, or a price. */
+const TAKEN: [what: string, instances: string[], workers: object[], prices: string][] = [
+  ["a rented machine", ["rent-48213"], [], ""],
+  ["a worker that has gone and that the dispatcher still lists", [], [{ ...worker, name: "ubuntu@rent-48213", isConnected: false, state: "unreachable", why: "it has gone" }], ""],
+  ["a price", [], [], "0.5 ubuntu@rent-48213\n"],
+];
+
+for (const [what, instances, workers, prices] of TAKEN) {
+  test(`hive rent up draws another name when the first is that of ${what}`, async (t) => {
+    await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [{ ...worker, name: "this Mac", isConnected: true }, ...workers], waiting: [] })));
+    writeFileSync(path.join(process.env.HOME!, ".hive/dispatcher/prices"), prices);
+    setEnv(t, "NODE_OPTIONS", drawing(48213, 10000));
+    const launches = launchingAws(t, { rented: instances });
+    assert.deepEqual(await rentUp(), { status: 0, stdout: rented("rent-10000") + AT_OFF, stderr: "" });
+    assert.deepEqual(launches().map(({ args }) => args), [launch(ARM, "rent-10000")]);
+    assert.equal(kept("prices"), `${prices}0.16 ubuntu@rent-10000\n`);
+  });
+}
+
 test("two hives that rent at once choose two names, also when AWS lists a machine only some time after its launch", async (t) => {
   ownHome(t, "exit 0");
+  setEnv(t, "NODE_OPTIONS", drawing()); // Both draw 10001 first.
   const launches = launchingAws(t, { lag: 1 });
   const ended = await Promise.all([rentUp(), rentUp()]);
   assert.deepEqual(ended.map(({ status, stderr }) => [status, stderr]), [[0, ""], [0, ""]]);
   const said = ended.map(({ stdout }) => stdout.replace("Another hive is renting machines, so this one waits until it is done.\n", ""));
-  assert.deepEqual(said.sort(), [rented("rent-1") + AT_OFF, rented("rent-2") + AT_OFF]);
-  assert.deepEqual(launches().map(({ args }) => args), [launch(ARM, "rent-1"), launch(ARM, "rent-2")]);
+  assert.deepEqual(said.sort(), [rented("rent-10001") + AT_OFF, rented("rent-10002") + AT_OFF]);
+  assert.deepEqual(launches().map(({ args }) => args), [launch(ARM, "rent-10001"), launch(ARM, "rent-10002")]);
 });
 
 /** What aws says when AWS refuses a launch with that code. */
@@ -92,65 +109,65 @@ const TRIES: [what: string, answers: Launching["refuses"], args: string[], tried
     "goes on when there is no room for the first template and the second isn't there",
     { [ARM]: NO_ROOM, [X86]: NOT_THERE },
     [],
-    [[ARM, "rent-1", "0.16"], [X86, "rent-1", "0.19"], [ON_DEMAND, "rent-1", "0.357"]],
-    { status: 0, stdout: skipped(X86) + rented("rent-1", "c7i.2xlarge on demand at $0.357") + AT_OFF, stderr: "" },
-    "0.357 ubuntu@rent-1\n",
+    [[ARM, "rent-10001", "0.16"], [X86, "rent-10001", "0.19"], [ON_DEMAND, "rent-10001", "0.357"]],
+    { status: 0, stdout: skipped(X86) + rented("rent-10001", "c7i.2xlarge on demand at $0.357") + AT_OFF, stderr: "" },
+    "0.357 ubuntu@rent-10001\n",
   ],
   [
     "goes on when the spot quota is used up",
     { [ARM]: NO_QUOTA },
     [],
-    [[ARM, "rent-1", "0.16"], [X86, "rent-1", "0.19"]],
-    { status: 0, stdout: rented("rent-1", "c7i.2xlarge on spot at $0.19") + AT_OFF, stderr: "" },
-    "0.19 ubuntu@rent-1\n",
+    [[ARM, "rent-10001", "0.16"], [X86, "rent-10001", "0.19"]],
+    { status: 0, stdout: rented("rent-10001", "c7i.2xlarge on spot at $0.19") + AT_OFF, stderr: "" },
+    "0.19 ubuntu@rent-10001\n",
   ],
   [
     "doesn't say that the machine is given back at once when the level is low",
     {},
     [],
-    [[ARM, "rent-1", "0.16"]],
-    { status: 0, stdout: rented("rent-1"), stderr: "" },
-    "0.16 ubuntu@rent-1\n",
+    [[ARM, "rent-10001", "0.16"]],
+    { status: 0, stdout: rented("rent-10001"), stderr: "" },
+    "0.16 ubuntu@rent-10001\n",
     { level: "low" },
   ],
   [
     "says that it can't tell when the machine is given back when the file with the level has none",
     {},
     [],
-    [[ARM, "rent-1", "0.16"]],
-    { status: 0, stdout: `${rented("rent-1")}When the dispatcher gives it back can't be told. ~/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate, aggressive, max and off. Set one with hive rent level <level>.\n`, stderr: "" },
-    "0.16 ubuntu@rent-1\n",
+    [[ARM, "rent-10001", "0.16"]],
+    { status: 0, stdout: `${rented("rent-10001")}When the dispatcher gives it back can't be told. ~/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate, aggressive, max and off. Set one with hive rent level <level>.\n`, stderr: "" },
+    "0.16 ubuntu@rent-10001\n",
     { level: "fast" },
   ],
   [
     "tries a template that isn't there only for the first machine",
     { [ARM]: NOT_THERE },
     ["2"],
-    [[ARM, "rent-1", "0.16"], [X86, "rent-1", "0.19"], [X86, "rent-2", "0.19"]],
-    { status: 0, stdout: skipped(ARM) + rented("rent-1", "c7i.2xlarge on spot at $0.19") + rented("rent-2", "c7i.2xlarge on spot at $0.19") + AT_OFF, stderr: "" },
-    "0.19 ubuntu@rent-1\n0.19 ubuntu@rent-2\n",
+    [[ARM, "rent-10001", "0.16"], [X86, "rent-10001", "0.19"], [X86, "rent-10002", "0.19"]],
+    { status: 0, stdout: skipped(ARM) + rented("rent-10001", "c7i.2xlarge on spot at $0.19") + rented("rent-10002", "c7i.2xlarge on spot at $0.19") + AT_OFF, stderr: "" },
+    "0.19 ubuntu@rent-10001\n0.19 ubuntu@rent-10002\n",
   ],
   [
     "launches no second machine when no template could launch the first, and says what AWS said to each",
     { [ARM]: NO_ROOM, [X86]: NOT_THERE, [ON_DEMAND]: NO_ROOM },
     ["2"],
-    [[ARM, "rent-1", "0.16"], [X86, "rent-1", "0.19"], [ON_DEMAND, "rent-1", "0.357"]],
-    { status: 1, stdout: skipped(X86), stderr: `No machine was rented as rent-1. AWS said:\n  ${ARM}: ${NO_ROOM}\n  ${X86}: ${NOT_THERE}\n  ${ON_DEMAND}: ${NO_ROOM}\n` },
+    [[ARM, "rent-10001", "0.16"], [X86, "rent-10001", "0.19"], [ON_DEMAND, "rent-10001", "0.357"]],
+    { status: 1, stdout: skipped(X86), stderr: `No machine was rented as rent-10001. AWS said:\n  ${ARM}: ${NO_ROOM}\n  ${X86}: ${NOT_THERE}\n  ${ON_DEMAND}: ${NO_ROOM}\n` },
     "",
   ],
   [
     "goes on to no other template when AWS refuses for another reason",
     { [ARM]: NOT_ALLOWED },
     [],
-    [[ARM, "rent-1", "0.16"]],
-    { status: 1, stdout: "", stderr: `No machine was rented as rent-1. AWS said:\n  ${ARM}: ${NOT_ALLOWED}\n` },
+    [[ARM, "rent-10001", "0.16"]],
+    { status: 1, stdout: "", stderr: `No machine was rented as rent-10001. AWS said:\n  ${ARM}: ${NOT_ALLOWED}\n` },
     "",
   ],
   [
     "goes on to no other template when the sign-in ends before the launch",
     { [ARM]: "Unable to locate credentials" },
     [],
-    [[ARM, "rent-1", "0.16"]],
+    [[ARM, "rent-10001", "0.16"]],
     { status: 1, stdout: "", stderr: "hive can't reach AWS with this computer's sign-in: Unable to locate credentials. Sign in, such as with aws sso login or aws configure, and run this again.\n" },
     "",
   ],
@@ -158,16 +175,16 @@ const TRIES: [what: string, answers: Launching["refuses"], args: string[], tried
     "still says what AWS said to the first template when the sign-in ends before the second",
     { [ARM]: NO_ROOM, [X86]: "Unable to locate credentials" },
     [],
-    [[ARM, "rent-1", "0.16"], [X86, "rent-1", "0.19"]],
-    { status: 1, stdout: "", stderr: `No machine was rented as rent-1. AWS said:\n  ${ARM}: ${NO_ROOM}\nhive can't reach AWS with this computer's sign-in: Unable to locate credentials. Sign in, such as with aws sso login or aws configure, and run this again.\n` },
+    [[ARM, "rent-10001", "0.16"], [X86, "rent-10001", "0.19"]],
+    { status: 1, stdout: "", stderr: `No machine was rented as rent-10001. AWS said:\n  ${ARM}: ${NO_ROOM}\nhive can't reach AWS with this computer's sign-in: Unable to locate credentials. Sign in, such as with aws sso login or aws configure, and run this again.\n` },
     "",
   ],
   ...([["tier", 4], ["price", 5]] as const).map(([what, fails]): (typeof TRIES)[number] => [
     `says what AWS said, and leaves no price, when the dispatcher fails as the ${what} for the second template is set`,
     { [ARM]: NO_ROOM },
     [],
-    [[ARM, "rent-1", "0.16"]],
-    { status: 1, stdout: "", stderr: `No machine was rented as rent-1. AWS said:\n  ${ARM}: ${NO_ROOM}\n${NO_STANDS}` },
+    [[ARM, "rent-10001", "0.16"]],
+    { status: 1, stdout: "", stderr: `No machine was rented as rent-10001. AWS said:\n  ${ARM}: ${NO_ROOM}\n${NO_STANDS}` },
     "",
     { fails },
   ]),
@@ -175,8 +192,8 @@ const TRIES: [what: string, answers: Launching["refuses"], args: string[], tried
     "says what AWS said, and leaves no price, when the tiers can't be read as the second template is set",
     { [ARM]: NO_ROOM },
     [],
-    [[ARM, "rent-1", "0.16"]],
-    { status: 1, stdout: "", stderr: `No machine was rented as rent-1. AWS said:\n  ${ARM}: ${NO_ROOM}\nThe tiers of the machines can't be read from ~/.hive/dispatcher/tiers: EISDIR: illegal operation on a directory, read\n` },
+    [[ARM, "rent-10001", "0.16"]],
+    { status: 1, stdout: "", stderr: `No machine was rented as rent-10001. AWS said:\n  ${ARM}: ${NO_ROOM}\nThe tiers of the machines can't be read from ~/.hive/dispatcher/tiers: EISDIR: illegal operation on a directory, read\n` },
     "",
     { breaks: "tiers" },
   ],
@@ -184,18 +201,18 @@ const TRIES: [what: string, answers: Launching["refuses"], args: string[], tried
     "says what AWS said, and that the price may still be there, when the prices can't be saved as the second template is set",
     { [ARM]: NO_ROOM },
     [],
-    [[ARM, "rent-1", "0.16"]],
-    { status: 1, stdout: "", stderr: `No machine was rented as rent-1. AWS said:\n  ${ARM}: ${NO_ROOM}\nThe prices of the rented machines can't be saved to ~/.hive/dispatcher/prices: EISDIR: illegal operation on a directory, open '~/.hive/dispatcher/prices.new'\nIts price may still be there.\n` },
-    "0.16 ubuntu@rent-1\n",
+    [[ARM, "rent-10001", "0.16"]],
+    { status: 1, stdout: "", stderr: `No machine was rented as rent-10001. AWS said:\n  ${ARM}: ${NO_ROOM}\nThe prices of the rented machines can't be saved to ~/.hive/dispatcher/prices: EISDIR: illegal operation on a directory, open '~/.hive/dispatcher/prices.new'\nIts price may still be there.\n` },
+    "0.16 ubuntu@rent-10001\n",
     { breaks: "prices.new" },
   ],
   [
     "tries no other template and keeps the price when aws launches a machine but its answer can't be read",
     {},
     [],
-    [[ARM, "rent-1", "0.16"]],
-    { status: 1, stdout: "", stderr: "hive can't read what aws answered, since it isn't JSON. So hive can't tell whether rent-1 was launched from hive-rent-arm64. See whether hive rent lists it before you rent again.\n" },
-    "0.16 ubuntu@rent-1\n",
+    [[ARM, "rent-10001", "0.16"]],
+    { status: 1, stdout: "", stderr: "hive can't read what aws answered, since it isn't JSON. So hive can't tell whether rent-10001 was launched from hive-rent-arm64. See whether hive rent lists it before you rent again.\n" },
+    "0.16 ubuntu@rent-10001\n",
     { prints: "Hello" },
   ],
 ];
@@ -210,6 +227,7 @@ for (const [what, refuses, args, tried, ends, prices, { fails, level, ...more } 
       mkdirSync(folder, { recursive: true });
       writeFileSync(path.join(folder, "rent-level"), `${level}\n`);
     }
+    setEnv(t, "NODE_OPTIONS", drawing());
     const launches = launchingAws(t, { refuses, ...more });
     const { status, ...said } = await rentUp(...args);
     const [stdout, stderr] = [said.stdout, said.stderr].map((text) => text.replaceAll(process.env.HOME!, "~"));
@@ -221,88 +239,68 @@ for (const [what, refuses, args, tried, ends, prices, { fails, level, ...more } 
       assert.ok(calls[i]!.prices.endsWith(`${price} ubuntu@${name}\n`), `the price at try ${i + 1}`);
     }
     assert.equal(kept("prices"), prices);
+    if (more.breaks !== "tiers") assert.equal(kept("tiers"), more.breaks === "prices.new" ? "" : prices.replace(/^\S+/gm, "4"), "only a machine that is or may be there has a tier");
   });
 }
 
-const WAS_OFF = "rent-1 was switched off for test runs, and is switched on for the new machine.\n";
-const WAS_HELD = "rent-1 was held, since runs had failed on it before any test started, and is free for the new machine.\n";
-const NONE_HAS_ROOM = { [ARM]: NO_ROOM, [X86]: NO_ROOM, [ON_DEMAND]: NO_ROOM };
-
-/** Each row is how the name of the new machine was left, the names in `off` and in `held` that are its, what hive says of that, and what AWS answers for each template that doesn't launch. */
-const LEFT: [what: string, off: string[], held: string[], said: string, refuses?: Record<string, string>][] = [
-  ["switched off", ["ubuntu@rent-1"], [], WAS_OFF],
-  ["held, for two users", [], ["ubuntu@rent-1", "a@rent-1"], WAS_HELD],
-  ["switched off and held", ["ubuntu@rent-1"], ["ubuntu@rent-1"], WAS_OFF + WAS_HELD],
-  ["neither switched off nor held", [], [], ""],
-  ["switched off and held, also when no template launches it,", ["ubuntu@rent-1"], ["ubuntu@rent-1"], WAS_OFF + WAS_HELD, NONE_HAS_ROOM],
-];
-
-for (const [what, off, held, said, refuses] of LEFT) {
-  test(`a machine whose name was left ${what} is on and not held from its launch on, and hive rent up says what was so`, async (t) => {
-    await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [], waiting: [] })));
-    const others = "this Mac\nubuntu@rent-10\n";
-    for (const [file, its] of [["off", off], ["held", held]] as const) {
-      writeFileSync(path.join(process.env.HOME!, ".hive/dispatcher", file), its.map((name) => `${name}\n`).join("") + others);
-    }
-    const launches = launchingAws(t, { ...(refuses === undefined ? {} : { refuses }) });
-    const { status, stdout } = await rentUp();
-    assert.deepEqual([status, stdout], refuses === undefined ? [0, said + rented("rent-1") + AT_OFF] : [1, said]);
-    assert.deepEqual(launches().map((one) => [one.off, one.held]), Array.from({ length: refuses === undefined ? 1 : 3 }, () => [others, others]));
-    assert.deepEqual([kept("off"), kept("held")], [others, others]);
-  });
-}
+test("hive rent up leaves the files of the machines that are switched off and held as they are, and says nothing of them", async (t) => {
+  await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [], waiting: [] })));
+  setEnv(t, "NODE_OPTIONS", drawing());
+  const [off, held] = ["ubuntu@rent-10001\nthis Mac\n", "a@rent-10001\nubuntu@rent-10001\n"];
+  for (const [file, text] of [["off", off], ["held", held]] as const) writeFileSync(path.join(process.env.HOME!, ".hive/dispatcher", file), text);
+  const launches = launchingAws(t, {});
+  assert.deepEqual(await rentUp(), { status: 0, stdout: rented("rent-10001") + AT_OFF, stderr: "" });
+  assert.deepEqual(launches().map((one) => [one.off, one.held]), [[off, held]]);
+  assert.deepEqual([kept("off"), kept("held")], [off, held]);
+});
 
 test("a launch that aws never answers may have worked, so hive tries nothing else, keeps the price and says so", async (t) => {
   ownHome(t, "exit 0");
+  fakeRandom(t);
   const launches = launchingAws(t, { refuses: { [ARM]: "never" } });
   const said: string[] = [];
   await assert.rejects(rentMachines("1", (line) => said.push(line), { launch: 1000, listed: 0, look: 10 }), (error) => {
     assert.ok(error instanceof HiveError);
-    assert.equal(error.message, "aws gave no answer in 1 seconds, so hive can't tell whether rent-1 was launched from hive-rent-arm64. See whether hive rent lists it before you rent again.");
+    assert.equal(error.message, "aws gave no answer in 1 seconds, so hive can't tell whether rent-10001 was launched from hive-rent-arm64. See whether hive rent lists it before you rent again.");
     return true;
   });
-  assert.deepEqual([said, launches().length, kept("prices")], [[], 1, "0.16 ubuntu@rent-1\n"]);
+  assert.deepEqual([said, launches().length, kept("prices")], [[], 1, "0.16 ubuntu@rent-10001\n"]);
 });
 
 test("hive rent up still says what AWS said when the price can't be taken away, and that it may still be there", async (t) => {
   const home = ownHome(t, "exit 0");
+  setEnv(t, "NODE_OPTIONS", drawing());
   launchingAws(t, { refuses: { [ARM]: NOT_ALLOWED }, breaks: "prices" });
   const { status, stdout, stderr } = await rentUp();
   assert.deepEqual([status, stdout], [1, ""]);
   const [first, second, third] = stderr.split("\n");
-  assert.deepEqual([first, second], ["No machine was rented as rent-1. AWS said:", `  ${ARM}: ${NOT_ALLOWED}`]);
+  assert.deepEqual([first, second], ["No machine was rented as rent-10001. AWS said:", `  ${ARM}: ${NOT_ALLOWED}`]);
   assert.ok(third!.startsWith(`Its price may still be there. The prices of the rented machines can't be read from ${home}/.hive/dispatcher/prices: EISDIR`), third);
 });
 
 const IS_FOLDER = "EISDIR: illegal operation on a directory, read\n";
 
-const CANT_SAVE = (file: string) => `~/.hive/dispatcher/${file} can't be saved: EISDIR: illegal operation on a directory, open '~/.hive/dispatcher/${file}.new'\n`;
-
-/** Each row is a file of the dispatcher that is a folder from the start, so that it can't be read, or can't be saved when its name ends in .new, and what the command says, with the test's home folder as ~. Last comes the file that names the new machine from before, where the row needs one. */
-const UNUSABLE: [file: string, stderr: string, marked?: "off" | "held"][] = [
+/** Each row is a file of the dispatcher that is a folder from the start, so that it can't be read, or can't be saved when its name ends in .new, and what the command says, with the test's home folder as ~. */
+const UNUSABLE: [file: string, stderr: string][] = [
   ["renting", `hive can't take the lock ~/.hive/dispatcher/renting, which has one hive rent at a time: ${IS_FOLDER}`],
   ["own-token", `The dispatcher can't be reached, since one of its files in ~/.hive/dispatcher can't be read: ${IS_FOLDER}`],
   ["tiers", `The tiers of the machines can't be read from ~/.hive/dispatcher/tiers: ${IS_FOLDER}`],
   ["prices", `The prices of the rented machines can't be read from ~/.hive/dispatcher/prices: ${IS_FOLDER}`],
-  ["off", `Which machines are switched off can't be told, since ~/.hive/dispatcher/off can't be read: ${IS_FOLDER}`],
-  ["held", `Whether rent-1 is held can't be told, since ~/.hive/dispatcher/held can't be read: ${IS_FOLDER}`, "off"],
-  ["off.new", `rent-1 is still switched off, since ${CANT_SAVE("off")}`, "off"],
-  ["held.new", `rent-1 is still held, since ${CANT_SAVE("held")}`, "held"],
+  ["prices.new", "The prices of the rented machines can't be saved to ~/.hive/dispatcher/prices: EISDIR: illegal operation on a directory, open '~/.hive/dispatcher/prices.new'\n"],
 ];
 
-for (const [file, stderr, marked] of UNUSABLE) {
-  test(`hive rent up says why and launches nothing when ~/.hive/dispatcher/${file.replace(".new", "")} can't be ${file.endsWith(".new") ? "saved" : "read"}, with exit 1, and leaves a price that it didn't set`, async (t) => {
+for (const [file, stderr] of UNUSABLE) {
+  test(`hive rent up says why and launches nothing when ~/.hive/dispatcher/${file.replace(".new", "")} can't be ${file.endsWith(".new") ? "saved" : "read"}, with exit 1, leaves a price that it didn't set, and gives no tier`, async (t) => {
     await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [], waiting: [] })));
     const folder = path.join(process.env.HOME!, ".hive/dispatcher");
-    if (file !== "prices") writeFileSync(path.join(folder, "prices"), "0.5 ubuntu@rent-1\n");
-    if (marked !== undefined) writeFileSync(path.join(folder, marked), "ubuntu@rent-1\n");
+    if (file !== "prices") writeFileSync(path.join(folder, "prices"), "0.5 ubuntu@rent-10001\n");
     mkdirSync(path.join(folder, file));
     const launches = launchingAws(t, {});
     const ended = await rentUp();
     assert.deepEqual({ ...ended, stderr: ended.stderr.replaceAll(process.env.HOME!, "~") }, { status: 1, stdout: "", stderr });
     assert.deepEqual(launches(), []);
-    if (file !== "prices") assert.equal(kept("prices"), "0.5 ubuntu@rent-1\n");
-    if (marked !== undefined) assert.equal(kept(marked), "ubuntu@rent-1\n");
+    if (file !== "prices") assert.equal(kept("prices"), "0.5 ubuntu@rent-10001\n");
+    if (file !== "tiers") assert.ok(!kept("tiers"), "no tier is left");
   });
 }
 
@@ -310,18 +308,20 @@ for (const [file, stderr, marked] of UNUSABLE) {
 for (const [what, listing] of [["fails", "Unable to locate credentials"], ["never answers", "never"]] as const) {
   test(`a machine that was launched stays rented when aws ${what} as hive waits for it to be listed, and hive waits no longer than its limit`, async (t) => {
     ownHome(t, "exit 0");
+    fakeRandom(t);
     launchingAws(t, { listing });
     const said: string[] = [];
     const start = Date.now();
     await rentMachines("1", (line) => said.push(`${line}\n`), { launch: 10_000, listed: 1000, look: 10 });
     const took = Date.now() - start;
-    assert.deepEqual([said, kept("prices")], [[rented("rent-1")], "0.16 ubuntu@rent-1\n"]);
+    assert.deepEqual([said, kept("prices")], [[rented("rent-10001")], "0.16 ubuntu@rent-10001\n"]);
     assert.ok(took >= 1000 && took < 15_000, `it took ${took} ms`); // One look alone may take 30 seconds elsewhere.
   });
 }
 
-const names = (count: number) => Array.from({ length: count }, (_, i) => `rent-${i + 1}`);
-const full = (count: number) => `hive rents 32 machines at most, rent-1 to rent-32, and ${count} are rented now.\n`;
+/** So many machines, every other one with a name from before hive drew them. */
+const names = (count: number) => Array.from({ length: count }, (_, i) => `rent-${i % 2 === 0 ? i + 1 : 48213 + i}`);
+const full = (count: number) => `hive rents 32 machines at most, and ${count} are rented now.\n`;
 const noCount = (count: string) => `hive rent up takes a whole number from 1 up, such as 2, and ${count} is none.\n`;
 
 /** Each row is the arguments, the stand-in for aws, which gives back the launches that were tried, what the command says, and the status and the workers that a dispatcher answers with, where one runs. */
@@ -330,8 +330,8 @@ const REFUSED: [what: string, args: string[], aws: (t: TestContext) => () => unk
     "a machine when the dispatcher is of an older hive, which can't say who is connected,",
     [],
     (t) => launchingAws(t, {}),
-    "The dispatcher is of an older hive, so it can't say whether ubuntu@rent-1 is connected. Stop it, then start it again.\n",
-    [200, [{ ...worker, name: "ubuntu@rent-1" }]],
+    "The dispatcher is of an older hive, so it can't say whether ubuntu@rent-10001 is connected. Stop it, then start it again.\n",
+    [200, [{ ...worker, name: "ubuntu@rent-10001" }]],
   ],
   ["a machine when the dispatcher answers with an error,", [], (t) => launchingAws(t, {}), NO_STANDS, [500, []]],
   ["2 more than 31", ["2"], (t) => launchingAws(t, { rented: names(31) }), full(31)],
