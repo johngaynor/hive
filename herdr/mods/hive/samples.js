@@ -22,7 +22,7 @@ import { samples as pixelSamples } from "./pixel.js";
 import { samples as rentedSamples } from "./rented.js";
 import { acrossSamples as routinesAcrossSamples, samples as routinesSamples } from "./routineview.js";
 import { samples as runsTileSamples } from "./runs-tile.js";
-import { samples as scalingTileSamples } from "./scaling-tile.js";
+import { daySamples as scalingDaySamples, monthSamples as scalingMonthSamples, samples as scalingTileSamples } from "./scaling-tile.js";
 import { samples as servicesSamples } from "./services.js";
 import { samples as servicesTileSamples } from "./services-tile.js";
 import { samples as settingsSpaceTileSamples } from "./settings-space-tile.js";
@@ -65,6 +65,8 @@ export const GROUPS = {
   fleet: fleetTileSamples,
   autoscaler: autoscalerTileSamples,
   "scaling-trends": scalingTileSamples,
+  "scaling-trends-day": scalingDaySamples,
+  "scaling-trends-month": scalingMonthSamples,
   views: viewsSamples,
   "space-menu": spaceMenuSamples,
   bar: barSamples,
