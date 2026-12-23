@@ -137,7 +137,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
       if (dispatcher !== null) {
         const { shards, pins } = rulesFor(checkout, areas);
         for (const { area, machine } of pins) console.error(plain(`${area} runs on ${machine}, where the repo's hive.yaml pins it.`));
-        const split = shards === null ? null : await shardsNow(shards);
+        const split = shards === null ? null : await shardsNow(shards, pins.length > 0);
         const parts = partsOf(areas, pins, split);
         if (parts.length > 1) {
           const joined = await testInParts(dispatcher, checkout, queue, parts, split, { areas, first, card });
@@ -256,25 +256,28 @@ interface Split {
  * higher and the dispatcher rents at the level max. A machine that the dispatcher
  * keeps as a spare doesn't count as idle, and a run that waits for the one machine
  * that it is pinned to doesn't count as one that waits. When the dispatcher has just ended, it
- * goes as one, and says nothing, since handing it in says that none runs.
+ * goes as one, and says nothing, since handing it in says that none runs. With
+ * `hasPins`, all of this is of the rest of the run, beside its pinned areas. Those
+ * aren't counted here, so one of them or a shard may wait for a machine.
  */
-async function shardsNow(testShards: number): Promise<Split | null> {
+async function shardsNow(testShards: number, hasPins: boolean): Promise<Split | null> {
+  const asOne = `The ${hasPins ? "other " : ""}tests run as one, since`;
   let stands: Stands | null;
   try {
     stands = await standsHere();
   } catch (error) {
-    console.error(plain(`The tests run as one, since the dispatcher can't say which machines are free: ${saidBy(error)}`));
+    console.error(plain(`${asOne} the dispatcher can't say which machines are free: ${saidBy(error)}`));
     return null;
   }
   if (stands === null) return null;
   const waiting = stands.waiting - (stands.pinned ?? 0);
   if (waiting > 0) {
-    console.error(`The tests run as one, since ${waiting === 1 ? "1 run waits" : `${waiting} runs wait`} for a machine.`);
+    console.error(`${asOne} ${waiting === 1 ? "1 run waits" : `${waiting} runs wait`} for a machine.`);
     return null;
   }
   const free = stands.machines.filter(({ state }) => state === "idle").length - (stands.renting?.spare ?? 0);
   if (free < 2) {
-    console.error("The tests run as one, since fewer than 2 machines are free.");
+    console.error(`${asOne} fewer than 2 machines are free.`);
     return null;
   }
   const most = stands.level === "max" ? Math.max(testShards, SHARDS_AT_MAX) : testShards;

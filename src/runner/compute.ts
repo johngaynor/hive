@@ -34,7 +34,7 @@ export interface Use {
   areas?: string[] | undefined;
   /** Which shard of a run of all the tests it was, such as 2/4. A run that went as one has none, nor has a shard from before hive kept this. */
   shard?: string | undefined;
-  /** The areas that its tests left out, since each is pinned to a machine and was a run of its own. A run that left none out has none. */
+  /** The areas that its tests left out, since each is pinned to a machine and was handed in as a run of its own. A run that left none out has none. */
   without?: string[] | undefined;
 }
 

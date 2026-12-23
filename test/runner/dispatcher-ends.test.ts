@@ -277,7 +277,7 @@ test("a run of all the tests goes as the shards that test-shards says, and no mo
 /** Each row is why hive test can't split the tests into shards, or tell whether the one area that it runs is pinned, the repo's hive.yaml, how the dispatcher's machines stand, what hive test prints of the control characters in it, and that area. */
 const CANT_TELL: [why: string, file: string, state: typeof TWO_FREE, says: RegExp, ...area: string[]][] = [
   ["a hive.yaml with a key that hive doesn't know, for a run of one area", '"a\\e[2Kb": 1\ntest-on: {tests: mini}\n', TWO_FREE, /^The tests run with no area pinned, since hive can't tell which are: .*\n- hive doesn't know the key a␛\[2Kb$/m, "tests"],
-  ["a hive.yaml with a key that hive doesn't know", '"a\\e[2Kb": 1\n', TWO_FREE, /^The tests run as one, since hive can't tell whether to run them in shards: .*\n- hive doesn't know the key a␛\[2Kb$/m],
+  ["a hive.yaml with a key that hive doesn't know", '"a\\e[2Kb": 1\n', TWO_FREE, /^The tests run as one, since hive can't tell whether to run them in shards: .*\n- hive doesn't know the key a␛\[2Kb\n[^]*^The tests run with no area pinned, since hive can't tell which are: .*\n- hive doesn't know the key a␛\[2Kb$/m],
   ["a dispatcher whose answer isn't JSON", "test-shards: 2\n", (answer) => answer.writeHead(200).end("\u001b[2Kb"), /^The tests run as one, since the dispatcher can't say which machines are free: .*␛\[2Kb/m],
 ];
 
@@ -326,8 +326,20 @@ const PINS_ONE = `test-on:\n  ${PINNED_AREA}: mini\n`;
 /** A just whose test recipe takes no areas. */
 const NO_AREAS = `[ "$1" != --dump ] || echo '{"recipes":{"test":{"parameters":[]}}}'`;
 
-/** Each row is what a run is of, the repo's hive.yaml, the areas that hive test is given, each run that it hands in, in no order, and what it says first: the area and machine of each pin, or the whole of it. */
-const WIDER: [of: string, file: string, areas: string[], runs: string[], says: [area: string, machine: string][] | string, just?: string][] = [
+/** A just that can't read the justfile. */
+const BROKEN = '[ "$1" != --dump ] || { echo "error: the justfile is broken" >&2; exit 1; }';
+
+/** Says that this many runs wait, and that only the dispatcher's own worker is free. */
+const ONE_FREE = (waiting: number) => (answer: ServerResponse) => answer.writeHead(200).end(JSON.stringify({ workers: [], waiting: Array.from({ length: waiting }, () => "/tmp") }));
+
+/** The runs that hive test hands in for all the tests of a repo that pins PINNED_AREA, when the rest isn't split. */
+const REST_AS_ONE = [`${PINNED_AREA} on mini`, `all without ${PINNED_AREA}`];
+
+/** What hive test says when it hands those in, and could have split the rest, but for this. */
+const restAsOne = (why: string) => `${pinsTo("mini")}The other tests run as one, since ${why}\nThe tests go as 2 runs, and what they print shows once all have ended.\n`;
+
+/** Each row is what a run is of, the repo's hive.yaml, the areas that hive test is given, each run that it hands in, in no order, and what it says first: the area and machine of each pin, or the whole of it. Then the just that it finds, when that isn't the usual one, and how the dispatcher's machines stand, when that isn't TWO_FREE. */
+const WIDER: [of: string, file: string, areas: string[], runs: string[], says: [area: string, machine: string][] | string, given?: { just?: string; state?: typeof TWO_FREE }][] = [
   ["all the tests as one", PINS_ONE, [], [`${PINNED_AREA} on mini`, `all without ${PINNED_AREA}`], [[PINNED_AREA, "mini"]]],
   ["all the tests in 2 shards", `test-shards: 2\n${PINS_ONE}`, [], [`${PINNED_AREA} on mini`, `all without ${PINNED_AREA} shard 1/2`, `all without ${PINNED_AREA} shard 2/2`], [[PINNED_AREA, "mini"]]],
   ["the folder that holds the pinned area", PINS_ONE, ["herdr"], [`${PINNED_AREA} on mini`, `herdr without ${PINNED_AREA}`], [[PINNED_AREA, "mini"]]],
@@ -338,11 +350,15 @@ const WIDER: [of: string, file: string, areas: string[], runs: string[], says: [
   ["a pinned area with a / at its end where it is pinned", "test-on: {herdr/: mini}\n", ["herdr"], ["herdr on mini"], [["herdr", "mini"]]],
   ["a pinned folder and an area inside it", "test-on: {herdr: mini}\n", ["herdr", "herdr/bar"], ["herdr on mini"], [["herdr", "mini"]]],
   ["an area whose name only starts as the pinned one's folder does", PINS_ONE, ["herd", "herdr/mod"], ["herd herdr/mod"], []],
-  ["all the tests of a repo whose just test takes no areas", PINS_ONE, [], ["all"], "The tests run with no area pinned, since hive can't tell which are: this repo's just test takes no areas.\n", NO_AREAS],
+  ["all the tests of a repo whose just test takes no areas", PINS_ONE, [], ["all"], "The tests run with no area pinned, since hive can't tell which are: this repo's just test takes no areas.\n", { just: NO_AREAS }],
+  ["all the tests of a repo where just can't say whether it takes areas", PINS_ONE, [], ["all"], "The tests run with no area pinned, since hive can't tell which are: just can't say whether this repo's just test takes areas: ", { just: BROKEN }],
+  ["all the tests with test-shards while 1 machine is free", `test-shards: 2\n${PINS_ONE}`, [], REST_AS_ONE, restAsOne("fewer than 2 machines are free."), { state: ONE_FREE(0) }],
+  ["all the tests with test-shards while a run waits", `test-shards: 2\n${PINS_ONE}`, [], REST_AS_ONE, restAsOne("1 run waits for a machine."), { state: ONE_FREE(1) }],
+  ["all the tests with test-shards while the dispatcher can't say how its machines stand", `test-shards: 2\n${PINS_ONE}`, [], REST_AS_ONE, restAsOne("the dispatcher can't say which machines are free: The dispatcher didn't say how its machines stand. It answered with 500."), { state: (answer) => answer.writeHead(500).end() }],
 ];
 
-for (const [of, file, areas, runs, says, just] of WIDER) {
-  test(`a run of ${of} is handed in as ${runs.join(", and ")}, and hive test says first which areas are pinned`, async (t) => {
+for (const [of, file, areas, runs, says, { just, state } = {}] of WIDER) {
+  test(`a run of ${of} is handed in as ${runs.join(", and ")}, and hive test says first which areas are pinned, or why none is, and why the rest isn't split`, async (t) => {
     const asked: string[] = [];
     const answers = (answer: ServerResponse, { method, url }: IncomingMessage) => {
       if (method === "POST") {
@@ -352,7 +368,7 @@ for (const [of, file, areas, runs, says, just] of WIDER) {
       }
       answer.end();
     };
-    await standIn(t, `${asText({ running: true })}${asText({ code: 0 })}`, answers, () => ({ "x-run": "7", "x-areas": "yes", "x-shards": "yes", "x-pinned": "yes", "x-without": "yes" }));
+    await standIn(t, `${asText({ running: true })}${asText({ code: 0 })}`, answers, () => ({ "x-run": "7", "x-areas": "yes", "x-shards": "yes", "x-pinned": "yes", "x-without": "yes" }), state);
     if (just !== undefined) commands(t, { just });
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("justfile");
@@ -360,10 +376,11 @@ for (const [of, file, areas, runs, says, just] of WIDER) {
     git(checkout, "pull", "--quiet");
     const { said, ended } = startTest(t, checkout, ...areas);
     assert.equal(await ended, 0, said());
-    assert.deepEqual(asked.sort(), runs.sort());
+    assert.deepEqual(asked.sort(), [...runs].sort());
     const first = typeof says === "string" ? says : says.map(([area, machine]) => pinsTo(machine).replace(PINNED_AREA, area)).join("");
     assert.ok(said().startsWith(first), said());
-    assert.equal(said().match(/ pins it\.$/gm)?.length ?? 0, typeof says === "string" ? 0 : says.length, said());
+    const pins = (text: string) => text.match(/ pins it\.$/gm)?.length ?? 0;
+    assert.equal(pins(said()), pins(first), said());
   });
 }
 
