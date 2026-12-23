@@ -143,7 +143,7 @@ for (const [what, fails] of [["worked", undefined], ["failed", /completedAt/]] a
   });
 }
 
-/** Each row is what Linear refuses, what it is asked to archive in two tries, and how the watch says it in the terminal and in the Watch tab. */
+/** Each row is what Linear refuses, what it is asked to archive in two tries, and how the watch says it in the terminal and in the Services tile. */
 const REFUSED: [what: string, fails: RegExp, archived: string[], line: RegExp, did: RegExp][] = [
   [
     "the list of closed issues",

@@ -115,7 +115,7 @@ for (const [what, answer, says] of ANSWERS) {
   });
 }
 
-test("the Watch tab isn't told that a machine can run the tests again when the dispatcher that had lost it has stopped, since no one knows", async (t) => {
+test("the Services tile isn't told that a machine can run the tests again when the dispatcher that had lost it has stopped, since no one knows", async (t) => {
   await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [idle(OWN), gone("mini")], waiting: [] })));
   fakeGh(t);
   const { checkout } = clonedRepo(t);

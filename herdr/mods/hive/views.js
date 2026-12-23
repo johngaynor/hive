@@ -1,7 +1,6 @@
 // The row of tabs over the right side, which switches between the Dashboard, the
-// Space tab, which space.js draws, the
-// Services tab and the Rented tab, which
-// rented.js draws. Those four are words. Space and Rented have no count, since nothing in them waits for you. The All spaces view, which
+// Space tab, which space.js draws, and the Rented tab, which
+// rented.js draws. Those three are words. Space and Rented have no count, since nothing in them waits for you. The All spaces view, which
 // all-spaces.js draws, is a part of the stack too, but has no tab or icon here. The row looks like the row of
 // chats, which chat.js draws. Near its end are the buttons Vibe and V3,
 // which switch the layout, as layout.js does it, the one that is on lit. They are in the row of every layout, so that you can always get back.
@@ -17,7 +16,7 @@
 // buttons and the icons leave. Where even those don't fit, the end of the row, with the
 // gear, is cut off.
 //
-// The layout has it above the stack with the ten, so it is there in all of
+// The layout has it above the stack with the nine, so it is there in all of
 // them. It reads which one shows from the layout each time it is drawn, since a
 // click elsewhere can change that too.
 //
@@ -35,8 +34,8 @@ import { openSettings } from "./settings.js";
 import { activeName, spaceSelector } from "./space-menu.js";
 
 const STACK = "right-body";
-/** The part of the stack of each view whose tab is a word, and that word. The Services tab is `services-tab`, since `services` is the sidebar's section. The All spaces view, `all-spaces`, has neither a word nor an icon. The others have an icon each: `routines`, `machines`, `factories`, the terminals, which are `work`, and the pixel hive, which is `pixel`. */
-const VIEWS = { dashboard: "Dashboard", space: "Space", "services-tab": "Services", rented: "Rented" };
+/** The part of the stack of each view whose tab is a word, and that word. The All spaces view, `all-spaces`, has neither a word nor an icon. The others have an icon each: `routines`, `machines`, `factories`, the terminals, which are `work`, and the pixel hive, which is `pixel`. */
+const VIEWS = { dashboard: "Dashboard", space: "Space", rented: "Rented" };
 
 /** The part of the stack that shows. */
 export const shown = () => find(layout(), STACK)?.active;
