@@ -437,19 +437,30 @@ test("a legend under the chart of Dependencies, which doesn't scroll with it, na
   const { pick, answer, body, draw, minute, point, search } = await panel();
   /** The ids of what is in the body, from the top down. */
   const parts = () => body().kids.filter((kid: object) => "elementId" in kid).map(({ elementId }: { elementId: string }) => elementId);
-  /** Each entry of the legend: the size of its sample, the sample's one path, and its words with their colour and size. */
-  const entries = () => draw().ids.get("deps-legend").kids.map((entry: any) => {
-    const [sample, words, ...more] = entry.kids;
-    assert.equal(more.length, 0, "an entry has only a sample and its words");
-    return { size: [sample.wide, sample.high], faded: "alpha" in sample, painted: paintedIn(sample, "a sample"), words: words.kids, color: words.color, textSize: words.textSize };
-  });
-  const entry = (stands: keyof typeof STROKES, words: string) => ({ size: [22, 6], faded: false, painted: [{ stroke: STROKES[stands], points: [[0, 3], [22, 3]] }], words: [words], color: "muted", textSize: 11 });
+  /** Whether `element`, or anything in it, has an opacity of its own. */
+  const fades = (element: any): boolean => typeof element === "object" && ("alpha" in element || element.kids.some(fades));
+  /** Each entry of the legend: the gap in it, the size of its sample, the sample's one path, and its words with their colour and size. */
+  const entries = () => {
+    const row = draw().ids.get("deps-legend");
+    assert.ok(!fades(row), "nothing in it is faded");
+    return row.kids.map((entry: any) => {
+      const [sample, words, ...more] = entry.kids;
+      assert.equal(more.length, 0, "an entry has only a sample and its words");
+      return { apart: entry.apart, size: [sample.wide, sample.high], painted: paintedIn(sample, "a sample"), words: words.kids, color: words.color, textSize: words.textSize };
+    });
+  };
+  const entry = (stands: keyof typeof STROKES, words: string) => ({ apart: 8, size: [22, 6], painted: [{ stroke: STROKES[stands], points: [[0, 3], [22, 3]] }], words: [words], color: "muted", textSize: 11 });
   const legend = [entry("worked", "blocker being worked on"), entry("stuck", "blocker stuck"), entry("waits", "blocker not started")];
   pick("Dependencies");
   // LAB-3 waits for LAB-2, and LAB-1 has no relations.
   await answer(LISTS(...[ISSUE("LAB-3", "LAB-2"), ISSUE("LAB-2"), ISSUE("LAB-1")].map((issue) => LABELLED(issue, "Space/api"))));
-  assert.deepEqual(parts(), ["deps", "deps-legend"], "it is under what scrolls, not in it");
-  assert.ok("fixed" in draw().ids.get("deps-legend"), "it doesn't shrink");
+  assert.deepEqual(parts(), ["deps", "deps-legend"], "it is under the chart, not in it");
+  const whole = body();
+  const [chart, row] = whole.kids.filter((kid: object) => "elementId" in kid);
+  assert.deepEqual([whole, chart, row].map((element) => ["scrollsX" in element, "scrollsY" in element]), [[false, false], [true, true], [false, false]], "only the chart scrolls, both ways");
+  assert.ok("fixed" in row, "it doesn't shrink");
+  assert.ok("wraps" in row, "it wraps in a narrow panel");
+  assert.deepEqual(["apartAcross" in row && row.apartAcross, "apartDown" in row && row.apartDown], [22, 4], "its entries are as far apart as the design has them, and its lines closer");
   assert.deepEqual(entries(), legend);
   for (const name of ["LAB-2", "LAB-1"]) {
     point(name, true);

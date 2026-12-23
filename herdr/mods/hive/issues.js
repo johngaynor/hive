@@ -326,7 +326,7 @@ function painted(t, [first, ...rest], { width, height }, { color, thick, dashes 
 function legend(t) {
   const { width, height } = SAMPLE;
   const across = [[0, height / 2], [width, height / 2]];
-  return h_flex().id("deps-legend").flex_none().flex_wrap().w_full().px(12).pt(6).pb(6).gap(14).items_center().border_t(1).border_color(t.border)
+  return h_flex().id("deps-legend").flex_none().flex_wrap().w_full().px(12).pt(6).pb(6).gap_x(22).gap_y(4).items_center().border_t(1).border_color(t.border)
     .children(Object.values(LINES).map((kind) => h_flex().flex_none().gap(8).items_center()
       .child(div().relative().flex_none().w(width).h(height).child(painted(t, across, SAMPLE, kind)))
       .child(div().flex_none().text_size(11).text_color(t.muted).child(kind.means))));
