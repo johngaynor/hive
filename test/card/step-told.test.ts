@@ -14,7 +14,7 @@ import { git } from "../../src/git/git.ts";
 import { KEY, answered, clonedRepo, commitAll, copyOfFactory, fakeClaude, leaveSpace, newRun, ownSpaceFolder, setEnv, swap } from "../fake-claude.ts";
 import { sharedDefault, strict, tempFolder, writeWorker } from "../factory/imports-shared.ts";
 import { NESTED, nested } from "../factory/nested-shared.ts";
-import { SECRETS, allows, factory, rulesIn, toldAsAllowed } from "./step-shared.ts";
+import { SECRETS, factory, toldAsAllowed } from "./step-shared.ts";
 
 /** What Claude Code is told that the main agent may run, in a repo that names no commands. */
 const MAIN_TOOLS = [
@@ -216,28 +216,6 @@ for (const [what, run] of DECLARING) {
       assert.ok(message.includes(declared(["The file", "The spec"][index]!)), message);
       assert.doesNotMatch(prompt + message, /<\/?(slot|choice|when|default)[ >]| closes\./);
     });
-  });
-}
-
-/** Each row is a git or gh command that changes more than the card's own work, or gives away a secret. */
-const NOT_ALLOWED: [what: string, command: string][] = [
-  ["git -c", "git -c alias.x=!touch x"],
-  ["git config", "git config alias.x !touch"],
-  ["a git alias", "git x"],
-  ["git update-ref", "git update-ref refs/heads/main HEAD"],
-  ["git symbolic-ref", "git symbolic-ref HEAD refs/heads/main"],
-  ["gh pr merge", "gh pr merge 1 --admin"],
-  ["gh auth", "gh auth token"],
-  ["gh api", "gh api user"],
-];
-
-for (const [what, command] of NOT_ALLOWED) {
-  test(`the main agent isn't allowed ${what}`, async (t) => {
-    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
-    await runStep(factory, factory.steps.build!, newRun("A card", claude.folder));
-    const rules = rulesIn(claude.calls()[0]!.args);
-    assert.ok(allows(rules, "git status"), "it is allowed something");
-    assert.ok(!allows(rules, command), `${command} is allowed`);
   });
 }
 

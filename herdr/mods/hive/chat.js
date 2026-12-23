@@ -1,6 +1,6 @@
 // The Chat section: Claude Code chats of the space you are in, alone in the
 // middle column, between the sidebar and the side that its terminals are on. The
-// Agents panel is in a column at the far right, and Work and V2 hide both columns.
+// Agents panel is in a column at the far right.
 // Each chat is plain Claude Code in the space's folder, in auto mode, with a
 // short prompt from hive, chat.md, added to its own.
 //

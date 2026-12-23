@@ -155,6 +155,7 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
     return effort;
   };
   const defaultEffort = effortOf(workerDefaults.harness, `${SPEC} workerDefaults`, "");
+  problems.push(...unknownKeys(spec.data as OfsFactory, `${SPEC}: it`, `At the top, hive reads only ${listed(TOP_KEYS)}, and only in a routine`));
 
   const agents: Record<string, Agent> = {};
   for (const { name: worker, settings: passed, prompt } of workers) {
@@ -236,6 +237,7 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
     if (typeof findings !== "boolean") problems.push(`${where}: its x-findings must be true or false`);
     // Refused rather than ignored, since an x-push: false that went unread would let the step push.
     if (Object.hasOwn(stage, "x-push")) problems.push(`${where}: x-push is gone: write x-may: edit in place of x-push: false, and take out x-push: true`);
+    problems.push(...unknownKeys(stage, `${where}: it`, `On a step, hive reads ${listed(STEP_KEYS)}, and outside a routine also ${listed(CARD_STEP_KEYS)}`));
     const isMain = stage.worker === blueprint.worker;
     const may = Object.hasOwn(stage, "x-may") ? stage["x-may"] : isMain ? "change" : "read";
     if (!MAYS.includes(may as May)) problems.push(`${where}: its x-may must be read, edit or change`);
@@ -265,6 +267,7 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
       inputs: stage.inputs ?? "",
       outputs: stage.outputs ?? "",
       gates: Object.entries(stage.gates ?? {}).map(([gateName, gate]): Gate => {
+        problems.push(...unknownKeys(gate, `${where}: its gate ${gateName}`, `On a gate, hive reads only ${listed(GATE_KEYS)}, and not in a routine`));
         const read = { name: gateName, ...only(gate, "prompt", "outputs", "when") };
         if (!(LABEL in gate)) return read;
         const label = gate[LABEL];
@@ -284,6 +287,7 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
   if (others.length !== 1) problems.push(`${SPEC} start: it needs exactly one edge without an ${LABEL}, for a card with none of the labels, and has ${others.length}`);
   const labelled = starts.flatMap((edge): Labelled[] => {
     if (!Object.hasOwn(blueprint.stages, edge.stage)) problems.push(`${SPEC} start: it goes to ${edge.stage}, which ${names.includes(edge.stage) ? "is a step inside another" : "isn't a step"}`);
+    problems.push(...unknownKeys(edge, `${SPEC} start: its edge to ${edge.stage}`, `On an edge of the start, hive reads only ${listed(START_KEYS)}, and not in a routine`));
     if (!(LABEL in edge)) return [];
     const label = edge[LABEL];
     // OFS's schema lets a tool's own keys hold anything.
@@ -696,6 +700,28 @@ const CARD_KEYS = ["x-services", "x-keep-services", "x-tests", "x-findings"];
 
 /** hive's own key on an edge of the start, for the label of the cards that take it, and on a gate, for that of the cards that it asks. */
 export const LABEL = "x-label";
+
+/** hive's own keys in each of the four places where it reads some, in the order that a refusal names them: on a step, also those that a routine's step can't have, on an edge of the start, on a gate, and at the top. readFactory can't tell a routine from a factory, so its refusal says which keys are for only one of the two. */
+const STEP_KEYS = ["x-model", "x-subagents", "x-card"];
+const CARD_STEP_KEYS = ["x-web", "x-may", ...CARD_KEYS];
+const START_KEYS = [LABEL];
+const GATE_KEYS = [LABEL];
+const TOP_KEYS = [PULLS, USES];
+
+/** Every key that hive knows, with the two that are gone, which each have a refusal of their own. */
+const KNOWN_KEYS = new Set([...STEP_KEYS, ...CARD_STEP_KEYS, ...START_KEYS, ...GATE_KEYS, ...TOP_KEYS, "x-push", TEST_RUNS]);
+
+/** A problem for each `x-` key of `from` that hive doesn't know, since a misspelt x-may that went unread would leave a step able to push. `it` is what has the key, and `reads` says which keys hive reads there. A key that holds a mapping is another tool's settings, as OFS has them, so it passes. */
+function unknownKeys(from: object, it: string, reads: string): string[] {
+  return Object.entries(from)
+    .filter(([key, value]) => key.startsWith("x-") && !KNOWN_KEYS.has(key) && mapping(value) === null)
+    .map(([key]) => `${it} has ${key}, which hive doesn't know. ${reads}`);
+}
+
+/** `names` as a sentence lists them. */
+function listed(names: string[]): string {
+  return names.join(", ").replace(/, ([^,]*)$/, " and $1");
+}
 
 type OfsEdges = string | { stage: string; when: string; [LABEL]?: unknown }[];
 

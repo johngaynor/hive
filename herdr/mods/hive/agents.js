@@ -7,7 +7,7 @@
 // with several repos, it has the cards of all of them, each with its repo's name.
 //
 // It is the top one of the two sections in the column at the far right of the
-// window, which Work and V2 hide, as layout.js says. The one under it shows
+// window. The one under it shows
 // Dependencies or Issues, the open issues of the space's Linear team, as
 // issues-section.js says. Each has a search box of its own, and this one's finds
 // cards. The two share the form of their heads, `head` and `pill` here.

@@ -137,6 +137,21 @@ Until then, a rule for an agent goes in one of these, and no real need has turne
 
 Every other key of the spec that hive doesn't read, such as `integrations` or `requiredRepos`, is let through by the schema and left alone, and so are the spec's other kinds of file, such as `settings/` and `skills/`, but for the automations above. Its import files hive does read, as [Imports](#imports) says. `scorerDefaults` is left alone too, also with a `runner`, an `mcpServers` or a `secrets` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
 
+### An `x-` key that hive doesn't know
+
+The spec leaves keys that start with `x-` to each tool, so its schema lets any of them through. hive refuses one that it doesn't know in the four places where it reads [keys of its own](step-keys.md#every-key-that-hive-reads). Otherwise a misspelt [`x-may`](step-keys.md#what-a-steps-agent-may-do), such as `x-mya: edit`, would leave its step at `change`, able to push, and nobody would be told. The problem names the key and those that hive reads there:
+
+| Where | Problem |
+| -- | -- |
+| A step | `factory.yaml research: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-services, x-keep-services, x-tests and x-findings` |
+| An edge of the start | `factory.yaml start: its edge to research has x-lable, which hive doesn't know. On an edge of the start, hive reads only x-label, and not in a routine` |
+| A gate | `factory.yaml plan: its gate approve-plan has x-lable, which hive doesn't know. On a gate, hive reads only x-label, and not in a routine` |
+| The top of `factory.yaml` | `factory.yaml: it has x-pull, which hive doesn't know. At the top, hive reads only x-pulls and x-uses, and only in a routine` |
+
+- **It holds for a factory and a routine alike,** and for one that is imported. hive makes this check before it knows which of the two it has, so the problem is the same in both, and says which keys are for only one of them. What follows from that is checked after it: [a routine](routines.md#what-a-routine-does-and-keeps) has refusals of its own for the keys that only a card's factory has a use for, and [a factory that cards go through](#what-hive-refuses-of-020) for those that only a routine has.
+- **A key that holds a mapping passes,** as in `x-warp: { team: ours }`, since that is the spec's form for another tool's settings. With any other value, also a list or `null`, it is refused.
+- **An unknown key anywhere else passes,** such as in a `worker.md` or on an edge from one step to another. So does one of hive's own keys in a place where hive reads it in neither a factory nor a routine, such as `x-may` at the top.
+
 ## What another runtime does with hive's keys
 
 The limits of a hive factory are hive's own. The ones that a factory sets are in keys that start with `x-`, which the spec leaves to each tool, so another runtime of the spec takes the same `factory.yaml` and passes over them. The graph, the workers and the prompts still hold there. Each of these limits is then at most asked for in the prompts, where they speak of it at all, and nothing enforces it.

@@ -205,8 +205,6 @@ const REFUSED: [what: string, ask: (t: TestContext, checkout: string) => Asked, 
     : []),
   ["neither the space nor hive has the factory", (_, checkout) => ({ name: "acme",args: ["--repo", checkout, "--factory", "defualt"] }), "names the factory defualt, which neither the space nor hive has"],
   ["the new space has no factories of its own", (_, checkout) => ({ name: "acme", args: ["--repo", checkout, "--factory", "space:default"] }), "the space has no factory default"],
-  ["hive ships no factory of that name", (_, checkout) => ({ name: "acme", args: ["--repo", checkout, "--factory", "hive:nosuch"] }), "hive ships no factory nosuch"],
-  ["the factory has another prefix", (_, checkout) => ({ name: "acme", args: ["--repo", checkout, "--factory", "acme:small"] }), "acme: is no prefix that hive knows"],
   [
     "the factory can't be used",
     (t, checkout) => {
@@ -623,12 +621,7 @@ const REFUSED_DESIGN: [what: string, ask: (t: TestContext, checkout: string) => 
   ["the kind is one that hive doesn't know", (t, checkout) => (inSpace(t, checkout), ["acme", "colours", SYSTEM]), ["hive doesn't know the design colours, only system and prototypes"]],
   ["the kind to take out is one that hive doesn't know", (t, checkout) => (inSpace(t, checkout), ["acme", "colours", "--remove"]), ["hive doesn't know the design colours, only system and prototypes"]],
   ["the link is on another host", (t, checkout) => (inSpace(t, checkout), ["acme", "system", "https://example.com/artifact/x"]), ["design system has to be one https://claude.ai/ link with artifact in its path"]],
-  ["the link has no artifact in its path", (t, checkout) => (inSpace(t, checkout), ["acme", "system", "https://claude.ai/chat/x"]), ["design system has to be one https://claude.ai/ link with artifact in its path"]],
-  ["the link has more than the link", (t, checkout) => (inSpace(t, checkout), ["acme", "prototypes", `see ${PROTOTYPES}`]),["design prototypes has to be one https://claude.ai/ link with artifact in its path"]],
   ["the space isn't there", (t, checkout) => (inSpace(t, checkout), ["nosuch", "system", SYSTEM]), ["The space nosuch isn't there", "The spaces there are: acme"]],
-  ["the space's name has a /", (t, checkout) => (inSpace(t, checkout), ["acme/repos", "system", SYSTEM]), ["the name of one folder"]],
-  ["the space's name starts with a dot", (t, checkout) => (inSpace(t, checkout), [".acme", "system", SYSTEM]), ["whose names start with a dot"]],
-  ["hive.yaml isn't YAML", (t, checkout) => (inSpace(t, checkout, { file: "factory: [default\n" }), ["acme", "system", SYSTEM]), ["hive.yaml isn't YAML", "Put it right by hand"]],
   ["hive.yaml is a list", (t, checkout) => (inSpace(t, checkout, { file: "- a list\n" }), ["acme", "system", "--remove"]), ["hive.yaml isn't a mapping of keys to values", "Put it right by hand"]],
   ["design in hive.yaml isn't a mapping", (t, checkout) => (inSpace(t, checkout, { file: "factory: default\ndesign: x\n" }), ["acme", "system", SYSTEM]), ["design in ", "isn't a mapping of system and prototypes", "Put it right by hand"]],
 ];

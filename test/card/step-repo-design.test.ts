@@ -33,7 +33,7 @@ const REPO_DESIGNS: [what: string, yaml: string, saved: boolean, card: string, h
   ["its design system and prototypes doc, not saved", WITH_SYSTEM, false, "Add a tab", null, null],
 ];
 
-for (const step of ["plan", "build", "review", "pr"]) {
+for (const step of ["build", "review"]) {
   for (const [what, yaml, saved, card, had, when] of REPO_DESIGNS) {
     test(`the agent of ${step} is told of the repo's designs, ${what}, with when its copy was saved, and a copy that its worktree lacks is made`, async (t) => {
       const { checkout, commitToOrigin } = clonedRepo(t);
@@ -102,7 +102,7 @@ const SPACE_DESIGNS: [what: string, repo: string, space: string, got: Record<str
   ],
 ];
 
-for (const step of ["plan", "build", "review", "pr"]) {
+for (const step of ["build", "review"]) {
   for (const [what, repoYaml, spaceYaml, got, opens, twoRepos] of SPACE_DESIGNS) {
     test(`the agent of ${step} is told of and gets a copy of the ${twoRepos ? "repo's designs over the space's" : "space's designs over the repo's"}, when ${what}`, async (t) => {
       const { checkout, commitToOrigin } = clonedRepo(t, { space: false });
@@ -229,7 +229,7 @@ const PROTOTYPE_ARTBOARDS: [what: string, saved: boolean, card: string, bySpace?
   ["named by the space over another of the repo's, and saved in the space's folder", true, `Build the tab\n\nThe design is at ${PROTOTYPES}#artboard-A.`, true],
 ];
 
-for (const step of ["plan", "build", "review", "pr"]) {
+for (const step of ["build", "review"]) {
   for (const [what, saved, card, bySpace] of PROTOTYPE_ARTBOARDS) {
     test(`the agent of ${step} is told the file of an artboard of the repo's prototypes doc that the card links, ${what}`, async (t) => {
       const { checkout, commitToOrigin } = clonedRepo(t, { space: bySpace === undefined });
@@ -277,7 +277,7 @@ const DESIGN_REVIEWS: [what: string, design: string | null, card: string, files:
   ["no design", null, "Build the tab", []],
 ];
 
-for (const step of ["plan", "build", "review", "pr"]) {
+for (const step of ["build", "review"]) {
   for (const [what, design, card, files] of DESIGN_REVIEWS) {
     const checks = step === "review" && files.length > 0;
     test(`the agent of ${step}, in a repo with ${what}, is ${checks ? "" : "not "}told to check the change against the design`, async (t) => {

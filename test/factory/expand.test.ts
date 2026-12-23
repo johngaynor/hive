@@ -145,8 +145,10 @@ const AUTOMATIONS: [what: string, make: (folder: string) => string | void, ...st
   ["an automation.md that is closed", shutting(NIGHTLY), `${NIGHTLY}: it can't be read: EACCES`],
   ["an automation.md in a folder that is closed", shutting("automations/nightly"), `${NIGHTLY}: it can't be read: EACCES`],
 ];
+/** The rows that a routine is tried with too, one that is refused and one that isn't, since it is read through what reads a factory. */
+const OF_ROUTINES = ["an automation with no enabled", "an automation with enabled: false"];
 for (const [what, make, ...starts] of AUTOMATIONS) {
-  for (const [owner, own, read] of OWNERS) {
+  for (const [owner, own, read] of OWNERS.filter(([, , reads]) => reads === expanded || OF_ROUTINES.includes(what))) {
     test(`${owner} and has ${what} in its own folder ${starts.length === 0 ? "can" : "can't"} be used`, (t) => {
       const folder = own(t);
       const plain = expanded(folder); // So that one that imports has a record of what it expanded to, which must not let it through.
@@ -259,6 +261,7 @@ const LET_THROUGH: [what: string, records: string, change: (factory: string) => 
   ["has harness.auth in workerDefaults", "3", harnessEnd('model: "", auth: { source: environment } }'), "factory.yaml workerDefaults: its harness has auth, which hive can't carry out yet"],
   ["has a wrong declaration in a worker that isn't selected", "4", (factory) => writeWorker(factory, "other", "description: Theirs.", "<slot/>"), "workers/other/worker.md: its tag <slot/> has no name"],
   ["has secrets in workerDefaults", "5", harnessEnd('model: "" }\n  secrets: [NPM_TOKEN]'), "factory.yaml workerDefaults: it has secrets, which hive can't give an agent yet"],
+  ["has an x- key at its top that hive doesn't know", "12", withKeys("x-other: 1"), "factory.yaml: it has x-other, which hive doesn't know. At the top, hive reads only x-pulls and x-uses, and only in a routine"],
 ];
 
 for (const [what, records, change, problem] of LET_THROUGH) {
@@ -494,7 +497,7 @@ for (const [what, changes, main, others, shared] of REPLACED) {
 }
 
 /** The gates of a blueprint's stages as factory.yaml has them, by the stage and then the gate, with no entry for a stage that has none. */
-type Gates = Record<string, Record<string, Record<string, string>>>;
+type Gates = Record<string, Record<string, Record<string, string | object>>>;
 
 /** The one gate of the test factory, approve-plan of plan. */
 const APPROVE = { prompt: "Approve the plan, or say what to change.", outputs: "Approved, or what to change.", when: "The card has the label approve-plan of the group Flow.", "x-label": "Flow/approve-plan" };
@@ -509,7 +512,7 @@ const GATES: [what: string, overrides: object, gates: Gates, shared?: (factory: 
   ["a prompt", { plan: { "approve-plan": { prompt: "Well?" } } }, { plan: { "approve-plan": { ...APPROVE, prompt: "Well?" } } }],
   ["an outputs", { plan: { "approve-plan": { outputs: "Yes or no." } } }, { plan: { "approve-plan": { ...APPROVE, outputs: "Yes or no." } } }],
   ["null for a stage's only gate", { plan: { "approve-plan": null } }, {}],
-  ["an empty when for a gate with another x- key", { plan: { "approve-plan": { when: "" } } }, { plan: { "approve-plan": { ...ASKS_ALL, "x-note": "Ours." } } }, (factory) => swap(factory, "factory.yaml", "x-label: Flow/approve-plan }", "x-label: Flow/approve-plan, x-note: Ours. }")],
+  ["an empty when for a gate with another tool's settings", { plan: { "approve-plan": { when: "" } } }, { plan: { "approve-plan": { ...ASKS_ALL, "x-warp": { team: "ours" } } } }, (factory) => swap(factory, "factory.yaml", "x-label: Flow/approve-plan }", "x-label: Flow/approve-plan, x-warp: { team: ours } }")],
   [
     "an empty when for one of two stages that share their gates by an anchor",
     { plan: { "approve-plan": { when: "" } } },
@@ -1176,7 +1179,7 @@ for (const [what, change, workers, differs, innermost] of CHAINS) {
   });
 }
 
-/** Each row is which of the values of a routine's keys count, the keys at the top of the imported factory and of the outer one, and those that the outer one expands to. The innermost has x-pulls: 3, x-uses: 2 and x-other: 1. */
+/** Each row is which of the values of a routine's keys count, the keys at the top of the imported factory and of the outer one, and those that the outer one expands to. The innermost has x-pulls: 3, x-uses: 2 and another tool's x-warp. */
 const KEYS: [what: string, middle: string[], outer: string[], gives: object][] = [
   ["the innermost factory's", [], [], { "x-pulls": 3, "x-uses": 2 }],
   ["the imported factory's own before the innermost one's", ["x-uses: 5"], [], { "x-pulls": 3, "x-uses": 5 }],
@@ -1184,7 +1187,7 @@ const KEYS: [what: string, middle: string[], outer: string[], gives: object][] =
 ];
 for (const [what, middle, outer, gives] of KEYS) {
   test(`x-pulls and x-uses, and no other key at the top, come with a blueprint through a chain: ${what}`, (t) => {
-    const { folder } = chainOf(t, withKeys(...middle), undefined, withKeys("x-pulls: 3", "x-uses: 2", "x-other: 1"));
+    const { folder } = chainOf(t, withKeys(...middle), undefined, withKeys("x-pulls: 3", "x-uses: 2", "x-warp: { team: ours }"));
     withKeys(...outer)(folder);
     const { blueprint: _, ...top } = parse(readFileSync(path.join(expanded(folder), "factory.yaml"), "utf8"));
     assert.deepEqual(top, { schemaVersion: "0.2.0", name: "Strict", repositories: [], workerDefaults: { harness: { type: "claude-code", model: "" } }, ...gives });

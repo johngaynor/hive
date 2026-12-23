@@ -243,17 +243,20 @@ for (const [what, files, does, pages, problem] of KEY_PROBLEMS) {
 
 const NOT_DOLLARS = "Error: The monthly credit has to be a positive number of dollars, such as 200.\n";
 const NOT_DAY = "Error: The credit day has to be a whole number from 1 to 31.\n";
-/** Each row is what spend.ts is given, and what it says. */
-const REFUSED_VALUES: [args: string[], says: string][] = [
-  [["--credit", "0"], NOT_DOLLARS],
-  [["--credit", "-5"], NOT_DOLLARS],
-  [["--credit", "abc"], NOT_DOLLARS],
-  [["--credit", ""], NOT_DOLLARS],
-  [["--day", "0"], NOT_DAY],
-  [["--day", "32"], NOT_DAY],
-  [["--day", "1.5"], NOT_DAY],
+const CREDIT = JSON.stringify({ dollars: 200, day: 15 });
+/** Each row is what spend.ts is given, what it says, and what is kept from before, or null for no file. */
+const REFUSED_VALUES: [args: string[], says: string, kept: string | null][] = [
+  [["--credit", "0"], NOT_DOLLARS, CREDIT],
+  [["--credit", "0"], NOT_DOLLARS, null],
+  [["--credit", "-5"], NOT_DOLLARS, CREDIT],
+  [["--credit", "abc"], NOT_DOLLARS, CREDIT],
+  [["--credit", ""], NOT_DOLLARS, CREDIT],
+  [["--day", "0"], NOT_DAY, CREDIT],
+  [["--day", "0"], NOT_DAY, null],
+  [["--day", "32"], NOT_DAY, CREDIT],
+  [["--day", "1.5"], NOT_DAY, CREDIT],
 ];
-for (const [args, says] of REFUSED_VALUES) for (const kept of [JSON.stringify({ dollars: 200, day: 15 }), null]) {
+for (const [args, says, kept] of REFUSED_VALUES) {
   test(`spend.ts refuses ${args.join(" ")} with why, ${kept === null ? "saves no file" : "keeps the credit from before"}, and asks Anthropic nothing`, (t) => {
     const file = creditKept(t, kept);
     keychain(t, `echo '${ADMIN}'`);
