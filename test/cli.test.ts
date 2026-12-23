@@ -915,6 +915,22 @@ for (const [what, issue, saved, name, fromSpace] of CARD_DESIGNS) {
   });
 }
 
+/** Each row is what of the path to LAB-1's own folder, in git's folder, is a link to a folder elsewhere. */
+for (const link of ["hive-design", "hive-design/own", "hive-design/own/LAB-1"]) {
+  test(`hive design card is refused when ${link} is a link, and the folder that it leads to stays as it is`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const [shared, elsewhere] = [path.join(checkout, ".git"), path.join(checkout, "../elsewhere")];
+    const reached = path.join(elsewhere, path.relative(link, "hive-design/own/LAB-1")); // The folder that LAB-1's leads to through the link.
+    mkdirSync(reached, { recursive: true });
+    chmodSync(reached, 0o755);
+    mkdirSync(path.dirname(path.join(shared, link)), { recursive: true });
+    symlinkSync(elsewhere, path.join(shared, link));
+    const { status, stdout, stderr } = hive(checkout, "design", "card", "LAB-1");
+    assert.equal(modeOf(reached).toString(8), "755", "its mode is as it was");
+    assert.deepEqual([status, stdout, stderr], [1, "", `${link} in ${shared} is a link, and hive follows no link there. Remove it.\n`]);
+  });
+}
+
 /** Each row is where hive design card --repo is run, and the name that it is given, by the name of the repo's first link. */
 const CARD_DESIGN_WITH_REPO: [where: RunFrom, name: (own: string) => string][] = [
   ["the folder of a space with two repos", () => "web"],

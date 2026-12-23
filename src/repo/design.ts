@@ -24,7 +24,7 @@
 // as it makes it, and again as each step starts, so that a file saved late, or
 // again, reaches the next step. The folder goes once the card's worktree does.
 
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import { partOf, sourceOf } from "../card/source.ts";
 import type { Run } from "../card/run-types.ts";
@@ -355,6 +355,16 @@ function folderName(issue: string): string {
 /** Where a chat saves the files of the design that the issue called `issue` links itself, outside every worktree, before its card starts, so that each of its card's steps gets a copy. */
 export function ownDesignFolder(checkout: string, issue: string): string {
   return sharedFile(checkout, path.join("hive-design", "own", folderName(issue)));
+}
+
+/** Makes that folder where it isn't there, and has only the user open it from then on, also when others could before. It gives back where it is. It is in the git folder, where agents can write, so a link there throws a HiveError: through one, the mode of a folder elsewhere would change. */
+export function makeOwnDesignFolder(checkout: string, issue: string): string {
+  const folder = ownDesignFolder(checkout, issue);
+  const shared = path.dirname(path.dirname(path.dirname(folder))); // The folder is hive-design/own/<issue> there.
+  refuseLink(shared, path.relative(shared, folder));
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  chmodSync(folder, 0o700); // Or one that was there before would keep the mode it has.
+  return folder;
 }
 
 /** Each file in the folder `design`, by its path from there, other than hive's own copies and records, in order. */
