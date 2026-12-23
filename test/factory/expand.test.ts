@@ -16,6 +16,7 @@ import { readOwnRoutine } from "../../src/routine/routine.ts";
 import { copyOfFactory, setEnv, swap } from "../fake-claude.ts";
 import { FACTORY, hive } from "../fake-cli.ts";
 import { DEAD_CODE, extending, importing, sharedDefault, sharedRoutine, strict, tempFolder, withImports, writeWorker } from "./imports-shared.ts";
+import { NESTED, nested } from "./nested-shared.ts";
 
 /** The folders in ~/.hive/expanded, those that a factory is being written into too. */
 function kept(): string[] {
@@ -1185,6 +1186,16 @@ test("a factory that imports nothing and has a step's prompt in a SKILL.md of it
   assert.throws(() => expanded(folder), (error) => {
     assert.ok(error instanceof FactoryError, String(error));
     assert.deepEqual(error.problems, ["factory.yaml pr: its prompt stages/pr.md doesn't exist", ...noSkill("skills/tidy")]);
+    return true;
+  });
+});
+
+test("a factory that imports nothing and has a skill is still told what is wrong with a step for having steps inside it, which a routine isn't", (t) => {
+  const folder = nested(path.join(tempFolder(t), "nested"), NESTED.replace("worker: shipper\n", "worker: shipper\n      x-model: opus\n"));
+  withSkills("skills/tidy")(folder);
+  assert.throws(() => expanded(folder), (error) => {
+    assert.ok(error instanceof FactoryError, String(error));
+    assert.deepEqual(error.problems, ["factory.yaml ship: it has steps inside it, so no agent runs at it: put its x-model on a step inside it", ...noSkill("skills/tidy")]);
     return true;
   });
 });
