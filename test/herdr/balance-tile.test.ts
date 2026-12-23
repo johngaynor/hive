@@ -81,20 +81,20 @@ test("balance.ts prints why the file can't be read", async (t) => {
 
 const says = (data: unknown) => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
 /** What pointing at each of the last four bars says, which are from these times on. */
-const tipsAt = (...times: [string, string, string, string]) => ["2 running, 0 in the queue · 4 machines up (3 rented) · 2 idle", "5 running, 2 in the queue · 4 machines up (1 rented) · 3 waiting", "4 running, 0 in the queue · 4 machines up (1 rented)", "1 running, 0 in the queue · 4 machines up (1 rented) · 3 idle"].map((tip, i) => `${times[i]} · ${tip}`);
+const tipsAt = (...times: [string, string, string, string]) => ["2 running, 1 waiting · 4 machines up (3 rented) · 2 idle", "5 running, 2 waiting · 4 machines up (1 rented)", "4 running, 0 waiting · 4 machines up (1 rented)", "1 running, 0 waiting · 4 machines up (1 rented) · 3 idle"].map((tip, i) => `${times[i]} · ${tip}`);
 const TIPS = {
   "30m": tipsAt("13:47", "13:48", "13:49", "13:50"),
   "1h": tipsAt("13:47", "13:48", "13:49", "13:50"),
   "2h": tipsAt("13:47", "13:48", "13:49", "13:50"),
   "8h": tipsAt("13:45", "13:50", "13:55", "14:00"),
 };
-/** The bars of a chart, with 4 machines up in each of the last four, 1 of them rented, but for 3 in the first of those: 3 are idle now, with the rented one, none was in the bar before, 3 runs waited before that, 2 of the 3 rented ones were idle in the first, and there is no line for the `before` bars. */
+/** The bars of a chart, with 4 machines up in each of the last four, 1 of them rented, but for 3 in the first of those: 3 are idle now, with the rented one, none was in the bar before, 2 runs waited before that, 2 of the 3 rented ones were idle in the first while a run waited, and there is no line for the `before` bars. */
 const barsOf = (before: number, tips: string[]) => [
   ...Array.from({ length: before }, () => null),
-  { ownBusy: 25, ownIdle: 0, rentedBusy: 25, rentedIdle: 50, waiting: 0, tip: tips[0] },
-  { ownBusy: 75, ownIdle: 0, rentedBusy: 25, rentedIdle: 0, waiting: 75, tip: tips[1] },
-  { ownBusy: 75, ownIdle: 0, rentedBusy: 25, rentedIdle: 0, waiting: 0, tip: tips[2] },
-  { ownBusy: 25, ownIdle: 50, rentedBusy: 0, rentedIdle: 25, waiting: 0, tip: tips[3] },
+  { running: 50, ownIdle: 0, rentedIdle: 50, waiting: 25, tip: tips[0] },
+  { running: 100, ownIdle: 0, rentedIdle: 0, waiting: 50, tip: tips[1] },
+  { running: 100, ownIdle: 0, rentedIdle: 0, waiting: 0, tip: tips[2] },
+  { running: 25, ownIdle: 50, rentedIdle: 25, waiting: 0, tip: tips[3] },
 ];
 const MARKS = ["+4", "+2", "0", "−2", "−4"];
 /** What balance.ts prints: the chart of each view, whose bars, times, mean, waiting time and share of shards differ, and the level. */
@@ -583,7 +583,7 @@ for (const [view, between] of PLACED) {
   });
 }
 
-for (const view of EVERY) test(`the Test balance tile's bars go up for the machines that are up, yours and on them the rented ones, each with the idle ones in a lighter colour, and down for runs that wait, fill the chart's width, and each says its figures under the pointer, when ${view} shows`, async (t) => {
+for (const view of EVERY) test(`the Test balance tile's bars go up for the machines that are up, with all runs in one colour and on them your own idle ones and the rented idle ones, and down for runs that wait, also beside idle machines, fill the chart's width, and each says its figures under the pointer, when ${view} shows`, async (t) => {
   const { see, answer, show } = await tile();
   show(t, view);
   await answer(says(SAID));
@@ -591,10 +591,10 @@ for (const view of EVERY) test(`the Test balance tile's bars go up for the machi
   /** Which way each bar with something in it goes, and its parts from the middle on: how high each is, its colour, and what it leaves free below and above that, so that the line at zero shows and the parts don't touch. */
   const parts = (id: string) => ids.get(id).kids.map((bar: any) => (bar.kids.length === 0 ? null : [bar.stacked, ...bar.kids.map((part: any) => [part.high, part.kids[0]?.fill, ...its(part, "padBottom", "padTop")])]));
   const none = Array.from({ length: VIEWS[view].bars - 4 }, () => null);
-  const someRentedIdle = ["up", ["25%", "#5a5342", 1, null], ["25%", "accent", 1, null], ["50%", "#ffd787", 1, null]];
-  const allBusy = ["up", ["75%", "#5a5342", 1, null], ["25%", "accent", 1, null]];
-  assert.deepEqual(parts("balance-up"), [...none, someRentedIdle, allBusy, allBusy, ["up", ["25%", "#5a5342", 1, null], ["50%", "dim", 1, null], ["25%", "#ffd787", 1, null]]], "from the middle up");
-  assert.deepEqual(parts("balance-down"), [...none, null, ["down", ["75%", "blocked", null, 1]], null, null], "from the middle down");
+  const someRentedIdle = ["up", ["50%", "accent", 1, null], ["50%", "#ffd787", 1, null]];
+  const allBusy = ["up", ["100%", "accent", 1, null]];
+  assert.deepEqual(parts("balance-up"), [...none, someRentedIdle, allBusy, allBusy, ["up", ["25%", "accent", 1, null], ["50%", "dim", 1, null], ["25%", "#ffd787", 1, null]]], "from the middle up");
+  assert.deepEqual(parts("balance-down"), [...none, ["down", ["25%", "blocked", null, 1]], ["down", ["50%", "blocked", null, 1]], null, null], "from the middle down");
   assert.equal(ids.get("balance-up").kids.at(-1).kids[0].kids[0].leastHigh, 1, "a part that is lower than what it leaves free still shows");
   assert.deepEqual(["balance-up", "balance-down"].map((id) => [ids.get(id).atTop, ids.get(id).high]), [[0, "50%"], ["50%", "50%"]]);
 

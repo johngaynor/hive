@@ -12,39 +12,41 @@ const NOW = new Date(2026, 11, 22, 14, 3).getTime();
 type View = Parameters<typeof balanceChart>[2];
 const near = (figure: number) => Number(figure.toFixed(6));
 
-/** Each row is the lines, and the bars that there are, by how many each is before the last, as the machines of your own with a run and idle, the rented ones with a run and idle, and the runs beyond the machines. The view is that of the 8 hours where a row names none. */
-const BARS: [what: string, lines: Line[], bars: Record<number, [ownBusy: number, ownIdle: number, rentedBusy: number, rentedIdle: number, waiting: number]>, view?: View][] = [
-  ["only your own machines with none rented", [line(14, 1, 3, 0, 1)], { 0: [1, 2, 0, 0, 0] }],
-  ["all of your own machines as idle with no run", [line(14, 1, 4, 0)], { 0: [0, 4, 0, 0, 0] }],
-  ["the rented machines as the first of the idle ones", [line(14, 1, 3, 2, 1)], { 0: [1, 2, 0, 2, 0] }],
-  ["no more idle rented machines than are idle at all", [line(14, 1, 3, 3, 5)], { 0: [3, 0, 2, 1, 0] }],
-  ["shares of a scale above 4", [line(14, 1, 5, 2, 1)], { 0: [1, 4, 0, 2, 0] }],
-  ["many rented machines, some with a run and most idle", [line(14, 1, 4, 32, 9)], { 0: [4, 0, 5, 27, 0] }],
-  ["the runs that no machine is there for, which aren't all that wait, below the machines that are up", [line(14, 1, 3, 1, 3, 6)], { 0: [3, 0, 1, 0, 5] }],
-  ["only the runs beyond the machines with no machine up", [line(14, 1, 0, 0, 1)], { 0: [0, 0, 0, 0, 1] }],
-  ["the machines that are up at a balance of zero", [line(14, 1, 3, 1, 3, 1)], { 0: [3, 0, 1, 0, 0] }],
-  ["nothing above or below the middle with no machine and no run, which isn't a bar that is missing", [line(14, 1, 0, 0)], { 0: [0, 0, 0, 0, 0] }],
-  ["no bar for 5 minutes with no line", [line(13, 44, 1, 0), line(14, 1, 2, 0)], { 0: [0, 2, 0, 0, 0], 4: [0, 1, 0, 0, 0] }],
-  ["the last line of 5 minutes, wherever it is in the list", [line(14, 0, 4, 0), line(14, 2, 1, 0), line(14, 1, 3, 0)], { 0: [0, 1, 0, 0, 0] }],
-  ["5 minutes from their first moment up to the next ones'", [line(13, 55, 1, 0), line(13, 59, 2, 0, 0, 0, 59), line(14, 0, 3, 0)], { 0: [0, 3, 0, 0, 0], 1: [0, 2, 0, 0, 0] }],
-  ["nothing from before the first bar, nor from after now", [line(6, 4, 9, 0, 0, 0, 59), line(6, 5, 1, 0), line(14, 4, 9, 0)], { 95: [0, 1, 0, 0, 0] }],
-  ["the minute that goes on at the right, and no bar for a minute with no line", [line(14, 0, 1, 0), line(14, 3, 2, 0)], { 0: [0, 2, 0, 0, 0], 3: [0, 1, 0, 0, 0] }, "2h"],
-  ["the last line of a minute, wherever it is in the list", [line(14, 1, 4, 0, 0, 0, 5), line(14, 1, 1, 0, 0, 0, 40), line(14, 1, 3, 0, 0, 0, 20)], { 2: [0, 1, 0, 0, 0] }, "2h"],
-  ["a minute from its first moment up to the next one's, and no bar yet for the one that goes on, before its line is there",[line(14, 1, 1, 0), line(14, 0, 2, 0, 0, 0, 59), line(14, 2, 3, 0)], { 1: [0, 3, 0, 0, 0], 2: [0, 1, 0, 0, 0], 3: [0, 2, 0, 0, 0] }, "2h"],
-  ["nothing from before the first minute, nor from after now", [line(12, 3, 9, 0, 0, 0, 59), line(12, 4, 1, 0), line(14, 3, 9, 0, 0, 0, 1)], { 119: [0, 1, 0, 0, 0] }, "2h"],
-  ["the minute that goes on at the right, and no bar for a minute with no line", [line(14, 0, 1, 0), line(14, 3, 2, 0)], { 0: [0, 2, 0, 0, 0], 3: [0, 1, 0, 0, 0] }, "1h"],
-  ["the last line of a minute, wherever it is in the list", [line(14, 1, 4, 0, 0, 0, 5), line(14, 1, 1, 0, 0, 0, 40), line(14, 1, 3, 0, 0, 0, 20)], { 2: [0, 1, 0, 0, 0] }, "1h"],
-  ["nothing from before the first minute, nor from after now", [line(13, 3, 9, 0, 0, 0, 59), line(13, 4, 1, 0), line(14, 3, 9, 0, 0, 0, 1)], { 59: [0, 1, 0, 0, 0] }, "1h"],
-  ["the minute that goes on at the right, and no bar for a minute with no line", [line(14, 0, 1, 0), line(14, 3, 2, 0)], { 0: [0, 2, 0, 0, 0], 3: [0, 1, 0, 0, 0] }, "30m"],
-  ["the last line of a minute, wherever it is in the list", [line(14, 1, 4, 0, 0, 0, 5), line(14, 1, 1, 0, 0, 0, 40), line(14, 1, 3, 0, 0, 0, 20)], { 2: [0, 1, 0, 0, 0] }, "30m"],
-  ["nothing from before the first minute, nor from after now", [line(13, 33, 9, 0, 0, 0, 59), line(13, 34, 1, 0), line(14, 3, 9, 0, 0, 0, 1)], { 29: [0, 1, 0, 0, 0] }, "30m"],
+/** Each row is the lines, and the bars that there are, by how many each is before the last, as the runs that machines have, your own idle machines, the rented idle ones, and the runs that waited. The view is that of the 8 hours where a row names none. */
+const BARS: [what: string, lines: Line[], bars: Record<number, [running: number, ownIdle: number, rentedIdle: number, waiting: number]>, view?: View][] = [
+  ["only your own machines with none rented", [line(14, 1, 3, 0, 1)], { 0: [1, 2, 0, 0] }],
+  ["all of your own machines as idle with no run", [line(14, 1, 4, 0)], { 0: [0, 4, 0, 0] }],
+  ["the rented machines as the first of the idle ones", [line(14, 1, 3, 2, 1)], { 0: [1, 2, 2, 0] }],
+  ["no more idle rented machines than are idle at all", [line(14, 1, 3, 3, 5)], { 0: [5, 0, 1, 0] }],
+  ["shares of a scale above 4", [line(14, 1, 5, 2, 1)], { 0: [1, 4, 2, 0] }],
+  ["many rented machines, some with a run and most idle", [line(14, 1, 4, 32, 9)], { 0: [9, 0, 27, 0] }],
+  ["all the runs that wait, and beside them the machine that is idle", [line(14, 1, 3, 1, 3, 6)], { 0: [3, 0, 1, 6] }],
+  ["your own idle machines and the rented ones while runs wait", [line(14, 1, 3, 1, 2, 5)], { 0: [2, 1, 1, 5] }],
+  ["both the idle machines and the runs that wait when they are as many", [line(14, 1, 3, 1, 3, 1)], { 0: [3, 0, 1, 1] }],
+  ["no more runs than machines that are up when more were counted", [line(14, 1, 3, 1, 6, 2)], { 0: [4, 0, 0, 2] }],
+  ["only the runs that wait with no machine up", [line(14, 1, 0, 0, 0, 1)], { 0: [0, 0, 0, 1] }],
+  ["nothing above or below the middle with no machine and no run, which isn't a bar that is missing", [line(14, 1, 0, 0)], { 0: [0, 0, 0, 0] }],
+  ["no bar for 5 minutes with no line", [line(13, 44, 1, 0), line(14, 1, 2, 0)], { 0: [0, 2, 0, 0], 4: [0, 1, 0, 0] }],
+  ["the last line of 5 minutes, wherever it is in the list", [line(14, 0, 4, 0), line(14, 2, 1, 0), line(14, 1, 3, 0)], { 0: [0, 1, 0, 0] }],
+  ["5 minutes from their first moment up to the next ones'", [line(13, 55, 1, 0), line(13, 59, 2, 0, 0, 0, 59), line(14, 0, 3, 0)], { 0: [0, 3, 0, 0], 1: [0, 2, 0, 0] }],
+  ["nothing from before the first bar, nor from after now", [line(6, 4, 9, 0, 0, 0, 59), line(6, 5, 1, 0), line(14, 4, 9, 0)], { 95: [0, 1, 0, 0] }],
+  ["the minute that goes on at the right, and no bar for a minute with no line", [line(14, 0, 1, 0), line(14, 3, 2, 0)], { 0: [0, 2, 0, 0], 3: [0, 1, 0, 0] }, "2h"],
+  ["the last line of a minute, wherever it is in the list", [line(14, 1, 4, 0, 0, 0, 5), line(14, 1, 1, 0, 0, 0, 40), line(14, 1, 3, 0, 0, 0, 20)], { 2: [0, 1, 0, 0] }, "2h"],
+  ["a minute from its first moment up to the next one's, and no bar yet for the one that goes on, before its line is there",[line(14, 1, 1, 0), line(14, 0, 2, 0, 0, 0, 59), line(14, 2, 3, 0)], { 1: [0, 3, 0, 0], 2: [0, 1, 0, 0], 3: [0, 2, 0, 0] }, "2h"],
+  ["nothing from before the first minute, nor from after now", [line(12, 3, 9, 0, 0, 0, 59), line(12, 4, 1, 0), line(14, 3, 9, 0, 0, 0, 1)], { 119: [0, 1, 0, 0] }, "2h"],
+  ["the minute that goes on at the right, and no bar for a minute with no line", [line(14, 0, 1, 0), line(14, 3, 2, 0)], { 0: [0, 2, 0, 0], 3: [0, 1, 0, 0] }, "1h"],
+  ["the last line of a minute, wherever it is in the list", [line(14, 1, 4, 0, 0, 0, 5), line(14, 1, 1, 0, 0, 0, 40), line(14, 1, 3, 0, 0, 0, 20)], { 2: [0, 1, 0, 0] }, "1h"],
+  ["nothing from before the first minute, nor from after now", [line(13, 3, 9, 0, 0, 0, 59), line(13, 4, 1, 0), line(14, 3, 9, 0, 0, 0, 1)], { 59: [0, 1, 0, 0] }, "1h"],
+  ["the minute that goes on at the right, and no bar for a minute with no line", [line(14, 0, 1, 0), line(14, 3, 2, 0)], { 0: [0, 2, 0, 0], 3: [0, 1, 0, 0] }, "30m"],
+  ["the last line of a minute, wherever it is in the list", [line(14, 1, 4, 0, 0, 0, 5), line(14, 1, 1, 0, 0, 0, 40), line(14, 1, 3, 0, 0, 0, 20)], { 2: [0, 1, 0, 0] }, "30m"],
+  ["nothing from before the first minute, nor from after now", [line(13, 33, 9, 0, 0, 0, 59), line(13, 34, 1, 0), line(14, 3, 9, 0, 0, 0, 1)], { 29: [0, 1, 0, 0] }, "30m"],
 ];
 for (const [what, lines, has, view = "8h"] of BARS) {
   test(`the balance chart of ${view} has ${what}`, () => {
     const { bars, marks } = balanceChart(lines, NOW, view)!;
     assert.equal(bars.length, { "30m": 30, "1h": 60, "2h": 120, "8h": 96 }[view]);
     const count = (percent: number) => near((percent * Number(marks[0])) / 100);
-    assert.deepEqual(Object.fromEntries(bars.flatMap((bar, i) => (bar === null ? [] : [[bars.length - 1 - i,[bar.ownBusy, bar.ownIdle, bar.rentedBusy, bar.rentedIdle, bar.waiting].map(count)]]))), has);
+    assert.deepEqual(Object.fromEntries(bars.flatMap((bar, i) => (bar === null ? [] : [[bars.length - 1 - i,[bar.running, bar.ownIdle, bar.rentedIdle, bar.waiting].map(count)]]))), has);
   });
 }
 
@@ -54,8 +56,9 @@ const SCALES: [what: string, lines: Line[], marks: string[]][] = [
   ["3 machines", [line(9, 5, 3, 0)], ["+4", "+2", "0", "−2", "−4"]],
   ["5 machines", [line(9, 5, 5, 0)], ["+6", "+3", "0", "−3", "−6"]],
   ["6 machines", [line(9, 5, 6, 0)], ["+6", "+3", "0", "−3", "−6"]],
-  ["7 runs beyond the 3 machines", [line(9, 5, 3, 0, 1, 9)], ["+8", "+4", "0", "−4", "−8"]],
-  ["36 machines, of which 27 are idle, and 5 runs beyond the 4 machines of another bar", [line(9, 5, 4, 32, 9), line(9, 10, 3, 1, 3, 6)], ["+36", "+18", "0", "−18", "−36"]],
+  ["9 runs that wait beside 2 idle machines", [line(9, 5, 3, 0, 1, 9)], ["+10", "+5", "0", "−5", "−10"]],
+  ["3 machines and more runs than those", [line(9, 5, 3, 0, 9)], ["+4", "+2", "0", "−2", "−4"]],
+  ["36 machines, of which 27 are idle, and 6 runs that wait in another bar", [line(9, 5, 4, 32, 9), line(9, 10, 3, 1, 3, 6)], ["+36", "+18", "0", "−18", "−36"]],
 ];
 for (const [what, lines, marks] of SCALES) {
   test(`the balance chart's scale for ${what} goes to ${marks[0]} and ${marks.at(-1)}`, () => assert.deepEqual(balanceChart([line(9, 0, 0, 0), ...lines], NOW, "8h")!.marks, marks));
@@ -63,12 +66,13 @@ for (const [what, lines, marks] of SCALES) {
 
 /** Each row is a line of the first bar, and what pointing at that says. */
 const TIPS: [what: string, line: Line, tip: string, view?: View][] = [
-  ["how many are idle above zero", line(6, 9, 3, 0, 1), "06:05 · 1 running, 0 in the queue · 3 machines up (0 rented) · 2 idle"],
-  ["how many wait below zero", line(6, 9, 3, 1, 3, 6), "06:05 · 3 running, 6 in the queue · 4 machines up (1 rented) · 5 waiting"],
-  ["neither at zero", line(6, 9, 0, 1, 1), "06:05 · 1 running, 0 in the queue · 1 machine up (1 rented)"],
-  ["the bar's own minute", line(12, 4, 1, 3, 2, 0, 30), "12:04 · 2 running, 0 in the queue · 4 machines up (3 rented) · 2 idle", "2h"],
-  ["the bar's own minute", line(13, 4, 1, 3, 2, 0, 30), "13:04 · 2 running, 0 in the queue · 4 machines up (3 rented) · 2 idle", "1h"],
-  ["the bar's own minute", line(13, 34, 1, 3, 2, 0, 30), "13:34 · 2 running, 0 in the queue · 4 machines up (3 rented) · 2 idle", "30m"],
+  ["how many machines were idle", line(6, 9, 3, 0, 1), "06:05 · 1 running, 0 waiting · 3 machines up (0 rented) · 2 idle"],
+  ["how many machines were idle while runs waited", line(6, 9, 3, 1, 3, 6), "06:05 · 3 running, 6 waiting · 4 machines up (1 rented) · 1 idle"],
+  ["nothing of idle machines when there was none", line(6, 9, 0, 1, 1), "06:05 · 1 running, 0 waiting · 1 machine up (1 rented)"],
+  ["all the runs that were counted when they are more than the machines", line(6, 9, 3, 1, 5, 2), "06:05 · 5 running, 2 waiting · 4 machines up (1 rented)"],
+  ["the bar's own minute", line(12, 4, 1, 3, 2, 0, 30), "12:04 · 2 running, 0 waiting · 4 machines up (3 rented) · 2 idle", "2h"],
+  ["the bar's own minute", line(13, 4, 1, 3, 2, 0, 30), "13:04 · 2 running, 0 waiting · 4 machines up (3 rented) · 2 idle", "1h"],
+  ["the bar's own minute", line(13, 34, 1, 3, 2, 0, 30), "13:34 · 2 running, 0 waiting · 4 machines up (3 rented) · 2 idle", "30m"],
 ];
 for (const [what, its, tip, view = "8h"] of TIPS) {
   test(`pointing at a bar of the balance chart of ${view} says ${what}`, () => assert.equal(balanceChart([its], NOW, view)!.bars[0]!.tip, tip));
