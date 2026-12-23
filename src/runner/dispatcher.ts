@@ -58,6 +58,7 @@ import { inTierOrder, isOf, tierIn, tierLines, tiersText } from "./tiers.ts";
 import { pricedNames, pricesIn, pricesText } from "./prices.ts";
 import { costOf, openTimes } from "./rented.ts";
 import { rentedNameOf, rentedNamesOf } from "./instances.ts";
+import { openScalerLog } from "./scaler-log.ts";
 import { ASKS, openScaler } from "./scaler.ts";
 import type { Facts, WorkerFact } from "./scaler.ts";
 
@@ -333,7 +334,7 @@ interface Desk {
   lookTiers: () => void;
   /** Reads again the level and the price of each rented machine, and brings the times that the workers are up to now. */
   lookPrices: () => void;
-  /** Keeps how many machines and runs there are, once in each minute. */
+  /** Keeps how many machines and runs there are, once in each minute, and drops the old lines on that and on what was rented, once a day. */
   lookLoad: () => void;
   /** Rents machines at AWS or gives them back when it is time to look, by the level that the user set. It doesn't wait for that. */
   lookRented: () => void;
@@ -921,6 +922,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     };
   };
   const keepLoad = openLoads(says);
+  const scalerLog = openScalerLog(says);
 
   /** What renting goes by, or null while a hive test may only not be back since the start. */
   const rentFacts = (): Facts | null => {
@@ -960,7 +962,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       const name = rentedNameOf(worker);
       return isGone && name !== null && !there.includes(name) ? [worker] : [];
     }));
-  const scaler = openScaler(rentFacts, says, dropGivenBack, on.looked);
+  const scaler = openScaler(rentFacts, says, dropGivenBack, scalerLog.keep, on.looked);
   let rentsNoMore = Promise.resolve();
 
   return {
@@ -1192,7 +1194,9 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     },
     lookPrices,
     lookLoad: () => {
-      if (!closed) keepLoad(Date.now(), countsNow);
+      if (closed) return;
+      keepLoad(Date.now(), countsNow);
+      scalerLog.dropDaily(Date.now()); // Not in the scaler's look, which does nothing while the dispatcher can't tell which runs wait.
     },
     lookRented: scaler.look,
     rentsNoMore: () => rentsNoMore,

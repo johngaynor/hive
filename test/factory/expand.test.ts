@@ -346,6 +346,7 @@ const LET_THROUGH: [what: string, records: string, change: (factory: string) => 
   ["has secrets in workerDefaults", "5", harnessEnd('model: "" }\n  secrets: [NPM_TOKEN]'), "factory.yaml workerDefaults: it has secrets, which hive can't give an agent yet"],
   ["has an x- key at its top that hive doesn't know", "12", withKeys("x-other: 1"), "factory.yaml: it has x-other, which hive doesn't know. At the top, hive reads only x-pulls and x-uses, and only in a routine"],
   ["has x-may in workerDefaults", "14",harnessEnd('model: "" }\n  x-may: read'), "factory.yaml workerDefaults: it has x-may, which does nothing there. hive reads it only on a step, and not in a routine"],
+  ["names a router as the model in workerDefaults", "17", harnessEnd("model: router:base/cheap }"), "factory.yaml workerDefaults: its model is a router, which hive can't read yet"],
 ];
 
 for (const [what, records, change, problem] of LET_THROUGH) {
@@ -1238,6 +1239,13 @@ const WRONG: [what: string, wrong: Wrong][] = [
   [
     "imports only the workers of a factory with steps inside a step whose prompt is a link",
     { shared: (factory) => { wrapped()(factory); linked(factory, "stages/plan.md"); }, local: ownBlueprint(() => {}), problems: () => isLink("stages/plan.md") },
+  ],
+  [
+    "imports a factory with a router as the x-model of a step inside a step",
+    {
+      shared: (factory) => { wrapped()(factory); swapped("prompt: { file: stages/plan.md }", "prompt: { file: stages/plan.md }, x-model: router:base/cheap")(factory); },
+      problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: factory.yaml plan: its x-model is a router, which hive can't read yet`],
+    },
   ],
   [
     "has params for a step with steps inside it",
