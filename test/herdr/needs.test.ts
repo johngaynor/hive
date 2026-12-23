@@ -51,12 +51,12 @@ test("the tile Needs you has the cards under way and those that need you, each r
       card("stuck-new", "Stuck", 41, { id: "LAB-131", title: "Sort the orders by date" }),
       card("see-pr", "See PR", 185, { id: "LAB-126", at: 4 }),
       ...IDLE,
-      card("approve-new", "Approve?", 2),
-      card("approve-old", "Approve?", 9),
+      card("approve-new", "Approve?", 2, { asks: { key: "q3" } }),
+      card("approve-old", "Approve?", 9, { asks: { key: "q2" } }),
       card("no-pr-4", "No PR"),
       card("stuck-old", "Stuck", 90, { steps: [], at: 0 }),
       card("no-pr-2", "No PR", 2),
-      card("asks", "Asking", 8, { id: "LAB-1234", at: 0 }),
+      card("asks", "Asking", 8, { id: "LAB-1234", at: 0, asks: { key: "q1" } }),
     ],
   });
   assert.deepEqual(figures, [{ text: "13", color: "dim" }, { text: "/", color: "dim" }, { text: "10", color: "blocked" }, { text: "need you", color: "muted" }]);
@@ -81,12 +81,15 @@ test("the tile Needs you has the cards under way and those that need you, each r
   assert.deepEqual([steps.tip, steps.kids.map(({ fill }: { fill: string }) => fill)], ["On build, step 2 of 4", ["dim", "ansi1", "border", "border"]]);
   assert.equal(ids.get("needs-steps-/code/see-pr").tip, "Past all 4 steps");
   assert.ok(!ids.has("needs-steps-/code/stuck-old"), "a card with no steps has no bar");
+  const asking = ["asks", "approve-old", "approve-new"];
   for (const name of rows) {
     const row = ids.get(`needs-card-/code/${name}`);
-    assert.ok(!("click" in row) && !("hovered" in row), "a click on a row does nothing yet, and nothing says that it would");
+    assert.deepEqual(["click" in row, "hovered" in row], Array(2).fill(asking.includes(name)), `${name}: only a row that asks takes a click, and only that one says so`);
+    if (asking.includes(name)) row.click({}, context());
   }
+  assert.deepEqual(world.overlays, asking.map((name) => ({ mod: "hive", props: { part: "ask", folder: `/code/${name}` }, kind: "dialog", width: 540, height: 480 })), "it opens the dialog of its card");
 
-  assert.deepEqual(cx.timers.map(({ ms }: { ms: number }) => ms), [30_000]);
+  assert.deepEqual(cx.timers.map(({ ms }: { ms: number }) => ms), [30_000, 300], "the times, and the answers of the dialog");
   const redraws = () => {
     const later = context();
     cx.timers[0].tick(later);

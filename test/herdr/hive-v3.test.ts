@@ -236,6 +236,25 @@ test("the tile Needs you draws the cards that the panel read, in the design's fr
   assert.deepEqual([world.asked, world.runs], [[], []]);
 });
 
+test("the dialog of a card that asks is drawn by the part that a click on its row names", async () => {
+  const asks = { key: "q1", quick: "yes", text: "Should it?", brief: null, command: [] };
+  const card = { id: "LAB-1", title: "Export orders", name: "export", folder: "/code/export", status: "Asking", since: Date.now(), steps: ["plan", "build"], at: 0, model: "", issue: null, asks };
+  start("hive-v3", "vibe");
+  world.kept["hive-seen"] = { repo: "/code/api", cards: [card] };
+  const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+  /** The part of the mod with these props. */
+  const part = (props: object) => {
+    world.props = props;
+    const cx = context();
+    const view: any = new Hive();
+    view.init({}, cx);
+    return drawn(view.render(cx)).ids;
+  };
+  part(byId(world.layout, "v3-needs-tile").content.props).get("needs-card-/code/export").click({}, context());
+  const ids = part({ ...world.overlays[0].props, overlay: "o1" });
+  assert.ok(ids.has("ask-yes") && ids.has("ask-question"));
+});
+
 /** An account as limits.ts prints it, with this much of its week used. */
 const printed = (name: string, used: number) => ({ name, folders: [null], limits: { asOf: Date.UTC(2100), weekly: { used, resets: "Mon 6am", resetsAt: Date.UTC(2100) } }, problem: null });
 /** Each row is what is kept of the bar, what is so before the 2 minutes are over, and how often limits.ts has run after them. */

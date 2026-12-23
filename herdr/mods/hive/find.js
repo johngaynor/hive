@@ -20,7 +20,10 @@ function having(list, search, shows) {
   });
 }
 
+/** The name of a `model` as the factory has it, with a capital. */
+export const modelName = (model) => `${model[0].toUpperCase()}${model.slice(1)}`;
+
 /** The line under a card's title: how it stands, after the model of the step it is on when the factory names one. */
 export function lineOf({ model, text }) {
-  return model ? `${model[0].toUpperCase()}${model.slice(1)} · ${text}` : text;
+  return model ? `${modelName(model)} · ${text}` : text;
 }
