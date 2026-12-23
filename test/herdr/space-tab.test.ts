@@ -14,6 +14,8 @@ import path from "node:path";
 import { test } from "node:test";
 import type { ShownSpace } from "../../herdr/mods/hive/space.ts";
 import { saidBy } from "../../src/error.ts";
+import { readForCards } from "../../src/factory/expand.ts";
+import { graphOf } from "../../src/factory/factory.ts";
 import { git } from "../../src/git/git.ts";
 import { parseHiveFile } from "../../src/repo/commands.ts";
 import { DESIGN_KINDS, recordSaved, spaceNamed, whenSaved } from "../../src/repo/design.ts";
@@ -24,7 +26,15 @@ import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fa
 /** What space.ts prints for the name of a space, or "", and the folder of the Herdr space. */
 const printed = (name: string, folder: string) => JSON.parse(execFileSync(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/space.ts"), name, folder], { encoding: "utf8" }));
 
-const HIVES = (used: string | null) => ["default", "docs"].map((name) => ({ name, whose: "hive", used: name === used }));
+/** The graph of the factory in `folder` as space.ts prints it. */
+const graphIn = (folder: string) => JSON.parse(JSON.stringify(graphOf(readForCards(folder).factory)));
+/** What space.ts prints of hive's factories, of which the one called `used` is in use. */
+const HIVES = (used: string | null) => ["default", "docs"].map((name) => {
+  const folder = path.join(import.meta.dirname, "../../factories", name);
+  return { name, whose: "hive", folder, called: `hive's factory ${name}`, used: name === used, graph: graphIn(folder) };
+});
+/** What it prints of the factory small of the space acme in `space`, which is in use, without its graph or its problems. */
+const smallOf = (space: string) => ({ name: "small", whose: "space", folder: path.join(space, "factories/small"), called: "the space acme's factory small", used: true });
 /** What space.ts prints of the designs of a space that names none. */
 const UNNAMED = [{ kind: "system" }, { kind: "prototypes" }];
 /** What space.ts prints of the link to a clonedRepo in `main`, which names no team and has no watch, with what `more` changes. The link is named as inSpace names it, unless `name` says otherwise. */
@@ -88,7 +98,7 @@ const PRINTS: [what: string, make: (t: TestContext) => [name: string, folder: st
       repoAt(api.checkout, { team: "LAB", watch: watchedBy(api.checkout, "api"), label: "Repo/api" }, "api"),
       repoAt(web.checkout, { label: `Repo/${path.basename(path.dirname(web.checkout))}` }),
     ];
-    return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: true, uses: "the space acme's factory small", factories: [{ name: "small", whose: "space", used: true }, ...HIVES(null)], repos, designs: UNNAMED } }];
+    return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: true, uses: "the space acme's factory small", factories: [{ ...smallOf(space), graph: graphIn(path.join(space, "factories/small")) }, ...HIVES(null)], repos, designs: UNNAMED } }];
   }],
   ["the link of a design that is saved, and when it was saved", (t) => {
     const { checkout } = clonedRepo(t, { space: false });
@@ -184,7 +194,7 @@ const PRINTS: [what: string, make: (t: TestContext) => [name: string, folder: st
     assert.match(said.problem!, /^The factory small that the space names is the space's own, and hive uses none of its own in its place\./);
     assert.ok(said.factories[0]!.problems!.length > 0);
     // The reasons are hive's own, which the tests of the spaces and the factories check.
-    return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: false, uses: "the space acme's factory small", problem: said.problem, factories: [{ name: "small", whose: "space", used: true, problems: said.factories[0]!.problems }, ...HIVES(null)], repos: [repoAt(checkout)], designs: UNNAMED } }];
+    return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: false, uses: "the space acme's factory small", problem: said.problem, factories: [{ ...smallOf(space), problems: said.factories[0]!.problems }, ...HIVES(null)], repos: [repoAt(checkout)], designs: UNNAMED } }];
   }],
   ["why no card starts, for a space that names a factory that isn't there", (t) => {
     const { checkout } = clonedRepo(t, { space: false });
@@ -314,8 +324,8 @@ const FAILS = { code: 1, stdout: "", stderr: "node:fs:1\n\nHiveError: EACCES: pe
 const FAILED = "Couldn't read the space: EACCES: permission denied";
 const REASON = "/spaces/acme/hive.yaml names the factory nosuch, which neither the space nor hive has.\nThe factories that hive ships: default, docs";
 const FACTORIES = [
-  { name: "small", whose: "space", used: false, problems: ["factory.yaml: isn't YAML", "steps: has none"] },
-  { name: "default", whose: "hive", used: true },
+  { name: "small", whose: "space", folder: "/spaces/acme/factories/small", used: false, problems: ["factory.yaml: isn't YAML", "steps: has none"] },
+  { name: "default", whose: "hive", folder: "/hive/factories/default", used: true },
 ];
 const watchIs =(name: string, running: boolean | null, why: string | null = null) => ({ name, running, process: running ? { pid: 7, since: 0 } : null, why });
 const ONE_REPO = [{ name: "api", main: "/code/api", team: "LAB", watch: watchIs("api", true) }];
@@ -691,21 +701,75 @@ test("the Space tile reads once at once each time Settings comes to show, also w
 /** ACME with a second repo, whose link can't be used. */
 const WITH_BROKEN = having([...ONE_REPO, { name: "web", main: "/code/web", problem: "fatal: not a git repository" }]);
 
-test("a click on a factory or a repo in the Space tile does nothing, and its row doesn't look as if it did", async () => {
+test("a click on a repo in the Space tile does nothing, and its row doesn't look as if it did", async () => {
   const { see, texts, answer } = await tile();
   see();
   await answer(WITH_BROKEN[0]!);
   const before = texts();
   const { ids } = see();
-  for (const id of ["space-factory-0", "space-factory-1", "space-repo-0", "space-repo-1"]) {
+  for (const id of ["space-repo-0", "space-repo-1"]) {
     const row = ids.get(id);
     assert.ok(row !== undefined, id);
-    assert.deepEqual(["click" in row, "hover" in row, "tip" in row], [false, false, false], id);
+    assert.deepEqual(["click" in row, "hovered" in row, "tip" in row], [false, false, false], id);
   }
   assert.deepEqual(texts(), before);
 });
 
-test("a factory's and a repo's row in the Space tile have the type and the colours that the design system has for a row that doesn't open", async () => {
+/** The space's own default, which is in use, one of its own that can't be used, and hive's default. */
+const TWO_DEFAULTS = [
+  { name: "default", whose: "space", folder: "/spaces/acme/factories/default", used: true },
+  { name: "broken", whose: "space", folder: "/spaces/acme/factories/broken", used: false, problems: ["steps: has none"] },
+  { name: "default", whose: "hive", folder: "/hive/factories/default", used: false },
+];
+/** Each row is the factory whose row is clicked, if one is, and the one whose row is then lit. */
+const LIT: [what: string, clicked: number | null, lit: number][] = [
+  ["the one in use, with none clicked", null, 0],
+  ["hive's default once it is clicked, and not the space's own of that name", 2, 2],
+  ["one that can't be used once it is clicked", 1, 1],
+  ["the one in use once it is clicked", 0, 0],
+];
+for (const [what, clicked, lit] of LIT) {
+  test(`the row of the factory drawn is lit in the Space tile: ${what}, and a click changes and reads nothing`, async () => {
+    const { see, texts, answer } = await tile();
+    see();
+    await answer(says({ space: { ...ACME.space, factories: TWO_DEFAULTS } }));
+    const before = texts();
+    const rows = () => TWO_DEFAULTS.map((_, i) => see().ids.get(`space-factory-${i}`));
+    if (clicked !== null) {
+      const cx = context();
+      rows()[clicked].click({}, cx);
+      assert.equal(cx.notified, 1);
+    }
+    assert.deepEqual(rows().map((row) => row.fill === "selected"), TWO_DEFAULTS.map((_, i) => i === lit));
+    assert.deepEqual(rows().map((row) => "hovered" in row), TWO_DEFAULTS.map((_, i) => i !== lit));
+    assert.deepEqual(rows().map((row) => [row.tip, row.pointer]), TWO_DEFAULTS.map(() => ["Draw it", true]));
+    assert.deepEqual(texts(), before);
+    assert.equal(world.asked.length, 1);
+    assert.deepEqual(world.runs, []);
+  });
+}
+
+test("a click on Use and on what is in a look in the Space tile stays off the factory's row, also while Use takes none, so that another factory isn't drawn", async () => {
+  const it = await choosing();
+  /** Whether the box with that id keeps a click from the row, and has what has the id `inside` in it. */
+  const keeps = (box: string, inside: string) => {
+    const cx = context();
+    const kept = it.see().ids.get(`space-factory-1-${box}`);
+    kept.click({}, cx);
+    return [cx.stopped, drawn(kept).ids.has(`space-${inside}`)];
+  };
+  assert.deepEqual(keeps("use-box", "factory-1-use"), [true, true]);
+  it.click("factory-1-use");
+  assert.deepEqual(keeps("look-box", "look-close"), [true, true], "before the look has its lines");
+  await it.endLast(change("hive:docs"));
+  assert.deepEqual(keeps("look-box", "look-apply"), [true, true]);
+  it.click("look-apply");
+  assert.ok(!("click" in it.see().ids.get("space-factory-1-use")));
+  assert.deepEqual(keeps("use-box", "factory-1-use"), [true, true]);
+  assert.equal(it.see().ids.get("space-factory-0").fill, "selected", "the one in use is still the one drawn");
+});
+
+test("a factory's row in the Space tile has the type and the colours that the design system has for a row that opens, and a repo's those of one that doesn't", async () => {
   const { see, answer } = await tile();
   see();
   await answer(WITH_BROKEN[0]!);
@@ -714,8 +778,8 @@ test("a factory's and a repo's row in the Space tile have the type and the colou
     const { textSize, color, kids } = ids.get(id);
     return { textSize, color, bold: "bold" in ids.get(id), text: kids[0] };
   };
-  assert.deepEqual(look("space-factory-0-name"), { textSize: 13, color: "muted", bold: false, text: "small" });
-  assert.deepEqual(look("space-factory-1-name"), { textSize: 13, color: "muted", bold: false, text: "default" }, "also the one in use");
+  assert.deepEqual(look("space-factory-0-name"), { textSize: 13, color: "foreground", bold: false, text: "small" });
+  assert.deepEqual(look("space-factory-1-name"), { textSize: 13, color: "foreground", bold: false, text: "default" }, "also the one in use");
   assert.deepEqual(look("space-factory-0-unusable"), { textSize: 12, color: "ansi1", bold: true, text: "can't be used" });
   assert.deepEqual(look("space-factory-1-word"), { textSize: 12, color: "accent", bold: true, text: "in use" });
   assert.deepEqual(look("space-factory-0-problem-0"), { textSize: 11, color: "ansi1", bold: false, text: "- factory.yaml: isn't YAML" });
@@ -752,7 +816,7 @@ const NOTHING = "Nothing was changed.";
 const DOCS = ["docs", "hive's", "Use"];
 const SMALL = ["small", "the space's", "Use"];
 /** ACME with three factories that can be used, of which the one called `used` is in use. */
-const using = (used: string) => says({ space: { ...ACME.space, factories: [["default", "hive"], ["docs", "hive"], ["small", "space"]].map(([name, whose]) => ({ name, whose, used: name === used })) } });
+const using = (used: string) => says({ space: { ...ACME.space, factories: [["default", "hive"], ["docs", "hive"], ["small", "space"]].map(([name, whose]) => ({ name, whose, folder: `/${whose}/factories/${name}`, used: name === used })) } });
 /** What space-set.ts prints of a change to `factory`. */
 const change = (factory: string, written = false) => says({ space: "acme", folder: "/spaces/acme", written, hiveYaml: { removed: ["factory: default"], added: [`factory: ${factory}`] }, links: { made: [], removed: [] }, untouched: [] });
 const LINES = ["- factory: default", "+ factory: hive:docs"];

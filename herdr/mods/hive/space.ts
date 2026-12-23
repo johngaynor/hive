@@ -1,7 +1,7 @@
-// Prints the hive space that you are in, as JSON, for the tile Space of V3's
+// Prints the hive space that you are in, as JSON, for the tiles Space and Factory of V3's
 // view Settings to draw: its name, its folder, its label in Linear, whether it has a CLAUDE.md, the factory
 // that its cards go through, why no card of it starts, each factory that it can
-// name, each link in its repos/, with the repo's main folder, its Linear team,
+// name, with its folder and its graph, each link in its repos/, with the repo's main folder, its Linear team,
 // whether a watch runs for it and its label, or why it can't be used, and the
 // designs that it names, with when each was saved. It is null when you are in none,
 // and why in its place when hive can't tell which one it is. A link in repos/ whose
@@ -37,8 +37,8 @@ export interface ShownSpace {
   uses?: string;
   /** Why no card of it starts, when one doesn't. */
   problem?: string;
-  /** Its own factories, then hive's, each with what is wrong with it when it can't be used. */
-  factories: Pick<FactoryListing, "name" | "whose" | "used" | "problems">[];
+  /** Its own factories, then hive's, each with its graph, or with what is wrong with it when it can't be used. */
+  factories: Pick<FactoryListing, "name" | "whose" | "folder" | "called" | "used" | "graph" | "problems">[];
   /** Each link in its repos/, in order, also one that can't be used, but for one whose name starts with a dot and that leads to no repo. */
   repos: ShownRepo[];
   /** Why its repos/ can't be read, when it can't. `repos` is then empty. */
@@ -93,7 +93,7 @@ function shownOf({ name, folder, claudeMd, uses, problem, factories }: SpaceList
     claudeMd,
     ...(uses === undefined ? {} : { uses: uses.called }),
     ...(problem === undefined ? {} : { problem }),
-    factories: factories.map(({ name, whose, used, problems }) => ({ name, whose, used, ...(problems === undefined ? {} : { problems }) })),
+    factories: factories.map(({ name, whose, folder, called, used, graph, problems }) => ({ name, whose, folder, called, used, ...(graph === undefined ? {} : { graph }), ...(problems === undefined ? {} : { problems }) })),
     ...reposOf(folder),
     ...shownDesigns(folder),
   };

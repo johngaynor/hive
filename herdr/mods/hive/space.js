@@ -4,12 +4,13 @@
 // factory that its cards go through, or in red why none starts, and then each
 // factory that the space can name, its own first and then hive's, with whose it
 // is, a mark on the one in use, and what is wrong with one that can't be used. One
-// that isn't in use and can be has a button Use. A click on the row itself does
-// nothing: the Factories tab is what draws the factories. Repos has
+// that isn't in use and can be has a button Use. A click on the row itself has the
+// tile Factory, which factory-tile.js draws, draw that factory, and the row of the
+// one that it draws is lit. Repos has
 // each link in the space's repos/: its name, its label in Linear when the space has
 // several repos, its Linear team, whether a watch runs for it, and its main folder,
 // or in red why it can't be used, with a button Remove. The row itself takes no
-// click either. space.ts leaves out a link whose name starts with a dot when it
+// click. space.ts leaves out a link whose name starts with a dot when it
 // leads to no repo. Under them is a box for a repo's main folder, and a button Add.
 // Designs has a box for each kind of design, with the link on claude.ai that the
 // space names for it, and a button Set, and says when its files were saved from
@@ -21,7 +22,8 @@
 // view of V3 or Vibe shows, though Herdr may draw the tile then. space.ts is given
 // the name of the space of the repo you are in, which the Factories tab puts first,
 // and the folder of the Herdr space, which it goes by when there is no such name. This works out nothing about spaces. It only
-// says which one to read, and draws what that says.
+// says which one to read, and draws what that says. space-read.js has which one that
+// is, and shares what was read, and which factory was clicked, with the tile Factory.
 //
 // Add has repo.ts say what adding the repo would change, and shows that under the
 // box: a look, with Apply, which has repo.ts make that change, and Cancel. Remove
@@ -47,12 +49,11 @@
 // view Overview, so a click on one here has V3 show that too.
 import { div } from "gpui-kit";
 import { Input, InputState, h_flex, v_flex } from "gpui-base";
-import { appHome, checking, exec, spaces, window } from "herdr";
-import { here as chatHere } from "./chat.js";
+import { appHome, checking, exec, window } from "herdr";
 import { panel } from "./dashboard.js";
 import { BLINK_MS, button } from "./dropdown.js";
-import { ChatStarter, changeButton, current, fixButton, newSpaceButton } from "./factories.js";
-import { seen } from "./seen.js";
+import { ChatStarter, changeButton, fixButton, newSpaceButton } from "./factories.js";
+import { ELSEWHERE, LOOKING, NO_SPACE, click, clicked, clickedIn, factoryDrawn, knownHere, tellSpaceRead, unreadLine, where } from "./space-read.js";
 import { tag } from "./switch.js";
 import { asks, pickV3View, v3Shows } from "./v3-view.js";
 import { ONE_UNREAD, spaceWatch } from "./watching.js";
@@ -64,10 +65,8 @@ const ID = "space";
 const READ_MS = 5000;
 const HAS_CLAUDE_MD = "Has a CLAUDE.md, which each step of its cards is given";
 const NO_CLAUDE_MD = "Has no CLAUDE.md";
-const NO_SPACE = "This folder is in no hive space.";
 const NO_REPOS = "No repos.";
 const NO_TEAM = "no team";
-const ELSEWHERE = "it is on another computer";
 const NEEDS_LABEL = "Each Linear issue then needs the label of its repo to start from Todo:";
 const ONLY_LINK = "Only the link goes, never the repo itself. Its cards under way go on.";
 const NO_REPO_LEFT = "No card of the space starts until it has a repo again.";
@@ -85,9 +84,10 @@ const KINDS = ["system", "prototypes"];
 const SET_MS = 120_000;
 /** How changing the space stands at first: no look open, no script that runs, for no row of a repo, a factory or a design, whose square is `faint` for half of each blink, and no repo, no factory and no design changed yet. */
 const AT_REST = { look: null, busy: null, at: null, factory: null, design: null, faint: false, changed: false, used: null, designs: {} };
-// A factory's, a repo's or a design's row, as the design system's CardRow has one that doesn't open: `row-height` high
-// at least, with `radius-control` corners and `space-2_5` between its parts. Its name is `ui` in `fg-2`, its words
-// `ui-sm-semibold` and the lines under it `ui-xs`, and a design's state `ui-sm` in `fg-3`.
+// A factory's, a repo's or a design's row, as the design system's CardRow has one: `row-height` high at least, with
+// `radius-control` corners and `space-2_5` between its parts. A factory's opens, so its name is `ui` in `fg-1`. The
+// others don't, so theirs is in `fg-2`. The words are `ui-sm-semibold` and the lines under it `ui-xs`, and a design's
+// state `ui-sm` in `fg-3`.
 const ROW_HEIGHT = 36;
 const RADIUS_CONTROL = 6;
 const ROW_GAP = 10;
@@ -100,7 +100,8 @@ const KIND_WIDTH = 80;
 const UNDER_NAME = 20;
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
-const HIVES = [{ name: "default", whose: "hive", used: true }, { name: "docs", whose: "hive", used: false }];
+const factory = (name, whose, more = {}) => ({ name, whose, folder: `/Users/you/${whose}/factories/${name}`, used: false, ...more });
+const HIVES = [factory("default", "hive", { used: true }), factory("docs", "hive")];
 const [ON, OFF, UNKNOWN] = ONE_UNREAD;
 const ONE_REPO = [{ name: "api", main: "/Users/you/code/api", team: "LAB", watch: ON }];
 const REPOS = [
@@ -111,7 +112,7 @@ const REPOS = [
 const BROKEN_LINKS = [...ONE_REPO, { name: "gone", problem: "It leads to /Users/you/code/gone, which isn't there" }, { name: "old", main: "/Users/you/code/old", problem: "fatal: not a git repository (or any of the parent directories): .git" }];
 const LINK = "https://claude.ai/code/artifact/00000000-0000-4000-8000-000000000000";
 const API = {
-  name: "api", folder: "/Users/you/.hive/spaces/api", label: "Space/api", claudeMd: true, uses: "hive's factory default", factories: [{ name: "small", whose: "space", used: false }, ...HIVES], repos: REPOS,
+  name: "api", folder: "/Users/you/.hive/spaces/api", label: "Space/api", claudeMd: true, uses: "hive's factory default", factories: [factory("small", "space"), ...HIVES], repos: REPOS,
   designs: [{ kind: "system", link: `${LINK}?with=${"a-long-end-".repeat(8)}`, saved: "2026-12-19 16:46 UTC" }, { kind: "prototypes", link: LINK }],
 };
 const UNNAMED = { ...API, designs: [{ kind: "system" }, { kind: "prototypes" }] };
@@ -120,7 +121,7 @@ const BROKEN = {
   repos: BROKEN_LINKS,
   name: "web", folder: "/Users/you/.hive/spaces/web", label: "Space/web", claudeMd: false,
   problem: "/Users/you/.hive/spaces/web/hive.yaml names the factory nosuch, which neither the space nor hive has",
-  factories: [{ name: "small", whose: "space", used: false, problems: ["factory.yaml: name: isn't a string", "steps.build: names the agent nosuch, which isn't there"] }, ...HIVES.map((each) => ({ ...each, used: false }))],
+  factories: [factory("small", "space", { problems: ["factory.yaml: name: isn't a string", "steps.build: names the agent nosuch, which isn't there"] }), ...HIVES.map((each) => ({ ...each, used: false }))],
   designsProblem: "/Users/you/.hive/spaces/web/hive.yaml can't be used:\n- hive doesn't know the design logo, only system and prototypes\nPut it right there. hive reads it again each time.",
 };
 const UNREAD = "hive can't read your spaces: EACCES: permission denied, scandir '/Users/you/.hive/spaces'";
@@ -225,18 +226,6 @@ function saidOf({ space, folder, link, factory, design, to }, applies) {
 /** Whether a script runs that keeps every button of a change from taking a click: any but one that only looks at a factory or a design. */
 const waitsFor = ({ busy, factory, design }) => busy === "apply" || (busy === "look" && factory === null && design === null);
 
-/** The id of the Herdr space you are in, and what space.ts is to be given there, as `ask`. That is null when it can't be asked, with why as `problem`, or with none when main.js hasn't looked at this Herdr space yet. */
-function where() {
-  const id = spaces().find((space) => space.active)?.id ?? null;
-  const { folder, away } = chatHere();
-  if (away) return { id, ask: null, problem: ELSEWHERE };
-  const { space = null, cards, problem } = seen();
-  if (cards === undefined || space !== id) return { id, ask: null };
-  const name = current();
-  if (name === null && problem) return { id, ask: null, problem };
-  return { id, ask: [name ?? "", folder ?? ""] };
-}
-
 export class SpaceView {
   /** What the last read that worked said, as `space`, why the last one failed, as `problem`, if it did, and the id of the Herdr space that both are of, as `of`. */
   known = {};
@@ -279,6 +268,8 @@ export class SpaceView {
       this.linkBoxes.system.set_value(LINK); // So that the samples have a box with a link and an empty one.
       return;
     }
+    tellSpaceRead(null); // Herdr keeps both from its last run.
+    click(null);
     for (const box of Object.values(this.linkBoxes)) box.on("change", (_event, cx) => cx.notify()); // Whether Set takes a click goes by its text.
     cx.timer.every(READ_MS, (cx) => {
       this.note();
@@ -465,26 +456,39 @@ export class SpaceView {
         this.fill(space?.designs, other || this.known.of !== id);
       }
       this.known = problem === undefined ? { of: id, space } : { ...(this.known.of === id ? this.known : {}), of: id, problem };
+      tellSpaceRead(this.known);
+      if (problem === undefined && clickedIn(this.known, clicked()) === null) click(null); // It is gone, so it isn't drawn again unasked.
       if (JSON.stringify(this.known) !== before) cx.notify(); // A redraw draws the whole window again.
     });
   }
 
   draw(t, cx) {
     this.note(); // It is also drawn while it doesn't show.
-    const { id, ask, problem } = where();
-    if (this.due || JSON.stringify([id, ask]) !== this.read) this.look(cx);
-    const known = this.known.of === id ? this.known : {};
-    return page(t, ID, problem === undefined ? known : { ...known, problem }, this.chat(), this.editing(this.edit));
+    const at = where();
+    if (this.due || JSON.stringify([at.id, at.ask]) !== this.read) this.look(cx);
+    const known = knownHere(this.known, at);
+    return page(t, ID, known, this.chat(), this.editing(this.edit), { at: clicked(), draws: (folder, cx) => this.draws(known, folder, cx) });
+  }
+
+  /** Has the tile Factory draw the factory in `folder`, of the space that is `known`. */
+  draws({ of, space }, folder, cx) {
+    click({ of, space: space.name, folder });
+    cx.notify();
   }
 }
 
-/** All that is under the tile's title, as high as the tile has room for, which scrolls when the sections are higher. `space` is the space as space.ts prints it, null when you are in none, or undefined before it was read, `problem` why the last read failed, if it did, `chat` what the buttons that start one need, as factories.js has it, and `edit` what changing the space needs, as SpaceView's `editing` gives it. */
-function page(t, id, { space, problem }, chat, edit) {
+/** No factory clicked, and nothing that a click on one does, as the samples have it. */
+const UNCLICKED = { at: null, draws: () => {} };
+
+/** All that is under the tile's title, as high as the tile has room for, which scrolls when the sections are higher. `space` is the space as space.ts prints it, null when you are in none, or undefined before it was read, `problem` why the last read failed, if it did, `chat` what the buttons that start one need, as factories.js has it, `edit` what changing the space needs, as SpaceView's `editing` gives it, `at` the factory that was clicked, as space-read.js has it, and `draws` what a click on one calls with its folder. */
+function page(t, id, known, chat, edit, { at, draws } = UNCLICKED) {
+  const { space, problem } = known;
+  const factories = { shows: factoryDrawn(known, at)?.folder ?? null, draws };
   return v_flex().id(id).w_full().flex_1().min_h(0).overflow_y_scrollbar().gap(12).text_size(12).text_color(t.muted)
-    .when(problem !== undefined, (el) => el.child(div().id(`${id}-unread`).text_color(t.ansi1).child(`Couldn't read the space: ${problem}`)))
-    .children(space === undefined ? (problem === undefined ? [div().child("Looking…")] : [])
+    .when(problem !== undefined, (el) => el.child(div().id(`${id}-unread`).text_color(t.ansi1).child(unreadLine(problem))))
+    .children(space === undefined ? (problem === undefined ? [div().child(LOOKING)] : [])
       : space === null ? [div().child(NO_SPACE), h_flex().w_full().child(newSpaceButton(t, id, chat))]
-      : [spaceSection(t, id, space, chat), factorySection(t, id, space, edit), reposSection(t, id, space, edit), designsSection(t, id, space, edit)])
+      : [spaceSection(t, id, space, chat), factorySection(t, id, space, edit, factories), reposSection(t, id, space, edit), designsSection(t, id, space, edit)])
     .when(chat.problem !== null, (el) => el.child(div().id(`${id}-chat-problem`).text_color(t.ansi1).child(chat.problem)));
 }
 
@@ -505,14 +509,14 @@ function spaceSection(t, id, { name, folder, label, claudeMd, problem }, chat) {
 /** A factory as hive.yaml names it, with whose it is, so that one of hive's that the space has its own of by that name can be used too. */
 const named = ({ whose, name }) => `${whose}:${name}`;
 
-/** The factory in use or why there is none, the rows of the factories, and the look at one of them, under its row, or under them all when that row is gone meanwhile, so that why it couldn't be used can still be read. */
-function factorySection(t, id, { uses, problem, factories }, edit) {
+/** The factory in use or why there is none, the rows of the factories, and the look at one of them, under its row, or under them all when that row is gone meanwhile, so that why it couldn't be used can still be read. `shows` is the folder of the factory that the tile Factory draws, or null, and `draws` what a click on a row calls. */
+function factorySection(t, id, { uses, problem, factories }, edit, { shows, draws }) {
   const { look } = edit;
   const lost = look?.factory !== undefined && !factories.some((each) => named(each) === look.factory);
   return panel(t, `${id}-factories`)
     .child(title("Factory"))
     .child(problem === undefined ? div().id(`${id}-uses`).text_color(t.foreground).child(uses) : div().id(`${id}-problem`).text_color(t.ansi1).child(problem))
-    .child(v_flex().w_full().gap(2).children(factories.map((each, i) => row(t, `${id}-factory-${i}`, each, `${id}-look`, edit))))
+    .child(v_flex().w_full().gap(2).children(factories.map((each, i) => row(t, `${id}-factory-${i}`, each, `${id}-look`, edit, each.folder === shows, draws))))
     .when(lost, (el) => el.child(lookPart(t, `${id}-look`, edit)));
 }
 
@@ -595,23 +599,27 @@ function repoRow(t, id, { name, main, label, team, teamProblem, watch, problem }
     .children(red.map((line, i) => div().id(`${id}-problem-${i}`).text_size(11).text_color(t.ansi1).child(line)));
 }
 
-/** A factory: a mark when it is the one in use, its name, whose it is, at its end Use when it isn't in use and can be, and under it what is wrong with it when it can't be used, the line after it was set, and the look at it, with the id `lookId`. It takes no click but on Use, which takes none while the buttons wait. */
-function row(t, id, each, lookId, edit) {
-  const { name, whose, used, problems } = each;
+/** A factory: a mark when it is the one in use, its name, whose it is, at its end Use when it isn't in use and can be, and under it what is wrong with it when it can't be used, the line after it was set, and the look at it, with the id `lookId`. It is `lit` while the tile Factory draws it, and a click on it calls `draws` with its folder, but not one on Use, which takes none while the buttons wait, or on the look. */
+function row(t, id, each, lookId, edit, lit, draws) {
+  const { name, whose, used, problems, folder } = each;
   const { waits, use } = edit;
   const value = named(each);
+  // Each box keeps a click from the row, also one on a dimmed button.
+  const apart = (of, part) => div().id(`${id}-${of}-box`).on_click((_event, cx) => cx.stop_propagation()).child(part);
   const under = [
     ...(edit.used === value ? [div().id(`${id}-set`).child(FACTORY_SET)] : []),
-    ...lookUnder(t, lookId, "factory", value, edit),
+    ...lookUnder(t, lookId, "factory", value, edit).map((look) => apart("look", look)),
   ];
-  return v_flex().id(id).w_full().min_h(ROW_HEIGHT).px(8).py(4).gap(2).justify_center().rounded(RADIUS_CONTROL)
+  return v_flex().id(id).w_full().min_h(ROW_HEIGHT).px(8).py(4).gap(2).justify_center().rounded(RADIUS_CONTROL).cursor_pointer()
+    .when(lit, (el) => el.bg(t.selected)).when(!lit, (el) => el.hover((s) => s.bg(t.hover)))
+    .tooltip("Draw it").on_click((_event, cx) => draws(folder, cx))
     .child(h_flex().w_full().flex_wrap().gap(ROW_GAP).items_center()
       .child(div().id(`${id}-mark`).flex_none().w(10).text_color(t.accent).when(used, (el) => el.child("●")))
-      .child(div().id(`${id}-name`).min_w(0).truncate().text_size(13).text_color(t.muted).child(name))
+      .child(div().id(`${id}-name`).min_w(0).truncate().text_size(13).text_color(t.foreground).child(name))
       .child(tag(t, `${id}-whose`, whose === "hive" ? "hive's" : "the space's"))
       .when(used, (el) => el.child(div().id(`${id}-word`).flex_none().text_size(12).font_semibold().text_color(t.accent).child("in use")))
       .when(problems !== undefined, (el) => el.child(div().id(`${id}-unusable`).flex_none().text_size(12).font_semibold().text_color(t.ansi1).child("can't be used")))
-      .when(!used && problems === undefined, (el) => el.child(div().flex_1()).child(button(t, `${id}-use`, "Use", { busy: false }, waits ? undefined : (cx) => use(value, cx)))))
+      .when(!used && problems === undefined, (el) => el.child(div().flex_1()).child(apart("use", button(t, `${id}-use`, "Use", { busy: false }, waits ? undefined : (cx) => use(value, cx))).flex_none())))
     .children((problems ?? []).map((problem, i) => div().id(`${id}-problem-${i}`).pl(UNDER_NAME).text_size(11).text_color(t.ansi1).child(`- ${problem}`)))
     .children(under.map((part) => div().w_full().pl(UNDER_NAME).pb(4).child(part)));
 }

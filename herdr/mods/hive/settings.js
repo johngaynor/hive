@@ -1,5 +1,5 @@
 // The settings, which are the view Settings of the layout hive-v3, beside its tile Space,
-// which settings-space-tile.js draws. They are three columns of tiles: Linear over
+// which settings-space-tile.js draws, and over its tile Factory, of factory-tile.js. They are three columns of tiles: Linear over
 // Bottom bar, then Claude, then Notifications, each with its section. The gear of
 // Vibe's row of tabs comes here. The layout is switched by the buttons of the head row.
 //

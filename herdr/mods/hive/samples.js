@@ -14,6 +14,7 @@ import { samples as cardTimelineTileSamples } from "./card-timeline-tile.js";
 import { samples as chatSamples } from "./chat.js";
 import { samples as dashboardSamples } from "./dashboard.js";
 import { samples as factoriesSamples } from "./factories.js";
+import { samples as factoryTileSamples } from "./factory-tile.js";
 import { samples as fleetTileSamples } from "./fleet-tile.js";
 import { samples as flowTileSamples } from "./flow-tile.js";
 import { movingSamples as sceneMovingSamples, samples as sceneSamples } from "./hive-scene.js";
@@ -80,6 +81,7 @@ export const GROUPS = {
   bar: barSamples,
   settings: (t, { settings }) => settings.samples(t),
   "settings-space": settingsSpaceTileSamples,
+  "factory-tile": factoryTileSamples,
 };
 
 /** The samples of the group that checked.js names, or of all of them when it names none. */
