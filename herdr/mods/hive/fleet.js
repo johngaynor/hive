@@ -11,7 +11,7 @@ const NONE = "–";
 /** The word for each state of a machine. */
 const WORDS = { busy: "Running", idle: "Idle", unreachable: "Lost", off: "Off" };
 
-/** The filters of the list, by key: the word for each, and which rows of tests.js it keeps. One that is switched off is only in All and in Yours or Rented. */
+/** The filters of the list, by key: the word for each, and which rows of tests.js it keeps. One whose state is `off`, which is switched off and has no run, is only in All and in Yours or Rented. */
 export const FILTERS = {
   all: { word: "All", keeps: () => true },
   running: { word: "Running", keeps: ({ state }) => state === "busy" },
@@ -30,10 +30,10 @@ const priceOf = (price) => ((String(price).split(".")[1] ?? "").length > 2 ? `$$
 /**
  * The figures and the sections, from `rows` as tests.js shares the machines, this
  * computer first. `own` is the name that the user gave it, or null. A machine
- * is rented when its row has `rented`. One that is switched off counts among the
- * machines only. `filters` has how many machines each of FILTERS keeps. The sections
- * have only the rows that `filter`, a key of FILTERS, keeps, and one with none isn't
- * there.
+ * is rented when its row has `rented`. In `counts`, one whose state is `off` is among
+ * `machines`, and `rented` when it is one, but not `running`, `idle` or `trouble`.
+ * `filters` has how many machines each of FILTERS keeps. The sections have only the
+ * rows that `filter`, a key of FILTERS, keeps, and one with none isn't there.
  *
  * @typedef {{ name: string, full: string, state: string, word: string, runs: string, shard: string, tip: string, up: string, price: string }} FleetRow
  * @param {any[]} rows

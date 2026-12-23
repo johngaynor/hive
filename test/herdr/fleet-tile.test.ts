@@ -157,7 +157,9 @@ test("the Fleet tile has four filters at the left and two at the right, each wit
   const { draw, pick } = await fleet(t, says(ROWS, { name: OWN }));
   const before = draw().ids;
   const row = before.get("fleet-filters");
-  assert.deepEqual(row.kids.map((kid: any) => drawn(kid).texts.map(({ text }) => text).join(" ")), ["All 9", "Running 3", "Idle 1", "In trouble 2", "", "Yours 5", "Rented 4"], "with free room between the two groups");
+  assert.deepEqual(row.kids.map((kid: any) => drawn(kid).texts.map(({ text }) => text).join(" ")), ["All 9", "Running 3", "Idle 1", "In trouble 2", "", "Yours 5", "Rented 4"]);
+  assert.deepEqual(row.kids.map((kid: any) => kid.grows === true), [false, false, false, false, true, false, false], "all the free room is between the two groups");
+  assert.deepEqual(row.kids.map((kid: any) => drawn(kid.kids[0]).ids.get("diamond")?.color), [undefined, undefined, undefined, "ansi1", undefined, undefined, undefined], "only In trouble has a light, before its word");
   for (const [filter, sections, machines] of PICKS) {
     pick(filter);
     const now = draw();
@@ -167,11 +169,15 @@ test("the Fleet tile has four filters at the left and two at the right, each wit
   }
 });
 
-test("a filter of the Fleet tile that keeps no machine says 0, and leaves the list empty", async (t) => {
+test("a filter of the Fleet tile that keeps no machine says 0, picked or not, has no light, and leaves the list empty", async (t) => {
   const { draw, pick } = await fleet(t, says([row("this Mac", "idle")]));
+  const filters = () => drawn(draw().ids.get("fleet-filters"));
+  const says0 = () => assert.deepEqual(filters().texts.map(({ text }) => text), ["All", "1", "Running", "0", "Idle", "1", "In trouble", "0", "Yours", "1", "Rented", "0"]);
+  says0();
   pick("In trouble");
+  says0();
+  assert.ok(!filters().ids.has("diamond"), "nothing is in trouble");
   const now = draw();
-  assert.deepEqual(drawn(now.ids.get("tab-In trouble")).texts.map(({ text }) => text), ["In trouble", "0"]);
   assert.deepEqual([lit(now), drawn(now.ids.get("fleet-list")).texts], [["In trouble"], []]);
 });
 
@@ -246,6 +252,7 @@ const LATER: [what: string, rows: object[], ms: number, view: string, visible: b
   ["too little for a time to change", ROWS, 2000, "compute", true, 0],
   ["a minute, with Overview showing", ROWS, MINUTE, "overview", true, 0],
   ["a minute, with the window out of sight", ROWS, MINUTE, "compute", false, 0],
+  ["a minute, with a filter that keeps a machine whose time changed", IDLE, MINUTE, "compute", true, 1, "Idle"],
   ["a minute, with a filter that leaves out the machines whose times changed", ROWS, MINUTE, "compute", true, 0, "In trouble"],
 ];
 for (const [what, rows, ms, view, visible, again, filter] of LATER) {

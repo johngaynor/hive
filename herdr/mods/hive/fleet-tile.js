@@ -74,7 +74,9 @@ const timesOf = ({ sections }) => JSON.stringify(sections.map(({ rows }) => rows
 
 /** The tile, for how the dispatcher stands, as `standing` of tests.js has it, and what fleetOf gives for the filter `shows`. A click on a filter gives it to `pick`. */
 function tile(t, stands, { counts, filters, sections }, shows, pick) {
-  const pills = (keys) => keys.map((key) => pill(t, FILTERS[key].word, key === shows, filters[key], (cx) => pick(key, cx), true));
+  // In trouble has the light of a machine that is lost, while there is one.
+  const lightOf = (key) => (key === "trouble" && filters.trouble > 0 ? light(t, { state: "unreachable" }) : null);
+  const pills = (keys) => keys.map((key) => pill(t, FILTERS[key].word, key === shows, filters[key], (cx) => pick(key, cx), { zero: true, light: lightOf(key) }));
   const box = frame(t).gap(8);
   const title = div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child("Fleet");
   if (stands === null) return box.child(title).child("Looking…");
