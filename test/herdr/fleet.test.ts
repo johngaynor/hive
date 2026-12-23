@@ -2,7 +2,7 @@
 // What the tile Fleet of the layout hive-v3 shows, worked out from the rows of tests.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fleetOf } from "../../herdr/mods/hive/fleet.js";
+import { fleetOf, pickedOf } from "../../herdr/mods/hive/fleet.js";
 
 const NOW = 1_000_000_000_000;
 const MINUTE = 60_000;
@@ -75,6 +75,34 @@ test("Fleet has no section under any filter and counts nothing with no machine a
       sections: [],
     }, filter);
   }
+});
+
+const tests = (ended: number, all: number | null) => ({ tests: { ended, failed: 0, all } });
+const up = (cost: number) => ({ rented: { price: 0.17, since: NOW - 52 * MINUTE, cost } });
+/** Each row is a machine, and what the pane says of it once it is picked: the word for its state, and its lines. */
+const PICKED: [what: string, machine: ReturnType<typeof row>, word: string, lines: [label: string, text: string][]][] = [
+  ["one of yours that runs", busy("mini", tests(41, 96)), "Running", [["Running", "a-card · build · 41 of 96 tests"], ["Kind", "yours"]]],
+  ["one whose run has just begun", busy("mini", tests(0, 96)), "Running", [["Running", "a-card · build · 0 of 96 tests"], ["Kind", "yours"]]],
+  ["one whose run has a number of tests that isn't known", busy("mini", tests(87, null)), "Running", [["Running", "a-card · build · 87 tests so far"], ["Kind", "yours"]]],
+  ["one whose run has ended one test of a number that isn't known", busy("mini", tests(1, null)), "Running", [["Running", "a-card · build · 1 test so far"], ["Kind", "yours"]]],
+  ["one whose run has ended none of a number that isn't known", busy("mini", tests(0, null)), "Running", [["Running", "a-card · build"], ["Kind", "yours"]]],
+  ["one whose run has no count", busy("mini", { tests: null }), "Running", [["Running", "a-card · build"], ["Kind", "yours"]]],
+  ["one of yours that is idle", row("mini", "idle", { tests: null }), "Idle", [["Kind", "yours"]]],
+  ["one of yours that is lost with a run", lost("mini", tests(41, 96)), "Lost", [["Kind", "yours"]]],
+  ["one of yours that is off", row("mini", "off", { tests: null }), "Off", [["Kind", "yours"]]],
+  ["a rented one that runs", busy("rent-1", { ...tests(41, 96), ...up(0.15) }), "Running", [["Running", "a-card · build · 41 of 96 tests"], ["Kind", "rented"], ["Up", "52m · $0.15 so far at $0.17 an hour"]]],
+  ["a rented one that is lost", lost("rent-1", rented(0.17, null)), "Lost", [["Kind", "rented"], ["Up", "$0.17 an hour"]]],
+  ["a rented one that is connected but can't run the tests", lost("rent-1", up(0.1)), "Lost", [["Kind", "rented"], ["Up", "52m · $0.10 so far at $0.17 an hour"]]],
+];
+for (const [what, machine, word, lines] of PICKED) {
+  test(`picked in Fleet, ${what} has the lines ${lines.map((line) => line.join(" ")).join(", ")}`, () => {
+    const full = `you@john-${machine.name}`;
+    assert.deepEqual(pickedOf([row("john-ms", "idle"), { ...machine, name: full }], full, "john-ms", NOW), { name: machine.name, full, state: machine.state, word, isRented: "rented" in machine, lines });
+  });
+}
+
+test("Fleet has no picked machine with none picked, and once the one that was is gone", () => {
+  for (const picked of [null, "mini"]) assert.equal(pickedOf([MAC], picked, null, NOW), null);
 });
 
 /** Each row is the name that the user gave this Mac, or null for none, and the names in the two sections. */

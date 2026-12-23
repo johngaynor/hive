@@ -56,7 +56,7 @@ export class UnreadableAnswer extends HiveError {}
 export const isProfileName = (name: string) => /^[^\s\p{Cc}]+$/u.test(name);
 
 /** The profile that the user set, as the file has it now, or null when there is no file or what it has can't be the name of one. It throws an UnreadableProfile when the file can't be read, since the other sign-in isn't the one that the user chose. */
-function profileSet(): string | null {
+export function profileSet(): string | null {
   const file = dispatcherFile("aws-profile");
   let text: string | null;
   try {

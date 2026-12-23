@@ -101,7 +101,7 @@ function withPrice(time: UpTime, price: number | null | undefined): UpTime {
 }
 
 /** The stretch of the time at the price that it has, up to when the worker was last heard from, or none when it has no price or no length. */
-function stretchOf(time: UpTime): Stretch[] {
+export function stretchOf(time: UpTime): Stretch[] {
   const { name, from, heard, price, runs = 0, level } = time;
   if (price === null || from === null || heard <= from) return [];
   return [{ name, from: new Date(from).toISOString(), to: new Date(heard).toISOString(), price, cost: costOf({ ...time, before: 0 }), busy: busyOf(time) / 1000, runs, level }];

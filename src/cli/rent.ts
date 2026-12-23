@@ -2,7 +2,7 @@
 
 import { giveBack, rentMachines, rentedText } from "../runner/instances.ts";
 import { levelText, rentedByHand, setLevel } from "../runner/level.ts";
-import { setProfile } from "../runner/profile.ts";
+import { profileText, removeProfile, setProfile } from "../runner/profile.ts";
 import { usageText } from "../runner/rent-usage.ts";
 import { say } from "./out.ts";
 
@@ -34,9 +34,10 @@ export async function rentLevel(level?: string, time?: string): Promise<void> {
   say(level === undefined ? await levelText() : await setLevel(level, time));
 }
 
-/** hive rent profile: has hive ask AWS with the profile called `name` from now on, once AWS has answered with it. */
-export async function rentProfile(name: string): Promise<void> {
-  say(await setProfile(name));
+/** hive rent profile: has hive ask AWS with the profile called `name` from now on, once AWS has answered with it, or with this computer's own sign-in for --none. With no `name` it says with which of them hive asks. */
+export async function rentProfile(name?: string): Promise<void> {
+  if (name === undefined) say(profileText());
+  else say(name === "--none" ? removeProfile() : await setProfile(name));
 }
 
 /** hive rent usage: says how much of their time the rented machines had a run, and what the time with none cost. */
