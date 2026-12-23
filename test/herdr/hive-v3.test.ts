@@ -298,21 +298,30 @@ test("Compute shows again after a visit to Vibe, though Herdr loads the layout w
   assert.deepEqual(world.sets, []);
 });
 
-for (const [id, title, view] of [["v3-settings-space", "Space", "Settings"]] as const) {
-  test(`the tile ${title} of ${view} has only its title, in the design's frame, and reads nothing`, async () => {
-    start("hive-v3", "vibe");
-    world.props = byId(world.layout, `${id}-tile`).content.props;
-    const Hive = (await import("../../herdr/mods/hive/main.js")).default;
-    const cx = context();
-    const tile: any = new Hive();
-    tile.init({}, cx);
-    const { texts, ids } = drawn(tile.render(cx));
-    assert.deepEqual(texts, [{ text: title, color: "foreground" }]);
-    const { edge, corner, kids: [head] } = ids.get("tile");
-    assert.deepEqual([edge, corner, head.textSize, head.bold], ["border", 8, 13, true]);
-    assert.deepEqual([world.asked, world.runs, cx.timers], [[], [], []]);
-  });
-}
+test("the tile Space of Settings has its title and under it the sections Space, Factory, Repos and Designs of the space that is picked, in the design's frame, and scrolls by itself", async (t) => {
+  start("hive-v3", "vibe", { spaces: [{ id: "s1", name: "api", folder: "/code/api", active: true, tabs: [] }] });
+  world.kept["hive-seen"] = { space: "s1", label: "Space/acme", cards: [] };
+  const { pickV3View }: any = await import("../../herdr/mods/hive/v3-view.js");
+  t.after(() => pickV3View("overview")); // The mod keeps the choice for as long as it runs, so for the next test too.
+  pickV3View("settings");
+  world.props = byId(world.layout, "v3-settings-space-tile").content.props;
+  const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+  const cx = context();
+  const tile: any = new Hive();
+  tile.init({}, cx);
+  tile.render(cx);
+  assert.deepEqual(world.asked, [["node", ["/home/herdr/mods/hive/space.ts", "acme", "/code/api"]]]);
+  const space = { name: "acme", folder: "/spaces/acme", label: "Space/acme", claudeMd: false, uses: "the space acme's factory small", factories: [{ name: "small", whose: "space", used: true }], repos: [], designs: [{ kind: "system" }, { kind: "prototypes" }] };
+  world.reads.shift()({ code: 0, stdout: JSON.stringify({ space }), stderr: "" });
+  await Promise.all(cx.spawned);
+
+  const { ids } = drawn(tile.render(context()));
+  const { edge, corner, fill, kids: [head, body, ...more] } = ids.get("tile");
+  assert.deepEqual([edge, corner, fill, head.kids, head.color, head.textSize, head.bold, more], ["border", 8, "background", ["Space"], "foreground", 13, true, []]);
+  assert.deepEqual([body.elementId, body.scrollsY, body.grows, body.leastHigh], ["space", true, true, 0], "it is as high as the tile has room for, and not as what it holds");
+  assert.deepEqual(body.kids.map((section: any) => [section.elementId, drawn(section).texts[0]!.text]), [["space-about", "Space"], ["space-factories", "Factory"], ["space-repos", "Repos"], ["space-designs", "Designs"]]);
+  assert.ok(body.kids.every(({ fixed }: any) => fixed), "none is squeezed");
+});
 
 test("the block beside Space in Settings has three columns as wide as each other, Linear over Bottom bar, Claude, and Notifications, each a tile in the design's frame that scrolls by itself, with Linear at most half as high as its column, and no chat", async () => {
   start("hive-v3", "vibe");
