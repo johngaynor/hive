@@ -43,8 +43,37 @@ test("Fleet counts the machines by their state, one that is off among the machin
   assert.deepEqual(fleetOf(rows, null, NOW).counts, { machines: 9, running: 3, idle: 1, trouble: 2, rented: 4, hour: "$1.70" });
 });
 
-test("Fleet has no section and counts nothing with no machine at all", () => {
-  assert.deepEqual(fleetOf([], null, NOW), { counts: { machines: 0, running: 0, idle: 0, trouble: 0, rented: 0, hour: "$0.00" }, sections: [] });
+/** A machine of each state, yours and rented, and some states more than once, so that each filter keeps another number of them. */
+const EACH = [
+  busy("john-ms-m5m"), busy("mini-1"), row("mini-2", "idle"), lost("mini-3"), row("mini-4", "off"), lost("mini-5"),
+  busy("rent-1", rented(0.17)), row("rent-2", "idle", rented(0.17)), lost("rent-3", rented(0.17, null)), row("rent-4", "off", rented(0.17)), lost("rent-5", rented(0.17, null)),
+];
+/** Each row is a filter, how many machines it keeps, and the title and the names of each section that it leaves. */
+const FILTERED: [filter: string, count: number, sections: [title: string, ...names: string[]][]][] = [
+  ["all", 11, [["Yours · 6", "john-ms-m5m", "mini-1", "mini-2", "mini-3", "mini-4", "mini-5"], ["Rented · 5", "rent-1", "rent-2", "rent-3", "rent-4", "rent-5"]]],
+  ["running", 3, [["Yours · 2", "john-ms-m5m", "mini-1"], ["Rented · 1", "rent-1"]]],
+  ["idle", 2, [["Yours · 1", "mini-2"], ["Rented · 1", "rent-2"]]],
+  ["trouble", 4, [["Yours · 2", "mini-3", "mini-5"], ["Rented · 2", "rent-3", "rent-5"]]],
+  ["yours", 6, [["Yours · 6", "john-ms-m5m", "mini-1", "mini-2", "mini-3", "mini-4", "mini-5"]]],
+  ["rented", 5, [["Rented · 5", "rent-1", "rent-2", "rent-3", "rent-4", "rent-5"]]],
+];
+for (const [filter, count, expected] of FILTERED) {
+  test(`Fleet's filter ${filter} keeps ${count} machines, and leaves the counts as they are`, () => {
+    const { counts, filters, sections } = fleetOf(EACH, "john-ms-m5m", NOW, filter);
+    assert.deepEqual(sections.map(({ title, rows }) => [title, ...rows.map(({ name }) => name)]), expected);
+    assert.deepEqual(filters, Object.fromEntries(FILTERED.map(([filter, count]) => [filter, count])));
+    assert.deepEqual(counts, { machines: 11, running: 3, idle: 2, trouble: 4, rented: 5, hour: "$0.85" });
+  });
+}
+
+test("Fleet has no section under any filter and counts nothing with no machine at all", () => {
+  for (const [filter] of FILTERED) {
+    assert.deepEqual(fleetOf([], null, NOW, filter), {
+      counts: { machines: 0, running: 0, idle: 0, trouble: 0, rented: 0, hour: "$0.00" },
+      filters: { all: 0, running: 0, idle: 0, trouble: 0, yours: 0, rented: 0 },
+      sections: [],
+    }, filter);
+  }
 });
 
 /** Each row is the name that the user gave this Mac, or null for none, and the names in the two sections. */

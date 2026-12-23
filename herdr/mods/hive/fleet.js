@@ -1,7 +1,8 @@
 // What the tile Fleet of the layout hive-v3 shows, worked out from how the machines
-// stand: the figures of its head row, and a row for each machine, in a section for
-// the user's own and one for the rented ones. It imports nothing of Herdr's, so that
-// the tests can run it. fleet-tile.js draws what this gives.
+// stand: the figures of its head row, how many machines each filter keeps, and a row
+// for each machine that the picked one keeps, in a section for the user's own and one
+// for the rented ones. It imports nothing of Herdr's, so that the tests can run it.
+// fleet-tile.js draws what this gives.
 import { age, short, shortName } from "./cells.js";
 import { upFor } from "./readings.js";
 
@@ -9,6 +10,16 @@ import { upFor } from "./readings.js";
 const NONE = "–";
 /** The word for each state of a machine. */
 const WORDS = { busy: "Running", idle: "Idle", unreachable: "Lost", off: "Off" };
+
+/** The filters of the list, by key: the word for each, and which rows of tests.js it keeps. One whose state is `off`, which is switched off and has no run, is only in All and in Yours or Rented. */
+export const FILTERS = {
+  all: { word: "All", keeps: () => true },
+  running: { word: "Running", keeps: ({ state }) => state === "busy" },
+  idle: { word: "Idle", keeps: ({ state }) => state === "idle" },
+  trouble: { word: "In trouble", keeps: ({ state }) => state === "unreachable" },
+  yours: { word: "Yours", keeps: ({ rented }) => rented === undefined },
+  rented: { word: "Rented", keeps: ({ rented }) => rented !== undefined },
+};
 
 /** An amount in dollars, to the cent. */
 const dollars = (amount) => `$${amount.toFixed(2)}`;
@@ -19,26 +30,31 @@ const priceOf = (price) => ((String(price).split(".")[1] ?? "").length > 2 ? `$$
 /**
  * The figures and the sections, from `rows` as tests.js shares the machines, this
  * computer first. `own` is the name that the user gave it, or null. A machine
- * is rented when its row has `rented`. One that is switched off counts among the
- * machines only. A section with no machine isn't there.
+ * is rented when its row has `rented`. In `counts`, one whose state is `off` is among
+ * `machines`, and `rented` when it is one, but not `running`, `idle` or `trouble`.
+ * `filters` has how many machines each of FILTERS keeps. The sections have only the
+ * rows that `filter`, a key of FILTERS, keeps, and one with none isn't there.
  *
  * @typedef {{ name: string, full: string, state: string, word: string, runs: string, shard: string, tip: string, up: string, price: string }} FleetRow
  * @param {any[]} rows
  * @param {string | null} own
  * @param {number} now
- * @returns {{ counts: { machines: number, running: number, idle: number, trouble: number, rented: number, hour: string }, sections: { key: string, title: string, note: string, rows: FleetRow[] }[] }}
+ * @param {string} filter
+ * @returns {{ counts: { machines: number, running: number, idle: number, trouble: number, rented: number, hour: string }, filters: Record<string, number>, sections: { key: string, title: string, note: string, rows: FleetRow[] }[] }}
  */
-export function fleetOf(rows, own, now) {
-  const count = (state) => rows.filter((row) => row.state === state).length;
-  const named = rows.map((row, i) => ({ row, name: i === 0 ? (own ?? "Mac") : shortName(row.name, own) }));
-  const yours = named.filter(({ row }) => row.rented === undefined);
-  const rented = named.filter(({ row }) => row.rented !== undefined).sort((a, b) => short(a.row.name).localeCompare(short(b.row.name), "en", { numeric: true }));
+export function fleetOf(rows, own, now, filter = "all") {
+  const filters = Object.fromEntries(Object.entries(FILTERS).map(([key, { keeps }]) => [key, rows.filter(keeps).length]));
+  // Named before any is left out, since this computer is known by being the first.
+  const named = rows.map((row, i) => ({ row, name: i === 0 ? (own ?? "Mac") : shortName(row.name, own) })).filter(({ row }) => FILTERS[filter].keeps(row));
+  const yours = named.filter(({ row }) => FILTERS.yours.keeps(row));
+  const rented = named.filter(({ row }) => FILTERS.rented.keeps(row)).sort((a, b) => short(a.row.name).localeCompare(short(b.row.name), "en", { numeric: true }));
   const section = (key, title, note, its) => (its.length === 0 ? [] : [{ key, title: `${title} · ${its.length}`, note, rows: its.map(({ row, name }) => rowOf(row, name, now)) }]);
   return {
     counts: {
-      machines: rows.length, running: count("busy"), idle: count("idle"), trouble: count("unreachable"),
-      rented: rented.length, hour: dollars(rented.reduce((sum, { row }) => sum + row.rented.price, 0)),
+      machines: filters.all, running: filters.running, idle: filters.idle, trouble: filters.trouble,
+      rented: filters.rented, hour: dollars(rows.reduce((sum, { rented }) => sum + (rented?.price ?? 0), 0)),
     },
+    filters,
     sections: [...section("yours", "Yours", "no cost", yours), ...section("rented", "Rented", "", rented)],
   };
 }
