@@ -38,9 +38,10 @@
 // for the window's own buttons. It reads and applies all that it does in the
 // sidebar, and draws only the row's background. It also reads the limits of the
 // Claude accounts every 2 minutes, as the Usage section does elsewhere, for the
-// settings and the bar. The part `needs` is the tile
-// Needs you there, which needs.js draws, and `ask` is the dialog that a click on one of its rows
-// opens, which ask-dialog.js draws and Herdr shows as it does the settings. The part `test-runs` is the
+// settings, the bar and the head row's counts, which views.js draws. As it starts, it
+// clears the cards and the limits that Herdr kept from its last run. The part `needs` is the tile
+// Needs you there, which needs.js draws, and `ask` and `stands` are the dialogs that a click on one of its rows
+// opens, which ask-dialog.js and stands-dialog.js draw and Herdr shows as it does the settings. The part `test-runs` is the
 // tile Test runs, which runs-tile.js draws, `balance` is the tile Test balance, which
 // balance.js draws and reads for, `mac` is the tile This Mac, which mac-tile.js
 // draws and reads for, and `services-tile` is the tile Services, which
@@ -80,6 +81,7 @@ import { ServicesTile } from "./services-tile.js";
 import { Settings } from "./settings.js";
 import { SpaceView } from "./space.js";
 import { SpaceMenu } from "./space-menu.js";
+import { StandsDialog } from "./stands-dialog.js";
 import { closeIdle } from "./tabs.js";
 import { TestsSection, machines, waiting } from "./tests.js";
 import { LIMITS_MS, UsageReads, tellUsage } from "./usage.js";
@@ -114,6 +116,7 @@ const SECTIONS = {
   bar: (cx) => new BarSection(cx),
   needs: (cx) => new NeedsSection(cx),
   ask: (cx) => new AskDialog(cx),
+  stands: (cx) => new StandsDialog(cx),
   "test-runs": (cx) => new RunsTile(cx),
   balance: (cx) => new BalanceTile(cx),
   mac: (cx) => new MacTile(cx),
@@ -180,10 +183,14 @@ export default class Hive extends View {
     }
     applyLayout(); // Only for what an older hive hid.
     applyBar(); // As the settings chose it, which Herdr kept over a restart.
+    if (this.wordless) {
+      // Herdr keeps both from its last run, when they would pass for the cards and the figures now, as in the head row's counts.
+      tell({});
+      tellUsage(null);
+    }
     cx.timer.every(READ_MS, (cx) => this.look(cx));
     this.look(cx);
     if (!this.wordless) return;
-    tellUsage(null); // Herdr keeps it from its last run, when it would pass for the figures now.
     this.limits = new UsageReads();
     cx.timer.every(LIMITS_MS, (cx) => this.limits.look(cx, isV3(), true));
     this.limits.look(cx, isV3(), true);

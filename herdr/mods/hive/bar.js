@@ -270,13 +270,13 @@ export class BarSection {
   }
 }
 
-/** The machines as tests.js shares them now, with this computer's readings as they were last shared, and how many runs wait. */
+/** The machines as tests.js shares them now, with this computer's readings as they were last shared, and how many runs wait. In hive-v3 that is a dash while the machines aren't known, as before the first read, when the tile Test runs has cleared both. */
 function machinesNow(now) {
   const name = hereName() ?? HERE;
   // While the dispatcher can't say how its machines stand, there is this computer as it last stood. It may have got another name since.
   const rows = machines().length > 0 ? machines() : [here()].filter(Boolean).map((each) => ({ ...each, name }));
   const mine = hereReadings();
-  return machinesOf(rows, { ...readings(), [rows[0]?.name ?? name]: { history: mine?.history ?? [], now: mine?.now ?? null } }, hereName(), waiting(), now);
+  return machinesOf(rows, { ...readings(), [rows[0]?.name ?? name]: { history: mine?.history ?? [], now: mine?.now ?? null } }, hereName(), isV3() && machines().length === 0 ? "–" : waiting(), now);
 }
 
 /**

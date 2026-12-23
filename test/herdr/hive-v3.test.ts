@@ -129,7 +129,7 @@ const BUTTONS = ["view-layout-vibe", "view-layout-v3"];
 const SWITCH = ["v3-view-overview", "v3-view-compute"];
 
 for (const kept of ["vibe", "work"]) {
-  test(`in hive-v3, with ${kept} kept, the head row has the logo, the space selector and the switch, with Overview lit, at the left, and the two layout buttons, with V3 lit, and the gear at the right, and nothing opens a view of Vibe`, async () => {
+  test(`in hive-v3, with ${kept} kept, the head row has the logo, the space selector and the switch, with Overview lit, at the left, the four counts in its middle, and the two layout buttons, with V3 lit, and the gear at the right, and nothing opens a view of Vibe`, async () => {
     start("hive-v3", kept);
     const { ViewsHead, show }: any = await import("../../herdr/mods/hive/views.js");
     const { openSettings }: any = await import("../../herdr/mods/hive/settings.js");
@@ -137,15 +137,16 @@ for (const kept of ["vibe", "work"]) {
     const { applyLayout }: any = await import("../../herdr/mods/hive/layout.js");
     const row = new ViewsHead().draw(THEME);
     const { texts, ids } = drawn(row);
-    assert.deepEqual(texts.map(({ text }) => text), ["Space", "api", "Overview", "Compute", "Vibe", "V3"]);
-    assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["v3-logo", "space-selector", "space-selector-face", "v3-switch", ...SWITCH, ...BUTTONS, "view-settings"]);
+    assert.deepEqual(texts.map(({ text }) => text), ["Space", "api", "Overview", "Compute", "–", "need you", "–", "working", "–", "tests", "–", "weekly", "Vibe", "V3"]);
+    assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["v3-logo", "space-selector", "space-selector-face", "v3-switch", ...SWITCH, "v3-counts", "v3-count-needs", "v3-count-working", "v3-count-tests", "v3-count-weekly", ...BUTTONS, "view-settings"]);
     assert.deepEqual([...SWITCH, ...BUTTONS].filter((id) => ids.get(id).fill === "selected"), ["v3-view-overview", "view-layout-v3"]);
     assert.equal(ids.get("view-settings").click, openSettings);
-    const [logo, selector, toggle, , end] = row.kids;
-    assert.deepEqual([row.kids.length, logo.elementId, selector.elementId, toggle.elementId], [5, "v3-logo", "space-selector", "v3-switch"], "the free room is between the switch and the buttons at the end");
+    const [logo, selector, toggle, , counts, , end] = row.kids;
+    assert.deepEqual([row.kids.length, logo.elementId, selector.elementId, toggle.elementId, counts.elementId], [7, "v3-logo", "space-selector", "v3-switch", "v3-counts"], "the counts, with free room on both sides, are between the switch and the buttons at the end");
     assert.deepEqual([logo, selector, toggle, end].map(({ fixed }) => fixed), [true, true, true, true], "which all stay whole");
     const [picture] = logo.kids;
-    assert.deepEqual([picture.file, picture.wide, picture.high], ["mods/hive/hive.svg", 54, 21]);
+    assert.deepEqual([picture.file, picture.wide, picture.high], ["mods/hive/hive.svg", 72, 28]);
+    assert.equal(row.middled, true, "the word is centred in the height of the row");
     assert.ok(existsSync(path.join(import.meta.dirname, "../../herdr", picture.file)));
     assert.deepEqual([toggle.high, toggle.edge, toggle.fill], [32, "border", "chrome"], "one frame, which fits in the row");
     for (const id of SWITCH) {
@@ -408,9 +409,13 @@ test("the tile Needs you draws the cards that the panel read, in the design's fr
   assert.deepEqual([world.asked, world.runs], [[], []]);
 });
 
-test("the dialog of a card that asks is drawn by the part that a click on its row names", async () => {
-  const asks = { key: "q1", quick: "yes", text: "Should it?", brief: null, command: [] };
-  const card = { id: "LAB-1", title: "Export orders", name: "export", folder: "/code/export", status: "Asking", since: Date.now(), steps: ["plan", "build"], at: 0, model: "", issue: null, asks };
+/** Each row is a card, by what it has that another hasn't, and what the dialog that a click on its row opens has. */
+const OPENED: [what: string, more: object, has: string[]][] = [
+  ["a card that asks", { status: "Asking", at: 0, asks: { key: "q1", quick: "yes", text: "Should it?", brief: null, command: [] } }, ["ask-yes", "ask-question"]],
+  ["a card whose pull request waits for you", { status: "See PR", at: 2, asks: null, text: "ready to merge", link: "https://github.com/acme/api/pull/31" }, ["stands-pr", "stands-text"]],
+];
+for (const [what, more, has] of OPENED) test(`the dialog of ${what} is drawn by the part that a click on its row names`, async () => {
+  const card = { id: "LAB-1", title: "Export orders", name: "export", folder: "/code/export", since: Date.now(), steps: ["plan", "build"], model: "", issue: null, cost: null, ...more };
   start("hive-v3", "vibe");
   world.kept["hive-seen"] = { repo: "/code/api", cards: [card] };
   const Hive = (await import("../../herdr/mods/hive/main.js")).default;
@@ -424,7 +429,7 @@ test("the dialog of a card that asks is drawn by the part that a click on its ro
   };
   part(byId(world.layout, "v3-needs-tile").content.props).get("needs-card-/code/export").click({}, context());
   const ids = part({ ...world.overlays[0].props, overlay: "o1" });
-  assert.ok(ids.has("ask-yes") && ids.has("ask-question"));
+  assert.deepEqual(has.filter((id) => !ids.has(id)), []);
 });
 
 /** An account as limits.ts prints it, with this much of its week used. */

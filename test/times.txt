@@ -85,12 +85,14 @@
 2.9 test/herdr/space-set.test.ts
 5.3 test/herdr/space-tab.test.ts
 3.4 test/herdr/spend.test.ts
+0.1 test/herdr/stands-dialog.test.ts
 1.2 test/herdr/stop.test.ts
 0.2 test/herdr/switches.test.ts
 0.2 test/herdr/tabs.test.ts
 0.1 test/herdr/teams.test.ts
 0.2 test/herdr/tests-section.test.ts
 0.6 test/herdr/used.test.ts
+0.2 test/herdr/v3-counts.test.ts
 0.2 test/herdr/watching.test.ts
 0.2 test/herdr/wifi-reads.test.ts
 0.2 test/herdr/wifi.test.ts
