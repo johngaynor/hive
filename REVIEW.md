@@ -13,3 +13,4 @@ The kinds of fault that recur in hive. The review step reads this file from the 
 - A test that expects an answer leaves room for a machine that stalls for a few seconds: only a case about the limit itself has a short one, and a big table doesn't start all its processes at once. From #595, #596, #672 and #674.
 - A test fails when the behaviour that its name gives is broken: its data tells right from wrong, such as figures that differ and aren't 0, and it checks the result itself. From #655, #673, #675, #678 and #680.
 - What hive checked or showed before it acts, such as where a path leads or whether a run waits, is checked again right before the act when it can change in between, or the doc names the gap. From #638, #666, #671 and #680.
+- A message that hive prints or shows stays true after the change, also one that was there before it: in every state that leads to it, and with the real cause. From #655, #663, #670 and #680.
