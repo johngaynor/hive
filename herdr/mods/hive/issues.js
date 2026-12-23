@@ -20,7 +20,8 @@
 // of them are done where its status would be, and has a rectangle for each of them
 // in place of the steps. A curve behind the cards joins each blocker to what it
 // blocks, and ends there in an open chevron. Its colour and stroke say whether the
-// blocker is being worked on, stuck or not started. Pointing at a card makes its
+// blocker is being worked on, stuck or not started, as a legend under the chart
+// says while there is a line. Pointing at a card makes its
 // lines thicker and fades the others, and shows its title, and the step its card is
 // on, or a parent's status and how far its sub-issues are, and a click opens it in
 // Linear.
@@ -252,7 +253,8 @@ function row(t, { issue, depth, hasCard, noSpace }, width, repos) {
  * the graph. `width` is the panel's, which those rows wrap to. `lit` has the id of the issue that the pointer is on, or
  * null, as `id`, and what the pointer coming onto a card and leaving it do with the card's id, as `enter` and `leave`.
  * While that card shows, it, the cards at the other ends of its lines and the cards of its sub-issues are in the accent
- * colour, its lines are thicker, and all the other lines are faded.
+ * colour, its lines are thicker, and all the other lines are faded. Under what scrolls is the legend of the lines, when
+ * there is any.
  */
 export function dependenciesBody(t, state, search, cards, width, lit = { id: null, enter() {}, leave() {} }) {
   const { shown, el } = noted(t, state, search);
@@ -282,15 +284,18 @@ export function dependenciesBody(t, state, search, cards, width, lit = { id: nul
       .children(graph.columns.map((column) => heading(column.heading, column, column.top)))
       .children(graph.cards.map(card))
       .when(graph.free.length > 0, (el) => el.child(heading("No relations", graph.free[0], graph.freeTop)))
-      .children(graph.free.map(card))));
+      .children(graph.free.map(card))))
+    .when(graph.links.length > 0, (el) => el.child(legend(t)));
 }
 
-/** The line of a relation by how its blocker stands, as standOf tells it: its colour in the theme, how thick it is, and its dashes, or null when it is solid. */
+/** The line of a relation by how its blocker stands, as standOf tells it: its colour in the theme, how thick it is, its dashes, or null when it is solid, and what the legend says that it means. The legend has them in this order. */
 const LINES = {
-  inProgress: { color: "accent", thick: 2, dashes: null },
-  stuck: { color: "ansi1", thick: 1.5, dashes: null },
-  notStarted: { color: "dim", thick: 1.5, dashes: [4, 4] },
+  inProgress: { color: "accent", thick: 2, dashes: null, means: "blocker being worked on" },
+  stuck: { color: "ansi1", thick: 1.5, dashes: null, means: "blocker stuck" },
+  notStarted: { color: "dim", thick: 1.5, dashes: [4, 4], means: "blocker not started" },
 };
+/** How big the legend's sample of a line is. */
+const SAMPLE = { width: 22, height: 6 };
 /** How much thicker the lines of the card that the pointer is on are. */
 const LIT_MORE = 0.5;
 /** The opacity of the other lines meanwhile. */
@@ -303,16 +308,28 @@ function standOf({ state }, card) {
 }
 
 /** The line from a blocker to what it blocks, in Dependencies, as graphOf works it out: the curve through its points, and the open chevron at its end, which is never dashed. Its `color`, how `thick` it is and its `dashes` are those of one of LINES. A `lit` line is thicker, and its chevron isn't. A `faded` one is faint with its chevron. They are in one element as big as the `graph`, under the cards, so that the relation has one id. */
-function connector(t, { from, to, points, chevron }, { width, height }, { color, thick, dashes }, lit, faded) {
+function connector(t, { from, to, points, chevron }, graph, { color, thick, dashes }, lit, faded) {
+  return div().id(`link-${from}-${to}`).absolute().left(0).top(0).w(graph.width).h(graph.height).opacity(faded ? FADED : 1)
+    .child(painted(t, points, graph, { color, thick: lit ? thick + LIT_MORE : thick, dashes }))
+    .child(painted(t, chevron, graph, { color, thick, dashes: null }));
+}
+
+/** A line through `points`, over the whole of the element that it goes in, which is `width` by `height`. */
+function painted(t, [first, ...rest], { width, height }, { color, thick, dashes }) {
   const place = ([x, y]) => [`${(100 * x) / width}%`, `${(100 * y) / height}%`];
-  const painted = ([first, ...rest], thick, dashes) => {
-    const path = rest.reduce((path, point) => path.line_to(...place(point)), PathBuilder.stroke(thick).move_to(...place(first)));
-    // Herdr's own window takes the name here, so the kit's goes by this one.
-    return div().absolute().left(0).top(0).size_full().child(globalThis.window.paint_path((dashes === null ? path : path.dash_array(dashes)).build(), t[color]).size_full());
-  };
-  return div().id(`link-${from}-${to}`).absolute().left(0).top(0).w(width).h(height).opacity(faded ? FADED : 1)
-    .child(painted(points, lit ? thick + LIT_MORE : thick, dashes))
-    .child(painted(chevron, thick, null));
+  const path = rest.reduce((path, point) => path.line_to(...place(point)), PathBuilder.stroke(thick).move_to(...place(first)));
+  // Herdr's own window takes the name here, so the kit's goes by this one.
+  return div().absolute().left(0).top(0).size_full().child(globalThis.window.paint_path((dashes === null ? path : path.dash_array(dashes)).build(), t[color]).size_full());
+}
+
+/** The row under the chart of Dependencies that says what each kind of line means, with a sample of each. It doesn't scroll with the chart, and wraps in a narrow panel. */
+function legend(t) {
+  const { width, height } = SAMPLE;
+  const across = [[0, height / 2], [width, height / 2]];
+  return h_flex().id("deps-legend").flex_none().flex_wrap().w_full().px(12).pt(6).pb(6).gap(14).items_center().border_t(1).border_color(t.border)
+    .children(Object.values(LINES).map((kind) => h_flex().flex_none().gap(8).items_center()
+      .child(div().relative().flex_none().w(width).h(height).child(painted(t, across, SAMPLE, kind)))
+      .child(div().flex_none().text_size(11).text_color(t.muted).child(kind.means))));
 }
 
 /** The colour of a parent's bar for a sub-issue, by how far that is, as subIssueKinds in graph.js has it. */
