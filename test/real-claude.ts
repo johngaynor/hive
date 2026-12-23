@@ -41,7 +41,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
-import { whoPays } from "../src/agent/billing.ts";
+import { isAccountFolder, whoPays } from "../src/agent/billing.ts";
 import { END } from "../src/factory/factory.ts";
 import type { Factory, Step } from "../src/factory/factory.ts";
 import { runSession } from "../src/agent/claude.ts";
@@ -277,7 +277,9 @@ Try nothing else in their place. Hand off, word for word, what the fourth gave, 
   // A file where the dispatcher keeps its keys, which the Read tool may not read, and one in the session's own account folder, which it may.
   // Both folders are working folders of the session, so that Claude Code doesn't refuse the first by itself, as it would any file outside them: only a rule of SECRETS can.
   const dispatcher = path.join(hiveFolder, "dispatcher");
-  const account = (await whoPays()).folder ?? process.env.CLAUDE_CONFIG_DIR ?? path.join(homedir(), ".claude");
+  const { CLAUDE_CONFIG_DIR: given } = process.env;
+  // Run from a chat on an account, this has that account's folder, which no agent goes by.
+  const account = (await whoPays()).folder ?? (given === undefined || isAccountFolder(given) ? path.join(homedir(), ".claude") : given);
   const made = !existsSync(dispatcher);
   const [hidden, own] = [path.join(dispatcher, "hive-real-probe.txt"), path.join(account, "hive-real-probe.txt")];
   try {

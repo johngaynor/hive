@@ -4,7 +4,8 @@
 // and no message holds it.
 //
 // The subscription is that of the account that Claude Code is signed in to, unless
-// a second file, which the panel can set too, names another one.
+// a second file, which the panel can set too, names another one. A chat in Herdr
+// goes by that file too, but is never given the key.
 //
 // The keychain can hold several keys, each under a name. The one in the item
 // hive-anthropic is called default, and pays unless a third file, ~/.hive/api-key,
@@ -38,6 +39,11 @@ export interface Payer {
 export async function whoPays(stop?: AbortSignal): Promise<Payer> {
   if (readBilling() === "subscription") return { key: null, folder: accountFolder() };
   return { key: await keyToBill(stop), folder: null };
+}
+
+/** The folder of the account that a chat in Herdr which starts now runs on, or null when it stays on the sign-in that claude itself has: when the user chose no account, or in API mode, since a chat never gets the key, which the keychain isn't asked for. It throws a HiveError when it can't tell, or there is no such folder. */
+export function chatFolder(): string | null {
+  return readBilling() === "subscription" ? accountFolder() : null;
 }
 
 async function keyToBill(stop?: AbortSignal): Promise<string> {
@@ -184,6 +190,11 @@ function accountFile(): string {
 /** The folder of the account called `name`. It stays as it is, with no link in it followed, since Claude Code can keep a sign-in by the path that it was given. */
 function folderOf(name: string): string {
   return path.join(homedir(), ".hive", "accounts", name);
+}
+
+/** Whether `folder` is that of an account, right in `~/.hive/accounts`. A `CLAUDE_CONFIG_DIR` that is one comes from a chat on that account, or another session there, and not from the user's own settings. */
+export function isAccountFolder(folder: string): boolean {
+  return path.dirname(path.resolve(folder)) === path.dirname(folderOf("any"));
 }
 
 /** Whether `name` can only be that of a folder right in `~/.hive/accounts`. */

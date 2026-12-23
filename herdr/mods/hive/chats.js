@@ -31,6 +31,10 @@ export const ENDED = "hive: chat ended";
  * last argument, just as it was given. It gets there in the environment too.
  * With none, claude gets no argument for it, not even an empty one.
  *
+ * `account`, if any, is the folder of the Claude account that the chat runs on,
+ * whatever sign-in the shell's own files set, so it is set only after those. It
+ * gets there in the environment too. With none, what those files set stays.
+ *
  * HIVE_CHAT tells a hive that the chat runs to have its card outlive the chat,
  * since all that the chat started is killed when it is closed.
  *
@@ -41,7 +45,7 @@ export const ENDED = "hive: chat ended";
  * it ends: Herdr would have the block show some other agent, and as you were
  * typing there, take you to that agent's space.
  */
-export const claudeWith = (prompt, about, first) => ["/bin/sh", "-ic", `HIVE_CHAT_PROMPT="$1" HIVE_CHAT_ABOUT="$2" HIVE_CHAT_FIRST="$3" "\${SHELL:-/bin/zsh}" -lic "exec /bin/sh -c '
+export const claudeWith = (prompt, about, first, account) =>["/bin/sh", "-ic", `HIVE_CHAT_PROMPT="$1" HIVE_CHAT_ABOUT="$2" HIVE_CHAT_FIRST="$3" HIVE_CHAT_ACCOUNT="$4" "\${SHELL:-/bin/zsh}" -lic "exec /bin/sh -c '
   if [ -z \\"\\$LINEAR_API_KEY\\" ]; then
     key=\\$(security find-generic-password -s hive-linear -w 2> /dev/null)
     [ -z \\"\\$key\\" ] || export LINEAR_API_KEY=\\"\\$key\\"
@@ -55,14 +59,18 @@ export const claudeWith = (prompt, about, first) => ["/bin/sh", "-ic", `HIVE_CHA
 \\$HIVE_CHAT_ABOUT\\"
   fi
   first=\\$HIVE_CHAT_FIRST
-  unset HIVE_CHAT_PROMPT HIVE_CHAT_ABOUT HIVE_CHAT_FIRST HIVE_TELEGRAM_TOKEN
+  if [ -n \\"\\$HIVE_CHAT_ACCOUNT\\" ]; then
+    export CLAUDE_CONFIG_DIR=\\"\\$HIVE_CHAT_ACCOUNT\\"
+    unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_AUTH_TOKEN
+  fi
+  unset HIVE_CHAT_PROMPT HIVE_CHAT_ABOUT HIVE_CHAT_FIRST HIVE_CHAT_ACCOUNT HIVE_TELEGRAM_TOKEN
   export HIVE_CHAT=1
   [ -z \\"\\$prompt\\" ] || set -- \\"--append-system-prompt=\\$prompt\\"
   [ -z \\"\\$first\\" ] || set -- \\"\\$@\\" \\"\\$first\\"
   exec claude --permission-mode=auto \\"\\$@\\"'"
 while ended=$?; [ $ended = 145 ] || [ $ended = 146 ]; do fg > /dev/null; done
 printf '\\033]0;%s\\007' '${ENDED}'
-sleep 1`, "sh", prompt, about ?? "", first ?? ""];
+sleep 1`, "sh", prompt, about ?? "", first ?? "", account ?? ""];
 
 /** The last part of a folder's path, which is its name. */
 const nameOfFolder = (folder) => folder.split("/").filter(Boolean).at(-1) ?? folder;
