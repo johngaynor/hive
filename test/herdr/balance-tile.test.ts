@@ -217,7 +217,12 @@ for (const [holds, ends, word, args] of CLICKED) {
   });
 }
 
-for (const [what, ended] of [["worked", DONE], ["failed", REFUSED]] as const) {
+/** Each row is how level.ts ended, and the caption once the level is read again. */
+const ENDED: [what: string, ended: object, caption: unknown[]][] = [
+  ["worked", DONE, ["up to 7 rented", "dim", null, null]],
+  ["failed", REFUSED, [WHY, "ansi1", true, WHY]],
+];
+for (const [what, ended, caption] of ENDED) {
   test(`no choice of the Scaler column can be clicked while level.ts runs, and the tile reads the level at once when it has ${what}`, async () => {
     const it = await setting();
     const before = it.choices(); // As they were drawn before the click.
@@ -234,16 +239,21 @@ for (const [what, ended] of [["worked", DONE], ["failed", REFUSED]] as const) {
     assert.equal(set.later.notified, 1, "it is drawn again, whatever the read then gives");
     assert.deepEqual(it.choices().map((el) => [takesClick(el), ...its(el, "alpha")]), CHOICES.map((word) => [word !== "Moderate", null]));
     await it.endLast(holding("low"));
-    assert.deepEqual(it.marked(), ["Low"]);
+    assert.deepEqual([it.marked(), it.caption()], [["Low"], caption]);
   });
 }
 
-for (const isOldFirst of [true, false]) {
-  test(`the Scaler column never shows what a read gives that began before the set ended, when it ends ${isOldFirst ? "before" : "after"} the one that the set started`, async () => {
+/** Each row is whether the old read began before the click, or else while level.ts ran, and whether it ends before the new one. */
+const OLD_READS: [isBeforeClick: boolean, isOldFirst: boolean][] = [[true, true], [true, false], [false, true], [false, false]];
+for (const [isBeforeClick, isOldFirst] of OLD_READS) {
+  test(`the Scaler column never shows what a read gives that began ${isBeforeClick ? "before the click" : "while level.ts ran"}, when it ends ${isOldFirst ? "before" : "after"} the one that the set started`, async () => {
     const it = await setting();
-    it.timer.tick(context());
+    if (isBeforeClick) it.timer.tick(context());
     it.click("Low");
-    await it.endLast(DONE);
+    if (!isBeforeClick) it.timer.tick(context());
+    assert.deepEqual(world.asked.slice(1).map(([, [script]]: [string, string[]]) => path.basename(script!)), isBeforeClick ? ["balance.ts", "level.ts"] : ["level.ts", "balance.ts"]);
+    if (isBeforeClick) await it.endLast(DONE);
+    else await it.answer(DONE);
     assert.equal(world.reads.length, 2, "the new one doesn't wait for the old one");
     if (isOldFirst) {
       await it.answer(holding("aggressive"));
