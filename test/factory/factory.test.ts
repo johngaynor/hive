@@ -455,6 +455,24 @@ const NO_ROUTINE: [what: string, end: string, problem: string][] = [
   ["a gate", blueprint("to: end, gates: { ok: { prompt: OK?, outputs: A yes. } }"), "factory.yaml look: it has a gate, and no one is asked anything in a routine"],
   ["the web", blueprint("to: end, x-web: true"), "factory.yaml look: it has x-web, and a routine's agent can't use the web"],
   ...["read", "edit", "change"].map((value): [string, string, string] => [`x-may: ${value}`, blueprint(`to: end, x-may: ${value}`), "factory.yaml look: it has x-may, and what a routine's agent may do is fixed"]),
+  ...["x-services: all", "x-services: none", "x-keep-services: true", "x-keep-services: false", "x-tests: first", "x-findings: true", "x-findings: false"].map((key): [string, string, string] => [
+    key,
+    blueprint(`to: end, ${key}`),
+    `factory.yaml look: it has ${key.split(":")[0]}, which does nothing in a routine`,
+  ]),
+  ["x-services that hive can't take", blueprint("to: end, x-services: database"), "factory.yaml look: it has x-services, which does nothing in a routine\nfactory.yaml look: its x-services must be none, data, all or a list of service names"],
+  ["x-tests: false", blueprint("to: end, x-tests: false"), "factory.yaml look: it has x-tests, which does nothing in a routine\nfactory.yaml look: its x-tests can only be first, not false"],
+  ["x-label on one of two edges of its start", startingAt("{ stage: look, when: Labelled., x-label: Flow/look }, { stage: look, when: Any other. }"), "factory.yaml start: its edge to look has x-label, which does nothing in a routine"],
+  [
+    "x-label: null on one of two edges of its start",
+    startingAt("{ stage: look, when: Labelled., x-label: null }, { stage: look, when: Any other. }"),
+    "factory.yaml start: its edge to look has x-label, which does nothing in a routine\nfactory.yaml start: the x-label of its edge to look must be the name of a label",
+  ],
+  [
+    "x-label on the only edge of its start",
+    startingAt("{ stage: look, when: Labelled., x-label: Flow/look }"),
+    "factory.yaml start: its edge to look has x-label, which does nothing in a routine\nfactory.yaml start: it needs exactly one edge without an x-label, for a card with none of the labels, and has 0",
+  ],
   ["x-subagents: maybe", blueprint("to: end, x-subagents: maybe"), "factory.yaml look: its x-subagents must be true or false"],
   ["x-push", blueprint("to: end, x-push: false"), "factory.yaml look: x-push is gone: write x-may: edit in place of x-push: false, and take out x-push: true"],
   ["an empty label for its card", blueprint('to: end, x-card: " "'), "factory.yaml look: its x-card must be the name of a label"],
@@ -466,6 +484,11 @@ const NO_ROUTINE: [what: string, end: string, problem: string][] = [
 /** The end of a routine's spec with a step called look, which goes on as in `rest`. */
 function blueprint(rest: string): string {
   return `blueprint: { worker: one, start: { to: look }, stages: { look: { worker: one, prompt: Look., ${rest} } } }`;
+}
+
+/** The same, with a start that has `edges`. */
+function startingAt(edges: string): string {
+  return blueprint("to: end").replace("to: look", `to: [${edges}]`);
 }
 
 for (const [what, end, problem] of NO_ROUTINE) {

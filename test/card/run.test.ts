@@ -21,7 +21,7 @@ import { fileOf } from "../../src/git/git.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
 import type { CardStart, CaseCard, Handoff, Run } from "../../src/card/run-types.ts";
 import type { Factory, StepServices } from "../../src/factory/factory.ts";
-import { FACTORY, KEY, SERVICES_YAML, STATES, answered, clonedRepo, fakeClaude, fakeDocker, fakeGhIssues, fakeLinear, ghLink, inSpace, linearIssue, linkSecondRepo, modeOf, newRun } from "../fake-claude.ts";
+import { FACTORY, KEY, SERVICES_YAML, STATES, answered, clonedRepo, copyOfFactory, fakeClaude, fakeDocker, fakeGhIssues, fakeLinear, ghLink, inSpace, linearIssue, linkSecondRepo, modeOf, newRun, swap } from "../fake-claude.ts";
 
 const factory = readFactory(FACTORY);
 
@@ -133,6 +133,15 @@ for (const [labels, start, kept] of KEPT) {
     assert.equal("labels" in readRun(run.folder)!, kept !== undefined);
   });
 }
+
+test("a card that hive starts itself, as the watch does, doesn't start through a factory that has x-pulls, which only a routine has, and nothing is made", (t) => {
+  const { checkout } = clonedRepo(t);
+  const folder = copyOfFactory(t);
+  swap(folder, "factory.yaml", "repositories: []", "repositories: []\nx-pulls: 3");
+  assert.throws(() => startCard(checkout, folder, { card: "A card", labels: [] }, true), { message: `${folder} can't be used:\n- factory.yaml: it has x-pulls, and only a routine has that key` });
+  assert.equal(git(checkout, "branch", "--format=%(refname:short)"), "main");
+  assert.ok(!existsSync(`${checkout}-worktrees`));
+});
 
 test("a card is broken down only after the gates of its step, and until that is finished an answer sends it back", async (t) => {
   const gate = { name: "approval", prompt: "Approve the plan, or say what to change.", outputs: "Approved." };

@@ -8,10 +8,10 @@ import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { cardsOf } from "../../herdr/mods/hive/cards.ts";
 import { lineNow } from "../../herdr/mods/hive/tests.ts";
-import { addressIn } from "../../src/runner/reach.ts";
+import { addressIn, unsafeAddressOf } from "../../src/runner/reach.ts";
 import { lockWatch } from "../../src/watch/file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
-import { HERE, NAMED, TAKES, WAITS, dispatchHere, finish, hasBegun, logOf, network, otherComputer, ownHome, portOf, repoWithFile, runsOn, startDispatcher, startNamed, startWorker, statuses, test, tokenOf, until, uses } from "../dispatching.ts";
+import { HERE, NAMED, TAKES, WAITS, dispatchHere, finish, hasBegun, leadNames, logOf, network, otherComputer, ownHome, portOf, repoWithFile, runsOn, startDispatcher, startNamed, startWorker, statuses, test, tokenOf, until, uses } from "../dispatching.ts";
 import type { Computer } from "../dispatching.ts";
 import { didOf, fakeGh } from "../fake-claude.ts";
 
@@ -97,6 +97,49 @@ for (const [how, lose, why, find] of LOST) {
     assert.deepEqual(didOf(checkout), ["mini: Can't run the tests", "mini: Can run the tests again"]);
   });
 }
+
+/** Each row is an address for hive worker, and how what it says begins, or null when it warns of nothing. Nothing listens on port 1, and the worker has no token, so none is asked for work in earnest. The first three may not answer, for which a worker waits 10 seconds. */
+const WARNED: [address: string, says: string | null][] = [
+  ["192.168.1.5:1", "Warning: the workers' token and your code cross the network of 192.168.1.5 unencrypted, "],
+  ["100.64.0.1:1", null],
+  ["[fd7a:115c:a1e0::1]:1", null],
+  ["gone.invalid:1", "Warning: hive can't tell whether the network of gone.invalid encrypts what crosses it, since the name can't be looked up: "],
+  ["127.0.0.1:1", null],
+  ["[::1]:1", null],
+  ["localhost:1", null],
+];
+
+/** How many workers of WARNED start at once, so that they don't hold each other up. */
+const AT_ONCE = 3;
+
+for (let first = 0; first < WARNED.length; first += AT_ONCE) {
+  const rows = WARNED.slice(first, first + AT_ONCE);
+  test(`hive worker warns of an address whose network may not encrypt or can't be told, and of no other, and then goes on to the dispatcher: ${rows.map(([address]) => address).join(", ")}`, async (t) => {
+    const workers = rows.map(([address, says]) => {
+      const mini = otherComputer(t);
+      leadNames(mini);
+      return { address, says, said: startWorker(mini, address, "mini").said };
+    });
+    for (const { address, says, said } of workers) {
+      await until(`the one for ${address} has tried the dispatcher`, () => said().includes("The dispatcher can't be reached: "), 50);
+      if (says === null) assert.ok(!said().includes("Warning"), said());
+      else assert.ok(said().startsWith(says), said());
+    }
+  });
+}
+
+/** Each row is what a name leads to, how its lookup goes, and what unsafeAddressOf gives back. */
+const LEADS: [to: string, look: () => Promise<{ address: string }[]>, is: Awaited<ReturnType<typeof unsafeAddressOf>>][] = [
+  ["Tailscale's addresses alone", async () => [{ address: "fd7a:115c:a1e0::1" }, { address: "100.64.0.1" }], { address: null }],
+  ["a local address and one of Tailscale's", async () => [{ address: "192.168.1.5" }, { address: "100.64.0.1" }], { address: "192.168.1.5" }],
+  ["one of Tailscale's and a local one", async () => [{ address: "100.64.0.1" }, { address: "192.168.1.5" }], { address: "192.168.1.5" }],
+  ["nothing", () => Promise.reject(new Error("getaddrinfo ENOTFOUND mac.local")), { why: "getaddrinfo ENOTFOUND mac.local" }],
+  ["no answer in time", () => new Promise(() => {}), { why: "there was no answer in 0.05 seconds" }],
+];
+
+test("a dispatcher's name is judged by all the addresses that it leads to, and why is told when it can't be looked up in time", async () => {
+  for (const [to, look, is] of LEADS) assert.deepEqual(await unsafeAddressOf("mac.local", { look, limit: 50 }), is, to);
+});
 
 /** Each row is an address for hive worker, and the host and port that it is, or null when it is none. */
 const ADDRESSES: [text: string, is: [host: string, port: number] | null][] = [

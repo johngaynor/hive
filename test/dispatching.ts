@@ -14,6 +14,7 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { test as anyTest } from "node:test";
 import type { TestContext } from "node:test";
+import { pathToFileURL } from "node:url";
 import { lineNow } from "../herdr/mods/hive/tests.ts";
 import type { Use } from "../src/runner/compute.ts";
 import { dispatch } from "../src/runner/dispatcher.ts";
@@ -339,6 +340,24 @@ export function otherComputer(t: TestContext, token?: string): Computer {
     put: (name, script) => writeFileSync(path.join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 }),
     env: { ...process.env, HOME: home, PATH: `${bin}${path.delimiter}${process.env.PATH}` },
   };
+}
+
+/**
+ * Has unsafeAddressOf, in each hive that this computer starts, find at once what a name leads to, so that a machine that stalls
+ * can't use up its limit. `names` has the addresses of each name, or null for one that never gets an answer. localhost leads to
+ * what the system says, which is looked up with no limit before hive starts. Any other name, and node's own connections, are looked up as ever.
+ */
+export function leadNames({ home, env }: Computer, names: Record<string, string[] | null> = {}): void {
+  const module = path.join(home, "names.mjs");
+  writeFileSync(module, `import dns from "node:dns/promises";
+import { syncBuiltinESMExports } from "node:module";
+const { lookup } = dns;
+const names = new Map(Object.entries(${JSON.stringify(names)}).map(([name, those]) => [name, those?.map((address) => ({ address }))]));
+names.set("localhost", await lookup("localhost", { all: true }));
+dns.lookup = (host, options) => !names.has(host) ? lookup(host, options) : names.get(host) === undefined ? new Promise(() => {}) : Promise.resolve(names.get(host));
+syncBuiltinESMExports();
+`);
+  env.NODE_OPTIONS = `--import=${pathToFileURL(module)}`;
 }
 
 export interface Working {
