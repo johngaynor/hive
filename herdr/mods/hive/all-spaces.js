@@ -1,6 +1,7 @@
-// The All spaces tab, over the side that your terminals are on, right after the
-// Dashboard: the cards of every space in ~/.hive/spaces, whichever space you are
-// in. It is a view only. No card starts from it, and its rows have no button but
+// The All spaces view, over the side that your terminals are on: the cards of
+// every space in ~/.hive/spaces, whichever space you are in. It is still a part
+// of the layout's stack, but the row of tabs, which views.js draws, has no tab
+// for it any more, so nothing in Herdr shows it now. It is a view only. No card starts from it, and its rows have no button but
 // Open PR, which opens a card's pull request in the browser, as on the Dashboard.
 //
 // Its first line is the line of Agents that /brief starts with, counted over
@@ -18,7 +19,7 @@
 // when the factory names one, and its age. A card with no run has only its name
 // and its status, and that Tag.
 //
-// all-spaces.ts reads it all with hive's own code, every 10 seconds while the tab
+// all-spaces.ts reads it all with hive's own code, every 10 seconds while the view
 // shows, as often as the Services tab is drawn again. This works out nothing
 // about spaces or cards. It only draws what that says.
 import { div } from "gpui-kit";

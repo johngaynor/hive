@@ -44,7 +44,7 @@ const ON_ITS_OWN = "on its own, by its plain name, with no variable set before i
 /** A gh flag: its long name, its short one or "", and whether it takes a value. */
 type Flag = [long: string, short: string, value: boolean];
 
-/** The flags that each gh command that may run takes, and how many words it takes that aren't flags. None of the flags names a file, opens an editor or a browser, pushes or picks another repo, but for `--head` and `--search`, which could pick one by their value: `ghArgs` refuses a `--head` with a `:` in it and a `--search` with `repo:` in it. Nor does the word that isn't a flag, which `ghArgs` takes only as a number, or for a `pr` command a branch, and never as a URL. */
+/** The flags that each gh command that may run takes, and how many words it takes that aren't flags. None of the flags names a file, opens an editor or a browser, pushes or picks another repo, but for `--head` and `--search`, which could pick one by their value: `ghArgs` refuses a `--head` with a `:` in it and a `--search` with `repo:`, `org:`, `user:` or `owner:` in it, or with a `)` that closes no `(` of its own, or may close none. Nor does the word that isn't a flag, which `ghArgs` takes only as a number, or for a `pr` command a branch, and never as a URL. */
 const GH: Record<string, { flags: Flag[]; args: number }> = {
   "pr create": {
     args: 0,
@@ -944,7 +944,7 @@ const judged = new Map<string, boolean>();
 /** What `gitReadsOf` said of each command, by whether a command before it may have moved, whether any command came before it and whether its stdin is a file, so that each is read once. */
 const readsSaid = new Map<string, string | null>();
 
-/** What `outside` said of each path, since asking the disk is slow and a command can name one many times. */
+/** What `outside` said of each path, by the folder that it is taken from, since asking the disk is slow and a command can name one many times. */
 const outsideSaid = new Map<string, boolean>();
 
 /** How many characters `isGuarded` and `gitReadsOf` may still be given for the command that `judge()` is given, which it sets. A command can name commands within commands, as a wrapper of quoted words, which the guard reads again at each level, so no shape of its words could take more of the guard's time than this. Past it, `isGuarded` says yes to all, `gitReadsOf` refuses, and `judge()` refuses the command, and says why. A guard that answers too late can't say why, and before Claude Code v2.1.295 it refuses nothing. */
@@ -970,6 +970,10 @@ const TOO_MANY = "This command names too many commands within others for hive to
  * take the `--` as their value. For the same reason, `-L` of `blame` isn't in
  * `next`, and the word after its `--contents` is read as an option too: such an
  * option before it could have taken the `-L` or the `--contents` as its value.
+ * `ls-files`, `config` and `hash-object` are read the same way, so that no
+ * option of theirs that isn't here can hide the one after it. `exact` are the
+ * options that read no file outside, and whose whole name is the start of one
+ * that does: git takes such a name for the option itself.
  *
  * `output`, of the commands in WRITES, writes a file rather than reads one. It
  * has no value here, so that not even `-` is let through, which git takes as
@@ -979,7 +983,7 @@ const TOO_MANY = "This command names too many commands within others for hive to
  * rest of their word, so that an `O` in it isn't taken for `-O`. `-O` itself
  * isn't here, since its file may be one in the card's folder.
  */
-const READS: Record<string, { long: [name: string, value: boolean][]; short: string; next: string; attached: string; longValues: string[]; paths?: { long: string[]; short: string }; ends?: boolean }> = {
+const READS: Record<string, { long: [name: string, value: boolean][]; short: string; next: string; attached: string; longValues: string[]; paths?: { long: string[]; short: string }; exact?: string[]; ends?: boolean }> = {
   add: { long: [["pathspec-from-file", true]], short: "", next: "", attached: "", longValues: [] },
   checkout: { long: [["pathspec-from-file", true]], short: "", next: "bB", attached: "", longValues: [] },
   restore: { long: [["pathspec-from-file", true]], short: "", next: "s", attached: "", longValues: ["source"] },
@@ -997,7 +1001,10 @@ const READS: Record<string, { long: [name: string, value: boolean][]; short: str
   },
   merge: { long: [["file", true]], short: "F", next: "sXm", attached: "S", longValues: ["message", "strategy", "strategy-option"] },
   blame: { long: [], short: "", next: "", attached: "L", longValues: [], paths: { long: ["contents"], short: "" } },
-  grep: { long: [], short: "", next: "eABCm", attached: "O", longValues: [], paths: { long: [], short: "f" }, ends: true },
+  grep: { long: [["no-index", false]], short: "", next: "eABCm", attached: "O", longValues: [], paths: { long: [], short: "f" }, ends: true },
+  "ls-files": { long: [], short: "", next: "", attached: "x", longValues: [], paths: { long: ["exclude-from", "exclude-per-directory"], short: "X" }, exact: ["exclude"] },
+  config: { long: [], short: "", next: "", attached: "", longValues: [], paths: { long: ["file"], short: "f" } },
+  "hash-object": { long: [["stdin-paths", false]], short: "", next: "", attached: "t", longValues: [], paths: { long: [], short: "" }, exact: ["stdin"] },
   diff: {
     long: [
       ["no-index", false],
@@ -1015,6 +1022,9 @@ const READS: Record<string, { long: [name: string, value: boolean][]; short: str
 /** The commands of git that write what they print to a file with `--output`, and that read a file for the order of a diff with `-O`. */
 const WRITES = ["diff", "log", "show"];
 
+/** The commands of git with `paths` in READS that take a `-` as the name of a file, and not as stdin. */
+const DASH_IS_A_FILE = new Set(["ls-files", "hash-object"]);
+
 /** git's options before its command that point it at other folders or settings, or at other programs: each refused as a word of its own, with `=`, or attached. */
 const ELSEWHERE = ["-C", "-c", "--git-dir", "--work-tree", "--config-env", "--exec-path"];
 
@@ -1030,12 +1040,25 @@ const NO_BRACES = "Write each word out, with no braces for the shell to expand, 
 const NO_PATHSPEC_FILE = "git reads no paths from a file here: name them as words, as in `git restore src/a.ts`, or give them on stdin, as in `--pathspec-from-file=- <<'EOF'`";
 const IN_WORKTREE = "git diff compares only what is in the card's folder: name paths inside it, as in `git diff HEAD~1 -- src`";
 const ALONE = "Run that git on its own, with no other command before it, which could move to another folder or put a link in the file's place";
+const GREP_IN_WORKTREE = "git grep searches only the card's worktree here: search it with plain `git grep`, without `--no-index`, or other files with `grep -r`";
 const FILE_IN_WORKTREE = `git reads only a file in the card's folder here: name one inside it, as in \`git grep -f patterns.txt\`, or give it on stdin, as in \`git grep -f - <<'EOF'\`. ${ALONE}, unless the file is on stdin`;
+const NO_STDIN_PATHS = "hive can't see the paths that `--stdin-paths` takes: name them as words, as in `git hash-object src/a.ts`";
 const SPELLED_OUT = "Write each option of git out, with no variable, substitution or glob in its name, since the shell could make another option of it. Put a value with one in quotes and right after its option, as in `git commit -m\"$MESSAGE\"`, `git grep -e\"$WORD\"` or `git blame -L\"$FROM,$TO\"`, and start a path with `./`, as in `./\"$FILE\"`. A list, such as `\"$@\"` or `\"${LIST[@]}\"`, isn't taken in quotes either, since the shell makes several words of it";
 const NO_OUTPUT = "git writes its output to no file here: leave out `--output`, and read what git prints";
 const ORDER_IN_WORKTREE = `git reads a file for the order of a diff only in the card's folder: give \`-O\` a relative path inside it, as in \`git diff -Oorder.txt\`. ${ALONE}`;
 const WRITTEN_OUT = "Write each word out where git could take it as an option: a path with a folder or a name first, as in `./*.ts` or `src/*.ts`, a commit by its name or hash, and an option by its full name, with no variable or substitution in its place";
 const NO_BRACKET = "Write each word of this git out, with no `(` right after one, since zsh can run a command for a glob that ends in brackets. Put a `(` that is only text in quotes";
+const HASHED = `git hash-object reads only a file in the card's folder here: name each one as it is, as in \`git hash-object src/a.ts\`, with no variable, substitution, wildcard or braces in it, in quotes too, or give its text on stdin, as in \`git hash-object --stdin <<'EOF'\`. ${ALONE}, unless the text is on stdin. Put the value of an option right after it, in quotes, as in \`git hash-object --path="$FILE" src/a.ts\``;
+/** What to do in place of FILE_IN_WORKTREE, and of SPELLED_OUT and WRITTEN_OUT, for the commands that wouldn't take what those advise. */
+const ADVICE: Record<string, { file?: string; word?: string }> = {
+  "ls-files": {
+    file: `git ls-files reads only a file in the card's folder here: name one inside it, as in \`git ls-files -o -X patterns.txt\`, with no variable, substitution, wildcard or braces in its name, in quotes too, or give each pattern by itself, as in \`git ls-files -o -x'*.log'\`. ${ALONE}, unless it names no file`,
+  },
+  config: {
+    word: "Write each option of git config out, and start each other word with a plain letter, in quotes where it has a variable, a substitution or a wildcard, as in `git config --get user.\"$KEY\"`, since the shell could make an option of it. Put the value of an option right after it, as in `--default=\"$VALUE\"`. A list, such as `\"$@\"`, isn't taken in quotes either",
+  },
+  "hash-object": { file: HASHED, word: HASHED },
+};
 const PLAIN_GIT = "Run git in the card's own folder, as plain `git <command>`, with no `-C`, `-c`, `--git-dir`, `--work-tree`, `--config-env` or `--exec-path`, and no variable set before it";
 
 /** The real path of a file, following each link along it, as far as the path is there, and the rest of it as it is written. Null for a path through a link that leads nowhere, which could lead anywhere once its target is made. */
@@ -1058,7 +1081,8 @@ function realPath(from: string, written: string): string | null {
 function outside(word: Word, place: Place, cwd: string): boolean {
   if (/[$`]/.test(word.raw) || word.inner.length > 0 || word.range || /[*?[]/.test(word.raw) || /\{[^}]*(,|\.\.)[^}]*\}/.test(word.raw)) return true;
   if (word.text.startsWith("/") || word.text.startsWith("~")) return true;
-  let said = outsideSaid.get(word.text);
+  const key = `${cwd}\0${word.text}`;
+  let said = outsideSaid.get(key);
   if (said === undefined) {
     try {
       const root = realpathSync(place.folder);
@@ -1067,7 +1091,7 @@ function outside(word: Word, place: Place, cwd: string): boolean {
     } catch {
       said = true;
     }
-    outsideSaid.set(word.text, said);
+    outsideSaid.set(key, said);
   }
   return said;
 }
@@ -1122,29 +1146,36 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
   if (reads === undefined) return null;
   // The words after the brackets are git's too, and would be taken for another command's.
   if ((reads.paths !== undefined || WRITES.includes(sub.text)) && rest.some((word) => word.cut)) return `${NO_BRACKET}.`;
-  const why = (long: string) => (long === "pathspec-from-file" ? `${NO_PATHSPEC_FILE}.` : long === "no-index" ? `${IN_WORKTREE}, without \`--no-index\`.` : long === "output" ? `${NO_OUTPUT}.` : `${NO_FILE}.`);
+  const why = (long: string) => (long === "pathspec-from-file" ? `${NO_PATHSPEC_FILE}.` : long === "no-index" ? (sub.text === "grep" ? `${GREP_IN_WORKTREE}.` : `${IN_WORKTREE}, without \`--no-index\`.`) : long === "output" ? `${NO_OUTPUT}.` : long === "stdin-paths" ? `${NO_STDIN_PATHS}.` : `${NO_FILE}.`);
   const args = rest.slice(at + 1);
-  /** Whether the value of an option in `paths` is a file that git may not read. Without a value, git itself refuses the option. */
-  const barred = (value: Word | undefined) => value !== undefined && value.text !== "-" && (moved || preceded || outside(value, place, cwd));
+  /** Whether the value of an option in `paths`, or a path of `hash-object`, is a file that git may not read. Without a value, git itself refuses the option. `ls-files` takes its files from the top of the worktree, wherever it runs, so there they are judged from both. */
+  const barred = (value: Word | undefined) =>
+    value !== undefined && (value.text !== "-" || DASH_IS_A_FILE.has(sub.text)) && (moved || preceded || outside(value, place, cwd) || (sub.text === "ls-files" && outside(value, place, place.folder)));
   /** Whether the shell could change this part of a word, which is an option's name. */
   const changes = (word: Word, part: string) => word.expands && /[*?[$`]/.test(part);
+  const { file: badFile = FILE_IN_WORKTREE, word: badWord } = ADVICE[sub.text] ?? {};
   let i = 0;
+  let dashed = false; // Whether a `--` or an `--end-of-options` came before, after which any word can be a path, another `--` too.
   for (; i < args.length; i++) {
     const { text, expands, splits, braces } = args[i]!;
     if (text === "--" && reads.ends) break;
-    if (reads.paths !== undefined && splits) return `${SPELLED_OUT}.`;
+    if (reads.paths !== undefined && splits) return `${badWord ?? SPELLED_OUT}.`;
     // A word that the shell could make into an option, as a glob that a file named `-F…` matches.
-    if (reads.paths !== undefined && expands && /^[$`]/.test(text)) return `${SPELLED_OUT}.`;
-    if (expands && /^[*?[{$`<>]/.test(text)) return `${WRITTEN_OUT}.`;
+    if (reads.paths !== undefined && expands && /^[$`]/.test(text)) return `${badWord ?? SPELLED_OUT}.`;
+    if (expands && /^[*?[{$`<>]/.test(text)) return `${badWord ?? WRITTEN_OUT}.`;
     // An option whose name the shell makes up, which could be `--output`, as `--out{put,}=x` is.
     if (WRITES.includes(sub.text) && expands && /^-(-[^=]*)?[*?[{$`]/.test(text)) return `${WRITTEN_OUT}.`;
+    // Each path of `hash-object`, which reads it whatever it is.
+    if (sub.text === "hash-object" && (dashed || text === "-" || !text.startsWith("-")) && barred(args[i])) return `${badFile}.`;
+    if (text === "--" || text === "--end-of-options") dashed = true;
     if (text.startsWith("--") && text.length > 2) {
       const eq = text.indexOf("=");
       const name = eq < 0 ? text.slice(2) : text.slice(2, eq);
-      if (changes(args[i]!, name)) return `${SPELLED_OUT}.`;
+      if (changes(args[i]!, name)) return `${badWord ?? SPELLED_OUT}.`;
+      if (reads.exact?.includes(name)) continue;
       if (reads.paths?.long.some((long) => long.startsWith(name))) {
         // The next word isn't skipped, since it is an option when this one is the value of the option before it.
-        if (barred(eq < 0 ? args[i + 1] : { ...args[i]!, text: text.slice(eq + 1) })) return `${FILE_IN_WORKTREE}.`;
+        if (barred(eq < 0 ? args[i + 1] : { ...args[i]!, text: text.slice(eq + 1) })) return `${badFile}.`;
         continue;
       }
       const option = reads.long.find(([long]) => long.startsWith(name));
@@ -1161,9 +1192,11 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
       for (let j = 1; j < text.length; j++) {
         const letter = text[j]!;
         // Right after the `-` it could become any option, and later in the word only a short one.
-        if (changes(args[i]!, letter) && (j === 1 || reads.short !== "" || reads.paths?.short)) return `${SPELLED_OUT}.`;
+        if (changes(args[i]!, letter) && (j === 1 || reads.short !== "" || reads.paths?.short)) return `${badWord ?? SPELLED_OUT}.`;
         if (reads.paths?.short.includes(letter)) {
-          if (barred(j === text.length - 1 ? args[++i] : { ...args[i]!, text: text.slice(j + 1) })) return `${FILE_IN_WORKTREE}.`;
+          const attached = j < text.length - 1;
+          if (barred(attached ? { ...args[i]!, text: text.slice(j + 1) } : args[i + 1])) return `${badFile}.`;
+          if (!attached && reads.ends) i++; // Without `ends`, this option could be the value of the one before it, and the next word an option.
           break;
         }
         if (letter === "O" && WRITES.includes(sub.text)) {
@@ -1470,6 +1503,21 @@ function inPlace(place: Place, cwd: string): boolean {
   }
 }
 
+/** Whether the search has a `)` that closes no `(` of its own, and so could close the one that gh puts before the search. A bracket in quotes may be only text or not, so the search is read with its quoted phrases and without them, and one such reading is enough. A phrase is one only when its quotes stand around whole words. Any other `"`, and any `\`, leaves open which brackets count, so a `)` beside one could always close gh's. */
+function closesBracket(search: string): boolean {
+  if (!search.includes(")")) return false;
+  const unquoted = search.replace(/(?<=^|[\s(:-])"[^"\\]*"(?=[\s)]|$)/g, " ");
+  if (/["\\]/.test(unquoted)) return true;
+  return [search, unquoted].some((text) => {
+    let open = 0;
+    for (const char of text) {
+      if (char === "(") open++;
+      else if (char === ")" && --open < 0) return true;
+    }
+    return false;
+  });
+}
+
 /** The words of a gh command after `gh <command> <sub>`, without a body that it gives on stdin or on many lines, and that body, or what is wrong with them. */
 function ghArgs(sub: string, args: string[], stdin: string | null): { out: string[]; body: string | null } | string {
   const { flags, args: most } = GH[sub]!;
@@ -1509,9 +1557,10 @@ function ghArgs(sub: string, args: string[], stdin: string | null): { out: strin
       if (i + 1 >= args.length) return `\`${arg}\` needs a value`;
       value = args[++i]!;
     }
-    // gh reads `owner:branch` here as a branch of another owner's repo, and `repo:` in a search as the repo to look in.
+    // gh reads `owner:branch` here as a branch of another owner's repo. In a search, `repo:` is a repo to look in, and `org:`, `user:` and `owner:` are all the repos of an owner, which an older gh or GitHub Enterprise adds to the `repo:` that gh puts in.
     if (long === "head" && value.includes(":")) return `\`${value}\` could pick another repo: give \`--head\` the name of a branch of this repo`;
-    if (long === "search" && /repo:/i.test(value)) return `\`${value}\` could pick another repo: give \`--search\` no \`repo:\`, since gh searches this repo by itself`;
+    if (long === "search" && /(repo|org|user|owner):/i.test(value)) return `\`${value}\` could pick another repo: give \`--search\` no \`repo:\`, \`org:\`, \`user:\` or \`owner:\`, since gh searches this repo by itself`;
+    if (long === "search" && closesBracket(value)) return `\`${value}\` could pick another repo: in \`--search\`, give each \`)\` a \`(\` of its own before it, and use no \`\\\` and only quotes around whole words, since gh puts brackets around the search`;
     if (long === "body-file") {
       if (value !== "-") return "a body is never read from a file: give it on stdin, as in `--body-file - <<'EOF'`, or as text with `--body`";
       if (onStdin) return "a body is given once";
@@ -1557,10 +1606,13 @@ function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
  * outside the card's folder: by `--pathspec-from-file`, `-F`/`--file`,
  * `-t`/`--template` or `--no-index`, in any spelling but with `-` for stdin; by
  * a `git diff` of a path outside the folder, or of any path after a `cd`; by
- * `git blame --contents`, `git grep -f` or the `-O` of `git log`, `git show` or
- * `git diff` with a path outside the folder, or with any path after another
- * command, which could put a link in its place; by a brace expansion, which
- * could make any of these; with stdin from a file, also when a group, a loop or a program around
+ * `git blame --contents`, `git grep -f`, the `-O` of `git log`, `git show` or
+ * `git diff`, the `-X`, `--exclude-from` or `--exclude-per-directory` of
+ * `git ls-files`, the `-f`/`--file` of `git config` or a `git hash-object` with
+ * a path outside the folder, or with any path after another command, which
+ * could put a link in its place; by the `--stdin-paths` of `git hash-object`;
+ * by a brace expansion, which could make any of these; with stdin from a file,
+ * also when a group, a loop or a program around
  * it is given that; or with `-C`, `-c`, `--git-dir`, `--work-tree`,
  * `--config-env`, `--exec-path` or a variable before it. It also
  * refuses a `git log`, `git show` or `git diff` that writes what it prints to a
