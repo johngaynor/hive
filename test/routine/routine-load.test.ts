@@ -87,7 +87,7 @@ for (const [where, start] of WHERE) {
     assert.ok(listed.endsWith(`: run-1.txt, with ${cpu.toFixed(2)} processor seconds\n`), `the list has the run's cpu, ${cpu}: ${listed}`);
     const message = readFileSync(path.join(folder, "message"), "utf8");
     assert.ok(message.includes("run-1-load.txt"), "the agent is told of the file");
-    assert.match(message, /`runs\.txt`[^\n]*the whole run took, with all that it started, in seconds, such as `, with 3821\.40 processor seconds`[^\n]*also counts the short processes that the samples[^\n]* miss/, "the agent is told of the processor seconds in the list");
+    assert.match(message, /`runs\.txt`[^\n]*ends with the run's processor time in seconds, such as `, with 3821\.40 processor seconds`[^\n]*counts every process that was waited for, also the short ones that the samples[^\n]* miss, and none that wasn't waited for\./, "the agent is told of the processor seconds in the list");
     for (const where of [path.dirname(report.file), path.join(folder, "given")]) assert.ok(!readdirSync(where).includes("run-1-files.txt"), `tests that report no files keep none in ${where}`);
   });
 

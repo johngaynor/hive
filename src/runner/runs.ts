@@ -16,7 +16,7 @@ import { lockKeeping } from "./tests-report.ts";
 /** Where the agent finds the output of its runs in the routine's checkout, since it can't read outside that. */
 export const RUNS_FOLDER = ".hive-runs";
 
-/** The file there that says how each run ended, on which machine, and how much processor time it took, when that is known. */
+/** The file there that says how each run ended, on which machine, and its `cpu`, when that is known. */
 export const RUNS_LIST = "runs.txt";
 
 /** How often a run that is to be kept looks whether another still is, in milliseconds. */
@@ -30,7 +30,7 @@ export interface Ended {
   seconds: number;
   /** The other machine that it ran on. With none, it ran here. */
   on?: string | undefined;
-  /** The processor time that it took, with all that it started, in seconds, when that is known. */
+  /** The processor time of its processes that were waited for, in seconds, when that is known. */
   cpu?: number | undefined;
 }
 
