@@ -450,9 +450,13 @@ test("the tile Needs you draws the cards that the panel read, in the design's fr
   assert.deepEqual([world.asked, world.runs], [[], []]);
 });
 
-test("the dialog of a card that asks is drawn by the part that a click on its row names", async () => {
-  const asks = { key: "q1", quick: "yes", text: "Should it?", brief: null, command: [] };
-  const card = { id: "LAB-1", title: "Export orders", name: "export", folder: "/code/export", status: "Asking", since: Date.now(), steps: ["plan", "build"], at: 0, model: "", issue: null, asks };
+/** Each row is a card, by what it has that another hasn't, and what the dialog that a click on its row opens has. */
+const OPENED: [what: string, more: object, has: string[]][] = [
+  ["a card that asks", { status: "Asking", at: 0, asks: { key: "q1", quick: "yes", text: "Should it?", brief: null, command: [] } }, ["ask-yes", "ask-question"]],
+  ["a card whose pull request waits for you", { status: "See PR", at: 2, asks: null, text: "ready to merge", link: "https://github.com/acme/api/pull/31" }, ["stands-pr", "stands-text"]],
+];
+for (const [what, more, has] of OPENED) test(`the dialog of ${what} is drawn by the part that a click on its row names`, async () => {
+  const card = { id: "LAB-1", title: "Export orders", name: "export", folder: "/code/export", since: Date.now(), steps: ["plan", "build"], model: "", issue: null, cost: null, ...more };
   start("hive-v3", "vibe");
   world.kept["hive-seen"] = { repo: "/code/api", cards: [card] };
   const Hive = (await import("../../herdr/mods/hive/main.js")).default;
@@ -466,7 +470,7 @@ test("the dialog of a card that asks is drawn by the part that a click on its ro
   };
   part(byId(world.layout, "v3-needs-tile").content.props).get("needs-card-/code/export").click({}, context());
   const ids = part({ ...world.overlays[0].props, overlay: "o1" });
-  assert.ok(ids.has("ask-yes") && ids.has("ask-question"));
+  assert.deepEqual(has.filter((id) => !ids.has(id)), []);
 });
 
 /** An account as limits.ts prints it, with this much of its week used. */
