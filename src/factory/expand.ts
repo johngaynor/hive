@@ -1,18 +1,19 @@
-// Expands a factory that takes its blueprint, or workers, from what it imports
-// into a plain one, in a folder of its own in ~/.hive/expanded, which readFactory
-// reads as it reads any. Such a folder is named by the hash of its files, so it
-// never changes, and a card that started with it stays with it. Beside the
-// folders is a record for each factory that was expanded, by the hash of the
-// factory's own files, of the folder that came of it. Since an import names its
-// commit by its SHA, the same files always give the same folder, so what was
-// expanded once needs neither the repo nor the fetched copy again. An import can
-// be of a factory that imports and extends itself. That one is expanded first, in
-// the same way, into a folder and with a record of its own. All of this goes for
-// a routine too, which is written as a factory is. What only a routine may not
-// have, readRoutine refuses in what it expands to, and what only a factory that
-// cards go through may not have, readForCards does. An automation that is on, or
-// a skill, in the own folder of a factory or a routine is refused here, since
-// readFactory reads imports too, whose automations and skills are let be.
+// Expands a factory that takes its blueprint, the steps inside one of its steps,
+// or workers, from what it imports into a plain one, in a folder of its own in
+// ~/.hive/expanded, which readFactory reads as it reads any. Such a folder is
+// named by the hash of its files, so it never changes, and a card that started
+// with it stays with it. Beside the folders is a record for each factory that was
+// expanded, by the hash of the factory's own files, of the folder that came of
+// it. Since an import names its commit by its SHA, the same files always give the
+// same folder, so what was expanded once needs neither the repo nor the fetched
+// copy again. An import can be of a factory that imports and extends itself. That
+// one is expanded first, in the same way, into a folder and with a record of its
+// own. All of this goes for a routine too, which is written as a factory is. What
+// only a routine may not have, readRoutine refuses in what it expands to, and
+// what only a factory that cards go through may not have, readForCards does. An
+// automation that is on, or a skill, in the own folder of a factory or a routine
+// is refused here, since readFactory reads imports too, whose automations and
+// skills are let be.
 
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -34,7 +35,10 @@ import { mapping, parseYaml } from "./schema.ts";
 const EXPANDED = "expanded";
 
 /** What the records go by. It has to change with what hive makes of the same files, or refuses in them, so that no record of an older hive is taken for this one's. */
-const RECORDS = "17";
+const RECORDS = "18";
+
+/** The folder of an expanded factory for the prompts of the steps that extend, unless one of its own prompts is in a folder of that name. */
+const STEP_PROMPTS = "extended";
 
 /** The parameter of a shared worker that the own text of a worker that extends it fills. */
 const OWN_TEXT = "additional_instructions";
@@ -56,7 +60,7 @@ interface Own {
 
 /** What an import gives, once it is checked. */
 interface Shared {
-  /** The folder that the blueprint and its prompts are from: the one that the import was expanded into when its blueprint extends another, or else the import's own, where the prompts still declare their parameters. */
+  /** The folder that the blueprint and its prompts are from: the one that the import was expanded into when its blueprint, or a step of it, extends another, or else the import's own, where the prompts still declare their parameters. */
   root: string;
   blueprint: Record<string, unknown>;
   /** Those of ROUTINE_KEYS that are at the top of the factory.yaml that the blueprint is from, with their values, which only readRoutine checks. */
@@ -118,27 +122,30 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, ofRoutin
   const spec = mapping(data) ?? {};
   const blueprint = mapping(spec.blueprint);
   const extendsBlueprint = blueprint !== null && Object.hasOwn(blueprint, "extends");
+  const stepsThatExtend = stagesIn(blueprint).filter(({ stage }) => Object.hasOwn(stage, "extends"));
   const extendsWorker = ({ settings }: Worker) => Object.hasOwn(mapping(settings) ?? {}, "extends");
   const read = readImports(folder, reader);
   // The automations and skills of an import are let be, since only the blueprint and the workers come from it. An expanded factory has none, and what is in their place there is a prompt.
   const unused = chain.length === 0 && !isExpanded(folder) ? [...automationProblems(folder), ...skillProblems(folder, ofWorkers)] : [];
-  if (read.imports.length === 0 && read.problems.length === 0 && !extendsBlueprint && !workers.some(extendsWorker)) {
+  if (read.imports.length === 0 && read.problems.length === 0 && !extendsBlueprint && stepsThatExtend.length === 0 && !workers.some(extendsWorker)) {
     if (unused.length > 0) throw new FactoryError(folder, [...problemsOf(folder, ofRoutine), ...unused]);
     return folder;
   }
 
-  const prompts = readPrompts(folder, extendsBlueprint ? {} : (blueprint ?? {}), reader);
+  const prompts = readPrompts(folder, extendsBlueprint ? {} : (blueprint ?? {}), { reader });
   const taken = extendsBlueprint ? follow(blueprint.extends, "blueprint", read) : null;
+  const steps = stepsThatExtend.map(({ name, at, stage }) => ({ name, at, extended: follow(stage.extends, "blueprint", read) }));
   const staffing = extendsBlueprint ? readStaffing(blueprint.staffing, found, read) : { given: new Map<string, string>(), problems: [] };
   const replacing = extendsBlueprint ? readReplacing(blueprint.workers, ofSpec, found, read) : { given: new Map<string, string>(), problems: [] };
   const extending = new Map(workers.filter(extendsWorker).map((worker) => [worker.name, follow((worker.settings as { extends?: unknown }).extends, "worker", read)]));
   const loops = loopsOf(read.imports, chain);
   const problems = [
-    ...without(ofSpec, `${SPEC} blueprint.extends`, taken),
+    ...steps.reduce((left, { at, extended }) => without(left, `${SPEC} blueprint.${at}.extends`, extended), without(ofSpec, `${SPEC} blueprint.extends`, taken)),
     ...[...extending].reduce((left, [name, extended]) => without(left, `workers/${name}/worker.md extends`, extended), ofWorkers),
     ...notYet(data, workers, true),
     ...prompts.problems,
     ...(taken !== null && "problem" in taken ? [`${SPEC} blueprint: ${taken.problem}`] : []),
+    ...steps.flatMap(({ name, extended }) => (extended !== null && "problem" in extended ? [`${SPEC} ${name}: ${extended.problem}`] : [])),
     ...staffing.problems,
     ...replacing.problems,
     ...[...extending].flatMap(([name, extended]) => (extended !== null && "problem" in extended ? [`workers/${name}: ${extended.problem}`] : [])),
@@ -163,7 +170,14 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, ofRoutin
   const part = taken !== null && "from" in taken ? taken : null;
   const theirs = part === null ? undefined : shared.get(part.from);
   let changed: Prompted | null = null;
-  if (!extendsBlueprint && blueprint !== null) changed = withParams(folder, { blueprint, prompts: prompts.files }, undefined, "");
+  if (!extendsBlueprint && blueprint !== null) {
+    const stepped = withSteps(folder, withParams(folder, { blueprint, prompts: prompts.files }, undefined, ""), (written) => {
+      const extended = follow(written, "blueprint", read);
+      return extended !== null && "from" in extended ? shared.get(extended.from) : undefined;
+    });
+    problems.push(...stepped.problems);
+    changed = stepped;
+  }
   if (part !== null && theirs !== undefined) {
     const name = `${part.from.alias}/${part.name}`;
     const staffed = withStaffing(theirs.blueprint, staffing.given, name);
@@ -309,7 +323,7 @@ export function filesIn(folder: string): string[] {
 
 type Part = { from: Import; name: string };
 
-/** What `written`, the `extends` of a blueprint or a worker, names among the factory's imports. */
+/** What `written`, the `extends` of a blueprint, a step or a worker, names among the factory's imports. */
 function follow(written: unknown, kind: Kind, read: ReturnType<typeof readImports>): Extended {
   if (typeof written === "string" && /^(warp|team)\//.test(written)) return { problem: `it extends ${written}, and hive has none of the spec's own parts` };
   const named = typeof written === "string" ? inImport(written, kind, read) : undefined;
@@ -493,7 +507,7 @@ function readShared(one: Import, chain: Import[], fetch: boolean): Shared | { pr
     let itsProblems: string[] = [];
     try {
       if (!isPlain) from = expandedAfter(root, [...chain, one], fetch);
-      readFactory(from); // Also for one that isn't plain, since one that only extends settings, or in a step, comes back as it is.
+      readFactory(from); // Also for one that isn't plain, since one that only extends settings comes back as it is.
     } catch (error) {
       if (!(error instanceof FactoryError)) throw error;
       itsProblems = error.problems;
@@ -514,8 +528,8 @@ function readShared(one: Import, chain: Import[], fetch: boolean): Shared | { pr
       ).problems,
     ];
     if (problems.length > 0) return { problems };
-    // A blueprint of its own is the same once expanded, but for the parameters of its prompts, which are then settled, and which the factory that extends it may fill.
-    const extendsOne = Object.hasOwn(itsBlueprint, "extends");
+    // A blueprint of its own in which no step extends is the same once expanded, but for the parameters of its prompts, which are then settled, and which the factory that extends it may fill.
+    const extendsOne = [itsBlueprint, ...stagesIn(itsBlueprint).map(({ stage }) => stage)].some((part) => Object.hasOwn(part, "extends"));
     const spec = extendsOne ? (mapping(readSpec(from).data) ?? {}) : written;
     const keys = Object.fromEntries(ROUTINE_KEYS.filter((key) => Object.hasOwn(spec, key)).map((key) => [key, spec[key]]));
     return { root: extendsOne ? from : root, blueprint: mapping(spec.blueprint) ?? {}, keys, workers: new Map(workers.map((worker) => [worker.name, worker])), files };
@@ -560,14 +574,14 @@ function withStages(scope: Record<string, unknown>, change: (name: string, stage
   return isChanged ? { ...scope, stages: Object.fromEntries(stages) } : scope;
 }
 
-/** Reads the files that the prompts of `blueprint` are in, with `reader`, for the expanded factory to have at the same paths from its folder as they have from `root`. One that isn't there is left out, for readFactory to refuse. */
-function readPrompts(root: string, blueprint: Record<string, unknown>, reader: Reader = readFile): { files: Files; problems: string[] } {
+/** Reads the files that the prompts of `blueprint` are in, with `reader`, for the expanded factory to have at the same paths from its folder as they have from `root`, or with `apart`, in a folder where it has nothing else. One that isn't there is left out, for readFactory to refuse. */
+function readPrompts(root: string, blueprint: Record<string, unknown>, { reader = readFile, apart = false }: { reader?: Reader; apart?: boolean } = {}): { files: Files; problems: string[] } {
   const files: Files = new Map();
   const problems: string[] = [];
   for (const { stage, written, file } of promptsOf(root, blueprint)) {
     const its = `${SPEC} ${stage}: its prompt ${written}`;
     // Or it would be a worker that no one selected, or an import.
-    if (/^(factory\.yaml|imports\/.*|workers\/[^/]+\/worker\.md)$/s.test(folded(file))) {
+    if (!apart && /^(factory\.yaml|imports\/.*|workers\/[^/]+\/worker\.md)$/s.test(folded(file))) {
       problems.push(`${its} is where the expanded factory keeps a file of its own`);
       continue;
     }
@@ -659,12 +673,52 @@ function withGates(blueprint: Record<string, unknown>, overrides: unknown, name:
   return { blueprint: withStages(blueprint, (stage, its) => overridden.get(stage) ?? its), problems };
 }
 
-/** A name for an empty prompt file that is none of `files`, and no folder that one of them is in, also on a Mac. */
-function freeName(files: string[]): string {
+/**
+ * `from`, the own blueprint of the factory in `root` and its prompts, with each
+ * step that extends, at any depth, made one with the worker, the start and the
+ * steps of the import's blueprint inside it. `sharedBy` gives the import that an
+ * `extends` names, or undefined when what is wrong with it is told already, and
+ * such a step stays as it is. Every other key of the step stays, such as its `to`.
+ *
+ * - The import's prompts have each parameter filled with its default.
+ * - They go in a folder for that step alone, by its place among those that
+ *   extend, since a step's name or an alias can be `..`. So none takes the place
+ *   of another, or of one of the factory's own.
+ * - `from` stays as it is, as withStages has it.
+ */
+function withSteps(root: string, from: Prompted, sharedBy: (written: unknown) => Shared | undefined): Prompted & { problems: string[] } {
+  const problems: string[] = [];
+  const prompts: Files = new Map(from.prompts);
+  const all = freeName(STEP_PROMPTS, promptsOf(root, from.blueprint).map(({ file }) => file));
+  let count = 0;
+  // withStages goes on to the steps that come from the import, and none of those extends, since `sharedBy` gives them expanded.
+  const blueprint = withStages(from.blueprint, (_, step) => {
+    if (!Object.hasOwn(step, "extends")) return step;
+    count += 1;
+    const theirs = sharedBy(step.extends);
+    if (theirs === undefined) return step;
+    const its = readPrompts(theirs.root, theirs.blueprint, { apart: true });
+    problems.push(...its.problems);
+    const filled = withParams(theirs.root, { blueprint: theirs.blueprint, prompts: its.files }, undefined, "");
+    const folder = `${all}/${count}`;
+    for (const [file, bytes] of filled.prompts) prompts.set(`${folder}/${file}`, bytes);
+    const { worker, start, stages } = withStages(filled.blueprint, (_, stage) => {
+      const prompt = promptFile(theirs.root, stage);
+      return prompt === null ? stage : { ...stage, prompt: { ...mapping(stage.prompt), file: `${folder}/${prompt.file}` } };
+    });
+    const { extends: _extends, ...own } = step;
+    return { worker, start, stages, ...own };
+  });
+  return { blueprint, prompts, problems };
+}
+
+/** `name`, of a file or folder right in a factory's folder, or that with a number when one of `files` has it or is in a folder of that name, also on a Mac. */
+function freeName(name: string, files: string[]): string {
   const taken = new Set(files.map((file) => folded(file.split("/")[0]!)));
-  let name = "empty.md";
-  for (let next = 2; taken.has(folded(name)); next++) name = `empty-${next}.md`;
-  return name;
+  const { name: base, ext } = path.parse(name);
+  let free = name;
+  for (let next = 2; taken.has(folded(free)); next++) free = `${base}-${next}${ext}`;
+  return free;
 }
 
 /** What `written`, in the `params` of a blueprint or a worker, gives a parameter, or null for what is no text or a blank string, which the schema refuses. */
@@ -752,7 +806,7 @@ function withParams(root: string, from: Prompted, params: unknown, name: string)
   if (problems.length > 0) return { ...from, problems };
 
   const prompts: Files = new Map();
-  const empty = freeName(files);
+  const empty = freeName("empty.md", files);
   const blueprint = withStages(from.blueprint, (name, stage) => {
     const file = fileOf(stage);
     const pieces = piecesOf(stage);

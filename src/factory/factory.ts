@@ -602,6 +602,8 @@ export function keptLabels({ steps, innerLabels }: Factory, labels: string[]): s
 
 export const SPEC = "factory.yaml";
 const EXTENDS = "it extends a shared blueprint, which hive can't read yet";
+/** The keys beside an `extends` that change what comes from the import. hive reads them on a blueprint and not on a step. */
+const IMPORT_CHANGES = ["staffing", "workers", "gateOverrides", "params"];
 /** The one harness, OFS's word for the program an agent runs in, that the engine can start. */
 const HARNESS = "claude-code";
 /** What a `reasoningLevel` can be, in the order that a refusal names them: the levels that `claude --effort` takes, but for `ultracode`, which is more than a level. */
@@ -747,11 +749,13 @@ function isOuter(stage: OfsStage): stage is OuterStage {
 /** The keys of a stage that say something of the agent that does it, or of what comes right after that: OFS's gates, and hive's own keys. */
 const LEAF_KEYS = ["gates", "x-model", "x-web", "x-subagents", "x-may", "x-card", "x-services", "x-keep-services", "x-tests", "x-findings"];
 
-/** Each stage of `blueprint`, which may not have passed its schema, by its name, followed by those inside it, at any depth. What is no mapping is left out. */
-export function stagesIn(blueprint: unknown): { name: string; stage: Record<string, unknown> }[] {
+/** Each stage of `blueprint`, which may not have passed its schema, by its name, followed by those inside it, at any depth. `at` is where it is in the blueprint, as a problem of the schema has that, such as `stages.ship.stages.build`. What is no mapping is left out. */
+export function stagesIn(blueprint: unknown): { name: string; at: string; stage: Record<string, unknown> }[] {
   return Object.entries(mapping(mapping(blueprint)?.stages) ?? {}).flatMap(([name, read]) => {
     const stage = mapping(read);
-    return stage === null ? [] : [{ name, stage }, ...stagesIn(stage)];
+    if (stage === null) return [];
+    const at = `stages.${name.replaceAll("~", "~0").replaceAll("/", "~1")}`; // Ajv's path is a JSON Pointer.
+    return [{ name, at, stage }, ...stagesIn(stage).map((inner) => ({ ...inner, at: `${at}.${inner.at}` }))];
   });
 }
 
@@ -857,7 +861,8 @@ function only<T extends object, K extends keyof T>(from: T, ...keys: K[]): Pick<
  * these places, where hive reads none: the blueprint, its start, an edge of a stage,
  * `workerDefaults` and a worker. That is checked here, since those of a blueprint
  * that extends are gone once it is expanded. With `follows`, the `extends` of the
- * blueprint and of the workers are left out, for the one that follows them.
+ * blueprint, of its steps and of the workers are left out, for the one that follows
+ * them, and each of IMPORT_CHANGES on a step that extends is refused in its place.
  */
 export function notYet(spec: unknown, workers: { name: string; settings: unknown }[], follows = false): string[] {
   const problems: string[] = [];
@@ -905,7 +910,10 @@ export function notYet(spec: unknown, workers: { name: string; settings: unknown
   if (!follows && has(blueprint, "extends")) problems.push(`${SPEC} blueprint: ${EXTENDS}`);
   problems.push(...misplacedKeys(blueprint ?? {}, `${SPEC} blueprint: it`), ...misplacedKeys(mapping(blueprint?.start) ?? {}, `${SPEC} start: it`));
   for (const { name, stage } of stagesIn(blueprint)) {
-    if (has(stage, "extends")) problems.push(`${SPEC} ${name}: ${EXTENDS}`);
+    if (has(stage, "extends")) {
+      if (!follows) problems.push(`${SPEC} ${name}: ${EXTENDS}`);
+      else for (const key of IMPORT_CHANGES) if (has(stage, key)) problems.push(`${SPEC} ${name}: it has ${key} beside extends, which hive can't read there yet`);
+    }
     for (const edge of list(stage.to)) {
       const to = mapping(edge)?.stage;
       if (isText(to)) problems.push(...misplacedKeys(edge as object, `${SPEC} ${name}: its edge to ${to}`));

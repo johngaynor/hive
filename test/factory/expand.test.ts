@@ -15,7 +15,7 @@ import { fetchImport, readImports } from "../../src/factory/imports.ts";
 import { readOwnRoutine } from "../../src/routine/routine.ts";
 import { copyOfFactory, setEnv, swap } from "../fake-claude.ts";
 import { FACTORY, hive } from "../fake-cli.ts";
-import { DEAD_CODE, extending, importing, sharedDefault, sharedRoutine, strict, tempFolder, withImports, writeWorker } from "./imports-shared.ts";
+import { DEAD_CODE, extending, importing, sharedDefault, sharedRepo, sharedRoutine, strict, tempFolder, withImports, writeWorker } from "./imports-shared.ts";
 import { NESTED, nested } from "./nested-shared.ts";
 
 /** The folders in ~/.hive/expanded, those that a factory is being written into too. */
@@ -265,7 +265,8 @@ const ofImport = (sha: string) => [`imports/base.yaml: the factory in routines/d
 const INSIDE_IMPORTING: [what: string, shared: string | null, own: string | null, routine: (sha: string) => string[], factory: (sha: string) => string[], isKept: boolean][] = [
   ["that come from its import", looking("other", "", "read"), null, () => [ONE_STEP], () => [], true],
   // Only as a factory is it told to put the key on a step inside.
-  ["of its own, in a step with x-model, and imports only its worker", null, looking("other", ", x-model: opus", "read"), () => [ONE_STEP], () => [NOT_ON_OUTER], true],
+  ["of its own, in a step with x-model, and takes only its worker from its import", null, looking("other", ", x-model: opus", "read"), () => [ONE_STEP], () => [NOT_ON_OUTER], true],
+  ["from the blueprint that its step extends", null, "blueprint: { worker: other, start: { to: look }, stages: { look: { extends: base/dead-code, to: end } } }\n", () => [ONE_STEP], () => [], true],
   // What a routine imports is read as a factory.
   ["that come from its import, in a step with x-model", looking("other", ", x-model: opus", "read"), null, ofImport, ofImport, false],
 ];
@@ -277,10 +278,7 @@ for (const [what, shared, own, routine, factory, isKept] of INSIDE_IMPORTING) {
       if (shared !== null) withBlueprint(shared)(routine);
     });
     helper(folder);
-    if (own !== null) {
-      withBlueprint(own)(folder);
-      withImports(folder, { "base.yaml": `source: acme/parts@${sha}\npath: routines/dead-code\nworkers: { include: [finder] }\n` });
-    }
+    if (own !== null) withBlueprint(own)(folder);
     const all = path.join(homedir(), ".hive/expanded");
     const records = () => (existsSync(all) ? readdirSync(all).filter((name) => name.endsWith(".json")) : []);
     /** How many folders and records there are once `read` has read it, and its problems. */
@@ -802,6 +800,163 @@ for (const [what, changes, differs, prompts, shared] of INNER) {
   });
 }
 
+/** Makes a factory in `folder`, or changes the one there, with the YAML `blueprint`, `files` by their paths, and `workers`. */
+function madeOf(folder: string, blueprint: string, files: Record<string, string>, workers: string[]): void {
+  mkdirSync(folder, { recursive: true });
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(folder, file)), { recursive: true });
+    writeFileSync(path.join(folder, file), text);
+  }
+  for (const worker of workers) writeWorker(folder, worker, "description: Works.", `You are the ${worker}.`);
+  writeFileSync(path.join(folder, "factory.yaml"), extending().replace(/^blueprint.*$/m, () => blueprint));
+}
+
+/** A shared blueprint of two steps that only read, with the start that `start` is and the file of read's prompt. */
+const checks = (start = "read", file = "stages/read.md") =>
+  `blueprint: { worker: auditor, start: { to: ${start} }, stages: { read: { worker: auditor, prompt: { file: ${file} }, to: count }, count: { worker: counter, prompt: { file: stages/count.md }, to: end } } }`;
+/** Makes a factory of `checks` in `folder`. */
+function checksFactory(folder: string): void {
+  madeOf(folder, checks(), { "stages/read.md": "Read it.", "stages/count.md": "Count it." }, ["auditor", "counter"]);
+}
+
+/** A blueprint of triage, then `stages`, whose first is `first` and whose last goes to release. */
+const around = (stages: string, first = "checks") =>
+  `blueprint: { worker: lead, start: { to: triage }, stages: { triage: { worker: lead, prompt: { file: stages/triage.md }, to: "${first}" }, ${stages}, release: { worker: lead, prompt: Release it., to: end } } }`;
+const CHECKS_STEP = "checks: { extends: base/checks, to: release }";
+
+/**
+ * A factory of `blueprint`, with `files` beside its stages/triage.md, whose
+ * import `base` is of factories/checks of the repo, a factory of `checks`.
+ * `change` changes the repo's factories/ first, given the commit before that. A
+ * folder there that is named in `also` is imported too, under its own name, with
+ * the workers that it has there.
+ */
+function stepOf(t: TestContext, blueprint: string, { files = {}, change, also = {}, from = "checks", workers = "auditor, counter" }: Steps = {}): string {
+  const { commit } = sharedRepo(t);
+  const first = commit((work) => checksFactory(path.join(work, "factories/checks")));
+  const sha = change === undefined ? first : commit((work) => change(path.join(work, "factories"), first));
+  const folder = path.join(tempFolder(t), "outer");
+  madeOf(folder, blueprint, { "stages/triage.md": "Triage it.", ...files }, ["lead", "shipper"]);
+  const more = Object.entries(also).map(([name, its]) => [`${name}.yaml`, importing(sha, name, its, `factories/${name}`)]);
+  return withImports(folder, { "base.yaml": importing(sha, from, workers, `factories/${from}`), ...Object.fromEntries(more) });
+}
+interface Steps {
+  files?: Record<string, string>;
+  change?: (factories: string, first: string) => void;
+  also?: Record<string, string>;
+  /** The folder in factories/ that `base` is of, when that isn't checks. */
+  from?: string;
+  /** The workers that `base` selects, when they aren't those of checks. */
+  workers?: string;
+}
+
+type Seen = [step: string, agent: string, prompt: string, next: string];
+const TRIAGE: Seen = ["triage", "lead", "Triage it.", "read"];
+const READ: Seen = ["read", "auditor", "Read it.", "count"];
+const COUNT: Seen = ["count", "counter", "Count it.", "release"];
+const RELEASE: Seen = ["release", "lead", "Release it.", "end"];
+/** Has the factory in factories/`name` import that of factories/checks at `first`. */
+const importsChecks = (factories: string, name: string, first: string) => withImports(path.join(factories, name), { "more.yaml": importing(first, "checks", "auditor, counter", "factories/checks") });
+
+/** Each row is a factory with a step that extends, and the steps that it then has. */
+const STEPPED: [what: string, blueprint: string, more: Steps, steps: Seen[]][] = [
+  ["inside a step of its own", around("ship: { worker: shipper, start: { to: checks }, stages: { checks: { extends: base/checks, to: end } }, to: release }", "ship"), {}, [TRIAGE, READ, COUNT, RELEASE]],
+  [
+    "beside another and a step of its own, whose prompts are all in files of one path",
+    around("mine: { worker: lead, prompt: { file: stages/read.md }, to: checks }, checks: { extends: base/checks, to: again }, again: { extends: peeks/peeks, to: release }", "mine"),
+    {
+      files: { "stages/read.md": "Read mine." },
+      change: (factories) => madeOf(path.join(factories, "peeks"), "blueprint: { worker: peeker, start: { to: peek }, stages: { peek: { worker: peeker, prompt: { file: stages/read.md }, to: end } } }", { "stages/read.md": "Peek." }, ["peeker"]),
+      also: { peeks: "peeker" },
+    },
+    [["triage", "lead", "Triage it.", "mine"], ["mine", "lead", "Read mine.", "read"], READ, ["count", "counter", "Count it.", "peek"], ["peek", "peeker", "Peek.", "release"], RELEASE],
+  ],
+  [
+    "beside one of its own whose prompt is where hive would put the import's, in other capitals",
+    around(`mine: { worker: lead, prompt: { file: Extended/1/stages/read.md }, to: checks }, ${CHECKS_STEP}`, "mine"),
+    { files: { "Extended/1/stages/read.md": "Read mine." } },
+    [["triage", "lead", "Triage it.", "mine"], ["mine", "lead", "Read mine.", "read"], READ, COUNT, RELEASE],
+  ],
+  ["called ..", around('"..": { extends: base/checks, to: release }', ".."), {}, [TRIAGE, READ, COUNT, RELEASE]],
+  [
+    "and an import whose prompt declares a parameter",
+    around(CHECKS_STEP),
+    { change: (factories) => writeFileSync(path.join(factories, "checks/stages/read.md"), `One.\n${HOW}`) },
+    [TRIAGE, ["read", "auditor", "One.\nWrite it well.", "count"], COUNT, RELEASE],
+  ],
+  [
+    "and an import whose prompt is where a blueprint's could not be",
+    around(CHECKS_STEP),
+    { change: (factories) => madeOf(path.join(factories, "checks"), checks("read", "imports/read.md"), { "imports/read.md": "Read there." }, []) },
+    [TRIAGE, ["read", "auditor", "Read there.", "count"], COUNT, RELEASE],
+  ],
+  [
+    "and an import whose start goes by a label",
+    around(CHECKS_STEP),
+    { change: (factories) => madeOf(path.join(factories, "checks"), checks("[{ stage: count, when: Fast., x-label: Flow/fast }, { stage: read, when: Any other. }]"), {}, []) },
+    [["triage", "lead", "Triage it.", "count by Flow/fast, read"], READ, COUNT, RELEASE],
+  ],
+  [
+    "and an import whose blueprint extends",
+    around("checks: { extends: base/strict, to: release }"),
+    {
+      change: (factories, first) => {
+        madeOf(path.join(factories, "strict"), "blueprint: { extends: more/checks }", {}, []);
+        importsChecks(factories, "strict", first);
+      },
+      from: "strict",
+    },
+    [TRIAGE, READ, COUNT, RELEASE],
+  ],
+  [
+    "and an import with a step that extends",
+    around("checks: { extends: base/both, to: release }"),
+    {
+      change: (factories, first) => {
+        madeOf(path.join(factories, "both"), "blueprint: { worker: tester, start: { to: inner }, stages: { inner: { extends: more/checks, to: test }, test: { worker: tester, prompt: { file: stages/read.md }, to: end } } }", { "stages/read.md": `Test it.\n${HOW}` }, ["tester"]);
+        importsChecks(factories, "both", first);
+      },
+      from: "both",
+      workers: "auditor, counter, tester",
+    },
+    [TRIAGE, READ, ["count", "counter", "Count it.", "test"], ["test", "tester", "Test it.\nWrite it well.", "release"], RELEASE],
+  ],
+];
+for (const [what, blueprint, more, steps] of STEPPED) {
+  test(`a factory can have a step that extends ${what}, and each step has its own prompt`, (t) => {
+    const folder = stepOf(t, blueprint, more);
+    const plain = expanded(folder);
+    const read = Object.values(readFactory(plain).steps).map(({ name, agent, prompt, next }): Seen => [
+      name,
+      agent,
+      prompt,
+      next.flatMap(({ step, labelled = [] }) => [...labelled.map((way) => `${way.step} by ${way.labels.join()}`), step]).join(", "),
+    ]);
+    assert.deepEqual(read, steps);
+    assert.deepEqual(tagged(plain), []);
+    assert.doesNotMatch(readFileSync(path.join(plain, "factory.yaml"), "utf8"), /\bextends:/);
+  });
+}
+
+test("hive expand prints a factory whose step extends with the import's worker, start and steps in that step, and hive show lists them between its own", (t) => {
+  const folder = stepOf(t, around("checks: { extends: base/checks, inputs: The change., to: release }"), { change: (factories) => withKeys("x-pulls: 3")(path.join(factories, "checks")) });
+  const { status, stdout, stderr } = hive(folder, "expand", folder);
+  assert.deepEqual([status, stderr], [0, ""]);
+  const [files, printed] = [stdout.slice(0, stdout.indexOf("\n\n")), stdout.slice(stdout.indexOf("\n\n") + 2)];
+  const names = ["extended/1/stages/count.md", "extended/1/stages/read.md", "factory.yaml", "stages/triage.md", ...["auditor", "counter", "lead", "shipper"].map((name) => `workers/${name}/worker.md`)];
+  assert.deepEqual(files.split("\n").slice(1), names.map((name) => `  ${name}`));
+  const { blueprint: expected } = parse(around(`checks: { inputs: The change., to: release, ${checks("read", "extended/1/stages/read.md").replace("stages/count.md", "extended/1/stages/count.md").replace(/^blueprint: \{ | \}$/g, "")} }`));
+  assert.deepEqual(parse(printed), { ...parse(extending()), blueprint: expected });
+  const shown = hive(folder, "show", folder);
+  assert.deepEqual([shown.status, shown.stderr], [0, ""]);
+  assert.deepEqual(shown.stdout.split("\n").filter((line) => /^\w+ \(/.test(line)), [
+    "triage (lead, the main agent)",
+    "read (auditor, carries on its session within checks)",
+    "count (counter, a fresh session)",
+    "release (lead, the main agent)",
+  ]);
+});
+
 /** Has the reviewer of a factory be one with `text`. */
 const reviewing = (text: string) => (factory: string) => writeWorker(factory, "reviewer", "workerRole: review", text);
 
@@ -923,6 +1078,9 @@ const NOT_THERE = "it has x-may, which does nothing there. hive reads it only on
 const wrapped = (more = "") => (folder: string) =>
   writeFileSync(path.join(folder, "factory.yaml"), `${extending().replace(/^blueprint.*\n/m, "")}blueprint: { worker: foreman, start: { to: wrap }, stages: { wrap: { worker: reviewer, start: { to: plan }, stages: { plan: { worker: foreman, prompt: { file: stages/plan.md }, to: end }${more} }, to: end } } }\n`);
 
+/** Gives the factory a blueprint of `worker` with `stages`, which starts at look. */
+const stepping = (stages: string, worker = "foreman") => write("factory.yaml", extending().replace(/^blueprint.*$/m, () => `blueprint: { worker: ${worker}, start: { to: look }, stages: { ${stages} } }`));
+
 const WRONG: [what: string, wrong: Wrong][] = [
   // What hive checks of the import, in the order of the card's table.
   ["selects a blueprint with no path", { local: (folder, sha) => void withImports(folder, { "base.yaml": importing(sha).replace(/^path.*\n/m, "") }), problems: () => [`${BASE}: it selects a blueprint and has no path, and hive takes a blueprint by the name of its folder`] }],
@@ -973,7 +1131,7 @@ const WRONG: [what: string, wrong: Wrong][] = [
     },
   ],
   ["imports a factory that extends settings", { shared: swapped("name: Default\n", "name: Default\nextends: more/settings\n"), problems: (sha) => inner(sha, "factory.yaml: it extends shared settings, which hive can't read yet") }],
-  ["imports a factory with a step that extends", { shared: (factory) => { swapped("    research:\n      worker: foreman\n", "    research:\n      extends: more/default\n")(factory); swapped("      prompt: { file: stages/research.md }\n", "")(factory); }, problems: (sha) => inner(sha, "factory.yaml research: it extends a shared blueprint, which hive can't read yet") }],
+  ["imports a factory with a step that extends", { shared: (factory) => { swapped("    research:\n      worker: foreman\n", "    research:\n      extends: more/default\n")(factory); swapped("      prompt: { file: stages/research.md }\n", "")(factory); }, problems: (sha) => inner(sha, "factory.yaml research: it extends more/default, and there is no imports/more.yaml") }],
   ["imports a factory with a worker that extends one that isn't there", { shared: reviewer("extends: more/reviewer"), problems: (sha) => inner(sha, "workers/reviewer: it extends more/reviewer, and there is no imports/more.yaml") }],
   ["selects a blueprint of another name", { local: imports("default, strict"), problems: () => [`${BASE}: it selects the blueprint strict, and ${IN} gives only default`] }],
   ["selects a worker that isn't there", { local: imports("default", "foreman, reviewer, auditor"), problems: () => [`${BASE}: it selects the worker auditor, and ${IN} has no workers/auditor/worker.md`] }],
@@ -1106,11 +1264,58 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ["imports a folder that isn't in the repo", { local: (folder, sha) => void withImports(folder, { "base.yaml": importing(sha).replace(IN, "more/default") }), problems: (sha) => [`${BASE}: acme/parts at ${sha} has no folder more/default`] }],
   // What is still refused.
   ["extends settings", { local: write("factory.yaml", `${extending()}extends: base/settings\n`), problems: () => ["factory.yaml: it extends shared settings, which hive can't read yet"] }],
+  ...Object.entries({ staffing: "{ review: foreman }", workers: "{ foreman: reviewer }", gateOverrides: "{ plan: { approve-plan: null } }", params: "{ plan: { how: Ours. } }" }).map(([key, value]): [string, Wrong] => [
+    `has ${key} on a step that extends`,
+    { local: stepping(`look: { extends: base/default, ${key}: ${value}, to: end }`), problems: () => [`factory.yaml look: it has ${key} beside extends, which hive can't read there yet`] },
+  ]),
+  // A step that extends.
+  ...([
+    ["default", 'it extends "default", which must be as in <import>/<blueprint>'],
+    ["{ source: acme/parts, name: default }", 'it extends {"source":"acme/parts","name":"default"}, which must be as in <import>/<blueprint>'],
+    ["more/default", "it extends more/default, and there is no imports/more.yaml"],
+    ["base/small", `it extends base/small, and ${BASE} doesn't select the blueprint small`],
+    ["warp/default", "it extends warp/default, and hive has none of the spec's own parts"],
+    ["team/default", "it extends team/default, and hive has none of the spec's own parts"],
+  ] as const).map(([from, why]): [string, Wrong] => [`has a step that extends ${from}`, { local: stepping(`look: { extends: ${from}, to: end }`), problems: () => [`factory.yaml look: ${why}`] }]),
   [
-    "has a step that extends",
+    "has a step that extends, with no import file at all",
     {
-      local: write("factory.yaml", extending().replace(/^blueprint.*$/m, "blueprint: { worker: foreman, start: { to: look }, stages: { look: { extends: base/default, to: end } } }")),
-      problems: () => ["factory.yaml look: it extends a shared blueprint, which hive can't read yet"],
+      local: (folder) => { stepping("look: { extends: base/default, to: end }")(folder); rmSync(path.join(folder, "imports"), { recursive: true }); },
+      problems: () => ["factory.yaml look: it extends base/default, and there is no imports/base.yaml"],
+    },
+  ],
+  [
+    "has two steps inside a step that extend nothing of an import, and hooks",
+    {
+      local: (folder) => { stepping("look: { worker: reviewer, start: { to: a~b }, stages: { a~b: { extends: base, to: c.d }, c.d: { extends: 1, to: end } }, to: end }")(folder); appendFileSync(path.join(folder, "factory.yaml"), "hooks: []\n"); },
+      problems: () => ["factory.yaml: it has hooks, which hive can't run yet", 'factory.yaml a~b: it extends "base", which must be as in <import>/<blueprint>', "factory.yaml c.d: it extends 1, which must be as in <import>/<blueprint>"],
+    },
+  ],
+  [
+    "has two steps that extend the same blueprint",
+    {
+      shared: checksFactory,
+      local: (folder, sha) => { stepping("look: { extends: base/default, to: again }, again: { extends: base/default, to: end }")(folder); imports("default", "foreman, auditor, counter")(folder, sha); },
+      problems: () => ["read", "count"].map((name) => `factory.yaml ${name}: more than one step has this name, and each needs one of its own, also inside a step`),
+    },
+  ],
+  [
+    "has a step of its own with the name of one in the blueprint that another step extends",
+    {
+      shared: checksFactory,
+      local: (folder, sha) => { stepping("look: { extends: base/default, to: count }, count: { worker: foreman, prompt: Count., to: end }")(folder); imports("default", "foreman, auditor, counter")(folder, sha); },
+      problems: () => ["factory.yaml count: more than one step has this name, and each needs one of its own, also inside a step"],
+    },
+  ],
+  [
+    "has a step that extends a blueprint with its own worker",
+    { local: stepping("look: { extends: base/default, to: end }"), problems: () => ["factory.yaml look: its worker is foreman, the blueprint's own, which can't be the worker of a step with steps inside it"] },
+  ],
+  [
+    "has a step that extends a blueprint whose steps change files",
+    {
+      local: stepping("look: { extends: base/default, to: end }", "reviewer"),
+      problems: () => ["research", "fast", "plan", "build", "qa", "pr"].map((stage) => `factory.yaml ${stage}: its x-may can only be read for a step of foreman, since only reviewer, the blueprint's worker, may change files`),
     },
   ],
   ...["warp/default", "warp/default@1", "team/default"].map((from): [string, Wrong] => [`extends ${from}`, { local: blueprint(from), problems: () => [`factory.yaml blueprint: it extends ${from}, and hive has none of the spec's own parts`] }]),

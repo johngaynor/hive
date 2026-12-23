@@ -5,7 +5,7 @@ A software factory, built from scratch and kept as simple as it can be.
 It has two parts:
 
 - **The spec** says what the steps are, in plain [Open Factory Spec](https://github.com/warpdotdev/open-factory-spec).
-  Each one is a folder in `factories/`. A step can have [steps inside it](docs/the-factory-spec.md#steps-inside-a-step).
+  Each one is a folder in `factories/`. A step can have [steps inside it](docs/the-factory-spec.md#steps-inside-a-step), its own or those of [a shared blueprint that it extends](docs/the-factory-spec.md#a-step-that-extends).
 - **The engine** reads a spec, runs cards through it, and watches their pull requests.
   It knows nothing about any one spec, so it runs others too, such as [the docs factory](docs/the-docs-factory.md#the-docs-factory).
 
