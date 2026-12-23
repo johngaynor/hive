@@ -1,25 +1,43 @@
 // Prints what the Scaling trends tile of the layout hive-v3 draws, as JSON with a key
-// for each part of the tile, so that one can fail without the others. So far that is
-// only `chart`, the machines and the waiting runs: for each range of scaling-chart.js,
-// by its words such as `7 days`, the chart as that has it, or null when no line is
-// kept of that time. It is `{ problem }` with why when the lines can't be read. All
-// the ranges are printed, so that a click on one in the tile needs no read. The lines
-// are the dispatcher's, which it keeps also while none runs. scaling-tile.js draws it.
+// for each part of the tile, so that one can fail without the others. Each part has a
+// key for each range of scaling-chart.js, by its words such as `7 days`, or is
+// `{ problem }` with why when what it goes by can't be read. All the ranges are
+// printed, so that a click on one in the tile needs no read. scaling-tile.js draws it.
+//
+// - `chart` is the machines and the waiting runs, as scalingChart has them, or null
+//   when no line is kept of that time. The lines are the dispatcher's, which it keeps
+//   also while none runs.
+// - `cost` is how much the rented machines were used and what they cost, as rentedCost
+//   has it. It goes by the machines that have left and by those that are still up, but
+//   not by the time from before hive kept how long they had a run, as hive rent usage
+//   doesn't either.
 
 import { plain } from "../../../src/plain.ts";
 import { readLoads } from "../../../src/runner/load.ts";
-import { RANGES, scalingChart } from "./scaling-chart.js";
+import { isCounted } from "../../../src/runner/rent-usage.ts";
+import { savedAt, stretchOf } from "../../../src/runner/rented.ts";
+import { RANGES, rentedCost, scalingChart } from "./scaling-chart.js";
 
 type Range = keyof typeof RANGES;
 
-function chartsNow(): Record<string, ReturnType<typeof scalingChart>> | { problem: string } {
+/** A part of the tile: what the function that `read` gives says of each range, or why `read` failed. */
+function ofEach<Part>(read: () => (range: Range) => Part): Record<string, Part> | { problem: string } {
   try {
-    const lines = readLoads();
-    const now = Date.now();
-    return Object.fromEntries((Object.keys(RANGES) as Range[]).map((range) => [range, scalingChart(lines, now, range)]));
+    const partOf = read();
+    return Object.fromEntries((Object.keys(RANGES) as Range[]).map((range) => [range, partOf(range)]));
   } catch (error) {
     return { problem: plain((error as Error).message) };
   }
 }
 
-console.log(JSON.stringify({ chart: chartsNow() }));
+const now = Date.now();
+const chart = ofEach(() => {
+  const lines = readLoads();
+  return (range) => scalingChart(lines, now, range);
+});
+const cost = ofEach(() => {
+  const { times, ended } = savedAt(now, () => undefined); // No price is looked up, so each machine keeps the one it has.
+  const stretches = [...ended, ...times.flatMap(stretchOf)].filter(isCounted);
+  return (range) => rentedCost(stretches, now, range);
+});
+console.log(JSON.stringify({ chart, cost }));
