@@ -272,25 +272,22 @@ function checkAutomations(folder: string, wrongWith: (settings: Record<string, u
  */
 function automationProblems(folder: string, ownTrigger: boolean): string[] {
   if (!ownTrigger) return checkAutomations(folder, () => ["it has triggers, which hive can't carry out yet"]);
-  const refused = (what: string) => `it has ${what}, and hive starts only a routine from an automation, with provider ${OWN_TRIGGER.provider} and event ${OWN_TRIGGER.event}`;
-  const named = (key: string, value: unknown) => (value == null ? `no ${key}` : `${key} ${shown(value)}`);
+  // Each value is told as JSON, so that a number, or a text with a space at its end, isn't told as the text that it looks like.
+  const named = (key: string, value: unknown) => (value == null ? `no ${key}` : `${key} ${JSON.stringify(value)}`);
+  const refused = (what: string) => `${what}, and hive starts only a routine from an automation, with ${named("provider", OWN_TRIGGER.provider)} and ${named("event", OWN_TRIGGER.event)}`;
   return checkAutomations(folder, ({ triggers }) => {
-    if (!Array.isArray(triggers) || triggers.length === 0) return [refused("no trigger")];
+    if (triggers == null || (Array.isArray(triggers) && triggers.length === 0)) return [refused("it has no trigger")];
+    if (!Array.isArray(triggers)) return [refused("its triggers aren't a list")];
     return triggers
       .map((trigger) => mapping(trigger) ?? {})
       .filter(({ provider, event }) => provider !== OWN_TRIGGER.provider || event !== OWN_TRIGGER.event)
-      .map(({ provider, event }) => refused(`a trigger with ${named("provider", provider)} and ${named("event", event)}`));
+      .map(({ provider, event }) => refused(`it has a trigger with ${named("provider", provider)} and ${named("event", event)}`));
   });
 }
 
 /** What is wrong with the stages that the automations of the routine in `folder` name, whose one step is `step`: each that is on has to name that one. `folder` is the routine's own, since an expanded one has no automations. */
 export function stageProblems(folder: string, step: string): string[] {
-  return checkAutomations(folder, ({ stage }) => (stage === step ? [] : [`${stage == null ? "it has no stage" : `its stage is ${shown(stage)}`}, and it must be ${step}, the routine's one step`]));
-}
-
-/** A value of an automation in a problem: a text as it is, and anything else, or a blank text, as JSON. */
-function shown(value: unknown): string {
-  return typeof value === "string" && value.trim() !== "" ? value : JSON.stringify(value);
+  return checkAutomations(folder, ({ stage }) => (stage === step ? [] : [`${stage == null ? "it has no stage" : `its stage is ${JSON.stringify(stage)}`}, and it must be ${JSON.stringify(step)}, the routine's one step`]));
 }
 
 /** Whether `folder` is one that hive expanded a factory into, as a card is saved with and its sub-issues start with. */
