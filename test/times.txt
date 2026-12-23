@@ -143,6 +143,7 @@
 41.5 test/runner/rent-down.test.ts
 38.0 test/runner/rent-level-for.test.ts
 47.5 test/runner/rent-level-gives-back.test.ts
+95.2 test/runner/rent-level-kept.test.ts
 35.6 test/runner/rent-level-listed.test.ts
 33.1 test/runner/rent-level-max.test.ts
 44.4 test/runner/rent-level-rents.test.ts
