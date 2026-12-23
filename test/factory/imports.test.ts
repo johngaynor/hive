@@ -149,6 +149,7 @@ const FROM_IMPORT: [what: string, change: { shared?: (routine: string) => void; 
   ["a blueprint that its import doesn't select", { own: (folder) => swap(folder, "factory.yaml", "base/dead-code", "base/other") }, "factory.yaml blueprint: it extends base/other, and imports/base.yaml doesn't select the blueprint other"],
   ["a worker that extends one that its import doesn't select", { own: (folder) => writeWorker(folder, "mine", "extends: base/other", "") }, "workers/mine: it extends base/other, and imports/base.yaml doesn't select the worker other"],
   ["an x-pulls of its own that hive can't take", { own: topped("x-pulls: 0") }, "factory.yaml: its x-pulls must be a whole number from 1 to 1000"],
+  ["an x-pulls of its own with no value, over a good one from its import", { shared: topped("x-pulls: 3"), own: topped("x-pulls:") }, "factory.yaml: its x-pulls must be a whole number from 1 to 1000"],
   ["an x-pulls from its import that hive can't take", { shared: topped("x-pulls: 1001") }, "factory.yaml: its x-pulls must be a whole number from 1 to 1000"],
   ["an x-uses from its import that hive can't take", { shared: topped("x-uses: 366") }, "factory.yaml: its x-uses must be a whole number from 1 to 365"],
   ["x-test-runs from its import", { shared: topped("x-test-runs: 2") }, "factory.yaml: x-test-runs is gone, and the prompt of its step says how many runs of the tests to make"],
@@ -165,6 +166,13 @@ for (const [what, { shared, own }, problem] of FROM_IMPORT) {
     });
   });
 }
+
+test("a routine with a good x-pulls and x-uses of its own can be used, though those of its import are out of range", (t) => {
+  const { folder } = sharedRoutine(t, topped("x-pulls: 1001\nx-uses: 366"));
+  topped("x-pulls: 5\nx-uses: 7")(folder);
+  const { pulls, uses } = readOwnRoutine(folder);
+  assert.deepEqual([pulls, uses], [5, 7]);
+});
 
 /** The repo of sharedRepo, with a few files. `old` is a commit of it that is the tip of no branch, and `tip` is the one after it. */
 function fakeGithub(t: TestContext) {

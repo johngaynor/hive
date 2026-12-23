@@ -71,8 +71,10 @@ test("x-pulls and x-uses don't come from an import that gives only workers, whet
   const onlyWorkers = `source: acme/parts@${other}\npath: factories/default\nworkers: { include: [reviewer] }\n`;
   withImports(folder, { "base.yaml": importing(sha, "default", "foreman"), "other.yaml": onlyWorkers });
   const own = copyOfFactory(t);
+  planPrompt(JSON.stringify(HOW))(own); // So that its factory.yaml is written anew, which no key may come into then.
   rmSync(path.join(own, "workers/reviewer"), { recursive: true });
   withImports(own, { "other.yaml": onlyWorkers });
+  assert.deepEqual(tagged(expanded(own)), [], "its factory.yaml is written anew");
   for (const each of [folder, own]) assert.doesNotMatch(readFileSync(path.join(expanded(each), "factory.yaml"), "utf8"), /x-pulls|x-uses/);
 });
 
