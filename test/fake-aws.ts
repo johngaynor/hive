@@ -66,6 +66,8 @@ export interface Cloud {
   fails: (says: string | null, what?: string) => void;
   /** Has each launch from the template of that name, or of the machine of that name, fail with that on stderr. For null, they work again. */
   refuses: (which: string, says: string | null) => void;
+  /** Has the machine of that name launched with an answer that isn't JSON. */
+  garbles: (name: string) => void;
   /** Takes the machine of that name back, as AWS may one on spot. */
   takesBack: (name: string) => void;
   /** Has each launch give no answer. */
@@ -127,7 +129,7 @@ if (what === "describe-instances") {
   else {
     const id = "i-" + name;
     writeFileSync(of("machines/" + id), JSON.stringify({ id, name, at: Number(readFileSync(of("now"), "utf8")), isTagged: tags.includes("{Key=hive-rent,Value=yes}") }));
-    console.log('{"Instances":[{}]}');
+    console.log(existsSync(of("garbles-" + name)) ? "Hello" : '{"Instances":[{}]}');
   }
 } else if (what === "terminate-instances") {
   for (const id of args.slice(1, args.indexOf("--output"))) {
@@ -161,6 +163,7 @@ export function cloudAws(t: TestContext, now: number): Cloud {
       else writeFileSync(file, says);
     },
     refuses: (which, says) => (says === null ? rmSync(of(`refuses-${which}`)) : writeFileSync(of(`refuses-${which}`), says)),
+    garbles: (name) => writeFileSync(of(`garbles-${name}`), ""),
     takesBack: (name) => rmSync(of(`machines/i-${name}`)),
     hangsLaunches: () => writeFileSync(of("hangs"), ""),
     holdsLaunches: () => {
