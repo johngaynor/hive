@@ -47,7 +47,7 @@
 10.1 test/herdr/all-spaces.test.ts
 0.1 test/herdr/answers.test.ts
 0.1 test/herdr/ask-dialog.test.ts
-1.3 test/herdr/autoscaler-tile.test.ts
+3.2 test/herdr/autoscaler-tile.test.ts
 0.1 test/herdr/balance-chart.test.ts
 0.6 test/herdr/balance-tile.test.ts
 0.4 test/herdr/bar.test.ts
@@ -81,8 +81,6 @@
 0.2 test/herdr/questions.test.ts
 0.2 test/herdr/reading.test.ts
 0.2 test/herdr/readings.test.ts
-0.1 test/herdr/rented-chart.test.ts
-0.6 test/herdr/rented-tab.test.ts
 1.3 test/herdr/rented-totals.test.ts
 0.2 test/herdr/routines.test.ts
 0.2 test/herdr/runs-tile.test.ts
