@@ -65,7 +65,7 @@ export async function runCard(
   }
 }
 
-async function goOn(factory: Factory, run: Run, on: Parameters<typeof runCard>[2] = {}): Promise<Stop> {
+async function goOn(factory: Factory, run: Run, on: NonNullable<Parameters<typeof runCard>[2]>): Promise<Stop> {
   const hold = holdOf(run.folder);
   let ran = false;
   for (;;) {

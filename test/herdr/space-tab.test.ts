@@ -342,10 +342,8 @@ async function tab(more: object = {}) {
   const { SpaceView }: any = await import("../../herdr/mods/hive/space.js"); // TypeScript takes it for space.ts, which is beside it.
   const start = context();
   const view = new SpaceView(start);
-  const cxs: any[] = [];
   const see = () => {
     const cx = context();
-    cxs.push(cx);
     return drawn(view.draw(THEME, false, 800, 600, cx));
   };
   const texts = () => see().texts.map(({ text }) => text);
@@ -678,7 +676,6 @@ async function choosing() {
     const cx = context();
     it.see().ids.get(`space-${id}`).click({}, cx);
     cx.open = false; // The call has returned, as it does before space-set.ts ends.
-    return cx;
   };
   /** What space-set.ts was given, each time. */
   const sets = () => world.asked.filter(([, [script]]: [string, string[]]) => script === SETS).map(([, [, ...args]]: [string, string[]]) => args.join(" "));
