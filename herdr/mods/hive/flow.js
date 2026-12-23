@@ -1,7 +1,7 @@
-// Where the Factories tab draws each part of a factory's flowchart: a box for
+// Where each part of a factory's flowchart goes: a box for
 // each step, in a column by its longest distance from the start, the start and
 // end marks, and each edge's path, arrowhead and the place of its words. It
-// imports nothing of Herdr's, so that the tests can run it. factories.js draws.
+// imports nothing of Herdr's, so that the tests can run it. factory-chart.js draws.
 //
 // It is made from the factory's graph alone, as hive gives it, so it can't
 // differ from what runs the cards. It also says which running cards are on

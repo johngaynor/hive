@@ -57,6 +57,7 @@
 2.5 test/herdr/closing.test.ts
 0.1 test/herdr/combs.test.ts
 0.2 test/herdr/ended.test.ts
+0.1 test/herdr/factory-tile.test.ts
 0.1 test/herdr/find.test.ts
 0.2 test/herdr/fleet-tile.test.ts
 0.1 test/herdr/fleet.test.ts
@@ -79,7 +80,7 @@
 1.7 test/herdr/machine.test.ts
 0.6 test/herdr/mod-check.test.ts
 0.2 test/herdr/needs.test.ts
-28.2 test/herdr/pieces.test.ts
+0.2 test/herdr/pieces.test.ts
 0.2 test/herdr/pipeline-tile.test.ts
 0.1 test/herdr/pipeline.test.ts
 0.2 test/herdr/questions.test.ts
