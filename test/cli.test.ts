@@ -236,6 +236,18 @@ test("a card goes through the factory that is given, also when the repo's space 
   assert.equal(readRun(`${checkout}-worktrees/a-card`)!.factory, factory);
 });
 
+test("hive run with a factory that has x-pulls, which only a routine has, says so before it reads the card, and makes nothing", (t) => {
+  setEnv(t, "LINEAR_API_KEY", undefined); // With no key, a card that is read before the factory gives another error.
+  const claude = fakeClaude(t, [asks]);
+  const { checkout } = clonedRepo(t);
+  const factory = copyOfFactory(t);
+  swap(factory, "factory.yaml", "repositories: []", "repositories: []\nx-pulls: 3");
+  const { status, stdout, stderr } = hive(checkout, "run", factory, "LAB-123");
+  assert.deepEqual([status, stdout, stderr], [1, "", `${factory} can't be used:\n- factory.yaml: it has x-pulls, and only a routine has that key\n`]);
+  assert.ok(!existsSync(`${checkout}-worktrees`));
+  assert.deepEqual(claude.calls(), []);
+});
+
 test("a card through a factory that imports stays with what that expanded to, says whose factory it is, and moving the import counts for the next card", (t) => {
   fakeClaude(t, [asks]);
   const { sha, commit } = sharedDefault(t, () => {}, { ownHome: false });

@@ -1,7 +1,7 @@
 // Starts hive: run, answer, resume, stop, factories, watching, log
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -17,7 +17,7 @@ import { makeWorktree } from "../../src/git/worktree.ts";
 import { NOTHING_LOGGED } from "../../src/card/log-summary.ts";
 import { readRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";
-import { DEFAULT, DOCS, clonedRepo, commands, fakeClaude, inSpace, linkSecondRepo, ownSpaceFolder, setEnv } from "../fake-claude.ts";
+import { DEFAULT, DOCS, clonedRepo, commands, fakeClaude, inSpace, linkSecondRepo, ownSpaceFolder, setEnv, swap } from "../fake-claude.ts";
 import { FACTORY, asks, hive } from "../fake-cli.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
 import { unfetchShipped } from "../factory/shipped-shared.ts";
@@ -109,6 +109,14 @@ const UNUSABLE: [what: string, make: (t: TestContext, checkout: string) => void,
     () => [
       "The factory default that the space names is the space's own, and hive uses none of its own in its place.\n",
       `\n${SPACES}/acme/factories/default can't be used:\n- factory.yaml: `,
+    ],
+  ],
+  [
+    "the space's own factory that it names has x-uses, which only a routine has",
+    (t, checkout) => swap(path.join(inSpace(t, checkout, { file: "factory: small\n", factories: ["small"] }), "factories/small"), "factory.yaml", "repositories: []", "repositories: []\nx-uses: 2"),
+    () => [
+      "The factory small that the space names is the space's own, and hive uses none of its own in its place.\n",
+      `\n${SPACES}/acme/factories/small can't be used:\n- factory.yaml: it has x-uses, and only a routine has that key\n`,
     ],
   ],
   [
@@ -496,6 +504,14 @@ const BROKEN: [what: string, make: (space: string) => void, says: string[]][] = 
       writeFileSync(path.join(space, "factories/default/factory.yaml"), "name: [default");
     },
     ["The factory default that the space names is the space's own, and hive uses none of its own in its place.\n", `\n${SPACES}/acme/factories/default can't be used:\n- factory.yaml: `],
+  ],
+  [
+    "its own factory that it names has x-pulls, which only a routine has",
+    (space) => {
+      cpSync(FACTORY, path.join(space, "factories/default"), { recursive: true });
+      swap(path.join(space, "factories/default"), "factory.yaml", "repositories: []", "repositories: []\nx-pulls: 3");
+    },
+    [`\n${SPACES}/acme/factories/default can't be used:\n- factory.yaml: it has x-pulls, and only a routine has that key`],
   ],
 ];
 
