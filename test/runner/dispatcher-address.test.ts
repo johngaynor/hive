@@ -203,7 +203,7 @@ test("with an address on a network that may not encrypt, the dispatcher warns of
   const warning = `Warning: the workers' token and your code cross the network of ${other} unencrypted, unless something else encrypts it, such as a VPN. Others on that network may read them. Put this computer's Tailscale address in ${home}/.hive/address instead, and start the dispatcher again.\n`;
   assert.ok(said().includes(warning), said());
   const { status, stderr } = hiveTest(repoWithFile(t).checkout);
-  assert.equal(status, 0, stderr);
+  assert.deepEqual([status, stderr.replace(WAITS, "")], [0, HERE]); // With no dispatcher, hive test runs the tests itself, and says that in place of HERE.
 });
 
 test("with an address to listen on, the dispatcher says it, a worker takes runs by it, and hive test, the dispatcher's own worker and the panel go on as ever", async (t) => {
