@@ -331,11 +331,13 @@ export function allReposOfSpace(folder: string): { space: string; repos: string[
   return { space, repos };
 }
 
-/** The folder of the space whose folder is `folder`, as it is in ~/.hive/spaces, or null when `folder` is no space's folder. Nothing in it is read. */
+/** The folder of the space whose folder is `folder`, as it is in ~/.hive/spaces, or null when `folder` is no space's folder, as one there whose name starts with a dot is none. Nothing in it is read. */
 export function spaceAt(folder: string): string | null {
+  const name = path.basename(path.resolve(folder));
+  if (name.startsWith(".")) return null;
   const all = ifThere(() => realpathSync.native(path.join(homedir(), ".hive/spaces")));
   if (all === null || ifThere(() => realpathSync.native(path.dirname(path.resolve(folder)))) !== all) return null;
-  return path.join(all, path.basename(path.resolve(folder)));
+  return path.join(all, name);
 }
 
 /** The main folder of every repo that a space in ~/.hive/spaces links to, once each, in order. Links that lead to no git checkout are left out. None when there is no ~/.hive/spaces. It throws a HiveError that says so when the spaces can't be read, for the brief of the paired chat. */
@@ -602,7 +604,7 @@ export function whoseFactory(folder: string): string {
   const [parent, name] = [path.dirname(full), path.basename(full)];
   if (parent === path.resolve(FACTORIES)) return `hive's factory ${name}`;
   const space = path.dirname(parent);
-  if (path.basename(parent) === "factories" && path.dirname(space) === path.join(homedir(), ".hive/spaces")) return `the space ${path.basename(space)}'s factory ${name}`;
+  if (path.basename(parent) === "factories" && path.dirname(space) === path.join(homedir(), ".hive/spaces") && !path.basename(space).startsWith(".")) return `the space ${path.basename(space)}'s factory ${name}`;
   return `the factory in ${full}`;
 }
 
