@@ -26,6 +26,7 @@ import { readForCards } from "../factory/expand.ts";
 import { FactoryError, graphOf } from "../factory/factory.ts";
 import type { FactoryGraph } from "../factory/factory.ts";
 import { checkoutOf, git } from "../git/git.ts";
+import { githubRepoOf } from "../git/github-repo.ts";
 import { worktreesOf } from "../git/worktree.ts";
 
 const FACTORIES = path.join(import.meta.dirname, "../../factories");
@@ -632,30 +633,48 @@ export function whyNotHere(whose: IssueRepo, { space, label }: RepoInSpace): str
  * ships, and hive:<name> or space:<name> is only that source's. It throws a
  * HiveError that says what to do when spaceOf does, when the space's hive.yaml
  * can't be read or has a `repo-factories` that isn't a mapping, when what it names
- * for the repo is no factory that either has, or when that is the space's own and
- * can't be used, in whose place hive uses none of its own.
+ * for the repo is no factory that either has, when that is the space's own and
+ * can't be used, in whose place hive uses none of its own, or when it isn't for
+ * the repo, as whyNotFor says.
  */
 export function factoryOf(checkout: string): string {
   const space = spaceOf(checkout);
   const { factory, byRepo } = writtenFactories(space);
   const link = namedLink(space, byRepo, realpathSync.native(worktreesOf(checkout).repo));
-  return usableFolder(link === undefined ? factoryNamed(space, factory) : factoryNamed(space, byRepo[link], link));
+  const { folder, repos } = usable(link === undefined ? factoryNamed(space, factory) : factoryNamed(space, byRepo[link], link));
+  const why = whyNotFor(folder, repos, checkout);
+  if (why !== null) throw new HiveError(why);
+  return folder;
 }
 
-/** The folder of the factory that `factory` of the space in `space` names, for its repos that `repo-factories` doesn't name. It throws as factoryOf does for one of those, but for what spaceOf throws. */
+/** The folder of the factory that `factory` of the space in `space` names, for its repos that `repo-factories` doesn't name. It throws as factoryOf does for one of those, but for what spaceOf throws, and not for a repo that the factory isn't for. */
 export function factoryOfSpace(space: string): string {
-  return usableFolder(factoryIn(space));
+  return usable(factoryIn(space)).folder;
 }
 
-/** The folder of a factory that a space names. It throws when the factory can't be used, and says so when it is the space's own. */
-function usableFolder({ name, folder, own }: ResolvedFactory): string {
+/** The folder of a factory that a space names, and the repos that it is for. It throws when the factory can't be used, and says so when it is the space's own. */
+function usable({ name, folder, own }: ResolvedFactory): { folder: string; repos: string[] } {
   try {
-    readForCards(folder);
+    return { folder, repos: readForCards(folder).factory.repos };
   } catch (error) {
     if (own && error instanceof FactoryError) throw new HiveError(`The factory ${name} that the space names is the space's own, and hive uses none of its own in its place.\n${error.message}`);
     throw error;
   }
-  return folder;
+}
+
+/**
+ * Why no card starts in the repo that `checkout` is of through a factory that is
+ * for `repos`, each as owner/name, or null when one does. With no `repos`, the
+ * factory is for any repo. `folder` is the factory's own folder, and not the one
+ * that it was expanded into, which says nothing to a person. GitHub takes a name
+ * in other capitals as the same repo, and so does this.
+ */
+export function whyNotFor(folder: string, repos: string[], checkout: string): string | null {
+  if (repos.length === 0) return null;
+  const repo = githubRepoOf(checkout);
+  if (repo !== null && repos.some((one) => one.toLowerCase() === repo.toLowerCase())) return null;
+  const all = repos.length === 1 ? repos[0]! : `${repos.slice(0, -1).join(", ")} and ${repos.at(-1)}`;
+  return `${path.resolve(folder)} is for ${all}, not for ${repo ?? `the repo in ${worktreesOf(checkout).repo}, which has no remote on GitHub`}`;
 }
 
 /** What to call the factory in `folder`, with whose it is, as in "the space acme's factory small" or "hive's factory default". One that is neither a space's nor hive's is called by its folder. It goes by the folder alone and reads nothing, so it also works for a run whose factory or space is gone. */
@@ -672,7 +691,7 @@ export function whoseFactory(folder: string): string {
 interface NamedFactory {
   /** The factory, when what is named resolves to one that the space or hive has. */
   uses?: { written: string; name: string; whose: "space" | "hive"; folder: string; called: string };
-  /** What is wrong with what is named, so that no card goes through it. When that is the factory, it is what factoryOf says. */
+  /** What is wrong with what is named, so that no card goes through it. When that is the factory, it is what factoryOf says. That the factory isn't for a repo isn't told here. */
   problem?: string;
 }
 
@@ -748,7 +767,7 @@ function namedFactory(find: () => ResolvedFactory): NamedFactory {
     const found = find();
     const { written, name, folder, own } = found;
     named.uses = { written, name, whose: own ? "space" : "hive", folder, called: whoseFactory(folder) };
-    usableFolder(found);
+    usable(found);
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
     named.problem = error.message;

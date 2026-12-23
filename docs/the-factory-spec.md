@@ -239,6 +239,25 @@ hive refuses one of [its own keys](step-keys.md#every-key-that-hive-reads) in th
 - **The retired `x-push` and `x-test-runs` are refused in these places too,** and the problem says what took the key's place. Two places are left to checks of their own. `x-push` on a step is refused with [what to write instead](step-keys.md#what-a-steps-agent-may-do), and in a factory, on a step with steps inside it, with [what goes on a step inside](#steps-inside-a-step). `x-test-runs` at the top is refused in [a routine](routines.md#what-a-routine-does-and-keeps), and in [a factory that cards go through](#what-hive-refuses-of-020) only as a key that a routine has, which `hive show` doesn't tell.
 - **Inside the spec's other mappings hive doesn't look,** such as a `harness`, `integrations` or `scorerDefaults`, nor in an import file.
 
+## The repos that a factory is for
+
+`repositories` in `factory.yaml` lists the repos that a factory works on, and hive starts cards through it only in those:
+
+```yaml
+repositories:
+  - { owner: acme, name: api }
+  - { owner: acme, name: web }
+```
+
+- **With `repositories: []`, a factory is for any repo,** as each that hive ships is.
+- **In any other repo, no card starts through it,** however it is started: with `hive run`, with or without a factory's folder, as a sub-issue, by a merge, from Todo or by a routine. hive makes no worktree and no branch, and says why, with the factory's own folder: `<folder> is for acme/api and acme/web, not for acme/app`. `hive run` exits with 1. The watch says it once for the issues in Todo, and `hive watching` gives it too. `hive factories` doesn't tell it yet.
+- **The repo of a card is the one on GitHub that `gh` works with there,** which `issues: github` means too. hive reads it from the checkout's git remotes, without asking GitHub: the remote that `gh repo set-default` marked, or else `upstream`, `github` or `origin`, in that order, or else any other that is on GitHub. So in a fork with a remote `upstream`, it is the repo that this leads to.
+- **Only an address on `github.com` counts,** over https or ssh. A name for it from your `~/.ssh/config`, as in `git@work:acme/api.git`, doesn't. In a checkout with no such remote, the reason ends in `not for the repo in <its main folder>, which has no remote on GitHub`.
+- **Capitals make no difference,** since GitHub takes `Acme/API` and `acme/api` as the same repo.
+- **A card under way goes on** with the factory that it started with, also when that has come to be for other repos since. Its sub-issues and the issues that its merge frees are new starts, so they then don't start.
+
+A worker's `requiredRepos` names those of the factory's repos that it needs. hive doesn't read it yet.
+
 ## What another runtime does with hive's keys
 
 The limits of a hive factory are hive's own. The ones that a factory sets are in keys that start with `x-`, which the spec leaves to each tool, so another runtime of the spec takes the same `factory.yaml` and passes over them. The graph, the workers and the prompts still hold there. Each of these limits is then at most asked for in the prompts, where they speak of it at all, and nothing enforces it.
