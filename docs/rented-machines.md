@@ -357,7 +357,7 @@ The time is a whole number from 1 up with `m` for minutes or `h` for hours, such
 
 The dispatcher looks every 15 seconds which runs wait and which machines AWS lists. At `off`, it asks AWS only while a machine whose name is `rent-` and a number from 1, such as `rent-7` or `rent-48213`, has [a price](tests.md#what-rented-machines-cost). Each that hive rents has one until it is given back. So while none is rented, it doesn't call `aws` at all.
 
-**At `low`, `moderate` and `aggressive`, the machines that one look rents are launched one after another,** which can be 32 at `aggressive`. Once the first is being launched, the others are too, also when you set another level meanwhile, such as `off`, when the level's time is over or when the runs no longer wait. Only then does the dispatcher look again, and give back what isn't needed by the rules of the level that holds by then. To have it launch no more, stop the dispatcher.
+**At `low`, `moderate` and `aggressive`, the machines that one look rents are launched one after another,** which can be 32 at `aggressive`. Once the first is being launched, the others are too, unless AWS refuses one, which ends it. That is so also when you set another level meanwhile, such as `off`, when the level's time is over or when the runs no longer wait. Only then does the dispatcher look again, and give back what isn't needed by the rules of the level that holds by then. To have it launch no more, stop the dispatcher.
 
 **A run counts as waiting** when no machine has it and its `hive test` is still there, but for these:
 
