@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { afterStarts, breakDown, closeIssue, endsOf, fromOfCase,putInIssue, readCard, statusTypesOf } from "../../src/card/card.ts";
+import { afterStarts, breakDown, closeIssue, endsOf, fromOfCase,putInIssue, readCard, statusTypesOf, whoPutThere } from "../../src/card/card.ts";
 import type { Slice } from "../../src/card/run-types.ts";
 import { HiveError } from "../../src/error.ts";
 import { checkKey, openIssues, teamOf, type OpenIssue } from "../../src/trackers/linear.ts";
@@ -57,6 +57,15 @@ test("a GitHub issue's number gives the card of that issue in the repo hive is r
   const { args } = gh.calls()[1]!;
   assert.match(args.find((arg) => arg.startsWith("query="))!, /nameWithOwner[^]*fragment name on Issue \{[^}]* state \}/, "hive can say which repo that was, and which issues are closed");
   assert.deepEqual(["owner={owner}", "repo={repo}"].map((arg) => args[args.indexOf(arg) - 1]), ["-F", "-F"], "gh fills them in only after -F");
+});
+
+test("GitHub is asked who wrote an issue, who edited it last and when, and which account gh is signed in as", async (t) => {
+  const gh = fakeGhIssue(t, ghIssue({ number: 12, title: "Export orders" }));
+  assert.deepEqual(await whoPutThere(GITHUB).put, { by: "owner", did: "wrote" });
+  const { args } = gh.calls()[0]!;
+  for (const arg of ["--hostname=github.com", "owner=acme", "repo=api", "number=12"]) assert.ok(args.includes(arg), arg);
+  const { query } = givenIn(args);
+  for (const field of [/\bviewer \{ login \}/, /\bviewerDidAuthor\b/, /\bauthor \{ login \}/, /\beditor \{ login \}/, /\blastEditedAt\b/]) assert.match(query!, field);
 });
 
 test("typed text is the card as it is, even with a link or a name in it", async (t) => {

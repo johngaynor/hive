@@ -257,7 +257,9 @@ function stillBlocks({ repo }: Watch, name: string): boolean {
  * startTodo has checked that of its own already. One whose
  * status `parked` names is left alone once it is read in full, so that one that
  * is still blocked, say, gives that reason. Any other starts only when the owner
- * of hive's key put it in its status, by a move or by making it there. Why one
+ * of hive's key put it in its status, by a move or by making it there, or on
+ * GitHub, when the account that gh is signed in as wrote it and no other was the
+ * last to edit its text. Why one
  * isn't started for that is said once, whatever led to it, and one that someone
  * else put there is noted, by when it was last changed, `updatedAt`, so that
  * startTodo doesn't read it again until it changes. It is here with carryOn,
@@ -276,18 +278,21 @@ async function startIssue(watch: Watch, { factory, from }: Pick<Run, "factory" |
         return "left";
       }
     }
-    let put: Awaited<ReturnType<typeof whoPutThere>> = "unchecked";
-    // Linear is asked only once what needs no request leaves the issue to start.
+    let put: PutThere | null | "unchecked" = "unchecked"; // It stays so only for one that is parked or has a card, which isn't started below.
+    // The tracker is asked only once what needs no request leaves the issue to start, and after the card's text was read, so that an edit of that text by then counts.
     if ((issue.parked ?? null) === null && !hasCard(watch.repo, issue.name)) {
+      const asked = whoPutThere(issue.link);
       try {
-        put = await whoPutThere(issue.link);
+        put = await asked.put;
       } catch (error) {
         if (await halted()) return "halted";
         const why = wrongWith(error);
-        const text = `Who moved it to its status or made it there couldn't be read, so it wasn't started: ${firstLine(why)}`;
+        const byText = asked.goesBy === "text";
+        const did = (it: string) => (byText ? `wrote ${it} and who edited it last` : `moved ${it} to its status or made it there`);
+        const text = `Who ${did("it")} couldn't be read, so it wasn't started: ${firstLine(why)}`;
         // Only Todo finds an issue again on the next pass. What else leads to one tries once.
-        const then = once ? ", and tries again on the next pass:" : `. Once you have checked who did, start it with hive run: ${issue.link}`;
-        tell(watch, issue.name, text, `hive couldn't read who moved ${issue.name} to its status or made it there, so it didn't start it${then}\n${why}`, true);
+        const then = once ? ", and tries again on the next pass:" : `. Once you have checked who did, start it with${byText ? ": hive run" : " hive run:"} ${issue.link}`;
+        tell(watch, issue.name, text, `hive couldn't read who ${did(issue.name)}, so it didn't start it${then}\n${why}`, true);
         return "left";
       }
     }
@@ -332,11 +337,20 @@ async function startIssue(watch: Watch, { factory, from }: Pick<Run, "factory" |
 /**
  * Says once that an issue isn't started, since someone other than the owner of
  * hive's key put it in its status, or Linear doesn't say who did, and how to
- * start it. The line is the same whatever led to the issue, so that a merge and
- * Todo don't both say it. One that someone else put there is noted, as
- * startIssue says.
+ * start it. On GitHub, that is since another account than gh's wrote it or was
+ * the last to edit it, or GitHub doesn't say which did. The line is the same
+ * whatever led to the issue, so that a merge and Todo don't both say it. One that
+ * someone else put there is noted, as startIssue says.
  */
-function notOwners(watch: Watch, { name, link, updatedAt }: IssueName & { updatedAt?: string }, { by, status }: PutThere): void {
+function notOwners(watch: Watch, { name, link, updatedAt }: IssueName & { updatedAt?: string }, put: PutThere): void {
+  const { by } = put;
+  if ("did" in put) {
+    const did = put.did === "wrote" ? "wrote it" : "was the last to edit its text";
+    const why = by === "other" ? `someone other than the account that gh is signed in as ${did}` : `GitHub doesn't say who ${did}`;
+    tell(watch, name, `Not started, since ${why}`, `hive didn't start ${name}, since ${why}. Once you trust its text, start it with: hive run ${link}`, true);
+    return;
+  }
+  const { status } = put;
   const who = by === "other" ? "someone other than the owner of hive's Linear key moved it" : "Linear doesn't say who moved it";
   const why = `${who} to ${status} or made it there`;
   tell(watch, name, `Not started, since ${why}`, `hive didn't start ${name}, since ${why}. Only that owner starts it: move it to Todo with that account, or start it with hive run: ${link}`, true);

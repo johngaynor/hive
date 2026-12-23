@@ -88,6 +88,37 @@ for (const [what, next, starts] of PUT) {
   });
 }
 
+/** Each row is a GitHub issue that a merge frees, by who wrote it and who edited it last, and why the merge doesn't start it, or null when it does. */
+const WROTE: [what: string, differs: Partial<Told>, why: string | null][] = [
+  ["that the owner wrote and no one edited", { creator: ME }, null],
+  ["that the owner wrote and edited last", { creator: ME, editor: ME }, null],
+  ["that someone else wrote", { creator: SOMEONE }, "someone other than the account that gh is signed in as wrote it"],
+  ["that someone else wrote and the owner edited last", { creator: SOMEONE, editor: ME }, "someone other than the account that gh is signed in as wrote it"],
+  ["that the owner wrote and someone else edited last", { creator: ME, editor: SOMEONE }, "someone other than the account that gh is signed in as was the last to edit its text"],
+  ["whose author GitHub doesn't name", { creator: null }, "GitHub doesn't say who wrote it"],
+  ["whose last editor GitHub doesn't name", { creator: ME, editor: null }, "GitHub doesn't say who was the last to edit its text"],
+];
+
+for (const [what, differs, why] of WROTE) {
+  test(`a merge ${why === null ? "starts" : "doesn't start"} a GitHub issue ${what}`, async (t) => {
+    const { checkout, factory, watch, said, calls, go } = chain(t, [{ ...NEXT, ...differs }], { tracker: GITHUB });
+    await pass(watch);
+    await go();
+    const card = cardName("#13 Next card");
+    if (why === null) {
+      assert.deepEqual(said, [`#13 has started, since #12 has merged and nothing blocks it any more. It runs in ${folderOf(checkout, card)}, on the branch card/${card}, through the factory in ${factory}.`]);
+      assert.equal(calls().length, 1);
+      return;
+    }
+    await pass(watch);
+    await idle(watch);
+    assert.deepEqual(said, [`hive didn't start #13, since ${why}. Once you trust its text, start it with: hive run ${GITHUB.link(13)}`], "it is said once");
+    assert.deepEqual(didFor(checkout, "#13"), [`#13: Not started, since ${why}`]);
+    assert.equal(calls().length, 0);
+    assert.equal(existsSync(folderOf(checkout, card)), false);
+  });
+}
+
 /** The requests for who moved LAB-13 to its status. */
 const historiesOf13 = (requests: object[]) => (requests as { init: RequestInit }[]).filter(({ init }) => /history\(/.test(init.body as string) && (init.body as string).includes('"id":"LAB-13"'));
 
@@ -138,18 +169,39 @@ for (const [what, differs, repo, why, { one = false, hasCard = false, tracker = 
   });
 }
 
-test("when who put an issue in In Progress can't be read after a merge, the watch says why and that hive run starts it, since no pass tries it again", async (t) => {
-  const { checkout, watch, said, requests, calls, go } = chain(t, [{ ...NEXT, state: "started" }], { fails: /history\([^]*"id":"LAB-13"/ });
-  await pass(watch);
-  await go();
-  await pass(watch);
-  await idle(watch);
-  assert.equal(said.length, 1, said.join("\n"));
-  assert.match(said[0]!, /^hive couldn't read who moved LAB-13 to its status or made it there, so it didn't start it\. Once you have checked who did, start it with hive run: https:\/\/linear\.app\/acme\/issue\/LAB-13\nLinear couldn't say who moved LAB-13 to its status: It is down\./);
-  assert.deepEqual(didFor(checkout, "LAB-13"), ["LAB-13: Who moved it to its status or made it there couldn't be read, so it wasn't started: Linear couldn't say who moved LAB-13 to its status: It is down."]);
-  assert.equal(historiesOf13(requests).length, 1, "it is tried once");
-  assert.equal(calls().length, 0);
-});
+/** Each row is what can't be read of an issue that a merge frees, its tracker, the query that fails, and what the watch says and notes then. */
+const UNREAD: [what: string, tracker: Chained, fails: RegExp, says: RegExp, did: string][] = [
+  [
+    "who put an issue in In Progress",
+    LINEAR,
+    /history\([^]*"id":"LAB-13"/,
+    /^hive couldn't read who moved LAB-13 to its status or made it there, so it didn't start it\. Once you have checked who did, start it with hive run: https:\/\/linear\.app\/acme\/issue\/LAB-13\nLinear couldn't say who moved LAB-13 to its status: It is down\./,
+    "Who moved it to its status or made it there couldn't be read, so it wasn't started: Linear couldn't say who moved LAB-13 to its status: It is down.",
+  ],
+  [
+    "who wrote a GitHub issue",
+    GITHUB,
+    /lastEditedAt[^]*"number":"13"/,
+    /^hive couldn't read who wrote #13 and who edited it last, so it didn't start it\. Once you have checked who did, start it with: hive run https:\/\/github\.com\/acme\/api\/issues\/13\ngh couldn't read who wrote #13 and who edited it last: It is down\./,
+    "Who wrote it and who edited it last couldn't be read, so it wasn't started: gh couldn't read who wrote #13 and who edited it last: It is down.",
+  ],
+];
+
+for (const [what, tracker, fails, says, did] of UNREAD) {
+  test(`when ${what} can't be read after a merge, the watch says why and that hive run starts it, since no pass tries it again`, async (t) => {
+    const { checkout, watch, said, requests, calls, go } = chain(t, [{ ...NEXT, state: "started" }], { fails, tracker });
+    await pass(watch);
+    await go();
+    await pass(watch);
+    await idle(watch);
+    assert.equal(said.length, 1, said.join("\n"));
+    assert.match(said[0]!, says);
+    const name = tracker.name(13);
+    assert.deepEqual(didFor(checkout, name), [`${name}: ${did}`]);
+    if (tracker === LINEAR) assert.equal(historiesOf13(requests).length, 1, "it is tried once");
+    assert.equal(calls().length, 0);
+  });
+}
 
 test("an issue that two cards blocked is started once when both have merged by the same look", async (t) => {
   const { checkout, gh, watch, said, calls, go } = chain(t, [ORDERS, { ...NEXT, blockers: [FIRST, ORDERS] }]);
