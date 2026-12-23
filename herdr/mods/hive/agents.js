@@ -267,7 +267,7 @@ export function openCard(card) {
   else goTo(card);
 }
 
-/** What a card has cost, as its row and the dialog of stands-dialog.js say it. */
+/** What a card has cost, as its row and the dialogs of stands-dialog.js and stuck-dialog.js say it. */
 export function money(dollars) {
   return `$${dollars.toFixed(dollars < 100 ? 2 : 0)}`;
 }
