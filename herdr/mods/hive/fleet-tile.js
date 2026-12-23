@@ -14,8 +14,10 @@
 // machine.
 //
 // The row of a rented machine that is idle has the button Give back, which returns it
-// to AWS. giving.js does that, and knows which are on their way, whatever state the
-// dispatcher has them in, and why one couldn't be given back, which is under its row.
+// to AWS. The pane has it too, and Give back when done for a rented machine that has a
+// run, which ends first. giving.js does both, and knows which are on their way, whatever
+// state the dispatcher has them in, and why one couldn't be given back. The row and the
+// pane both go by that, and have why under the row and under the pane's lines.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
@@ -86,9 +88,11 @@ export class FleetTile {
     if (changing(fleetNow(), paneNow()) !== this.drawn) cx.notify(); // A redraw draws the whole window again.
   }
 
-  /** Turns the squares faint or back, only while a machine in the list is on its way back and the tile can be seen, since that draws the whole window again too. */
+  /** Turns the squares faint or back, only while a machine in the list or the pane is on its way back and the tile can be seen, since that draws the whole window again too. */
   blink(cx) {
-    if (!isSeen() || !fleetNow().sections.some(({ rows }) => rows.some(({ full }) => givingOf(full).busy))) return;
+    if (!isSeen()) return;
+    const shown = [...fleetNow().sections.flatMap(({ rows }) => rows), paneNow()];
+    if (!shown.some((one) => one !== null && givingOf(one.full).busy)) return;
     this.faint = !this.faint;
     cx.notify();
   }
@@ -145,7 +149,7 @@ function tile(t, stands, { counts, filters, sections }, shows, pick, giving, its
           .child(atRight(PRICE).child("Per hour")))
         .child(v_flex().id("fleet-list").flex_1().min_h(0).pr(BAR).overflow_y_scrollbar()
           .children(sections.flatMap(({ key, title, note, rows }) => [head(t, key, title, note), ...rows.flatMap((row, i) => machine(t, `fleet-${key}-${i}`, key === "rented", row, giving, row.full === its?.full))]))))
-      .child(pane(t, its)))
+      .child(pane(t, its, giving)))
     .when(!stands.dispatcher, (el) => el.child(div().id("fleet-alone").flex_none().child(`No dispatcher is running. ${ALONE}`)));
 }
 
@@ -166,29 +170,44 @@ const colorOf = (t, state) => ({ busy: t.accent, idle: t.foreground, unreachable
 /** The icon of one of the user's machines or of a rented one, greyed for one that is off. */
 const iconOf = (t, isRented, state) => svg(isRented ? "mods/hive/cloud.svg" : "mods/hive/mini.svg").flex_none().size(ICON).text_color(state === "off" ? t.dim : isRented ? t.accent : t.foreground);
 
-/** The picked machine, as pickedOf gives it, or what to do when there is none. */
-function pane(t, its) {
+/** The button `label` that gives the machine `full` back, or Giving back… once that is on its way, which takes no click. */
+function backButton(t, id, full, label, tip, { givingOf, giveBack, faint }) {
+  if (givingOf(full).busy) return smallAtWork(t, id, "Giving back…", faint);
+  return small(t, id, label, tip, (_event, cx) => giveBack(full, cx));
+}
+
+/** What the button that gives a machine back says when it is pointed at: for one that is idle, and for one that has a run. */
+const BACK_TIP = "Give it back to AWS, as hive rent down does";
+const DONE_TIP = "Give it back to AWS once its run has ended. Herdr has to stay open until then";
+
+/** The picked machine, as pickedOf gives it, or what to do when there is none. Under its lines is why it couldn't be given back, if it couldn't, and at the foot the button that gives it back. */
+function pane(t, its, giving) {
   const box = v_flex().id("fleet-picked").flex_none().w(PANE).min_h(0).overflow_hidden().gap(7).pl(PANE_GAP).border_l(1).border_color(t.border).text_color(t.muted);
   if (its === null) return box.child("Pick a machine.");
-  const { name, full, state, word, isRented, lines } = its;
+  const { name, full, state, word, isRented, lines, back } = its;
+  const { busy, why } = giving.givingOf(full);
   return box
     .child(h_flex().id("fleet-picked-head").flex_none().w_full().gap(8).items_center()
       .child(iconOf(t, isRented, state))
       .child(div().id("fleet-picked-name").min_w(0).truncate().text_size(14).font_semibold().text_color(state === "off" ? t.dim : t.foreground).tooltip(full).child(name))
       .child(div().flex_none().text_size(11).font_semibold().text_color(colorOf(t, state)).child(word)))
-    .child(v_flex().flex_none().w_full()
-      .children(lines.map(([label, text], i) => h_flex().flex_none().w_full().h(19).gap(8).items_center().text_size(11)
-        .child(div().flex_none().w(LABEL).text_color(t.muted).child(label))
-        .child(div().id(`fleet-picked-line-${i}`).flex_1().min_w(0).truncate().text_color(t.foreground).tooltip(text).child(text)))));
+    // What aws says can be long. So this scrolls, and the button under it stays in reach.
+    .child(v_flex().id("fleet-picked-body").flex_1().min_h(0).w_full().gap(7).pr(BAR).overflow_y_scrollbar()
+      .child(v_flex().flex_none().w_full()
+        .children(lines.map(([label, text], i) => h_flex().flex_none().w_full().h(19).gap(8).items_center().text_size(11)
+          .child(div().flex_none().w(LABEL).text_color(t.muted).child(label))
+          .child(div().id(`fleet-picked-line-${i}`).flex_1().min_w(0).truncate().text_color(t.foreground).tooltip(text).child(text)))))
+      .when(why !== null, (el) => el.child(div().id("fleet-picked-failed").flex_none().w_full().text_size(11).text_color(t.ansi1).child(why.replaceAll("\n", " ")))))
+    .when(busy || back !== null, (el) => el.child(h_flex().flex_none().w_full().pt(7).border_t(1).border_color(t.border).text_size(11).font_medium()
+      .child(backButton(t, "fleet-picked-back", full, back, state === "busy" ? DONE_TIP : BACK_TIP, giving))));
 }
 
 /** A machine's row, as fleetOf gives it, marked when it is the picked one, and under it why it couldn't be given back, if it couldn't. All of one that is off is greyed, but for the price of a rented one, which it still costs. */
-function machine(t, id, isRented, { name, full, state, word, runs, shard, tip, up, price, canGiveBack }, { givingOf, giveBack, faint }, isPicked) {
-  const { busy, why } = givingOf(full);
+function machine(t, id, isRented, { name, full, state, word, runs, shard, tip, up, price, canGiveBack }, giving, isPicked) {
+  const { busy, why } = giving.givingOf(full);
   const isOff = state === "off";
   const its = div().id(`${id}-runs`).min_w(0).truncate().tooltip(tip).text_color({ busy: t.foreground, idle: t.muted, unreachable: t.ansi1, off: t.dim }[state]);
   const figure = (width, text, color) => atRight(width).font_family(MONO).text_size(11).text_color(text === "–" ? t.dim : color).child(text);
-  const button = () => (busy ? smallAtWork(t, `${id}-back`, "Giving back…", faint) : small(t, `${id}-back`, "Give back", "Give it back to AWS, as hive rent down does", (_event, cx) => giveBack(full, cx)));
   const row = line().id(id).h(28).border_t(1).border_color(t.border).cursor_pointer().on_click((_event, cx) => pickMachine(full, cx))
     .when(isPicked, (el) => el.bg(t.selected)).when(!isPicked, (el) => el.hover((s) => s.bg(t.hover)))
     .child(iconOf(t, isRented, state))
@@ -200,14 +219,14 @@ function machine(t, id, isRented, { name, full, state, word, runs, shard, tip, u
       .child(state === "busy" ? its.font_semibold().child(runs) : its.text_size(11).child(runs))
       .when(shard !== "", (el) => el.child(div().id(`${id}-shard`).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).tooltip(`Shard ${shard.replace("/", " of ")}`).child(shard))))
     // The box keeps a click from the row, also one on the button at work, such as the second of a double click.
-    .child(atRight(BUTTON).when(busy || canGiveBack, (el) => el.child(div().id(`${id}-back-box`).text_size(11).font_medium().on_click((_event, cx) => cx.stop_propagation()).child(button()))))
+    .child(atRight(BUTTON).when(busy || canGiveBack, (el) => el.child(div().id(`${id}-back-box`).text_size(11).font_medium().on_click((_event, cx) => cx.stop_propagation()).child(backButton(t, `${id}-back`, full, "Give back", BACK_TIP, giving)))))
     .child(figure(UP, up, isOff ? t.dim : t.muted))
     .child(figure(PRICE, price, t.accent));
   if (why === null) return [row];
   return [row, div().id(`${id}-failed`).flex_none().w_full().pl(ICON + GAP).pb(6).truncate().text_size(11).text_color(t.ansi1).tooltip(why).child(why.replaceAll("\n", " "))];
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: nothing read, a problem, no dispatcher, a machine in each state, yours and rented, the idle one of which has Give back, and those with a filter picked. Then one that couldn't be given back and one on its way, and one on its way with its square faint, all with no machine picked. Last, one that runs, a rented one that runs and a rented one that is lost, each picked. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: nothing read, a problem, no dispatcher, a machine in each state, yours and rented, the idle one of which has Give back, and those with a filter picked. Then one that couldn't be given back and one on its way, and one on its way with its square faint, all with no machine picked. Last, each picked: one that runs, a rented one that runs, which has Give back when done, a rented one that is lost, a rented one that is idle, which has Give back, and that one when it couldn't be given back, also with a reason too long for the pane, and when it is on its way. */
 const NOW = 1_000_000_000;
 const row = (name, state, more = {}) => ({ name, state, text: state, more: null, since: NOW - 360_000, ...more });
 const EACH = [
@@ -219,6 +238,7 @@ const EACH = [
 const rented = EACH.map((row, i) => ({ ...row, name: `you@rent-${i + 8}`, rented: { price: 0.17, since: row.state === "unreachable" ? null : NOW - 4_320_000, cost: row.state === "unreachable" ? null : 0.2 } }));
 const mine = row("this Mac", "busy", { text: "add-a-json-flag · build", tests: { ended: 41, failed: 0, all: 96 } });
 const ALL = [mine, ...EACH, ...rented];
+const REFUSED = "hive can't reach AWS with this computer's sign-in: Unable to locate credentials. Sign in, such as with aws sso login or aws configure, and run this again.\nrent-9 wasn't given back. It gets test runs again.";
 /** Each is how the dispatcher stands, the machines, the filter that is picked and how high the tile is. Then, where there is more to it, the name of the picked machine as `name`, what `whys` of giving.js has where some are given back, and whether the squares are `faint`. */
 const SAMPLES = [
   [null, [], "all", 160],
@@ -226,9 +246,10 @@ const SAMPLES = [
   [{ dispatcher: false }, [row("this Mac", "idle")], "all", 180],
   [{ dispatcher: true }, ALL, "all", 430],
   [{ dispatcher: true }, ALL, "trouble", 220],
-  [{ dispatcher: true }, [row("this Mac", "idle"), ...rented], "all", 290, { whys: { "you@rent-9": "hive can't reach AWS with this computer's sign-in: Unable to locate credentials. Sign in, such as with aws sso login or aws configure, and run this again.\nrent-9 wasn't given back. It gets test runs again.", "you@rent-11": null } }],
+  [{ dispatcher: true }, [row("this Mac", "idle"), ...rented], "all", 290, { whys: { "you@rent-9": REFUSED, "you@rent-11": null } }],
   [{ dispatcher: true }, [row("this Mac", "idle"), rented[1]], "all", 190, { whys: { "you@rent-9": null }, faint: true }],
-  ...[mine, rented[0], rented[2]].map((one) => [{ dispatcher: true }, [one], "all", 220, { name: one.name }]),
+  ...[mine, rented[0], rented[2], rented[1]].map((one) => [{ dispatcher: true }, [one], "all", 220, { name: one.name }]),
+  ...[REFUSED, REFUSED.repeat(5), null].map((why) => [{ dispatcher: true }, [rented[1]], "all", 280, { name: "you@rent-9", whys: { "you@rent-9": why } }]),
 ];
 
 export function samples(t) {
