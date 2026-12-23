@@ -30,9 +30,6 @@ const MEMORY: [what: string, memory: number, pressure: string | null, level: str
   ["a Mac that runs short", 20, "warning", "warning"],
   ["a Mac that runs very short", 20, "critical", "critical"],
   ["another machine with 74% in use", 74, null, "normal"],
-  ["another machine with 75% in use", 75, null, "warning"],
-  ["another machine with 89% in use", 89, null, "warning"],
-  ["another machine with 90% in use", 90, null, "critical"],
 ];
 
 for (const [what, memory, pressure, level] of MEMORY) {

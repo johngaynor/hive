@@ -191,8 +191,9 @@ const GOES_ON: [form: string, args: (it: { b: string; old: string }) => string[]
   ["--remove <another name>", ({ old }) => ["--remove", path.basename(old)], () => ["web"], true, false],
 ];
 
-for (const [what, make] of LEADS_UNREAD) {
-  for (const [form, argsOf, left, stays, noRepo] of GOES_ON) {
+// Why web can't be followed is found in the same way for every form, so the forms that take it out are tried with the first row of LEADS_UNREAD only. The form that leaves it there is tried with every row, since hive then follows web a second time, to count the repos that are left.
+for (const [at, [what, make]] of LEADS_UNREAD.entries()) {
+  for (const [form, argsOf, left, stays, noRepo] of GOES_ON.filter(([, , , webStays]) => webStays || at === 0)) {
     test(`hive space repo ${form} goes on when the link web leads ${what}, and says what it can't tell`, (t) => {
       const it = twoRepos(t);
       const { b, space, name } = it;

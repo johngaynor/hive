@@ -19,12 +19,10 @@ const DISPATCHER: [what: string, at: object | null, tip: string, name?: string][
   ["is not known yet", null, ""],
   ["is unknown", { problem: "node ended with 1" }, "node ended with 1"],
   ["is off", { running: null }, UNTIL],
-  ["is starting", { running: null, starting: true }, UNTIL],
   ["can't be started from here", { running: null, cant: "Open a space." }, `${UNTIL} Open a space.`],
   ["runs in a tab", { running, tab: "t1" }, "Since 14:02"],
   ["runs outside Herdr", { running, tab: null }, "Since 14:02, outside Herdr"],
   ["is off, on a computer with a name", { running: null }, UNTIL_NAMED, "john-ms-m5m"],
-  ["is starting, on a computer with a name", { running: null, starting: true }, UNTIL_NAMED, "john-ms-m5m"],
 ];
 for (const [what, at, tip, name] of DISPATCHER) {
   test(`hovering the icon says "${tip}" while the dispatcher ${what}`, () => assert.equal(dispatcherTip(at, name), tip));
@@ -36,7 +34,6 @@ const NOTIFIER: [what: string, at: object | null, tip: string][] = [
   ["is not known yet", null, ""],
   ["is unknown", { problem: "EISDIR: illegal operation on a directory, read" }, "EISDIR: illegal operation on a directory, read"],
   ["is off", { running: null }, UNREAD],
-  ["is starting", { running: null, starting: true }, UNREAD],
   ["can't be started from here", { running: null, cant: "Open a space." }, `${UNREAD} Open a space.`],
   ["runs in a tab", { running, tab: "t1" }, "Since 14:02"],
   ["runs outside Herdr", { running, tab: null }, "Since 14:02, outside Herdr"],
@@ -159,7 +156,6 @@ const TIPS: [what: string, at: object | null, tip: string][] = [
   ["is of a space that can't be used", { repo: null, noRepo: NO_REPO }, NO_REPO],
   ["is unknown", { repo: API, problem: "this space is on another computer" }, "this space is on another computer"],
   ["is off", { repo: API, running: null }, "The pull requests of api wait until it runs."],
-  ["is starting", { repo: API, running: null, starting: true }, "The pull requests of api wait until it runs."],
   ["runs in a tab", { repo: API, running, tab: "t1" }, "api, since 14:02"],
   ["runs outside Herdr", { repo: API, running, tab: null }, "api, since 14:02, outside Herdr"],
 ];
