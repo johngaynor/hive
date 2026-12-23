@@ -54,6 +54,7 @@
 0.2 test/herdr/cells.test.ts
 0.8 test/herdr/chats.test.ts
 2.5 test/herdr/closing.test.ts
+0.1 test/herdr/combs.test.ts
 0.2 test/herdr/ended.test.ts
 0.1 test/herdr/find.test.ts
 0.2 test/herdr/fleet-tile.test.ts

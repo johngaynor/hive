@@ -81,8 +81,11 @@ for (const [what, cards, sent, furious, agitated, working, subagents = Array(wor
   });
 }
 
-test("each piece of the pixel hive has a GIF that is twice the size of its place and the edge round it, inside the picture", () => {
-  assert.deepEqual(readdirSync(GIFS).sort(), Object.keys(PIECES).map((name) => `${name}.gif`).sort());
+test("each piece of the pixel hive has a GIF that is twice the size of its place and the edge round it, inside the picture, and so has the floor of the hive scene's strip", () => {
+  assert.deepEqual(readdirSync(GIFS).sort(), [...Object.keys(PIECES), "strip"].map((name) => `${name}.gif`).sort());
+  const strip = readFileSync(path.join(GIFS, "strip.gif"));
+  assert.deepEqual([strip.toString("latin1", 0, 6), strip.readUInt16LE(6), strip.readUInt16LE(8)], ["GIF89a", 2 * (734 + 2), 2 * (136 + 2)]);
+  assert.equal(framesOf("strip").length, 1, "it stands still");
   for (const [name, [left, top, width, height]] of Object.entries(PIECES) as [string, [number, number, number, number]][]) {
     const gif = readFileSync(path.join(GIFS, `${name}.gif`));
     assert.equal(gif.toString("latin1", 0, 6), "GIF89a");
@@ -91,17 +94,17 @@ test("each piece of the pixel hive has a GIF that is twice the size of its place
   }
 });
 
-test("bees.ts makes the GIFs of the bees that are in the repo, byte for byte", async () => {
+test("bees.ts makes the GIFs of the bees and of the hive scene's floor that are in the repo, byte for byte", async () => {
   const copy = mkdtempSync(path.join(tmpdir(), "hive-bees-"));
   try {
     const mod = path.join(copy, "herdr/mods/hive");
     mkdirSync(mod, { recursive: true });
     cpSync(path.join(HERDR, "../package.json"), path.join(copy, "package.json")); // It says that the script is a module.
     cpSync(path.join(HERDR, "bees.ts"), path.join(copy, "herdr/bees.ts"));
-    for (const name of ["bee-up.svg", "bee-flat.svg"]) cpSync(path.join(HERDR, "mods/hive", name), path.join(mod, name));
+    for (const name of ["bee-up.svg", "bee-flat.svg", "hive-art.js", "combs.js", "answers.js"]) cpSync(path.join(HERDR, "mods/hive", name), path.join(mod, name));
     await promisify(execFile)(process.execPath, [path.join(copy, "herdr/bees.ts")]);
     const small = BEES.flatMap((bee) => [1, 2, 3].map((count) => `${bee}-with-${count}`));
-    assert.deepEqual(readdirSync(path.join(mod, "pixel")).sort(), [...BEES, ...small, ...AGITATED, ...FURIOUS].map((name) => `${name}.gif`).sort());
+    assert.deepEqual(readdirSync(path.join(mod, "pixel")).sort(), [...BEES, ...small, ...AGITATED, ...FURIOUS, "strip"].map((name) => `${name}.gif`).sort());
     const made = ["bee-beat.gif", ...readdirSync(path.join(mod, "pixel")).map((name) => `pixel/${name}`)];
     for (const name of made) assert.ok(readFileSync(path.join(mod, name)).equals(readFileSync(path.join(HERDR, "mods/hive", name))), `${name} is as in the repo`);
   } finally {
