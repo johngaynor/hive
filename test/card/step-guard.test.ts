@@ -904,6 +904,12 @@ const GUARDED: [command: string, says: string][] = [
   ["git grep -e -f../foo", "nothing"],
   ["git blame --contents package.json README.md", "nothing"],
   ["git blame --contents - README.md <<'EOF'\nfoo\nEOF", "nothing"],
+  // After another command, which could put a link to a file outside in the file's place.
+  ["git checkout HEAD -- l && git blame --contents l README.md", "refused"],
+  ["git checkout HEAD -- l && git blame --contents=l README.md", "refused"],
+  ["git checkout HEAD -- l && git grep -f l", "refused"],
+  ["git status && git grep -f - <<'EOF'\nfoo\nEOF", "nothing"],
+  ["git status && git blame --contents - README.md <<'EOF'\nfoo\nEOF", "nothing"],
   // An option of git log that blame takes, whose value is the next word, whatever that is.
   ["git blame --since -L --contents=../outside.txt README.md", "refused"],
   ["git blame --since --contents --contents=../outside.txt README.md", "refused"],
@@ -1740,6 +1746,26 @@ const GUARDED: [command: string, says: string][] = [
   ["timeout 5 git log -O../outside.txt", "refused"],
   ["git diff -Oorder.txt HEAD~1", "nothing"],
   ["git log -O order.txt", "nothing"],
+  ["git show -Oorder.txt", "nothing"],
+  ["timeout 5 git log -Oorder.txt", "nothing"],
+  ["sh -c 'git log -Oorder.txt'", "nothing"],
+  ["echo \"$(git log -Oorder.txt)\"", "nothing"],
+  // After another command, which could put a link to a file outside in the file's place.
+  ["git checkout HEAD -- l && git log -p -Ol", "refused"],
+  ["git checkout HEAD -- l && git show -Ol", "refused"],
+  ["git checkout HEAD -- l && git diff -Ol HEAD~1", "refused"],
+  ["mv a order.txt; git log -Oorder.txt", "refused"],
+  ["git checkout HEAD -- l && sh -c 'git log -Ol'", "refused"],
+  ["sh -c 'mv a order.txt; git log -Oorder.txt'", "refused"],
+  ["mv a order.txt; echo \"$(git log -Oorder.txt)\"", "refused"],
+  ["git log -Oorder.txt --since=\"$(mv a order.txt)\"", "refused"],
+  ["echo \"$(mv a order.txt)\" \"$(git log -Oorder.txt)\"", "refused"],
+  ["X=$(mv a order.txt); git log -Oorder.txt", "refused"],
+  ["{ mv a order.txt } always { git log -Oorder.txt }", "refused"],
+  ["function f { git log -Oorder.txt; }; mv a order.txt; f", "refused"],
+  ["eval mv a order.txt \\; git log -Oorder.txt", "refused"],
+  ["sh -c 'git log -Oorder.txt'; mv a order.txt; sh -c 'git log -Oorder.txt'", "refused"], // The same text twice, of which only the second comes after another command.
+  ["git status && git diff HEAD~1 -- src", "nothing"],
   // What looks like an option can be the value of the one before it, so the word after it is still read.
   ["git log --author -S -O../outside.txt", "refused"],
   ["git log --author -O --output=x", "refused"],
@@ -1925,12 +1951,12 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   assert.ok((await guardWhy(args, folder, { command: "hive test watch/*" })).includes(`: ${TEST_FORM}; `), "a name with a * is refused with the forms that are taken");
   for (const command of OTHER_REPO) assert.match(await guardWhy(args, folder, { command }), /could pick another repo/, `${command} is refused with why`);
   assert.match(await guardWhy(args, folder, { command: "git commit -F ../outside.txt" }), /`-m/, "a refusal says what to use instead");
-  for (const command of ["git blame --contents ../outside.txt README.md", "git grep -f ../outside.txt"]) assert.match(await guardWhy(args, folder, { command }), /only a file in the card's folder/, `${command} is refused with which files git may read`);
+  for (const command of ["git blame --contents ../outside.txt README.md", "git grep -f ../outside.txt", "git checkout HEAD -- l && git grep -f l"]) assert.match(await guardWhy(args, folder, { command }), /only a file in the card's folder.* Run that git on its own, with no other command before it/, `${command} is refused with which files git may read`);
   for (const command of ["! git fetch origin", "! hive test", "! gh pr view 1", 'until git grep -q -e "$X"; do git status; done']) assert.match(await guardWhy(args, folder, { command }), /^Run this on its own/, `${command} is refused as a command to run on its own`);
   for (const command of ['git grep -n"$X"', "git blame -L $A,$B README.md", 'git blame -L "$A,$B" README.md', 'git grep "$X"']) assert.match(await guardWhy(args, folder, { command }), /Write each option of git out.*`git blame -L"\$FROM,\$TO"`/, `${command} is refused with how to write it`);
   for (const command of ['echo "$\\\nx"', `sh -c 'git log; echo "$\\\nx"'`]) assert.match(await guardWhy(args, folder, { command }), /Write what follows the `\$` on the same line/, `${command} is refused with how to write its lines`);
   assert.match(await guardWhy(args, folder, { command: "git log --output=x" }), /leave out `--output`, and read what git prints/, "and so does that of --output");
-  for (const command of ["git log -O../outside.txt", "cd src && git log -O order.txt"]) assert.match(await guardWhy(args, folder, { command }), /as in `git diff -Oorder\.txt`, with no `cd` before it/, `and so does that of ${command}`);
+  for (const command of ["git log -O../outside.txt", "cd src && git log -O order.txt", "git checkout HEAD -- l && git log -p -Ol"]) assert.match(await guardWhy(args, folder, { command }), /as in `git diff -Oorder\.txt`\. Run that git on its own, with no other command before it/, `and so does that of ${command}`);
   for (const command of ["git show $sha", "git log --out{put,}=x"]) assert.match(await guardWhy(args, folder, { command }), /^Write each word out .* a commit by its name or hash, .* an option by its full name/,`and so does that of ${command}`);
   assert.match(await guardWhy(args, folder, { command: "git add src/{a,b}.ts" }), /^Write each word out/, "a brace expansion is refused with how to do without it");
   // A session that may change files but push nothing, as research's, is guarded the same.
