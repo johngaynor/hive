@@ -1,11 +1,16 @@
 // The Test balance tile of the layout hive-v3: whether there were too many machines
 // for the test runs of the last 8 hours, or too few. Its bars go up from the middle
-// for the machines beyond those that the runs wanted, your own in grey and on them
-// the rented ones, which cost more, in the accent colour, and down for the runs
-// beyond the machines. The tile says idle and waiting for these, which is mostly
-// so: balance-chart.js has when it isn't. Over the chart is how many machines are
-// rented, by the newest line, and were on average, and for how long runs waited.
-// Pointing at a bar says its figures.
+// for the machines that were up: your own, in brown with a run and in grey when idle,
+// and on them the rented ones, which cost more, in the accent colour with a run and
+// in a pale yellow when idle. So the light top of a bar is the idle ones. They go down
+// for the runs beyond the machines, so one can go up and down at once while runs
+// wait. There is no bar for 5 minutes with no line, or when no machine was up and no
+// run waited. The scale is the same up and down, and goes to the most machines up or
+// the most runs beyond the machines, whichever is more, rounded up to an even number,
+// and to 4 at least. How many machines had a run, how many were idle and how many runs
+// waited is an estimate in a bar, which is mostly so: balance-chart.js has when it
+// isn't. Over the chart is how many machines are rented, by the newest line, and were
+// on average, and for how long runs waited. Pointing at a bar says its figures.
 //
 // balance.ts reads that from the lines that the dispatcher keeps, a line a minute,
 // and balance-chart.js works it out. The tile reads once a minute, only while
@@ -28,6 +33,9 @@ const PLOT = 108;
 const MARKS = 26;
 const MARKS_GAP = 6;
 const TEXT = 14;
+/** The colours of your own machines with a run and of the idle rented ones, which the theme has no key for. */
+const OWN_BUSY = "#5a5342";
+const RENTED_IDLE = "#ffd787";
 
 /** What balance.ts says, or `{ problem }` when it couldn't be run. Old figures would pass for those now. */
 async function take() {
@@ -118,7 +126,7 @@ function head(t, { rented, mean, waited }) {
 function plot(t, id, { bars, marks, times }) {
   const at = (i) => `${(100 * i) / (marks.length - 1)}%`;
   /** One half of the chart, with a part of each bar for each key and its colour, in the order from the middle. */
-  const half = (name, top, parts) => div().id(`${id}-${name}`).absolute().left(0).top(top).w_full().h("50%").flex().children(bars.map((bar) => column(t, bar, name === "up", parts)));
+  const half = (name, top, parts) => div().id(`${id}-${name}`).absolute().left(0).top(top).w_full().h("50%").flex().children(bars.map((bar) => column(bar, name === "up", parts)));
   return h_flex().id(`${id}-chart`).flex_none().w_full().pt(GAP).gap(MARKS_GAP).items_start().font_family(MONO).text_size(11).text_color(t.dim)
     .child(div().id(`${id}-marks`).relative().flex_none().w(MARKS).h(PLOT)
       .children(marks.map((mark, i) => h_flex().absolute().right(0).top(at(i)).mt(-TEXT / 2).h(TEXT).items_center().child(mark))))
@@ -126,8 +134,8 @@ function plot(t, id, { bars, marks, times }) {
       .child(div().relative().flex_none().w_full().h(PLOT)
         .child(div().id(`${id}-lines`).absolute().left(0).top(0).size_full()
           .children(marks.map((mark, i) => div().absolute().left(0).top(at(i)).w_full().h(1).bg(mark === "0" ? t.input : t.border))))
-        .child(half("up", 0, [["own", "dim"], ["rented", "accent"]]))
-        .child(half("down", "50%", [["waiting", "blocked"]]))
+        .child(half("up", 0, [["ownBusy", OWN_BUSY], ["ownIdle", t.dim], ["rentedBusy", t.accent], ["rentedIdle", RENTED_IDLE]]))
+        .child(half("down", "50%", [["waiting", t.blocked]]))
         // It is the last, so that nothing keeps the pointer from it.
         .child(div().id(`${id}-places`).absolute().left(0).top(0).size_full().flex().children(bars.map((bar, i) => place(t, `${id}-bar-${i}`, bar)))))
       // Each of the times has its middle where its bar starts, but for the first and the last, which are at the edges.
@@ -143,16 +151,16 @@ function plot(t, id, { bars, marks, times }) {
  * The part of a bar in one half of the chart, from the middle up or down. It is as
  * wide as its share of the chart, and empty for one with no line, or with nothing on
  * that side. Each of its parts leaves 1 free on the side of the middle, so that the
- * line at zero shows and the rented machines don't touch your own, but always shows.
+ * line at zero shows and the parts don't touch, but always shows.
  */
-function column(t, bar, isUp, parts) {
+function column(bar, isUp, parts) {
   const box = div().flex_1().min_w(0);
   const its = bar === null ? [] : parts.filter(([key]) => bar[key] > 0);
   if (its.length === 0) return box;
   return box.h_full().pr(1).flex().when(isUp, (el) => el.flex_col_reverse()).when(!isUp, (el) => el.flex_col()).overflow_hidden()
     .children(its.map(([key, color]) => {
       const part = v_flex().flex_none().w_full().h(`${bar[key]}%`);
-      return (isUp ? part.pb(1) : part.pt(1)).child(div().flex_1().min_h(1).w_full().bg(t[color]));
+      return (isUp ? part.pb(1) : part.pt(1)).child(div().flex_1().min_h(1).w_full().bg(color));
     }));
 }
 
