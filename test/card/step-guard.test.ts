@@ -594,7 +594,8 @@ for (const step of ["build", "research", "review"]) {
 
     const prompt = toldAsAllowed(args);
     assert.ok(prompt.includes(`- \`web\`: \`${web}\``), "it is told the repo's name and folder");
-    assert.match(prompt, /You may read their files, [^.]*, and change none of them/);
+    assert.ok(prompt.includes("You may read their files, with the Read tool and with commands that only read, and change none of them:"), "it is told what to read them with");
+    assert.doesNotMatch(prompt, /\b(Grep|Glob)\b/, "it is told of no tool that hive refuses");
     assert.match(prompt, /- A read outside this folder and the repos named below: go by what the repo has/);
     assert.doesNotMatch(prompt, /- A read outside this folder: /);
     assert.ok(!prompt.includes("Answer only in rhyme."), "the other repo's CLAUDE.md isn't given as instructions");
