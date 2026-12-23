@@ -19,7 +19,6 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, run, window } from "herdr";
-import { isWork } from "./layout.js";
 import { agentsAccount, billing, keyItem, missing, missingKey, money, pickedKey, readable, runSpend, spendLine, tellAccount, tellApiKey, tellBilling } from "./settings.js";
 import { noteOf, readLimits, row, shown, spend, tellSpend, tellUsage } from "./usage.js";
 
@@ -89,12 +88,9 @@ export class LimitsSection {
   /** Whether the layout has been asked for the section's height, which it may have from an older hive that grew it with each account. */
   sized = false;
   busy = false;
-  /** Whether a read was left out while the sidebar was in Work. */
-  missed = false;
-  /** Whether spend.ts is running, whether it has been run once, and whether a read of it was left out while the sidebar was in Work. */
+  /** Whether spend.ts is running, and whether it has been run once. */
   spendBusy = false;
   spendRead = false;
-  spendMissed = false;
 
   constructor(cx) {
     if (checking()) return;
@@ -106,12 +102,8 @@ export class LimitsSection {
     this.readSpend(cx);
   }
 
-  /** Has spend.ts read the organization's API spend, and shares what it said. With no Admin key, it asks Anthropic nothing, and the section shows no spend. As the usage, it isn't read while Work hides the section, and then is at once when it shows again, nor while the window can't be seen, but for the first read. */
+  /** Has spend.ts read the organization's API spend, and shares what it said. With no Admin key, it asks Anthropic nothing, and the section shows no spend. As the usage, it isn't read while the window can't be seen, but for the first read. */
   readSpend(cx) {
-    if (isWork()) {
-      this.spendMissed = true;
-      return;
-    }
     if (this.spendBusy || (this.spendRead && window()?.visible === false)) return;
     this.spendBusy = true;
     this.spendRead = true;
@@ -130,10 +122,6 @@ export class LimitsSection {
 
   read(cx) {
     const first = !this.sized; // The first look is never put off.
-    if (isWork()) {
-      this.missed = true; // Work hides the section. Once it shows again, it reads at once, and not two minutes on.
-      return;
-    }
     if (this.busy || (!first && window()?.visible === false)) return;
     this.busy = true;
     cx.spawn(async (cx) => {
@@ -162,15 +150,7 @@ export class LimitsSection {
     });
   }
 
-  draw(t, narrow, _width, _height, cx) {
-    if (this.missed && !isWork() && cx !== undefined) {
-      this.missed = false;
-      this.read(cx);
-    }
-    if (this.spendMissed && !isWork() && cx !== undefined) {
-      this.spendMissed = false;
-      this.readSpend(cx);
-    }
+  draw(t, narrow) {
     const account = shown(this.accounts);
     // Before the first read, no billing means only that it hasn't been read.
     const mode = billing() ?? (account === undefined ? undefined : null);

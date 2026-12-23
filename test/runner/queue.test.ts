@@ -121,8 +121,7 @@ test("how long a run has gone on counts from when a worker got it, and again fro
   t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
   const folder = mkdtempSync(path.join(tmpdir(), "hive-queue-"));
   t.after(() => rmSync(folder, { recursive: true }));
-  const file = path.join(folder, "runs.db");
-  const queue = openQueue(file);
+  const queue = openQueue(path.join(folder, "runs.db"));
   t.after(queue.close);
   const id = queue.add("A");
   assert.deepEqual(queue.runningSince(1_000_000), [], "it only waits");
@@ -131,11 +130,7 @@ test("how long a run has gone on counts from when a worker got it, and again fro
   assert.equal(queue.next("worker"), id);
   assert.deepEqual([queue.runningSince(1_999_999), queue.runningSince(2_000_000)], [[], [id]]);
 
-  // Nothing in hive puts a run back yet.
-  const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
-  const other = new DatabaseSync(file);
-  other.exec("UPDATE runs SET status = 'waiting', worker_id = NULL");
-  other.close();
+  queue.putBack(id);
   assert.deepEqual(queue.runningSince(2_000_000), []);
   t.mock.timers.setTime(3_000_000);
   assert.equal(queue.next("another worker"), id);

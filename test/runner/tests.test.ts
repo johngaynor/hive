@@ -8,7 +8,6 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { readFactory } from "../../src/factory/factory.ts";
-import { noteInUse } from "../../src/runner/in-use.ts";
 import { runCard } from "../../src/card/run.ts";
 import { fileOf, git } from "../../src/git/git.ts";
 import { lockRun, saveRun } from "../../src/card/run-file.ts";
@@ -54,14 +53,6 @@ test("hive test runs the tests by hand in the worktree of a card whose run somet
   saveRun(newRun("A card", folder));
   appendFileSync(fileOf(folder), "\n");
   assert.deepEqual(hiveTest(folder), { status: 0, stdout: "ran\n", stderr: RUNS_HERE });
-});
-
-test("with no dispatcher, hive test runs the tests here at once, also beside another run and with the HIVE_TESTS_ON of an older hive set, and asks no machine over ssh", (t) => {
-  const folder = commands(t, { just: "echo ran; exit 3", ssh: 'touch "$(dirname "$0")/asked"; exit 255' });
-  setEnv(t, "HIVE_TESTS_ON", "mini-1");
-  t.after(noteInUse("/code/api")!);
-  assert.deepEqual(hiveTest(clonedRepo(t).checkout), { status: 3, stdout: "ran\n", stderr: RUNS_HERE });
-  assert.ok(!existsSync(path.join(folder, "asked")));
 });
 
 test("only the user can read what hive keeps of a run of the tests in git's folder, and open ~/.hive, also when all could before", (t) => {

@@ -23,7 +23,6 @@ import { samples as servicesTabSamples } from "./services-tab.js";
 import { samples as testsSamples } from "./tests.js";
 import { samples as tileSamples } from "./tile.js";
 import { samples as viewsSamples } from "./views.js";
-import { samples as workSamples } from "./work.js";
 
 /**
  * Each group's samples, in the order they are drawn, from the theme `t` and the
@@ -37,7 +36,6 @@ export const GROUPS = {
   tests: testsSamples,
   services: servicesSamples,
   limits: limitsSamples,
-  work: workSamples,
   chat: chatSamples,
   pixel: () => pixelSamples(),
   dashboard: dashboardSamples,
