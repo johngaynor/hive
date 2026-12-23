@@ -42,11 +42,12 @@ for (const [given, line] of MAKES) {
 test("hive space new makes the space when a killed hive left a half-made and a half-removed one with a link to the repo", (t) => {
   const { checkout, name } = newRepo(t);
   for (const left of [`.${name}.new-123`, `.${name}.removing-123`]) inSpace(t, checkout, { name: left });
+  const before = spacesAndRepos();
   const { status, stderr } = hive(checkout, "space", "new", name, "--repo", checkout);
   assert.equal(stderr, "");
   assert.equal(status, 0);
-  assert.equal(readlinkSync(path.join(SPACES, name, "repos/repo")), checkout);
   assert.equal(factoryOf(checkout), DEFAULT);
+  assert.deepEqual(spacesAndRepos(), { ...before, [name]: { yaml: "factory: hive:default\n", repos: { repo: checkout } } }); // The leftovers stay as they were.
 });
 
 test("hive space new --dry-run says what it would write, and writes nothing", (t) => {

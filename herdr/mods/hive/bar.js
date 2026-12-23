@@ -1,6 +1,6 @@
 // The bar along the bottom of the whole window, under the sidebar and the body,
-// in both layouts, hive and hive-v2. It is off until the settings' Bottom bar
-// section switches it on, and its size and its widgets are chosen there too,
+// in the layouts hive and hive-v2, and under the tiles in hive-v3. It is off until
+// the settings' Bottom bar section switches it on, and its size and its widgets are chosen there too,
 // each widget with a switch of its own. All are one choice for this computer,
 // whatever space you are in, and Herdr keeps them when it restarts. The word's
 // view applies the bar once as Herdr starts, as it does the layout of layout.js,
@@ -27,7 +27,9 @@
 // has a square in the colour of its CPU and a short name. At Regular each has
 // its name, a chart of its last readings and how far its test run has got, and
 // after them how many runs wait. How the machines stand is from what tests.js
-// shares, which the Tests section or the Work block reads. How busy they are the
+// shares, which the Tests section or the Work block reads. The layout hive-v3 has
+// neither, so there the bar has tests.js read it every two seconds, only while it
+// shows Machines and the window can be seen. How busy they are the
 // bar reads itself, only while it shows Machines and the window can be seen: this
 // computer with reading.ts every two seconds, but in Work, where the Work block
 // reads it and shares that for the bar, and the other machines over SSH, with
@@ -66,18 +68,20 @@
 // section reads the limits, as in Work, where it is hidden, and in a layout
 // that has none, the bar reads limits.ts itself while Usage shows, every 2
 // minutes as that section does, and at once when that becomes its job, and
-// shares what it read through usage.js.
+// shares what it read through usage.js. But in hive-v3 the block at the left of
+// the head row reads them, whether or not the bar shows, since the settings
+// need them too.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, layout, run, setShared, shared, window } from "herdr";
 import { HERE, KEPT, cellsOf, short } from "./cells.js";
 import { find } from "./chat.js";
 import { fill, ink } from "./grid.js";
-import { isWork } from "./layout.js";
+import { isV3, isWork } from "./layout.js";
 import { seen } from "./seen.js";
 import { ServicesSwitch } from "./services.js";
-import { askMacs, dropHereReading, dropReadings, here, hereName, hereReadings, machines, readings, tellHereReadings, waiting } from "./tests.js";
-import { noteOf, picked, readLimits, row, shown, tellUsage, usage } from "./usage.js";
+import { askMacs, dropHereReading, dropReadings, here, hereName, hereReadings, machines, readTests, readings, tellHereReadings, waiting } from "./tests.js";
+import { LIMITS_MS, UsageReads, noteOf, picked, row, shown, tellUsage, usage } from "./usage.js";
 import { lookedAgo } from "./watching.js";
 import { WifiReads, linkedOf, pingsText, speedText, trafficText, wifiText, wifiTip } from "./wifi-reads.js";
 
@@ -104,8 +108,6 @@ export const WIDGETS = {
   wifi: { name: "Wi-Fi", says: "Wi-Fi, or \"Ethernet\" while the Mac is on Ethernet, and the latency to the internet, from pings to the internet and the router that send a few hundred bytes every 5 seconds. Nothing else it reads sends any. Its tooltip has both latencies, and the Wi-Fi's noise beside its signal. Regular adds the link's rate and the signal, the download and upload in use, and a click runs a measured test." },
   usage: { name: "Usage", says: "The weekly limit. Regular adds a meter, and when the week starts again." },
 };
-/** How often the bar reads the limits while it is the one that does, as the Usage section does. */
-const READ_MS = 2 * 60_000;
 
 /** The sizes of the bar, by their names, with what the settings call each and how high it is. The layout has it at Thin. */
 export const SIZES = {
@@ -162,9 +164,9 @@ export function applyBar() {
   if (on && barSize() !== "thin") run("layout.resize", { id: BLOCK, px: SIZES[barSize()].px });
 }
 
-/** Whether the bar reads the limits itself: while it shows Usage, and no Usage section reads them, since the layout has none, or hides it, as Work does. */
+/** Whether the bar reads the limits itself: while it shows Usage, and no Usage section reads them, since the layout has none, or hides it, as Work does. Not in hive-v3, where the block at the left of the head row reads them. */
 function readsUsage() {
-  if (!barOn() || widgetsOff().includes("usage")) return false;
+  if (isV3() || !barOn() || widgetsOff().includes("usage")) return false;
   const section = find(layout(), "hive-limits");
   return section === null || section.hidden === true;
 }
@@ -173,27 +175,26 @@ export class BarSection {
   switch = new ServicesSwitch(); // The Services widget's button at Regular, which has its own clicks, as the sidebar's does.
   /** This Mac's Wi-Fi and the last measured test, for the Wi-Fi widget. */
   wifi = new WifiReads();
-  /** Whether a read of limits.ts is running, whether the bar has read it once, and whether it was the one to read the limits when it last looked. */
-  busy = false;
-  readOnce = false;
-  reading = false;
-  /** This computer's readings, while the bar reads them itself for Machines, and whether a read is running or the other machines are being asked. */
+  /** The reads of the limits, while the bar is the one to read them. */
+  limits = new UsageReads();
+  /** This computer's readings, while the bar reads them itself for Machines, and whether a read is running, how the machines stand is being read, or the other machines are being asked. */
   history = [];
   now = null;
   hereBusy = false;
+  testsBusy = false;
   asking = false;
 
   constructor(cx) {
     if (cx === undefined || checking()) return;
-    // In a layout with no Usage section, none clears what Herdr kept of the usage from its last run, which would pass for the figures now.
-    if (find(layout(), "hive-limits") === null) tellUsage(null);
+    // In a layout with no Usage section, none clears what Herdr kept of the usage from its last run, which would pass for the figures now. In hive-v3 the block that reads the limits does.
+    if (find(layout(), "hive-limits") === null && !isV3()) tellUsage(null);
     // Nor may a machine's figure from then, which each layout's bar shows.
     dropHereReading();
     dropReadings();
-    cx.timer.every(READ_MS, (cx) => this.look(cx, true));
+    cx.timer.every(LIMITS_MS, (cx) => this.limits.look(cx, readsUsage(), true));
     cx.timer.every(HERE_MS, (cx) => this.readHere(cx));
     cx.timer.every(ASK_MS, (cx) => this.ask(cx));
-    this.look(cx, true);
+    this.limits.look(cx, readsUsage(), true);
     this.readHere(cx);
     this.ask(cx);
     cx.timer.every(WIFI_MS, (cx) => this.readWifi(cx));
@@ -213,32 +214,6 @@ export class BarSection {
     } else this.wifi.clear(); // Reading, as before the first, so that no old figure passes for the one now.
   }
 
-  /** Reads the limits when the bar is the one to: on the timer, or else at once when that has just become its job, as when Work hides the Usage section, or the bar or its Usage is switched on. */
-  look(cx, timed) {
-    const reads = readsUsage();
-    const now = reads && (timed || !this.reading);
-    this.reading = reads;
-    if (now) this.read(cx);
-  }
-
-  /** Has limits.ts read the limits, and shares the accounts that it read, as the Usage section does. Not while the window can't be seen, but for the first read. */
-  read(cx) {
-    if (this.busy || (this.readOnce && window()?.visible === false)) return;
-    this.busy = true;
-    this.readOnce = true;
-    cx.spawn(async (cx) => {
-      let accounts;
-      try {
-        ({ accounts } = await readLimits());
-      } catch (error) {
-        accounts = [{ name: null, limits: null, problem: error.message }]; // Old figures would pass for the ones now.
-      }
-      this.busy = false;
-      tellUsage(accounts);
-      cx.notify();
-    });
-  }
-
   /** Whether the bar reads for Machines now: while it shows them, and the window can be seen. */
   readsMachines() {
     return showsMachines() && window()?.visible !== false;
@@ -246,6 +221,7 @@ export class BarSection {
 
   /** This computer, but in Work, where the Work block reads it. While the bar doesn't read for Machines, what was shared goes too, whichever read it. */
   readHere(cx) {
+    this.readStands(cx);
     if (!this.readsMachines()) dropHereReading();
     if (!this.readsMachines() || isWork()) {
       this.now = null; // What it read before the pause would pass for the one now when reads start again.
@@ -269,6 +245,19 @@ export class BarSection {
     });
   }
 
+  /** How the machines stand, but only in hive-v3, which has neither the Tests section nor the Work block to read it. */
+  readStands(cx) {
+    if (!isV3() || !this.readsMachines() || this.testsBusy) return;
+    this.testsBusy = true;
+    cx.spawn(async () => {
+      try {
+        await readTests(); // It shares what it read, which has every part of Herdr drawn again.
+      } finally {
+        this.testsBusy = false;
+      }
+    });
+  }
+
   /** The other machines, in every layout, since nothing else asks them. */
   ask(cx) {
     if (!this.readsMachines()) {
@@ -287,7 +276,7 @@ export class BarSection {
   }
 
   draw(t, _narrow, _width, _height, cx) {
-    if (cx !== undefined && !checking()) this.look(cx, false);
+    if (cx !== undefined && !checking()) this.limits.look(cx, readsUsage(), false);
     const size = barSize();
     const now = Date.now();
     const off = widgetsOff();
@@ -312,7 +301,7 @@ function machinesNow(now) {
  * them: its cell, as cellsOf gives it, its short name at Thin, and how far its
  * run is at Regular. `own` is the name that the user gave this computer, or null.
  */
-export function machinesOf(rows, gauges, own, waits, now) {
+function machinesOf(rows, gauges, own, waits, now) {
   const named = rows.length === 0 ? [{ name: own ?? HERE, state: "idle", text: "idle", since: null, tests: null }] : rows;
   const cells = cellsOf(named, gauges, 0, null, now, own ?? HERE);
   return {
@@ -322,14 +311,14 @@ export function machinesOf(rows, gauges, own, waits, now) {
 }
 
 /** A machine's name at Thin: without its account, and without the first word of this computer's own name, as john- of john-ms-m5m, when it starts with that. */
-export function shortName(name, own) {
+function shortName(name, own) {
   const plain = short(name);
   const prefix = own?.includes("-") ? `${own.split("-")[0]}-` : null;
   return prefix !== null && plain.startsWith(prefix) && plain.length > prefix.length ? plain.slice(prefix.length) : plain;
 }
 
 /** How far a machine's run is, as Regular shows it: its words, whether they are a count, the share done in percent, and how long it has run. */
-export function runOf({ state, since, tests = null }, now) {
+function runOf({ state, since, tests = null }, now) {
   const time = state === "busy" ? ranFor(since, now) : "";
   if (state === "unreachable") return { words: "unreachable", count: false, problem: true, done: 0, time: "" };
   if (tests !== null && tests.all !== null && tests.all !== undefined) return { words: `${tests.ended}/${tests.all}`, count: true, problem: false, done: tests.all === 0 ? 0 : (100 * tests.ended) / tests.all, time };
@@ -338,7 +327,7 @@ export function runOf({ state, since, tests = null }, now) {
 }
 
 /** How long it has run, such as 46s, 1m 46s or 1h 5m, and nothing when no one knows since when. */
-export function ranFor(since, now) {
+function ranFor(since, now) {
   if (since === null || since === undefined) return "";
   const seconds = Math.max(0, Math.floor((now - since) / 1000));
   if (seconds < 60) return `${seconds}s`;

@@ -1,0 +1,212 @@
+// Starts hive: none
+// When the dispatcher gives back a machine that is rented, and when it keeps it.
+// rent-level-shared.ts has the dispatcher that these run.
+
+import assert from "node:assert/strict";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import type { TestContext } from "node:test";
+import { switchMachine } from "../../src/runner/off.ts";
+import { dispatcherFile } from "../../src/runner/reach.ts";
+import { test, until } from "../dispatching.ts";
+import { MINUTE } from "./dispatcher-shared.ts";
+import { DAY, LOOK, allEnded, busyMini, givenBackAtOnce, isFree, sceneOf } from "./rent-level-shared.ts";
+import type { Scene } from "./rent-level-shared.ts";
+
+/** Each row is how things stand, the level, or null when none was set, and what happens then. */
+const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestContext) => Promise<void>][] = [
+  [
+    "a machine that never connects is terminated 10 minutes after its launch, and the dispatcher says so",
+    "low",
+    async ({ cloud, here, look }) => {
+      cloud.add("rent-1");
+      assert.deepEqual(await look(10 * MINUTE - LOOK), []);
+      assert.deepEqual(await look(), ["rent-1"]);
+      await until("the dispatcher says so", () => here.said().includes("No worker on rent-1 was connected for 10 minutes, so its machine was terminated.\n"));
+      assert.deepEqual(cloud.terminated(), ["rent-1"]);
+    },
+  ],
+  [
+    "a machine whose worker left while AWS couldn't be reached is terminated 10 minutes after that, and not at the first look that works",
+    "low",
+    async ({ cloud, look, works }) => {
+      cloud.add("rent-1");
+      const machine = await works("ubuntu@rent-1");
+      cloud.fails("Unable to locate credentials");
+      await look();
+      await look(60 * MINUTE);
+      await machine.leave();
+      cloud.fails(null);
+      assert.deepEqual(await look(5 * MINUTE), []);
+      assert.deepEqual(await look(5 * MINUTE), ["rent-1"]);
+    },
+  ],
+  [
+    "a machine with no worker gets 10 minutes from when the dispatcher's computer wakes up",
+    "low",
+    async ({ cloud, look }) => {
+      cloud.add("rent-1");
+      assert.deepEqual(await look(DAY / 2), []); // More than a third of the lease, which counts as sleep.
+      assert.deepEqual(await look(10 * MINUTE), ["rent-1"]);
+    },
+  ],
+  [
+    "a machine with a second worker whose name starts with # is given back",
+    "low",
+    async ({ cloud, look, works }) => {
+      cloud.add("rent-1");
+      for (const name of ["#x@rent-1", "ubuntu@rent-1"]) await works(name);
+      assert.deepEqual(await look(3 * MINUTE), ["rent-1"]);
+      await until("it is terminated", () => cloud.terminated().length > 0);
+    },
+  ],
+  [
+    "a machine that the human switches on while the dispatcher waits for its run stays, and is given back once it is idle again",
+    "low",
+    async ({ cloud, here, look, works, handsIn }) => {
+      cloud.add("rent-1");
+      const machine = await works("ubuntu@rent-1");
+      const goesOn = cloud.holdsLists();
+      assert.deepEqual(await look(3 * MINUTE), ["rent-1"]);
+      const run = await handsIn("a"); // It isn't switched off yet, since that waits for AWS.
+      await until("it has a run", () => machine.has() !== null);
+      goesOn();
+      await until("the dispatcher waits", () => here.said().includes("Waiting for the run on rent-1 to end.\n"));
+      await switchMachine("rent-1", false);
+      await until("it says that the machine stays", () => here.said().includes("rent-1 was switched on for test runs while it was being given back, so it stays.\n"));
+      assert.deepEqual(await look(), []);
+      machine.passAll();
+      await allEnded([run]);
+      await until("it has no run", isFree("ubuntu@rent-1"));
+      assert.deepEqual([await look(3 * MINUTE), cloud.terminated()], [["rent-1"], []]);
+      await until("it is terminated", () => cloud.terminated().length > 0);
+    },
+  ],
+  [
+    "at off, a machine is given back also when the file of the prices can't be read",
+    null,
+    async ({ cloud, look, works }) => {
+      cloud.add("rent-1");
+      mkdirSync(dispatcherFile("prices"));
+      await works("ubuntu@rent-1");
+      assert.deepEqual(await look(MINUTE), ["rent-1"]);
+      await until("it is terminated", () => cloud.terminated().length > 0);
+    },
+  ],
+  [
+    "with no level set, a machine that was rented by hand is given back as soon as it has no run, and one without the tag stays",
+    null,
+    async (scene) => {
+      const { cloud, look, works, handsIn } = scene;
+      for (const [name, isTagged] of [["rent-1", true], ["rent-2", false]] as const) cloud.add(name, isTagged);
+      writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-1\n0.16 ubuntu@rent-2\n");
+      const machine = await works("ubuntu@rent-1");
+      const run = await handsIn("a");
+      await until("it has a run", () => machine.has() !== null);
+      await works("ubuntu@rent-2");
+      await look();
+      await look();
+      await look();
+      assert.deepEqual(cloud.terminated(), []);
+      machine.passAll();
+      await allEnded([run]);
+      await until("it has no run", isFree("ubuntu@rent-1"));
+      await givenBackAtOnce(scene, "rent-1");
+      await machine.leave();
+      await look();
+      await look();
+      assert.deepEqual(cloud.terminated(), ["rent-1"]);
+      assert.deepEqual(cloud.launched(), []);
+    },
+  ],
+  ...([
+    ["hasn't asked for a run 2 minutes after it connected", undefined, 2 * MINUTE],
+    ["says at first that it can't run the tests", "just isn't installed", LOOK],
+  ] as [string, string | undefined, number][]).map(([what, unable, ms]): (typeof SCENES)[number] => [
+    `at off, a machine that ${what} isn't given back while a run waits, takes it, and is given back once it has no run`,
+    "off",
+    async (scene) => {
+      const { cloud, look, connects, handsIn } = scene;
+      cloud.add("rent-1");
+      writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-1\n");
+      await busyMini(scene);
+      const run = await handsIn("a");
+      const connected = await connects("ubuntu@rent-1", unable);
+      assert.deepEqual(await look(ms), []);
+      const machine = await connected.asks();
+      await until("rent-1 has the run", () => machine.has() === "/a");
+      machine.passAll();
+      await allEnded([run]);
+      await until("it has no run", isFree("ubuntu@rent-1"));
+      await givenBackAtOnce(scene, "rent-1");
+      assert.deepEqual([cloud.launched(), cloud.terminated()], [[], ["rent-1"]]);
+    },
+  ]),
+  [
+    "at off, a machine that goes on saying that it can't run the tests is given back a minute after it first said so, though a run waits",
+    "off",
+    async (scene) => {
+      const { cloud, look, connects, handsIn } = scene;
+      cloud.add("rent-1");
+      writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-1\n");
+      await busyMini(scene);
+      await handsIn("a");
+      const connected = await connects("ubuntu@rent-1", "just isn't installed");
+      for (let i = 0; i < 3; i++) {
+        assert.deepEqual(await look(), []);
+        await connected.repeats();
+      }
+      assert.deepEqual(await look(), ["rent-1"]);
+    },
+  ],
+  ...([["switched off", "off"], ["held", "held"]] as const).map(([what, file]): (typeof SCENES)[number] => [
+    `at off, a machine that is ${what} and says that it can't run the tests is given back at the first look, though a run waits`,
+    "off",
+    async (scene) => {
+      const { cloud, look, connects, handsIn } = scene;
+      cloud.add("rent-1");
+      writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-1\n");
+      appendFileSync(dispatcherFile(file), "ubuntu@rent-1\n");
+      await busyMini(scene);
+      await handsIn("a");
+      await connects("ubuntu@rent-1", "just isn't installed");
+      assert.deepEqual(await look(), ["rent-1"]);
+    },
+  ]),
+  [
+    "a machine whose waiting run another one took while AWS couldn't be reached is given back 3 minutes after that, and not at the first look that works",
+    "low",
+    async (scene) => {
+      const { cloud, look, connects, handsIn } = scene;
+      cloud.add("rent-1");
+      const mini = await busyMini(scene);
+      await connects("ubuntu@rent-1");
+      await handsIn("a");
+      cloud.fails("Unable to locate credentials");
+      for (const ms of [LOOK, 4 * MINUTE]) assert.deepEqual(await look(ms), []);
+      mini.ends({ code: 0 });
+      await until("mini has the run", () => mini.has() === "/a");
+      cloud.fails(null);
+      assert.deepEqual(await look(MINUTE), [], "the first look that AWS answers");
+      assert.deepEqual(await look(2 * MINUTE - LOOK), []);
+      assert.deepEqual(await look(), ["rent-1"]);
+    },
+  ],
+  [
+    "a machine that a run waited for is given back 3 minutes after another one took that run",
+    "low",
+    async (scene) => {
+      const { cloud, look, connects, handsIn } = scene;
+      cloud.add("rent-1");
+      const mini = await busyMini(scene);
+      await connects("ubuntu@rent-1");
+      await handsIn("a");
+      assert.deepEqual(await look(5 * MINUTE), []);
+      mini.ends({ code: 0 });
+      await until("mini has the run", () => mini.has() === "/a");
+      assert.deepEqual(await look(3 * MINUTE - LOOK), []);
+      assert.deepEqual(await look(), ["rent-1"]);
+    },
+  ],
+];
+
+for (const [what, level, play] of SCENES) test(what, async (t) => play(await sceneOf(t, level), t));

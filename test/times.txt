@@ -59,6 +59,7 @@
 39.3 test/herdr/herdr-space.test.ts
 41.2 test/herdr/herdr.test.ts
 0.2 test/herdr/hive-v2.test.ts
+0.2 test/herdr/hive-v3.test.ts
 0.3 test/herdr/issues.test.ts
 3.3 test/herdr/limits.test.ts
 0.2 test/herdr/load.test.ts
@@ -140,7 +141,13 @@
 0.3 test/runner/prices.test.ts
 1.0 test/runner/queue.test.ts
 41.5 test/runner/rent-down.test.ts
-204.1 test/runner/rent-level.test.ts
+38.0 test/runner/rent-level-for.test.ts
+47.5 test/runner/rent-level-gives-back.test.ts
+35.6 test/runner/rent-level-listed.test.ts
+33.1 test/runner/rent-level-max.test.ts
+44.4 test/runner/rent-level-rents.test.ts
+43.8 test/runner/rent-level-spare.test.ts
+33.8 test/runner/rent-level.test.ts
 3.6 test/runner/rent-list.test.ts
 16.9 test/runner/rent-up.test.ts
 1.4 test/runner/rent-usage.test.ts
@@ -167,6 +174,7 @@
 29.0 test/runner/worker-silent.test.ts
 29.6 test/runner/worker-stop.test.ts
 29.4 test/runner/worker-updates.test.ts
+50.7 test/runner/worker-user.test.ts
 18.3 test/services/services-cap.test.ts
 0.3 test/services/services.test.ts
 4.1 test/shards.test.ts

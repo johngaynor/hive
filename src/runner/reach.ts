@@ -70,6 +70,9 @@ export const LIMIT = 60 * 60_000;
 /** How much of a run's output can wait for whoever is to get it, in bytes, before the tests are held up. */
 export const MOST_WAITING = 64 * 1024 * 1024;
 
+/** How long a line from a worker can be, in bytes without its line break. A real one is at most one chunk of what the tests print, about 90 KB in base64. docs/tests.md names it too. */
+export const LONGEST_LINE = 1024 * 1024;
+
 /** The name of the worker on the dispatcher's own computer, as Herdr calls that. No other worker can have it, since it has a space. */
 export const OWN = "this Mac";
 
@@ -366,13 +369,21 @@ export function workerLine(text: string): Line | null {
   return ["out", "err", "failed", "unstarted"].includes(part!) && typeof value === "string" && more.length === 0 ? (said as Line) : null;
 }
 
-/** The lines in what `from` sends, as they come, each as its text and with how many bytes it took. It throws when the connection breaks. */
-export async function* textsFrom(from: AsyncIterable<Buffer>): AsyncGenerator<{ text: string; size: number }> {
+/**
+ * The lines in what `from` sends, as they come, each as its text and with how many bytes it took. It throws when the connection breaks.
+ * A line of more than `most` bytes is too long. When its end hasn't come by then, it is given at once, as far as it came, and nothing after that is given or kept.
+ */
+export async function* textsFrom(from: AsyncIterable<Buffer>, most = Infinity): AsyncGenerator<{ text: string; size: number; isTooLong: boolean }> {
   let part = "";
+  let isCut = false;
   for await (const chunk of from) {
+    if (isCut) continue;
     const lines = (part + chunk.toString("latin1")).split("\n"); // Each byte is a character of its own, so that none is cut in two.
     part = lines.pop()!;
-    for (const line of lines) yield { text: Buffer.from(line, "latin1").toString(), size: line.length + 1 };
+    for (const line of lines) yield { text: Buffer.from(line, "latin1").toString(), size: line.length + 1, isTooLong: line.length > most };
+    if (part.length <= most) continue;
+    yield { text: Buffer.from(part, "latin1").toString(), size: part.length, isTooLong: true };
+    [part, isCut] = ["", true];
   }
 }
 
