@@ -209,6 +209,20 @@ const PRINTS: [what: string, make: (t: TestContext) => [name: string, folder: st
     const repos = [{ name: "api", problem: `It leads to ${path.dirname(gone)}/gone␛[2K, which isn't there` }, repoAt(checkout)];
     return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: false, uses: "the space acme's factory small", factories: [{ ...smallOf(space), graph }, ...HIVES(null)], repos, designs: UNNAMED } }];
   }],
+  ["each name, folder and link that a script is given back as it is, and beside it with a sign for each control character", (t) => {
+    const { checkout } = clonedRepo(t, { space: false });
+    const name = "ac\u001bme";
+    const link = `${LINK}\u001bx`;
+    const space = inSpace(t, checkout, { name, file: `factory: default\ndesign:\n  system: "${LINK}\\ex"\n`, factories: ["sm\u001ball"] });
+    symlinkSync(path.join(checkout, "gone"), path.join(space, "repos/a\u001bb"));
+    const small = path.join(space, "factories/sm\u001ball");
+    return [name, "/", { space: {
+      name, shownName: "ac␛me", folder: space, shownFolder: space.replace("\u001b", "␛"), label: "Space/ac␛me", claudeMd: false, uses: "hive's factory default",
+      factories: [{ name: "sm\u001ball", shownName: "sm␛all", whose: "space", folder: small, called: "the space ac␛me's factory sm␛all", used: false, graph: graphIn(small) }, ...HIVES("default")],
+      repos: [{ name: "a\u001bb", shownName: "a␛b", problem: `It leads to ${path.join(checkout, "gone")}, which isn't there` }, repoAt(checkout)],
+      designs: [{ kind: "system", link, shownLink: `${LINK}␛x` }, { kind: "prototypes" }],
+    } }];
+  }],
   ["why no card starts, for a space that names a factory that isn't there", (t) => {
     const { checkout } = clonedRepo(t, { space: false });
     const space = inSpace(t, checkout, { file: "factory: nosuch\n" });
@@ -1528,6 +1542,33 @@ test("Remove asks repo.ts what would change, under its row, and Apply has it tak
   await it.answer(says(ACME));
   assert.deepEqual(it.under(), ["Add", AGAIN], "the row is gone");
   assert.equal(it.view.box.value(), "~/code/web", "the box is for Add alone");
+});
+
+test("a name, a folder and a design's link with a control character show its sign in the Space tile, while Remove, Use, Change… and the link's box have the real one", async () => {
+  const [name, folder, small, old, link] = ["ac\u001bme", "/spaces/ac\u001bme", "sm\u001ball", "old\u001bx", `${LINK}\u001bx`];
+  const it = await adding(says({ space: {
+    ...ACME.space, name, shownName: "ac␛me", folder, shownFolder: "/spaces/ac␛me",
+    factories: [{ name: small, shownName: "sm␛all", whose: "space", folder: `${folder}/factories/${small}`, used: false }],
+    repos: [{ ...ONE_REPO[0], name: old, shownName: "old␛x" }],
+    designs: [{ kind: "system", link, shownLink: `${LINK}␛x` }, { kind: "prototypes" }],
+  } }));
+  const { ids } = it.see();
+  const texts = it.texts();
+  assert.deepEqual(texts.filter((text) => text.includes("\u001b")), []);
+  assert.deepEqual(["ac␛me", "/spaces/ac␛me", "sm␛all", "old␛x"].filter((text) => !texts.includes(text)), []);
+  assert.deepEqual([ids.get("space-folder").tip, ids.get("space-design-system-box").tip], ["/spaces/ac␛me", `${LINK}␛x`]);
+
+  assert.equal(boxes(it.view)[0], link);
+  assert.ok(!("click" in ids.get("space-design-system-set")), "the link in the box is the one that is set");
+  it.click("space-repo-0-remove");
+  assert.deepEqual(it.runs(), [[name, "--remove", old]]);
+  await it.answer(says(GOES));
+  it.click("space-factory-0-use");
+  assert.deepEqual(world.asked.at(-1)[1], [SETS, "look", "factory", name, `space:${small}`]);
+  await it.answer(change(`space:${small}`));
+  it.click("space-change");
+  await it.answer({ code: 1, stdout: "", stderr: "" }); // What the chat is told of the space.
+  assert.deepEqual(world.hcs[0][0].slice(4, 6), ["--cwd", folder]);
 });
 
 test("only one look is open at a time, of Add or of a row, also of one whose link can't be used", async () => {

@@ -7,7 +7,13 @@
 // and why in its place when hive can't tell which one it is. A link in repos/ whose
 // name starts with a dot, such as .DS_Store, is left out when it leads to no repo.
 // It asks no network for a repo's team, which it reads as origin was last fetched.
-// Each control character in what it prints is a sign, such as ␛ for escape.
+//
+// What is only drawn has signs for its control characters, as plain in
+// src/plain.ts puts them. The names of the space, its factories and its links, the
+// folders of the space and its factories, and the links of its designs are as they
+// are on the disk, since space.js gives them back to hive to act on, or tells
+// factories apart by them. Beside each of these that it also draws and that has a
+// control character is one with signs, such as `shownName`, to draw.
 //
 // It is given the name of the space of the repo you are in, or "" when the panel
 // can't tell that, and the folder of the Herdr space, or "". The folder counts
@@ -31,7 +37,10 @@ import type { RepoWatch } from "./cards.ts";
 /** A space as the tile shows it. */
 export interface ShownSpace {
   name: string;
+  /** The name with signs, when it has a control character. So are the others that start with `shown`. */
+  shownName?: string;
   folder: string;
+  shownFolder?: string;
   /** The label in Linear that its issues need, `Space/<name>`. */
   label: string;
   claudeMd: boolean;
@@ -40,13 +49,13 @@ export interface ShownSpace {
   /** Why no card of it starts, when one doesn't. */
   problem?: string;
   /** Its own factories, then hive's, each with its graph, or with what is wrong with it when it can't be used. */
-  factories: Pick<FactoryListing, "name" | "whose" | "folder" | "called" | "used" | "graph" | "problems">[];
+  factories: (Pick<FactoryListing, "name" | "whose" | "folder" | "called" | "used" | "graph" | "problems"> & { shownName?: string })[];
   /** Each link in its repos/, in order, also one that can't be used, but for one whose name starts with a dot and that leads to no repo. */
   repos: ShownRepo[];
   /** Why its repos/ can't be read, when it can't. `repos` is then empty. */
   reposProblem?: string;
   /** Each kind of design, with the link that its hive.yaml names, if any, and when it was saved from that link, such as "2026-12-19 16:46 UTC", if it was, or as `problem` why its files can't be read. */
-  designs?: { kind: DesignKind; link?: string; saved?: string; problem?: string }[];
+  designs?: { kind: DesignKind; link?: string; shownLink?: string; saved?: string; problem?: string }[];
   /** Why there are no `designs`, when its hive.yaml can't be read or the `design` in it can't be used. */
   designsProblem?: string;
 }
@@ -55,6 +64,7 @@ export interface ShownSpace {
 export type ShownRepo =
   | {
       name: string;
+      shownName?: string;
       /** The repo's main folder. */
       main: string;
       /** The key of the Linear team that its hive.yaml names in `issues`, on origin's default branch as last fetched, or null when it names none or that can't be read. */
@@ -64,7 +74,18 @@ export type ShownRepo =
       /** The label in Linear that its issues need, `Repo/<name>`, when the space has several repos. */
       label?: string;
     }
-  | { name: string; main?: string; problem: string };
+  | { name: string; shownName?: string; main?: string; problem: string };
+
+/** `value` with signs for the control characters in each text of it, for what is only drawn. */
+function signs<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value), (_key, each) => (typeof each === "string" ? plain(each) : each));
+}
+
+/** `text` with signs, as `key`, when it has a control character, for what is printed as it is and also drawn. */
+function shownAs<K extends string>(key: K, text: string): { [key in K]?: string } {
+  const shown = plain(text);
+  return shown === text ? {} : ({ [key]: shown } as { [key in K]?: string });
+}
 
 /** The space called `name`, or else the one that `folder` is of, or null when that is in none. It throws a HiveError when `folder` is in a checkout whose repo is in several, or when the spaces can't be read. */
 function spaceHere(name: string, folder: string): ShownSpace | null {
@@ -90,12 +111,11 @@ function folderOfSpace(folder: string): string | null {
 function shownOf({ name, folder, claudeMd, uses, problem, factories }: SpaceListing): ShownSpace {
   return {
     name,
+    ...shownAs("shownName", name),
     folder,
-    label: `Space/${name}`,
-    claudeMd,
-    ...(uses === undefined ? {} : { uses: uses.called }),
-    ...(problem === undefined ? {} : { problem }),
-    factories: factories.map(({ name, whose, folder, called, used, graph, problems }) => ({ name, whose, folder, called, used, ...(graph === undefined ? {} : { graph }), ...(problems === undefined ? {} : { problems }) })),
+    ...shownAs("shownFolder", folder),
+    ...signs({ label: `Space/${name}`, claudeMd, ...(uses === undefined ? {} : { uses: uses.called }), ...(problem === undefined ? {} : { problem }) }),
+    factories: factories.map(({ name, whose, folder, called, used, graph, problems }) => ({ name, ...shownAs("shownName", name), folder, ...signs({ whose, called, used, ...(graph === undefined ? {} : { graph }), ...(problems === undefined ? {} : { problems }) }) })),
     ...reposOf(folder),
     ...shownDesigns(folder),
   };
@@ -108,13 +128,14 @@ function reposOf(folder: string): Pick<ShownSpace, "repos" | "reposProblem"> {
     return { repos: eachLink(folder).map((link) => repoOf(link, several)) };
   } catch (error) {
     if (!(error instanceof SpacesUnread)) throw error;
-    return { repos: [], reposProblem: error.why };
+    return { repos: [], reposProblem: plain(error.why) };
   }
 }
 
 function repoOf({ name, main, why }: LinkOrWhy, several: boolean): ShownRepo {
-  if (why !== null) return { name, ...(main === null ? {} : { main }), problem: why };
-  return { name, main, ...teamOf(main), watch: watchesOf([{ name, folder: main }], [])[0]!, ...(several ? { label: `Repo/${name}` } : {}) };
+  const named = { name, ...shownAs("shownName", name) };
+  if (why !== null) return { ...named, ...signs({ ...(main === null ? {} : { main }), problem: why }) };
+  return { ...named, ...signs({ main, ...teamOf(main), watch: watchesOf([{ name, folder: main }], [])[0]!, ...(several ? { label: `Repo/${name}` } : {}) }) };
 }
 
 /** The Linear team of the repo in `main`, or why it can't be read. `github` is no team. */
@@ -134,13 +155,13 @@ function shownDesigns(folder: string): Pick<ShownSpace, "designs" | "designsProb
     const designs = DESIGN_KINDS.map((kind) => {
       const one = named[kind];
       if (one === undefined) return { kind };
-      return { kind, link: one.link, ...whetherSaved(kind, one) };
+      return { kind, link: one.link, ...shownAs("shownLink", one.link), ...signs(whetherSaved(kind, one)) };
     });
     return { designs };
   } catch (error) {
-    if (error instanceof SpacesUnread) return { designsProblem: `${path.join(folder, "hive.yaml")} can't be read, so hive can't tell which designs it names: ${error.why}` }; // Its message is about the factory.
+    if (error instanceof SpacesUnread) return { designsProblem: plain(`${path.join(folder, "hive.yaml")} can't be read, so hive can't tell which designs it names: ${error.why}`) }; // Its message is about the factory.
     if (!(error instanceof HiveError)) throw error;
-    return { designsProblem: error.message };
+    return { designsProblem: plain(error.message) };
   }
 }
 
@@ -161,9 +182,9 @@ function said(name: string, folder: string): { space: ShownSpace | null } | { pr
     return { space: spaceHere(name, folder) };
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
-    return { problem: error.message };
+    return { problem: plain(error.message) };
   }
 }
 
 const [name = "", folder = ""] = process.argv.slice(2);
-console.log(JSON.stringify(said(name, folder), (_key, value) => (typeof value === "string" ? plain(value) : value)));
+console.log(JSON.stringify(said(name, folder)));

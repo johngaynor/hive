@@ -22,7 +22,9 @@
 // view of V3 or Vibe shows, though Herdr may draw the tile then. space.ts is given
 // the name of the space of the repo you are in, which the Factories tab puts first,
 // and the folder of the Herdr space, which it goes by when there is no such name. This works out nothing about spaces. It only
-// says which one to read, and draws what that says. space-read.js has which one that
+// says which one to read, and draws what that says. A name, a folder or a link that
+// has a control character comes twice from there: as it is, which goes back to a
+// script, and with a sign for it, such as `shownName`, which is drawn. space-read.js has which one that
 // is, and shares what was read, and which factory was clicked, with the tile Factory.
 //
 // Add has repo.ts say what adding the repo would change, and shows that under the
@@ -495,14 +497,14 @@ function page(t, id, known, chat, edit, { at, draws } = UNCLICKED) {
 /** The label of a section. */
 const title = (text) => div().flex_1().min_w(0).font_semibold().child(text);
 
-function spaceSection(t, id, { name, folder, label, claudeMd, problem }, chat) {
+function spaceSection(t, id, { name, shownName = name, folder, shownFolder = folder, label, claudeMd, problem }, chat) {
   return panel(t, `${id}-about`)
     .child(h_flex().w_full().gap(8).items_center().child(title("Space"))
       .child(problem === undefined ? changeButton(t, id, folder, chat) : fixButton(t, id, folder, chat, problem)))
     .child(h_flex().w_full().flex_wrap().gap(8).items_center()
-      .child(div().text_size(13).font_semibold().text_color(t.foreground).child(name))
+      .child(div().text_size(13).font_semibold().text_color(t.foreground).child(shownName))
       .child(tag(t, `${id}-label`, label)))
-    .child(div().id(`${id}-folder`).w_full().truncate().text_color(t.dim).tooltip(folder).child(folder))
+    .child(div().id(`${id}-folder`).w_full().truncate().text_color(t.dim).tooltip(shownFolder).child(shownFolder))
     .child(div().id(`${id}-claude-md`).child(claudeMd ? HAS_CLAUDE_MD : NO_CLAUDE_MD));
 }
 
@@ -579,7 +581,7 @@ function lookUnder(t, id, key, value, edit) {
 }
 
 /** A link in the space's repos/: its name, its label when it has one, its Linear team and whether its watch runs, with its main folder under them, and in red which of these can't be read, or why the link can't be used. It takes no click but on Remove at its end, which takes none while the buttons wait. */
-function repoRow(t, id, { name, main, label, team, teamProblem, watch, problem }, { busy, at, waits, faint, remove }) {
+function repoRow(t, id, { name, shownName = name, main, label, team, teamProblem, watch, problem }, { busy, at, waits, faint, remove }) {
   const usable = problem === undefined;
   const looks = busy === "look" && at === name;
   const { words, below } = usable ? spaceWatch([watch]) : { words: null, below: null };
@@ -592,7 +594,7 @@ function repoRow(t, id, { name, main, label, team, teamProblem, watch, problem }
   return v_flex().id(id).w_full().min_h(ROW_HEIGHT).px(8).py(4).gap(2).justify_center().rounded(RADIUS_CONTROL)
     .child(h_flex().w_full().gap(ROW_GAP).items_center()
       .child(h_flex().flex_1().min_w(0).flex_wrap().gap(ROW_GAP).items_center()
-        .child(div().id(`${id}-name`).min_w(0).truncate().text_size(13).text_color(usable ? t.muted : t.ansi1).child(name))
+        .child(div().id(`${id}-name`).min_w(0).truncate().text_size(13).text_color(usable ? t.muted : t.ansi1).child(shownName))
         .when(tags.length > 0, (el) => el.child(h_flex().id(`${id}-tags`).min_w(0).flex_wrap().gap_x(TAG_GAP).gap_y(TAG_LINE_GAP).items_center().children(tags))))
       .child(button(t, `${id}-remove`, looks ? "Looking…" : "Remove", { busy: looks, faint }, waits ? undefined : (cx) => remove(name, cx))))
     .when(main !== undefined, (el) => el.child(div().id(`${id}-main`).w_full().truncate().text_size(11).text_color(t.dim).tooltip(main).child(main)))
@@ -601,7 +603,7 @@ function repoRow(t, id, { name, main, label, team, teamProblem, watch, problem }
 
 /** A factory: a mark when it is the one in use, its name, whose it is, at its end Use when it isn't in use and can be, and under it what is wrong with it when it can't be used, the line after it was set, and the look at it, with the id `lookId`. It is `lit` while the tile Factory draws it, and a click on it calls `draws` with its folder, but not one on Use, which takes none while the buttons wait, or on the look. */
 function row(t, id, each, lookId, edit, lit, draws) {
-  const { name, whose, used, problems, folder } = each;
+  const { name, shownName = name, whose, used, problems, folder } = each;
   const { waits, use } = edit;
   const value = named(each);
   // Each box keeps a click from the row, also one on a dimmed button.
@@ -615,7 +617,7 @@ function row(t, id, each, lookId, edit, lit, draws) {
     .tooltip("Draw it").on_click((_event, cx) => draws(folder, cx))
     .child(h_flex().w_full().flex_wrap().gap(ROW_GAP).items_center()
       .child(div().id(`${id}-mark`).flex_none().w(10).text_color(t.accent).when(used, (el) => el.child("●")))
-      .child(div().id(`${id}-name`).min_w(0).truncate().text_size(13).text_color(t.foreground).child(name))
+      .child(div().id(`${id}-name`).min_w(0).truncate().text_size(13).text_color(t.foreground).child(shownName))
       .child(tag(t, `${id}-whose`, whose === "hive" ? "hive's" : "the space's"))
       .when(used, (el) => el.child(div().id(`${id}-word`).flex_none().text_size(12).font_semibold().text_color(t.accent).child("in use")))
       .when(problems !== undefined, (el) => el.child(div().id(`${id}-unusable`).flex_none().text_size(12).font_semibold().text_color(t.ansi1).child("can't be used")))
@@ -635,7 +637,7 @@ function designsSection(t, id, { designs, designsProblem }, edit) {
 }
 
 /** A design: its kind, the box for its link, which says the whole link that the space names for it when hovered, if there is one, with Set beside it, on a second line, since the tile is too narrow for one, when its files were saved from there, if they were, and at that line's end Remove when it has a link, and under them why they can't be read, when they can't, the line after its link was set or taken out, and the look at it, with the id `lookId`. It takes no click but on the box, Set and Remove. Those two take none while the buttons wait, nor does Set while it has nothing to set. */
-function designRow(t, id, { kind, link, saved, problem }, lookId, edit) {
+function designRow(t, id, { kind, link, shownLink = link, saved, problem }, lookId, edit) {
   const { waits, linkBoxes, setLink, takeOut } = edit;
   const box = linkBoxes[kind];
   const sets = !waits && linkIn(box.value(), link) !== null;
@@ -647,7 +649,7 @@ function designRow(t, id, { kind, link, saved, problem }, lookId, edit) {
   return v_flex().id(id).w_full().min_h(ROW_HEIGHT).px(8).py(4).gap(2).justify_center().rounded(RADIUS_CONTROL)
     .child(h_flex().w_full().gap(ROW_GAP).items_center()
       .child(div().id(`${id}-kind`).flex_none().w(KIND_WIDTH).text_size(13).text_color(t.muted).child(kind))
-      .child(field(t, `${id}-box`, box).when(link !== undefined, (el) => el.tooltip(link)))
+      .child(field(t, `${id}-box`, box).when(link !== undefined, (el) => el.tooltip(shownLink)))
       .child(button(t, `${id}-set`, "Set", { busy: false }, sets ? (cx) => setLink(kind, cx) : undefined)))
     .child(h_flex().w_full().pl(KIND_WIDTH + ROW_GAP).gap(ROW_GAP).items_center()
       .child(problem === undefined
