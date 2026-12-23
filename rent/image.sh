@@ -61,6 +61,10 @@ fi
 if ! command -v aws > /dev/null; then
   sudo snap install aws-cli --classic
 fi
+# rent/boot.sh keeps the tests from the machine's role with it.
+if ! command -v iptables > /dev/null; then
+  sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 --yes install iptables
+fi
 
 # The tests run as a user of their own, who can't use sudo or read the home folder
 # of this one, where the workers' token will be. The mark, which only root can
