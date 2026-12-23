@@ -102,12 +102,13 @@ const automation = (name: string, settings: string | null) => (folder: string) =
   mkdirSync(path.join(folder, "automations", name), { recursive: true });
   writeFileSync(path.join(folder, "automations", name, "automation.md"), `${settings === null ? "" : `---\n${settings}\n---\n`}Look for what broke.\n`);
 };
-const SCHEDULE = "triggers: [{ schedule: 0 3 * * * }]";
+const SCHEDULE = 'triggers: [{ provider: schedule, event: cron_fired, schedule: { cron: "0 3 * * *" } }]';
 
 /** Each row is something in the shared factory that hive doesn't read. */
 const UNUSED: [what: string, change: (factory: string) => void][] = [
   ["a skill of the shared factory, or of a worker of it,", withSkills("skills/tidy", "workers/reviewer/skills/look")],
   ["an automation of the shared factory that is on", automation("nightly", SCHEDULE)],
+  ["an automation of the shared factory with an unknown key", automation("nightly", `enabled: false\n${SCHEDULE}\nshift: night`)],
   ["a link among the shared workers that leads to no worker", (factory) => symlinkSync("../stages", path.join(factory, "workers/notes"))],
   ["an imports of the shared factory with no import file in it", (factory) => void withImports(factory, { "notes.md": "" })],
 ];
@@ -128,22 +129,25 @@ const OWNERS: [what: string, make: (t: TestContext) => string, read: (folder: st
 
 const NIGHTLY = "automations/nightly/automation.md";
 const isOn = (name: string) => `automations/${name}: it has triggers, which hive can't carry out yet`;
+const NO_TRIGGERS = `${NIGHTLY}: must have required property 'triggers'`;
 
 /** Closes `at` in a factory or a routine that has an automation, and gives it back, for the test to open again. */
 const shutting = (at: string) => (folder: string) => {
-  automation("nightly", "enabled: false")(folder);
+  automation("nightly", `enabled: false\n${SCHEDULE}`)(folder);
   chmodSync(path.join(folder, at), 0o000);
   return path.join(folder, at);
 };
 
 /** Each row is what a factory or a routine has in its own automations, how it gets that, which gives what it closed, and the start of each problem, with none when it can be used. */
 const AUTOMATIONS: [what: string, make: (folder: string) => string | void, ...starts: string[]][] = [
-  ["an automation with no settings", automation("nightly", null), isOn("nightly")],
+  ["an automation with no settings", automation("nightly", null), NO_TRIGGERS, isOn("nightly")],
   ["an automation with no enabled", automation("nightly", SCHEDULE), isOn("nightly")],
   ["an automation with enabled: true", automation("nightly", `enabled: true\n${SCHEDULE}`), isOn("nightly")],
-  ["an automation whose enabled is a text", automation("nightly", `enabled: "false"\n${SCHEDULE}`), isOn("nightly")],
-  ["two automations that are on and one that is off", (folder) => { for (const [name, settings] of [["weekly", SCHEDULE], ["off", "enabled: false"], ["nightly", SCHEDULE]] as const) automation(name, settings)(folder); }, isOn("nightly"), isOn("weekly")],
+  ["an automation whose enabled is a text", automation("nightly", `enabled: "false"\n${SCHEDULE}`), `${NIGHTLY} enabled: must be boolean`, isOn("nightly")],
+  ["two automations that are on and one that is off", (folder) => { for (const [name, settings] of [["weekly", SCHEDULE], ["off", `enabled: false\n${SCHEDULE}`], ["nightly", SCHEDULE]] as const) automation(name, settings)(folder); }, isOn("nightly"), isOn("weekly")],
   ["an automation with enabled: false", automation("nightly", `enabled: false\n${SCHEDULE}`)],
+  ["an automation with enabled: false and an unknown key", automation("nightly", `enabled: false\n${SCHEDULE}\nshift: night`), `${NIGHTLY}: must NOT have additional properties: shift`],
+  ["an automation with only enabled: false", automation("nightly", "enabled: false"), NO_TRIGGERS],
   ["an automations with no automation.md", (folder) => { mkdirSync(path.join(folder, "automations/nightly"), { recursive: true }); writeFileSync(path.join(folder, "automations/notes.md"), ""); }],
   ["an automation whose settings aren't YAML", automation("nightly", "enabled: [false"), `${NIGHTLY}: Flow sequence`],
   ["an automations that is closed", shutting("automations"), "automations: it can't be read: EACCES"],
@@ -155,8 +159,8 @@ const AUTOMATIONS: [what: string, make: (folder: string) => string | void, ...st
   ["an automation.md that is closed", shutting(NIGHTLY), `${NIGHTLY}: it can't be read: EACCES`],
   ["an automation.md in a folder that is closed", shutting("automations/nightly"), `${NIGHTLY}: it can't be read: EACCES`],
 ];
-/** The rows that a routine is tried with too, one that is refused and one that isn't, since it is read through what reads a factory. */
-const OF_ROUTINES = ["an automation with no enabled", "an automation with enabled: false"];
+/** The rows that a routine is tried with too, one that is on, one that is off and passes, and two that are off and break the schema, since it is read through what reads a factory. */
+const OF_ROUTINES = ["an automation with no enabled", "an automation with enabled: false", "an automation with enabled: false and an unknown key", "an automation with only enabled: false"];
 for (const [what, make, ...starts] of AUTOMATIONS) {
   for (const [owner, own, read] of OWNERS.filter(([, , reads]) => reads === expanded || OF_ROUTINES.includes(what))) {
     test(`${owner} and has ${what} in its own folder ${starts.length === 0 ? "can" : "can't"} be used`, (t) => {
