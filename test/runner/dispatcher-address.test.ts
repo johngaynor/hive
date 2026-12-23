@@ -13,7 +13,7 @@ import path from "node:path";
 import type { TestContext } from "node:test";
 import { lineNow } from "../../herdr/mods/hive/tests.ts";
 import { openQueue } from "../../src/runner/queue.ts";
-import { HOST, PROTOCOL, ask, dispatcherFile } from "../../src/runner/reach.ts";
+import { HOST, PROTOCOL, ask, dispatcherFile, mayNotEncrypt } from "../../src/runner/reach.ts";
 import { CLI, HERE, LIMIT, NAMED, WAITS, answerAt, didIn, dispatchHere, dispatcherIn, hasBegun, hiveTest, letEnd, logOf, otherComputer, ownAddresses, ownHome, ownTokenOf, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startWorker, tokenOf, uses } from "../dispatching.ts";
 import { setEnv, until } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
@@ -205,8 +205,39 @@ for (const [why, text] of [["isn't there", null], ["is empty", "\n"]] as const) 
     const { said } = await dispatcherIn(home);
     const says = `Running what hive test hands in, one run at a time here. It listens on 127.0.0.1 alone, so no other computer can reach it. For other computers to take runs too, put an IP address of this one, such as its Tailscale address, in ${home}/.hive/address, and start the dispatcher again. Stop it with Ctrl-C`;
     assert.ok(said().includes(says), said());
+    assert.ok(!said().includes("Warning"), said());
   });
 }
+
+/** Each row is a kind of address, whether the dispatcher warns when it listens on one, and some of that kind. */
+const KINDS: [kind: string, warns: boolean, addresses: (string | null)[]][] = [
+  ["not named", false, [null]],
+  ["loopback", false, ["127.0.0.1", "127.0.0.2", "127.255.255.255", "::1", "0:0:0:0:0:0:0:1", "::ffff:127.0.0.1"]],
+  ["just outside loopback", true, ["126.255.255.255", "128.0.0.0", "::2"]],
+  ["Tailscale's in IPv4", false, ["100.64.0.0", "100.101.102.103", "100.127.255.255", "::ffff:100.64.0.1"]],
+  ["just outside Tailscale's in IPv4", true, ["100.63.255.255", "100.128.0.0", "::ffff:100.128.0.0"]],
+  ["Tailscale's in IPv6", false, ["fd7a:115c:a1e0::", "fd7a:115c:a1e0:ffff:ffff:ffff:ffff:ffff"]],
+  ["just outside Tailscale's in IPv6", true, ["fd7a:115c:a1df:ffff:ffff:ffff:ffff:ffff", "fd7a:115c:a1e1::"]],
+  ["on a local network", true, ["192.168.1.5", "10.0.0.5", "172.16.0.5", "::ffff:192.168.1.5", "fd00::1"]],
+  ["public", true, ["203.0.113.5", "2001:db8::1"]],
+];
+for (const [kind, warns, those] of KINDS) {
+  test(`the dispatcher ${warns ? "warns" : "doesn't warn"} of an address that is ${kind}`, async () => {
+    assert.deepEqual(those.map((address) => [address, mayNotEncrypt(address)]), those.map((address) => [address, warns]));
+  });
+}
+
+test("with an address on a network that may not encrypt, the dispatcher warns of it at its start, and runs tests as ever", async (t) => {
+  const other = (await (addresses ??= ownAddresses())).find(mayNotEncrypt);
+  assert.ok(other !== undefined, "this computer is on a network besides Tailscale's, so that the dispatcher can listen on an address there");
+  const home = ownHome(t, "exit 0");
+  setIn(home, "address", `${other}\n`);
+  const { said } = await dispatcherIn(home);
+  const warning = `Warning: the workers' token and your code cross the network of ${other} unencrypted, unless something else encrypts it, such as a VPN. Others on that network may read them. Put this computer's Tailscale address in ${home}/.hive/address instead, and start the dispatcher again.\n`;
+  assert.ok(said().includes(warning), said());
+  const { status, stderr } = hiveTest(repoWithFile(t).checkout);
+  assert.deepEqual([status, stderr.replace(WAITS, "")], [0, HERE]); // With no dispatcher, hive test runs the tests itself, and says that in place of HERE.
+});
 
 test("with an address to listen on, the dispatcher says it, a worker takes runs by it, and hive test, the dispatcher's own worker and the panel go on as ever", async (t) => {
   const home = ownHome(t, NAMED);
@@ -214,6 +245,7 @@ test("with an address to listen on, the dispatcher says it, a worker takes runs 
   const { said } = await dispatcherIn(home);
   const at = `[::1]:${portOf(home)}`;
   assert.ok(said().includes(`hive worker ${at}.`), said());
+  assert.ok(!said().includes("Warning"), said());
   const mini = otherComputer(t, tokenOf(home));
   startWorker(mini, at, "mini");
   await until("both workers take runs", () => ["this Mac", "mini"].every((name) => said().includes(`${name}: takes runs.\n`)));
