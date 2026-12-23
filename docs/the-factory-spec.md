@@ -10,7 +10,7 @@ That goes for [hive's own factories](the-default-factory.md#the-default-factory)
 
 ## The schemas
 
-hive checks each `factory.yaml`, the settings at the top of each `workers/<name>/worker.md`, each [import file](#imports), and the settings at the top of each `automations/<name>/automation.md` in the own folder of a factory or a routine, against the spec's JSON Schemas, in `schemas/ofs-0.2.0/` of hive's checkout: `factory.schema.json`, `worker.schema.json`, `import.schema.json` and `automation.schema.json`, and `common.schema.json`, which they refer to. They are copied byte for byte from [warpdotdev/open-factory-spec](https://github.com/warpdotdev/open-factory-spec), under `schemas/`, at commit `131a6e04ef01c287967a0470a55a9cf48b05b907`, with the spec's `LICENSE`. `SOURCE.md` there says so, and lists each file's git blob hash, which `test/factory/factory.test.ts` checks. Nobody edits them.
+hive checks each `factory.yaml`, the settings at the top of each `workers/<name>/worker.md`, each [import file](#imports), and [eight more kinds of file](#files-that-hive-only-checks) in the own folder of a factory or a routine, against the spec's JSON Schemas, in `schemas/ofs-0.2.0/` of hive's checkout. All twelve of the spec's are there: `factory.schema.json`, `worker.schema.json`, `import.schema.json`, `automation.schema.json`, `scorer.schema.json`, `runner.schema.json`, `webhook.schema.json`, `settings.schema.json`, `benchmark-suite.schema.json`, `benchmark-task.schema.json` and `component-exports.schema.json`, and `common.schema.json`, which they refer to. They are copied byte for byte from [warpdotdev/open-factory-spec](https://github.com/warpdotdev/open-factory-spec), under `schemas/`, at commit `131a6e04ef01c287967a0470a55a9cf48b05b907`, with the spec's `LICENSE`. `SOURCE.md` there says so, and lists each file's git blob hash, which `test/factory/factory.test.ts` checks. Nobody edits them.
 
 What a schema refuses is a problem of the factory, as `hive show` and `hive factories` list them, such as `factory.yaml blueprint.stages.plan: must NOT have additional properties: output`.
 
@@ -131,7 +131,7 @@ hive reads these parts of the spec, and does something else with them than the s
 
 ## What hive refuses of 0.2.0
 
-The spec 0.2.0 has hooks, a `networkPolicy`, shared settings, blueprints and workers that a factory takes in with `extends`, and `harness.auth`, which says where a harness gets its credentials. Of these, hive carries out only a blueprint and workers, of a factory or of [a routine](routines.md#a-routine-that-extends-an-import), that [extend what it imports](#what-a-factory-can-extend), and in a factory also [a step that extends](#a-step-that-extends) a blueprint. A hook that went unread could be one that was meant to refuse something, and an `auth` that went unread would have you think that a run is paid for as the factory says. So hive doesn't pass over the rest: each is a problem of the factory, and the factory, or routine, can't be used. A key in the table below, a problem of the schema or its version, or a `factory.yaml`, `workers` or `worker.md` that [can't be read](#files-that-cant-be-read) ends the read before hive checks the factory's own steps, its prompts and the parameters that these declare. What those checks find is listed only once that is put right. An automation holds them back too in a factory or a routine that imports or extends something. In any other, its problem is listed with what they find. In every routine, it holds back [the rules that only a routine has](routines.md#a-routine-that-extends-an-import), such as that it has one step and no gate. In a factory that imports or extends something, the list can still have what is wrong with an import, or with how the factory extends it, and that holds back the same checks. An override in place, as told below, of a worker holds back what a key does, and one of an automation, a runner, a scorer or a router holds back what an automation does.
+The spec 0.2.0 has hooks, a `networkPolicy`, shared settings, blueprints and workers that a factory takes in with `extends`, and `harness.auth`, which says where a harness gets its credentials. Of these, hive carries out only a blueprint and workers, of a factory or of [a routine](routines.md#a-routine-that-extends-an-import), that [extend what it imports](#what-a-factory-can-extend), and in a factory also [a step that extends](#a-step-that-extends) a blueprint. A hook that went unread could be one that was meant to refuse something, and an `auth` that went unread would have you think that a run is paid for as the factory says. So hive doesn't pass over the rest: each is a problem of the factory, and the factory, or routine, can't be used. A key in the table below, a problem of the schema or its version, or a `factory.yaml`, `workers` or `worker.md` that [can't be read](#files-that-cant-be-read) ends the read before hive checks the factory's own steps, its prompts and the parameters that these declare. What those checks find is listed only once that is put right. An automation, or [a file that hive only checks](#files-that-hive-only-checks) and that fails its schema, holds them back too in a factory or a routine that imports or extends something. In any other, its problem is listed with what they find. In every routine, it holds back [the rules that only a routine has](routines.md#a-routine-that-extends-an-import), such as that it has one step and no gate. In a factory that imports or extends something, the list can still have what is wrong with an import, or with how the factory extends it, and that holds back the same checks. An override in place, as told below, of a worker holds back what a key does, and one of an automation, a runner, a scorer or a router holds back what an automation does.
 
 hive refuses a `runner` in the same way. The spec's runners are cloud sandboxes of its own, which hive doesn't have, so an agent that was meant to run in one would run on your own computer. `runner: null` names none, and passes.
 
@@ -188,7 +188,7 @@ In the spec, a model can also be a shared model router, as `router:<alias>/<name
 
 - **For a worker, write one that extends the import's.** The problem says which: `workers/reviewer/worker.md` with `extends: base/reviewer`, as [What a factory can extend](#what-a-factory-can-extend) says.
 - **In an import, only an override of a worker is refused,** at any depth of imports, after [the chain that leads to it](#extending-a-factory-that-extends). A folder such as `automations/@more` or `runners/@more` there is let be, since nothing in it comes with what a factory takes from the import.
-- **A file called `@<something>` beside the workers, automations, runners, scorers or routers is no override,** and passes. So does a file right in `workers/@<alias>/`, where each worker is a folder.
+- **A file called `@<something>` beside the workers, automations, runners, scorers or routers is no override.** So hive has nothing against its name. Nor is a file right in `workers/@<alias>/` one, where each worker is a folder.
 
 A skill has no key, so its problem names its folder:
 
@@ -222,11 +222,13 @@ Until then, a rule for an agent goes in one of these, and no real need has turne
 
 Every other key of the spec that hive doesn't read, such as `integrations`, is let through by the schema and left alone. `scorerDefaults` is left alone too, also with a `runner`, an `mcpServers`, a `secrets` or a model that starts with `router:` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
 
-**Of `repositories`, hive checks only the forge,** as the table above says. `hive show` prints the repos after the factory's name, or `any repo` when there are none, and nothing keeps a card of another repo from going through the factory. hive never reads the `deferred` of one.
+**Of `repositories`, hive checks the forge,** as the table above says, and [starts a card only in a repo that it has](#the-repos-that-a-factory-and-its-workers-name). `hive show` prints the repos after the factory's name, or `any repo` when there are none. hive never reads the `deferred` of one.
 
-**Seven more kinds of file in the spec do nothing in hive.** In the own folder of a factory or a routine, hive leaves these alone, but for a folder in `scorers/`, `runners/` or `routers/` whose name starts with `@`, which holds overrides in place that hive refuses, as told above. Each is safe to leave unread:
+### Files that hive only checks
 
-| Left alone | Why |
+**Seven more kinds of file in the spec do nothing in hive.** hive carries out nothing of these in the own folder of a factory or a routine, and each is safe to leave so. But a folder in `scorers/`, `runners/` or `routers/` whose name starts with `@` holds overrides in place, which hive [refuses](#what-hive-refuses-of-020):
+
+| Not carried out | Why |
 | -- | -- |
 | `scorers/` | In the spec, a scorer grades a sample of finished work, and nothing there says that its result blocks or repeats a run. hive scores nothing, so you lose a measure, and not a check |
 | `benchmarks/` | hive runs no benchmark, and no card or routine goes by one. So here too you lose a measure, and not a check |
@@ -236,7 +238,25 @@ Every other key of the spec that hive doesn't read, such as `integrations`, is l
 | `webhooks/` | A webhook takes effect only through an automation that is on, which hive refuses |
 | `warp-factory-component-exports.yaml` | This export manifest names bundles, each only a list of parts by name. A bundle takes effect only through the `bundles` of an import file, which [hive refuses](#imports) |
 
-The automations and skills in that folder aren't among these: hive refuses each skill, and each automation unless it has `enabled: false` and passes its schema, as told above. Import files hive does read, and it refuses one that selects `settings`, `runners`, `scorers` or `routers`, as [Imports](#imports) says.
+**Each kind but `routers/` is checked against its schema all the same,** and so is an automation, so that a factory that passes hive is valid by the spec's schemas in all of these files. The spec has no schema for a router, so in `routers/` hive looks only for overrides in place:
+
+| File | Schema |
+| -- | -- |
+| The settings at the top of `automations/<name>/automation.md` | `automation.schema.json` |
+| The settings at the top of `scorers/<slug>/scorer.md` | `scorer.schema.json` |
+| `runners/<name>.yaml` or `.yml` | `runner.schema.json` |
+| `webhooks/<name>.yaml` or `.yml` | `webhook.schema.json` |
+| `settings/<name>.yaml` or `.yml` | `settings.schema.json` |
+| `benchmarks/<suite-slug>/suite.yaml` | `benchmark-suite.schema.json` |
+| `benchmarks/<suite-slug>/tasks/<task-slug>.yaml` or `.yml` | `benchmark-task.schema.json` |
+| `warp-factory-component-exports.yaml` | `component-exports.schema.json` |
+
+- **A file that fails its schema is a problem of the factory or routine,** which can't be used until it is put right: the file, and then what is wrong, as in `runners/big.yaml: must NOT have additional properties: cpu`.
+- **Each file is checked by itself.** hive doesn't check that a suite's `tasks` match its task files, or that `runners/big.yaml` and `runners/big.yml` are two runners of one name.
+- **A file of any other name there is let be,** such as `runners/README.md`, and so is a suite with no `suite.yaml`.
+- **An import's own files of these kinds are let be,** at any depth of imports, as its automations and skills are.
+
+The automations and skills in the factory's own folder aren't among the seven: hive refuses each skill, and each automation unless it has `enabled: false` and passes its schema, as told above. Import files hive does read, and it refuses one that selects `settings`, `runners`, `scorers` or `routers`, as [Imports](#imports) says.
 
 ### An `x-` key that hive doesn't know
 
@@ -295,6 +315,15 @@ requiredRepos:
   - { owner: acme, name: api }
 ```
 
+**hive starts cards through a factory only in the repos that its `repositories` has:**
+
+- **With `repositories: []`, a factory is for any repo,** as each that hive ships is.
+- **In any other repo, no card starts through it,** however it is started: with `hive run`, with or without a factory's folder, as a sub-issue, by a merge, from Todo or by a routine. hive makes no worktree and no branch, and says why, with the factory's own folder: `<folder> is for acme/api, not for acme/app`, or `is for acme/api and acme/web, not for acme/app` with two entries. `hive run` exits with 1. The watch says it once for the issues in Todo, and `hive watching` gives it too. `hive factories` doesn't tell it yet.
+- **The repo of a card is the one on GitHub that `gh` works with there,** which `issues: github` means too. hive reads it from the checkout's git remotes, without asking GitHub: the remote that `gh repo set-default` marked, or else `upstream`, `github` or `origin`, in that order, or else any other that is on GitHub. So in a fork with a remote `upstream`, it is the repo that this leads to.
+- **Only an address on `github.com` counts,** over https or ssh. A name for it from your `~/.ssh/config`, as in `git@work:acme/api.git`, doesn't. In a checkout with no such remote, the reason ends in `not for the repo in <its main folder>, which has no remote on GitHub`.
+- **Capitals make no difference to which repo it is,** since GitHub takes `Acme/API` and `acme/api` as the same repo.
+- **A card under way goes on** with the factory that it started with, also when that has come to be for other repos since. The change can still hold it up when the factory imports and extends nothing, and one of its workers has a `requiredRepos` that names a repo that was taken out of `repositories`. That is a problem of the factory, as below. A hive that is running the card goes on with what it read. After that, the card goes on only once the factory is put right, and until then `hive resume` exits with 1 and says the problem. The card's sub-issues and the issues that its merge frees are new starts through [the same folder](spaces.md#spaces), so they go by the `repositories` there. For a factory that imports and extends nothing, that is its own folder, so none of them starts once the factory isn't for the repo any more. For any other, it is the one that hive expanded it into for the card, where a later change of `repositories` doesn't come, so they still start.
+
 **Each entry of `requiredRepos` has to be one of the factory's `repositories`,** as the spec asks. It is when both its `owner` and its `name` are those of one entry there, capitals too. Each one that isn't is a problem of the factory: `workers/<name>: its requiredRepos has acme/web, which the factory's repositories doesn't have`. To mend that, add the repo to `repositories`, or take it out of the worker.
 
 - **It holds for every worker in `workers/`,** also one that no step names, and for a routine as for a factory.
@@ -318,7 +347,7 @@ No key makes another runtime refuse such a factory. The spec has one device for 
 
 ## Files that can't be read
 
-When hive reads a factory, or a routine, a file of it that is there and can't be read is a problem of it, and isn't taken for one that is missing. That is so for a file that is closed or in a closed folder, a folder in the place of a file, a file in the place of `workers`, `automations`, `runners`, `scorers`, `routers` or `skills`, and a link that leads nowhere. After each comes why:
+When hive reads a factory, or a routine, a file of it that is there and can't be read is a problem of it, and isn't taken for one that is missing. That is so for a file that is closed or in a closed folder, a folder in the place of a file, a file in the place of a folder such as `workers`, `automations`, `skills` or `runners`, and a link that leads nowhere. After each comes why:
 
 | What can't be read | Problem |
 | -- | -- |
@@ -329,16 +358,17 @@ When hive reads a factory, or a routine, a file of it that is there and can't be
 | The folder `automations`, but not an import's | `automations: it can't be read: ` |
 | An `automation.md`, but not an import's | `automations/<name>/automation.md: it can't be read: ` |
 | A folder `workers/@<alias>`, or a link in it that leads nowhere | `workers/@<alias>: it can't be read: ` or `workers/@<alias>/<name>: it can't be read: `. When `workers/@<alias>/worker.md` can't be read either, as in a closed folder, there is only the problem of that |
-| The folder `runners`, `scorers` or `routers`, but not an import's | `runners: it can't be read: ` |
-| A folder `@<alias>` in one of these or in `automations`, but not an import's | `runners/@<alias>: it can't be read: ` |
+| A folder `@<alias>` in `automations`, `runners`, `scorers` or `routers`, but not an import's | `runners/@<alias>: it can't be read: ` |
+| The folder `scorers`, `runners`, `routers`, `webhooks`, `settings` or `benchmarks`, or the `tasks` of a suite, but not an import's | `runners: it can't be read: ` or `benchmarks/<suite-slug>/tasks: it can't be read: ` |
+| Any other [file that hive only checks](#files-that-hive-only-checks), but not an import's | `runners/<name>.yaml: it can't be read: `, with the file's own path. A suite whose folder is closed has this problem for its `suite.yaml`, and the one above for its `tasks` |
 | The folder `skills`, or a worker's, but not an import's | `skills: it can't be read: ` or `workers/<name>/skills: it can't be read: `. A worker whose `worker.md` can't be read either has only the problem of that |
 | A folder at any depth in one of these, or a link there that leads nowhere, whatever its name | `skills/<path>: it can't be read: `, or the same after `workers/<name>/`. A `SKILL.md` that is such a link is [a skill](#what-hive-refuses-of-020) instead |
 
-An `automation.md` whose settings aren't YAML is a problem too: `automations/<name>/automation.md: `, and then why.
+An `automation.md` whose settings aren't YAML is a problem too: `automations/<name>/automation.md: `, and then why. So is any other [file that hive only checks](#files-that-hive-only-checks) and that isn't YAML, as in `runners/<name>.yaml: `, and then why.
 
 **Which factories and routines there are is settled before that.** Of those that hive ships, in `factories/` and `routines/` of its own checkout, hive knows only the ones whose `factory.yaml` it can find. So one in a closed folder, or whose `factory.yaml` is a link that leads nowhere, is left out with no problem told. A space's own are the folders in its `factories/`, so a link there that leads nowhere is none.
 
-**Each of the first three in the table [holds other problems back](#what-hive-refuses-of-020),** those of the factory's own steps, prompts and parameters. In a factory that imports and extends nothing, a step's prompt file is read as the steps are checked, so its problem is listed with theirs. In one that imports or extends something, the factory's own prompt files are read before that. So there the problem of one is listed with those of the first three, and holds the others back too. Those of a `workers/@<alias>` hold the same back. Those of automations, runners, scorers, routers and skills hold back what [an automation that is on or fails its schema, or a skill,](#what-hive-refuses-of-020) does.
+**Each of the first three in the table [holds other problems back](#what-hive-refuses-of-020),** those of the factory's own steps, prompts and parameters. In a factory that imports and extends nothing, a step's prompt file is read as the steps are checked, so its problem is listed with theirs. In one that imports or extends something, the factory's own prompt files are read before that. So there the problem of one is listed with those of the first three, and holds the others back too. Those of a `workers/@<alias>` hold the same back. Those of automations, of skills, of `routers` and of the files that hive only checks, with their folders, hold back what [an automation that is on or fails its schema, or a skill,](#what-hive-refuses-of-020) does.
 
 ## Parameters of a prompt
 
@@ -717,7 +747,7 @@ These are problems of the factory, beside those of its import files above. `<rep
 | There is no `factory.yaml` in the import's folder, also when it selects only workers | `<file>: <repo> has no factory.yaml in <path>` |
 | The factory there can't be used itself, and imports and extends nothing | `<file>: the factory in <path> of <repo> can't be used:`, and then each of its problems as `<file>: <problem>` |
 | hive can't look into its folder, such as when it was closed after it was fetched | `<file>: the factory in <path> of <repo> can't be read: `, and then why |
-| It can't be used, and has an import file, or an `extends` anywhere | `<file>: <repo>: <problem>`, one for each problem that it would have as a card's own factory, but for those of its automations, runners, scorers, routers and skills, as in `imports/base.yaml: acme/parts at <sha>: factory.yaml blueprint: it extends more/default, and there is no imports/more.yaml`. At each depth, one more `<file>: <repo>: ` comes before it |
+| It can't be used, and has an import file, or an `extends` anywhere | `<file>: <repo>: <problem>`, one for each problem that it would have as a card's own factory, but for those of its automations, its skills, its [files that hive only checks](#files-that-hive-only-checks) and its overrides in place of anything but a worker, as in `imports/base.yaml: acme/parts at <sha>: factory.yaml blueprint: it extends more/default, and there is no imports/more.yaml`. At each depth, one more `<file>: <repo>: ` comes before it |
 | An import leads back to a factory that the chain has already been through | `<file>: it comes back to a factory that it has already been through: acme/one at <sha>, its folder factories/a, then acme/two at <sha>, its folder factories/b, then acme/one at <sha>, its folder factories/a`, after the `<file>: <repo>: ` of each factory on the way, as above |
 | The import selects a blueprint of another name than its folder's | `<file>: it selects the blueprint strict, and <path> gives only default` |
 | It selects a worker that isn't there | `<file>: it selects the worker auditor, and <path> has no workers/auditor/worker.md` |

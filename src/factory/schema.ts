@@ -8,7 +8,20 @@ import { parse } from "yaml";
 /** The version of OFS that hive reads, whose schemas are in schemas/ofs-<version>/. */
 export const SCHEMA_VERSION = "0.2.0";
 
-const SCHEMAS = ["common.schema.json", "factory.schema.json", "worker.schema.json", "import.schema.json", "automation.schema.json"];
+const SCHEMAS = [
+  "common.schema.json",
+  "factory.schema.json",
+  "worker.schema.json",
+  "import.schema.json",
+  "automation.schema.json",
+  "scorer.schema.json",
+  "runner.schema.json",
+  "webhook.schema.json",
+  "settings.schema.json",
+  "benchmark-suite.schema.json",
+  "benchmark-task.schema.json",
+  "component-exports.schema.json",
+];
 
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 for (const name of SCHEMAS) {

@@ -3,9 +3,12 @@
 //
 // The scene is a hive on a honeycomb floor. A comb rises from the floor for each 6
 // cards under way, which is every status but Finished, and each of its cells is one
-// card, in the state of that card's status. moving.js has how they rise and sink and
-// the bees, hive-art.js the shapes and colours, and hive-scene.js paints them.
+// card, in the state of that card's status. At the left and the right, a smaller comb
+// stands on a cloud for each rented machine that is connected, with one working cell
+// while it runs tests. moving.js has how they rise and sink and the bees, hive-art.js
+// the shapes and colours, and hive-scene.js paints them.
 import { shownAs } from "./answers.js";
+import { slotsOf } from "./hive-art.js";
 
 /**
  * The layouts of the design, in its own pixels. `width` and `height` are the size of
@@ -13,7 +16,8 @@ import { shownAs } from "./answers.js";
  * far the floor goes to the sides and up and down. `cols` is how far from the middle
  * each column of cloud banks is, on both sides, from the outer one in, with `rows` of
  * them, the first at `y` and each `dy` under the one before, and every other column
- * `stag` lower. `s` is how big the banks are. `arc` is how high the bees fly between the
+ * `stag` lower. The clouds of the rented machines are there. `s` is how big the banks,
+ * the clouds and the combs on them are. `arc` is how high the bees fly between the
  * hive and a comb. `at` is the cells of the floor that the combs rise from, as their
  * column and row, in the order that the combs fill.
  */
@@ -32,6 +36,21 @@ const PLACES = SLOT.length + 1;
 /** The state of a card's cell, by its status. The design has none for On PR. */
 const STATES = { Working: "work", "On PR": "work", Asking: "ask", "Approve?": "ask", Stuck: "stuck", "See PR": "merge", "No PR": "nopr" };
 
+/** The seat of each key of `there`, out of `count`: the one that it has in `seats`, or else the first that is free. It has none while all are taken. */
+function seated(there, seats, count) {
+  const now = new Map([...seats].filter(([key]) => there.has(key)));
+  const taken = new Set(now.values());
+  let free = 0;
+  for (const key of there.keys()) {
+    if (now.has(key)) continue;
+    while (taken.has(free)) free++;
+    if (free >= count) break;
+    now.set(key, free);
+    taken.add(free);
+  }
+  return now;
+}
+
 /**
  * The combs that show for `cards`. `sent` is what seen.js's `sent` gives. `seats` has
  * the cell of each card that had one at the last look, by its folder, counted through
@@ -47,16 +66,7 @@ const STATES = { Working: "work", "On PR": "work", Asking: "ask", "Approve?": "a
 export function combsOf(cards, sent, seats = new Map(), { at } = LAYOUTS.strip) {
   const answered = new Map(Object.entries(sent));
   const states = new Map(cards.map((card) => [card.folder, STATES[shownAs(card, answered).status]]).filter(([, state]) => state !== undefined));
-  const now = new Map([...seats].filter(([folder]) => states.has(folder)));
-  const taken = new Set(now.values());
-  let free = 0;
-  for (const folder of states.keys()) {
-    if (now.has(folder)) continue;
-    while (taken.has(free)) free++;
-    if (free >= at.length * SLOT.length) break;
-    now.set(folder, free);
-    taken.add(free);
-  }
+  const now = seated(states, seats, at.length * SLOT.length);
   const combs = at.map((place, index) => ({ index, at: place, cells: Array(PLACES).fill(null), cards: Array(PLACES).fill(null) }));
   for (const [folder, seat] of now) {
     const comb = combs[Math.floor(seat / SLOT.length)];
@@ -65,6 +75,33 @@ export function combsOf(cards, sent, seats = new Map(), { at } = LAYOUTS.strip) 
     comb.cards[place] = folder;
   }
   return { seats: now, combs: combs.filter(({ cells }) => cells.some((state) => state !== null)) };
+}
+
+/** How many of `machines`, as tests.js shares them, are rented and connected, or null when that isn't known: before the first read, when the dispatcher can't say how its machines stand, and when it is of an older hive, which doesn't say which are rented. */
+export function rentedCount(machines) {
+  if (machines.length === 0 || machines.some(({ isRented }) => isRented === undefined)) return null;
+  return machines.filter(({ isRented }) => isRented).length;
+}
+
+/**
+ * The combs on clouds that show for `machines`, as tests.js shares them: one for each
+ * that is rented and connected, on a slot of `layout`, with a working cell while it runs
+ * tests. `seats` has the slot of each one that had one at the last look, by its name, and
+ * this gives the ones now. One with no slot takes the first that is free, and has none
+ * while all are taken.
+ *
+ * Each comb is as combsOf has it, with its slot as `at`, and the name of its machine as
+ * `of` and in the place of its working cell.
+ */
+export function cloudsOf(machines, seats = new Map(), layout = LAYOUTS.strip) {
+  const slots = slotsOf(layout);
+  const rented = new Map(machines.filter(({ isRented }) => isRented).map(({ name, state }) => [name, state]));
+  const now = seated(rented, seats, slots.length);
+  const combs = [...now].sort(([, a], [, b]) => a - b).map(([name, index]) => {
+    const only = (value) => Array.from({ length: PLACES }, (_, place) => (place === SLOT[0] && rented.get(name) === "busy" ? value : null));
+    return { index, at: slots[index], of: name, cells: only("work"), cards: only(name) };
+  });
+  return { seats: now, combs };
 }
 
 /** How high the tile Needs you is in the layout hive-v3, where the strip at its own size leaves room for rows. */
