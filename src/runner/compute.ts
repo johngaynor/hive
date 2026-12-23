@@ -32,6 +32,8 @@ export interface Use {
   card?: { id: string | null; title: string } | undefined;
   /** The areas of the tests that ran, when that wasn't all of them. */
   areas?: string[] | undefined;
+  /** Which shard of a run of all the tests it was, such as 2/4. A run that went as one has none, nor has a shard from before hive kept this. */
+  shard?: string | undefined;
 }
 
 /** What AWS asks for an hour of one vCPU, in US dollars: c8g on demand, with Linux, in US East, in December 2026. */
@@ -117,7 +119,7 @@ export interface Usage {
   ran: Ran[];
 }
 
-export interface LastRun extends Omit<Use, "on" | "waited" | "passed" | "tests" | "card" | "areas"> {
+export interface LastRun extends Omit<Use, "on" | "waited" | "passed" | "tests" | "card" | "areas" | "shard"> {
   /** The machine's name, or null for this one. */
   on: string | null;
   /** Whether it is one of those that waited long. */
@@ -201,10 +203,10 @@ function readUses(): Use[] {
 
 /** Whether a line has all that a run has, for the sums, the chart and the list. A damaged one can still be JSON. */
 function isUse(line: unknown): line is Use {
-  const { time, repo, on, waited, seconds, cpu, passed, tests, card, areas } = (line ?? {}) as Partial<Record<keyof Use, unknown>>;
+  const { time, repo, on, waited, seconds, cpu, passed, tests, card, areas, shard } = (line ?? {}) as Partial<Record<keyof Use, unknown>>;
   return typeof time === "string" && !Number.isNaN(Date.parse(time)) && typeof repo === "string" && (on === undefined || typeof on === "string") && Number.isFinite(seconds) && Number.isFinite(cpu)
     && (waited === undefined || Number.isFinite(waited)) && (passed === undefined || typeof passed === "boolean") && (tests === undefined || Number.isFinite(tests)) && (card === undefined || isCard(card))
-    && (areas === undefined || (Array.isArray(areas) && areas.every((area) => typeof area === "string")));
+    && (areas === undefined || (Array.isArray(areas) && areas.every((area) => typeof area === "string"))) && (shard === undefined || typeof shard === "string");
 }
 
 function isCard(card: unknown): card is Use["card"] {

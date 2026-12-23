@@ -34,6 +34,7 @@ for (const [what, shards, areas, routine, dispatcher] of AS_ONE) {
     assert.equal(status, 0, stdout + stderr);
     assert.deepEqual(shardsIn(home), ["none"]);
     if (dispatcher) assert.deepEqual(statuses(home), ["passed"]);
+    assert.deepEqual(uses().map((use) => "shard" in use), [false], "it is counted once, and not as a shard");
   });
 }
 
@@ -134,7 +135,7 @@ for (const [what, others, waiting, shards, says] of SPLITS) {
     assert.deepEqual(statuses(home), [...before, ...shards].map(() => "passed"), "each shard reached the queue as a run of its own");
     assert.deepEqual(logOf(repo).map(({ event, tests }) => [event, tests]), [["started", undefined], ["passed", shards.length]]);
     if (waiting > 0) return; // The runs before it are counted, and named, as its are.
-    assert.deepEqual(uses().map(({ tests, passed }) => [tests, passed]), shards.map(() => [1, true]), "each shard is counted by itself");
+    assert.deepEqual(uses().map(({ shard = "none", tests, passed }) => [shard, tests, passed]).sort(), shards.map((shard) => [shard, 1, true]), "each shard is counted by itself, and marked as one");
     const started = didFor(home, "a-card").filter((line) => line.includes("Started on"));
     const each = shards.length > 1 ? shards.map((shard) => `a-card: Started on X (shard ${shard.replace("/", " of ")})`) : ["a-card: Started on X"];
     assert.deepEqual(started.map((line) => line.replace(/ on (this Mac|mini|studio)\b/, " on X")).sort(), each);
