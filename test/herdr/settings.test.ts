@@ -947,7 +947,7 @@ for (const [what, kept, on, run] of BAR_CLICKS) {
 const BAR_LINE = "A bar along the bottom of the window, on this computer, in every space. It changes at once.";
 const SERVICES_SAYS = "The watch, the dispatcher and the notifier. Regular adds when each last looked, and the Start or Stop button.";
 const WIFI_SAYS = "Wi-Fi, or \"Ethernet\" while the Mac is on Ethernet, and the latency to the internet, from pings to the internet and the router that send a few hundred bytes every 5 seconds. Nothing else it reads sends any. Its tooltip has both latencies, and the Wi-Fi's noise beside its signal. Regular adds the link's rate and the signal, the download and upload in use, and a click runs a measured test.";
-const SIZE_LINE = "Thin is one line of text. Regular has room for charts and meters.";
+const SIZE_LINE = "Thin has room for one line. Regular has room for two, and for charts.";
 /** All that the section says, with how many widgets show, at Thin: Services, Machines, Wi-Fi, then Usage. */
 const MACHINES_SAYS = "Each machine's CPU / memory. Regular adds the chart of its last readings and how far its test run has got, and how many runs wait.";
 const USAGE_SAYS = "Each Claude account's email and weekly limit, with a meter and when the week starts again. Regular shows only the account picked under Claude.";

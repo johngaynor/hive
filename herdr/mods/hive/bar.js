@@ -10,9 +10,10 @@
 // hidden and resized here. A widget that is switched off only goes from the bar,
 // which shows also with none, empty.
 //
-// It is Thin, 30 pixels high with one line of text, until Regular is chosen,
-// which is 52 pixels high. The widgets are Services, Machines, Wi-Fi and Usage,
-// in that order, with a thin line between two widgets, but not before Usage.
+// It is Thin, 30 pixels high with room for one line, until Regular is chosen,
+// which is 52 pixels high, with room for two and for charts. The widgets are
+// Services, Machines, Wi-Fi and Usage, in that order, with a thin line between
+// two widgets, but not before Usage.
 //
 // Services is from what the sidebar's Services section reads, which main.js
 // shares through seen.js. At Thin it is a light and a name for the watch, the
@@ -62,17 +63,19 @@
 //
 // At the right end, after a gap, is Usage: how much of the Claude weekly limit
 // is used. At Thin it has every account that usage.js shares, in that order and
-// whichever is picked in the settings: its email, a meter, its figure and when
-// the week starts again, as in "56% · Mon 6am". After the first 3 is how many
-// more there are, such as "+2", with a line for each in its tooltip. An account
-// with no figures has an empty meter and "–", with why in its tooltip, but one
-// that is alone says why in the widget, as the Usage section does. At Regular it
-// has only the account that the sidebar's Usage section shows, the one picked in
-// the settings or else the first: a line with a meter filled to its figure,
-// which ends with when the week starts again, or why it has no figures.
+// whichever is picked in the settings: its name, a meter, its figure and when
+// the week starts again, as in "56% · Mon 6am". The name is its email, or without
+// one the name of its folder in ~/.hive/accounts, or "claude's account" for the
+// one that claude itself uses. After the first 3 is how many more there are, such
+// as "+2", with a line for each in its tooltip. An account with no figures has an
+// empty meter and "–", with why in its tooltip, but one that is alone says why in
+// the widget, as the Usage section does. At Regular it has only the account that
+// the sidebar's Usage section shows, the one picked in the settings or else the
+// first: a line with a meter filled to its figure, which ends with when the week
+// starts again, or why it has no figures.
 // In a layout with no Usage section to read the limits, the bar reads limits.ts
-// itself while Usage shows, every 2 minutes as that section does, and at once when that becomes its job, and
-// shares what it read through usage.js. But in hive-v3 the block at the left of
+// itself while Usage shows, every 2 minutes as that section does, and at once
+// when that becomes its job, and shares what it read through usage.js. But in hive-v3 the block at the left of
 // the head row reads them, whether or not the bar shows, since the settings
 // need them too.
 import { div, svg } from "gpui-kit";
@@ -502,7 +505,7 @@ function limitsOf(t, account) {
   return { weekly: problem === null ? weekly : { ...weekly, ink: t.ansi1 }, note, problem };
 }
 
-/** An account's email, or what it is called when it has none. */
+/** An account's name as limits.ts gives it, its email or else its folder's name, or what claude's own account is called when it has no email. */
 const accountName = ({ name }) => name ?? "claude's account";
 
 /** The tooltip of an account's figure: whose limit it is, how much is used and when it starts again, or why there are no figures. */
@@ -513,7 +516,7 @@ function figureTip(t, account) {
   return `Weekly limit of ${accountName(account)}: ${said}`;
 }
 
-/** The line for an account that is left out, as usageLine of src/notify/brief.ts writes it. */
+/** The line for an account that is left out, as usageLine of src/notify/brief.ts writes it, but for claude's own account with no email, which has a longer name there. */
 function accountLine(t, account) {
   const { weekly: { figure, resets }, note } = limitsOf(t, account);
   return `${accountName(account)}: ${note ?? `Weekly ${figure}${resets === "" ? "" : ` · ${resets}`}`}`;
@@ -530,7 +533,7 @@ function usageNote(t, note, problem) {
 }
 
 /**
- * The Usage widget at Thin: each account's email, a meter, its figure and when the
+ * The Usage widget at Thin: each account's name, a meter, its figure and when the
  * week starts again, such as "you@example.com ▬▬▬ 56% · Mon 6am", with – when there
  * is no figure, and no time for it. Of more than MOST_ACCOUNTS it has the first and
  * how many more there are. An account alone with no figures says why in their

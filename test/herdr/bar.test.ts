@@ -970,9 +970,9 @@ for (const [size, first, second] of PICKS) {
   });
 }
 
-/** The Usage widget's elements by their ids, at Thin with these accounts read, and what usageOf gives of it. */
-async function thinUsage(accounts: object[] | null) {
-  newWorld({ kept: { "hive-bar": true, "hive-usage": accounts } });
+/** The Usage widget's elements by their ids, at `size` with these accounts read, and what usageOf gives of it. */
+async function usageAt(size: "thin" | "regular", accounts: object[] | null) {
+  newWorld({ kept: { "hive-bar": true, "hive-bar-size": size, "hive-usage": accounts } });
   fakeHerdr();
   const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
   const tree = new BarSection().draw(THEME);
@@ -980,8 +980,10 @@ async function thinUsage(accounts: object[] | null) {
 }
 
 test("at Thin, each account's email, cut when it is long, has the whole of it in its tooltip, and its figure has a tooltip that says whose limit it is, how much is used and when it starts again", async () => {
-  const { ids, meters } = await thinUsage([account("you@example.com", of(limit(75, "Mon 6am"))), account("b@acme.test", of(null))]);
+  const { ids, meters } = await usageAt("thin", [account("you@example.com", of(limit(75, "Mon 6am"))), account("b@acme.test", of(null))]);
   assert.deepEqual(meters, [["75%", "blocked"], ["0%", "accent"]]);
+  const track = ids.get("bar-usage-0").kids[1];
+  assert.deepEqual([track.wide, track.high, track.fill], [48, 4, "surface"], "the meter has a track to fill");
   assert.ok(ids.get("bar-usage-0-name").cut);
   assert.equal(ids.get("bar-usage-0-name").tip, "you@example.com");
   assert.equal(ids.get("bar-usage-0-figure").tip, "Weekly limit of you@example.com: 75% used, starts again Mon 6am");
@@ -990,13 +992,13 @@ test("at Thin, each account's email, cut when it is long, has the whole of it in
 
 test("at Thin, with five accounts, the Usage widget has the first three and then +2, whose tooltip has a line for each account left out", async () => {
   const three = ["a", "b", "c"].map((name) => account(`${name}@acme.test`, WEEKLY));
-  const { ids, said, meters } = await thinUsage([...three, account("d@acme.test", WEEKLY), account(null, null)]);
+  const { ids, said, meters } = await usageAt("thin", [...three, account("d@acme.test", WEEKLY), account(null, null)]);
   assert.deepEqual(said, [...["a", "b", "c"].flatMap((name) => [[`${name}@acme.test`, "muted"], ["56%", "foreground"], ["· Mon 6am", "muted"]]), ["+2", "dim"]]);
   assert.equal(meters.length, 3);
   assert.equal(ids.get("bar-usage-more").tip, "d@acme.test: Weekly 56% · Mon 6am\nclaude's account: None: signed out, or on an API key.");
-  const other = await thinUsage([...three, account("d@acme.test", of(null)), account("e@acme.test", null, "no answer")]);
+  const other = await usageAt("thin", [...three, account("d@acme.test", of(null)), account("e@acme.test", null, "no answer")]);
   assert.equal(other.ids.get("bar-usage-more").tip, "d@acme.test: Weekly –\ne@acme.test: no answer");
-  assert.ok(!(await thinUsage(three)).ids.has("bar-usage-more"), "with three, none is left out");
+  assert.ok(!(await usageAt("thin", three)).ids.has("bar-usage-more"), "with three, none is left out");
 });
 
 /** Each row is the second of two accounts, which has no figures, its name in the widget, the colour of its dash, and what the dash's tooltip says. */
@@ -1006,17 +1008,24 @@ const BESIDE: [what: string, account: object, name: string, color: string, tip: 
 ];
 for (const [what, second, name, color, tip] of BESIDE) {
   test(`at Thin, one of two accounts ${what} has its name, an empty meter and a dash, with why in the dash's tooltip`, async () => {
-    const { ids, said, meters } = await thinUsage([account("me@acme.test", WEEKLY), second]);
+    const { ids, said, meters } = await usageAt("thin", [account("me@acme.test", WEEKLY), second]);
     assert.deepEqual(said, [["me@acme.test", "muted"], ["56%", "foreground"], ["· Mon 6am", "muted"], [name, "muted"], ["–", color]]);
     assert.deepEqual(meters, [["56%", "accent"], ["0%", "accent"]]);
     assert.equal(ids.get("bar-usage-1-figure").tip, tip);
   });
 }
 
-for (const [what, accounts] of [["before the first read", null], ["with no accounts", []]] as const) {
-  test(`at Thin, ${what}, the Usage widget says Weekly –, with no meter`, async () => {
-    const { said, meters } = await thinUsage(accounts as object[] | null);
-    assert.deepEqual({ said, meters }, { said: [["Weekly", "muted"], ["–", "dim"]], meters: [] });
+/** Each row is the size, the accounts, of which there are none yet, and the meters that the widget then has: only Regular has one, and it is empty. */
+const NONE_READ: [what: string, size: "thin" | "regular", accounts: object[] | null, meters: string[][]][] = [
+  ["before the first read", "thin", null, []],
+  ["with no accounts", "thin", [], []],
+  ["before the first read", "regular", null, [["0%", "accent"]]],
+  ["with no accounts", "regular", [], [["0%", "accent"]]],
+];
+for (const [what, size, accounts, meters] of NONE_READ) {
+  test(`at ${size}, ${what}, the Usage widget says Weekly –, with ${meters.length === 0 ? "no" : "an empty"} meter`, async () => {
+    const drawnNow = await usageAt(size, accounts);
+    assert.deepEqual({ said: drawnNow.said, meters: drawnNow.meters }, { said: [["Weekly", "muted"], ["–", "dim"]], meters });
   });
 }
 
