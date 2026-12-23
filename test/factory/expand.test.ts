@@ -221,7 +221,7 @@ const INSIDE_ROUTINE: [what: string, worker: string, keys: string, start: string
     "other",
     "",
     "[{ stage: read, when: Always., x-lable: Bug }]",
-    "factory.yaml look start: its edge to read has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads no key of its own",
+    "factory.yaml look start: its edge to read has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads only x-label",
   ],
 ];
 /** The blueprint of a routine whose step look has read inside it, with look's worker, its other keys and its start. */
