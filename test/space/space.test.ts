@@ -811,11 +811,12 @@ test("a space's other keys, a second link to the repo, and what else is among th
   symlinkSync(checkout, path.join(space, "repos/again"));
   symlinkSync(path.join(checkout, "gone"), path.join(space, "repos/gone"));
   symlinkSync(path.join(checkout, "gone"), path.join(inSpace(t, clonedRepo(t).checkout, { name: "another", file: null }), "repos/gone"));
-  const [empty, stray] = [path.join(SPACES, "empty"), path.join(SPACES, ".DS_Store")];
-  t.after(() => [empty, stray].forEach((one) => rmSync(one, { recursive: true, force: true })));
+  const [empty, ...strays] = ["empty", ".DS_Store", "notes.txt"].map((name) => path.join(SPACES, name)) as [string, ...string[]];
+  t.after(() => [empty, ...strays].forEach((one) => rmSync(one, { recursive: true, force: true })));
   mkdirSync(empty);
-  writeFileSync(stray, "");
+  for (const stray of strays) writeFileSync(stray, "");
   for (const name of [".acme.new-123", ".acme.removing-123"]) inSpace(t, checkout, { name, file: "factory: docs\n" }); // As a hive that was killed partway leaves them.
+  symlinkSync("loop", path.join(inSpace(t, clonedRepo(t).checkout, { name: ".another.new-123" }), "repos/loop")); // It leads to itself, so hive would say that it can't read the spaces if it followed it.
   assert.equal(spaceOf(checkout), space);
   assert.equal(factoryOf(checkout), DEFAULT);
 });
