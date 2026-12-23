@@ -89,7 +89,7 @@ export function rentedOf({ name, rented }: Stand, priceOf: (worker: string) => n
 }
 
 /** The row of a machine that the dispatcher has, with whether it is switched off and its tier. A dispatcher of an older hive says neither, and has every machine in tier 1. */
-export function rowIn(stand: Stand): Row {
+function rowIn(stand: Stand): Row {
   return { ...stateIn(stand), isOff: stand.isOff === true, tier: stand.tier ?? 1 };
 }
 

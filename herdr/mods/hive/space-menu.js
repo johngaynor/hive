@@ -43,7 +43,7 @@ export function spaceSelector(t, name) {
     .on_mouse_down("left", (_event, cx) => cx.stop_propagation()).on_click(openSpaceMenu)
     .child(face("space-selector").w_full().hover((s) => s.bg(t.hover))
       .child(div().flex_none().text_color(t.muted).child("Space"))
-      .child(mark(t, true))
+      .child(mark(t))
       .child(div().flex_1().min_w(0).truncate().font_medium().child(name ?? "–"))
       .child(svg("mods/hive/chevron.svg").flex_none().size(10).text_color(t.muted)));
 }

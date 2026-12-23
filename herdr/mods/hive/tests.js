@@ -297,7 +297,7 @@ function tag(areas = [], shard = "") {
   return names.length > TAG_MOST ? `${names.slice(0, TAG_MOST - 1)}…` : names;
 }
 
-/** A shape for each state, so that it can be told without its colour. The Machines and Rented tabs draw it too. */
+/** A shape for each state, so that it can be told without its colour. The Machines tab draws it too. */
 export function light(t, { state }) {
   if (state === "unreachable") return div().flex_none().size(8).mx(-1).child(diamond(t));
   return state === "busy" ? div().flex_none().size(6).bg(t.accent) : div().flex_none().size(6).border_1().border_color(t.dim);

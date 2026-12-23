@@ -23,7 +23,6 @@ import { samples as machinesSamples } from "./machines.js";
 import { samples as needsSamples } from "./needs.js";
 import { samples as pipelineTileSamples } from "./pipeline-tile.js";
 import { samples as pixelSamples } from "./pixel.js";
-import { samples as rentedSamples } from "./rented.js";
 import { acrossSamples as routinesAcrossSamples, samples as routinesSamples } from "./routineview.js";
 import { samples as runsTileSamples } from "./runs-tile.js";
 import { daySamples as scalingDaySamples, monthSamples as scalingMonthSamples, samples as scalingTileSamples } from "./scaling-tile.js";
@@ -64,7 +63,6 @@ export const GROUPS = {
   "routines-across": routinesAcrossSamples,
   "services-tile": servicesTileSamples,
   machines: machinesSamples,
-  rented: rentedSamples,
   factories: factoriesSamples,
   needs: needsSamples,
   ask: askSamples,
