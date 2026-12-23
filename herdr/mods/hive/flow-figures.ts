@@ -7,7 +7,7 @@
 import { sendBacks } from "../../../src/card/log-summary.ts";
 import type { Entry } from "../../../src/card/log.ts";
 import { DAYS } from "./flow-ranges.js";
-import { upFor } from "./readings.js";
+import { median, upFor } from "./readings.js";
 
 export type Range = keyof typeof DAYS;
 
@@ -92,14 +92,6 @@ function waitsIn(run: CardEntry[]): number[] {
     const next = run.slice(i + 1).find(({ event }) => event === "started");
     return next === undefined ? [] : [(timeOf(next) - timeOf(entry)) / 1000];
   });
-}
-
-/** The median of the times, which of an even number is the mean of the two in the middle, or null with none. */
-function median(times: number[]): number | null {
-  if (times.length === 0) return null;
-  const sorted = times.toSorted((a, b) => a - b);
-  const half = sorted.length / 2;
-  return (sorted[Math.ceil(half) - 1]! + sorted[Math.floor(half)]!) / 2;
 }
 
 /** The median of the times and their 90th percentile, in seconds. */

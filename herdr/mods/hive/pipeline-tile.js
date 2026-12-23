@@ -1,13 +1,19 @@
 // The tile Pipeline of the layout hive-v3, across the top of its view Cards: how many
-// cards of one factory are under way and need you, a column for each of its steps with
-// the cards on it, those that need you first, and under them the step where cards pile
-// up, when one has more than the others. pipeline.js works that out.
+// cards of one factory are under way and need you and how many merged today, a column for
+// each of its steps with the cards on it, those that need you first, and a last one with
+// the cards that merged today. Under a step's name is how long a card usually is in it, over
+// a bar. Under the columns is the step where cards pile up, when one has more than the
+// others. pipeline.js works that out.
 //
 // main.js reads the cards. This draws them, and says why there are none in the words of
 // the Agents section. The factories and their steps it reads itself, with factories.ts, as
 // Cards comes on, every 60 seconds and as you go to another space, only while Cards shows
 // and the window can be seen. Until they are read, and when they can't be, the columns are
 // the steps that the cards have.
+//
+// The lines of the logs and the cards that merged it reads at the same times, with
+// pipeline-reads.ts, of the repos that main.js last read, and at once when those are
+// others. What it read of one space or its repos never shows for another.
 //
 // The factory that shows is the one with the most cards under way when the cards of the
 // Herdr space are first read, until you pick another at the right of the head row, where
@@ -29,9 +35,11 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, window } from "herdr";
 import { AGE_MS, COLORS, noCardsNote, pill, unreadRepos } from "./agents.js";
+import { take as run } from "./balance.js";
+import { timeOf } from "./chart.js";
 import { MONO } from "./issues.js";
 import { figureOf, needsOf } from "./needs.js";
-import { cardsOfRepo, factoriesOf, factoryToShow, needsYou, pipelineOf, repoToShow, reposOf, stoodFor, usedIn } from "./pipeline.js";
+import { cardsOfRepo, factoriesOf, factoryToShow, mergedToday, needsYou, pipelineOf, repoToShow, reposOf, stoodFor, timesOf, usedIn } from "./pipeline.js";
 import { plain } from "./plain.js";
 import { Reads } from "./reads.js";
 import { figure } from "./runs-tile.js";
@@ -51,6 +59,12 @@ const LINE = 15;
 const LINES = 2;
 /** The size of a light. */
 const LIGHT = 7;
+/** How high the words under a column's name are, the bar under those, and the room between the two. */
+const WORDS = 14;
+const BAR = 3;
+const BAR_GAP = 6;
+/** How faint a merged card is, as in the design. */
+const FAINT = 0.7;
 
 /** The folder of the factory that shows, by the id of the Herdr space, and the name of the repo that is picked, or null for all, by keyOf. */
 const kept = { factories: new Map(), repos: new Map() };
@@ -81,8 +95,44 @@ class FactoryReads extends Reads {
   }
 }
 
+/** The reads of the logs and of the cards that merged. */
+class LogReads extends Reads {
+  /** What pipeline-reads.ts last said of the repos of `place`, or `{ problem }` when it couldn't be run, or null before it has. */
+  data = null;
+  /** The repos to read, as placeOf gives them. */
+  place = { key: null, folders: [] };
+
+  /** The same as of Reads, of the repos that main.js last read. Of others than before, it drops what it had and reads at once. */
+  look(cx, reads, timed) {
+    const place = placeOf(seen());
+    const moved = place.key !== this.place.key;
+    this.place = place;
+    if (moved) this.data = null;
+    super.look(cx, reads && place.folders.length > 0, timed || moved);
+  }
+
+  async take(cx) {
+    const { key, folders } = this.place;
+    const data = await run("pipeline-reads.ts", ...folders);
+    if (key !== this.place.key) { // It is of other repos, and Reads has left out the read of these meanwhile.
+      if (this.reading) await this.take(cx);
+      return;
+    }
+    const isNew = JSON.stringify(data) !== JSON.stringify(this.data);
+    this.data = data;
+    if (isNew) cx.notify(); // A redraw draws the whole window again.
+  }
+}
+
+/** The main folders of the repos that the panel last read, as `at`, and as `key` what tells them and the Herdr space from others. They are also there after a read of the cards that failed, which has no `repos`. */
+function placeOf({ space = null, repo = null, across = null }) {
+  const folders = across?.repos.map(({ folder }) => folder) ?? (repo === null ? [] : [repo]);
+  return { key: JSON.stringify([space, folders]), folders };
+}
+
 export class PipelineTile {
   reads = new FactoryReads();
+  logs = new LogReads();
   /** Whether Cards showed and the window could be seen at the last look, and the Herdr space of the cards then. */
   on = false;
   space = undefined;
@@ -101,27 +151,28 @@ export class PipelineTile {
     this.look(cx, false);
   }
 
-  /** Reads the factories when it is time to: when `timed`, or at once when Cards has just come on or the cards are those of another space. */
+  /** Reads the factories and the logs when it is time to: when `timed`, or at once when Cards has just come on or the cards are those of another space, and the logs also when they are of other repos. */
   look(cx, timed) {
     const { space } = seen();
     const moved = space !== this.space;
     this.on = isSeen();
     this.space = space;
     this.reads.look(cx, this.on, timed || moved);
+    this.logs.look(cx, this.on, timed);
   }
 
   draw(t, _narrow, _width, _height, cx) {
     this.look(cx, false); // It is also drawn while it doesn't show.
     const at = seen();
     const { data } = this.reads;
-    return tile(t, at, needsOf(at, sent()), data, current(), Date.now(), kept);
+    return tile(t, at, needsOf(at, sent()), data, this.logs.data, current(), Date.now(), kept);
   }
 }
 
 const isSeen = () => v3View() === "cards" && window()?.visible !== false;
 
-/** The tile, for `at`, what the panel last read, as seen.js has it, what needsOf gives for it, `data`, what factories.ts last said, or null, the name of the hive space that you are in as `name`, and the factories that show and the repos that are picked as `kept`, where it keeps the factory that it picks once cards were read, and what a click picks. */
-function tile(t, at, { cards, known: allKnown }, data, name, now, kept) {
+/** The tile, for `at`, what the panel last read, as seen.js has it, what needsOf gives for it, `data`, what factories.ts last said, or null, `logs`, what pipeline-reads.ts last said, or null, the name of the hive space that you are in as `name`, and the factories that show and the repos that are picked as `kept`, where it keeps the factory that it picks once cards were read, and what a click picks. */
+function tile(t, at, { cards, known: allKnown }, data, logs, name, now, kept) {
   const spaces = Array.isArray(data?.spaces) ? data.spaces : null;
   const used = usedIn(spaces, name);
   const folder = factoryToShow(cards, used.folders, kept.factories.get(at.space) ?? null, allKnown && used.all);
@@ -136,6 +187,10 @@ function tile(t, at, { cards, known: allKnown }, data, name, now, kept) {
   const known = repo === null ? allKnown : !at.problem && !(at.unread ?? []).some((one) => one.name === repo);
   const graph = spaces?.flatMap(({ factories }) => factories).find((factory) => factory.folder === folder)?.graph ?? null;
   const { under, needs, unplaced, columns, pile } = pipelineOf(cardsOfRepo(cards, repo), folder, graph);
+  const main = repo === null ? null : at.repos.find((one) => one.name === repo).folder;
+  const times = timesOf(columns.map(({ step }) => step), logs?.lines ?? [], main, now);
+  const merged = mergedToday(logs?.merged ?? [], folder, main, now);
+  const mergedCount = figureOf(merged.length, logs !== null && logs.problem === undefined);
   const pickIn = (picks, key) => (picked, cx) => {
     picks.set(key, picked);
     cx.notify();
@@ -145,6 +200,7 @@ function tile(t, at, { cards, known: allKnown }, data, name, now, kept) {
     ...(note === null ? [] : [[at.problem ? t.ansi1 : t.muted, note]]),
     ...unreadRepos(at).map((why) => [t.ansi1, why]),
     ...(data?.problem === undefined ? [] : [[t.ansi1, `Couldn't read the factories: ${data.problem}`]]),
+    ...(logs?.unread ?? []).map((one) => [t.ansi1, `Couldn't read the log of ${nameOf(at, one.repo)}: ${one.why}`]),
   ];
   const tip = plain(["In no column, since hive can't tell the step:", ...unplaced.map(({ id, name, text }) => `${id ?? name}: ${text}`)].join("\n"));
   return frame(t).gap(8)
@@ -153,17 +209,25 @@ function tile(t, at, { cards, known: allKnown }, data, name, now, kept) {
       .child(div().id("pipeline-under").flex_none().when(unplaced.length > 0, (el) => el.tooltip(tip))
         .child(figure(t, HEAD, under === 1 ? "card under way" : "cards under way", [figureOf(under, known), t.foreground])))
       .child(div().id("pipeline-needs").flex_none().child(figure(t, HEAD, "need you", [figureOf(needs, known), needs > 0 ? t.blocked : t.muted])))
+      .child(div().id("pipeline-merged-count").flex_none().child(figure(t, HEAD, "merged today", [mergedCount, merged.length > 0 ? t.done : t.muted])))
       .child(div().flex_1())
       .children(factorySwitch(t, factoriesOf(cards, used.folders, folder), folder, pickIn(kept.factories, at.space)))
       .children(repoChips(t, repos, repo, pickIn(kept.repos, picksOf))))
     .children(notes.map(([color, text], i) => div().id(`pipeline-note-${i}`).flex_none().w_full().text_color(color).child(plain(text))))
     .child(h_flex().id("pipeline-columns").flex_1().min_h(0).w_full().gap(6).items_stretch()
-      .children(columns.map((one) => column(t, one, known, now))))
-    .when(pile !== null, (el) => el.child(h_flex().id("pipeline-pile").flex_none().w_full().gap(6).pt(7).items_center().border_t(1).border_color(t.border).text_size(11)
-      .child(div().flex_none().size(LIGHT).bg(t.ansi1))
-      .child(div().min_w(0).truncate().font_semibold().text_color(t.foreground).child(`${plain(pile.step)} is where cards pile up`))
-      .child(div().flex_none().text_color(t.muted).child(`${pile.count} cards`))));
+      .children(columns.map((one) => column(t, one, times.get(one.step), known, now)))
+      .child(mergedColumn(t, merged, mergedCount, logs?.problem)))
+    .child(h_flex().id("pipeline-foot").flex_none().w_full().gap(14).pt(7).items_center().border_t(1).border_color(t.border).text_size(11)
+      .when(pile !== null, (el) => el.child(h_flex().id("pipeline-pile").min_w(0).gap(6).items_center()
+        .child(div().flex_none().size(LIGHT).bg(t.ansi1))
+        .child(div().min_w(0).truncate().font_semibold().text_color(t.foreground).child(`${plain(pile.step)} is where cards pile up`))
+        .child(div().flex_none().text_color(t.muted).child(`${pile.count} cards`))))
+      .child(div().flex_1())
+      .child(div().min_w(0).truncate().text_color(t.muted).child("the bar under each step is its median time, over the last 7 days")));
 }
+
+/** The name of the repo in `folder`: that of its link in the space, or its folder's with one repo. */
+const nameOf = ({ repos, across }, folder) => [...(repos ?? []), ...(across?.repos ?? [])].find((one) => one.folder === folder)?.name ?? folder.split("/").at(-1);
 
 /** The switch between `factories`, as factoriesOf gives them, with the one that `shows` filled, in the form of `choices` of scaling-tile.js, or nothing with fewer than two. Only the others take a click. Two can have the same name, so each has its folder in its tooltip. */
 function factorySwitch(t, factories, shows, pick) {
@@ -185,16 +249,61 @@ function repoChips(t, names, shows, pick) {
     .children([null, ...names].map((name) => pill(t, plain(name ?? "All repos"), name === shows, 0, name === shows ? undefined : (cx) => pick(name, cx))))];
 }
 
-/** The column of a step, as pipelineOf gives it, whose cards scroll by themselves. */
-function column(t, { step, cards, needs }, known, now) {
-  return v_flex().id(`pipeline-step-${step}`).flex_1().min_w(0).min_h(0).gap(6).p(9).rounded(8).border_1().border_color(t.border)
+/** An empty column. */
+const columnBox = (t, id) => v_flex().id(id).flex_1().min_w(0).min_h(0).gap(6).p(9).rounded(8).border_1().border_color(t.border);
+
+/** What is under a column's name, as high in each, also with nothing in it, so that the cards of all of them start level. */
+const underName = (id) => v_flex().id(id).flex_none().w_full().h(WORDS + BAR_GAP + BAR).gap(BAR_GAP);
+const underWords = (t, words) => div().flex_none().w_full().h(WORDS).truncate().text_size(10).text_color(t.muted).child(words);
+
+/** The cards of a column, which scroll by themselves. */
+const cardList = (id) => v_flex().id(id).flex_1().min_h(0).w_full().gap(5).pr(8).overflow_y_scrollbar();
+
+/** The column of a step, as pipelineOf gives it, with its `time`, as timesOf gives it, or undefined with none. */
+function column(t, { step, cards, needs }, time, known, now) {
+  return columnBox(t, `pipeline-step-${step}`)
     .child(h_flex().flex_none().w_full().gap(6).items_baseline()
       .child(div().id(`pipeline-step-${step}-name`).min_w(0).truncate().font_semibold().text_color(t.foreground).tooltip(plain(step)).child(plain(step)))
       .child(div().flex_none().font_family(MONO).text_size(COUNT).line_height(1).font_semibold().text_color(cards.length > 0 ? t.foreground : t.dim).child(figureOf(cards.length, known)))
       .child(div().flex_1())
       .when(needs > 0, (el) => el.child(div().flex_none().text_size(10).font_semibold().text_color(t.blocked).child(`${needs} need you`))))
-    .child(v_flex().id(`pipeline-step-${step}-cards`).flex_1().min_h(0).w_full().gap(5).pr(8).overflow_y_scrollbar()
+    .child(underName(`pipeline-step-${step}-time`)
+      .when(time !== undefined, (el) => el
+        .child(underWords(t, `median ${stoodFor(0, time.median * 1000)}`))
+        .child(div().flex_none().w_full().h(BAR).rounded(2).bg(t.border)
+          .child(div().id(`pipeline-step-${step}-bar`).w(`${time.share}%`).h(BAR).rounded(2).bg(t.accent)))))
+    .child(cardList(`pipeline-step-${step}-cards`)
       .children(cards.map((one) => card(t, one, now))));
+}
+
+/** The last column: the cards that merged today, as mergedToday gives them, how many as `count` says it, and why they can't be read, if so, as `problem`. */
+function mergedColumn(t, merged, count, problem) {
+  return columnBox(t, "pipeline-merged")
+    .child(h_flex().flex_none().w_full().gap(6).items_baseline()
+      .child(div().min_w(0).truncate().font_semibold().text_color(t.muted).child("Merged"))
+      .child(div().flex_none().font_family(MONO).text_size(COUNT).line_height(1).font_semibold().text_color(t.dim).child(count)))
+    .child(underName("pipeline-merged-time").child(underWords(t, "today")))
+    .child(cardList("pipeline-merged-cards")
+      .when(problem !== undefined, (el) => el.child(div().flex_none().w_full().text_color(t.ansi1).child(plain(`Couldn't read the medians and what merged: ${problem}`))))
+      .children(merged.map((one, i) => mergedCard(t, one, i))));
+}
+
+/** The box of a card, with its light and its title, on two lines at most. */
+function cardBox(t, id, titleId, light, title) {
+  return v_flex().id(id).flex_none().w_full().gap(3).px(9).py(7).rounded(7).bg(t.chrome).border_1()
+    .child(h_flex().w_full().gap(6).items_start()
+      .child(h_flex().flex_none().h(LINE).items_center().child(light))
+      .child(div().id(titleId).flex_1().min_w(0).max_h(LINES * LINE).overflow_hidden().text_size(12).line_height(LINE / 12).font_semibold().text_color(t.foreground).tooltip(title).child(title)));
+}
+
+/** A card that merged: its title, then its name and when it merged, by the local time. */
+function mergedCard(t, { time, ...its }, i) {
+  const [name, title] = [its.name, its.title].map(plain);
+  const light = div().id(`pipeline-merged-light-${i}`).flex_none().size(LIGHT).tooltip("Merged").bg(t.done);
+  return cardBox(t, `pipeline-merged-card-${i}`, `pipeline-merged-title-${i}`, light, title).border_color(t.border).opacity(FAINT)
+    .child(h_flex().w_full().gap(6).items_center().font_family(MONO).text_size(10)
+      .child(div().id(`pipeline-merged-name-${i}`).flex_1().min_w(0).truncate().text_color(t.dim).tooltip(name).child(name))
+      .child(div().flex_none().text_color(t.muted).child(timeOf(Date.parse(time)))));
 }
 
 /** A card: its light, which is hollow while it works, as in the design, and whose tooltip has the status, since a state is never told by its colour alone, and its title, then its name and how long it has stood so, and its text, if any. */
@@ -203,18 +312,14 @@ function card(t, { id, name, folder, status, since, ...its }, now) {
   const color = t[COLORS[status]];
   const needs = needsYou({ status });
   const light = div().id(`pipeline-light-${folder}`).flex_none().size(LIGHT).tooltip(status);
-  return v_flex().id(`pipeline-card-${folder}`).flex_none().w_full().gap(3).px(9).py(7).rounded(7).bg(t.chrome).border_1().border_color(needs ? color : t.border)
-    .child(h_flex().w_full().gap(6).items_start()
-      .child(h_flex().flex_none().h(LINE).items_center()
-        .child(status === "Working" ? light.border_1().border_color(color) : light.bg(color)))
-      .child(div().id(`pipeline-title-${folder}`).flex_1().min_w(0).max_h(LINES * LINE).overflow_hidden().text_size(12).line_height(LINE / 12).font_semibold().text_color(t.foreground).tooltip(title).child(title)))
+  return cardBox(t, `pipeline-card-${folder}`, `pipeline-title-${folder}`, status === "Working" ? light.border_1().border_color(color) : light.bg(color), title).border_color(needs ? color : t.border)
     .child(h_flex().w_full().gap(6).items_center().font_family(MONO).text_size(10)
       .child(div().id(`pipeline-name-${folder}`).flex_1().min_w(0).truncate().text_color(t.dim).tooltip(called).child(called))
       .child(div().id(`pipeline-time-${folder}`).flex_none().text_color(t.muted).child(stoodFor(since, now))))
     .when(Boolean(text), (el) => el.child(div().id(`pipeline-text-${folder}`).w_full().truncate().text_size(10).text_color(needs ? color : t.muted).when(needs, (el) => el.font_semibold()).tooltip(text).child(text)));
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: a card in each state, with one that no column has and a step that only a label leads to, nothing read yet, a read that failed after one that worked, a repo and the factories that can't be read, no card, 40 cards on one step, and two factories and several repos, with one of the repos picked. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: a card in each state, with one that no column has and a step that only a label leads to, nothing read yet, a read that failed after one that worked, a repo and the factories that can't be read, no card, 40 cards on one step, two factories and several repos, with one of the repos picked, and medians and cards that merged, those of a log that can't be read, and none since the script failed. */
 const FOLDER = "/Users/you/.hive/hive/factories/default";
 const STEPS = ["plan", "build", "review", "pr"];
 const NOW = 1_000_000_000;
@@ -250,9 +355,20 @@ const ACROSS = [
   ...EACH.slice(0, 4).map((one, i) => ({ ...one, repo: i % 2 === 0 ? "api" : "web" })),
   sample("write-the-guide", "Working", 0, { repo: "web", steps: ["write", "check"], factory: "/Users/you/.hive/spaces/api/factories/docs" }),
 ];
-/** Each is what the panel read, what factories.ts said and the repo that is picked, if one is. */
+/** What pipeline-reads.ts says, of a repo with medians and cards that merged, and with a log that can't be read. */
+const at = (minutes) => new Date(NOW - minutes * 60_000).toISOString();
+const LOGS = {
+  merged: [
+    { repo: "/code/api", time: at(5), name: "LAB-119", title: "Sort by date", factory: FOLDER },
+    { repo: "/code/api", time: at(2), name: "#12", title: "Round the totals of all the orders that a customer has paid for since the first one" },
+  ],
+  lines: [["plan", 540], ["build", 1860], ["review", 0]].map(([step, seconds]) => ({ repo: "/code/api", time: at(60), step, event: "done", seconds })),
+  unread: [{ repo: "/code/docs", why: "EISDIR: illegal operation on a directory, read" }],
+};
+/** Each is what the panel read, what factories.ts said, the repo that is picked, if one is, and what pipeline-reads.ts said, if it has. */
 const SAMPLES = [
-  [{ repo: "/code/api", cards: EACH }, FACTORIES],
+  [{ repo: "/code/api", cards: EACH }, FACTORIES, null, LOGS],
+  [{ repo: "/code/api", cards: [] }, FACTORIES, null, { problem: "EISDIR: illegal operation on a directory, read" }],
   [{}, null],
   [{ repo: "/code/api", cards: EACH.slice(0, 3), problem: "node ended with 1" }, FACTORIES],
   [{ repo: null, repos: [{ name: "api", folder: "/code/api" }], cards: EACH.slice(0, 3), unread: [{ name: "docs", why: "fatal: detected dubious ownership in repository at '/code/docs'" }] }, { problem: "EACCES: permission denied, scandir '/Users/you/.hive/spaces'" }],
@@ -262,6 +378,6 @@ const SAMPLES = [
 ];
 
 export function samples(t) {
-  return SAMPLES.map(([at, data, repo = null], i) => div().id(`pipeline-tile-sample-${i}`).w(1200).h(500).flex_none()
-    .child(tile(t, at, needsOf(at, {}), data, "api", NOW, { factories: new Map(), repos: new Map([[keyOf(at.space, at.hiveSpace), repo]]) })));
+  return SAMPLES.map(([at, data, repo = null, logs = null], i) => div().id(`pipeline-tile-sample-${i}`).w(1200).h(500).flex_none()
+    .child(tile(t, at, needsOf(at, {}), data, logs, "api", NOW, { factories: new Map(), repos: new Map([[keyOf(at.space, at.hiveSpace), repo]]) })));
 }

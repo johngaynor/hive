@@ -27,6 +27,7 @@ Each line has:
 | `issue`, `pull` | The links to the card's issue and pull request, where it has them |
 | `question` | Of `needs-human`: what you are asked, which is the step's brief, or its hand-off when it gave no brief, or the gate's own question |
 | `recommends` | Of `needs-human`: whether a plain yes takes the answer that the step recommends. At a gate it is `false`, since only approve goes on there |
+| `factory` | Of `merged`: the folder of the factory that the card went through, its own one when it extends or imports another. A line from an older hive has none |
 | `routine` | Of `routine-ended`: the routine's name |
 
 ```json

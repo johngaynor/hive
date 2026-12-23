@@ -2,7 +2,7 @@
 // What the tile Pipeline of the layout hive-v3 shows. How it is drawn is in pipeline-tile.test.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cardsOfRepo, factoriesOf, factoryToShow, pipelineOf, repoToShow, reposOf, stoodFor, usedIn } from "../../herdr/mods/hive/pipeline.js";
+import { cardsOfRepo, factoriesOf, factoryToShow, mergedToday, pipelineOf, repoToShow, reposOf, stoodFor, timesOf, usedIn } from "../../herdr/mods/hive/pipeline.js";
 import { plain as drawnPlain } from "../../herdr/mods/hive/plain.js";
 import { plain } from "../../src/plain.ts";
 
@@ -192,6 +192,48 @@ test("the counts and the columns are of the cards of the picked factory in the p
   assert.deepEqual(shownOf(FOLDER, "web"), [1, 1, { build: ["web-main"] }]);
   assert.deepEqual(shownOf(OTHER, null), [2, 1, { build: ["web-text", "api-text"] }]);
   assert.deepEqual(shownOf(OTHER, "api"), [1, 0, { build: ["api-text"] }]);
+});
+
+const HOUR = 60 * MINUTE;
+const WEEK = 7 * 24 * HOUR;
+/** Noon by the local time, so that the hours before and after it are of the same day in every time zone. */
+const NOON = new Date(2026, 11, 23, 12).getTime();
+/** A line of a log, so long before noon. */
+const line = (step: string, seconds: number, { ago = HOUR, event = "done", repo = "/code/api" } = {}) => ({ repo, time: new Date(NOON - ago).toISOString(), step, event, seconds });
+
+/** Each row is the lines of the logs, the picked repo, and the median and the bar of each step that has them. */
+const MEDIANS: [what: string, lines: ReturnType<typeof line>[], repo: string | null, times: [string, number, number][]][] = [
+  ["of an odd number of lines is the middle one", [line("plan", 900), line("plan", 60), line("plan", 300)], null, [["plan", 300, 100]]],
+  ["of an even number of lines is the mean of the two in the middle", [line("plan", 400), line("plan", 60), line("plan", 200), line("plan", 9000)], null, [["plan", 300, 100]]],
+  ["is on a bar as long as its share of the largest, and a step with no line has none", [line("plan", 300), line("build", 1200), line("pr", 60)], null, [["plan", 300, 25], ["build", 1200, 100], ["pr", 60, 5]]],
+  ["counts a step that asked or failed, and not one that crashed or was killed", [line("plan", 100, { event: "needs-human" }), line("plan", 300, { event: "failed" }), ...["crashed", "killed"].map((event) => line("plan", 9000, { event }))], null, [["plan", 200, 100]]],
+  ["counts no line older than 7 days", [line("plan", 9000, { ago: WEEK + MINUTE }), line("plan", 100, { ago: WEEK - MINUTE }), line("build", 50, { ago: 2 * WEEK })], null, [["plan", 100, 100]]],
+  ["is of the picked repo alone", [line("plan", 100), line("plan", 500, { repo: "/code/web" }), line("build", 1000)], "/code/web", [["plan", 500, 100]]],
+  ["of a step that has no column makes no other bar shorter", [line("plan", 100), line("write", 9000)], null, [["plan", 100, 100]]],
+  ["of no time at all has a bar of no length", [line("plan", 0), line("build", 0)], null, [["plan", 0, 0], ["build", 0, 0]]],
+];
+for (const [what, lines, repo, times] of MEDIANS) {
+  test(`the median of a step ${what}`, () => {
+    assert.deepEqual([...timesOf(STEPS, lines, repo, NOON)].map(([step, { median, share }]) => [step, median, share]), times);
+  });
+}
+
+test("the cards merged today are those since midnight by the local time, the newest first, of the picked factory and repo, and those that name no factory are of each", () => {
+  const midnight = new Date(2026, 11, 23).getTime();
+  const merge = (name: string, time: number, repo: string, factory?: string) => ({ repo, time: new Date(time).toISOString(), title: `About ${name}`, name, ...(factory !== undefined && { factory }) });
+  const merges = [
+    merge("yesterday", midnight - 1000, "/code/api", FOLDER),
+    merge("first", midnight, "/code/api", FOLDER),
+    merge("newest", NOON - MINUTE, "/code/web", FOLDER),
+    merge("text", NOON - HOUR, "/code/api", OTHER),
+    merge("old-hive", NOON - 2 * HOUR, "/code/api"),
+  ];
+  const namesOf = (folder: string | null, repo: string | null, now = NOON) => mergedToday(merges, folder, repo, now).map(({ name }) => name);
+  assert.deepEqual(namesOf(FOLDER, null), ["newest", "old-hive", "first"]);
+  assert.deepEqual(namesOf(OTHER, null), ["text", "old-hive"]);
+  assert.deepEqual(namesOf(FOLDER, "/code/api"), ["old-hive", "first"]);
+  assert.deepEqual(namesOf(null, null), ["newest", "text", "old-hive", "first"], "no factory can be told");
+  assert.deepEqual(namesOf(FOLDER, null, new Date(2026, 11, 24).getTime()), [], "the next day has begun");
 });
 
 type Named = { uses?: { folder: string }; problem?: string; unsure?: true };
