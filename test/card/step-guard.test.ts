@@ -674,8 +674,11 @@ for (const [what, set, routine] of NO_OTHERS) {
   });
 }
 
-/** What a CLAUDE_CONFIG_DIR of /moved/claude adds to the paths that commands can't read, and to the Read rules. */
-const MOVED_CLAUDE: [hidden: string[], secrets: string[]] = [["/moved/claude/.credentials.json*", "/moved/claude/.claude.json", "/moved/claude/history.jsonl", "/moved/claude/projects"], ["Read(//moved/claude/.credentials.json*)"]];
+/** What Claude Code's folder at each of these adds to the paths that commands can't read, and to the Read rules. */
+const claudeIn = (...folders: string[]): [hidden: string[], secrets: string[]] => [
+  folders.flatMap((folder) => [".credentials.json*", ".claude.json", "history.jsonl", "projects"].map((file) => `${folder}/${file}`)),
+  folders.map((folder) => `Read(/${folder}/.credentials.json*)`),
+];
 /** The folder of an account, which a chat on it hands down as its CLAUDE_CONFIG_DIR. */
 const AN_ACCOUNT = path.join(process.env.HOME!, ".hive/accounts/second");
 
@@ -685,9 +688,9 @@ const MOVED: [what: string, gh: string | undefined, xdg: string | undefined, cla
   ["GH_CONFIG_DIR", "/moved/gh", undefined, undefined, ["/moved/gh"], ["Read(//moved/gh/**)"]],
   ["XDG_CONFIG_HOME", undefined, "/moved/xdg/", undefined, ["/moved/xdg/gh", "/moved/xdg/git/credentials"], ["Read(//moved/xdg/gh/**)"]],
   ["both", "/moved/gh", "/moved/xdg", undefined, ["/moved/gh", "/moved/xdg/git/credentials"], ["Read(//moved/gh/**)"]],
-  ["CLAUDE_CONFIG_DIR", undefined, undefined, "/moved/claude", ...MOVED_CLAUDE],
-  ["CLAUDE_CONFIG_DIR, in a chat on an account", undefined, undefined, AN_ACCOUNT, ...MOVED_CLAUDE, "/moved/claude"],
-  ["none, in a chat on an account", undefined, undefined, AN_ACCOUNT, [], []],
+  ["CLAUDE_CONFIG_DIR", undefined, undefined, "/moved/claude", ...claudeIn("/moved/claude")],
+  ["CLAUDE_CONFIG_DIR, in a chat on an account", undefined, undefined, AN_ACCOUNT, ...claudeIn(AN_ACCOUNT, "/moved/claude"), "/moved/claude"],
+  ["none, in a chat on an account, whose folder may be a link out of ~/.hive", undefined, undefined, AN_ACCOUNT, ...claudeIn(AN_ACCOUNT)],
   ["values that are empty or not absolute", "", "relative/xdg", "~/claude", [], []],
 ];
 

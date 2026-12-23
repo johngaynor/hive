@@ -430,13 +430,13 @@ export const TESTS = "hive test";
  * keys. Not all of `~/.hive`, since an account's folder there is where Claude
  * Code reads back its own output and memory. `node test/real-claude.ts` shows
  * that they hold. Where hive's environment has moved gh's folder or Claude
- * Code's, by `GH_CONFIG_DIR`, `XDG_CONFIG_HOME` or the user's own
- * `CLAUDE_CONFIG_DIR`, they keep it from those there too. An absolute path
- * starts with `//` in a rule.
+ * Code's, by `GH_CONFIG_DIR`, `XDG_CONFIG_HOME` or `CLAUDE_CONFIG_DIR`, also
+ * the user's own that a chat on an account hands on, they keep it from those
+ * there too. An absolute path starts with `//` in a rule.
  */
 function secrets(): string[] {
   const { gh, claude } = movedIn(process.env);
-  return [...SECRETS, ...(gh === undefined ? [] : [`Read(/${gh}/**)`]), ...(claude === undefined ? [] : [`Read(/${path.join(claude, ".credentials.json*")})`])];
+  return [...SECRETS, ...(gh === undefined ? [] : [`Read(/${gh}/**)`]), ...claude.map((folder) => `Read(/${path.join(folder, ".credentials.json*")})`)];
 }
 
 /** Those of secrets at their default places. */

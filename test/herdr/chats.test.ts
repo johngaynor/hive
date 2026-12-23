@@ -60,9 +60,11 @@ const HOLDS_BOTH = 'case "$*" in *hive-linear*) echo lin_api_keychain;; *hive-an
 const AWKWARD = `Say "yes" or 'no'.\n\n- It's $HOME, \`hive run\`, $(hive run) and C:\\new * ; exit`;
 const OWN = readFileSync(path.join(import.meta.dirname, "../../herdr/mods/hive/chat.md"), "utf8").trimEnd();
 
-/** What has Claude Code run on another account than the one it is signed in to, as an environment has it, and as your shell's profile sets it. */
-const SIGNED_IN = { CLAUDE_CONFIG_DIR: "/own", CLAUDE_CODE_OAUTH_TOKEN: "a-token", ANTHROPIC_AUTH_TOKEN: "a-token" };
-const SIGNS_IN = Object.entries(SIGNED_IN).map(([name, value]) => `export ${name}=${value}`).join("\n");
+/** What has Claude Code run on another account than the one it is signed in to, as an environment has it, and as your shell's profile sets it, with another folder, which is the one that counts. */
+const SIGNED_IN = { CLAUDE_CONFIG_DIR: "/before-the-profile", CLAUDE_CODE_OAUTH_TOKEN: "a-token", ANTHROPIC_AUTH_TOKEN: "a-token" };
+const SIGNS_IN = Object.entries({ ...SIGNED_IN, CLAUDE_CONFIG_DIR: "/own" }).map(([name, value]) => `export ${name}=${value}`).join("\n");
+/** What a chat on an account hands down, as when Herdr was opened from one. */
+const HANDED_DOWN = 'export CLAUDE_CONFIG_DIR="$HOME/.hive/accounts/first" HIVE_OWN_CLAUDE_CONFIG_DIR=/own';
 
 /** Each row is a chat that starts: the variables in its environment, what your shell's profile says, the keychain's `security` if there is one, the key that Claude Code gets, whether the keychain is asked, what the file with hive's prompt holds, if there is one, the line about its space that it is given, if any, its first message, if any, and the name of the folder of the account that it is given, if any. */
 const STARTS: [what: string, env: Record<string, string>, profile: string, security: string | null, key: string, asked: boolean, prompt: string | null, about?: string, first?: string, account?: string][] = [
@@ -82,6 +84,7 @@ const STARTS: [what: string, env: Record<string, string>, profile: string, secur
   ["stays on your own sign-in, also when the keychain holds the key that hive's agents are billed to", {}, "", HOLDS_BOTH, "lin_api_keychain", true, null],
   ["with no account given keeps the sign-in that your shell's profile sets", {}, SIGNS_IN, null, "unset", false, null],
   ["runs on the account it is given, whatever sign-in its environment and your shell's profile set", SIGNED_IN, SIGNS_IN, null, "unset", false, null, undefined, undefined, "second"],
+  ["runs on the account it is given, and still hands on your own folder, when it starts from a chat on another account", {}, HANDED_DOWN, null, "unset", false, null, undefined, undefined, "second"],
   ["runs on the account it is given, by a path that a shell would change, beside its prompt and its first message", {}, "", null, "unset", false, OWN, AWKWARD, AWKWARD, `Jo's "new" $HOME`],
 ];
 for (const [what, env, profile, security, key, asked, prompt, about, first, account] of STARTS) {
@@ -113,7 +116,7 @@ for (const [what, env, profile, security, key, asked, prompt, about, first, acco
     const whole = [prompt, about].filter(Boolean).join("\n\n");
     const added = whole ? [`--append-system-prompt=${whole}`] : [];
     assert.deepEqual(readFileSync(path.join(home, "claude"), "utf8").split("\0").slice(0, -1), [key, "1", "--permission-mode=auto", ...added, ...(first ? [first] : [])]);
-    const own = profile === SIGNS_IN;
+    const own = profile === SIGNS_IN || profile === HANDED_DOWN;
     const signIn = folder !== null ? `${folder} ${own ? "/own" : "unset"}` : own ? "CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_AUTH_TOKEN /own unset" : "unset unset";
     assert.equal(readFileSync(path.join(home, "kept"), "utf8"), signIn, "no chat gets the Telegram token or an ANTHROPIC_API_KEY, and one on an account's folder gets no token either, and hands your own CLAUDE_CONFIG_DIR on to hive under another name");
     assert.equal(existsSync(path.join(home, "asked")), asked);

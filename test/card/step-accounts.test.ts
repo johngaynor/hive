@@ -168,6 +168,7 @@ const ON_ACCOUNT: [account: string | null, billing: string | null, own: string |
   ["second", "api", SECOND, "/own", "/own"],
   ["my work", null, SECOND, WORK, "/own", "/own"],
   [null, null, SECOND, null, WORK],
+  [null, null, "/other", "/other", "/own"],
 ];
 
 test("each step runs on the account that ~/.hive/account names as it starts, whatever sign-in hive's own environment has, also that of a chat on another account, and in API mode the file isn't read", async (t) => {

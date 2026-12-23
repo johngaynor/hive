@@ -35,7 +35,8 @@ export const ENDED = "hive: chat ended";
  * whatever sign-in the shell's own files set, so it is set only after those. It
  * gets there in the environment too. With none, what those files set stays. A
  * CLAUDE_CONFIG_DIR of your own is handed on as HIVE_OWN_CLAUDE_CONFIG_DIR, so
- * that a hive that the chat runs still knows where your own sign-in is.
+ * that a hive that the chat runs still knows where your own sign-in is. One that
+ * is an account's folder comes from another chat, and what that handed on stays.
  *
  * HIVE_CHAT tells a hive that the chat runs to have its card outlive the chat,
  * since all that the chat started is killed when it is closed.
@@ -62,7 +63,10 @@ export const claudeWith = (prompt, about, first, account) =>["/bin/sh", "-ic", `
   fi
   first=\\$HIVE_CHAT_FIRST
   if [ -n \\"\\$HIVE_CHAT_ACCOUNT\\" ]; then
-    [ -z \\"\\$CLAUDE_CONFIG_DIR\\" ] || export HIVE_OWN_CLAUDE_CONFIG_DIR=\\"\\$CLAUDE_CONFIG_DIR\\"
+    case \\"\\$CLAUDE_CONFIG_DIR\\" in
+      \\"\\" | \\"\\$HOME/.hive/accounts/\\"*) ;;
+      *) export HIVE_OWN_CLAUDE_CONFIG_DIR=\\"\\$CLAUDE_CONFIG_DIR\\" ;;
+    esac
     export CLAUDE_CONFIG_DIR=\\"\\$HIVE_CHAT_ACCOUNT\\"
     unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_AUTH_TOKEN
   fi
