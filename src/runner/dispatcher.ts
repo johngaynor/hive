@@ -40,7 +40,7 @@ import { DamagedLog, allKept, forget, keep, keptOf } from "./kept.ts";
 import type { Kept } from "./kept.ts";
 import { FROM_LAUNCHD } from "../launchd.ts";
 import { everyTick } from "./lease.ts";
-import { NEVER_SET, levelAt, readLevels } from "./level.ts";
+import { NEVER_SET, endsBy, keepEnds, levelAt, readLevels } from "./level.ts";
 import { openLoads } from "./load.ts";
 import type { Counts } from "./load.ts";
 import { noteDispatched } from "../card/log.ts";
@@ -462,12 +462,21 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   let pricesNow = ifRead(pricesText);
   /** The levels at which it rents, as it last read them, or off when it couldn't read them yet. */
   let levels = NEVER_SET;
+  const scalerLog = openScalerLog(says);
+  /** The last end of a level's time that was gone through, so that scaler.jsonl is only read once another has passed. */
+  let lastEnd = -Infinity;
+  /** Reads the levels, and keeps the ends that have passed since the last look. */
   const lookLevels = () => {
     try {
       levels = readLevels();
     } catch {
-      // They stay as they were. The scaler says so.
+      return; // They stay as they were. The scaler says so. One of them may have been replaced, so no end is kept.
     }
+    const now = Date.now();
+    const end = endsBy(levels, now).at(-1) ?? -Infinity;
+    if (end <= lastEnd) return;
+    lastEnd = end; // Also when it can't be kept, or it would be tried each second.
+    scalerLog.tries(() => keepEnds(levels, now));
   };
   lookLevels();
   const times = openTimes(() => levelAt(levels, Date.now()));
@@ -922,7 +931,6 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     };
   };
   const keepLoad = openLoads(says);
-  const scalerLog = openScalerLog(says);
 
   /** What renting goes by, or null while a hive test may only not be back since the start. */
   const rentFacts = (): Facts | null => {

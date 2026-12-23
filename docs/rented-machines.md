@@ -400,7 +400,7 @@ The cap counts every machine with the tag `hive-rent=yes` that is pending or run
 
 ## See what the dispatcher rented, and why
 
-The file `~/.hive/dispatcher/scaler.jsonl` has which machines the dispatcher [rented by itself](#let-hive-rent-by-itself), when and why. Only you can read it. The dispatcher adds a line for each look that rents, once that look's launches are over and AWS lists the machines, or a minute later when it doesn't:
+The file `~/.hive/dispatcher/scaler.jsonl` has which machines the dispatcher [rented by itself](#let-hive-rent-by-itself), when and why, and [when the level changed](#when-the-level-changed). Only you can read it. The dispatcher adds a line for each look that rents, once that look's launches are over and AWS lists the machines, or a minute later when it doesn't:
 
 ```
 {"time":"2026-12-22T14:21:02.000Z","did":"rented","machines":["rent-48213","rent-90412"],"why":"2 runs waited, with 6 of 8 rented"}
@@ -417,6 +417,26 @@ A look at `aggressive` that rents for runs and for the spare adds a line for eac
 **A machine that you rent with `hive rent up` has no line,** since that doesn't go through the dispatcher. Neither has one that AWS refused, or one for which hive can't tell whether it was launched.
 
 **The file has the last 30 days.** The dispatcher drops the lines that are older as it starts, and once a day while it runs. When it can't, it goes on, leaves the file as it was, and says why once. When a line can't be written, it leaves that line out, goes on renting, and says why once.
+
+### When the level changed
+
+The same file has a line for each change of [the level](#let-hive-rent-by-itself), whether you set it or its time ended:
+
+```
+{"time":"2026-12-22T14:05:41.000Z","did":"level","from":"low","to":"moderate","why":"you set it, from now on"}
+{"time":"2026-12-22T16:38:10.000Z","did":"level","from":"moderate","to":"max","why":"you set it, for 1h"}
+{"time":"2026-12-22T17:38:10.000Z","did":"level","from":"max","to":"moderate","why":"its time ended"}
+```
+
+- **`time`** is when you set the level, or the moment at which its time ended, in UTC.
+- **`from`** is the level that held until then, and **`to`** the one that holds from then on.
+- **`why`** says whether you set it, with the time as you gave it to `--for`, or its time ended.
+
+`hive rent level` and the Rented tab in Herdr add the line as they set the level, also while no dispatcher runs. The dispatcher adds the one of a time that ended. When none ran at that moment, the next one adds it as it starts, or hive does when you set another level before that. So a line can come after others that are later than it.
+
+**A change to the same level has no line,** such as when you set the level that holds already. Neither has a time that ended over 30 days ago, or a level that you set while hive can't read the one before.
+
+**When the line can't be written,** the level is set all the same, and `hive rent level` says why. When the dispatcher can't write the one of a time that ended, it says why once, and tries again when it next starts, unless you have set another level by then.
 
 ## What hive keeps for a name
 
