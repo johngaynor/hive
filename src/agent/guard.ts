@@ -181,7 +181,7 @@ interface Word {
   raw: string;
   /** Whether it has a quote or an escape in it. */
   quoted: boolean;
-  /** Whether the shell would change it: a variable, a substitution, `$'…'`, a glob, a brace or a tilde. */
+  /** Whether the shell would change it: a variable, a substitution, `$'…'`, a glob, a brace, a tilde, or a `=` at its start, as in `=git`, which zsh makes into the full path of the program `git`. */
   expands: boolean;
   /** Whether the shell could make several words of it: by a variable or a substitution outside quotes, or by a list such as `"$@"` or `"${X[@]}"`, or zsh's `"${=X}"`, inside them too. */
   splits: boolean;
@@ -532,7 +532,7 @@ function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; 
       backtick(w);
     } else {
       const w = current();
-      if ("*?[{~".includes(char)) w.expands = true;
+      if ("*?[{~".includes(char) || (char === "=" && w.raw === "")) w.expands = true;
       if ("*?[".includes(char)) w.globs = true;
       brace(w, char);
       w.text += char;
@@ -885,7 +885,8 @@ function kindOf(part: Token[], from: "own" | "command" | "piece"): Kind | null {
   const program = words[first]!;
   // The agent's own shell leaves a `{fd}` as it is, where it takes none for a descriptor. In a command within, csh would make `{git}` into `git`, and xargs or find put a name in place of it.
   if (from === "own" && /^\{[A-Za-z_]\w*(\[\w*\])?\}$/.test(program.raw)) return null;
-  if (program.expands) return couldBe(program.raw, GUARDED) ? "hidden" : null;
+  // zsh runs `=git` by git's full path, also with quotes after the `=`, as in `="git"`, which the text is without.
+  if (program.expands) return couldBe(program.raw.startsWith("=") ? program.text.slice(1) : program.raw, GUARDED) ? "hidden" : null;
   const name = path.basename(program.text);
   const rest = words.slice(first + 1);
   if (RUNS_ANOTHER.has(name)) {
@@ -1027,6 +1028,7 @@ function realPath(from: string, written: string): string | null {
 function outside(word: Word, place: Place, cwd: string): boolean {
   if (/[$`]/.test(word.raw) || word.inner.length > 0 || word.range || /[*?[]/.test(word.raw) || /\{[^}]*(,|\.\.)[^}]*\}/.test(word.raw)) return true;
   if (word.text.startsWith("/") || word.text.startsWith("~")) return true;
+  if (word.raw.startsWith("=")) return true; // zsh makes `=hive` into the path of the program `hive`. In quotes it is a file's name.
   let said = outsideSaid.get(word.text);
   if (said === undefined) {
     try {
