@@ -1,0 +1,266 @@
+// The shapes and colours of the hive scene, as its design draws them, in the design's
+// own pixels. It imports nothing of Herdr's, so that the tests and herdr/bees.ts, which
+// makes the still picture of the floor, can run it.
+//
+// The design fills each shape row by row, in whole pixels. So a shape here is its
+// `color`, the row that it starts at, as `top`, and its `spans`, which are where each
+// row from there starts and ends. Its outline, along the edges of those pixels, is a
+// polygon that can be painted at any size and keeps the look of pixels.
+//
+// The scene stands still: every comb is risen, the working and stuck cells have their
+// bright middles, and the bubbles don't bob.
+
+/** The colours of a cell in each state: its top, the edge of that, and its walls. */
+const STATES = {
+  work: { top: "#ffab24", edge: "#ffd166", left: "#cd801d", right: "#955c15" },
+  ask: { top: "#8fd0ff", edge: "#d3edff", left: "#4a86b5", right: "#2f5f86" },
+  stuck: { top: "#d63b36", edge: "#ff8a7a", left: "#96241f", right: "#6b1714" },
+  merge: { top: "#fff0b8", edge: "#ffffff", left: "#e0b04a", right: "#b0812a" },
+  nopr: { top: "#4a3413", edge: "#ffd166", left: "#7a541c", right: "#553a12" },
+  empty: { top: "#1d150c", edge: "#6d4c1c", left: "#4d3412", right: "#33220c" },
+};
+/** The bubble over a cell in each state that has one: its colour, the colour of its sign, and the sign. */
+const BUBBLES = {
+  ask: { color: "#8fd0ff", ink: "#17100a", sign: ["###", "..#", ".##", "...", ".#."] },
+  stuck: { color: "#d63b36", ink: "#ffffff", sign: [".#.", ".#.", ".#.", "...", ".#."] },
+  merge: { color: "#fff0b8", ink: "#17100a", sign: [".....", "....#", "#..#.", ".##..", "....."] },
+  nopr: { color: "#ffd166", ink: "#17100a", sign: ["...", "###", "#.#", "###", "..."] },
+};
+/** Where the places of a comb are, in the widths and rows of its cells, from back to front. The one in the middle is its core. */
+const AROUND = [[-0.5, -1], [0.5, -1], [-1, 0], [0, 0], [1, 0], [-0.5, 1], [0.5, 1]];
+const CORE = 3;
+/** How far apart the cells of a comb and of the floor are, to the sides and from row to row. */
+const ACROSS = 22;
+const DOWN = 9.6;
+/** How high the core of a comb is, a cell with a card, and one with none. */
+const HIGH = { core: 21, card: 18, empty: 6 };
+/** How far over the top of its cell a bubble is. */
+const OVER = 5;
+/** The dark that the floor is on. */
+export const DARK = "#0f0e0d";
+
+/** The room that a comb, the hive and a bubble take round the point that they stand on or, for a bubble, point at. */
+export const COMB_BOX = { left: -33, top: -36, width: 66, height: 54 };
+export const HIVE_BOX = { left: -60, top: -77, width: 108, height: 110 };
+export const BUBBLE_BOX = { left: -5, top: -11, width: 11, height: 11 };
+
+/** `over`, of which `share` covers what is under it, on the colour `under`, as one colour. */
+function mix(under, over, share) {
+  const parts = (color) => [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16));
+  const top = parts(over);
+  return `#${parts(under).map((part, i) => Math.round(part + (top[i] - part) * share).toString(16).padStart(2, "0")).join("")}`;
+}
+
+/** The shape with these corners, filled as the design's `poly` does: each row whose middle is in it. */
+function poly(corners, color) {
+  const ys = corners.map(([, y]) => y);
+  const spans = [];
+  let top = null;
+  for (let y = Math.round(Math.min(...ys)); y < Math.round(Math.max(...ys)); y++) {
+    const middle = y + 0.5;
+    let [from, to] = [Infinity, -Infinity];
+    corners.forEach(([x, y], i) => {
+      const [nextX, nextY] = corners[(i + 1) % corners.length];
+      if ((y <= middle && nextY > middle) || (nextY <= middle && y > middle)) {
+        const cross = x + ((middle - y) / (nextY - y)) * (nextX - x);
+        from = Math.min(from, cross);
+        to = Math.max(to, cross);
+      }
+    });
+    if (to <= from) continue;
+    top ??= y;
+    spans.push([Math.round(from), Math.max(Math.round(from) + 1, Math.round(to))]);
+  }
+  return { color, top: top ?? 0, spans };
+}
+
+function rect(x, y, width, height, color) {
+  return { color, top: Math.round(y), spans: Array.from({ length: height }, () => [Math.round(x), Math.round(x) + width]) };
+}
+
+/** A flat ellipse with the radius `r`, as the design's `puff`. */
+function puff(x, y, r, color) {
+  const wide = new Map(); // How far each row goes to each side. Some rows are filled more than once.
+  for (let j = -r; j <= r; j++) {
+    const row = Math.round(j * 0.62);
+    wide.set(row, Math.max(wide.get(row) ?? 0, Math.round(Math.sqrt(r * r - j * j) * 1.9)));
+  }
+  const rows = [...wide].filter(([, width]) => width > 0);
+  return { color, top: y + rows[0][0], spans: rows.map(([, width]) => [x - width, x + width]) };
+}
+
+/** The top of a cell, `s` of its own size, around `x` and `y`. */
+function hex(x, y, s, color) {
+  return poly([[x, y - 6.5 * s], [x + 11 * s, y - 3.2 * s], [x + 11 * s, y + 3.2 * s], [x, y + 6.5 * s], [x - 11 * s, y + 3.2 * s], [x - 11 * s, y - 3.2 * s]], color);
+}
+
+/** The two walls that show of a cell that is `h` high and stands on `x` and `y`. */
+function walls(x, y, h, left, right) {
+  return [
+    poly([[x - 11, y + 3.2 - h], [x, y + 6.5 - h], [x, y + 6.5], [x - 11, y + 3.2]], left),
+    poly([[x, y + 6.5 - h], [x + 11, y + 3.2 - h], [x + 11, y + 3.2], [x, y + 6.5]], right),
+  ];
+}
+
+/** The lines across the walls of a cell that is `h` high, which are the design's see-through dark on the walls' own colours. */
+function grooves(x, y, h, left, right) {
+  const [onLeft, onRight] = [left, right].map((color) => mix(color, "#140c04", 0.35));
+  const lines = [];
+  for (let g = 4; g < h - 1; g += 5) {
+    lines.push(poly([[x - 11, y + 3.2 - g], [x, y + 6.5 - g], [x, y + 7.5 - g], [x - 11, y + 4.2 - g]], onLeft));
+    lines.push(poly([[x, y + 6.5 - g], [x + 11, y + 3.2 - g], [x + 11, y + 4.2 - g], [x, y + 7.5 - g]], onRight));
+  }
+  return lines;
+}
+
+/** What is on the top of a cell in each state, but its edge and its colour. */
+const MARKS = {
+  work: (x, y) => [hex(x, y, 0.42, "#ffd166")],
+  ask: () => [],
+  stuck: (x, y) => [hex(x, y, 0.42, "#ff8a7a")],
+  merge: (x, y) => [rect(x - 4, y - 2, 4, 1, "#ffffff")],
+  nopr: (x, y) => [hex(x, y, 0.45, "#1d150c")],
+};
+
+/** Where the cell of the floor in the column `q` and the row `r` is in the picture of `layout`. */
+export function floorAt({ width, cy }, [q, r]) {
+  return [Math.round(width / 2) + ACROSS * q + (r & 1 ? ACROSS / 2 : 0), cy + DOWN * r];
+}
+
+/** Where the hive stands in the picture, and the depth that it counts as beside the combs, which are at their own `y`. */
+export function hiveAt({ width, cy }) {
+  return { x: Math.round(width / 2), y: cy + 2, depth: cy + 4 };
+}
+
+/** Where the bubble over the cell in the place `i` points at, for a comb that stands on `x` and `y`. */
+export function bubbleAt(x, y, i) {
+  return [Math.round(x + AROUND[i][0] * ACROSS), Math.round(y + AROUND[i][1] * DOWN - HIGH.card - OVER)];
+}
+
+/** A comb with `cells`, the state of each place of AROUND or null, whose middle stands on 0 across and `y` down. Where its rows of pixels are goes by the part of `y` after the point. */
+export function combShapes(cells, y) {
+  return AROUND.flatMap(([across, down], i) => {
+    const [cx, cy] = [across * ACROSS, y + down * DOWN];
+    if (i === CORE) {
+      const top = cy - HIGH.core;
+      return [...walls(cx, cy, HIGH.core, "#5c5b60", "#3b3a3f"), hex(cx, top, 1, "#b5b4b9"), hex(cx, top, 0.8, "#828185"), hex(cx, top, 0.3, "#66656a"), rect(cx - 5, top + 2, 2, 1, "#3ae02c")];
+    }
+    const state = cells[i];
+    const { top, edge, left, right } = STATES[state ?? "empty"];
+    const h = state === null ? HIGH.empty : HIGH.card;
+    return [
+      ...walls(cx, cy, h, left, right), ...grooves(cx, cy, h, left, right),
+      hex(cx, cy - h, 1, edge), hex(cx, cy - h, state === null ? 0.78 : 0.8, top), ...(state === null ? [] : MARKS[state](cx, cy - h)),
+    ];
+  });
+}
+
+/** Whether a cell in this state has a bubble. */
+export const hasBubble = (state) => state in BUBBLES;
+
+/** The bubble of a cell in this state, which points at 0, 0. */
+export function bubbleShapes(state) {
+  const { color, ink, sign } = BUBBLES[state];
+  const spans = [[-4, 5], ...Array(7).fill([-5, 6]), [-4, 5], [-1, 2], [0, 1]];
+  const half = sign[0].length >> 1;
+  return [
+    { color, top: -11, spans },
+    ...sign.flatMap((row, j) => [...row.matchAll(/#+/g)].map(({ 0: run, index }) => rect(index - half, j - 9, run.length, 1, ink))),
+  ];
+}
+
+/** The hive, which stands on 0, 0. */
+export function hiveShapes() {
+  const [a, b] = [42, 21];
+  const L = (u, v) => [-a + a * u, b * u - v]; // A point on its left side, `u` along and `v` up.
+  const R = (u, v) => [a * u, b - b * u - v];
+  const on = (side, u0, u1, v0, v1, color) => poly([side(u0, v0), side(u1, v0), side(u1, v1), side(u0, v1)], color);
+  const dot = ([x, y], up, color) => rect(x, y - up, 2, 4, color);
+  const line = ([u0, u1, v, left, right]) => [on(L, u0, u1, v, v + 1, mix(left, "#5a3208", 0.35)), on(R, u0, u1, v, v + 1, mix(right, "#321c04", 0.4))];
+  const [lid, wide, deep] = [-53, 47, 23.5];
+  return [
+    poly([[-60, 9], [-42, 0], [1, 21], [-17, 30]], "#b4933a"),
+    poly([[-51, 13.5], [-42, 18], [-24, 9], [-33, 4.5]], "#a08230"),
+    poly([[-60, 9], [-17, 30], [-17, 32], [-60, 11]], "#6d5618"),
+    on(L, 0, 1, 0, 46, "#cd801d"), on(R, 0, 1, 0, 46, "#955c15"),
+    on(L, 0, 1, 27, 46, "#fbab26"), on(R, 0, 1, 27, 46, "#c07d1d"),
+    on(L, 0, 1, 26, 27, "#8a5312"), on(R, 0, 1, 26, 27, "#6b410e"),
+    ...[[0.45, 0.95, 20, "#cd801d", "#955c15"], [0.05, 0.3, 14, "#cd801d", "#955c15"], [0.7, 0.95, 9, "#cd801d", "#955c15"], [0.4, 0.9, 32, "#fbab26", "#c07d1d"]].flatMap(line),
+    on(L, 0.32, 0.68, 1, 20, "#1c1206"),
+    poly([L(0.38, 1), L(0.68, 1), L(0.68, 6), L(0.38, 9)], "#7a4210"),
+    on(R, 0.35, 0.7, 15, 17, "#2b1907"),
+    dot(L(0.12, 38), 1, "#1c1206"), dot(L(0.24, 38), 1, "#1c1206"),
+    on(L, 0.36, 0.56, 34, 36, "#1c1206"),
+    dot(L(0.84, 32), 0, "#3ae02c"),
+    poly([[-wide, lid], [0, lid + deep], [0, lid + deep + 8], [-wide, lid + 8]], "#fcc94e"),
+    poly([[0, lid + deep], [wide, lid], [wide, lid + 8], [0, lid + deep + 8]], "#d99c3a"),
+    poly([[-wide, lid], [0, lid - deep], [wide, lid], [0, lid + deep]], "#ffe7ae"),
+    poly([[-wide + 3, lid], [0, lid - deep + 1.5], [wide - 3, lid], [0, lid + deep - 1.5]], "#fcd281"),
+    ...[[0, 0], [-12, 0], [12, 0], [-6, -5.4], [6, -5.4], [-6, 5.4], [6, 5.4]].map(([x, y], i) => hex(x, lid + y, 0.5, i ? "#fbbd59" : "#fcd05a")),
+  ];
+}
+
+/** A number from 0 to 1 that is always the same for `a` and `b`. */
+function hash(a, b) {
+  const n = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
+  return n - Math.floor(n);
+}
+
+/** What never moves in the picture of `layout`: the cloud banks behind the places of the rented machines, and the floor, brighter round the hive. Some of it is outside the picture. */
+export function backgroundShapes(layout) {
+  const { width, height, cy, rx, ry, s, cols, rows, y: first, dy, stag } = layout;
+  const cx = Math.round(width / 2);
+  const banks = cols.flatMap((col, i) => Array.from({ length: rows }, (_, row) => [-1, 1].map((side) => [cx + side * col, first + row * dy + (i % 2 ? stag : 0)])).flat());
+  const floor = [];
+  for (let r = -18; r <= 18; r++) for (let q = -11; q <= 11; q++) {
+    const [x, y] = floorAt(layout, [q, r]);
+    const z = hash(r, q);
+    if (Math.abs((x - cx) / rx) ** 2.6 + Math.abs((y - cy) / ry) ** 2.6 > 0.8 + z * 0.22 || y > height - 14) continue;
+    const far = Math.hypot(x - cx, (y - cy - 5) * 2);
+    const [edge, top] = far < 58 ? ["#e5bb62", z > 0.5 ? "#ffab24" : "#ffbd3a"] : far < 72 + z * 8 ? ["#a07a34", "#8f5a16"] : far < 88 + z * 6 ? ["#5f4413", "#4f3210"] : ["#30261a", z > 0.6 ? "#211915" : "#1a150e"];
+    floor.push(...walls(x, y + 8, 8, "#2a2013", "#1c150c"), hex(x, y, 1, edge), hex(x, y, 0.84, top));
+  }
+  return [
+    ...banks.map(([x, y]) => puff(x, y + 5, Math.round(23 * s), "#15161c")),
+    ...banks.flatMap(([x, y]) => [puff(x - 8, y + 1, Math.round(13 * s), "#1b1d25"), puff(x + 11, y + 3, Math.round(10 * s), "#1b1d25")]),
+    ...floor,
+  ];
+}
+
+/** Whether two shapes have a pixel in common. */
+function overlap(a, b) {
+  for (let y = Math.max(a.top, b.top); y < Math.min(a.top + a.spans.length, b.top + b.spans.length); y++) {
+    const [[from, to], [start, end]] = [a.spans[y - a.top], b.spans[y - b.top]];
+    if (from < end && start < to) return true;
+  }
+  return false;
+}
+
+/**
+ * `shapes`, which are painted in their order, as fewer layers that look the same, each
+ * the `shapes` of one `color` for one path. A shape goes into an earlier layer of its
+ * colour when nothing that it overlaps is painted from there on. That holds for the
+ * layer's own shapes too, since a path has a hole where two of its shapes overlap.
+ */
+export function layersOf(shapes) {
+  const layers = [];
+  for (const shape of shapes) {
+    let into = null;
+    for (let i = layers.length - 1; i >= 0; i--) {
+      if (layers[i].shapes.some((other) => overlap(other, shape))) break;
+      if (layers[i].color === shape.color) into = layers[i];
+    }
+    if (into === null) layers.push({ color: shape.color, shapes: [shape] });
+    else into.shapes.push(shape);
+  }
+  return layers;
+}
+
+/** The corners of a shape, along the edges of its pixels: down its right side and up its left. */
+export function outlineOf({ top, spans }) {
+  const side = (which) => spans.flatMap((span, i) => {
+    const x = span[which];
+    return [...(spans[i - 1]?.[which] === x ? [] : [[x, top + i]]), ...(spans[i + 1]?.[which] === x ? [] : [[x, top + i + 1]])];
+  });
+  return [...side(1), ...side(0).reverse()];
+}

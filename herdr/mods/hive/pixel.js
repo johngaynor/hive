@@ -12,8 +12,7 @@
 // this, so that it is never over something that you went to look at.
 //
 // The layout hive-v3 doesn't have this view, and its word hive takes no click. There
-// the tile Needs you, of needs.js, has the picture at half its size while no card
-// needs you.
+// the tile Needs you, of needs.js, has another picture, that of hive-scene.js.
 import { div, image } from "gpui-kit";
 import { spaces } from "herdr";
 import { PICTURE, PIECES, moodCounts, piecesOf, scaleFor } from "./pieces.js";
@@ -23,7 +22,7 @@ import { machines } from "./tests.js";
 import { asked, show, shown } from "./views.js";
 
 /** The dark around the island in the pictures. */
-export const DARK = "#0d0b0a";
+const DARK = "#0d0b0a";
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it: the machines, and how many cards are stuck, how many ask you and how many are working, which is none, some, as many as there are places for bees, of one mood and of all three, and more than that. The last one has how many subagents each working card has open too: none, 1, 2, 3 and more than 3. They are few, since the check stops a drawing that takes too long, but have every kind of piece. */
 const SAMPLES = [
@@ -76,7 +75,7 @@ function scene(rows, counts, width, height) {
 }
 
 /** The picture alone, each of its pixels drawn `scale` big, from what piecesOf takes. Its pieces go by its corner, so whoever draws it makes it `absolute` or `relative`. */
-export function picture(rows, counts, scale) {
+function picture(rows, counts, scale) {
   const piece = (name) => {
     const [left, top, w, h] = PIECES[name].map((pixels) => pixels * scale);
     return div().absolute().left(left).top(top).w(w).h(h).overflow_hidden()
