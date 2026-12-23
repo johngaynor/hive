@@ -6,8 +6,9 @@
 // The times, in seconds, and the ways are those of the design's script. The design
 // knows beforehand when a comb goes. hive doesn't, so here a comb's sinking runs from
 // when its last card or its machine left, and a cloud swells from when its machine came,
-// with the comb only after that. All times are given, so a test can choose them.
-import { LAYOUTS, SLOT } from "./combs.js";
+// with the comb only after that. All times are given, so a test can choose them, but in
+// Scene, which keeps the time for a place that shows the scene.
+import { LAYOUTS, SLOT, cloudsOf, combsOf, rentedCount } from "./combs.js";
 import { CLOUD_HIGH, CORE, HIGH, cellsOf, floorAt, hash, hiveAt, slotsOf } from "./hive-art.js";
 
 /** How long a card's part of its cell takes to rise and to sink. */
@@ -137,11 +138,55 @@ export class Moving {
   }
 }
 
-/** The combs that combsOf gives, or with CLOUDS those of cloudsOf, all of them risen. */
-export function risen(combs, kind = FLOOR) {
+/** The combs that combsOf gives, or with CLOUDS those of cloudsOf, all of them risen, in the picture of `layout`. */
+export function risen(combs, kind = FLOOR, layout = LAYOUTS.strip) {
   const moving = new Moving(kind);
   moving.look(combs, 0);
-  return moving.at(0);
+  return moving.at(0, layout);
+}
+
+/** The scene over time, for a place that shows it: the tile Needs you, and the Hive view of Vibe. A place made anew has all that is there stand at once. */
+export class Scene {
+  /** The cell of each card, as combsOf gives them, so that a card keeps its own from one look to the next. They are given out afresh when you go to another space or repo. */
+  seats = new Map();
+  /** How the combs rise and sink. It starts afresh with the seats, so that what is there then stands already. */
+  moving = new Moving();
+  /** The Herdr space and the repo that these two are of. */
+  of = null;
+  /** The slot of each rented machine, as cloudsOf gives them, and how the combs on clouds come and go. The machines are the same in every space and repo, so these go on when you go to another. */
+  slots = new Map();
+  clouds = new Moving(CLOUDS);
+  /** The time in the scene, in seconds, and the computer's at the last look. It never goes back, as the computer's can, which would sink the combs that rose since. */
+  now = 0;
+  last = Date.now();
+
+  /** Lets the time go on to now, and has the combs rise and sink for the cards of `at`, what the panel last read, with what was `sent`, both as seen.js has them, and for the `machines`, as tests.js shares them. */
+  look(at, sent, machines) {
+    const now = Date.now();
+    this.now += Math.max(0, now - this.last) / 1000;
+    this.last = now;
+    this.lookAtMachines(machines);
+    const of = `${at.space} ${at.repo}`;
+    if (of !== this.of) Object.assign(this, { of, seats: new Map(), moving: new Moving() });
+    if (at.cards === undefined || (at.problem && at.cards.length === 0)) return; // Not read yet, so the first cards that are stand already.
+    const { seats, combs } = combsOf(at.cards, sent, this.seats);
+    this.seats = seats;
+    this.moving.look(combs, this.now);
+  }
+
+  /** Has the clouds come and go for the rented machines. While it isn't known which are rented, none shows, since old ones would pass for the ones now, but each keeps its slot. The first that are known stand already. */
+  lookAtMachines(machines) {
+    if (rentedCount(machines) !== null) {
+      const { seats, combs } = cloudsOf(machines, this.slots);
+      this.slots = seats;
+      this.clouds.look(combs, this.now);
+    } else if (!this.clouds.first) this.clouds.look([], this.now);
+  }
+
+  /** The combs as they stand at the last look, on the floor and on clouds, in the picture of `layout`, as `at` of Moving gives them. */
+  combs(layout = LAYOUTS.strip) {
+    return [...this.moving.at(this.now, layout), ...this.clouds.at(this.now, layout)];
+  }
 }
 
 /** What blinks on the top of a cell of this kind at `now`, by its name in blinkShapes of hive-art.js, or null when nothing does. */

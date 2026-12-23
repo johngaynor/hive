@@ -17,7 +17,7 @@
 // which tests.js draws, the Services section, which services.js draws, the
 // Usage section, which limits.js draws, the Dashboard, which dashboard.js draws, the All spaces
 // view, which all-spaces.js draws, the Routines tab, which
-// routineview.js draws, the pixel hive, which
+// routineview.js draws, the Hive view, which
 // pixel.js draws, the Factories tab, which
 // factories.js draws, and the row of tabs and icons that switches between those five and your terminals, which views.js draws.
 // The Dashboard has a word there, the All spaces view has nothing there, and the others an icon.
@@ -116,7 +116,7 @@ const SECTIONS = {
   dashboard: (cx) => new Dashboard(cx),
   "all-spaces": (cx) => new AllSpacesView(cx),
   routines: () => new RoutinesView(),
-  pixel: () => new PixelHive(),
+  pixel: (cx) => new PixelHive(cx),
   factories: (cx) => new FactoriesView(cx),
   views: () => new ViewsHead(),
   settings: (cx) => new Settings(cx),
@@ -271,9 +271,9 @@ export default class Hive extends View {
   }
 }
 
-/** A click shows the pixel hive, or puts it away. */
+/** A click shows the Hive view, or puts it away. */
 function word(width) {
-  return div().id("word").flex_none().mt(TOP).cursor_pointer().tooltip("Watch the bees at work on your tests").on_click(togglePixel)
+  return div().id("word").flex_none().mt(TOP).cursor_pointer().tooltip("Watch the bees at work on your cards").on_click(togglePixel)
     .child(image("mods/hive/hive.svg").w(width).h(width * WORD.height / WORD.width));
 }
 
