@@ -262,6 +262,7 @@ export interface Dispatcher {
  * Otherwise the repo is decided by the first of the folders that is in a checkout or is a space's folder. A space's folder stands for the space's one repo. With no one repo, there is none of these but the cards and the label of a space with several, and `noRepo` says why when the folder that decided is that of a space with several repos or none. A folder in a worktree in which hive runs no git, since its .git was replaced, is passed over, and when no other decides, `noRepo` says why the first such one was.
  * In the folder of a space with several repos, `cards` are those of all of them, each with its repo's name, `repos` has each that git opens by name and main folder, for a chat to be told too, and `across` has the space's folder, with what its issues are listed by and the command that starts its watches there. Everywhere else, and when git opens fewer than two of them, `repos` and `across` are null. The rest is as with no repo there, since it is for one.
  * In a space's folder, `unread` has the space's repos that git can't open, and of several also those whose cards can't be read, each with why. Their cards are missing from `cards`. A link that can't be followed is in neither: hive then can't use the space, so there are no cards at all, and `noRepo` says why.
+ * `closed` has the folder of each worktree that can't be opened, of the repos whose cards were read. If it is a card's, the card is missing from `cards` though it may still be under way.
  * `watches` says whether a watch runs for each repo of a space with several, and as which process, by name, also for one that git can't open or whose cards can't be read. It is null wherever `repos` is.
  * `did` has what the watches of each repo of such a space did, by repo and then the newest first, whether or not one runs now, without those of a repo whose lines can't be read, or that git can't open, which `didUnread` has, each with why. Both are null wherever `repos` is.
  * The label is null when the repo is in no space or in several, so that the panel can't tell which issues are its own. `space` is the first of the folders that is a space's folder, by the name that it has on the disk, as the labels have it, or null when none is. When hive can't tell whether a folder is one, since it can't open ~/.hive, say, that counts as one too, and `spaceUnsure` is true.
@@ -269,7 +270,7 @@ export interface Dispatcher {
  * `labels` has the labels of the spaces that the cards are or may be of, in order: with one repo, of each space that it is in, and of each where hive can't tell, since it can't list its links or follow one of them, and with those of a space with several, of that space. `allLabels` says whether these are all of them. It is false with several repos, as each may be in other spaces too, with none, and while hive can't list its spaces, when only the spaces among the folders are looked at. `namesIn` has, with one repo, by each of these labels, the names that the repo has in that space, those of the links that lead to it, or null when hive can't tell them all. With several repos each card has its repo's name itself, so it is empty, as with none.
  * `noGitIn` is the worktree that `noRepo` says hive runs no git in, and whether that has no .git at all, as while hive clears it away. It is null when `noRepo` says anything else.
  */
-export function cardsOf(folders: string[]): { repo: string | null; label: string | null; labels: string[]; allLabels: boolean; namesIn: Record<string, string[] | null>; cards: Card[]; watch: Watch | null; space: string | null; spaceUnsure: boolean; reposIn: Record<string, string[]>; noRepo: string | null; noGitIn: { folder: string; gone: boolean } | null; repos: OtherRepo[] | null; across: Across | null; unread: UnreadRepo[]; watches: RepoWatch[] | null; did: RepoDid[] | null; didUnread: UnreadRepo[] | null } {
+export function cardsOf(folders: string[]): { repo: string | null; label: string | null; labels: string[]; allLabels: boolean; namesIn: Record<string, string[] | null>; cards: Card[]; closed: string[]; watch: Watch | null; space: string | null; spaceUnsure: boolean; reposIn: Record<string, string[]>; noRepo: string | null; noGitIn: { folder: string; gone: boolean } | null; repos: OtherRepo[] | null; across: Across | null; unread: UnreadRepo[]; watches: RepoWatch[] | null; did: RepoDid[] | null; didUnread: UnreadRepo[] | null } {
   const own = folders.at(-1) ?? "";
   folders = folders.filter((folder) => folder !== "");
   const spaces = folders.map(oneRepoOf);
@@ -292,7 +293,7 @@ export function cardsOf(folders: string[]): { repo: string | null; label: string
     const names = spaces[i]?.opened ?? null;
     return names === null ? [] : [[asOnDisk(folder), names]];
   }));
-  const none = { repo: null, label: null, labels: [], allLabels: false, namesIn: {}, cards: [], watch: null, space, spaceUnsure, reposIn, noGitIn: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null };
+  const none = { repo: null, label: null, labels: [], allLabels: false, namesIn: {}, cards: [], closed: [], watch: null, space, spaceUnsure, reposIn, noGitIn: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null };
   for (const [i, folder] of folders.entries()) {
     if (isInCheckout(folder)) return { ...cardsIn(folder, folders), space, spaceUnsure, reposIn, noRepo: null, noGitIn: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null };
     const found = spaces[i] ?? null;
@@ -301,8 +302,8 @@ export function cardsOf(folders: string[]): { repo: string | null; label: string
     const label = `Space/${path.basename(asOnDisk(folder))}`;
     if (found.repo !== null) return { ...cardsIn(found.repo, folders), space, spaceUnsure, reposIn, noRepo: null, noGitIn: null, repos: null, across: null, unread: found.unread, watches: null, did: null, didUnread: null };
     if (found.repos === null) return { ...none, noRepo: found.noRepo, unread: found.unread };
-    const { cards, unread } = cardsAcross(found.repos);
-    return { ...none, label, labels: [label], cards, noRepo: found.noRepo, repos: found.repos, across: acrossOf(folder, found.unread), unread: [...found.unread, ...unread], watches: watchesOf(found.repos, found.unread), ...didAcross(found.repos, found.unread) };
+    const { cards, closed, unread } = cardsAcross(found.repos);
+    return { ...none, label, labels: [label], cards, closed, noRepo: found.noRepo, repos: found.repos, across: acrossOf(folder, found.unread), unread: [...found.unread, ...unread], watches: watchesOf(found.repos, found.unread), ...didAcross(found.repos, found.unread) };
   }
   const [first] = refused;
   if (first === undefined) return { ...none, noRepo: null };
@@ -384,18 +385,21 @@ function shownDid(lines: Did[]): Did[] {
   return lines.reverse().map((line) => ({ ...line, name: plain(line.name), text: plain(line.text), ...(line.pull === undefined ? {} : { pull: plain(line.pull) }) }));
 }
 
-/** The cards of all of `repos`, each with its repo's name, in the order of one repo's. One whose cards can't be read leaves the others as they are, and is in `unread` with why. */
-function cardsAcross(repos: OtherRepo[]): { cards: Card[]; unread: UnreadRepo[] } {
+/** The cards of all of `repos`, each with its repo's name, in the order of one repo's, and the worktrees that can't be opened, as `closed`. One whose cards can't be read leaves the others as they are, and is in `unread` with why. */
+function cardsAcross(repos: OtherRepo[]): { cards: Card[]; closed: string[]; unread: UnreadRepo[] } {
   const cards: Card[] = [];
+  const closed: string[] = [];
   const unread: UnreadRepo[] = [];
   for (const { name, folder } of repos) {
     try {
-      cards.push(...cardsIn(folder).cards.map((card) => ({ ...card, repo: name })));
+      const its = cardsIn(folder);
+      cards.push(...its.cards.map((card) => ({ ...card, repo: name })));
+      closed.push(...its.closed);
     } catch (error) {
       unread.push({ name, why: whyOf(error) }); // Any error, as one from git, which isn't a HiveError.
     }
   }
-  return { cards: cards.sort(byNeed), unread };
+  return { cards: cards.sort(byNeed), closed, unread };
 }
 
 /** Whether a watch runs for each of `repos`, and as which process, and that it isn't known for those in `closed`, which git can't open, all by name. One that can't be read leaves the others as they are. */
@@ -433,13 +437,15 @@ function byNeed(a: Card, b: Card): number {
 
 /** All that cardsOf gives of the repo that `checkout` is of, where `folders` are those that cardsOf looks in. */
 function cardsIn(checkout: string, folders: string[] = []) {
-  const others: string[] = []; // Those that can't be opened, or have lost their .git. A space may still link to one.
-  const { repo, worktrees } = worktreesOf(checkout, ({ folder }) => others.push(folder), (folder) => others.push(folder));
+  const closed: string[] = []; // Those that can't be opened.
+  const gone: string[] = []; // Those that have lost their .git.
+  const { repo, worktrees } = worktreesOf(checkout, ({ folder }) => closed.push(folder), (folder) => gone.push(folder));
   const log = stepsLogged(repo);
   const watch = readWatch(repo);
   const cards = worktrees.flatMap((worktree) => look(repo, worktree, log, watch.running) ?? []);
-  const { labels, all, names } = spaceLabels([repo, ...worktrees.map(({ folder }) => folder), ...others], folders);
-  return { repo, label: unlessGone(() => spaceLabel(checkout)), labels, allLabels: all, namesIn: names, cards: cards.sort(byNeed), watch };
+  // A space may still link to one that is closed or gone.
+  const { labels, all, names } = spaceLabels([repo, ...worktrees.map(({ folder }) => folder), ...closed, ...gone], folders);
+  return { repo, label: unlessGone(() => spaceLabel(checkout)), labels, allLabels: all, namesIn: names, cards: cards.sort(byNeed), closed, watch };
 }
 
 /** How long the dispatcher has to say which runs go on, in milliseconds, since the cards wait for that too. */
