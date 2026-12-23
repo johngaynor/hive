@@ -1016,6 +1016,17 @@ const SPELLED_OUT = "Write each option of git out, with no variable, substitutio
 const NO_OUTPUT = "git writes its output to no file here: leave out `--output`, and read what git prints";
 const ORDER_IN_WORKTREE = "git reads a file for the order of a diff only in the card's folder: give `-O` a relative path inside it, as in `git diff -Oorder.txt`, with no `cd` before it in the command";
 const WRITTEN_OUT = "Write each word out where git could take it as an option: a path with a folder or a name first, as in `./*.ts` or `src/*.ts`, a commit by its name or hash, and an option by its full name, with no variable or substitution in its place";
+const HASHED = "git hash-object reads only a file in the card's folder here: name each one as it is, as in `git hash-object src/a.ts`, with no variable, substitution, wildcard or braces in it, in quotes too, and no `cd` before it in the command, or give its text on stdin, as in `git hash-object --stdin <<'EOF'`. Put the value of an option right after it, in quotes, as in `git hash-object --path=\"$FILE\" src/a.ts`";
+/** What to do in place of FILE_IN_WORKTREE, and of SPELLED_OUT and WRITTEN_OUT, for the commands that wouldn't take what those advise. */
+const ADVICE: Record<string, { file?: string; word?: string }> = {
+  "ls-files": {
+    file: "git ls-files reads only a file in the card's folder here: name one inside it, as in `git ls-files -o -X patterns.txt`, with no variable, substitution, wildcard or braces in its name, in quotes too, and no `cd` before it in the command, or give each pattern by itself, as in `git ls-files -o -x'*.log'`",
+  },
+  config: {
+    word: "Write each option of git config out, and start each other word with a plain letter, in quotes where it has a variable, a substitution or a wildcard, as in `git config --get user.\"$KEY\"`, since the shell could make an option of it. Put the value of an option right after it, as in `--default=\"$VALUE\"`. A list, such as `\"$@\"`, isn't taken in quotes either",
+  },
+  "hash-object": { file: HASHED, word: HASHED },
+};
 const PLAIN_GIT = "Run git in the card's own folder, as plain `git <command>`, with no `-C`, `-c`, `--git-dir`, `--work-tree`, `--config-env` or `--exec-path`, and no variable set before it";
 
 /** The real path of a file, following each link along it, as far as the path is there, and the rest of it as it is written. Null for a path through a link that leads nowhere, which could lead anywhere once its target is made. */
@@ -1108,28 +1119,29 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, fed
     value !== undefined && (value.text !== "-" || DASH_IS_A_FILE.has(sub.text)) && (moved || outside(value, place, cwd) || (sub.text === "ls-files" && outside(value, place, place.folder)));
   /** Whether the shell could change this part of a word, which is an option's name. */
   const changes = (word: Word, part: string) => word.expands && /[*?[$`]/.test(part);
+  const { file: badFile = FILE_IN_WORKTREE, word: badWord } = ADVICE[sub.text] ?? {};
   let i = 0;
-  let dashed = false; // Whether a `--` came before, after which a word that starts with a `-` can be a path.
+  let dashed = false; // Whether a `--` or an `--end-of-options` came before, after which any word can be a path, another `--` too.
   for (; i < args.length; i++) {
     const { text, expands, splits, braces } = args[i]!;
     if (text === "--" && reads.ends) break;
-    if (reads.paths !== undefined && splits) return `${SPELLED_OUT}.`;
+    if (reads.paths !== undefined && splits) return `${badWord ?? SPELLED_OUT}.`;
     // A word that the shell could make into an option, as a glob that a file named `-F…` matches.
-    if (reads.paths !== undefined && expands && /^[$`]/.test(text)) return `${SPELLED_OUT}.`;
-    if (expands && /^[*?[{$`<>]/.test(text)) return `${WRITTEN_OUT}.`;
+    if (reads.paths !== undefined && expands && /^[$`]/.test(text)) return `${badWord ?? SPELLED_OUT}.`;
+    if (expands && /^[*?[{$`<>]/.test(text)) return `${badWord ?? WRITTEN_OUT}.`;
     // An option whose name the shell makes up, which could be `--output`, as `--out{put,}=x` is.
     if (WRITES.includes(sub.text) && expands && /^-(-[^=]*)?[*?[{$`]/.test(text)) return `${WRITTEN_OUT}.`;
     // Each path of `hash-object`, which reads it whatever it is.
-    if (sub.text === "hash-object" && text !== "--" && (dashed || text === "-" || !text.startsWith("-")) && barred(args[i])) return `${FILE_IN_WORKTREE}.`;
-    if (text === "--") dashed = true;
+    if (sub.text === "hash-object" && (dashed || text === "-" || !text.startsWith("-")) && barred(args[i])) return `${badFile}.`;
+    if (text === "--" || text === "--end-of-options") dashed = true;
     if (text.startsWith("--") && text.length > 2) {
       const eq = text.indexOf("=");
       const name = eq < 0 ? text.slice(2) : text.slice(2, eq);
-      if (changes(args[i]!, name)) return `${SPELLED_OUT}.`;
+      if (changes(args[i]!, name)) return `${badWord ?? SPELLED_OUT}.`;
       if (reads.exact?.includes(name)) continue;
       if (reads.paths?.long.some((long) => long.startsWith(name))) {
         // The next word isn't skipped, since it is an option when this one is the value of the option before it.
-        if (barred(eq < 0 ? args[i + 1] : { ...args[i]!, text: text.slice(eq + 1) })) return `${FILE_IN_WORKTREE}.`;
+        if (barred(eq < 0 ? args[i + 1] : { ...args[i]!, text: text.slice(eq + 1) })) return `${badFile}.`;
         continue;
       }
       const option = reads.long.find(([long]) => long.startsWith(name));
@@ -1146,10 +1158,10 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, fed
       for (let j = 1; j < text.length; j++) {
         const letter = text[j]!;
         // Right after the `-` it could become any option, and later in the word only a short one.
-        if (changes(args[i]!, letter) && (j === 1 || reads.short !== "" || reads.paths?.short)) return `${SPELLED_OUT}.`;
+        if (changes(args[i]!, letter) && (j === 1 || reads.short !== "" || reads.paths?.short)) return `${badWord ?? SPELLED_OUT}.`;
         if (reads.paths?.short.includes(letter)) {
           const attached = j < text.length - 1;
-          if (barred(attached ? { ...args[i]!, text: text.slice(j + 1) } : args[i + 1])) return `${FILE_IN_WORKTREE}.`;
+          if (barred(attached ? { ...args[i]!, text: text.slice(j + 1) } : args[i + 1])) return `${badFile}.`;
           if (!attached && reads.ends) i++; // Without `ends`, this option could be the value of the one before it, and the next word an option.
           break;
         }

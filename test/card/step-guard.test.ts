@@ -1262,6 +1262,15 @@ const GUARDED: [command: string, says: string][] = [
   ["git hash-object -- ../outside.txt", "refused"],
   ["git hash-object outside-link", "refused"],
   ["git hash-object -- -link", "refused"],
+  ["git hash-object --end-of-options -link", "refused"],
+  // Only the first `--` ends the options, and one after it, or after `--end-of-options`, is a path.
+  ["git hash-object -w -- --", "refused"],
+  ["git hash-object --end-of-options --", "refused"],
+  ["cd .. && git hash-object -- --", "refused"],
+  // Braces in quotes, in the name of a file that is judged.
+  ["git hash-object 'src/{a,b}.ts'", "refused"],
+  ["git config -f 'x{a,b}' --list", "refused"],
+  ["git ls-files -o -X 'x{a,b}'", "refused"],
   ["cd .. && git hash-object outside.txt", "refused"],
   ["git hash-object --stdin-paths <<'EOF'\nREADME.md\nEOF", "refused"],
   ["git hash-object --stdin-p <<'EOF'\nREADME.md\nEOF", "refused"],
@@ -1302,6 +1311,7 @@ const GUARDED: [command: string, says: string][] = [
   ["git hash-object README.md", "nothing"],
   ["git hash-object -t blob README.md", "nothing"],
   ["git hash-object -- README.md", "nothing"],
+  ["git hash-object --end-of-options README.md", "nothing"],
   ["git hash-object --stdin <<'EOF'\nfoo\nEOF", "nothing"],
   // The quoted forms that a refusal advises.
   ['git blame -L"$A,$B" README.md', "nothing"],
@@ -1961,6 +1971,21 @@ const GUARDED: [command: string, says: string][] = [
   ["git diff HEAD@{1}..HEAD@{2}", "nothing"],
 ];
 
+/** Each row is a command that is refused, and one that its refusal advises in its place, which the guard takes. */
+const ADVISED: [command: string, instead: string][] = [
+  ["git ls-files -o -X ../outside.txt", "git ls-files -o -X patterns.txt"],
+  ["git ls-files -o --exclude-from=../outside.txt", "git ls-files -o -x'*.log'"],
+  ["git ls-files -o --exclude-per-directory=../outside.txt", "git ls-files -o -x'*.log'"],
+  ["git hash-object ../outside.txt", "git hash-object src/a.ts"],
+  ['git hash-object "$X"', "git hash-object src/a.ts"],
+  ["git hash-object $X", "git hash-object src/a.ts"],
+  ["git hash-object *.ts", "git hash-object src/a.ts"],
+  ["git hash-object 'src/{a,b}.ts'", "git hash-object src/a.ts"],
+  ["git hash-object --path=$X README.md", 'git hash-object --path="$FILE" src/a.ts'],
+  ['git config --get "$X"', 'git config --get user."$KEY"'],
+  ["git config --get *", 'git config --get user."$KEY"'],
+];
+
 /** Commands that run only in the card's own folder, with the git folders that the session began with. */
 const PLACED = ["git fetch origin", "gh pr view 1", "hive test", "hive test watch", "hive test --changed"];
 
@@ -1968,7 +1993,7 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   const { args, folder, checkout } = await cardSession(t);
   const outsideFile = path.join(path.dirname(folder), "outside.txt");
   writeFileSync(outsideFile, "A secret\n");
-  for (const name of ["outside-link", "-link", "-"]) symlinkSync(outsideFile, path.join(folder, name)); // Links in the folder to a file outside it, two of them with a name that could be taken for an option or for stdin.
+  for (const name of ["outside-link", "-link", "-", "--"]) symlinkSync(outsideFile, path.join(folder, name)); // Links in the folder to a file outside it, three of them with a name that could be taken for an option, for stdin or for the end of the options.
   // A few at a time, since each has its 30 seconds from when it starts: started all at once, the last ones would spend them waiting for the others.
   const said: [string, string][] = [];
   let next = 0;
@@ -1981,7 +2006,13 @@ test("only the safe forms of the commands that run outside the sandbox are taken
     }),
   );
   const wrong = said.flatMap(([command, says], at) => (says === GUARDED[at]![1] ? [] : [`${command!.slice(0, 100)} is ${says}`]));
-  assert.equal(wrong.join("\n"), "", "each command is taken or refused as its row says");
+  for (const [command, instead] of ADVISED) {
+    const why = await guardWhy(args, folder, { command });
+    // Neither a `-` for stdin as git grep takes it, nor a path that starts with `./`, is of use in any of these.
+    if (!why.includes(`\`${instead}\``) || /git grep|\.\//.test(why)) wrong.push(`${command} is refused with other advice: ${why}`);
+    if ((await guardSays(args, folder, { command: instead })) !== "nothing") wrong.push(`${instead} is advised, and refused`);
+  }
+  assert.equal(wrong.join("\n"), "", "each command is taken or refused as its row says, and a refusal advises what is taken");
   assert.match(await guardWhy(args, folder, { command: "env ksh -c 'ls > x'" }), /how ksh reads .* Run the command in bash/, "a refusal names the shell, and says what to use instead");
   const wrappedGh = await guardWhy(args, folder, { command: "timeout 5 gh pr merge 5" });
   assert.match(wrappedGh, /^Run this /, "gh behind a wrapper is refused as a command to run on its own");
@@ -2017,6 +2048,8 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   assert.match(await guardWhy(args, below, { command: "hive test" }), /^hive test runs only in the card's own folder, not in one below it, /);
   // git ls-files takes these paths from the top of the worktree, wherever it runs, so there they lead outside it.
   for (const option of ["-X ", "--exclude-per-directory="]) assert.equal(await guardSays(args, below, { command: `git ls-files --others ${option}../outside.txt` }), "refused", `${option} is judged from the top of the worktree too`);
+  symlinkSync(outsideFile, path.join(below, "link"));
+  assert.equal(await guardSays(args, below, { command: "git ls-files --others -X link" }), "refused", "and from the folder that it runs in");
   assert.equal(await guardSays(args, below, { command: "git hash-object ../README.md" }), "nothing", "a path of git hash-object is judged from the folder that it runs in");
   const dotGit = path.join(folder, ".git");
   const own = readFileSync(dotGit, "utf8");
