@@ -34,7 +34,7 @@ import { openDashboard } from "./dashboard.js";
 import { found, lineOf } from "./find.js";
 import { MONO, numberWidth } from "./issues.js";
 import { MOST_SMALL } from "./pieces.js";
-import { seen, sent, tellSent } from "./seen.js";
+import { seen, sent, tellSent, tellUnderWay } from "./seen.js";
 import { small, tag } from "./switch.js";
 import { age, goTo, tabFor } from "./tabs.js";
 import { NO_REPO } from "./watching.js";
@@ -99,7 +99,9 @@ export class AgentsSection {
     /** The presses of Stop, as stopOf in answers.js has them. */
     this.presses = new Map();
     if (checking()) return;
-    tellSent({}); // Herdr has just started, so no answer is on its way.
+    // Herdr has just started or switched to this layout, so nothing looks any more at what became of an answer.
+    tellSent({});
+    tellUnderWay({});
     cx.timer.every(AGE_MS, (cx) => {
       if (window()?.visible !== false) cx.notify();
     });

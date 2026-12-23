@@ -8,11 +8,11 @@
 import { rounded } from "./flow.js";
 import { SPACE, ownIssues } from "./groups.js";
 
-/** How wide and high a card is, how far apart the columns and the rows are, and how far a heading is above the first card under it, as in the design. */
+/** How wide a card is, how high it is at least, and with a row of bars, so that there is room under them, how far apart the columns are, and how far a heading is above the first card under it. Both heights are a whole number of PORT, so that the ports of all the cards are at the same heights. */
 const CARD_W = 112;
 const CARD_H = 48;
+const BARS_H = 64;
 const COLUMN = 160;
-const ROW = 64;
 const HEADING = 28;
 /** Where the graph starts, how far No relations is below it, and the room left under all of it. */
 const LEFT = 16;
@@ -66,8 +66,11 @@ export function subIssueCounts(issue) {
 
 /**
  * Where the cards go. `issues` are those of the space's own that the search finds, `all` the team's whole list, which
- * the blockers come from, `label` the space's, as ownIssues has it, and `width` how wide the graph can be before a row
- * of No relations wraps.
+ * the blockers come from, `label` the space's, as ownIssues has it, `width` how wide the graph can be before a row
+ * of No relations wraps, and `hasSteps` tells of an issue whether it has a card of the repo with steps.
+ *
+ * A card has a row of bars when its issue has sub-issues that count or `hasSteps`, and is then 64 high at least, and any
+ * other 48. The cards of No relations fill its rows from the left, and each is 16 under the one above it in its column.
  *
  * The graph has the space's own issues of `all`, and each other issue of `all` that blocks one of them, in the order of
  * `all`. A relation counts only between two of those, so a blocker that is closed or of another team isn't one. Walking
@@ -86,7 +89,7 @@ export function subIssueCounts(issue) {
  * line goes through, and the three of the `chevron` at its end, how far down the heading of No relations is, and how wide
  * and high the whole of it is.
  */
-export function graphOf(issues, all, label, width) {
+export function graphOf(issues, all, label, width, hasSteps = (_issue) => false) {
   const own = new Set(ownIssues(all, label).map(({ id }) => id));
   const listed = new Map(all.map((issue) => [issue.id, issue]));
   const blockersOf = (issue) => issue.blockers.map(({ id }) => listed.get(id)).filter(Boolean);
@@ -107,23 +110,29 @@ export function graphOf(issues, all, label, width) {
   /** The name of another space that an issue is of, or null for the space's own. */
   const spaceOf = ({ id, labels = [] }) => (own.has(id) ? null : (labels.find((name) => name.startsWith(SPACE))?.slice(SPACE.length) ?? null));
 
+  const leastHigh = (issue) => (subIssueKinds(issue).length > 0 || hasSteps(issue) ? BARS_H : CARD_H);
+
   const placed = graph.filter((issue) => shows(issue) && related.has(issue.id));
   const depths = [...new Set(placed.map(({ id }) => steps.get(id)))].sort((a, b) => a - b);
   const filled = depths.map(() => 0);
   const cards = placed.map((issue) => {
     const column = depths.indexOf(steps.get(issue.id));
     const row = filled[column]++;
-    return { issue, space: spaceOf(issue), column, row, left: 0, top: 0, width: CARD_W, height: CARD_H };
+    return { issue, space: spaceOf(issue), column, row, left: 0, top: 0, width: CARD_W, height: leastHigh(issue) };
   });
   const { lefts, links, lowest, right } = connectorsOf(cards, depths.length, relations);
   const columns = depths.map((depth, at) => ({ heading: headingOf(depth), left: lefts[at], top: TOP, width: CARD_W }));
 
   const freeTop = cards.length === 0 ? TOP : lowest + APART;
   const each = Math.max(1, Math.floor((width - 2 * LEFT + (COLUMN - CARD_W)) / COLUMN)); // How many fit in a row.
+  const nextTops = []; // Where the next card of each column of No relations goes.
   const free = graph.filter((issue) => shows(issue) && !related.has(issue.id)).map((issue, at) => {
     const column = at % each;
     const row = Math.floor(at / each);
-    return { issue, space: spaceOf(issue), column, row, left: LEFT + column * COLUMN, top: freeTop + HEADING + row * ROW, width: CARD_W, height: CARD_H };
+    const top = nextTops[column] ?? freeTop + HEADING;
+    const height = leastHigh(issue);
+    nextTops[column] = top + height + PORT;
+    return { issue, space: spaceOf(issue), column, row, left: LEFT + column * COLUMN, top, width: CARD_W, height };
   });
 
   return {
@@ -139,14 +148,14 @@ export function graphOf(issues, all, label, width) {
 
 /**
  * Places the `cards` of the graph's `count` columns, each of which has its column and row, and works out a connector for
- * each relation between two of them, by `relations`, the blockers of each issue by its id. It sets each card's left, top
- * and height, and gives the left of each column, the connectors, how far down the lowest card or line reaches, and
- * where the right of the columns' part ends.
+ * each relation between two of them, by `relations`, the blockers of each issue by its id. Each card comes with the height
+ * that it has at least. It sets each card's left, top and height, and gives the left of each column, the connectors, how
+ * far down the lowest card or line reaches, and where the right of the columns' part ends.
  *
  * All is worked out column by column, from the left:
  *
  * - The cards of a column are 16 apart, from the top. Ports are 16 apart down a card's edge, from 16 below its top, and
- *   a card is as tall as its ports need, and 48 at least.
+ *   a card is as tall as its ports need, and its least height at least.
  * - A relation leaves its blocker's right edge at a port of its own, those to cards higher up first, and those that go
  *   back in a loop last. It comes into the blocked card's left edge at a port of its own: at the height it comes in at,
  *   when that is a port that is free, so that it runs straight, and otherwise at the first that is free.
@@ -188,7 +197,7 @@ function connectorsOf(cards, count, relations) {
       const ins = links.filter(({ to }) => to === card);
       const ahead = ins.filter((link) => !back(link)).sort(byComing);
       const used = new Set();
-      const fits = Math.max(2, ins.length);
+      const fits = Math.max(card.height / PORT - 1, ins.length);
       const rest = [];
       for (const link of ahead) {
         const k = (coming(link) - top) / PORT;
@@ -213,7 +222,7 @@ function connectorsOf(cards, count, relations) {
         out.set(link, top + (at + 1) * PORT);
         lefts[column + 1].set(top + (at + 1) * PORT, link);
       });
-      card.height = Math.max(CARD_H, PORT * (Math.max(outs.length, ...used) + 1));
+      card.height = Math.max(card.height, PORT * (Math.max(outs.length, ...used) + 1));
       top += card.height + PORT;
     }
     const bottom = top - PORT;

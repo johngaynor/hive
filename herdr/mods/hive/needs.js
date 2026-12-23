@@ -1,17 +1,26 @@
 // The tile Needs you of the layout hive-v3, over Chat: how many cards are under
 // way, how many of them need you and why, and a row for each that does, with its
-// steps and how long it has stood so. A click on a row does nothing yet.
+// steps and how long it has stood so. A click on the row of a card that asks
+// something opens the dialog that ask-dialog.js draws, where you answer it. A click
+// on any other row does nothing yet.
 //
-// main.js reads the cards. This only draws them, and says why there are none in the
+// main.js reads the cards. This draws them, and says why there are none in the
 // words of the Agents section. A card whose answer or resume is on its way counts
 // as Working, as it does there.
+//
+// This also sends the answers that the dialog took, as sending.js says, since the
+// dialog can be closed by then. Why one wasn't sent is over the rows, until you
+// clear it or answer again. A tile made anew, as when Herdr restarts or you come
+// from Vibe, looks at what became of the answers and resumes still under way then.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
 import { AGE_MS, COLORS, noCardsNote, stepBars, stepsTip, unreadRepos } from "./agents.js";
 import { shownAs } from "./answers.js";
+import { openAsk } from "./ask-dialog.js";
 import { MONO } from "./issues.js";
-import { seen, sent } from "./seen.js";
+import { seen, sent, tellToSend, tellUnsent, toSend, unsent } from "./seen.js";
+import { Sending, letGo, placeOf, sharedFailures, unsentLine } from "./sending.js";
 import { frame } from "./tile.js";
 import { NO_REPO } from "./watching.js";
 
@@ -25,18 +34,39 @@ const STATUS = 54;
 const NAME = 110;
 /** What stands for a figure that isn't known. */
 export const UNKNOWN = "–";
+/** How often it looks for an answer to send. */
+const SEND_MS = 300;
 
 export class NeedsSection {
   constructor(cx) {
     if (checking()) return;
+    this.sending = new Sending(cx, sharedFailures);
+    forget();
+    this.sending.lookAgain();
     cx.timer.every(AGE_MS, (cx) => {
       if (window()?.visible !== false) cx.notify();
+    });
+    cx.timer.every(SEND_MS, (cx) => {
+      const answers = toSend();
+      if (answers.length === 0) return;
+      tellToSend([]);
+      for (const answer of answers) this.sending.go(answer, cx);
     });
   }
 
   draw(t) {
     return tile(t, seen());
   }
+}
+
+/** Drops what an earlier tile left, which Herdr may have kept over a restart: an answer that it never started to send, which would come late now, and why others weren't sent. */
+function forget() {
+  const left = toSend();
+  if (left.length > 0) {
+    tellToSend([]);
+    letGo(...left.map(({ card }) => card.asks.key));
+  }
+  if (Object.keys(unsent()).length > 0) tellUnsent({});
 }
 
 /** How long a card has stood as it does, `since` then, in one unit: 8m under an hour, 3h under a day, and else 2d. */
@@ -51,7 +81,7 @@ export function stoodFor(since, now = Date.now()) {
 export function samples(t) {
   const steps = ["plan", "build", "review", "pr"];
   const cards = [
-    { id: "LAB-123", title: "Export orders as CSV", name: "export-orders", status: "Asking", at: 0 },
+    { id: "LAB-123", title: "Export orders as CSV", name: "export-orders", status: "Asking", at: 0, asks: { key: "q1" } },
     { id: "LAB-124", title: "Import orders from a CSV", name: "import-orders", status: "Approve?", at: 0 },
     { id: "LAB-131", title: "Sort the orders by date", name: "sort-the-orders", status: "Stuck", at: 1 },
     { id: null, title: "cut-off", name: "a-card-whose-start-was-cut-off", status: "Stuck", steps: [], at: 0 },
@@ -60,13 +90,15 @@ export function samples(t) {
     { id: "LAB-132", title: "Count the orders", name: "count-the-orders", status: "Working", at: 0 },
   ].map((card) => ({ steps, folder: `/code/api-worktrees/${card.name}`, since: 0, ...card }));
   const repos = [{ name: "api", folder: "/code/api" }, { name: "docs", folder: "/code/docs" }];
+  const failures = { q1: { title: "Export orders as CSV", place: "/code/api", text: "Name the columns", why: "hive hasn't taken the answer. Its tab, hive: export-orders, says why." } };
   return [
-    { repo: "/code/api", cards },
-    { repo: "/code/api", cards, problem: "node ended with 1" },
-    { repo: "/code/api", cards: [] },
-    { repo: null, cards: [], noRepo: NO_REPO },
-    { repo: null, repos, cards: [], noRepo: NO_REPO, unread: [{ name: "docs", why: "fatal: detected dubious ownership in repository at '/code/docs'" }] },
-  ].map((at, i) => div().id(`needs-sample-${i}`).h(240).flex_none().child(tile(t, at)));
+    [{ repo: "/code/api", cards }],
+    [{ repo: "/code/api", cards }, failures],
+    [{ repo: "/code/api", cards, problem: "node ended with 1" }],
+    [{ repo: "/code/api", cards: [] }],
+    [{ repo: null, cards: [], noRepo: NO_REPO }],
+    [{ repo: null, repos, cards: [], noRepo: NO_REPO, unread: [{ name: "docs", why: "fatal: detected dubious ownership in repository at '/code/docs'" }] }],
+  ].map(([at, failures = {}], i) => div().id(`needs-sample-${i}`).h(240).flex_none().child(tile(t, at, failures)));
 }
 
 /** A count of cards as it shows. When not all of the cards could be read, `known` is false. A 0 could then hide a card, so a dash stands for it. */
@@ -86,8 +118,9 @@ export function needsOf(at, answers) {
   return { cards, rows, known, figure: figureOf(rows.length, known), color: rows.length > 0 ? "blocked" : "muted" };
 }
 
-/** `at` is what the panel last read, as seen.js has it. */
-function tile(t, at) {
+/** `at` is what the panel last read, as seen.js has it, and `failures` the answers that hive didn't get, as `unsent` there has them. Those that were sent from another place aren't shown. */
+function tile(t, at, failures = unsent()) {
+  const lost = Object.entries(failures).filter(([, { place }]) => place === placeOf(at));
   const needs = needsOf(at, sent());
   const { rows, known } = needs;
   const note = noCardsNote(at);
@@ -100,6 +133,7 @@ function tile(t, at) {
     .child(v_flex().id("needs-rows").flex_1().min_h(0).pr(8).overflow_y_scrollbar()
       .when(note !== null, (el) => el.child(line(at.problem ? t.ansi1 : t.muted, note)))
       .children(unread.map((why) => line(t.ansi1, why)))
+      .children(lost.map(([key, failure]) => notSent(t, key, failure)))
       .when(none, (el) => el.child(line(t.muted, "Nothing needs you.")))
       .children(rows.map((card) => row(t, card, width))));
 }
@@ -107,6 +141,19 @@ function tile(t, at) {
 /** A line in place of the rows, or above them. */
 function line(color, text) {
   return div().flex_none().py(4).text_color(color).child(text);
+}
+
+/** An answer that hive didn't get, and what it said, so that you can use it again, or a resume, which has no text. */
+function notSent(t, key, failure) {
+  return h_flex().id(`needs-unsent-${key}`).flex_none().w_full().py(4).gap(8).items_start()
+    .child(v_flex().flex_1().min_w(0)
+      .child(div().text_color(t.ansi1).child(unsentLine(failure)))
+      .when(failure.text !== null, (el) => el.child(div().text_color(t.muted).child(`You answered: ${failure.text}`))))
+    .child(div().id(`needs-unsent-clear-${key}`).flex_none().px(5).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground))
+      .tooltip("Clear this").on_click((_event, cx) => {
+        sharedFailures.delete(key);
+        cx.notify();
+      }).child("×"));
 }
 
 /**
@@ -149,9 +196,11 @@ function textWidth(text) {
   return Math.ceil(12 * shares.reduce((sum, share) => sum + share, 0)) + 2;
 }
 
-function row(t, { id, name, title, folder, status, since, steps, at }, width) {
+function row(t, card, width) {
+  const { id, name, title, folder, status, since, steps, at, asks } = card;
   const color = t[COLORS[status]];
   return h_flex().id(`needs-card-${folder}`).flex_none().w_full().h(26).gap(8).items_center().border_t(1).border_color(t.border)
+    .when(Boolean(asks), (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click(() => openAsk(card)))
     .child(div().id(`needs-light-${folder}`).flex_none().size(7).rounded_full().bg(color))
     .child(div().flex_none().w(STATUS).truncate().text_size(11).font_semibold().text_color(color).child(status))
     .child(div().id(`needs-name-${folder}`).flex_none().w(width).truncate().text_color(t.dim).tooltip(id ?? name).child(id ?? name))
