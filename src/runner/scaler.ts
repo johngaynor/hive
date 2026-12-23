@@ -13,7 +13,7 @@
 
 import { LEVELS, NEVER_SET, levelAt, readLevels } from "./level.ts";
 import type { Level } from "./level.ts";
-import { SwitchedOn, forgetGone, giveBack, keptNames, mayBeRented, mayBeRenting, mayHaveRented, rentUpTo, rentedInstances, rentedNamesOf, workerOn } from "./instances.ts";
+import { StillKept, SwitchedOn, forgetGone, giveBack, keptByName, mayBeRented, mayBeRenting, mayHaveRented, rentUpTo, rentedInstances, rentedNamesOf, workerOn } from "./instances.ts";
 import type { Instance } from "./instances.ts";
 import { bare } from "./reach.ts";
 import type { RentingState } from "./reach.ts";
@@ -205,8 +205,10 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
   /** When a worker was last connected on each machine, by its name as bare() has it. It is noted each second, also while AWS can't say which machines there are. */
   const seen = new Map<string, number>();
   const leaving = new Map<string, Promise<void>>();
-  /** Since when hive has kept something for each name with neither a machine nor a worker by it, as the looks that AWS answered found. */
-  const missing = new Map<string, number>();
+  /** What hive keeps for each name with neither a machine nor a worker by it, as keptByName has it, and since when it has been so at each look. */
+  const missing = new Map<string, { kept: string; since: number }>();
+  /** The names of machines that have gone for which taking away what hive keeps failed, so that it is tried again without waiting for CONNECTS. */
+  const stuck = new Set<string>();
   /** What failed last, by what was tried, with when it may be tried again. */
   const failed = new Map<string, { why: string; until: number }>();
   /** The names whose machine couldn't be launched, or for which that can't be told, or whose machine is no longer there, while the level holds its machines, with when each may be rented again. `refused` is null for one that is no longer there. Otherwise it has why the machine couldn't be launched, or why that can't be told, and the same as `reason` without what differs from one launch to the next, such as the name. */
@@ -277,20 +279,32 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     ].map((one) => ({ ...one, isLeaving: leaving.has(one.name) }));
   };
 
-  /** Takes away what hive keeps for the names of machines that have gone: at once for those that were `dropped` from the dispatcher's list, and for any other once it was missing for CONNECTS. Nothing goes while another hive rents, or when one `wasRenting` as AWS was asked, since it gives a machine its price before the launch. A later look takes it away then. */
+  /** Takes away what hive keeps for the names of machines that have gone: at once for those that were `dropped` from the dispatcher's list, and for any other once it was missing for CONNECTS with the same kept for it, since a price that was just set is for a machine that is still to be launched. What couldn't be taken away is tried again after AGAIN. Nothing goes while another hive rents, or when one `wasRenting` as AWS was asked, since it gives a machine its price before the launch. A later look takes it away then. */
   const forgetMissing = (instances: Instance[], { workers }: Facts, dropped: string[], wasRenting: boolean) => {
     const now = Date.now();
     const isThere = (name: string) => instances.some((one) => one.name === name) || workers.some((one) => isOf(one.name, name)) || launched.has(name) || leaving.has(name);
-    const gone = keptNames().filter((name) => !isThere(name));
-    for (const name of [...missing.keys()]) if (!gone.includes(name)) missing.delete(name);
-    for (const name of gone) if (!missing.has(name)) missing.set(name, now);
-    const due = gone.filter((name) => dropped.includes(name) || now - Math.max(missing.get(name)!, began, seen.get(bare(name)) ?? 0) >= CONNECTS);
-    if (due.length === 0 || wasRenting || isPaused("forget")) return;
+    const keptNow = keptByName();
+    for (const name of [...missing.keys()]) if (!keptNow.has(name) || isThere(name)) missing.delete(name);
+    for (const [name, kept] of keptNow) if (!isThere(name) && missing.get(name)?.kept !== kept) missing.set(name, { kept, since: now });
+    for (const name of [...stuck]) if (isThere(name)) isDone(name);
+    const old = [...missing].filter(([name, { since }]) => now - Math.max(since, began, seen.get(bare(name)) ?? 0) >= CONNECTS).map(([name]) => name);
+    const due = [...new Set([...stuck, ...dropped.filter((name) => !isThere(name)), ...old])].filter((name) => !isPaused(`forget ${name}`)); // The first two count also when the file that has the name can't be read.
+    if (due.length === 0 || wasRenting) return;
+    const onDone = (name: string, error: unknown) => {
+      if (error === null) return isDone(name);
+      stuck.add(name);
+      fails(`forget ${name}`, error);
+    };
     try {
-      if (forgetGone(due)) failed.delete("forget");
+      forgetGone(due, onDone);
     } catch (error) {
-      fails("forget", error);
+      for (const name of due) onDone(name, error);
     }
+  };
+  /** Notes that nothing is to be taken away for the name any more. */
+  const isDone = (name: string) => {
+    stuck.delete(name);
+    failed.delete(`forget ${name}`);
   };
 
   const startGivingBack = (name: string, isSilent: boolean) => {
@@ -304,7 +318,13 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
         if (isSilent) says(`No worker on ${name} was connected for ${CONNECTS / 60_000} minutes, so its machine was terminated.`);
       } catch (error) {
         if (error instanceof SwitchedOn) says(error.message); // The next look goes by how the machine stands then.
-        else fails(what, error);
+        else {
+          if (error instanceof StillKept) {
+            stuck.add(name);
+            failed.set(`forget ${name}`, { why: error.why, until: Date.now() + AGAIN }); // It is said with the rest of the error.
+          }
+          fails(what, error);
+        }
       } finally {
         leaving.delete(name);
       }
@@ -325,6 +345,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       failed.delete("rent");
       [rented, isListed] = [[], true];
       missing.clear(); // Or a price that is set later would go by when the last machine of its name went.
+      for (const name of [...stuck]) isDone(name);
       return;
     }
     if (isPaused("list")) return;
@@ -335,6 +356,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       failed.delete("list");
     } catch (error) {
       isListed = false;
+      missing.clear(); // Whether a machine by one of the names was there meanwhile can't be told.
       return fails("list", error);
     }
     const now = facts();

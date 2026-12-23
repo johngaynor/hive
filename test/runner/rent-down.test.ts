@@ -646,6 +646,8 @@ const BREAKS: [what: string, file: string, isHeld: boolean, refuses: boolean, ho
   ["given back, and held can't be written", "held.new", true, false, (file) => `rent-1 is still held, since ${isFolder(file)}`],
   ["given back, and the tiers can't be read", "tiers", false, false, (file) => `The tiers of the machines can't be read from ${file}: EISDIR: illegal operation on a directory, read`],
   ["given back, and the tiers can't be written", "tiers.new", false, false, (file) => `The tiers of the machines can't be saved to ${file.replace(/\.new$/, "")}: EISDIR: illegal operation on a directory, open '${file}'`],
+  ["given back, and the prices can't be read", "prices", false, false, (file) => `The prices of the rented machines can't be read from ${file}: EISDIR: illegal operation on a directory, read`],
+  ["given back, and the prices can't be written", "prices.new", false, false, (file) => `The prices of the rented machines can't be saved to ${file.replace(/\.new$/, "")}: EISDIR: illegal operation on a directory, open '${file}'`],
   ["kept, and off can't be read", "off", false, true, () => CANT_SWITCH("read")],
   ["kept, and off can't be written", "off.new", false, true, (file) => CANT_SWITCH(`open '${file}'`)],
 ];
@@ -672,6 +674,6 @@ for (const [what, file, isHeld, refuses, how] of BREAKS) {
     assert.ok(failure instanceof HiveError, String(failure));
     assert.equal(failure.message, refuses ? `${REFUSED}rent-1 wasn't given back. ${how(folder)}` : `rent-1 was given back. ${MAY_BE_THERE} ${how(folder)}`);
     assert.deepEqual([said, terminated(calls())], [refuses ? [] : [GAVE], ["i-01"]]);
-    assert.deepEqual(namesNow("prices"), ["0.16 ubuntu@rent-1"], "its price stays, so that the dispatcher tries again");
+    if (file !== "prices") assert.deepEqual(namesNow("prices"), ["0.16 ubuntu@rent-1"], "its price stays, so that the dispatcher tries again");
   });
 }

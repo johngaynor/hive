@@ -1263,6 +1263,65 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       assert.deepEqual(keptFor("ubuntu@rent-1"), []);
     },
   ],
+  ...([
+    ["the dispatcher gave back", async ({ cloud, here, look }, machine) => {
+      assert.deepEqual(await look(3 * MINUTE), ["rent-1"]);
+      await until("it is terminated", () => cloud.terminated().length > 0);
+      await machine.leave();
+      await until("it says why", () => here.said().includes("rent-1 was given back. What hive kept for its name may still be there."));
+      await look(5 * MINUTE); // It is tried again, and fails again.
+    }],
+    ["is listed no more", async ({ cloud, look }, machine) => {
+      cloud.takesBack("rent-1");
+      await machine.vanish();
+      await look();
+    }],
+  ] as [string, (scene: Scene, machine: Working) => Promise<void>][]).map(([what, goes]): (typeof SCENES)[number] => [
+    `what is kept for a machine that ${what} and that can't be taken away is tried again every 5 minutes, and why is said once`,
+    "low",
+    async (scene) => {
+      const { cloud, here, look, works } = scene;
+      cloud.add("rent-1");
+      writeFileSync(dispatcherFile("prices"), "6 ubuntu@rent-1\n");
+      const machine = await works("ubuntu@rent-1");
+      mkdirSync(dispatcherFile("held"));
+      await goes(scene, machine);
+      assert.equal(here.said().split("Whether rent-1 is held can't be told").length - 1, 1, here.said());
+      rmSync(dispatcherFile("held"), { recursive: true });
+      await look(5 * MINUTE - SECOND);
+      assert.ok(keptFor("ubuntu@rent-1").includes("prices"), "it isn't 5 minutes yet");
+      await look();
+      assert.deepEqual(keptFor("ubuntu@rent-1"), []);
+    },
+  ]),
+  ...([
+    ["a price is set for its name", async ({ look }) => {
+      appendFileSync(dispatcherFile("prices"), "6 ubuntu@rent-1\n");
+      await look();
+    }],
+    ["AWS couldn't be reached", async ({ cloud, look }) => {
+      cloud.fails("Unable to locate credentials");
+      await look();
+      cloud.fails(null);
+      await look(5 * MINUTE);
+    }],
+  ] as [string, (scene: Scene) => Promise<void>][]).map(([what, happens]): (typeof SCENES)[number] => [
+    `the 10 minutes for which what is kept for a machine that has gone stays count anew once ${what}`,
+    "low",
+    async (scene) => {
+      const { look } = scene;
+      appendFileSync(dispatcherFile("off"), "ubuntu@rent-1\n");
+      await look();
+      await look(9 * MINUTE);
+      await happens(scene);
+      const kept = keptFor("ubuntu@rent-1");
+      assert.ok(kept.includes("off"), "it stays at that look");
+      await look(10 * MINUTE - SECOND);
+      assert.deepEqual(keptFor("ubuntu@rent-1"), kept, "it isn't 10 minutes yet");
+      await look();
+      assert.deepEqual(keptFor("ubuntu@rent-1"), []);
+    },
+  ]),
   [
     "at off, the last machine with a price is given back, also as rent-48213, and is listed no more once its price is gone, without asking AWS again",
     "off",

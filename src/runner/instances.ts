@@ -11,7 +11,7 @@ import { hiveFolder } from "../files.ts";
 import { isHeld, lock } from "../lock.ts";
 import { AwsError, LIMIT, UnreadableAnswer, aws } from "./aws.ts";
 import { asArgument, freeForNew, heldNames, isOffIn, keepHeld, offNames, switchMachine } from "./off.ts";
-import { connectedFirst, isThere, isThisComputer, momentOf, othersIn, pricedNames, pricesText, removePrice, setPrice, table } from "./prices.ts";
+import { connectedFirst, isThere, isThisComputer, momentOf, othersIn, pricedIn, pricedNames, pricesText, removePrice, setPrice, table } from "./prices.ts";
 import { DISPATCHING, OWN, dispatcherFile, dispatcherHere, isName, isOwnName } from "./reach.ts";
 import { whenFree } from "./runs.ts";
 import { standsHere } from "./stands.ts";
@@ -108,6 +108,15 @@ const STOPPED = "hive was stopped.";
 /** That someone switched the machine on while it was being given back, so it stays. */
 export class SwitchedOn extends HiveError {}
 
+/** That a machine was given back, but what hive kept for its name couldn't be taken away, and `why`. */
+export class StillKept extends HiveError {
+  why: string;
+  constructor(name: string, why: string) {
+    super(`${name} was given back. What hive kept for its name may still be there. ${why}`);
+    this.why = why;
+  }
+}
+
 /** Gives the machine called `name` back, whose instances have those IDs. It has more than one when two were launched with one name. */
 async function giveOneBack(name: string, ids: string[], how: GivingBack): Promise<void> {
   let wasOff = false;
@@ -133,7 +142,7 @@ async function giveOneBack(name: string, ids: string[], how: GivingBack): Promis
     wrong = error.message;
   }
   how.say(`Gave ${name} back.`);
-  if (wrong !== null) throw new HiveError(`${name} was given back. What hive kept for its name may still be there. ${wrong}`);
+  if (wrong !== null) throw new StillKept(name, wrong);
 }
 
 /**
@@ -149,16 +158,23 @@ function forget(name: string): void {
   if (!isThisComputer(name)) removePrice(name);
 }
 
-/** Takes away what hive keeps for the names of those rented machines, as forget does, and gives back whether it did: while another hive rents machines, it takes nothing away, since that one may be renting one of those names. It throws as forget and takeRenting do. */
-export function forgetGone(names: string[]): boolean {
+/** Takes away what hive keeps for the names of those rented machines, as forget does, and tells `onDone` of each, with what went wrong or null. While another hive rents machines, it takes nothing away and tells of none, since that one may be renting one of those names. It throws as takeRenting does. */
+export function forgetGone(names: string[], onDone: (name: string, error: unknown) => void): void {
   const free = takeRenting();
-  if (free === null) return false;
+  if (free === null) return;
   try {
-    for (const name of names) forget(name);
+    for (const name of names) {
+      let wrong: unknown = null;
+      try {
+        forget(name);
+      } catch (error) {
+        wrong = error;
+      }
+      onDone(name, wrong);
+    }
   } finally {
     free();
   }
-  return true;
 }
 
 /** Whether another hive rents machines now. When that can't be told, one may. */
@@ -170,16 +186,26 @@ export function mayBeRenting(): boolean {
   }
 }
 
-/** The names of the form that rented machines have for which hive keeps something: a tier, a price, or that it is switched off or held. A file that can't be read gives none. */
-export function keptNames(): string[] {
-  const files: (() => string[])[] = [offNames, heldNames, () => tierLines(tiersText()).map(({ name }) => name), () => pricedNames(pricesText())];
-  return rentedNamesOf(files.flatMap((names) => {
+/** What hive keeps for each name of the form that rented machines have, as a text that is another one once any of it changes: a tier, a price, and that it is switched off or held. A name for which it keeps nothing isn't there. A file that can't be read gives none. */
+export function keptByName(): Map<string, string> {
+  const files: (() => [name: string, what: string][])[] = [
+    () => offNames().map((name) => [name, "off"]),
+    () => heldNames().map((name) => [name, "held"]),
+    () => tierLines(tiersText()).map(({ name, tier }) => [name, `tier ${tier}`]),
+    () => pricedIn(pricesText()).map(({ name, price }) => [name, `$${price}`]),
+  ];
+  const kept = new Map<string, string>();
+  for (const linesOf of files) {
     try {
-      return names();
+      for (const [worker, what] of linesOf()) {
+        const name = rentedNameOf(worker);
+        if (name !== null) kept.set(name, `${kept.get(name) ?? ""}${what}\n`);
+      }
     } catch {
-      return [];
+      // It gives none.
     }
-  }));
+  }
+  return kept;
 }
 
 /** Whether what went wrong is for the person who runs hive: a HiveError, or a file or a command that the system refused. Anything else is a bug. */

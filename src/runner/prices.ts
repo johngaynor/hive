@@ -70,10 +70,11 @@ export function pricesIn(text: string, here = hereNow()): (worker: string) => nu
   return (worker) => priceOf(lines, worker);
 }
 
-/** The names of the machines that have a price by the text of the file, as it has them. */
-export function pricedNames(text: string): string[] {
-  return priceLines(text, hereNow()).map(({ name }) => name);
-}
+/** The machines that have a price by the text of the file, each with its price and its name as the file has it. */
+export const pricedIn = (text: string) => priceLines(text, hereNow());
+
+/** The names of those machines. */
+export const pricedNames = (text: string) => pricedIn(text).map(({ name }) => name);
 
 /** Those that are connected first, so that a name that two have stands for one that is there. */
 export function connectedFirst(others: Listed[]): Listed[] {
