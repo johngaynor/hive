@@ -57,6 +57,17 @@ export function tellUnsent(failures) {
   setShared(UNSENT, failures);
 }
 
+const PICKED_LEVEL = "hive-v3-picked-level";
+
+/** The level that was picked in the menu of level-menu.js, for the tile Test balance to set, or null once it has taken it. */
+export function pickedLevel() {
+  return shared(PICKED_LEVEL) ?? null;
+}
+
+export function tellPickedLevel(level) {
+  setShared(PICKED_LEVEL, level);
+}
+
 const PRESSES ="hive-watch-presses";
 
 /**

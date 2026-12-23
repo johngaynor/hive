@@ -56,7 +56,8 @@
 // `settings`, the tiles Linear, Bottom bar, Claude and Notifications, which settings.js draws,
 // and under them `settings-factory`, the tile Factory, which factory-tile.js draws from what the tile Space read.
 // The part `space-menu` is in no layout: Herdr shows it as a dialog too, the menu of
-// the space selector of the head row, which space-menu.js draws.
+// the space selector of the head row, which space-menu.js draws. So is `level-menu`, the
+// menu of the Scaler dropdown in the tile Test balance, which level-menu.js draws.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
@@ -76,6 +77,7 @@ import { FleetTile } from "./fleet-tile.js";
 import { FlowTile } from "./flow-tile.js";
 import { RENTED_MS, RentedReads, tellRentedTotals } from "./head-rented.js";
 import { IssuesSection } from "./issues-section.js";
+import { LevelMenu } from "./level-menu.js";
 import { LimitsSection } from "./limits.js";
 import { MacTile } from "./mac-tile.js";
 import { NeedsSection } from "./needs.js";
@@ -139,6 +141,7 @@ const SECTIONS = {
   autoscaler: (cx) => new AutoscalerTile(cx),
   "scaling-trends": (cx) => new ScalingTile(cx),
   "space-menu": () => new SpaceMenu(),
+  "level-menu": () => new LevelMenu(),
 };
 
 /** The folders for cards.ts: those of the space's terminals, the nearest first, and then always the space's own, or "" when it has none, since cards.ts takes the last one for that. So the space's own can be there twice. */
