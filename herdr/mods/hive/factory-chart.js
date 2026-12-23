@@ -1,29 +1,18 @@
 // A factory as a flowchart, from its graph alone, where flow.js says each part goes:
 // a head line with the factory as hive calls it, and under it the chart, or what is
-// wrong with the factory when it can't be used. The Factories tab of Vibe, which
-// factories.js draws, and the tile Factory of V3's view Settings, which
-// factory-tile.js draws, have it.
-//
-// The tab gives it the running cards too. Each whose run goes through the factory is
-// on the box of its step, by its name, in the colour that the Agents rows give its
-// status: the first 2 of a step, and then how many more there are. A click on one
-// does what one on its row in the Agents list does.
+// wrong with the factory when it can't be used. The tile Factory of V3's view
+// Settings, which factory-tile.js draws, has it.
 import { PathBuilder, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { COLORS, openCard } from "./agents.js";
-import { shownAs } from "./answers.js";
-import { cardsOnSteps, layoutOf } from "./flow.js";
-import { sent } from "./seen.js";
+import { layoutOf } from "./flow.js";
 
 const MONO = "JetBrains Mono";
 const CLICK = "Click a factory to draw it";
-/** How many cards a step shows before it says how many more there are. */
-const CARDS_SHOWN = 2;
 /** A step with gates has one. */
 const DIAMOND = PathBuilder.fill().move_to("50%", "0%").line_to("100%", "50%").line_to("50%", "100%").line_to("0%", "50%").close().build();
 
 /** A step of a graph for the samples of what draws a chart, with what `more` changes. */
-export const step = (name, more = {}) => ({ name, agent: "foreman", main: true, model: "opus", web: false, may: "change", card: "", gates: [], ...more });
+const step = (name, more = {}) => ({ name, agent: "foreman", main: true, model: "opus", web: false, may: "change", card: "", gates: [], ...more });
 /** As graphOf gives hive's default. */
 export const DEFAULT = {
   name: "Default",
@@ -58,8 +47,8 @@ export const LOOPS = {
   edges: [{ from: "draft", to: "draft", label: "Flow/slow", when: "It isn't done." }, { from: "draft", to: "edit", label: "Flow/fast" }, { from: "edit", to: "end", when: "It reads well." }, { from: "edit", to: "draft", when: "It needs more." }],
 };
 
-/** The parts of the chart of `factory`, one under the other: its head line, and then its flowchart in a box that `fit` has scroll, or what is wrong with it when it can't be used. With no factory, as null, it is only that none is drawn. `cards` are the running cards to put on their steps, as cards.ts gives them, if any. */
-export function chartParts(t, id, factory, fit, cards = []) {
+/** The parts of the chart of `factory`, one under the other: its head line, and then its flowchart in a box that `fit` has scroll, or what is wrong with it when it can't be used. With no factory, as null, it is only that none is drawn. */
+export function chartParts(t, id, factory, fit) {
   if (factory === null) return [div().id(`${id}-none`).text_color(t.dim).child(CLICK)];
   const title = div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child(factory.called);
   if (factory.problems !== undefined) {
@@ -68,8 +57,7 @@ export function chartParts(t, id, factory, fit, cards = []) {
       .children(factory.problems.map((problem) => div().child(`- ${problem}`)))];
   }
   const graph = { steps: [], starts: [], edges: [], ...factory.graph };
-  const on = cardsOnSteps(cards, factory.folder, graph.steps.map(({ name }) => name));
-  const layout = layoutOf(graph, { cards: Object.keys(on).length > 0 });
+  const layout = layoutOf(graph);
   const { width, height } = layout;
   const x = (at) => `${(100 * at) / width}%`;
   const y = (at) => `${(100 * at) / height}%`;
@@ -82,7 +70,7 @@ export function chartParts(t, id, factory, fit, cards = []) {
       .children(layout.edges.flatMap((edge) => [over(line(edge), color(edge.kind)), over(head(edge), color(edge.kind))]))
       .child(mark(t, `${id}-start`, layout.start, "start", true))
       .child(mark(t, `${id}-end`, layout.end, "end", false))
-      .children(layout.boxes.map((place, i) => stepBox(t, `${id}-step-${i}`, place, graph.steps[i], layout.chips?.[place.name] ?? [], on[place.name] ?? [])))
+      .children(layout.boxes.map((place, i) => stepBox(t, `${id}-step-${i}`, place, graph.steps[i], layout.chips?.[place.name] ?? [])))
       .children(layout.edges.flatMap((edge, i) => words(t, `${id}-edge-${i}`, edge))))];
 }
 
@@ -94,8 +82,8 @@ function mark(t, id, { x, y, w, h }, name, filled) {
     .child(h_flex().absolute().left(x - 10).top(y + h + 2).w(w + 20).justify_center().text_color(t.dim).child(name));
 }
 
-/** A step: its name, a diamond when it has gates, its agent and whose session, its model, its badges, its edges back when they are chips, and the cards on it. */
-function stepBox(t, id, { x, y, w, h }, { name, agent, main, sharedWithin, model, web, may, card, gates }, chips, cards) {
+/** A step: its name, a diamond when it has gates, its agent and whose session, its model, its badges, and its edges back when they are chips. */
+function stepBox(t, id, { x, y, w, h }, { name, agent, main, sharedWithin, model, web, may, card, gates }, chips) {
   const badges = [web ? "web" : null, may === "change" ? null : `may: ${may}`, card === "" ? null : `card ${card}`].filter((badge) => badge !== null);
   return v_flex().id(id).absolute().left(x).top(y).w(w).h(h).px(8).py(6).gap(2).overflow_hidden().rounded(4).border_1().border_color(t.border).bg(t.background).text_size(11)
     .child(h_flex().gap(6).items_center()
@@ -112,22 +100,7 @@ function stepBox(t, id, { x, y, w, h }, { name, agent, main, sharedWithin, model
       const says = saidOf({ label, when });
       const text = `back to ${to}${says === "" ? "" : `: ${says}`}`;
       return div().id(`${id}-chip-${i}`).truncate().px(4).rounded(3).bg(t.surface).text_size(10).text_color(t.dim).tooltip(text).child(text);
-    }))
-    .when(cards.length > 0, (el) => el.child(onStep(t, `${id}-cards`, cards)));
-}
-
-/** The first cards on a step, each by its name in the colour of its status, and then how many more there are, which names them when pointed at. A click on a card does what one on its row in the Agents list does, with the card as that list shows it, and a press on it is kept from what is around it. */
-function onStep(t, id, cards) {
-  const pill = () => div().flex_none().px(4).rounded(3).border_1().border_color(t.border).font_family(MONO).text_size(10);
-  const more = cards.slice(CARDS_SHOWN);
-  return h_flex().id(id).mt_auto().gap(4).items_center().overflow_hidden()
-    .children(cards.slice(0, CARDS_SHOWN).map((card, i) => {
-      const { id: issue, name, title, status } = card;
-      return pill().id(`${id}-${i}`).min_w(0).truncate().cursor_pointer().hover((s) => s.bg(t.hover)).text_color(t[COLORS[status]] ?? t.muted).tooltip(`${title} · ${status}`)
-        .on_mouse_down("left", (_event, cx) => cx.stop_propagation()).on_click(() => openCard(shownAs(card, new Map(Object.entries(sent())))))
-        .child(issue ?? name);
-    }))
-    .when(more.length > 0, (el) => el.child(pill().id(`${id}-more`).text_color(t.dim).tooltip(more.map(({ id: issue, name }) => issue ?? name).join(", ")).child(`+${more.length}`)));
+    }));
 }
 
 /** What an edge says: its label and its when, those that it has. */

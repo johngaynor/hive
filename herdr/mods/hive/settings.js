@@ -1062,10 +1062,11 @@ function page(t, height, box, keyBoxes, keyName, creditBoxes, { space, say, busy
   const spent = keys?.admin?.set === true ? spendLine(spend) : null;
   // With one account, there is nothing to pick.
   const on = usage !== null && usage.length > 1 ? shown(usage, picked) : undefined;
-  /** The box to save a key with, what is said above it and of its last save, and what goes before it in its line. */
+  /** The box to save a key with, what is said above it and of its last save, and what goes on lines of its own before it. */
   const savePart = (key, ...before) => [
     div().text_color(t.muted).child(KEYS[key].about),
-    entry(t, keyBoxes[key], KEYS[key].box, `${KEYS[key].box}-save`, "Save", saves.busy, (cx) => saveKey(key, cx), ...before),
+    ...before,
+    entry(t, keyBoxes[key], KEYS[key].box, `${KEYS[key].box}-save`, "Save", saves.busy, (cx) => saveKey(key, cx)),
     ...(saves[key] ? [said(t, saves[key])] : []),
   ];
   /** All there is of a key, linear or admin: its box, what is said of its last save, and how it stands. */
@@ -1096,7 +1097,7 @@ function page(t, height, box, keyBoxes, keyName, creditBoxes, { space, say, busy
   const claude = rest("claude")
       .child(div().text_color(t.foreground).child("Billing"))
       .child(div().text_color(t.muted).child("What hive's agents are billed to: your Claude subscription, or the Anthropic API key in your keychain. It covers the agents of cards and routines on this computer, from their next step on. A chat never gets the key: one that starts in API mode runs on the account that claude is signed in to."))
-      .child(h_flex().flex_none().gap(8).items_center().children(Object.entries(MODES).map(([mode, label]) => choice(t, `settings-billing-${mode}`, label, mode === billing.mode, billing.busy, (cx) => bill(mode, cx)))))
+      .child(h_flex().flex_none().flex_wrap().gap(8).items_center().children(Object.entries(MODES).map(([mode, label]) => choice(t, `settings-billing-${mode}`, label, mode === billing.mode, billing.busy, (cx) => bill(mode, cx)))))
       .when(billing.say !== null, (el) => el.child(said(t, billing.say)))
       .child(div().pt(4).text_color(t.foreground).child("Agents' account"))
       .child(div().text_color(t.muted).child("The Claude account that hive's agents work on when Billing is Subscription, from the next one that starts. It doesn't change what claude itself is signed in to, or which account the Usage section shows."))
@@ -1111,7 +1112,7 @@ function page(t, height, box, keyBoxes, keyName, creditBoxes, { space, say, busy
       .child(apiKeysPart(t, keys?.apiKeys, apiKey, removals, payWith, removeApiKey))
       .when(apiKey.say !== null, (el) => el.child(said(t, apiKey.say)))
       .when(apiKey.on?.missing === true, (el) => el.child(said(t, { text: missingKey(apiKey.on.name), bad: true })))
-      .children(savePart("anthropic", field(t, keyName, `${KEYS.anthropic.box}-name`).flex_none().w(150)))
+      .children(savePart("anthropic", field(t, keyName, `${KEYS.anthropic.box}-name`).flex_none().w_full())) // On a line of its own, since both boxes and Save don't fit on one.
       .child(div().pt(4).text_color(t.foreground).child("Usage"))
       .child(div().text_color(t.muted).child("How much of each Claude account's limits is used, as the Usage section last read it. With more than one, a click on an account has that section show it, and changes nothing for hive's agents."))
       .children(usage === null
@@ -1145,7 +1146,10 @@ const section = (t, box, title, body) => box.gap(APART)
 /** What is under the title of the section `name`. Whoever draws it says how high it is. */
 const sectionBody = (name) => v_flex().id(`settings-${name}-body`).w_full().gap(8).overflow_y_scrollbar();
 
-/** What the Bottom bar section holds: the choice of the bar's size, in a box, then the switch of the bar, and below it one for each of its widgets, with what it shows, in another, as the design has them, and under that how many of the widgets show. `bar` has whether the bar is on, the names of the widgets switched off, and its size. The size and the widgets' switches are dimmed while the bar is off. */
+/** The least room that the words of the bar's Size have. Where the two sizes don't fit beside that, they go under the words. With no least width, the words would be squeezed to a sliver before that. */
+const SIZE_WORDS = 120;
+
+/** What the Bottom bar section holds:the choice of the bar's size, in a box, then the switch of the bar, and below it one for each of its widgets, with what it shows, in another, as the design has them, and under that how many of the widgets show. `bar` has whether the bar is on, the names of the widgets switched off, and its size. The size and the widgets' switches are dimmed while the bar is off. */
 function barPart(t, bar, switchBar, sizeBar, switchWidget) {
   const names = Object.keys(WIDGETS);
   const shown = names.filter((name) => !bar.off.includes(name)).length;
@@ -1158,10 +1162,10 @@ function barPart(t, bar, switchBar, sizeBar, switchWidget) {
   return [
     div().text_color(t.muted).child("A bar along the bottom of the window, on this computer, in every space. It changes at once."),
     h_flex().flex_none().flex_wrap().gap(16).px(16).py(14).items_center().rounded(12).bg(t.chrome).border_1().border_color(t.border)
-      .child(v_flex().flex_1().min_w(0)
+      .child(v_flex().flex_1().min_w(SIZE_WORDS)
         .child(div().font_semibold().text_color(t.foreground).child("Size"))
         .child(div().text_size(12).text_color(t.muted).child("Thin has room for one line. Regular has room for two, and for charts.")))
-      .child(h_flex().id("settings-bar-size").flex_none().p(3).rounded(10).bg(t.background).border_1().border_color(t.border).opacity(bar.on ? 1 : 0.5)
+      .child(h_flex().id("settings-bar-size").max_w_full().p(3).rounded(10).bg(t.background).border_1().border_color(t.border).opacity(bar.on ? 1 : 0.5)
         .children(Object.entries(SIZES).map(([size, { name }]) => sizeChoice(t, `settings-bar-${size}`, name, size === (bar.size ?? "thin"), (cx) => sizeBar(size, cx))))),
     v_flex().flex_none().px(16).py(4).rounded(12).bg(t.chrome).border_1().border_color(t.border)
       .child(line("settings-bar", "Show the bar", null, bar.on, false, switchBar, true))
@@ -1170,9 +1174,9 @@ function barPart(t, bar, switchBar, sizeBar, switchWidget) {
   ];
 }
 
-/** One of the bar's sizes, as the design has them: lit when it is the one chosen, and else plain. The group that holds them is dimmed while a click can't change it. */
+/** One of the bar's sizes, as the design has them: lit when it is the one chosen, and else plain. It is as wide as the design has it, or narrower where both don't fit, as in a column of a laptop's window. The group that holds them is dimmed while a click can't change it. */
 function sizeChoice(t, id, label, on, pick) {
-  const box = h_flex().id(id).flex_none().min_w(96).h(38).px(12).justify_center().items_center().rounded(8).font_semibold().cursor_pointer()
+  const box = h_flex().id(id).w(96).min_w(0).h(38).px(8).justify_center().items_center().rounded(8).font_semibold().cursor_pointer()
     .on_click((_event, cx) => pick(cx)).child(label);
   if (on) return box.bg(t.accent).text_color(t.accent_foreground);
   return box.text_color(t.muted).hover((s) => s.text_color(t.foreground));
@@ -1210,7 +1214,7 @@ function telegramLines(t, keys, removals, notifier, remove, notify) {
     token?.set ? h_flex().flex_none().gap(8).items_center().child(line.flex_1().min_w(0)).child(button(t, "settings-remove-telegram", "Remove token", removal?.busy, (cx) => remove("telegram", cx))) : line,
     ...(removal === undefined ? [] : [said(t, removal.say)]),
     ...(paired === undefined ? [] : [said(t, { text: paired === null ? "No chat is paired with the bot." : `The chat ${paired} is paired with the bot.`, bad: false })]),
-    h_flex().flex_none().gap(8).items_center().children(Object.entries(NOTIFIER_BUTTONS).map(([command, label]) => button(t, `settings-notifier-${command}`, label, !can, (cx) => notify(command, cx)))),
+    h_flex().flex_none().flex_wrap().gap(8).items_center().children(Object.entries(NOTIFIER_BUTTONS).map(([command, label]) => button(t, `settings-notifier-${command}`, label, !can, (cx) => notify(command, cx)))),
     ...(notifier.say === null ? [] : [said(t, notifier.say)]),
   ];
 }
@@ -1266,9 +1270,8 @@ const said = (t, { text, bad }) => div().text_color(bad ? t.ansi1 : t.muted).chi
 const field = (t, box, id) => h_flex().id(id).h(26).pr(3).items_center().rounded(6).border_1().border_color(t.border)
   .child(Input.new(box).flex_1().min_w(0).h(24).px(8).text_size(12).text_color(t.foreground));
 
-/** A box to type in, and the button that saves what is in it, with `before` in front of them. */
-const entry = (t, box, id, button, label, busy, save, ...before) => h_flex().flex_none().gap(8).items_center()
-  .children(before)
+/** A box to type in, and the button that saves what is in it. */
+const entry = (t, box, id, button, label, busy, save) => h_flex().flex_none().gap(8).items_center()
   .child(field(t, box, id).flex_1().min_w(0))
   .child(div().id(button).flex_none().px(12).py(4).rounded(6).bg(t.foreground).text_color(t.background).font_semibold().cursor_pointer().opacity(busy ? 0.5 : 1)
     .on_click((_event, cx) => save(cx)).child(label));

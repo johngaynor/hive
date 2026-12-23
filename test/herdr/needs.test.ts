@@ -181,9 +181,10 @@ const V3 = readFileSync(path.join(import.meta.dirname, "../../herdr/layouts/hive
 const SEEN: [what: string, shows: string | null, chosen: string, visible: boolean, drawn: boolean][] = [
   ["while Overview shows", "overview", "overview", true, true],
   ["but not while the window is hidden", "overview", "overview", false, false],
-  ["but not while Cards shows", "cards", "cards", true, false],
-  ["but not while Compute shows","compute", "compute", true, false],
-  ["but not while Compute is about to show", "overview", "compute", true, false],
+  ["while Cards shows", "cards", "cards", true, true],
+  ["while Compute shows", "compute", "compute", true, true],
+  ["while Settings shows", "settings", "settings", true, true],
+  ["while Compute is about to show", "overview", "compute", true, true],
   ["but not in Vibe", null, "overview", true, false],
 ];
 for (const [what, shows, chosen, visible, drawn] of SEEN) {

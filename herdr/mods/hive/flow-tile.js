@@ -14,7 +14,7 @@
 // under way are those that main.js last read. The tile reads as Cards can be seen again,
 // as the repos change, and once a minute while Cards shows and the window can be seen.
 // While main.js can't read the cards, it says why and reads nothing, and the figures from
-// before stay. The flowchart of the Factories tab is another thing, which flow.js works out.
+// before stay. The flowchart of the tile Factory is another thing, which flow.js works out.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
@@ -234,5 +234,5 @@ const SAMPLES = [
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, with runs, with none, with a repo and a log that can't be read, a script that fails, no repo, and cards that can't be read. */
 export function samples(t) {
-  return SAMPLES.map(([place, data], i) => div().id(`flow-tile-sample-${i}`).w(560).h(400).flex_none().child(tile(t, `flow-sample-${i}`, place, data, "14d", () => {})));
+  return SAMPLES.map(([place, data], i) => div().id(`flow-tile-sample-${i}`).w(400).h(400).flex_none().child(tile(t, `flow-sample-${i}`, place, data, "14d", () => {})));
 }

@@ -8,12 +8,11 @@ import { CHECKED } from "./checked.js";
 import { samples as allSpacesSamples } from "./all-spaces.js";
 import { samples as askSamples } from "./ask-dialog.js";
 import { samples as autoscalerTileSamples } from "./autoscaler-tile.js";
-import { samples as balanceSamples, shortSamples as balanceShortSamples } from "./balance.js";
+import { samples as balanceSamples, moreSamples as balanceMoreSamples } from "./balance.js";
 import { samples as barSamples } from "./bar.js";
 import { samples as cardTimelineTileSamples } from "./card-timeline-tile.js";
 import { samples as chatSamples } from "./chat.js";
 import { samples as dashboardSamples } from "./dashboard.js";
-import { samples as factoriesSamples } from "./factories.js";
 import { samples as factoryTileSamples } from "./factory-tile.js";
 import { samples as fleetTileSamples } from "./fleet-tile.js";
 import { samples as flowTileSamples } from "./flow-tile.js";
@@ -71,14 +70,13 @@ export const GROUPS = {
   routines: routinesSamples,
   "routines-across": routinesAcrossSamples,
   "services-tile": servicesTileSamples,
-  factories: factoriesSamples,
   needs: needsSamples,
   ask: askSamples,
   stuck: stuckSamples,
   stands: standsSamples,
   "test-runs": runsTileSamples,
   balance: balanceSamples,
-  "balance-short": balanceShortSamples,
+  "balance-more": balanceMoreSamples,
   "mac-tile": macTileSamples,
   pipeline: pipelineTileSamples,
   "card-timeline": cardTimelineTileSamples,

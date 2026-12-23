@@ -119,16 +119,33 @@ for (const [what, change] of UNUSED) {
   });
 }
 
-/** Each row is a factory or a routine that can be used, and how hive reads it. */
+/** Each row is a factory that can be used. */
+const FACTORIES: [what: string, make: (t: TestContext) => string][] = [
+  ["a factory that imports nothing", copyOfFactory],
+  ["a factory that imports", (t) => strictOf(t).folder],
+];
+/** Each row is a routine that can be used, whose one step is find. */
+const ROUTINES: [what: string, make: (t: TestContext) => string][] = [
+  ["a routine that imports nothing", (t) => { const folder = path.join(tempFolder(t), "own"); cpSync(DEAD_CODE, folder, { recursive: true }); return folder; }],
+  ["a routine that imports", (t) => sharedRoutine(t).folder],
+];
+/** Each of both, with how hive reads it. */
 const OWNERS: [what: string, make: (t: TestContext) => string, read: (folder: string) => unknown][] = [
-  ["a factory that imports nothing", copyOfFactory, expanded],
-  ["a factory that imports", (t) => strictOf(t).folder, expanded],
-  ["a routine that imports nothing", (t) => { const folder = path.join(tempFolder(t), "own"); cpSync(DEAD_CODE, folder, { recursive: true }); return folder; }, readOwnRoutine],
-  ["a routine that imports", (t) => sharedRoutine(t).folder, readOwnRoutine],
+  ...FACTORIES.map(([what, make]): (typeof OWNERS)[number] => [what, make, expanded]),
+  ...ROUTINES.map(([what, make]): (typeof OWNERS)[number] => [what, make, readOwnRoutine]),
 ];
 
 const NIGHTLY = "automations/nightly/automation.md";
 const isOn = (name: string) => `automations/${name}: it has triggers, which hive can't carry out yet`;
+/** What is told of the automation nightly of a routine for `what`. */
+const notStarted = (what: string) => `automations/nightly: ${what}, and hive starts only a routine from an automation, with provider "hive" and event "do"`;
+/** What is told of a routine's automation nightly with SCHEDULE. */
+const SCHEDULED = notStarted('it has a trigger with provider "schedule" and event "cron_fired"');
+const NO_STAGE = 'it has no stage, and it must be "find", the routine\'s one step';
+const OTHER_STAGE = 'its stage is "look", and it must be "find", the routine\'s one step';
+/** The trigger that hive do and Start in the Routines tab stand for, and one of the spec's for a schedule. */
+const DO = "{ provider: hive, event: do }";
+const CRON = '{ provider: schedule, event: cron_fired, schedule: { cron: "0 6 * * 1" } }';
 const NO_TRIGGERS = `${NIGHTLY}: must have required property 'triggers'`;
 
 /** Closes `at` in a factory or a routine that has an automation, and gives it back, for the test to open again. */
@@ -138,11 +155,12 @@ const shutting = (at: string) => (folder: string) => {
   return path.join(folder, at);
 };
 
-/** Each row is what a factory or a routine has in its own automations, how it gets that, which gives what it closed, and the start of each problem, with none when it can be used. */
+/** Each row is what a factory has in its own automations, how it gets that, which gives what it closed, and the start of each problem, with none when it can be used. */
 const AUTOMATIONS: [what: string, make: (folder: string) => string | void, ...starts: string[]][] = [
   ["an automation with no settings", automation("nightly", null), NO_TRIGGERS, isOn("nightly")],
   ["an automation with no enabled", automation("nightly", SCHEDULE), isOn("nightly")],
   ["an automation with enabled: true", automation("nightly", `enabled: true\n${SCHEDULE}`), isOn("nightly")],
+  ["an automation that only a routine can have", automation("nightly", `stage: plan\ntriggers: [${DO}]`), isOn("nightly")],
   ["an automation whose enabled is a text", automation("nightly", `enabled: "false"\n${SCHEDULE}`), `${NIGHTLY} enabled: must be boolean`, isOn("nightly")],
   ["two automations that are on and one that is off", (folder) => { for (const [name, settings] of [["weekly", SCHEDULE], ["off", `enabled: false\n${SCHEDULE}`], ["nightly", SCHEDULE]] as const) automation(name, settings)(folder); }, isOn("nightly"), isOn("weekly")],
   ["an automation with enabled: false", automation("nightly", `enabled: false\n${SCHEDULE}`)],
@@ -159,31 +177,71 @@ const AUTOMATIONS: [what: string, make: (folder: string) => string | void, ...st
   ["an automation.md that is closed", shutting(NIGHTLY), `${NIGHTLY}: it can't be read: EACCES`],
   ["an automation.md in a folder that is closed", shutting("automations/nightly"), `${NIGHTLY}: it can't be read: EACCES`],
 ];
-/** The rows that a routine is tried with too, one that is on, one that is off and passes, and two that are off and break the schema, since it is read through what reads a factory. */
-const OF_ROUTINES = ["an automation with no enabled", "an automation with enabled: false", "an automation with enabled: false and an unknown key", "an automation with only enabled: false"];
-for (const [what, make, ...starts] of AUTOMATIONS) triedWith(what, make, starts, OWNERS.filter(([, , read]) => read === expanded || OF_ROUTINES.includes(what)));
+for (const row of AUTOMATIONS) triedWith(...row);
 
-/** Has a test for each of `owners` of a row of AUTOMATIONS, or of a table like it. */
-function triedWith(what: string, make: (folder: string) => string | void, starts: string[], owners: typeof OWNERS): void {
-  for (const [owner, own, read] of owners) {
+/** Has a test for each of FACTORIES of a row of AUTOMATIONS, or of a table like it. */
+function triedWith(...[what, make, ...starts]: (typeof AUTOMATIONS)[number]): void {
+  for (const [owner, own] of FACTORIES) {
     test(`${owner} and has ${what} in its own folder ${starts.length === 0 ? "can" : "can't"} be used`, (t) => {
       const folder = own(t);
       const plain = expanded(folder); // So that one that imports has a record of what it expanded to, which must not let it through.
       const shut = make(folder);
       try {
-        if (starts.length === 0) {
-          read(folder);
-          assert.equal(expanded(folder), plain, "the same as without them");
-          return;
+        // A card under way reads its factory with the first, and a new one with the second.
+        for (const read of [() => expanded(folder), () => readForCards(folder).plain]) {
+          if (starts.length === 0) assert.equal(read(), plain, "the same as without them");
+          else assert.deepEqual(problemsIn(read).map((problem, index) => problem.slice(0, starts[index]?.length)), starts);
         }
-        assert.throws(() => read(folder), (error) => {
-          assert.ok(error instanceof FactoryError, String(error));
-          assert.deepEqual(error.problems.map((problem, index) => problem.slice(0, starts[index]?.length)), starts);
-          return true;
-        });
       } finally {
         if (typeof shut === "string") chmodSync(shut, 0o700); // So that it can be cleared away.
       }
+    });
+  }
+}
+
+/** Each row is a routine's automation nightly, as the settings at its top, and what is told of it, with nothing when the routine can be used. */
+const ROUTINE_AUTOMATIONS: [what: string, settings: string, ...problems: string[]][] = [
+  ["that hive do starts", `displayName: Nightly\nstage: find\ntriggers: [${DO}]`],
+  ["that is off, with any other stage and trigger", `enabled: false\nstage: look\n${SCHEDULE}`],
+  ["that is off and has an unknown key", `enabled: false\n${SCHEDULE}\nshift: night`, `${NIGHTLY}: must NOT have additional properties: shift`],
+  ["that has only enabled: false", "enabled: false", NO_TRIGGERS],
+  ["that hive do starts, with an unknown key", `stage: find\ntriggers: [${DO}]\nshift: night`, `${NIGHTLY}: must NOT have additional properties: shift`],
+  ["with a schedule", `stage: find\ntriggers: [${CRON}]`, SCHEDULED],
+  ["with a schedule beside the right trigger", `stage: find\ntriggers: [${DO}, ${CRON}]`, SCHEDULED],
+  [
+    "with two wrong triggers",
+    "stage: find\ntriggers: [{ provider: hive, event: merged }, { provider: 7 }]",
+    `${NIGHTLY} triggers.1: must have required property 'event'`,
+    `${NIGHTLY} triggers.1.provider: must be string`,
+    notStarted('it has a trigger with provider "hive" and event "merged"'),
+    notStarted("it has a trigger with provider 7 and no event"),
+  ],
+  ["with another provider's do", "stage: find\ntriggers: [{ provider: linear, event: do }]", notStarted('it has a trigger with provider "linear" and event "do"')],
+  ["with a trigger that is right but for a space", 'stage: find\ntriggers: [{ provider: "hive ", event: do }]', notStarted('it has a trigger with provider "hive " and event "do"')],
+  [
+    "with a trigger whose event is blank",
+    'stage: find\ntriggers: [{ provider: hive, event: " " }]',
+    `${NIGHTLY} triggers.0.event: must match pattern "\\S"`,
+    notStarted('it has a trigger with provider "hive" and event " "'),
+  ],
+  ["with a trigger that is only a text", "stage: find\ntriggers: [do]", `${NIGHTLY} triggers.0: must be object`, notStarted("it has a trigger with no provider and no event")],
+  ["with no triggers", "stage: find", NO_TRIGGERS, notStarted("it has no trigger")],
+  ["with an empty triggers", "stage: find\ntriggers: []", `${NIGHTLY} triggers: must NOT have fewer than 1 items`, notStarted("it has no trigger")],
+  ["with the right trigger, but not in a list", `stage: find\ntriggers: ${DO}`, `${NIGHTLY} triggers: must be array`, notStarted("its triggers aren't a list")],
+  ["with no stage", `triggers: [${DO}]`, `automations/nightly: ${NO_STAGE}`],
+  ["with a stage that the routine hasn't", `stage: look\ntriggers: [${DO}]`, `automations/nightly: ${OTHER_STAGE}`],
+  ["with a stage that is right but for a space", `stage: "find "\ntriggers: [${DO}]`, 'automations/nightly: its stage is "find ", and it must be "find", the routine\'s one step'],
+  ["with a stage that is a number", `stage: 7\ntriggers: [${DO}]`, `${NIGHTLY} stage: must be string`],
+  ["with a blank stage", `stage: " "\ntriggers: [${DO}]`, `${NIGHTLY} stage: must match pattern "\\S"`],
+];
+for (const [what, settings, ...problems] of ROUTINE_AUTOMATIONS) {
+  for (const [owner, own] of ROUTINES) {
+    test(`${owner} and has an automation ${what} ${problems.length === 0 ? "can" : "can't"} be used`, (t) => {
+      const folder = own(t);
+      const without = readOwnRoutine(folder);
+      automation("nightly", settings)(folder);
+      if (problems.length === 0) assert.deepEqual(readOwnRoutine(folder), without);
+      else assert.deepEqual(problemsIn(() => readOwnRoutine(folder)), problems);
     });
   }
 }
@@ -228,6 +286,31 @@ for (const [file, settings, unknown] of CHECKED) {
   }
 }
 
+test("a routine with an automation that hive do starts and two with a wrong stage is told of both of those", (t) => {
+  const folder = ROUTINES[0]![1](t);
+  for (const [name, stage] of [["first", "stage: find\n"], ["second", "stage: look\n"], ["third", ""]] as const) automation(name, `${stage}triggers: [${DO}]`)(folder);
+  assert.deepEqual(problemsIn(() => readOwnRoutine(folder)), [`automations/second: ${OTHER_STAGE}`, `automations/third: ${NO_STAGE}`]);
+});
+
+/** Each row is a folder that hive show and hive expand are given, the settings of its automation nightly, and the problem that both then have, with none when they print what they do without it. They can't tell a routine from a factory. */
+const SHOWN: [what: string, make: (t: TestContext) => string, settings: string, problem?: string][] = [
+  ...ROUTINES.map(([owner, own]): (typeof SHOWN)[number] => [`${owner} and has an automation that hive do starts`, own, `stage: find\ntriggers: [${DO}]`]),
+  ["a routine that has an automation with a stage that it hasn't", ROUTINES[0]![1], `stage: look\ntriggers: [${DO}]`],
+  ["a factory that has an automation that hive do starts", copyOfFactory, `stage: plan\ntriggers: [${DO}]`],
+  ["a factory that has an automation with a schedule", copyOfFactory, SCHEDULE, SCHEDULED],
+];
+for (const [what, make, settings, problem] of SHOWN) {
+  test(`hive show and hive expand ${problem === undefined ? "take" : "refuse"} the folder of ${what}`, (t) => {
+    const folder = make(t);
+    const commands = [["show", folder], ["show", folder, "--mermaid"], ["expand", folder]];
+    const run = () => commands.map((command) => { const { status, stdout, stderr } = hive(folder, ...command); return { status, stdout, stderr }; });
+    const without = run();
+    assert.deepEqual(without.map(({ status, stderr }) => [status, stderr]), commands.map(() => [0, ""]));
+    automation("nightly", settings)(folder);
+    assert.deepEqual(run(), problem === undefined ? without : commands.map(() => ({ status: 1, stdout: "", stderr: `${folder} can't be used:\n- ${problem}\n` })));
+  });
+}
+
 /** Writes a valid `file` of CHECKED in a factory, closes `at` there, and gives that back, for the test to open again. */
 const closing = (file: string, at: string) => (folder: string) => {
   withSettings(file, CHECKED.find(([one]) => one === file)![1])(folder);
@@ -252,7 +335,7 @@ const CHECKED_FOLDERS: typeof AUTOMATIONS = [
   ["a warp-factory-component-exports.yml, which isn't the .yaml,", withSettings("warp-factory-component-exports.yml", "parts: all")],
   ["a suite with no suite.yaml and no tasks", (folder) => void mkdirSync(path.join(folder, "benchmarks/speed"), { recursive: true })],
 ];
-for (const [what, make, ...starts] of CHECKED_FOLDERS) triedWith(what, make, starts, OWNERS.filter(([, , read]) => read === expanded));
+for (const row of CHECKED_FOLDERS) triedWith(...row);
 
 for (const file of [NIGHTLY, "automations", "scorers/tone/scorer.md", "runners"]) {
   test(`an expanded factory with a prompt of its import's in ${file} is read as it is, as when a card's sub-issues start with it`, (t) => {
@@ -278,7 +361,7 @@ test("a factory that imports nothing is told of its automations beside what else
   });
 });
 
-/** Each row is a routine's step with steps inside it, as its worker, its other keys and its start, and what is told of it beside an automation that is on. */
+/** Each row is a routine's step with steps inside it, as its worker, its other keys and its start, and what is told of it beside an automation with a schedule. */
 const INSIDE_ROUTINE: [what: string, worker: string, keys: string, start: string, ...problems: string[]][] = [
   ["nothing else wrong", "other", "", "read"],
   ["an agent that isn't there", "two", "", "read", "factory.yaml look: there is no agent two in workers/"],
@@ -300,7 +383,7 @@ const INSIDE_ROUTINE: [what: string, worker: string, keys: string, start: string
 /** The blueprint of a routine whose step look has read inside it, with look's worker, its other keys and its start. */
 const looking = (worker: string, keys: string, start: string) => `blueprint: { worker: finder, start: { to: look }, stages: { look: { worker: ${worker}, to: end${keys}, start: { to: ${start} }, stages: { read: { worker: finder, prompt: Read., to: end } } } } }\n`;
 for (const [what, worker, keys, start, ...problems] of INSIDE_ROUTINE) {
-  test(`a routine that imports nothing, with an automation that is on and steps inside its step, which has ${what}, gets no advice on those steps`, (t) => {
+  test(`a routine that imports nothing, with an automation with a schedule and steps inside its step, which has ${what}, gets no advice on those steps`, (t) => {
     const folder = path.join(tempFolder(t), "own");
     cpSync(DEAD_CODE, folder, { recursive: true });
     writeWorker(folder, "other", "description: Helps.", "You help.");
@@ -308,7 +391,7 @@ for (const [what, worker, keys, start, ...problems] of INSIDE_ROUTINE) {
     automation("nightly", SCHEDULE)(folder);
     assert.throws(() => readOwnRoutine(folder), (error) => {
       assert.ok(error instanceof FactoryError, String(error));
-      assert.deepEqual(error.problems, [...problems, isOn("nightly")]);
+      assert.deepEqual(error.problems, [...problems, SCHEDULED]);
       return true;
     });
   });
@@ -2068,7 +2151,7 @@ const BESIDE_SKILLS: [key: string, told: string[]][] = [
   ["x-services: none", []],
 ];
 for (const [key, told] of BESIDE_SKILLS) {
-  test(`a routine with ${key} on its step isn't told that the key does nothing while it has a skill, a skills that can't be read, an automation that is on or a runner that breaks its schema`, (t) => {
+  test(`a routine with ${key} on its step isn't told that the key does nothing while it has a skill, a skills that can't be read, an automation with a schedule or a runner that breaks its schema, and is with an automation that hive do starts`, (t) => {
     const own = path.join(tempFolder(t), "dead-code");
     cpSync(DEAD_CODE, own, { recursive: true });
     swap(own, "factory.yaml", "to: end", `to: end\n      ${key}`);
@@ -2090,7 +2173,9 @@ for (const [key, told] of BESIDE_SKILLS) {
     assert.deepEqual(problems(), [...told, `skills: it can't be read: ENOTDIR: not a directory, scandir '${own}/skills'`]);
     rmSync(path.join(own, "skills"));
     automation("nightly", SCHEDULE)(own);
-    assert.deepEqual(problems(), [...told, isOn("nightly")]);
+    assert.deepEqual(problems(), [...told, SCHEDULED]);
+    automation("nightly", `stage: find\ntriggers: [${DO}]`)(own);
+    assert.deepEqual(problems(), [doesNothing, ...told], "with an automation that hides nothing");
     rmSync(path.join(own, "automations"), { recursive: true });
     withSettings("runners/big.yaml", `${RUNNER}\ncpu: 4`)(own);
     assert.deepEqual(problems(), [...told, "runners/big.yaml: must NOT have additional properties: cpu"]);
