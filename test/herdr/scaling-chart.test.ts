@@ -151,6 +151,7 @@ const WAITS: [what: string, range: Range, uses: ReturnType<typeof run>[], median
   ["seconds up to a minute", WEEK, [run(59)], "59s"],
   ["a minute that the mean is rounded up to", WEEK, [run(59), run(60)], "1m 00s"],
   ["minutes with two digits of seconds", WEEK, [run(125)], "2m 05s"],
+  ["an hour from 60 minutes on", WEEK, [run(3600)], "1h 00m"],
   ["hours with two digits of minutes", WEEK, [run(3900)], "1h 05m"],
   ["none with no run", WEEK, [], null],
   ["none when no run says how long it waited", WEEK, [run()], null],

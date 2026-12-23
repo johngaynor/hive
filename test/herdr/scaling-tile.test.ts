@@ -1,6 +1,6 @@
 // Starts hive: none
 // The Scaling trends tile of hive-v3's Compute: what scaling.ts prints of the lines
-// that the dispatcher keeps, what the tile draws of that, and when it reads.
+// that hive keeps, what the tile draws of that, and when it reads.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -52,31 +52,43 @@ const usesOf = (now: number, runs: [ago: number, waited: number, repo?: string][
 /** What the scaler did at each of these minutes before `now`. */
 const didOf = (now: number, all: [ago: number, did: string, machines: string[]][]) => all.map(([ago, did, machines]) => ({ time: new Date(now - ago * MINUTE).toISOString(), did, machines, why: "2 runs waited" }));
 
-test("scaling.ts prints the chart and the figures of the lines that are kept, of all repos, without a damaged one", async (t) => {
+/** What scaling.ts prints with lines in each of its files, the last one damaged, but with a folder in place of the file of `unread`. `isKept` says whether that is what those lines give, whatever it is for `unread`. */
+async function printedOfLines(t: TestContext, unread?: keyof Files) {
   const before = Date.now();
   const lines = linesOf(before, [9000, 300, 20, 1]);
-  const damaged = '{"time":"20';
+  const texts: Files = {
+    chart: textOf(lines),
+    waits: textOf(usesOf(before, [[20_000, 600], [9000, 125], [20, 48], [1, 50, "api"]])),
+    scaled: textOf(didOf(before, [[20_000, "refused", []], [9000, "rented", ["rent-1", "rent-2"]], [20, "rented", ["rent-3"]]])),
+  };
   const { said } = await printed(t, (files) => {
-    writeFileSync(files.chart, `${textOf(lines)}${damaged}`);
-    writeFileSync(files.waits, `${textOf(usesOf(before, [[20_000, 600], [9000, 125], [20, 48], [1, 50, "api"]]))}${damaged}`);
-    writeFileSync(files.scaled, `${textOf(didOf(before, [[20_000, "refused", []], [9000, "rented", ["rent-1", "rent-2"]], [20, "rented", ["rent-3"]]]))}${damaged}`);
+    for (const key of ["chart", "waits", "scaled"] as const) {
+      if (key === unread) mkdirSync(files[key]); // Which no one can read as a file.
+      else writeFileSync(files[key], `${texts[key]}{"time":"20`);
+    }
   });
   const figures = {
     waits: { "24 hours": "49s", "7 days": "50s", "30 days": "1m 28s" },
     scaled: { "24 hours": { rents: 1, refused: 0 }, "7 days": { rents: 3, refused: 0 }, "30 days": { rents: 3, refused: 1 } },
   };
-  const all = [before, Date.now()].map((now) => ({ chart: Object.fromEntries(RANGES.map((range) => [range, scalingChart(lines, now, range)])), ...figures })); // Another bar may have begun meanwhile.
-  assert.ok(all.some((one) => isDeepStrictEqual(one, said)), JSON.stringify(said));
+  const but = unread === undefined ? {} : { [unread]: said[unread] };
+  const all = [before, Date.now()].map((now) => ({ chart: Object.fromEntries(RANGES.map((range) => [range, scalingChart(lines, now, range)])), ...figures, ...but })); // Another bar may have begun meanwhile.
+  return { said, isKept: all.some((one) => isDeepStrictEqual(one, said)) };
+}
+
+test("scaling.ts prints the chart and the figures of the lines that are kept, of all repos, without a damaged one", async (t) => {
+  const { said, isKept } = await printedOfLines(t);
+  assert.ok(isKept, JSON.stringify(said));
 });
 
 const NOTHING = { "24 hours": null, "7 days": null, "30 days": null };
 test("scaling.ts prints charts and figures that are null with no file", async (t) => assert.deepEqual((await printed(t, () => {})).said, { chart: NOTHING, waits: NOTHING, scaled: NOTHING }));
 
 for (const unread of ["chart", "waits", "scaled"] as const) {
-  test(`scaling.ts prints why the file of ${unread} can't be read, as the problem of that alone`, async (t) => {
-    const { said } = await printed(t, (files) => mkdirSync(files[unread])); // Which no one can read as a file.
+  test(`scaling.ts prints why the file of ${unread} can't be read, as the problem of that alone, and what the others give`, async (t) => {
+    const { said, isKept } = await printedOfLines(t, unread);
     assert.match(said[unread].problem, /^EISDIR/);
-    assert.deepEqual({ ...said, [unread]: NOTHING }, { chart: NOTHING, waits: NOTHING, scaled: NOTHING });
+    assert.ok(isKept, JSON.stringify(said));
   });
 }
 
