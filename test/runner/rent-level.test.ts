@@ -146,6 +146,11 @@ for (const [what, one, its, stands, getsNone, does, level = "low"] of DECIDES) {
   });
 }
 
+test("the level aggressive counts the spare in its cap, so it wants 32 machines for 32 runs that wait, and not 33", async () => {
+  const runs = names(32).map((name) => run({ of: `run for ${name}` }));
+  assert.equal(decide("aggressive", { runs, workers: [], getsNone: () => false }, [], NOW).rent, 32); // The names that are left would hold the dispatcher to 32 all the same.
+});
+
 /** Each row is whether rent-2, which is idle longer than rent-1, is being given back, and which machines are given back then, while rent-3 has a run. */
 const SPARES: [what: string, isLeaving: boolean, idle: string[]][] = [
   ["the machine that is idle longest as the spare, and gives back the other idle one", false, ["rent-1"]],
