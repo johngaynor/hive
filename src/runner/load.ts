@@ -1,7 +1,7 @@
 // How many machines and runs the dispatcher has, a line for each minute that it
 // runs, in ~/.hive/dispatcher/load.jsonl, such as
 // {"time":"2026-12-22T14:15:00.000Z","own":4,"rented":6,"running":6,"waiting":3}.
-// Only the dispatcher writes the file, and it keeps the last 7 days of it. The
+// Only the dispatcher writes the file, and it keeps the last 30 days of it. The
 // Rented tab in Herdr draws its chart from it.
 
 import { linesIn } from "../card/log.ts";
@@ -11,7 +11,7 @@ import { dispatcherFile } from "./reach.ts";
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 /** How long a line is kept. */
-const KEPT = 7 * DAY;
+const KEPT = 30 * DAY;
 
 export interface Counts {
   /** The machines that aren't rented, are connected and aren't switched off, with the dispatcher's own computer. */
@@ -80,7 +80,7 @@ export function openLoads(says: (text: string) => void): (now: number, count: ()
       undropped = null;
     } catch (error) {
       const why = (error as Error).message;
-      if (why !== undropped) says(`The lines of ${dispatcherFile("load.jsonl")} that are older than 7 days can't be dropped: ${why}. The dispatcher tries again once a day, and the file grows until it can.`);
+      if (why !== undropped) says(`The lines of ${dispatcherFile("load.jsonl")} that are older than 30 days can't be dropped: ${why}. The dispatcher tries again once a day, and the file grows until it can.`);
       undropped = why;
     }
   };
