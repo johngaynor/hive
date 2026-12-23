@@ -109,11 +109,12 @@ function sampled(range) {
 }
 /** One sample, of `data` at that range. */
 const sample = (t, name, data, range) => div().id(`scaling-sample-${name}`).w(1200).h(320).flex_none().child(tile(t, `scaling-sample-${name}-tile`, data, range, () => {}));
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, a chart with the costs, no line at all and nothing rented, files that can't be read, and a script that fails. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, a chart with the costs, no line at all and nothing rented, rented time that isn't counted, files that can't be read, and a script that fails. */
 const SAMPLES = [
   undefined,
   sampled("7 days"),
   { chart: { "7 days": null }, cost: { "7 days": rentedCost([], SAMPLED, "7 days") } },
+  { chart: { "7 days": null }, cost: { "7 days": { ...rentedCost([], SAMPLED, "7 days"), uncounted: true } } },
   {
     chart: { problem: "EACCES: permission denied, open '/Users/you/.hive/dispatcher/load.jsonl'" },
     cost: { problem: "What the rented machines cost can't be read from /Users/you/.hive/rented.jsonl: EACCES: permission denied, open '/Users/you/.hive/rented.jsonl'" },
@@ -188,8 +189,8 @@ function chartPart(t, id, charts, range) {
 /** The rows of Cost a day of that range, or the one that says why there is none. The problem says itself what can't be read. */
 function costPart(t, id, costs, range) {
   if (costs.problem !== undefined) return [div().text_color(t.ansi1).child(costs.problem)];
-  const { bars } = costs[range];
-  if (bars === null) return [div().child(`Nothing was rented in the last ${range}.`)];
+  const { bars, uncounted } = costs[range];
+  if (bars === null) return [div().child(uncounted ? `The rented time in the last ${range} isn't counted: how long it had a run isn't known.` : `Nothing was rented in the last ${range}.`)];
   return [heading(t, id, "Cost a day", used(t)), costPlot(t, id, bars)];
 }
 

@@ -10,7 +10,7 @@
 // - `cost` is how much the rented machines were used and what they cost, as rentedCost
 //   has it. It goes by the machines that have left and by those that are still up, but
 //   not by the time from before hive kept how long they had a run, as hive rent usage
-//   doesn't either.
+//   doesn't either. It only says whether there is such time.
 
 import { plain } from "../../../src/plain.ts";
 import { readLoads } from "../../../src/runner/load.ts";
@@ -37,7 +37,8 @@ const chart = ofEach(() => {
 });
 const cost = ofEach(() => {
   const { times, ended } = savedAt(now, () => undefined); // No price is looked up, so each machine keeps the one it has.
-  const stretches = [...ended, ...times.flatMap(stretchOf)].filter(isCounted);
-  return (range) => rentedCost(stretches, now, range);
+  const stretches = [...ended, ...times.flatMap(stretchOf)];
+  const [counted, left] = [stretches.filter(isCounted), stretches.filter((stretch) => !isCounted(stretch))];
+  return (range) => rentedCost(counted, now, range, left);
 });
 console.log(JSON.stringify({ chart, cost }));

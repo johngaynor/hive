@@ -159,6 +159,24 @@ for (const [what, stretches, share, idle] of FIGURES) {
   });
 }
 
+/** Each row is the stretches in a range of `long` hours that say nothing of their runs, and whether the range has some of their time. */
+const LEFT_OUT: [what: string, left: (long: number) => ReturnType<typeof stretch>[], uncounted: boolean][] = [
+  ["one inside it", () => [ago(5, 1, 5, 0)], true],
+  ["one that starts before it", (long) => [ago(long + 3, long - 1, 5, 0)], true],
+  ["one that ends as it starts", (long) => [ago(long + 3, long, 5, 0)], false],
+  ["one that starts after now, since the clock was set back", () => [ago(-1, -3, 5, 0)], false],
+  ["none", () => [], false],
+];
+for (const [what, left, uncounted] of LEFT_OUT) {
+  test(`of the stretches that aren't counted, each range ${uncounted ? "says that it has" : "has no"} time with ${what}, and they change no figure`, () => {
+    for (const [range, long] of [[DAY, 24], [WEEK, 7 * 24], [MONTH, 30 * 24]] as const) {
+      assert.deepEqual(rentedCost([], NOW, range, left(long)), { share: "–", idle: "–", bars: null, uncounted }, range);
+      const counted = [ago(5, 1, 0.5, 3)];
+      assert.deepEqual(rentedCost(counted, NOW, range, left(long)), { ...rentedCost(counted, NOW, range, []), uncounted }, range);
+    }
+  });
+}
+
 /** A moment of a day of December by the local time. */
 const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute).getTime();
 const EACH = [DAY, WEEK, MONTH];

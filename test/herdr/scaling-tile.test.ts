@@ -9,7 +9,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { isDeepStrictEqual, promisify } from "node:util";
-import { scalingChart } from "../../herdr/mods/hive/scaling-chart.js";
+import { rentedCost, scalingChart } from "../../herdr/mods/hive/scaling-chart.js";
 import { dispatcherFile } from "../../src/runner/reach.ts";
 import { setEnv } from "../fake-claude.ts";
 import { context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
@@ -54,7 +54,15 @@ test("scaling.ts prints the chart of the lines that are kept, without a damaged 
 
 /** What each part has at each range with nothing to go by. */
 const NO_CHART = Object.fromEntries(RANGES.map((range) => [range, null]));
-const NO_COST = Object.fromEntries(RANGES.map((range) => [range, { share: "–", idle: "–", bars: null }]));
+const noCost = (uncounted: boolean) => ({ share: "–", idle: "–", bars: null, uncounted });
+const NO_COST = Object.fromEntries(RANGES.map((range) => [range, noCost(false)]));
+
+/** A moment so many hours before `now`. */
+const hoursAgo = (now: number, hours: number) => now - hours * 60 * MINUTE;
+/** A line of rented.jsonl, for a machine that was up from so many hours before `now` to so many. `more` is what hive keeps of its runs. */
+const ended = (now: number, name: string, from: number, to: number, price: number, more: object) => ({ name, from: new Date(hoursAgo(now, from)).toISOString(), to: new Date(hoursAgo(now, to)).toISOString(), price, cost: (from - to) * price, ...more });
+/** The same of a machine in the file `up`, which was last heard from so many hours before `now`. */
+const stillUp = (now: number, name: string, from: number, heard: number, price: number, more: object) => ({ name, since: hoursAgo(now, from), heard: hoursAgo(now, heard), price, from: hoursAgo(now, from), before: 0, ...more });
 
 test("scaling.ts prints charts that are null and figures that are dashes with no file", async (t) => assert.deepEqual((await printed(t, () => {})).said, { chart: NO_CHART, cost: NO_COST }));
 
@@ -66,24 +74,53 @@ const UNREADABLE: [file: "load" | "rented" | "up", part: "chart" | "cost", why: 
 ];
 for (const [file, part, why] of UNREADABLE) {
   test(`scaling.ts prints why the file ${file} can't be read, as the problem of the ${part} alone`, async (t) => {
-    const { said } = await printed(t, (load, machines) => mkdirSync({ load, ...machines }[file])); // Which no one can read as a file.
+    const before = Date.now();
+    const lines = linesOf(before, [300, 20, 1]);
+    const left = ended(before, "rent-1", 10, 8, 1, { busy: 3600, runs: 1, level: "low" });
+    const { said } = await printed(t, (load, machines) => {
+      const files = { load, ...machines };
+      writeFileSync(files.load, textOf(lines));
+      writeFileSync(files.rented, textOf([left]));
+      writeFileSync(files.up, JSON.stringify([stillUp(before, "rent-2", 2, 0, 2, { busy: 30 * MINUTE, runs: 1, level: "low", run: null })]));
+      rmSync(files[file]);
+      mkdirSync(files[file]); // Which no one can read as a file.
+    });
     assert.match(said[part].problem, why);
-    assert.deepEqual(said, { chart: NO_CHART, cost: NO_COST, [part]: { problem: said[part].problem } });
+    const stretches = [left, ended(before, "rent-2", 2, 0, 2, { busy: 1800 })] as (typeof left & { busy: number })[];
+    const others = [before, Date.now()].map((now) => ({ // Another bar may have begun meanwhile.
+      chart: Object.fromEntries(RANGES.map((range) => [range, scalingChart(lines, now, range)])),
+      cost: Object.fromEntries(RANGES.map((range) => [range, rentedCost(stretches, now, range, [])])),
+    }));
+    assert.ok(others.some((other) => isDeepStrictEqual({ ...other, [part]: { problem: said[part].problem } }, said)), `the other part has all that its files say: ${JSON.stringify(said)}`);
+  });
+}
+
+/** Each row is what is in rented.jsonl and in the file `up` at `now`, all from before hive kept the runs, and the ranges that have some of it. */
+const UNCOUNTED: [what: string, rented: (now: number) => object[], up: (now: number) => object[], ranges: Range[]][] = [
+  ["a machine that has left", (now) => [ended(now, "rent-1", 5, 4, 5, {})], () => [], ["24 hours", "7 days", "30 days"]],
+  ["a machine that left 3 days ago", (now) => [ended(now, "rent-1", 73, 72, 5, {})], () => [], ["7 days", "30 days"]],
+  ["a machine that is still up", () => [], (now) => [stillUp(now, "rent-1", 3, 0, 5, {})], ["24 hours", "7 days", "30 days"]],
+];
+for (const [what, rented, up, ranges] of UNCOUNTED) {
+  test(`scaling.ts says that there is rented time that isn't counted, in the ranges that have it, with only ${what}, from before hive kept the runs`, async (t) => {
+    const now = Date.now();
+    const { said } = await printed(t, (_load, files) => {
+      writeFileSync(files.rented, textOf(rented(now)));
+      writeFileSync(files.up, JSON.stringify(up(now)));
+    });
+    assert.deepEqual(said.cost, Object.fromEntries(RANGES.map((range) => [range, noCost(ranges.includes(range))])));
   });
 }
 
 test("scaling.ts counts each rented machine once, also one that is still up, and leaves out the time from before hive kept the runs", async (t) => {
   const now = Date.now();
-  const ago = (hours: number) => now - hours * 60 * MINUTE;
-  const ended = (name: string, from: number, to: number, price: number, more: object) => ({ name, from: new Date(ago(from)).toISOString(), to: new Date(ago(to)).toISOString(), price, cost: (from - to) * price, ...more });
-  const up = (name: string, from: number, heard: number, price: number, more: object) => ({ name, since: ago(from), heard: ago(heard), price, from: ago(from), before: 0, ...more });
   const kept = (hours: number) => ({ busy: hours * 3600, runs: 1, level: "low" });
   const { said } = await printed(t, (_load, files) => {
-    writeFileSync(files.rented, textOf([ended("rent-1", 10, 8, 1, kept(1)), ended("rent-2", 6, 5, 1, kept(1)), ended("rent-3", 9, 5, 5, {})]));
+    writeFileSync(files.rented, textOf([ended(now, "rent-1", 10, 8, 1, kept(1)), ended(now, "rent-2", 6, 5, 1, kept(1)), ended(now, "rent-3", 9, 5, 5, {})]));
     writeFileSync(files.up, JSON.stringify([
-      up("rent-4", 2, 0, 2, { busy: 30 * MINUTE, runs: 1, level: "low", run: null }), // Still up.
-      up("rent-2", 6, 5, 1, { busy: 60 * MINUTE, runs: 1, level: "low", run: null }), // Its line is there already.
-      up("rent-5", 3, 0, 5, {}), // From before hive kept the runs.
+      stillUp(now, "rent-4", 2, 0, 2, { busy: 30 * MINUTE, runs: 1, level: "low", run: null }),
+      stillUp(now, "rent-2", 6, 5, 1, { busy: 60 * MINUTE, runs: 1, level: "low", run: null }), // Its line is there already.
+      stillUp(now, "rent-5", 3, 0, 5, {}), // From before hive kept the runs.
     ]));
   });
   for (const range of RANGES) {
@@ -133,9 +170,9 @@ const COST_BARS = [[60, 20], [0, 0], [40, 0], [50, 50], [0, 0], [0, 0], [0, 20]]
 const MONTH_BARS = Array.from({ length: 30 }, (_, i) => ({ running: 50, idle: 25, sum: `$${i}.50`, day: "Mon", tip: `Mon ${i + 1} · $${i}.50` }));
 /** What the rented machines did in each range, as scaling.ts prints it. */
 const COSTS = {
-  "24 hours": { share: "40%", idle: "$1.20", bars: COST_BARS },
-  "7 days": { share: "85%", idle: "$7.28", bars: COST_BARS },
-  "30 days": { share: "61%", idle: "$30.55", bars: MONTH_BARS },
+  "24 hours": { share: "40%", idle: "$1.20", bars: COST_BARS, uncounted: false },
+  "7 days": { share: "85%", idle: "$7.28", bars: COST_BARS, uncounted: false },
+  "30 days": { share: "61%", idle: "$30.55", bars: MONTH_BARS, uncounted: true },
 };
 /** What scaling.ts prints of them all. */
 const CHARTS = { chart: { "24 hours": DAY, "7 days": WEEK, "30 days": MONTH }, cost: COSTS };
@@ -240,7 +277,8 @@ const DRAWN: [what: string, range: Range, said: object, figures: { share: string
   ...RANGES.flatMap((range): typeof DRAWN => [
     ["no dispatcher ran in that range alone", range, says({ ...CHARTS, chart: { ...CHARTS.chart, [range]: null } }), COSTS[range], [...inColor("muted", `No dispatcher ran in the last ${range}.`), ...costSays(range)]],
     ["the dispatcher's counts can't be read", range, says({ ...CHARTS, chart: { problem: "EACCES: permission denied" } }), COSTS[range], [...inColor("ansi1", `Couldn't read the last ${range}: EACCES: permission denied`), ...costSays(range)]],
-    ["nothing was rented in that range alone", range, says({ chart: { ...CHARTS.chart, [range]: WEEK }, cost: { ...COSTS, [range]: { share: "–", idle: "–", bars: null } } }), undefined, [...CHART_SAYS.with(0, [`Machines and waiting runs, ${{ "24 hours": "each 10 minutes", "7 days": "each hour", "30 days": "each 4 hours" }[range]}`, "dim"]), ...inColor("muted", `Nothing was rented in the last ${range}.`)]],
+    ["nothing was rented in that range alone", range, says({ chart: { ...CHARTS.chart, [range]: WEEK }, cost: { ...COSTS, [range]: noCost(false) } }), undefined, [...CHART_SAYS.with(0, [`Machines and waiting runs, ${{ "24 hours": "each 10 minutes", "7 days": "each hour", "30 days": "each 4 hours" }[range]}`, "dim"]), ...inColor("muted", `Nothing was rented in the last ${range}.`)]],
+    ["all that was rented in that range alone is from before hive kept the runs", range, says({ chart: { problem: "EACCES: permission denied" }, cost: { ...COSTS, [range]: noCost(true) } }), undefined, [...inColor("ansi1", `Couldn't read the last ${range}: EACCES: permission denied`), ...inColor("muted", `The rented time in the last ${range} isn't counted: how long it had a run isn't known.`)]],
   ]),
   ["a file of the rented machines can't be read", "7 days", says({ ...CHARTS, cost: { problem: NO_RENTED } }), undefined, [...CHART_SAYS, ...inColor("ansi1", NO_RENTED)]],
   ["scaling.ts fails", "7 days", { code: 1, stdout: "", stderr: "file:///load.ts:1\n\nError: it broke\n    at readLoads" }, undefined, inColor("ansi1", "Couldn't read the last 7 days: it broke")],

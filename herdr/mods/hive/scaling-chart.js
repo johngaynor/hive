@@ -97,6 +97,10 @@ export function scalingChart(lines, now, range) {
  * has them. `share` is how much of their time had a run, and `idle` what the rest of it
  * cost. Both are a dash with no such time in the range, and `bars` is then null.
  *
+ * `left` has the stretches that don't say how long they had a run, which count in none of
+ * these. `uncounted` is whether some of their time is in the range, so that it isn't
+ * taken for one in which nothing was rented.
+ *
  * `bars` has one for each of the last days by the local calendar, today included, which
  * at 24 hours are more than the range. `running` and `idle` are what the time with a run
  * and the rest of it cost, in percent of the dearest day, and `sum` both in dollars.
@@ -104,12 +108,14 @@ export function scalingChart(lines, now, range) {
  * @param {{ from: string, to: string, price: number, busy: number }[]} stretches
  * @param {number} now
  * @param {Range} range
- * @returns {{ share: string, idle: string, bars: { running: number, idle: number, sum: string, day: string, tip: string }[] | null }}
+ * @param {{ from: string, to: string }[]} left
+ * @returns {{ share: string, idle: string, bars: { running: number, idle: number, sum: string, day: string, tip: string }[] | null, uncounted: boolean }}
  */
-export function rentedCost(stretches, now, range) {
+export function rentedCost(stretches, now, range, left = []) {
   const { long, days } = RANGES[range];
   const all = spentIn(stretches, now - long, now);
-  if (all.up === 0) return { share: DASH, idle: DASH, bars: null };
+  const uncounted = left.some(({ from, to }) => Math.min(now, Date.parse(to)) > Math.max(now - long, Date.parse(from)));
+  if (all.up === 0) return { share: DASH, idle: DASH, bars: null, uncounted };
   const spent = Array.from({ length: days }, (_, i) => {
     const from = midnight(now, days - 1 - i);
     return { from, ...spentIn(stretches, from, Math.min(now, midnight(now, days - 2 - i))) };
@@ -123,6 +129,7 @@ export function rentedCost(stretches, now, range) {
       const sum = dollars(running + idle);
       return { running: share(running), idle: share(idle), sum, day: weekdayOf(from), tip: `${dayOf(from)} · ${sum}` };
     }),
+    uncounted,
   };
 }
 
