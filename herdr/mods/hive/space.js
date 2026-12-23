@@ -20,7 +20,7 @@
 // space.ts reads it with hive's own code, each time Settings comes to show, every few
 // seconds while it shows, and at once in another space. Nothing is read while another
 // view of V3 or Vibe shows, though Herdr may draw the tile then. space.ts is given
-// the name of the space of the repo you are in, which the Factories tab puts first,
+// the name of the space of the repo you are in, as space-chat.js has it,
 // and the folder of the Herdr space, which it goes by when there is no such name. This works out nothing about spaces. It only
 // says which one to read, and draws what that says. A name, a folder or a link that
 // has a control character comes twice from there: as it is, which goes back to a
@@ -46,15 +46,15 @@
 // over what the tile showed last, but only in the same Herdr space.
 //
 // At the end of Space's head is Change…, or Fix in chat when no card of the space
-// starts, and with no space there is New space…: the Factories tab's buttons,
-// which factories.js draws, and which start the same chats. Chat is at the
-// left of every view of V3, so Settings goes on showing.
+// starts, and with no space there is New space…: the buttons that start a chat,
+// which space-chat.js draws. Chat is at the left of every view of V3, so Settings
+// goes on showing.
 import { div } from "gpui-kit";
 import { Input, InputState, h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, window } from "herdr";
 import { panel } from "./dashboard.js";
 import { BLINK_MS, button } from "./dropdown.js";
-import { ChatStarter, changeButton, fixButton, newSpaceButton } from "./factories.js";
+import { ChatStarter, changeButton, fixButton, newSpaceButton } from "./space-chat.js";
 import { ELSEWHERE, LOOKING, NO_SPACE, click, clicked, clickedIn, factoryDrawn, knownHere, tellSpaceRead, unreadLine, where } from "./space-read.js";
 import { tag } from "./switch.js";
 import { asks, v3Shows } from "./v3-view.js";
@@ -468,7 +468,7 @@ export class SpaceView {
 /** No factory clicked, and nothing that a click on one does, as the samples have it. */
 const UNCLICKED = { at: null, draws: () => {} };
 
-/** All that is under the tile's title, as high as the tile has room for, which scrolls when the sections are higher. `space` is the space as space.ts prints it, null when you are in none, or undefined before it was read, `problem` why the last read failed, if it did, `chat` what the buttons that start one need, as factories.js has it, `edit` what changing the space needs, as SpaceView's `editing` gives it, `at` the factory that was clicked, as space-read.js has it, and `draws` what a click on one calls with its folder. */
+/** All that is under the tile's title, as high as the tile has room for, which scrolls when the sections are higher. `space` is the space as space.ts prints it, null when you are in none, or undefined before it was read, `problem` why the last read failed, if it did, `chat` what the buttons that start one need, as space-chat.js has it, `edit` what changing the space needs, as SpaceView's `editing` gives it, `at` the factory that was clicked, as space-read.js has it, and `draws` what a click on one calls with its folder. */
 function page(t, id, known, chat, edit, { at, draws } = UNCLICKED) {
   const { space, problem } = known;
   const factories = { shows: factoryDrawn(known, at)?.folder ?? null, draws };
