@@ -90,12 +90,12 @@ const GATED = {
   starts: [{ step: "build" }],
   edges: [{ from: "build", to: "check" }, { from: "check", to: "end", when: "It passed." }, { from: "check", to: "build", when: "It failed." }],
 };
-/** One whose back edges are chips, since a step has one to itself. */
+/** One whose back edges are chips, since a step has one to itself, and with a label on a chip and on an edge between two steps. Its edit is inside a step of its worker's. */
 const LOOPS = {
   name: "Loops",
-  steps: [step("draft"), step("edit", { agent: "editor", main: false })],
+  steps: [step("draft"), step("edit", { agent: "editor", main: false, sharedWithin: "polish" })],
   starts: [{ step: "draft" }],
-  edges: [{ from: "draft", to: "draft", when: "It isn't done." }, { from: "draft", to: "edit" }, { from: "edit", to: "end", when: "It reads well." }, { from: "edit", to: "draft", when: "It needs more." }],
+  edges: [{ from: "draft", to: "draft", label: "Flow/slow", when: "It isn't done." }, { from: "draft", to: "edit", label: "Flow/fast" }, { from: "edit", to: "end", when: "It reads well." }, { from: "edit", to: "draft", when: "It needs more." }],
 };
 /** A space's own, with steps of its own. */
 const SMALL = {
@@ -328,7 +328,7 @@ function mark(t, id, { x, y, w, h }, name, filled) {
 }
 
 /** A step: its name, a diamond when it has gates, its agent and whose session, its model, its badges, its edges back when they are chips, and the cards on it. */
-function stepBox(t, id, { x, y, w, h }, { name, agent, main, model, web, may, card, gates }, chips, cards) {
+function stepBox(t, id, { x, y, w, h }, { name, agent, main, sharedWithin, model, web, may, card, gates }, chips, cards) {
   const badges = [web ? "web" : null, may === "change" ? null : `may: ${may}`, card === "" ? null : `card ${card}`].filter((badge) => badge !== null);
   return v_flex().id(id).absolute().left(x).top(y).w(w).h(h).px(8).py(6).gap(2).overflow_hidden().rounded(4).border_1().border_color(t.border).bg(t.background).text_size(11)
     .child(h_flex().gap(6).items_center()
@@ -336,11 +336,14 @@ function stepBox(t, id, { x, y, w, h }, { name, agent, main, model, web, may, ca
       .when(gates.length > 0, (el) => el.child(div().id(`${id}-gates`).flex_none().size(10).tooltip(`gates: ${gates.map((gate) => (gate.label === undefined ? gate.name : `${gate.name} (${gate.label})`)).join(", ")}`).child(paint(DIAMOND, t.accent)))))
     .child(h_flex().gap(6)
       .child(div().min_w(0).truncate().text_color(t.muted).child(agent))
-      .child(div().flex_none().text_color(t.dim).child(main ? "main session" : "fresh session")))
+      .child(sharedWithin === undefined
+        ? div().flex_none().text_color(t.dim).child(main ? "main session" : "fresh session")
+        : div().id(`${id}-session`).flex_none().text_color(t.dim).tooltip(`${agent} carries on its session within ${sharedWithin}`).child("shared session")))
     .child(div().truncate().text_color(t.muted).child(model === "" ? "default model" : model))
     .child(h_flex().gap(4).flex_wrap().children(badges.map((badge) => div().flex_none().px(4).rounded(3).border_1().border_color(t.border).text_size(10).text_color(t.dim).child(badge))))
-    .children(chips.map(({ to, when }, i) => {
-      const text = `back to ${to}${when === undefined ? "" : `: ${when}`}`;
+    .children(chips.map(({ to, label, when }, i) => {
+      const says = saidOf({ label, when });
+      const text = `back to ${to}${says === "" ? "" : `: ${says}`}`;
       return div().id(`${id}-chip-${i}`).truncate().px(4).rounded(3).bg(t.surface).text_size(10).text_color(t.dim).tooltip(text).child(text);
     }))
     .when(cards.length > 0, (el) => el.child(onStep(t, `${id}-cards`, cards)));
@@ -360,9 +363,12 @@ function onStep(t, id, cards) {
     .when(more.length > 0, (el) => el.child(pill().id(`${id}-more`).text_color(t.dim).tooltip(more.map(({ id: issue, name }) => issue ?? name).join(", ")).child(`+${more.length}`)));
 }
 
-/** What an edge says, its label and its when, where flow.js puts them, or nothing. */
+/** What an edge says: its label and its when, those that it has. */
+const saidOf = ({ label, when }) => [label, when].filter((part) => part !== undefined).join(" · ");
+
+/** What an edge says, where flow.js puts it, or nothing. */
 function words(t, id, { kind, label, when, labelAt: { x, y, w, h } }) {
-  const text = [label, when].filter((part) => part !== undefined).join(" · ");
+  const text = saidOf({ label, when });
   if (text === "") return [];
   const place = div().id(id).absolute().left(x).top(y).w(w).h(h).overflow_hidden().tooltip(text).text_color(kind === "back" ? t.dim : label !== undefined ? t.accent : t.muted);
   return [kind === "straight" ? place.flex().flex_col().justify_end().items_center().child(div().text_center().child(text)) : place.truncate().text_center().child(text)];

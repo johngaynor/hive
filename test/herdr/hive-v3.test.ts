@@ -13,9 +13,6 @@ function nodes(node: any): any[] {
 
 const byId = (layout: any, id: string) => nodes(layout).find((node) => node.id === id);
 
-/** The tile that is empty for now, and its title. */
-const TILES = { "v3-needs": "Needs you" };
-
 test("hive-v3 has the root of hive, no sidebar, a head row, and under it Chat and the tiles in two columns, each at its size", () => {
   const v3 = layoutOf("hive-v3");
   const hive = layoutOf("hive");
@@ -31,7 +28,7 @@ test("hive-v3 has the root of hive, no sidebar, a head row, and under it Chat an
   // The whole of each node is compared, so that one that is hidden, or has any other setting, fails.
   const gap = (id: string) => ({ id, type: "row", size: { px: 6 }, children: [] });
   const box = (id: string, type: string, size: object, children: object[]) => ({ id, type, size, resizable: false, divider: { width: 6, color: "chrome" }, children });
-  const tile = (id: string, size: object, props: object = { part: "tile", title: TILES[id as keyof typeof TILES] }) => ({
+  const tile = (id: string, size: object, props: object) => ({
     id,
     type: "column",
     size,
@@ -64,7 +61,7 @@ test("hive-v3 has the root of hive, no sidebar, a head row, and under it Chat an
         children: [
           gap("v3-body-left"),
           box("v3-columns", "row", { weight: 1 }, [
-            box("v3-left", "column", { weight: 2 }, [tile("v3-needs", { px: 240 }), byId(hive, "chat")]),
+            box("v3-left", "column", { weight: 2 }, [tile("v3-needs", { px: 240 }, { part: "needs" }), byId(hive, "chat")]),
             box("v3-right", "column", { weight: 3 }, [
               box("v3-top", "row", { px: 220 }, [tile("v3-runs", { weight: 1 }, { part: "test-runs" }), tile("v3-balance", { px: 480 }, { part: "balance" })]),
               box("v3-lower", "row", { weight: 1 }, [
@@ -153,22 +150,6 @@ for (const [file, kept, click, missing] of MISSING) {
   });
 }
 
-test("each empty tile draws only the title that the layout gives it, in the muted colour, in the design's frame", async () => {
-  start("hive-v3", "vibe");
-  const Hive = (await import("../../herdr/mods/hive/main.js")).default;
-  for (const [id, title] of Object.entries(TILES)) {
-    world.props = byId(world.layout, `${id}-tile`).content.props;
-    const cx = context();
-    const tile: any = new Hive();
-    tile.init({}, cx);
-    const { texts, ids } = drawn(tile.render(cx));
-    assert.deepEqual(texts, [{ text: title, color: "muted" }]);
-    const { edge, corner } = ids.get("tile");
-    assert.deepEqual([edge, corner], ["border", 8], "a border, as round as the layout cuts the tile's corners");
-    assert.deepEqual([cx.timers, world.asked, world.runs], [[], [], []], "it reads nothing");
-  }
-});
-
 test("the This Mac tile is drawn by the part that the layout names, which reads this Mac", async () => {
   start("hive-v3", "vibe");
   world.props = byId(world.layout, "v3-mac-tile").content.props;
@@ -178,6 +159,21 @@ test("the This Mac tile is drawn by the part that the layout names, which reads 
   tile.init({}, cx);
   assert.ok(drawn(tile.render(cx)).ids.has("mac-tile-cells"));
   assert.deepEqual(world.asked.map(([, [file]]: [string, string[]]) => path.basename(file!)), ["machine.ts"]);
+});
+
+test("the tile Needs you draws the cards that the panel read, in the design's frame, and reads nothing itself", async () => {
+  start("hive-v3", "vibe");
+  world.kept["hive-seen"] = { repo: "/code/api", cards: [{ id: "LAB-1", title: "Export orders", name: "export", folder: "/code/export", status: "Stuck", since: Date.now(), steps: ["plan", "build"], at: 1 }] };
+  world.props = byId(world.layout, "v3-needs-tile").content.props;
+  const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+  const cx = context();
+  const tile: any = new Hive();
+  tile.init({}, cx);
+  const { texts, ids } = drawn(tile.render(cx));
+  assert.deepEqual([texts[0], ids.has("needs-card-/code/export")], [{ text: "Needs you", color: "foreground" }, true]);
+  const { edge, corner } = ids.get("tile");
+  assert.deepEqual([edge, corner], ["border", 8], "a border, as round as the layout cuts the tile's corners");
+  assert.deepEqual([world.asked, world.runs], [[], []]);
 });
 
 /** An account as limits.ts prints it, with this much of its week used. */

@@ -31,7 +31,7 @@ These are all the `x-` keys that hive reads in the `factory.yaml` of a factory o
 | -- | -- | -- | -- | -- | -- |
 | [`x-may`](#what-a-steps-agent-may-do) | A step | `read`, `edit` or `change`. Only `read` for a step of any worker but the blueprint's | `change` for the blueprint's worker, `read` for any other | None. `hooks`, on a worker, `workerDefaults` or the factory, is nearest, and hive refuses it | **Harm:** the reviewer could edit, commit and push, and so could research, which reads the web |
 | [`x-web`](#letting-a-step-use-the-web) | A step | `true` or `false` | `false` | `networkPolicy`, in part: it names hosts and not tools, on a worker or the factory and not on a step. hive refuses it | **Harm:** with no policy, the network is open at every step, and the session that read pages goes on to write and push |
-| [`x-label`](#starting-at-another-step-by-a-label) on an edge | An edge of the start | The name of a label | The edge is for any other card. Exactly one has to be without it | `when` on the edge, in part: prose that an agent judges. An edge has both, and hive goes by the label | **Harm:** an agent picks the first step, and a card wrongly sent to fast gets no review and no qa |
+| [`x-label`](#starting-at-another-step-by-a-label) on an edge | An edge of the start, the blueprint's or one inside a step | The name of a label | The edge is for any other card. Exactly one has to be without it | `when` on the edge, in part: prose that an agent judges. An edge has both, and hive goes by the label | **Harm:** an agent picks the first step, and a card wrongly sent to fast gets no review and no qa |
 | [`x-label`](#asking-at-a-gate-only-by-a-label) on a gate | A gate of a step | The name of a label | The gate asks every card | `when` on the gate, in part: prose that an agent judges | Mild: the gate may ask every card, or none |
 | [`x-model`](#setting-a-steps-model) | A step | The name of a model | The worker's model, then that of `workerDefaults`, then Claude Code's choice | `model` or `harness.model`, on a worker or `workerDefaults` and never on a step. hive reads those too | Cost only: every step of a worker runs on one model |
 | [`x-subagents`](#letting-a-step-start-subagents) | A step | `true` or `false` | `false` | None. `spawnableBy` is on a worker, and isn't allowed beside a blueprint | Cost only: nothing keeps a step from starting subagents |
@@ -83,7 +83,7 @@ research:
 
 Its agent is told so, and nobody is asked. With `false`, or without the key, hive refuses the agent Claude Code's tools `WebSearch` and `WebFetch`, which search the web and read pages. hive refuses a factory where it is anything else, and `hive show` says which steps have it.
 
-- **It holds for that step alone,** and what it read stays in its session. The main agent's next step starts a fresh one, and gets only the hand-off. When the same step runs again, such as after your answer, it goes on in its own session.
+- **It holds for that step alone,** and what it read stays in its session. The main agent's next step starts a fresh one, and gets only the hand-off. So does the next step of a worker that [carries its session on inside a step](the-factory-spec.md#which-session-a-step-inside-a-step-has). When the same step runs again, such as after your answer, it goes on in its own session.
 - **A page can hold anything, and a search tells others what you look for.** So give it to a step that neither builds nor pushes, [hold it to that with `x-may: edit` or `read`](#what-a-steps-agent-may-do), and have the step's prompt say to take a page as data, and to put nothing private in a search or a link.
 - **The repo can still stop it.** `WebSearch` or `WebFetch` under `deny` or `ask` in [its `.claude/settings.json`](what-an-agent-can-do.md#what-an-agent-can-do) is refused, since there is no one to ask.
 
@@ -209,7 +209,29 @@ A card starts at the first of these whose label its issue has, or else at the on
 - **Only the issue's own labels count,** not those of the issue it is a part of. A GitHub issue and a card that is only text have none, as far as hive goes.
 - **The card that a routine starts goes by the routine's label too,** whether or not [its issue](routines.md#where-a-routines-card-goes) has it, and so does the card that hive starts for [the pr step's card](routines.md#where-the-pr-steps-cards-go), by the step's label. `hive run` on such an issue goes by the issue's own labels alone.
 - **It is settled once, as the run starts,** and kept with the run.
-- **It works only on the edges of the start and on gates,** as the next part says. On any other edge hive doesn't look at it.
+- **It works only on the edges of a start and on gates,** as the next parts say. hive refuses a factory with one on an edge from one step to another, or in [another of the wrong places](the-factory-spec.md#one-of-hives-own-keys-in-the-wrong-place) that it looks at.
+
+**The `start` inside a step goes by labels too,** where a step has [steps inside it](the-factory-spec.md#steps-inside-a-step), at any depth and wherever that step comes in the factory. Here each card goes through triage, and then one with `Flow/fast` goes to fast and any other to plan:
+
+```yaml
+triage: { worker: lead, prompt: { file: stages/triage.md }, to: ship }
+ship:
+  worker: shipper
+  start:
+    to:
+      - { stage: fast, when: The card has the label fast of the group Flow., x-label: Flow/fast }
+      - { stage: plan, when: Any other card. }
+  stages:
+    fast: { worker: lead, prompt: { file: stages/fast.md }, to: end }
+    plan: { worker: lead, prompt: { file: stages/plan.md }, to: end }
+  to: end
+```
+
+- **The rules are those above:** the first edge whose label the card has, or else the one with no `x-label`, of which there has to be exactly one.
+- **The labels are those that the issue had as the run began.** The run keeps those that such a start asks for, so a label put on the issue or taken off it later moves nothing. A run that began before hive kept them goes by the edge with no `x-label`.
+- **The agent of the step before has no say in it.** It is told only of the step that its card goes to, as if there were no other.
+- **An edge with a label can lead to a step whose own start has labels.** A card then needs both labels for the inner one.
+- **`hive show` says which label leads where** under the step before, as `then fast, for a card with the label Flow/fast`, and above the steps, as for any other start, when the blueprint's own start leads there. The flowcharts of `hive show --mermaid` and [the Factories tab](your-cards-in-herdr.md#your-cards-in-herdr) have the label on the edge from triage to fast.
 
 ## Asking at a gate only by a label
 
@@ -223,5 +245,5 @@ plan:
 ```
 
 - **The labels are those that the start goes by,** written the same way, and hive goes by `x-label` alone here too. A gate with none asks every card, as ever.
-- **They are read once, as the run starts,** and the run keeps those that a gate of its factory asks for. A label put on the issue or taken off it later moves nothing, and a run that started before hive kept them has none, so a gate with a label never asks it.
+- **They are read once, as the run starts,** and the run keeps those that a gate of its factory asks for, beside those of [the starts inside its steps](#starting-at-another-step-by-a-label). A label put on the issue or taken off it later moves nothing, and a run that started before hive kept them has none, so a gate with a label never asks it.
 - **`hive show` says so under the step,** as `Only for a card with the label Flow/approve-plan`, and the factory's graph gives the gate its `label`. hive refuses a gate whose `x-label` isn't the name of a label, and names the step and the gate.

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { usedOf } from "../../herdr/mods/hive/used.js";
 import { graphOf, readFactory } from "../../src/factory/factory.ts";
+import { AUDITED, nested } from "../factory/nested-shared.ts";
 import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
 
 (globalThis as any).window = { paint_path: () => ({ size_full: () => ({ kids: [] }) }) }; // Herdr's own.
@@ -359,6 +361,19 @@ const ONE = {
   edges: [{ from: "build", to: "end" }],
 };
 const ONE_DRAWN = ["start", "end", "build", "foreman", "main session", "opus"];
+/** A graph with a label on an edge between two steps, and on one from a step to itself, which is a chip. */
+const BY_LABEL = {
+  name: "By label",
+  steps: ["triage", "fast", "plan"].map((name) => ({ ...ONE.steps[0]!, name })),
+  starts: [{ step: "triage" }],
+  edges: [
+    { from: "triage", to: "fast", label: "Flow/fast", when: "It is clear." },
+    { from: "triage", to: "plan" },
+    { from: "fast", to: "end" },
+    { from: "plan", to: "plan", label: "Flow/again", when: "It fails." },
+    { from: "plan", to: "end", when: "It holds." },
+  ],
+};
 const CLICK = "Click a factory to draw it";
 /** The button below the groups that starts a chat to make a space. */
 const NEW = "New space…";
@@ -381,6 +396,16 @@ const NOT_JSON = `Couldn't read the factories: ${(() => {
     return (error as Error).message;
   }
 })()}`;
+
+/** The graph of a factory with a step that has steps of its own worker inside it. */
+const AUDITED_GRAPH = (() => {
+  const folder = mkdtempSync(path.join(tmpdir(), "hive-graph-"));
+  try {
+    return graphOf(readFactory(nested(folder, AUDITED)));
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+})();
 
 /** Each row is the label of the space of the repo you are in, how factories.ts ended, what the tab says, and which of that is in red. */
 const FACTORIES: [what: string, label: string | null, said: object, texts: string[], red: string[]][] = [
@@ -419,6 +444,44 @@ const FACTORIES: [what: string, label: string | null, said: object, texts: strin
       "Something must be fixed.",
       "An item didn't work.",
       "You settled a conflict, fixed a failed check or made the changes of the human's review, and have not pushed it.",
+    ],
+    [],
+  ],
+  [
+    "a label leads to a step from another step, and from a step back to itself",
+    "Space/acme",
+    says({ spaces: [space("acme", { factories: [factory("default", "hive", { used: true, graph: BY_LABEL })] })] }),
+    [
+      ...plain("acme"),
+      NEW,
+      "hive's default",
+      "start",
+      "end",
+      ...["triage", "foreman", "main session", "opus"],
+      ...["fast", "foreman", "main session", "opus"],
+      ...["plan", "foreman", "main session", "opus", "back to plan: Flow/again · It fails."],
+      "Flow/fast · It is clear.",
+      "It holds.",
+    ],
+    [],
+  ],
+  [
+    "the factory in use has a step with steps inside it, whose worker shares one session among its own there",
+    "Space/acme",
+    says({ spaces: [space("acme", { factories: [factory("default", "hive", { used: true, graph: AUDITED_GRAPH })] })] }),
+    [
+      ...plain("acme"),
+      NEW,
+      "hive's default",
+      "start",
+      "end",
+      ...["triage", "lead", "main session", "opus"],
+      ...["first", "auditor", "shared session", "opus", "may: read"],
+      ...["count", "checker", "fresh session", "opus", "may: read"],
+      ...["second", "auditor", "shared session", "opus", "may: read"],
+      ...["release", "lead", "main session", "opus"],
+      "It is out.",
+      "It needs another audit.",
     ],
     [],
   ],
@@ -483,6 +546,10 @@ for (const [what, label, said, texts, red] of FACTORIES) {
     if (texts.includes("Fix in chat")) {
       const ids = drawn(view.draw(THEME, false, 800, 600, context())).ids;
       assert.ok(ids.has("factories-acme-fix") && !ids.has("factories-acme-change"), "a space that can start no card has Fix in chat in place of Change…");
+    }
+    if (texts.includes("shared session")) {
+      const tips = [...drawn(view.draw(THEME, false, 800, 600, context())).ids].filter(([id]) => String(id).endsWith("-session")).map(([, { tip }]) => tip);
+      assert.deepEqual(tips, Array(2).fill("auditor carries on its session within audit"));
     }
     assert.deepEqual(shown.filter(({ color }) => color === "ansi1").map(({ text }) => text), red);
   });
