@@ -20,7 +20,7 @@ export interface LimitWait {
 }
 
 /** What a session's `api_retry` event says of a usage limit, from Claude Code v2.1.348. */
-export interface UsageLimit {
+interface UsageLimit {
   /** In Unix seconds. */
   resets_at?: unknown;
   rate_limit_type?: unknown;
