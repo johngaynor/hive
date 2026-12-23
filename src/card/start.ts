@@ -10,7 +10,7 @@ import { HiveError } from "../error.ts";
 import { noteCardEvent } from "./events.ts";
 import { designsOf } from "../repo/designs-of.ts";
 import { readForCards } from "../factory/expand.ts";
-import { firstStep, gateLabels } from "../factory/factory.ts";
+import { firstStep, keptLabels } from "../factory/factory.ts";
 import { repoInSpace, repoOfIssue } from "../space/space.ts";
 import type { RepoInSpace } from "../space/space.ts";
 import { agentLeft } from "./stop.ts";
@@ -57,14 +57,14 @@ export function startCard(checkout: string, factory: string, { card, labels, iss
   const { plain, factory: read } = readForCards(factory); // When the factory can't be used, nothing is made.
   const own = from ?? (plain === factory ? undefined : factory);
   const start = firstStep(read, labels);
-  // The labels that its gates ask for are settled now too, as the start is, so that a later change of label moves nothing.
-  const gated = gateLabels(read, labels);
+  // The labels that its gates and the starts inside its steps ask for are settled now too, as the start is, so that a later change of label moves nothing.
+  const kept = keptLabels(read, labels);
   // Until the run is saved, the watch and Herdr would take the worktree for one whose start was cut off.
   const started = lockStart(checkout, cardName(card));
   if (started === null) throw new BeingStarted("This card is being started already, in another terminal.");
   try {
     const { folder, branch } = makeWorktree(checkout, card, (latest) => designsOf(checkout, latest)); // The space's designs too, which git/worktree.ts can't read itself.
-    const run: Run = { factory: path.resolve(plain), ...(own === undefined ? {} : { from: path.resolve(own) }), card, issue, folder, started: new Date().toISOString(), start, ...(gated.length > 0 ? { labels: gated } : {}), ...(byWatch ? { byWatch } : {}), handoffs: [] };
+    const run: Run = { factory: path.resolve(plain), ...(own === undefined ? {} : { from: path.resolve(own) }), card, issue, folder, started: new Date().toISOString(), start, ...(kept.length > 0 ? { labels: kept } : {}), ...(byWatch ? { byWatch } : {}), handoffs: [] };
     let free: (() => void) | undefined;
     try {
       free = holdRun(folder);

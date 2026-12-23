@@ -38,6 +38,8 @@ async function panel(width = 600) {
     texts: () => draw().texts.map(({ text }) => text),
     /** The head, which has the pills and the search box. */
     head: () => call((cx) => section.draw(THEME, false, width, 400, cx).kids[0]),
+    /** What is under the head: the body of the list that shows. */
+    body: () => call((cx) => section.draw(THEME, false, width, 400, cx).kids[1]),
     /** A click on what has the first of `ids`, as it was `drawn`, which goes on to those it is in, the others, until something stops it, as Herdr's does. Gives the `cx` of the click, which has the URLs it opened and how often it asked for the section to be drawn again, and in `later` how often what it started has. */
     click: (ids: string[], drawn = draw()) => call((cx) => {
       for (const id of ids) {
@@ -274,22 +276,30 @@ function lookOf(link: any) {
   return { line: line.stroke, chevron: chevron.stroke, opacity };
 }
 
-/** The two paths of a relation's element, its line and its chevron, each painted over the whole of it: the stroke and the points of each, in the graph's own pixels, and the element's opacity. */
-function relation(link: any): { line: { stroke: Stroke; points: number[][] }; chevron: { stroke: Stroke; points: number[][] }; opacity: number | undefined } {
-  const [line, chevron, ...more] = link.kids.map((box: any) => {
+/** A path that is painted, by its stroke and its points, in the pixels of the element that it is in. */
+type Painted = { stroke: Stroke; points: number[][] };
+/** The paths of `element`, called `what`, each painted over the whole of it. */
+function paintedIn(element: any, what: string): Painted[] {
+  return element.kids.map((box: any) => {
     const { atLeft, atTop, kids: [{ painted, path, whole }] } = box;
     // The box's own are looked for by name, since any name that isn't there reads as a method of the kit's.
     assert.deepEqual(
       { atLeft, atTop, apart: "apartFromFlow" in box, whole: "whole" in box, pathWhole: whole },
       { atLeft: 0, atTop: 0, apart: true, whole: true, pathWhole: true },
-      `${link.elementId} is painted over the whole of its element`,
+      `${what} is painted over the whole of its element`,
     );
     const part = (at: string) => {
       assert.match(at, /^[\d.]+%$/, "a place is a share of the element");
       return Number(at.slice(0, -1)) / 100;
     };
-    return { stroke: [painted, path.thick, "dashes" in path ? path.dashes : null], points: path.through.map(([x, y]: [string, string]) => [part(x) * link.wide, part(y) * link.high]) };
+    return { stroke: [painted, path.thick, "dashes" in path ? path.dashes : null], points: path.through.map(([x, y]: [string, string]) => [part(x) * element.wide, part(y) * element.high]) };
   });
+}
+
+/** The two paths of a relation's element, its line and its chevron, and the element's opacity. */
+function relation(link: any): { line: Painted; chevron: Painted; opacity: number | undefined } {
+  const [line, chevron, ...more] = paintedIn(link, link.elementId);
+  assert.ok(line !== undefined && chevron !== undefined, `${link.elementId} has a line and a chevron`);
   assert.equal(more.length, 0, `${link.elementId} has only a line and a chevron`);
   return { line, chevron, opacity: "alpha" in link ? link.alpha : undefined };
 }
@@ -437,6 +447,51 @@ test("pointing at a parent in Dependencies also lights the cards of its sub-issu
   point("LAB-4", false);
   point("LAB-2", true);
   assert.deepEqual(colours(), expected("dep-LAB-2"), "a sub-issue with no relations lights alone, and every line fades");
+});
+
+test("a legend under the chart of Dependencies, which doesn't scroll with it, names the three kinds of line, each with a sample, and isn't there when no line is", async () => {
+  newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api" } } });
+  const { pick, answer, body, draw, minute, point, search } = await panel();
+  /** The ids of what is in the body, from the top down. */
+  const parts = () => body().kids.filter((kid: object) => "elementId" in kid).map(({ elementId }: { elementId: string }) => elementId);
+  /** Whether `element`, or anything in it, has an opacity of its own. */
+  const fades = (element: any): boolean => typeof element === "object" && ("alpha" in element || element.kids.some(fades));
+  /** Each entry of the legend: the gap in it, the size of its sample, the sample's one path, and its words with their colour and size. */
+  const entries = () => {
+    const row = draw().ids.get("deps-legend");
+    assert.ok(!fades(row), "nothing in it is faded");
+    return row.kids.map((entry: any) => {
+      const [sample, words, ...more] = entry.kids;
+      assert.equal(more.length, 0, "an entry has only a sample and its words");
+      return { apart: entry.apart, size: [sample.wide, sample.high], painted: paintedIn(sample, "a sample"), words: words.kids, color: words.color, textSize: words.textSize };
+    });
+  };
+  const entry = (stands: keyof typeof STROKES, words: string) => ({ apart: 8, size: [22, 6], painted: [{ stroke: STROKES[stands], points: [[0, 3], [22, 3]] }], words: [words], color: "muted", textSize: 11 });
+  const legend = [entry("worked", "blocker being worked on"), entry("stuck", "blocker stuck"), entry("waits", "blocker not started")];
+  pick("Dependencies");
+  // LAB-3 waits for LAB-2, and LAB-1 has no relations.
+  await answer(LISTS(...[ISSUE("LAB-3", "LAB-2"), ISSUE("LAB-2"), ISSUE("LAB-1")].map((issue) => LABELLED(issue, "Space/api"))));
+  assert.deepEqual(parts(), ["deps", "deps-legend"], "it is under the chart, not in it");
+  const whole = body();
+  const [chart, row] = whole.kids.filter((kid: object) => "elementId" in kid);
+  assert.deepEqual([whole, chart, row].map((element) => ["scrollsX" in element, "scrollsY" in element]), [[false, false], [true, true], [false, false]], "only the chart scrolls, both ways");
+  assert.ok("fixed" in row, "it doesn't shrink");
+  assert.ok("wraps" in row, "it wraps in a narrow panel");
+  assert.deepEqual(["apartAcross" in row && row.apartAcross, "apartDown" in row && row.apartDown], [22, 4], "its entries are as far apart as the design has them, and its lines closer");
+  assert.deepEqual(entries(), legend);
+  for (const name of ["LAB-2", "LAB-1"]) {
+    point(name, true);
+    assert.deepEqual(entries(), legend, `the pointer on ${name} changes nothing in it`);
+    point(name, false);
+  }
+
+  search("lab-3");
+  assert.deepEqual(parts(), ["deps"], "a search that leaves no line leaves no legend");
+  search("");
+  assert.deepEqual(parts(), ["deps", "deps-legend"]);
+  minute();
+  await answer(LISTS(LABELLED(ISSUE("LAB-2"), "Space/api"), LABELLED(ISSUE("LAB-1"), "Space/api")));
+  assert.deepEqual(parts(), ["deps"], "nor is it there with only issues that have no relations");
 });
 
 /** A card of the repo, for the issue `id`, on the step `at` of `steps`. */
