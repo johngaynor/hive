@@ -16,7 +16,7 @@ import { git } from "../src/git/git.ts";
 import { isLocked, saveRun } from "../src/card/run-file.ts";
 import { watchOf } from "../src/watch/file.ts";
 import { makeWorktree } from "../src/git/worktree.ts";
-import { CLI, LIMIT, LOST, NAMED, WAITS, dispatcherIn, hasBegun, isGoing, letEnd, otherComputer, portOf, rowsIn, runsOn, sandboxMark, startDispatcher, startNamed, startedBy, tokenOf } from "./dispatching.ts";
+import { CLI, LIMIT, LOST, NAMED, WAITS, dispatcherIn, hasBegun, isGoing, leadNames, letEnd, otherComputer, portOf, rowsIn, runsOn, sandboxMark, startDispatcher, startNamed, startedBy, tokenOf } from "./dispatching.ts";
 import type { Computer } from "./dispatching.ts";
 import { TAKES_AREAS, clonedRepo, fakeGh, ghPull, newRun, setEnv, until } from "./fake-claude.ts";
 import { STOPS, workingClaude } from "./fake-cli.ts";
@@ -313,27 +313,35 @@ const unencrypted = (where: string) => `Warning: the workers' token and your cod
 
 const ADVICE = "Have the dispatcher listen on its computer's Tailscale address instead, and give this worker that one.\n";
 
-/** Each row is an address for hive install worker, and all that it says on stderr. No row needs a network. */
-const WARNED: [address: string, says: string | RegExp][] = [
-  ["192.168.1.5", unencrypted("192.168.1.5")],
-  ["3232235781", unencrypted("3232235781 (192.168.1.5)")], // It is no IP address to node, but the system's lookup reads it as that one.
-  ["gone.invalid", new RegExp(`^Warning: hive can't tell whether the network of gone\\.invalid encrypts what crosses it, since the name can't be looked up: .+\\. ${ADVICE}$`)],
-  ["127.0.0.1", ""],
-  ["[::1]", ""],
-  ["localhost", ""],
-  ["100.64.0.1", ""],
-  ["[fd7a:115c:a1e0::1]", ""],
+/** What the names in WARNED lead to, but for localhost and gone.invalid, which the system looks up. */
+const LEADS = { "mac.local": ["100.64.0.1", "192.168.1.5"], "slow.local": null };
+
+/** Each row is a system, an address for hive install worker there, and all that it says on stderr. No row needs a network. */
+const WARNED: [on: "a Mac" | "Linux", address: string, says: string | RegExp][] = [
+  ["a Mac", "192.168.1.5", unencrypted("192.168.1.5")],
+  ["Linux", "192.168.1.5", unencrypted("192.168.1.5")],
+  ["a Mac", "mac.local", unencrypted("mac.local (192.168.1.5)")],
+  ["a Mac", "slow.local", `Warning: hive can't tell whether the network of slow.local encrypts what crosses it, since the name can't be looked up: there was no answer in 2 seconds. ${ADVICE}`],
+  ["a Mac", "gone.invalid", new RegExp(`^Warning: hive can't tell whether the network of gone\\.invalid encrypts what crosses it, since the name can't be looked up: .+\\. ${ADVICE}$`)],
+  ["a Mac", "127.0.0.1", ""],
+  ["a Mac", "[::1]", ""],
+  ["a Mac", "localhost", ""],
+  ["a Mac", "100.64.0.1", ""],
+  ["a Mac", "[fd7a:115c:a1e0::1]", ""],
 ];
 
-for (const [address, says] of WARNED) {
-  test(`hive install worker ${address} ${says === "" ? "warns of nothing" : "warns of the network"}, and installs the worker`, async (t) => {
-    const mini = mac(t, "worker");
-    const { status, stdout, stderr } = mini.hive("install", "worker", address, "mini");
+for (const [on, address, says] of WARNED) {
+  test(`on ${on}, hive install worker ${address} ${says === "" ? "warns of nothing" : "warns of the network"}, and installs the worker`, async (t) => {
+    const args = `'${address}' 'mini'`;
+    const computer = on === "Linux" ? linux(t) : mac(t, "worker");
+    const [file, holds] = "unit" in computer ? [computer.unit, unitOf(computer, args)] : [computer.plist, plistOf(computer, args)];
+    leadNames(computer, LEADS);
+    const { status, stdout, stderr } = computer.hive("install", "worker", address, "mini");
     assert.equal(status, 0, stderr);
     if (typeof says === "string") assert.equal(stderr, says);
     else assert.match(stderr, says);
     assert.match(stdout, /^The worker mini has started, /);
-    assert.equal(readFileSync(mini.plist, "utf8"), plistOf(mini, `'${address}' 'mini'`));
+    assert.equal(readFileSync(file, "utf8"), holds);
   });
 }
 

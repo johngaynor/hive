@@ -246,7 +246,7 @@ test("with an address on a network that may not encrypt, the dispatcher and a wo
     await finish(run, mini.home);
   }
   await finish(a, home);
-  assert.equal(worker.said().split("Warning: ").length, 2, worker.said());
+  for (const all of [said(), worker.said()]) assert.equal(all.split("Warning: ").length, 2, all);
   assert.ok(worker.said().startsWith(`Warning: the workers' token and your code cross the network of ${other} unencrypted, `), worker.said());
 });
 

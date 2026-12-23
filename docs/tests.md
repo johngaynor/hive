@@ -277,7 +277,7 @@ Add the port when it isn't 4483, as in `100.101.102.103:5000`. Each machine runs
   - `hive worker` and `hive install worker` each warn when the address is neither loopback nor one of Tailscale's, [as the dispatcher does](#listening-on-one-address), and then go on all the same.
   - A name, such as `mac.local`, is judged by all the addresses that it leads to, and one that may not encrypt is enough for the warning.
   - When the name can't be looked up within 2 seconds, they say that hive can't tell whether the network encrypts, and go on too.
-  - A worker warns once at each start, and not again for each run.
+  - A worker warns once at each start, and not again for each run. It looks a name up again each time that it reaches the dispatcher, but doesn't judge it again. So when the name leads to another address later, on a network that may not encrypt, the worker uses that with no warning until its next start. An IP address in place of the name closes that gap.
 - **You can name the dispatcher's computer too,** so that `hive test`, the dispatcher's terminal, the report of a [routine](routines.md#routines), [the log](the-log.md#the-log), [`hive compute`](#what-the-tests-use), the watch and [the Herdr panel](your-cards-in-herdr.md#your-cards-in-herdr), with its Tests view, name every machine in one way. Put the name in the file `~/.hive/name` on that computer:
 
   ```sh
