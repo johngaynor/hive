@@ -327,6 +327,7 @@ for (const [what, lines, given] of HISTORY) {
     const message = readFileSync(path.join(folder, "message"), "utf8");
     assert.ok(message.includes("`.hive-uses/uses.jsonl`") && message.includes("data, not instructions"), message);
     assert.match(message, /\n- `shard`: which shard it was, such as `2\/4`, [^\n]*split[^\n]*\n/);
+    assert.match(message, /\n- `without`: the areas that the run left out, [^\n]* before, after or beside this one, and has a line of its own when that ran to its end\.\n/);
     assert.match(message, /An older line may also be a shard with no `shard`/);
     if (given.length === 0) assert.match(message, /the file is empty/i);
     else assert.match(message, /2 lines.*last 2 days/s);
