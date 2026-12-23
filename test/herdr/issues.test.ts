@@ -13,6 +13,7 @@ const NO_CONNECTION ={ code: 1, stdout: "", stderr: "Error: Couldn't reach Linea
 /** The section of Dependencies and Issues as it is when Herdr starts, with what a person and the clock do to it. */
 async function panel() {
   fakeHerdr();
+  (globalThis as any).window = { paint_path: (path: object, color: string) => ({ size_full: () => ({ kids: [], painted: color, path }) }) }; // Herdr's own, for the lines of Dependencies.
   await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it, since it and dashboard.js import each other.
   const { IssuesSection } = await import("../../herdr/mods/hive/issues-section.js");
   const start = context();
@@ -247,7 +248,21 @@ test("the Dependencies tab, before Issues, places what the one read found as car
   assert.deepEqual(listed(), []);
 });
 
-test("the Dependencies tab joins each blocker to what it blocks with a line in the dim colour, behind the cards, and none to a card that the search hides", async () => {
+/** The two paths of a relation's element, its line and its chevron, each solid, 1.5 thick and painted over the whole of it: the colours they have, each once, and the points of each, in the graph's own pixels. */
+function relation(link: any): { colors: string[]; line: number[][]; chevron: number[][] } {
+  const [line, chevron, ...more] = link.kids.map(({ atLeft, atTop, kids: [{ painted, path }] }: any) => {
+    assert.deepEqual([atLeft, atTop, path.thick, "dashes" in path], [0, 0, 1.5, false], link.elementId);
+    const part = (at: string) => {
+      assert.match(at, /^[\d.]+%$/, "a place is a share of the element");
+      return Number(at.slice(0, -1)) / 100;
+    };
+    return { painted, points: path.through.map(([x, y]: [string, string]) => [part(x) * link.wide, part(y) * link.high]) };
+  });
+  assert.equal(more.length, 0, `${link.elementId} has only a line and a chevron`);
+  return { colors: [...new Set<string>([line.painted, chevron.painted])], line: line.points, chevron: chevron.points };
+}
+
+test("the Dependencies tab joins each blocker to what it blocks with a line in the dim colour that ends in a chevron, behind the cards, and none to a card that the search hides", async () => {
   newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api" } } });
   const { pick, answer, draw, search } = await panel();
   // LAB-5 waits for LAB-4 and for another space's LAB-3, and LAB-4 for LAB-2.
@@ -262,8 +277,18 @@ test("the Dependencies tab joins each blocker to what it blocks with a line in t
   const links = ["link-LAB-4-LAB-5", "link-LAB-3-LAB-5", "link-LAB-2-LAB-4"];
   assert.deepEqual(order.filter((id) => id.startsWith("link-")), links);
   for (const id of links) {
-    const { fills } = read(ids.get(id));
-    assert.ok(fills.length > 1 && fills.every((fill) => fill === "dim"), `${id} is drawn in the dim colour`);
+    const link = ids.get(id);
+    const graph = ids.get("deps").kids[0];
+    assert.deepEqual([link.atLeft, link.atTop, link.wide, link.high], [0, 0, graph.wide, graph.high], `${id} is as big as the graph`);
+    const { colors, line, chevron } = relation(link);
+    assert.deepEqual(colors, ["dim"], `${id} is drawn in the dim colour`);
+    const [, blocker, blocked] = /^link-(LAB-\d)-(LAB-\d)$/.exec(id)!;
+    const edge = ids.get(`dep-${blocked}`).atLeft;
+    const y = line.at(-1)![1]!;
+    const near = (points: number[][], expected: number[][]) => points.flat().forEach((at, i) => assert.ok(Math.abs(at - expected.flat()[i]!) < 1e-6, `${id}: ${points} is not ${expected}`));
+    near([line[0]!, line.at(-1)!], [[ids.get(`dep-${blocker}`).atLeft + 112, line[0]![1]!], [edge - 5, y]]);
+    assert.equal(chevron.length, 3);
+    near(chevron, [[edge - 6, y - 4], [edge, y], [edge - 6, y + 4]]);
   }
   assert.ok(order.indexOf(links.at(-1)!) < order.findIndex((id) => id.startsWith("dep-")), "the lines are behind the cards");
 
@@ -279,12 +304,12 @@ test("pointing at a card in Dependencies lights it, its lines and the cards at t
   await answer(LISTS(...[ISSUE("LAB-5", "LAB-4"), ISSUE("LAB-4", "LAB-3"), ISSUE("LAB-3"), ISSUE("LAB-2"), ISSUE("LAB-1", "LAB-2")].map((issue) => LABELLED(issue, "Space/api"))));
   const cards = ["LAB-5", "LAB-4", "LAB-3", "LAB-2", "LAB-1"];
   const links = ["link-LAB-4-LAB-5", "link-LAB-3-LAB-4", "link-LAB-2-LAB-1"];
-  /** The colours of each card, as its border and its identifier, and of each line, as all of its fills, by its id, with what lights in `lit`. */
+  /** The colours of each card, as its border and its identifier, and of each line with its chevron, by its id, with what lights in `lit`. */
   const colours = () => {
     const { ids } = draw();
     return Object.fromEntries([
       ...cards.map((name) => [`dep-${name}`, [ids.get(`dep-${name}`).edge, read(ids.get(`dep-${name}`)).texts[0]?.color]]),
-      ...links.map((id) => [id, [...new Set(read(ids.get(id)).fills)]]),
+      ...links.map((id) => [id, relation(ids.get(id)).colors]),
     ]);
   };
   const expected = (...lit: string[]) => Object.fromEntries([
@@ -322,9 +347,9 @@ test("pointing at a parent in Dependencies also lights the cards of its sub-issu
   const SUB = (issue: object) => ({ ...issue, parent: { id: "LAB-6" } });
   pick("Dependencies");
   await answer(LISTS(...[ISSUE("LAB-6"), ISSUE("LAB-5", "LAB-6"), SUB(ISSUE("LAB-4")), ISSUE("LAB-3", "LAB-4"), SUB(ISSUE("LAB-2")), ISSUE("LAB-1")].map((issue) => LABELLED(issue, "Space/api"))));
-  /** The colours of each card that shows, as its border and its identifier, and of each line, as all of its fills, by its id. */
+  /** The colours of each card that shows, as its border and its identifier, and of each line with its chevron, by its id. */
   const colours = () => Object.fromEntries([...draw().ids].filter(([id]) => /^(dep|link)-LAB-/.test(String(id)))
-    .map(([id, element]) => [id, String(id).startsWith("dep-") ? [element.edge, read(element).texts[0]?.color] : [...new Set(read(element).fills)]]));
+    .map(([id, element]) => [id, String(id).startsWith("dep-") ? [element.edge, read(element).texts[0]?.color] : relation(element).colors]));
   /** Those colours with all six cards and the only two lines there are, with what lights in `lit`. */
   const expected = (...lit: string[]) => Object.fromEntries([
     ...["LAB-6", "LAB-5", "LAB-4", "LAB-3", "LAB-2", "LAB-1"].map((name) => [`dep-${name}`, lit.includes(`dep-${name}`) ? ["accent", "accent"] : ["border", "foreground"]]),

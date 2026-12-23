@@ -22,7 +22,7 @@ function counted(method: (...args: any[]) => any): (...args: any[]) => any {
   };
 }
 
-/** An element that takes every method of the kit's, and keeps its text, colour, the size of its text as `textSize`, whether it is bold, font, background, border colour as `edge`, width, height, both as `side` when `size` gives them, the gap between what is in it as `apart`, how round its corners are as `corner`, place as `atLeft` and `atTop`, padding at the left that `pl` gives as `padLeft`, least width as `leastWide`, whether it neither grows nor shrinks as `fixed`, cuts off what is outside it as `clips`, cuts its text on one line as `cut` and scrolls sideways as `scrollsX`, id, opacity, tooltip, what a click does, what a key pressed in it does, as `keyDown`, what the pointer coming onto it or leaving it does, as `hover`, what changes its look under the pointer, as `hovered`, and for a path the points that `move_to` and `line_to` give, as `through`. */
+/** An element that takes every method of the kit's, and keeps its text, colour, the size of its text as `textSize`, whether it is bold, font, background, border colour as `edge`, width, height, both as `side` when `size` gives them, the gap between what is in it as `apart`, how round its corners are as `corner`, place as `atLeft` and `atTop`, padding at the left that `pl` gives as `padLeft`, least width as `leastWide`, whether it neither grows nor shrinks as `fixed`, cuts off what is outside it as `clips`, cuts its text on one line as `cut` and scrolls sideways as `scrollsX`, id, opacity, tooltip, what a click does, what a key pressed in it does, as `keyDown`, what the pointer coming onto it or leaving it does, as `hover`, what changes its look under the pointer, as `hovered`, and for a path the points that `move_to` and `line_to` give, as `through`, and its dashes, as `dashes`. */
 function element(): any {
   world.elements = (world.elements ?? 0) + 1;
   world.calls = (world.calls ?? 0) + 1;
@@ -65,6 +65,7 @@ function element(): any {
     if (name === "hover") return (style: (el: any) => any) => ((target.hovered = style), proxy);
     if (name === "border_color") return (color: string) => ((target.edge = color), proxy);
     if (name === "move_to" || name === "line_to") return (x: number | string, y: number | string) => ((target.through = [...(target.through ?? []), [x, y]]), proxy);
+    if (name === "dash_array") return (dashes: number[]) => ((target.dashes = dashes), proxy);
     return () => proxy;
   }
   return proxy;
@@ -74,6 +75,13 @@ function element(): any {
 function drawing(file: string): any {
   const drawn = element();
   drawn.file = file;
+  return drawn;
+}
+
+/** A path that is drawn as a line, which also keeps how thick that is. */
+function stroke(thick: number): any {
+  const drawn = element();
+  drawn.thick = thick;
   return drawn;
 }
 
@@ -95,7 +103,7 @@ const kit = () => ({
   image: drawing,
   h_flex: element,
   v_flex: element,
-  PathBuilder: { fill: element, stroke: element },
+  PathBuilder: { fill: element, stroke },
   TextView: { new: element, markdown: (id: string, text: string) => element().id(id).child(text) },
   Input: { new: element },
   InputState: class {
