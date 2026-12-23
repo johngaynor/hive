@@ -1,5 +1,5 @@
 // Expands a factory that takes its blueprint, the steps inside one of its steps,
-// workers, or the workerDefaults of a settings block, from what it imports into a
+// workers, or the workerDefaults of settings blocks, from what it imports into a
 // plain one, in a folder of its own in ~/.hive/expanded, which readFactory reads
 // as it reads any. Such a folder is named by the hash of its files, so it never
 // changes, and a card that started with it stays with it. Beside the folders is a
@@ -36,7 +36,7 @@ import { mapping, readYaml } from "./schema.ts";
 const EXPANDED = "expanded";
 
 /** What the records go by. It has to change with what hive makes of the same files, or refuses in them, so that no record of an older hive is taken for this one's. */
-const RECORDS = "29";
+const RECORDS = "30";
 
 /** The folder of an expanded factory for the prompts of the steps that extend, unless one of its own prompts is in a folder of that name. */
 const STEP_PROMPTS = "extended";
@@ -78,8 +78,8 @@ interface Shared {
   workers: Map<string, Worker>;
   /** Each worker.md, as it was read for `workers`, from the import's own folder or the one that it was expanded into. */
   files: Files;
-  /** Those of the settings block that is extended, when the import has that one and it has any. */
-  workerDefaults?: unknown;
+  /** What each of the import's settings blocks that is extended comes to, by its name, and undefined for one that comes to none. */
+  workerDefaults: Map<string, unknown>;
 }
 
 /** A blueprint with the files that its prompts are in, by their paths from its factory's folder. */
@@ -155,7 +155,7 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading:
   const extendsSettings = Object.hasOwn(spec, "extends");
   const extendsWorker = ({ settings }: Worker) => Object.hasOwn(mapping(settings) ?? {}, "extends");
   const read = readImports(folder, reader);
-  // The automations, the files of ONLY_CHECKED and the skills of an import are let be, since only the blueprint, the workers and a settings block come from it. An expanded factory has none, and what is in their place there is a prompt.
+  // The automations, the files of ONLY_CHECKED and the skills of an import are let be, since only the blueprint, the workers and settings blocks come from it. An expanded factory has none, and what is in their place there is a prompt.
   const unused = chain.length === 0 && !isExpanded(folder) ? [...automationProblems(folder), ...checkedProblems(folder), ...skillProblems(folder, ofWorkers)] : [];
   if (read.imports.length === 0 && read.problems.length === 0 && !extendsSettings && !extendsBlueprint && stepsThatExtend.length === 0 && !workers.some(extendsWorker)) {
     if (unused.length > 0) throw new FactoryError(folder, [...problemsOf(folder, reading), ...unused]);
@@ -163,7 +163,7 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading:
   }
 
   const prompts = readPrompts(folder, extendsBlueprint ? {} : (blueprint ?? {}), { reader });
-  const settings = extendsSettings ? followSettings(spec.extends, read) : null;
+  const settings = extendsSettings ? followSettings(spec.extends, read) : [];
   const taken = extendsBlueprint ? follow(blueprint.extends, "blueprint", read) : null;
   const changesOf = (written: Record<string, unknown>, name: string, at: string) => readChanges(written, { where: `${SPEC} ${name}`, at: `${SPEC} ${at}` }, ofSpec, found, read);
   const changing = extendsBlueprint ? changesOf(blueprint, "blueprint", "blueprint") : null;
@@ -171,11 +171,11 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading:
   const extending = new Map(workers.filter(extendsWorker).map((worker) => [worker.name, follow((worker.settings as { extends?: unknown }).extends, "worker", read)]));
   const loops = loopsOf(read.imports, chain);
   const problems = [
-    ...steps.reduce((left, { at, extended }) => without(left, `${SPEC} blueprint.${at}.extends`, extended), without(without(ofSpec, `${SPEC} extends`, settings), `${SPEC} blueprint.extends`, taken)),
+    ...steps.reduce((left, { at, extended }) => without(left, `${SPEC} blueprint.${at}.extends`, extended), without(settings.reduce((left, extended) => without(left, `${SPEC} extends`, extended), ofSpec), `${SPEC} blueprint.extends`, taken)),
     ...[...extending].reduce((left, [name, extended]) => without(left, `workers/${name}/worker.md extends`, extended), ofWorkers),
     ...notYet(data, workers, true),
     ...prompts.problems,
-    ...(settings !== null && "problem" in settings ? [`${SPEC}: ${settings.problem}`] : []),
+    ...settings.flatMap((extended) => (extended !== null && "problem" in extended ? [`${SPEC}: ${extended.problem}`] : [])),
     ...(taken !== null && "problem" in taken ? [`${SPEC} blueprint: ${taken.problem}`] : []),
     ...steps.flatMap(({ name, extended }) => (extended !== null && "problem" in extended ? [`${SPEC} ${name}: ${extended.problem}`] : [])),
     ...(changing?.problems ?? []),
@@ -195,8 +195,8 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading:
 
   const shared = new Map<Import, Shared>();
   for (const one of read.imports) {
-    const block = settings !== null && "from" in settings && settings.from === one ? settings.name : null;
-    const found = readShared(one, block, chain, fetch);
+    const blocks = settings.flatMap((extended) => (extended !== null && "from" in extended && extended.from === one ? [extended.name] : []));
+    const found = readShared(one, blocks, chain, fetch);
     if ("problems" in found) problems.push(...found.problems);
     else shared.set(one, found);
   }
@@ -234,7 +234,8 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading:
   if (problems.length > 0) throw new FactoryError(folder, problems);
 
   // With no problem, each `extends` names what an import selects, each import is read, and `staffing`, `workers` and `params` name only what is there.
-  const workerDefaults = Object.hasOwn(spec, "workerDefaults") ? spec.workerDefaults : sharedBy(settings)?.theirs.workerDefaults;
+  const fromSettings = settings.map((extended) => (extended === null || "problem" in extended ? undefined : shared.get(extended.from)?.workerDefaults.get(extended.name)));
+  const workerDefaults = Object.hasOwn(spec, "workerDefaults") ? spec.workerDefaults : fromSettings.findLast((given) => given != null); // The spec doesn't say how several blocks combine, so that a later one's take the place of an earlier one's is hive's own reading.
   if (workerDefaults === undefined) throw new FactoryError(folder, [`${SPEC}: neither it nor the settings that it extends has workerDefaults`]);
   const plain = result(own, workerDefaults, changed, whole?.theirs.keys ?? new Map(), merging, shared);
   try {
@@ -400,10 +401,10 @@ export function filesIn(folder: string): string[] {
 
 type Part = { from: Import; name: string };
 
-/** What `written`, the `extends` at the top of factory.yaml, names among the factory's imports. It is one settings block, or a list of them, of which hive takes only one. */
-function followSettings(written: unknown, read: ReturnType<typeof readImports>): Extended {
-  if (Array.isArray(written) && written.length > 1) return { problem: "it extends more than one settings block, which hive can't read yet" };
-  return follow(Array.isArray(written) && written.length === 1 ? written[0] : written, "settings", read);
+/** What `written`, the `extends` at the top of factory.yaml, names among the factory's imports, in its order. It is one settings block, or a list of them. */
+function followSettings(written: unknown, read: ReturnType<typeof readImports>): Extended[] {
+  const all = Array.isArray(written) && written.length > 0 ? [...new Set(written)] : [written]; // The schema refuses one that is listed twice, and what is wrong with that one is told once.
+  return all.map((one) => follow(one, "settings", read));
 }
 
 /** What `written`, the `extends` of a blueprint, a step or a worker, or a settings block that the factory extends, names among the factory's imports. */
@@ -559,18 +560,18 @@ function takenTwice(imports: Import[], workers: Worker[], extending: Map<string,
 
 /**
  * Fetches the import, unless `fetch` is false, and reads the settings blocks that
- * it selects, as readBlocks does with `block`, and the factory in its folder, as
+ * it selects, as readBlocks does with `blocks`, and the factory in its folder, as
  * readTheirs does, or gives all that is wrong with these. An import that selects
  * settings and neither blueprints nor workers needs no factory there, and one that
  * is there isn't read.
  */
-function readShared(one: Import, block: string | null, chain: Import[], fetch: boolean): Shared | { problems: string[] } {
+function readShared(one: Import, blocks: string[], chain: Import[], fetch: boolean): Shared | { problems: string[] } {
   const at = folderOf(one);
   if (one.blueprints.length > 0 && at === ".") return { problems: [`${one.file}: it selects a blueprint and has no path, and hive takes a blueprint by the name of its folder`] };
   const fetched = fetchImport(one, fetch);
   if ("problem" in fetched) return { problems: [fetched.problem] };
   const root = path.join(fetched.folder, at);
-  const { workerDefaults, problems } = readBlocks(one, root, block);
+  const { workerDefaults, problems } = readBlocks(one, root, blocks);
   try {
     const isOnlySettings = one.settings.length > 0 && one.blueprints.length === 0 && one.workers.length === 0;
     const theirs = isOnlySettings ? { root, blueprint: {}, keys: new Map(), workers: new Map(), files: new Map() } : readTheirs(one, root, chain, fetch);
@@ -583,52 +584,78 @@ function readShared(one: Import, block: string | null, chain: Import[], fetch: b
 }
 
 /**
- * The `workerDefaults` of `block`, the settings block of the import that the
- * factory extends, or undefined when that is null or has none, and all that is
- * wrong with the blocks that the import selects. `root` is the import's folder.
- * Each has to be there and be no link, but only `block` is read, so that what
- * another holds keeps no factory from being read.
+ * The `workerDefaults` that each of `blocks`, the settings blocks of the import
+ * that the factory extends, comes to, by its name, and all that is wrong with
+ * these, with the blocks that they extend in turn and with those that the import
+ * selects. `root` is the import's folder. Such a value is the block's own, or else
+ * that of the last block it extends that comes to one, and undefined with neither.
+ * Each block that the import selects has to be there and be no link, but one that
+ * `blocks` doesn't lead to isn't read, so that what it holds keeps no factory from
+ * being read.
  */
-function readBlocks(one: Import, root: string, block: string | null): { workerDefaults?: unknown; problems: string[] } {
+function readBlocks(one: Import, root: string, blocks: string[]): { workerDefaults: Map<string, unknown>; problems: string[] } {
   const links = new Set<string>();
   const problems: string[] = [];
-  let workerDefaults: unknown;
-  for (const name of one.settings) {
-    const file = `settings/${name}.yaml`;
-    const where = `${one.file}: settings ${name}`;
-    try {
-      const link = linkTo(root, file);
-      if (link !== null) {
-        links.add(link);
-        continue;
-      }
-      const all = path.join(root, "settings");
-      // By the names in the folder, since a Mac finds a file by its name in other capitals too.
-      if (!isFolder(all) || !readdirSync(all).includes(`${name}.yaml`)) {
-        problems.push(`${one.file}: ${one.owner}/${one.repo} at ${one.commit} has no ${file}`);
-        continue;
-      }
-    } catch (error) {
-      // The folder of the import or its settings was closed since it was fetched.
-      if (!isOfFiles(error)) throw error;
-      problems.push(`${where}: it can't be read: ${error.message}`);
-      continue;
+  const workerDefaults = new Map<string, unknown>();
+  /** Reads the block called `name`, which the blocks of `way` led to, from the outermost on, and then each that it extends, and gives what it comes to. Each is read only once, so that its problems are told once. */
+  const settle = (name: string, way: string[]): unknown => {
+    const from = way.indexOf(name);
+    if (from !== -1) {
+      const through = way.slice(from + 1);
+      problems.push(`${one.file}: settings ${name}: it extends itself${through.length === 0 ? "" : `, through ${listed(through)}`}`);
+      return undefined;
     }
-    if (name !== block) continue;
-    const bytes = readFile(path.join(root, file));
-    if (bytes === null || "why" in bytes) {
-      problems.push(`${where}: it can't be read: ${bytes === null ? "it was just deleted" : bytes.why}`);
-      continue;
-    }
-    const { data, problems: ofSchema } = readYaml(bytes.toString(), where, "settings.schema.json");
-    const read = mapping(data) ?? {};
-    const parents = Array.isArray(read.extends) ? read.extends : [read.extends];
-    problems.push(...ofSchema, ...notYetAtTop(read, where), ...wrongEffort(mapping(read.workerDefaults)?.harness, `${where} workerDefaults`));
-    if (parents.some((parent) => mapping(parent) !== null)) problems.push(`${where}: it extends a block of another source, which hive can't read yet`);
-    if (parents.some((parent) => typeof parent === "string")) problems.push(`${where}: it extends another block, which hive can't read yet`);
-    workerDefaults = read.workerDefaults;
-  }
+    if (workerDefaults.has(name)) return workerDefaults.get(name);
+    const block = isBlock(one, root, name, links, problems) ? readBlock(one, root, name) : { parents: [], problems: [] };
+    problems.push(...block.problems);
+    let gives: unknown;
+    for (const parent of block.parents) gives = settle(parent, [...way, name]) ?? gives;
+    gives = block.workerDefaults ?? gives;
+    workerDefaults.set(name, gives);
+    return gives;
+  };
+  for (const name of blocks) settle(name, []);
+  for (const name of one.settings) if (!workerDefaults.has(name)) isBlock(one, root, name, links, problems);
   return { workerDefaults, problems: [...linkProblems(one, links), ...problems] };
+}
+
+/** Whether the settings block called `name` is in `root`, the folder of the import, and is no link. Otherwise it adds the link to `links`, or what is wrong to `problems`. */
+function isBlock(one: Import, root: string, name: string, links: Set<string>, problems: string[]): boolean {
+  const file = `settings/${name}.yaml`;
+  try {
+    const link = linkTo(root, file);
+    if (link !== null) {
+      links.add(link);
+      return false;
+    }
+    const all = path.join(root, "settings");
+    // By the names in the folder, since a Mac finds a file by its name in other capitals too.
+    if (isFolder(all) && readdirSync(all).includes(`${name}.yaml`)) return true;
+    problems.push(`${one.file}: ${one.owner}/${one.repo} at ${one.commit} has no ${file}`);
+  } catch (error) {
+    // The folder of the import or its settings was closed since it was fetched.
+    if (!isOfFiles(error)) throw error;
+    problems.push(`${one.file}: settings ${name}: it can't be read: ${error.message}`);
+  }
+  return false;
+}
+
+/** Reads the settings block called `name`, which isBlock has found in `root`: its own `workerDefaults`, the names of the blocks of the same source that it extends, and what is wrong with it. When the schema refuses its `extends`, it names none, since such a name could lead out of `settings/`. */
+function readBlock(one: Import, root: string, name: string): { workerDefaults?: unknown; parents: string[]; problems: string[] } {
+  const where = `${one.file}: settings ${name}`;
+  const bytes = readFile(path.join(root, `settings/${name}.yaml`));
+  if (bytes === null || "why" in bytes) return { parents: [], problems: [`${where}: it can't be read: ${bytes === null ? "it was just deleted" : bytes.why}`] };
+  const { data, problems: ofSchema } = readYaml(bytes.toString(), where, "settings.schema.json");
+  const read = mapping(data) ?? {};
+  const parents = Array.isArray(read.extends) ? read.extends : [read.extends];
+  const isRefused = ofSchema.some((problem) => problem.startsWith(`${where} extends:`) || problem.startsWith(`${where} extends.`));
+  const problems = [
+    ...ofSchema,
+    ...notYetAtTop(read, where),
+    ...wrongEffort(mapping(read.workerDefaults)?.harness, `${where} workerDefaults`),
+    ...(parents.some((parent) => mapping(parent) !== null) ? [`${where}: it extends a block of another source, which hive can't read yet`] : []),
+  ];
+  return { workerDefaults: read.workerDefaults, parents: isRefused ? [] : parents.filter((parent) => typeof parent === "string"), problems };
 }
 
 /**
@@ -640,7 +667,7 @@ function readBlocks(one: Import, root: string, block: string | null): { workerDe
  * for all that readFactory and the expanding read there, also what the import
  * doesn't select.
  */
-function readTheirs(one: Import, root: string, chain: Import[], fetch: boolean): Shared | { problems: string[] } {
+function readTheirs(one: Import, root: string, chain: Import[], fetch: boolean): Omit<Shared, "workerDefaults"> | { problems: string[] } {
   const { file, blueprints } = one;
   const where = whereOf(one);
   const repo = `${one.owner}/${one.repo} at ${one.commit}`;
@@ -926,15 +953,18 @@ function valuesOf(written: unknown): Map<string, Given> {
   }));
 }
 
+/** `names`, of which there is at least one, as a problem lists them: `a`, `a and b`, or `a, b and c`. */
+function listed(names: string[]): string {
+  return names.length === 1 ? names[0]! : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
 /** What is wrong with `values`, given to the prompt that `pieces` make, each as the end of a problem that starts with `its params`. `of` comes after the name of a parameter, and `undeclared` says why there is none of that name. */
 function misgiven(pieces: Piece[], values: Map<string, Given>, of: string, undeclared: string): string[] {
   return [...values].flatMap(([parameter, value]) => {
     const piece = pieces.find((one) => typeof one !== "string" && one.name === parameter) as Exclude<Piece, string> | undefined;
     if (piece === undefined) return [`names ${parameter}${of}, ${undeclared}`];
     if (piece.kind === "choice" && typeof value === "string") {
-      const has = [...piece.arms.keys()];
-      const all = has.length === 1 ? has[0] : `${has.slice(0, -1).join(", ")} and ${has.at(-1)}`;
-      return piece.arms.has(value) ? [] : [`gives ${parameter}${of} the value ${value}, and it has only ${all}`];
+      return piece.arms.has(value) ? [] : [`gives ${parameter}${of} the value ${value}, and it has only ${listed([...piece.arms.keys()])}`];
     }
     const tag = tagIn(typeof value === "string" ? value : value.text);
     return tag === undefined ? [] : [`gives ${parameter}${of} a text with the line ${tag}, which is a declaration tag`]; // readFactory would read it as one.
@@ -1037,7 +1067,7 @@ function withOwn(shared: Worker, local: Worker, name: string): { prompt: string;
   return { prompt: filledWith(pieces, values).trim(), problems };
 }
 
-/** The files of the plain factory that `own` expands to, with `workerDefaults`, its own or those of the settings block that it extends, `changed` as its blueprint and prompts, whether they are its own or an import's, or null when it has no blueprint, `keys` the ROUTINE_KEYS of the import whose blueprint it extends, of which its own take the place, whichever of the two is flat or under OURS, and `merging` the worker.md of each of its own workers that extends a shared one, by its name. */
+/** The files of the plain factory that `own` expands to, with `workerDefaults`, its own or those that the settings blocks it extends come to, `changed` as its blueprint and prompts, whether they are its own or an import's, or null when it has no blueprint, `keys` the ROUTINE_KEYS of the import whose blueprint it extends, of which its own take the place, whichever of the two is flat or under OURS, and `merging` the worker.md of each of its own workers that extends a shared one, by its name. */
 function result(own: Own, workerDefaults: unknown, changed: Prompted | null, keys: Map<string, Setting>, merging: Map<string, Buffer>, shared: Map<Import, Shared>): Files {
   const files: Files = new Map([...own.files].filter(([name]) => !/^imports\//i.test(name)));
   const blueprint = changed?.blueprint ?? own.spec.blueprint;
