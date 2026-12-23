@@ -602,8 +602,6 @@ export function keptLabels({ steps, innerLabels }: Factory, labels: string[]): s
 
 export const SPEC = "factory.yaml";
 const EXTENDS = "it extends a shared blueprint, which hive can't read yet";
-/** The keys beside an `extends` that change what comes from the import. hive reads them on a blueprint and not on a step. */
-const IMPORT_CHANGES = ["staffing", "workers", "gateOverrides", "params"];
 /** The one harness, OFS's word for the program an agent runs in, that the engine can start. */
 const HARNESS = "claude-code";
 /** What a `reasoningLevel` can be, in the order that a refusal names them: the levels that `claude --effort` takes, but for `ultracode`, which is more than a level. */
@@ -864,8 +862,7 @@ function only<T extends object, K extends keyof T>(from: T, ...keys: K[]): Pick<
  * start, an edge of a stage, `workerDefaults` and a worker. That is checked here,
  * since those of a blueprint that extends are gone once it is expanded. With
  * `follows`, the `extends` of the blueprint, of its steps and of the workers are
- * left out, for the one that follows them, and each of IMPORT_CHANGES on a step that
- * extends is refused in its place.
+ * left out, for the one that follows them.
  */
 export function notYet(spec: unknown, workers: { name: string; settings: unknown }[], follows = false): string[] {
   const problems: string[] = [];
@@ -917,10 +914,7 @@ export function notYet(spec: unknown, workers: { name: string; settings: unknown
   if (!follows && has(blueprint, "extends")) problems.push(`${SPEC} blueprint: ${EXTENDS}`);
   problems.push(...misplacedKeys(blueprint ?? {}, `${SPEC} blueprint: it`), ...misplacedKeys(mapping(blueprint?.start) ?? {}, `${SPEC} start: it`));
   for (const { name, stage } of stagesIn(blueprint)) {
-    if (has(stage, "extends")) {
-      if (!follows) problems.push(`${SPEC} ${name}: ${EXTENDS}`);
-      else for (const key of IMPORT_CHANGES) if (has(stage, key)) problems.push(`${SPEC} ${name}: it has ${key} beside extends, which hive can't read there yet`);
-    }
+    if (!follows && has(stage, "extends")) problems.push(`${SPEC} ${name}: ${EXTENDS}`);
     if (isRouter(stage["x-model"])) problems.push(`${SPEC} ${name}: its x-model ${router}`);
     for (const edge of list(stage.to)) {
       const to = mapping(edge)?.stage;

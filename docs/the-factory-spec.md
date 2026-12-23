@@ -143,7 +143,6 @@ In the spec, a model can also be a shared model router, as `router:<alias>/<name
 | `workers/<name>/worker.md` | A `model` or `harness.model` that starts with `router:` | `workers/<name>: its model is a router, which hive can't read yet` |
 | `factory.yaml`, in a step, also one inside another | An `x-model` that starts with `router:` | `factory.yaml <step>: its x-model is a router, which hive can't read yet` |
 | `factory.yaml` | `extends` | `factory.yaml: it extends shared settings, which hive can't read yet` |
-| `factory.yaml`, in [a step that extends](#a-step-that-extends), also one inside another | `staffing`, `workers`, `gateOverrides` or `params` | `factory.yaml <step>: it has staffing beside extends, which hive can't read there yet`, one for each |
 | `factory.yaml` | `agentDefaults` | `factory.yaml: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults` |
 | `factory.yaml` | An entry of `codeForges` other than `github` | `factory.yaml: its codeForges has gitlab, and hive can only work with github`, one for each |
 | `factory.yaml`, in an entry of `repositories` | A `codeForge` other than `github` | `factory.yaml: its repository acme/api is on gitlab, and hive can only work with github`, one for each |
@@ -557,11 +556,30 @@ blueprint:
 
 A card goes through triage, the steps of the shared blueprint, and release. In the expanded factory, `checks` is a step with [steps inside it](#steps-inside-a-step), and all that is said there holds for it. A step inside another can extend too, at any depth.
 
-- **The import gives the step its `worker`, `start` and `stages`,** so the schema refuses these, and a `prompt`, beside `extends`. Its prompt files come with them, each parameter with its default, and so do the workers that the import file selects. Nothing else comes, such as a routine's `x-pulls`.
+- **The import gives the step its `worker`, `start` and `stages`,** so the schema refuses these, and a `prompt`, beside `extends`. Its prompt files come with them, each parameter with its default unless `params` fills it, and so do the workers that the import file selects. Nothing else comes, such as a routine's `x-pulls`.
 - **Each prompt file stays apart.** Those of a step that extends go in a folder of their own in the expanded factory, `extended/1/` for the first such step, `extended/2/` for the next and so on. When one of the factory's own prompts is in a folder `extended`, it is `extended-2/1/`. So a `stages/look.md` of the import and one of the factory's own are two files.
-- **What it brings can't be changed yet.** hive refuses `staffing`, `workers`, `gateOverrides` and `params` [on such a step](#what-hive-refuses-of-020).
-- **Its worker can't be the blueprint's own, and its steps may only read,** unless they are of the blueprint's worker, as for any step inside a step. So `base/default` can't be used as a step: its own worker does the steps that change files, and can't be the outer blueprint's too.
+- **Its worker can't be the blueprint's own, and its steps may only read,** unless they are of the blueprint's worker, as for any step inside a step. The example below shows what a shared blueprint whose steps change files needs for that.
 - **Each step's name can be used only once,** so two steps can't extend the same blueprint, and none of the factory's own can have the name of one that comes from an import.
+
+**The step can change what it brings,** with `staffing`, `workers`, `gateOverrides` and `params` beside its `extends`. Here `ship` has all the steps of `base/default`, between a triage and a release of the factory's own. `foreman` and `reviewer` are imported from `base`, and `shepherd` is a worker of the factory's own:
+
+```yaml
+blueprint:
+  worker: foreman               # the one imported from base
+  start: { to: triage }
+  stages:
+    triage: { worker: foreman, prompt: { file: stages/triage.md }, to: ship }
+    ship:
+      extends: base/default
+      staffing: { foreman: shepherd }
+      to: release
+    release: { worker: foreman, prompt: { file: stages/release.md }, to: end }
+```
+
+- **It needs the `staffing` line since `foreman` can't be the worker of both.** Only a step of the blueprint's worker may change files, so `foreman`, which does the steps of `base/default` that do, has to be the outer blueprint's worker. But `base/default` has `foreman` as its own worker too, and [the blueprint's worker can't be that of a step with steps inside it](#steps-inside-a-step). `staffing.foreman` gives `ship` the worker `shepherd` in its place, and leaves the steps inside with the workers that they had.
+- **`shepherd` never runs,** since hive moves the card itself. It only needs a `workers/shepherd/worker.md`. `foreman` still makes every change, as the main agent, and [carries its session on](#which-session-a-step-inside-a-step-has) from triage through `ship` to release.
+- **Each of the four does what it does [in a blueprint that extends](#what-a-factory-can-extend),** and `staffing.foreman` names the worker of the step itself.
+- **They change only what this step brings.** Another step whose worker has the same name keeps it, whether it is one of the factory's own or comes with another step that extends.
 
 #### Filling a shared worker's parameters
 
@@ -591,7 +609,7 @@ Send back any change that has no test.
 - **A worker that the inner factory imports can be selected too,** as one of the inner factory's own. The blueprint still goes by the last folder of the import's `path`.
 - **An inner import file goes by [the same rules](#imports) as an outer one,** such as a commit by its 40-character SHA. What is wrong with it is a problem of the outer factory, after the chain that leads to it: `imports/base.yaml: acme/parts at <sha>: imports/more.yaml: its source names "main", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>`.
 - **A chain can't come back to a factory that it has already been through,** which is the same repo, commit and `path`, with the owner and the repo in any capitals. hive looks for that before it fetches any import of a factory, and fetches none of them when one comes back.
-- **What hive can't read yet, it refuses in an inner factory too:** `staffing` and the like on a step that extends, `extends` for settings, and the spec's own parts under `warp/` and `team/`.
+- **What hive can't read yet, it refuses in an inner factory too:** `extends` for settings, and the spec's own parts under `warp/` and `team/`.
 
 #### The expanded factory
 
@@ -671,7 +689,7 @@ These are problems of the factory, beside those of its import files above. `<rep
 | A prompt file of the blueprint, but not one that [a step that extends](#a-step-that-extends) brings, would be in the place of the `factory.yaml`, an import file or a `worker.md`, also in other capitals | `factory.yaml <step>: its prompt <file> is where the expanded factory keeps a file of its own` |
 | hive can't write in `~/.hive/expanded` | `hive can't keep the expanded factory in ~/.hive/expanded: `, and then why |
 
-The `extends` of [a step](#a-step-that-extends) has the same four as a blueprint's, with the step's name, as in `factory.yaml checks: it extends shared/checks, and there is no imports/shared.yaml`. Two steps of one name, where one or both come from an import, are [a problem as ever](#steps-inside-a-step).
+The `extends` of [a step](#a-step-that-extends) has the same four as a blueprint's, with the step's name, as in `factory.yaml checks: it extends shared/checks, and there is no imports/shared.yaml`. What is wrong with its `staffing`, `workers`, `gateOverrides` or `params` is told as for a blueprint too, with the step's name in place of `blueprint`, as in `factory.yaml ship: its staffing names the stage audit, which base/default doesn't have`. Two steps of one name, where one or both come from an import, are [a problem as ever](#steps-inside-a-step).
 
 A worker's `extends` has the same four too, as in `workers/reviewer: it extends base/reviewer, and there is no imports/base.yaml`, with `<import>/<worker>` and `the worker reviewer` in the others. What is wrong with the expanded factory as a whole, such as a step whose worker neither the import nor the factory has, is a problem as in any factory.
 

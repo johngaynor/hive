@@ -966,6 +966,76 @@ test("hive expand prints a factory whose step extends with the import's worker, 
   ]);
 });
 
+/** A blueprint whose step `checks` extends base/checks with `keys` beside that, or with `isInside`, the same in a step ship. A step before it and one after it that extends peeks/peeks have the worker auditor too. */
+const changing = (keys: object, isInside: boolean) => {
+  const step = (to: string) => `checks: ${JSON.stringify({ extends: "base/checks", ...keys, to })}`;
+  const checking = isInside ? `ship: { worker: shipper, start: { to: checks }, stages: { ${step("end")} }, to: again }` : step("again");
+  return around(`mine: { worker: auditor, prompt: Mine., to: ${isInside ? "ship" : "checks"} }, ${checking}, again: { extends: peeks/peeks, to: release }`, "mine");
+};
+/** Each row is what a step that extends has beside that, what then differs in that step once it is expanded, the prompts that differ, and whether the step is inside another. */
+const CHANGED: [what: string, keys: object, differs: (checks: Stage) => void, prompts: Record<string, string>, isInside?: boolean][] = [
+  ["staffing", { staffing: { read: "counter" } }, ({ stages }) => { stages.read!.worker = "counter"; }, {}],
+  ["staffing.foreman", { staffing: { foreman: "shipper" } }, (checks) => { checks.worker = "shipper"; }, {}],
+  ["workers", { workers: { auditor: "base/counter" } }, (checks) => { checks.worker = "counter"; checks.stages.read!.worker = "counter"; }, {}],
+  ["gateOverrides", { gateOverrides: { count: { "sign-off": SIGN_OFF } } }, ({ stages }) => { stages.count!.gates = { "sign-off": SIGN_OFF }; }, {}],
+  ["params", { params: { read: { how: "Ours." } } }, () => {}, { read: "One.\nOurs." }],
+  [
+    "all four",
+    { staffing: { read: "counter" }, workers: { counter: "shipper" }, gateOverrides: { count: { "sign-off": SIGN_OFF } }, params: { read: { how: "Ours." } } },
+    ({ stages }) => { Object.assign(stages.read!, { worker: "shipper" }); Object.assign(stages.count!, { worker: "shipper", gates: { "sign-off": SIGN_OFF } }); },
+    { read: "One.\nOurs." },
+    true,
+  ],
+];
+for (const [what, keys, differs, prompts, isInside = false] of CHANGED) {
+  test(`a step${isInside ? " inside another" : ""} that extends can change what it brings with ${what}, and nothing else changes`, (t) => {
+    const folder = stepOf(t, changing({}, isInside), {
+      change: (factories) => {
+        writeFileSync(path.join(factories, "checks/stages/read.md"), `One.\n${HOW}`);
+        madeOf(path.join(factories, "peeks"), "blueprint: { worker: auditor, start: { to: peek }, stages: { peek: { worker: auditor, prompt: Peek., to: glance }, glance: { worker: peeker, prompt: Glance., to: end } } }", {}, ["auditor", "peeker"]);
+      },
+      also: { peeks: "peeker" },
+    });
+    const read = () => {
+      const plain = expanded(folder);
+      const { blueprint } = parse(readFileSync(path.join(plain, "factory.yaml"), "utf8")) as { blueprint: Stage };
+      return { plain, blueprint, prompts: Object.fromEntries(Object.values(readFactory(plain).steps).map(({ name, prompt }) => [name, prompt])) };
+    };
+    const before = read();
+    differs((isInside ? before.blueprint.stages.ship! : before.blueprint).stages.checks!);
+    madeOf(folder, changing(keys, isInside), {}, []);
+    const after = read();
+    assert.deepEqual(after.blueprint, before.blueprint);
+    assert.deepEqual(after.prompts, { ...before.prompts, ...prompts });
+    assert.deepEqual(tagged(after.plain), []);
+  });
+}
+
+test("hive show lists the steps of a shared blueprint that change files between a factory's own, once staffing.foreman gives the step that extends it a worker of its own", (t) => {
+  const { sha } = sharedDefault(t);
+  const folder = path.join(tempFolder(t), "outer");
+  const blueprint = `blueprint:
+  worker: foreman               # the one imported from base
+  start: { to: triage }
+  stages:
+    triage: { worker: foreman, prompt: { file: stages/triage.md }, to: ship }
+    ship:
+      extends: base/default
+      staffing: { foreman: shepherd }
+      to: release
+    release: { worker: foreman, prompt: { file: stages/release.md }, to: end }`;
+  madeOf(folder, blueprint, { "stages/triage.md": "Triage it.", "stages/release.md": "Release it." }, ["shepherd"]);
+  withImports(folder, { "base.yaml": importing(sha) });
+  const { status, stdout, stderr } = hive(folder, "show", folder);
+  assert.deepEqual([status, stderr], [0, ""]);
+  assert.deepEqual(stdout.split("\n").filter((line) => /^\w+ \(/.test(line)), [
+    ...["triage", "research", "fast", "plan", "build"].map((name) => `${name} (foreman, the main agent)`),
+    "review (reviewer, a fresh session)",
+    ...["qa", "pr", "release"].map((name) => `${name} (foreman, the main agent)`),
+  ]);
+  assert.match(stdout.split("\n\n").find((step) => step.startsWith("pr ("))!, /^ {2}then release: /m);
+});
+
 /** Has the reviewer of a factory be one with `text`. */
 const reviewing = (text: string) => (factory: string) => writeWorker(factory, "reviewer", "workerRole: review", text);
 
@@ -1273,11 +1343,36 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ["imports a folder that isn't in the repo", { local: (folder, sha) => void withImports(folder, { "base.yaml": importing(sha).replace(IN, "more/default") }), problems: (sha) => [`${BASE}: acme/parts at ${sha} has no folder more/default`] }],
   // What is still refused.
   ["extends settings", { local: write("factory.yaml", `${extending()}extends: base/settings\n`), problems: () => ["factory.yaml: it extends shared settings, which hive can't read yet"] }],
-  ...Object.entries({ staffing: "{ review: foreman }", workers: "{ foreman: reviewer }", gateOverrides: "{ plan: { approve-plan: null } }", params: "{ plan: { how: Ours. } }" }).map(([key, value]): [string, Wrong] => [
-    `has ${key} on a step that extends`,
-    { local: stepping(`look: { extends: base/default, ${key}: ${value}, to: end }`), problems: () => [`factory.yaml look: it has ${key} beside extends, which hive can't read there yet`] },
+  // A step that extends, and what it changes of what that brings.
+  ...([
+    ["staffing that names a stage that the import doesn't have", "staffing: { audit: foreman }", ["its staffing names the stage audit, which base/default doesn't have"]],
+    ["workers that replace one that no stage has", "workers: { auditor: foreman }", ["its workers names auditor, which no stage of base/default has as its worker"]],
+    ["workers that replace one of the spec's own", "workers: { warp/acme/reviewer: foreman }", ["its workers names warp/acme/reviewer, and hive has none of the spec's own parts"]],
+    ["workers that put in one that isn't there", "workers: { reviewer: strict }", ["its workers puts strict in the place of reviewer, and there is no worker strict"]],
+    ["gateOverrides that name a stage that the import doesn't have", "gateOverrides: { audit: { sign-off: null } }", ["its gateOverrides names the stage audit, which base/default doesn't have"]],
+    ["gateOverrides that remove a gate that isn't there", "gateOverrides: { review: { sign-off: null } }", ["its gateOverrides removes the gate sign-off of review, which base/default doesn't have"]],
+    ["gateOverrides that add a gate with no prompt", "gateOverrides: { review: { sign-off: { outputs: Signed. } } }", ["its gateOverrides adds the gate sign-off to review with no prompt"]],
+    ["params that name a stage that the import doesn't have", "params: { audit: { how: Ours. } }", ["its params names the stage audit, which base/default doesn't have"]],
+    ["params that name what the prompt doesn't declare", "params: { plan: { how: Ours. } }", ["its params names how of plan, which stages/plan.md of base/default doesn't declare"]],
+    ["params that give a choice what it doesn't have", "params: { pr: { link: shut } }", ["its params gives link of pr the value shut, and it has only alone and closes"]],
+  ] as [string, string, string[]][]).map(([what, keys, problems]): [string, Wrong] => [
+    `has a step that extends with ${what}`,
+    { shared: prompted({ pr: LINK }), local: stepping(`look: { extends: base/default, ${keys}, to: end }`), problems: () => problems.map((problem) => `factory.yaml look: ${problem}`) },
   ]),
-  // A step that extends.
+  [
+    "has a step that extends with staffing that gives two stages to no worker, and an import that can't be used",
+    {
+      local: (folder, sha) => { stepping("look: { extends: base/default, staffing: { foreman: strict, review: strict }, to: end }")(folder); imports("default", "foreman, reviewer, auditor")(folder, sha); },
+      problems: () => [...["foreman", "review"].map((stage) => `factory.yaml look: its staffing gives ${stage} to strict, and there is no worker strict`), `${BASE}: it selects the worker auditor, and ${IN} has no workers/auditor/worker.md`],
+    },
+  ],
+  [
+    "has a step inside another that extends with workers that put in one at a version",
+    {
+      local: stepping("look: { worker: reviewer, start: { to: deep }, stages: { deep: { extends: base/default, workers: { reviewer: strict@1 }, to: end } }, to: end }"),
+      problems: () => [String.raw`factory.yaml blueprint.stages.look.stages.deep.workers.reviewer: must match pattern "^[^/@\\\r\n]+(/[^/@\\\r\n]+)?$"`],
+    },
+  ],
   ...([
     ["default", 'it extends "default", which must be as in <import>/<blueprint>'],
     ["{ source: acme/parts, name: default }", 'it extends {"source":"acme/parts","name":"default"}, which must be as in <import>/<blueprint>'],
