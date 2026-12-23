@@ -1,14 +1,14 @@
 // Sets the level at which the dispatcher rents machines by itself, as hive rent
 // level <level> does, or for one of a few times, as with --for, and prints what
 // the level does. The button Set of hive-v3's Autoscaler tile runs this, and so does
-// a click in the Scaler column of its Test balance, so that hive's own code writes
+// a pick from the Scaler dropdown of its Test balance, so that hive's own code writes
 // the level. It prints why on stderr, and ends with 1,
 // when hive refuses it, such as max with no time.
 
 import { plain } from "../../../src/plain.ts";
 import { LEVELS, MAX_NEEDS_A_TIME, isLevel, setLevel } from "../../../src/runner/level.ts";
 
-/** The times that a level can be set for here: 10m, for which a click in the Scaler column sets max, and those that the Autoscaler tile has to choose from. */
+/** The times that a level can be set for here: 10m, for which a pick from the Scaler dropdown sets max, and those that the Autoscaler tile has to choose from. */
 const TIMES = ["10m", "30m","1h", "2h", "4h"];
 
 const [level, time, ...rest] = process.argv.slice(2);

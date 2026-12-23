@@ -1,8 +1,8 @@
 // Starts hive: none
 // The Test balance tile of hive-v3: what balance.ts prints of the lines and the rent
 // level that the dispatcher keeps, what the tile draws of that in each of its views,
-// how its switch picks one, when it reads, and how a click in its Scaler column sets
-// the level.
+// how its switch picks one, when it reads, and how a pick from the dropdown in its
+// Scaler column sets the level.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -107,12 +107,12 @@ const SAID = {
 /** The switch's texts while that view shows, each with its colour. */
 const switchOf = (view: View): [text: string, color: string][] => EVERY.map((each) => [VIEWS[each].word, each === view ? "background" : "muted"]);
 /** The Scaler column's texts while SAID's level holds, each with its colour. */
-const SCALER: [text: string, color: string][] = [["Scaler", "muted"], ["Off", "muted"], ["Low", "muted"], ["Moderate", "background"], ["Aggressive", "muted"], ["Max", "muted"], ["up to 8 rented", "dim"]];
+const SCALER: [text: string, color: string][] = [["Scaler", "muted"], ["Moderate", "foreground"], ["up to 8 rented", "dim"]];
 
-/** The tile as the layout hive-v3 has it, in a world of its own. */
-async function tile() {
+/** The tile as the layout hive-v3 has it, in a world of its own, in which Herdr has `kept` what was shared before. */
+async function tile(kept: object = {}) {
   fakeHerdr();
-  newWorld({ layout: layoutOf("hive-v3"), props: { part: "balance" } });
+  newWorld({ layout: layoutOf("hive-v3"), props: { part: "balance" }, kept });
   const Hive = (await import("../../herdr/mods/hive/main.js")).default;
   const start = context();
   const view: any = new Hive();
@@ -138,7 +138,7 @@ async function tile() {
     t.after(() => pick("2h"));
     pick(view);
   };
-  return { see, answer, endLast, side, show, start, timer: start.timers[0]! };
+  return { Hive, see, answer, endLast, side, show, start, timer: start.timers[0]! };
 }
 
 /** The texts of a view's chart with those over it, the switch and the Scaler column. */
@@ -256,35 +256,68 @@ test("the Test balance tile keeps the view that was chosen while it is drawn aga
   assert.deepEqual(marked((await tile()).see()), ["8 h"], "a new tile");
 });
 
-/** The Scaler column that the tile draws: the word over the frame, the choices in their order, those of them that are marked, and the caption. */
+/** The Scaler column that the tile draws: the word over the dropdown, the level on its face, and the caption. */
 function scaler(ids: Map<string, any>) {
-  const [word, frame, caption] = ids.get("balance-scaler").kids;
-  return { word: textOf(word), choices: frame.kids.map(textOf), marked: frame.kids.filter(isMarked).map(textOf), caption: textOf(caption) };
+  const [word, dropdown, caption, ...more] = ids.get("balance-scaler").kids;
+  assert.deepEqual(more, []);
+  return { word: textOf(word), level: textOf(dropdown), caption: textOf(caption) };
 }
 const CHOICES = ["Off", "Low", "Moderate", "Aggressive", "Max"];
 const SOON = new Date(2026, 11, 22, 16, 2).getTime();
 
-/** Each row is a level that the test gives, and the choice that is marked for it. */
-const MARKED: [level: string, ends: number | null, marked: string][] = [["off", null, "Off"], ["low", null, "Low"], ["moderate", null, "Moderate"], ["aggressive", null, "Aggressive"], ["low", SOON, "Low"], ["max", SOON, "Max"]];
-for (const [level, ends, marked] of MARKED) {
-  test(`the Test balance tile marks ${marked} in the Scaler column beside the chart, and only the other choices take a click, while ${level} holds ${ends === null ? "with no end" : "for a while"}`, async () => {
-    const { see, answer } = await tile();
-    await answer(says({ ...SAID, level: { level, most: 7, ends } }));
-    const { ids } = see();
-    assert.deepEqual(scaler(ids), { word: "Scaler", choices: CHOICES, marked: [marked], caption: ends === null ? "up to 7 rented" : "until 16:02" });
+/** Each row is a level that the test gives, or null for none that can be read, when it ends, the word on the dropdown's face, and the caption. */
+const FACES: [level: string | null, ends: number | null, word: string, caption: string][] = [
+  ["off", null, "Off", "up to 7 rented"],
+  ["low", null, "Low", "up to 7 rented"],
+  ["moderate", null, "Moderate", "up to 7 rented"],
+  ["aggressive", null, "Aggressive", "up to 7 rented"],
+  ["low", SOON, "Low", "until 16:02"],
+  ["max", SOON, "Max", "until 16:02"],
+  [null, null, "–", "No level set"],
+];
+for (const [level, ends, shown, said] of FACES) {
+  test(`the Scaler column beside the Test balance tile's chart is one dropdown that says ${shown}, and a click on it opens the menu of the levels, while ${level ?? "no known level"} holds${ends === null ? "" : " for a while"}`, async () => {
+    const it = await setting(level, ends);
+    const { ids } = it.see();
+    assert.deepEqual(scaler(ids), { word: "Scaler", level: shown, caption: said });
 
     const column = ids.get("balance-scaler");
     const row = ids.get("balance-body");
     assert.deepEqual(row.kids.map((kid: any) => kid.elementId), ["balance-chart", "balance-scaler"]);
-    assert.deepEqual([...its(row, "apart"), ...its(column, "wide", "fixed", "apart")], [12, 82, true, 4]);
+    assert.deepEqual([...its(row, "apart"), ...its(column, "wide", "fixed", "apart")], [12, 110, true, 4]);
     assert.deepEqual(its(ids.get("balance-chart"), "grows", "leastWide", "fixed"), [true, 0, null], "the chart takes the room that is left");
-    const [word, frame, caption] = column.kids;
-    assert.deepEqual([...its(word, "textSize"), ...its(frame, "edge", "corner", "apart"), ...its(caption, "textSize")], [11, "input", 6, 1, 10]);
-    for (const choice of frame.kids) assert.deepEqual(its(choice, "high", "corner", "textSize"), [21, 4, 11]);
-    const others = frame.kids.filter((_: object, i: number) => CHOICES[i] !== marked);
-    assert.deepEqual(others.map(takesClick), [true, true, true, true]);
-    for (const el of [row, column, word, frame, caption, ...frame.kids.filter((kid: object) => !others.includes(kid))]) assert.equal(takesClick(el), false);
+    const [word, dropdown, caption] = column.kids;
+    assert.deepEqual([word, dropdown, caption].flatMap((el) => its(el, "textSize")), [11, 11, 10]);
+    assert.deepEqual(its(dropdown, "spans", "high", "corner", "edge", "fill"), [true, 24, 6, "input", "raised"], "it has the look of the space selector");
+    const [face, ...beside] = dropdown.kids;
+    const [value, chevron, ...more] = face.kids;
+    assert.deepEqual([beside, more], [[], []]);
+    assert.deepEqual([textOf(value), ...its(value, "grows", "cut")], [shown, true, null], "the level isn't cut");
+    assert.deepEqual(its(chevron, "file", "side", "color"), ["mods/hive/chevron.svg", 10, "muted"]);
+    assert.equal(opensMenu(dropdown), true);
+    for (const el of [row, column, word, caption]) assert.equal(takesClick(el), false);
+
+    const asked = world.asked.length;
+    const { texts, ids: lines } = drawn(it.open());
+    const [{ props, ...dialog }, ...others] = world.overlays;
+    assert.deepEqual([dialog, props, others], [{ mod: "hive", kind: "dialog", width: 160, height: 130 }, { part: "level-menu", level }, []]);
+    assert.deepEqual(texts.map(({ text }) => text), CHOICES.flatMap((choice) => (choice === shown ? ["✓", choice] : [choice])));
+    assert.deepEqual(lines.get("level-menu-lines").kids.map(takesClick), CHOICES.map(() => true));
+    assert.deepEqual([world.asked.length, world.closed], [asked, []], "it reads nothing, and nothing is picked yet");
   });
+}
+
+/** Whether the dropdown takes a click, with the hand, and the hover on its face, that say so. It fails when it has only a part of that, or is dimmed though it takes one, or the other way round. */
+function opensMenu(dropdown: any): boolean {
+  const [click, pointer, alpha, ...rest] = its(dropdown, "click", "pointer", "alpha", "press", "hover");
+  const [hovered] = its(dropdown.kids[0], "hovered");
+  assert.deepEqual(rest, [null, null]);
+  if (click === null) {
+    assert.deepEqual([pointer, alpha, hovered], [null, 0.45, null], "it is dimmed");
+    return false;
+  }
+  assert.deepEqual([pointer, alpha, hovered({ bg: (color: string) => color })], [true, null, "hover"]);
+  return true;
 }
 
 /** Whether the element takes a click, with the hand and the hover that say so. It fails when it has only a part of that, or takes the mouse in another way. */
@@ -302,35 +335,52 @@ function takesClick(el: any): boolean {
 /** What balance.ts prints with the chart while that level holds, or with none that can be read. */
 const holding = (level: string | null, ends: number | null = null) => says({ ...SAID, level: level === null ? null : { level, most: 7, ends } });
 
-/** The tile once it has read that this level holds, with its choices, by their words, its caption, and a click on a choice. */
+/** The tile once it has read that this level holds, with its dropdown, the level on it, its caption, and a pick from its menu. */
 async function setting(level: string | null = "moderate", ends: number | null = null) {
   const it = await tile();
   await it.answer(holding(level, ends));
-  const choice = (word: string) => it.see().ids.get(`balance-scaler-${word.toLowerCase()}`);
-  const choices = () => CHOICES.map(choice);
+  const dropdown = () => it.see().ids.get("balance-scaler").kids[1];
+  const shown = () => scaler(it.see().ids).level;
   /** The caption's text and its colour, whether it is cut, and its tooltip. */
   const caption = () => {
     const el = it.see().ids.get("balance-scaler-caption");
     return [drawn(el).texts.map(({ text }) => text).join(" "), ...its(el, "color", "cut", "tip")];
   };
-  const marked = () => scaler(it.see().ids).marked;
-  /** Runs what a click on a choice does, as it was drawn then. */
-  const run = (el: any) => {
+  /** Clicks the dropdown, and gives the menu as Herdr then draws it, which is the mod once more with the props that it was opened with. */
+  const open = () => {
+    const { Hive } = it;
+    dropdown().click({}, context());
+    world.props = { ...world.overlays.at(-1).props, overlay: `o${world.overlays.length}` };
+    const menu: any = new Hive();
+    menu.init({}, context());
+    return menu.render(context());
+  };
+  /** Clicks the line of that menu with that word. It has to close the menu. */
+  const clickLine = (menu: any, word: string) => {
+    const closed = world.closed.length;
+    drawn(menu).ids.get(`level-menu-${word.toLowerCase()}`).click({}, context());
+    assert.equal(world.closed.length, closed + 1);
+  };
+  /** Has the tile look for a pick, as it does on its short timer. */
+  const look = () => {
     const cx = context();
-    el.click({}, cx);
+    it.start.timers[1]!.tick(cx);
     cx.open = false; // The call has returned, as it does before level.ts ends.
     return cx;
   };
-  const click = (word: string) => run(choice(word));
+  const pick = (word: string) => {
+    clickLine(open(), word);
+    return look();
+  };
   /** What level.ts was run with, each time. */
   const sets = () => world.asked.filter(([, [script]]: [string, string[]]) => script!.endsWith("/level.ts"));
-  return { ...it, choice, choices, caption, marked, run, click, sets };
+  return { ...it, dropdown, shown, caption, open, clickLine, look, pick, sets };
 }
 const DONE = { code: 0, stdout: "The level is set.\n", stderr: "" };
 const WHY = "The level can't be saved to /Users/you/.hive/dispatcher/rent-level: EACCES: permission denied";
 const REFUSED = { code: 1, stdout: "", stderr: `${WHY}\n` };
 
-/** Each row is the level that holds, or null for none that can be read, when it ends, the choice that is clicked, and what level.ts is then given, or null when it isn't run. */
+/** Each row is the level that holds, or null for none that can be read, when it ends, the line of the menu that is clicked, and what level.ts is then given, or null when it isn't run. */
 const CLICKED: [holds: string | null, ends: number | null, word: string, args: string[] | null][] = [
   ["moderate", null, "Low", ["low"]],
   ["low", SOON, "Aggressive", ["aggressive"]],
@@ -346,16 +396,37 @@ const CLICKED: [holds: string | null, ends: number | null, word: string, args: s
   ["max", SOON, "Max", null],
 ];
 for (const [holds, ends, word, args] of CLICKED) {
-  test(`a click on ${word} in the Scaler column runs ${args === null ? "nothing" : `level.ts with exactly ${args.join(" ")}`} while ${holds ?? "no known level"} holds${ends === null ? "" : " for a while"}`, async () => {
+  test(`a click on ${word} in the menu of the Scaler column closes it and runs ${args === null ? "nothing" : `level.ts with exactly ${args.join(" ")}`} while ${holds ?? "no known level"} holds${ends === null ? "" : " for a while"}`, async () => {
     const it = await setting(null);
-    const before = it.choice(word); // As it was drawn before the read that marks it.
+    const before = it.open(); // As it was opened before the read that gives it its tick.
     it.timer.tick(context());
     await it.answer(holding(holds, ends));
-    assert.equal("click" in it.choice(word), args !== null);
-    it.run(args === null ? before : it.choice(word));
-    assert.deepEqual(it.sets(), args === null ? [] : [["node", ["/home/herdr/mods/hive/level.ts", ...args]]]);
+    it.pick(word);
+    assert.deepEqual(world.closed, ["o2"]);
+    if (args === null) {
+      it.clickLine(before, word);
+      it.look();
+      assert.deepEqual(it.sets(), []);
+      return;
+    }
+    const sets = [["node", ["/home/herdr/mods/hive/level.ts", ...args]]];
+    assert.deepEqual(it.sets(), sets);
+    await it.endLast(DONE);
+    it.look();
+    assert.deepEqual(it.sets(), sets, "a pick is taken once");
   });
 }
+
+test("a pick that Herdr kept from before the Test balance tile was made sets nothing", async () => {
+  const it = await setting();
+  it.clickLine(it.open(), "Low");
+  const kept = { ...world.kept };
+  assert.deepEqual(Object.values(kept), ["low"]);
+  const { answer, start } = await tile(kept);
+  await answer(holding("moderate"));
+  start.timers[1]!.tick(context());
+  assert.deepEqual(world.asked, [["node", ["/home/herdr/mods/hive/balance.ts"]]]);
+});
 
 /** Each row is how level.ts ended, and the caption once the level is read again. */
 const ENDED: [what: string, ended: object, caption: unknown[]][] = [
@@ -363,47 +434,53 @@ const ENDED: [what: string, ended: object, caption: unknown[]][] = [
   ["failed", REFUSED, [WHY, "ansi1", true, WHY]],
 ];
 for (const [what, ended, caption] of ENDED) {
-  test(`no choice of the Scaler column can be clicked while level.ts runs, and the tile reads the level at once when it has ${what}`, async () => {
+  test(`the dropdown of the Scaler column is dimmed and opens no menu while level.ts runs, and the tile reads the level at once when it has ${what}`, async () => {
     const it = await setting();
-    const before = it.choices(); // As they were drawn before the click.
-    const set = it.click("Low");
+    const [before, menu] = [it.dropdown(), it.open()]; // As they were drawn before the pick.
+    const set = it.pick("Low");
     assert.equal(set.notified, 1);
-    assert.deepEqual(it.choices().map((el) => [takesClick(el), ...its(el, "alpha")]), CHOICES.map(() => [false, 0.45]));
-    assert.deepEqual(it.marked(), ["Moderate"], "until the new level is read");
-    for (const el of before) if ("click" in el) it.run(el);
+    assert.equal(opensMenu(it.dropdown()), false);
+    assert.equal(it.shown(), "Moderate", "until the new level is read");
+    const opened = world.overlays.length;
+    before.click({}, context());
+    assert.equal(world.overlays.length, opened);
+    it.clickLine(menu, "Max");
+    it.look();
     assert.equal(it.sets().length, 1);
 
     const asked = world.asked.length;
     await it.endLast(ended);
     assert.deepEqual(world.asked.slice(asked), [["node", ["/home/herdr/mods/hive/balance.ts"]]], "with no tick of the timer");
     assert.equal(set.later.notified, 1, "it is drawn again, whatever the read then gives");
-    assert.deepEqual(it.choices().map((el) => [takesClick(el), ...its(el, "alpha")]), CHOICES.map((word) => [word !== "Moderate", null]));
+    assert.equal(opensMenu(it.dropdown()), true);
+    it.look();
+    assert.equal(it.sets().length, 1, "a pick from while it ran is gone");
     await it.endLast(holding("low"));
-    assert.deepEqual([it.marked(), it.caption()], [["Low"], caption]);
+    assert.deepEqual([it.shown(), it.caption()], ["Low", caption]);
   });
 }
 
-/** Each row is whether the old read began before the click, or else while level.ts ran, and whether it ends before the new one. */
-const OLD_READS: [isBeforeClick: boolean, isOldFirst: boolean][] = [[true, true], [true, false], [false, true], [false, false]];
-for (const [isBeforeClick, isOldFirst] of OLD_READS) {
-  test(`the Scaler column never shows what a read gives that began ${isBeforeClick ? "before the click" : "while level.ts ran"}, when it ends ${isOldFirst ? "before" : "after"} the one that the set started`, async () => {
+/** Each row is whether the old read began before the pick, or else while level.ts ran, and whether it ends before the new one. */
+const OLD_READS: [isBeforePick: boolean, isOldFirst: boolean][] = [[true, true], [true, false], [false, true], [false, false]];
+for (const [isBeforePick, isOldFirst] of OLD_READS) {
+  test(`the Scaler column never shows what a read gives that began ${isBeforePick ? "before the pick" : "while level.ts ran"}, when it ends ${isOldFirst ? "before" : "after"} the one that the set started`, async () => {
     const it = await setting();
-    if (isBeforeClick) it.timer.tick(context());
-    it.click("Low");
-    if (!isBeforeClick) it.timer.tick(context());
-    assert.deepEqual(world.asked.slice(1).map(([, [script]]: [string, string[]]) => path.basename(script!)), isBeforeClick ? ["balance.ts", "level.ts"] : ["level.ts", "balance.ts"]);
-    if (isBeforeClick) await it.endLast(DONE);
+    if (isBeforePick) it.timer.tick(context());
+    it.pick("Low");
+    if (!isBeforePick) it.timer.tick(context());
+    assert.deepEqual(world.asked.slice(1).map(([, [script]]: [string, string[]]) => path.basename(script!)), isBeforePick ? ["balance.ts", "level.ts"] : ["level.ts", "balance.ts"]);
+    if (isBeforePick) await it.endLast(DONE);
     else await it.answer(DONE);
     assert.equal(world.reads.length, 2, "the new one doesn't wait for the old one");
     if (isOldFirst) {
       await it.answer(holding("aggressive"));
-      assert.deepEqual(it.marked(), ["Moderate"]);
+      assert.equal(it.shown(), "Moderate");
       it.timer.tick(context());
       assert.equal(world.reads.length, 1, "the new one still goes on");
     }
     await it.endLast(holding("low"));
     if (!isOldFirst) await it.answer(holding("aggressive"));
-    assert.deepEqual(it.marked(), ["Low"]);
+    assert.equal(it.shown(), "Low");
     it.timer.tick(context());
     assert.equal(world.reads.length, 1, "it goes on reading");
   });
@@ -419,7 +496,7 @@ test("why the level wasn't set is the Scaler column's caption, in red and cut sh
     await it.endLast(said);
     return cx.later.notified;
   };
-  it.click("Low");
+  it.pick("Low");
   await it.endLast(REFUSED);
   assert.deepEqual(it.caption(), red);
   await it.endLast(holding("moderate"));
@@ -427,12 +504,12 @@ test("why the level wasn't set is the Scaler column's caption, in red and cut sh
   assert.equal(await reads(holding("moderate")), 1, "it is drawn again, though the level is the same");
   assert.deepEqual(it.caption(), ["up to 7 rented", "dim", null, null]);
 
-  it.click("Low");
+  it.pick("Low");
   await it.endLast(REFUSED);
   await it.endLast(holding("moderate"));
   for (const said of [holding(null), says(null), says({ problem: "EACCES: permission denied" }), holding(null)]) await reads(said);
   assert.deepEqual(it.caption(), red, "none of these read the level");
-  it.click("Low");
+  it.pick("Low");
   assert.deepEqual(it.caption(), ["No level set", "dim", null, null], "the next set takes it away");
 });
 
@@ -444,10 +521,10 @@ const UNSAID: [what: string, ended: () => object, why: string][] = [
 for (const [what, ended, why] of UNSAID) {
   test(`the Scaler column says why nothing was set, and can set again, when level.ts ${what}`, async () => {
     const it = await setting();
-    it.click("Low");
+    it.pick("Low");
     await it.endLast(ended());
     assert.deepEqual(it.caption(), [why, "ansi1", true, why]);
-    it.click("Low");
+    it.pick("Low");
     assert.equal(it.sets().length, 2);
   });
 }
@@ -456,17 +533,17 @@ for (const [what, ended, why] of UNSAID) {
 const [LATER, OVER] = [2, -1].map((hours) => new Date(Date.now() + hours * 60 * 60_000)) as [Date, Date];
 const UNTIL = `until ${[LATER.getHours(), LATER.getMinutes()].map((part) => String(part).padStart(2, "0")).join(":")}`;
 const forever = (level: keyof typeof LEVELS) => ({ level, most: LEVELS[level].most, ends: null });
-/** Each row is the text of the dispatcher's file rent-level, or null for none, or a folder in its place, what balance.ts prints of it, and the choice that the tile then marks, with its caption. */
-const FILES: [what: string, text: string | null | "a folder", level: object | null, marked: string[], caption: string][] = [
-  ["there is no file", null, forever("off"), ["Off"], `up to ${LEVELS.off.most} rented`],
-  ...(["off", "low", "moderate", "aggressive"] as const).map((level, i): [string, string, object, string[], string] => [`${level} has no end`, `${level}\n`, forever(level), [CHOICES[i]!], `up to ${LEVELS[level].most} rented`]),
-  ["low holds for a while", `low ${LATER.toISOString()}\nmoderate\n`, { level: "low", most: LEVELS.low.most, ends: LATER.getTime() }, ["Low"], UNTIL],
-  ["the time of low is over", `low ${OVER.toISOString()}\nmoderate\n`, forever("moderate"), ["Moderate"], `up to ${LEVELS.moderate.most} rented`],
-  ["max holds", `max ${LATER.toISOString()}\nlow\n`, { level: "max", most: LEVELS.max.most, ends: LATER.getTime() }, ["Max"], UNTIL],
-  ["the file has no level that hive knows", "fast\n", null, [], "No level set"],
-  ["the file can't be read", "a folder", null, [], "No level set"],
+/** Each row is the text of the dispatcher's file rent-level, or null for none, or a folder in its place, what balance.ts prints of it, and the level that the dropdown then says, with its caption. */
+const FILES: [what: string, text: string | null | "a folder", level: object | null, shown: string, caption: string][] = [
+  ["there is no file", null, forever("off"), "Off", `up to ${LEVELS.off.most} rented`],
+  ...(["off", "low", "moderate", "aggressive"] as const).map((level, i): [string, string, object, string, string] => [`${level} has no end`, `${level}\n`, forever(level), CHOICES[i]!, `up to ${LEVELS[level].most} rented`]),
+  ["low holds for a while", `low ${LATER.toISOString()}\nmoderate\n`, { level: "low", most: LEVELS.low.most, ends: LATER.getTime() }, "Low", UNTIL],
+  ["the time of low is over", `low ${OVER.toISOString()}\nmoderate\n`, forever("moderate"), "Moderate", `up to ${LEVELS.moderate.most} rented`],
+  ["max holds", `max ${LATER.toISOString()}\nlow\n`, { level: "max", most: LEVELS.max.most, ends: LATER.getTime() }, "Max", UNTIL],
+  ["the file has no level that hive knows", "fast\n", null, "–", "No level set"],
+  ["the file can't be read", "a folder", null, "–", "No level set"],
 ];
-for (const [what, text, level, marked, caption] of FILES) {
+for (const [what, text, level, shown, caption] of FILES) {
   test(`balance.ts prints the level with the chart, and the tile says "${caption.replace(UNTIL, "until <HH:MM>")}", when ${what}`, async (t) => {
     const said = await printed(t, (file) => {
       writeFileSync(file, `${JSON.stringify({ time: new Date().toISOString(), own: 2, rented: 1, running: 3, waiting: 0 })}\n`);
@@ -479,7 +556,7 @@ for (const [what, text, level, marked, caption] of FILES) {
     const { see, answer } = await tile();
     await answer(says(said));
     const { ids } = see();
-    assert.deepEqual(scaler(ids), { word: "Scaler", choices: CHOICES, marked, caption });
+    assert.deepEqual(scaler(ids), { word: "Scaler", level: shown, caption });
     assert.equal(ids.get("balance-places").kids.length, 120, "the chart is drawn");
   });
 }
@@ -536,7 +613,7 @@ for (const view of EVERY) test(`the Test balance tile's bars go up for the machi
 test("the Test balance tile reads as it starts and once a minute, only while hive-v3 is on, and at once when it is on again", async () => {
   const { see, answer, start, timer } = await tile();
   const tick = () => timer.tick(context());
-  assert.deepEqual(start.timers.map(({ ms }: { ms: number }) => ms), [60_000]);
+  assert.deepEqual(start.timers.map(({ ms }: { ms: number }) => ms), [60_000, 300]);
   see();
   tick();
   assert.deepEqual(world.asked, [["node", ["/home/herdr/mods/hive/balance.ts"]]], "one read at a time");

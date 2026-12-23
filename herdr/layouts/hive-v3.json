@@ -804,11 +804,90 @@
                 },
                 {
                   "id": "v3-settings-body",
-                  "type": "row",
+                  "type": "column",
                   "resizable": false,
                   "children": [
                     {
-                      "id": "v3-settings-left",
+                      "id": "v3-settings-upper",
+                      "type": "row",
+                      "size": {
+                        "weight": 3
+                      },
+                      "resizable": false,
+                      "children": [
+                        {
+                          "id": "v3-settings-left",
+                          "type": "row",
+                          "size": {
+                            "px": 6
+                          },
+                          "children": []
+                        },
+                        {
+                          "id": "v3-settings-first",
+                          "type": "row",
+                          "size": {
+                            "weight": 1
+                          },
+                          "resizable": false,
+                          "children": [
+                            {
+                              "id": "v3-settings-space",
+                              "type": "column",
+                              "size": {
+                                "weight": 1
+                              },
+                              "resizable": false,
+                              "background": "background",
+                              "corners": {
+                                "radii": [
+                                  8,
+                                  8,
+                                  8,
+                                  8
+                                ],
+                                "outside": "chrome"
+                              },
+                              "children": [
+                                {
+                                  "id": "v3-settings-space-tile",
+                                  "type": "block",
+                                  "content": {
+                                    "mod": "hive",
+                                    "props": {
+                                      "part": "settings-space"
+                                    }
+                                  }
+                                }
+                              ]
+                            },
+                            {
+                              "id": "v3-settings-space-right",
+                              "type": "row",
+                              "size": {
+                                "px": 6
+                              },
+                              "children": []
+                            }
+                          ]
+                        },
+                        {
+                          "id": "v3-settings-rest",
+                          "type": "block",
+                          "size": {
+                            "weight": 3
+                          },
+                          "content": {
+                            "mod": "hive",
+                            "props": {
+                              "part": "settings"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "id": "v3-settings-between",
                       "type": "row",
                       "size": {
                         "px": 6
@@ -816,15 +895,23 @@
                       "children": []
                     },
                     {
-                      "id": "v3-settings-first",
+                      "id": "v3-settings-lower",
                       "type": "row",
                       "size": {
-                        "weight": 1
+                        "weight": 2
                       },
                       "resizable": false,
                       "children": [
                         {
-                          "id": "v3-settings-space",
+                          "id": "v3-settings-lower-left",
+                          "type": "row",
+                          "size": {
+                            "px": 6
+                          },
+                          "children": []
+                        },
+                        {
+                          "id": "v3-settings-factory",
                           "type": "column",
                           "size": {
                             "weight": 1
@@ -842,19 +929,19 @@
                           },
                           "children": [
                             {
-                              "id": "v3-settings-space-tile",
+                              "id": "v3-settings-factory-tile",
                               "type": "block",
                               "content": {
                                 "mod": "hive",
                                 "props": {
-                                  "part": "settings-space"
+                                  "part": "settings-factory"
                                 }
                               }
                             }
                           ]
                         },
                         {
-                          "id": "v3-settings-space-right",
+                          "id": "v3-settings-lower-right",
                           "type": "row",
                           "size": {
                             "px": 6
@@ -862,19 +949,6 @@
                           "children": []
                         }
                       ]
-                    },
-                    {
-                      "id": "v3-settings-rest",
-                      "type": "block",
-                      "size": {
-                        "weight": 3
-                      },
-                      "content": {
-                        "mod": "hive",
-                        "props": {
-                          "part": "settings"
-                        }
-                      }
                     }
                   ]
                 },
