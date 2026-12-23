@@ -2,14 +2,15 @@
 // the tabs and your terminals, or V3, the layout file hive-v3. The buttons of the
 // row of tabs switch between the two, and Herdr switches to a file by its name.
 //
-// hive-v3 has no sidebar, so the space can't be changed in it: a head row with the word
-// hive, a switch between its views Overview and Compute, the buttons and the gear, and
-// under it the view that is picked, as v3-view.js has it. Overview has Chat on the left,
-// below the tile Needs you, and on the right the tiles Test runs and Test balance over
-// Issues, This Mac and Services. Compute has the tiles Fleet, Autoscaler and Scaling
-// trends, of fleet-tile.js, autoscaler-tile.js and scaling-tile.js. Chat and Issues are
-// Vibe's, but that Issues has a third pill, Agents, with the cards, as issues-section.js says. Test runs is what runs-tile.js draws, Test
-// balance is balance.js's, This Mac is mac-tile.js's, Services is services-tile.js's
+// hive-v3 has no sidebar: a head row with the word hive, the space selector, which
+// space-menu.js draws and which changes the space there, a switch between its views
+// Overview and Compute, the buttons and the gear, and under it the view that is picked,
+// as v3-view.js has it. Overview has Chat on the left, below the tile Needs you, and on
+// the right the tiles Test runs and Test balance over Issues, This Mac and Services.
+// Compute has the tiles Fleet, Autoscaler and Scaling trends, of fleet-tile.js,
+// autoscaler-tile.js and scaling-tile.js. Chat and Issues are Vibe's, but that Issues has
+// a third pill, Agents, with the cards, as issues-section.js says. Test runs is what
+// runs-tile.js draws, Test balance is balance.js's, This Mac is mac-tile.js's, Services is services-tile.js's
 // and Needs you is needs.js's. hive tells it by a hidden empty row,
 // whose id is hive-v3. It has none of Vibe's views and no terminals. What the word's view
 // in the sidebar
