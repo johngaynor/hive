@@ -62,9 +62,9 @@ Take the full runs that passed: the lines with no `areas` and with `passed` true
 
 Compare each of these runs only with its **peers**: the full runs that passed on other machines, that ended on the same UTC day, which is the date in `time`, and whose `tests` is within 10% of its own, with exactly 10% still counted. Leave a run with no `tests`, or with fewer than 3 peers, out of the comparison. The others are the **compared runs**.
 
-For each machine with 10 or more compared runs, give how many it has, and the median, over those runs, of the run's `seconds` over the median `seconds` of its peers, such as 1.60. Give also the median of the `seconds` of those runs, and beside it its peers': the median, over the same runs, of the median `seconds` of each run's peers.
+For each machine with 10 or more compared runs, give how many it has, and its **median ratio**: the median, over those runs, of the run's `seconds` over the median `seconds` of its peers, such as 1.60. Take that ratio for each run first, and then the median of the ratios. Give also the median of the `seconds` of those runs, and beside it its peers': the median, over the same runs, of the median `seconds` of each run's peers.
 
-It is a finding for each machine whose median of `seconds` over those of its peers is 1.25 or more. Its cost is the median, over the same runs, of the run's `seconds` less the median `seconds` of its peers. Take that difference for each run first, and then the median of the differences.
+It is a finding for each machine whose median ratio is 1.25 or more. Its cost is the median, over the same runs, of the run's `seconds` less the median `seconds` of its peers. Take that difference for each run first, and then the median of the differences.
 
 Name each machine with fewer than 10 compared runs, with how many it has, also when it has none. It is no finding. When no machine has 10, say that there is nothing to compare, and it is no finding.
 
@@ -94,7 +94,7 @@ Its title says that the repo's test runs lose time, and names the finding when t
 
 1. How many runs there were, and on which commit.
 2. How many lines of history there were, and from which days.
-3. Each finding, the one that costs the most seconds first, by the cost that its heading above gives: what it is, the threshold it passed, and its numbers in each run, or in the history. For the tail, the files that ran in it. For a slow file, its seconds in each run. For a slow machine, how many of its runs were compared, and its median seconds over those beside its peers'.
+3. Each finding, the one that costs the most seconds first, by the cost that its heading above gives: what it is, the threshold it passed, and its numbers in each run, or in the history. For the tail, the files that ran in it. For a slow file, its seconds in each run. For a slow machine, how many of its runs were compared, the median ratio of their seconds to their peers', and its median seconds over those runs beside its peers'.
 
 Say no cause and no fix. Its run starts at research, which looks for those and asks the human which to make.
 
