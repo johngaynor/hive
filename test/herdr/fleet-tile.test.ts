@@ -103,6 +103,11 @@ async function fleet(t: TestContext, said: object | null, { view = "compute", ke
       const { view } = part("v3-fleet-tile");
       return drawn(view.render(context()));
     },
+    /** Has Fleet be as wide as it is in a window of that width, by the layout, and gives how wide. */
+    widen(window: number): number {
+      const beside = ["v3-compute-left", "v3-compute-right", "v3-autoscaler"].reduce((sum, id) => sum + find(layout, id).size.px, find(layout, "v3-compute-upper").divider.width);
+      return (its.view.width = window - beside);
+    },
     tick,
     blink: () => tick(440),
     /** Has Herdr make Fleet anew, as when you come back from Vibe. */
@@ -234,6 +239,39 @@ test("a row of the Fleet tile has a bar and a percentage for its CPU and its mem
     }
   }
 });
+
+/** Each row is how wide the window is, how much of a row is left for what the machine runs, whether it has Up and Per hour, and how wide the bars are. The tile is 1100 wide in a window of 1718. */
+const WINDOWS: [window: number, left: number, hasAll: boolean, track: number][] = [
+  [1920, 313, true, 46],
+  [1718, 111, true, 46],
+  [1717, 300, false, 16],
+  [1512, 95, false, 16],
+];
+for (const [window, left, hasAll, track] of WINDOWS) {
+  test(`in a window ${window} wide, a row of the Fleet tile fits beside the pane with ${left} left for what the machine runs, ${hasAll ? "with" : "without"} Up and Per hour`, async (t) => {
+    const { draw, widen } = await fleet(t, says([row("this Mac", "busy", { text: "a-card · build" }), row("rent-8", "idle", rented(0.17))]));
+    const tile = widen(window);
+    const { ids } = draw();
+    const wide = (el: any): number => ("wide" in el ? el.wide : "side" in el ? el.side : 0);
+    const both = ids.get("tile").kids.find(({ kids }: any) => kids?.includes(ids.get("fleet-picked")));
+    /** The frame has 12 of padding and 1 of border on each side. */
+    const list = tile - 26 - both.apart - wide(ids.get("fleet-picked")) - ids.get("fleet-list").padRight;
+    for (const id of ["fleet-columns", "fleet-yours-0", "fleet-rented-0"]) {
+      const { kids, apart } = ids.get(id);
+      const grows = kids.filter((el: any) => "grows" in el);
+      assert.equal(grows.length, 1, `${id} has one part that takes the rest`);
+      const taken = kids.reduce((sum: number, el: any) => sum + ("grows" in el ? 0 : wide(el)), apart * (kids.length - 1));
+      assert.equal(list - taken, left, id);
+    }
+    assert.deepEqual(words(ids.get("fleet-columns")), ["Machine", "State", "CPU", "Memory", "Running", ...(hasAll ? ["Up", "Per hour"] : [])].map((word) => `${word}:dim`));
+    assert.deepEqual(words(ids.get("fleet-rented-0")).slice(-3), hasAll ? ["Give back:foreground", "38m:muted", "$0.17:accent"] : ["–:dim", "idle:muted", "Give back:foreground"]);
+    for (const key of ["cpu", "memory"]) {
+      const cell = ids.get(`fleet-rented-0-${key}`);
+      assert.equal(cell.kids[0].wide, track);
+      assert.ok(cell.wide >= track + cell.apart + 4 * 6.6, "100% fits beside the bar, at 6.6 for a character of the mono font at size 11");
+    }
+  });
+}
 
 for (const bar of [false, true]) {
   test(`with the bottom bar ${bar ? "on" : "off"}, the Fleet tile reads this Mac and the others as Compute comes on and then every 5 seconds, but not while Overview, Settings or Vibe shows or the window is hidden`, async (t) => {
