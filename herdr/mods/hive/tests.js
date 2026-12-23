@@ -62,7 +62,7 @@ function keep(said) {
   if (JSON.stringify(now) !== JSON.stringify(shared(READINGS))) setShared(READINGS, now); // It has every part of Herdr drawn again.
 }
 
-/** The machines and how each stands, this computer first, for the pixel hive, the bar's Machines widget, the Machines tab, and the head row and the tile Fleet of hive-v3. None until that is known, or when the dispatcher can't say. */
+/** The machines and how each stands, this computer first, for the pixel hive, the bar's Machines widget, and the head row and the tile Fleet of hive-v3. None until that is known, or when the dispatcher can't say. */
 export function machines() {
   return shared(STANDS) ?? [];
 }
@@ -123,12 +123,7 @@ export function dropHereReading() {
   if (hereReadings() !== null) tellHereReadings({ ...hereReadings(), now: null });
 }
 
-/** The other machines, which are the dispatcher's. None without one, or while it can't say. */
-export function otherNames() {
-  return machines().slice(1).map(({ name }) => name);
-}
-
-/** How a machine stands, as the pixel hive, the bar and the tab have it, with how far its run is for the bar's Machines widget. One that is switched off and has no run is `off`, which each shows as idle with the word off. While a dispatcher runs, each has `isOff`, also while it has a run, for the Machines tab's switch, and `tier`, for its tag. For the tile Fleet, a run of a shard has `shard`, and a rented machine `rented`, as tests.ts has them. */
+/** How a machine stands, as the pixel hive, the bar and the tile Fleet have it, with how far its run is for the bar's Machines widget. One that is switched off and has no run is `off`. While a dispatcher runs, each has `isOff`, also while it has a run, and `tier`. For the tile Fleet, a run of a shard has `shard`, and a rented machine `rented`, as tests.ts has them. */
 const stands = ({ name, state, text, more, since, id = null, tests = null, isOff, tier, shard, rented }) => ({
   name, state, text, more, since, id, tests,
   ...(typeof isOff === "boolean" ? { isOff } : {}), ...(typeof tier === "number" ? { tier } : {}), ...(shard ? { shard } : {}), ...(rented ? { rented } : {}),
@@ -226,7 +221,7 @@ export function samples(t) {
 
 /**
  * Reads tests.ts, and shares how the machines stand, this computer and its
- * name, for the pixel hive, the bar and the Machines tab, and
+ * name, for the pixel hive, the bar and the tile Fleet, and
  * how many runs wait, for the line under the word, and
  * whether a dispatcher runs or why it can't say, for the tile Fleet. It gives
  * what tests.ts said, with `problem` when the dispatcher couldn't say or the read failed. The Tests section reads it, and
@@ -256,7 +251,7 @@ async function look() {
 
 function section(t, narrow, at) {
   const box = v_flex().id("tests").size_full().overflow_y_scrollbar().bg(t.chrome).border_t(1).border_color(t.border).text_size(11).line_height(1.25).text_color(t.muted);
-  const rows = (at?.rows ?? []).filter(({ state }) => state !== "off"); // The Machines tab shows those, and switches them back on.
+  const rows = (at?.rows ?? []).filter(({ state }) => state !== "off"); // The bar and the tile Fleet show those.
   if (narrow) return box.items_center().py(10).gap(8).children(rows.map((row) => div().id(`light-${row.name}`).p(3).child(light(t, row)).tooltip(`${row.name}: ${row.more ?? row.text}`)));
   const busy = rows.filter(({ state }) => state === "busy").length;
   const says = at === null ? "Looking…" : rows.length === 0 ? "" : `${busy} of ${rows.length} busy, ${at.waiting} in queue`;
@@ -296,7 +291,7 @@ function tag(areas = [], shard = "") {
   return names.length > TAG_MOST ? `${names.slice(0, TAG_MOST - 1)}…` : names;
 }
 
-/** A shape for each state, so that it can be told without its colour. The Machines and Rented tabs draw it too. */
+/** A shape for each state, so that it can be told without its colour. The tile Fleet draws it too. */
 export function light(t, { state }) {
   if (state === "unreachable") return div().flex_none().size(8).mx(-1).child(diamond(t));
   return state === "busy" ? div().flex_none().size(6).bg(t.accent) : div().flex_none().size(6).border_1().border_color(t.dim);

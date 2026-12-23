@@ -21,7 +21,6 @@ import { appHome, checking, exec, window } from "herdr";
 import { BLINK_MS, WAITING, button } from "./dropdown.js";
 import { MONO } from "./issues.js";
 import { isV3 } from "./layout.js";
-import { setTo } from "./rented.js";
 import { diamond } from "./tests.js";
 import { frame } from "./tile.js";
 import { v3View } from "./v3-view.js";
@@ -47,6 +46,16 @@ function toSet({ levels, level }, { picked, time, stale }) {
   const lacksTime = time === NOW_ON && levels.some((row) => row.level === chosen && row.needsTime);
   const differs = chosen !== level.level || time !== NOW_ON || level.until !== null;
   return { chosen, lacksTime, can: chosen !== null && !lacksTime && differs };
+}
+
+/** Has level.ts set the level, for that time or with none from now on, and gives back why it couldn't, or null. */
+async function setTo(level, ...time) {
+  try {
+    const { code, stderr } = await exec("node", [`${appHome()}/mods/hive/level.ts`, level, ...time]);
+    return code === 0 ? null : stderr.trim() || `node ended with ${code}`;
+  } catch (error) {
+    return error.message;
+  }
 }
 
 /** What autoscaler.ts says, or `{ problem }` when it couldn't be run. Old figures would pass for those now. */

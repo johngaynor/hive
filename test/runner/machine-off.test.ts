@@ -18,12 +18,9 @@ import { CLI, LIMIT, NAMED, WAITS, dispatcherIn, hasBegun, hiveTest, letEnd, oth
 /** A test that fails when it isn't done in time. Each one here starts many processes, and waits for some seconds to see that nothing happens. */
 const test = (name: string, work: (t: TestContext) => Promise<void>) => anyTest(name, { timeout: 2 * LIMIT }, work);
 
-/** The script that the switch on each card of Herdr's Machines tab runs. */
-const TURN = path.join(import.meta.dirname, "../../herdr/mods/hive/turn.ts");
-
-/** Runs hive machine on this computer, or the Machines tab's turn.ts as `script`. */
-function machine(how: "off" | "on", name: string, script = CLI): { status: number | null; stdout: string; stderr: string } {
-  const { status, stdout, stderr } = spawnSync(process.execPath, script === CLI ? [CLI, "machine", how, name] : [script, how, name], { encoding: "utf8", timeout: LIMIT, killSignal: "SIGKILL" });
+/** Runs hive machine on this computer. */
+function machine(how: "off" | "on", name: string): { status: number | null; stdout: string; stderr: string } {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, "machine", how, name], { encoding: "utf8", timeout: LIMIT, killSignal: "SIGKILL" });
   return { status, stdout, stderr };
 }
 
@@ -94,7 +91,7 @@ test("a machine that is switched off gets no new runs while the other takes them
   for (const run of [b, c]) assert.equal(await run.ended, 0, run.said());
 });
 
-test("hive machine, and the Machines tab's switch through turn.ts, take a machine by the name that Tests shows, say what they did or that it was so already, and refuse one that the dispatcher doesn't list", async (t) => {
+test("hive machine takes a machine by the name that Tests shows, says what it did or that it was so already, and refuses one that the dispatcher doesn't list", async (t) => {
   const home = ownHome(t, "exit 0");
   mkdirSync(path.join(home, ".hive"));
   writeFileSync(path.join(home, ".hive/name"), "john\n");
@@ -104,13 +101,8 @@ test("hive machine, and the Machines tab's switch through turn.ts, take a machin
   await until("both take runs", () => ["you@mini", "john"].every((name) => said().includes(`${name}: takes runs.\n`)));
 
   const NO_DISPATCHER = "No dispatcher is running, so this counts once one runs.\n";
-  /** Each row is whether the dispatcher runs, the command, what it says on stdout and stderr with its exit code, and the names in the file after it, and whether the Machines tab's turn.ts runs it in place of hive machine. Each comes after the one before it. */
-  const NAMES: [runs: boolean, how: "off" | "on", name: string, stdout: string, stderr: string, status: number, off: string[], turn?: true][] = [
-    [true, "off", "john", switched("john"), "", 0, ["this Mac"], true],
-    [true, "on", "john", "john is switched on for test runs.\n", "", 0, [], true],
-    [true, "off", "you@mini", switched("you@mini"), "", 0, ["you@mini"], true],
-    [true, "on", "you@mini", "you@mini is switched on for test runs.\n", "", 0, [], true],
-    [true, "off", "nowhere", "", "The dispatcher has no machine called nowhere. It has: john, you@mini.\n", 1, [], true],
+  /** Each row is whether the dispatcher runs, the command, what it says on stdout and stderr with its exit code, and the names in the file after it. Each comes after the one before it. */
+  const NAMES: [runs: boolean, how: "off" | "on", name: string, stdout: string, stderr: string, status: number, off: string[]][] = [
     [true, "off", "this Mac", switched("john"), "", 0, ["this Mac"]],
     [true, "off", "john", "john was switched off for test runs already.\n", "", 0, ["this Mac"]],
     [true, "on", "john", "john is switched on for test runs.\n", "", 0, []],
@@ -123,13 +115,13 @@ test("hive machine, and the Machines tab's switch through turn.ts, take a machin
     [false, "off", "mini", "", "No dispatcher is running, so only this computer can be named: john.\n", 1, ["this Mac"]],
     [false, "on", "this Mac", `john is switched on for test runs.\n${NO_DISPATCHER}`, "", 0, []],
   ];
-  for (const [runs, how, name, stdout, stderr, status, off, turn] of NAMES) {
+  for (const [runs, how, name, stdout, stderr, status, off] of NAMES) {
     if (!runs && dispatcher.exitCode === null) {
       const ended = once(dispatcher, "exit");
       process.kill(-dispatcher.pid!, "SIGINT");
       await ended;
     }
-    assert.deepEqual([machine(how, name, turn ? TURN : CLI), offIn(home)], [{ status, stdout, stderr }, off], `${turn ? "turn.ts" : "hive machine"} ${how} ${name}`);
+    assert.deepEqual([machine(how, name), offIn(home)], [{ status, stdout, stderr }, off], `hive machine ${how} ${name}`);
   }
 });
 
