@@ -1,16 +1,17 @@
 // Starts hive: carry-on
 import assert from "node:assert/strict";
-import { existsSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { HIVE } from "../../src/git/code.ts";
+import { git } from "../../src/git/git.ts";
 import { holdOf, lockStart, readRun, saveRun } from "../../src/card/run-file.ts";
 import type { StoppedBy } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { cardName, makeWorktree, worktreesOf } from "../../src/git/worktree.ts";
-import { ME, SOMEONE, all, clonedRepo, closing, commands, fakeClaude, fakeGh, fakeLinear, inSpace, leaveSpace, newRun, statusAnswer } from "../fake-claude.ts";
+import { FACTORY, ME, SOMEONE, all, clonedRepo, closing, commands, fakeClaude, fakeGh, fakeLinear, inSpace, leaveSpace, newRun, statusAnswer, swap } from "../fake-claude.ts";
 import type { Told } from "../fake-claude.ts";
 import { NEXT, asks, chain, didFor, folderOf, handoff, idle } from "../fake-watch.ts";
 
@@ -331,7 +332,7 @@ for (const [what, yaml] of [["issues: github", "issues: github\n"], ["no hive.ya
   });
 }
 
-test("while hive can't tell the space's factory, the watch starts no issue in Todo, says each reason once, and starts them on the first pass after that is put right", async (t) => {
+test("while hive can't tell the space's factory, or that is for another repo, the watch starts no issue in Todo, says each reason once, and starts them on the first pass after that is put right", async (t) => {
   const { checkout, watch, said } = todoRepo(t, { space: false });
   const { asked } = fakeTodo(t, [{ told: FREE }]);
   let acme = "";
@@ -345,6 +346,16 @@ test("while hive can't tell the space's factory, the watch starts no issue in To
         writeFileSync(path.join(acme, "hive.yaml"), "factory: defualt\n");
       },
       "hive.yaml names the factory defualt, which neither the space nor hive has",
+    ],
+    [
+      () => {
+        const small = path.join(acme, "factories/small");
+        cpSync(FACTORY, small, { recursive: true });
+        swap(small, "factory.yaml", "repositories: []", "repositories: [{ owner: acme, name: api }]");
+        git(checkout, "remote", "add", "upstream", "https://github.com/acme/web.git");
+        writeFileSync(path.join(acme, "hive.yaml"), "factory: small\n");
+      },
+      "/acme/factories/small is for acme/api, not for acme/web",
     ],
   ];
   for (const [i, [make, why]] of states.entries()) {
@@ -376,6 +387,16 @@ test("while the repo is in no space, the watch says why it starts neither what a
   await go();
   assert.ok(said.some((line) => line.startsWith("hive couldn't start LAB-13 after LAB-12 merged: ") && line.includes(`${checkout} is in no space`)), said.join("\n"));
   assert.ok(said.some((line) => line.startsWith("hive starts none of the issues in Todo of the team LAB:\n")), said.join("\n"));
+  assert.deepEqual(worktreesOf(checkout).worktrees, []);
+});
+
+test("when the merged card's factory has come to be for another repo, the watch says so of the issue that the merge frees, and doesn't start it", async (t) => {
+  const { checkout, factory, watch, said, go } = chain(t, [NEXT]);
+  swap(factory, "factory.yaml", "repositories: []", "repositories: [{ owner: acme, name: api }]");
+  git(checkout, "remote", "add", "upstream", "https://github.com/acme/web.git");
+  await pass(watch);
+  await go();
+  assert.ok(said.some((line) => line.startsWith("hive couldn't start LAB-13 after LAB-12 merged: ") && line.endsWith(`\n${factory} is for acme/api, not for acme/web`)), said.join("\n"));
   assert.deepEqual(worktreesOf(checkout).worktrees, []);
 });
 
