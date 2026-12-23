@@ -84,12 +84,26 @@ for (const [what, range, [hour, minute], first, apart, marks] of MARKS) {
   });
 }
 
-/** Each row is the range, the hour of Tue 22 of which the lines are, 10 minutes past it, and when the bar starts, as pointing at it says. */
-const TIPS: [range: Range, hour: number, starts: string][] = [[DAY, 10, "10:10"], [WEEK, 10, "10:00"], [MONTH, 10, "08:00"]];
-for (const [range, hour, starts] of TIPS) {
+/** Each row is the range, a time zone, now, and the marks, each with the bar at which it is. */
+const ZONE_MARKS: [what: string, range: Range, zone: string, now: string, marks: [name: string, bar: number][]][] = [
+  ["at the clock's whole hours where that is half an hour off", DAY, "Asia/Kolkata", "2026-12-22T08:33:00Z", [["18:00", 23], ["22:00", 47], ["02:00", 71], ["06:00", 95], ["10:00", 119], ["14:00", 143]]],
+  ["where each day starts, also before a day with an hour less", WEEK, "America/New_York", "2026-03-12T16:00:00Z", [["Fri 6", 12], ["Sat 7", 36], ["Sun 8", 60], ["Mon 9", 83], ["Tue 10", 107], ["Wed 11", 131], ["Thu 12", 155]]],
+  ["where each fifth day starts, also before a day with an hour less", MONTH, "America/New_York", "2026-03-12T16:00:00Z", [["Sun 15", 26], ["Fri 20", 56], ["Wed 25", 86], ["Mon 2", 116], ["Sat 7", 146], ["Thu 12", 176]]],
+];
+for (const [what, range, zone, now, marks] of ZONE_MARKS) {
+  test(`the scaling chart of ${range} has its marks ${what}`, (t) => {
+    setEnv(t, "TZ", zone);
+    const { ticks } = scalingChart([{ time: now, own: 1, rented: 0, running: 0, waiting: 0 }], Date.parse(now), range)!;
+    assert.deepEqual(ticks.map(({ name, at }) => [name, near((at * COUNTS[range]) / 100)]), marks);
+  });
+}
+
+/** Each row is the range, the day and the hour of which the lines are, 10 minutes past it, and when the bar starts, as pointing at it says. The day isn't that of NOW. */
+const TIPS: [range: Range, day: number, hour: number, starts: string][] = [[DAY, 21, 15, "Mon 21 15:10"], [WEEK, 17, 10, "Thu 17 10:00"], [MONTH, 17, 10, "Thu 17 08:00"]];
+for (const [range, day, hour, starts] of TIPS) {
   test(`pointing at a bar of the scaling chart of ${range} says its day, when it starts and the means`, () => {
-    const lines = [line(22, hour, 10, 4, 2, 4, 2), line(22, hour, 11, 4, 2, 5, 2), line(22, hour, 12, 4, 2, 4, 3), line(22, hour, 13, 4, 2, 5, 2)];
-    assert.deepEqual(scalingChart(lines, NOW, range)!.bars.filter((bar) => bar !== null).map(({ tip }) => tip), [`Tue 22 ${starts} · 6.0 machines up, 4.5 with a run · 2.3 runs waiting`]);
+    const lines = [line(day, hour, 10, 4, 2, 4, 2), line(day, hour, 11, 4, 2, 5, 2), line(day, hour, 12, 4, 2, 4, 3), line(day, hour, 13, 4, 2, 5, 2)];
+    assert.deepEqual(scalingChart(lines, NOW, range)!.bars.filter((bar) => bar !== null).map(({ tip }) => tip), [`${starts} · 6.0 machines up, 4.5 with a run · 2.3 runs waiting`]);
   });
 }
 

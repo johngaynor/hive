@@ -92,6 +92,9 @@ const MONTH = other(180, "Tue 22 12:00 · 2.0 machines up, 1.0 with a run · 0.0
 /** What scaling.ts prints of them all. */
 const CHARTS = { chart: { "24 hours": DAY, "7 days": WEEK, "30 days": MONTH } };
 
+/** The choices of range, in the order in which they are drawn. */
+const choicesOf = (ids: Map<string, any>): any[] => ids.get("scaling-ranges").kids;
+
 /** The tile as the layout hive-v3 has it, in a world of its own, with `view` showing. */
 async function tile(view = "compute") {
   fakeHerdr();
@@ -105,10 +108,11 @@ async function tile(view = "compute") {
     world.reads.shift()(said);
     await new Promise(setImmediate);
   };
-  /** Clicks on that choice, and gives how often that asked for the tile to be drawn again. */
+  /** Clicks on that choice, unless it is the picked one, which takes no click, and gives how often that asked for the tile to be drawn again. */
   const pick = (range: Range) => {
     const cx = context();
-    see().ids.get(`tab-${range}`).click({}, cx);
+    const [click] = its(choicesOf(see().ids)[RANGES.indexOf(range)], "click");
+    click?.({}, cx);
     return cx.notified;
   };
   return { see, answer, pick, start, timer: start.timers[0]! };
@@ -118,19 +122,27 @@ async function tile(view = "compute") {
 const headOf = (range: Range): [string, string][] => [["Scaling trends", "foreground"], [range, "muted"], ...RANGES.map((one): [string, string] => [one, one === range ? "background" : "muted"])];
 
 // The first test that draws the tile, since the choice lasts while the module does.
-test("the Scaling trends tile has 7 days picked when Herdr starts, and a click on another range shows that at once with no read, also after Overview and Vibe", async (t) => {
+test("the Scaling trends tile has 7 days picked when Herdr starts, and a click on another range shows that at once with no read, also after Overview and Vibe and when Herdr makes the tile anew", async (t) => {
   const { see, answer, pick } = await tile();
   t.after(() => {
     world.layout = layoutOf("hive-v3", "compute");
     pick("7 days");
   });
-  /** What shows: the choices that are filled, all that the head row says, what the chart's heading says, what is under the bars, how many bars there are and what pointing at the last one says. */
-  const shows = () => {
-    const { ids, texts } = see();
+  /** Whether the element or anything in it is bold. */
+  const isBold = (el: any): boolean => typeof el !== "string" && (its(el, "bold")[0] === true || el.kids.some(isBold));
+  /** What a choice looks like: its fill, whether it is bold, whether it takes a click, with the hand that says so, and its fill under the pointer. */
+  const lookOf = (choice: any) => {
+    const [fill, click, pointer, hovered] = its(choice, "fill", "click", "pointer", "hovered");
+    return { fill, bold: isBold(choice), click: click !== null, pointer, hovered: hovered?.({ bg: (color: string) => color, text_color: () => "no fill" }) ?? null };
+  };
+  const PICKED = { fill: "foreground", bold: true, click: false, pointer: null, hovered: null };
+  const OTHER = { fill: null, bold: false, click: true, pointer: true, hovered: "hover" };
+  /** What shows: how the choices look, all that the head row says, what the chart's heading says, what is under the bars, how many bars there are and what pointing at the last one says. */
+  const shows = ({ ids, texts } = see()) => {
     const said = texts.map(({ text }) => text);
     const places = ids.get("scaling-places").kids;
     return {
-      filled: RANGES.filter((range) => its(ids.get(`tab-${range}`), "fill")[0] === "foreground"),
+      looks: choicesOf(ids).map(lookOf),
       head: said.slice(0, 5),
       heading: said[5],
       ticks: ids.get("scaling-ticks").kids.map((tick: any) => tick.kids[0]),
@@ -138,7 +150,7 @@ test("the Scaling trends tile has 7 days picked when Herdr starts, and a click o
       last: places.at(-1).tip,
     };
   };
-  const of = (range: Range, heading: string, chart: typeof WEEK | typeof DAY) => ({ filled: [range], head: ["Scaling trends", range, ...RANGES], heading: `Machines and waiting runs, ${heading}`, ticks: chart.ticks.map(({ name }) => name), bars: chart.bars.length, last: chart.bars.at(-1)!.tip });
+  const of = (range: Range, heading: string, chart: typeof WEEK | typeof DAY) => ({ looks: RANGES.map((one) => (one === range ? PICKED : OTHER)), head: ["Scaling trends", range, ...RANGES], heading: `Machines and waiting runs, ${heading}`, ticks: chart.ticks.map(({ name }) => name), bars: chart.bars.length, last: chart.bars.at(-1)!.tip });
   await answer(says(CHARTS));
   assert.deepEqual(shows(), of("7 days", "each hour", WEEK), "at the start");
   for (const [range, heading, chart] of [["24 hours", "each 10 minutes", DAY], ["7 days", "each hour", WEEK], ["30 days", "each 4 hours", MONTH]] as const) {
@@ -154,6 +166,9 @@ test("the Scaling trends tile has 7 days picked when Herdr starts, and a click o
     await answer(says(CHARTS));
     assert.deepEqual(shows(), of("30 days", "each 4 hours", MONTH), "after a visit elsewhere");
   }
+  const anew = await tile();
+  await anew.answer(says(CHARTS));
+  assert.deepEqual(shows(anew.see()), of("30 days", "each 4 hours", MONTH), "a tile made anew");
 });
 
 /** What says in red that the file can't be read, as scaling.ts prints it. */

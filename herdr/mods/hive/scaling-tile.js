@@ -17,7 +17,6 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking } from "herdr";
-import { pill } from "./agents.js";
 import { column, place, take } from "./balance.js";
 import { RANGES, scalingChart } from "./scaling-chart.js";
 import { frame } from "./tile.js";
@@ -120,10 +119,13 @@ function tile(t, id, data, range, pick) {
     .children(chartPart(t, id, data, range));
 }
 
-/** The choice of range, with the picked one filled, in a thin border as the design has it. */
+/** The choice of range, with the picked one filled, in a thin border as the design has it. Only the others take a click. */
 function choices(t, id, range, pick) {
-  return h_flex().id(`${id}-ranges`).flex_none().p(2).gap(2).rounded(7).border_1().border_color(t.input).text_size(11)
-    .children(Object.keys(RANGES).map((name) => pill(t, name, name === range, 0, (cx) => pick(name, cx)).h(20).px(9).py(0).rounded(5)));
+  return h_flex().id(`${id}-ranges`).flex_none().p(2).gap(2).rounded(7).border_1().border_color(t.input).children(Object.keys(RANGES).map((name) => {
+    const choice = h_flex().id(`${id}-ranges-${name}`).flex_none().h(20).px(9).items_center().rounded(5).text_size(11).child(name);
+    if (name === range) return choice.bg(t.foreground).text_color(t.background).font_semibold();
+    return choice.text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_event, cx) => pick(name, cx));
+  }));
 }
 
 /** The rows of the chart of that range, or the one that says why there is none. */
