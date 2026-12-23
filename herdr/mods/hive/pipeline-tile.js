@@ -15,15 +15,15 @@
 // that can't be told, as when hive can't tell the space or not all cards could be read, it stays.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { checking, window } from "herdr";
+import { appHome, checking, exec, window } from "herdr";
 import { AGE_MS, COLORS, noCardsNote, unreadRepos } from "./agents.js";
-import { current, take } from "./factories.js";
 import { MONO } from "./issues.js";
 import { figureOf, needsOf } from "./needs.js";
 import { factoryToShow, needsYou, pipelineOf, stoodFor, usedIn } from "./pipeline.js";
 import { Reads } from "./reads.js";
 import { figure } from "./runs-tile.js";
 import { seen, sent } from "./seen.js";
+import { current } from "./space-chat.js";
 import { frame } from "./tile.js";
 import { v3View } from "./v3-view.js";
 
@@ -41,6 +41,17 @@ const LIGHT = 7;
 
 /** The folder of the factory that shows, by the id of the Herdr space. */
 const kept = new Map();
+
+/** What factories.ts says, or `{ problem }` when the factories couldn't be read. An old list would pass for the one now. */
+async function take() {
+  try {
+    const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/factories.ts`]);
+    if (code !== 0) throw new Error(stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`);
+    return JSON.parse(stdout);
+  } catch (error) {
+    return { problem: error.message };
+  }
+}
 
 /** The reads of the factories. */
 class FactoryReads extends Reads {

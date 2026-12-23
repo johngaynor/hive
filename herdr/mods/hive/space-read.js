@@ -9,8 +9,8 @@
 // anew: as Herdr starts, and as you come back from Vibe.
 import { setShared, shared, spaces } from "herdr";
 import { here as chatHere } from "./chat.js";
-import { current } from "./factories.js";
 import { seen } from "./seen.js";
+import { current } from "./space-chat.js";
 
 const READ = "hive-space-read";
 const CLICKED = "hive-space-factory";
