@@ -2,7 +2,8 @@
 // middle column, between the sidebar and the side that its terminals are on. The
 // Agents panel is in a column at the far right.
 // Each chat is plain Claude Code in the space's folder, in auto mode, with a
-// short prompt from hive, chat.md, added to its own.
+// short prompt from hive, chat.md, added to its own. It runs on the account that
+// is chosen for hive's agents in the settings.
 //
 // The layout has this twice. The head is the row of chats, with + for another.
 // Below it, a stack shows one of two things: Herdr's agent block with the
@@ -25,8 +26,8 @@ const ASK_MS = 200;
 const AWAY_MS = 150;
 /** How long Herdr has to end a chat that you closed, before it is in the row again. */
 const CLOSE_MS = 3000;
-/** How long the read of what a chat is told may take, so that a stuck one can't keep the chat from starting. */
-const ABOUT_MS = 10_000;
+/** How long each read before a chat may take: that of what it is told, and that of the account it runs on. So a stuck one can't keep Start a chat waiting for ever. */
+const READ_MS = 10_000;
 export const ELSEWHERE = "Chats run only on this computer, and this space is on another one.";
 export const NO_SPACE = "Open a space to chat in it.";
 
@@ -61,7 +62,7 @@ function pick(folder, chat) {
  */
 async function aboutFolder(folder) {
   try {
-    const { code, stdout } = await exec("node", [`${appHome()}/mods/hive/cards.ts`, folder], { timeout: ABOUT_MS });
+    const { code, stdout } = await exec("node", [`${appHome()}/mods/hive/cards.ts`, folder], { timeout: READ_MS });
     return code === 0 ? aboutSpace(JSON.parse(stdout)) : null;
   } catch {
     return null;
@@ -69,15 +70,27 @@ async function aboutFolder(folder) {
 }
 
 /**
+ * The folder of the Claude account that a chat which starts now runs on, or null
+ * when it stays on claude's own sign-in. Throws an Error that says why when that
+ * can't be told, since a chat is never to use up another account than the chosen one.
+ */
+async function accountFolder() {
+  const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/chat-account.ts`], { timeout: READ_MS });
+  if (code !== 0) throw new Error(stderr.trim() || `node ended with ${code}`);
+  return JSON.parse(stdout);
+}
+
+/**
  * Starts a chat in `folder`, told of the hive space whose folder that is, and
  * picks it in the Chat section of the Herdr space whose folder is `labelFolder`.
  * It is labelled with that one, since a chat shows only in the Chat section of
  * the folder of its label. `first`, if any, is its first message, just as it
- * is given. Throws when it can't start one.
+ * is given. It runs on the account that is chosen for hive's agents by then, and
+ * stays on it. Throws when it can't start one.
  */
 export async function startChat(labelFolder, folder, first) {
-  const about = await aboutFolder(folder);
-  const claude = claudeWith(`${appHome()}/mods/hive/chat.md`, about, first);
+  const [about, account] = await Promise.all([aboutFolder(folder), accountFolder()]);
+  const claude = claudeWith(`${appHome()}/mods/hive/chat.md`, about, first, account);
   const { code, stdout, stderr } = await hc(["run", "--bg", "--json", "--no-parent", "--cwd", folder, "--label", `${LABEL}=${labelFolder}`, "--", ...claude]);
   if (code !== 0) throw new Error(stderr.trim() || `hc ended with ${code}`);
   const chat = JSON.parse(stdout);

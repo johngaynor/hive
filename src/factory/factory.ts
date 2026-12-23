@@ -131,6 +131,9 @@ export const END = "end";
 /** OFS's `workerRole` of a worker that reviews, which is how hive tells a reviewer, whatever the factory names its steps and workers. */
 export const REVIEW_ROLE = "review";
 
+/** OFS's `workerRole` of the one worker of a factory that drives its blueprint. */
+const FOREMAN_ROLE = "foreman";
+
 /** How a problem ends that only leads to those after it, which are what is wrong with a factory that this one imports. */
 export const LEADS = "can't be used:";
 
@@ -148,8 +151,8 @@ export class FactoryError extends HiveError {
   }
 }
 
-/** Reads the factory in `folder`, or throws a FactoryError that lists every problem it has. It refuses every `extends`, and doesn't look at import files, so a factory that may import something is read from the folder that `expanded` gives for it. With `ofRoutine`, for the spec of a routine, it leaves out what is wrong with a step for having steps inside it, since readWork refuses each such step, and advice on what goes on a step inside would be wrong there. */
-export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?: boolean } = {}): Factory {
+/** Reads the factory in `folder`, or throws a FactoryError that lists every problem it has. It refuses every `extends`, and doesn't look at import files, so a factory that may import something is read from the folder that `expanded` gives for it. With `ofRoutine`, for the spec of a routine, it leaves out what is wrong with a step for having steps inside it, since readWork refuses each such step, and advice on what goes on a step inside would be wrong there. With `anyForeman`, it leaves out what is wrong with its foreman. That is for a factory that another one imports, since OFS's rules on that hold for what the other one expands to, which can have a foreman of its own, and for the factory of a card under way, which may have started before hive checked this and can't be given another. */
+export function readFactory(folder: string, { ofRoutine = false, anyForeman = false }: { ofRoutine?: boolean; anyForeman?: boolean } = {}): Factory {
   const spec = readSpec(folder);
   const { workers: read, problems: ofWorkers } = readWorkers(folder);
   const workers = read ?? [];
@@ -190,6 +193,7 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
     if (!Object.hasOwn(agents, worker)) problems.push(`${where}: there is no agent ${worker} in workers/`);
   };
   checkAgent(blueprint.worker, `${SPEC} blueprint`);
+  if (!anyForeman) problems.push(...foremanProblems(Object.values(agents), blueprint.worker));
 
   const names = stagesIn(blueprint).map(({ name }) => name);
   const twice = new Set(names.filter((name, index) => names.indexOf(name) !== index));
@@ -347,6 +351,16 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
     innerLabels: [...innerLabels],
     steps,
   };
+}
+
+/** What is wrong with the foreman of a factory with `agents`, whose blueprint has `worker` as its own: OFS has exactly one, and that is the blueprint's worker. A `worker` that isn't one of `agents` is told already. */
+function foremanProblems(agents: Agent[], worker: string): string[] {
+  const foremen = agents.filter(({ role }) => role === FOREMAN_ROLE).map(({ name }) => name).sort();
+  const [foreman] = foremen;
+  if (foreman === undefined) return [`${SPEC}: no worker is the foreman, and one has to have workerRole: ${FOREMAN_ROLE}`];
+  if (foremen.length > 1) return [`${SPEC}: it has ${foremen.length} foremen, ${listed(foremen)}, and can have only one`];
+  if (worker === foreman || !agents.some(({ name }) => name === worker)) return [];
+  return [`${SPEC} blueprint: its worker ${worker} isn't the foreman, which is ${foreman}`];
 }
 
 /** The steps of the blueprint itself, or those inside one of its steps, with where a card starts among them. */
@@ -628,7 +642,7 @@ export function readSpec(folder: string, reader: Reader = readFile): { data: unk
 /** A worker of a factory, as its worker.md has it. */
 export interface Worker {
   name: string;
-  /** An OfsWorker when there are no problems, and undefined when the file can't be read or its settings aren't YAML. */
+  /** An OfsWorker when there are no problems, and undefined when the file can't be read, lacks one of its two lines of `---`, or has settings that aren't YAML. */
   settings: unknown;
   prompt: string;
   problems: string[];
@@ -648,16 +662,19 @@ export function readWorkers(folder: string, reader: Reader = readFile): { worker
     const bytes = reader(path.join(folder, file));
     if (bytes === null) return [];
     if ("why" in bytes) return [{ name, settings: undefined, prompt: "", problems: [`${file}: it can't be read: ${bytes.why}`] }];
-    const { top, prompt } = splitTop(bytes.toString());
-    const { data, problems } = readYaml(top, file, "worker.schema.json");
-    return [{ name, settings: data, prompt: prompt.trim(), problems }];
+    const parts = splitTop(bytes.toString());
+    if (parts === null) return [{ name, settings: undefined, prompt: "", problems: [`${file}: it must start with a line of --- and have a second one that ends its settings`] }];
+    const { data, problems } = readYaml(parts.top, file, "worker.schema.json");
+    return [{ name, settings: data, prompt: parts.prompt.trim(), problems }];
   });
   return { workers, problems: workers.flatMap(({ problems }) => problems) };
 }
 
-/** Splits `text`, of a file such as a worker.md, into the settings at its top, as YAML, and the prompt below them. With no settings, `top` is empty and all of it is the prompt. */
-export function splitTop(text: string): { top: string; prompt: string } {
-  const [, top = "", prompt = text] = /^---\r?\n([\s\S]*?\r?\n)?---(?:\r?\n([\s\S]*))?$/.exec(text) ?? [];
+/** Splits `text`, of a file such as a worker.md, into the settings at its top, as YAML, and the prompt below them. It is null when `text` doesn't start with a line of `---`, or has no second one to end the settings. */
+export function splitTop(text: string): { top: string; prompt: string } | null {
+  const parts = /^---\r?\n([\s\S]*?\r?\n)?---(?:\r?\n([\s\S]*))?$/.exec(text);
+  if (parts === null) return null;
+  const [, top = "", prompt = ""] = parts;
   return { top, prompt };
 }
 
@@ -863,7 +880,9 @@ function only<T extends object, K extends keyof T>(from: T, ...keys: K[]): Pick<
  * GitHub, for a repo or in `codeForges`, since hive works with GitHub alone, and a
  * card would find that out only partway. So is a model that names a shared router,
  * as `router:<alias>/<name>`, also in a step's `x-model`, since Claude Code has no
- * such model, and the step would fail partway through a card. And so is one of
+ * such model, and the step would fail partway through a card. So is a worker's
+ * `spawnableBy`, whatever it holds, since OFS doesn't allow it beside a blueprint,
+ * which hive requires, though its schema of a worker can't tell. And so is one of
  * hive's own `x-` keys in these places, where hive reads none: the blueprint, its
  * start, an edge of a stage, `workerDefaults` and a worker. That is checked here,
  * since those of a blueprint that extends are gone once it is expanded. With
@@ -929,6 +948,7 @@ export function notYet(spec: unknown, workers: { name: string; settings: unknown
   }
   for (const { name, settings } of workers) {
     if (has(mapping(settings), "hooks")) problems.push(`workers/${name}: ${hooks}`);
+    if (has(mapping(settings), "spawnableBy")) problems.push(`workers/${name}: it has spawnableBy, which the spec doesn't allow beside a blueprint`);
     if (hasAuth(mapping(settings))) problems.push(`workers/${name}: ${auth}`);
     if (hasPolicy(mapping(settings))) problems.push(`workers/${name}: ${policy}`);
     if (mapping(settings)?.runner != null) problems.push(`workers/${name}: ${runner}`);

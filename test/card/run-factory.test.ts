@@ -1,17 +1,20 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { readFileSync, statSync, utimesSync } from "node:fs";
+import { cpSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { keeps } from "../../src/card/kept.ts";
 import { factoryFor, moveRun } from "../../src/card/run-factory.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
 import type { Run } from "../../src/card/run-types.ts";
+import { startCard } from "../../src/card/start.ts";
 import { expanded } from "../../src/factory/expand.ts";
 import { readFactory } from "../../src/factory/factory.ts";
 import { fileOf } from "../../src/git/git.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
-import { FACTORY, clonedRepo, copyOfFactory, newRun } from "../fake-claude.ts";
+import { FACTORY, clonedRepo, copyOfFactory, newRun, swap } from "../fake-claude.ts";
 import { handoff } from "../fake-watch.ts";
 
 /** What a factory that extends an import expanded to, and that factory's own folder. */
@@ -64,5 +67,55 @@ for (const [what, saved] of STAYS) {
     assert.deepEqual(factoryFor(run), factory);
     assert.deepEqual(run, readRun(folder));
     assert.deepEqual(stands(), before);
+  });
+}
+
+const NO_FOREMAN = "factory.yaml: no worker is the foreman, and one has to have workerRole: foreman";
+const demote = (factory: string) => swap(factory, "workers/foreman/worker.md", "workerRole: foreman", "workerRole: custom");
+
+/** What a factory expanded to on a hive that didn't check for a foreman, which has none, and that factory's own folder. */
+function expandedBefore(t: TestContext): Required<Pick<Run, "factory" | "from">> {
+  const { factory, from } = expandedFrom(t);
+  const older = path.join(path.dirname(factory), "0".repeat(64));
+  rmSync(older, { recursive: true, force: true });
+  cpSync(factory, older, { recursive: true });
+  t.after(() => rmSync(older, { recursive: true }));
+  demote(older);
+  return { factory: older, from };
+}
+
+/** A factory of its own with no foreman, which extends nothing. */
+function plainBefore(t: TestContext): Pick<Run, "factory"> {
+  const factory = copyOfFactory(t);
+  demote(factory);
+  return { factory };
+}
+
+/** Each row is a factory with no foreman, as a run was saved with it before hive checked for one, and whether a card can still start through it, as a sub-issue does through the one of its parent. */
+const NOW_REFUSED: [what: string, saved: (t: TestContext) => Pick<Run, "factory" | "from">, starts: boolean][] = [
+  ["its own, which extends nothing", plainBefore, false],
+  ["its own, which has come to extend an import since", (t) => ({ factory: strict(copyOfFactory(t), sharedDefault(t, demote, { ownHome: false }).sha) }), false],
+  ["one that was expanded as it started", expandedBefore, true],
+  ["an expanded one alone", (t) => ({ factory: expandedBefore(t).factory }), true],
+];
+
+for (const [what, saved, starts] of NOW_REFUSED) {
+  test(`a card under way goes on, and keeps its services, through a factory with no foreman: ${what}`, (t) => {
+    const { folder } = makeWorktree(clonedRepo(t).checkout, "A card");
+    saveRun({ ...newRun("A card", folder), ...saved(t), handoffs: [handoff("pr", "end")] });
+    const run = readRun(folder)!;
+    assert.equal(factoryFor(run).mainAgent, "foreman");
+    assert.equal(keeps(run), true);
+    assert.equal(moveRun(run).mainAgent, "foreman");
+  });
+
+  test(`a card ${starts ? "starts" : "can't start"} through the factory with no foreman of a card under way: ${what}`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const { factory, from } = saved(t);
+    const start = () => startCard(checkout, factory, { card: "A card", labels: [] }, true, from);
+    if (!starts) return assert.throws(start, { message: `${factory} can't be used:\n- ${NO_FOREMAN}` });
+    const { run, free } = start();
+    free();
+    assert.deepEqual([run.factory, run.from], [factory, from]);
   });
 }
