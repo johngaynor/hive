@@ -44,7 +44,7 @@ const ON_ITS_OWN = "on its own, by its plain name, with no variable set before i
 /** A gh flag: its long name, its short one or "", and whether it takes a value. */
 type Flag = [long: string, short: string, value: boolean];
 
-/** The flags that each gh command that may run takes, and how many words it takes that aren't flags. None of the flags names a file, opens an editor or a browser, pushes or picks another repo, but for `--head` and `--search`, which could pick one by their value: `ghArgs` refuses a `--head` with a `:` in it and a `--search` with `repo:` in it. Nor does the word that isn't a flag, which `ghArgs` takes only as a number, or for a `pr` command a branch, and never as a URL. */
+/** The flags that each gh command that may run takes, and how many words it takes that aren't flags. None of the flags names a file, opens an editor or a browser, pushes or picks another repo, but for `--head` and `--search`, which could pick one by their value: `ghArgs` refuses a `--head` with a `:` in it and a `--search` with `repo:`, `org:`, `user:` or `owner:` in it, or with a `)` that closes no `(` of its own, or may close none. Nor does the word that isn't a flag, which `ghArgs` takes only as a number, or for a `pr` command a branch, and never as a URL. */
 const GH: Record<string, { flags: Flag[]; args: number }> = {
   "pr create": {
     args: 0,
@@ -1426,6 +1426,21 @@ function inPlace(place: Place, cwd: string): boolean {
   }
 }
 
+/** Whether the search has a `)` that closes no `(` of its own, and so could close the one that gh puts before the search. A bracket in quotes may be only text or not, so the search is read with its quoted phrases and without them, and one such reading is enough. A phrase is one only when its quotes stand around whole words. Any other `"`, and any `\`, leaves open which brackets count, so a `)` beside one could always close gh's. */
+function closesBracket(search: string): boolean {
+  if (!search.includes(")")) return false;
+  const unquoted = search.replace(/(?<=^|[\s(:-])"[^"\\]*"(?=[\s)]|$)/g, " ");
+  if (/["\\]/.test(unquoted)) return true;
+  return [search, unquoted].some((text) => {
+    let open = 0;
+    for (const char of text) {
+      if (char === "(") open++;
+      else if (char === ")" && --open < 0) return true;
+    }
+    return false;
+  });
+}
+
 /** The words of a gh command after `gh <command> <sub>`, without a body that it gives on stdin or on many lines, and that body, or what is wrong with them. */
 function ghArgs(sub: string, args: string[], stdin: string | null): { out: string[]; body: string | null } | string {
   const { flags, args: most } = GH[sub]!;
@@ -1465,9 +1480,10 @@ function ghArgs(sub: string, args: string[], stdin: string | null): { out: strin
       if (i + 1 >= args.length) return `\`${arg}\` needs a value`;
       value = args[++i]!;
     }
-    // gh reads `owner:branch` here as a branch of another owner's repo, and `repo:` in a search as the repo to look in.
+    // gh reads `owner:branch` here as a branch of another owner's repo. In a search, `repo:` is a repo to look in, and `org:`, `user:` and `owner:` are all the repos of an owner, which an older gh or GitHub Enterprise adds to the `repo:` that gh puts in.
     if (long === "head" && value.includes(":")) return `\`${value}\` could pick another repo: give \`--head\` the name of a branch of this repo`;
-    if (long === "search" && /repo:/i.test(value)) return `\`${value}\` could pick another repo: give \`--search\` no \`repo:\`, since gh searches this repo by itself`;
+    if (long === "search" && /(repo|org|user|owner):/i.test(value)) return `\`${value}\` could pick another repo: give \`--search\` no \`repo:\`, \`org:\`, \`user:\` or \`owner:\`, since gh searches this repo by itself`;
+    if (long === "search" && closesBracket(value)) return `\`${value}\` could pick another repo: in \`--search\`, give each \`)\` a \`(\` of its own before it, and use no \`\\\` and only quotes around whole words, since gh puts brackets around the search`;
     if (long === "body-file") {
       if (value !== "-") return "a body is never read from a file: give it on stdin, as in `--body-file - <<'EOF'`, or as text with `--body`";
       if (onStdin) return "a body is given once";

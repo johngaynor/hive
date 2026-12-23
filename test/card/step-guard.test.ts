@@ -706,6 +706,25 @@ const OTHER_REPO = [
   "gh pr list --search 'repo:other/repo'",
   "gh pr list -S 'is:open REPO:other/repo'",
   "gh issue list --search 'repo:other/repo'",
+  "gh pr list --search org:other-owner",
+  "gh issue list --search 'user:other-owner'",
+  "gh pr list -S 'is:open owner:other-owner'",
+  "gh pr list --search='is:open ORG:other-owner'",
+  "gh issue list --search 'is:open -user:other-owner'",
+  // A `)` that closes the bracket that gh puts around the search.
+  "gh pr list --search 'x ) OR ( is:open'",
+  "gh issue list --search 'x ) OR ( is:open'",
+  // The same after a `(` that is only text in quotes, also where a `\"` ends the quotes or doesn't.
+  `gh pr list --search '"(" ) OR ( is:open'`,
+  `gh pr list --search '"\\"(" ) OR ( is:open'`,
+  `gh pr list --search '"\\" "(" ) OR ( is:open'`,
+  // The same where it can't be told what is in quotes, or whether a `(` counts: a `\` outside quotes, a quote that never closes, and one inside a word.
+  `gh pr list --search '\\" "(" ) OR ( is:open'`,
+  "gh pr list --search '\\( ) OR ( is:open'",
+  `gh issue list --search '"( ) OR ( is:open'`,
+  `gh pr list --search 'x"y "(" z" ) OR ( is:open'`,
+  // One whose brackets are all in quotes, which counts as if the quotes weren't there too.
+  `gh pr list --search '" ) OR ( is:open "'`,
 ];
 
 /** The redirections that write to a file, those of bash first and then those that only zsh has. */
@@ -732,6 +751,11 @@ const GUARDED: [command: string, says: string][] = [
   [`gh pr list --head ${CARD} --json url --jq '.[0].url'`, "nothing"],
   ["gh pr list --search 'is:open timer'", "nothing"],
   ["gh issue list --search 'label:bug'", "nothing"],
+  [`gh pr list --search '(is:open OR is:closed) "fix (a)"'`, "nothing"],
+  [`gh issue list --search '(label:"a (b)" OR -"c d") e'`, "nothing"],
+  ["gh pr create --title x --body y --editor", "refused"],
+  ["gh pr create --title x --body y -e", "refused"],
+  ["gh pr edit 1 --editor", "refused"],
   ["gh pr create --title 'Refuse repo:other/repo' --body 'A search with repo:other/repo is refused'", "nothing"],
   ["gh pr checks", "nothing"],
   ["gh pr create --body-file -", "nothing"],
