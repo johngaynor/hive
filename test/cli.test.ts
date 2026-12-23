@@ -12,6 +12,7 @@ import { fromOfCase } from "../src/card/card.ts";
 import type { Event } from "../src/card/events.ts";
 import type { Entry } from "../src/card/log.ts";
 import { readRun, saveRun } from "../src/card/run-file.ts";
+import { expanded } from "../src/factory/expand.ts";
 import { readFactory } from "../src/factory/factory.ts";
 import { readImports } from "../src/factory/imports.ts";
 import { worktreesOf } from "../src/git/worktree.ts";
@@ -419,6 +420,86 @@ test("hive run with a factory that has x-pulls, which only a routine has, says s
   assert.ok(!existsSync(`${checkout}-worktrees`));
   assert.deepEqual(claude.calls(), []);
 });
+
+/** Has the factory in `folder` be for `repos`, each as owner/name, in place of the repos that it is for. */
+function isFor(folder: string, ...repos: string[]): void {
+  const file = path.join(folder, "factory.yaml");
+  const entries = repos.map((repo) => repo.split("/")).map(([owner, name]) => `{ owner: ${owner}, name: ${name} }`);
+  const text = readFileSync(file, "utf8");
+  assert.match(text, /^repositories: \[.*\]/m);
+  writeFileSync(file, text.replace(/^repositories: \[.*\]/m, `repositories: [${entries.join(", ")}]`));
+}
+
+/** How hive run gets the factory: its folder is given, the repo's space names it, or what it was expanded into is given with its own folder in --from, as for a sub-issue. */
+type Through = "given" | "space" | "expanded";
+
+/** Each row is the remotes that a checkout has besides its origin, which is a local folder, the repos that the factory is for, how hive run gets the factory, and what follows the factory's folder in the refusal, with the repo's main folder for `<repo>`, or null when the card starts. */
+const FOR_REPOS: [what: string, remotes: Record<string, string>, repos: string[], through: Through, refusal: string | null][] = [
+  ["its repo", { upstream: "https://github.com/acme/api.git" }, ["acme/api"], "given", null],
+  ["its repo in other capitals", { upstream: "git@github.com:Acme/API.git" }, ["acme/api"], "given", null],
+  ["the second of its repos", { upstream: "https://github.com/acme/web" }, ["acme/api", "acme/web"], "space", null],
+  ["a fork whose upstream is its repo", { github: "https://github.com/me/api.git", upstream: "https://github.com/acme/api.git" }, ["acme/api"], "given", null],
+  ["another repo", { upstream: "https://github.com/acme/web.git" }, ["acme/api"], "given", "is for acme/api, not for acme/web"],
+  ["another repo", { upstream: "https://github.com/acme/web.git" }, ["acme/api"], "space", "is for acme/api, not for acme/web"],
+  ["another repo", { upstream: "git@github.com:acme/web.git" }, ["acme/api"], "expanded", "is for acme/api, not for acme/web"], // Over ssh, since sharedDefault has git take https://github.com/ for a folder.
+  ["a repo that isn't one of its two", { upstream: "https://github.com/acme/app.git" }, ["acme/api", "acme/web"], "given", "is for acme/api and acme/web, not for acme/app"],
+  ["a repo that isn't one of its three", { upstream: "https://github.com/acme/app.git" }, ["acme/api", "acme/web", "acme/docs"], "given", "is for acme/api, acme/web and acme/docs, not for acme/app"],
+  ["a fork of its repo whose upstream is another", { github: "https://github.com/acme/api.git", upstream: "https://github.com/acme/web.git" }, ["acme/api"], "given", "is for acme/api, not for acme/web"],
+  ["a repo with no remote on GitHub", {}, ["acme/api"], "given", "is for acme/api, not for the repo in <repo>, which has no remote on GitHub"],
+];
+for (const [what, remotes, repos, through, refusal] of FOR_REPOS) {
+  const how = { given: "that is given", space: "that the space names", expanded: "that is given as what it was expanded into" }[through];
+  test(`through a factory ${how} and is for ${repos.join(", ")}, a card in ${what} ${refusal === null ? "starts" : "doesn't start, hive run says why, and nothing is made"}`, (t) => {
+    setEnv(t, "LINEAR_API_KEY", undefined); // With no key, a card that is read before the factory's repos gives another error.
+    const claude = fakeClaude(t, [asks]);
+    const { checkout } = clonedRepo(t, { space: false });
+    const space = inSpace(t, checkout, { file: "factory: small\n", factories: ["small"] });
+    for (const [name, url] of Object.entries(remotes)) git(checkout, "remote", "add", name, url);
+    const factory = through === "given" ? copyOfFactory(t) : path.join(space, "factories/small");
+    if (through === "expanded") strict(factory, sharedDefault(t, () => {}, { ownHome: false }).sha);
+    isFor(factory, ...repos);
+    const card = refusal === null ? "A card" : "LAB-123";
+    const args = { given: () => [path.relative(checkout, factory), card], space: () => [card], expanded: () => [expanded(factory), card, "--from", factory] }[through]();
+
+    const { status, stdout, stderr } = hive(checkout, "run", ...args);
+    if (refusal === null) {
+      assert.equal(status, 0, stderr);
+      assert.ok(stdout.startsWith(`The card runs in ${checkout}-worktrees/a-card, `), stdout);
+      assert.equal(claude.calls().length, 1);
+      return;
+    }
+    assert.deepEqual([status, stdout, stderr], [1, "", `${factory} ${refusal.replace("<repo>", checkout)}\n`]);
+    assert.ok(!existsSync(`${checkout}-worktrees`));
+    assert.equal(git(checkout, "branch", "--list", "card/*"), "");
+    assert.deepEqual(claude.calls(), []);
+  });
+}
+
+for (const required of [false, true]) {
+  test(`a card under way ${required ? "goes on with resume only once its factory can be used again, when a worker requires the repo that the factory is no longer for" : "goes on with resume when its factory has come to be for another repo"}`, (t) => {
+    const claude = fakeClaude(t, [answered("main", { status: "failed", handoff: "It can't be planned." }), asks]);
+    const { checkout } = clonedRepo(t);
+    git(checkout, "remote", "add", "upstream", "https://github.com/acme/api.git");
+    const factory = copyOfFactory(t);
+    isFor(factory, "acme/api");
+    if (required) swap(factory, "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nrequiredRepos: [{ owner: acme, name: api }]");
+    assert.equal(hive(checkout, "run", factory, "A card").status, 1);
+    assert.equal(claude.calls().length, 1, "the card started");
+
+    isFor(factory, "acme/web");
+    const resume = () => hive(`${checkout}-worktrees/a-card`, "resume");
+    if (required) {
+      const refused = resume();
+      assert.deepEqual([refused.status, refused.stdout, refused.stderr], [1, "", `${factory} can't be used:\n- workers/reviewer: its requiredRepos has acme/api, which the factory's repositories doesn't have\n`]);
+      assert.equal(claude.calls().length, 1, "no session starts");
+      swap(factory, "workers/reviewer/worker.md", "name: api", "name: web");
+    }
+    const { status, stdout, stderr } = resume();
+    assert.equal(status, 0, stderr);
+    assert.match(stdout, /^Running plan/);
+    assert.equal(claude.calls().length, 2);
+  });
+}
 
 test("a card through a factory that imports stays with what that expanded to, says whose factory it is, and moving the import counts for the next card", (t) => {
   fakeClaude(t, [asks]);
