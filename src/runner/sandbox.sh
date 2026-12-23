@@ -22,9 +22,9 @@
 #   one. A worker has none, since its tests have a repo of their own.
 # - ${writable-}: the folders of the run that the tests can write, one full path to a line: on a worker the run's own
 #   folder, and in the checkout the checkout and its git folders. Besides these they can write only the temporary
-#   folders, /dev and the package caches in the home folder, as sandbox_args has them. The sockets in the
-#   folders of the run and in TMPDIR are the only ones that they can connect to, but for those of the system that
-#   sandbox.sb names.
+#   folders, /dev and the package caches in the home folder, but not the folders in those that npx and corepack run
+#   code from, as sandbox_args has them. The sockets in the folders of the run and in TMPDIR are the only ones that
+#   they can connect to, but for those of the system that sandbox.sb names.
 
 # The real path of $1, which is a full one, with no links in it, as the sandbox goes by those. One that isn't there is
 # where it would be. Only the shell's own commands and readlink, as the PATH may have no others.
@@ -61,6 +61,17 @@ places() {
     folder=$(real_path "${place%/*}")
     echo "${folder%/}/${place##*/}"
     real_path "$place"
+  done
+}
+
+# Those of these that are links, one to a line, each by the real path of the link itself and not of where it leads. So
+# a link can be kept in place while what it leads to can be written.
+links() {
+  local place folder
+  for place; do
+    [ -L "$place" ] || continue
+    folder=$(real_path "${place%/*}")
+    echo "${folder%/}/${place##*/}"
   done
 }
 
@@ -118,6 +129,9 @@ socket_lines() {
 sandbox_args() {
   local profile place
   local -a unreadable=() starts=()
+  # The package caches, where they are missing, since the tests can't make a folder that is above one they can't write.
+  # In hive's own sandbox this can be refused, and the caches are then as that one has them.
+  /bin/mkdir -p "$HOME/.npm/_npx" "$HOME/.cache/node/corepack" "$HOME/Library/Caches" 2> /dev/null || :
   # What the agents can't read either, with ~/ as the home folder. One that ends in * is all whose path starts so.
   while IFS= read -r place; do
     [ -n "$place" ] || continue
@@ -154,7 +168,9 @@ sandbox_args() {
     "$HOME/.config" | "$HOME/.config/") ;;
     /*) set -- "$@" "${XDG_CONFIG_HOME%/}/git" ;;
   esac
-  args+=(-D "UNWRITABLE=$(places "$hive_checkout" "$HOME/Library/LaunchAgents" "$@")")
+  # The folders of the caches that npx and corepack run code from, without checking it.
+  set -- "$@" "$HOME/.npm/_npx" "$HOME/.cache/node/corepack"
+  args+=(-D "UNWRITABLE=$(places "$hive_checkout" "$HOME/Library/LaunchAgents" "$@"; links "$HOME/.npm" "$HOME/.cache" "$HOME/.cache/node")")
   args+=(-D "GIT=$(git_lines)")
   args+=(-D "SOCKETS=$(socket_lines)")
 }

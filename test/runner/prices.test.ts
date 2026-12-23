@@ -82,14 +82,14 @@ const NO_COST = "The dispatcher is of an older hive, so it can't say what the re
 
 /** Each row is the file, the machines that the dispatcher lists, the times of those that aren't connected, and the list of the rented ones, or why there is none. All of them cost COST, unless the row says that the dispatcher gives none. */
 const LISTS: [what: string, text: string, others: Listed[], gone: UpTime[], list: string | Error, noCost?: true][] = [
-  ["a line whose name no worker can have", "2 -mini\n", MINI, [], NONE],
+  ["a line whose name no worker can have", "2 -mini\n", MINI, [], NONE + SUMS],
   ["one that a dispatcher of an older hive lists", "1 mini\n", [OLDER], [], new Error(TOO_OLD)],
   ["one that a dispatcher of an older hive lists as connected, with no times", "1 mini\n", MINI, [], new Error("The dispatcher is of an older hive, so it can't say since when you@mini is up. Stop it, then start it again.")],
   ["one that a dispatcher of an older hive doesn't list", "1 mini-2\n", [OLDER], [], new Error(NO_COST), true],
   ["one that is up, and a dispatcher of an older hive that doesn't sum up", "1 mini\n", [up("you@mini", 1, 0)], [], new Error(NO_COST), true],
   ["no file, and a dispatcher of an older hive that doesn't sum up", "", MINI, [], NONE, true],
-  ["no file", "", MINI, [], NONE],
-  ["only lines that count for nothing", "# 2 mini\n$2 mini\n0 mini\n1 my mini\n2 this Mac\n2 john\n2 studio\n", MINI, [], NONE],
+  ["no file", "", MINI, [], NONE + SUMS],
+  ["only lines that count for nothing", "# 2 mini\n$2 mini\n0 mini\n1 my mini\n2 this Mac\n2 john\n2 studio\n", MINI, [], NONE + SUMS],
   [
     "some, by name",
     "2 mini-10\n0.357 mini\n1 a\n",
