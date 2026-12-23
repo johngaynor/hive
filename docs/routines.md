@@ -245,6 +245,41 @@ blueprint:
 - **`x-pulls`** is hive's own key too, at the top of `factory.yaml`, beside `name`, as in `x-pulls: 100`. hive then gives the agent the descriptions of that many of the repo's last merged pull requests, as files, as [`lessons`](#routines) has them, and tells it where they are. It is a whole number from 1 to 1000. Leave it out for a routine that reads none.
 - **`x-uses`** is hive's own key too, beside `x-pulls`, as in `x-uses: 30`. hive then gives the agent the repo's runs of the tests that ended in that many days, as [`test-analysis`](#routines) has them, and tells it where they are. It is a whole number of days from 1 to 365. Leave it out for a routine that reads none.
 
+A routine can also [take its step and its workers from an import](#a-routine-that-extends-an-import).
+
 hive itself tells the agent what it may do, which commit it is on, where its runs are kept, which pull requests and runs of the tests it was given, and how to give a card. What the agent answers is the report, below hive's counts, and the card, above a line from hive that says where the report is.
 
 In a routine's checkout, `hive test` prints only one line, which says how the run ended, on which machine, and which it was. The runs have their numbers in the order that they ended. All that the tests printed is in `.hive-runs/` there, as `run-1.txt` and on, with [the tests that failed](tests.md#the-tests) at the end. `runs.txt` there lists the runs as the report does. Git ignores that folder, through a line that hive adds to git's own `info/exclude`, so that each run is logged as on the same code.
+
+## A routine that extends an import
+
+A routine can take its blueprint and its workers from an import, as [a factory can](the-factory-spec.md#what-a-factory-can-extend), and hold only what it changes. This one is `dead-code`, with an agent that works at high effort. `routines/my-dead-code/factory.yaml` in hive's own checkout has:
+
+```yaml
+schemaVersion: "0.2.0"
+name: My dead code
+description: Finds what the repo no longer uses, at high effort
+repositories: []
+workerDefaults:
+  harness: { type: claude-code, model: "", reasoningLevel: high }
+blueprint:
+  extends: base/dead-code
+```
+
+And `routines/my-dead-code/imports/base.yaml` has [what it imports](the-factory-spec.md#imports), at a commit by its full SHA:
+
+```yaml
+source: johngaynor/hive@ada0fbce78d3732fafb0692125667d616f65689a
+path: routines/dead-code
+blueprints: { include: [dead-code] }
+workers: { include: [finder] }
+```
+
+- **The step comes as the import has it,** with its prompt file and hive's own keys on it, such as `x-model`, `x-card` and `x-subagents`. The routine goes by the name of its own folder, as in `hive do my-dead-code`, and so do its report and its card.
+- **`staffing`, `workers` and `gateOverrides` work as they do in a factory,** and so does a worker of its own that extends a shared one. A problem with any of them, or with the import, is told in the same words too.
+- **What a routine can't have is refused when it comes from the import too:** more than one step, a gate, `x-web` or `x-may`. A gate that `gateOverrides` takes out is no problem.
+- **`x-pulls` and `x-uses` don't come from the import,** and nor does anything else at the top of its `factory.yaml`. Write them in the routine's own.
+- **`hive do` fetches an import that isn't fetched yet,** when it does the routine and when it lists the routines. [The Routines tab in Herdr](your-cards-in-herdr.md#your-cards-in-herdr) fetches nothing, so it leaves the routine out until then.
+- **An import that can't be fetched keeps only its own routine from running.** `hive do` still lists the others, and says below them why that one can't be used, as it does of any routine that can't be read. While GitHub gives no answer, the list can take [about a minute and a half for each such import](the-factory-spec.md#fetching-them).
+- **A run goes on as it began** when the routine's files change meanwhile. The change counts for the next run.
+- **`hive expand routines/my-dead-code` prints [the plain routine](the-factory-spec.md#the-expanded-factory)** that comes of it.
