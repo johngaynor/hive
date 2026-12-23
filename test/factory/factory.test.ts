@@ -825,7 +825,8 @@ function workerWithAuth(auth: string): string {
  * out none of what the version adds, has no runners or model routers, works with
  * no forge but GitHub, holds each `requiredRepos` to the factory's
  * `repositories`, and refuses an `x-` key that it doesn't know where it reads its
- * own, and one of its own where it doesn't read that one.
+ * own, one of its own where it doesn't read that one, and a `spawnableBy`, which
+ * only the spec's text rules out beside a blueprint.
  */
 const NOT_YET: [what: string, spec: string, worker: string, problem: string][] = [
   ['schemaVersion "0.1"', `${SPEC_HEAD.replace('"0.2.0"', '"0.1"')}${DEFAULTS}${blueprint("to: end")}`, "", 'factory.yaml: its schemaVersion is "0.1", and hive reads only "0.2.0", so change it to "0.2.0"'],
@@ -834,6 +835,12 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string][] =
     [`hooks: ${hooks}`, `${SPEC_HEAD}hooks: ${hooks}\n${DEFAULTS}${blueprint("to: end")}`, "", `factory.yaml: ${NOT_RUN}`],
     [`hooks: ${hooks} in workerDefaults`, `${SPEC_HEAD}workerDefaults: { model: opus, hooks: ${hooks} }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: ${NOT_RUN}`],
     [`hooks: ${hooks} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `hooks: ${hooks}\n`, `workers/one: ${NOT_RUN}`],
+  ]),
+  ...["[foreman]", "[]"].map((names): [string, string, string, string] => [
+    `spawnableBy: ${names} in a worker`,
+    `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`,
+    `spawnableBy: ${names}\n`,
+    "workers/one: it has spawnableBy, which the spec doesn't allow beside a blueprint",
   ]),
   ...[["mcpServers", MCP_SERVERS], ["secrets", SECRETS]].flatMap(([key, value]): [string, string, string, string][] => [
     [key!, `${SPEC_HEAD}${key}: ${value}\n${DEFAULTS}${blueprint("to: end")}`, "", `factory.yaml: it has ${key}, which hive can't give an agent yet`],

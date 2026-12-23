@@ -866,7 +866,9 @@ function only<T extends object, K extends keyof T>(from: T, ...keys: K[]): Pick<
  * GitHub, for a repo or in `codeForges`, since hive works with GitHub alone, and a
  * card would find that out only partway. So is a model that names a shared router,
  * as `router:<alias>/<name>`, also in a step's `x-model`, since Claude Code has no
- * such model, and the step would fail partway through a card. And so is one of
+ * such model, and the step would fail partway through a card. So is a worker's
+ * `spawnableBy`, whatever it holds, since OFS doesn't allow it beside a blueprint,
+ * which hive requires, though its schema of a worker can't tell. And so is one of
  * hive's own `x-` keys in these places, where hive reads none: the blueprint, its
  * start, an edge of a stage, `workerDefaults` and a worker. That is checked here,
  * since those of a blueprint that extends are gone once it is expanded. With
@@ -932,6 +934,7 @@ export function notYet(spec: unknown, workers: { name: string; settings: unknown
   }
   for (const { name, settings } of workers) {
     if (has(mapping(settings), "hooks")) problems.push(`workers/${name}: ${hooks}`);
+    if (has(mapping(settings), "spawnableBy")) problems.push(`workers/${name}: it has spawnableBy, which the spec doesn't allow beside a blueprint`);
     if (hasAuth(mapping(settings))) problems.push(`workers/${name}: ${auth}`);
     if (hasPolicy(mapping(settings))) problems.push(`workers/${name}: ${policy}`);
     if (mapping(settings)?.runner != null) problems.push(`workers/${name}: ${runner}`);
