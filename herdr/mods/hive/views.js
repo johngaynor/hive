@@ -3,8 +3,7 @@
 // all-spaces.js draws, is a part of the stack too, but has no tab or icon here. The row looks like the row of
 // chats, which chat.js draws. Near its end are the buttons Vibe and V3,
 // which switch the layout, as layout.js does it, the one that is on lit. They are in the row of every layout, so that you can always get back.
-// At its end are five icons, in this order: the two arrows show the Routines tab,
-// the factory the Factories tab, which factories.js draws,
+// At its end are four icons, in this order: the two arrows show the Routines tab,
 // the next one shows your terminals, the bee shows the Hive view, which pixel.js draws,
 // and the gear switches to V3 with its view Settings showing, which settings.js draws. No icon
 // has a count. The Routines icon needs none, since no routine needs anything from you.
@@ -14,7 +13,7 @@
 // buttons and the icons leave. Where even those don't fit, the end of the row, with the
 // gear, is cut off.
 //
-// The layout has it above the stack with the six, so it is there in all of
+// The layout has it above the stack with the five, so it is there in all of
 // them. It reads which one shows from the layout each time it is drawn, since a
 // click elsewhere can change that too.
 //
@@ -53,7 +52,7 @@ import { WORD, pixelsOf, versionBeside } from "./wordmark.js";
 const STACK = "right-body";
 /** How wide the word hive is in the row of hive-v3. */
 const LOGO = 72;
-/** The part of the stack of each view whose tab is a word, and that word. The All spaces view, `all-spaces`, has neither a word nor an icon. The others have an icon each: `routines`, `factories`, the terminals, which are `work`, and the Hive view, which is `pixel`. */
+/** The part of the stack of each view whose tab is a word, and that word. The All spaces view, `all-spaces`, has neither a word nor an icon. The others have an icon each: `routines`, the terminals, which are `work`, and the Hive view, which is `pixel`. */
 const VIEWS = { dashboard: "Dashboard" };
 
 /** The part of the stack that shows. */
@@ -92,7 +91,7 @@ export class ViewsHead {
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it: each view shown, with a count on the Dashboard's tab and with none, and the row of hive-v3 with a space, with one whose name is too long for the selector, and with none active, with each of its views shown, with a version and with none, and with its counts known, not known, and with too little room for them. They are few, since the check stops a drawing that takes too long. */
 export function samples(t) {
-  const states = [["dashboard", 0], ["routines", 1], ["factories", 0], ["work", 0], ["pixel", 0]];
+  const states = [["dashboard", 0], ["routines", 1], ["work", 0], ["pixel", 0]];
   const cards = ["Asking", "Stuck", "Working"].map((status, i) => ({ name: `card-${i}`, folder: `/code/card-${i}`, status, since: 0, asks: null, resume: null }));
   const known = { at: { repo: "/code/api", cards }, answers: {}, rows: ["busy", "idle", "off"].map((state) => ({ state })), waits: 1, account: { limits: { weekly: { used: 56, resets: "Mon 6am", resetsAt: Infinity } } }, rented: { count: 3, hour: 0.68, today: 4.2 } };
   const unknown = { at: {}, answers: {}, rows: [], waits: 0, account: undefined, rented: null };
@@ -182,7 +181,6 @@ function head(t, view, waiting, on) {
     .child(h_flex().flex_none().gap(4)
       .child(layoutButtons(t, on))
       .child(icon(t, "view-routines", "cycle", "Routines", view === "routines", () => show("routines")))
-      .child(icon(t, "view-factories", "factory", "Factories", view === "factories", () => show("factories")))
       .child(icon(t, "view-work", "terminal", "Terminals", view === "work", () => show("work")))
       .child(icon(t, "view-pixel", "bee", "Hive", view === "pixel", () => show("pixel")))
       .child(icon(t, "view-settings", "cog", "Settings", false, toSettings)));

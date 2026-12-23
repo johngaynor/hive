@@ -13,7 +13,7 @@ import type { Settings } from "../repo/commands.ts";
 import { REPORT, REPORTS, noteBegan, noteCutShort, noteEnded } from "./ended.ts";
 import { HiveError } from "../error.ts";
 import { firstLine, noteEvent } from "../card/events.ts";
-import { expanded } from "../factory/expand.ts";
+import { expanded, stageProblems } from "../factory/expand.ts";
 import { FactoryError, readRoutine } from "../factory/factory.ts";
 import type { Routine, Step } from "../factory/factory.ts";
 import { hasOrigin, latestOf } from "../git/origin.ts";
@@ -47,15 +47,20 @@ export function routines(): string[] {
  * Reads the routine in `folder`, from the plain one that it expands to when it
  * imports or extends something. It has the name of `folder`, and what is wrong
  * is told of that in a FactoryError. An import that isn't fetched yet is fetched,
- * or with `fetch` false, is a problem.
+ * or with `fetch` false, is a problem. An automation of its own that is on has to
+ * name its one step, which is known only once the plain one is read.
  */
 export function readOwnRoutine(folder: string, { fetch = true }: { fetch?: boolean } = {}): Routine {
-  const plain = expanded(folder, { fetch, ofRoutine: true });
+  const plain = expanded(folder, { fetch, ofRoutine: true, ownTrigger: true });
+  let routine: Routine;
   try {
-    return { ...readRoutine(plain), name: path.basename(folder) };
+    routine = { ...readRoutine(plain), name: path.basename(folder) };
   } catch (error) {
     throw error instanceof FactoryError ? new FactoryError(folder, error.problems) : error;
   }
+  const problems = stageProblems(folder, routine.step.name);
+  if (problems.length > 0) throw new FactoryError(folder, problems);
+  return routine;
 }
 
 /** What is told of a routine while it goes on. */

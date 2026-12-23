@@ -116,6 +116,6 @@ test("in Vibe, with too little room for the row of tabs, the tabs that are words
   assert.deepEqual(inside(tabs), ["view-tabs", "view-dashboard"]);
   assert.deepEqual([tabs.leastWide, tabs.scrollsX, "fixed" in tabs], [0, true, false]);
   const end = row.kids.at(-1);
-  assert.deepEqual(inside(end), [...BUTTONS, "view-routines", "view-factories", "view-work", "view-pixel", "view-settings"]);
+  assert.deepEqual(inside(end), [...BUTTONS, "view-routines", "view-work", "view-pixel", "view-settings"]);
   assert.equal(end.fixed, true);
 });

@@ -6,7 +6,7 @@
 //
 // Its first line is the line of Agents that /brief starts with, counted over
 // every space. Then each space has a group, by name: its name, the factory that
-// its cards go through in the Factories tab's words, or in red why no card of it
+// its cards go through in the tile Space's words, or in red why no card of it
 // starts, and whether a hive watch runs for its repo. Under that is a row for
 // each card of its repo, in the Dashboard's order, or `No cards.`, or in red why
 // they can't be read, which leaves the other spaces as they are. A space with
