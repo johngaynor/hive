@@ -557,6 +557,8 @@ test("a click on a row of the Fleet tile picks its machine: that row alone is ma
     return cx.notified;
   };
   const NONE = ["Pick a machine.:muted"];
+  /** What the two cells say before a read. */
+  const UNREAD = ["CPU", "Memory"].flatMap((name) => [`${name}:muted`, "–:dim", "30 min ago:dim", "now:dim"]);
   assert.deepEqual([words(pane()), marked()], [NONE, []]);
   assert.deepEqual([pane().wide, pane().fixed, pane().padLeft, pane().edge], [330, true, 16, "border"]);
   const { ids } = draw();
@@ -566,7 +568,7 @@ test("a click on a row of the Fleet tile picks its machine: that row alone is ma
 
   assert.equal(click("fleet-yours-1"), 1);
   assert.deepEqual(marked(), ["fleet-yours-1:selected"]);
-  assert.deepEqual(words(pane()), ["pick-mini:foreground", "Running:accent", "Running:muted", "d-card · build · 41 of 96 tests:foreground", "Kind:muted", "yours:foreground", "Its runs:dim", "Looking…:muted"]);
+  assert.deepEqual(words(pane()), ["pick-mini:foreground", "Running:accent", ...UNREAD, "Running:muted", "d-card · build · 41 of 96 tests:foreground", "Kind:muted", "yours:foreground", "Its runs:dim", "Looking…:muted"]);
   const icon = () => {
     const [drawing] = draw().ids.get("fleet-picked-head").kids;
     return [drawing.file, drawing.color];
@@ -580,7 +582,7 @@ test("a click on a row of the Fleet tile picks its machine: that row alone is ma
 
   assert.equal(click("fleet-rented-0"), 1);
   assert.deepEqual(marked(), ["fleet-rented-0:selected"]);
-  assert.deepEqual(words(pane()), ["pick-rent:foreground", "Lost:ansi1", "Kind:muted", "rented:foreground", "Up:muted", "52m · $0.15 so far at $0.17 an hour:foreground", "Its runs:dim", "Looking…:muted"]);
+  assert.deepEqual(words(pane()), ["pick-rent:foreground", "Lost:ansi1", ...UNREAD, "Kind:muted", "rented:foreground", "Up:muted", "52m · $0.15 so far at $0.17 an hour:foreground", "Its runs:dim", "Looking…:muted"]);
   assert.deepEqual(icon(), ["mods/hive/cloud.svg", "accent"]);
 
   await readAgain(says([MAC, MINI, row("pick-a-first", "idle", rented(1)), RENT]));
@@ -641,6 +643,65 @@ async function picking(t: TestContext, machines: object[]) {
     list: () => words(it.draw().ids.get("fleet-picked-runs")),
   };
 }
+test("the pane of the Fleet tile has a cell each for the picked machine's CPU and memory, with the figure now, in the colour of its row, also for one that is off, over 15 places for the last 30 minutes, says in its head what is high, and is drawn again as a bar moves on", async (t) => {
+  // Its readings go by its full name, and the pane says the short one.
+  const it = await picking(t, [row("you@cells-1", "idle"), row("cells-2", "off")]);
+  const read = (its: object | null) => end("macs.ts", ends([{ name: "you@cells-1", reading: its }, { name: "cells-2", reading: reading(12, 80) }]));
+  /** The time in seconds after the start. */
+  const at = (seconds: number) => t.mock.timers.setTime(NOW + seconds * 1000);
+  it.click(1);
+  await read(reading(20, 74));
+  at(240);
+  it.round();
+  await read(reading(95, 83));
+  const pane = () => {
+    const { ids } = it.draw();
+    const cells = ids.get("fleet-picked-cells").kids;
+    return {
+      head: words(ids.get("fleet-picked-head")),
+      cells: cells.map(words),
+      /** The bars, each as its place, height, colour and opacity. */
+      bars: ["cpu", "memory"].map((key) => {
+        const { kids, high } = ids.get(`fleet-picked-${key}-chart`);
+        assert.deepEqual([kids.length, high, kids.every((place: any) => place.grows)], [15, 24, true], "each place is as wide, also an empty one");
+        return kids.flatMap((bar: any, i: number) => ("fill" in bar ? [[i, bar.high, bar.fill, bar.alpha]] : []));
+      }),
+    };
+  };
+  const LABELS = ["30 min ago:dim", "now:dim"];
+  assert.deepEqual(pane(), {
+    head: ["cells-1:foreground", "Idle:foreground", "CPU high:ansi1", "memory high:blocked"],
+    cells: [["CPU:muted", "95%:ansi1", ...LABELS], ["Memory:muted", "83%:blocked", ...LABELS]],
+    bars: [[[12, "20%", "muted", 0.7], [14, "95%", "ansi1", 1]], [[12, "74%", "muted", 0.7], [14, "83%", "blocked", 1]]],
+  });
+  assert.deepEqual(words(it.draw().ids.get("fleet-yours-1-cpu")), ["95%:ansi1"], "as in its row");
+
+  for (const seconds of [285, 330, 359]) {
+    at(seconds);
+    assert.equal(it.look(), 0, `${seconds} s: no bar has moved`);
+  }
+  at(360);
+  assert.equal(it.look(), 1, "only the bars have moved");
+  const MOVED = [[[11, "20%", "muted", 0.7], [13, "95%", "ansi1", 0.7]], [[11, "74%", "muted", 0.7], [13, "83%", "blocked", 0.7]]];
+  assert.deepEqual(pane().bars, MOVED);
+
+  it.round();
+  await read(null);
+  assert.deepEqual(pane(), {
+    head: ["cells-1:foreground", "Idle:foreground"],
+    cells: [["CPU:muted", "–:dim", ...LABELS], ["Memory:muted", "–:dim", ...LABELS]],
+    bars: MOVED,
+  }, "a read that failed leaves the bars from before it");
+  it.round();
+  await read(reading(50, 60));
+  assert.deepEqual([pane().cells.map((cell: string[]) => cell[1]), pane().bars.map((bars) => bars.at(-1))], [["50%:muted", "60%:muted"], [[14, "50%", "foreground", 1], [14, "60%", "foreground", 1]]]);
+
+  it.click(2);
+  const off = pane();
+  assert.deepEqual([off.head, off.cells.map((cell: string[]) => cell[1])], [["cells-2:dim", "Off:dim", "memory high:blocked"], ["12%:dim", "80%:blocked"]], "one that is off is greyed below a limit");
+  assert.deepEqual(["cpu", "memory"].flatMap((key) => words(it.draw().ids.get(`fleet-yours-2-${key}`))), ["12%:dim", "80%:blocked"], "as in its row");
+});
+
 const CARD = { id: "LAB-7", title: "Cache the order list" };
 /** Each row is a run as machine-runs.ts prints it, the colour of its light, which is only an edge for a run that says neither, its words, and its tooltip. */
 const RUNS: [run: object, light: string, words: string[], tip: string][] = [
