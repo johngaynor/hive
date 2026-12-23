@@ -1,18 +1,16 @@
 // The Test balance tile of the layout hive-v3: whether there were too many machines
 // for the test runs, or too few, in the last 30 minutes, hour or 2 hours with a bar for
 // each minute, or in the last 8 hours with one for each 5 minutes. Its bars go up from
-// the middle for the machines that were up: your own, in brown with a run and in grey
-// when idle, and on them the rented ones, which cost more, in the accent colour with a
-// run and in a pale yellow when idle. So the light top of a bar is the idle ones. They
-// go down for the runs beyond the machines, so one can go up and down at once while runs
-// wait. There is no bar for a minute, or 5 minutes, with no line, or when no machine
-// was up and no run waited. The scale is the same up and down, and goes to the most
-// machines up or the most runs beyond the machines, whichever is more, rounded up to an
-// even number, and to 4 at least. How many machines had a run, how many were idle and
-// how many runs waited is an estimate in a bar, which is mostly so: balance-chart.js
-// has when it isn't. Over the chart is how many machines are rented, by the newest
-// line, and were on average, and for how long runs waited. Pointing at a bar says its
-// figures.
+// the middle for the machines that were up: those with a run in the accent colour, your
+// own and rented ones alike, then your own idle ones in grey, and at the top the rented
+// idle ones in a pale yellow. They go down for all the runs that waited, in orange, also
+// while a machine was idle. There is no bar for a minute, or 5 minutes, with no line, or
+// when no machine was up and no run waited. The scale is the same up and down, and goes
+// to the most machines up or the most runs that waited, whichever is more, rounded up to
+// an even number, and to 4 at least. Whose machines were idle is an estimate, which is
+// mostly so: balance-chart.js has why. Over the chart is how many machines are rented,
+// by the newest line, and were on average, and for how long runs waited. Pointing at a
+// bar says its figures.
 //
 // At the right end of the top row, in every state of the tile, is the switch between
 // the views, 30 m, 1 h, 2 h and 8 h. The average, the time that runs waited and the
@@ -56,8 +54,7 @@ const PLOT = 108;
 const MARKS = 26;
 const MARKS_GAP = 6;
 const TEXT = 14;
-/** The colours of your own machines with a run and of the idle rented ones, which the theme has no key for. */
-const OWN_BUSY = "#5a5342";
+/** The colour of the idle rented machines, which the theme has no key for. */
 const RENTED_IDLE = "#ffd787";
 /** The width of the Scaler column, in which "Aggressive" fits beside the chevron, and the gap between the chart and it. */
 const SCALER = 110;
@@ -180,7 +177,7 @@ export class BalanceTile {
 
 /** The moment at which the samples are drawn. */
 const SAMPLED = 1000 * MINUTE;
-/** That level and the chart of that view alone at SAMPLED, in the form in which `take` gives every view's, with a line for each bar for which `isKept`, counted back from now: machines that come and go, idle at times, with rented ones among them, and too few at others. */
+/** That level and the chart of that view alone at SAMPLED, in the form in which `take` gives every view's, with a line for each bar for which `isKept`, counted back from now: machines that come and go, idle at times, with rented ones among them, and too few at others, and runs that wait in most. */
 function sampleOf(view, isKept, level) {
   const { period, count } = VIEWS[view];
   const lines = Array.from({ length: count }, (_, i) => i).filter(isKept).map((i) => ({ time: new Date(SAMPLED - i * period).toISOString(), own: 3, rented: i % 7, running: i % 5, waiting: i % 11 }));
@@ -188,7 +185,7 @@ function sampleOf(view, isKept, level) {
 }
 /** One sample, of `data` in that view, with `set` as how setting a level stands. */
 const sample = (t, name, view, data, set = AT_REST) => div().id(`balance-sample-${name}`).w(480).h(220).flex_none().child(tile(t, `balance-sample-${name}-tile`, view, data, set, () => {}));
-/** What `herdr-app check` draws, each with its view, so that a mistake in any of the states fails it: before the first read, a full chart with a level that has no end, one with gaps and a level for a while, two with few bars, while Max holds and with no level that can be read, no line at all, and lines that can't be read. Then with how setting a level stands, where that isn't as at first: while level.ts runs, and after it failed. Last a chart of the 2 hours, with few bars, since a full one is too much for the check, and no line in those while there is one in the 8. */
+/** What `herdr-app check` draws, each with its view, so that a mistake in any of the states fails it: before the first read, a full chart with a level that has no end, one with gaps and a level for a while, two with few bars, while Max holds and with no level that can be read, no line at all, and lines that can't be read. Then with how setting a level stands, where that isn't as at first: while level.ts runs, and after it failed. Last no line in the 2 hours while there is one in the 8. The charts of the other views are in `moreSamples`. */
 const SAMPLES = [
   ["2h", undefined],
   ["8h", sampleOf("8h", () => true, { level: "moderate", most: 8, ends: null })],
@@ -199,7 +196,6 @@ const SAMPLES = [
   ["2h", { problem: "EACCES: permission denied, open '/Users/you/.hive/dispatcher/load.jsonl'" }],
   ["8h", sampleOf("8h", (i) => i < 5, { level: "moderate", most: 8, ends: null }), { busy: true, why: null }],
   ["8h", sampleOf("8h", (i) => i < 5, { level: "off", most: 0, ends: null }), { busy: false, why: "The level can't be saved to /Users/you/.hive/dispatcher/rent-level: EACCES: permission denied" }],
-  ["2h", sampleOf("2h", (i) => i > 0 && i < 12, { level: "moderate", most: 8, ends: null })],
   ["2h", { ...sampleOf("8h", (i) => i > 30, { level: "moderate", most: 8, ends: null }), "2h": null }],
 ];
 
@@ -207,9 +203,10 @@ export function samples(t) {
   return SAMPLES.map(([view, data, set], i) => sample(t, i, view, data, set));
 }
 
-/** A full chart of each of the views shorter than the 2 hours. They are apart from the other samples, since one more chart there would go over what a check may draw. */
-export function shortSamples(t) {
-  return ["30m", "1h"].map((view) => sample(t, view, view, sampleOf(view, () => true, { level: "moderate", most: 8, ends: null })));
+/** A chart of each of the views but the 8 hours: a full one of the shorter two, and one with few bars of the 2 hours, since a full one is too much for the check. They are apart from the other samples, since one more chart there would go over what a check may draw. */
+export function moreSamples(t) {
+  const charts = [["30m", () => true], ["1h", () => true], ["2h", (i) => i > 0 && i < 12]];
+  return charts.map(([view, isKept]) => sample(t, view, view, sampleOf(view, isKept, { level: "moderate", most: 8, ends: null })));
 }
 
 /** `view` is the one that shows, and `data` what `take` gives, or undefined before the first read. `set` is how setting a level stands, and `open` what a click on the dropdown of the Scaler column does. */
@@ -258,7 +255,7 @@ function plot(t, id, { bars, marks, times }) {
       .child(div().relative().flex_none().w_full().h(PLOT)
         .child(div().id(`${id}-lines`).absolute().left(0).top(0).size_full()
           .children(marks.map((mark, i) => div().absolute().left(0).top(at(i)).w_full().h(1).bg(mark === "0" ? t.input : t.border))))
-        .child(half("up", 0, [["ownBusy", OWN_BUSY], ["ownIdle", t.dim], ["rentedBusy", t.accent], ["rentedIdle", RENTED_IDLE]]))
+        .child(half("up", 0, [["running", t.accent], ["ownIdle", t.dim], ["rentedIdle", RENTED_IDLE]]))
         .child(half("down", "50%", [["waiting", t.blocked]]))
         // It is the last, so that nothing keeps the pointer from it.
         .child(div().id(`${id}-places`).absolute().left(0).top(0).size_full().flex().children(bars.map((bar, i) => place(t, `${id}-bar-${i}`, bar)))))
