@@ -230,7 +230,7 @@ test("Compute shows again after a visit to Vibe, though Herdr loads the layout w
   assert.deepEqual(world.sets, []);
 });
 
-for (const [id, title] of [["v3-fleet", "Fleet"], ["v3-autoscaler", "Autoscaler"], ["v3-scaling", "Scaling trends"]] as const) {
+for (const [id, title] of [["v3-fleet", "Fleet"], ["v3-scaling", "Scaling trends"]] as const) {
   test(`the tile ${title} of Compute has only its title, in the design's frame, and reads nothing`, async () => {
     start("hive-v3", "vibe");
     world.props = byId(world.layout, `${id}-tile`).content.props;

@@ -122,7 +122,7 @@ const SECTIONS = {
   mac: (cx) => new MacTile(cx),
   "services-tile": () => new ServicesTile(),
   fleet: () => new FleetTile(),
-  autoscaler: () => new AutoscalerTile(),
+  autoscaler: (cx) => new AutoscalerTile(cx),
   "scaling-trends": () => new ScalingTile(),
   "space-menu": () => new SpaceMenu(),
 };
