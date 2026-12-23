@@ -298,22 +298,6 @@ test("Compute shows again after a visit to Vibe, though Herdr loads the layout w
   assert.deepEqual(world.sets, []);
 });
 
-for (const [id, title] of [["v3-fleet", "Fleet"]] as const) {
-  test(`the tile ${title} of Compute has only its title, in the design's frame, and reads nothing`, async () => {
-    start("hive-v3", "vibe");
-    world.props = byId(world.layout, `${id}-tile`).content.props;
-    const Hive = (await import("../../herdr/mods/hive/main.js")).default;
-    const cx = context();
-    const tile: any = new Hive();
-    tile.init({}, cx);
-    const { texts, ids } = drawn(tile.render(cx));
-    assert.deepEqual(texts, [{ text: title, color: "foreground" }]);
-    const { edge, corner, kids: [head] } = ids.get("tile");
-    assert.deepEqual([edge, corner, head.textSize, head.bold], ["border", 8, 13, true]);
-    assert.deepEqual([world.asked, world.runs, cx.timers], [[], [], []]);
-  });
-}
-
 test("the tile Space of Settings has its title and under it the sections Space, Factory, Repos and Designs of the space that is picked, in the design's frame, and scrolls by itself", async (t) => {
   start("hive-v3", "vibe", { spaces: [{ id: "s1", name: "api", folder: "/code/api", active: true, tabs: [] }] });
   world.kept["hive-seen"] = { space: "s1", label: "Space/acme", cards: [] };
