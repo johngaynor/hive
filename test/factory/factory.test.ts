@@ -1038,8 +1038,9 @@ for (const [what, file, from, to] of PASSED_OVER) {
   });
 }
 
-/** The git blob hash of each file that schemas/ofs-0.2.0 copies from OFS, as the card that brought them gives it. */
+/** The git blob hash of each file that schemas/ofs-0.2.0 copies from OFS, as the card that brought it gives it. */
 const SCHEMA_FILES: Record<string, string> = {
+  "automation.schema.json": "52f8317b3d11a7a363a64ff6919660713fadc676",
   "common.schema.json": "206fb4ff231ff3441cbcbc8fcdd4477cffefb026",
   "factory.schema.json": "77bfb995401537c6120b498dfec5c2add2e1bcfe",
   "worker.schema.json": "e3a1e4e1bb1bbcac15f52502db9eebb889c1f6fa",
