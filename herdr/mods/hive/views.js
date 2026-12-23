@@ -7,7 +7,7 @@
 // At its end are six icons, in this order: the two arrows show the Routines tab, the computer
 // the Machines tab, the factory the Factories tab, which factories.js draws,
 // the next one shows your terminals, the bee shows the pixel hive,
-// and the gear opens the settings, which settings.js draws. Right after the Machines icon stands the
+// and the gear switches to V3 with its view Settings showing, which settings.js draws. Right after the Machines icon stands the
 // count of what needs doing on all the machines, as machines.js works it out. The Routines icon
 // has no count, since no routine needs anything from you.
 //
@@ -20,10 +20,10 @@
 // them. It reads which one shows from the layout each time it is drawn, since a
 // click elsewhere can change that too.
 //
-// The layout hive-v3 has none of these views, but two of its own, Overview and Compute, as v3-view.js
+// The layout hive-v3 has none of these views, but its own, Overview, Compute and Settings, as v3-view.js
 // has them. Its row, which is over the whole window, has at the left the word hive with the
 // version of hive beside it, the space selector, which space-menu.js draws, and a switch
-// between those two, and at the right the layout buttons, with V3 lit, and the gear. Before
+// between those views, and at the right the layout buttons, with V3 lit, and no gear. Before
 // the version is first read, and when a look can't read it, only the word is there, until a
 // look can. In its middle are four counts: how many cards need you, as the tile Needs you has
 // it, how many are working, how many machines run tests out of those that can, as the tile
@@ -37,15 +37,14 @@ import { layout, run } from "herdr";
 import { needing } from "./answers.js";
 import { find, tabBox } from "./chat.js";
 import { MONO } from "./issues.js";
-import { CHOICES, isV3, layoutOn, switchLayout } from "./layout.js";
+import { CHOICES, hasLayout, isV3, layoutOn, switchLayout } from "./layout.js";
 import { UNKNOWN, figureOf, needsOf } from "./needs.js";
 import { workingCount } from "./pieces.js";
 import { seen, sent, verdict } from "./seen.js";
-import { openSettings } from "./settings.js";
 import { activeName, spaceSelector } from "./space-menu.js";
 import { machines, waiting } from "./tests.js";
 import { row as limitRow, shown as accountShown, usage } from "./usage.js";
-import { V3_VIEWS, applyV3View, pickV3View, v3View } from "./v3-view.js";
+import { V3_VIEWS, applyV3View, chooseV3View, pickV3View, v3View } from "./v3-view.js";
 import { WORD, pixelsOf, versionBeside } from "./wordmark.js";
 
 const STACK = "right-body";
@@ -65,6 +64,13 @@ export function show(view) {
   if (isV3()) return;
   asked += 1;
   if (shown() !== view) run("layout.select", { stack: STACK, child: view });
+}
+
+/** From Vibe, switches to V3 with its view Settings showing. When Herdr doesn't have V3's layout, it only says so, and V3's view stays the one that was chosen. */
+async function toSettings() {
+  if (!hasLayout("v3")) return;
+  chooseV3View("settings");
+  await switchLayout("v3");
 }
 
 export class ViewsHead {
@@ -88,7 +94,7 @@ export function samples(t) {
   const cards = ["Asking", "Stuck", "Working"].map((status, i) => ({ name: `card-${i}`, folder: `/code/card-${i}`, status, since: 0, asks: null, resume: null }));
   const known = { at: { repo: "/code/api", cards }, answers: {}, rows: ["busy", "idle", "off"].map((state) => ({ state })), waits: 1, account: { limits: { weekly: { used: 56, resets: "Mon 6am", resetsAt: Infinity } } } };
   const unknown = { at: {}, answers: {}, rows: [], waits: 0, account: undefined };
-  const v3 = [["10.23.456789", "api", "overview", known, 1200], [null, "a-space-with-a-name-that-is-too-long-for-the-selector", "compute", known, 760], [null, null, "overview", unknown, 1200]];
+  const v3 = [["10.23.456789", "api", "overview", known, 1200], [null, "a-space-with-a-name-that-is-too-long-for-the-selector", "compute", known, 760], [null, null, "overview", unknown, 1200], [null, "api", "settings", known, 1200]];
   return [
     ...states.map(([view, waiting, machines]) => div().id(`views-sample-${view}`).h(40).flex_none().child(head(t, view, waiting, machines, "vibe"))),
     ...v3.map(([version, space, view, read, width], i) => div().id(`views-sample-v3-layout-${i}`).w(width).h(40).flex_none().child(bareHead(t, "v3", version, space, view, countsOf(t, read)))),
@@ -118,7 +124,7 @@ function countsOf(t, { at, answers, rows, waits, account }) {
 /**
  * The row of hive-v3: the word hive, with `version` beside it when there is one to draw, the space selector, with `space` as the
  * active space's name, or null, and the switch, with `view` lit, then `counts`, as countsOf gives them, in the middle of what is
- * left, and at its end the layout buttons, with `on` lit, and the gear.
+ * left, and at its end the layout buttons, with `on` lit.
  * The space on both sides of the counts is only what is left over, so it goes first where the row is narrow. Then
  * the box of the counts shrinks, which starts at its left, so that those at its right end are cut off.
  */
@@ -133,7 +139,7 @@ function bareHead(t, on, version, space, view, counts) {
         .child(div().flex_none().font_family(MONO).text_size(15).line_height(1).font_semibold().text_color(color).child(figure))
         .child(div().flex_none().text_color(t.muted).child(words)))))
     .child(div().flex_1())
-    .child(h_flex().flex_none().gap(4).child(layoutButtons(t, on)).child(icon(t, "view-settings", "cog", "Settings", false, openSettings)));
+    .child(layoutButtons(t, on));
 }
 
 /** The word hive and, right of it, the version, as pixels. The version's box is as high as the word, and its digits stand at the bottom of it. With no version that `pixelsOf` can draw, there is only the word. */
@@ -172,7 +178,7 @@ function head(t, view, waiting, machines, on) {
       .child(icon(t, "view-factories", "factory", "Factories", view === "factories", () => show("factories")))
       .child(icon(t, "view-work", "terminal", "Terminals", view === "work", () => show("work")))
       .child(icon(t, "view-pixel", "bee", "Hive", view === "pixel", () => show("pixel")))
-      .child(icon(t, "view-settings", "cog", "Settings", false, openSettings)));
+      .child(icon(t, "view-settings", "cog", "Settings", false, toSettings)));
 }
 
 /** The buttons Vibe and V3, one for each layout, before the icons at the end of the row. The one that is `on` is lit, as an icon is while its view shows, and a click on another switches to it at once. A click on the lit one does nothing. */
