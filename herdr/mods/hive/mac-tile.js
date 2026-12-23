@@ -7,12 +7,15 @@
 // `unreachable` instead. The tile doesn't, since it doesn't know of that.
 //
 // The tile reads by itself, whether or not the bottom bar is on, and only while
-// hive-v3 is. It keeps the bars of its two charts itself too: one each 30 seconds,
-// and the newest 20 of them, so that a chart is the last 10 minutes. A reading that
-// couldn't be taken leaves its place in the chart empty.
+// hive-v3 is. It keeps the bars of its two charts itself too: one for each read,
+// every 5 seconds, and the newest 24 of them, so that a chart is the last 2 minutes.
+// A reading that couldn't be taken leaves its place in the chart empty, and so does
+// a round that starts no read, since the last one still runs or the window can't be
+// seen.
 //
 // It follows its own design, whose text is smaller than elsewhere in the panel and
-// whose bars are grey until they are past a limit.
+// whose bars are grey until they are past a limit. The charts depart from it on
+// purpose in their 24 bars and 2 minutes, so that they move with the figures.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
@@ -20,12 +23,11 @@ import { isV3 } from "./layout.js";
 import { take } from "./machines.js";
 import { levelOf, readingsOf, verdictOf } from "./readings.js";
 
-/** How often this Mac is read, as the Machines tab does, and how many of those rounds there are to a bar, which is one each 30 seconds. */
+/** How often this Mac is read, as the Machines tab does. Each of those rounds has one place in the charts. */
 const READ_MS = 5000;
-const ROUNDS = 6;
-/** How many bars a chart has room for: 10 minutes of them. */
-const KEPT = 20;
-/** After this long with no round, as when the Mac slept, the bars no longer stand for the last 10 minutes. */
+/** How many bars a chart has room for: 2 minutes of them. */
+const KEPT = 24;
+/** After this long with no round, as when the Mac slept, the bars no longer stand for the last 2 minutes. */
 const STALE_MS = 60_000;
 
 const GB = 1024 ** 3;
@@ -40,9 +42,8 @@ export class MacTile {
   /** The bars of both charts, the newest last, each as the shares in percent, or null for one that couldn't be read. */
   bars = [];
   busy = false;
-  /** Whether the next read to end gives a bar. */
-  due = false;
-  rounds = 0;
+  /** The bar of the read that runs, until it is in the charts, and null otherwise. */
+  coming = null;
   /** Whether hive-v3 was on at the last look, and when the last round was. */
   on = false;
   at = 0;
@@ -63,37 +64,44 @@ export class MacTile {
     }
     const now = Date.now();
     if (!this.on || now - this.at > STALE_MS) {
-      Object.assign(this, { data: null, bars: [], busy: false, due: true, rounds: 0, on: true, at: now, starts: this.starts + 1 });
-      this.read(cx);
+      Object.assign(this, { data: null, bars: [], busy: false, coming: null, on: true, at: now, starts: this.starts + 1 });
+      this.read(cx); // Also while the window can't be seen, so that the tile has figures once it can.
       return;
     }
     if (!timed) return;
     this.at = now;
-    this.rounds += 1;
-    if (this.rounds % ROUNDS === 0) {
-      if (this.due) this.keep({ cpu: null, memory: null }); // The read for the last bar still runs, so that bar has none.
-      this.due = true;
+    const isHidden = window()?.visible === false;
+    if (!this.busy && !isHidden) {
+      this.read(cx);
+      return;
     }
-    this.read(cx);
+    this.place(); // The read that still runs is of an earlier round, so its place is before this one's.
+    this.keep(emptyBar());
+    if (!isHidden) cx.notify();
   }
 
-  /** While the window can't be seen, only a read that gives a bar goes on, so that the charts have no gap. */
+  /** Reads this Mac, and gives the round that asked for it its bar once that is known, so that the newest place isn't empty while a read runs. */
   read(cx) {
-    if (this.busy || (!this.due && window()?.visible === false)) return;
     this.busy = true;
+    const bar = emptyBar();
+    this.coming = bar;
     const { starts } = this;
     cx.spawn(async (cx) => {
       const data = await take();
       if (starts !== this.starts) return;
       this.data = data;
       this.busy = false;
-      if (this.due) {
-        const { cpu, memory } = rowsOf(data);
-        this.keep({ cpu: shareOf(cpu), memory: shareOf(memory) });
-        this.due = false;
-      }
+      const { cpu, memory } = rowsOf(data);
+      Object.assign(bar, { cpu: shareOf(cpu), memory: shareOf(memory) }); // A later round may have put it in the charts already.
+      this.place();
       cx.notify();
     });
+  }
+
+  /** Puts the bar of the read that runs, or has just ended, in the charts, unless it is there. */
+  place() {
+    if (this.coming !== null) this.keep(this.coming);
+    this.coming = null;
   }
 
   keep(bar) {
@@ -126,6 +134,9 @@ function rowsOf(data) {
   return { cpu, memory, disk };
 }
 
+/** A bar that leaves its place empty in both charts. */
+const emptyBar = () => ({ cpu: null, memory: null });
+
 /** How much is in use, in percent, or null when that couldn't be read. */
 const shareOf = ({ level, share }) => (level === "problem" || level === "pending" ? null : share);
 
@@ -143,7 +154,7 @@ function tile(t, id, data, bars) {
     .child(h_flex().id(`${id}-cells`).flex_1().min_h(0).items_stretch().gap(6)
       .child(cell(t, `${id}-cpu`, "CPU", cpu, use === undefined || cores === null ? "" : `${Math.round((use * cores) / 100)} of ${cores} cores`)
         .child(chartOf("cpu"))
-        .child(under(t, "10 min ago", "now")))
+        .child(under(t, "2 min ago", "now")))
       .child(cell(t, `${id}-memory`, "MEMORY", memory, mem === undefined ? "" : `${Math.round(mem.used / GB)}/${Math.round(mem.total / GB)} GB`)
         .child(chartOf("memory"))
         .child(under(t, mem?.pressure === undefined ? "" : `pressure ${mem.pressure}`, "now")))
@@ -180,7 +191,7 @@ function cell(t, id, name, { level, share, problem }, figure) {
     .child(div().flex_1());
 }
 
-/** The bars of a chart, each in the colour of its own level, with the newest at the right and brighter. It always has all its places, so that its left end is 10 minutes ago. */
+/** The bars of a chart, each in the colour of its own level, with the newest at the right and brighter. It always has all its places, so that its left end is 2 minutes ago. */
 function chart(t, id, shares) {
   const places = [...Array(KEPT - shares.length).fill(null), ...shares];
   return h_flex().id(id).flex_none().h(34).gap(2).items_end().children(places.map((share, i) => {
