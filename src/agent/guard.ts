@@ -2626,8 +2626,11 @@ function hasNul(token: Token): boolean {
   return raw.includes("$'") && withAnsi(raw, true).includes("\0");
 }
 
+/** Whether a command could spell any word by an escape for a character, as `$'\x61'`, also in a text in it. */
+const couldSpell = (command: string) => /\$[\\'"]*'/.test(command) && /\\[xuU0-7c]/.test(command);
+
 /** Whether a command could set such a variable at all. One without any of the names in it, whatever quotes cut them up, and without an escape for a character, sets none, so that nothing more is read for it. */
-const mentionsSteering = (command: string) => /HOME|GIT_/.test(bare(command).replaceAll("\n", "")) || (/\$[\\'"]*'/.test(command) && /\\[xuU0-7c]/.test(command));
+const mentionsSteering = (command: string) => /HOME|GIT_/.test(bare(command).replaceAll("\n", "")) || couldSpell(command);
 
 /** Where the words go on after one that sets an element of a list, as `a[1]=1`, or null when the word at `at` doesn't. Its subscript can have spaces in it, as `a[1 + 2]=1`, and a bracket in it ends the word here, as in `a[(1)]=1`, so that only its end is seen. */
 function afterElement(words: Word[], at: number): number | null {
@@ -2886,7 +2889,7 @@ function splitsFolders(text: string): boolean {
  * out of a folder in its value, as in `/$X/../stdout`, so then any folder could be
  * one of these. A variable in the name itself can have folders in its value too:
  * right below the root, as in `/$X`, any, and elsewhere only one with a `..`, so
- * that `notes/$X` counts only when the command has a `..` somewhere. A link to one
+ * that `notes/$X` counts only when the command `climbs` somewhere. A link to one
  * isn't known, as `l/0` after `ln -s /dev/fd l`, or `l/stdout` after `ln -s /dev l`.
  */
 function couldBeDescriptor(file: string): boolean {
@@ -2916,7 +2919,7 @@ function sourcesStdin(rest: Word[]): boolean {
   return file === undefined || (file.cut && file.raw !== "=") || couldBeDescriptor(file.text);
 }
 
-/** Whether no command in the text can pass on the stdin that the text gets: only those known here count, as `echo`, `node` with a script, whose own use of it isn't known, and `cat` with files that can't be that stdin. Each name is taken for the program that it usually is, also in a command that gives it another meaning, as by `alias cat=tee`. */
+/** Whether no command in the text can pass on the stdin that the text gets: only those known here count, as `echo`, `node` with a script, whose own use of it isn't known, and `cat` with files that can't be that stdin. Each name is taken for the program that it usually is, also in a command that gives it another meaning, as by `alias cat=tee`. None counts in a command that could spell a word by an escape, which could hide the name of stdin, as in `cat $'/dev/stdin\0x'`. */
 function leavesStdin(text: string): boolean {
   budget -= text.length * shellsFor(text).length;
   if (budget < 0) return false;
@@ -2937,7 +2940,7 @@ function partLeavesStdin(part: Token[]): boolean {
   if (at < 0) return true;
   const name = nameOf(words[at]!);
   const rest = words.slice(at + 1);
-  if (!["echo", "printf", "ls", "pwd", "date", "true", ":", "node", "cat"].includes(name)) return false;
+  if (escapes || !["echo", "printf", "ls", "pwd", "date", "true", ":", "node", "cat"].includes(name)) return false;
   if (name === "node") return rest.length > 0 && !rest[0]!.expands && !rest[0]!.text.startsWith("-") && !couldBeDescriptor(rest[0]!.text);
   return name !== "cat" || (rest.length > 0 && rest.every(({ text, cut }) => !cut && !text.startsWith("-") && !couldBeDescriptor(text)));
 }
@@ -3108,7 +3111,10 @@ function keepsText(part: Token[], after: Token | undefined): boolean {
   return out.length > 0 && out.every(toFile) && !["|", "|&", "("].some((op) => isOp(after, op));
 }
 
-/** Whether the command that `judge()` is given, which sets this, has a `..` anywhere, which a variable could hold. */
+/** What couldSpell says of the command that `judge()` is given, which sets this. */
+let escapes = false;
+
+/** Whether that command has a `..` anywhere, which a variable could hold, or could spell one by escapes, as `$'\x2e\x2e'`. */
 let climbs = false;
 
 /** What the programs do that the words run in a shell or a process of their own, whose variables end with it. The words after the text of a shell's `-c`, which that text can use as `$1`, aren't followed, but one that is only `git` counts. */
@@ -3371,7 +3377,8 @@ function judge(input: { command?: unknown; dangerouslyDisableSandbox?: unknown }
   stdinSaid.clear();
   outsideSaid.clear();
   steeringSaid.clear();
-  climbs = bare(command).includes("..");
+  escapes = couldSpell(command);
+  climbs = escapes || bare(command).includes("..");
   budget = budgetFor(command.length);
   let verdicts: Verdict[];
   try {

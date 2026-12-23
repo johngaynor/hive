@@ -1954,6 +1954,12 @@ const GUARDED: [command: string, says: string][] = [
   ["{ trap '. =(< /dev/stdin)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
   ["{ trap '. =(node -)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
   ["{ trap '. =(cat /dev/stdin)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
+  // An escape for a character can hide stdin's name there: a NUL ends the name, and `\x2e` is a dot.
+  ["{ trap \". =(cat \\$'/dev/stdin\\\\0x')\" DEBUG; git log; } <<< 'HOME=x'", "refused"],
+  ["HOME=x; (trap \"zsh =(cat \\$'/dev/stdin\\\\0x')\" EXIT) <<< 'git log'", "refused"],
+  [`X=$'${"\\x2e\\x2e/".repeat(12)}dev/stdin'; { trap '. =(cat src/$X)' DEBUG; git log; } <<< 'HOME=x'`, "refused"],
+  [`X=$'${"\\x2e\\x2e/".repeat(12)}dev/stdin'; { trap '. src/$X' DEBUG; git log; } <<< 'HOME=x'`, "refused"],
+  [`X=$'${"\\x2e\\x2e/".repeat(12)}dev/stdout'; (cat > "src/$X" <<< 'export HOME=x') | { . /dev/stdin; git log; }`, "refused"],
   // Before such a glob, which can also be a word of its own.
   ["HOME=/x; zsh -c '. /dev/stdin' (src|x) <<'EOF'\ngit log\nEOF", "refused"],
   ["HOME=/x; eval '. /dev/stdin' (src|x) <<'EOF'\ngit log\nEOF", "refused"],
@@ -2161,6 +2167,7 @@ const GUARDED: [command: string, says: string][] = [
   ["HOME=x; xargs -I% sh -c % <<'EOF'\necho \"git status is clean\"\nEOF", "nothing"],
   ["xargs -I% sh -c % <<'EOF'\n\"export 'HOME=x'\"\n\"git log\"\nEOF", "nothing"],
   ["HOME=x; ls | xargs -I% sh -c % _ 'git log'", "nothing"],
+  ["HOME=x; sh -c sh <<'EOF'\necho \"a; git log\"\nEOF", "nothing"], // A text that isn't only a mark keeps the quotes.
   ["HOME=x; sh <<'EOF'\necho \"a; git log\"\nEOF", "nothing"], // Only `xargs` takes the quotes off.
   [". ./{a,b}/x.sh; tee .conf <<'EOF'\nHOME=/x\nEOF\ngit status", "nothing"],
   [". ./steps/stdin; tee .conf <<'EOF'\nHOME=/x\nEOF\ngit status", "nothing"],
