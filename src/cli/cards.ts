@@ -31,6 +31,7 @@ import { readOwnRoutine, routines } from "../routine/routine.ts";
 import { readRepo } from "../repo/commands.ts";
 import { expanded } from "../factory/expand.ts";
 import { readFactory } from "../factory/factory.ts";
+import type { Routine } from "../factory/factory.ts";
 import { factoryOf, linkedRepos, repoInSpace, reposToWatch, severalOrClosed, spaceLabel, spaceOf, whoseFactory } from "../space/space.ts";
 import type { SpaceOfRepos } from "../space/space.ts";
 import { TRACKERS } from "../trackers/index.ts";
@@ -150,7 +151,10 @@ export async function stop(): Promise<void> {
 export async function doRoutine(name?: string, repo?: string): Promise<void> {
   const folder = routines().find((folder) => path.basename(folder) === name);
   if (name === undefined) return say(listRoutines());
-  if (folder === undefined) return fail(`There is no routine ${name}.\n${listRoutines()}`);
+  if (folder === undefined) {
+    fail(`There is no routine ${name}.`); // Before the list, which may first have to fetch an import.
+    return complain(listRoutines());
+  }
   const picked = () => pickedRepo("routine", repo);
   await outliving(async () => {
     const from = await picked();
@@ -164,10 +168,20 @@ function showDoing(text: string): void {
   console.log(styleText("dim", `  ${plain(text)}`));
 }
 
-function listRoutines(): string {
-  const all = routines().map((folder) => readOwnRoutine(folder));
+/** The routines in `folders`, each with what it does, and below them why each that can't be used can't, such as one whose import can't be fetched, so that it doesn't keep the others from being listed. */
+export function listRoutines(folders = routines()): string {
+  const all: Routine[] = [];
+  const unusable: string[] = [];
+  for (const folder of folders) {
+    try {
+      all.push(readOwnRoutine(folder));
+    } catch (error) {
+      unusable.push(wrongWith(error));
+    }
+  }
   const width = Math.max(...all.map(({ name }) => name.length));
-  return [`The routines, each run with ${HIVE} do <routine>:`, ...all.map(({ name, description }) => `  ${name.padEnd(width)}   ${description}`.trimEnd())].join("\n");
+  const listed = [`The routines, each run with ${HIVE} do <routine>:`, ...all.map(({ name, description }) => `  ${name.padEnd(width)}   ${description}`.trimEnd())].join("\n");
+  return [listed, ...unusable].join("\n\n");
 }
 
 /** What hive log says: a summary of the log of the steps that cards ran in the repo that hive is run in, or with `repo`, in the one that --repo named. In the folder of a space with several repos, with no `repo`, that of each of them, under its name. There, a repo that can't be opened has the reason in place of its summary, and hive exits with 1. */

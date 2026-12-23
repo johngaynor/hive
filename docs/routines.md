@@ -280,5 +280,6 @@ workers: { include: [finder] }
 - **What a routine can't have is refused when it comes from the import too:** more than one step, a gate, `x-web` or `x-may`. A gate that `gateOverrides` takes out is no problem.
 - **`x-pulls` and `x-uses` don't come from the import,** and nor does anything else at the top of its `factory.yaml`. Write them in the routine's own.
 - **`hive do` fetches an import that isn't fetched yet,** when it does the routine and when it lists the routines. [The Routines tab in Herdr](your-cards-in-herdr.md#your-cards-in-herdr) fetches nothing, so it leaves the routine out until then.
+- **An import that can't be fetched keeps only its own routine from running.** `hive do` still lists the others, and says below them why that one can't be used, as it does of any routine that can't be read. While GitHub gives no answer, the list can take [about a minute and a half for each such import](the-factory-spec.md#fetching-them).
 - **A run goes on as it began** when the routine's files change meanwhile. The change counts for the next run.
 - **`hive expand routines/my-dead-code` prints [the plain routine](the-factory-spec.md#the-expanded-factory)** that comes of it.
