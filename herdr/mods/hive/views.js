@@ -7,7 +7,7 @@
 // the factory the Factories tab, which factories.js draws,
 // the next one shows your terminals, the bee shows the pixel hive,
 // and the gear switches to V3 with its view Settings showing, which settings.js draws. No icon
-// has a count, since nothing that they show waits for you.
+// has a count. The Routines icon needs none, since no routine needs anything from you.
 //
 // The right side is narrow in Vibe, between Chat and the Agents panel. When the row
 // doesn't fit, the words give up their room first, and scroll sideways in what the

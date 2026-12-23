@@ -3,7 +3,7 @@
 // past a limit and a ready update. For the Rented tab it is what a machine is
 // doing, in words. The names and the times here are what other parts use too.
 // It imports nothing of Herdr's, so that the tests can run it. machine.ts takes
-// the readings, mac-tile.js draws them.
+// the readings, and mac-tile.js draws three of them, CPU, MEM and DISK, and the verdict.
 //
 // `data` is what machine.ts prints, or `{ problem }` when it couldn't run at
 // all, or null before it has. A reading is `{ value }` or `{ problem }`, and one
