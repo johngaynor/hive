@@ -374,7 +374,7 @@ function readShared(one: Import, chain: Import[], fetch: boolean): Shared | { pr
     const isPlain = its.imports.length === 0 && its.problems.length === 0 && !parts.some((part) => Object.hasOwn(part, "extends"));
     let from = root;
     let itsProblems = withInside(itsBlueprint);
-    // One with steps inside a step is read no further: the prompt of such an inner step could be a link, which nothing above looks for and readFactory would follow.
+    // One with steps inside a step isn't given to readFactory, which would follow the prompt of such an inner step also when it is a link, and nothing above looks for that. What the import selects is still checked below.
     if (itsProblems.length === 0) {
       try {
         if (!isPlain) from = expandedAfter(root, [...chain, one], fetch);

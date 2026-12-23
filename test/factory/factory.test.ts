@@ -458,6 +458,11 @@ const NO_ROUTINE: [what: string, end: string, problem: string][] = [
     "blueprint: { worker: one, start: { to: look }, stages: { look: { worker: two, start: { to: read }, stages: { read: { worker: one, prompt: Read., to: end } }, to: end } } }",
     "factory.yaml look: it has steps inside it, and hive runs only one step, with none inside it, in a routine\nfactory.yaml look: there is no agent two in workers/",
   ],
+  [
+    "steps inside its step, and nothing else wrong",
+    "blueprint: { worker: one, start: { to: look }, stages: { look: { worker: other, start: { to: read }, stages: { read: { worker: one, prompt: Read., to: end } }, to: end } } }",
+    "factory.yaml look: it has steps inside it, and hive runs only one step, with none inside it, in a routine",
+  ],
   ["a gate", blueprint("to: end, gates: { ok: { prompt: OK?, outputs: A yes. } }"), "factory.yaml look: it has a gate, and no one is asked anything in a routine"],
   ["the web", blueprint("to: end, x-web: true"), "factory.yaml look: it has x-web, and a routine's agent can't use the web"],
   ...["read", "edit", "change"].map((value): [string, string, string] => [`x-may: ${value}`, blueprint(`to: end, x-may: ${value}`), "factory.yaml look: it has x-may, and what a routine's agent may do is fixed"]),
@@ -496,6 +501,14 @@ const FLAT: [what: string, blueprint: string, first: string, next: Record<string
     "build",
     { build: [["tell", "it holds. And: It is big."], ["end", "it holds. And: It is small."]], tell: [["end"]] },
   ],
+  ...[["a question mark", "Does it hold?", "Does it hold?"], ["an exclamation mark", "It holds!", "It holds!"], ["a line break", "It holds.\\n", "It holds."], ["a line break and no full stop", "it holds\\n", "it holds."]].map(
+    ([end, when, first]): (typeof FLAT)[number] => [
+      `whose inner when ends in ${end}`,
+      root(`ship: ${outer(`build: ${leaf(`[{ stage: end, when: "${when}" }]`)}`, "build", EITHER)}, ${TELL}`),
+      "build",
+      { build: [["tell", `${first} And: It is big.`], ["end", `${first} And: It is small.`]], tell: [["end"]] },
+    ],
+  ),
   [
     "two levels deep, with a when at each",
     root(`ship: ${outer(`make: ${outer(`build: ${leaf(HOLDS)}`, "build", "[{ stage: end, when: It is made. }, { stage: check, when: It is odd. }]", "", "checker")}, check: ${leaf("make")}`, "make", EITHER)}, ${TELL}`),
@@ -562,16 +575,27 @@ const NESTED_WRONG: [what: string, blueprint: string, problems: string[]][] = [
   ["no way to end among its own steps", root(`ship: ${outer(`build: ${leaf("end")}`, "build", "look")}, look: ${leaf("ship")}`), ["factory.yaml blueprint: no way leads from its start to end"]],
   ["the blueprint's worker on the outer step", shipping("", "lead"), ["factory.yaml ship: its worker is lead, the blueprint's own, which can't be the worker of a step with steps inside it"]],
   [
+    "a worker that has such a step right inside one of its own",
+    root(`ship: ${outer(`make: ${outer(`build: ${leaf("end")}`, "build", "end")}`, "make", "end")}`),
+    ["factory.yaml make: its worker is shipper, which is that of ship around it too, and a step with steps inside it needs another worker than those around it"],
+  ],
+  [
     "a worker that has such a step two levels down in one of its own",
     root(`ship: ${outer(`make: ${outer(`more: ${outer(`build: ${leaf("end")}`, "build", "end")}`, "more", "end", "", "checker")}`, "make", "end")}`),
     ["factory.yaml more: its worker is shipper, which is that of ship around it too, and a step with steps inside it needs another worker than those around it"],
   ],
   ["a worker of the outer step that isn't there", shipping("", "nobody"), ["factory.yaml ship: there is no agent nobody in workers/"]],
   ["gates on the outer step", shipping(", gates: { ok: { prompt: OK?, outputs: A yes. } }"), [`factory.yaml ship: ${ON_INSIDE}: put its gates on a step inside it`]],
-  ...["x-model: opus", "x-model: null", "x-web: false", "x-subagents: true", "x-may: read", "x-push: true", "x-card: Bug", "x-services: all", "x-keep-services: true", "x-tests: first", "x-findings: true"].map((key): [string, string, string[]] => [
+  ...["x-model: opus", "x-model: null", "x-web: false", "x-subagents: true", "x-may: read", "x-card: Bug", "x-services: all", "x-keep-services: true", "x-tests: first", "x-findings: true"].map((key): [string, string, string[]] => [
     `${key} on the outer step`,
     shipping(`, ${key}`),
     [`factory.yaml ship: ${ON_INSIDE}: put its ${key.split(":")[0]} on a step inside it`],
+  ]),
+  // No step can have it, so it isn't one to put on a step inside.
+  ...["x-push: true", "x-push: false"].map((key): [string, string, string[]] => [
+    `${key} on the outer step`,
+    shipping(`, ${key}`),
+    ["factory.yaml ship: x-push is gone: write x-may: edit on a step inside it in place of x-push: false, and take out x-push: true"],
   ]),
   ...["edit", "change"].map((may): [string, string, string[]] => [
     `x-may: ${may} on an inner step of the outer step's worker`,
@@ -603,6 +627,15 @@ for (const [what, blueprint, problems] of NESTED_WRONG) {
   });
 }
 
+test("a factory with no steps inside a step and no way to end is refused", (t) => {
+  const folder = nested(copyOfFactory(t), root(`build: ${leaf("check")}, check: ${leaf("build")}`, "build"));
+  assert.throws(() => readFactory(folder), (error) => {
+    assert.ok(error instanceof FactoryError, String(error));
+    assert.deepEqual(error.problems, ["factory.yaml blueprint: no way leads from its start to end"]);
+    return true;
+  });
+});
+
 test("another tool's own key, inputs and outputs on a step with steps inside it are let through", (t) => {
   assert.deepEqual(Object.keys(readFactory(nested(copyOfFactory(t), shipping(", x-other: 1, inputs: What came, outputs: What went"))).steps), ["build", "check"]);
 });
@@ -617,10 +650,12 @@ for (const [what, end, problem] of NO_ROUTINE) {
     const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
     t.after(() => rmSync(folder, { recursive: true }));
     writeFileSync(path.join(folder, "factory.yaml"), `schemaVersion: "0.2.0"\nname: A routine\nrepositories: []\nworkerDefaults: { model: opus }\n${end}\n`);
-    mkdirSync(path.join(folder, "workers/one"), { recursive: true });
-    writeFileSync(path.join(folder, "workers/one/worker.md"), "You look.");
+    for (const worker of ["one", "other"]) {
+      mkdirSync(path.join(folder, "workers", worker), { recursive: true });
+      writeFileSync(path.join(folder, "workers", worker, "worker.md"), "You look.");
+    }
     assert.throws(() => readRoutine(folder), (error) => {
-      assert.ok(error instanceof FactoryError);
+      assert.ok(error instanceof FactoryError, String(error));
       assert.deepEqual(error.problems, problem.split("\n"));
       return true;
     });

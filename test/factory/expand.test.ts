@@ -899,7 +899,14 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ["imports workers and has steps inside a step", { local: ownBlueprint(wrapped()), problems: () => [NOT_INSIDE] }],
   ["imports a factory with steps inside a step", { shared: wrapped(), problems: (sha) => insideTheirs(sha) }],
   ["imports only the workers of a factory with steps inside a step", { shared: wrapped(), local: ownBlueprint(() => {}), problems: (sha) => insideTheirs(sha) }],
-  ["imports a factory with steps inside a step whose prompt is a link", { shared: (factory) => { wrapped()(factory); linked(factory, "stages/plan.md"); }, problems: (sha) => insideTheirs(sha) }],
+  [
+    "imports a factory with steps inside a step whose prompt is a link",
+    {
+      // To a folder, which would be a problem of its own if hive followed the link.
+      shared: (factory) => { wrapped()(factory); asFolder("stages/plan.md")(factory); linked(factory, "stages/plan.md"); },
+      problems: (sha) => insideTheirs(sha),
+    },
+  ],
   ["imports a factory that imports workers and has steps inside a step", { shared: (factory) => { wrapped()(factory); withImports(factory, { "more.yaml": importing("0".repeat(40)) }); }, problems: (sha) => inner(sha, NOT_INSIDE) }],
   [
     "imports a factory with steps inside a step, one of which extends, whose prompt is a link",

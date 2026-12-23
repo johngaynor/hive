@@ -217,6 +217,8 @@ export function readFactory(folder: string): Factory {
     }
     // Refused rather than passed over, since no agent runs at it for them to hold for, and no one would be asked at its gates.
     for (const key of LEAF_KEYS) if (Object.hasOwn(stage, key)) problems.push(`${where}: it has steps inside it, so no agent runs at it: put its ${key} on a step inside it`);
+    // No step can have it, so what takes its place is what goes on a step inside.
+    if (Object.hasOwn(stage, "x-push")) problems.push(`${where}: x-push is gone: write x-may: edit on a step inside it in place of x-push: false, and take out x-push: true`);
     const { to } = stage.start;
     if (typeof to === "string") return;
     if (to.some((edge) => LABEL in edge)) problems.push(`${where} start: it has an ${LABEL}, which hive can't read yet inside a step`);
@@ -645,7 +647,7 @@ function isOuter(stage: OfsStage): stage is OuterStage {
 }
 
 /** The keys of a stage that say something of the agent that does it, or of what comes right after that: OFS's gates, and hive's own keys. */
-const LEAF_KEYS = ["gates", "x-model", "x-web", "x-subagents", "x-may", "x-push", "x-card", "x-services", "x-keep-services", "x-tests", "x-findings"];
+const LEAF_KEYS = ["gates", "x-model", "x-web", "x-subagents", "x-may", "x-card", "x-services", "x-keep-services", "x-tests", "x-findings"];
 
 /** Each stage of `blueprint`, which may not have passed its schema, by its name, followed by those inside it, at any depth. What is no mapping is left out. */
 export function stagesIn(blueprint: unknown): { name: string; stage: Record<string, unknown> }[] {
