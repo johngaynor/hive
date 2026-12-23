@@ -149,18 +149,18 @@ const BUTTONS = ["view-layout-vibe", "view-layout-v3"];
 const SWITCH = ["v3-view-overview", "v3-view-compute", "v3-view-settings"];
 
 for (const kept of ["vibe", "work"]) {
-  test(`in hive-v3, with ${kept} kept, the head row has the logo, the space selector and the switch, with Overview lit, at the left, and the two layout buttons, with V3 lit, and no gear at the right, and nothing opens a view of Vibe`, async () => {
+  test(`in hive-v3, with ${kept} kept, the head row has the logo, the space selector and the switch, with Overview lit, at the left, the four counts in its middle, and the two layout buttons, with V3 lit, and no gear at the right, and nothing opens a view of Vibe`, async () => {
     start("hive-v3", kept);
     const { ViewsHead, show }: any = await import("../../herdr/mods/hive/views.js");
     const { togglePixel }: any = await import("../../herdr/mods/hive/pixel.js");
     const { applyLayout }: any = await import("../../herdr/mods/hive/layout.js");
     const row = new ViewsHead().draw(THEME);
     const { texts, ids } = drawn(row);
-    assert.deepEqual(texts.map(({ text }) => text), ["Space", "api", "Overview", "Compute", "Settings", "Vibe", "V3"]);
-    assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["v3-logo", "space-selector", "space-selector-face", "v3-switch", ...SWITCH, ...BUTTONS]);
+    assert.deepEqual(texts.map(({ text }) => text), ["Space", "api", "Overview", "Compute", "Settings", "–", "need you", "–", "working", "–", "tests", "–", "weekly", "Vibe", "V3"]);
+    assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["v3-logo", "space-selector", "space-selector-face", "v3-switch", ...SWITCH, "v3-counts", "v3-count-needs", "v3-count-working", "v3-count-tests", "v3-count-weekly", ...BUTTONS]);
     assert.deepEqual([...SWITCH, ...BUTTONS].filter((id) => ids.get(id).fill === "selected"), ["v3-view-overview", "view-layout-v3"]);
-    const [logo, selector, toggle, , end] = row.kids;
-    assert.deepEqual([row.kids.length, logo.elementId, selector.elementId, toggle.elementId], [5, "v3-logo", "space-selector", "v3-switch"], "the free room is between the switch and the buttons at the end");
+    const [logo, selector, toggle, , counts, , end] = row.kids;
+    assert.deepEqual([row.kids.length, logo.elementId, selector.elementId, toggle.elementId, counts.elementId], [7, "v3-logo", "space-selector", "v3-switch", "v3-counts"], "the counts, with free room on both sides, are between the switch and the buttons at the end");
     assert.deepEqual([logo, selector, toggle, end].map(({ fixed }) => fixed), [true, true, true, true], "which all stay whole");
     const [picture] = logo.kids;
     assert.deepEqual([picture.file, picture.wide, picture.high], ["mods/hive/hive.svg", 72, 28]);

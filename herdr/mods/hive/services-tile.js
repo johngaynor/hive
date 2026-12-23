@@ -34,7 +34,8 @@ export class ServicesTile {
   switch = new ServicesSwitch(); // Only for how the services stand.
 
   draw(t) {
-    return tile(t, this.switch.marked(), kept.paused ?? listOf(seen()), kept.shows, kept.paused !== null, {
+    const looking = kept.paused === null && isUnread(seen());
+    return tile(t, this.switch.marked(), kept.paused ?? listOf(seen()), kept.shows, kept.paused !== null, looking, {
       pick: (shows, cx) => {
         kept.shows = shows;
         cx.notify();
@@ -46,6 +47,9 @@ export class ServicesTile {
     });
   }
 }
+
+/** Whether the panel has read nothing yet, as `at` has it, so that no one knows what was done. A look that failed has a repo, or null for none. */
+const isUnread = ({ repo }) => repo === undefined;
 
 /** What there is to list of what the panel last read: the lines, as didOf gives them, and why for each service of which they can't be read. */
 function listOf(at) {
@@ -74,8 +78,8 @@ function unreadOf({ repo, noRepo, watches, problem, away, watch, didUnread, disp
   ];
 }
 
-/** The tile, with the `services` as ServicesSwitch's `marked` gives them, and what the pill `shows` keeps of the list. */
-function tile(t, services, { did, unread }, shows, paused, clicks = {}) {
+/** The tile, with the `services` as ServicesSwitch's `marked` gives them, and what the pill `shows` keeps of the list. While `looking`, nothing has been read yet, so there is nothing to pause either. */
+function tile(t, services, { did, unread }, shows, paused, looking, clicks = {}) {
   const keeps = ({ icon }) => PILLS[shows] === null || PILLS[shows] === icon;
   const lines = did.filter(keeps).slice(0, MOST);
   const whys = unread.filter(keeps);
@@ -88,12 +92,12 @@ function tile(t, services, { did, unread }, shows, paused, clicks = {}) {
     .child(h_flex().flex_none().gap(2).items_center()
       .children(Object.keys(PILLS).map((name) => pill(t, name, name === shows, 0, (cx) => clicks.pick?.(name, cx))))
       .child(div().flex_1())
-      .child(small(t, "services-tile-pause", paused ? "Resume" : "Pause", paused ? "Show the list as it stands now" : "Keep the list as it is", (_event, cx) => clicks.pause?.(cx)).text_size(11)))
+      .child(small(t, "services-tile-pause", paused ? "Resume" : "Pause", paused ? "Show the list as it stands now" : "Keep the list as it is", looking ? undefined : (_event, cx) => clicks.pause?.(cx)).text_size(11)))
     // The reasons scroll with the list, so that many of them leave it room.
     .when(whys.length + lines.length > 0, (el) => el.child(v_flex().id("services-tile-scroll").flex_1().min_h(0).overflow_y_scrollbar()
       .when(whys.length > 0, (el) => el.child(v_flex().id("services-tile-unread").flex_none().w_full().gap(2).pb(4).children(whys.map((why, i) => reason(t, why, i)))))
       .children(lines.map((line, i) => row(t, line, i)))))
-    .when(lines.length === 0 && whys.length === 0, (el) => el.child(div().id("services-tile-none").flex_none().text_color(t.dim).child("Nothing yet."))); // With a reason, there may be something.
+    .when(lines.length === 0 && whys.length === 0, (el) => el.child(div().id("services-tile-none").flex_none().text_color(t.dim).child(looking ? "Looking…" : "Nothing yet."))); // With a reason, there may be something.
 }
 
 /** The light, as the design system's StatusLight: a filled square while the list follows what is read, and a hollow one while it is paused. */
@@ -145,5 +149,5 @@ const SAMPLES = [
 export function samples(t) {
   const on = { repo: "/code/api", running: RUNS, tab: null };
   const services = [{ words: WATCH, at: on }, { words: DISPATCHER, at: { problem: "node ended with 1" } }, { words: NOTIFIER, at: null }];
-  return SAMPLES.map(([at, shows, paused], i) => div().id(`services-tile-sample-${i}`).w(420).h(300).flex_none().child(tile(t, services, listOf(at), shows, paused)));
+  return SAMPLES.map(([at, shows, paused], i) => div().id(`services-tile-sample-${i}`).w(420).h(300).flex_none().child(tile(t, services, listOf(at), shows, paused, isUnread(at) && !paused)));
 }

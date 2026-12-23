@@ -31,7 +31,8 @@
 // has their count: when the section starts, every minute, which issues-section.js times,
 // and when you go to a space with another team, or set another one in the
 // settings. A click on either pill reads them too. Nothing is read while the
-// window can't be seen, or for a space with no team. This also keeps each
+// window can't be seen, or for a space with no team, or in hive-v3 before main.js has
+// read the space, which says of which teams its repos are. This also keeps each
 // space's team.
 //
 // In the folder of a space with several repos, the issues are those of every team
@@ -48,6 +49,7 @@ import { COLORS, smallBar, stepBars, stepsTip } from "./agents.js";
 import { foundIssues } from "./find.js";
 import { graphOf, subIssueCounts, subIssueKinds } from "./graph.js";
 import { groupsOf, ownIssues, repoNameOf } from "./groups.js";
+import { isV3 } from "./layout.js";
 import { seen } from "./seen.js";
 import { tag } from "./switch.js";
 import { issuesNote, noMatch, teamOf, teamsOf, withTeam } from "./teams.js";
@@ -92,6 +94,15 @@ function teamsHere() {
   return teamsOf(acrossHere(), teamFor(activeSpace()?.id));
 }
 
+/**
+ * Whether the panel has yet to read the space you are in, in hive-v3, so that its repos' teams aren't known: before the first look,
+ * as after main.js has cleared what Herdr kept, and just after you go to another space. Vibe goes by the team in the settings meanwhile.
+ */
+function looking() {
+  const { repo, space } = seen();
+  return isV3() && (repo === undefined || space !== activeSpace()?.id);
+}
+
 /** The repos of the space you are in whose team can't be told, each with why, when it has several. */
 function unreadHere() {
   return acrossHere()?.unread ?? []; // Just after an update of the panel, there can still be none.
@@ -129,6 +140,7 @@ export const SAMPLES = [
   ["issues", { ...READ, list: null }, ""],
   ["issues", { ...READ, list: null, problem: "LINEAR_API_KEY isn't set, and hive found no key in the macOS keychain either, in an item called hive-linear." }, ""],
   ["issues", { teams: [], list: null, problem: null }, ""],
+  ["issues", { teams: [], list: null, problem: null, looking: true }, ""],
   ["deps", READ, ""],
   ["deps", READ, "csv"],
   ["deps", STALE, ""],
@@ -166,16 +178,17 @@ export class Issues {
    * read, as `all`. With `label` null, `list` has all of them. Only what is the space's, as `mine` tells, shows, and it
    * stays up while it is read again. `repos` has the space's repos, by which each row names its own, in the folder of
    * a space with several, and is null elsewhere. `unread` has those of them whose team can't be told, each with why.
+   * `looking` says that the space's teams aren't known yet.
    */
   state(label) {
     const mine = this.mine();
     const all = mine ? this.list : null;
-    return { teams: teamsHere(), list: all && ownIssues(all, label), all, label, repos: acrossHere()?.repos ?? null, problem: mine ? this.problem : null, unread: unreadHere() };
+    return { teams: teamsHere(), list: all && ownIssues(all, label), all, label, repos: acrossHere()?.repos ?? null, problem: mine ? this.problem : null, unread: unreadHere(), looking: looking() };
   }
 
-  /** Reads the issues again, as either pill is clicked, and every minute whichever list shows, but not while a repo's team can't be told. */
+  /** Reads the issues again, as either pill is clicked, and every minute whichever list shows, but not while a repo's team can't be told, nor before the space's teams are known, when a read of others would hold up theirs. */
   open(cx) {
-    if (!checking() && !this.busy && unreadHere().length === 0 && teamsHere().length > 0) this.read(cx);
+    if (!checking() && !this.busy && !looking() && unreadHere().length === 0 && teamsHere().length > 0) this.read(cx);
   }
 
   /** Reads them when the space has teams that aren't those they are of, as at the start, when they are of none. It is called while drawing. */
@@ -384,10 +397,10 @@ function depCard(t, { issue, space, left, top, width, height }, card, lit, point
 }
 
 /** What the search finds of the space's own issues, as `shown`, and an element with the note above them, when there is one, and the line that the search found none, which is for the caller to add its list to. */
-function noted(t, { teams, list, problem, unread = [] }, search) {
+function noted(t, { teams, list, problem, unread = [], looking = false }, search) {
   const count = list === null ? null : list.length;
   const shown = foundIssues(list ?? [], search);
-  const note = issuesNote({ teams, count, problem, unread });
+  const note = issuesNote({ teams, count, problem, unread, looking });
   const none = noMatch({ count, found: shown.length });
   const el = v_flex().flex_1().min_h(0).w_full()
     .when(note !== null, (el) => el.child(line(note, problem || unread.length > 0 ? t.ansi1 : t.muted)))

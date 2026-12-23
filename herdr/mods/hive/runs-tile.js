@@ -5,13 +5,14 @@
 //
 // It draws what tests.ts prints. The tile is always there in hive-v3, whether or not
 // the bar along the bottom shows, so there it alone reads tests.ts, every two
-// seconds, as the Tests section does in Vibe. The bar goes by what that read shares.
+// seconds, as the Tests section does in Vibe. The bar and the head row go by what that
+// read shares, so as the tile starts, it clears what Herdr kept of it from its last run.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
 import { isV3 } from "./layout.js";
 import { short } from "./readings.js";
-import { bar, readTests } from "./tests.js";
+import { bar, forgetMachines, readTests } from "./tests.js";
 import { frame } from "./tile.js";
 
 const READ_MS = 2000;
@@ -27,6 +28,7 @@ export class RunsTile {
 
   constructor(cx) {
     if (checking()) return;
+    if (isV3()) forgetMachines(); // In Vibe the Tests section has them.
     cx.timer.every(READ_MS, (cx) => this.read(cx));
     this.read(cx);
   }
