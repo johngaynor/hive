@@ -21,8 +21,14 @@
 // It makes bee-beat.gif in herdr/mods/hive/ too, the bee of a running test on the
 // line beside the version, which beats its wings: bee-up.svg and then
 // bee-flat.svg, beside it, for 220 ms each.
+//
+// And it makes strip.gif, a still picture of what never moves in the hive scene of
+// hive-scene.js: the honeycomb floor and the cloud banks, whose shapes are in
+// hive-art.js.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { LAYOUTS } from "./mods/hive/combs.js";
+import { DARK, backgroundShapes } from "./mods/hive/hive-art.js";
 
 /** The place of the bees in the picture, which is [85, 0, 214, 169] in PIECES. Each GIF is twice as big, with a clear pixel of the picture on each side. */
 const WIDTH = 2 * (214 + 2);
@@ -298,8 +304,43 @@ function gif(frames: Uint8Array[], colors: string[], width: number, height: numb
   return Buffer.from(out);
 }
 
+/** A shape of hive-art.js: its colour, the row that it starts at, and where each row from there starts and ends. */
+interface Shape {
+  color: string;
+  top: number;
+  spans: number[][];
+}
+
+/** A GIF of one frame of `shapes` on the dark, painted in their order, in a picture of `width` by `height`. As the other pictures, it is twice as big, with a clear pixel of its own on each side. What is outside it is left out. */
+function still(shapes: Shape[], width: number, height: number): Buffer {
+  const ground: Shape = { color: DARK, top: 0, spans: Array.from({ length: height }, () => [0, width]) };
+  const all = [ground, ...shapes];
+  const colors = ["", ...new Set(all.map(({ color }) => color.slice(1)))];
+  const across = SCALE * (width + 2);
+  const pixels = new Uint8Array(across * SCALE * (height + 2));
+  for (const { color, top, spans } of all) {
+    const index = colors.indexOf(color.slice(1));
+    spans.forEach(([from, to], i) => {
+      const y = top + i;
+      if (y < 0 || y >= height) return;
+      const [left, right] = [clamp(from!, 0, width), clamp(to!, 0, width)];
+      for (let j = 0; j < SCALE; j++) {
+        const row = (SCALE * (y + 1) + j) * across;
+        pixels.fill(index, row + SCALE * (left + 1), row + SCALE * (right + 1));
+      }
+    });
+  }
+  return gif([pixels], colors, across, SCALE * (height + 2), DELAY);
+}
+
 const folder = path.join(import.meta.dirname, "mods/hive/pixel");
 mkdirSync(folder, { recursive: true });
+
+const { strip } = LAYOUTS;
+const floor = still(backgroundShapes(strip), strip.width, strip.height);
+writeFileSync(path.join(folder, "strip.gif"), floor);
+console.log(`strip.gif: 1 frame, ${floor.length} bytes`);
+
 for (const mood of [WORKING, AGITATED, FURIOUS]) {
   LOOPS.forEach((loop, i) => {
     for (let small = 0; small <= (mood === WORKING ? MOST_SMALL : 0); small++) {

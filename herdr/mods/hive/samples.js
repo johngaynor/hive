@@ -14,6 +14,7 @@ import { samples as chatSamples } from "./chat.js";
 import { samples as dashboardSamples } from "./dashboard.js";
 import { samples as factoriesSamples } from "./factories.js";
 import { samples as fleetTileSamples } from "./fleet-tile.js";
+import { samples as sceneSamples } from "./hive-scene.js";
 import { samples as limitsSamples } from "./limits.js";
 import { samples as macTileSamples } from "./mac-tile.js";
 import { samples as machinesSamples } from "./machines.js";
@@ -46,6 +47,7 @@ export const GROUPS = {
   limits: limitsSamples,
   chat: chatSamples,
   pixel: () => pixelSamples(),
+  "hive-scene": () => sceneSamples(),
   dashboard: dashboardSamples,
   space: (t, { spaceView }) => spaceView.samples(t),
   "space-repos": (t, { spaceView }) => spaceView.repoSamples(t),
