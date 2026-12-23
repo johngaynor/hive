@@ -336,12 +336,31 @@ export function asText(line: Line): string {
   return `${JSON.stringify(line)}\n`;
 }
 
-/** The lines in what `from` sends, as they come, each with how many bytes it took. It throws when the connection breaks. */
-export async function* linesFrom(from: AsyncIterable<Buffer>): AsyncGenerator<{ line: Line; size: number }> {
+/** The line that `text` is, or null when it isn't one that a worker sends. Each has its own parts and no others, since the log of a run is read by which parts a line has. */
+export function workerLine(text: string): Line | null {
+  let said: unknown;
+  try {
+    said = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (typeof said !== "object" || said === null) return null;
+  const [[part, value] = [], ...more] = Object.entries(said);
+  if (part === "code") return Number.isInteger(value) && more.every(([name, is]) => name === "overdue" && is === true) ? (said as Line) : null;
+  return ["out", "err", "failed", "unstarted"].includes(part!) && typeof value === "string" && more.length === 0 ? (said as Line) : null;
+}
+
+/** The lines in what `from` sends, as they come, each as its text and with how many bytes it took. It throws when the connection breaks. */
+export async function* textsFrom(from: AsyncIterable<Buffer>): AsyncGenerator<{ text: string; size: number }> {
   let part = "";
   for await (const chunk of from) {
     const lines = (part + chunk.toString("latin1")).split("\n"); // Each byte is a character of its own, so that none is cut in two.
     part = lines.pop()!;
-    for (const line of lines) yield { line: JSON.parse(Buffer.from(line, "latin1").toString()) as Line, size: line.length + 1 };
+    for (const line of lines) yield { text: Buffer.from(line, "latin1").toString(), size: line.length + 1 };
   }
+}
+
+/** Those lines as the dispatcher sends them. It throws for one that isn't JSON too, so it isn't for what a worker sends. */
+export async function* linesFrom(from: AsyncIterable<Buffer>): AsyncGenerator<{ line: Line; size: number }> {
+  for await (const { text, size } of textsFrom(from)) yield { line: JSON.parse(text) as Line, size };
 }

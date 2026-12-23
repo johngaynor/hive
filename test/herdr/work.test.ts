@@ -40,7 +40,7 @@ test("in Work, the row of tabs has one tab, Terminal, which looks as a selected 
   const draw = () => drawn(new ViewsHead().draw(THEME));
   const named = (ids: Map<string, any>) => [...ids.keys()].filter((id) => typeof id === "string");
   const vibe = draw().ids;
-  assert.deepEqual(named(vibe), ["view-tabs", "view-dashboard", "view-space", "view-all-spaces", "view-services-tab", "view-rented", "view-layout-vibe", "view-layout-work", "view-layout-v2", "view-layout-v3", "view-routines", "view-machines", "view-factories", "view-runs", "view-work", "view-pixel", "view-settings"]);
+  assert.deepEqual(named(vibe), ["view-tabs", "view-dashboard", "view-space", "view-services-tab", "view-rented", "view-layout-vibe", "view-layout-work", "view-layout-v2", "view-layout-v3", "view-routines", "view-machines", "view-factories", "view-runs", "view-work", "view-pixel", "view-settings"]);
   assert.deepEqual(lit(vibe), ["view-layout-vibe"]);
 
   world.kept["hive-layout"] = "work";
@@ -68,7 +68,7 @@ test("in Vibe, with too little room for the row of tabs, the tabs that are words
   const inside = (part: any) => [...drawn(part).ids.keys()].filter((id) => typeof id === "string");
   const tabs = drawn(row).ids.get("view-tabs");
   assert.ok(tabs !== undefined, "the words are in a box of their own");
-  assert.deepEqual(inside(tabs), ["view-tabs", "view-dashboard", "view-space", "view-all-spaces", "view-services-tab", "view-rented"]);
+  assert.deepEqual(inside(tabs), ["view-tabs", "view-dashboard", "view-space", "view-services-tab", "view-rented"]);
   assert.deepEqual([tabs.leastWide, tabs.scrollsX, "fixed" in tabs], [0, true, false]);
   const end = row.kids.at(-1);
   assert.deepEqual(inside(end), [...BUTTONS, "view-routines", "view-machines", "view-factories", "view-runs", "view-work", "view-pixel", "view-settings"]);

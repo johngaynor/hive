@@ -19,9 +19,9 @@ test("the chart has 48 bars, and one stacks its machines in their order and colo
   assert.equal(bars.length, 48);
   assert.equal(scale.at(-1), 40);
   assert.deepEqual(bars.at(-1)!.parts, [
-    { on: null, color: "#ffaf00", percent: 25 },
-    { on: "you@mini-1", color: "#875f00", percent: 20 },
-    { on: "mini-2", color: "#ffffd7", percent: 12.5 },
+    { color: "#ffaf00", percent: 25 },
+    { color: "#875f00", percent: 20 },
+    { color: "#ffffd7", percent: 12.5 },
   ]);
   assert.ok(bars.slice(0, -1).every(({ parts, tip }) => parts.length === 0 && tip === null), "the others are empty");
 });

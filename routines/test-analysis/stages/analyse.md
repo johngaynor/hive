@@ -58,9 +58,15 @@ A file is a finding when its median seconds are 20% or more of the median of the
 
 This and the next heading come from the history in `.hive-uses/uses.jsonl`, as you were told above, and not from your 3 runs. Say first how many lines it has, and the days of the first and the last.
 
-Take the full runs that passed: the lines with no `areas` and with `passed` true. Group them by `on`, where a line with no `on` ran on the computer that runs hive. For each machine with 10 or more such runs, give how many, the median of their `seconds`, and the median of their `cpu` over `seconds`, which is how many processors a run kept busy. Name each machine with fewer than 10, with how many, and leave it out of the rest.
+Take the full runs that passed: the lines with no `areas` and with `passed` true. Group them by `on`, where a line with no `on` ran on the computer that runs hive. For each machine, give how many such runs it has, the median of their `seconds`, and the median of their `cpu` over `seconds`, which is how many processors a run kept busy. Don't hold these medians of two machines against each other, since their runs can be from other days and of other numbers of tests.
 
-The fastest machine is the one with the lowest median seconds. It is a finding for each machine whose median seconds are 25% or more over the fastest machine's. Its cost is its median seconds less the fastest machine's. With fewer than 2 machines that have 10 or more, there is nothing to compare, and it is no finding.
+Compare each of these runs only with its **peers**: the full runs that passed on other machines, that ended on the same UTC day, which is the date in `time`, and whose `tests` is within 10% of its own, with exactly 10% still counted. Leave a run with no `tests`, or with fewer than 3 peers, out of the comparison. The others are the **compared runs**.
+
+For each machine with 10 or more compared runs, give how many it has, and its **median ratio**: the median, over those runs, of the run's `seconds` over the median `seconds` of its peers, such as 1.60. Take that ratio for each run first, and then the median of the ratios. Give also the median of the `seconds` of those runs, and beside it its peers': the median, over the same runs, of the median `seconds` of each run's peers.
+
+It is a finding for each machine whose median ratio is 1.25 or more. Its cost is the median, over the same runs, of the run's `seconds` less the median `seconds` of its peers. Take that difference for each run first, and then the median of the differences.
+
+Name each machine with fewer than 10 compared runs, with how many it has, also when it has none. It is no finding. When no machine has 10, say that there is nothing to compare, and it is no finding.
 
 ### Waiting in line
 
@@ -72,7 +78,7 @@ It is a finding when that share is 10% or more. Its cost is the median of `waite
 
 Where the facts of a heading are missing, such as no `run-N-files.txt` in any run, since the tests report no files, or no `run-N-load.txt`, since a run came from a machine with an older hive, say so under that heading, and which runs lack which file. Give the numbers of the runs that have them. With too few such runs, as above, it is no finding.
 
-So too for the history: where it has no line, or none that a heading can use, such as no full run that passed or no line with `waited`, say so under that heading, and it is no finding.
+So too for the history: where it has no line, or none that a heading can use, such as no full run that passed, no such run with 3 peers or no line with `waited`, say so under that heading, and it is no finding.
 
 ## 3. Report
 
@@ -88,7 +94,7 @@ Its title says that the repo's test runs lose time, and names the finding when t
 
 1. How many runs there were, and on which commit.
 2. How many lines of history there were, and from which days.
-3. Each finding, the one that costs the most seconds first, by the cost that its heading above gives: what it is, the threshold it passed, and its numbers in each run, or in the history. For the tail, the files that ran in it. For a slow file, its seconds in each run. For a slow machine, its runs and median seconds beside the fastest machine's.
+3. Each finding, the one that costs the most seconds first, by the cost that its heading above gives: what it is, the threshold it passed, and its numbers in each run, or in the history. For the tail, the files that ran in it. For a slow file, its seconds in each run. For a slow machine, how many of its runs were compared, the median ratio of their seconds to their peers', and its median seconds over those runs beside its peers'.
 
 Say no cause and no fix. Its run starts at research, which looks for those and asks the human which to make.
 
