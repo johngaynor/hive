@@ -10,7 +10,9 @@
 // the same way, into a folder and with a record of its own. All of this goes for
 // a routine too, which is written as a factory is. What only a routine may not
 // have, readRoutine refuses in what it expands to, and what only a factory that
-// cards go through may not have, readForCards does.
+// cards go through may not have, readForCards does. An automation that is on in
+// the own folder of a factory or a routine is refused here, since readFactory
+// reads imports too, whose automations are let be.
 
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -18,26 +20,26 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { stringify } from "yaml";
 import { hiveFolder, writeOwn } from "../files.ts";
-import { FactoryError, LABEL, LEADS, ROUTINE_KEYS, SPEC, notYet, readFactory, readSpec, readWorkers } from "./factory.ts";
+import { FactoryError, LABEL, LEADS, ROUTINE_KEYS, SPEC, notYet, readFactory, readSpec, readWorkers, splitTop } from "./factory.ts";
 import type { Factory, Worker } from "./factory.ts";
 import { fetchImport, folderOf, importLinks, leadTo, linkProblems, linkTo, loopsOf, readImports, unreadable, whereOf } from "./imports.ts";
 import type { Import } from "./imports.ts";
 import { filledWith, readParameters, tagIn } from "./parameters.ts";
 import type { Given, Piece } from "./parameters.ts";
-import { isThere, readFile } from "./read.ts";
+import { isMissing, isThere, readFile } from "./read.ts";
 import type { Reader } from "./read.ts";
-import { mapping } from "./schema.ts";
+import { mapping, parseYaml } from "./schema.ts";
 
 /** The folder in ~/.hive that the expanded factories are in. */
 const EXPANDED = "expanded";
 
 /** What the records go by. It has to change with what hive makes of the same files, or refuses in them, so that no record of an older hive is taken for this one's. */
-const RECORDS = "10";
+const RECORDS = "12";
 
 /** The parameter of a shared worker that the own text of a worker that extends it fills. */
 const OWN_TEXT = "additional_instructions";
 
-/** The one key of `staffing` that hive refuses. Of a blueprint that extends, it reads all else that the spec lets it have: the rest of staffing, workers, gateOverrides and params. */
+/** The key of `staffing` that names the blueprint's own worker. Every other is a stage, and the schema lets no stage have this name. */
 const FOREMAN = "foreman";
 
 /** The files of a factory, by their paths from its folder. */
@@ -79,7 +81,9 @@ type Extended = { from: Import; name: string } | { problem: string } | null;
  * readFactory has read that with no problem. It fetches each import that isn't
  * fetched yet, or with `fetch` false, has that as a problem, and expands each that
  * imports or extends something itself first, in the same way. It throws a
- * FactoryError for `folder` that lists every problem.
+ * FactoryError for `folder` that lists every problem. For one that imports and
+ * extends nothing, it does so only when something is wrong with its automations,
+ * and leaves any other problem to readFactory, or to readRoutine for a routine.
  */
 export function expanded(folder: string, { fetch = true }: { fetch?: boolean } = {}): string {
   return expandedAfter(folder, [], fetch);
@@ -113,7 +117,12 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean): string 
   const extendsBlueprint = blueprint !== null && Object.hasOwn(blueprint, "extends");
   const extendsWorker = ({ settings }: Worker) => Object.hasOwn(mapping(settings) ?? {}, "extends");
   const read = readImports(folder, reader);
-  if (read.imports.length === 0 && read.problems.length === 0 && !extendsBlueprint && !workers.some(extendsWorker)) return folder;
+  // An import's own are let be, since only the blueprint and the workers come from it. An expanded factory has none, and what is in their place there is a prompt.
+  const ofAutomations = chain.length === 0 && !isExpanded(folder) ? automationProblems(folder) : [];
+  if (read.imports.length === 0 && read.problems.length === 0 && !extendsBlueprint && !workers.some(extendsWorker)) {
+    if (ofAutomations.length > 0) throw new FactoryError(folder, [...problemsOf(folder), ...ofAutomations]);
+    return folder;
+  }
 
   const prompts = readPrompts(folder, extendsBlueprint ? {} : (blueprint ?? {}), reader);
   const taken = extendsBlueprint ? follow(blueprint.extends, "blueprint", read) : null;
@@ -133,6 +142,7 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean): string 
     ...read.problems,
     ...loops,
     ...takenTwice(read.imports, workers, extending),
+    ...ofAutomations,
   ];
   if (loops.length > 0) throw new FactoryError(folder, problems); // Before anything more is fetched for a chain that has no end.
 
@@ -183,6 +193,48 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean): string 
   }
 }
 
+/**
+ * What is wrong with the automations of the factory or routine in `folder`: each
+ * that is on, since hive starts nothing from one, and each that hive can't tell
+ * that of. The spec has one on unless its `enabled` is false, and hive checks
+ * nothing else of it. It reads them with no Reader that keeps them, or they would
+ * go into the expanded factory.
+ */
+function automationProblems(folder: string): string[] {
+  const all = path.join(folder, "automations");
+  let names: string[];
+  try {
+    names = readdirSync(all).sort();
+  } catch (error) {
+    return isMissing(all, error) ? [] : [`automations: it can't be read: ${(error as Error).message}`];
+  }
+  return names.flatMap((name) => {
+    const file = `automations/${name}/automation.md`;
+    const bytes = readFile(path.join(folder, file));
+    if (bytes === null) return [];
+    if ("why" in bytes) return [`${file}: it can't be read: ${bytes.why}`];
+    const { data, problems } = parseYaml(splitTop(bytes.toString()).top, file);
+    if (problems.length > 0) return problems;
+    return mapping(data)?.enabled === false ? [] : [`automations/${name}: it has triggers, which hive can't carry out yet`];
+  });
+}
+
+/** Whether `folder` is one that hive expanded a factory into, as a card is saved with and its sub-issues start with. */
+function isExpanded(folder: string): boolean {
+  return path.dirname(path.resolve(folder)) === path.join(homedir(), ".hive", EXPANDED);
+}
+
+/** What readFactory finds wrong with the factory in `folder`. */
+function problemsOf(folder: string): string[] {
+  try {
+    readFactory(folder);
+    return [];
+  } catch (error) {
+    if (error instanceof FactoryError) return error.problems;
+    throw error;
+  }
+}
+
 /** Reads as readFile does, and keeps the bytes of each file in `files`, by its path from `folder`, so that none is read again. */
 function keeping(folder: string, files: Files): Reader {
   return (file) => {
@@ -230,9 +282,9 @@ function inImport(written: string, kind: Kind, { imports, problems }: ReturnType
  * What `written`, the `staffing` of a blueprint that extends, says. `workers` are
  * the factory's own, or null when `workers/` can't be read.
  *
- * - `foreman` always gets a problem, and isn't in `given`.
- * - Any other stage whose worker is blank or no text is passed over, since the
- *   schema's problem says that.
+ * - `foreman`, for the blueprint's own worker, is read as a stage is.
+ * - A stage whose worker is blank or no text is passed over, since the schema's
+ *   problem says that.
  * - Each stage that is left is in `given`, with the plain name of its worker, also
  *   when no such worker is found, so that `workers` can name that one with no
  *   second problem. One that isn't found gets a problem, unless workerNamed gives
@@ -244,10 +296,6 @@ function readStaffing(written: unknown, workers: Worker[] | null, read: ReturnTy
   const given = new Map<string, string>();
   const problems: string[] = [];
   for (const [stage, worker] of Object.entries(mapping(written) ?? {})) {
-    if (stage === FOREMAN) {
-      problems.push(`${SPEC} blueprint: it has staffing.${FOREMAN}, which hive can't read yet`);
-      continue;
-    }
     if (typeof worker !== "string" || worker.trim() === "") continue;
     const named = workerNamed(worker, workers, read);
     given.set(stage, plainName(worker));
@@ -460,20 +508,23 @@ function readPrompts(root: string, blueprint: Record<string, unknown>, reader: R
 }
 
 /**
- * `blueprint`, an import's, with the workers of its stages changed as `given`,
- * from the staffing of the factory that extends it as `name`, says, and a
- * problem for each stage of `given` that it doesn't have. `blueprint` stays as it
+ * `blueprint`, an import's, with the workers of its stages, and for `foreman` its
+ * own, changed as `given`, from the staffing of the factory that extends it as
+ * `name`, says, and a problem for each stage of `given` that it doesn't have. A
+ * stage that `given` doesn't name keeps its worker. `blueprint` stays as it
  * is, and each changed stage is made anew, since two stages of it can share one
  * object, as an alias in its YAML has them do.
  */
 function withStaffing(blueprint: Record<string, unknown>, given: Map<string, string>, name: string): { blueprint: Record<string, unknown>; problems: string[] } {
   const stages = new Map(Object.entries(mapping(blueprint.stages) ?? {}));
   const problems: string[] = [];
+  let own = blueprint.worker;
   for (const [stage, worker] of given) {
-    if (stages.has(stage)) stages.set(stage, { ...mapping(stages.get(stage)), worker });
+    if (stage === FOREMAN) own = worker;
+    else if (stages.has(stage)) stages.set(stage, { ...mapping(stages.get(stage)), worker });
     else problems.push(`${SPEC} blueprint: its staffing names the stage ${stage}, which ${name} doesn't have`);
   }
-  return { blueprint: { ...blueprint, stages: Object.fromEntries(stages) }, problems };
+  return { blueprint: { ...blueprint, worker: own, stages: Object.fromEntries(stages) }, problems };
 }
 
 /**

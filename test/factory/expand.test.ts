@@ -88,8 +88,16 @@ test("a factory can take its blueprint and its workers from two imports", (t) =>
   assert.deepEqual([agents.foreman, agents.reviewer!.prompt], [theirs.agents.foreman, "Another."]);
 });
 
+/** Writes the automation called `name` of a factory or a routine, with `settings` at its top, or none of them when that is null. */
+const automation = (name: string, settings: string | null) => (folder: string) => {
+  mkdirSync(path.join(folder, "automations", name), { recursive: true });
+  writeFileSync(path.join(folder, "automations", name, "automation.md"), `${settings === null ? "" : `---\n${settings}\n---\n`}Look for what broke.\n`);
+};
+const SCHEDULE = "triggers: [{ schedule: 0 3 * * * }]";
+
 /** Each row is something in the shared factory that hive doesn't read. */
 const UNUSED: [what: string, change: (factory: string) => void][] = [
+  ["an automation of the shared factory that is on", automation("nightly", SCHEDULE)],
   ["a link among the shared workers that leads to no worker", (factory) => symlinkSync("../stages", path.join(factory, "workers/notes"))],
   ["an imports of the shared factory with no import file in it", (factory) => void withImports(factory, { "notes.md": "" })],
 ];
@@ -99,6 +107,91 @@ for (const [what, change] of UNUSED) {
     assert.deepEqual(filesIn(expanded(folder)), filesIn(FACTORY));
   });
 }
+
+/** Each row is a factory or a routine that can be used, and how hive reads it. */
+const OWNERS: [what: string, make: (t: TestContext) => string, read: (folder: string) => unknown][] = [
+  ["a factory that imports nothing", copyOfFactory, expanded],
+  ["a factory that imports", (t) => strictOf(t).folder, expanded],
+  ["a routine that imports nothing", (t) => { const folder = path.join(tempFolder(t), "own"); cpSync(DEAD_CODE, folder, { recursive: true }); return folder; }, readOwnRoutine],
+  ["a routine that imports", (t) => sharedRoutine(t).folder, readOwnRoutine],
+];
+
+const NIGHTLY = "automations/nightly/automation.md";
+const isOn = (name: string) => `automations/${name}: it has triggers, which hive can't carry out yet`;
+
+/** Closes `at` in a factory or a routine that has an automation, and gives it back, for the test to open again. */
+const shutting = (at: string) => (folder: string) => {
+  automation("nightly", "enabled: false")(folder);
+  chmodSync(path.join(folder, at), 0o000);
+  return path.join(folder, at);
+};
+
+/** Each row is what a factory or a routine has in its own automations, how it gets that, which gives what it closed, and the start of each problem, with none when it can be used. */
+const AUTOMATIONS: [what: string, make: (folder: string) => string | void, ...starts: string[]][] = [
+  ["an automation with no settings", automation("nightly", null), isOn("nightly")],
+  ["an automation with no enabled", automation("nightly", SCHEDULE), isOn("nightly")],
+  ["an automation with enabled: true", automation("nightly", `enabled: true\n${SCHEDULE}`), isOn("nightly")],
+  ["an automation whose enabled is a text", automation("nightly", `enabled: "false"\n${SCHEDULE}`), isOn("nightly")],
+  ["two automations that are on and one that is off", (folder) => { for (const [name, settings] of [["weekly", SCHEDULE], ["off", "enabled: false"], ["nightly", SCHEDULE]] as const) automation(name, settings)(folder); }, isOn("nightly"), isOn("weekly")],
+  ["an automation with enabled: false", automation("nightly", `enabled: false\n${SCHEDULE}`)],
+  ["an automations with no automation.md", (folder) => { mkdirSync(path.join(folder, "automations/nightly"), { recursive: true }); writeFileSync(path.join(folder, "automations/notes.md"), ""); }],
+  ["an automation whose settings aren't YAML", automation("nightly", "enabled: [false"), `${NIGHTLY}: Flow sequence`],
+  ["an automations that is closed", shutting("automations"), "automations: it can't be read: EACCES"],
+  ["an automations that is a file", (folder) => writeFileSync(path.join(folder, "automations"), ""), "automations: it can't be read: ENOTDIR"],
+  ["an automations that is a link to nothing", (folder) => symlinkSync("nowhere", path.join(folder, "automations")), "automations: it can't be read: ENOENT"],
+  ["an automation.md that is a folder", (folder) => void mkdirSync(path.join(folder, NIGHTLY), { recursive: true }), `${NIGHTLY}: it can't be read: EISDIR`],
+  ["an automation.md that is a link to nothing", (folder) => { mkdirSync(path.join(folder, "automations/nightly"), { recursive: true }); symlinkSync("nowhere", path.join(folder, NIGHTLY)); }, `${NIGHTLY}: it can't be read: ENOENT`],
+  ["an automation whose folder is a link to nothing", (folder) => { mkdirSync(path.join(folder, "automations")); symlinkSync("nowhere", path.join(folder, "automations/nightly")); }, `${NIGHTLY}: it can't be read: ENOENT`],
+  ["an automation.md that is closed", shutting(NIGHTLY), `${NIGHTLY}: it can't be read: EACCES`],
+  ["an automation.md in a folder that is closed", shutting("automations/nightly"), `${NIGHTLY}: it can't be read: EACCES`],
+];
+for (const [what, make, ...starts] of AUTOMATIONS) {
+  for (const [owner, own, read] of OWNERS) {
+    test(`${owner} and has ${what} in its own folder ${starts.length === 0 ? "can" : "can't"} be used`, (t) => {
+      const folder = own(t);
+      const plain = expanded(folder); // So that one that imports has a record of what it expanded to, which must not let it through.
+      const shut = make(folder);
+      try {
+        if (starts.length === 0) {
+          read(folder);
+          assert.equal(expanded(folder), plain, "the same as without them");
+          return;
+        }
+        assert.throws(() => read(folder), (error) => {
+          assert.ok(error instanceof FactoryError, String(error));
+          assert.deepEqual(error.problems.map((problem, index) => problem.slice(0, starts[index]?.length)), starts);
+          return true;
+        });
+      } finally {
+        if (typeof shut === "string") chmodSync(shut, 0o700); // So that it can be cleared away.
+      }
+    });
+  }
+}
+
+for (const file of [NIGHTLY, "automations"]) {
+  test(`an expanded factory with a prompt of its import's in ${file} is read as it is, as when a card's sub-issues start with it`, (t) => {
+    const { folder } = strictOf(t, (factory) => {
+      mkdirSync(path.dirname(path.join(factory, file)), { recursive: true });
+      writeFileSync(path.join(factory, file), "Plan it.\n");
+      swap(factory, "factory.yaml", "prompt: { file: stages/plan.md }", `prompt: { file: ${file} }`);
+    });
+    const plain = expanded(folder);
+    assert.equal(readFactory(plain).steps.plan!.prompt, "Plan it.");
+    assert.equal(expanded(plain), plain);
+  });
+}
+
+test("a factory that imports nothing is told of its automations beside what else is wrong with it", (t) => {
+  const folder = copyOfFactory(t);
+  withKeys("hooks: []")(folder);
+  automation("nightly", SCHEDULE)(folder);
+  assert.throws(() => expanded(folder), (error) => {
+    assert.ok(error instanceof FactoryError, String(error));
+    assert.deepEqual(error.problems, ["factory.yaml: it has hooks, which hive can't run yet", isOn("nightly")]);
+    return true;
+  });
+});
 
 /** Each row is what became of the record of what a factory expanded to. */
 const DAMAGED: [what: string, damage: (record: string) => void][] = [
@@ -320,6 +413,13 @@ for (const [what, written, plain] of STAFFED) {
   });
 }
 
+/** Takes `x-may` out of each stage of a factory but the one called `keep`, or only the blueprint's worker could have a stage whose x-may is edit or change. */
+const withoutMay = (keep?: string) => (factory: string) => {
+  const file = path.join(factory, "factory.yaml");
+  const text = readFileSync(file, "utf8").replace(/^ {4}(\w+):.*\n(?: {6}.*\n)+/gm, (stage, name) => (name === keep ? stage : stage.replace(/^ {6}x-may:.*\n/m, "")));
+  writeFileSync(file, text);
+};
+
 /** Each row is what a factory has beside its `extends`, the blueprint's worker that it then has, the worker of each stage whose worker isn't that one, and what is changed in the import first. */
 const REPLACED: [what: string, changes: object, main: string, others: Record<string, string>, shared?: (factory: string) => void][] = [
   ["the blueprint's own worker", { workers: { foreman: "lead" } }, "lead", { review: "reviewer" }],
@@ -334,6 +434,20 @@ const REPLACED: [what: string, changes: object, main: string, others: Record<str
       const file = path.join(factory, "factory.yaml");
       writeFileSync(file, readFileSync(file, "utf8").replace(/(\n {4}plan:\n[^]*?) {6}x-may: change\n/, "$1")); // Or only the blueprint's worker could have the stage.
     },
+  ],
+  [
+    "the worker that staffing made the blueprint's own",
+    { staffing: { foreman: "reviewer" }, workers: { reviewer: "lead" } },
+    "lead",
+    { research: "foreman", fast: "foreman", plan: "foreman", build: "foreman", qa: "foreman", pr: "foreman" },
+    withoutMay(),
+  ],
+  [
+    "the worker that was the blueprint's own before staffing",
+    { staffing: { foreman: "lead" }, workers: { foreman: "reviewer" } },
+    "lead",
+    { research: "reviewer", fast: "reviewer", plan: "reviewer", build: "reviewer", review: "reviewer", qa: "reviewer", pr: "reviewer" },
+    withoutMay(),
   ],
   ["each of two workers by the other", { workers: { foreman: "reviewer", reviewer: "foreman" } }, "reviewer", { review: "foreman" }],
 ];
@@ -644,10 +758,10 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ],
   ["imports a factory whose blueprint extends what isn't there", { shared: blueprint("more/default"), problems: (sha) => inner(sha, "factory.yaml blueprint: it extends more/default, and there is no imports/more.yaml") }],
   [
-    "imports a factory with staffing.foreman in its blueprint",
+    "imports a factory that names one that is no worker as its blueprint's own, and whose blueprint extends what isn't there",
     {
       shared: blueprint("more/default", ", staffing: { foreman: strict }"),
-      problems: (sha) => inner(sha, "factory.yaml blueprint: it extends more/default, and there is no imports/more.yaml", "factory.yaml blueprint: it has staffing.foreman, which hive can't read yet"),
+      problems: (sha) => inner(sha, "factory.yaml blueprint: it extends more/default, and there is no imports/more.yaml", "factory.yaml blueprint: its staffing gives foreman to strict, and there is no worker strict"),
     },
   ],
   ["imports a factory that extends settings", { shared: swapped("name: Default\n", "name: Default\nextends: more/settings\n"), problems: (sha) => inner(sha, "factory.yaml: it extends shared settings, which hive can't read yet") }],
@@ -730,6 +844,15 @@ const WRONG: [what: string, wrong: Wrong][] = [
       problems: () => ["factory.yaml build: its x-may can only be read for a step of strict, since only foreman, the blueprint's worker, may change files"],
     },
   ],
+  ["names one that is no worker as the blueprint's own", { local: staffing("foreman: strict"), problems: () => ["factory.yaml blueprint: its staffing gives foreman to strict, and there is no worker strict"] }],
+  ["makes a worker that the import doesn't select the blueprint's own", { local: staffing("foreman: base/strict"), problems: () => [`factory.yaml blueprint: its staffing gives foreman to base/strict, and ${BASE} doesn't select the worker strict`] }],
+  [
+    "makes another worker the blueprint's own, and leaves the steps that change files with the one before",
+    {
+      local: staffing("foreman: reviewer"),
+      problems: () => ["research", "fast", "plan", "build", "qa", "pr"].map((stage) => `factory.yaml ${stage}: its x-may can only be read for a step of foreman, since only reviewer, the blueprint's worker, may change files`),
+    },
+  ],
   ["gives a step to a number", { local: staffing("review: 1"), problems: () => ["factory.yaml blueprint.staffing.review: must be string"] }],
   [
     "gives steps to workers that may be in an import file with a problem",
@@ -784,7 +907,6 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ],
   ...["warp/default", "warp/default@1", "team/default"].map((from): [string, Wrong] => [`extends ${from}`, { local: blueprint(from), problems: () => [`factory.yaml blueprint: it extends ${from}, and hive has none of the spec's own parts`] }]),
   ["has a worker that extends one of the spec's own", { local: reviewer("extends: warp/roster/reviewer@1"), problems: () => ["workers/reviewer: it extends warp/roster/reviewer@1, and hive has none of the spec's own parts"] }],
-  ["has staffing.foreman in its blueprint", { local: staffing("foreman: strict"), problems: () => ["factory.yaml blueprint: it has staffing.foreman, which hive can't read yet"] }],
   // What its params can't fill, in a shared factory whose plan declares `how`, whose pr has a prompt in factory.yaml that declares `link`, and whose build declares nothing.
   ...([
     ["name a stage that the import doesn't have", "{ deploy: { how: Ours. } }", ["blueprint: its params names the stage deploy, which base/default doesn't have"]],
@@ -946,6 +1068,7 @@ function chainOf(t: TestContext, change: (factory: string) => void = () => {}, w
 /** Each row is what an imported factory uses to change the one that it extends itself, the workers that the outer factory selects, what then differs from the test factory, and what is changed in the innermost factory first. */
 const CHAINS: [what: string, change: (factory: string) => void, workers: string, differs: (theirs: Factory) => void, innermost?: (factory: string) => void][] = [
   ["blueprint.extends", () => {}, "foreman, reviewer", () => {}],
+  ["blueprint.extends, with an automation that is on in both", automation("nightly", SCHEDULE), "foreman, reviewer", () => {}, automation("nightly", SCHEDULE)],
   ["a worker that extends", reviewer("extends: base/reviewer"), "foreman, reviewer", ({ agents }) => { agents.reviewer!.prompt += "\n\nBe strict."; }, slotted("reviewer")],
   [
     "staffing",
@@ -956,6 +1079,18 @@ const CHAINS: [what: string, change: (factory: string) => void, workers: string,
       theirs.agents.auditor = { name: "auditor", description: "", prompt: "Audit it.", model: "", effort: "", role: "review" };
       theirs.steps.review!.agent = "auditor";
     },
+  ],
+  [
+    "staffing.foreman",
+    (factory) => { writeWorker(factory, "lead", "description: Leads.", "Lead."); staffing("foreman: lead, build: lead")(factory); },
+    "foreman, reviewer, lead",
+    (theirs) => {
+      theirs.agents.lead = { name: "lead", description: "Leads.", prompt: "Lead.", model: "", effort: "", role: "custom" };
+      theirs.mainAgent = "lead";
+      for (const step of Object.values(theirs.steps)) if (step.name !== "build") step.may = "read"; // As a step with no x-may is, unless it is of the blueprint's worker.
+      theirs.steps.build!.agent = "lead";
+    },
+    withoutMay("build"),
   ],
   [
     "workers",
@@ -1180,14 +1315,26 @@ test("hive expand prints the folder, the files and the factory.yaml that a card 
   }
 });
 
-/** Each row is a key that changes who does the steps, the worker that it names, with its settings, the change, and the workers that hive expand then prints for the blueprint and for review. */
-const PRINTED: [key: string, name: string, settings: string, change: (folder: string) => void, main: string, review: string][] = [
-  ["staffing", "strict-reviewer", "extends: base/reviewer", staffing("review: strict-reviewer"), "foreman", "strict-reviewer"],
-  ["workers", "lead", "description: Leads.", replacing("foreman: lead"), "lead", "reviewer"],
+/** Each row is a key that changes who does the steps, the worker that it names, with its settings, the change, the worker that hive expand then prints for the blueprint, that of each stage whose worker isn't that one, and what is changed in the import first. */
+const PRINTED: [key: string, name: string, settings: string, change: (folder: string) => void, main: string, others: Record<string, string>, shared?: (factory: string) => void][] = [
+  ["staffing", "strict-reviewer", "extends: base/reviewer", staffing("review: strict-reviewer"), "foreman", { review: "strict-reviewer" }],
+  [
+    "staffing.foreman",
+    "lead",
+    "description: Leads.",
+    staffing("foreman: lead, build: lead"),
+    "lead",
+    { research: "foreman", fast: "foreman", plan: "foreman", review: "reviewer", qa: "foreman", pr: "foreman" },
+    withoutMay("build"),
+  ],
+  ["workers", "lead", "description: Leads.", replacing("foreman: lead"), "lead", { review: "reviewer" }],
 ];
-for (const [key, name, settings, change, main, review] of PRINTED) {
+for (const [key, name, settings, change, main, others, shared] of PRINTED) {
   test(`hive expand prints the worker that ${key} names in each of its places, and neither extends nor ${key}`, (t) => {
-    const { folder } = strictOf(t, slotted("reviewer"));
+    const { folder } = strictOf(t, (factory) => {
+      slotted("reviewer")(factory);
+      shared?.(factory);
+    });
     writeWorker(folder, name, settings, "Ours.");
     change(folder);
     const { status, stdout, stderr } = hive(folder, "expand", folder);
@@ -1195,7 +1342,7 @@ for (const [key, name, settings, change, main, review] of PRINTED) {
     const printed = stdout.slice(stdout.indexOf("\n\n") + 2);
     const { worker, stages } = parse(printed).blueprint;
     assert.equal(worker, main);
-    for (const [stage, { worker: its }] of Object.entries<{ worker: string }>(stages)) assert.equal(its, stage === "review" ? review : main, stage);
+    for (const [stage, { worker: its }] of Object.entries<{ worker: string }>(stages)) assert.equal(its, others[stage] ?? main, stage);
     assert.doesNotMatch(printed, /\b(extends|staffing|workers):/);
   });
 }
