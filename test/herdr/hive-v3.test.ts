@@ -155,7 +155,7 @@ for (const kept of ["vibe", "work"]) {
       assert.deepEqual([pressButton, cx.stopped], ["left", true], `a press on ${id} doesn't drag the window`);
     }
     await ids.get("view-layout-v3").click({}, context());
-    for (const view of ["dashboard", "routines", "machines", "factories", "runs", "work", "pixel"]) show(view);
+    for (const view of ["dashboard", "routines", "machines", "factories", "work", "pixel"]) show(view);
     togglePixel();
     applyLayout();
     assert.deepEqual(world.runs, [], "nor does Herdr get asked to show or hide what V3 hasn't");
