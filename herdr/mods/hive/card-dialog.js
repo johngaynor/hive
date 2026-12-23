@@ -42,7 +42,7 @@ export class Followed {
   wasRead = false;
   /** The ids of the Herdr spaces that it was read in, and of the one that the dialog opened in. */
   spaces = new Set();
-  /** The labels of the hive spaces that it is or may be of, each with the name of its repo there, or null while that isn't known, as when it was only read as of one repo. */
+  /** The labels of the hive spaces that it is or may be of, each with the names of its repo there, or null while these aren't known, as when hive couldn't follow every link there. */
   names = new Map();
   /** The main folder of its repo, or null when that can't be told. */
   home = null;
@@ -56,11 +56,13 @@ export class Followed {
     if (!at.repo && at.hiveSpace) this.names.set(labelOf(at), null);
   }
 
-  /** Notes the places of what the panel has read `at` a look, where the card's repo has this `name`. */
+  /** Notes the places of what the panel has read `at` a look, where the card's repo has this `name`, or null when it was read as of one repo. */
   note(at, name) {
     this.spaces.add(at.space);
     const labels = at.labels ?? [];
-    for (const label of labels) this.names.set(label, name ?? this.names.get(label) ?? null);
+    // The one repo is only the card's once the card was read there.
+    const namesIn = (label) => (name !== null ? [name] : this.wasRead ? at.namesIn?.[label] : null);
+    for (const label of labels) this.names.set(label, namesIn(label) ?? this.names.get(label) ?? null);
     // Its repo has left the others since.
     if (at.allLabels) for (const label of [...this.names.keys()]) if (!labels.includes(label)) this.names.delete(label);
   }
@@ -94,8 +96,10 @@ export class Followed {
     if (!spaces.has(at.space)) return elsewhere;
     const here = names.has(labelOf(at));
     const listed = at.repos?.find((repo) => repo.folder === home);
-    const name = listed?.name ?? names.get(labelOf(at)) ?? null;
-    const unread = (at.unread ?? []).filter((repo) => (name === null ? here && (!wasRead || at.repo !== home) : repo.name === name));
+    const known = listed ? [listed.name] : (names.get(labelOf(at)) ?? null);
+    // Where the panel has the card's own repo, another link to that one says nothing of the card.
+    const open = wasRead && Boolean(at.repo) && at.repo === home;
+    const unread = (at.unread ?? []).filter((repo) => !open && (known === null ? here : known.includes(repo.name)));
     const whys = unreadRepos({ unread });
     const note = noCardsNote(at);
     if (at.repo && at.repo !== home) return whys.length > 0 ? whys.join("\n") : elsewhere;
@@ -103,7 +107,7 @@ export class Followed {
     const other = at.hiveSpace ? !here : Boolean(at.noGitIn) && at.noGitIn.folder !== folder;
     if (other) return elsewhere;
     // Of a card's own repo, git's reason says it all. Else why there is no repo is said too.
-    const all = name !== null && whys.length > 0 ? whys : [...whys, ...(note === null ? [] : [note])];
+    const all = known !== null && whys.length > 0 ? whys : [...whys, ...(note === null ? [] : [note])];
     if (all.length > 0) return all.join("\n");
     return home === null ? "The card is gone." : elsewhere; // Its repo is no longer in the space.
   }

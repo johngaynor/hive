@@ -265,10 +265,10 @@ export interface Dispatcher {
  * `watches` says whether a watch runs for each repo of a space with several, and as which process, by name, also for one that git can't open or whose cards can't be read. It is null wherever `repos` is.
  * `did` has what the watches of each repo of such a space did, by repo and then the newest first, whether or not one runs now, without those of a repo whose lines can't be read, or that git can't open, which `didUnread` has, each with why. Both are null wherever `repos` is.
  * The label is null when the repo is in no space or in several, so that the panel can't tell which issues are its own. `space` is the first of the folders that is a space's folder, by the name that it has on the disk, as the labels have it, or null when none is. When hive can't tell whether a folder is one, since it can't open ~/.hive, say, that counts as one too, and `spaceUnsure` is true.
- * `labels` has the labels of the spaces that the cards are or may be of, in order: with one repo, of each space that it is in, and of each where hive can't tell, since it can't list its links or follow one of them, and with those of a space with several, of that space. `allLabels` says whether these are all of them. It is false with several repos, as each may be in other spaces too, with none, and while hive can't list its spaces, when only the spaces among the folders are looked at.
+ * `labels` has the labels of the spaces that the cards are or may be of, in order: with one repo, of each space that it is in, and of each where hive can't tell, since it can't list its links or follow one of them, and with those of a space with several, of that space. `allLabels` says whether these are all of them. It is false with several repos, as each may be in other spaces too, with none, and while hive can't list its spaces, when only the spaces among the folders are looked at. `namesIn` has, with one repo, by each of these labels, the names that the repo has in that space, those of the links that lead to it, or null when hive can't tell them all. With several repos each card has its repo's name itself, so it is empty, as with none.
  * `noGitIn` is the worktree that `noRepo` says hive runs no git in, and whether that has no .git at all, as while hive clears it away. It is null when `noRepo` says anything else.
  */
-export function cardsOf(folders: string[]): { repo: string | null; label: string | null; labels: string[]; allLabels: boolean; cards: Card[]; watch: Watch | null; space: string | null; spaceUnsure: boolean; noRepo: string | null; noGitIn: { folder: string; gone: boolean } | null; repos: OtherRepo[] | null; across: Across | null; unread: UnreadRepo[]; watches: RepoWatch[] | null; did: RepoDid[] | null; didUnread: UnreadRepo[] | null } {
+export function cardsOf(folders: string[]): { repo: string | null; label: string | null; labels: string[]; allLabels: boolean; namesIn: Record<string, string[] | null>; cards: Card[]; watch: Watch | null; space: string | null; spaceUnsure: boolean; noRepo: string | null; noGitIn: { folder: string; gone: boolean } | null; repos: OtherRepo[] | null; across: Across | null; unread: UnreadRepo[]; watches: RepoWatch[] | null; did: RepoDid[] | null; didUnread: UnreadRepo[] | null } {
   const own = folders.at(-1) ?? "";
   folders = folders.filter((folder) => folder !== "");
   const spaces = folders.map(oneRepoOf);
@@ -287,7 +287,7 @@ export function cardsOf(folders: string[]): { repo: string | null; label: string
   const found = folders.find((_, i) => spaces[i] !== null) ?? null;
   const spaceUnsure = found !== null && !canTellSpace(found);
   const space = found === null || spaceUnsure ? found : asOnDisk(found);
-  const none = { repo: null, label: null, labels: [], allLabels: false, cards: [], watch: null, space, spaceUnsure, noGitIn: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null };
+  const none = { repo: null, label: null, labels: [], allLabels: false, namesIn: {}, cards: [], watch: null, space, spaceUnsure, noGitIn: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null };
   for (const [i, folder] of folders.entries()) {
     if (isInCheckout(folder)) return { ...cardsIn(folder, folders), space, spaceUnsure, noRepo: null, noGitIn: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null };
     const found = spaces[i] ?? null;
@@ -431,8 +431,8 @@ function cardsIn(checkout: string, folders: string[] = []) {
   const log = stepsLogged(repo);
   const watch = readWatch(repo);
   const cards = worktrees.flatMap((worktree) => look(repo, worktree, log, watch.running) ?? []);
-  const { labels, all } = spaceLabels([repo, ...worktrees.map(({ folder }) => folder), ...others], folders);
-  return { repo, label: unlessGone(() => spaceLabel(checkout)), labels, allLabels: all, cards: cards.sort(byNeed), watch };
+  const { labels, all, names } = spaceLabels([repo, ...worktrees.map(({ folder }) => folder), ...others], folders);
+  return { repo, label: unlessGone(() => spaceLabel(checkout)), labels, allLabels: all, namesIn: names, cards: cards.sort(byNeed), watch };
 }
 
 /** How long the dispatcher has to say which runs go on, in milliseconds, since the cards wait for that too. */

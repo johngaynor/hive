@@ -262,11 +262,15 @@ for (const [what, watchesApi, watchesOwn, words] of WATCHED) {
   });
 }
 
-/** Each row is what is in the folder repos of the space beta, how it comes to that, given that folder and the main folder and a worktree of the repo that the panel is for, whether that repo may be in beta, and what puts right again what would keep the space from being cleared away. */
-const LINKS: [what: string, make: (t: TestContext, repos: string, checkout: string, worktree: string) => void | (() => void), may: boolean][] = [
+/** Each row is what is in the folder repos of the space beta, how it comes to that, given that folder and the main folder and a worktree of the repo that the panel is for, whether that repo is in beta, by its link web, or null when hive can't tell, and what puts right again what would keep the space from being cleared away. */
+const LINKS: [what: string, make: (t: TestContext, repos: string, checkout: string, worktree: string) => void | (() => void), isIn: boolean | null][] = [
   ["a link to another repo", () => {}, false],
   ["a link to the repo's main folder", (_, repos, checkout) => symlinkSync(checkout, path.join(repos, "web")), true],
-  ["only one more link, which leads to itself, and may have been the repo's", (_, repos) => symlinkSync("loop", path.join(repos, "loop")), true],
+  ["only one more link, which leads to itself, and may have been the repo's", (_, repos) => symlinkSync("loop", path.join(repos, "loop")), null],
+  ["a link to the repo's main folder, beside one that leads to itself,", (_, repos, checkout) => {
+    symlinkSync(checkout, path.join(repos, "web"));
+    symlinkSync("loop", path.join(repos, "loop"));
+  }, null],
   ["a link that leads nowhere", (_, repos) => symlinkSync("gone", path.join(repos, "lost")), false],
   ["a link to a worktree of the repo", (_, repos, _checkout, worktree) => symlinkSync(worktree, path.join(repos, "web")), true],
   ["a link to a folder in the repo", (_, repos, checkout) => {
@@ -297,14 +301,20 @@ const LINKS: [what: string, make: (t: TestContext, repos: string, checkout: stri
     symlinkSync(path.join(checkout, "vendored/.git"), path.join(repos, "web"));
   }, false],
   ["a link to the repo's own git folder", (_, repos, checkout) => symlinkSync(path.join(checkout, ".git"), path.join(repos, "web")), true],
-  ["a link to a folder in the repo's own git folder", (_, repos, checkout) => symlinkSync(path.join(checkout, ".git/worktrees"), path.join(repos, "web")), true],
+  ["a link to what the repo's own git folder has of a worktree", (_, repos, checkout, worktree) => symlinkSync(path.join(checkout, ".git/worktrees", path.basename(worktree)), path.join(repos, "web")), true],
+  ["a link to the git folder of another repo that is in the repo's own, as a submodule's is", (_, repos, checkout) => {
+    const lib = path.join(checkout, ".git/modules/lib");
+    mkdirSync(path.dirname(lib));
+    git(checkout, "init", "--quiet", `--separate-git-dir=${lib}`, "lib");
+    symlinkSync(lib, path.join(repos, "web"));
+  }, false],
   ["a link to a folder in the repo that hive may not open", (_, repos, checkout) => {
     const docs = path.join(checkout, "docs");
     mkdirSync(docs);
     symlinkSync(docs, path.join(repos, "web"));
     chmodSync(docs, 0o000);
     return () => chmodSync(docs, 0o755);
-  }, true],
+  }, null],
   ["a link to a folder in the repo that git refuses to open", (t, repos, checkout) => {
     mkdirSync(path.join(checkout, "docs"));
     symlinkSync(path.join(checkout, "docs"), path.join(repos, "web"));
@@ -337,20 +347,20 @@ const LINKS: [what: string, make: (t: TestContext, repos: string, checkout: stri
   ["links that hive may not list", (_, repos) => {
     chmodSync(repos, 0o000);
     return () => chmodSync(repos, 0o755);
-  }, true],
+  }, null],
 ];
-for (const [what, make, may] of LINKS) {
-  test(`with ${what} in another space, the panel ${may ? "has" : "doesn't have"} that space's label among those that the cards of a repo may be of`, (t) => {
+for (const [what, make, isIn] of LINKS) {
+  test(`with ${what} in another space, the panel ${isIn === false ? "doesn't have" : "has"} that space's label among those that the cards of a repo may be of`, (t) => {
     const { checkout } = clonedRepo(t);
     const { folder: worktree } = cardAt(checkout, "A card", []);
     const own = ownSpaceFolder(checkout);
     const beta = inSpace(t, clonedRepo(t, { space: false }).checkout, { name: "beta" });
     const restore = make(t, path.join(beta, "repos"), checkout, worktree);
     try {
-      const labels = [`Space/${path.basename(own)}`, ...(may ? ["Space/beta"] : [])].sort();
+      const namesIn = { [`Space/${path.basename(own)}`]: readdirSync(path.join(own, "repos")), ...(isIn === false ? {} : { "Space/beta": isIn ? ["web"] : null }) };
       for (const folders of [[checkout], [worktree], [checkout, beta, ""], [own]]) {
         const read = cardsOf(folders);
-        assert.deepEqual([read.repo, read.labels, read.allLabels], [checkout, labels, true], folders.join(" and "));
+        assert.deepEqual([read.repo, read.labels, read.allLabels, read.namesIn], [checkout, Object.keys(namesIn).sort(), true, namesIn], folders.join(" and "));
       }
     } finally {
       restore?.();
@@ -413,8 +423,15 @@ test("in the folder of a space with several repos, the panel has the label of th
   const { checkout } = clonedRepo(t);
   const acme = inSpace(t, checkout);
   linkSecondRepo(t, acme, checkout);
-  const { labels, allLabels } = cardsOf([acme]);
-  assert.deepEqual([labels, allLabels], [["Space/acme"], false]);
+  const { labels, allLabels, namesIn } = cardsOf([acme]);
+  assert.deepEqual([labels, allLabels, namesIn], [["Space/acme"], false, {}], "and each card has its repo's name itself");
+});
+
+test("in a repo that a space links to twice, the panel has the names of both links", (t) => {
+  const { checkout } = clonedRepo(t, { space: false });
+  const acme = inSpace(t, checkout);
+  symlinkSync(checkout, path.join(acme, "repos/api"));
+  assert.deepEqual(cardsOf([checkout]).namesIn, { "Space/acme": ["api", path.basename(path.dirname(checkout))] });
 });
 
 test("when hive can't open the folder of its spaces, the panel says why, and that the folder that decides may be no space's", (t) => {

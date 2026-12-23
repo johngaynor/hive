@@ -478,20 +478,21 @@ export function spaceLabel(checkout: string): string {
  * The labels of all the spaces that a repo is in, or may be in, in order. `checkouts` are its main folder and all
  * of its worktrees that git lists. A link to any of them, or to a folder in one, leads to the repo, and a space may have it when hive can't
  * list the space's links or follow one of them. When hive can't list the spaces themselves, `all` is false, and the
- * labels are only of those whose folder is among `folders`.
+ * labels are only of those whose folder is among `folders`. `names` has, by label, the names of the links in that space
+ * that lead to the repo, or null when hive can't tell them all.
  */
-export function spaceLabels(checkouts: string[], folders: string[]): { labels: string[]; all: boolean } {
+export function spaceLabels(checkouts: string[], folders: string[]): { labels: string[]; all: boolean; names: Record<string, string[] | null> } {
   const own = checkouts.flatMap((checkout) => orUnread(() => ifThere(() => realpathSync.native(checkout)), null) ?? []);
   const isOwn = (at: string) => own.includes(at) || (own.some((root) => at.startsWith(`${root}/`)) && ownsFolder(own, at));
-  const mayHave = (space: string) => orUnread(() => linkNames(space).some((link) => orUnread(() => {
+  const namesIn = (space: string) => orUnread(() => linkNames(space).filter((link) => {
     const at = ifThere(() => realpathSync.native(path.join(space, "repos", link)));
     return at !== null && isOwn(at);
-  }, true)), true);
+  }), null);
   const all = path.join(homedir(), ".hive/spaces");
-  const names = orUnread(() => (ifThere(() => readdirSync(all)) ?? []).filter((name) => !name.startsWith(".")), null);
-  const spaces = names?.map((name) => path.join(all, name)) ?? folders.flatMap((folder) => orUnread(() => spaceAt(folder), null) ?? []);
-  const labels = spaces.filter(mayHave).map((space) => `Space/${path.basename(asOnDisk(space))}`);
-  return { labels: [...new Set(labels)].sort(), all: names !== null };
+  const listed = orUnread(() => (ifThere(() => readdirSync(all)) ?? []).filter((name) => !name.startsWith(".")), null);
+  const spaces = listed?.map((name) => path.join(all, name)) ?? folders.flatMap((folder) => orUnread(() => spaceAt(folder), null) ?? []);
+  const names = Object.fromEntries(spaces.map((space) => [`Space/${path.basename(asOnDisk(space))}`, namesIn(space)] as const).filter(([, links]) => links === null || links.length > 0));
+  return { labels: Object.keys(names).sort(), all: listed !== null, names };
 }
 
 /** The folder `space` of a space, by the name that it has on the disk, since a Mac finds it by a name in other capitals too. It is as given when that can't be told. */
