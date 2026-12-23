@@ -38,6 +38,14 @@ Under the filters are two sections, **Yours**, with your Mac first, and **Rented
 - **Up,** for how long a rented machine has been up, such as `38m` or `1h 12m`. It is a dash for yours, and for a rented one that isn't connected.
 - **Per hour,** the price of a rented machine, such as `$0.17`, and a dash for yours.
 
+Click a row to pick its machine. The row is then marked, and the pane at the right of the filters and the list has the machine's icon, name and state, over these lines:
+
+- **Running,** only while it runs tests: the card and its step, and how many of the tests have ended, such as `41 of 96 tests`. While no one knows how many there are, it has those that have ended, such as `87 tests so far`, or only the card before the first has.
+- **Kind,** `rented` or `yours`.
+- **Up,** only for a rented one: for how long it has been up, what it has cost in that time, and its price, such as `52m · $0.15 so far at $0.17 an hour`. One that isn't connected has only its price, such as `$0.17 an hour`.
+
+Point at a line that is cut short for the whole of it. A filter that leaves your picked machine out of the list doesn't change the pane, which goes on showing it. With no machine picked, or once the picked one is no longer listed, the pane says `Pick a machine.` Your pick lasts while Herdr runs, so a machine that comes back is picked again.
+
 **A click on Give back returns a machine that `hive rent` lists to AWS,** as [`hive rent down`](rented-machines.md#rent-and-give-back-with-hive) does. The machine gets no new runs, and one that began just before the click ends first. The machine leaves the list once the dispatcher no longer has it.
 
 - **While it is on its way, the button says `Giving back…`** and can't be clicked, also when the machine shows as `Off` meanwhile, and after a visit to Vibe. One that is `Off` isn't under the filter **Idle**, so pick **All** or **Rented** to see it.
