@@ -2423,6 +2423,7 @@ function gitReadsOf(command: string, place: Place, cwd: string, moved: boolean, 
 /** The names of the variables that have git take its settings, or what it works on, from elsewhere, with the `=` that sets one. */
 const STEERING = "(HOME|XDG_CONFIG_HOME|GIT_\\w*)\\+?=";
 const STEERS = new RegExp(`^${STEERING}`);
+const STEERS_PART = /^(HOME|XDG_CONFIG_HOME|GIT_\w*)\[/; // zsh sets a part of its value so, as in `HOME[1,-1]=x`.
 const NAMES_STEERING = new RegExp(`(^|\\W)${STEERING}`);
 
 /** The letters after a backslash that stand for a character in `$'…'`. */
@@ -2469,18 +2470,29 @@ function hasNul(token: Token): boolean {
 /** Whether a command could set such a variable at all. One without any of the names in it, whatever quotes cut them up, and without an escape for a character, sets none, so that nothing more is read for it. */
 const mentionsSteering = (command: string) => /HOME|GIT_/.test(bare(command).replaceAll("\n", "")) || (/\$[\\'"]*'/.test(command) && /\\[xuU0-7c]/.test(command));
 
-/** What comes before the command of a part: where the command starts, where the `time`, `command` and the like start that are right before it, where the variables before it are that steer git, and whether the part starts a function by `function`. */
+/** Where the words go on after one that sets an element of a list, as `a[1]=1`, or null when the word at `at` doesn't. Its subscript can have spaces in it, as `a[1 + 2]=1`, and a bracket in it ends the word here, as in `a[(1)]=1`, so that only its end is seen. */
+function afterElement(words: Word[], at: number): number | null {
+  const { raw } = unbraced(words[at]!);
+  if (/^[^\s=]*\]\+?=/.test(raw) || /^[A-Za-z_]\w*\[[^]*\]\+?=/.test(raw)) return at + 1;
+  if (!/^[A-Za-z_]\w*\[/.test(raw)) return null;
+  const end = words.findIndex((word, i) => i > at && /\]\+?=/.test(word.raw));
+  return end < 0 ? null : end + 1;
+}
+
+/** What comes before the command of a part: where the command starts, where the `time`, `command` and the like start that are right before it, where the variables before it are that steer git, where the elements of a list are that are set before it, and whether the part starts a function by `function`. */
 interface Lead {
   at: number;
   from: number;
   steering: number[];
+  elements: number[];
   defines: boolean;
 }
 
-/** The Lead of a part. The command starts where commandAt has it, but also after `time`, `coproc` and `function f`, and after `builtin`, `command` and zsh's modifiers, each with its options. The value of an option isn't passed over, as in `time -o f git log`, so what these run is also judged from where they start. After `command -v`, no command follows. A word after the command, as in `grep HOME= x`, is only its argument. */
+/** The Lead of a part. The command starts where commandAt has it, but also after an element of a list, after `time`, `coproc` and `function f`, and after `builtin`, `command` and zsh's modifiers, each with its options. The value of an option isn't passed over, as in `time -o f git log`, so what these run is also judged from where they start. After `command -v`, no command follows. A word after the command, as in `grep HOME= x`, is only its argument. */
 function leadOf(words: Word[]): Lead {
   const opens = (word: Word | undefined) => word !== undefined && (RESERVED.has(word.raw) || word.raw.startsWith("{"));
   const set: number[] = [];
+  const elements: number[] = [];
   let defines = false;
   let from: number | undefined;
   let at = commandAt(words, set);
@@ -2501,10 +2513,16 @@ function leadOf(words: Word[]): Lead {
       while (next < words.length && /^-./.test(words[next]!.text)) next++;
       if (text === "command" && words.slice(at + 1, next).some((word) => /^-\w*[vV]/.test(word.text))) break;
       at = next;
-    } else break;
+    } else {
+      const next = afterElement(words, at);
+      if (next === null) break;
+      elements.push(at);
+      at = next;
+    }
     at = commandAt(words, set, at);
   }
-  return { at, from: from ?? at, steering: set.filter((one) => STEERS.test(unbraced(words[one]!).text)), defines };
+  const steering = [...set.filter((one) => STEERS.test(unbraced(words[one]!).text)), ...elements.filter((one) => STEERS_PART.test(unbraced(words[one]!).raw))].sort((a, b) => a - b);
+  return { at, from: from ?? at, steering, elements, defines };
 }
 
 /** Where the words and the brackets of a command stand: the words of a list, as in `x=(…)` or zsh's `for x (…)`, those of a pattern of `case`, those where a command can start, and the brackets of neither a list nor a pattern. With `sure` off, that can't be told, and the others are empty. */
@@ -2669,7 +2687,7 @@ function setAmong(run: Word[]): Word[] | null {
 /** The builtins after which a shell can keep a variable that was set before them, as in `HOME=x export HOME`: those that POSIX calls special, which `sh` keeps it after, and those that give a variable to the commands after them. */
 const KEEPS = new Set([":", ".", "source", "eval", "exec", "export", "readonly", "declare", "typeset", "local", "set", "unset", "shift", "times", "trap", "break", "continue", "return"]);
 
-/** The file with a `$_` for each `${…}` in it, or a backtick for one that has a `/` in it, and so could be a folder and a name, as `${X:-/dev/stdin}`. */
+/** The file with a `$` and a NUL for each `${…}` in it, so that the text after it isn't taken for more of its name, or a backtick for one that has a `/` in it, and so could be a folder and a name, as `${X:-/dev/stdin}`. */
 function withoutDefaults(file: string): string {
   let out = "";
   let open = 0;
@@ -2684,7 +2702,7 @@ function withoutDefaults(file: string): string {
       } else out += char;
     } else if (char === "{") open++;
     else if (char === "/") folders = true;
-    else if (char === "}" && --open === 0) out += folders ? "`" : "$_";
+    else if (char === "}" && --open === 0) out += folders ? "`" : "$\0";
   }
   return open > 0 ? `${out}\`` : out;
 }
@@ -2708,20 +2726,28 @@ function splitsFolders(text: string): boolean {
  * these can hold others, as in `[[:digit:]]`. A file in a folder that can't be
  * `/dev` or `/dev/fd`, as `steps/1`, is none. A `..` after a variable can lead
  * out of a folder in its value, as in `/$X/../stdout`, so then any folder could be
- * one of these. A link to one isn't known, as `l/0` after `ln -s /dev/fd l`, or
- * `l/stdout` after `ln -s /dev l`.
+ * one of these. A variable in the name itself can have folders in its value too:
+ * right below the root, as in `/$X`, any, and elsewhere only one with a `..`, so
+ * that `notes/$X` counts only when the command has a `..` somewhere. A link to one
+ * isn't known, as `l/0` after `ln -s /dev/fd l`, or `l/stdout` after `ln -s /dev l`.
  */
 function couldBeDescriptor(file: string): boolean {
+  budget -= file.length;
   const plain = withoutDefaults(file);
   if (splitsFolders(plain)) return true;
   const [end = "", above] = path.posix.normalize(plain).split("/").reverse();
-  const globbed = (part: string) => part.replace(/[[{].*[\]}]|<\d*-\d*>/gs, "*").replace(/\*+/g, "*");
+  const globbed = (part: string) => {
+    const from = part.search(/[[{]/);
+    const to = Math.max(part.lastIndexOf("]"), part.lastIndexOf("}"));
+    return (from >= 0 && to > from ? `${part.slice(0, from)}*${part.slice(to + 1)}` : part).replace(/<\d*-\d*>/g, "*").replace(/\*+/g, "*");
+  };
   const folder = above === undefined ? undefined : globbed(above);
-  const hasFolders = end.includes("`"); // Then its name starts anywhere after that.
-  const last = globbed(end);
+  const hasFolders = end.includes("`") || (end.includes("$") && (folder === "" || (folder !== undefined && climbs))); // Then its name starts anywhere after that.
+  const last = globbed(hasFolders ? end.replace(/\$(\0|\w*)/g, "`") : end);
   const name = hasFolders ? `*${last.slice(Math.max(last.lastIndexOf("`"), last.lastIndexOf("*")) + 1)}` : last;
   if (`${folder}${name}`.replace(/[^*?]/g, "").length > 8) return true; // It would take long to tell.
-  const anywhere = hasFolders || /[$`].*\/\.\.(\/|$)/s.test(plain);
+  const mark = plain.search(/[$`]/);
+  const anywhere = hasFolders || (mark >= 0 && /\/\.\.(\/|$)/.test(plain.slice(mark)));
   const isIn = (one: string) => anywhere || folder === undefined || folder === ".." || folder.startsWith("~") || couldBe(folder, [one]);
   return (couldBe(name, ["stdin", "stdout", "stderr"]) && isIn("dev")) || (/^[\d*?]+$|[$`]/.test(name) && isIn("fd"));
 }
@@ -2940,19 +2966,32 @@ const ONLY_TEXT_OF: Record<string, Set<string>> = {
 };
 
 /** An expansion that can run what is in a variable: any but that of a plain name, a default for it, or a part of it, as in `${1@P}`, zsh's `${(e)1}`, a sum or a subscript. So can a `((…))`. */
-const RUNS_VALUE = /\$\{(?!#?(?:\w+|[@*#?$!-])(?:\[(?:[@*]|\d+)\])?(?:\}|:?[-+=?]|[%#/,^]|::?\d+(?::\d+)?\}))|\$(?:\w+|[@*#?$!-])(?:\[(?:[@*]|\d+)\])*\[(?!(?:[@*]|\d+)\])|\$[=~^]|\(\(/;
+const RUNS_VALUE = /\$\{(?!#?(?:\w+|[@*#?$!-])(?:\[(?:[@*]|\d+)\])?(?:\}|:?[-+=?]|[%#/,^]|::?\d+(?::\d+)?\}))|\$[#+]*(?:\w+|[@*#?$!-])(?:\[(?:[@*]|\d+)\])*\[(?!(?:[@*]|\d+)\])|\$[=~^]|\(\(/;
 
 /** The name of a variable with a subscript that isn't a plain number, which the shell works out as a sum. */
 const SUBSCRIPT = /^\w+\[(?!(?:[@*]|\d+)\])/;
 
-/** The builtins that take the names of variables, which can have a subscript. `printf` does by its `-v`. */
+/** The builtins that take the names of variables, which can have a subscript. `printf` and zsh's `print` do by their `-v`. */
 const NAMES_VARIABLES = new Set([...ONLY_SETS, "unset", "read", "mapfile", "readarray", "getopts", "wait"]);
 
 /** A variable whose value a shell or another program runs or expands again, with the `=` that sets it. */
-const VALUE_IS_RUN = /^(PS\d|PROMPT\w*|BASH_ENV|ENV|SHELL|\w*(PAGER|EDITOR|VISUAL|BROWSER|COMMAND|_RSH)|LESS\w*|EXINIT|VIMINIT|GIT_\w*)\+?=/;
+const VALUE_IS_RUN = /^(PS\d|PROMPT\w*|BASH_ENV|ENV|SHELL|\w*(PAGER|EDITOR|VISUAL|BROWSER|COMMAND|_RSH)|LESS(OPEN|CLOSE|EDIT)?|EXINIT|VIMINIT|GIT_\w*)\+?=/;
 
-/** A sum in a test: an option that compares numbers, or `-v`, which reads a subscript. */
-const SUMS = /^-(eq|ne|lt|le|gt|ge|v)$/;
+/** The builtins that take a number, which zsh works out as a sum. */
+const TAKES_NUMBER = new Set(["exit", "logout", "bye", "return", "shift", "break", "continue"]);
+
+/** A format of `printf` or `print -f` that takes a number, which zsh works out as a sum. */
+const FORMATS_NUMBER = /%[^a-zA-Z%*]*[diouxXeEfFgGaA*]/;
+
+/** What a test has between two words, and those of them that compare numbers. */
+const BETWEEN = /^([=!]=|=~|[=<>]|-(nt|ot|ef|eq|ne|lt|le|gt|ge))$/;
+const COMPARES = /^-(eq|ne|lt|le|gt|ge)$/;
+
+/** An option of a test whose word can have a sum in it: `-v`, which reads a subscript, and `-t`, whose number zsh works out. */
+const READS_SUM = /^-[vt]$/;
+
+/** Whether the word is surely a number. */
+const isNumber = (word: Word | undefined) => word !== undefined && /^(-?\d+|\$[?#$!])$/.test(word.text);
 
 /** Whether a text, as it is written, has a variable or a substitution in it that the shell puts text in the place of. What is in single quotes stays as it is, and `$?`, `$#`, `$$` and `$!` are only numbers. */
 const isMade = (raw: string) => /[$`]/.test(raw.replace(/\\[\s\S]|'[^']*'|"(?:[^"\\]|\\[\s\S])*"/g, (all) => (all[0] === '"' ? all : "")).replace(/\$[?#$!](?!\w)/g, ""));
@@ -2960,32 +2999,118 @@ const isMade = (raw: string) => /[$`]/.test(raw.replace(/\\[\s\S]|'[^']*'|"(?:[^
 /** Whether the word gives a variable a value that the shell makes no more words of, and that nothing runs. After `export` and the like, quotes can stand around all of it, as in `export "X=$1"`. */
 const isValue = (word: Word) => SETS.test(word.text) && !word.splits && !VALUE_IS_RUN.test(word.text);
 
-/** The command that `judge()` is given, which it sets, as each shell could read it again. */
-let whole: string[] = [];
+/** The command that `judge()` is given, which it sets, and whether it has a `..` anywhere, which a variable could hold. */
+let whole = "";
+let climbs = false;
 
-/** What `isRenamed` said of each name. */
-const renamedSaid = new Map<string, boolean>();
-
-/** Whether the command that `judge()` is given has the name mean something else than the program or builtin that it is of, anywhere in it: by an `alias`, a `hash` or a function, which a shell in it can get too. When a name there is made up, as in `alias {echo,ls}=eval`, it could be any. */
-function isRenamed(name: string): boolean {
-  let said = renamedSaid.get(name);
-  if (said === undefined) {
-    const one = name.replace(/\W/g, "\\$&");
-    const [aliased, defined, any] = [new RegExp(`(^|[^\\w.-])${one}\\]?=`), new RegExp(`(^|[^\\w.-])${one}\\s*\\(\\s*\\)|\\bfunction\\s[^;{(]{0,200}(?<![\\w.-])${one}(?![\\w.-])`), /\b(alias|hash)\s[^=;\n]{0,200}[$`{*?[]/];
-    said = whole.some((text) => (/\b(\w*alias(es)?|hash|functions|commands)\b/.test(text) && aliased.test(text)) || defined.test(text) || any.test(text));
-    renamedSaid.set(name, said);
-  }
-  return said;
+/** The names that a command has mean something else than the program or builtin that they are of, by an `alias`, a `hash` or a function, which a shell in it can get too. With `any`, it could be any name, and with `reads`, the shell reads commands from elsewhere, so that a text for another command can be one of its own. `seen` are the texts that were read for it. */
+interface Renames {
+  names: Set<string>;
+  any: boolean;
+  reads: boolean;
+  seen: Set<string>;
 }
 
-/** Whether the program, with the words after it, only passes on or prints what a variable among them has, and neither runs it, sets a variable that it names, nor works out a sum with it. A program that isn't known here doesn't count as one. What a script of node's does with it isn't known either, but the guard reads no script. */
-function passesOn(name: string, rest: Word[]): boolean {
+/** The Renames of the command that `judge()` is given, once `isRenamed` needs them. */
+let renames: Renames | null = null;
+
+/** The lists of the shell that hold what names mean, as zsh's `aliases[echo]=eval`. */
+const HOLDS_NAMES = /^(\w*aliases|functions|commands|BASH_ALIASES|BASH_CMDS)(\[|\+?=)/;
+
+/** Whether the command that `judge()` is given has the name mean something else, anywhere in it. */
+function isRenamed(name: string): boolean {
+  if (renames === null) {
+    renames = { names: new Set(), any: false, reads: false, seen: new Set() };
+    renamesIn(whole, renames);
+  }
+  if (renames.any || renames.names.has(name)) return true;
+  if (!renames.reads) return false;
+  budget -= whole.length;
+  const one = name.replace(/\W/g, "\\$&");
+  const [aliased, defined, any] = [new RegExp(`(^|[^\\w.-])${one}\\]?=`), new RegExp(`(^|[^\\w.-])${one}\\s*\\(\\s*\\)|\\bfunction\\s[^;{(]{0,200}(?<![\\w.-])${one}(?![\\w.-])`), /\b(alias|hash)\s[^=;\n]{0,200}[$`{*?[]/];
+  return readAgain(whole).some((text) => (/\b(\w*alias(es)?|hash|functions|commands)\b/.test(text) && aliased.test(text)) || defined.test(text) || any.test(text));
+}
+
+/** Adds the names that a text gives another meaning where one of its commands stands, and so not those in a message. In one that can't be read, any could be. */
+function renamesIn(text: string, to: Renames): void {
+  if (to.any || to.seen.has(text)) return;
+  to.seen.add(text);
+  budget -= text.length * shellsFor(text).length;
+  if (budget < 0) {
+    to.any = true;
+    return;
+  }
+  let readings: (Token[] | null)[] = [null];
+  try {
+    readings = readingsOf(text);
+  } catch (error) {
+    if (!(error instanceof BrokenLine)) throw error;
+  }
+  const addName = ({ raw, text: name }: Pick<Word, "raw" | "text">) => {
+    if (/[$`{*?[~]/.test(raw)) to.any = true; // It is made up.
+    else to.names.add(name);
+  };
+  for (const tokens of readings) {
+    if (tokens === null || tokens.some(hasNul)) to.any ||= /alias|hash|functions|commands|BASH_CMDS|\bfunction\b|\(\s*\)/.test(bare(withAnsi(text, true)));
+    if (tokens === null) continue;
+    for (const [at, token] of tokens.entries()) {
+      if (!isOp(token, "(")) continue;
+      const before = tokens[at - 1];
+      if (isWord(before, HOLDS_NAMES)) {
+        for (let i = at + 1; tokens[i]?.kind === "word"; i++) addName({ raw: (tokens[i] as Word).raw.replace(/^\[|\]\+?=.*$/gs, ""), text: decoded(tokens[i] as Word, true).text.replace(/^\[|\]\+?=.*$/gs, "") });
+      } else if (isOp(tokens[at + 1], ")") && !(before?.kind === "word" && before.raw.endsWith("="))) {
+        for (let i = at - 1; tokens[i]?.kind === "word" && (tokens[i] as Word).raw !== "{"; i--) addName(unbraced(tokens[i] as Word)); // zsh gives a function more than one name.
+      }
+    }
+    for (const part of commandsIn(tokens)) {
+      const words = wordsOf(part).map((word) => decoded(word, true));
+      const { at, from } = leadOf(words);
+      for (let i = 0; i < at; i++) {
+        if (unbraced(words[i]!).raw !== "function") continue;
+        for (i++; i < at && !RESERVED.has(words[i]!.raw) && !words[i]!.raw.startsWith("{"); i++) addName(words[i]!);
+      }
+      for (const inner of innerOf(part)) renamesIn(inner, to);
+      if (!["git", "gh"].includes(words[at]?.text ?? "")) for (const given of textsOf(part)) renamesIn(given, to);
+      const name = at < words.length ? nameOf(unbraced(words[at]!)) : "";
+      const rest = words.slice(at + 1);
+      for (const [i, word] of words.entries()) {
+        const own = unbraced(word);
+        if (own.text.startsWith("BASH_FUNC_")) to.any = true; // bash takes a function from such a variable.
+        const held = i <= at || ONLY_SETS.has(name) ? HOLDS_NAMES.exec(own.text) : null;
+        if (held === null) continue;
+        const value = own.text.slice(held[0].length);
+        if (held[2] !== "[") to.any ||= value.startsWith("("); // As a list in quotes.
+        else if (value.includes("]")) addName({ raw: value.slice(0, value.indexOf("]")), text: value.slice(0, value.indexOf("]")) });
+        else to.any = true;
+      }
+      if (name === "alias" || name === "hash") {
+        for (const word of rest) {
+          const [key = ""] = word.text.split("=", 1);
+          if (/^[-+]/.test(word.text)) to.any ||= isMade(word.raw) || (name === "alias" && /[gs]/.test(key)); // An alias that can stand among the words, too.
+          else if (word.text.includes("=")) addName({ raw: key, text: key });
+          else if (isMade(word.raw)) to.any = true;
+          else if (name === "hash" && rest.some(({ text: option }) => /^-\w*p/.test(option))) addName(word);
+        }
+      } else if (name === "functions") for (const word of rest) addName(word); // zsh's `-c` copies one.
+      if (at === words.length) continue;
+      const run = withSplit([unbraced(words[from]!), ...words.slice(from + 1)]);
+      to.reads ||= name === "." || name === "source" || readerOfStdin(run) !== null || (name === "eval" && rest.some((word) => isMade(word.raw)));
+      const texts = [...givenIn(run).map((given) => given.text), ...attachedIn(run)];
+      if (KEEPS_TEXT.has(name)) texts.push(...rest.map((word) => (name === "alias" ? word.text.replace(/^[^=\s]*=/, "") : word.text)));
+      if (programsIn(run, (one) => ["script", "watch", "parallel", "osascript"].includes(one)).length > 0) texts.push(...rest.map((word) => word.text).filter((one) => /\s/.test(one)));
+      for (const given of texts) renamesIn(given, to);
+    }
+  }
+}
+
+/** Whether the program, with the words after it, only passes on or prints what a variable among them has, and neither runs it, sets a variable that it names, nor works out a sum with it. A program that isn't known here doesn't count as one. What a script of node's does with it isn't known either, but the guard reads no script. `lists` are the lists of the shell that the text sets. */
+function passesOn(name: string, rest: Word[], lists: Set<string>): boolean {
   const first = rest[0];
   if (ONLY_TEXT.has(name)) return true;
   if (Object.hasOwn(ONLY_TEXT_OF, name)) return first !== undefined && ONLY_TEXT_OF[name]!.has(first.text);
-  if (ONLY_SETS.has(name)) return rest.every((word) => !isMade(word.raw) || isValue(word));
+  if (ONLY_SETS.has(name)) return rest.every((word) => !isMade(word.raw) || (isValue(word) && !(name !== "export" && couldBeList(word.text, lists))));
   if (name === "printf") return first !== undefined && !isMade(first.raw) && !/^-|%(?![sqb%])/.test(first.text); // zsh works out a sum for a `%d`.
-  if (name === "[" || name === "test") return plainTests(rest);
+  if (name === "[" || name === "test") return !rest.some((word) => word.splits && isMade(word.raw)) && readTests(rest, true).plain;
   return name === "node" && first !== undefined && !first.expands && !first.text.startsWith("-"); // Not `node -e "$1"`.
 }
 
@@ -2999,63 +3124,173 @@ function usesWords(command: string): boolean {
   } catch (error) {
     if (!(error instanceof BrokenLine)) throw error;
   }
-  return readings.some((tokens) => tokens === null || testsSum(tokens) || commandsIn(tokens).some((part) => innerOf(part).some(usesWords) || partUses(part)));
+  return readings.some((tokens) => {
+    if (tokens === null || keysSum(tokens)) return true;
+    const lists = listsIn(tokens);
+    const { sum, within } = testsIn(tokens);
+    return sum || commandsIn(tokens).some((part) => innerOf(part).some(usesWords) || partUses(part, lists, within));
+  });
 }
 
-/** Whether these words of one test compare numbers, or look a variable up by `-v`, with something that isn't surely a number, whose value the shell could work out as a sum. */
-const sums = (test: Word[]) => test.some(({ text }) => SUMS.test(text)) && test.some(({ text }) => !/^(-?\d+|\$[?#$!]|-\w+|[!()\]])$/.test(text));
+/** The names that a text gives a value by a builtin that reads one or by a loop, as `read y` does, in the text that `usesWords` reads or one around it. */
+const taken = new Set<string>();
 
-/** Whether a `[[ … ]]` among the tokens does so, in any of the tests that an operator or a bracket cuts it into, as `x -eq 1` in `[[ -n a && ( x -eq 1 ) ]]`. */
-function testsSum(tokens: Token[]): boolean {
+/** Those of the words of a `read` that `-p` has as its prompt. zsh's takes none, so there these are names. */
+const promptsOf = (rest: Word[]) => rest.filter(({ text }, i) => /^-\w*p$/.test(rest[i - 1]?.text ?? "") || /^-p./.test(text));
+
+/** The names of the lists that the commands among the tokens set, as by `x=(…)`, `x[1]=a` or `declare -a x`. What else they give a value goes into `taken`. */
+function listsIn(tokens: Token[]): Set<string> {
+  const lists = new Set<string>();
+  const add = (to: Set<string>, text: string) => {
+    for (const name of text.match(/[A-Za-z_]\w*/g) ?? []) to.add(name);
+  };
+  for (const [at, token] of tokens.entries()) if (isWord(token, /^\w+\+?=$/) && isOp(tokens[at + 1], "(")) add(lists, (token as Word).raw);
+  for (const part of commandsIn(tokens)) {
+    const words = wordsOf(part).map((word) => decoded(word, true));
+    const { at, elements } = leadOf(words);
+    for (const one of elements) add(lists, unbraced(words[one]!).raw.split("[", 1)[0]!);
+    for (let i = 0; i < at; i++) if (["for", "foreach", "select"].includes(unbraced(words[i]!).raw)) for (i++; i < at && !["in", "do", "{"].includes(words[i]!.raw); i++) add(taken, words[i]!.text);
+    const name = at < words.length ? nameOf(unbraced(words[at]!)) : "";
+    const rest = words.slice(at + 1);
+    if (["mapfile", "readarray"].includes(name) || ((ONLY_SETS.has(name) || name === "read") && rest.some(({ text }) => /^-\w*[aA]/.test(text)))) for (const { text } of rest) add(lists, text.split("=", 1)[0]!);
+    if (!["read", "getopts", "mapfile", "readarray", "printf", "print", "set"].includes(name)) continue;
+    const prompts = new Set(name === "read" ? promptsOf(rest) : []);
+    for (const word of rest) if (!prompts.has(word)) add(taken, word.text);
+  }
+  return lists;
+}
+
+/** Whether a word of `declare` and the like, as `x=…`, could set a list, whose value the shell reads again, as in `declare "x=($1)"`. */
+function couldBeList(text: string, lists: Set<string>): boolean {
+  const at = text.indexOf("=");
+  return text[at + 1] === "(" || lists.has(text.slice(0, at).replace(/\+$/, ""));
+}
+
+/** Whether a text that could be a sum has a variable in it, or the name of one that the command gives a value anywhere. */
+function couldSum(text: string): boolean {
+  if (/[$`]/.test(text)) return true;
+  const names = new Set(text.match(/[A-Za-z_]\w*/g) ?? []);
+  budget -= names.size * whole.length;
+  if (budget < 0) return true;
+  const all = bare(whole);
+  return [...names].some((name) => taken.has(name) || new RegExp(`\\b${name}(\\[|[+:]?=(?!=))`).test(all));
+}
+
+/** Whether a list among the tokens has a key that the shell works out as a sum, as in `x=([y]=1)`. Those of a `declare -A` are only text, but an old bash, which has no `-A`, works them out too, so there one with a name that could hold more than a word still counts. */
+function keysSum(tokens: Token[]): boolean {
+  const { sure, lists } = layoutOf(tokens);
+  let words: Word[] = []; // Those since the last operator.
+  let onlyText = false;
+  return tokens.some((token) => {
+    if (token.kind === "redir") return false;
+    if (token.kind === "op") {
+      if (token.text === "(") {
+        const { at } = leadOf(words);
+        const name = at < words.length ? nameOf(unbraced(words[at]!)) : "";
+        onlyText = name !== "export" && ONLY_SETS.has(name) && words.slice(at + 1).some(({ text }) => /^-\w*A/.test(text));
+      }
+      words = [];
+      return false;
+    }
+    words.push(token);
+    const { raw } = token;
+    if (!raw.startsWith("[") || /^\[\d+\]\+?=/.test(raw)) return false;
+    if (!sure) return /^\[.+\]\+?=/s.test(raw);
+    if (!lists.has(token) || (raw.includes("]") && !/\]\+?=/.test(raw))) return false; // A glob, as `[a-z]*`.
+    return !onlyText || !raw.includes("]") || couldSum(raw.slice(1, raw.indexOf("]")));
+  });
+}
+
+/** What the words of a test say: whether it works out a `sum`, by comparing numbers or by READS_SUM, with something that isn't surely a number, and whether it is `plain`, with no option or operator that could be made up, as in `[ "$1" "$2" ]`, which could be `[ -v … ]`. A `[` or a `test` `joins` more than one by `-a` and `-o`. What stands beside an operator is only text, as the `-a` in `[ "$1" = -a ]`. */
+function readTests(words: Word[], joins: boolean): { sum: boolean; plain: boolean } {
+  const rest = joins && words.at(-1)?.text === "]" ? words.slice(0, -1) : words;
+  const textAt = (at: number) => rest[at]?.text ?? "";
+  let sum = false;
+  let plain = true;
+  let at = 0;
+  while (at < rest.length) {
+    if (at + 2 < rest.length && BETWEEN.test(textAt(at + 1))) {
+      sum ||= COMPARES.test(textAt(at + 1)) && !(isNumber(rest[at]) && isNumber(rest[at + 2]));
+      at += 3;
+    } else if (/^[!(]$/.test(textAt(at)) && at + 1 < rest.length) {
+      at++;
+      continue;
+    } else if (/^-[a-zA-Z]$/.test(textAt(at)) && at + 1 < rest.length) {
+      sum ||= READS_SUM.test(textAt(at)) && !isNumber(rest[at + 1]);
+      at += 2;
+    } else at++;
+    while (textAt(at) === ")") at++;
+    if (at >= rest.length) break;
+    if (joins && /^-[ao]$/.test(textAt(at))) at++;
+    else plain = false;
+  }
+  if (!plain) sum ||= rest.some(({ text }) => COMPARES.test(text) || READS_SUM.test(text)); // It isn't sure what stands beside what.
+  return { sum, plain };
+}
+
+/** Whether a `[[ … ]]` among the tokens works out a sum, in any of the tests that an operator or a bracket cuts it into, as `x -eq 1` in `[[ -n a && ( x -eq 1 ) ]]`, and the words that are within one. */
+function testsIn(tokens: Token[]): { sum: boolean; within: Set<Token> } {
+  const within = new Set<Token>();
+  let sum = false;
   let test: Word[] | null = null; // The words of the test here, or null outside `[[ … ]]`.
   for (const token of tokens) {
     if (token.kind === "redir") continue;
     if (test === null) {
       if (isWord(token, /^\{*\[\[$/)) test = [];
-    } else if (token.kind === "word" && token.raw !== "]]") test.push(decoded(token, true));
-    else {
-      if (sums(test)) return true;
+    } else if (token.kind === "word" && token.raw !== "]]") {
+      within.add(token);
+      test.push(decoded(token, true));
+    } else {
+      sum ||= readTests(test, false).sum;
       test = token.kind === "word" ? null : [];
     }
   }
-  return test !== null && sums(test);
+  return { sum: sum || (test !== null && readTests(test, false).sum), within };
 }
 
-/** The tests that a `-a` or a `-o` joins among the words of a `[` or a `test`, each without its `!` and brackets. */
-function testsOf(rest: Word[]): Word[][] {
-  const tests: Word[][] = [[]];
-  for (const word of rest) {
-    if (/^-[ao]$/.test(word.text)) tests.push([]);
-    else if (!/^[!()\]]$/.test(word.text)) tests.at(-1)!.push(word);
-  }
-  return tests;
-}
-
-/** Whether the words of a `[` or a `test` can only be tests that work out no sum, whatever a variable among them has: no option or operator is made up, as in `[ $1 ]` or `[ "$1" "$2" ]`, which could be `[ -v … ]`. */
-function plainTests(rest: Word[]): boolean {
-  return testsOf(rest).every((test) => {
-    if (test.some((word) => word.splits && isMade(word.raw))) return false;
-    if (test.length < 2) return true;
-    const operator = test[test.length - 2]!.text; // The `-n` of `-n x`, or the `=` of `x = y`.
-    return test.length === 2 ? /^-[a-zA-Z]$/.test(operator) : test.length === 3 && /^([=!]=|[=<>]|-(nt|ot|ef|eq|ne|lt|le|gt|ge))$/.test(operator);
-  });
-}
-
-/** What usesWords says of one command of the text, without its substitutions. */
-function partUses(part: Token[]): boolean {
-  const words = withFiles(part, wordsOf(part).map((word) => decoded(word, true)));
-  if (words.some((word) => VALUE_IS_RUN.test(word.text) && isMade(word.raw))) return true;
-  const { at, from } = leadOf(words);
-  const name = at < words.length ? nameOf(unbraced(words[at]!)) : "";
-  if ((name === "test" || name === "[") && testsOf(words.slice(at + 1)).some(sums)) return true;
-  if (words.slice(0, at).some(({ raw }, i) => raw === "repeat" && !/^\d+$/.test(words[i + 1]?.text ?? ""))) return true; // Its number is a sum.
-  // So is the subscript of what is set, as in `a[x]=1`, `a=([x]=1)`, `unset "a[x]"` and `: {a[x]}>f`.
-  if (words.some((word, i) => /^\[(?!\d+\]).+\]\+?=/s.test(word.raw) || (i === at && SUBSCRIPT.test(unbraced(word).raw))) || part.some((token) => token.kind === "redir" && /\[(?!\d+\])/.test(token.fd ?? ""))) return true;
-  if ((NAMES_VARIABLES.has(name) || (name === "printf" && words[at + 1]?.text.startsWith("-"))) && words.slice(at + 1).some(({ text }) => SUBSCRIPT.test(text))) return true;
-  if (name === "" || (/^-[a-zA-Z]$/.test(name) && words.some(({ raw }) => raw === "]]"))) return false; // Or the end of a test that commandsIn cut, as in `[[ -n a && -n b ]]`. It gives what follows the `]]` as a command too.
-  // What works out a sum, also with no `$`, as `let x` does, or gives a variable a type that does, as `declare -i x`.
+/** Whether a builtin with these words works out a sum by itself, also with no `$` in them, as `let x` does, or gives a variable a type that does, as `declare -i x`. */
+function worksOut(name: string, rest: Word[]): boolean {
   if (["let", "integer", "float"].includes(name)) return true;
-  if (ONLY_SETS.has(name) && words.slice(at + 1).some(({ text }) => text.startsWith("-") && !(name === "export" ? /^-[xrgaAfpn]+$/ : /^-[xrgaAfp]+$/).test(text))) return true; // The `-n` of `declare` has a name stand for another.
+  if (name === "test" || name === "[") return readTests(rest, true).sum;
+  if (TAKES_NUMBER.has(name)) return rest.some((word) => !isNumber(word));
+  if (ONLY_SETS.has(name) && rest.some(({ text }) => text.startsWith("-") && !(name === "export" ? /^-[xrgaAfpn]+$/ : /^-[xrgaAfp]+$/).test(text))) return true; // The `-n` of `declare` has a name stand for another.
+  const prints = name === "printf" || name === "print";
+  if (NAMES_VARIABLES.has(name) || (prints && rest.some(({ text }) => /^-\w*v/.test(text)))) {
+    const prompts = new Set(name === "read" ? promptsOf(rest) : []);
+    // The name can also be attached to an option, as in `printf "-vx[y]"`.
+    if (rest.some((word) => SUBSCRIPT.test(word.text.replace(/^-/, "")) && (!prompts.has(word) || couldSum(word.text.slice(word.text.indexOf("[") + 1))))) return true;
+  }
+  if (!prints) return false;
+  const format = name === "print" ? rest.findIndex(({ text }) => /^-\w*f$/.test(text)) + 1 : /^-(v|-)$/.test(rest[0]?.text ?? "") ? (rest[0]!.text === "--" ? 1 : 2) : rest[0]?.text.startsWith("-v") ? 1 : 0;
+  if (name === "print" && format === 0) return false;
+  return FORMATS_NUMBER.test((rest[format]?.text ?? "").replaceAll("%%", "")) && rest.slice(format + 1).some(({ text }) => /[A-Za-z_]/.test(text));
+}
+
+/** Where the command is that the `exec` at `at` runs, which in zsh can be a builtin, or `at` itself when there is none, or no `exec`. */
+function execed(words: Word[], at: number): number {
+  while (at < words.length && nameOf(unbraced(words[at]!)) === "exec") {
+    budget -= words.length;
+    let next = at + 1;
+    while (next < words.length && words[next]!.text.startsWith("-")) next += /^-\w*a$/.test(words[next]!.text) ? 2 : 1;
+    next += leadOf(words.slice(next)).at;
+    if (next >= words.length || budget < 0) break;
+    at = next;
+  }
+  return at;
+}
+
+/** What usesWords says of one command of the text, without its substitutions. `lists` are the lists that the text sets, and `within` the words that are in a test. */
+function partUses(part: Token[], lists: Set<string>, within: Set<Token>): boolean {
+  const words = withFiles(part, wordsOf(part).map((word) => decoded(word, true)));
+  if (words.some((word) => isMade(word.raw) && VALUE_IS_RUN.test(word.text))) return true;
+  const { at, from, elements } = leadOf(words);
+  const name = at < words.length ? nameOf(unbraced(words[at]!)) : "";
+  if (words.slice(0, at).some(({ raw }, i) => raw === "repeat" && !/^\d+$/.test(words[i + 1]?.text ?? ""))) return true; // Its number is a sum.
+  // So is the subscript of what is set, as in `a[x]=1`, `a[(x)]=1`, whose bracket ends the word, and `: {a[x]}>f`.
+  if ([...elements, ...(name === "" ? [] : [at])].some((one) => SUBSCRIPT.test(unbraced(words[one]!).raw)) || part.some((token) => token.kind === "redir" && /\[(?!\d+\])/.test(token.fd ?? ""))) return true;
+  if (name === "" || within.has(part.find((token) => token.kind === "word")!)) return false; // Or a part of a test that commandsIn cut, as in `[[ -n a && -n b ]]`. It gives what follows the `]]` as a command too.
+  const own = execed(words, at);
+  if (worksOut(nameOf(unbraced(words[own]!)), words.slice(own + 1))) return true;
   const run = withSplit([unbraced(words[from]!), ...words.slice(from + 1)]);
   // What reads a stdin runs what any command of the text could give it.
   if (readerOfStdin(run) !== null) return true;
@@ -3076,7 +3311,7 @@ function partUses(part: Token[]): boolean {
   if (programsIn(run, (name) => ["script", "watch", "parallel", "osascript"].includes(name)).length > 0) return part.some((token) => /[$`]/.test(rawOf(token)));
   // In the text of a heredoc, single quotes keep nothing from the shell.
   if (!part.some((token) => (token.kind === "redir" && token.heredoc !== undefined ? !token.heredoc.quoted && /[$`]/.test(token.heredoc.seen) : isMade(rawOf(token))))) return false;
-  return words.slice(from, at).some((word) => isMade(word.raw) && !isValue(word)) || !passesOn(name, words.slice(at + 1)) || isRenamed(name);
+  return words.slice(from, at).some((word) => isMade(word.raw) && !isValue(word)) || !passesOn(name, words.slice(at + 1), lists) || isRenamed(name);
 }
 
 /** What the programs do that the words run in a shell or a process of their own, whose variables end with it. */
@@ -3101,7 +3336,7 @@ function steeringBehind(run: Word[], steered: boolean, stdin: string[]): Steerin
     if (sets) add(said, { ...steeringIn(own.text, true, stdin), sets }, false);
     for (const { text } of others) {
       if (/^(\S*\/)?git$/.test(text)) add(said, { ...said, git: true, refuses: steered || sets }, false);
-      else if (/\s/.test(text)) add(said, steeringIn(text, steered || sets, stdin, true), false);
+      else if (/\s/.test(text)) for (const one of new Set([text, bare(text)])) add(said, steeringIn(one, steered || sets, stdin, true), false); // Its quotes can end those that it is put in, as in `sh -c "echo '$1'"`.
     }
   }
   const reader = stdin.length === 0 ? null : readerOfStdin(run);
@@ -3337,8 +3572,10 @@ function judge(input: { command?: unknown; dangerouslyDisableSandbox?: unknown }
   stdinSaid.clear();
   outsideSaid.clear();
   steeringSaid.clear();
-  renamedSaid.clear();
-  whole = readAgain(command);
+  whole = command;
+  climbs = bare(command).includes("..");
+  renames = null;
+  taken.clear();
   budget = budgetFor(command.length);
   let verdicts: Verdict[];
   try {
