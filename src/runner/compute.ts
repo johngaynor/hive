@@ -3,10 +3,10 @@
 // it up too, with what as much would cost on rented machines.
 
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import path from "node:path";
 import { appendLine, linesIn, readLines } from "../card/log.ts";
-import { isOwnName, ownName } from "./reach.ts";
+import { OWN, bare, isOwnName, ownName } from "./reach.ts";
 import { hiveFolder } from "../files.ts";
 import { worktreesOf } from "../git/worktree.ts";
 
@@ -102,6 +102,18 @@ export function usesOf(repo: string, days: number): Omit<Use, "card">[] {
     .filter((use) => use.repo === repo && now - Date.parse(use.time) < days * 24 * HOUR * 1000)
     .sort((a, b) => Date.parse(a.time) - Date.parse(b.time))
     .map(({ card: _card, ...use }) => ({ ...use, on: otherThan(name, use.on) }));
+}
+
+/** The last runs of the tests that ended on the machine called `machine`, `most` at most, the newest first. This computer is OWN, the name that the user gave it, or its hostname, which a worker that was started on it with hive worker has, and which is no other machine, as standsIn has it. As with usesOf, a line that isn't a run is left out, and it throws when they can't be read. */
+export function usesOn(machine: string, most: number): Use[] {
+  const own = ownName();
+  const host = bare(hostname());
+  const isHere = (name = OWN) => name === OWN || isOwnName(name, own) || bare(name) === host;
+  const isIts = isHere(machine) ? ({ on }: Use) => isHere(on) : ({ on }: Use) => on !== undefined && !isHere(on) && bare(on) === bare(machine);
+  return readUses()
+    .filter(isIts)
+    .sort((a, b) => Date.parse(b.time) - Date.parse(a.time))
+    .slice(0, most);
 }
 
 /** The machine that a run was on, as in Use, or nothing when that is this computer, also when the run is stored under the name that it has now, which is `own`. */
