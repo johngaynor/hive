@@ -88,8 +88,16 @@ test("a factory can take its blueprint and its workers from two imports", (t) =>
   assert.deepEqual([agents.foreman, agents.reviewer!.prompt], [theirs.agents.foreman, "Another."]);
 });
 
+/** Writes the automation called `name` of a factory or a routine, with `settings` at its top, or none of them when that is null. */
+const automation = (name: string, settings: string | null) => (folder: string) => {
+  mkdirSync(path.join(folder, "automations", name), { recursive: true });
+  writeFileSync(path.join(folder, "automations", name, "automation.md"), `${settings === null ? "" : `---\n${settings}\n---\n`}Look for what broke.\n`);
+};
+const SCHEDULE = "triggers: [{ schedule: 0 3 * * * }]";
+
 /** Each row is something in the shared factory that hive doesn't read. */
 const UNUSED: [what: string, change: (factory: string) => void][] = [
+  ["an automation of the shared factory that is on", automation("nightly", SCHEDULE)],
   ["a link among the shared workers that leads to no worker", (factory) => symlinkSync("../stages", path.join(factory, "workers/notes"))],
   ["an imports of the shared factory with no import file in it", (factory) => void withImports(factory, { "notes.md": "" })],
 ];
@@ -99,6 +107,91 @@ for (const [what, change] of UNUSED) {
     assert.deepEqual(filesIn(expanded(folder)), filesIn(FACTORY));
   });
 }
+
+/** Each row is a factory or a routine that can be used, and how hive reads it. */
+const OWNERS: [what: string, make: (t: TestContext) => string, read: (folder: string) => unknown][] = [
+  ["a factory that imports nothing", copyOfFactory, expanded],
+  ["a factory that imports", (t) => strictOf(t).folder, expanded],
+  ["a routine that imports nothing", (t) => { const folder = path.join(tempFolder(t), "own"); cpSync(DEAD_CODE, folder, { recursive: true }); return folder; }, readOwnRoutine],
+  ["a routine that imports", (t) => sharedRoutine(t).folder, readOwnRoutine],
+];
+
+const NIGHTLY = "automations/nightly/automation.md";
+const isOn = (name: string) => `automations/${name}: it has triggers, which hive can't carry out yet`;
+
+/** Closes `at` in a factory or a routine that has an automation, and gives it back, for the test to open again. */
+const shutting = (at: string) => (folder: string) => {
+  automation("nightly", "enabled: false")(folder);
+  chmodSync(path.join(folder, at), 0o000);
+  return path.join(folder, at);
+};
+
+/** Each row is what a factory or a routine has in its own automations, how it gets that, which gives what it closed, and the start of each problem, with none when it can be used. */
+const AUTOMATIONS: [what: string, make: (folder: string) => string | void, ...starts: string[]][] = [
+  ["an automation with no settings", automation("nightly", null), isOn("nightly")],
+  ["an automation with no enabled", automation("nightly", SCHEDULE), isOn("nightly")],
+  ["an automation with enabled: true", automation("nightly", `enabled: true\n${SCHEDULE}`), isOn("nightly")],
+  ["an automation whose enabled is a text", automation("nightly", `enabled: "false"\n${SCHEDULE}`), isOn("nightly")],
+  ["two automations that are on and one that is off", (folder) => { for (const [name, settings] of [["weekly", SCHEDULE], ["off", "enabled: false"], ["nightly", SCHEDULE]] as const) automation(name, settings)(folder); }, isOn("nightly"), isOn("weekly")],
+  ["an automation with enabled: false", automation("nightly", `enabled: false\n${SCHEDULE}`)],
+  ["an automations with no automation.md", (folder) => { mkdirSync(path.join(folder, "automations/nightly"), { recursive: true }); writeFileSync(path.join(folder, "automations/notes.md"), ""); }],
+  ["an automation whose settings aren't YAML", automation("nightly", "enabled: [false"), `${NIGHTLY}: Flow sequence`],
+  ["an automations that is closed", shutting("automations"), "automations: it can't be read: EACCES"],
+  ["an automations that is a file", (folder) => writeFileSync(path.join(folder, "automations"), ""), "automations: it can't be read: ENOTDIR"],
+  ["an automations that is a link to nothing", (folder) => symlinkSync("nowhere", path.join(folder, "automations")), "automations: it can't be read: ENOENT"],
+  ["an automation.md that is a folder", (folder) => void mkdirSync(path.join(folder, NIGHTLY), { recursive: true }), `${NIGHTLY}: it can't be read: EISDIR`],
+  ["an automation.md that is a link to nothing", (folder) => { mkdirSync(path.join(folder, "automations/nightly"), { recursive: true }); symlinkSync("nowhere", path.join(folder, NIGHTLY)); }, `${NIGHTLY}: it can't be read: ENOENT`],
+  ["an automation whose folder is a link to nothing", (folder) => { mkdirSync(path.join(folder, "automations")); symlinkSync("nowhere", path.join(folder, "automations/nightly")); }, `${NIGHTLY}: it can't be read: ENOENT`],
+  ["an automation.md that is closed", shutting(NIGHTLY), `${NIGHTLY}: it can't be read: EACCES`],
+  ["an automation.md in a folder that is closed", shutting("automations/nightly"), `${NIGHTLY}: it can't be read: EACCES`],
+];
+for (const [what, make, ...starts] of AUTOMATIONS) {
+  for (const [owner, own, read] of OWNERS) {
+    test(`${owner} and has ${what} in its own folder ${starts.length === 0 ? "can" : "can't"} be used`, (t) => {
+      const folder = own(t);
+      const plain = expanded(folder); // So that one that imports has a record of what it expanded to, which must not let it through.
+      const shut = make(folder);
+      try {
+        if (starts.length === 0) {
+          read(folder);
+          assert.equal(expanded(folder), plain, "the same as without them");
+          return;
+        }
+        assert.throws(() => read(folder), (error) => {
+          assert.ok(error instanceof FactoryError, String(error));
+          assert.deepEqual(error.problems.map((problem, index) => problem.slice(0, starts[index]?.length)), starts);
+          return true;
+        });
+      } finally {
+        if (typeof shut === "string") chmodSync(shut, 0o700); // So that it can be cleared away.
+      }
+    });
+  }
+}
+
+for (const file of [NIGHTLY, "automations"]) {
+  test(`an expanded factory with a prompt of its import's in ${file} is read as it is, as when a card's sub-issues start with it`, (t) => {
+    const { folder } = strictOf(t, (factory) => {
+      mkdirSync(path.dirname(path.join(factory, file)), { recursive: true });
+      writeFileSync(path.join(factory, file), "Plan it.\n");
+      swap(factory, "factory.yaml", "prompt: { file: stages/plan.md }", `prompt: { file: ${file} }`);
+    });
+    const plain = expanded(folder);
+    assert.equal(readFactory(plain).steps.plan!.prompt, "Plan it.");
+    assert.equal(expanded(plain), plain);
+  });
+}
+
+test("a factory that imports nothing is told of its automations beside what else is wrong with it", (t) => {
+  const folder = copyOfFactory(t);
+  withKeys("hooks: []")(folder);
+  automation("nightly", SCHEDULE)(folder);
+  assert.throws(() => expanded(folder), (error) => {
+    assert.ok(error instanceof FactoryError, String(error));
+    assert.deepEqual(error.problems, ["factory.yaml: it has hooks, which hive can't run yet", isOn("nightly")]);
+    return true;
+  });
+});
 
 /** Each row is what became of the record of what a factory expanded to. */
 const DAMAGED: [what: string, damage: (record: string) => void][] = [
@@ -946,6 +1039,7 @@ function chainOf(t: TestContext, change: (factory: string) => void = () => {}, w
 /** Each row is what an imported factory uses to change the one that it extends itself, the workers that the outer factory selects, what then differs from the test factory, and what is changed in the innermost factory first. */
 const CHAINS: [what: string, change: (factory: string) => void, workers: string, differs: (theirs: Factory) => void, innermost?: (factory: string) => void][] = [
   ["blueprint.extends", () => {}, "foreman, reviewer", () => {}],
+  ["blueprint.extends, with an automation that is on in both", automation("nightly", SCHEDULE), "foreman, reviewer", () => {}, automation("nightly", SCHEDULE)],
   ["a worker that extends", reviewer("extends: base/reviewer"), "foreman, reviewer", ({ agents }) => { agents.reviewer!.prompt += "\n\nBe strict."; }, slotted("reviewer")],
   [
     "staffing",
