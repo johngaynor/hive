@@ -37,16 +37,18 @@
 // for the window's own buttons. It reads and applies all that it does in the
 // sidebar, and draws only the row's background. It also reads the limits of the
 // Claude accounts every 2 minutes, as the Usage section does elsewhere, for the
-// settings and the bar. The part `tile` is a tile there
-// that has only its title for now, which tile.js draws. The part `test-runs` is the
-// tile Test runs, which runs-tile.js draws, and `mac` is the tile This Mac, which
-// mac-tile.js draws and reads for. The part `needs` is the tile Needs you, which
-// needs.js draws.
+// settings and the bar. The part `needs` is the tile
+// Needs you there, which needs.js draws. The part `test-runs` is the
+// tile Test runs, which runs-tile.js draws, `balance` is the tile Test balance, which
+// balance.js draws and reads for, `mac` is the tile This Mac, which mac-tile.js
+// draws and reads for, and `services-tile` is the tile Services, which
+// services-tile.js draws.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
 import { AgentsSection } from "./agents.js";
 import { AllSpacesView } from "./all-spaces.js";
+import { BalanceTile } from "./balance.js";
 import { BarSection, applyBar } from "./bar.js";
 import { beeIn } from "./bee.js";
 import { ChatHead, NoChat } from "./chat.js";
@@ -65,11 +67,11 @@ import { RunsTile } from "./runs-tile.js";
 import { tell } from "./seen.js";
 import { ServicesSection } from "./services.js";
 import { ServicesView } from "./services-tab.js";
+import { ServicesTile } from "./services-tile.js";
 import { Settings } from "./settings.js";
 import { SpaceView } from "./space.js";
 import { closeIdle } from "./tabs.js";
 import { TestsSection, machines, waiting } from "./tests.js";
-import { Tile } from "./tile.js";
 import { LIMITS_MS, UsageReads, tellUsage } from "./usage.js";
 import { ViewsHead } from "./views.js";
 import { checkedSamples } from "./samples.js"; // After the files it draws, so that they load in the order above.
@@ -103,9 +105,10 @@ const SECTIONS = {
   settings: (cx) => new Settings(cx),
   bar: (cx) => new BarSection(cx),
   needs: (cx) => new NeedsSection(cx),
-  tile: () => new Tile(props().title),
   "test-runs": (cx) => new RunsTile(cx),
+  balance: (cx) => new BalanceTile(cx),
   mac: (cx) => new MacTile(cx),
+  "services-tile": () => new ServicesTile(),
 };
 
 /** The folders for cards.ts: those of the space's terminals, the nearest first, and then always the space's own, or "" when it has none, since cards.ts takes the last one for that. So the space's own can be there twice. */
