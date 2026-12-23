@@ -1789,14 +1789,14 @@ const GUARDED: [command: string, says: string][] = [
   ["function f { X=$(git blame --contents l README.md); echo \"$X\"; }; git checkout HEAD -- l; f", "refused"],
   ["function f { sh <<< 'git log -p -Ol'; }; mv a l; f", "refused"],
   ["{ mv a l } always { echo \"$(git log -p -Ol)\" }", "refused"],
-  ["{ git checkout HEAD -- l } always { echo \"$(git log -p -Ol)\" }", "refused"],
+  ["{ git mv a l } always { echo \"$(git log -p -Ol)\" }", "refused"],
   // zsh ends a group at a `}` at the end of a word too.
   ["{ mv a l} always { git log -p -Ol }", "refused"],
   ["{ mv a l 2>x} always { git log -p -Ol }", "refused"],
   ["{swap} always { git log -p -Ol }", "refused"],
   ["{mv a l} always {git log -p -Ol }", "refused"],
   ["{ true; mv a l } always { git log -p -Ol }", "refused"],
-  ["{ true; git checkout HEAD -- l } always { git log -p -Ol }", "refused"],
+  ["{ true; git mv a l } always { git log -p -Ol }", "refused"],
   ["{ git log -Oorder.txt HEAD@{1}; }", "nothing"],
   ["{ git log -Oorder.txt }", "nothing"],
   // What looks like an option can be the value of the one before it, so the word after it is still read.
