@@ -56,14 +56,17 @@ const NO_LIST: [what: string, spoil: (file: string) => void, leads: string][] = 
   ["is a named pipe", (file) => (rmSync(file), execFileSync("mkfifo", [file])), "can't be read as a path \\(it is no regular file\\)"],
 ];
 
+/** What hive says of a run whose record can't be read, whether the run is there or not: the run's file, the record's, the error, and what you can do. */
+const UNREAD_RECORD = /^hive can't tell whether the run in .*hive-run\.json is as it saved it, so this card can't go on, since its record .*\/\.hive\/saved-runs\/[0-9a-f]{64} can't be read\. EISDIR: .*\. Let hive read the record, and go on with the card if the run is as hive saved it\. If the run is there and right as it is, you can delete the record instead, and go on with the card\. Otherwise, start the card again once its worktree and branch, and then the record, are gone\.$/;
+
 /** Each row is something that goes wrong with one card, and how the card stands then, or null when it is no card any more. */
 const WRONG: [what: string, spoil: (folder: string, t: TestContext) => void, text: RegExp | null][] = [
   ["hive can't tell is running, since ps fails,", (folder, t) => (t.after(lockRun(folder)!), breakPs(t)), /^Couldn't tell whether this card is running, since ps failed: ps: no more processes$/],
   ["has a damaged run", (folder) => writeRun(folder, '{ "factory"'), /^The run in .*hive-run\.json can't be read/],
   ["has a run that hive trips over", (folder) => writeRun(folder, "{}"), /^hive itself went wrong: ./],
   ["has a run that something else changed", (folder) => writeFileSync(runFile(folder), JSON.stringify({ ...readRun(folder)!, card: "Another card" })), /^The run in .*hive-run\.json was changed by something other than hive, .* delete .* and go on with the card\. Otherwise, start it again once its worktree and branch are gone\.$/],
-  ["has a run whose record can't be read", (folder) => unreadRecord(folder), /^hive can't tell whether the run in .*hive-run\.json is as it saved it, .* EISDIR/],
-  ["has a run that is gone and whose record can't be read", (folder) => (unreadRecord(folder), rmSync(runFile(folder))), /^hive can't tell whether the run in .*hive-run\.json is as it saved it, .* EISDIR/],
+  ["has a run whose record can't be read", (folder) => unreadRecord(folder), UNREAD_RECORD],
+  ["has a run that is gone and whose record can't be read", (folder) => (unreadRecord(folder), rmSync(runFile(folder))), UNREAD_RECORD],
   ["has a worktree whose .git was replaced",(folder) => writeFileSync(path.join(folder, ".git"), `gitdir: ${path.join(folder, "theirs")}\n`), /^hive runs no git in the worktree .*\/a-card, since its \.git leads to ".*\/a-card\/theirs", and should lead to .*\/\.git\/worktrees\/a-card\. /],
   ["has a worktree whose .git is a link that leads nowhere", (folder) => (rmSync(path.join(folder, ".git")), symlinkSync("gone", path.join(folder, ".git"))), null],
   ["lost its worktree, but for a folder that something made again", (folder) => (rmSync(folder, { recursive: true }), mkdirSync(`${folder}/node_modules`, { recursive: true })), null],
