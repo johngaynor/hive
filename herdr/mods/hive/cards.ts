@@ -22,7 +22,7 @@ import { sourceOf } from "../../../src/card/source.ts";
 import { COMMANDS_FILE, parseHiveFile } from "../../../src/repo/commands.ts";
 import { orderedAt, readEnded } from "../../../src/routine/ended.ts";
 import type { EndedRoutine } from "../../../src/routine/ended.ts";
-import { END, FactoryError, readRoutine } from "../../../src/factory/factory.ts";
+import { END, FactoryError } from "../../../src/factory/factory.ts";
 import { factoryFor } from "../../../src/card/run-factory.ts";
 import { linesOf, readDid, readDidOrThrow, readDispatched, stepsLogged } from "../../../src/card/log.ts";
 import type { Did, Entry } from "../../../src/card/log.ts";
@@ -30,7 +30,7 @@ import { hasOrigin, readAt } from "../../../src/git/origin.ts";
 import { progressOf } from "../../../src/runner/progress.ts";
 import { dispatcherOf, notifierOf } from "../../../src/runner/reach.ts";
 import { MOST_TIMES, isFinished, issuesShown, position, ranTooOften, sentFor, waitsFor } from "../../../src/card/position.ts";
-import { routines } from "../../../src/routine/routine.ts";
+import { readOwnRoutine, routines } from "../../../src/routine/routine.ts";
 import { readRuns } from "../../../src/runner/runs.ts";
 import { standsHere } from "../../../src/runner/stands.ts";
 import { HiveError, saidBy } from "../../../src/error.ts";
@@ -472,10 +472,10 @@ function inCheckout<T>(folder: string, missed: Missed, read: () => T): T | null 
   }
 }
 
-/** Each routine that hive do lists, in its order, with what it does and whether it gives a card. One that can't be read is left out, as hive do would say why when it is started. */
-function routinesToStart(): Routines["can"] {
-  return routines().flatMap((folder) => {
-    const routine = unlessGone(() => readRoutine(folder));
+/** Each routine that hive do lists, in its order, with what it does and whether it gives a card. One that can't be read is left out, as hive do would say why when it is started. So is one whose import isn't fetched yet, since the panel asks no network and a fetch can take over a minute. */
+export function routinesToStart(folders = routines()): Routines["can"] {
+  return folders.flatMap((folder) => {
+    const routine = unlessGone(() => readOwnRoutine(folder, { fetch: false }));
     return routine === null ? [] : [{ name: routine.name, description: routine.description, card: routine.step.card !== "" }];
   });
 }

@@ -49,7 +49,7 @@ export const telegram: Notifier = {
     return (result as Told[]).map(({ update_id, message, callback_query }) => {
       if (callback_query !== undefined) {
         const { id, data, from, message: under } = callback_query;
-        return { id: update_id, chat: idOf(under?.chat?.id), from: idOf(from?.id), text: "", replyTo: null, press: { id: String(id), data: data ?? "", message: under?.message_id ?? null } };
+        return { id: update_id, chat: idOf(under?.chat?.id), from: idOf(from?.id), text: "", replyTo: null, press: { id: String(id), data: data ?? "" } };
       }
       // A message sent as a chat, as an anonymous admin's is, has a stand-in user as its `from`, so it is from no one person.
       const from = message?.sender_chat === undefined ? idOf(message?.from?.id) : null;
