@@ -24,8 +24,8 @@ import { samples as workSamples } from "./work.js";
 
 /**
  * Each group's samples, in the order they are drawn, from the theme `t` and the
- * agents, issues and settings sections, which main.js makes before drawing, since their
- * boxes can't be made while drawing.
+ * agents, issues and settings sections and the Space tab, as `spaceTab`, which main.js
+ * makes before drawing, since their boxes can't be made while drawing.
  */
 export const GROUPS = {
   agents: (t, { agents }) => agents.samples(t),
@@ -38,6 +38,8 @@ export const GROUPS = {
   chat: chatSamples,
   pixel: () => pixelSamples(),
   dashboard: dashboardSamples,
+  space: (t, { spaceTab }) => spaceTab.samples(t),
+  "space-repos": (t, { spaceTab }) => spaceTab.repoSamples(t),
   "all-spaces": allSpacesSamples,
   routines: routinesSamples,
   "routines-across": routinesAcrossSamples,

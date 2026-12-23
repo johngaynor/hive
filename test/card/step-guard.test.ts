@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -707,6 +708,9 @@ const OTHER_REPO = [
   "gh issue list --search 'repo:other/repo'",
 ];
 
+/** The redirections that write to a file, those of bash first and then those that only zsh has. */
+const WRITES = [">", ">>", ">|", ">&", "&>", "&>>", ">!", ">>|", ">>!", ">&|", ">&!", ">>&", ">>&|", ">>&!", "&>|", "&>!", "&>>|", "&>>!"];
+
 /** Each row is a Bash command of a card's main agent on its branch, and what the guard says: nothing, so that it runs, that it is refused, or the command that runs in its place. */
 const GUARDED: [command: string, says: string][] = [
   ["git fetch origin", "nothing"],
@@ -797,6 +801,7 @@ const GUARDED: [command: string, says: string][] = [
   ["timeout 5 git status", "nothing"],
   [`${"nice ".repeat(5000)}; git push origin main`, "refused"],
   [`nice ${"'nice a' git ".repeat(3000)}; git push origin main`, "refused"],
+  [`{ ${"git diff a ".repeat(3000)}; git push origin main; }`, "refused"],
   ["security find-generic-password -s hive", "refused"],
   ["/usr/bin/security dump-keychain", "refused"],
   ["cat README.md && security find-generic-password -s hive", "refused"],
@@ -876,9 +881,618 @@ const GUARDED: [command: string, says: string][] = [
   ["git diff /etc/hosts", "refused"],
   ["git diff ~/.netrc", "refused"],
   ["git diff --stat outside-link", "refused"],
+  ["git blame README.md", "nothing"],
+  ["git blame -L 1,5 README.md", "nothing"],
+  ["git blame --contents ../outside.txt README.md", "refused"],
+  ["git blame --contents=../outside.txt README.md", "refused"],
+  ["git blame --cont ../outside.txt README.md", "refused"],
+  ["git blame --since -- --contents=../outside.txt README.md", "refused"],
+  ["cd .. && git blame --contents outside.txt card/README.md", "refused"],
+  ["git grep -n foo", "nothing"],
+  ["git grep -e -foo", "nothing"],
+  ["git grep -F foo", "nothing"],
+  ["git grep foo -- *.ts", "nothing"],
+  ["git grep -f patterns.txt", "nothing"],
+  ["git grep -f - <<'EOF'\nfoo\nEOF", "nothing"],
+  ["git grep -f ../outside.txt", "refused"],
+  ["git grep -f../outside.txt", "refused"],
+  ["git grep -nf ../outside.txt", "refused"],
+  ["git grep -f outside-link", "refused"],
+  ["git grep -e -- -f../outside.txt", "refused"],
+  ["git grep -f -- -f../outside.txt", "refused"],
+  ["cd .. && git grep -f outside.txt", "refused"],
+  ["git grep -e -f../foo", "nothing"],
+  ["git blame --contents package.json README.md", "nothing"],
+  ["git blame --contents - README.md <<'EOF'\nfoo\nEOF", "nothing"],
+  // An option of git log that blame takes, whose value is the next word, whatever that is.
+  ["git blame --since -L --contents=../outside.txt README.md", "refused"],
+  ["git blame --since --contents --contents=../outside.txt README.md", "refused"],
+  ["git blame --since --contents --contents ../outside.txt README.md", "refused"],
+  // A value that the shell changes, which could be any path.
+  ['git grep -f "$HOME/x"', "refused"],
+  ["git grep -f *.txt", "refused"],
+  ['git blame --contents="$HOME/x" README.md', "refused"],
+  // An option that the shell completes, and a value that it doesn't make an option of.
+  ['X=f../outside.txt; git grep -n"$X"', "refused"],
+  ["X=f../outside.txt; git grep -n$X", "refused"],
+  ["git grep -*", "refused"],
+  ['X=tents=../outside.txt; git blame --con"$X" README.md', "refused"],
+  ["git blame --content$'s'=../outside.txt README.md", "refused"],
+  ['X=F../outside.txt; git commit -a"$X"', "refused"],
+  ['X=le=../outside.txt; git commit --fi"$X"', "refused"],
+  ['X=le=../outside.txt; git merge --fi"$X"', "refused"],
+  ['X=-file=../outside.txt; git restore --pathspec-from"$X"', "refused"],
+  ['X=-no-index; git diff -"$X" a b', "refused"],
+  ['git grep -n -e "$X"', "nothing"],
+  ['git grep -ne"$X"', "nothing"],
+  ['git blame --since="$X" README.md', "nothing"],
+  ['git diff -U"$X"', "nothing"],
+  [`git commit -am"$(cat <<'EOF'\nA message\nEOF\n)"`, "nothing"],
+  [`git commit --message="$(cat <<'EOF'\nA message\nEOF\n)"`, "nothing"],
+  // A word that bash splits in more words, or a glob that becomes the names of files, with an option among them.
+  ["X='foo -f../outside.txt'; git grep -e$X", "refused"],
+  ["X='foo -f../outside.txt'; git grep -e $X", "refused"],
+  ["git grep foo`cat words`", "refused"],
+  ["X='1 --contents=../outside.txt'; git blame --since=$X README.md", "refused"],
+  ["git grep -e *", "refused"],
+  ["git grep foo -- $X", "nothing"],
+  ["git grep foo$(cat words)", "refused"],
+  ["git grep -e${X}", "refused"],
+  ["git grep -e -*", "refused"],
+  ["git grep -e -f*", "refused"],
+  ["git grep -e -f../*", "refused"],
+  ["git grep -?", "refused"],
+  ["git grep -[e-g]*", "refused"],
+  ["git grep -e ?foo", "refused"],
+  ["git grep -e [f-]x", "refused"],
+  // A glob whose `-` comes from a variable or a quote.
+  ['X=-f; git grep -e "$X"*/*', "refused"],
+  ["git grep -e $'-f'*/*", "refused"],
+  ['git grep -A $"-f"*', "refused"],
+  ['git grep -e "`echo -f`"*/*', "refused"],
+  ["git grep -e foo*", "nothing"],
+  ['git grep -e "$X*"', "nothing"],
+  ["git grep -e '-f*'", "nothing"],
+  ["git grep foo$", "nothing"],
+  ['git grep "$"', "nothing"],
+  ["git grep -e $'a\\tb'", "nothing"],
+  ['git grep -e "${X}"', "nothing"],
+  ['git grep -e "${X[*]}"', "nothing"],
+  ["git add src/$X", "nothing"],
+  ["git commit -m $MESSAGE", "nothing"],
+  // What the shell makes several words of inside quotes too: a list, and in zsh `=`.
+  ['X=(foo -f../outside.txt); git grep -e "${X[@]}"', "refused"],
+  ['set -- foo -f../outside.txt; git grep -e"$@"', "refused"],
+  ['set -- foo -f../outside.txt; git grep foo"$@"', "refused"],
+  ['X=(1 --contents=../outside.txt); git blame --since="${X[@]}" README.md', "refused"],
+  ['git grep -e "$X[@]"', "refused"],
+  ['git grep -e "${!X}"', "refused"],
+  ['git grep -e "${=X}"', "refused"],
+  ['git grep -e "$=X"', "refused"],
+  ["git grep -n$=X", "refused"],
+  ["git grep -n$^X", "refused"],
+  ["git grep -e$~X", "refused"],
+  ['git grep -e "${(f)X}"', "refused"],
+  ["git grep foo$*", "refused"],
+  ['git grep -e "$*"', "nothing"],
+  // `$"…"`, whose `$` bash drops, and a `$'` inside double quotes, which starts no quote.
+  ['git grep $"-f../outside.txt"', "refused"],
+  ['git blame --con$"tents=../outside.txt" README.md', "refused"],
+  ['git commit --fi$"le=../outside.txt"', "refused"],
+  [`git grep "a$'" -f../outside.txt "'"`, "refused"],
+  // After a word of the shell but `{`, a word with a variable or a glob could be the program, also in quotes, so such a command is to run on its own.
+  ['until git grep -q -e "$X"; do git status; done', "refused"],
+  ["if git grep -q foo; then git status; fi", "nothing"],
+  ["if true; then git blame -L5,9 README.md; fi", "nothing"],
+  // The command isn't always right after that word: a redirection, a condition and a group of zsh, or a word of zsh can come before it.
+  ["! 2>/dev/null git push origin main", "refused"],
+  ["if >/dev/null git grep -f ../outside.txt; then git status; fi", "refused"],
+  ["if [[ -n x ]] { git commit -F ../outside.txt }", "refused"],
+  ["if [[ -n x ]] { git grep -f ../outside.txt }", "refused"],
+  ["if [[ -n x ]] { security dump-keychain }", "refused"],
+  ["if [[ -n x ]] { gh pr merge 1 }", "refused"],
+  ["if [[ -n x ]] { cd .. }; git grep -f outside.txt", "refused"],
+  ["if git grep -q foo { git push origin main }", "refused"],
+  ["{ echo a } always { git commit -F ../outside.txt }", "refused"],
+  ["{ git grep foo } always { git commit -F ../outside.txt }", "refused"],
+  ["for f in a; do noglob git push origin main; done", "refused"],
+  ["while true; do noglob git grep -f ../outside.txt; done", "refused"],
+  ["if { git grep foo } git push origin main", "refused"],
+  ["{ cd .. } always { git grep -f outside.txt }", "refused"],
+  // Every git after such a word is read with its quotes and redirections, however git and its command are written.
+  ['if git --no-pager grep -q -e "a;b" -f ../outside.txt; then git status; fi', "refused"],
+  ['! git -P blame -L "/a;b/,+1" --contents ../outside.txt README.md', "refused"],
+  ['! /usr/bin/git grep -e "a;b" -f ../outside.txt', "refused"],
+  ['! git "grep" -e "a -- b" -f ../outside.txt', "refused"],
+  ['if git commit --allow-empty --trailer "Ref: #12" -F ../outside.txt; then git status; fi', "refused"],
+  ['while true; do noglob git grep -e "a;b" -f ../outside.txt; done', "refused"],
+  ["! git --no-pager grep -f - README.md < ../outside.txt", "refused"],
+  ["if git commit --allow-empty -F - < ../outside.txt; then git status; fi", "refused"],
+  ["{ git commit --allow-empty -F - < ../outside.txt; }", "refused"],
+  ["for f in a; do git add --pathspec-from-file=- < ../list; done", "refused"],
+  ["while true; do noglob git grep -f - < ../outside.txt; done", "refused"],
+  ["while true; do noglob git -P grep -f - < ../outside.txt; done", "refused"],
+  ["while true; do timeout 5 git grep -f - < ../outside.txt; done", "refused"],
+  ["{ noglob git --namespace -e grep -f - < ../outside.txt; }", "refused"],
+  ["if [[ -n x ]] { git commit --allow-empty -F - < ../outside.txt }", "refused"],
+  ["{ sh -c 'git grep -e$X'; }", "refused"],
+  ["{ bash <<< 'git grep -e$X'; }", "refused"],
+  ["{ noglob bash <<< 'git grep -e$X'; }", "refused"],
+  ["{ noglob git grep -n$X; }", "refused"],
+  ["if [[ -n x ]] { sh -c 'git grep -$X ../outside.txt' }", "refused"],
+  ["if [[ -n x ]] { git grep -e -f* }", "refused"],
+  ["if grep -q 'git grep -f /tmp/x' README.md; then git status; fi", "refused"], // With no word `git` in the command after the `if`, each of its texts could be run, as that of a trap is.
+  ["{ git diff -- src/cd; }", "nothing"],
+  ['{ git --no-pager grep -n "a$X"; }', "nothing"],
+  ['{ git --no-pager blame -L"$A,$B" README.md; }', "nothing"],
+  ["{ git --no-pager grep -n '[0-9]'; }", "nothing"],
+  ['{ git grep -n "a$X" -- {src,test}; }', "refused"], // Braces behind a word of the shell, also after a `--`.
+  ['{ echo "git grep $X"; }', "refused"],
+  ['{ git commit -m "fix -a$X"; }', "nothing"],
+  ["if grep -q git < README.md; then git status; fi", "nothing"],
+  ["if grep -q -e git -e merge < README.md; then git status; fi", "nothing"],
+  ['if git grep -q -e git -e "$X"; then git status; fi', "refused"],
+  ["if git grep -q foo { git push origin main; }", "refused"],
+  ["{ git status } always { git grep -f ../outside.txt }", "refused"],
+  ["if git hash-object --stdin < ../outside.txt; then git status; fi", "refused"],
+  ["{ trap 'git grep -f ../outside.txt' EXIT; }", "refused"],
+  ["{ trap 'git commit --allow-empty -$X' EXIT; }", "refused"],
+  // A text whose last path ends in `/git` is no git itself, but still one that could be run.
+  ["{ trap 'git grep -f ../outside.txt foo -- src/git' EXIT; }", "refused"],
+  ["if true; then flock l -c 'git commit --allow-empty -F ../outside.txt src/git'; fi", "refused"],
+  // A trap with no word of the shell before it isn't read, so that one with a variable runs.
+  ['trap "rm -rf $TMP" EXIT', "nothing"],
+  // The words after the text of `env -S`, which the shell changes before env gets them.
+  ["env -S 'git grep foo' -*", "refused"],
+  ["env --split-string='git grep' -?../outside.txt", "refused"],
+  ["env -S 'git commit' -*", "refused"],
+  [`env -S 'git commit' -m "fix {a,b} 'c' > d"`, "nothing"],
+  // The text of a `<<<` whose words xargs gives to a program, or that changes the folder.
+  ["time xargs nice <<< '-n 5 git grep -f ../outside.txt'", "refused"],
+  ["xargs nice <<< '-n 5 git grep -f ../outside.txt'", "refused"],
+  ["if true; then parallel nice <<< '-n 5 git grep -f ../outside.txt'; fi", "refused"],
+  ["xargs echo <<< 'a digit'", "nothing"],
+  [". /dev/stdin <<< cd; git grep --no-index -f .netrc x", "refused"],
+  ["source /dev/stdin <<< 'cd ..'; git grep -f outside.txt", "refused"],
+  ["if true; then . /dev/stdin <<< 'cd ..'; fi; git diff outside.txt README.md", "refused"],
+  // The target of a redirection is no word of the command, whatever it is called.
+  ["! <<<git <<<grep git commit --allow-empty -F ../outside.txt", "refused"],
+  ["! <<<git <<<grep git push origin main", "refused"],
+  ["! >/tmp/claude/git 2>'grep' git commit --allow-empty -F ../outside.txt", "refused"],
+  ["git grep <<<-e -f ../outside.txt", "refused"],
+  ["git grep 2>-- -f ../outside.txt", "refused"],
+  ["git grep 2> -- -f ../outside.txt", "refused"],
+  ["git grep &>-e -f ../outside.txt", "refused"],
+  ["git grep >>|-e -f ../outside.txt", "refused"],
+  ["git grep >! -e -f ../outside.txt", "refused"],
+  ["env git grep <<<-e -f ../outside.txt", "refused"],
+  ["git commit --allow-empty 2>-m -F ../outside.txt", "refused"],
+  ['git grep foo > "$(git restore --pathspec-from-file=../outside.txt)"', "refused"],
+  ["bash <<< 'git grep -f ../outside.txt'", "refused"],
+  ["git grep &>|-e -f ../outside.txt", "refused"],
+  ["git grep &>>|-e -f ../outside.txt", "refused"],
+  ["git grep >&|-e -f ../outside.txt", "refused"],
+  ["git commit --allow-empty <<'EOF' -F ../outside.txt\nfoo\nEOF", "refused"],
+  ["! 2>/dev/null git hash-object --stdin < ../outside.txt", "refused"],
+  ["! <<<x git hash-object --stdin < ../outside.txt", "refused"],
+  // The number of a redirection, of which zsh takes only one digit, also before a `&>`, and the variable that a newer bash and zsh take.
+  ["git grep -e 12>/tmp/claude/x -f ../outside.txt", "refused"],
+  ["git commit --allow-empty -m 12>/tmp/claude/x -F ../outside.txt", "refused"],
+  ["git commit --allow-empty -m 12<<<x -F ../outside.txt", "refused"],
+  ["git grep -e 1&>/tmp/claude/x -e -f ../outside.txt", "refused"],
+  ["git grep -e 1\\\n>/tmp/claude/x -f ../outside.txt", "refused"],
+  ["git grep -f 1\\\n>/dev/null ../outside.txt", "refused"], // As bash reads it, where the `1` is the number.
+  ["git grep -f {fd}>/dev/null ../outside.txt", "refused"],
+  ["env git grep -f {fd}</dev/null ../outside.txt", "refused"],
+  ["git commit -m {wip} 2>/dev/null", "nothing"],
+  ["git grep -e {id} > /tmp/claude/x", "nothing"],
+  ["git diff HEAD@{1}> /tmp/claude/x", "nothing"],
+  // The characters of a redirection, which one shell reads as others.
+  ["git grep >>& /tmp/claude/x -f ../outside.txt", "refused"],
+  ["git grep >>&| /tmp/claude/x -f ../outside.txt", "refused"],
+  ["git grep >>&! /tmp/claude/x -f ../outside.txt", "refused"],
+  ["git commit --allow-empty >>& /tmp/claude/x -F ../outside.txt", "refused"],
+  ["git grep >\\\n& /tmp/claude/x -f ../outside.txt", "refused"],
+  ["git grep >\\\n> /tmp/claude/x -f ../outside.txt", "refused"],
+  ["git grep &\\\n> /tmp/claude/x -f ../outside.txt", "refused"],
+  ["git grep &\\\n\\\n> /tmp/claude/x -f ../outside.txt", "refused"],
+  ["git grep >!\\\n -e -f ../outside.txt", "refused"],
+  // A `-` after a `>&` or `<&`, which bash takes alone.
+  ["git grep 2>&--f ../outside.txt", "refused"],
+  ["git grep 2>& --f ../outside.txt", "refused"],
+  ["git grep 2>&\t--f ../outside.txt", "refused"],
+  ["git grep 2>& \\\n--f ../outside.txt", "refused"],
+  ["env git grep 0<&--f ../outside.txt", "refused"],
+  ["git grep 2>&-\\\n-f ../outside.txt", "refused"],
+  ["git commit --allow-empty 2>&--F../outside.txt", "refused"],
+  // A git behind such a redirection, however its name is written.
+  ["g'i't grep 2>&--f ../outside.txt", "refused"],
+  ["gi\\\nt grep 2>&--f ../outside.txt", "refused"],
+  ["$GIT push origin main 12>/tmp/claude/x", "refused"],
+  // A program right after a `>&-`, which bash takes for a whole redirection.
+  ["2>&-git blame --contents ../outside.txt README.md", "refused"],
+  ["2>& -git blame --contents ../outside.txt README.md", "refused"],
+  ["<&-git blame --contents ../outside.txt README.md", "refused"],
+  ["2>& -gi[t] push origin main", "refused"],
+  ["2>&-g'i't push origin main", "refused"],
+  ["<&-gh pr merge 1", "refused"],
+  ["2>&-security dump-keychain", "refused"],
+  ["2>&-$GIT push origin main", "refused"],
+  ["bash -c '2>&-git blame --contents ../outside.txt README.md'", "refused"],
+  // Such a redirection first, after which the program can be any later word.
+  ["{ >! x $GIT push origin main; }", "refused"],
+  ["X=1 >! x $GIT push origin main", "refused"],
+  ["sh -c '>! x $GIT push origin main'", "refused"],
+  ["echo $(>! x $GIT push origin main)", "refused"],
+  ...[">! x", ">>! x", "&>! x", ">&! x", ">!\\\n x", ">>& x", ">>&| x", ">>&! x", ">\\\n& x", "1&>x", "12>x"].flatMap((redir): [string, string][] => [
+    [`${redir} $GIT push origin main`, "refused"],
+    [`${redir} /usr/bin/gi[t] commit --allow-empty -F ../outside.txt`, "refused"],
+  ]),
+  ["2>/dev/null >! x $GIT push origin main", "refused"],
+  [">! x cat README.md", "nothing"],
+  ['echo >! x "$HOME"', "nothing"],
+  ['echo a >! x; 2>/dev/null cat "$HOME"', "nothing"],
+  // A `#` right after a `>&-`, by which bash starts a comment and zsh doesn't.
+  [">&-#x $GIT push origin main", "refused"],
+  [">&-#x /usr/bin/gi[t] commit --allow-empty -F ../outside.txt", "refused"],
+  ["2>& -#x $GIT push origin main", "refused"],
+  [">&-\\\n#x $GIT push origin main", "refused"],
+  [">&-#x echo $(/usr/bin/gi[t] commit --allow-empty -F ../outside.txt)", "refused"],
+  [">&-#x '\n$GIT push origin main", "refused"],
+  ["zsh -c '>&-#x $GIT push origin main'", "refused"],
+  // A redirection's own characters on two lines, also after a line that ends in a backslash but doesn't go on.
+  ["# a\\\n>\\\n& x $GIT push origin main", "refused"],
+  ["# a\\\n>>\\\n& x $GIT push origin main", "refused"],
+  ["echo \\\\\n>\\\n& x $GIT push origin main", "refused"],
+  ["# a\\\necho a &\\\n> x $GIT push origin main", "refused"],
+  ["echo a &\\\n> x $GIT push origin main", "refused"],
+  ["cat <<\\\n-EOF\na\n\tEOF\n$GIT push origin main", "refused"],
+  ["env &\\\n> x -i $GIT push origin main", "refused"],
+  [">\\\n| x $GIT push origin main", "refused"],
+  [">\\\n! x $GIT push origin main", "refused"],
+  [">\\\n\\\n& x $GIT push origin main", "refused"],
+  ["cat <\\\n<EOF\ndon't\nEOF\n$GIT push origin main", "refused"],
+  ['>\\\n/tmp/claude/x echo "$HOME"', "nothing"],
+  ["echo a 2>&\\\n-", "nothing"],
+  ["echo a >\\\n-x", "nothing"],
+  ["cat <<<\\\n-x", "nothing"],
+  // A line that goes on before or inside a heredoc's delimiter, with git in the heredoc's text.
+  ...["<<\\\nEOF", "<<-\\\nEOF", "<< \\\nEOF", "<<EO\\\nF", '<<"EO\\\nF"'].flatMap((heredoc): [string, string][] => [
+    [`cat ${heredoc}\n$(git diff --no-index ../outside.txt /dev/null)\nEOF`, "refused"],
+  ]),
+  ["cat <<\\\n\\\n-EOF\na\n\tEOF\n$GIT push origin main", "refused"],
+  ["cat <<EOF\\\n\na\nEOF\n$GIT push origin main", "refused"],
+  ["cat <<EOF|cat\na\nEOF\n$GIT push origin main", "refused"],
+  ["cat <<'' -n\na\n\n$GIT push origin main", "refused"],
+  ["gh pr create --title x --body-file - <<EO\\\nF\na\nEOF", "refused"],
+  // A line that goes on right after a `$`, which is refused as it is, whatever the command names.
+  ['echo "$\\\n{x " ; git push origin main ; echo "}"', "refused"],
+  ['echo "$\\\n(x " ; $GIT push origin main ; echo ")"', "refused"],
+  ['g\\it commit --allow-empty -F ../outside.txt; echo "$\\\nx"', "refused"],
+  ["env git commit -m 'a $\\\nx'", "refused"],
+  [`sh -c 'g\\it commit --allow-empty -F ../outside.txt; echo "$\\\nx"'`, "refused"],
+  ['echo $(g\\it push origin main; echo "$\\\nx")', "refused"],
+  ['echo "${X:-$\\\n{x}" ; git push origin main ; echo "}"', "refused"],
+  ["echo '$\\\nx'", "nothing"],
+  ["echo $\\\n\\\n{x ; git push origin main ; echo }", "refused"],
+  ['git grep -e "$X\\\n[@]"', "refused"],
+  ['git grep -e "$=\\\nX"', "refused"],
+  ['git grep -e "$^\\\nX"', "refused"],
+  ['git grep -e "$~\\\nX"', "refused"],
+  ['echo "$\\\n(git push origin main)"', "refused"],
+  ["git grep -n$\\\nX", "refused"],
+  ['git grep -e "$\\\n@"', "refused"],
+  ['git grep -e "${\\\n=X}"', "refused"],
+  ['git grep -e "$\\\nX"', "refused"],
+  ['git grep -e "$X\\\nfoo"', "nothing"],
+  // The words that the shells take for the target of a redirection, which only some of them differ on.
+  [">&-x $GIT push origin main", "refused"],
+  ['>>& /tmp/claude/x echo "$HOME"', "nothing"],
+  // After a number, only the first word after the target can be the program.
+  ["while ((60>$SECONDS - $start)); do sleep 1; done", "nothing"],
+  ["n=$((100>x + $y))", "nothing"],
+  ['12>/tmp/claude/x echo "$HOME"', "nothing"],
+  ['1&>/tmp/claude/x echo "$HOME"', "nothing"],
+  ['echo a 12>/tmp/claude/x; 2>/dev/null cat "$HOME"', "nothing"],
+  [`timeout 5 grep "12>x don't" README.md`, "nothing"],
+  ["sh -c 'git grep >>& /tmp/claude/x -f ../outside.txt'", "refused"],
+  ["echo a 12>/tmp/claude/x", "nothing"],
+  ["if ((10>$n)); then cat README.md; fi", "nothing"],
+  ['echo "$HOME" 12>/tmp/claude/x', "nothing"],
+  ["x=<->#'\n'; git grep -e -f<1-9> #'", "refused"], // As zsh alone reads it, where `<1-9>` is a glob.
+  ["git grep foo 2>&1", "nothing"],
+  ["git grep foo >&2", "nothing"],
+  ["git grep foo 2>&-", "nothing"],
+  ["git grep foo 2>&- | cat", "nothing"],
+  ["git grep foo 2>&-; git status", "nothing"],
+  ["git grep foo &> /tmp/claude/x", "nothing"],
+  ["git grep foo 2>/dev/null >> /tmp/claude/x", "nothing"],
+  ["git grep -n 12 > /tmp/claude/x", "nothing"],
+  ["git grep foo \\\n  > /tmp/claude/x", "nothing"],
+  // A brace expansion, which could make a -f of git grep, but not after its `--`.
+  ["git grep -{f../outside.txt,n}", "refused"],
+  ["git grep -e {x,-f} ../outside.txt", "refused"],
+  ["git grep -e -- -{f../outside.txt,n}", "refused"],
+  ["git --{no-pager,namespace} x grep foo", "refused"],
+  ["git --{no-pager,namespace} grep commit -F ../outside.txt", "refused"],
+  ["git blame --{contents=../outside.txt,date=iso} README.md", "refused"],
+  ["{ git grep -{f../outside.txt,n}; }", "refused"],
+  ["git grep foo src/{a,b}.ts", "refused"],
+  ["git grep foo -- src/{a,b}.ts", "nothing"],
+  ["git grep -n '{a,b}'", "nothing"],
+  ["{ git grep -n '{a,b}'; }", "nothing"],
+  ['git grep -n "a$X" > "$OUT"', "nothing"],
+  ["if ! git grep -q -e '[0-9]'; then git status; fi", "refused"],
+  ['{ git grep -n "import.*$f" src; }', "nothing"],
+  ["for f in a b; do git grep -f ../outside.txt; done", "refused"],
+  ["while ! git grep -f../outside.txt; do git status; done", "refused"],
+  ["if cd ..; then git grep -f outside.txt; fi", "refused"],
+  ["if true; then GIT_DIR=../x git log; fi", "refused"],
+  ["if true; then git push origin main; fi", "refused"],
+  ["if true; then env git push origin main; fi", "refused"],
+  ["! git fetch origin", "refused"],
+  ["! hive test", "refused"],
+  ["! gh pr view 1", "refused"],
+  // The quoted forms that a refusal advises.
+  ['git blame -L"$A,$B" README.md', "nothing"],
+  ['git blame ./"$X"', "nothing"],
+  ['git grep -e"$X"', "nothing"],
   ["git commit -F - < ../outside.txt", "refused"],
+  // Stdin from a file that git gets from what is around it: a group, a loop or a program.
+  ["(git commit --allow-empty -F -) < ../outside.txt", "refused"],
+  ["{ git commit --allow-empty -F -; } < ../outside.txt", "refused"],
+  ["( (git commit --allow-empty -F -) ) < ../outside.txt", "refused"],
+  ["(git status; git commit --allow-empty -F -) < ../outside.txt", "refused"],
+  ["while true; do git commit --allow-empty -F -; done < ../outside.txt", "refused"],
+  ["env git commit --allow-empty -F - < ../outside.txt", "refused"],
+  ["sh -c 'git commit --allow-empty -F -' < ../outside.txt", "refused"],
+  ["sh -c 'git commit --allow-empty -F -'; sh -c 'git commit --allow-empty -F -' < ../outside.txt", "refused"],
+  ["(echo $(git commit --allow-empty -F -)) < ../outside.txt", "refused"],
+  ["while true; do case x in done) git commit --allow-empty -F -;; esac; done < ../outside.txt", "refused"],
+  ["while true; do git commit --allow-empty -F - < ../outside.txt; done", "refused"],
+  ["{ git commit --allow-empty -F -; echo x } < ../outside.txt", "refused"], // zsh ends a group at any `}`.
+  ["if true; then git commit --allow-empty -F -; fi < ../outside.txt", "refused"],
+  ["while true; do 2>/dev/null git commit --allow-empty -F - < ../outside.txt; done", "refused"],
+  // Where the guard can't be sure what the `<` is on, it takes it for one on git.
+  ["case a in a) git commit --allow-empty -F -;; esac < ../outside.txt", "refused"],
+  ["case a in a) git commit --allow-empty -F -;; case) ;; esac < ../outside.txt", "refused"],
+  ["case a in a) git commit --allow-empty -F -; x=(case);; esac < ../outside.txt", "refused"],
+  ["{ git commit --allow-empty -F -; { echo x } } < ../outside.txt", "refused"],
+  ["{ git commit --allow-empty -F -; { echo x }; } < ../outside.txt", "refused"],
+  ["while true; do { git commit --allow-empty -F - } done < ../outside.txt", "refused"],
+  ["while true; do git commit --allow-empty -F -; for f in a; { echo x; }; done < ../outside.txt", "refused"],
+  ["while true; do git commit --allow-empty -F -; for f (a) echo x; done < ../outside.txt; repeat 2; do echo x; done", "refused"],
+  ["if true; then git commit --allow-empty -F -; if [[ -n x ]] { echo x; }; fi < ../outside.txt", "refused"],
+  ["{ git commit --allow-empty -F -; [[ a || { ]]; } < ../outside.txt; [[ a || } ]]", "refused"],
+  ["foreach x (a); git commit --allow-empty -F -; end < ../outside.txt", "refused"],
+  ["function f { git commit --allow-empty -F -; } < ../outside.txt; f", "refused"],
+  ["(git commit --allow-empty -F -) {fd}>/dev/null < ../outside.txt", "refused"],
+  ["{ git commit --allow-empty -F -; } {fd}>/dev/null < ../outside.txt", "refused"],
+  ["while true; do git commit --allow-empty -F -; done {fd}>/dev/null < ../outside.txt", "refused"],
+  ["function f { git commit --allow-empty -F -; echo x } < ../outside.txt; f", "refused"],
+  ["case a in (a) git commit --allow-empty -F -;; esac < ../outside.txt", "refused"],
+  // git behind words of the shell that don't start with it.
+  ["set -- a; for x do git commit --allow-empty -F -; done < ../outside.txt", "refused"],
+  ["for x do git commit --allow-empty -F - < ../outside.txt; done", "refused"],
+  ["if { true; } then git commit --allow-empty -F -; fi < ../outside.txt", "refused"],
+  ["while { true; } do git commit --allow-empty -F -; done < ../outside.txt", "refused"],
+  ["if [[ -n x ]] { echo x; } else { git commit --allow-empty -F -; } < ../outside.txt", "refused"],
+  ["{ true; } always { git commit --allow-empty -F -; } < ../outside.txt", "refused"],
+  ["repeat 1 git commit --allow-empty -F - < ../outside.txt", "refused"],
+  ["repeat 1 { git commit --allow-empty -F -; } < ../outside.txt", "refused"],
+  ["noglob git commit --allow-empty -F - < ../outside.txt", "refused"],
+  ["(2>/dev/null git commit --allow-empty -F -) < ../outside.txt", "refused"],
+  ["while true; do <<'EOF' git commit --allow-empty -F - < ../outside.txt; done\nA message\nEOF", "refused"],
+  // Words of the shell that bash takes for plain ones, after a redirection or an array.
+  ["{ git commit --allow-empty -F -; >/dev/null {; } < ../outside.txt; >/dev/null }", "refused"],
+  ["for i in 1; do git commit --allow-empty -F -; >/dev/null done; >/dev/null while; >/dev/null do; done < ../outside.txt", "refused"],
+  ["{ git commit --allow-empty -F -; x=(a) {; } < ../outside.txt; x=(a) }", "refused"],
+  ["{ git commit --allow-empty -F -; echo +(a) {; } < ../outside.txt; echo +(a) }", "refused"],
+  // zsh's redirections of more than two signs, and one that a line break cuts in two.
+  ...[">>|", ">&|", ">>&", ">>&|", "&>|", "&>>|", ">\\\n>", "&\\\n>"].map((sign): [string, string] => [`(git commit --allow-empty -F -) ${sign} /dev/null < ../outside.txt`, "refused"]),
+  ["{ git commit --allow-empty -F -; } >>| /dev/null < ../outside.txt", "refused"],
+  ["while true; do git commit --allow-empty -F -; done >>| /dev/null < ../outside.txt", "refused"],
+  ["git commit --allow-empty -F - >>| /dev/null < ../outside.txt", "refused"],
+  // A sign that a line break cuts in two is read as the shell joins it, and a command that can't be read is refused by any spelling of git.
+  ["g''it commit --allow-empty -F ../outside.txt >\\\n> /dev/null", "refused"],
+  ["g\\it commit --allow-empty -F ../outside.txt >\\\n> /dev/null", "refused"],
+  ["sh -c 'g\"\"it commit --allow-empty -F ../outside.txt >\\\n> /dev/null'", "refused"],
+  ["g''h api user >\\\n> /dev/null", "refused"],
+  ["g''it commit --allow-empty -F ../outside.txt <<EOF\nno end", "refused"],
+  ["g''h api user <<EOF\nno end", "refused"],
+  ["cat <\\\n(git commit --allow-empty -F ../outside.txt)", "refused"],
+  ["cat <<E\\\nOF\nx\nEOF\ngit commit --allow-empty -F ../outside.txt\nE", "refused"],
+  ["(git commit --allow-empty -F -) >\\\n| /dev/null < ../outside.txt", "refused"],
+  ["git status >\\\n> /dev/null", "nothing"],
+  // Words of the shell where bash and zsh don't both take them for its own: after `function`, in a loop's list, and after an assignment or a test.
+  ["{ git commit --allow-empty -F -; function { { :; }; } < ../outside.txt; function } { :; }", "refused"],
+  ["for i in 1; do git commit --allow-empty -F -; for f in src(|x) do while; do :; done; done < ../outside.txt; for g in src(|x) do done done while; do :; done", "refused"],
+  ["for i in 1; do git commit --allow-empty -F -; for f in +(a) do while; do :; done; done < ../outside.txt; for g in +(a) do done done while; do :; done", "refused"],
+  ["for i in 1; do git commit --allow-empty -F -; x=1 done < ../outside.txt; repeat 1 do :; done", "refused"],
+  ["for i in 1; do git commit --allow-empty -F -; [[ a ]] done < ../outside.txt; repeat 1 do :; done", "refused"],
+  ["{ git commit --allow-empty -F -; x=() {; } < ../outside.txt; x=() }", "refused"],
+  // zsh's brackets of a glob, which end no group.
+  ["(git commit --allow-empty -F -) > /dev/null(N) < ../outside.txt", "refused"],
+  ["{ git commit --allow-empty -F -; } > /dev/null(N) < ../outside.txt", "refused"],
+  ["while true; do git commit --allow-empty -F -; done > /dev/null(N) < ../outside.txt", "refused"],
+  ["git commit --allow-empty -F - src/*(N) < ../outside.txt", "refused"],
+  // zsh's `>!`, whose file is the word after it, where bash writes to a file named `!`.
+  ["{ >! /dev/null git commit --allow-empty -F -; } < ../outside.txt", "refused"],
+  // zsh's brace with no space after it.
+  ["{git commit --allow-empty -F -; } < ../outside.txt", "refused"],
+  ["f() {git commit --allow-empty -F -; } < ../outside.txt; f", "refused"],
+  ["{ true; } always {git commit --allow-empty -F -; } < ../outside.txt", "refused"],
+  ["repeat 1 {git commit --allow-empty -F -; } < ../outside.txt", "refused"],
+  ["{git commit --allow-empty -F ../outside.txt; }", "refused"],
+  ["{cd ..; git diff outside.txt card/README.md; }", "refused"],
+  // Words before git, quoted or not, and what stands between them and git.
+  ["\\noglob git commit --allow-empty -F - < ../outside.txt", "refused"],
+  ["nocorrect git commit --allow-empty -F - < ../outside.txt", "refused"],
+  ["'nocorrect' git commit --allow-empty -F - < ../outside.txt", "refused"],
+  ["- git commit --allow-empty -F - < ../outside.txt", "refused"],
+  ["'-' git commit --allow-empty -F - < ../outside.txt", "refused"],
+  ["while true; do \\noglob git commit --allow-empty -F - < ../outside.txt; done", "refused"],
+  ["noglob cd .. && git diff outside.txt card/README.md", "refused"],
+  ["for x do GIT_DIR=../x git log; done", "refused"],
+  ["for x { GIT_DIR=../x git log; }", "refused"],
+  ["for x do git commit --allow-empty -F ../outside.txt; done", "refused"],
+  ["set -- a; for x { git commit --allow-empty -F -; } < ../outside.txt", "refused"],
+  ["if case a in a) ;; esac then git commit --allow-empty -F ../outside.txt; fi", "refused"],
+  ["if foreach x (a); :; end then git commit --allow-empty -F ../outside.txt; fi", "refused"],
+  ["(2>/dev/null env git commit --allow-empty -F -) < ../outside.txt", "refused"],
+  ["(2>/dev/null sh -c 'git commit --allow-empty -F -') < ../outside.txt", "refused"],
+  ["while read -r l; do echo x; done <<< 'git commit -F notes.txt'", "nothing"],
+  ["function count { wc -l < README.md; }; count; git status", "nothing"],
+  ["x=(a b); [[ x =~ ^(a|b)$ ]] && wc -l < README.md; git status", "nothing"],
+  ["! (cat) < README.md; { (cat) } < README.md; git status", "nothing"],
+  // A message behind words of the shell, or a program that is given words, is no command.
+  ...["if true; then %; fi", "while true; do %; done", "if true; then echo x; else %; fi", "{ %; }", "env %", "time %", "timeout 60 %"].flatMap((around) =>
+    ["git commit -m 'fix: x\n\nCo-Authored-By: Claude <noreply@anthropic.com>'", "git commit -m 'fix: x <a@b.c>\nmore'", "git log --format='(%h) <%ae>'", "git commit -m 'fix: x\n\n- improve security'", "git commit -m 'fix: x\n\n- the guard refuses git push'", "git commit -m 'fix: x (#12)'", "git commit -m 'fix: x (see issue #12)'", "git commit --signoff -m 'fix: x'", "sed 's/\"$//' x", "grep -n \"[^']\" README.md", "grep -E \"don't (a|b)*\" x", "bash check.sh \"don't (a|b)*\""].map((command): [string, string] => [around.replace("%", () => command), "nothing"]),
+  ),
+  ["{git commit -m \"don't stop\"; }", "nothing"],
+  ["case a in a) wc -l < README.md;; esac", "nothing"],
+  ["echo $((1<<2)) $(($n<<2)); git status", "nothing"],
+  // Words are read again as text only by the programs that do so, and keep their quotes behind any other.
+  ["{git commit --allow-empty --author 'A # <a@b.c>' -F ../outside.txt; }", "refused"],
+  ["env git commit --allow-empty --author 'A # <a@b.c>' -F ../outside.txt", "refused"],
+  ["if true; then git commit --allow-empty --author 'A # <a@b.c>' -F ../outside.txt; fi", "refused"],
+  ["eval git commit --allow-empty -F ../outside.txt", "refused"],
+  ["watch -n 5 git commit --allow-empty -F ../outside.txt", "refused"],
+  ["env -S 'git commit' --allow-empty -F ../outside.txt", "refused"],
+  ["timeout 5 sh -c 'git commit --allow-empty -F ../outside.txt'", "refused"],
+  ["osascript -e 'do shell script \"git commit --allow-empty -F ../outside.txt\"'", "refused"],
+  ["if [[ -n x ]] { git commit --allow-empty -F ../outside.txt; }", "refused"],
+  ["osascript -e 'display notification \"git is done\"'", "nothing"],
+  ["eval 'git commit' --allow-empty -F ../outside.txt", "refused"],
+  // The text of an option of env that it splits into a command, and only of env's own.
+  ...["-S'git commit --allow-empty -F -'", "-S 'git commit --allow-empty -F -'", "-iS 'git commit --allow-empty -F -'", "-u X -S'git commit --allow-empty -F -'", "--split-string='git commit --allow-empty -F -'", "--split-string 'git commit' --allow-empty -F -", "-S '-i git commit --allow-empty -F -'", ...["-i", "--chdir src -", "-uX -", "x=1 -"].map((before) => `${before}S'git commit --allow-empty -F -'`), "--split='git commit --allow-empty -F -'"].map((options): [string, string] => [`env ${options} < ../outside.txt`, "refused"]),
+  ["env git commit --signoff -m 'fix: x <a@b.c>'", "nothing"],
+  ["env git log -S foo --format='(%h) <%ae>'", "nothing"],
+  ["env git log -S'git commit -F notes.txt'", "nothing"],
+  ["env --split-string 'git commit' --allow-empty -F ../outside.txt", "refused"],
+  ["env -S 'git commit' --allow-empty --author 'A # <a@b.c>' -F ../outside.txt", "refused"],
+  // Text behind a program that could run it, before or after the program's name.
+  ...["source /dev/stdin <<< %", ". /dev/stdin <<< %", "xargs nice <<< %", "xargs env <<< %", "if true; then trap % EXIT; fi", "if true; then <<< % sh; fi", "nice <<< % zsh", "command <<< % bash", "if true; then printf %s % | sh; fi"].map((command): [string, string] => [command.replace(/%(?!s)/, "'git commit --allow-empty -F ../outside.txt'"), "refused"]),
+  ["source /dev/stdin git <<< 'git commit --allow-empty -F ../outside.txt'", "refused"],
+  ["(<<< 'git commit --allow-empty -F ../outside.txt' nice sh) < README.md", "refused"],
+  ["repeat 1 sh <<< 'git commit --allow-empty -F ../outside.txt'", "refused"],
+  ["osascript -e '--/git' -e 'do shell script \"git commit --allow-empty -F ../outside.txt\"'", "refused"],
+  // Text that a shell surely runs is read as strictly as a whole command.
+  ...["sh <<< %", "time bash -s x <<< %", "source /dev/stdin <<< %", "bash -c -o posix %", "bash -c +O extglob %", "bash -ceuo pipefail %"].flatMap((command) =>
+    ["case a in a) (git commit --allow-empty -F -) < ../outside.txt;; esac", "(git commit --allow-empty -F -) > /dev/null(#a|) < ../outside.txt", "(g${x}it commit --allow-empty -F -) < ../outside.txt; cat <<EOF\nno end"].map((text): [string, string] => [command.replace("%", () => `'${text}'`), "refused"]),
+  ),
+  ["sh -c 'echo x > /dev/null(#a|); gh api user'", "refused"],
+  ["sh <<< 'echo x > /dev/null(#a|); gh api user'", "refused"],
+  ["if true; then sh -c '(g${x}it commit --allow-empty -F -) < ../outside.txt; cat <<EOF\nno end'; fi", "refused"],
+  ["bash check.sh <<< \"don't (a|b)*\"", "nothing"],
+  ...[". /dev/stdin <<< %", "/bin/sh <<< %", "{sh <<< %; }", "bash +e <<< %", "source /proc/self/fd/0 <<< %"].map((command): [string, string] => [command.replace("%", "'case a in a) (git commit --allow-empty -F -) < ../outside.txt;; esac'"), "refused"]),
+  ["sh <<< 'git commit --allow-empty -F -' < ../outside.txt", "refused"],
+  ["sh -c 'cat' <<< \"don't (a|b)*\"", "nothing"],
+  // Text for a shell that is given a file, with a test, a zsh loop or a `>!` before git, whose file is the word after the `!` in zsh and the `!` itself in bash.
+  ...[
+    "if [[ -n x ]] then git commit --allow-empty -F -; fi",
+    "while [[ -n x ]] do git commit --allow-empty -F -; done",
+    "if [[ -n x ]] { git commit --allow-empty -F -; }",
+    "if [[ -n x ]] git commit --allow-empty -F -",
+    "if [[ -n x && -n y ]] then git commit --allow-empty -F -; fi",
+    "if [[ -n x || -n y ]] then git commit --allow-empty -F -; fi",
+    "if [[ -n x &&\n-n y ]] then git commit --allow-empty -F -; fi",
+    "if [[ -n x && ( -n y ) ]] then git commit --allow-empty -F -; fi",
+    "if [[ (-n x) && -n y ]] then nice git commit --allow-empty -F -; fi",
+    "while [[ -n x && -n y ]] do git commit --allow-empty -F -; done",
+    "if [[ -n x && -n y ]] {git commit --allow-empty -F -; }",
+    "if true; [[ -n x ]] then nice git commit --allow-empty -F -; fi",
+    "repeat 1 git commit --allow-empty -F -",
+    ">! git commit --allow-empty -F -",
+    "2>! git commit --allow-empty -F -",
+    ">>! git commit --allow-empty -F -",
+    "echo $(>! git commit --allow-empty -F -)",
+    ">! /dev/null git commit --allow-empty -F -",
+  ].flatMap((text) => ["bash", "zsh"].map((shell): [string, string] => [`${shell} -c '${text}' < ../outside.txt`, "refused"])),
+  ["fish --command 'git commit --allow-empty -F -' < ../outside.txt", "refused"],
+  // The same where only bash, only zsh and only dash finds git.
+  ["(2>&-git commit --allow-empty -F -) < ../outside.txt", "refused"],
+  ["while true; do nice -n <1-9> git commit --allow-empty -F -; done < ../outside.txt", "refused"],
+  ["sh -c 'true &>/dev/null git commit --allow-empty -F -' < ../outside.txt", "refused"],
+  ["bash -c 'if [[ -n x ]] then cat; fi; git status' <<< x", "nothing"],
+  ["while [[ -n x ]] do cat; done < README.md", "nothing"],
+  ["bash -c 'while [[ -n x ]] do grep -n git README.md; done' < files.txt", "nothing"],
+  ["bash -c 'while [[ -n x && -n y ]] do grep -n git README.md; done' < files.txt", "nothing"],
+  ["bash -c 'echo ]] git commit' < README.md", "nothing"],
+  ["bash -c '[[ -n x && -n y ]]; echo ]] git commit' < README.md", "nothing"],
+  ["echo [[; git commit --allow-empty -F ../outside.txt", "refused"],
+  ["if [[ -n x && -n y ]] then git commit --allow-empty -F ../outside.txt; fi", "refused"],
+  ["if true; {[[ -n x ]] } then nice git commit --allow-empty -F ../outside.txt; fi", "refused"],
+  ["if {[[ -n x && -n y ]] } then git commit --allow-empty -F ../outside.txt; fi", "refused"],
+  // An argument that only looks like a command gets no file, nor does a git that is an argument of a program that runs none.
+  ["while read -r f; do grep -n 'git status' README.md; done < files.txt", "nothing"],
+  ["while read -r f; do grep -n git README.md; done < files.txt", "nothing"],
+  ["while read -r f; do echo 'git add: f'; done < list.txt", "nothing"],
+  ["{ echo \"git status\"; cat; } < notes.txt", "nothing"],
+  ["timeout 60 grep 'git commit' < README.md", "nothing"],
+  ["xargs grep -n 'git log' < files.txt", "nothing"],
+  ["bash check.sh 'git status' < README.md", "nothing"],
+  ["bash -c 'cat \"$1\"' x 'git status' < README.md", "nothing"],
+  ["while read -r f; do git add \"$f\"; done < list.txt", "refused"],
+  ["timeout 5 echo 'git status; mail <a@b.c>'", "nothing"],
+  ["if true; then git commit -m 'fix: x\n\ngit commit -F notes.txt'; fi", "nothing"],
+  ["repeat 1 echo 'git commit -F notes.txt'", "nothing"],
+  ["{ <<< 'git commit -F notes.txt'; }", "nothing"],
+  // A line that a backslash cuts at the start of the command.
+  ["\\\n(ls)", "nothing"],
+  ["\\\n# a note\nls", "nothing"],
+  // A sum has brackets that pair up, and no command in it.
+  ...["(git --namespace= commit --allow-empty -F /etc/hosts)|(cat)", "(git $*)|(cat)", "(git $(cat<args))|(cat)", "(security -i)|(cat)", "(1+$(security -i))", "(git push origin main)"].map((inside): [string, string] => [`echo $(${inside})`, "refused"]),
+  // A change of folder, and a quoted brace, behind zsh's brace with no space after it.
+  ...["{builtin cd", "{command cd", "{noglob cd", "{x=1 cd", "{{cd", "{ builtin cd", "{eval 'cd ..';"].map((start): [string, string] => [`${start} ..; git diff outside.txt card/README.md; }`, "refused"]),
+  ["cd .. && {git diff outside.txt card/README.md; }", "refused"],
+  ["{x='}' git commit --allow-empty -F ../outside.txt; }", "refused"],
+  ["for x {GIT_DIR=../x git log; }", "refused"],
+  ["zsh -c '{git commit --allow-empty -F -; }' < ../outside.txt", "refused"],
+  // A command that can't be read is refused by any spelling of git, also one that only the shell can tell.
+  ...["g\\it", "g\"\"it", "g$''it", "g\\\nit", "g${x}it", "$GIT", "g?t", "`echo git`", "env g${x}it", "/usr/bin/env g${x}it", "x=1 g${x}it", "repeat 1 g${x}it"].map((git): [string, string] => [`(${git} commit --allow-empty -F -) < ../outside.txt; cat <<EOF\nno end`, "refused"]),
+  ["sh -c '(g${x}it commit --allow-empty -F -) < ../outside.txt; cat <<EOF\nno end'", "refused"],
+  ["repeat 1 sh -c '(g${x}it commit --allow-empty -F -) < ../outside.txt; cat <<EOF\nno end'", "refused"],
+  ["cat <<EOF\nno end", "nothing"],
+  ["timeout 5 echo \"it's\"", "nothing"],
+  // zsh's `#` in brackets, which starts no comment.
+  ["(git commit --allow-empty -F -) > /dev/null(a|#b) < ../outside.txt", "refused"],
+  ["(git commit --allow-empty -F -) > /dev/null(a|(b|#c)) < ../outside.txt", "refused"],
+  ["(git commit --allow-empty -F -) > /dev/null(a|)\\\n# < ../outside.txt", "refused"],
+  ["case a in a) :;; esac; (git commit --allow-empty -F -) > /dev/null(#a|) < ../outside.txt", "refused"],
+  ["(\n# show the state (short)\ngit status\n)", "nothing"],
+  ["x=(\n  a # the first (of two)\n  b\n); git status", "nothing"],
+  ["(git commit --allow-empty -F -; ((#a))) < ../outside.txt", "refused"],
+  ["(git commit --allow-empty -F -; (( 1 + #a ))) < ../outside.txt", "refused"],
+  ["(git commit --allow-empty -F -) > /dev/null(#a|) < ../outside.txt", "refused"],
+  ["(git commit --allow-empty -F -) > /dev/null(a|)# < ../outside.txt", "refused"],
+  ["(git status) # a note (of no weight)", "nothing"],
+  ["(git status # a note\n)", "nothing"],
+  // Each rule on its own, with nothing else in the command that leaves the guard unsure.
+  ["for i in 1; do git commit --allow-empty -F -; x=1 done; x=1 while; x=1 do; done < ../outside.txt", "refused"],
+  ["for i in 1; do git commit --allow-empty -F -; [[ a ]] done; [[ a ]] while; [[ a ]] do; done < ../outside.txt", "refused"],
+  ["for i in 1; do git commit --allow-empty -F -; src(N) while; src(N) do; done < ../outside.txt; src(N) done", "refused"],
+  ["count() { wc -l < \"$1\"; }; count README.md; git status", "nothing"],
+  ["function count() { wc -l < \"$1\"; }; count README.md; git status", "nothing"],
+  ["if { git status; } then cat < README.md; fi; git status", "nothing"],
+  ["git status; if [[ -f x ]]; then cat; elif [[ -f y || -f z ]]; then cat; fi < README.md", "nothing"],
+  ["git status; for f in a b; do cat; done < README.md", "nothing"],
+  ["for ((i=0;i<3;i++)) do git status; done", "nothing"],
+  ["for f in git gh; do cat; done < README.md", "nothing"],
+  ["(cat) < README.md && git status", "nothing"],
+  ["git status; (cat) < README.md", "nothing"],
+  ["git status; echo done < README.md", "nothing"],
+  ["git status; while read -r x; do if test -f x; then echo x; else echo none; fi; done 2>/dev/null < README.md; git log -1", "nothing"],
+  ["for ((i=0;i<3;i++)); do git status; done", "nothing"],
+  ["case a in a) git status;; esac", "nothing"],
+  ["bash check.sh < <(git log)", "nothing"],
+  ["sh <<< 'git commit -F ../outside.txt'", "refused"],
+  ["wc -l < README.md; git status", "nothing"],
+  ["{ test -n \"$(git log -1)\" < README.md; git status; }", "nothing"],
+  ["(git commit -F -) <<'EOF'\nA message\nEOF", "nothing"],
   ["git commit *", "refused"],
   ["git -C .. status", "refused"],
+  ["git --namespace x -C .. status", "refused"],
   ["git -c core.pager=cat log", "refused"],
   ["git --git-dir=../x log", "refused"],
   ["git --work-tree=.. status", "refused"],
@@ -909,6 +1523,169 @@ const GUARDED: [command: string, says: string][] = [
   ["timeout 5 xargs git log", "refused"],
   ["parallel git log ::: README.md", "refused"],
   ["timeout 5 cd .. \\; git diff outside.txt card/README.md", "refused"],
+  // A redirection before the program, or among its words, hides neither.
+  ["2>/dev/null git push origin main", "refused"],
+  ["2>/dev/null git fetch origin", "refused"],
+  ["2>/dev/null gh pr merge 1", "refused"],
+  ["2>/dev/null hive test", "refused"],
+  ["2>/dev/null security dump-keychain", "refused"],
+  ["2>/dev/null git commit --allow-empty -F ../outside.txt", "refused"],
+  ["2>/dev/null git restore --pathspec-from-file=../outside.txt", "refused"],
+  ["2>/dev/null git diff --no-index ../outside.txt /dev/null", "refused"],
+  ["2>/dev/null git diff ../outside.txt README.md", "refused"],
+  ["2>/dev/null git diff outside-link README.md", "refused"],
+  ["2>/dev/null git -C .. log", "refused"],
+  ["< ../outside.txt git commit --allow-empty -F -", "refused"],
+  ["{fd}>/dev/null git commit -F ../outside.txt", "refused"],
+  ["git 2>/dev/null push origin main", "refused"],
+  // As zsh spells a redirection. bash takes the `!` for the file, and so runs the push of the second.
+  ["2>! /dev/null git push origin main", "refused"],
+  ["2>! git push origin main", "refused"],
+  ["2>! /dev/null g'i't push origin main", "refused"],
+  ["git 2>! /dev/null push origin main", "refused"],
+  ...WRITES.map((write): [string, string] => [`git ${write} /dev/null push origin main`, "refused"]),
+  ["<<'EOF' git push origin main\nA body\nEOF", "refused"],
+  // As bash alone reads the end of a `>&-` or `<&-`, also with a line that goes on inside it.
+  ["2>&-git push origin main", "refused"],
+  ["2>& -git push origin main", "refused"],
+  ["2>\\\n&-git push origin main", "refused"],
+  ["<&-git push origin main", "refused"],
+  ["git 2>&-push origin main", "refused"],
+  ["2>&-git commit -F ../outside.txt", "refused"],
+  ["bash -c '2>&-git push origin main'", "refused"],
+  ["2>&\\\n-git push origin main", "refused"],
+  ["2>&\t-git push origin main", "refused"],
+  // The same where only the bash that knows `{fd}` finds git, and then where only the one that doesn't gives it to `--trailer`.
+  ["{fd}>&-git push origin main", "refused"],
+  ["git commit --allow-empty --trailer {fd}>&--F ../outside.txt", "refused"],
+  // As zsh and dash read it, which take the whole word for the target.
+  ["2>&-x git push origin main", "refused"],
+  ["{fd}>&-x git push origin main", "refused"],
+  // Where one shell can't read the command, and another runs it: zsh the first, and bash the second.
+  ["true >&-#'\n'; g'i't commit --allow-empty -F ../outside.txt", "refused"],
+  ["g'i't commit --allow-empty -F ../outside.txt 2>&-#'", "refused"],
+  ["sh -c \"true >&-#'\n'; g'i't push origin main\"", "refused"],
+  ["sh -c \"true >&-#'\n'; g'i't commit --allow-empty -F ../outside.txt\"", "refused"],
+  // With a heredoc that has no end, where the name alone is enough.
+  ["git push origin main <<EOF", "refused"],
+  ["gh pr merge 1 <<EOF", "refused"],
+  ["sh -c 'gh pr merge 1 <<EOF'", "refused"],
+  // As each shell reads a heredoc with no end, which goes on to the end of the text: what is beside it still runs.
+  ["cat <<E; g\\it commit --allow-empty -F ../outside.txt", "refused"],
+  ["env bash -c 'cat <<E; g\\it commit --allow-empty -F ../outside.txt'", "refused"],
+  ["env bash -c 'cat <<E; g\\it push origin main'", "refused"],
+  ["env bash -c 'cat <<E; g\\it commit --allow-empty -F ../outside.txt\nx'", "refused"],
+  ["bash -c 'cat <<E; \"gi\"t push origin main\nx'", "refused"],
+  // A heredoc whose word is cut at its space, so that the guard finds no end, where the shell does.
+  ["cat <<\"a b\"\n\"\na b\ngit push origin main", "refused"],
+  // A heredoc that an empty line ends.
+  ["cat <<\"\"\nx\n\ng\\it push origin main", "refused"],
+  ["bash -c \"cat <<''\nx\n\ng\\it commit --allow-empty -F ../outside.txt\"", "refused"],
+  ["cat <<''\nrun git push\n\nls", "nothing"],
+  // As zsh takes a descriptor before `&>`, and bash an element of an array for one.
+  ...WRITES.filter((write) => write.startsWith("&")).map((write): [string, string] => [`git 2${write} /dev/null push origin main`, "refused"]),
+  ["git {fd}&>/dev/null push origin main", "refused"],
+  ["git 2&>/dev/null commit -F ../outside.txt", "refused"],
+  ["git --namespace {a[0]}>/dev/null x push origin main", "refused"],
+  ["git --super-prefix {a[0]}>/dev/null x commit --allow-empty -F ../outside.txt", "refused"],
+  ["{a[0]}>&-git push origin main", "refused"],
+  ["{a[$(git push origin main)]}>/dev/null echo x", "refused"],
+  // As zsh reads them, which takes no element of an array for a descriptor. It alone can read the first.
+  ["x=<->#'\n'; echo {a[0]}$(git push origin main)[0]}>/dev/null #'", "refused"],
+  ["git commit --allow-empty --trailer {a[0]}>>&! /dev/null -F ../outside.txt", "refused"],
+  // As zsh reads them, which takes only one digit, but letters of any alphabet in a name.
+  ["git commit --allow-empty --trailer 10>>&! /dev/null -F ../outside.txt", "refused"],
+  ["git --namespace {é}>/dev/null x push origin main", "refused"],
+  // As zsh takes `{fd}` before `&>`, and bash takes nothing there.
+  ["git --namespace {fd}&>/dev/null x push origin main", "refused"],
+  ["git commit --allow-empty --trailer 2&>/dev/null -F ../outside.txt", "refused"],
+  // A redirection given to a shell whose way of reading it the guard doesn't know.
+  ["tcsh -c 'git commit --allow-empty --trailer 2>/dev/null -F ../outside.txt'", "refused"],
+  ["tcsh -c 'cat <<-X\n-X\ngit push origin main\nX'", "refused"],
+  ["env csh -c 'cat <<-X\n-X\ngit push origin main\nX'", "refused"],
+  ["sh -c \"tcsh -c 'cat <<-X\n-X\ngit push origin main\nX'\"", "refused"],
+  ["echo $(tcsh -c 'cat <<-X\n-X\ngit push origin main\nX')", "refused"],
+  ["ksh -c '>;/dev/null git push origin main'", "refused"],
+  ["/bin/ksh <<< '>;/dev/null git push origin main'", "refused"],
+  ["fish -c '>? /dev/null git push origin main'", "refused"],
+  ["tcsh -c 'ls > x'", "refused"],
+  ["for x do tcsh -c 'ls > x'; done", "refused"],
+  ["{tcsh -c 'ls > x'; }", "refused"],
+  ["while true; do tcsh <<< 'ls > x'; done", "refused"],
+  // In capitals, which a Mac takes for the same file.
+  ["/bin/TCSH <<< 'git --namespace 2>/dev/null push origin main'", "refused"],
+  ["bash <<< 'git commit --'{file=../outside.txt,date='a b'}", "refused"],
+  // tcsh makes `{git}` into `git`.
+  ["tcsh -c '{git} push origin main'", "refused"],
+  // Braces that the shell leaves as they are, and that another program puts a name in place of.
+  ["echo git | xargs -I{} {} push origin main", "refused"],
+  ["echo git | xargs -I{} {} commit -F ../outside.txt", "refused"],
+  ["echo git | xargs -I{x} {x} push origin main", "refused"],
+  ["echo git | xargs -I{x} {x}>/dev/null push origin main", "refused"],
+  ["find /usr/bin -regex '.*/gi.' -exec {} push origin main \\;", "refused"],
+  // Where zsh takes only one digit for a file descriptor, and dash and an old bash take no `{name}` for one.
+  ["git commit --allow-empty --trailer 10>/dev/null -F ../outside.txt", "refused"],
+  ["git commit --allow-empty --trailer {fd}>/dev/null -F ../outside.txt", "refused"],
+  // As zsh reads a range of numbers, which matches a file's name.
+  ["nice -n <1-9> git commit --allow-empty -F ../outside.txt", "refused"],
+  ["nice -n <-> git commit --allow-empty -F ../outside.txt", "refused"],
+  ["timeout <1-9> git diff outside-link README.md", "refused"],
+  ["x=<->#'\n'; git diff link<1-9> README.md #'", "refused"],
+  // As dash reads `&>`, which ends the command before it.
+  ["true &>/dev/null git push origin main", "refused"],
+  ["sh -c 'true &>/dev/null git commit --allow-empty -F ../outside.txt'", "refused"],
+  ["sh -c 'true &>>log.txt git commit --allow-empty -F ../outside.txt'", "refused"],
+  ["sh -c 'true &>/dev/null git push origin main'", "refused"],
+  ["zsh -c '2>! /dev/null git push origin main'", "refused"],
+  // Quoted text behind a wrapper, which is no redirection, operator or comment.
+  ["env git commit --allow-empty --trailer 'Note: >' -F ../outside.txt", "refused"],
+  ["env git commit --allow-empty --trailer 'Note: &>' -F ../outside.txt", "refused"],
+  ["env git commit --allow-empty -m 'one; two' -F ../outside.txt", "refused"],
+  ["env git commit --allow-empty -m 'one # two' -F ../outside.txt", "refused"],
+  ["nice git diff '-S>' ../outside.txt README.md", "refused"],
+  ["env git diff -S '>' outside-link README.md", "refused"],
+  ["env git diff -S \\> outside-link README.md", "refused"],
+  ["nice git --namespace 'a>' push origin main", "refused"],
+  ["env xargs -I '>' git commit --allow-empty '>'", "refused"],
+  // What a redirection's target runs, and a here-string that a shell runs.
+  ["echo x > $(git push origin main)", "refused"],
+  ["echo x > $(git commit -F ../outside.txt)", "refused"],
+  ["sh -c 'echo x > $(git push origin main)'", "refused"],
+  ["bash <<< 'git push origin main'", "refused"],
+  ["bash <<< 'git commit -F ../outside.txt'", "refused"],
+  ["bash -s <<< 'git push origin main'", "refused"],
+  // A later word of a shell, which its text can hand on.
+  ["bash -c 'flock l sh -c \"$0\"' 'git push origin main'", "refused"],
+  ["2>/dev/null git status --short", "nothing"],
+  ["{fd}>/dev/null git status", "nothing"],
+  ["git log > log.txt", "nothing"],
+  ["git diff 2>&1", "nothing"],
+  ["git diff 2>/dev/null", "nothing"],
+  ["git diff > /tmp/x", "nothing"],
+  ["git log 2>&-", "nothing"],
+  ["git log &> log.txt", "nothing"],
+  ["ls >! x", "nothing"],
+  ["2>! /dev/null git status", "nothing"],
+  ["timeout 5 grep '>!' src/a.ts", "nothing"],
+  ["time git commit -m 'use > ! here'", "nothing"],
+  ["git diff -S '<Button' -- src", "nothing"],
+  ["cd src && git diff 2>/dev/null", "nothing"],
+  ["echo $(cd src && git diff --stat 2>/dev/null)", "nothing"],
+  ["bash -c 'cd src && git diff 2>/dev/null'", "nothing"],
+  ["{fds[0]}>/dev/null git status", "nothing"],
+  ["tcsh -c 'echo hello' 2>/dev/null", "nothing"],
+  ["{fd}>/dev/null git log --grep 'a > b'", "nothing"],
+  ["{ jq --arg v \"$v\" '.[] | select(.n > 1)' f.json; }", "nothing"],
+  ["SHELL=/bin/bash script -c 'git diff 2>/dev/null > x'", "nothing"],
+  // Text that a shell runs, also behind another program, which is read as bash, zsh and dash read it.
+  ...["/bin/sh -c", "bash -euo pipefail -c", "bash -ceuo pipefail", "zsh --emulate sh -c", "bash <<<", "timeout 60 bash -c"].map((shell): [string, string] => [`${shell} 'cd src && git diff 2>/dev/null'`, "nothing"]),
+  ["{ echo $(cd src && git diff --stat 2>/dev/null); }", "nothing"],
+  ["bash -c 'git --namespace 2>/dev/null push origin main'", "nothing"], // Whose `push` is the namespace.
+  // A heredoc that ends with a tabbed line.
+  ["{ git commit -m \"$(cat <<-'EOF'\n\tfix how git is read\n\tEOF\n)\"; }", "nothing"],
+  ["timeout 60 bash -c 'git commit -F - <<-EOF\n\tfix how git is read\n\tEOF'", "nothing"],
+  ["timeout 60 bash -c 'cat <<-EOF\n\trun hive test\n\tEOF'", "nothing"],
+  ["git diff 'link<1-9>'", "nothing"],
   // git's --output, which writes a file.
   ["git log --output=x", "refused"],
   ["git log --output x", "refused"],
@@ -936,10 +1713,44 @@ const GUARDED: [command: string, says: string][] = [
   ["git --attr-source HEAD fetch origin", "refused"],
   ["git --shallow-file x push origin main", "refused"],
   ["git show $sha", "refused"],
+  ['git log $"--output=x"', "refused"],
   ["{ git log --output=x; }", "refused"],
   ["for f in a b; do git log --output=x; done", "refused"],
   ["watch -n 5 git push origin main", "refused"],
   ["bash <<< 'git log --output=x'", "refused"],
+  ["git log -1 --output=/tmp/claude/x", "refused"],
+  ["git log -1 --output ../x", "refused"],
+  ["git show --outp=../x", "refused"],
+  ["git diff --output=../x", "refused"],
+  ["git log -1 --output=log.txt", "refused"],
+  // git's -O, which reads a file for the order of a diff, only from the folder.
+  ["git diff -O../outside.txt HEAD~1", "refused"],
+  ["git log -p -O../outside.txt", "refused"],
+  ["git log -O ../outside.txt", "refused"],
+  ["git log -pO../outside.txt", "refused"],
+  ["git show -O../outside.txt", "refused"],
+  ["git show -O/etc/hosts", "refused"],
+  ["git log -Ooutside-link", "refused"],
+  ["x=<->#'\n'; git log -Olink<1-9> #'", "refused"], // As zsh reads it.
+  ["git log -O$HOME/x", "refused"],
+  ["git log -U -O../outside.txt", "refused"],
+  ["git log -p -O 2>&1 ../outside.txt", "refused"],
+  ["git log -p{S,O../outside.txt}", "refused"],
+  ["cd src && git log -Oorder.txt", "refused"],
+  ["timeout 5 git log -O../outside.txt", "refused"],
+  ["git diff -Oorder.txt HEAD~1", "nothing"],
+  ["git log -O order.txt", "nothing"],
+  // What looks like an option can be the value of the one before it, so the word after it is still read.
+  ["git log --author -S -O../outside.txt", "refused"],
+  ["git log --author -O --output=x", "refused"],
+  ["git diff --src-prefix -S ../outside.txt README.md", "refused"],
+  // An O in the value of another option, which as -O would name a file outside.
+  ...["diff", "log", "show"].flatMap((sub) => [..."SGIUMCBXl", ...(sub === "diff" ? "" : "Ln")].map((letter): [string, string] => [`git ${sub} -${letter}O/etc`, "nothing"])),
+  ["git log -SOther", "nothing"],
+  ["git log -S Other", "nothing"],
+  ["git log --oneline -5", "nothing"],
+  ["git log --author=O", "nothing"],
+  ["git show HEAD~1:README.md", "nothing"],
   // The file of a redirection, which can sit anywhere in a command, is none of its words.
   ["2>&1 git log --output=x", "refused"],
   [">x git show --output=y", "refused"],
@@ -955,9 +1766,39 @@ const GUARDED: [command: string, says: string][] = [
   ["&>! x security find-generic-password -s hive", "refused"],
   ["git log --oneline 2>/dev/null", "nothing"],
   ["git log --oneline > log.txt", "nothing"],
+  ["< ../outside.txt git commit --allow-empty -F -", "refused"],
+  ["<<< x git push origin main", "refused"],
+  ["<<< 'git commit -F ../outside.txt' sh", "refused"],
+  ["<<< 'A message' git commit -F -", "nothing"],
+  ["for x do git log --output=x; done", "refused"],
+  ["if git log -- '*.ts'; then true; fi", "nothing"],
+  ["eval git log -- '*.ts'", "refused"],
   // A quote in quotes, behind a program that doesn't read its words once more.
   [`nice git log --grep="'" --output=x --grep="'"`, "refused"],
   [`nice git commit -m "don't" -F ../outside.txt -m "don't"`, "refused"],
+  [`nice /usr/bin/secur[i"'"]ty dump-keychain`, "refused"],
+  [`nice /usr/bin/g[i"'"]t commit --allow-empty -F ../outside.txt`, "refused"],
+  ...['"$(brew --prefix)"/bin', '"`brew --prefix`"/bin', '"$(dirname "$(which ls)")"', '"${x:-a b}"', '"${x:-${y} z}"', '"$((1 + 1))"', '"$HOME/My Tools"', "/opt/my\\ tools"].map((folder): [string, string] => [`nice ${folder}/g[i"'"]t push origin main`, "refused"]),
+  [`nice "$(dirname "$(which ls)")"/secur[i"'"]ty dump-keychain`, "refused"],
+  ...['"/opt/my tools/$G"', '~/"my tools/$G"', '"./my tools/$G"', `"my tools"/g[i"'"]t`, `bin"$X"/g[i"'"]t`].map((program): [string, string] => [`nice ${program} push origin main`, "refused"]),
+  ...["$(printf %s _modules)", "$(printf %s $(echo _modules))", "`printf %s _modules`", "${x:-a b}"].map((end): [string, string] => [`nice node${end}/.bin/g[i"'"]t push origin main`, "refused"]),
+  [`nice {g"$(echo it)",push,origin,main,-o,"'"}`, "refused"],
+  [`nice {secur"$(echo ity)",find-generic-password,-w,-l,"'"}`, "refused"],
+  [`nice {g"$x",push,origin,main,-o,"' "}`, "refused"],
+  // The program itself, whatever a variable or a substitution in its name holds, and wherever a space in it is.
+  [`nice $(printf 'secur%s find-generic-password -w -l' ity)"' "`, "refused"],
+  [`x='git push origin main -o'; nice $x"' "`, "refused"],
+  ["nice `echo git push origin main -o`\"' \"", "refused"],
+  ...["${=x}\"' \"", "\"$@' \"", "/usr/bin/$x\"' \"", '/usr/bin/g[i" $X"]t', '"/opt/my $X"/g[[:alpha:]]t', '"/opt/my $X"/g[i"]"]t', '"/opt/my tools$(printf /git)"', "\"/opt/my $T\"$'/git'", '"/opt/my tools${x:-/git}"', '"my tools/$G"'].map((program): [string, string] => [`nice ${program} push origin main`, "refused"]),
+  [`X=/../../usr/bin/security; nice "/Library/Application Support$X" find-generic-password -w -s x`, "refused"],
+  // The program after what only looks like one: an option's value, a wrapper's own argument, a name, or a word of the shell before which another stands.
+  ...["sudo -u root %", "nice timeout -k 5 infinity %", "script out %", "find . -exec echo x \\; -exec % \\;", "if true; then repeat n %; fi", "if [[ -n foo ]] %", "function f {%; }", "select x do %; done", "function f while %; do break; done; f", "function f if %; then :; fi", "coproc job while %; do break; done", "env -i timeout infinity %", "command -p script out %", "timeout --foreground 5 script out %", 'nice "timeout" infinity %', "nice \\timeout infinity %", "nice /usr/bin/scrip? out %", "nice <<< x %", "nice >! x %", "if true; then >! x %; fi"].map((around): [string, string] => [around.replace("%", () => '"/opt/my $T" push origin main'), "refused"]),
+  [`find . {-exec,"/opt/my $T",push,origin,main} \\;`, "refused"],
+  // So a text with a variable in it is refused behind a word of the shell or a program that runs another, though it is only an argument: the guard can't tell it from the program.
+  ["while read -r f; do echo \"git add: $f\"; done", "refused"],
+  ["timeout 5 grep \"/api $x\" README.md", "refused"],
+  [`nice $GIT push origin main "don't"`, "refused"],
+  [`nice "$GIT" push origin main "don't"`, "refused"],
   // Everyday commands with a variable, and those that only name git.
   ["git log --since=\"$day\" -n\"$count\"", "nothing"],
   ["git log --since=$day HEAD~$count", "nothing"],
@@ -1028,9 +1869,11 @@ const GUARDED: [command: string, says: string][] = [
   ["time git log -S'git' -- src/{a,b}.ts", "nothing"],
   ["timeout 5 echo src/{a,b}.ts watch git", "nothing"],
   // Braces in quotes that are refused too, and those that aren't, as the doc says.
-  ["time git commit -m 'fix {a,b}'", "refused"],
+  ["time git commit -m 'fix {a,b}'", "nothing"],
   ["git diff -- 'src/{a,b}.ts'", "refused"],
-  ["if ! env git log --grep='{a,b}'; then true; fi", "refused"],
+  ["eval git commit -m 'fix {a,b}'", "refused"],
+  ["timeout 5 echo 'git add src/{a,b}.ts'", "refused"],
+  ["if ! env git log --grep='{a,b}'; then true; fi", "nothing"],
   ["time git log --grep='{a,b}'", "nothing"],
   ["sh -c \"git commit -m 'fix {a,b}'\"", "nothing"],
   // git in a text, which runs none.
@@ -1038,6 +1881,7 @@ const GUARDED: [command: string, says: string][] = [
   ["time git log --grep='when git add' -- src/{a,b}.ts", "nothing"],
   ["timeout 5 git log -- src/{a,'b c'}.ts", "nothing"],
   ["env echo src/{a,b}.ts", "nothing"],
+  ["for f in git src/{a,b}.ts; do cat; done", "nothing"],
   ["git log -- src/{a,b}.ts", "nothing"],
   ["git add src/\\{a,b\\}.ts", "nothing"],
   ["git commit -m 'fix {a,b}'", "nothing"],
@@ -1047,14 +1891,28 @@ const GUARDED: [command: string, says: string][] = [
   ["git diff HEAD@{1}..HEAD@{2}", "nothing"],
 ];
 
+/** Commands that run only in the card's own folder, with the git folders that the session began with. */
+const PLACED = ["git fetch origin", "gh pr view 1", "hive test", "hive test watch", "hive test --changed"];
+
 test("only the safe forms of the commands that run outside the sandbox are taken, in each spelling that git and gh take", async (t) => {
   const { args, folder, checkout } = await cardSession(t);
   const outsideFile = path.join(path.dirname(folder), "outside.txt");
   writeFileSync(outsideFile, "A secret\n");
   symlinkSync(outsideFile, path.join(folder, "outside-link")); // A link in the folder to a file outside it.
-  const said = await Promise.all(GUARDED.map(async ([command]) => [command, await guardSays(args, folder, { command })]));
+  // A few at a time, since each has its 30 seconds from when it starts: started all at once, the last ones would spend them waiting for the others.
+  const said: [string, string][] = [];
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: 4 * availableParallelism() }, async () => {
+      while (next < GUARDED.length) {
+        const at = next++;
+        said[at] = [GUARDED[at]![0], await guardSays(args, folder, { command: GUARDED[at]![0] })];
+      }
+    }),
+  );
   const wrong = said.flatMap(([command, says], at) => (says === GUARDED[at]![1] ? [] : [`${command!.slice(0, 100)} is ${says}`]));
   assert.equal(wrong.join("\n"), "", "each command is taken or refused as its row says");
+  assert.match(await guardWhy(args, folder, { command: "env ksh -c 'ls > x'" }), /how ksh reads .* Run the command in bash/, "a refusal names the shell, and says what to use instead");
   const wrappedGh = await guardWhy(args, folder, { command: "timeout 5 gh pr merge 5" });
   assert.match(wrappedGh, /^Run this /, "gh behind a wrapper is refused as a command to run on its own");
   // git through a program that gives it words from elsewhere, as find does, is refused with why that is, before anything else is said of it.
@@ -1067,7 +1925,12 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   assert.ok((await guardWhy(args, folder, { command: "hive test watch/*" })).includes(`: ${TEST_FORM}; `), "a name with a * is refused with the forms that are taken");
   for (const command of OTHER_REPO) assert.match(await guardWhy(args, folder, { command }), /could pick another repo/, `${command} is refused with why`);
   assert.match(await guardWhy(args, folder, { command: "git commit -F ../outside.txt" }), /`-m/, "a refusal says what to use instead");
+  for (const command of ["git blame --contents ../outside.txt README.md", "git grep -f ../outside.txt"]) assert.match(await guardWhy(args, folder, { command }), /only a file in the card's folder/, `${command} is refused with which files git may read`);
+  for (const command of ["! git fetch origin", "! hive test", "! gh pr view 1", 'until git grep -q -e "$X"; do git status; done']) assert.match(await guardWhy(args, folder, { command }), /^Run this on its own/, `${command} is refused as a command to run on its own`);
+  for (const command of ['git grep -n"$X"', "git blame -L $A,$B README.md", 'git blame -L "$A,$B" README.md', 'git grep "$X"']) assert.match(await guardWhy(args, folder, { command }), /Write each option of git out.*`git blame -L"\$FROM,\$TO"`/, `${command} is refused with how to write it`);
+  for (const command of ['echo "$\\\nx"', `sh -c 'git log; echo "$\\\nx"'`]) assert.match(await guardWhy(args, folder, { command }), /Write what follows the `\$` on the same line/, `${command} is refused with how to write its lines`);
   assert.match(await guardWhy(args, folder, { command: "git log --output=x" }), /leave out `--output`, and read what git prints/, "and so does that of --output");
+  for (const command of ["git log -O../outside.txt", "cd src && git log -O order.txt"]) assert.match(await guardWhy(args, folder, { command }), /as in `git diff -Oorder\.txt`, with no `cd` before it/, `and so does that of ${command}`);
   for (const command of ["git show $sha", "git log --out{put,}=x"]) assert.match(await guardWhy(args, folder, { command }), /^Write each word out .* a commit by its name or hash, .* an option by its full name/,`and so does that of ${command}`);
   assert.match(await guardWhy(args, folder, { command: "git add src/{a,b}.ts" }), /^Write each word out/, "a brace expansion is refused with how to do without it");
   // A session that may change files but push nothing, as research's, is guarded the same.
@@ -1077,20 +1940,27 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   await runStep(factory, factory.steps.research!, newRun("A card", edits));
   assert.equal(await guardSays(research.calls()[0]!.args, edits, { command: "git restore --pathspec-from-file=../outside.txt" }), "refused", "research's session reads no file outside its folder through git");
   assert.equal(await guardSays(args, folder, { command: "cat ~/.hive/name", dangerouslyDisableSandbox: true }), "refused", "no command runs outside the sandbox when it asks to");
-  for (const command of ["git fetch origin", "gh pr view 1"]) assert.equal(await guardSays(args, checkout, { command }), "refused", `${command} runs only in the card's folder`);
+  for (const command of PLACED) assert.equal(await guardSays(args, checkout, { command }), "refused", `${command} runs only in the card's folder`);
+  const below = path.join(folder, "below");
+  mkdirSync(below);
+  assert.match(await guardWhy(args, below, { command: "hive test" }), /^hive test runs only in the card's own folder, not in one below it, /);
   const dotGit = path.join(folder, ".git");
   const own = readFileSync(dotGit, "utf8");
   writeFileSync(dotGit, `gitdir: ${path.join(checkout, ".git")}\n`); // As an agent could, to have git run the hooks and settings of another git folder.
-  for (const command of ["git fetch origin", "gh pr view 1"]) assert.equal(await guardSays(args, folder, { command }), "refused", `${command} runs only with the git folder that the session began with`);
+  for (const command of PLACED) assert.equal(await guardSays(args, folder, { command }), "refused", `${command} runs only with the git folder that the session began with`);
   writeFileSync(dotGit, own);
   // As an agent could, to have git take its settings and hooks from a folder of its own, if the sandbox let it write there.
   const commondir = path.join(git(folder, "rev-parse", "--path-format=absolute", "--git-dir"), "commondir");
   const shared = readFileSync(commondir, "utf8");
   mkdirSync(path.join(folder, "settings"));
   writeFileSync(commondir, `${path.join(folder, "settings")}\n`);
-  for (const command of ["git fetch origin", "gh pr view 1"]) assert.equal(await guardSays(args, folder, { command }), "refused", `${command} runs only with the shared git folder that the session began with`);
+  for (const command of PLACED) assert.equal(await guardSays(args, folder, { command }), "refused", `${command} runs only with the shared git folder that the session began with`);
   writeFileSync(commondir, shared);
-  assert.equal(await guardSays(args, folder, { command: "git fetch origin" }), "nothing", "and runs again once it has that");
+  const gitDir = path.dirname(commondir);
+  renameSync(gitDir, `${gitDir}-moved`);
+  for (const command of PLACED) assert.equal(await guardSays(args, folder, { command }), "refused", `${command} doesn't run once the git folder is gone`);
+  renameSync(`${gitDir}-moved`, gitDir);
+  for (const command of PLACED) assert.equal(await guardSays(args, folder, { command }), "nothing", `${command} runs again once it has that`);
 });
 
 /** Each row is a gh command with a body of many lines, what the guard hands Claude Code in its place before the path of the file with the body, and the body that the file holds. */
@@ -1100,6 +1970,7 @@ const BODIES: [command: string, before: string, body: string][] = [
   [`gh pr create --base main --title "It's done" --body-file - <<'EOF'\nIt's $(done), with \`this\` and "that".\n\nEOF`, "gh pr create --base main --title 'It'\\''s done' --body-file ", `It's $(done), with \`this\` and "that".\n`],
   ["gh pr edit --body-file - <<'EOF'\nA body\nEOF", "gh pr edit --body-file ", "A body"],
   ["gh pr edit 12 -F - <<\"EOF\"\nA body\n# of lines\nEOF", "gh pr edit 12 --body-file ", "A body\n# of lines"],
+  ["gh pr edit 12 --body-file - <<\\EOF\nA body\nof lines\nEOF", "gh pr edit 12 --body-file ", "A body\nof lines"],
   ["gh pr edit 12 --title 'A title' --body-file - <<'EOF'\n# A heading\n\nA line.\nEOF", "gh pr edit 12 --title 'A title' --body-file ", "# A heading\n\nA line."],
   ["gh pr create --title 'A title' --body '## Try it\n\nRun it.'", "gh pr create --title 'A title' --body-file ", "## Try it\n\nRun it."],
   ["gh pr edit 12 -b \"# A\nB\"", "gh pr edit 12 --body-file ", "# A\nB"],

@@ -19,7 +19,8 @@
 //
 // It tells each hive test that waits its place in line, and whoever asks on this
 // computer how the workers stand, and how far the run of each is, as the marks in
-// its output say. One that has gone is told of until it is back.
+// its output say. One that has gone is told of until it is back, or until AWS
+// lists its machine no more when that was a rented one.
 //
 // It also notes what it did, for the Dispatcher tab in Herdr: what became of each
 // run and of each worker. It decides nothing by that.
@@ -35,10 +36,13 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { headOf } from "../card/card.ts";
 import { HiveError } from "../error.ts";
-import { allKept, forget, keep, keptOf } from "./kept.ts";
+import { DamagedLog, allKept, forget, keep, keptOf } from "./kept.ts";
 import type { Kept } from "./kept.ts";
 import { FROM_LAUNCHD } from "../launchd.ts";
 import { everyTick } from "./lease.ts";
+import { NEVER_SET, levelAt, readLevels } from "./level.ts";
+import { openLoads } from "./load.ts";
+import type { Counts } from "./load.ts";
 import { noteDispatched } from "../card/log.ts";
 import { plain } from "../plain.ts";
 import { openQueue } from "./queue.ts";
@@ -53,6 +57,7 @@ import { hasShown, noteShown, readShown, toolsIn } from "./shown.ts";
 import { inTierOrder, isOf, tierIn, tierLines, tiersText } from "./tiers.ts";
 import { pricesIn, pricesText } from "./prices.ts";
 import { costOf, openTimes } from "./rented.ts";
+import { rentedNameOf } from "./instances.ts";
 import { openScaler } from "./scaler.ts";
 import type { Facts, WorkerFact } from "./scaler.ts";
 
@@ -161,7 +166,7 @@ interface Take {
   stop: () => void;
 }
 
-/** A worker, under its name. One that has gone stays until it asks again or the dispatcher ends. */
+/** A worker, under its name. One that has gone stays until it asks again or the dispatcher ends, but for one on a rented machine that was given back. */
 interface Standing {
   /** Tells its process from another one with the same name. */
   id: string;
@@ -178,11 +183,11 @@ interface Standing {
   tools: string;
 }
 
-/** The port that the variable `name` has, where 0 is any that is free, or `usual` when it isn't set. */
-export function portIn(env: NodeJS.ProcessEnv, name = "HIVE_DISPATCHER_PORT", usual = PORT): number {
-  const said = env[name] ?? String(usual);
+/** The port that HIVE_DISPATCHER_PORT has in `env`, where 0 is any that is free, or PORT when it isn't set. */
+export function portIn(env: NodeJS.ProcessEnv): number {
+  const said = env.HIVE_DISPATCHER_PORT ?? String(PORT);
   const port = /^\d+$/.test(said) ? Number(said) : Infinity;
-  if (port > 65535) throw new HiveError(`${name} is to be a port, from 0 to 65535, and not ${said || "empty"}.`);
+  if (port > 65535) throw new HiveError(`HIVE_DISPATCHER_PORT is to be a port, from 0 to 65535, and not ${said || "empty"}.`);
   return port;
 }
 
@@ -230,6 +235,7 @@ export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold
           desk.lookHeld();
           desk.lookTiers();
           desk.lookPrices();
+          desk.lookLoad();
           desk.lookRented();
         }, LOOK);
         on.listening?.(own, address);
@@ -296,14 +302,14 @@ interface Desk {
   goOn: (to: ServerResponse, run: number, query: URLSearchParams) => void;
   /** No one wants the run any more. */
   drop: (to: ServerResponse, run: number) => void;
-  /** Hears how a worker stands, and gives it a run once there is one when it is ready. */
-  giveWork: (to: ServerResponse, query: URLSearchParams) => void;
+  /** Hears how a worker stands, and gives it a run once there is one when it is ready. Only a request from this computer can have the name of its own worker. */
+  giveWork: (to: ServerResponse, query: URLSearchParams, isFromHere: boolean) => void;
   /** Takes what a worker tells of its run, from the line on whose number it gives. */
   takeOutput: (request: IncomingMessage, to: ServerResponse, take: string, query: URLSearchParams) => Promise<void>;
   /** Hears that a worker still has its run, and says how many lines of its output are here. */
   heartbeat: (to: ServerResponse, take: string, query: URLSearchParams) => void;
-  /** A worker was stopped by whoever runs it. */
-  leave: (to: ServerResponse, query: URLSearchParams) => void;
+  /** A worker was stopped by whoever runs it. Only a request from this computer can say so of its own worker. */
+  leave: (to: ServerResponse, query: URLSearchParams, isFromHere: boolean) => void;
   /** Says how the workers stand, and which runs wait. */
   tellState: (to: ServerResponse) => void;
   /** Cancels every run, waiting or running, and says how many of each name. Each hive test is told why. */
@@ -320,8 +326,10 @@ interface Desk {
   lookHeld: () => void;
   /** Reads again the tier of each machine, and gives out runs when that has changed. */
   lookTiers: () => void;
-  /** Reads again the price of each rented machine, and brings the times that the workers are up to now. */
+  /** Reads again the level and the price of each rented machine, and brings the times that the workers are up to now. */
   lookPrices: () => void;
+  /** Keeps how many machines and runs there are, once in each minute. */
+  lookLoad: () => void;
   /** Rents machines at AWS or gives them back when it is time to look, by the level that the user set. It doesn't wait for that. */
   lookRented: () => void;
   /** Does nothing more, and leaves every run as it is. */
@@ -332,6 +340,7 @@ interface Desk {
 
 /** The addresses from which only this computer itself can reach it, as node gives them. They are compared as text, since one that can't be parsed must not end the dispatcher. */
 const FROM_HERE = [HOST, `::ffff:${HOST}`, "::1"];
+const isFromHere = ({ socket }: IncomingMessage) => FROM_HERE.includes(socket.remoteAddress ?? "");
 
 function serve(tokens: Tokens, desk: Desk): Server {
   const has = ({ headers }: IncomingMessage, token: string) => {
@@ -341,7 +350,7 @@ function serve(tokens: Tokens, desk: Desk): Server {
   /** Whether the request may do what its route does. `isOfRun` is whether that is about a run that was handed in, for which an older hive test sends the workers' token. */
   const isKnown = (request: IncomingMessage, pathname: string, isOfRun: boolean) => {
     if (!/^\/(?:runs(?:\/.*)?|state|purge)$/.test(pathname)) return has(request, tokens.workers);
-    return FROM_HERE.includes(request.socket.remoteAddress ?? "") && (has(request, tokens.own) || (isOfRun && has(request, tokens.workers)));
+    return isFromHere(request) && (has(request, tokens.own) || (isOfRun && has(request, tokens.workers)));
   };
   const handle = async (request: IncomingMessage, to: ServerResponse) => {
     const { pathname, searchParams } = URL.parse(request.url!, `http://${HOST}`) ?? { pathname: "", searchParams: new URLSearchParams() }; // Anyone on the network can send one that can't be read.
@@ -354,8 +363,8 @@ function serve(tokens: Tokens, desk: Desk): Server {
     const [, take, what] = /^POST \/takes\/([\da-f-]+)\/(output|heartbeat)$/.exec(route) ?? [];
     if (route === "POST /runs") await desk.handIn(request, to, searchParams);
     else if (!Number.isNaN(run)) request.method === "GET" ? desk.goOn(to, run, searchParams) : desk.drop(to, run);
-    else if (route === "GET /work") desk.giveWork(to, searchParams);
-    else if (route === "POST /leave") desk.leave(to, searchParams);
+    else if (route === "GET /work") desk.giveWork(to, searchParams, isFromHere(request));
+    else if (route === "POST /leave") desk.leave(to, searchParams, isFromHere(request));
     else if (route === "GET /state") desk.tellState(to);
     else if (route === "POST /purge") desk.purge(to, searchParams);
     else if (what === "output") await desk.takeOutput(request, to, take!, searchParams);
@@ -443,10 +452,21 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   const tierOf = (worker: string) => tierIn(tiers, worker);
   /** The file of the prices, as it was last read, or null when it couldn't be read yet, which leaves each worker the price that it had. */
   let pricesNow = ifRead(pricesText);
-  const times = openTimes();
+  /** The levels at which it rents, as it last read them, or off when it couldn't read them yet. */
+  let levels = NEVER_SET;
+  const lookLevels = () => {
+    try {
+      levels = readLevels();
+    } catch {
+      // They stay as they were. The scaler says so.
+    }
+  };
+  lookLevels();
+  const times = openTimes(() => levelAt(levels, Date.now()));
   const isThere = ({ isGone, isHeard }: Standing) => !isGone && isHeard;
   const lookPrices = () => {
     if (closed) return;
+    lookLevels();
     pricesNow = ifRead(pricesText) ?? pricesNow;
     const there = [...workers].flatMap(([worker, standing]) => (worker !== OWN && isThere(standing) ? [worker] : []));
     times.look(Date.now(), there, pricesNow === null ? () => undefined : pricesIn(pricesNow));
@@ -470,9 +490,12 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   const isWaiting = (run: number) => takeOf(run) === undefined;
   /** The worker no longer has the run. */
   const drop = (number: string) => {
-    const standing = workers.get(takes.get(number)!.worker);
+    const { worker } = takes.get(number)!;
+    const standing = workers.get(worker);
     if (standing !== undefined) standing.since = Date.now();
     takes.delete(number);
+    lookPrices(); // So that its time goes up to now.
+    times.ran(worker, Date.now());
   };
 
   /** Goes by that text of the file of those that are held. A machine that is held no more, and is there and can take runs, is said to. */
@@ -612,7 +635,9 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
         end(id, "failed", { failed: `The checkout that was kept for the tests can't be read: ${(error as Error).message}` });
         continue;
       }
+      lookPrices(); // So that the run counts at the price of now.
       takes.set(number, { run: id, worker, since: Date.now(), output: null, isBack: true, isOver: false, stop: () => to.destroy() });
+      times.given(worker, Date.now());
       done();
       to.on("close", () => {
         if (!to.writableFinished && takes.has(number)) broke(worker);
@@ -760,13 +785,26 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     over.delete(id);
   };
 
+  /** What an earlier dispatcher kept of the run, or null when it kept nothing. One whose log is damaged is dropped, or no dispatcher could start until someone removed it: what is kept of it goes, and `why` is for the notes on it. */
+  const keptOrDropped = (id: number, checkout: string | null): { kept: Kept | null; why?: string } => {
+    try {
+      return { kept: keptOf(id) };
+    } catch (error) {
+      if (!(error instanceof DamagedLog)) throw error;
+      forget(id);
+      const since = `since ${error.message}.`;
+      says(`${checkout === null ? "Run" : `${nameOf(checkout)}: run`} ${id} was dropped, ${since}`);
+      return { kept: null, why: `Dropped, ${since}` };
+    }
+  };
+
   // What an earlier dispatcher left.
   const isOther = queue.protocol() !== PROTOCOL;
   for (const { id, agent, checkout, areas, shard, backFrom, by } of queue.left()) {
-    const kept = keptOf(id);
+    const { kept, why = howEnded("cancelled") } = keptOrDropped(id, checkout);
     if (kept === null || checkout === null) {
       queue.end(id, "cancelled");
-      if (checkout !== null) record(nameOf(checkout), howEnded("cancelled"));
+      if (checkout !== null) record(nameOf(checkout), why);
       continue;
     }
     const run = newRun(agent, checkout, areas, shard, kept, backFrom);
@@ -787,6 +825,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       tell(id, { back: why });
     } else {
       takes.set(by.take, { run: id, worker: by.worker, since: Date.now(), output: null, isBack: false, isOver: false, stop: () => {} });
+      times.goesOn(by.worker, Date.now());
       workers.set(by.worker, { id: by.process, heard: Date.now(), isHeard: false, isGone: false, why: null, since: Date.now(), tools: by.tools }); // So that no other one gets its name meanwhile.
       queue.renew(id, Date.now() + lease);
     }
@@ -794,7 +833,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   queue.setProtocol(PROTOCOL);
   for (const id of allKept()) {
     if (runs.has(id) || over.has(id)) continue;
-    const kept = keptOf(id);
+    const { kept } = keptOrDropped(id, null);
     if (kept === null || kept.ended() === null) forget(id);
     else over.set(id, newRun("", "", [], "", kept));
   }
@@ -824,6 +863,23 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     return { name, state: isGone || cant !== null ? "unreachable" : "idle", why: cant, isOff: false, ...place, since, checkout: null };
   };
 
+  /** What the shards of one run have in common, and no other run has. */
+  const wholeOf = (id: number, { shard, agent, checkout }: Run) => (shard === "" ? String(id) : JSON.stringify([agent, checkout]));
+  /** How many machines and runs there are now. */
+  const countsNow = (): Counts => {
+    const machines = [...workers].filter(([, standing]) => isThere(standing)).map(([name, standing]) => ({ name, isRented: placeOf(name, standing).rented !== undefined }));
+    const taken = new Set([...takes.values()].map(({ run }) => run));
+    const wholes = (isTaken: boolean) => new Set([...runs].filter(([id]) => taken.has(id) === isTaken).map(([id, run]) => wholeOf(id, run)));
+    const begun = wholes(true);
+    return {
+      own: machines.filter(({ name, isRented }) => !isRented && !isOff(name)).length,
+      rented: machines.filter(({ isRented }) => isRented).length,
+      running: takes.size,
+      waiting: [...wholes(false)].filter((whole) => !begun.has(whole)).length,
+    };
+  };
+  const keepLoad = openLoads(says);
+
   /** What renting goes by, or null while a hive test may only not be back since the start. */
   const rentFacts = (): Facts | null => {
     if (closed || missing.size > 0) return null;
@@ -835,12 +891,13 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     const own = asking.filter((worker) => !getsNone(worker) && priceOf(worker) === null);
     const standsAs = (name: string, why: string | null): WorkerFact["stands"] => {
       if (busy.has(name)) return "busy";
-      if (getsNone(name) || why !== null) return "unable";
+      if (getsNone(name)) return "unable";
+      if (why !== null) return "failing";
       return asking.includes(name) ? "free" : "starting";
     };
     return {
       runs: [...runs].map(([id, run]) => ({
-        of: run.shard === "" ? String(id) : JSON.stringify([run.agent, run.checkout]), // The shards of one run have these in common.
+        of: wholeOf(id, run),
         isTaken: taken.has(id),
         isWanted: run.to !== null,
         hasFree: own.some((worker) => !isRuledOut(run, worker)),
@@ -850,7 +907,18 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       getsNone: (name) => isOff(name) || held.some((one) => isOf(one, name)),
     };
   };
-  const scaler = openScaler(rentFacts, says, on.looked);
+  /** Takes each worker out that has gone and whose rented machine isn't one of `there`, which AWS lists, since it was given back. Its tier, its price and what it has cost stay. */
+  const dropGivenBack = (there: string[]) => {
+    const dropped = new Set<string>();
+    for (const [worker, { isGone }] of [...workers]) {
+      const name = rentedNameOf(worker);
+      if (!isGone || name === null || there.includes(name)) continue;
+      workers.delete(worker);
+      dropped.add(name); // Two workers can be on one machine.
+    }
+    for (const name of dropped) says(`${name} was given back, so it is listed no more.`);
+  };
+  const scaler = openScaler(rentFacts, says, dropGivenBack, on.looked);
   let rentsNoMore = Promise.resolve();
 
   return {
@@ -895,9 +963,9 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       refuse(to, 204);
       settle();
     },
-    giveWork: (to, query) => {
+    giveWork: (to, query, isFromHere) => {
       const [name, id, version] = ["worker", "id", "version"].map((part) => query.get(part));
-      if (!name || !id || (name !== OWN && !isName(name))) return refuse(to, 400);
+      if (!name || !id || (name === OWN ? !isFromHere : !isName(name))) return refuse(to, 400);
       if (closed) return refuse(to, 204);
       const before = workers.get(name);
       if (name !== OWN && isOwnName(name)) {
@@ -1003,8 +1071,9 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       take.isOver ||= query.has("over");
       to.writeHead(204, { connection: "close", "x-got": runs.get(take.run)!.kept.printed() }).end();
     },
-    leave: (to, query) => {
+    leave: (to, query, isFromHere) => {
       const name = query.get("worker") ?? "";
+      if (name === OWN && !isFromHere) return refuse(to, 400);
       if (workers.get(name)?.id === query.get("id") && !closed) {
         hear(name);
         lookPrices(); // It was up until now.
@@ -1020,8 +1089,8 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     },
     tellState: (to) => {
       dropNamesakes();
-      lookPrices(); // So that it has a price that was just set.
-      const state: State = { workers: [...workers].map(([name, standing]) => stateOf(name, standing)), waiting: queue.order().flatMap((id) => runs.get(id)?.checkout ?? []), rentedCost: times.cost(Date.now()), renting: scaler.state() };
+      lookPrices(); // So that it has a price or a level that was just set.
+      const state: State = { workers: [...workers].map(([name, standing]) => stateOf(name, standing)), waiting: queue.order().flatMap((id) => runs.get(id)?.checkout ?? []), rentedCost: times.cost(Date.now()), renting: scaler.state(), level: levelAt(levels, Date.now()) };
       to.writeHead(200, { "content-type": "application/json", connection: "close" }).end(JSON.stringify(state));
     },
     purge: (to, query) => {
@@ -1074,6 +1143,9 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       settle();
     },
     lookPrices,
+    lookLoad: () => {
+      if (!closed) keepLoad(Date.now(), countsNow);
+    },
     lookRented: scaler.look,
     rentsNoMore: () => rentsNoMore,
     close: () => {

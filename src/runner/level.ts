@@ -19,17 +19,18 @@ import { standsHere } from "./stands.ts";
 
 const MINUTE = 60_000;
 
-/** The levels: how many machines are rented at most, how many of them are spare while the rented ones are in use, and how long one has no run before it is given back, in milliseconds. docs/rented-machines.md has them too. */
+/** The levels: how many machines are rented at most, how many of them are spare while the rented ones are in use, and how long one has no run before it is given back, in milliseconds. One that `holds` has all of its machines rented whether runs wait or not, and is only ever set for a while. docs/rented-machines.md has them too. */
 export const LEVELS = {
-  low: { most: 5, spares: 0, idle: 3 * MINUTE },
-  moderate: { most: 8, spares: 0, idle: 10 * MINUTE },
-  aggressive: { most: 10, spares: 1, idle: 10 * MINUTE },
-  off: { most: 0, spares: 0, idle: 0 },
+  low: { most: 5, spares: 0, idle: 3 * MINUTE, holds: false },
+  moderate: { most: 8, spares: 0, idle: 10 * MINUTE, holds: false },
+  aggressive: { most: 10, spares: 1, idle: 10 * MINUTE, holds: false },
+  max: { most: 32, spares: 0, idle: Infinity, holds: true },
+  off: { most: 0, spares: 0, idle: 0, holds: false },
 };
 
 export type Level = keyof typeof LEVELS;
 
-const isLevel = (word: string): word is Level => Object.hasOwn(LEVELS, word);
+export const isLevel = (word: string): word is Level => Object.hasOwn(LEVELS, word);
 
 const WORDS = Object.keys(LEVELS);
 const NAMED = `The levels are ${WORDS.slice(0, -1).join(", ")} and ${WORDS.at(-1)}.`;
@@ -51,7 +52,7 @@ function holdsAt({ forAWhile, last }: Levels, at: number): { level: Level; ends:
 
 export const levelAt = (levels: Levels, at: number): Level => holdsAt(levels, at).level;
 
-/** The levels in the text of the file, or null when a line can't be understood or the last one has an end. */
+/** The levels in the text of the file, or null when a line can't be understood, or the last one has an end or needs one. */
 function levelsIn(text: string): Levels | null {
   const lines = text.trim().split("\n");
   const last = lines.pop()!;
@@ -62,7 +63,7 @@ function levelsIn(text: string): Levels | null {
     if (!isLevel(level!) || Number.isNaN(ends) || new Date(ends).toISOString() !== moment || more.length > 0) return null;
     forAWhile.push({ level, ends });
   }
-  return isLevel(last) ? { forAWhile, last } : null;
+  return isLevel(last) && !LEVELS[last].holds ? { forAWhile, last } : null;
 }
 
 const asLines = ({ forAWhile, last }: Levels) => [...forAWhile.map(({ level, ends }) => `${level} ${new Date(ends).toISOString()}\n`), `${last}\n`].join("");
@@ -93,9 +94,13 @@ function endOf(time: string, from: number): number {
   return ends;
 }
 
-/** Sets the level to the one that the user named, for that `time` or from now on, and says what it does. It throws a HiveError when there is none of that name, when the time is none, or when the file can't be saved. For a time, it also does when the file can't be read or understood, since the level after it isn't known then. */
+/** Why max is refused with no time, up to what to do instead, which each place that it is set from says in its own way. */
+export const MAX_NEEDS_A_TIME = "Max holds 32 machines, at about $4.20 an hour, so it needs a time";
+
+/** Sets the level to the one that the user named, for that `time` or from now on, and says what it does. It throws a HiveError when there is none of that name, when the time is none, when max has no time, or when the file can't be saved. For a time, it also does when the file can't be read or understood, since the level after it isn't known then. */
 export async function setLevel(word: string, time?: string): Promise<string> {
   if (!isLevel(word)) throw new HiveError(`There is no level called ${word}. ${NAMED}`);
+  if (LEVELS[word].holds && time === undefined) throw new HiveError(`${MAX_NEEDS_A_TIME}, as in hive rent level max --for 2h.`);
   const now = Date.now();
   let levels: Levels = { forAWhile: [], last: word };
   if (time !== undefined) {
@@ -114,21 +119,32 @@ export async function setLevel(word: string, time?: string): Promise<string> {
   return [described(levels, now), ...note].join("\n");
 }
 
-/** What the level does, until when it holds if it was set for a while, how many machines are rented, and why that can't be told or none can be rented now. It asks AWS itself when the dispatcher can't say, but not for a hive that has never rented and is at off. It throws a HiveError as readLevels does. */
-export async function levelText(): Promise<string> {
-  const [levels, now] = [readLevels(), Date.now()];
-  const { note, renting } = await asked();
-  const { rented, why } = renting !== undefined && (renting.rented !== null || renting.why !== null) ? renting : await rentingNow(levelAt(levels, now));
-  const many = rented === null ? "How many machines are rented can't be told." : rented === 0 ? "No machine is rented." : `${count(rented, "machine")} ${rented === 1 ? "is" : "are"} rented.`;
-  return [described(levels, now), many, ...(why === null ? [] : [why]), ...note].join("\n");
+/** The level that holds, and what hive says of it. */
+export interface LevelSaid {
+  level: Level;
+  text: string;
 }
+
+/** The level that holds now, and a text of what it does, until when it holds if it was set for a while, how many machines are rented, and why that can't be told or a machine couldn't be rented. It asks AWS itself when the dispatcher can't say, but not for a hive that has never rented and is at off. It throws a HiveError as readLevels does. */
+export async function levelSaid(): Promise<LevelSaid> {
+  const [levels, now] = [readLevels(), Date.now()];
+  const level = levelAt(levels, now);
+  const { note, renting } = await asked();
+  const { rented, why } = renting !== undefined && (renting.rented !== null || renting.why !== null) ? renting : await rentingNow(level);
+  const many = rented === null ? "How many machines are rented can't be told." : rented === 0 ? "No machine is rented." : `${count(rented, "machine")} ${rented === 1 ? "is" : "are"} rented.`;
+  return { level, text: [described(levels, now), many, ...(why === null ? [] : [why]), ...note].join("\n") };
+}
+
+/** The text of levelSaid alone, for hive rent level. */
+export const levelText = async (): Promise<string> => (await levelSaid()).text;
 
 /** What the level does that holds at that moment, with until when it holds and which one does then, if it was set for a while. */
 function described(levels: Levels, at: number): string {
   const { level, ends } = holdsAt(levels, at);
-  const { most, spares, idle } = LEVELS[level];
+  const { most, spares, idle, holds } = LEVELS[level];
   const start = `The level is ${level}${ends === null ? "" : ` until ${momentOf(ends)}, and then ${levelAt(levels, ends)}`}`;
-  if (level === "off") return `${start}: the dispatcher rents no machines, and gives each one that is rented back as soon as it has no run.`;
+  if (level === "off") return `${start}: the dispatcher rents no machines, and gives each one that is rented back once it has no run and no run waits for it.`;
+  if (holds) return `${start}: the dispatcher rents ${most} machines at once, on spot only, and gives none back for being idle.`;
   const [beside, stays] = spares === 0 ? ["", ""] : [` and ${spares} spare`, " The spare stays while a run waits or a rented machine has one."];
   return `${start}: the dispatcher rents a machine for each run that waits${beside}, ${most} at most, and gives each back after ${idle / MINUTE} minutes with no run.${stays}`;
 }
@@ -160,7 +176,7 @@ async function rentingNow(level: Level): Promise<RentingState> {
 /** What to say of a machine that was just rented by hand, or nothing when the dispatcher keeps it for a while. */
 export function rentedByHand(): string | null {
   try {
-    return levelNow() === "off" ? "The level is off, so the dispatcher gives each machine back as soon as it has no run. To have it keep them for longer, set another with hive rent level." : null;
+    return levelNow() === "off" ? "The level is off, so the dispatcher gives each machine back once it has no run and no run waits for it. To have it keep them for longer, set another with hive rent level." : null;
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
     return `When the dispatcher gives it back can't be told. ${error.message}`;

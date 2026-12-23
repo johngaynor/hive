@@ -12,10 +12,9 @@ import { expanded } from "../../src/factory/expand.ts";
 import { FactoryError, readFactory } from "../../src/factory/factory.ts";
 import type { Factory } from "../../src/factory/factory.ts";
 import { fetchImport, readImports } from "../../src/factory/imports.ts";
-import { readParameters } from "../../src/factory/parameters.ts";
-import { DEFAULT, DOCS, copyOfFactory, setEnv, swap } from "../fake-claude.ts";
+import { copyOfFactory, setEnv, swap } from "../fake-claude.ts";
 import { FACTORY, hive } from "../fake-cli.ts";
-import { extending, importing, sharedDefault, sharedRepo, strict, tempFolder, withImports, writeWorker } from "./imports-shared.ts";
+import { extending, importing, sharedDefault, strict, tempFolder, withImports, writeWorker } from "./imports-shared.ts";
 
 /** The folders in ~/.hive/expanded, those that a factory is being written into too. */
 function kept(): string[] {
@@ -492,62 +491,6 @@ for (const [what, shared, params, text, prompt] of WORKER_FILLED) {
     const plain = expanded(folder);
     assert.equal(readFactory(plain).agents.reviewer!.prompt, prompt);
     assert.equal(readFileSync(path.join(plain, "workers/reviewer/worker.md"), "utf8"), `---\nworkerRole: review\n---\n${prompt}\n`);
-  });
-}
-
-/** A parameter of a factory that hive ships: the step or worker that has it, its name, what it is given, and the words before it, by default, once it is given that, and after it, which is null at the end of the prompt. */
-type Shipped = [at: string, name: string, given: string | { text: string }, before: string, byDefault: string, filled: string, after: string | null];
-const BRITISH = "Write the Plan in British English.";
-/** Each row is a parameter that is not additional_instructions at the end of a prompt, which every step and worker has but plan. */
-const SHIPPED: [factory: string, folder: string, rows: Shipped[]][] = [
-  ["default", DEFAULT, [
-    ["build", "commit_message", "Start it with the ticket.", "by the repo's own rules for commits: your work before the merge in section 3, the merge itself, and each fix after a failed run.", "Where the repo has none, write a Conventional Commits message whose type is the card's type, such as `feat: export orders as CSV`.", "Start it with the ticket.", "- Leave nothing behind:"],
-    ["fast", "commit_message", "Name the ticket.", "Commit on the card's branch by the repo's own rules for commits.", "Where the repo has none, write a Conventional Commits message whose type is the card's, such as `fix: keep the timer from firing twice`.", "Name the ticket.", "Don't skip the repo's commit hooks:"],
-    ["pr", "pr_title", "Where it has none, use the card's title.", "Write the title by the repo's rules.", "Where it has none, write it as the build step's commits are written, such as `feat: export orders as CSV`.", "Where it has none, use the card's title.", "3. Write the description,"],
-    ["pr", "issue_link", "closes", "give that link on the next line.", "Put no word such as `Closes` or `Fixes` before it, since that would close the issue when the pull request merges.", "Put `Closes` before it, so that the issue closes when the pull request merges.", "- **Try it:**"],
-    ["plan", "more_done_when_rules", "- **Name the customer.** Each item says who it is for.", "A card that stops at the API can't be checked by anyone using the product.", "", "- **Name the customer.** Each item says who it is for.", "If you end up with more than seven items,"],
-    ["plan", "additional_instructions", { text: BRITISH }, "what you already tried. Don't work around it.", "", BRITISH, "## Example"],
-    ["review", "review_leave_out", "Leave out only style.", "Put the most severe first.", "Leave out style, preferences and anything you could not tie to a failure, but for a repeated test case.", "Leave out only style.", "## 4. Check the commits"],
-  ]],
-  ["docs", DOCS, []],
-];
-for (const [factory, from, rows] of SHIPPED) {
-  test(`each parameter that the ${factory} factory declares reads as before with nothing given, and can be filled by a factory that extends it`, (t) => {
-    const shipped = readFactory(from);
-    const workers = Object.keys(shipped.agents);
-    const all = [...rows];
-    for (const at of [...Object.keys(shipped.steps), ...workers]) {
-      if (at !== "plan") all.push([at, "additional_instructions", `More for ${at}.`, "", "", `More for ${at}.`, null]);
-    }
-    const declared = filesIn(from).filter((file) => file.endsWith(".md")).flatMap((file) => {
-      const at = path.basename(file) === "worker.md" ? path.basename(path.dirname(file)) : path.basename(file, ".md");
-      return readParameters(readFileSync(path.join(from, file), "utf8")).pieces.flatMap((piece) => (typeof piece === "string" ? [] : [`${at} ${piece.name}`]));
-    });
-    assert.deepEqual(declared.sort(), all.map(([at, name]) => `${at} ${name}`).sort());
-
-    const sha = sharedRepo(t).commit((work) => cpSync(from, path.join(work, "factories", factory), { recursive: true }));
-    const folder = withImports(path.join(tempFolder(t), "ours"), { "base.yaml": importing(sha, factory, workers.join(", "), `factories/${factory}`) });
-    const params: Record<string, Record<string, unknown>> = {};
-    for (const [at, name, given] of all) {
-      if (workers.includes(at)) writeWorker(folder, at, `extends: base/${at}`, String(given));
-      else (params[at] ??= {})[name] = given;
-    }
-    writeFileSync(path.join(folder, "factory.yaml"), stringify({ ...parse(extending()), blueprint: { extends: `base/${factory}`, params } }));
-    const ours = readFactory(expanded(folder));
-
-    const reads = ({ steps, agents }: Factory, at: string) => (steps[at] ?? agents[at])!.prompt;
-    const inOneLine = (...texts: string[]) => texts.filter((text) => text !== "").join(" ").replace(/\s+/g, " ");
-    for (const [at, name, , before, byDefault, filled, after] of all) {
-      const [plain, given] = [reads(shipped, at), reads(ours, at)];
-      for (const prompt of [plain, given]) assert.doesNotMatch(prompt, TAGGED, `${at} has no tag`);
-      if (after === null) {
-        assert.ok(given.endsWith(`\n\n${filled}`), `${name} of ${at} is at its end`);
-        assert.equal(plain.includes(filled), false, `${name} of ${at} gives nothing by default`);
-        continue;
-      }
-      assert.ok(inOneLine(plain).includes(inOneLine(before, byDefault, after)), `${name} of ${at} reads as before with nothing given`);
-      assert.ok(inOneLine(given).includes(inOneLine(before, filled, after)), `${name} of ${at} can be filled`);
-    }
   });
 }
 

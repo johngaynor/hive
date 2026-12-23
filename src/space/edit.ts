@@ -1,9 +1,10 @@
 // Makes and changes spaces, as the hive space commands do: hive space new makes
-// one, hive space factory sets the factory that it names, hive space design sets
-// or takes out the link of a design that it names, and hive space remove
-// deletes it. Each command checks all that it can before it writes anything, and
-// refuses with a HiveError that says why what it was asked would leave a space
-// that starts no card. Each gives back the change: new, factory and design, the lines of
+// one, hive space factory sets the factory that it names, or with --repo sets or
+// takes out the one that it names for a repo, hive space design sets or takes out
+// the link of a design that it names, and hive space remove deletes it. Each
+// command checks all that it can before it writes anything, and refuses with a
+// HiveError that says why what it was asked would leave a space that starts no
+// card. Each gives back the change: new, factory and design, the lines of
 // the space's hive.yaml that went and came and the links made and removed; remove,
 // the links and own factories that went. Each says what it left alone that the
 // person may expect it to have changed. With dryRun, it checks the same and
@@ -13,7 +14,7 @@ import { accessSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, 
 import type { Stats } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { isMap, parseDocument } from "yaml";
+import { isMap, isNode, isScalar, parseDocument } from "yaml";
 import { readRepo } from "../repo/commands.ts";
 import { DESIGN_KINDS, parseDesigns } from "../repo/design.ts";
 import { HiveError, saidBy } from "../error.ts";
@@ -22,7 +23,7 @@ import { quoted } from "../plain.ts";
 import { FactoryError, readFactory } from "../factory/factory.ts";
 import { checkoutOf, git } from "../git/git.ts";
 import { readRun } from "../card/run-file.ts";
-import { SpacesUnread, linkedRepos, listed, ownFactories, resolveFactory, spacesWith, whoseFactory } from "./space.ts";
+import { SpacesUnread, factoryOfSpace, followedRepos, linkedRepos, listed, ownFactories, repoCalled, resolveFactory, spacesWith, whoseFactory } from "./space.ts";
 import { linear, openIssues } from "../trackers/linear.ts";
 import { watchOf } from "../watch/file.ts";
 import { worktreesOf } from "../git/worktree.ts";
@@ -45,6 +46,10 @@ export interface SpaceChange {
   renamed?: { from: string; to: string };
   /** With hive space rename --label, the label in Linear before and after, or null when no team of the space's repos had one to rename. */
   label?: { from: string; to: string } | null;
+  /** With hive space repo --add or --remove, the label in Linear of each repo, by name, such as Repo/web, when the space then has several and their issues need it. */
+  repoLabels?: string[];
+  /** With hive space repo --remove, when no link that is left leads to a repo, or may lead to one, so that no card of the space starts until it has a repo again. */
+  noRepoLeft?: true;
 }
 
 /** The factory that a new space names when it is given none. */
@@ -116,8 +121,12 @@ function repoNameTaken(space: string, called: string, other: string): string {
 
 /** The note on the labels of the space `space`, which has several `repos`: an issue needs that of its repo to start from Todo or by a merge. It gives the label of each repo, by name. */
 function repoLabelsNeeded(space: string, repos: { name: string; folder: string }[]): string {
-  const byName = [...repos].sort((one, other) => (one.name < other.name ? -1 : 1));
-  return `The space ${space} now has several repos, so each of its issues needs the label of its repo to start: ${byName.map((one) => `Repo/${one.name} for ${one.folder}`).join(", ")}`;
+  return `The space ${space} now has several repos, so each of its issues needs the label of its repo to start: ${labelled(repos).map((one) => `${one.label} for ${one.folder}`).join(", ")}`;
+}
+
+/** The label in Linear of each of a space's several `repos`, with its main folder, by name. */
+function labelled(repos: { name: string; folder: string }[]): { label: string; folder: string }[] {
+  return [...repos].sort((one, other) => (one.name < other.name ? -1 : 1)).map(({ name, folder }) => ({ label: `Repo/${name}`, folder }));
 }
 
 /**
@@ -479,7 +488,7 @@ function removeCommand(space: string, link: string): string {
   return link.startsWith("-") || space.startsWith("-") ? `hive space repo --remove -- ${quoted(space)} ${quoted(link)}` : `hive space repo ${quoted(space)} --remove ${quoted(link)}`;
 }
 
-/** Makes the repo whose main folder is `repo` the one repo of the space `space`, in place of the links that its repos has, or with `repo` null takes them all out, or only the one named `only` when that is given, also when it is empty. With `add`, it keeps those links and makes one more. It refuses a space that isn't there, anything in its repos that is no link, which it won't remove, a folder that is no repo's main folder, and a repo that another space has, and with `add` also a repo that the space has and one whose name a link there has. With `only`, it refuses a name that is no link in its repos, and leaves everything else there alone, link or not. It refuses too when it can't read the space or its repos, or can't write to them, and when it can't read the other spaces to tell whether one has the repo. With `add`, it refuses a link there that it can't follow, and otherwise only notes that, for a link that goes and for one that stays. It notes each watch that runs for a repo that the space had or that it puts in, since that watch has to be started again, and with `add` the label that an issue of each repo needs to start from Todo or by a merge, once the space has several. */
+/** Makes the repo whose main folder is `repo` the one repo of the space `space`, in place of the links that its repos has, or with `repo` null takes them all out, or only the one named `only` when that is given, also when it is empty. With `add`, it keeps those links and makes one more. It refuses a space that isn't there, anything in its repos that is no link, which it won't remove, a folder that is no repo's main folder, and a repo that another space has, and with `add` also a repo that the space has and one whose name a link there has. With `only`, it refuses a name that is no link in its repos, and leaves everything else there alone, link or not. It refuses too when it can't read the space or its repos, or can't write to them, and when it can't read the other spaces to tell whether one has the repo. With `add`, it refuses a link there that it can't follow, and otherwise only notes that, for a link that goes and for one that stays. It notes each watch that runs for a repo that the space had or that it puts in, since that watch has to be started again, and with `add` the label that an issue of each repo needs to start from Todo or by a merge, once the space has several. Without a repo to put in, it gives those labels only as `repoLabels`, when several repos are left, and says when none is. */
 export function changeRepo({ space: name, repo: given, only, add = false, dryRun = false }: { space: string; repo: string; only?: undefined; add?: boolean; dryRun?: boolean } | { space: string; repo: null; only?: string; add?: false; dryRun?: boolean }): SpaceChange {
   const all = path.join(homedir(), ".hive/spaces");
   const folder = path.join(all, name);
@@ -521,6 +530,7 @@ export function changeRepo({ space: name, repo: given, only, add = false, dryRun
 
   const untouched: string[] = [];
   let made: { link: string; to: string } | null = null;
+  let repoLabels: string[] | null = null;
   if (given !== null) {
     if (given === "") throw refuse("it names no folder.");
     const main = mainFolder(path.resolve(given), refuse, "hive space repo");
@@ -541,8 +551,14 @@ export function changeRepo({ space: name, repo: given, only, add = false, dryRun
         throw refuse(repoNameTaken(name, called, other));
       }
       const now = [...had, { name: called, folder: main }];
-      if (now.length > 1) untouched.push(repoLabelsNeeded(name, now));
+      if (now.length > 1) {
+        untouched.push(repoLabelsNeeded(name, now));
+        repoLabels = labelled(now).map(({ label }) => label);
+      }
     }
+  } else {
+    const left = followedRepos(folder, going); // Not linkedRepos, which throws on a link that leads to itself, and would so stop the change.
+    if (left.length > 1) repoLabels = labelled(left).map(({ label }) => label);
   }
 
   if (going.length > 0 || made !== null) {
@@ -562,7 +578,7 @@ export function changeRepo({ space: name, repo: given, only, add = false, dryRun
   const mayHaveRepo = hasRepo || unfollowed.some(({ one }) => !going.includes(one));
   if (!mayHaveRepo) untouched.push(`No card starts in the space ${name} until it has a repo again. To add one: hive space repo "${name}" "<repo's main folder>"`);
 
-  const change: SpaceChange = { space: name, folder, written: !dryRun, hiveYaml: { removed: [], added: [] }, links: { made: made === null ? [] : [made], removed }, untouched };
+  const change: SpaceChange = { space: name, folder, written: !dryRun, hiveYaml: { removed: [], added: [] }, links: { made: made === null ? [] : [made], removed }, untouched, ...(repoLabels === null ? {} : { repoLabels }), ...(mayHaveRepo ? {} : { noRepoLeft: true as const }) };
   if (dryRun) return change;
   for (const one of going) unlinkSync(path.join(repos, one)); // Only the link, never what it leads to.
   if (made !== null) {
@@ -590,6 +606,60 @@ export function setFactory({ space, factory, dryRun = false }: { space: string; 
   };
   if (!dryRun) writeSpaceYaml(folder, file, after);
   return change;
+}
+
+/** Sets the factory that the hive.yaml of the space `space` in ~/.hive/spaces names under repo-factories for its repo `repo`, by the name of any of the repo's links, to `factory`, as setFactory does, or with a null factory takes the repo out, and repo-factories with it when it is left empty. A repo that is named there already, also by another of its links, has that entry changed, the first by name when there are several, since hive goes by that one. Taking it out takes out all of them, so that none takes its place, and says why no card of the repo starts then when the space's own factory is missing or can't be used. It refuses what setFactory does, a name that is no repo of the space or whose link can't be used, as repoCalled says, and a repo-factories that isn't a mapping. Taking out a repo that isn't named there writes nothing, and says so. */
+export function setRepoFactory({ space, repo, factory, dryRun = false }: { space: string; repo: string; factory: string | null; dryRun?: boolean }): SpaceChange {
+  const verb = factory === null ? "taken out" : "set";
+  const refuse = (why: string) => new HiveError(`The factory of the repo ${repo} of the space ${space === "" ? "with no name" : space} can't be ${verb}, since ${why}`);
+  const { folder, file, before, doc } = spaceYaml(space, refuse);
+  const { links } = repoCalled(folder, repo);
+  if (factory !== null) checkFactory(folder, factory, refuse, { given: null, list: listed(folder) });
+
+  const named = doc.get("repo-factories", true);
+  const blank = named === undefined || named === null || (isScalar(named) && named.value === null) || (isMap(named) && named.items.length === 0);
+  if (!blank && !isMap(named)) throw refuse(`repo-factories in ${file} isn't a mapping of the space's repos to their factories. ${BY_HAND}`);
+  // The keys as the file has them, in the order of the repo's links. One may be a number, such as 123, which hive reads as the link of that name.
+  const keys = isMap(named) ? named.items.map(({ key }) => key) : [];
+  const entries = links.flatMap((link) => keys.filter((key) => isScalar(key) && key.value !== null && String(key.value) === link));
+
+  let next = `Only the cards of the repo ${repo} that start from now on go through ${factory}.`;
+  if (factory === null) {
+    if (!isMap(named) || entries.length === 0) {
+      return { space, folder, written: false, hiveYaml: { removed: [], added: [] }, links: { made: [], removed: [] }, untouched: [`The space ${space} names no factory for the repo ${repo}, so nothing was written.`] };
+    }
+    for (const key of entries) named.delete(key);
+    if (named.items.length === 0) doc.delete("repo-factories");
+    const unusable = whyUnusable(folder);
+    next = unusable === null ? `The cards of the repo ${repo} that start from now on go through the space's factory again.` : `No card of the repo ${repo} starts from now on, until the space's factory can be used:\n${unusable}`;
+  } else if (blank || !isMap(named)) {
+    // A new mapping, since a key with no value takes no entry, and {} would stay on one line. It keeps the comments of what was there.
+    const fresh = doc.createNode({ [repo]: factory });
+    if (isNode(named)) fresh.commentBefore = [named.commentBefore, named.comment].filter((comment) => typeof comment === "string").join("\n") || null;
+    doc.set("repo-factories", fresh);
+  } else named.set(entries[0] ?? repo, factory);
+  const after = String(doc);
+  const change: SpaceChange = {
+    space,
+    folder,
+    written: !dryRun,
+    hiveYaml: lineDiff(before, after),
+    links: { made: [], removed: [] },
+    untouched: [`Cards under way keep the factory that they started with. ${next}`],
+  };
+  if (!dryRun) writeSpaceYaml(folder, file, after);
+  return change;
+}
+
+/** Why no card can go through the factory that `factory` of the space in `space` names, in the words that hive run gives, or null when one can. */
+function whyUnusable(space: string): string | null {
+  try {
+    factoryOfSpace(space);
+    return null;
+  } catch (error) {
+    if (error instanceof HiveError) return error.message;
+    throw error;
+  }
 }
 
 /** Sets the link of the design of `kind` that the hive.yaml of the space `space` in ~/.hive/spaces names under design to `link`, or with a null link takes that kind out, and design with it when it is left empty. The file's comments and other keys stay as they were, and a space with no hive.yaml gets one. It refuses a kind that hive doesn't know, a link that isn't one artifact on claude.ai, by the same check as the design key, a space that isn't there, and a hive.yaml, or a design in it, that hive can't edit. Taking out a kind that the space doesn't name writes nothing, and says so. Cards under way keep the copy of the design that they have. */

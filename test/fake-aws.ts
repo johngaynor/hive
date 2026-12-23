@@ -64,8 +64,14 @@ export interface Cloud {
   add: (name: string, isTagged?: boolean) => void;
   /** Has each call fail with that on stderr, or only those that do `what`, such as run-instances. For null, they work again. */
   fails: (says: string | null, what?: string) => void;
+  /** Has each launch from the template of that name, or of the machine of that name, fail with that on stderr. For null, they work again. */
+  refuses: (which: string, says: string | null) => void;
+  /** Takes the machine of that name back, as AWS may one on spot. */
+  takesBack: (name: string) => void;
   /** Has each launch give no answer. */
   hangsLaunches: () => void;
+  /** Has each launch wait until what this gives back is called. */
+  holdsLaunches: () => () => void;
   /** Has AWS list no machine, as it may for some time after a launch, or list them again for false. */
   hides: (doesHide: boolean) => void;
   /** Has each list of the machines but the next one wait until what this gives back is called. */
@@ -74,6 +80,8 @@ export interface Cloud {
   calls: (what?: string) => number;
   /** How many launches hive has an answer to, as the call of another kind that it made next shows. */
   answeredLaunches: () => number;
+  /** Each try to launch a machine, also one that `refuses` has fail, but none that `fails` does, as the template and the machine's name with a space between. */
+  tries: () => string[];
   /** The names of the machines that hive launched and terminated, in order. A launch that gives no answer is one of them. */
   launched: () => string[];
   terminated: () => string[];
@@ -94,13 +102,27 @@ if (what === "describe-instances") {
   if (!args.includes("Name=tag:hive-rent,Values=yes") || !args.includes("Name=instance-state-name,Values=pending,running")) throw new Error("it lists more than what hive rented");
   const nth = readFileSync(of("calls"), "utf8").split("\\n").filter((call) => call === what).length;
   while (existsSync(of("holds")) && nth > Number(readFileSync(of("holds"), "utf8"))) await new Promise((resolve) => setTimeout(resolve, 20));
-  const all = existsSync(of("hides")) ? [] : readdirSync(of("machines")).map((id) => JSON.parse(readFileSync(of("machines/" + id), "utf8")));
+  const all = existsSync(of("hides")) ? [] : readdirSync(of("machines")).flatMap((id) => {
+    try {
+      return [JSON.parse(readFileSync(of("machines/" + id), "utf8"))];
+    } catch {
+      return []; // Another aws is launching or terminating it just then.
+    }
+  });
   const Instances = all.filter(({ isTagged }) => isTagged).map(({ id, name, at }) => ({ InstanceId: id, InstanceType: "c8g.2xlarge", LaunchTime: new Date(at).toISOString(), Tags: [{ Key: "Name", Value: name }] }));
   console.log(JSON.stringify({ Reservations: [{ Instances }] }));
 } else if (what === "run-instances") {
   const tags = args[args.indexOf("--tag-specifications") + 1];
   const name = /Key=Name,Value=([^}]+)/.exec(tags)[1];
+  const template = args[args.indexOf("--launch-template") + 1].replace("LaunchTemplateName=", "");
+  appendFileSync(of("tries"), template + " " + name + "\\n");
+  for (const file of ["refuses-" + template, "refuses-" + name]) {
+    if (!existsSync(of(file))) continue;
+    console.error(readFileSync(of(file), "utf8"));
+    process.exit(255);
+  }
   appendFileSync(of("launched"), name + "\\n");
+  while (existsSync(of("holds-launches"))) await new Promise((resolve) => setTimeout(resolve, 20));
   if (existsSync(of("hangs"))) setTimeout(() => {}, 60_000);
   else {
     const id = "i-" + name;
@@ -138,7 +160,13 @@ export function cloudAws(t: TestContext, now: number): Cloud {
       if (says === null) rmSync(file);
       else writeFileSync(file, says);
     },
+    refuses: (which, says) => (says === null ? rmSync(of(`refuses-${which}`)) : writeFileSync(of(`refuses-${which}`), says)),
+    takesBack: (name) => rmSync(of(`machines/i-${name}`)),
     hangsLaunches: () => writeFileSync(of("hangs"), ""),
+    holdsLaunches: () => {
+      writeFileSync(of("holds-launches"), "");
+      return () => rmSync(of("holds-launches"));
+    },
     hides: (doesHide) => (doesHide ? writeFileSync(of("hides"), "") : rmSync(of("hides"))),
     holdsLists: () => {
       writeFileSync(of("holds"), String(calls("describe-instances") + 1));
@@ -146,6 +174,7 @@ export function cloudAws(t: TestContext, now: number): Cloud {
     },
     calls,
     answeredLaunches: () => linesOf("calls").filter((call, i, all) => call === "run-instances" && (all[i + 1] ?? call) !== call).length,
+    tries: () => linesOf("tries"),
     launched: () => linesOf("launched"),
     terminated: () => linesOf("terminated"),
   };
@@ -167,11 +196,13 @@ export interface Launching {
   breaks?: "tiers" | "prices" | "prices.new";
 }
 
-/** A try to launch a machine: the arguments of aws, and the dispatcher's tiers and prices as they were then. */
+/** A try to launch a machine: the arguments of aws, and the dispatcher's tiers, its prices and the machines that are switched off and held as they were then. */
 export interface Launch {
   args: string;
   tiers: string;
   prices: string;
+  off: string;
+  held: string;
 }
 
 /** Puts an aws first on the PATH that launches a machine from each template but those in `refuses`, and lists the machines that it launched. Gives back each try to launch one so far. */
@@ -199,7 +230,7 @@ case "$1 $2" in
     printf ']}]}'
     ;;
   "ec2 run-instances")
-    printf '%s\\t%s\\t%s\\n' "$*" "$(kept tiers)" "$(kept prices)" >> "$0-launches"
+    printf '%s\\t%s\\t%s\\t%s\\t%s\\n' "$*" "$(kept tiers)" "$(kept prices)" "$(kept off)" "$(kept held)" >> "$0-launches"
     ${breaks === undefined ? ":" : `rm -rf "$HOME/.hive/dispatcher/${breaks}" && mkdir "$HOME/.hive/dispatcher/${breaks}"`}
     refusal="$0-\${4#LaunchTemplateName=}"
     [ ! -e "$refusal" ] || fails "$refusal"
@@ -216,7 +247,8 @@ esac`;
   writeFileSync(`${aws}-machines`, rented.map((name) => `-${lag + 1} ${name}\n`).join(""));
   for (const [template, says] of Object.entries(refuses)) writeFileSync(`${aws}-${template}`, says);
   return () => (existsSync(`${aws}-launches`) ? readFileSync(`${aws}-launches`, "utf8").split("\n").slice(0, -1) : []).map((line) => {
-    const [args = "", tiers = "", prices = ""] = line.split("\t");
-    return { args, tiers: tiers.replaceAll(",", "\n"), prices: prices.replaceAll(",", "\n") };
+    const [args = "", ...files] = line.split("\t");
+    const [tiers = "", prices = "", off = "", held = ""] = files.map((text) => text.replaceAll(",", "\n"));
+    return { args, tiers, prices, off, held };
   });
 }

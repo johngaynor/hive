@@ -5,8 +5,9 @@ export const USAGE = `Usage:
   hive show <factory>         Check a factory and print its steps
   hive show <factory> --mermaid
                               Print its steps, ways in and edges as a Mermaid flowchart, for a README, a pull request or an issue
-  hive factories [--json]     List each space in ~/.hive/spaces with the factory that it uses, its own factories and hive's,
-                              and what is wrong with any that can't be used. With --json, for a program, with each usable factory's graph
+  hive factories [--json]     List each space in ~/.hive/spaces with the factory that it uses, each repo that has another,
+                              its own factories and hive's, and what is wrong with any that can't be used.
+                              With --json, for a program, with each usable factory's graph
   hive imports <factory>      Fetch all that a factory imports, at any depth, and print where each import is
   hive expand <factory>       Print the factory that a card gets from one that imports
   hive space new <name> --repo <main folder>... [--factory <factory>] [--dry-run] [--json]
@@ -16,8 +17,11 @@ export const USAGE = `Usage:
                               and hive prints each label. Each check is made first, and a refusal writes nothing.
                               With --dry-run, say what would be written and write nothing of the space, though hive may still fetch
                               and expand a factory that imports, in ~/.hive/sources and ~/.hive/expanded. With --json, for a program
-  hive space factory <space> <factory> [--dry-run] [--json]
+  hive space factory <space> <factory> [--repo <name>] [--dry-run] [--json]
+  hive space factory <space> --repo <name> --remove [--dry-run] [--json]
                               Set the factory that the space's hive.yaml names: a bare name, hive:<name> or space:<name>.
+                              With --repo, set it only for the space's repo with the link repos/<name>, under repo-factories,
+                              or with --remove too, take it out, so that the repo's next cards go by the space's factory again.
                               The file's comments and other keys stay as they were, and cards under way keep their factory.
                               Each check is made first, and a refusal writes nothing. --dry-run and --json as above
   hive space design <space> <system|prototypes> <link> [--dry-run] [--json]
@@ -97,18 +101,22 @@ export const USAGE = `Usage:
                               and whether its worker is connected. It asks the aws command, with this computer's own sign-in
   hive rent up [<n>]          Rent 1 machine at AWS, or <n>, from the launch templates that docs/rented-machines.md names.
                               It gives each its name, tier 4 and its price, and each takes runs a minute or two later.
-                              At the level off, the dispatcher gives each back as soon as it has no run
+                              At the level off, the dispatcher gives each back once it has no run and no run waits for it
   hive rent down <name>       Give that rented machine back: it gets no new runs, and its instance at AWS is terminated once it has no run.
                               The name is the one that hive rent lists. With Ctrl-C before that, the machine is kept
   hive rent down --all        The same for every rented machine
   hive rent level <level>     Have the dispatcher rent a machine at AWS for each run that waits, and give each back once it is idle:
                               low rents 5 at most and gives each back after 3 minutes with no run, moderate rents 8 and gives back after 10,
                               aggressive rents 10 and gives back after 10, with 1 spare among them while a run waits or a rented machine has one,
-                              and off, as it is until you set another, rents none and gives each back as soon as it has no run
+                              and off, as it is until you set another, rents none and gives each back once it has no run and no run waits for it
   hive rent level <level> --for <time>
-                              The same for a while, such as 30m or 2h, after which the level before holds again
+                              The same for a while, such as 30m or 2h, after which the level before holds again.
+                              max is only ever set so: it rents 32 at once, on spot only, whether runs wait or not, and holds them until then
   hive rent level             Say the level, until when it holds if it was set for a while, how many machines are rented,
                               and why when AWS can't be reached
+  hive rent usage             Say for how many hours the rented machines were up and had a run, what they cost, and how much of that
+                              was for the time with no run, today and in the last 7 and 30 days. Then say the same for each rent level,
+                              in the last 30 days. A machine counts once it has left
   hive notifier               Read what is sent to hive's Telegram bot, until you stop it. One runs on a computer at most.
                               The bot's token is in HIVE_TELEGRAM_TOKEN, or else in the keychain item hive-telegram
   hive notifier pair          Print a code that pairs the chat that sends it to the bot first. Only one chat is paired

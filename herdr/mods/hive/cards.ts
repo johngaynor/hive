@@ -247,7 +247,7 @@ export interface Dispatcher {
 /**
  * The repo's main folder, the label in Linear of its space, its cards, those that need the human first, and its watch.
  * The last of the folders is the Herdr space's own, or "" when it has none, and those before it are its terminals', the nearest first. When the last is the folder of a space with several repos, of which git opens at least two, all is as for that folder alone, wherever the terminals are. That isn't so when that folder is in a checkout itself, or when hive can't use the space, since a link in it can't be followed or its repos/ can't be read.
- * Otherwise the repo is decided by the first of the folders that is in a checkout or is a space's folder. A space's folder stands for the space's one repo. With no one repo, there is none of these but the cards and the label of a space with several, and `noRepo` says why when the folder that decided is that of a space with several repos or none.
+ * Otherwise the repo is decided by the first of the folders that is in a checkout or is a space's folder. A space's folder stands for the space's one repo. With no one repo, there is none of these but the cards and the label of a space with several, and `noRepo` says why when the folder that decided is that of a space with several repos or none. A folder in a worktree in which hive runs no git, since its .git was replaced, is passed over, and when no other decides, `noRepo` says why the first such one was.
  * In the folder of a space with several repos, `cards` are those of all of them, each with its repo's name, `repos` has each that git opens by name and main folder, for a chat to be told too, and `across` has the space's folder, with what its issues are listed by and the command that starts its watches there. Everywhere else, and when git opens fewer than two of them, `repos` and `across` are null. The rest is as with no repo there, since it is for one.
  * In a space's folder, `unread` has the space's repos that git can't open, and of several also those whose cards can't be read, each with why. Their cards are missing from `cards`. A link that can't be followed is in neither: hive then can't use the space, so there are no cards at all, and `noRepo` says why.
  * `watches` says whether a watch runs for each repo of a space with several, and as which process, by name, also for one that git can't open or whose cards can't be read. It is null wherever `repos` is.
@@ -259,11 +259,21 @@ export function cardsOf(folders: string[]): { repo: string | null; label: string
   folders = folders.filter((folder) => folder !== "");
   const spaces = folders.map(oneRepoOf);
   const whole = own === "" ? null : spaces.at(-1)!;
-  if (folders.length > 1 && whole !== null && whole.repo === null && whole.repos !== null && checkoutOf(own) === null) return cardsOf([own]);
+  const refused: string[] = [];
+  const isInCheckout = (folder: string) => {
+    try {
+      return checkoutOf(folder) !== null;
+    } catch (error) {
+      if (!(error instanceof HiveError)) throw error;
+      refused.push(error.message);
+      return false;
+    }
+  };
+  if (folders.length > 1 && whole !== null && whole.repo === null && whole.repos !== null && !isInCheckout(own)) return cardsOf([own]);
   const space = folders.find((_, i) => spaces[i] !== null) ?? null;
   const none = { repo: null, label: null, cards: [], watch: null, space, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null };
   for (const [i, folder] of folders.entries()) {
-    if (checkoutOf(folder) !== null) return { ...cardsIn(folder), space, noRepo: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null };
+    if (isInCheckout(folder)) return { ...cardsIn(folder), space, noRepo: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null };
     const found = spaces[i] ?? null;
     if (found === null) continue;
     if (found.repo !== null) return { ...cardsIn(found.repo), space, noRepo: null, repos: null, across: null, unread: found.unread, watches: null, did: null, didUnread: null };
@@ -273,7 +283,7 @@ export function cardsOf(folders: string[]): { repo: string | null; label: string
     const label = `Space/${path.basename(path.resolve(folder))}`;
     return { ...none, label, cards, noRepo: found.noRepo, repos: found.repos, across: acrossOf(folder, found.unread), unread: [...found.unread, ...unread], watches: watchesOf(found.repos, found.unread), ...didAcross(found.repos, found.unread) };
   }
-  return { ...none, noRepo: null };
+  return { ...none, noRepo: refused[0] ?? null };
 }
 
 /** What the space in `folder`, which has several repos, has for the issues and the watches of all of them. `closed` has those that git can't open, whose teams can't be told either. `github` is no team, and a repo that names no place adds none. */
@@ -297,7 +307,7 @@ function acrossOf(folder: string, closed: UnreadRepo[]): Across {
  * place, since no run starts in it. A clone of an origin that had no commit yet is taken to name none, as long as git
  * knows no branch of origin there, though its origin may have a commit by now. For any other it throws, and says what to do.
  */
-function placeAcross(repo: string): string | null {
+export function placeAcross(repo: string): string | null {
   // Only whether the ref is there: when git can't read its commit, placeOf throws what git says of that.
   if (works(repo, "rev-parse", "--verify", "--quiet", ORIGIN_HEAD)) return placeOf(repo);
   if (!hasOrigin(repo)) return null;
@@ -311,7 +321,7 @@ function placeAcross(repo: string): string | null {
 /** Of a space's folder, its one repo, or why it has none, which hive says as a HiveError, with those that git opens when they are several. `unread` has those that git can't open, which hive doesn't count when it looks for the one. Null when the folder is no space's. */
 function oneRepoOf(folder: string): { repo: string; noRepo: null; unread: UnreadRepo[] } | { repo: null; noRepo: string; repos: OtherRepo[] | null; unread: UnreadRepo[] } | null {
   try {
-    const repo = repoOfSpace(folder);
+    const repo = repoOfSpace(folder, true); // `unread` has the link that it passes over, with why.
     return repo === null ? null : { repo, noRepo: null, unread: openedRepos(folder).closed };
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
@@ -337,7 +347,7 @@ function cardsAcross(repos: OtherRepo[]): { cards: Card[]; unread: UnreadRepo[] 
 }
 
 /** Whether a watch runs for each of `repos`, and as which process, and that it isn't known for those in `closed`, which git can't open, all by name. One that can't be read leaves the others as they are. */
-function watchesOf(repos: OtherRepo[], closed: UnreadRepo[]): RepoWatch[] {
+export function watchesOf(repos: OtherRepo[], closed: UnreadRepo[]): RepoWatch[] {
   const opened = repos.map(({ name, folder }): RepoWatch => {
     try {
       const process = inMilliseconds(watchOf(folder));

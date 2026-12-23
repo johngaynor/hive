@@ -170,10 +170,11 @@ export function usage(now = new Date()): Usage {
 }
 
 /** The runs of the tests of the repo whose main folder is called `repo` that ended in the last `days` × 24 hours, the oldest first, each without its card, with the machine as in Use. A line that isn't a run is left out. It throws when they can't be read, so that this isn't taken for no runs. */
-export function usesOf(repo: string, days: number, now = new Date()): Omit<Use, "card">[] {
+export function usesOf(repo: string, days: number): Omit<Use, "card">[] {
+  const now = Date.now();
   const name = ownName();
   return readUses()
-    .filter((use) => use.repo === repo && now.getTime() - Date.parse(use.time) < days * 24 * HOUR * 1000)
+    .filter((use) => use.repo === repo && now - Date.parse(use.time) < days * 24 * HOUR * 1000)
     .sort((a, b) => Date.parse(a.time) - Date.parse(b.time))
     .map(({ card: _card, ...use }) => ({ ...use, on: otherThan(name, use.on) }));
 }
@@ -223,8 +224,8 @@ function dollars(amount: number): string {
   return amount > 0 && amount < 0.01 ? "<$0.01" : `$${amount.toFixed(2)}`;
 }
 
-/** Lines the names up on the left, and the numbers on the right. */
-function table(rows: string[][]): string {
+/** Lines the names up on the left, and the numbers on the right, in columns as wide as `widths` says, or 10 for one that it doesn't have. */
+export function table(rows: string[][], widths: number[] = []): string {
   const widest = Math.max(...rows.map(([name = ""]) => name.length));
-  return rows.map(([name = "", ...cells]) => (name.padEnd(widest) + cells.map((cell) => cell.padStart(10)).join("")).trimEnd()).join("\n");
+  return rows.map(([name = "", ...cells]) => (name.padEnd(widest) + cells.map((cell, i) => cell.padStart(widths[i] ?? 10)).join("")).trimEnd()).join("\n");
 }

@@ -22,7 +22,7 @@ function counted(method: (...args: any[]) => any): (...args: any[]) => any {
   };
 }
 
-/** An element that takes every method of the kit's, and keeps its text, colour, whether it is bold, background, border colour as `edge`, width, height, place as `atLeft` and `atTop`, padding at the left that `pl` gives as `padLeft`, least width as `leastWide`, whether it neither grows nor shrinks as `fixed`, cuts off what is outside it as `clips` and scrolls sideways as `scrollsX`, id, opacity, tooltip, what a click does, what a key pressed in it does, as `keyDown`, and what the pointer coming onto it or leaving it does, as `hover`. */
+/** An element that takes every method of the kit's, and keeps its text, colour, the size of its text as `textSize`, whether it is bold, font, background, border colour as `edge`, width, height, both as `side` when `size` gives them, the gap between what is in it as `apart`, how round its corners are as `corner`, place as `atLeft` and `atTop`, padding at the left that `pl` gives as `padLeft`, least width as `leastWide`, whether it neither grows nor shrinks as `fixed`, cuts off what is outside it as `clips`, cuts its text on one line as `cut` and scrolls sideways as `scrollsX`, id, opacity, tooltip, what a click does, what a key pressed in it does, as `keyDown`, what the pointer coming onto it or leaving it does, as `hover`, what changes its look under the pointer, as `hovered`, and for a path the points that `move_to` and `line_to` give, as `through`. */
 function element(): any {
   world.elements = (world.elements ?? 0) + 1;
   world.calls = (world.calls ?? 0) + 1;
@@ -41,10 +41,15 @@ function element(): any {
     if (name === "id") return (id: string) => ((target.elementId = id), proxy);
     if (name === "opacity") return (value: number) => ((target.alpha = value), proxy);
     if (name === "text_color") return (color: string) => ((target.color = color), proxy);
+    if (name === "text_size") return (size: number) => ((target.textSize = size), proxy);
     if (name === "font_semibold") return () => ((target.bold = true), proxy);
+    if (name === "font_family") return (font: string) => ((target.font = font), proxy);
     if (name === "bg") return (color: string) => ((target.fill = color), proxy);
     if (name === "w") return (width: number | string) => ((target.wide = width), proxy);
     if (name === "h") return (height: number | string) => ((target.high = height), proxy);
+    if (name === "size") return (side: number) => ((target.side = side), proxy);
+    if (name === "gap") return (apart: number) => ((target.apart = apart), proxy);
+    if (name === "rounded") return (corner: number) => ((target.corner = corner), proxy);
     if (name === "left") return (left: number) => ((target.atLeft = left), proxy);
     if (name === "top") return (top: number) => ((target.atTop = top), proxy);
     if (name === "min_w") return (width: number) => ((target.leastWide = width), proxy);
@@ -52,11 +57,14 @@ function element(): any {
     if (name === "overflow_hidden") return () => ((target.clips = true), proxy);
     if (name === "overflow_x_scroll") return () => ((target.scrollsX = true), proxy);
     if (name === "pl") return (left: number) => ((target.padLeft = left), proxy);
+    if (name === "truncate") return () => ((target.cut = true), proxy);
     if (name === "tooltip") return (text: string) => ((target.tip = text), proxy);
     if (name === "on_click") return (click: (event: object, cx: object) => void) => ((target.click = click), proxy);
     if (name === "on_key_down") return (keyDown: (event: { key: string }, cx: object) => void) => ((target.keyDown = keyDown), proxy);
     if (name === "on_hover") return (hover: (hovered: boolean, cx: object) => void) => ((target.hover = hover), proxy);
+    if (name === "hover") return (style: (el: any) => any) => ((target.hovered = style), proxy);
     if (name === "border_color") return (color: string) => ((target.edge = color), proxy);
+    if (name === "move_to" || name === "line_to") return (x: number | string, y: number | string) => ((target.through = [...(target.through ?? []), [x, y]]), proxy);
     return () => proxy;
   }
   return proxy;

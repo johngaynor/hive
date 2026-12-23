@@ -20,7 +20,7 @@ import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";
 import { worktreesOf, wrongWith } from "../git/worktree.ts";
 import { reposOfSpaces } from "../space/space.ts";
-import { accountsOf, briefOf, cardsOfRepos, isBrief, neededOf } from "./brief.ts";
+import { accountsOf, briefOf, cardsOfRepos, isBrief, neededOf, testsOf } from "./brief.ts";
 import { HELPING, MERGING, buttonsOf, cardDataOf, helpingOf, messageOf, pressOf, runIn, standOf, wayOf } from "./cards.ts";
 import type { Asked, Letter, Listed, Sent } from "./cards.ts";
 import { NOTIFIERS } from "./index.ts";
@@ -67,7 +67,7 @@ const KEPT_DAYS = 8;
 const DAY = 24 * 60 * 60 * 1000;
 
 /** Reads the bot's updates until `stop`, pairs the first chat that sends the code, and sends the paired chat each new event, with buttons that act on its card. Throws AlreadyRuns when another notifier runs on this computer. */
-export async function notify(on: Told, stop: AbortSignal, { again = AGAIN } = {}): Promise<void> {
+export async function notify(on: Told, stop: AbortSignal): Promise<void> {
   hiveFolder("notifier");
   const free = lock(notifierFile("lock"), NOTIFYING);
   if (free === null) throw new AlreadyRuns("A notifier is running already on this computer, and only one can read the bot's updates. To run it here instead, stop that one first.");
@@ -80,7 +80,7 @@ export async function notify(on: Told, stop: AbortSignal, { again = AGAIN } = {}
     // Each goes on by itself, so that neither waits while the other tries again, and both end when either fails.
     const ended = new AbortController();
     const both = AbortSignal.any([stop, ended.signal]);
-    const loops = [readUpdates(service, token, on, both, again), sendEvents(service, token, on, both, again)].map((loop) => loop.catch((error: unknown) => (ended.abort(), Promise.reject(error))));
+    const loops = [readUpdates(service, token, on, both), sendEvents(service, token, on, both)].map((loop) => loop.catch((error: unknown) => (ended.abort(), Promise.reject(error))));
     const [failed] = (await Promise.allSettled(loops)).flatMap((result) => (result.status === "rejected" ? [result.reason as unknown] : []));
     if (failed !== undefined) throw failed;
   } finally {
@@ -89,7 +89,7 @@ export async function notify(on: Told, stop: AbortSignal, { again = AGAIN } = {}
 }
 
 /** Takes the bot's updates, in turn, until `stop`. */
-async function readUpdates(service: Notifier, token: string, on: Told, stop: AbortSignal, again: number): Promise<void> {
+async function readUpdates(service: Notifier, token: string, on: Told, stop: AbortSignal): Promise<void> {
   let offset = Number(read("offset") ?? 0) || 0;
   while (!stop.aborted) {
     let updates: Update[];
@@ -98,8 +98,8 @@ async function readUpdates(service: Notifier, token: string, on: Told, stop: Abo
     } catch (error) {
       if (stop.aborted) break;
       if (!(error instanceof HiveError)) throw error;
-      on.says(`${error.message}\nIt tries again in ${again / 1000} seconds.`);
-      await wait(again, undefined, { signal: stop }).catch(() => {});
+      on.says(`${error.message}\nIt tries again in ${AGAIN / 1000} seconds.`);
+      await wait(AGAIN, undefined, { signal: stop }).catch(() => {});
       continue;
     }
     for (const update of updates) {
@@ -134,7 +134,7 @@ function eventsAfter(cursor: Cursor): Event[] {
 const eventsFile = () => path.join(hiveFolder(), EVENTS);
 
 /** Sends the paired chat each event once, in order, until `stop`. One that can't be sent for now is tried again, and one that Telegram refuses is passed over. With no chat paired, and for an event that `~/.hive/notify` switches off, which it reads on each pass, the events are passed over. Why that file can't be followed is said once, until it changes. */
-async function sendEvents(service: Notifier, token: string, on: Told, stop: AbortSignal, again: number): Promise<void> {
+async function sendEvents(service: Notifier, token: string, on: Told, stop: AbortSignal): Promise<void> {
   let said: string | null = null;
   while (!stop.aborted) {
     let pause = LOOK;
@@ -152,8 +152,8 @@ async function sendEvents(service: Notifier, token: string, on: Told, stop: Abor
           if (stop.aborted) return;
           if (!(error instanceof HiveError)) throw error;
           if (!(error instanceof Refused)) {
-            on.says(`${error.message}\nIt tries again in ${again / 1000} seconds.`);
-            pause = again;
+            on.says(`${error.message}\nIt tries again in ${AGAIN / 1000} seconds.`);
+            pause = AGAIN;
             break;
           }
           on.says(`${error.message}\nThe ${event.event} event of ${event.card ?? event.routine ?? event.repo} isn't sent.`);
@@ -346,14 +346,19 @@ async function helpAll(service: Notifier, token: string, sent: Sent, letter: Let
   await editSent(service, token, sent, `${sent.text}\n\n${lines.join("\n")}`, briefRows(sent.n, cards, false), on);
 }
 
-/** Sends the paired chat the brief of the cards of every repo of every space, and of the usage of each Claude account, which it waits for while the cards are read, with a button on its own row for each card that it lists, which sends that card's message again, and Help all after them when a card has a safe action. It is kept with the messages of events, with the cards it lists, but a reply to it does nothing. When the spaces can't be read, the chat and the notifier's output are told why in its place, and nothing is kept. When it can't be sent, the notifier says why, and goes on. */
+/** Sends the paired chat the brief of the cards of every repo of every space, of the usage of each Claude account, which it waits for while the cards are read, and of how the dispatcher's machines stand, which it waits for before that, with a button on its own row for each card that it lists, which sends that card's message again, and Help all after them when a card has a safe action. It is kept with the messages of events, with the cards it lists, but a reply to it does nothing. When the spaces can't be read, the chat and the notifier's output are told why in its place, and nothing is kept. When it can't be sent, the notifier says why, and goes on. */
 async function sendBrief(service: Notifier, token: string, chat: string, on: Told): Promise<void> {
-  const usage = accountsOf(); // It never rejects: it gives why the accounts can't be read in their place.
+  // Neither rejects: each gives why it can't be read in its place.
+  const usage = accountsOf();
+  const tests = testsOf();
   let text: string;
   let listed: Card[] = [];
   try {
-    const cards = await cardsOfRepos(reposOfSpaces(), (line) => on.says(line));
-    text = briefOf(cards, await usage);
+    const repos = reposOfSpaces();
+    // Before the cards, which are read with a git that holds up this process: no answer could be taken in meanwhile, so the dispatcher's 5 seconds could run out though it had answered.
+    const stands = await tests;
+    const cards = await cardsOfRepos(repos, (line) => on.says(line));
+    text = briefOf(cards, await usage, stands);
     listed = neededOf(cards);
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;

@@ -79,8 +79,8 @@ export const NOT_RUN = 255;
 /** What is so while the dispatcher's lock is held. */
 export const DISPATCHING = "a dispatcher is running on this computer";
 
-/** One of the dispatcher's files, which are in a folder of their own, where `runs` is a folder too. A worker's computer has only `token`, which is the workers'. `off` names the machines that are switched off for test runs, `held` those that get none since runs failed there before any test, `tiers` gives the tier of each machine that isn't in tier 1, `shown` names those that have shown that they can run tests, each with what it ran them with, `prices` gives what each rented machine costs for an hour, and `up` since when each worker is up. `renting` is the lock of the hive that rents machines at AWS, and `rent-level` the level at which the dispatcher does so by itself. */
-export function dispatcherFile(name: "lock" | "renting" | "rent-level" | "token" | "own-token" | "port" | "runs.db" | "runs" | "did.jsonl" | "off" | "held" | "tiers" | "shown" | "prices" | "up"): string {
+/** One of the dispatcher's files, which are in a folder of their own, where `runs` is a folder too. A worker's computer has only `token`, which is the workers'. `off` names the machines that are switched off for test runs, `held` those that get none since runs failed there before any test, `tiers` gives the tier of each machine that isn't in tier 1, `shown` names those that have shown that they can run tests, each with what it ran them with, `prices` gives what each rented machine costs for an hour, `up` since when each worker is up, and `load.jsonl` how many machines and runs there were in each minute.`renting` is the lock of the hive that rents machines at AWS, and `rent-level` the level at which the dispatcher does so by itself. */
+export function dispatcherFile(name: "lock" | "renting" | "rent-level" | "token" | "own-token" | "port" | "runs.db" | "runs" | "did.jsonl" | "off" | "held" | "tiers" | "shown" | "prices" | "up" | "load.jsonl"): string {
   return path.join(homedir(), ".hive", "dispatcher", name);
 }
 
@@ -255,13 +255,15 @@ export interface State {
   rentedCost?: RentedCost | undefined;
   /** How it rents machines at AWS by itself. A dispatcher of an older hive leaves it out. */
   renting?: RentingState | undefined;
+  /** The level at which it rents them, such as max. A dispatcher of an older hive leaves it out. */
+  level?: string | undefined;
 }
 
 /** How the dispatcher rents machines at AWS by itself. */
 export interface RentingState {
   /** How many machines are rented, or null when it hasn't looked yet or AWS couldn't say. */
   rented: number | null;
-  /** Why AWS couldn't say, or why no machine could be rented, or null when nothing failed. */
+  /** Why AWS couldn't say, or why a machine couldn't be rented, or null when nothing failed. */
   why: string | null;
   /** How many of the machines that are idle now are spare, and so not free for the shards of a run. It is left out when none is, and by a dispatcher of an older hive. */
   spare?: number | undefined;
@@ -311,6 +313,23 @@ export interface Tally {
   ended: number;
   failed: number;
   total: number | null;
+}
+
+/** Each field that some kind of line has. */
+type Field<Kind = Line> = Kind extends Line ? keyof Kind : never;
+
+const isTrue = (value: unknown) => value === true;
+const isNumber = (value: unknown) => typeof value === "number";
+const isString = (value: unknown) => typeof value === "string";
+
+/** What each field of a line has to be, first the one that each kind of line is known by. */
+const KINDS: Record<Exclude<Field, "on" | "overdue" | "why">, (value: unknown) => boolean> = { waiting: isTrue, place: isNumber, running: isTrue, back: isString, out: isString, err: isString, code: isNumber, failed: isString, unstarted: isString };
+const FIELDS: Record<Field, (value: unknown) => boolean> = { ...KINDS, on: isString, overdue: isTrue, why: (value) => Array.isArray(value) && value.every(isString) };
+
+/** Whether what was read as JSON is a line of a run. It may have fields besides that no line has. */
+export function isLine(value: unknown): value is Line {
+  if (typeof value !== "object" || value === null) return false;
+  return Object.keys(KINDS).some((kind) => Object.hasOwn(value, kind)) && Object.entries(FIELDS).every(([field, isRight]) => !Object.hasOwn(value, field) || isRight((value as Record<string, unknown>)[field]));
 }
 
 export function asText(line: Line): string {
