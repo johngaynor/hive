@@ -205,7 +205,7 @@ export function runHanded(checkout: string): (() => void) | null {
 }
 
 /** What a watch notes of the hive that it has started for a card. */
-export interface Carried {
+interface Carried {
   /** That hive's process. */
   pid: number;
   /** How many of the run's hand-offs the watches have told of. */

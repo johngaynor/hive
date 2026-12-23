@@ -147,9 +147,9 @@ test("only the agent of a routine with x-card is asked for a card, and told of i
 
 /** Each row is what a routine's step has of x-subagents, and the tools that Claude Code is then told to refuse its agent. The web tools are always among them. */
 const SUBAGENTS: [key: string, refused: string][] = [
-  ["x-subagents: true", "Edit,Write,NotebookEdit,ScheduleWakeup,WebSearch,WebFetch"],
-  ["x-subagents: false", "Edit,Write,NotebookEdit,ScheduleWakeup,Agent,Workflow,WebSearch,WebFetch"],
-  ["", "Edit,Write,NotebookEdit,ScheduleWakeup,Agent,Workflow,WebSearch,WebFetch"],
+  ["x-subagents: true", "Edit,Write,NotebookEdit,ScheduleWakeup,Grep,Glob,WebSearch,WebFetch"],
+  ["x-subagents: false", "Edit,Write,NotebookEdit,ScheduleWakeup,Grep,Glob,Agent,Workflow,WebSearch,WebFetch"],
+  ["", "Edit,Write,NotebookEdit,ScheduleWakeup,Grep,Glob,Agent,Workflow,WebSearch,WebFetch"],
 ];
 
 for (const [key, refused] of SUBAGENTS) {
@@ -182,7 +182,7 @@ test("a routine that extends an import has its agent do the import's step, with 
   assert.ok(message.includes(readFileSync(path.join(DEAD_CODE, "stages/find.md"), "utf8").trim()), message);
   const args = readFileSync(path.join(folder, "args"), "utf8");
   assert.ok(args.includes("You find what a repo no longer uses"), "the agent is the import's worker");
-  assert.deepEqual(args.split("\n").filter((arg) => /^--(model|disallowedTools)=/.test(arg)).sort(), ["--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup,WebSearch,WebFetch", "--model=opus"]);
+  assert.deepEqual(args.split("\n").filter((arg) => /^--(model|disallowedTools)=/.test(arg)).sort(), ["--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup,Grep,Glob,WebSearch,WebFetch", "--model=opus"]);
   assert.equal(report.card?.label, "Flow/research");
   assert.match(path.basename(path.dirname(report.file)), /^my-dead-code-\d/);
   assert.equal(endedIn(checkout).name, "my-dead-code");
