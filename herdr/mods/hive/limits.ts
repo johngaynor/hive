@@ -171,13 +171,13 @@ function orNull<T>(read: () => T): T | null {
   try {
     return read();
   } catch {
-    return null; // The settings dialog says why.
+    return null; // The settings say why.
   }
 }
 
 if (import.meta.main) {
   const all = await accounts();
-  // They are read last, since the accounts can take a minute, and the settings dialog may have set them meanwhile.
+  // They are read last, since the accounts can take a minute, and the settings may have set them meanwhile.
   const billing = orNull(readBilling);
   const name = orNull(readApiKey);
   const apiKey = name === null ? null : { name, missing: billing === "api" && (await apiKeyMissing(name)) };

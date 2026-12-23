@@ -1,7 +1,7 @@
 // Prints which Anthropic API key hive's agents are billed to in API mode, as
 // JSON: its name, which is default for the one in the keychain item
 // hive-anthropic, and whether the keychain has no item for it. Given
-// `--name <name>`, it picks that key first. The settings dialog runs this, so
+// `--name <name>`, it picks that key first. The settings run this, so
 // that hive's own code reads and writes ~/.hive/api-key. It never reads a key.
 
 import { readApiKeyPick, saveApiKey } from "../../../src/agent/billing.ts";

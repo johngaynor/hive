@@ -3,8 +3,8 @@
 // design system's Dropdown, and the menu that of its Menu, but that a tick marks the
 // active space, where that has a square.
 //
-// The menu is a dialog of Herdr's, as the settings are, so that it is over the tiles
-// and pushes nothing down. Herdr decides where it opens, and closes it on Esc or a
+// The menu is a dialog of Herdr's, so that it is over the tiles and pushes nothing
+// down. Herdr decides where it opens, and closes it on Esc or a
 // click beside it. Nothing here learns of that, so the button looks the same while
 // the menu is open.
 //
