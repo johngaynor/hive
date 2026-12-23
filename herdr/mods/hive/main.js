@@ -33,13 +33,15 @@
 // its two pills, each with a search box of its own. V3 has only the second of them,
 // with a third pill there, Agents, for the cards.
 //
-// The layout hive-v3 has no sidebar, and so no word. The word's view is there as
+// The layout hive-v3 has no sidebar, and the word is only a small picture in its
+// head row, which views.js draws. The word's view is there as
 // the part `reader`, the 80 pixels at the left of the head row that are left free
 // for the window's own buttons. It reads and applies all that it does in the
 // sidebar, and draws only the row's background. It also reads the limits of the
 // Claude accounts every 2 minutes, as the Usage section does elsewhere, for the
 // settings and the bar. The part `needs` is the tile
-// Needs you there, which needs.js draws. The part `test-runs` is the
+// Needs you there, which needs.js draws, and `ask` is the dialog that a click on one of its rows
+// opens, which ask-dialog.js draws and Herdr shows as it does the settings. The part `test-runs` is the
 // tile Test runs, which runs-tile.js draws, `balance` is the tile Test balance, which
 // balance.js draws and reads for, `mac` is the tile This Mac, which mac-tile.js
 // draws and reads for, and `services-tile` is the tile Services, which
@@ -52,6 +54,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
 import { AgentsSection } from "./agents.js";
 import { AllSpacesView } from "./all-spaces.js";
+import { AskDialog } from "./ask-dialog.js";
 import { AutoscalerTile } from "./autoscaler-tile.js";
 import { BalanceTile } from "./balance.js";
 import { BarSection, applyBar } from "./bar.js";
@@ -112,6 +115,7 @@ const SECTIONS = {
   settings: (cx) => new Settings(cx),
   bar: (cx) => new BarSection(cx),
   needs: (cx) => new NeedsSection(cx),
+  ask: (cx) => new AskDialog(cx),
   "test-runs": (cx) => new RunsTile(cx),
   balance: (cx) => new BalanceTile(cx),
   mac: (cx) => new MacTile(cx),

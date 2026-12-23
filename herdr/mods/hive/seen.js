@@ -3,7 +3,7 @@
 import { panes, setShared, shared, terminals } from "herdr";
 
 const KEY = "hive-seen";
-/** What was answered in the Dashboard, by the key of its question or of the stuck card, for the other sections to show too. A resume has null in place of a text. */
+/** What was answered in the Dashboard, or in the dialog of hive-v3, by the key of its question or of the stuck card, for the other sections to show too. A resume has null in place of a text. */
 const SENT = "hive-answers";
 /** The tabs that those answers run in, for tabs.js to close once they have done. */
 const TABS = "hive-answer-tabs";
@@ -25,7 +25,39 @@ export function tellSent(answers) {
   setShared(SENT, answers);
 }
 
-const PRESSES = "hive-watch-presses";
+const UNDER_WAY = "hive-answers-under-way";
+
+/** The answers and resumes that hive hasn't been seen to take yet, by their key in `sent`: the `card`, the `text`, the `place` that they were sent from, and `of`, which part of the card has the key: asks, resume or answer. Shared, so that a view made after the one that sent them can look at what became of them. */
+export function underWay() {
+  return shared(UNDER_WAY) ?? {};
+}
+
+export function tellUnderWay(answers) {
+  setShared(UNDER_WAY, answers);
+}
+
+const TO_SEND = "hive-v3-to-send";
+const UNSENT = "hive-v3-unsent";
+
+/** The answers that the dialog of hive-v3 took, as `take` in sending.js gives them, for the tile Needs you to send. */
+export function toSend() {
+  return shared(TO_SEND) ?? [];
+}
+
+export function tellToSend(answers) {
+  setShared(TO_SEND, answers);
+}
+
+/** The answers from that dialog that hive didn't get, by the key of their question: the card's `title` and `folder`, the `place` that they were sent from, the `text`, and `why`. */
+export function unsent() {
+  return shared(UNSENT) ?? {};
+}
+
+export function tellUnsent(failures) {
+  setShared(UNSENT, failures);
+}
+
+const PRESSES ="hive-watch-presses";
 
 /**
  * When Start was last pressed, by the repo of the watch, by the folder of a space with several repos, or as `dispatcher` or `notifier`, and
