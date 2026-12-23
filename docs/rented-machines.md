@@ -281,14 +281,31 @@ It breaks off no run. The dispatcher gives the machine no new runs, as with [`hi
 - **With `--all`, all of them are given back at the same time.** Each is terminated as soon as it has no run. One that can't be given back doesn't keep the others, and the command then ends with 1.
 - **It terminates only what `hive rent` lists.** For any other name it ends with 1 and says `No rented machine is called <name>.` When two instances have the same name, it terminates both.
 
-**hive uses this computer's own sign-in at AWS.** It runs the `aws` command, and gives it no profile, key or region, so `aws` uses what the computer has. `hive rent`, `hive rent up` and `hive rent down` start by asking AWS which machines are rented. When that fails, they end with 1 and say why, and `hive rent down` changes nothing:
+**hive uses this computer's own sign-in at AWS,** until you name a profile. It runs the `aws` command, and gives it no profile, key or region, so `aws` uses what the computer has. A sign-in made with `aws login` or `aws sso login` ends after some hours, and [the dispatcher](#let-hive-rent-by-itself) then rents nothing until you sign in again.
+
+**`hive rent profile <name>` has hive use an AWS profile instead,** for all that it asks AWS: in each `hive rent` command and in the dispatcher. It first asks AWS with that profile which machines are rented. When AWS answers, it saves the name in `~/.hive/dispatcher/aws-profile` and says `hive asks AWS with the profile <name>.` Otherwise it ends with 1, says why in the words below, and changes nothing. A dispatcher that runs uses the profile the next time that it asks AWS, with no restart.
+
+To make a profile that doesn't expire:
+
+1. At AWS, make an IAM user for hive, and give it only the policy at the end of this section.
+2. Make an access key for that user.
+3. Save the key on the dispatcher's computer with `aws configure --profile hive-rent`. When it asks for a region, give the one that has your launch templates, since hive gives `aws` no region.
+4. Name the profile with `hive rent profile hive-rent`.
+
+- **The name can't be empty or have a space or a control character.** `hive rent profile` refuses such a name with `An AWS profile's name has no spaces.` A file that has one counts as no profile.
+- **hive gives `aws` the name as `AWS_PROFILE`,** in place of one in the environment that hive runs in. It leaves the rest of that environment as it is. There, `aws` takes an access key in `AWS_ACCESS_KEY_ID` before the profile's key, and a region in `AWS_REGION` or `AWS_DEFAULT_REGION` before the profile's region, so set none of them there.
+- **To go back to this computer's own sign-in,** remove the file `~/.hive/dispatcher/aws-profile`.
+- **When the file is there but can't be read,** hive says why, and doesn't ask AWS with the other sign-in instead. Only `hive rent profile <name>` still asks AWS, with the name that you give it, since it doesn't read the file. It then puts a new file in its place, which mends one that you have no permission to read. A folder in its place you have to remove yourself.
+
+`hive rent`, `hive rent up` and `hive rent down` start by asking AWS which machines are rented. When that fails, they end with 1 and say why, and `hive rent down` changes nothing:
 
 - With no `aws` command: `hive rents machines with the aws command, and there is none here. Install the AWS CLI and sign in.`
 - When `aws` fails, such as with no sign-in or one that has ended, or gives no answer in 30 seconds: `hive can't reach AWS with this computer's sign-in: <what aws said, in one line>. Sign in, such as with aws sso login or aws configure, and run this again.` A region that is missing is said there too, and so is the permission `ec2:DescribeInstances`.
+- When `aws` fails so with a profile that you named: `hive can't reach AWS with the profile <name>: <what aws said, in one line>. Check it with aws configure list --profile <name>, and run this again.`
 
-A launch that AWS refuses, such as for want of `ec2:RunInstances`, `ec2:CreateTags` or `iam:PassRole`, is said as `No machine was rented as rent-48213. AWS said:`, with a line for each template that was tried. A termination that AWS refuses, such as for want of `ec2:TerminateInstances`, is said in the words for no sign-in above, and then `rent-48213 wasn't given back.`
+A launch that AWS refuses, such as for want of `ec2:RunInstances`, `ec2:CreateTags` or `iam:PassRole`, is said as `No machine was rented as rent-48213. AWS said:`, with a line for each template that was tried. A termination that AWS refuses, such as for want of `ec2:TerminateInstances`, is said in the words above for when `aws` fails, and then `rent-48213 wasn't given back.`
 
-The sign-in needs these permissions, as a policy. The last lets it give the machines [their role](#make-an-image), `hive-rent`, and no other:
+The sign-in, or the profile's user, needs these permissions, as a policy. The last lets it give the machines [their role](#make-an-image), `hive-rent`, and no other:
 
 ```json
 {
@@ -391,7 +408,7 @@ The cap counts every machine with the tag `hive-rent=yes` that is pending or run
 - **None is dropped while the dispatcher can't reach AWS or doesn't ask it,** as at `off` when none of those names has a price, but for one: at `off`, a machine whose price has gone, as when the last one is given back, is dropped without asking AWS. One that never had a price stays listed then.
 - **A machine with any other name is never dropped,** such as `rent-0`, `rent-01` or `my-rent-1`. One of your own that has gone [stays listed](tests.md#running-the-tests-on-other-machines).
 
-**When AWS can't be reached,** such as with no `aws` command, with no sign-in or with one that has ended, the dispatcher rents nothing and gives nothing back. It says why once, in [the words that `hive rent` has for it](#rent-and-give-back-with-hive), and asks AWS again every 5 minutes. Runs go to the machines that are there, as ever.
+**When AWS can't be reached,** such as with no `aws` command, with no sign-in or with one that has ended, or when the file with [the profile](#rent-and-give-back-with-hive) can't be read, the dispatcher rents nothing and gives nothing back. It says why once, in [the words that `hive rent` has for it](#rent-and-give-back-with-hive), and asks AWS again every 5 minutes. Runs go to the machines that are there, as ever.
 
 - **It also writes the event `cant-rent`** to [the events file](the-events-file.md#the-events-file), which [the notifier](telegram-notifications.md#telegram-notifications) sends to your phone. It does so at the first look at which a run waits and the level isn't `off`, and then no more until AWS has answered a look and can't be reached again. The event counts the runs that wait by the list above, also those for which a rented machine is free or on its way, and at `low` and `moderate` those that haven't waited as long as the level says yet.
 - **The event can come after you have signed in again.** Between two times that it asks AWS, which are 5 minutes apart, the dispatcher goes by how the last one ended. So when no event was written yet, you sign in, and a run then starts to wait before AWS is asked again, the event still says that AWS can't be reached.

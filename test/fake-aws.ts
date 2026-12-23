@@ -80,6 +80,8 @@ export interface Cloud {
   holdsLists: () => () => void;
   /** How many calls there were in all, or that did `what`. */
   calls: (what?: string) => number;
+  /** The profile that the environment of each call names, in order, empty when it names none. */
+  profiles: () => string[];
   /** How many launches hive has an answer to, as the call of another kind that it made next shows. */
   answeredLaunches: () => number;
   /** Each try to launch a machine, also one that `refuses` has fail, but none that `fails` does, as the template and the machine's name with a space between. */
@@ -94,6 +96,7 @@ const CLOUD = `import { appendFileSync, existsSync, readFileSync, readdirSync, r
 const [folder, , what, ...args] = process.argv.slice(2);
 const of = (name) => folder + "/" + name;
 appendFileSync(of("calls"), what + "\\n");
+appendFileSync(of("profiles"), (process.env.AWS_PROFILE ?? "") + "\\n");
 if (process.env.AWS_PAGER !== "") throw new Error("aws may page");
 for (const file of ["fails", "fails-" + what]) {
   if (!existsSync(of(file))) continue;
@@ -176,6 +179,7 @@ export function cloudAws(t: TestContext, now: number): Cloud {
       return () => writeFileSync(of("holds"), "Infinity"); // An aws may be reading it just then.
     },
     calls,
+    profiles: () => linesOf("profiles"),
     answeredLaunches: () => linesOf("calls").filter((call, i, all) => call === "run-instances" && (all[i + 1] ?? call) !== call).length,
     tries: () => linesOf("tries"),
     launched: () => linesOf("launched"),
@@ -208,9 +212,10 @@ interface Launch {
   held: string;
 }
 
-/** Puts an aws first on the PATH that launches a machine from each template but those in `refuses`, and lists the machines that it launched. Gives back each try to launch one so far. */
-export function launchingAws(t: TestContext, { rented = [], refuses = {}, lag = 0, prints = '{"Instances":[{}]}', listing, breaks }: Launching): () => Launch[] {
-  const script = `[ -z "\${AWS_PAGER-unset}" ] || { echo "aws may page" >&2; exit 1; }
+/** Puts an aws first on the PATH that launches a machine from each template but those in `refuses`, and lists the machines that it launched. Gives back each try to launch one so far, and as its `profiles` the profile that the environment of each call names, also of one that lists them, empty when it names none. */
+export function launchingAws(t: TestContext, { rented = [], refuses = {}, lag = 0, prints = '{"Instances":[{}]}', listing, breaks }: Launching): (() => Launch[]) & { profiles: () => string[] } {
+  const script = `printf '%s\\n' "\${AWS_PROFILE-}" >> "$0-profiles"
+[ -z "\${AWS_PAGER-unset}" ] || { echo "aws may page" >&2; exit 1; }
 fails() {
   [ "$(cat "$1")" != never ] || exec sleep 60
   cat "$1" >&2
@@ -249,9 +254,11 @@ esac`;
   if (listing !== undefined) writeFileSync(`${aws}-listing`, listing);
   writeFileSync(`${aws}-machines`, rented.map((name) => `-${lag + 1} ${name}\n`).join(""));
   for (const [template, says] of Object.entries(refuses)) writeFileSync(`${aws}-${template}`, says);
-  return () => (existsSync(`${aws}-launches`) ? readFileSync(`${aws}-launches`, "utf8").split("\n").slice(0, -1) : []).map((line) => {
+  const linesOf = (what: string) => (existsSync(`${aws}-${what}`) ? readFileSync(`${aws}-${what}`, "utf8").split("\n").slice(0, -1) : []);
+  const launches = () => linesOf("launches").map((line) => {
     const [args = "", ...files] = line.split("\t");
     const [tiers = "", prices = "", off = "", held = ""] = files.map((text) => text.replaceAll(",", "\n"));
     return { args, tiers, prices, off, held };
   });
+  return Object.assign(launches, { profiles: () => linesOf("profiles") });
 }
