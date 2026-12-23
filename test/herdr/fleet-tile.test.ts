@@ -135,6 +135,51 @@ test("40 machines in the Fleet tile scroll under the head row and the column hea
   assert.deepEqual(words(ids.get("fleet-head")).slice(-4), ["0:foreground", "in trouble:muted", "$0.00:accent", "an hour for 0 rented:muted"]);
 });
 
+test("a click on a row of the Fleet tile picks its machine: that row alone is marked, and the pane beside the list has the machine for as long as it is there", async (t) => {
+  const MINI = row("you@pick-mini", "busy", { text: "d-card · build", since: NOW, tests: { ended: 41, failed: 0, all: 96 } });
+  const RENT = row("you@pick-rent", "unreachable", { more: WHY, rented: { price: 0.17, since: NOW - 52 * MINUTE, cost: 0.15 } });
+  const MAC = row("this Mac", "idle");
+  const { draw, readAgain } = await fleet(t, says([MAC, MINI, RENT]));
+  /** The rows that are marked. */
+  const marked = () => [...draw().ids].filter(([id, el]) => /^fleet-(yours|rented)-\d+$/.test(id) && "fill" in el).map(([id, el]) => `${id}:${el.fill}`);
+  const pane = () => draw().ids.get("fleet-picked");
+  /** Clicks the row, and gives how often that asked to be drawn again. */
+  const click = (id: string) => {
+    const cx = context();
+    draw().ids.get(id).click({}, cx);
+    return cx.notified;
+  };
+  const NONE = ["Pick a machine.:muted"];
+  assert.deepEqual([words(pane()), marked()], [NONE, []]);
+  assert.deepEqual([pane().wide, pane().fixed, pane().padLeft, pane().edge], [330, true, 16, "border"]);
+  assert.ok(!drawn(draw().ids.get("fleet-list")).ids.has("fleet-picked"), "it doesn't scroll with the list");
+
+  assert.equal(click("fleet-yours-1"), 1);
+  assert.deepEqual(marked(), ["fleet-yours-1:selected"]);
+  assert.deepEqual(words(pane()), ["pick-mini:foreground", "Running:accent", "Running:muted", "d-card · build · 41 of 96 tests:foreground", "Kind:muted", "yours:foreground"]);
+  const icon = () => {
+    const [drawing] = draw().ids.get("fleet-picked-head").kids;
+    return [drawing.file, drawing.color];
+  };
+  assert.deepEqual(icon(), ["mods/hive/mini.svg", "foreground"]);
+  assert.equal(draw().ids.get("fleet-picked-name").tip, "you@pick-mini");
+  const its = draw().ids.get("fleet-picked-line-0");
+  assert.deepEqual([its.cut, its.tip], [true, "d-card · build · 41 of 96 tests"]);
+  click("fleet-yours-1");
+  assert.deepEqual(marked(), ["fleet-yours-1:selected"], "another click leaves it picked");
+
+  assert.equal(click("fleet-rented-0"), 1);
+  assert.deepEqual(marked(), ["fleet-rented-0:selected"]);
+  assert.deepEqual(words(pane()), ["pick-rent:foreground", "Lost:ansi1", "Kind:muted", "rented:foreground", "Up:muted", "52m · $0.15 so far at $0.17 an hour:foreground"]);
+  assert.deepEqual(icon(), ["mods/hive/cloud.svg", "accent"]);
+
+  await readAgain(says([MAC, MINI, row("pick-a-first", "idle", rented(1)), RENT]));
+  assert.deepEqual(marked(), ["fleet-rented-1:selected"], "the pick goes with its machine");
+  assert.equal(words(pane())[0], "pick-rent:foreground");
+  await readAgain(says([MAC, MINI, row("pick-a-first", "idle", rented(1))]));
+  assert.deepEqual([words(pane()), marked()], [NONE, []], "it is gone");
+});
+
 /** What Herdr kept from its last run. */
 const OLD = { "hive-machines": [row("mini-0", "busy")], "hive-standing": { problem: "It was long ago." } };
 /** Each row is how tests.ts ended, or null before it has, what the tile then says after its title, and what of it is a problem. */

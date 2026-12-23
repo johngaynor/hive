@@ -29,6 +29,14 @@ A figure that isn't known is a dash, such as `– tests`: before the first read,
 - **Up,** for how long a rented machine has been up, such as `38m` or `1h 12m`. It is a dash for yours, and for a rented one that isn't connected.
 - **Per hour,** the price of a rented machine, such as `$0.17`, and a dash for yours.
 
+Click a row to pick its machine. The row is then marked, and the pane at the right of the list has the machine's icon, name and state, over these lines:
+
+- **Running,** only while it runs tests: the card and its step, and how many of the tests have ended, such as `41 of 96 tests`. While no one knows how many there are, it has those that have ended, such as `87 tests so far`, or only the card before the first has.
+- **Kind,** `rented` or `yours`.
+- **Up,** only for a rented one: for how long it has been up, what it has cost in that time, and its price, such as `52m · $0.15 so far at $0.17 an hour`. One that isn't connected has only its price, such as `$0.17 an hour`.
+
+Point at a line that is cut short for the whole of it. With no machine picked, or once the picked one is no longer listed, the pane says `Pick a machine.` Your pick lasts while Herdr runs, so a machine that comes back is picked again.
+
 Fleet goes by what the tile Test runs reads every 2 seconds, also while Compute shows. Before the first read it says `Looking…`, and when the dispatcher can't say how its machines stand, it says why, in red. With no dispatcher it has only your Mac, and says that none is running and how to have other machines run tests. When the file with the prices can't be read, a rented machine that isn't connected shows under Yours. So does one that you gave back, as Lost, for as long as the dispatcher still lists it, since it has no price any more.
 
 **Autoscaler** in hive-v3's Compute says at its top how hive [rents machines by itself](rented-machines.md#let-hive-rent-by-itself) now:
