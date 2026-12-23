@@ -213,7 +213,7 @@ test("in API mode, Claude Code gets the key and is told to keep it from what it 
   }
 });
 
-/** Each row is what a step starts with and the human changes meanwhile:what ~/.hive/billing has, the command that changes a file, the key and the account that both sessions get, and how often the keychain is asked. */
+/** Each row is what a step starts with and the human changes meanwhile: what ~/.hive/billing has, the command that changes a file, the key and the account that both sessions get, and how often the keychain is asked. */
 const CHANGED: [what: string, billing: string, change: string, key: string, account: string, asked: number][] = [
   ["billing", "api", 'echo subscription > "$HOME/.hive/billing"', API_KEY, "", 1],
   ["account", "subscription", 'echo third > "$HOME/.hive/account"', "", "second", 0],
