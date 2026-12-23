@@ -30,7 +30,8 @@
 //
 // In Vibe, Chat is alone in the middle column, beside the sidebar. A column at the
 // far right has Agents over the section that shows Dependencies or Issues, picked by
-// its two pills, each with a search box of its own.
+// its two pills, each with a search box of its own. V3 has only the second of them,
+// with a third pill there, Agents, for the cards.
 //
 // The layout hive-v3 has no sidebar, and so no word. The word's view is there as
 // the part `reader`, the 80 pixels at the left of the head row that are left free
