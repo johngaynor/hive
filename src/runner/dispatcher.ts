@@ -470,13 +470,13 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     try {
       levels = readLevels();
     } catch {
-      return; // They stay as they were. The scaler says so. One of them may have been replaced, so no end is kept.
+      return; // They stay as they were. The scaler says so. One of them may have been replaced, so no end is kept until the file can be read.
     }
     const now = Date.now();
     const end = endsBy(levels, now).at(-1) ?? -Infinity;
     if (end <= lastEnd) return;
     lastEnd = end; // Also when it can't be kept, or it would be tried each second.
-    scalerLog.tries(() => keepEnds(levels, now));
+    scalerLog.tries((add) => keepEnds(levels, now, add));
   };
   lookLevels();
   const times = openTimes(() => levelAt(levels, Date.now()));

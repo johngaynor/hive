@@ -91,12 +91,12 @@ export const levelNow = (): Level => levelAt(readLevels(), Date.now());
 /** The ends of the levels that were set for a while and are over at that moment, the earliest first. */
 export const endsBy = ({ forAWhile }: Levels, at: number): number[] => forAWhile.map(({ ends }) => ends).filter((ends) => ends <= at).sort((a, b) => a - b);
 
-/** Adds a line to scaler.jsonl for each time of a level that is over at that moment, unless the same level went on. The file has a line of the level that is as late as an end when that end was kept already, and one from before the days that the file keeps gets none. `levels` are to be as the file has them now, since the end of one that was replaced never came. It throws when scaler.jsonl can't be read or written. */
-export function keepEnds(levels: Levels, at: number): void {
+/** Adds a line to scaler.jsonl for each time of a level that is over at that moment, unless the same level went on. The file has a line of the level that is as late as an end when that end was kept already, and one from before the days that the file keeps gets none. `levels` are to be as the file has them now, since the end of one that was replaced never came. `add` is what adds a line. It throws when scaler.jsonl can't be read or written. */
+export function keepEnds(levels: Levels, at: number, add = addLine): void {
   const changes = endsBy(levels, at).filter((ends) => ends >= at - KEPT * DAY).map((ends) => ({ ends, from: levelAt(levels, ends - 1), to: levelAt(levels, ends) })).filter(({ from, to }) => from !== to);
   if (changes.length === 0) return;
   const last = readScaled().reduce((latest, { time, did }) => (did === "level" ? Math.max(latest, Date.parse(time)) : latest), -Infinity);
-  for (const { ends, from, to } of changes) if (ends > last) addLine({ time: new Date(ends).toISOString(), did: "level", from, to, why: "its time ended" });
+  for (const { ends, from, to } of changes) if (ends > last) add({ time: new Date(ends).toISOString(), did: "level", from, to, why: "its time ended" });
 }
 
 /** When a time such as 30m or 2h is over that starts at `from`. It throws a HiveError when it is no such time, or ends after the last date that there is. */

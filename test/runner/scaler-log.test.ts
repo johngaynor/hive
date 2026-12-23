@@ -9,7 +9,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync
 import path from "node:path";
 import { test as plainTest } from "node:test";
 import type { TestContext } from "node:test";
-import { levelNow, setLevel } from "../../src/runner/level.ts";
+import { keepEnds, levelNow, setLevel } from "../../src/runner/level.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
 import { openScalerLog, readScaled } from "../../src/runner/scaler-log.ts";
 import type { Rented } from "../../src/runner/scaler-log.ts";
@@ -59,6 +59,8 @@ plainTest("a line of the scaler that can't be written is left out, and why is sa
   const [before, after] = [`What the dispatcher did can't be kept in ${file}: EISDIR`, ". Until it can, the file has gaps."];
   assert.ok(first.startsWith(before) && first.endsWith(after), first);
   assert.deepEqual(says(), []);
+  log.tries((add) => keepEnds({ forAWhile: [{ level: "low", ends: BEGAN }], last: "low" }, BEGAN, add));
+  assert.deepEqual(says(), [], "an end after which the same level holds wrote nothing");
   renameSync(folder, `${folder}-gone`);
   assert.match(says().join("\n"), /^What the dispatcher did .*: ENOENT.* has gaps\.$/);
   renameSync(`${folder}-gone`, folder);
@@ -337,6 +339,44 @@ const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void
       assert.deepEqual(levelLines(), lines);
       await again();
       assert.deepEqual(levelLines(), lines, "it is still written once");
+    },
+  ],
+  [
+    "two levels for a while, one within the other, that end while the same dispatcher runs have a line each",
+    "off",
+    async ({ look }) => {
+      const began = Date.now();
+      await setLevel("moderate", "2h");
+      await look();
+      await setLevel("low", "30m");
+      const lines = [levelLine(began, "off", "moderate", "you set it, for 2h"), levelLine(began + LOOK, "moderate", "low", "you set it, for 30m")];
+      await look(30 * MINUTE);
+      lines.push(levelLine(began + LOOK + 30 * MINUTE, "low", "moderate", "its time ended"));
+      await until("the first end has a line", () => levelLines().length >= lines.length);
+      assert.deepEqual(levelLines(), lines);
+      await look(90 * MINUTE);
+      lines.push(levelLine(began + 120 * MINUTE, "moderate", "off", "its time ended"));
+      await until("the second end has a line", () => levelLines().length >= lines.length);
+      assert.deepEqual(levelLines(), lines);
+    },
+  ],
+  [
+    "a level's time that ends while the file of the level can't be understood has its line only once it can be again",
+    "off",
+    async ({ look }) => {
+      const ended = Date.now() + 30 * MINUTE;
+      await setLevel("low", "30m");
+      await look();
+      const [lines, file] = [levelLines(), dispatcherFile("rent-level")];
+      const text = readFileSync(file, "utf8");
+      writeFileSync(file, "fast\n");
+      await look(30 * MINUTE);
+      await look();
+      assert.deepEqual(levelLines(), lines, "the level may have been replaced");
+      writeFileSync(file, text);
+      lines.push(levelLine(ended, "low", "off", "its time ended"));
+      await until("the end has a line", () => levelLines().length >= lines.length);
+      assert.deepEqual(levelLines(), lines);
     },
   ],
   [

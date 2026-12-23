@@ -432,11 +432,15 @@ The same file has a line for each change of [the level](#let-hive-rent-by-itself
 - **`from`** is the level that held until then, and **`to`** the one that holds from then on.
 - **`why`** says whether you set it, with the time as you gave it to `--for`, or its time ended.
 
-`hive rent level` and the Rented tab in Herdr add the line as they set the level, also while no dispatcher runs. The dispatcher adds the one of a time that ended. When none ran at that moment, the next one adds it as it starts, or hive does when you set another level before that. So a line can come after others that are later than it.
+`hive rent level` and the Rented tab in Herdr add the line as they set the level, also while no dispatcher runs. The dispatcher adds the one of a time that ended. When none ran at that moment, the next one adds it as it starts, or hive does when you set another level before that.
 
-**A change to the same level has no line,** such as when you set the level that holds already. Neither has a time that ended over 30 days ago, or a level that you set while hive can't read the one before.
+The lines aren't always in the order of their times. A line of rented machines has the time of a launch, but can be added a minute or more later, so it can come after a level that changed in between.
 
-**When the line can't be written,** the level is set all the same, and `hive rent level` says why. When the dispatcher can't write the one of a time that ended, it says why once, and tries again when it next starts, unless you have set another level by then.
+**A change to the same level has no line,** such as when you set the level that holds already. Neither has a time that ended over 30 days ago.
+
+**While the file `rent-level` can't be read or has no level that hive knows,** hive can't tell which level held. A time that ends then has its line only once the file can be read again. When you set a level without `--for` instead, which replaces the file, neither that level nor a time that ended before it has a line.
+
+**When the line can't be written,** the level is set all the same, and `hive rent level` says why. When the dispatcher can't write the one of a time that ended, it says why once. That line is tried again when another level's time ends, when the dispatcher starts again or when you set another level, and no more after that last one.
 
 ## What hive keeps for a name
 

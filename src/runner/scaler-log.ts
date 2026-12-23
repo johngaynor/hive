@@ -49,8 +49,8 @@ export function addLine(line: Rented | LevelChange): void {
 }
 
 export interface ScalerLog {
-  /** Runs what adds lines. When it throws, the lines are left out, and why is said once, until some could be written or the reason is another. */
-  tries: (adds: () => void) => void;
+  /** Runs what adds lines with the `add` that it is given, or adds none. When it throws, the lines that weren't added are left out, and why is said once, until one could be written or the reason is another. */
+  tries: (adds: (add: typeof addLine) => void) => void;
   /** Adds the line, as `tries` has it. */
   keep: (line: Rented) => void;
   /** Drops the old lines once the clock is on another day, as openDrop has it. */
@@ -60,10 +60,13 @@ export interface ScalerLog {
 /** Drops the old lines, and gives what adds one and what drops them once a day. */
 export function openScalerLog(says: (text: string) => void): ScalerLog {
   let unkept: string | null = null;
-  const tries = (adds: () => void) => {
+  const add = (line: Rented | LevelChange) => {
+    addLine(line);
+    unkept = null;
+  };
+  const tries = (adds: (add: typeof addLine) => void) => {
     try {
-      adds();
-      unkept = null;
+      adds(add);
     } catch (error) { // Such as with a full disk.
       const why = (error as Error).message;
       if (why !== unkept) says(`What the dispatcher did can't be kept in ${dispatcherFile("scaler.jsonl")}: ${why}. Until it can, the file has gaps.`);
@@ -72,7 +75,7 @@ export function openScalerLog(says: (text: string) => void): ScalerLog {
   };
   return {
     tries,
-    keep: (line) => tries(() => addLine(line)),
+    keep: (line) => tries(() => add(line)),
     dropDaily: openDrop("scaler.jsonl", KEPT, readScaled, says),
   };
 }
