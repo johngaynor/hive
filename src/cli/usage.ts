@@ -17,8 +17,11 @@ export const USAGE = `Usage:
                               and hive prints each label. Each check is made first, and a refusal writes nothing.
                               With --dry-run, say what would be written and write nothing of the space, though hive may still fetch
                               and expand a factory that imports, in ~/.hive/sources and ~/.hive/expanded. With --json, for a program
-  hive space factory <space> <factory> [--dry-run] [--json]
+  hive space factory <space> <factory> [--repo <name>] [--dry-run] [--json]
+  hive space factory <space> --repo <name> --remove [--dry-run] [--json]
                               Set the factory that the space's hive.yaml names: a bare name, hive:<name> or space:<name>.
+                              With --repo, set it only for the space's repo with the link repos/<name>, under repo-factories,
+                              or with --remove too, take it out, so that the repo's next cards go by the space's factory again.
                               The file's comments and other keys stay as they were, and cards under way keep their factory.
                               Each check is made first, and a refusal writes nothing. --dry-run and --json as above
   hive space design <space> <system|prototypes> <link> [--dry-run] [--json]
