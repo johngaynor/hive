@@ -780,7 +780,7 @@ interface Own {
   without?: string[] | undefined;
   /** For one of the parts that a run goes through the dispatcher as: what it shares with the others. */
   joint?: Joint;
-  /** For a run through the dispatcher: whether it goes out before every run that waits and isn't so marked, as at a step with `x-tests: first`. */
+  /** For a run through the dispatcher: whether it goes out before every run that waits and isn't so marked, but for one that is pinned to a machine there, as at a step with `x-tests: first`. */
   first?: boolean;
   /** For a run through the dispatcher: the only machine that it is to go to, as the repo's hive.yaml names it, or undefined for any. */
   pinned?: string | undefined;
