@@ -1,9 +1,9 @@
 // How many machines and runs the dispatcher has, a line for each minute that it
 // runs, in ~/.hive/dispatcher/load.jsonl, such as
 // {"time":"2026-12-22T14:15:00.000Z","own":4,"rented":6,"running":6,"waiting":3}.
-// Only the dispatcher writes the file, and it keeps the last 30 days of it. The
-// Rented tab in Herdr and hive-v3's tiles Test balance and Scaling trends draw their
-// charts from it.
+// Only the dispatcher writes the file, and it keeps the last 30 days of it.
+// The tiles Test balance and Scaling trends of hive-v3 in Herdr draw their charts
+// from it.
 
 import { linesIn } from "../card/log.ts";
 import { read, writeOwn } from "../files.ts";
@@ -82,7 +82,7 @@ export function openLoads(says: (text: string) => void): (now: number, count: ()
       unkept = null;
     } catch (error) { // Such as with a full disk.
       const why = (error as Error).message;
-      if (why !== unkept) says(`How many machines and runs there are can't be kept in ${file}: ${why}. Until it can, the chart in the Rented tab has gaps.`);
+      if (why !== unkept) says(`How many machines and runs there are can't be kept in ${file}: ${why}. Until it can, the file has gaps.`);
       unkept = why;
     }
   };
