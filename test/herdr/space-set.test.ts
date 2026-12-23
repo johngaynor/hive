@@ -1,6 +1,6 @@
 // Starts hive: none
-// The script herdr/mods/hive/space-set.ts, with which Herdr's Space tab looks at
-// a change of a space's hive.yaml and then makes it.
+// The script herdr/mods/hive/space-set.ts, with which the Space tile of V3's
+// Settings view looks at a change of a space's hive.yaml and then makes it.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync } from "node:fs";
@@ -120,7 +120,7 @@ for (const [what, make, says, args = ["factory", "acme", "hive:nosuch"]] of REFU
 }
 
 for (const verb of ["look", "apply"]) {
-  test(`space-set.ts ${verb} fails on an error that is neither hive's nor the file system's with its line for the tab, control characters as signs, and leaves the hive.yaml as it was`, (t) => {
+  test(`space-set.ts ${verb} fails on an error that is neither hive's nor the file system's with its line for the tile, control characters as signs, and leaves the hive.yaml as it was`, (t) => {
     const file = "factory: default\nissues: *a\u001bb\n"; // An alias to nothing, which the yaml package only finds as it writes the file, and quotes.
     const space = acme(t, file);
     const { status, stdout, stderr } = run(verb, "factory", "acme", "hive:docs");
