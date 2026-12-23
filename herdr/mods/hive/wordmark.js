@@ -147,7 +147,7 @@ const PICTURES = { up: "bee-beat.gif", flat: "bee-flat.svg" };
  * Each bee has the picture to draw it from: a running one's is bee-beat.gif,
  * whose wings beat by themselves, as Herdr plays it, with no redraw. It is twice
  * as big as the bee, with a clear pixel of the bee on each side to cut off, as
- * the pixel hive's GIFs are. A waiting one's is bee-flat.svg, which is still.
+ * the pictures of the hive scene are. A waiting one's is bee-flat.svg, which is still.
  */
 export function lineOf(pixels, width, running, waiting) {
   const scale = width / WORD.width;

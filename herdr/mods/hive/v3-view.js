@@ -1,6 +1,6 @@
 // Which view the layout hive-v3 shows under its head row: Overview, with Chat and
 // the tiles beside it, Cards, with the tiles Pipeline, Card timeline and Flow,
-// Compute, with the tiles Fleet, Autoscaler and Scaling trends, or Settings, with the tile Space and those that settings.js draws. They are
+// Compute, with the tiles Fleet, Autoscaler and Scaling trends, or Settings, with the tile Space, those that settings.js draws and the tile Factory. They are
 // a stack in the layout, as Vibe's views are, and the switch in the head row, which
 // views.js draws, picks one. The gear of Vibe's row picks Settings too, as it has V3 come on.
 //
