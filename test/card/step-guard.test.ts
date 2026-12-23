@@ -970,6 +970,10 @@ const GUARDED: [command: string, says: string][] = [
   // A shell's stdin is run after the commands before it, and alone it is run on its own.
   ["mv a l; sh <<'EOF'\ngit log -Ol\nEOF", "refused"],
   ["sh <<'EOF'\ngit log -Oorder.txt\nEOF", "nothing"],
+  // A substitution in the text of a heredoc runs before the command that gets it, and after the commands before that.
+  ["git log -Oorder.txt <<EOF\n$(mv a order.txt)\nEOF", "refused"],
+  ["mv a order.txt; cat <<EOF\n$(git log -Oorder.txt)\nEOF", "refused"],
+  ["cat <<EOF\n$(git log -Oorder.txt)\nEOF", "nothing"],
   ["git blame -Spackage.json README.md", "nothing"],
   // `-S` as the value of an option of git log, so that the word after it is an option.
   ["git blame --since -S --contents=../outside.txt README.md", "refused"],
@@ -1237,6 +1241,114 @@ const GUARDED: [command: string, says: string][] = [
   ["cat <<EOF|cat\na\nEOF\n$GIT push origin main", "refused"],
   ["cat <<'' -n\na\n\n$GIT push origin main", "refused"],
   ["gh pr create --title x --body-file - <<EO\\\nF\na\nEOF", "refused"],
+  // A substitution in the text of a heredoc whose end word isn't quoted, which the shell runs.
+  ...["git push origin main", "gh pr merge 1", "git log --output=x", "git diff --no-index ../outside.txt /dev/null"].flatMap((run): [string, string][] => [
+    ...[`$(${run})`, `\`${run}\``, `\${X:-$(${run})}`, `\${X:-'$(${run})'}`].map((text): [string, string] => [`cat <<EOF\n${text}\nEOF`, "refused"]),
+    [`cat <<-EOF\n\t$(${run})\n\tEOF`, "refused"],
+  ]),
+  // Where only a backslash escapes it, and not one that is itself escaped, or that joins two lines.
+  ["cat <<EOF\ndon't\n'$(git push origin main)'\nEOF", "refused"],
+  ["cat <<EOF\n\\\\$(git push origin main)\nEOF", "refused"],
+  ["cat <<EOF\n$\\\n(git push origin main)\nEOF", "refused"],
+  ["cat <<EOF\n$('g\\\nit' push origin main)\nEOF", "refused"],
+  ["cat <<EOF\na\\\nEOF\n'$(git push origin main)'\nEOF", "refused"],
+  // Where a bracket or a quote in the substitution hides its end from the guard.
+  ["cat <<EOF\n$(case a in a) git push origin main;; esac)\nEOF", "refused"],
+  ["cat <<EOF\n$(echo a # b)\ngit push origin main\n)\nEOF", "refused"],
+  ["cat <<EOF\n$(cat <<'X'\n)\nX\ngit push origin main)\nEOF", "refused"],
+  ["cat <<EOF\n$(echo $'\\' )'; git push origin main)\nEOF", "refused"],
+  ['cat <<EOF\n$(echo "$(echo ")")"; git push origin main)\nEOF', "refused"],
+  ["cat <<EOF\n$(git push origin main\nEOF", "refused"],
+  // Also where the guard would take a later bracket for its end, or the wrong one is that of a substitution inside it.
+  ["cat <<EOF\n$(echo $'\\'')' $(git push origin main) \\')\nEOF", "refused"],
+  ["cat <<EOF\n$(echo ${x:-(})'$(git push origin main)')\nEOF", "refused"],
+  [`cat <<EOF\n$(echo "$(echo '"')") '$(git push origin main)' "$(echo '"')")\nEOF`, "refused"],
+  ["cat <<EOF\n$(echo $(echo $'\\'))') ; git push origin main)\nEOF", "refused"],
+  ['cat <<EOF\n$(echo "$(echo "$(echo ")"))")"; git push origin main)\nEOF', "refused"],
+  ["cat <<EOF\n`echo $(echo $'\\'') ; git push origin main; echo \\'`\nEOF", "refused"],
+  ["cat <<EOF\n$(echo ${X:-$(git push origin main)})\nEOF", "refused"],
+  ['cat <<EOF\n$(echo "$(echo "$(echo ")")"; git push origin main)")\nEOF', "refused"], // Here only the end of the one inside is wrong.
+  ["cat <<EOF\n$(echo ${X:-`git push origin main`})\nEOF", "refused"],
+  ["cat <<EOF\n$(echo a;# b)\ngit push origin main\n)\nEOF", "refused"],
+  // Where a bracket after the shell's process ID starts no substitution, and a single quote in a sum quotes nothing.
+  ["cat <<EOF\n$$('$(git push origin main)')\nEOF", "refused"],
+  ["cat <<EOF\n$(echo \"$$('$(git push origin main)')\")\nEOF", "refused"],
+  ["cat <<EOF\n$(( '$(git push origin main)' ))\nEOF", "refused"],
+  ["cat <<EOF\n$$(git push origin main)\nEOF", "nothing"],
+  ["cat <<EOF\n$$$(git push origin main)\nEOF", "refused"],
+  ["cat <<EOF\n$(basename 'a b') in $HOME\nEOF", "nothing"],
+  // The same for a brace after it, and for the older form of a sum.
+  ["cat <<EOF\n$(echo $${ ; git push origin main; echo })\nEOF", "refused"],
+  ["cat <<EOF\n$(echo $[ '$(git push origin main)' ])\nEOF", "refused"],
+  ["cat <<EOF\n$(echo $$$[ '$(git push origin main)' ])\nEOF", "refused"],
+  // After the shell's process ID a `$[` starts a sum in zsh, where a single quote quotes nothing.
+  ["cat <<EOF\n$(echo $$[ '$(git push origin main)' ])\nEOF", "refused"],
+  ["cat <<EOF\n$(true || echo $$[ ' ]; git push origin main; echo \\')\nEOF", "refused"],
+  // In bash it is only text there, as a `$[` is in dash, so a `case` on the next line is one. A `$'` there is a plain quote in bash.
+  ["cat <<EOF\n$(echo $$'\\' ; git push origin main; echo \"'\" '\"' \\')\nEOF", "refused"],
+  ["cat <<EOF\n$(x=$$[\ncase x in ]) ;; x) git push origin main;; esac)\nEOF", "refused"],
+  ["dash -c 'cat <<EOF\n$(x=$[\ncase x in ]) ;; x) git push origin main;; esac)\nEOF'", "refused"],
+  // The same outside a heredoc, where a process ID with none of these after it runs.
+  ["echo $$'\\' ; git push origin main; echo \"'\" '\"' \\'", "refused"],
+  ["echo $${ ; git push origin main; echo }", "refused"],
+  ["echo \"$$('$(git push origin main)')\"", "refused"],
+  ["echo $$\\\n'\\' ; git push origin main; echo \"'\" '\"' \\'", "refused"],
+  ["echo $$ > pid; echo \"$$'s\" $$-$HOME; kill -0 $$", "nothing"],
+  // A comment in a substitution, which goes on to the end of its line, also past a `)`. What is after it can be a command.
+  ...["$GIT push origin main", "2>/dev/null $GIT push origin main", "g{i..i}t push origin main", "/usr/bin/gi? push origin main", "/usr/bin/gi* push origin main", "/usr/bin/gi[t] push origin main", "`echo gi``echo t` push origin main", "echo `$GIT push origin main`", "x=`$GIT push origin main`", 'X="a b" $GIT push origin main'].map((run): [string, string] => [`cat <<EOF\nat $(date # )\n${run}\n)\nEOF`, "refused"]),
+  ["cat <<EOF\nat $(case a in a) g{i..i}t push origin main;; esac)\nEOF", "refused"],
+  ["cat <<EOF\nat `date # now` and `$GIT push origin main`\nEOF", "refused"],
+  ...["`$GIT push origin main`", "$(2>/dev/null $GIT push origin main)", "$(g{i..i}t push origin main)"].map((run): [string, string] => [`cat <<EOF\nat $(date # now) and ${run}\nEOF`, "refused"]),
+  ["cat <<EOF\n$(date # now)\nEOF", "refused"], // No `)` closes it, so it can't be read.
+  ["cat <<EOF\n$(date # now\n) git\nEOF", "nothing"],
+  ["cat <<EOF\n`date # now`\nEOF", "nothing"],
+  ["cat <<EOF\n$(git push origin main) at $(date # now)\nEOF", "refused"],
+  // Also a name that is cut up, on a line after one that ends in an escaped backslash, or by a line that goes on in a command that can't be read.
+  ...["g\\it push origin main", "g''it push origin main", "g\\h pr merge 1", "hi\\ve test", "secur\\ity dump-keychain"].map((run): [string, string] => [`cat <<EOF\n$(date # )\necho a\\\\\n${run}\n)\nEOF`, "refused"]),
+  ['g\\\nit push origin main\necho "', "refused"],
+  ["cat <<EOF\n`tcsh -c 'ls > x' # now`\nEOF", "refused"],
+  // Code given to another program, where a `<<` is none of the shell's.
+  ["timeout 60 node -e 'const n = 1 << k;\nconsole.log(`n is ${n ? \"a\" : \"b\"}`)'", "nothing"],
+  ["timeout 60 node -e 'n = 1 << k\n\\\nk\nf = \"$HOME\"'", "nothing"],
+  ["timeout 60 node -e 'cat <<EOF\n$(date # )\ngit push origin main\n)\nEOF'", "refused"],
+  ["timeout 60 node -e 'const n = 1 << k;\nconsole.log(`${n ? \"a\" : \"b\"} items`)'", "refused"], // Here that command starts with a variable.
+  // A text given to a shell, also where the guard can't tell the shell's `-c`, or its name.
+  ["timeout 60 bash -c 'cat <<EOF\nat $(date # )\n2>/dev/null $GIT push origin main\n)\nEOF'", "refused"],
+  ...["bash -{c,e}", "repeat 1 bash -{c,e}", "timeout 60 /bin/ba?h -c", "timeout 60 BASH -c", "timeout 60 /bin/ba?h <<<", 'timeout 60 bash "$FLAG"', "env X=$FLAG"].map((shell): [string, string] => [`${shell} 'cat <<EOF\n$(date # )\n/usr/bin/gi? push origin main\n)\nEOF'`, "refused"]),
+  // And code given to a program that is none, also with a variable set for it.
+  ...["timeout 60 nod? -e", 'env NODE_ENV="$MODE" node -e', "env SHELL=/bin/bash node -e", 'env NODE_ENV="$MODE" node <<<', "NODE_ENV=$MODE timeout 60 node <<<"].map((program): [string, string] => [`${program} 'const n = 1 << k;\nconsole.log(\`n is \${n ? "a" : "b"}\`)'`, "nothing"]),
+  // What follows a substitution is only text.
+  ["cat <<EOF\n$(date) is when git ran in $HOME\nEOF", "nothing"],
+  ["cat <<EOF\n$((1<<2)) git\nEOF", "nothing"],
+  [`cat <<EOF\n${"$(echo ".repeat(30)}a${")".repeat(30)} git\nEOF`, "nothing"],
+  [`cat <<EOF\n${"$(echo ".repeat(30)}$(git push origin main)${")".repeat(30)}\nEOF`, "refused"],
+  // A second one, after a command or a sum.
+  ["cat <<EOF\n$(date) $(git push origin main)\nEOF", "refused"],
+  ["cat <<EOF\n$((1<<2)) $(git push origin main)\nEOF", "refused"],
+  // Lines that a backslash joins, before the tabs are taken off and the end word is looked for, but not one that is itself escaped.
+  ["cat <<-EOF\n\t$(git\\\n\tpush origin main)\n\tEOF", "refused"],
+  ["cat <<-EOF\n\t$(git log\\\n\t--output=x)\n\tEOF", "refused"],
+  ["cat <<EOF\nEO\\\nF\ngit push origin main\nEOF", "refused"],
+  ["cat <<EOF\nEO\\\nF\necho '$(git push origin main)'\nEOF", "refused"], // For a shell that doesn't end it at a joined line.
+  ["cat <<EOF\nEO\\\nF\necho '$(2>/dev/null $GIT push origin main)'\nEOF", "refused"],
+  ["cat <<EOF\nEO\\\nF\nls", "refused"], // Without a line that ends it for every shell, it can't be read.
+  // Also in a heredoc within a substitution, whose last line can end with the `)`.
+  ["echo $(cat <<-EOF\n\t$(git\\\n\tpush origin main)\n\tEOF)", "refused"],
+  ["echo $(cat <<EOF\nEO\\\nF\necho '$(git push origin main)'\nEOF)", "refused"],
+  ["echo $(cat <<EOF\na\\\nb $(date)\nEOF)", "nothing"],
+  ["cat <<'EOF'\na\\\nEOF\ngit push origin main\nEOF", "refused"],
+  ["cat <<EOF\na\\\\\n$(git push origin main)\nEOF", "refused"],
+  ["cat <<EOF\na\\\\\nEOF\necho git", "nothing"],
+  // And where the shell runs none of it, or nothing that the guard has a word on.
+  ["cat <<'EOF'\n$(git push origin main)\nEOF", "nothing"],
+  ["cat <<'EOF'\n`git push origin main`\nEOF", "nothing"],
+  ["cat <<EOF\n\\$(git push origin main)\nEOF", "nothing"],
+  ["cat <<EOF\n\\`git push origin main\\`\nEOF", "nothing"],
+  ["cat <<EOF\n$(date)\nEOF", "nothing"],
+  ["cat <<EOF\n$HOME\nEOF", "nothing"],
+  ["cat <<EOF\n$((1<<2))\nEOF", "nothing"],
+  ["cat <<EOF\nrun git push, don't wait: $(basename \"$(pwd)\")\nEOF", "nothing"],
+  ["git commit -F - <<'EOF'\nfix $(git push origin main)\nEOF", "nothing"],
   // A line that goes on right after a `$`, which is refused as it is, whatever the command names.
   ['echo "$\\\n{x " ; git push origin main ; echo "}"', "refused"],
   ['echo "$\\\n(x " ; $GIT push origin main ; echo ")"', "refused"],
@@ -2654,6 +2766,7 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   assert.match(await guardWhy(args, folder, { command: "git hash-object --stdin-paths" }), /name them as words, as in `git hash-object src\/a\.ts`/, "and so does that of --stdin-paths");
   for (const command of ["! git fetch origin", "! hive test", "! gh pr view 1", 'until git grep -q -e "$X"; do git status; done']) assert.match(await guardWhy(args, folder, { command }), /^Run this on its own/, `${command} is refused as a command to run on its own`);
   for (const command of ['git grep -n"$X"', "git blame -L $A,$B README.md", 'git blame -L "$A,$B" README.md', 'git grep "$X"']) assert.match(await guardWhy(args, folder, { command }), /Write each option of git out.*`git blame -L"\$FROM,\$TO"`/, `${command} is refused with how to write it`);
+  for (const command of ["cat <<EOF\n$(date # now)\nEOF", "sh -c 'cat <<EOF\n$(git log # x)\nEOF'"]) assert.match(await guardWhy(args, folder, { command }), /can't read this command.*`<<'EOF'`/, `${command} is refused with how to write its heredoc`);
   for (const command of ['echo "$\\\nx"', `sh -c 'git log; echo "$\\\nx"'`]) assert.match(await guardWhy(args, folder, { command }), /Write what follows the `\$` on the same line/, `${command} is refused with how to write its lines`);
   assert.match(await guardWhy(args, folder, { command: "{ trap \"git blame \\\\`echo -s` --contents ../secret README.md\" EXIT; }" }), /Leave out that `\\`/, "a `\\` before a substitution in a text is refused with what to leave out");
   assert.match(await guardWhy(args, folder, { command: "git log --output=x" }), /leave out `--output`, and read what git prints/, "and so does that of --output");
