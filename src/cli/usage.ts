@@ -117,6 +117,8 @@ export const USAGE = `Usage:
                               max is only ever set so: it rents 32 at once, on spot only, whether runs wait or not, and holds them until then
   hive rent level             Say the level, until when it holds if it was set for a while, how many machines are rented,
                               and why when AWS can't be reached
+  hive rent spike             Have the dispatcher rent machines once, on spot only, until 32 are rented in all, whatever the level's most.
+                              The level stays, and gives each back once it is idle. At off and at max it is refused
   hive rent profile <name>    Have hive ask AWS with that profile of the aws command from now on, also the dispatcher that runs,
                               once AWS has answered with it. With one whose key doesn't expire, hive still rents when your sign-in ends
   hive rent profile           Say with what hive asks AWS: the profile that you set, or this computer's own sign-in
