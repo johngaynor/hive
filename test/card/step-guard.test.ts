@@ -908,6 +908,27 @@ const GUARDED: [command: string, says: string][] = [
   ["git blame --since -L --contents=../outside.txt README.md", "refused"],
   ["git blame --since --contents --contents=../outside.txt README.md", "refused"],
   ["git blame --since --contents --contents ../outside.txt README.md", "refused"],
+  ["git blame --ignore-revs-file=../outside.txt README.md", "refused"],
+  ["git blame --ignore-revs-file ../outside.txt README.md", "refused"],
+  ["git blame --ignore-revs-f ../outside.txt README.md", "refused"],
+  ["git blame --ignore-revs-file=outside-link README.md", "refused"],
+  ["cd .. && git blame --ignore-revs-file=outside.txt card/README.md", "refused"],
+  ["git blame --ignore-revs-file=package.json README.md", "nothing"],
+  ["git blame -S ../outside.txt README.md", "refused"],
+  ["git blame -S../outside.txt README.md", "refused"],
+  ["git blame -wS../outside.txt README.md", "refused"],
+  ["git blame -S outside-link README.md", "refused"],
+  ["cd .. && git blame -S outside.txt card/README.md", "refused"],
+  ["git blame -S package.json README.md", "nothing"],
+  ["git blame -Spackage.json README.md", "nothing"],
+  // `-S` as the value of an option of git log, so that the word after it is an option.
+  ["git blame --since -S --contents=../outside.txt README.md", "refused"],
+  // `-` is a file of that name for these two, and not stdin.
+  ["cd .. && git blame --ignore-revs-file - card/README.md", "refused"],
+  ["cd .. && git blame -S - card/README.md", "refused"],
+  // An option that names a commit, though its name is the start of `--ignore-revs-file`. After a `cd`, a file would be refused.
+  ["git blame --ignore-rev HEAD~1 README.md", "nothing"],
+  ["cd src && git blame --ignore-rev HEAD~1 README.md", "nothing"],
   // A value that the shell changes, which could be any path.
   ['git grep -f "$HOME/x"', "refused"],
   ["git grep -f *.txt", "refused"],
@@ -918,6 +939,7 @@ const GUARDED: [command: string, says: string][] = [
   ["git grep -*", "refused"],
   ['X=tents=../outside.txt; git blame --con"$X" README.md', "refused"],
   ["git blame --content$'s'=../outside.txt README.md", "refused"],
+  ['X=S../outside.txt; git blame -w"$X" README.md', "refused"],
   ['X=F../outside.txt; git commit -a"$X"', "refused"],
   ['X=le=../outside.txt; git commit --fi"$X"', "refused"],
   ['X=le=../outside.txt; git merge --fi"$X"', "refused"],
@@ -1925,7 +1947,7 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   assert.ok((await guardWhy(args, folder, { command: "hive test watch/*" })).includes(`: ${TEST_FORM}; `), "a name with a * is refused with the forms that are taken");
   for (const command of OTHER_REPO) assert.match(await guardWhy(args, folder, { command }), /could pick another repo/, `${command} is refused with why`);
   assert.match(await guardWhy(args, folder, { command: "git commit -F ../outside.txt" }), /`-m/, "a refusal says what to use instead");
-  for (const command of ["git blame --contents ../outside.txt README.md", "git grep -f ../outside.txt"]) assert.match(await guardWhy(args, folder, { command }), /only a file in the card's folder/, `${command} is refused with which files git may read`);
+  for (const command of ["git blame --contents ../outside.txt README.md", "git blame --ignore-revs-file=../outside.txt README.md", "git blame -S ../outside.txt README.md", "git grep -f ../outside.txt"]) assert.match(await guardWhy(args, folder, { command }), /only a file in the card's folder/, `${command} is refused with which files git may read`);
   for (const command of ["! git fetch origin", "! hive test", "! gh pr view 1", 'until git grep -q -e "$X"; do git status; done']) assert.match(await guardWhy(args, folder, { command }), /^Run this on its own/, `${command} is refused as a command to run on its own`);
   for (const command of ['git grep -n"$X"', "git blame -L $A,$B README.md", 'git blame -L "$A,$B" README.md', 'git grep "$X"']) assert.match(await guardWhy(args, folder, { command }), /Write each option of git out.*`git blame -L"\$FROM,\$TO"`/, `${command} is refused with how to write it`);
   for (const command of ['echo "$\\\nx"', `sh -c 'git log; echo "$\\\nx"'`]) assert.match(await guardWhy(args, folder, { command }), /Write what follows the `\$` on the same line/, `${command} is refused with how to write its lines`);

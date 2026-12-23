@@ -936,11 +936,15 @@ const TOO_MANY = "This command names too many commands within others for hive to
  * short ones that take only the rest of their word, as in `-Skey`, and the
  * long ones that take the next word when they have no `=`. `paths` are the
  * options whose value is a file that git may read when it is in the card's
- * folder. `ends` is whether `--` ends the options for sure. It isn't set for
- * `blame`, which also takes options of `git log`, such as `--since`, that would
- * take the `--` as their value. For the same reason, `-L` of `blame` isn't in
- * `next`, and the word after its `--contents` is read as an option too: such an
- * option before it could have taken the `-L` or the `--contents` as its value.
+ * folder: `stdin` are those of them that take `-` for stdin, where the others
+ * take it as the name of a file, and `others` are the options that aren't among
+ * them though their name is the start of one, as `--ignore-rev` is of
+ * `--ignore-revs-file`. `ends` is whether `--` ends the options for sure. It
+ * isn't set for `blame`, which also takes options of `git log`, such as
+ * `--since`, that would take the `--` as their value. For the same reason, `-L`
+ * of `blame` isn't in `next`, and the word after its `--contents`,
+ * `--ignore-revs-file` or `-S` is read as an option too: such an option before
+ * it could have taken the `-L`, the `--contents` or the like as its value.
  *
  * `output`, of the commands in WRITES, writes a file rather than reads one. It
  * has no value here, so that not even `-` is let through, which git takes as
@@ -950,7 +954,7 @@ const TOO_MANY = "This command names too many commands within others for hive to
  * rest of their word, so that an `O` in it isn't taken for `-O`. `-O` itself
  * isn't here, since its file may be one in the card's folder.
  */
-const READS: Record<string, { long: [name: string, value: boolean][]; short: string; next: string; attached: string; longValues: string[]; paths?: { long: string[]; short: string }; ends?: boolean }> = {
+const READS: Record<string, { long: [name: string, value: boolean][]; short: string; next: string; attached: string; longValues: string[]; paths?: { long: string[]; short: string; stdin: string[]; others: string[] }; ends?: boolean }> = {
   add: { long: [["pathspec-from-file", true]], short: "", next: "", attached: "", longValues: [] },
   checkout: { long: [["pathspec-from-file", true]], short: "", next: "bB", attached: "", longValues: [] },
   restore: { long: [["pathspec-from-file", true]], short: "", next: "s", attached: "", longValues: ["source"] },
@@ -967,8 +971,8 @@ const READS: Record<string, { long: [name: string, value: boolean][]; short: str
     longValues: ["message", "author", "date", "reuse-message", "reedit-message", "fixup", "squash", "trailer", "cleanup"],
   },
   merge: { long: [["file", true]], short: "F", next: "sXm", attached: "S", longValues: ["message", "strategy", "strategy-option"] },
-  blame: { long: [], short: "", next: "", attached: "L", longValues: [], paths: { long: ["contents"], short: "" } },
-  grep: { long: [], short: "", next: "eABCm", attached: "O", longValues: [], paths: { long: [], short: "f" }, ends: true },
+  blame: { long: [], short: "", next: "", attached: "L", longValues: [], paths: { long: ["contents", "ignore-revs-file"], short: "S", stdin: ["contents"], others: ["ignore-rev"] } },
+  grep: { long: [], short: "", next: "eABCm", attached: "O", longValues: [], paths: { long: [], short: "f", stdin: ["f"], others: [] }, ends: true },
   diff: {
     long: [
       ["no-index", false],
@@ -1091,8 +1095,8 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, fed
   if (reads === undefined) return null;
   const why = (long: string) => (long === "pathspec-from-file" ? `${NO_PATHSPEC_FILE}.` : long === "no-index" ? `${IN_WORKTREE}, without \`--no-index\`.` : long === "output" ? `${NO_OUTPUT}.` : `${NO_FILE}.`);
   const args = rest.slice(at + 1);
-  /** Whether the value of an option in `paths` is a file that git may not read. Without a value, git itself refuses the option. */
-  const barred = (value: Word | undefined) => value !== undefined && value.text !== "-" && (moved || outside(value, place, cwd));
+  /** Whether the value of this option in `paths` is a file that git may not read. Without a value, git itself refuses the option. */
+  const barred = (option: string, value: Word | undefined) => value !== undefined && !(value.text === "-" && reads.paths?.stdin.includes(option)) && (moved || outside(value, place, cwd));
   /** Whether the shell could change this part of a word, which is an option's name. */
   const changes = (word: Word, part: string) => word.expands && /[*?[$`]/.test(part);
   let i = 0;
@@ -1109,9 +1113,10 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, fed
       const eq = text.indexOf("=");
       const name = eq < 0 ? text.slice(2) : text.slice(2, eq);
       if (changes(args[i]!, name)) return `${SPELLED_OUT}.`;
-      if (reads.paths?.long.some((long) => long.startsWith(name))) {
+      const file = reads.paths?.others.includes(name) ? undefined : reads.paths?.long.find((long) => long.startsWith(name));
+      if (file !== undefined) {
         // The next word isn't skipped, since it is an option when this one is the value of the option before it.
-        if (barred(eq < 0 ? args[i + 1] : { ...args[i]!, text: text.slice(eq + 1) })) return `${FILE_IN_WORKTREE}.`;
+        if (barred(file, eq < 0 ? args[i + 1] : { ...args[i]!, text: text.slice(eq + 1) })) return `${FILE_IN_WORKTREE}.`;
         continue;
       }
       const option = reads.long.find(([long]) => long.startsWith(name));
@@ -1130,7 +1135,9 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, fed
         // Right after the `-` it could become any option, and later in the word only a short one.
         if (changes(args[i]!, letter) && (j === 1 || reads.short !== "" || reads.paths?.short)) return `${SPELLED_OUT}.`;
         if (reads.paths?.short.includes(letter)) {
-          if (barred(j === text.length - 1 ? args[++i] : { ...args[i]!, text: text.slice(j + 1) })) return `${FILE_IN_WORKTREE}.`;
+          const isLast = j === text.length - 1;
+          if (barred(letter, isLast ? args[i + 1] : { ...args[i]!, text: text.slice(j + 1) })) return `${FILE_IN_WORKTREE}.`;
+          if (isLast && reads.ends) i++; // Without `ends`, the next word is still read as any other, as after a long option.
           break;
         }
         if (letter === "O" && WRITES.includes(sub.text)) {
@@ -1480,13 +1487,13 @@ function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
  * `sh -c`, `env` or a substitution, it refuses a git that could read a file
  * outside the card's folder: by `--pathspec-from-file`, `-F`/`--file`,
  * `-t`/`--template` or `--no-index`, in any spelling but with `-` for stdin; by
- * a `git diff`, `git blame --contents` or `git grep -f` of a path outside the
- * folder, or of any path after a `cd`; by the `-O` of `git log`, `git show` or
- * `git diff` with such a path; by a brace expansion, which could make any of
- * these; with stdin from a file, also when a group, a loop or a program around
- * it is given that; or with `-C`, `-c`, `--git-dir`, `--work-tree`,
- * `--config-env`, `--exec-path` or a variable before it. It also
- * refuses a `git log`, `git show` or `git diff` that writes what it prints to a
+ * a `git diff`, a `git blame` with `--contents`, `--ignore-revs-file` or `-S`,
+ * or a `git grep -f` of a path outside the folder, or of any path after a `cd`;
+ * by the `-O` of `git log`, `git show` or `git diff` with such a path; by a
+ * brace expansion, which could make any of these; with stdin from a file, also
+ * when a group, a loop or a program around it is given that; or with `-C`, `-c`,
+ * `--git-dir`, `--work-tree`, `--config-env`, `--exec-path` or a variable before
+ * it. It also refuses a `git log`, `git show` or `git diff` that writes what it prints to a
  * file, by `--output` in any spelling, with `-` too, or by an option whose name
  * the shell makes up. It doesn't see all that: not an option that a variable, a
  * substitution or an odd form of the shell hides, nor a git that is run by a
