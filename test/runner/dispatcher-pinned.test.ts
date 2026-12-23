@@ -1,6 +1,7 @@
 // Starts hive: dispatcher, worker, test
-// Runs of a test area that the repo's hive.yaml pins to one machine: they go only
-// to that one, before the others that wait, and fail when it can't take them.
+// Runs of a test area that the repo's hive.yaml pins to one machine, by itself or
+// as part of a wider run: they go only to that one, before the others that wait,
+// and fail when it can't take them.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -9,7 +10,7 @@ import path from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { standsHere } from "../../src/runner/stands.ts";
-import { AGAIN, LOST, NAMED, PINNED_AREA, WAITS, cardAt, dispatchHere, dispatcherIn, hasBegun, hiveTest, isGoing, letEnd, otherComputer, ownHome, pinnedRepo, pinsTo, portOf, runsOn, startTest, startWorker, startedBy, statuses, test, tokenOf, until } from "../dispatching.ts";
+import { AGAIN, LOST, NAMED, PINNED_AREA, SAYS_WITHOUT, WAITS, cardAt, dispatchHere, dispatcherIn, hasBegun, hiveTest, isGoing, letEnd, otherComputer, ownHome, pinnedRepo, pinsTo, portOf, runsOn, startTest, startWorker, startedBy, statuses, test, tokenOf, until, withoutIn } from "../dispatching.ts";
 import type { Computer, Dispatching, Named } from "../dispatching.ts";
 import { remember } from "../leftovers.ts";
 import { BACK, FAILS, REASON, nameThisMac, put, ranOn, startAll, stop, untilAsked } from "./dispatcher-shared.ts";
@@ -59,6 +60,41 @@ test("a run of an area that is pinned to this Mac goes only there, though a mach
   for (const { name } of [a, b]) letEnd(home, name);
   for (const { ended, said } of [a, b]) assert.equal(await ended, 0, said());
   assert.deepEqual(["a", "b"].map((name) => hasBegun(mini.home, name)), [false, false]);
+});
+
+test("a run of the folder that holds a pinned area goes as two, the pinned one only to its machine, and only the tests of the other get TEST_WITHOUT with that area", async (t) => {
+  const dispatcher = await dispatcherWith(t, SAYS_WITHOUT);
+  const { home, said } = dispatcher;
+  await until("this Mac takes runs", () => said().includes("this Mac: takes runs.\n"));
+  const mini = await joins(t, dispatcher, "mini");
+  const { status, stdout, stderr } = hiveTest(pinnedRepo(t, "mini").checkout, "herdr");
+  assert.equal(status, 0, stdout + stderr);
+  assert.ok(stderr.startsWith(pinsTo("mini")), stderr);
+  const pinned = `${PINNED_AREA}: none`;
+  assert.ok(withoutIn(mini.home).includes(pinned), "the pinned one ran on mini");
+  assert.deepEqual([home, mini.home].flatMap(withoutIn).sort(), [pinned, `herdr: ${PINNED_AREA}`]);
+  assert.deepEqual(statuses(home), ["passed", "passed"]);
+});
+
+test("a wider run fails and cancels the rest, which runs on another machine, once its pinned area can't run on its own", async (t) => {
+  const dispatcher = await dispatcherWith(t, NAMED);
+  const { home, said } = dispatcher;
+  await until("this Mac takes runs", () => said().includes("this Mac: takes runs.\n"));
+  const mini = await joins(t, dispatcher, "mini");
+  const a = startPinned(t, "mini", "a");
+  await until("a runs on mini", () => hasBegun(mini.home, "a"));
+  const b = startTest(t, pinnedRepo(t, "mini", "b").checkout, "herdr");
+  await until("the rest of b runs on this Mac, and its pinned area waits", () => hasBegun(home, "b") && statuses(home).includes("waiting"));
+  await until("hive test has noted both", () => b.doing() === "running the tests in 2 runs, on this Mac, with 1 waiting");
+  const rest = startedBy(home, "b");
+  writeFileSync(path.join(home, ".hive/dispatcher/off"), "mini\n");
+  assert.equal(await b.ended, 1);
+  assert.ok(b.said().endsWith("The tests couldn't be run.\nmini: it is switched off. hive machine on mini switches it on.\n"), b.said());
+  await until("the tests of the rest have stopped", () => !isGoing(rest));
+  await until("the rest is cancelled", () => statuses(home).includes("cancelled"));
+  assert.deepEqual(statuses(home).sort(), ["cancelled", "failed", "running"]);
+  letEnd(mini.home, "a");
+  assert.equal(await a.ended, 0, a.said());
 });
 
 test("a pinned run stops none that is running on its machine, and is the next there, before one that waited already and one of the fast step", async (t) => {

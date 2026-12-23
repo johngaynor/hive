@@ -494,8 +494,85 @@ test("40 machines in the Fleet tile scroll under the head row, the filters and t
   assert.equal(rows.length, 40);
   assert.ok(rows.every(([, { fixed }]) => fixed), "none is squeezed");
   for (const id of ["fleet-head", "fleet-filters", "fleet-columns"]) assert.deepEqual([ids.get(id).fixed, drawn(list).ids.has(id)], [true, false], id);
+  const holding = (el: any) => el.kids.find((kid: any) => drawn(kid).ids.has("fleet-list"));
+  const both = holding(ids.get("tile"));
+  const left = holding(both);
+  assert.equal(left.stacked, "down");
+  assert.deepEqual(left.kids.map((kid: any) => kid.elementId), ["fleet-filters", "fleet-columns", "fleet-list"], "one under the other");
+  for (const [what, el] of [["the list and the pane", both], ["the left column", left], ["the list", list]]) assert.deepEqual([el.grows, el.leastHigh], [true, 0], `${what} is as high as the room that is left, not as its rows`);
   assert.ok(!ids.has("fleet-rented"));
   assert.deepEqual(words(ids.get("fleet-head")).slice(-4), ["0:foreground", "in trouble:muted", "$0.00:accent", "an hour for 0 rented:muted"]);
+});
+
+test("a click on a row of the Fleet tile picks its machine: that row alone is marked, and the pane at the right of the list has the machine for as long as it is there, and again once it is back", async (t) => {
+  const MINI = row("you@pick-mini", "busy", { text: "d-card · build", since: NOW, tests: { ended: 41, failed: 0, all: 96 } });
+  const RENT = row("you@pick-rent", "unreachable", { more: WHY, rented: { price: 0.17, since: NOW - 52 * MINUTE, cost: 0.15 } });
+  const MAC = row("this Mac", "idle");
+  const { draw, readAgain } = await fleet(t, says([MAC, MINI, RENT]));
+  /** The rows that are marked. */
+  const marked = () => [...draw().ids].filter(([id, el]) => /^fleet-(yours|rented)-\d+$/.test(id) && "fill" in el).map(([id, el]) => `${id}:${el.fill}`);
+  const pane = () => draw().ids.get("fleet-picked");
+  /** Clicks the row, and gives how often that asked to be drawn again. */
+  const click = (id: string) => {
+    const cx = context();
+    draw().ids.get(id).click({}, cx);
+    return cx.notified;
+  };
+  const NONE = ["Pick a machine.:muted"];
+  assert.deepEqual([words(pane()), marked()], [NONE, []]);
+  assert.deepEqual([pane().wide, pane().fixed, pane().padLeft, pane().edge], [330, true, 16, "border"]);
+  const { ids } = draw();
+  const both = ids.get("tile").kids.find(({ kids }: any) => kids?.includes(ids.get("fleet-picked")));
+  assert.equal(both.stacked, "across");
+  assert.deepEqual(both.kids.map((kid: any) => ["fleet-head", "fleet-filters", "fleet-columns", "fleet-list", "fleet-picked"].filter((id) => drawn(kid).ids.has(id))), [["fleet-filters", "fleet-columns", "fleet-list"], ["fleet-picked"]], "the pane is at the right of the filters and the list, and doesn't scroll with it");
+
+  assert.equal(click("fleet-yours-1"), 1);
+  assert.deepEqual(marked(), ["fleet-yours-1:selected"]);
+  assert.deepEqual(words(pane()), ["pick-mini:foreground", "Running:accent", "Running:muted", "d-card · build · 41 of 96 tests:foreground", "Kind:muted", "yours:foreground"]);
+  const icon = () => {
+    const [drawing] = draw().ids.get("fleet-picked-head").kids;
+    return [drawing.file, drawing.color];
+  };
+  assert.deepEqual(icon(), ["mods/hive/mini.svg", "foreground"]);
+  assert.equal(draw().ids.get("fleet-picked-name").tip, "you@pick-mini");
+  const its = draw().ids.get("fleet-picked-line-0");
+  assert.deepEqual([its.cut, its.tip], [true, "d-card · build · 41 of 96 tests"]);
+  click("fleet-yours-1");
+  assert.deepEqual(marked(), ["fleet-yours-1:selected"], "another click leaves it picked");
+
+  assert.equal(click("fleet-rented-0"), 1);
+  assert.deepEqual(marked(), ["fleet-rented-0:selected"]);
+  assert.deepEqual(words(pane()), ["pick-rent:foreground", "Lost:ansi1", "Kind:muted", "rented:foreground", "Up:muted", "52m · $0.15 so far at $0.17 an hour:foreground"]);
+  assert.deepEqual(icon(), ["mods/hive/cloud.svg", "accent"]);
+
+  await readAgain(says([MAC, MINI, row("pick-a-first", "idle", rented(1)), RENT]));
+  assert.deepEqual(marked(), ["fleet-rented-1:selected"], "the pick goes with its machine");
+  assert.equal(words(pane())[0], "pick-rent:foreground");
+  await readAgain(says([MAC, MINI, row("pick-a-first", "idle", rented(1))]));
+  assert.deepEqual([words(pane()), marked()], [NONE, []], "it is gone");
+  await readAgain(says([MAC, MINI, RENT]));
+  assert.deepEqual([words(pane())[0], marked()], ["pick-rent:foreground", ["fleet-rented-0:selected"]], "it is back");
+  await readAgain(ends({ name: null, problem: "The dispatcher gave no answer." }));
+  assert.deepEqual([draw().ids.has("fleet-picked"), marked()], [false, []], "the dispatcher can't say");
+  await readAgain(says([MAC, MINI, RENT]));
+  assert.deepEqual([words(pane())[0], marked()], ["pick-rent:foreground", ["fleet-rented-0:selected"]], "the dispatcher can say again");
+});
+
+test("a filter of the Fleet tile that leaves out the picked machine keeps it in the pane, which is drawn again as its time goes by", async (t) => {
+  const RENT = row("you@hidden-rent", "busy", { text: "e-card · build", since: NOW, ...rented(0.17) });
+  const { draw, pick, tick } = await fleet(t, says([row("this Mac", "idle"), RENT]));
+  draw().ids.get("fleet-rented-0").click({}, context());
+  pick("Idle");
+  const now = draw();
+  assert.ok(!now.ids.has("fleet-rented-0"), "the filter leaves it out");
+  assert.equal(words(now.ids.get("fleet-picked"))[0], "hidden-rent:foreground");
+  const up = () => words(draw().ids.get("fleet-picked")).at(-1);
+  assert.equal(up(), "38m · $0.10 so far at $0.17 an hour:foreground");
+  assert.equal(tick(), 0, "no time has changed");
+  t.mock.timers.setTime(NOW + MINUTE);
+  assert.equal(tick(), 1);
+  assert.equal(up(), "39m · $0.10 so far at $0.17 an hour:foreground");
+  assert.equal(tick(), 0, "its time is now the one that it shows");
 });
 
 /** What Herdr kept from its last run. */
@@ -598,6 +675,28 @@ async function giving(t: TestContext) {
     cx.open = false; // The call has returned, as it does before the command ends.
     return cx;
   };
+  /** A click on a part of a machine's row, by the end of its id, which goes on to each element that it is in, up to the row, until something stops it, as Herdr's does. */
+  const press = (what: string, which = aws) => {
+    const found = its(which);
+    const part = found(what);
+    /** The part and all that it is in, from the part up to `el`, or nothing when it isn't in there. */
+    const way = (el: any): any[] => {
+      if (el === part) return [el];
+      const up = typeof el === "string" ? [] : (el.kids.map(way).find((up: any[]) => up.length > 0) ?? []);
+      return up.length > 0 ? [...up, el] : [];
+    };
+    const elements = way(found(""));
+    assert.ok(elements.length > 1, `${what} is in the row`);
+    const cx = context();
+    for (const el of elements) if (!cx.stopped && "click" in el) el.click({}, cx);
+    cx.open = false;
+    return cx;
+  };
+  /** What the pane says first, and the names of the machines whose rows are marked. */
+  const picked = () => {
+    const { ids } = it.draw();
+    return [drawn(ids.get("fleet-picked")).texts[0]!.text, [...ids].filter(([id, el]) => /^fleet-(yours|rented)-\d+$/.test(id) && "fill" in el).map(([id]) => ids.get(`${id}-name`).tip)];
+  };
   /** Why it couldn't be given back, which is right under its row: what shows, its colour, whether that is cut short, and its tooltip. */
   const failure = (which = aws) => {
     const found = its(which);
@@ -613,7 +712,7 @@ async function giving(t: TestContext) {
     world.reads[world.asked.lastIndexOf(given().findLast(([, [, name]]: [string, string[]]) => name === which))](ended);
     await new Promise(setImmediate);
   };
-  return { ...it, aws, other, saying, its, button, run, click: (which = aws) => run(its(which)("back")), failure, given, end };
+  return { ...it, aws, other, saying, its, button, run, press, picked, click: (which = aws) => run(its(which)("back")), failure, given, end };
 }
 const IDLE_BUTTON = ["Give back:foreground", true, true];
 const AT_WORK = ["Giving back…:muted", false, false];
@@ -623,17 +722,22 @@ test("a click on Give back runs give-back.ts for that machine by the name that A
   const it = await giving(t);
   assert.deepEqual(it.button(), IDLE_BUTTON);
   const before = it.its()("back");
-  const click = it.click();
+  const NONE = ["Pick a machine.", []];
+  assert.deepEqual(it.picked(), NONE);
+  const click = it.press("back");
   assert.equal(click.notified, 1);
+  assert.deepEqual(it.picked(), NONE, "a click on Give back");
   it.run(before); // The second of a double click, before the button is drawn anew.
+  assert.deepEqual(it.button(), AT_WORK);
+  it.press("back");
+  assert.deepEqual(it.picked(), NONE, "a click on Giving back…");
   assert.deepEqual(it.given(), [["node", ["/home/herdr/mods/hive/give-back.ts", it.aws], { timeout: 7_200_000 }]]);
-  for (const what of ["at work", "idle"]) {
-    const cx = it.run(it.its()("back-box"));
-    assert.equal(cx.stopped, true, what);
-    if (what === "at work") await it.end(DONE);
-  }
+  await it.end(DONE);
   assert.equal(click.later.notified, 1, "it is drawn again once the command has ended");
   assert.deepEqual([it.button(), it.failure()], [IDLE_BUTTON, null], "while the dispatcher still has it as idle");
+  it.press("name");
+  assert.deepEqual(it.picked(), [it.aws, [`ubuntu@${it.aws}`]], "a click beside the button is one on the row");
+  assert.equal(it.given().length, 1);
 });
 
 test("Giving back… stays and takes no click whatever state the machine has meanwhile, also in a tile that is made anew", async (t) => {
