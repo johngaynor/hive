@@ -86,7 +86,6 @@ function machine(t: TestContext, just: string, { mark = "tester\n", shard = "", 
   setEnv(t, "GH_TOKEN", "from-the-worker");
   commands(t, {
     sudo: `BOX='${box}'\n${SUDO}`,
-    caffeinate: "exit 0", // No rented machine has one. A Mac's could go on, and hold the output open, when the script ends before it has begun to watch it.
     id: '[ "$2" != tester ] || set -- "$1"; exec /usr/bin/id "$@"',
     pgrep: `BOX='${box}'\n[ "$*" = "-U tester" ] || exit 2\nleft=$(${RUNNING})\n[ -n "$left" ] && echo "$left"`,
   });
@@ -95,7 +94,9 @@ function machine(t: TestContext, just: string, { mark = "tester\n", shard = "", 
     assert.ok(text.includes(`=${real}\n`), `the script names ${real}`);
     text = text.replaceAll(`=${real}\n`, `=${at(own)}\n`);
   }
-  const files = execFileSync("tar", ["-czf", "-", "-C", repoWithFile(t).checkout, "justfile"]);
+  // -b 1, since a Mac's tar otherwise makes it 10 KB, which its fifo has no room for. A run that waits for its turn would then not see its stdin end.
+  const files = execFileSync("tar", ["-b", "1", "-czf", "-", "-C", repoWithFile(t).checkout, "justfile"]);
+  assert.ok(files.length <= 4096, `${files.length} bytes`);
   const start = (...args: string[]) => {
     const script = spawn("bash", ["-c", text, "hive", "mini", ...args], { stdio: ["pipe", "pipe", "pipe"] });
     let said = "";
