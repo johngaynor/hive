@@ -60,6 +60,9 @@ const LINES = 2;
 const LIGHT = 7;
 /** The opacity of an issue that waits for another. */
 const WAITS = 0.7;
+/** The opacity of the fill that sets the column Todo apart from the steps, and how much room it has under "waits to start" besides the gaps, as the design has them. */
+const TINT = 0.016;
+const SPACER = 3;
 
 /** The folder of the factory that shows, by the id of the Herdr space, and the name of the repo that is picked, or null for all, by keyOf. */
 const kept = { factories: new Map(), repos: new Map() };
@@ -207,11 +210,14 @@ const list = (id) => v_flex().id(id).flex_1().min_h(0).w_full().gap(5).pr(8).ove
 function todoColumn(t, { known, issues }, count, state) {
   const note = known ? null : issuesNote({ ...state, count: state.list?.length ?? null });
   const wrong = Boolean(state.problem) || (state.unread ?? []).length > 0;
-  return box(t, "pipeline-todo")
-    .child(h_flex().flex_none().w_full().gap(6).items_baseline()
+  return box(t, "pipeline-todo").relative()
+    // The fill is apart from what is in the column, since only it is thinned.
+    .child(div().id("pipeline-todo-tint").absolute().top(0).left(0).size_full().rounded(8).bg(t.foreground).opacity(TINT))
+    .child(h_flex().id("pipeline-todo-head").flex_none().w_full().gap(6).items_baseline()
       .child(div().min_w(0).truncate().font_semibold().text_color(t.muted).child("Todo"))
       .child(div().flex_none().font_family(MONO).text_size(COUNT).line_height(1).font_semibold().text_color(t.dim).child(count)))
     .child(div().flex_none().w_full().truncate().text_size(10).text_color(t.muted).child("waits to start"))
+    .child(div().flex_none().h(SPACER))
     .child(list("pipeline-todo-issues")
       .when(note !== null, (el) => el.child(div().id("pipeline-todo-note").flex_none().w_full().text_size(11).text_color(wrong ? t.ansi1 : t.muted).child(plain(note))))
       .children(issues.map((one) => waitingIssue(t, one))));

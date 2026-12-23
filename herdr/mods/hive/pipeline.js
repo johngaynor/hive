@@ -120,7 +120,8 @@ export const cardsOfRepo = (cards, repo) => (repo === null ? cards : cards.filte
 /**
  * The issues that wait to start, for the column Todo: those in a status of Linear's type `unstarted`, in the order of
  * the Issues list, so that a sub-issue is where its parent is. Of the repo of the name `repo`, or of all with null, when
- * those with no label of a repo are there too. `waitsFor` is the name of the first open issue that blocks one, or null.
+ * those with no label of a repo are there too. `waitsFor` is the name of the first issue in `all`, the open
+ * ones that were read, that blocks one, or null. So a blocker of a team that isn't read doesn't count, as in Dependencies.
  * `known` is false while they can't be read, or haven't been. What was read before is then still given.
  * @param {Issues} at
  * @param {string | null} repo

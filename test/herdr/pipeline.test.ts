@@ -213,7 +213,7 @@ test("the issues that wait to start are those in a status of the type unstarted,
     issue("4", TODO, [], { parent: { id: "3" } }),
     issue("3", STARTED),
   ];
-  const { known, issues } = todoOf(read(list, null, [issue("elsewhere", BACKLOG, [], { labels: ["Space/web"] })]), null);
+  const { known, issues } = todoOf(read(list, null, [issue("elsewhere", TODO, [], { labels: ["Space/web"] })]), null); // It would be in the column too, but for its space.
   assert.equal(known, true);
   assert.deepEqual(issues, [
     { id: "4", name: "LAB-4", title: "About 4", status: "Todo", waitsFor: null }, // Under its parent, which is started.

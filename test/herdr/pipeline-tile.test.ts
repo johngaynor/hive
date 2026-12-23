@@ -546,7 +546,7 @@ const todo = ({ ids }: Drawn) => {
   const kids: any[] = ids.get("pipeline-todo-issues").kids;
   const isIssue = ({ elementId }: any) => elementId.startsWith("pipeline-issue-");
   return {
-    count: words(ids.get("pipeline-todo").kids[0])[1],
+    count: words(ids.get("pipeline-todo-head"))[1],
     notes: kids.filter((kid) => !isIssue(kid)).flatMap((kid) => drawn(kid).texts),
     issues: kids.filter(isIssue).map(({ elementId }) => elementId.slice("pipeline-issue-".length)),
   };
@@ -565,19 +565,34 @@ test("the column Todo of the Pipeline tile, with no section of issues yet, says 
   assert.deepEqual(todo(its), { count: "–", notes: [muted("Looking for the space's Linear team.")], issues: [] });
 });
 
-/** Each row is what the panel read, how the reads of the issues ended, the space's team, and the count, the notes and the issues of the column. */
-const TODOS: [what: string, seen: object, reads: object[], team: string | null, count: string, notes: object[], issues: string[]][] = [
+const UNTOLD = { ...ACROSS_ISSUES, across: { ...ACROSS_ISSUES.across, unread: [{ name: "web", why: "It is broken." }] } };
+const UNTOLD_NOTE = red("Couldn't tell which Linear team web names, so no issues are read: It is broken.");
+type Its = Awaited<ReturnType<typeof pipeline>>;
+/** You go to another space of Herdr, of the team OPS. The panel has read it already only when `read`. */
+const elsewhere = (read: boolean) => (its: Its) => {
+  world.space = "pipeline-of-ops";
+  world.kept["hive-teams"] = { ...world.kept["hive-teams"], [world.space]: "OPS" };
+  if (read) its.tell(API_ONLY, world.space);
+};
+/** Each row is what the panel read, how the reads of the issues ended, the space's team, the count, the notes and the issues of the column, and what happens after those reads, if anything. */
+const TODOS: [what: string, seen: object, reads: object[], team: string | null, count: string, notes: object[], issues: string[], after?: (its: Its) => void][] = [
   ["a read that goes on", API_ONLY, [], "LAB", "–", [muted("Reading the open issues of LAB.")], []],
   ["no open issue", API_ONLY, [ends({ issues: [] })], "LAB", "0", [], []],
   ["only an issue in the backlog", API_ONLY, [ends({ issues: [issue("1", [], BACKLOG)] })], "LAB", "0", [], []],
   ["no team", API_ONLY, [], null, "–", [muted("This space has no Linear team. Set one in the settings: type the team's key, such as LAB.")], []],
   ["a first read that failed", API_ONLY, [FAILS], "LAB", "–", [red("Couldn't read the issues of LAB: it broke")], []],
   ["a read that failed after one that worked", API_ONLY, [TWO, FAILS], "LAB", "–", [red("Couldn't read the issues of LAB: it broke")], ["2", "1"]],
-  ["a repo whose team can't be told", { ...ACROSS_ISSUES, across: { ...ACROSS_ISSUES.across, unread: [{ name: "web", why: "It is broken." }] } }, [], "LAB", "–", [red("Couldn't tell which Linear team web names, so no issues are read: It is broken.")], []],
+  ["a repo whose team can't be told", UNTOLD, [], "LAB", "–", [UNTOLD_NOTE], []],
+  ["a repo whose team can't be told any more after a read that worked", ACROSS_ISSUES, [TWO], "LAB", "–", [UNTOLD_NOTE], ["2", "1"], (its) => its.tell(UNTOLD)],
+  ["an issue of its own and one of another space", API_ONLY, [ends({ issues: [issue("2", [], { labels: ["Space/web"] }), issue("1")] })], "LAB", "1", [], ["1"]],
+  ["another space of Herdr that isn't read yet, after a read in the one before", API_ONLY, [TWO], "LAB", "–", [muted("Looking for the space's Linear team.")], [], elsewhere(false)],
+  ["another space of Herdr whose issues aren't read yet, after a read in the one before", API_ONLY, [TWO], "LAB", "–", [muted("Reading the open issues of OPS.")], [], elsewhere(true)],
 ];
-for (const [what, seen, reads, team, count, notes, issues] of TODOS) {
+for (const [what, seen, reads, team, count, notes, issues, after] of TODOS) {
   test(`the column Todo of the Pipeline tile, with ${what}, has the count ${count} and ${notes.length > 0 ? "says so" : "no word"}`, async (t) => {
-    const its = (await beside(t, seen, reads, team)).draw();
+    const tile = await beside(t, seen, reads, team);
+    after?.(tile);
+    const its = tile.draw();
     assert.deepEqual(todo(its), { count, notes, issues });
     assert.deepEqual(words(its.ids.get("pipeline-wait")), [count, "wait to start"]);
     assert.deepEqual(steps(its), STEPS);
@@ -592,7 +607,11 @@ test("the Pipeline tile has the issues that wait to start in a column Todo befor
   assert.deepEqual(steps(now), STEPS);
   const column = ids.get("pipeline-todo");
   assert.deepEqual([column.grows, column.leastWide, column.leastHigh], [true, 0, 0]);
-  assert.deepEqual(column.kids.slice(0, 2).map(words), [["Todo", "2"], ["waits to start"]]);
+  const [tint, head, under, spacer, list] = column.kids;
+  assert.deepEqual([head, under].map(words), [["Todo", "2"], ["waits to start"]]);
+  assert.deepEqual([tint.apartFromFlow, tint.fill, tint.alpha, tint.whole], [true, "foreground", 0.016, true], "a faint fill, which the steps' columns don't have");
+  assert.ok(STEPS.every((step) => !("fill" in ids.get(`pipeline-step-${step}`)) && ids.get(`pipeline-step-${step}`).kids.length === 2));
+  assert.deepEqual([spacer.high, spacer.fixed, column.apart, list.elementId], [3, true, 6, "pipeline-todo-issues"], "as much room over the list as the bar of a step's median takes");
   assert.deepEqual(drawn(ids.get("pipeline-wait")).texts, [{ text: "2", color: "dim" }, { text: "wait to start", color: "muted" }]);
   assert.deepEqual(todo(now).issues, ["3", "1"]);
 
@@ -611,7 +630,7 @@ test("the Pipeline tile has the issues that wait to start in a column Todo befor
 
 test("40 issues in the column Todo of the Pipeline tile scroll by themselves under its name, also with no factory and no step", async (t) => {
   const its = (await beside(t, { repo: "/code/api", label: null, cards: [] }, [ends({ issues: Array.from({ length: 40 }, (_, i) => issue(String(i))) })])).draw();
-  const [head, under, list, ...more] = its.ids.get("pipeline-todo").kids;
+  const [, head, under, , list, ...more] = its.ids.get("pipeline-todo").kids;
   assert.deepEqual([head.fixed, under.fixed, more, steps(its)], [true, true, [], []]);
   assert.deepEqual([list.scrollsY, list.grows, list.leastHigh, list.kids.length], [true, true, 0, 40]);
   assert.ok(list.kids.every(({ fixed }: any) => fixed), "none is squeezed");
