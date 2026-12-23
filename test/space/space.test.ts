@@ -727,6 +727,17 @@ const WRONG_BY_REPO: [what: string, file: (name: string) => string, link: (t: Te
     ({ web }) => `  Uses hive's factory default\n  No card of its repo web starts:\n    hive can't open this repo: fatal: not a gitdir '${web}/.git'\n`,
   ],
   [
+    "a repo inside another, whose .git is a link that leads nowhere, is named",
+    () => "factory: default\nrepo-factories: { web: docs }\n",
+    (_, repos, own) => {
+      mkdirSync(path.join(own, "inner"));
+      symlinkSync(path.join(own, "gone"), path.join(own, "inner/.git"));
+      symlinkSync(path.join(own, "inner"), path.join(repos, "web"));
+    },
+    ({ web }) => [{ name: "web", problem: `hive can't open this repo: fatal: not a gitdir '${web}/.git'`, unsure: true }],
+    ({ web }) => `  Uses hive's factory default\n  No card of its repo web starts:\n    hive can't open this repo: fatal: not a gitdir '${web}/.git'\n`,
+  ],
+  [
     "a link whose folder is gone is named",
     () => "factory: default\nrepo-factories: { web: docs }\n",
     (_, repos, own) => symlinkSync(path.join(own, "gone"), path.join(repos, "web")),
@@ -880,7 +891,60 @@ const NOT_FOR: [what: string, file: string, isFor: string, make: (t: TestContext
     "  Uses the space acme's factory small\n",
     ["web"],
   ],
+  [
+    "the repo that its factory is for is inside another, and its .git is a link that leads nowhere",
+    "factory: small\n",
+    "api",
+    (_, repos, web) => {
+      rmSync(path.join(repos, "api"));
+      mkdirSync(path.join(web, "inner"));
+      symlinkSync(path.join(web, "gone"), path.join(web, "inner/.git"));
+      symlinkSync(path.join(web, "inner"), path.join(repos, "api"));
+    },
+    "  Uses the space acme's factory small\n",
+    ["web"],
+  ],
+  [
+    "the repo that its factory is for is where a card's worktree was", // hive's note of the worktree is still there, so it runs no git in the repo.
+    "factory: small\n",
+    "api",
+    (_, repos, web, api) => {
+      const { folder } = makeWorktree(web, "A card");
+      rmSync(folder, { recursive: true });
+      cpSync(api, folder, { recursive: true });
+      rmSync(path.join(repos, "api"));
+      symlinkSync(folder, path.join(repos, "api"));
+    },
+    "  Uses the space acme's factory small\n",
+    ["web"],
+  ],
+  [
+    "the repo that its factory is for is inside a worktree whose .git was replaced",
+    "factory: small\n",
+    "api",
+    (t, repos, _web, api) => {
+      const inner = path.join(replacedWorktree(t), "inner");
+      cpSync(api, inner, { recursive: true });
+      rmSync(path.join(repos, "api"));
+      symlinkSync(inner, path.join(repos, "api"));
+    },
+    "  Uses the space acme's factory small\n",
+    ["web"],
+  ],
   // No card goes by the other links in these, so they don't keep hive from saying that its factory is for none.
+  [
+    "its factory is for neither repo, beside a link to a card's worktree and one to a folder inside a checkout",
+    "factory: small\n",
+    "app",
+    (_, repos, web) => {
+      symlinkSync(makeWorktree(web, "A card").folder, path.join(repos, "tree"));
+      mkdirSync(path.join(web, "inside"));
+      symlinkSync(path.join(web, "inside"), path.join(repos, "inside"));
+    },
+    "  Uses the space acme's factory small\n",
+    [],
+    ["No card of it starts:", ["api", "web"]],
+  ],
   [
     "its factory is for neither repo, beside a link to a folder in no checkout and a stray file",
     "factory: small\n",
@@ -894,10 +958,15 @@ const NOT_FOR: [what: string, file: string, isFor: string, make: (t: TestContext
     ["No card of it starts:", ["api", "web"]],
   ],
   [
-    "its factory is for neither repo, beside a link to a worktree whose .git was replaced",
+    "its factory is for neither repo, beside a link to a worktree whose .git was replaced and one to a folder inside it",
     "factory: small\n",
     "app",
-    (t, repos) => symlinkSync(replacedWorktree(t), path.join(repos, "tree")),
+    (t, repos) => {
+      const tree = replacedWorktree(t);
+      symlinkSync(tree, path.join(repos, "tree"));
+      mkdirSync(path.join(tree, "inside"));
+      symlinkSync(path.join(tree, "inside"), path.join(repos, "inside"));
+    },
     "  Uses the space acme's factory small\n",
     [],
     ["No card of it starts:", ["api", "web"]],
