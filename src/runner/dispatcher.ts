@@ -36,7 +36,7 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { headOf } from "../card/card.ts";
 import { HiveError } from "../error.ts";
-import { allKept, forget, keep, keptOf } from "./kept.ts";
+import { DamagedLog, allKept, forget, keep, keptOf } from "./kept.ts";
 import type { Kept } from "./kept.ts";
 import { FROM_LAUNCHD } from "../launchd.ts";
 import { everyTick } from "./lease.ts";
@@ -47,7 +47,7 @@ import { noteDispatched } from "../card/log.ts";
 import { plain } from "../plain.ts";
 import { openQueue } from "./queue.ts";
 import type { End, Queue } from "./queue.ts";
-import { AREAS, DISPATCHING, HOST, IS_SHARD, LIMIT, MOST_WAITING, OTHER_HIVE, OWN, PORT, PROTOCOL, SHARD, SHARDS, addressFile, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, linesFrom, ownAddress, ownName, shownName, tokenHere, workerKey } from "./reach.ts";
+import { AREAS, DISPATCHING, HOST, IS_SHARD, LIMIT, MOST_WAITING, OTHER_HIVE, OWN, PORT, PROTOCOL, SHARD, SHARDS, addressFile, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, ownAddress, ownName, shownName, textsFrom, tokenHere, workerKey, workerLine } from "./reach.ts";
 import type { Line, Purged, State, WorkerState } from "./reach.ts";
 import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";
@@ -89,6 +89,9 @@ const NAME_TAKEN = "the dispatcher's own computer has this name, in its ~/.hive/
 
 /** Why a worker gets no runs that is held. */
 const HELD = "2 runs failed on it before any test started";
+
+/** Why a worker doesn't get a run again of which it sent a line that no worker sends. It has nothing of that line. */
+const BAD_LINE = "sent a line that isn't valid";
 
 /** Of how many queues a run has to go back from a machine, since it failed there before any test, until the machine is held. HELD says it too. */
 const MOST_BACK = 2;
@@ -142,7 +145,7 @@ interface Run {
   alone: number;
   /** Says "change" when any of this has changed. */
   news: EventEmitter;
-  /** The workers that couldn't start it, which don't get it again, each with why. */
+  /** The workers that couldn't start it, or sent a line of it that isn't valid, which don't get it again, each with why. */
   notBy: Map<string, string>;
   /** The worker that it went back from since it failed there before any test, or null when it never did. It doesn't get the run again while another could take it. */
   backFrom: string | null;
@@ -183,11 +186,11 @@ interface Standing {
   tools: string;
 }
 
-/** The port that the variable `name` has, where 0 is any that is free, or `usual` when it isn't set. */
-export function portIn(env: NodeJS.ProcessEnv, name = "HIVE_DISPATCHER_PORT", usual = PORT): number {
-  const said = env[name] ?? String(usual);
+/** The port that HIVE_DISPATCHER_PORT has in `env`, where 0 is any that is free, or PORT when it isn't set. */
+export function portIn(env: NodeJS.ProcessEnv): number {
+  const said = env.HIVE_DISPATCHER_PORT ?? String(PORT);
   const port = /^\d+$/.test(said) ? Number(said) : Infinity;
-  if (port > 65535) throw new HiveError(`${name} is to be a port, from 0 to 65535, and not ${said || "empty"}.`);
+  if (port > 65535) throw new HiveError(`HIVE_DISPATCHER_PORT is to be a port, from 0 to 65535, and not ${said || "empty"}.`);
   return port;
 }
 
@@ -302,14 +305,14 @@ interface Desk {
   goOn: (to: ServerResponse, run: number, query: URLSearchParams) => void;
   /** No one wants the run any more. */
   drop: (to: ServerResponse, run: number) => void;
-  /** Hears how a worker stands, and gives it a run once there is one when it is ready. */
-  giveWork: (to: ServerResponse, query: URLSearchParams) => void;
+  /** Hears how a worker stands, and gives it a run once there is one when it is ready. Only a request from this computer can have the name of its own worker. */
+  giveWork: (to: ServerResponse, query: URLSearchParams, isFromHere: boolean) => void;
   /** Takes what a worker tells of its run, from the line on whose number it gives. */
   takeOutput: (request: IncomingMessage, to: ServerResponse, take: string, query: URLSearchParams) => Promise<void>;
   /** Hears that a worker still has its run, and says how many lines of its output are here. */
   heartbeat: (to: ServerResponse, take: string, query: URLSearchParams) => void;
-  /** A worker was stopped by whoever runs it. */
-  leave: (to: ServerResponse, query: URLSearchParams) => void;
+  /** A worker was stopped by whoever runs it. Only a request from this computer can say so of its own worker. */
+  leave: (to: ServerResponse, query: URLSearchParams, isFromHere: boolean) => void;
   /** Says how the workers stand, and which runs wait. */
   tellState: (to: ServerResponse) => void;
   /** Cancels every run, waiting or running, and says how many of each name. Each hive test is told why. */
@@ -340,6 +343,7 @@ interface Desk {
 
 /** The addresses from which only this computer itself can reach it, as node gives them. They are compared as text, since one that can't be parsed must not end the dispatcher. */
 const FROM_HERE = [HOST, `::ffff:${HOST}`, "::1"];
+const isFromHere = ({ socket }: IncomingMessage) => FROM_HERE.includes(socket.remoteAddress ?? "");
 
 function serve(tokens: Tokens, desk: Desk): Server {
   const has = ({ headers }: IncomingMessage, token: string) => {
@@ -349,7 +353,7 @@ function serve(tokens: Tokens, desk: Desk): Server {
   /** Whether the request may do what its route does. `isOfRun` is whether that is about a run that was handed in, for which an older hive test sends the workers' token. */
   const isKnown = (request: IncomingMessage, pathname: string, isOfRun: boolean) => {
     if (!/^\/(?:runs(?:\/.*)?|state|purge)$/.test(pathname)) return has(request, tokens.workers);
-    return FROM_HERE.includes(request.socket.remoteAddress ?? "") && (has(request, tokens.own) || (isOfRun && has(request, tokens.workers)));
+    return isFromHere(request) && (has(request, tokens.own) || (isOfRun && has(request, tokens.workers)));
   };
   const handle = async (request: IncomingMessage, to: ServerResponse) => {
     const { pathname, searchParams } = URL.parse(request.url!, `http://${HOST}`) ?? { pathname: "", searchParams: new URLSearchParams() }; // Anyone on the network can send one that can't be read.
@@ -362,8 +366,8 @@ function serve(tokens: Tokens, desk: Desk): Server {
     const [, take, what] = /^POST \/takes\/([\da-f-]+)\/(output|heartbeat)$/.exec(route) ?? [];
     if (route === "POST /runs") await desk.handIn(request, to, searchParams);
     else if (!Number.isNaN(run)) request.method === "GET" ? desk.goOn(to, run, searchParams) : desk.drop(to, run);
-    else if (route === "GET /work") desk.giveWork(to, searchParams);
-    else if (route === "POST /leave") desk.leave(to, searchParams);
+    else if (route === "GET /work") desk.giveWork(to, searchParams, isFromHere(request));
+    else if (route === "POST /leave") desk.leave(to, searchParams, isFromHere(request));
     else if (route === "GET /state") desk.tellState(to);
     else if (route === "POST /purge") desk.purge(to, searchParams);
     else if (what === "output") await desk.takeOutput(request, to, take!, searchParams);
@@ -415,6 +419,8 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   let free: { worker: string; to: ServerResponse; done: () => void }[] = [];
   /** Why each name was refused last, so that it is said once and not each time that it tries again. */
   const refusals = new Map<string, string>();
+  /** The process of each worker that sent a line that isn't valid, by the worker's name, so that it is said once and not for each run. */
+  const badLines = new Map<string, string>();
   let closed = false;
   /** The file of the machines that are switched off, as it was last read, and the names in it. One that can't be read counts as none. */
   let offNow = ifRead(offText) ?? "";
@@ -599,7 +605,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
 
   /** Whether both are names of one worker, which may start again with another form of its name. */
   const isOneWorker = (one: string, other: string) => workerKey(one) === workerKey(other);
-  /** Whether the worker has said that it couldn't start the run. */
+  /** Whether the worker has said that it couldn't start the run, or sent a line of it that isn't valid. */
   const couldNotStart = ({ notBy }: Run, worker: string) => [...notBy.keys()].some((name) => isOneWorker(name, worker));
   /** Whether a machine that could take the run may only not be back yet: any soon after a start, and the dispatcher's own worker for a lease after it has gone, since it starts again when it has died. One that dies at each start, or hangs, isn't waited for longer. */
   const mayComeBack = (run: Run) => {
@@ -697,6 +703,21 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     tellPlaces();
   };
 
+  /** Puts the run of that take back for another worker, since its own can't do it, or ends it when no other can. `explain` tells its hive test why, when that hasn't heard it yet. */
+  const cantRun = (number: string, why: string, explain = () => {}) => {
+    const { run: id, worker } = takes.get(number)!;
+    const run = runs.get(id)!;
+    const name = shownName(worker);
+    run.notBy.set(worker, why);
+    drop(number);
+    queue.putBack(id);
+    recordBack(run, `The tests couldn't be run on ${name}: ${why}`);
+    explain();
+    giveUp();
+    if (runs.has(id)) tell(id, { back: `The tests couldn't be run on ${name}, so the run goes back in the queue.` });
+    settle();
+  };
+
   /** Takes back the run that the worker has, if any. */
   const takeBack = (worker: string, why: string) => {
     for (const [number, take] of takes) {
@@ -784,13 +805,26 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     over.delete(id);
   };
 
+  /** What an earlier dispatcher kept of the run, or null when it kept nothing. One whose log is damaged is dropped, or no dispatcher could start until someone removed it: what is kept of it goes, and `why` is for the notes on it. */
+  const keptOrDropped = (id: number, checkout: string | null): { kept: Kept | null; why?: string } => {
+    try {
+      return { kept: keptOf(id) };
+    } catch (error) {
+      if (!(error instanceof DamagedLog)) throw error;
+      forget(id);
+      const since = `since ${error.message}.`;
+      says(`${checkout === null ? "Run" : `${nameOf(checkout)}: run`} ${id} was dropped, ${since}`);
+      return { kept: null, why: `Dropped, ${since}` };
+    }
+  };
+
   // What an earlier dispatcher left.
   const isOther = queue.protocol() !== PROTOCOL;
   for (const { id, agent, checkout, areas, shard, backFrom, by } of queue.left()) {
-    const kept = keptOf(id);
+    const { kept, why = howEnded("cancelled") } = keptOrDropped(id, checkout);
     if (kept === null || checkout === null) {
       queue.end(id, "cancelled");
-      if (checkout !== null) record(nameOf(checkout), howEnded("cancelled"));
+      if (checkout !== null) record(nameOf(checkout), why);
       continue;
     }
     const run = newRun(agent, checkout, areas, shard, kept, backFrom);
@@ -819,7 +853,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   queue.setProtocol(PROTOCOL);
   for (const id of allKept()) {
     if (runs.has(id) || over.has(id)) continue;
-    const kept = keptOf(id);
+    const { kept } = keptOrDropped(id, null);
     if (kept === null || kept.ended() === null) forget(id);
     else over.set(id, newRun("", "", [], "", kept));
   }
@@ -949,9 +983,9 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       refuse(to, 204);
       settle();
     },
-    giveWork: (to, query) => {
+    giveWork: (to, query, isFromHere) => {
       const [name, id, version] = ["worker", "id", "version"].map((part) => query.get(part));
-      if (!name || !id || (name !== OWN && !isName(name))) return refuse(to, 400);
+      if (!name || !id || (name === OWN ? !isFromHere : !isName(name))) return refuse(to, 400);
       if (closed) return refuse(to, 204);
       const before = workers.get(name);
       if (name !== OWN && isOwnName(name)) {
@@ -1004,9 +1038,21 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       /** It is still the run of this worker, which sends its output in this request. */
       const isOwn = () => !closed && takes.get(number) === take && take.output === to;
       let next = Number(query.get("from"));
+      let isRefused = false;
       try {
-        for await (const { line } of linesFrom(request)) {
+        for await (const { text } of textsFrom(request)) {
+          if (isRefused) continue; // To return would close the connection, maybe before the worker has its answer.
           if (!isOwn()) return; // The worker has been told, or knows.
+          const line = workerLine(text);
+          if (line === null) {
+            isRefused = true;
+            const { id: process } = workers.get(worker)!;
+            if (badLines.get(worker) !== process) says(`${shownName(worker)}: ${BAD_LINE}.`);
+            badLines.set(worker, process);
+            cantRun(number, BAD_LINE, () => tell(id, { err: Buffer.from(`${shownName(worker)}: ${BAD_LINE}\n`).toString("base64") }));
+            refuse(to, 400);
+            continue;
+          }
           if (next++ < run.kept.printed()) continue; // It came before the connection broke.
           if ("code" in line || "failed" in line) {
             const hasPassed = "code" in line && line.code === 0;
@@ -1028,14 +1074,8 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
               settle();
             }
           } else if ("unstarted" in line) {
-            run.notBy.set(worker, line.unstarted);
-            drop(number);
             says(`${shownName(worker)}: couldn't start a run: ${line.unstarted}`);
-            queue.putBack(id);
-            recordBack(run, `The tests couldn't be run on ${shownName(worker)}: ${line.unstarted}`);
-            giveUp();
-            if (runs.has(id)) tell(id, { back: `The tests couldn't be run on ${shownName(worker)}, so the run goes back in the queue.` });
-            settle();
+            cantRun(number, line.unstarted);
           } else {
             tell(id, line);
             if (run.kept.tests().ended > 0) hasRunTests(worker); // Now, since the run may be cancelled before its end.
@@ -1057,8 +1097,9 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       take.isOver ||= query.has("over");
       to.writeHead(204, { connection: "close", "x-got": runs.get(take.run)!.kept.printed() }).end();
     },
-    leave: (to, query) => {
+    leave: (to, query, isFromHere) => {
       const name = query.get("worker") ?? "";
+      if (name === OWN && !isFromHere) return refuse(to, 400);
       if (workers.get(name)?.id === query.get("id") && !closed) {
         hear(name);
         lookPrices(); // It was up until now.

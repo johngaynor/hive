@@ -5,7 +5,6 @@
 import { readdirSync } from "node:fs";
 import path from "node:path";
 import { HiveError } from "../error.ts";
-import { routineImportProblems } from "./imports.ts";
 import { filledWith, readParameters } from "./parameters.ts";
 import { isMissing, readFile } from "./read.ts";
 import type { Reader } from "./read.ts";
@@ -350,11 +349,10 @@ export interface Routine {
   uses: number;
 }
 
-/** Reads the routine in `folder`, or throws a FactoryError that lists every problem it has. */
+/** Reads the routine in `folder`, or throws a FactoryError that lists every problem it has. As readFactory does, it refuses every `extends` and doesn't look at import files, so a routine that may import something is read with readOwnRoutine, in src/routine/routine.ts. */
 export function readRoutine(folder: string): Routine {
   const { data, problems } = readSpec(folder);
-  const imported = routineImportProblems(folder);
-  if (problems.length > 0) throw new FactoryError(folder, [...problems, ...imported]);
+  if (problems.length > 0) throw new FactoryError(folder, problems);
   const spec = data as OfsFactory;
   if (Object.hasOwn(spec, TEST_RUNS)) problems.push(`${SPEC}: ${TEST_RUNS} is gone, and the prompt of its step says how many runs of the tests to make`);
   const pulls = (spec as { [PULLS]?: unknown })[PULLS] ?? 0;
@@ -366,7 +364,6 @@ export function readRoutine(folder: string): Routine {
     problems.push(`${SPEC}: its ${USES} must be a whole number from 1 to ${MOST_USES}`);
   }
   const work = readWork(folder, spec, problems);
-  problems.push(...imported);
   if (work === null || problems.length > 0) throw new FactoryError(folder, problems);
   return { name: path.basename(folder), description: spec.description?.trim() ?? "", ...work, pulls: pulls as number, uses: uses as number };
 }
@@ -378,7 +375,7 @@ function readWork(folder: string, spec: OfsFactory, problems: string[]): Pick<Ro
     factory = readFactory(folder);
   } catch (error) {
     if (!(error instanceof FactoryError)) throw error;
-    problems.push(...error.problems.map((problem) => (problem === EXTENDS_BLUEPRINT ? `${SPEC} blueprint: it extends a shared blueprint, which a routine can't do yet` : problem)));
+    problems.push(...error.problems);
     return null;
   }
   const steps = Object.values(factory.steps);
@@ -407,7 +404,6 @@ export function gateLabels({ steps }: Factory, labels: string[]): string[] {
 
 export const SPEC = "factory.yaml";
 const EXTENDS = "it extends a shared blueprint, which hive can't read yet";
-const EXTENDS_BLUEPRINT = `${SPEC} blueprint: ${EXTENDS}`;
 /** The one harness, OFS's word for the program an agent runs in, that the engine can start. */
 const HARNESS = "claude-code";
 /** What a `reasoningLevel` can be, in the order that a refusal names them: the levels that `claude --effort` takes, but for `ultracode`, which is more than a level. */
@@ -626,7 +622,7 @@ export function notYet(spec: unknown, workers: { name: string; settings: unknown
   if (has(factory, "extends")) problems.push(`${SPEC}: it extends shared settings, which hive can't read yet`);
   if (has(factory, "agentDefaults")) problems.push(`${SPEC}: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults`);
   const blueprint = mapping(factory?.blueprint);
-  if (!follows && has(blueprint, "extends")) problems.push(EXTENDS_BLUEPRINT);
+  if (!follows && has(blueprint, "extends")) problems.push(`${SPEC} blueprint: ${EXTENDS}`);
   for (const [stageName, stage] of Object.entries(mapping(blueprint?.stages) ?? {})) {
     if (has(mapping(stage), "extends")) problems.push(`${SPEC} ${stageName}: ${EXTENDS}`);
   }
