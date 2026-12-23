@@ -620,7 +620,7 @@ const GATES: [what: string, overrides: object, gates: Gates, shared?: (factory: 
       swap(factory, "factory.yaml", "prompt: { file: stages/build.md }", `prompt: { file: stages/build.md }\n      gates: { sign-off: { prompt: ${SIGN_OFF.prompt}, outputs: "${SIGN_OFF.outputs}", x-hive: *ours } }`);
     },
   ],
-  ["a new gate with a when beside the one there is",{ plan: { "sign-off": { ...SIGN_OFF, when: "It is large." } } }, { plan: { "approve-plan": APPROVE, "sign-off": { ...SIGN_OFF, when: "It is large." } } }],
+  ["a new gate with a when beside the one there is", { plan: { "sign-off": { ...SIGN_OFF, when: "It is large." } } }, { plan: { "approve-plan": APPROVE, "sign-off": { ...SIGN_OFF, when: "It is large." } } }],
   ["a new gate with an empty when for a stage with none", { review: { "sign-off": { ...SIGN_OFF, when: "" } } }, { plan: { "approve-plan": APPROVE }, review: { "sign-off": SIGN_OFF } }],
 ];
 for (const [what, gateOverrides, gates, shared] of GATES) {
