@@ -10,7 +10,6 @@ import type { IncomingMessage } from "node:http";
 import { connect } from "node:net";
 import path from "node:path";
 import type { TestContext } from "node:test";
-import { setTimeout } from "node:timers/promises";
 import { HOST, LONGEST_LINE, MOST_WAITING, PROTOCOL, ask } from "../../src/runner/reach.ts";
 import { standsHere } from "../../src/runner/stands.ts";
 import { HERE, NAMED, dispatcherIn, didFor, finish, hasBegun, keepBusy, ownHome, portOf, runsOn, startDispatcher, startNamed, startTest, test, tokenOf, until } from "../dispatching.ts";
@@ -137,22 +136,33 @@ test("a line that isn't valid doesn't stop the dispatcher when it was still hold
   t.after(() => void b.process.kill("SIGCONT"));
   const err = (size: number) => `${JSON.stringify({ err: Buffer.alloc((size / 4) * 3, "x").toString("base64") })}\n`;
   const { request, isSent, status } = mini.opens(take);
-  /** Sends that much more output, and says whether the dispatcher has read it within so many milliseconds. */
-  const isRead = async (text: string, within: number) => {
-    const size = () => statSync(path.join(home, ".hive/dispatcher/runs/1/log")).size;
+  const size = () => statSync(path.join(home, ".hive/dispatcher/runs/1/log")).size;
+  /** Sends that much more output, and waits until the dispatcher has read it. */
+  const reads = async (text: string) => {
     const all = size() + text.length;
     request.write(text);
-    for (const end = Date.now() + within; size() < all; await setTimeout(20)) if (Date.now() > end) return false;
+    await until("the dispatcher has read more output", () => size() >= all);
+  };
+  /** Sends a small line, and says whether the dispatcher holds back, and so leaves it unread though it answers what is asked after it. How long that takes says nothing, since the machine may stall. */
+  const holdsBack = async () => {
+    const before = size();
+    request.write(err(1024));
+    for (let answers = 0; answers < 5; answers++) {
+      assert.ok(await standsHere(), "the dispatcher has ended");
+      if (size() > before) return false;
+    }
     return true;
   };
   const large = err(LONGEST_LINE / 2);
-  assert.ok(await isRead(large.repeat(Math.floor(MOST_WAITING / large.length)), 30_000), "it reads as much as can wait");
-  // Some of it was sent to b, so it takes more until the dispatcher holds back. It then reads no small line either, which leaves room for the end of the request to arrive.
-  do assert.ok(await isRead(large, 30_000), "it reads the line that is one too many");
-  while (await isRead(err(1024), 1000));
+  await reads(large.repeat(Math.floor(MOST_WAITING / large.length)));
+  // Some of it was sent to b, so it takes more until the dispatcher holds back. Only a small line is unread then, which leaves room for the end of the request to arrive.
+  do await reads(large);
+  while (!(await holdsBack()));
+  const held = size();
   request.end("not json\n");
   await isSent;
   await standsHere(); // It has read the end of the request before it answers this, which was sent later.
+  assert.equal(size(), held, "the dispatcher read on before b did, so it wasn't holding back"); // The log would have the small line, and why the run went back.
   b.process.kill("SIGCONT");
   assert.equal(await status, 400, `it got ${await status}, and the dispatcher said: ${said()}`);
   assert.equal(await b.ended, 1);
