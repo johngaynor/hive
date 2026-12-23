@@ -19,13 +19,13 @@ import { standsHere } from "./stands.ts";
 
 const MINUTE = 60_000;
 
-/** The levels: how many machines are rented at most, how many of them are spare while the rented ones are in use, and how long one has no run before it is given back, in milliseconds. One that `holds` has all of its machines rented whether runs wait or not, and is only ever set for a while. docs/rented-machines.md has them too. */
+/** The levels: how many machines are rented at most, how many of them are spare while the rented ones are in use, how long one has no run before it is given back, and how long a run that a busy machine could take has to wait before one is rented for it, both in milliseconds. One that `holds` has all of its machines rented whether runs wait or not, and is only ever set for a while. docs/rented-machines.md has them too. */
 export const LEVELS = {
-  low: { most: 5, spares: 0, idle: 3 * MINUTE, holds: false },
-  moderate: { most: 8, spares: 0, idle: 10 * MINUTE, holds: false },
-  aggressive: { most: 32, spares: 1, idle: 10 * MINUTE, holds: false },
-  max: { most: 32, spares: 0, idle: Infinity, holds: true },
-  off: { most: 0, spares: 0, idle: 0, holds: false },
+  low: { most: 5, spares: 0, idle: 3 * MINUTE, wait: 10 * MINUTE, holds: false },
+  moderate: { most: 8, spares: 0, idle: 10 * MINUTE, wait: 0, holds: false },
+  aggressive: { most: 32, spares: 1, idle: 10 * MINUTE, wait: 0, holds: false },
+  max: { most: 32, spares: 0, idle: Infinity, wait: 0, holds: true },
+  off: { most: 0, spares: 0, idle: 0, wait: 0, holds: false },
 };
 
 export type Level = keyof typeof LEVELS;
@@ -141,12 +141,13 @@ export const levelText = async (): Promise<string> => (await levelSaid()).text;
 /** What the level does that holds at that moment, with until when it holds and which one does then, if it was set for a while. */
 function described(levels: Levels, at: number): string {
   const { level, ends } = holdsAt(levels, at);
-  const { most, spares, idle, holds } = LEVELS[level];
+  const { most, spares, idle, wait, holds } = LEVELS[level];
   const start = `The level is ${level}${ends === null ? "" : ` until ${momentOf(ends)}, and then ${levelAt(levels, ends)}`}`;
   if (level === "off") return `${start}: the dispatcher rents no machines, and gives each one that is rented back once it has no run and no run waits for it.`;
   if (holds) return `${start}: the dispatcher rents ${most} machines at once, on spot only, and gives none back for being idle.`;
   const [beside, stays] = spares === 0 ? ["", ""] : [` and ${spares} spare`, " The spare stays while a run waits or a rented machine has one."];
-  return `${start}: the dispatcher rents a machine for each run that waits${beside}, ${most} at most, and gives each back after ${idle / MINUTE} minutes with no run.${stays}`;
+  const [waits, atOnce] = wait === 0 ? ["waits", ""] : [`has waited ${wait / MINUTE} minutes`, " A run that no busy machine could take doesn't wait."];
+  return `${start}: the dispatcher rents a machine for each run that ${waits}${beside}, ${most} at most, and gives each back after ${idle / MINUTE} minutes with no run.${stays}${atOnce}`;
 }
 
 /** What the dispatcher says of how it rents, and what the user is to know when none goes by the level. */
