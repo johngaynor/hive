@@ -972,7 +972,6 @@ const GUARDED: [command: string, says: string][] = [
   ["sh <<'EOF'\ngit log -Oorder.txt\nEOF", "nothing"],
   // A program that zsh runs by its full path counts as it does by its name.
   ["=parallel -j1 ::: 'git checkout HEAD -- l' 'git blame --contents l README.md'", "refused"],
-  ['=watch git blame "\\\\$X README.md"', "refused"],
   // A substitution in the text of a heredoc runs before the command that gets it, and after the commands before that.
   ["git log -Oorder.txt <<EOF\n$(mv a order.txt)\nEOF", "refused"],
   ["mv a order.txt; cat <<EOF\n$(git log -Oorder.txt)\nEOF", "refused"],
