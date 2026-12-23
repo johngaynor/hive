@@ -22,9 +22,11 @@ export const SPIKE = LEVELS.max.most;
 /** How long after it was asked for a spike may still be taken, in milliseconds. docs/rented-machines.md names it too. */
 const LASTS = 2 * MINUTE;
 
-/** Asks the dispatcher for a spike, and gives back what to say of it. It throws a HiveError, having asked for nothing, when no dispatcher runs or it can't answer, when the level is one at which a spike is of no use or can't be read, and when the file can't be saved. */
+/** Asks the dispatcher for a spike, and gives back what to say of it. It throws a HiveError, having asked for nothing, when no dispatcher runs, it is of an older hive or it can't answer, when the level is one at which a spike is of no use or can't be read, and when the file can't be saved. */
 export async function askForSpike(): Promise<string> {
-  if ((await standsHere()) === null) throw new HiveError("No dispatcher is running, so nothing was rented. Start it, then spike again.");
+  const stands = await standsHere();
+  if (stands === null) throw new HiveError("No dispatcher is running, so nothing was rented. Start it, then spike again.");
+  if (stands.renting === undefined) throw new HiveError("The dispatcher is of an older hive, so it can't rent a spike, and nothing was rented. Stop it, then start it again.");
   const level = levelNow();
   if (level === "off") throw new HiveError("The level is off, which gives each machine back as soon as it has no run, so a spike would rent for nothing. Set another level with hive rent level, then spike again.");
   const { holds, most, idle } = LEVELS[level];

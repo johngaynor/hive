@@ -437,6 +437,7 @@ It says `Asked the dispatcher to rent up to 32 machines. The level stays low, wh
 - **It rents as `max` does:** on spot only, from `hive-rent-arm64`, then from `hive-rent-x86_64`, and never from the template on demand. It launches up to 8 machines at the same time, and runs are given out meanwhile.
 - **It begins at the dispatcher's next look,** which is up to 15 seconds later, or once the launches of the look that goes on are over. While another hive rents, such as `hive rent up`, it waits for a later look.
 - **It is one shot.** A machine that AWS refuses isn't tried again for that spike. The level doesn't wait 5 minutes after that, as it does after a launch of its own, and goes on renting for the runs that wait at the next look. A dispatcher that starts again rents no more for a spike that was taken before.
+- **Why AWS refused a machine of a spike** is in what the dispatcher prints, once for each reason, and in [`scaler.jsonl`](#see-what-the-dispatcher-rented-and-gave-back-and-why), for each machine. `hive rent level` doesn't say it, since it has only what keeps the level from renting.
 - **When you set the level to `off` while the machines are being launched,** no more are.
 
 **The level gives the machines back by [its own rules](#let-hive-rent-by-itself),** as any other rented machine. At `low`, `moderate` and `aggressive`, each goes once it has been connected with no run for 3 minutes, and none goes while a run waits that it could take. None is given back for being over the level's most, and the level itself rents no more until fewer than that are rented. After a change of the level, each goes by the new one.
@@ -446,7 +447,8 @@ It says `Asked the dispatcher to rent up to 32 machines. The level stays low, wh
 - With no dispatcher running: `No dispatcher is running, so nothing was rented. Start it, then spike again.`
 - At `off`: `The level is off, which gives each machine back as soon as it has no run, so a spike would rent for nothing. Set another level with hive rent level, then spike again.`
 - At `max`: `The level is max, which holds 32 machines already.`
-- When the dispatcher can't answer, or the file with the level can't be read or has no level in it. It then says why.
+- With a dispatcher of an older hive that rents nothing by itself: `The dispatcher is of an older hive, so it can't rent a spike, and nothing was rented. Stop it, then start it again.`
+- When the dispatcher can't answer, when the file with the level can't be read or has no level in it, or when the spike can't be saved. It then says why.
 - With any argument after `spike`, for which it prints the usage.
 
 **The dispatcher drops a spike that it can't take in time:**
