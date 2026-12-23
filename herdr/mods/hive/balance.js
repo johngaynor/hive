@@ -12,13 +12,18 @@
 // isn't. Over the chart is how many machines are rented, by the newest line, and were
 // on average, and for how long runs waited. Pointing at a bar says its figures.
 //
+// At the right of the chart is the Scaler column, with the level at which hive rents
+// machines marked, and how many it rents at most or until when it holds. It takes no
+// click.
+//
 // balance.ts reads that from the lines that the dispatcher keeps, a line a minute,
-// and balance-chart.js works it out. The tile reads once a minute, only while
+// and from its file of the level, and balance-chart.js works out the chart. The tile reads once a minute, only while
 // hive-v3 is on. Its frame is that of the other tiles, from tile.js.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec } from "herdr";
 import { balanceChart } from "./balance-chart.js";
+import { timeOf } from "./chart.js";
 import { isV3 } from "./layout.js";
 
 const MINUTE = 60_000;
@@ -36,6 +41,11 @@ const TEXT = 14;
 /** The colours of your own machines with a run and of the idle rented ones, which the theme has no key for. */
 const OWN_BUSY = "#5a5342";
 const RENTED_IDLE = "#ffd787";
+/** The width of the Scaler column, and the gap between the chart and it. */
+const SCALER = 82;
+const SCALER_GAP = 12;
+/** The levels that the Scaler column has a choice for, each with its word. Max has none, since it needs a time. */
+const CHOICES = [["off", "Off"], ["low", "Low"], ["moderate", "Moderate"], ["aggressive", "Aggressive"]];
 
 /** What balance.ts says, or `{ problem }` when it couldn't be run. Old figures would pass for those now. */
 async function take() {
@@ -89,11 +99,13 @@ export class BalanceTile {
 const SAMPLED = 1000 * MINUTE;
 /** The chart at SAMPLED with a line for each 5 minutes in which `isKept`, counted back from now: machines that come and go, idle at times, with rented ones among them, and too few at others. */
 const chartWhere = (isKept) => balanceChart(Array.from({ length: 96 }, (_, i) => i).filter(isKept).map((i) => ({ time: new Date(SAMPLED - i * 5 * MINUTE).toISOString(), own: 3, rented: i % 7, running: i % 5, waiting: i % 11 })), SAMPLED);
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, a full chart, one with gaps, no line at all, and lines that can't be read. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, a full chart with a level that has no end, one with gaps and a level for a while, two with few bars, while Max holds and with no level that can be read, no line at all, and lines that can't be read. */
 const SAMPLES = [
   undefined,
-  chartWhere(() => true),
-  chartWhere((i) => i < 20 || i === 35 || i > 50),
+  { ...chartWhere(() => true), level: { level: "moderate", most: 8, ends: null } },
+  { ...chartWhere((i) => i < 20 || i === 35 || i > 50), level: { level: "low", most: 5, ends: SAMPLED + 60 * MINUTE } },
+  { ...chartWhere((i) => i < 5), level: { level: "max", most: 32, ends: SAMPLED + 120 * MINUTE } },
+  { ...chartWhere((i) => i < 5), level: null },
   null,
   { problem: "EACCES: permission denied, open '/Users/you/.hive/dispatcher/load.jsonl'" },
 ];
@@ -108,7 +120,8 @@ function tile(t, id, data) {
   if (data === undefined) return box.child("Looking…");
   if (data === null) return box.child(NONE_RAN);
   if (data.problem !== undefined) return box.child(div().text_color(t.ansi1).child(`Couldn't read the last 8 hours: ${data.problem}`));
-  return box.child(head(t, data)).child(plot(t, id, data));
+  return box.child(head(t, data))
+    .child(h_flex().id(`${id}-body`).flex_none().w_full().gap(SCALER_GAP).items_start().child(plot(t, id, data)).child(scaler(t, `${id}-scaler`, data.level)));
 }
 
 /** The two figures over the chart, each with its words under it. */
@@ -127,7 +140,7 @@ function plot(t, id, { bars, marks, times }) {
   const at = (i) => `${(100 * i) / (marks.length - 1)}%`;
   /** One half of the chart, with a part of each bar for each key and its colour, in the order from the middle. */
   const half = (name, top, parts) => div().id(`${id}-${name}`).absolute().left(0).top(top).w_full().h("50%").flex().children(bars.map((bar) => column(bar, name === "up", parts)));
-  return h_flex().id(`${id}-chart`).flex_none().w_full().pt(GAP).gap(MARKS_GAP).items_start().font_family(MONO).text_size(11).text_color(t.dim)
+  return h_flex().id(`${id}-chart`).flex_1().min_w(0).pt(GAP).gap(MARKS_GAP).items_start().font_family(MONO).text_size(11).text_color(t.dim)
     .child(div().id(`${id}-marks`).relative().flex_none().w(MARKS).h(PLOT)
       .children(marks.map((mark, i) => h_flex().absolute().right(0).top(at(i)).mt(-TEXT / 2).h(TEXT).items_center().child(mark))))
     .child(v_flex().flex_1().min_w(0).gap(4)
@@ -145,6 +158,25 @@ function plot(t, id, { bars, marks, times }) {
         const placed = i === 0 ? box.left(0) : i === times.length - 1 ? box.right(0) : box.left(`${(i - 0.5) * apart}%`).w(`${apart}%`).justify_center();
         return placed.child(time);
       }))));
+}
+
+/** The Scaler column: the choices, with the one for the level that holds marked, over what that level does. `holds` is that level as balance.ts has it, or null when it can't be read. The choices take no click, so nothing about them looks as if they did. */
+function scaler(t, id, holds) {
+  const choice = ([level, word]) => h_flex().id(`${id}-${level}`).h(21).px(8).items_center().rounded(4).text_size(11)
+    .when(level === holds?.level, (el) => el.bg(t.foreground).text_color(t.background).font_semibold())
+    .when(level !== holds?.level, (el) => el.text_color(t.muted))
+    .child(word);
+  return v_flex().id(id).flex_none().w(SCALER).gap(4)
+    .child(div().text_size(11).text_color(t.muted).child("Scaler"))
+    .child(v_flex().w_full().p(2).gap(1).rounded(6).border_1().border_color(t.input).children(CHOICES.map(choice)))
+    .child(div().id(`${id}-caption`).text_size(10).text_color(t.dim).child(captionOf(holds)));
+}
+
+/** What is under the choices. Max is named there, since it has no choice that could be marked, and it always has an end. */
+function captionOf(holds) {
+  if (holds === null) return "No level set";
+  if (holds.ends === null) return `up to ${holds.most} rented`;
+  return `${holds.level === "max" ? "Max until" : "until"} ${timeOf(holds.ends)}`;
 }
 
 /**

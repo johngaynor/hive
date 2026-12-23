@@ -1,6 +1,6 @@
 // Starts hive: none
-// The Test balance tile of hive-v3: what balance.ts prints of the lines that the
-// dispatcher keeps, what the tile draws of that, and when it reads.
+// The Test balance tile of hive-v3: what balance.ts prints of the lines and the rent
+// level that the dispatcher keeps, what the tile draws of that, and when it reads.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -10,6 +10,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { isDeepStrictEqual, promisify } from "node:util";
 import { balanceChart } from "../../herdr/mods/hive/balance-chart.js";
+import { LEVELS } from "../../src/runner/level.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
 import { setEnv } from "../fake-claude.ts";
 import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
@@ -32,7 +33,8 @@ test("balance.ts prints the chart of the lines that are kept, without a damaged 
   const before = Date.now();
   const lines = [[300, 1, 0, 1, 0], [20, 4, 6, 7, 2], [1, 2, 1, 3, 9]].map(([ago, own, rented, running, waiting]) => ({ time: new Date(before - ago! * 60_000).toISOString(), own: own!, rented: rented!, running: running!, waiting: waiting! }));
   const chart = await printed(t, (file) => writeFileSync(file, `${lines.map((line) => JSON.stringify(line)).join("\n")}\n{"time":"20`));
-  const charts = [before, Date.now()].map((now) => balanceChart(lines, now)); // Another 5 minutes may have begun meanwhile.
+  const level = { level: "off", most: 0, ends: null }; // As for a hive that never had one set.
+  const charts = [before, Date.now()].map((now) => ({ ...balanceChart(lines, now), level })); // Another 5 minutes may have begun meanwhile.
   assert.ok(charts.some((one) => isDeepStrictEqual(one, chart)), JSON.stringify(chart));
   assert.equal(chart.waited, 11);
 });
@@ -60,8 +62,11 @@ const CHART = {
   rented: 1,
   mean: "0.6",
   waited: 135,
+  level: { level: "moderate", most: 8, ends: null as number | null },
 };
 const HEAD = ["1", "/ 0.6", "rented · 8 h avg", "135 min", "runs spent waiting"];
+/** The Scaler column's texts while CHART's level holds, each with its colour. */
+const SCALER: [text: string, color: string][] = [["Scaler", "muted"], ["Off", "muted"], ["Low", "muted"], ["Moderate", "background"], ["Aggressive", "muted"], ["up to 8 rented", "dim"]];
 
 /** The tile as the layout hive-v3 has it, in a world of its own. */
 async function tile() {
@@ -81,7 +86,7 @@ async function tile() {
 
 /** Each row is how balance.ts ended, and all that the tile says then, with the colour of each. */
 const DRAWN: [what: string, said: object, texts: [text: string, color: string][]][] = [
-  ["there is a chart", says(CHART), [...HEAD.map((text, i): [string, string] => [text, ["foreground", "dim", "muted", "blocked", "muted"][i]!]), ...[...CHART.marks, ...CHART.times].map((text): [string, string] => [text, "dim"])]],
+  ["there is a chart", says(CHART), [...HEAD.map((text, i): [string, string] => [text, ["foreground", "dim", "muted", "blocked", "muted"][i]!]), ...[...CHART.marks, ...CHART.times].map((text): [string, string] => [text, "dim"]), ...SCALER]],
   ["no dispatcher ran", says(null), [["No dispatcher ran in the last 8 hours.", "muted"]]],
   ["the file can't be read", says({ problem: "EACCES: permission denied" }), [["Couldn't read the last 8 hours: EACCES: permission denied", "ansi1"]]],
   ["balance.ts fails", { code: 1, stdout: "", stderr: "file:///load.ts:1\n\nError: it broke\n    at readLoads" }, [["Couldn't read the last 8 hours: it broke", "ansi1"]]],
@@ -103,6 +108,70 @@ for (const [what, said, texts] of DRAWN) {
 
 /** What those are of the element, or null for one that it wasn't given, since any name that isn't there reads as a method of the kit's. */
 const its = (el: any, ...names: string[]) => names.map((name) => (name in el ? el[name] : null));
+
+/** The Scaler column that the tile draws: the word over the frame, the choices in their order, those of them that are marked, and the caption. */
+function scaler(ids: Map<string, any>) {
+  const textOf = (el: any) => drawn(el).texts.map(({ text }) => text).join(" ");
+  const [word, frame, caption] = ids.get("balance-scaler").kids;
+  const isMarked = (choice: any) => isDeepStrictEqual(its(choice, "fill", "color", "bold"), ["foreground", "background", true]);
+  return { word: textOf(word), choices: frame.kids.map(textOf), marked: frame.kids.filter(isMarked).map(textOf), caption: textOf(caption) };
+}
+const CHOICES = ["Off", "Low", "Moderate", "Aggressive"];
+
+/** Each row is a level that the test gives, and the choice that is marked for it. */
+const MARKED: [level: string, ends: number | null, marked: string][] = [["off", null, "Off"], ["low", null, "Low"], ["moderate", null, "Moderate"], ["aggressive", null, "Aggressive"], ["low", new Date(2026, 11, 22, 16, 2).getTime(), "Low"]];
+for (const [level, ends, marked] of MARKED) {
+  test(`the Test balance tile marks ${marked} in the Scaler column beside the chart, and no choice takes a click, while ${level} holds ${ends === null ? "with no end" : "for a while"}`, async () => {
+    const { see, answer } = await tile();
+    await answer(says({ ...CHART, level: { level, most: 7, ends } }));
+    const { ids } = see();
+    assert.deepEqual(scaler(ids), { word: "Scaler", choices: CHOICES, marked: [marked], caption: ends === null ? "up to 7 rented" : "until 16:02" });
+
+    const column = ids.get("balance-scaler");
+    const row = ids.get("balance-body");
+    assert.deepEqual(row.kids.map((kid: any) => kid.elementId), ["balance-chart", "balance-scaler"]);
+    assert.deepEqual([...its(row, "apart"), ...its(column, "wide", "fixed", "apart")], [12, 82, true, 4]);
+    assert.deepEqual(its(ids.get("balance-chart"), "leastWide", "fixed"), [0, null], "the chart takes the room that is left");
+    const [word, frame, caption] = column.kids;
+    assert.deepEqual([...its(word, "textSize"), ...its(frame, "edge", "corner", "apart"), ...its(caption, "textSize")], [11, "input", 6, 1, 10]);
+    for (const choice of frame.kids) {
+      assert.deepEqual(its(choice, "high", "corner", "textSize"), [21, 4, 11]);
+      assert.deepEqual(its(choice, "click", "press", "pointer", "hovered"), [null, null, null, null]);
+    }
+  });
+}
+
+/** A moment 2 hours from now, and one an hour ago, as the file has them. */
+const [LATER, OVER] = [2, -1].map((hours) => new Date(Date.now() + hours * 60 * 60_000)) as [Date, Date];
+const UNTIL = `until ${[LATER.getHours(), LATER.getMinutes()].map((part) => String(part).padStart(2, "0")).join(":")}`;
+const forever = (level: keyof typeof LEVELS) => ({ level, most: LEVELS[level].most, ends: null });
+/** Each row is the text of the dispatcher's file rent-level, or null for none, or a folder in its place, what balance.ts prints of it, and the choice that the tile then marks, with its caption. */
+const FILES: [what: string, text: string | null | "a folder", level: object | null, marked: string[], caption: string][] = [
+  ["there is no file", null, forever("off"), ["Off"], `up to ${LEVELS.off.most} rented`],
+  ...(["off", "low", "moderate", "aggressive"] as const).map((level, i): [string, string, object, string[], string] => [`${level} has no end`, `${level}\n`, forever(level), [CHOICES[i]!], `up to ${LEVELS[level].most} rented`]),
+  ["low holds for a while", `low ${LATER.toISOString()}\nmoderate\n`, { level: "low", most: LEVELS.low.most, ends: LATER.getTime() }, ["Low"], UNTIL],
+  ["the time of low is over", `low ${OVER.toISOString()}\nmoderate\n`, forever("moderate"), ["Moderate"], `up to ${LEVELS.moderate.most} rented`],
+  ["max holds", `max ${LATER.toISOString()}\nlow\n`, { level: "max", most: LEVELS.max.most, ends: LATER.getTime() }, [], `Max ${UNTIL}`],
+  ["the file has no level that hive knows", "fast\n", null, [], "No level set"],
+  ["the file can't be read", "a folder", null, [], "No level set"],
+];
+for (const [what, text, level, marked, caption] of FILES) {
+  test(`balance.ts prints the level with the chart, and the tile says "${caption.replace(UNTIL, "until <HH:MM>")}", when ${what}`, async (t) => {
+    const said = await printed(t, (file) => {
+      writeFileSync(file, `${JSON.stringify({ time: new Date().toISOString(), own: 2, rented: 1, running: 3, waiting: 0 })}\n`);
+      if (text === "a folder") mkdirSync(dispatcherFile("rent-level"));
+      else if (text !== null) writeFileSync(dispatcherFile("rent-level"), text);
+    });
+    assert.deepEqual(said.level, level);
+    assert.equal(said.bars.length, 96, "the chart is there");
+
+    const { see, answer } = await tile();
+    await answer(says(said));
+    const { ids } = see();
+    assert.deepEqual(scaler(ids), { word: "Scaler", choices: CHOICES, marked, caption });
+    assert.equal(ids.get("balance-places").kids.length, 96, "the chart is drawn");
+  });
+}
 
 test("the Test balance tile has each time where its bar starts, and the design's room between the figures and the chart", async () => {
   const { see, answer } = await tile();
