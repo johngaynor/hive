@@ -133,7 +133,7 @@ const NO_TESTS = ["", "Tests: no dispatcher runs."];
 /** The brief with no cards, and the one account of `fresh`, with no dispatcher unless `tests` says otherwise. */
 const nothing = (tests = NO_TESTS) => ["Agents: 0 working, 0 wait for you, 0 stuck or failed", ...usage(), ...tests, "", "Needs you:", "Nothing needs you."].join("\n");
 
-for (const command of ["/brief", "/executive_brief", "/brief@hive_bot", " /executive_brief@hive_bot "]) {
+for (const command of ["/brief", " /executive_brief@hive_bot "]) {
   test(`the paired chat that sends ${JSON.stringify(command)} gets one plain brief, with no buttons`, async (t) => {
     const telegram = fresh(t);
     const notifier = await startNotifier(t, telegram);

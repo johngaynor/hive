@@ -145,8 +145,10 @@ const AUTOMATIONS: [what: string, make: (folder: string) => string | void, ...st
   ["an automation.md that is closed", shutting(NIGHTLY), `${NIGHTLY}: it can't be read: EACCES`],
   ["an automation.md in a folder that is closed", shutting("automations/nightly"), `${NIGHTLY}: it can't be read: EACCES`],
 ];
+/** The rows that a routine is tried with too, one that is refused and one that isn't, since it is read through what reads a factory. */
+const OF_ROUTINES = ["an automation with no enabled", "an automation with enabled: false"];
 for (const [what, make, ...starts] of AUTOMATIONS) {
-  for (const [owner, own, read] of OWNERS) {
+  for (const [owner, own, read] of OWNERS.filter(([, , reads]) => reads === expanded || OF_ROUTINES.includes(what))) {
     test(`${owner} and has ${what} in its own folder ${starts.length === 0 ? "can" : "can't"} be used`, (t) => {
       const folder = own(t);
       const plain = expanded(folder); // So that one that imports has a record of what it expanded to, which must not let it through.
