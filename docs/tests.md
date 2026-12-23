@@ -386,6 +386,7 @@ Until you do, it listens on `127.0.0.1` alone, so no other machine can reach it,
 
 - **Start each worker with that address,** as in `hive worker 100.101.102.103`. A name such as `mac.local` may lead to another address of the computer, which refuses it.
 - **Nothing changes on the computer itself.** The dispatcher also listens on `127.0.0.1`, which no other machine can reach, for `hive test`, its own worker, the watch and the Herdr panel there.
+- **The dispatcher warns of a network that may not encrypt.** It does so at each start when the address is neither the computer's own loopback, such as `127.0.0.1` or `::1`, nor one of Tailscale's, which are those in `100.64.0.0/10` and `fd7a:115c:a1e0::/48`. The warning says that the workers' token and your code cross that network unencrypted unless something else encrypts it, and advises the computer's Tailscale address. The dispatcher then runs all the same. hive goes by the address alone, so it can't tell another VPN from a network that doesn't encrypt, and warns of both. When your VPN encrypts what crosses it, you can leave the address as it is.
 - **The dispatcher doesn't start without the address.** When the computer doesn't have it just then, such as while Tailscale is off, or when the file has something that isn't an IP address, such as a name, it says so and ends. It never listens on every network instead.
 
 Remove the file, or empty it, and start the dispatcher again, to have it listen on `127.0.0.1` alone, where no other machine reaches it.

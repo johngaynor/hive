@@ -17,7 +17,7 @@ import { AlreadyRuns, dispatch, portIn } from "../runner/dispatcher.ts";
 import { switchMachine } from "../runner/off.ts";
 import { pricesNow, setPrice } from "../runner/prices.ts";
 import { purgeRuns } from "../runner/purge.ts";
-import { HOST, addressFile, addressIn, dispatcherOf, isName, notifierOf, tokenHere } from "../runner/reach.ts";
+import { HOST, addressFile, addressIn, dispatcherOf, isName, mayNotEncrypt, notifierOf, tokenHere } from "../runner/reach.ts";
 import { setTier } from "../runner/tiers.ts";
 import { keepAwake, sandboxNote, work } from "../runner/worker.ts";
 import { SpacesUnread, allReposOfSpace } from "../space/space.ts";
@@ -58,6 +58,7 @@ export async function dispatcher(): Promise<void> {
       port,
       {
         listening: (own, address) => {
+          if (address !== null && mayNotEncrypt(address)) say(unencrypted(address));
           say(`Running what hive test hands in, one run at a time here${othersAt(own, address)} Stop it with Ctrl-C, which stops its tests here too. Each hive test then waits until it runs again.${sandboxNote()}`);
           if (port === 0) process.env.HIVE_DISPATCHER_PORT = String(own); // Or the workers would lose it when it starts again.
         },
@@ -137,6 +138,11 @@ function othersAt(port: number, address: string | null): string {
   if (address === null) return `. It listens on ${HOST} alone, so no other computer can reach it. For other computers to take runs too, put an IP address of this one, such as its Tailscale address, in ${addressFile()}, and start the dispatcher again.`;
   const and = ", and as many on each computer that runs hive worker";
   return `${and} ${isIPv6(address) ? `[${address}]` : address}:${port}. It listens on that address alone, and on ${HOST} for this computer.`;
+}
+
+/** The warning that others may read what crosses the network of `address`, on which the dispatcher listens. */
+function unencrypted(address: string): string {
+  return `Warning: the workers' token and your code cross the network of ${address} unencrypted, unless something else encrypts it, such as a VPN. Others on that network may read them. Put this computer's Tailscale address in ${addressFile()} instead, and start the dispatcher again.`;
 }
 
 /** Takes runs from the dispatcher at `address` until it is stopped, and then until its tests have stopped. Once it has updated its hive, it starts again with that. */
