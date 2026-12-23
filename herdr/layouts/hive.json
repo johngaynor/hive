@@ -498,17 +498,6 @@
                           "part": "pixel"
                         }
                       }
-                    },
-                    {
-                      "id": "factories",
-                      "type": "block",
-                      "background": "background",
-                      "content": {
-                        "mod": "hive",
-                        "props": {
-                          "part": "factories"
-                        }
-                      }
                     }
                   ]
                 }
