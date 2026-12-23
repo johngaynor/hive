@@ -24,8 +24,8 @@ const DAY = 24 * 60 * MINUTE;
 /** The levels: how many machines are rented at most, how many of them are spare while the rented ones are in use, how long one has no run before it is given back, and how long a run that a busy machine could take has to wait before one is rented for it, both in milliseconds. From `burst` runs that wait at once, none of them has to. One that `holds` has all of its machines rented whether runs wait or not, and is only ever set for a while. docs/rented-machines.md has them too. */
 export const LEVELS = {
   low: { most: 5, spares: 0, idle: 3 * MINUTE, wait: 10 * MINUTE, burst: Infinity, holds: false },
-  moderate: { most: 8, spares: 0, idle: 10 * MINUTE, wait: 5 * MINUTE, burst: 5, holds: false },
-  aggressive: { most: 32, spares: 1, idle: 10 * MINUTE, wait: 0, burst: Infinity, holds: false },
+  moderate: { most: 8, spares: 0, idle: 3 * MINUTE, wait: 5 * MINUTE, burst: 5, holds: false },
+  aggressive: { most: 32, spares: 1, idle: 3 * MINUTE, wait: 0, burst: Infinity, holds: false },
   max: { most: 32, spares: 0, idle: Infinity, wait: 0, burst: Infinity, holds: true },
   off: { most: 0, spares: 0, idle: 0, wait: 0, burst: Infinity, holds: false },
 };

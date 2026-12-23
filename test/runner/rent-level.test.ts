@@ -29,8 +29,8 @@ import type { HandedIn, Working } from "./rent-level-shared.ts";
 /** Each row is a level, or null when none was set, how many runs wait, how many machines are rented for them, how long each has no run before it is given back, and how long the runs wait before the machines are rented. */
 const AT_LEVELS: [level: string | null, waiting: number, rents: number, idle: number, wait: number][] = [
   ["low", 7, 5, 3 * MINUTE, 10 * MINUTE],
-  ["moderate", 10, 8, 10 * MINUTE, LOOK],
-  ["aggressive", 32, 32, 10 * MINUTE, LOOK], // The cap counts the spare too.
+  ["moderate", 10, 8, 3 * MINUTE, LOOK],
+  ["aggressive", 32, 32, 3 * MINUTE, LOOK], // The cap counts the spare too.
   ["off", 7, 0, 0, LOOK],
   [null, 7, 0, 0, LOOK],
 ];
@@ -138,9 +138,9 @@ const DECIDES: [what: string, run: RunFact, machine: Machine | null, worker: Wor
   ["rents one machine beside a free one that the run may not go to, which is the spare then", run(NOT_THERE), machine(60), worker("free", 60), false, { rent: 1 }, "aggressive"],
   ["keeps a machine that is still to ask for a run as the spare too", run(NOT_THERE), machine(60), worker("starting", 60), false, { rent: 1 }, "aggressive"],
   ["rents a spare beside a machine that has the one run", run({ isTaken: true }), machine(60), worker("busy", 1), false, { rent: 1 }, "aggressive"],
-  ["rents a run's machine and a spare beside a machine that is switched off or held, and gives that one back once it is idle", run(), machine(60), worker("unable", 10), false, { rent: 2, idle: ["rent-1"] }, "aggressive"],
+  ["rents a run's machine and a spare beside a machine that is switched off or held, and gives that one back once it is idle", run(), machine(60), worker("unable", 3), false, { rent: 2, idle: ["rent-1"] }, "aggressive"],
   ["rents no spare while no run waits and no machine has one", run({ isWanted: false }), null, null, false, {}, "aggressive"],
-  ["gives back the machine that was the spare once it is idle and nothing is in use", run({ isWanted: false }), machine(60), worker("free", 10), false, { idle: ["rent-1"] }, "aggressive"],
+  ["gives back the machine that was the spare once it is idle and nothing is in use", run({ isWanted: false }), machine(60), worker("free", 3), false, { idle: ["rent-1"] }, "aggressive"],
   ["keeps a machine that is switched off or held, and rents up to 32 with it", run({ isWanted: false }), machine(600), worker("unable", 600), false, { rent: 31 }, "max"],
   ["gives back a machine that never connected", run({ isWanted: false }), machine(10), null, false, { rent: 31, silent: ["rent-1"] }, "max"],
 ];
@@ -149,6 +149,23 @@ for (const [what, one, its, stands, getsNone, does, level = "low"] of DECIDES) {
   test(`the level ${level} ${what}`, async () => {
     const facts = { runs: [one], workers: stands === null ? [] : [stands], getsNone: () => getsNone };
     assert.deepEqual(decided(level, facts, its === null ? [] : [its], NOW), { rent: 0, idle: [], silent: [], ...does });
+  });
+}
+
+/** Each row is the level, for how many seconds the one machine that is rented has had no run, how many seconds ago the rented machines were last in use, and whether it is given back, while no run waits. */
+const IDLES: [what: string, level: "moderate" | "aggressive", idle: number, used: number, isGivenBack: boolean][] = [
+  ["keeps a machine that has had no run for 2 minutes 59 seconds", "moderate", 179, 179, false],
+  ["gives back a machine that has had no run for 3 minutes", "moderate", 180, 180, true],
+  ["keeps a machine that has had no run for 2 minutes 59 seconds", "aggressive", 179, 179, false],
+  ["gives back a machine that has had no run for 3 minutes", "aggressive", 180, 180, true],
+  ["keeps the spare, idle for an hour, 2 minutes 59 seconds after the rented machines were last in use", "aggressive", 3600, 179, false],
+  ["gives back the spare, idle for an hour, 3 minutes after the rented machines were last in use", "aggressive", 3600, 180, true],
+];
+
+for (const [what, level, idle, used, isGivenBack] of IDLES) {
+  test(`the level ${level} ${what}`, async () => {
+    const facts = { runs: [], workers: [{ ...worker("free", 0), since: NOW - idle * 1000 }], getsNone: () => false };
+    assert.deepEqual(decided(level, facts, [machine(120)], NOW, NOW - used * 1000), { rent: 0, idle: isGivenBack ? ["rent-1"] : [], silent: [] });
   });
 }
 
@@ -211,8 +228,8 @@ for (const isFirst of [true, false]) {
 }
 
 const LOW = "The level is low: the dispatcher rents a machine for each run that has waited 10 minutes, 5 at most, and gives each back after 3 minutes with no run. A run that no busy machine could take doesn't wait.\n";
-const MODERATE = "The level is moderate: the dispatcher rents a machine for each run that has waited 5 minutes, or at once when 5 or more runs wait, 8 at most, and gives each back after 10 minutes with no run. A run that no busy machine could take doesn't wait.\n";
-const AGGRESSIVE = "The level is aggressive: the dispatcher rents a machine for each run that waits and 1 spare, 32 at most, and gives each back after 10 minutes with no run. The spare stays while a run waits or a rented machine has one.\n";
+const MODERATE = "The level is moderate: the dispatcher rents a machine for each run that has waited 5 minutes, or at once when 5 or more runs wait, 8 at most, and gives each back after 3 minutes with no run. A run that no busy machine could take doesn't wait.\n";
+const AGGRESSIVE = "The level is aggressive: the dispatcher rents a machine for each run that waits and 1 spare, 32 at most, and gives each back after 3 minutes with no run. The spare stays while a run waits or a rented machine has one.\n";
 const MAX = "The level is max: the dispatcher rents 32 machines at once, on spot only, and gives none back for being idle.\n";
 const OFF = "The level is off: the dispatcher rents no machines, and gives each one that is rented back once it has no run and no run waits for it.\n";
 const NO_DISPATCHER = "No dispatcher is running, so this counts once one runs.\n";
