@@ -1910,6 +1910,18 @@ const GUARDED: [command: string, says: string][] = [
   // A text whose substitution has words that stand before it too.
   ["{ trap \"git diff --no-index a ../secret $(git diff)\" EXIT; }", "refused"],
   ["{ trap \"git log --output=../x HEAD $( )\" EXIT; }", "refused"],
+  // A text with a `\` right before what the shell puts in it, which the shell that runs the text takes with it.
+  ["{ trap \"git blame \\\\`echo -s` --contents ../secret README.md\" EXIT; }", "refused"],
+  ["{ trap \"git log \\\\`echo -p` --output=../x HEAD\" EXIT; }", "refused"],
+  ["{ trap \"git blame \\\\$(echo -s) --contents ../secret README.md\" EXIT; }", "refused"],
+  ["{ trap \"git blame \\\\$X README.md\" EXIT; }", "refused"],
+  ["cd src; { trap \"git log \\\\`echo -p` --output=../x \\\\`echo HEAD`\" EXIT; }", "refused"],
+  ["{ true } always { sh -c \"git commit \\\\$(echo -a) -F ../outside.txt\" }", "refused"],
+  ["eval git commit \"\\\\$(echo -a) -F ../outside.txt\"", "refused"],
+  ["{ true } always { sh <<< \"git commit \\\\$(echo -a) -F ../outside.txt\" }", "refused"],
+  ["{ echo \"C:\\\\$(git status)\"; }", "nothing"],
+  ["{ echo \"\\\\\\\\$(git log -Oorder.txt) git\"; }", "nothing"],
+  ["{ git commit -m \"git on C:\\\\$(whoami)\"; }", "nothing"],
   // Several texts that one program runs, or one that it runs later.
   ["parallel -j1 ::: 'git checkout HEAD -- l' 'git blame --contents l README.md'", "refused"],
   ["osascript -e 'do shell script \"mv a l\"' -e 'do shell script \"git log -p -Ol\"'", "refused"],
@@ -2144,6 +2156,7 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   for (const command of ["! git fetch origin", "! hive test", "! gh pr view 1", 'until git grep -q -e "$X"; do git status; done']) assert.match(await guardWhy(args, folder, { command }), /^Run this on its own/, `${command} is refused as a command to run on its own`);
   for (const command of ['git grep -n"$X"', "git blame -L $A,$B README.md", 'git blame -L "$A,$B" README.md', 'git grep "$X"']) assert.match(await guardWhy(args, folder, { command }), /Write each option of git out.*`git blame -L"\$FROM,\$TO"`/, `${command} is refused with how to write it`);
   for (const command of ['echo "$\\\nx"', `sh -c 'git log; echo "$\\\nx"'`]) assert.match(await guardWhy(args, folder, { command }), /Write what follows the `\$` on the same line/, `${command} is refused with how to write its lines`);
+  assert.match(await guardWhy(args, folder, { command: "{ trap \"git blame \\\\`echo -s` --contents ../secret README.md\" EXIT; }" }), /Leave out that `\\`/, "a `\\` before a substitution in a text is refused with what to leave out");
   assert.match(await guardWhy(args, folder, { command: "git log --output=x" }), /leave out `--output`, and read what git prints/, "and so does that of --output");
   for (const command of ["git log -O../outside.txt", "cd src && git log -O order.txt", "git checkout HEAD -- l && git log -p -Ol"]) assert.match(await guardWhy(args, folder, { command }), /as in `git diff -Oorder\.txt`\. Run that git on its own, with no other command before it/, `and so does that of ${command}`);
   for (const command of ["git show $sha", "git log --out{put,}=x"]) assert.match(await guardWhy(args, folder, { command }), /^Write each word out .* a commit by its name or hash, .* an option by its full name/,`and so does that of ${command}`);

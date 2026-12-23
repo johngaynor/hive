@@ -199,6 +199,8 @@ interface Word {
   inner: string[];
   /** Where each of those substitutions starts and ends in `text`, with its brackets or backticks. */
   spans: [number, number][];
+  /** Whether its text has a `\` right before something that the shell puts other text in the place of, as in `"\\$(a)"`. A shell that is given the text takes that `\` with the first character put there, or with the one after it when nothing is, so the text doesn't say how it is read. */
+  slashed: boolean;
 }
 
 /** What the shell puts between commands, such as `;`, `&&`, `|`, `(`, a newline or a comment. */
@@ -286,6 +288,7 @@ class Unreadable extends Error {}
 class BrokenLine extends Error {}
 
 const NO_BROKEN_LINE = "hive can't tell where the words of this command end, since a line in it ends with a `\\` in a variable or a substitution. Write what follows the `$` on the same line.";
+const NO_SLASH = "hive can't tell how a shell reads a text with git in it that has a `\\` right before a variable or a substitution. Leave out that `\\`, or run git on its own.";
 const CANT_READ = "hive can't read this command. Write it plainly, with each quote closed and each heredoc ended.";
 
 /** Where the bracket is that closes one just before `start`, with what is quoted in between skipped over. */
@@ -339,7 +342,7 @@ function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; 
   let dotAt = -1; // How long the word's `raw` was after its last unquoted dot.
   const current = (): Word => {
     if (word === null) {
-      word = { kind: "word", text: "", raw: "", quoted: false, expands: false, splits: false, globs: false, range: false, braces: false, closes: false, cut: false, inner: [], spans: [] };
+      word = { kind: "word", text: "", raw: "", quoted: false, expands: false, splits: false, globs: false, range: false, braces: false, closes: false, cut: false, inner: [], spans: [], slashed: false };
       open = [];
       depth = 0;
       dotAt = -1;
@@ -379,8 +382,15 @@ function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; 
     }
     return at;
   };
+  /** Marks the word when what the shell puts in it next comes after a `\` that no other `\` escapes. */
+  const slash = (w: Word) => {
+    let from = w.text.length;
+    while (w.text[from - 1] === "\\") from--;
+    if ((w.text.length - from) % 2 === 1) w.slashed = true;
+  };
   /** Adds the text from `i` to `to` to the word as it is, as something that the shell changes. */
   const expansion = (w: Word, to: number, inner?: string) => {
+    slash(w);
     const from = w.text.length;
     w.text += command.slice(i, to);
     w.raw += command.slice(i, to);
@@ -417,7 +427,10 @@ function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; 
       return expansion(w, at + 1);
     }
     // Bash drops the `$` of `$"…"`, so the word isn't what its text says.
-    if (lists || (next !== undefined && /[\w@*#?$!-]/.test(next)) || (next === '"' && !inQuotes)) w.expands = true;
+    if (lists || (next !== undefined && /[\w@*#?$!-]/.test(next)) || (next === '"' && !inQuotes)) {
+      slash(w);
+      w.expands = true;
+    }
     w.text += "$";
     w.raw += "$";
     i++;
@@ -868,6 +881,20 @@ const GUARDED = ["git", "gh", "hive", "security"];
 const mentions = (text: string, programs: string[]) =>
   [text, text.replace(/\\\n|\$(?=['"])|['"\\]/g, "")].some((one) => programs.some((name) => new RegExp(`(^|[^\\w.-])${name}([^\\w.-]|$)`).test(one)));
 
+/** The text of a word with an empty substitution in the place of each of its own. The last goes first, so that the places of the others stay right. */
+const withoutInner = ({ text, spans }: Word) => spans.reduceRight((rest, [from, to]) => `${rest.slice(0, from)}$()${rest.slice(to)}`, text);
+
+/** Whether one of the words is `slashed` and names git, so that a program given it as a command could run a git that can't be read. The words from a plain git on are that git's own, but for osascript, whose every word can be a script, and for one of JOINS_WORDS, which reads them all as one text. */
+function hasSlashedGit(words: Word[]): boolean {
+  if (!words.some((word) => word.slashed)) return false;
+  const names = words.map((word) => path.basename(unbraced(word).text));
+  const joins = names.some((name) => JOINS_WORDS.has(name));
+  const git = joins || names.includes("osascript") ? -1 : words.findIndex(({ text }, at) => names[at] === "git" && !/\s/.test(text));
+  const read = git < 0 ? words : words.slice(0, git);
+  if (joins) return mentions(read.map(withoutInner).join(" "), ["git"]);
+  return read.some((word) => word.slashed && mentions(withoutInner(word), ["git"]));
+}
+
 /** Whether a command that can't be read could run one of the programs: when it mentions one, or when a variable, a substitution or a glob is where a program could be, as in `g${x}it`. The shell runs some of these, as one whose heredoc has no end. */
 const couldRun = (command: string, programs: string[]) =>
   mentions(command, programs) ||
@@ -1299,9 +1326,9 @@ function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place,
   if (pieces) {
     const git = words.findIndex(({ text }, at) => gits[at] && !/\s/.test(text)); // A text such as `git log -- src/git` only ends as git's path does.
     const all = git < 0 || words.some((word) => path.basename(word.text) === "osascript");
-    for (const { text: written, spans } of words.slice(1, all ? words.length : git)) {
-      // With an empty substitution in the place of each, since gitReads has judged what they run already, each with what came before it. Here each would come after itself. The last goes first, so that the places of the others stay right.
-      const text = moved ? written : spans.reduceRight((rest, [from, to]) => `${rest.slice(0, from)}$()${rest.slice(to)}`, written);
+    for (const word of words.slice(1, all ? words.length : git)) {
+      // Without what its substitutions run, since gitReads has judged that already, each with what came before it. Here each would come after itself.
+      const text = moved ? word.text : withoutInner(word);
       const why = gitReadsOf(text, place, cwd, moved, preceded, false, true);
       if (why !== null) return { why, moved };
     }
@@ -1427,6 +1454,7 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, pre
         const isRun = here.length > 0 && runsStdin(words);
         const texts = isRun || pieces ? here : [];
         if (bracesBehind([...words.slice(from), ...texts])) return `${NO_BRACES}.`;
+        if (hasSlashedGit(words.slice(from)) || hasSlashedGit(texts)) return NO_SLASH;
         for (const word of texts) {
           const why = gitReadsOf(word.text, place, cwd, moved, preceded, isRun && part.some(isFromFile), !isRun); // zsh gives a program both, the text and the file.
           if (why !== null) return why;
