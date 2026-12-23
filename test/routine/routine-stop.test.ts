@@ -6,6 +6,8 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { routinesOf } from "../../herdr/mods/hive/cards.ts";
+import { listRoutines } from "../../src/cli/cards.ts";
+import { DEAD_CODE, importing, sharedRoutine, withImports } from "../factory/imports-shared.ts";
 import { isGoing, rowsIn, startDispatcher } from "../dispatching.ts";
 import { answered, clonedRepo, commands, holdWorktrees, setEnv, until } from "../fake-claude.ts";
 import { STOP } from "../fake-cli.ts";
@@ -167,6 +169,25 @@ test("when claude isn't installed, hive do in a chat says so and fails, as outsi
   assert.deepEqual(ended(), outside);
   assert.deepEqual(readdirSync(path.join(checkout, ".git")).filter((name) => name.startsWith("hive-output")), []);
 });
+
+/** Each row is a routine that extends an import, by whether the commit that it names is there, and what the list of the routines ends with after the one that can be read. */
+const IMPORTING: [what: string, isThere: boolean, ends: (folder: string) => string][] = [
+  ["whose import isn't fetched yet fetches that, and has the routine in it", true, () => "  my-dead-code"],
+  ["whose import can't be fetched still has the others, and says why that one can't be used", false, (folder) => `\n${folder} can't be used:\n- imports/base.yaml: git couldn't fetch ${"1".repeat(40)} of acme/parts: `],
+];
+
+for (const [what, isThere, ends] of IMPORTING) {
+  test(`the list of hive do with a routine ${what}`, (t) => {
+    const { folder, sha, kept } = sharedRoutine(t);
+    if (!isThere) withImports(folder, { "base.yaml": importing("1".repeat(40), "dead-code", "finder", "routines/dead-code") });
+    const [head, other, ...rest] = listRoutines(isThere ? [DEAD_CODE, folder] : [folder, DEAD_CODE]).split("\n");
+    assert.match(head!, /^The routines, each run with .* do <routine>:$/);
+    assert.match(other!, /^ {2}dead-code +Finds the code, /);
+    const [said, expected] = [rest.join("\n"), ends(folder)];
+    assert.equal(isThere ? said : said.slice(0, expected.length), expected);
+    assert.deepEqual(kept(), isThere ? [sha] : []);
+  });
+}
 
 /** Each row is what hive do is given that is no routine, how it ends, and what it says before the list. */
 const LISTED: [args: string[], status: number, says: string][] = [
