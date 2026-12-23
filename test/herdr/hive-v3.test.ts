@@ -13,8 +13,8 @@ function nodes(node: any): any[] {
 
 const byId = (layout: any, id: string) => nodes(layout).find((node) => node.id === id);
 
-/** The four tiles that are empty for now, and the title of each. */
-const TILES = { "v3-needs": "Needs you", "v3-balance": "Test balance", "v3-mac": "This Mac", "v3-services": "Services" };
+/** The three tiles that are empty for now, and the title of each. */
+const TILES = { "v3-needs": "Needs you", "v3-balance": "Test balance", "v3-services": "Services" };
 
 test("hive-v3 has the root of hive, no sidebar, a head row, and under it Chat and the tiles in two columns, each at its size", () => {
   const v3 = layoutOf("hive-v3");
@@ -69,7 +69,7 @@ test("hive-v3 has the root of hive, no sidebar, a head row, and under it Chat an
               box("v3-top", "row", { px: 220 }, [tile("v3-runs", { weight: 1 }, { part: "test-runs" }), tile("v3-balance", { px: 480 })]),
               box("v3-lower", "row", { weight: 1 }, [
                 byId(hive, "issues"),
-                box("v3-side", "column", { px: 420 }, [tile("v3-mac", { px: 158 }), tile("v3-services", { weight: 1 })]),
+                box("v3-side", "column", { px: 420 }, [tile("v3-mac", { px: 158 }, { part: "mac" }), tile("v3-services", { weight: 1 })]),
               ]),
             ]),
           ]),
@@ -198,6 +198,17 @@ test("each empty tile draws only the title that the layout gives it, in the mute
     assert.deepEqual([edge, corner], ["border", 8], "a border, as round as the layout cuts the tile's corners");
     assert.deepEqual([cx.timers, world.asked, world.runs], [[], [], []], "it reads nothing");
   }
+});
+
+test("the This Mac tile is drawn by the part that the layout names, which reads this Mac", async () => {
+  start("hive-v3", "vibe");
+  world.props = byId(world.layout, "v3-mac-tile").content.props;
+  const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+  const cx = context();
+  const tile: any = new Hive();
+  tile.init({}, cx);
+  assert.ok(drawn(tile.render(cx)).ids.has("mac-tile-cells"));
+  assert.deepEqual(world.asked.map(([, [file]]: [string, string[]]) => path.basename(file!)), ["machine.ts"]);
 });
 
 /** An account as limits.ts prints it, with this much of its week used. */

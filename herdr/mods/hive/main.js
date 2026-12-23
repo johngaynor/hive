@@ -44,7 +44,8 @@
 // Claude accounts every 2 minutes, as the Usage section does elsewhere, for the
 // settings and the bar. The part `tile` is a tile there
 // that has only its title for now, which tile.js draws. The part `test-runs` is the
-// tile Test runs, which runs-tile.js draws.
+// tile Test runs, which runs-tile.js draws, and `mac` is the tile This Mac, which
+// mac-tile.js draws and reads for.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
@@ -57,6 +58,7 @@ import { Dashboard } from "./dashboard.js";
 import { FactoriesView } from "./factories.js";
 import { IssuesSection } from "./issues-section.js";
 import { LimitsSection } from "./limits.js";
+import { MacTile } from "./mac-tile.js";
 import { MachinesView } from "./machines.js";
 import { PixelHive, togglePixel } from "./pixel.js";
 import { RentedView } from "./rented.js";
@@ -108,6 +110,7 @@ const SECTIONS = {
   bar: (cx) => new BarSection(cx),
   tile: () => new Tile(props().title),
   "test-runs": (cx) => new RunsTile(cx),
+  mac: (cx) => new MacTile(cx),
 };
 
 /** The folders for cards.ts: those of the space's terminals, the nearest first, and then always the space's own, or "" when it has none, since cards.ts takes the last one for that. So the space's own can be there twice. */
