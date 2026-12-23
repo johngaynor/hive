@@ -57,6 +57,7 @@
 2.5 test/herdr/closing.test.ts
 0.1 test/herdr/combs.test.ts
 0.2 test/herdr/ended.test.ts
+0.1 test/herdr/factory-tile.test.ts
 0.1 test/herdr/find.test.ts
 0.2 test/herdr/fleet-tile.test.ts
 0.1 test/herdr/fleet.test.ts
@@ -79,7 +80,7 @@
 1.7 test/herdr/machine.test.ts
 0.6 test/herdr/mod-check.test.ts
 0.2 test/herdr/needs.test.ts
-28.2 test/herdr/pieces.test.ts
+0.2 test/herdr/pieces.test.ts
 0.2 test/herdr/pipeline-tile.test.ts
 0.1 test/herdr/pipeline.test.ts
 0.2 test/herdr/questions.test.ts
@@ -163,7 +164,7 @@
 41.5 test/runner/rent-down.test.ts
 48.1 test/runner/rent-level-cant-rent.test.ts
 38.0 test/runner/rent-level-for.test.ts
-47.5 test/runner/rent-level-gives-back.test.ts
+70.1 test/runner/rent-level-gives-back.test.ts
 95.2 test/runner/rent-level-kept.test.ts
 35.6 test/runner/rent-level-listed.test.ts
 33.1 test/runner/rent-level-max.test.ts
@@ -172,6 +173,8 @@
 33.8 test/runner/rent-level.test.ts
 3.6 test/runner/rent-list.test.ts
 4.8 test/runner/rent-profile.test.ts
+70.3 test/runner/rent-spike-rents.test.ts
+2.6 test/runner/rent-spike.test.ts
 16.9 test/runner/rent-up.test.ts
 1.4 test/runner/rent-usage.test.ts
 63.3 test/runner/rented.test.ts

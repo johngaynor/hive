@@ -1,0 +1,226 @@
+// Starts hive: none
+// The Factory tile of V3's Settings view, herdr/mods/hive/factory-tile.js: the
+// flowchart of the factory that the Space tile beside it last read as the one in
+// use, or whose row was clicked there. The Space tile's own tests are in
+// space-tab.test.ts, and where each part of a chart goes is in flow.test.ts. One
+// case here is of the Factories tab of Vibe, whose chart the same code draws. The
+// others of that tab are in used.test.ts.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
+
+const says = (said: object) => ({ code: 0, stdout: JSON.stringify(said), stderr: "" });
+const FAILS = { code: 1, stdout: "", stderr: "HiveError: EACCES: permission denied\n    at listSpaces" };
+const FAILED = "Couldn't read the space: EACCES: permission denied";
+const CLICK = "Click a factory to draw it";
+
+const step = (name: string, more: object = {}) => ({ name, agent: "foreman", main: true, model: "opus", web: false, may: "change", card: "", gates: [], ...more });
+/** A graph of the one step `name`, and what its chart says below the head line. */
+const one = (name: string) => ({ name, steps: [step(name)], starts: [{ step: name }], edges: [{ from: name, to: "end" }] });
+const oneSays = (name: string) => ["start", "end", name, "foreman", "main session", "opus"];
+/** A graph with gates, every badge, a chip and a label on an edge. */
+const FULL = {
+  name: "Full",
+  steps: [
+    step("build", { model: "", web: true, may: "edit", card: "Flow/research", gates: [{ name: "lint" }, { name: "types", label: "Flow/typed" }] }),
+    step("check", { agent: "checker", main: false, model: "sonnet", may: "read" }),
+  ],
+  starts: [{ step: "build" }],
+  edges: [{ from: "build", to: "check", label: "Flow/fast" }, { from: "check", to: "check", when: "It isn't done." }, { from: "check", to: "end", when: "It passed." }],
+};
+/** What space.ts prints of a factory, whose graph has one step that is called as it is. */
+const factory = (name: string, whose: "space" | "hive", more: object = {}) => ({ name, whose, folder: `/${whose}/factories/${name}`, called: `${whose}'s factory ${name}`, used: false, graph: one(`${whose}-${name}`), ...more });
+const DEFAULT = factory("default", "hive", { used: true });
+const DOCS = factory("docs", "hive");
+const OWN_DEFAULT = factory("default", "space");
+const BROKEN = factory("broken", "space", { graph: undefined, problems: ["factory.yaml: isn't YAML", "steps: has none"] });
+const having = (factories: object[], name = "acme") => says({ space: { name, folder: `/spaces/${name}`, label: `Space/${name}`, claudeMd: false, uses: "hive's factory default", factories, repos: [], designs: [{ kind: "system" }, { kind: "prototypes" }] } });
+const DEFAULT_SAYS = ["hive's factory default", ...oneSays("hive-default")];
+const DOCS_SAYS = ["hive's factory docs", ...oneSays("hive-docs")];
+const BROKEN_SAYS = ["space's factory broken", "can't be used", "- factory.yaml: isn't YAML", "- steps: has none"];
+
+const herdrSpace = (id: string, more: object = {}) => ({ id, name: id, active: true, folder: `/code/${id}`, tabs: [], ...more });
+/** What main.js tells of the Herdr space `space`, whose repo's space has `label`. */
+const told = (space: string, label: string | null) => ({ space, label, cards: [] });
+
+/** The node `id` in `node`, or undefined. */
+const find = (node: any, id: string): any => (node.id === id ? node : (node.children ?? []).map((kid: any) => find(kid, id)).find(Boolean));
+
+/** The Factory tile beside the Space tile in V3's Settings, in Herdr's space s1, with what `more` changes of the world. */
+async function tiles(more: object = {}) {
+  fakeHerdr();
+  (globalThis as any).window = { paint_path: () => ({ size_full: () => ({ kids: [] }) }) }; // Herdr's own, which draws a path.
+  const layout = JSON.parse(readFileSync(path.join(import.meta.dirname, "../../herdr/layouts/hive-v3.json"), "utf8"));
+  newWorld({ layout, spaces: [herdrSpace("s1")], kept: { "hive-seen": told("s1", "Space/acme") }, ...more });
+  world.answer = (what: string, asked: { child: string }) => {
+    if (what === "layout.select") find(world.layout, "v3-views").active = asked.child;
+  };
+  await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it, since it and dashboard.js import each other.
+  const { SettingsSpaceTile }: any = await import("../../herdr/mods/hive/settings-space-tile.js");
+  const { FactoryTile }: any = await import("../../herdr/mods/hive/factory-tile.js");
+  const { pickV3View }: any = await import("../../herdr/mods/hive/v3-view.js");
+  pickV3View("settings");
+  const start = context();
+  const beside = new SettingsSpaceTile(start);
+  const whole = new FactoryTile();
+  const list = () => drawn(beside.draw(THEME, false, 300, 600, context())).ids;
+  const see = () => drawn(whole.draw(THEME));
+  /** What is under the title. */
+  const body = () => drawn(see().ids.get("factory")).texts;
+  const texts = () => body().map(({ text }) => text);
+  /** Has the Space tile read the space, which ends with `said`. */
+  const answer = async (said: object) => {
+    list();
+    if (world.reads.length === 0) start.timers[0]!.tick(context());
+    world.reads.shift()(said);
+    await new Promise(setImmediate);
+  };
+  /** A click on the row of the factory that is `i`th in the Space tile's list. */
+  const click = (i: number) => list().get(`space-factory-${i}`).click({}, context());
+  return { see, body, texts, answer, click };
+}
+
+/** Each row is what differs in the world, how the reads end one after the other, what the tile then says under its title, and which of that is in red. */
+const DRAWS: [what: string, more: object, reads: object[], texts: string[], red: string[]][] = [
+  ["the factory in use", {}, [having([DOCS, DEFAULT])], DEFAULT_SAYS, []],
+  [
+    "a factory with gates, every badge, a chip and a labelled edge",
+    {},
+    [having([factory("full", "hive", { used: true, graph: FULL })])],
+    [
+      ...["hive's factory full", "start", "end"],
+      ...["build", "foreman", "main session", "default model", "web", "may: edit", "card Flow/research"],
+      ...["check", "checker", "fresh session", "sonnet", "may: read", "back to check: It isn't done."],
+      ...["Flow/fast", "It passed."],
+    ],
+    [],
+  ],
+  ["a factory in use that can't be used", {}, [having([{ ...BROKEN, used: true }, DOCS])], BROKEN_SAYS, BROKEN_SAYS.slice(1)],
+  ["a space with no factory in use", {}, [having([DOCS])], [CLICK], []],
+  ["a space that wasn't read yet", {}, [], ["Looking…"], []],
+  ["a folder in no space", { kept: { "hive-seen": told("s1", null) } }, [says({ space: null })], ["This folder is in no hive space."], []],
+  ["a failed read with nothing drawn before", {}, [FAILS], [FAILED], [FAILED]],
+  ["a failed read after one that worked", {}, [having([DEFAULT]), FAILS], [FAILED, ...DEFAULT_SAYS], [FAILED]],
+  ["a Herdr space on another computer", { spaces: [herdrSpace("s1", { machine: "you@mini-1" })] }, [], ["Couldn't read the space: it is on another computer"], ["Couldn't read the space: it is on another computer"]],
+];
+for (const [what, more, reads, texts, red] of DRAWS) {
+  test(`the Factory tile draws ${what}`, async () => {
+    const it = await tiles(more);
+    for (const said of reads) await it.answer(said);
+    assert.deepEqual(it.texts(), texts);
+    assert.deepEqual(it.body().filter(({ color }) => color === "ansi1").map(({ text }) => text), red);
+  });
+}
+
+test("the Factory tile has its title in the design's frame, and its chart scrolls both ways under the head line, with the gates of a step in a tooltip and no card on one", async () => {
+  const it = await tiles();
+  world.kept["hive-seen"] = { ...told("s1", "Space/acme"), cards: [{ id: "LAB-1", name: "one", title: "One", status: "Working", steps: ["build"], at: 0, factory: "/hive/factories/full" }] };
+  await it.answer(having([factory("full", "hive", { used: true, graph: FULL })]));
+  const { ids, texts } = it.see();
+  const { edge, corner, fill, whole, kids: [head, body, ...more] } = ids.get("tile");
+  assert.deepEqual([edge, corner, fill, whole, head.kids, head.color, head.textSize, head.bold, more], ["border", 8, "background", true, ["Factory"], "foreground", 13, true, []]);
+  assert.deepEqual([body.grows, body.leastHigh, "scrollsY" in body], [true, 0, false]);
+  const chart = ids.get("factory-chart-scroll");
+  assert.deepEqual([chart.scrollsX, chart.scrollsY, chart.grows, chart.leastHigh], [true, true, true, 0]);
+  assert.equal(ids.get("factory-chart-step-0-gates").tip, "gates: lint, types (Flow/typed)");
+  assert.ok(!texts.some(({ text }) => text === "LAB-1"));
+  assert.ok(!ids.has("factory-chart-step-0-cards"));
+});
+
+test("what the Factory tile has in place of a chart scrolls when it is higher than the tile", async () => {
+  const it = await tiles();
+  await it.answer(having([{ ...BROKEN, used: true }]));
+  assert.equal(it.see().ids.get("factory").scrollsY, true);
+});
+
+/** Goes to the Herdr space `id`, whose repo is in the space of `label`. What is shared stays. */
+const goTo = (id: string, label: string) => {
+  world.spaces = [herdrSpace(id)];
+  world.kept["hive-seen"] = told(id, label);
+};
+const ALL = [DEFAULT, DOCS, OWN_DEFAULT, BROKEN];
+/** Each row is which of ALL is clicked, what happens after that, and what the tile then says. */
+const CLICKS: [what: string, clicked: number, after: (it: Awaited<ReturnType<typeof tiles>>) => Promise<void>, texts: string[]][] = [
+  ["that factory", 1, async () => {}, DOCS_SAYS],
+  ["a space's own default, and not hive's in use", 2, async () => {}, ["space's factory default", ...oneSays("space-default")]],
+  ["what is wrong with one that can't be used", 3, async () => {}, BROKEN_SAYS],
+  ["that factory still after another read", 1, async (it) => it.answer(having(ALL)), DOCS_SAYS],
+  ["that factory still under why a read failed", 1, async (it) => it.answer(FAILS), [FAILED, ...DOCS_SAYS]],
+  ["the one in use once the clicked one is gone", 1, async (it) => it.answer(having([DEFAULT])), DEFAULT_SAYS],
+  ["the one in use also when the clicked one comes back", 1, async (it) => {
+    await it.answer(having([DEFAULT]));
+    await it.answer(having(ALL));
+  }, DEFAULT_SAYS],
+  ["nothing yet in another Herdr space", 1, async () => goTo("s2", "Space/acme"), ["Looking…"]],
+  ["the one in use once that is clicked too", 1, async (it) => it.click(0), DEFAULT_SAYS],
+  ["the clicked one also when that was in use and another is now", 0, async (it) => it.answer(having([{ ...DEFAULT, used: false }, { ...DOCS, used: true }])), DEFAULT_SAYS],
+  ["the one in use in another Herdr space of the same hive space", 1, async (it) => {
+    goTo("s2", "Space/acme");
+    await it.answer(having(ALL));
+  }, DEFAULT_SAYS],
+  ["the one in use after a visit to another Herdr space of the same hive space", 1, async (it) => {
+    goTo("s2", "Space/acme");
+    await it.answer(having(ALL));
+    goTo("s1", "Space/acme");
+    await it.answer(having(ALL));
+  }, DEFAULT_SAYS],
+  ["the one in use once the Herdr space is of another hive space", 1, async (it) => it.answer(having(ALL, "shop")), DEFAULT_SAYS],
+];
+for (const [what, clicked, after, texts] of CLICKS) {
+  test(`after a click on a factory in the Space tile, the Factory tile draws ${what}`, async () => {
+    const it = await tiles();
+    await it.answer(having(ALL));
+    assert.deepEqual(it.texts(), DEFAULT_SAYS);
+    it.click(clicked);
+    await after(it);
+    assert.deepEqual(it.texts(), texts);
+  });
+}
+
+test("a read that says the same and a click on the factory that is drawn already share nothing anew, since that has all of Herdr drawn again", async () => {
+  const it = await tiles();
+  await it.answer(having(ALL));
+  it.click(1);
+  world.sets = [];
+  await it.answer(having(ALL));
+  it.click(1);
+  assert.deepEqual(world.sets.map(([key]: [string, unknown]) => key), []);
+});
+
+test("the chart of Vibe's Factories tab, which is drawn by the same code, has the running cards on their steps, and scrolls sideways only", async () => {
+  fakeHerdr();
+  (globalThis as any).window = { paint_path: () => ({ size_full: () => ({ kids: [] }) }) };
+  const layout = { id: "right-body", active: "factories", children: [] };
+  const cards = [{ id: "LAB-1", name: "one", title: "One", status: "Working", steps: ["hive-default"], at: 0, factory: DEFAULT.folder }];
+  newWorld({ layout, kept: { "hive-seen": { ...told("s1", "Space/acme"), cards } } });
+  await import("../../herdr/mods/hive/agents.js");
+  const { FactoriesView }: any = await import("../../herdr/mods/hive/factories.js");
+  const view = new FactoriesView(context());
+  view.data = { spaces: [{ name: "acme", folder: "/spaces/acme", uses: DEFAULT, factories: [DEFAULT] }] };
+  const { ids } = drawn(view.draw(THEME, false, 800, 600, context()));
+  assert.deepEqual(drawn(ids.get("factories-chart-step-0-cards")).texts.map(({ text }) => text), ["LAB-1"]);
+  const chart = ids.get("factories-chart-scroll");
+  assert.deepEqual([chart.scrollsX, "scrollsY" in chart], [true, false]);
+});
+
+test("the Factory tile starts no script and no timer, and what Herdr kept from its last run is forgotten as the Space tile starts", async () => {
+  const it = await tiles();
+  await it.answer(having(ALL));
+  it.click(1);
+  const { kept } = world;
+  Object.assign(world, { asked: [], reads: [], sets: [] });
+  world.props = { part: "settings-factory" };
+  const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+  const cx = context();
+  const block: any = new Hive();
+  block.init({}, cx);
+  assert.deepEqual(drawn(drawn(block.render(cx)).ids.get("factory")).texts.map(({ text }) => text), DOCS_SAYS);
+  assert.deepEqual([world.asked, cx.timers, world.sets], [[], [], []]);
+
+  const again = await tiles({ kept });
+  assert.deepEqual(again.texts(), ["Looking…"]);
+  await again.answer(having(ALL));
+  assert.deepEqual(again.texts(), DEFAULT_SAYS);
+});

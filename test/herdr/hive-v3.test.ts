@@ -13,7 +13,7 @@ function nodes(node: any): any[] {
 
 const byId = (layout: any, id: string) => nodes(layout).find((node) => node.id === id);
 
-test("hive-v3 has the root of hive, no sidebar, a head row, and under it Needs you over Chat at the left, and at the right a stack of Overview, Cards and Compute, each with its tiles, each at its size, and Settings, with the tile Space and the block of the other columns", () => {
+test("hive-v3 has the root of hive, no sidebar, a head row, and under it Needs you over Chat at the left, and at the right a stack of Overview, Cards and Compute, each with its tiles, each at its size, and Settings, with the tile Space and the block of the other columns over the tile Factory, which is as wide as all of them", () => {
   const v3 = layoutOf("hive-v3");
   const hive = layoutOf("hive");
   const { children: [window, bar, ...more], ...root } = v3;
@@ -99,11 +99,26 @@ test("hive-v3 has the root of hive, no sidebar, a head row, and under it Needs y
                       ]),
                       gap("v3-compute-right"),
                     ]),
-                    view("v3-settings", [
-                      // Each of the four columns has its 6 pixels at its right in its own quarter, so that all four are as wide. The block has three.
-                      { id: "v3-settings-first", type: "row", size: { weight: 1 }, resizable: false, children: [tile("v3-settings-space", { weight: 1 }, { part: "settings-space" }), gap("v3-settings-space-right")] },
-                      { id: "v3-settings-rest", type: "block", size: { weight: 3 }, content: { mod: "hive", props: { part: "settings" } } },
-                    ]),
+                    {
+                      id: "v3-settings",
+                      type: "column",
+                      resizable: false,
+                      children: [
+                        {
+                          id: "v3-settings-upper",
+                          type: "row",
+                          size: { weight: 3 },
+                          resizable: false,
+                          children: [
+                            // Each of the four columns has its 6 pixels at its right in its own quarter, so that all four are as wide. The block has three.
+                            { id: "v3-settings-first", type: "row", size: { weight: 1 }, resizable: false, children: [tile("v3-settings-space", { weight: 1 }, { part: "settings-space" }), gap("v3-settings-space-right")] },
+                            { id: "v3-settings-rest", type: "block", size: { weight: 3 }, content: { mod: "hive", props: { part: "settings" } } },
+                          ],
+                        },
+                        gap("v3-settings-between"),
+                        { id: "v3-settings-lower", type: "row", size: { weight: 2 }, resizable: false, children: [tile("v3-settings-factory", { weight: 1 }, { part: "settings-factory" }), gap("v3-settings-lower-right")] },
+                      ],
+                    },
                   ],
                 },
               ],
