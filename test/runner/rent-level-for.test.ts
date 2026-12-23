@@ -20,7 +20,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     "a file with no level that hive knows leaves the dispatcher at the level that it had, which is off at first, and it says why once",
     "fast",
     async (scene) => {
-      const { cloud, here, look, handsIn } = scene;
+      const { cloud, here, look, works, handsIn } = scene;
       await busyMini(scene);
       await handsIn("a");
       const file = dispatcherFile("rent-level");
@@ -29,11 +29,13 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       await look();
       assert.deepEqual([said(), cloud.calls()], [1, 0]);
       writeFileSync(file, "low\n");
-      await look();
+      await look(10 * MINUTE);
       assert.deepEqual(cloud.launched(), ["rent-1"]);
+      const machine = await works("ubuntu@rent-1");
+      await until("rent-1 has the run", () => machine.has() !== null);
       writeFileSync(file, "fast\n");
       await handsIn("b");
-      await look();
+      await look(10 * MINUTE);
       assert.deepEqual([cloud.launched(), said()], [["rent-1", "rent-2"], 2], "the level is still low");
     },
   ],
@@ -49,7 +51,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       await handsIn("a");
       await until("rent-1 has a run", () => machine.has() !== null);
       await handsIn("b");
-      await look();
+      await look(10 * MINUTE);
       assert.deepEqual(cloud.launched(), ["rent-2"]);
     },
   ],
@@ -60,7 +62,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       const { cloud, look, works, handsIn } = scene;
       await busyMini(scene);
       const run = await handsIn("a");
-      await look();
+      await look(10 * MINUTE); // What it has waited at off counts at low too.
       assert.deepEqual(cloud.launched(), []);
       await setLevel("low", "30m");
       await look();
@@ -81,19 +83,21 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     "off",
     async (scene) => {
       const { cloud, look, pass, works, handsIn } = scene;
-      await setLevel("low", "30m");
+      await setLevel("low", "1h");
       pass(10 * MINUTE);
       await scene.again();
       await busyMini(scene);
       await handsIn("a");
-      await look();
+      await look(10 * MINUTE);
       assert.deepEqual(cloud.launched(), ["rent-1"]);
       const machine = await works("ubuntu@rent-1");
       await until("rent-1 has the run", () => machine.has() !== null);
+      await look(30 * MINUTE - LOOK);
       await handsIn("b");
-      await look(20 * MINUTE - LOOK - SECOND);
+      await look();
+      await handsIn("c"); // Its 10 minutes are over at the moment that the level is.
+      await look(10 * MINUTE - SECOND);
       assert.deepEqual(cloud.launched(), ["rent-1", "rent-2"], "the level holds for one more second");
-      await handsIn("c");
       await look();
       assert.deepEqual(cloud.launched(), ["rent-1", "rent-2"]);
     },
@@ -123,7 +127,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       await look();
       writeFileSync(dispatcherFile("rent-level"), "fast\n");
       await handsIn("a");
-      await look();
+      await look(10 * MINUTE);
       assert.deepEqual(cloud.launched(), ["rent-1"], "the level is still low");
       await handsIn("b");
       await look(30 * MINUTE);
@@ -159,9 +163,10 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     async (scene) => {
       const { cloud, here, look, handsIn } = scene;
       await busyMini(scene);
-      cloud.add("rent-1");
       await handsIn("a");
       await handsIn("b");
+      await look(4 * MINUTE);
+      cloud.add("rent-1");
       const why = "An error occurred (UnauthorizedOperation) when calling the RunInstances operation: You are not authorized";
       const all = `No machine was rented as rent-2. AWS said:\n  hive-rent-arm64: ${why}`;
       const said = () => here.said().split(why).length - 1;
@@ -209,7 +214,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       await handsIn("a");
       await until("rent-1 has it", () => machine.has() !== null);
       await handsIn("b");
-      pass(LOOK);
+      pass(10 * MINUTE);
       await until("a machine is launched", () => cloud.launched().length > 0);
       const began = performance.now();
       await here.stop();

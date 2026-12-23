@@ -103,7 +103,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       const { cloud, here, look, works, handsIn } = scene;
       await busyMini(scene);
       await handsIn("a");
-      await look();
+      await look(10 * MINUTE);
       const first = await works("ubuntu@rent-1");
       await until("rent-1 has the run", () => first.has() !== null);
       await look(); // It sees that AWS lists rent-1.
@@ -112,7 +112,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       await until("the run waits again", async () => first.has() === null && (await standsHere())!.waiting === 1);
       cloud.takesBack("rent-1");
       await first.leave();
-      await look();
+      await look(10 * MINUTE);
       assert.ok(here.said().includes("No machine was rented as rent-2."), here.said());
       cloud.fails(null, "run-instances");
       await setLevel("max", "2h");

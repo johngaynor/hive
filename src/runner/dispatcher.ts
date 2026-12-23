@@ -701,6 +701,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     giveOut();
     giveUp();
     tellPlaces();
+    scaler.noteWaits();
   };
 
   /** Puts the run of that take back for another worker, since its own can't do it, or ends it when no other can. `explain` tells its hive test why, when that hasn't heard it yet. */
@@ -908,6 +909,8 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     const asking = [...new Set(free.map(({ worker }) => worker))];
     const getsNone = (worker: string) => isOff(worker) || isHeld(worker);
     const priceOf = pricesNow === null ? () => null : pricesIn(pricesNow);
+    /** Those that have a run and can take another after it, the dispatcher's own too. */
+    const goingOn = [...busy].filter((worker) => !getsNone(worker) && workers.get(worker)?.why === null);
     const own = asking.filter((worker) => !getsNone(worker) && priceOf(worker) === null);
     const standsAs = (name: string, why: string | null): WorkerFact["stands"] => {
       if (busy.has(name)) return "busy";
@@ -921,6 +924,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
         isTaken: taken.has(id),
         isWanted: run.to !== null,
         hasFree: own.some((worker) => !isRuledOut(run, worker)),
+        hasBusy: goingOn.some((worker) => !isRuledOut(run, worker)),
         isRuledOut: (worker) => isRuledOut(run, worker),
       })),
       workers: [...workers].flatMap(([name, standing]) => (name !== OWN && (busy.has(name) || isThere(standing)) ? [{ name, stands: standsAs(name, standing.why), since: standing.since }] : [])),

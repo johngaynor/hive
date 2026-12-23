@@ -106,7 +106,8 @@ export const USAGE = `Usage:
                               The name is the one that hive rent lists. With Ctrl-C before that, the machine is kept
   hive rent down --all        The same for every rented machine
   hive rent level <level>     Have the dispatcher rent a machine at AWS for each run that waits, and give each back once it is idle:
-                              low rents 5 at most and gives each back after 3 minutes with no run, moderate rents 8 and gives back after 10,
+                              low rents for a run that has waited 10 minutes, or at once when no busy machine could take it,
+                              5 at most, and gives each back after 3 minutes with no run, moderate rents 8 and gives back after 10,
                               aggressive rents 10 and gives back after 10, with 1 spare among them while a run waits or a rented machine has one,
                               and off, as it is until you set another, rents none and gives each back once it has no run and no run waits for it
   hive rent level <level> --for <time>

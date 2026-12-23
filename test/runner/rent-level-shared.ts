@@ -70,9 +70,9 @@ export interface Scene {
   again: () => Promise<void>;
 }
 
-/** Starts the dispatcher at the level, or with none set for null. Its own worker is switched off, so that each run waits for one that the test has. */
-export async function sceneOf(t: TestContext, level: string | null): Promise<Scene> {
-  const home = ownHome(t, "exit 0");
+/** Starts the dispatcher at the level, or with none set for null. Its own worker is switched off, so that each run waits for one that the test has. The tests of a run do `just` on it, once a scene has switched it on. */
+export async function sceneOf(t: TestContext, level: string | null, just = "exit 0"): Promise<Scene> {
+  const home = ownHome(t, just);
   mkdirSync(path.join(home, ".hive/dispatcher"), { recursive: true });
   switchOff(home);
   if (level !== null) writeFileSync(dispatcherFile("rent-level"), `${level}\n`);
