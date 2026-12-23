@@ -26,16 +26,16 @@ import { MINUTE } from "./dispatcher-shared.ts";
 import { LOOK, allEnded, busyMini, cantReach, drawn, isFree, names, sceneOf, sorted } from "./rent-level-shared.ts";
 import type { HandedIn, Working } from "./rent-level-shared.ts";
 
-/** Each row is a level, or null when none was set, how many runs wait, how many machines are rented for them, and how long each has no run before it is given back. */
-const AT_LEVELS: [level: string | null, waiting: number, rents: number, idle: number][] = [
-  ["low", 7, 5, 3 * MINUTE],
-  ["moderate", 10, 8, 10 * MINUTE],
-  ["aggressive", 32, 32, 10 * MINUTE], // The cap counts the spare too.
-  ["off", 7, 0, 0],
-  [null, 7, 0, 0],
+/** Each row is a level, or null when none was set, how many runs wait, how many machines are rented for them, how long each has no run before it is given back, and how long the runs wait before the machines are rented. */
+const AT_LEVELS: [level: string | null, waiting: number, rents: number, idle: number, wait: number][] = [
+  ["low", 7, 5, 3 * MINUTE, 10 * MINUTE],
+  ["moderate", 10, 8, 10 * MINUTE, LOOK],
+  ["aggressive", 32, 32, 10 * MINUTE, LOOK], // The cap counts the spare too.
+  ["off", 7, 0, 0, LOOK],
+  [null, 7, 0, 0, LOOK],
 ];
 
-for (const [level, waiting, rents, idle] of AT_LEVELS) {
+for (const [level, waiting, rents, idle, wait] of AT_LEVELS) {
   test(`${level === null ? "with no level set" : `at ${level}`}, the dispatcher rents ${rents} machines for ${waiting} runs that wait${rents === 0 ? ", and calls no aws" : `, and gives each back once it has had no run for ${idle / MINUTE} minutes`}`, async (t) => {
     const scene = await sceneOf(t, level);
     const { cloud, here, look, works, handsIn } = scene;
@@ -47,7 +47,7 @@ for (const [level, waiting, rents, idle] of AT_LEVELS) {
       assert.equal(cloud.calls(), 0);
       return;
     }
-    await look();
+    await look(wait);
     assert.deepEqual(cloud.launched(), drawn(rents));
     await look();
     await look();
@@ -97,7 +97,7 @@ for (const [what, sets, holds] of IN_TURN) {
 }
 
 const NOW = 1_000 * MINUTE;
-const run = (more: Partial<RunFact> = {}): RunFact => ({ of: "a", isTaken: false, isWanted: true, hasFree: false, isRuledOut: () => false, ...more });
+const run = (more: Partial<RunFact> = {}): RunFact => ({ of: "a", isTaken: false, isWanted: true, hasFree: false, hasBusy: false, isRuledOut: () => false, ...more });
 /** That the run may not go to rent-1. */
 const NOT_THERE = { isRuledOut: (name: string) => name === "ubuntu@rent-1" };
 const worker = (stands: WorkerFact["stands"], minutes: number): WorkerFact => ({ name: "ubuntu@rent-1", stands, since: NOW - minutes * MINUTE });
@@ -146,6 +146,29 @@ for (const [what, one, its, stands, getsNone, does, level = "low"] of DECIDES) {
   });
 }
 
+/** That a busy machine could take the run. */
+const BUSY = { hasBusy: true };
+
+/** Each row is the runs that wait, for how many seconds each has, how the worker of the one machine that is rented stands, or null when none is, the level, and how many machines are rented. None is given back. */
+const WAITS: [what: string, runs: RunFact[], seconds: number, worker: WorkerFact | null, level: "low" | "aggressive", rent: number][] = [
+  ["rents none for a run that has waited 9 minutes 59 seconds and that a busy machine could take", [run(BUSY)], 599, null, "low", 0],
+  ["rents for a run that has waited 10 minutes and that a busy machine could take", [run(BUSY)], 600, null, "low", 1],
+  ["rents none for 5 runs that have just begun to wait and that a busy machine could take", ["a", "b", "c", "d", "e"].map((of) => run({ of, ...BUSY })), 0, null, "low", 0],
+  ["rents at once for a run while no machine is connected", [run()], 0, null, "low", 1],
+  ["rents at once for a run that may not go to the busy machine", [run(NOT_THERE)], 0, worker("busy", 1), "low", 1],
+  ["rents none for a run in 2 shards that has just begun to wait while a busy machine could take one of them", [run(BUSY), run()], 0, null, "low", 0],
+  ["keeps a machine that is free for 3 minutes, and rents no other, for a run that has just begun to wait and that it could take", [run(BUSY)], 0, worker("free", 3), "low", 0],
+  ["rents at once for a run that a busy machine could take, beside a free one that is the spare", [run({ ...NOT_THERE, ...BUSY })], 0, worker("free", 1), "aggressive", 1],
+];
+
+for (const [what, runs, seconds, stands, level, rent] of WAITS) {
+  test(`the level ${level} ${what}`, async () => {
+    const facts = { runs, workers: stands === null ? [] : [stands], getsNone: () => false };
+    const waitsSince = new Map(runs.map(({ of }) => [of, NOW - seconds * 1000]));
+    assert.deepEqual(decide(level, facts, stands === null ? [] : [machine(60)], NOW, 0, new Map(), waitsSince), { rent, idle: [], silent: [] });
+  });
+}
+
 test("the level aggressive counts the spare in its cap, so it wants 32 machines for 32 runs that wait, and not 33", async () => {
   const runs = names(32).map((name) => run({ of: `run for ${name}` }));
   assert.equal(decide("aggressive", { runs, workers: [], getsNone: () => false }, [], NOW).rent, 32); // Renting would hold the dispatcher to 32 all the same.
@@ -174,7 +197,7 @@ for (const isFirst of [true, false]) {
   });
 }
 
-const LOW = "The level is low: the dispatcher rents a machine for each run that waits, 5 at most, and gives each back after 3 minutes with no run.\n";
+const LOW = "The level is low: the dispatcher rents a machine for each run that has waited 10 minutes, 5 at most, and gives each back after 3 minutes with no run. A run that no busy machine could take doesn't wait.\n";
 const MODERATE = "The level is moderate: the dispatcher rents a machine for each run that waits, 8 at most, and gives each back after 10 minutes with no run.\n";
 const AGGRESSIVE = "The level is aggressive: the dispatcher rents a machine for each run that waits and 1 spare, 32 at most, and gives each back after 10 minutes with no run. The spare stays while a run waits or a rented machine has one.\n";
 const MAX = "The level is max: the dispatcher rents 32 machines at once, on spot only, and gives none back for being idle.\n";

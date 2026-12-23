@@ -1,0 +1,210 @@
+// The tile This Mac of the layout hive-v3: a head row with what this Mac is and
+// how it stands, over three cells in one row, CPU, Memory and Disk. machine.ts
+// takes the readings, as it does for the Machines tab, and readings.js says what
+// they mean. The verdict goes by those readings alone, as the Machines tab's does, so
+// it also counts the GPU and an update that is ready, which the tile doesn't show.
+// While a dispatcher runs and this Mac can't run its tests, that tab says
+// `unreachable` instead. The tile doesn't, since it doesn't know of that.
+//
+// The tile reads by itself, whether or not the bottom bar is on, and only while
+// hive-v3 is. It keeps the bars of its two charts itself too: one each 30 seconds,
+// and the newest 20 of them, so that a chart is the last 10 minutes. A reading that
+// couldn't be taken leaves its place in the chart empty.
+//
+// It follows its own design, whose text is smaller than elsewhere in the panel and
+// whose bars are grey until they are past a limit.
+import { div, svg } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { checking, window } from "herdr";
+import { isV3 } from "./layout.js";
+import { take } from "./machines.js";
+import { levelOf, readingsOf, verdictOf } from "./readings.js";
+
+/** How often this Mac is read, as the Machines tab does, and how many of those rounds there are to a bar, which is one each 30 seconds. */
+const READ_MS = 5000;
+const ROUNDS = 6;
+/** How many bars a chart has room for: 10 minutes of them. */
+const KEPT = 20;
+/** After this long with no round, as when the Mac slept, the bars no longer stand for the last 10 minutes. */
+const STALE_MS = 60_000;
+
+const GB = 1024 ** 3;
+const DISK_GB = 1e9;
+const MONO = "JetBrains Mono";
+/** How faint the bars are that aren't the newest. */
+const PAST = 0.7;
+
+export class MacTile {
+  /** What machine.ts last said, and null before it has. */
+  data = null;
+  /** The bars of both charts, the newest last, each as the shares in percent, or null for one that couldn't be read. */
+  bars = [];
+  busy = false;
+  /** Whether the next read to end gives a bar. */
+  due = false;
+  rounds = 0;
+  /** Whether hive-v3 was on at the last look, and when the last round was. */
+  on = false;
+  at = 0;
+  /** How often it has started anew, so that a read from before that counts for nothing. */
+  starts = 0;
+
+  constructor(cx) {
+    if (checking()) return;
+    cx.timer.every(READ_MS, (cx) => this.look(cx, true));
+    this.look(cx, true);
+  }
+
+  /** Reads when it is time to: on the timer, or at once when hive-v3 has just come on or the Mac has woken. Only while hive-v3 is on. */
+  look(cx, timed) {
+    if (!isV3()) {
+      this.on = false;
+      return;
+    }
+    const now = Date.now();
+    if (!this.on || now - this.at > STALE_MS) {
+      Object.assign(this, { data: null, bars: [], busy: false, due: true, rounds: 0, on: true, at: now, starts: this.starts + 1 });
+      this.read(cx);
+      return;
+    }
+    if (!timed) return;
+    this.at = now;
+    this.rounds += 1;
+    if (this.rounds % ROUNDS === 0) {
+      if (this.due) this.keep({ cpu: null, memory: null }); // The read for the last bar still runs, so that bar has none.
+      this.due = true;
+    }
+    this.read(cx);
+  }
+
+  /** While the window can't be seen, only a read that gives a bar goes on, so that the charts have no gap. */
+  read(cx) {
+    if (this.busy || (!this.due && window()?.visible === false)) return;
+    this.busy = true;
+    const { starts } = this;
+    cx.spawn(async (cx) => {
+      const data = await take();
+      if (starts !== this.starts) return;
+      this.data = data;
+      this.busy = false;
+      if (this.due) {
+        const { cpu, memory } = rowsOf(data);
+        this.keep({ cpu: shareOf(cpu), memory: shareOf(memory) });
+        this.due = false;
+      }
+      cx.notify();
+    });
+  }
+
+  keep(bar) {
+    this.bars = [...this.bars, bar].slice(-KEPT);
+  }
+
+  draw(t, _narrow, _width, _height, cx) {
+    this.look(cx, false);
+    return tile(t, "mac-tile", this.data, this.bars);
+  }
+}
+
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: a Mac at ease with full charts, one past its limits, and one with readings that couldn't be taken. */
+export function samples(t) {
+  const ok = (value) => ({ value });
+  const fine = {
+    model: "Mac mini", chip: "M4 Pro", cores: 12, cpu: ok(34), gpu: ok({ use: 6, cores: 16 }), mem: ok({ used: 21 * GB, total: 48 * GB, pressure: "normal" }),
+    swap: ok({ used: 0, total: 0 }), disk: ok({ total: 994e9, free: 582e9 }), update: ok(null),
+  };
+  const high = { ...fine, cpu: ok(92), mem: ok({ used: 38 * GB, total: 48 * GB, pressure: "warning" }), disk: ok({ total: 994e9, free: 60e9 }) };
+  const broken = { ...fine, cpu: { problem: "no reading" }, disk: { problem: "macOS didn't say how big the disk is" } };
+  const bars = Array.from({ length: KEPT }, (_, i) => ({ cpu: 38 + i, memory: 42 - (i % 5) }));
+  const cases = [[fine, bars], [high, [...bars.slice(0, 4), { cpu: 80, memory: 76 }, { cpu: 92, memory: 79 }]], [broken, [...bars.slice(0, 2), { cpu: null, memory: 44 }]]];
+  return cases.map(([data, bars], i) => div().id(`mac-tile-sample-${i}`).w(420).h(158).flex_none().child(tile(t, `mac-tile-sample-${i}-view`, data, bars)));
+}
+
+/** The three readings that the tile has cells for, as readings.js has them. */
+function rowsOf(data) {
+  const [cpu, , memory, , disk] = readingsOf(data);
+  return { cpu, memory, disk };
+}
+
+/** How much is in use, in percent, or null when that couldn't be read. */
+const shareOf = ({ level, share }) => (level === "problem" || level === "pending" ? null : share);
+
+/** Herdr has no name of its own for a warning. The colour of what needs you is the same orange. */
+const inkOf = (t, level) => ({ ok: t.foreground, warning: t.blocked, critical: t.ansi1 })[level] ?? t.dim;
+
+function tile(t, id, data, bars) {
+  const { cpu, memory, disk } = rowsOf(data);
+  // A reading that couldn't be taken has no value, nor has any before the first read.
+  const [use, mem, volume] = [data?.cpu?.value, data?.mem?.value, data?.disk?.value];
+  const cores = data?.cores ?? null;
+  const chartOf = (key) => chart(t, `${id}-${key}-chart`, bars.map((bar) => bar[key]));
+  return v_flex().id(id).size_full().overflow_hidden().rounded(8).border_1().border_color(t.border).p(10).gap(6).bg(t.background).text_size(12).text_color(t.muted)
+    .child(head(t, id, data))
+    .child(h_flex().id(`${id}-cells`).flex_1().min_h(0).items_stretch().gap(6)
+      .child(cell(t, `${id}-cpu`, "CPU", cpu, use === undefined || cores === null ? "" : `${Math.round((use * cores) / 100)} of ${cores} cores`)
+        .child(chartOf("cpu"))
+        .child(under(t, "10 min ago", "now")))
+      .child(cell(t, `${id}-memory`, "MEMORY", memory, mem === undefined ? "" : `${Math.round(mem.used / GB)}/${Math.round(mem.total / GB)} GB`)
+        .child(chartOf("memory"))
+        .child(under(t, mem?.pressure === undefined ? "" : `pressure ${mem.pressure}`, "now")))
+      .child(cell(t, `${id}-disk`, "DISK", disk, volume === undefined ? "" : `${Math.round(volume.free / DISK_GB)} GB free`)
+        .when(volume !== undefined, (el) => el
+          .child(parts(t, `${id}-disk-bar`, disk))
+          .child(line(10, t.muted).child(div().flex_1().min_w(0).truncate().child(`${Math.round((volume.total - volume.free) / DISK_GB)} GB used`))))));
+}
+
+/** What the Mac is, and at the right a light and the verdict on its readings, worded and coloured as the Machines tab does that. The light is green when all is fine. */
+function head(t, id, data) {
+  const { level, text } = verdictOf(readingsOf(data), data?.update);
+  const ink = level === "ok" ? t.dim : inkOf(t, level);
+  const spec = [data?.model, data?.chip, data?.cores ? `${data.cores} cores` : ""].filter(Boolean).join(" · ");
+  return h_flex().id(`${id}-head`).flex_none().h(16).gap(7).items_center()
+    .child(svg("mods/hive/mini.svg").flex_none().size(15).text_color(t.foreground))
+    .child(div().flex_none().font_semibold().text_color(t.foreground).child("This Mac"))
+    .child(div().id(`${id}-spec`).flex_1().min_w(0).truncate().text_size(11).when(spec !== "", (el) => el.tooltip(spec).child(spec)))
+    .child(h_flex().flex_none().gap(5).items_center().text_size(11)
+      .child(div().id(`${id}-light`).flex_none().size(7).rounded(3.5).bg(level === "ok" ? t.done : ink))
+      .child(div().id(`${id}-verdict`).text_color(ink).child(text)));
+}
+
+/** A cell, with its name, its figure at the top right and its share. What is put in it after that is at its bottom. One that couldn't be read says why when it is hovered. */
+function cell(t, id, name, { level, share, problem }, figure) {
+  const isRead = shareOf({ level, share }) !== null;
+  return v_flex().id(id).flex_1().min_w(0).min_h(0).overflow_hidden().p(6).rounded(7).border_1().border_color(t.border).bg(t.chrome)
+    .when(problem !== null, (el) => el.tooltip(problem))
+    // A cell is 114 wide inside. "10 of 12 cores" takes 84 of that and "100/128 GB" 60, which leaves some 5 beside CPU and MEMORY, with one gap.
+    .child(h_flex().flex_none().h(14).gap(4).justify_between().items_center().text_size(10)
+      .child(div().flex_none().child(name))
+      .when(figure !== "", (el) => el.child(div().min_w(0).truncate().font_family(MONO).child(figure))))
+    .child(div().id(`${id}-share`).flex_none().font_family(MONO).text_size(20).line_height(1).font_semibold().text_color(inkOf(t, level)).child(isRead ? `${Math.round(share)}%` : "–"))
+    .child(div().flex_1());
+}
+
+/** The bars of a chart, each in the colour of its own level, with the newest at the right and brighter. It always has all its places, so that its left end is 10 minutes ago. */
+function chart(t, id, shares) {
+  const places = [...Array(KEPT - shares.length).fill(null), ...shares];
+  return h_flex().id(id).flex_none().h(34).gap(2).items_end().children(places.map((share, i) => {
+    const place = div().flex_1();
+    if (share === null) return place;
+    const [level, isNewest] = [levelOf(share), i === KEPT - 1];
+    return place.h(`${Math.round(share)}%`).min_h(1).rounded(1.5).bg(level === "ok" && !isNewest ? t.muted : inkOf(t, level)).opacity(isNewest ? 1 : PAST);
+  }));
+}
+
+/** The disk's one bar, in two parts: what is used, and what is free. */
+function parts(t, id, { share, level }) {
+  const isFine = level === "ok";
+  return h_flex().id(id).flex_none().h(10).gap(2)
+    .child(div().h_full().w(`${share}%`).rounded(2).bg(isFine ? t.muted : inkOf(t, level)).opacity(isFine ? PAST : 1))
+    .child(div().h_full().flex_1().rounded(2).bg(t.selected));
+}
+
+/** The line at the bottom of a cell, for what is said there. */
+const line = (size, ink) => h_flex().flex_none().h(13).items_end().text_size(size).line_height(1.1).text_color(ink);
+
+/** The line under a chart. */
+function under(t, left, right) {
+  return line(9, t.dim)
+    .child(div().flex_1().min_w(0).truncate().when(left !== "", (el) => el.child(left)))
+    .child(div().flex_none().child(right));
+}
