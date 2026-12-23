@@ -49,6 +49,7 @@
 // switch in its head row, which views.js draws as the rest of that row, shows the
 // view Compute in their place, with the parts `fleet`, `autoscaler` and
 // `scaling-trends`, which fleet-tile.js, autoscaler-tile.js and scaling-tile.js draw.
+// The last of them also reads, while Compute shows.
 // The part `space-menu` is in no layout: Herdr shows it as a dialog too, the menu of
 // the space selector of the head row, which space-menu.js draws.
 import { View, div, image } from "gpui-kit";
@@ -123,7 +124,7 @@ const SECTIONS = {
   "services-tile": () => new ServicesTile(),
   fleet: () => new FleetTile(),
   autoscaler: () => new AutoscalerTile(),
-  "scaling-trends": () => new ScalingTile(),
+  "scaling-trends": (cx) => new ScalingTile(cx),
   "space-menu": () => new SpaceMenu(),
 };
 
