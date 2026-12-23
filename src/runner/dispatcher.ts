@@ -36,7 +36,7 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { headOf } from "../card/card.ts";
 import { HiveError } from "../error.ts";
-import { allKept, forget, keep, keptOf } from "./kept.ts";
+import { DamagedLog, allKept, forget, keep, keptOf } from "./kept.ts";
 import type { Kept } from "./kept.ts";
 import { FROM_LAUNCHD } from "../launchd.ts";
 import { everyTick } from "./lease.ts";
@@ -183,11 +183,11 @@ interface Standing {
   tools: string;
 }
 
-/** The port that the variable `name` has, where 0 is any that is free, or `usual` when it isn't set. */
-export function portIn(env: NodeJS.ProcessEnv, name = "HIVE_DISPATCHER_PORT", usual = PORT): number {
-  const said = env[name] ?? String(usual);
+/** The port that HIVE_DISPATCHER_PORT has in `env`, where 0 is any that is free, or PORT when it isn't set. */
+export function portIn(env: NodeJS.ProcessEnv): number {
+  const said = env.HIVE_DISPATCHER_PORT ?? String(PORT);
   const port = /^\d+$/.test(said) ? Number(said) : Infinity;
-  if (port > 65535) throw new HiveError(`${name} is to be a port, from 0 to 65535, and not ${said || "empty"}.`);
+  if (port > 65535) throw new HiveError(`HIVE_DISPATCHER_PORT is to be a port, from 0 to 65535, and not ${said || "empty"}.`);
   return port;
 }
 
@@ -785,13 +785,26 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     over.delete(id);
   };
 
+  /** What an earlier dispatcher kept of the run, or null when it kept nothing. One whose log is damaged is dropped, or no dispatcher could start until someone removed it: what is kept of it goes, and `why` is for the notes on it. */
+  const keptOrDropped = (id: number, checkout: string | null): { kept: Kept | null; why?: string } => {
+    try {
+      return { kept: keptOf(id) };
+    } catch (error) {
+      if (!(error instanceof DamagedLog)) throw error;
+      forget(id);
+      const since = `since ${error.message}.`;
+      says(`${checkout === null ? "Run" : `${nameOf(checkout)}: run`} ${id} was dropped, ${since}`);
+      return { kept: null, why: `Dropped, ${since}` };
+    }
+  };
+
   // What an earlier dispatcher left.
   const isOther = queue.protocol() !== PROTOCOL;
   for (const { id, agent, checkout, areas, shard, backFrom, by } of queue.left()) {
-    const kept = keptOf(id);
+    const { kept, why = howEnded("cancelled") } = keptOrDropped(id, checkout);
     if (kept === null || checkout === null) {
       queue.end(id, "cancelled");
-      if (checkout !== null) record(nameOf(checkout), howEnded("cancelled"));
+      if (checkout !== null) record(nameOf(checkout), why);
       continue;
     }
     const run = newRun(agent, checkout, areas, shard, kept, backFrom);
@@ -820,7 +833,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   queue.setProtocol(PROTOCOL);
   for (const id of allKept()) {
     if (runs.has(id) || over.has(id)) continue;
-    const kept = keptOf(id);
+    const { kept } = keptOrDropped(id, null);
     if (kept === null || kept.ended() === null) forget(id);
     else over.set(id, newRun("", "", [], "", kept));
   }
