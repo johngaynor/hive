@@ -76,7 +76,7 @@ Each of these is a problem of the factory, listed with the others of its steps:
 
 **hive takes two things that the spec doesn't.** The spec says that the blueprint's worker must not do anything inside a step. In hive it can do steps there, as `lead` does `build` above, since no other worker may change files. And the spec lets no two workers hold each other's steps in a circle. hive refuses that only where one of a worker's outer steps is inside another of its own, and not where `shipper` has an outer step of `checker` inside one step, and `checker` one of `shipper` inside another.
 
-**Only a factory that imports nothing can have steps inside a step yet.** In one that imports or extends anything, and in one that is imported, also for its workers alone, each outer step is a problem: `factory.yaml ship: it has steps inside it, which hive can't read yet in a factory that imports or extends anything, or that is imported`. Of such an imported factory, hive doesn't check the steps any further, so what else is wrong with them is told only once none has steps inside it. A blueprint that the import selects and that isn't there is told at once, and so is a worker, unless the imported factory imports or extends something itself. Where hive finds a link before that, such as in the place of its `factory.yaml` or of a worker, only the links are told. [A routine](routines.md#what-a-routine-does-and-keeps) can't have them either.
+**A factory with steps inside a step can import workers, and another factory can extend its blueprint,** as [any other](#what-a-factory-can-extend). [A routine](routines.md#what-a-routine-does-and-keeps) can't have steps inside its step.
 
 ### Which session a step inside a step has
 
@@ -142,7 +142,6 @@ In the spec, a model can also be a shared model router, as `router:<alias>/<name
 | `factory.yaml`, in a step, also one inside another | An `x-model` that starts with `router:` | `factory.yaml <step>: its x-model is a router, which hive can't read yet` |
 | `factory.yaml` | `extends` | `factory.yaml: it extends shared settings, which hive can't read yet` |
 | `factory.yaml`, in a step, also one inside another | `extends` | `factory.yaml <step>: it extends a shared blueprint, which hive can't read yet` |
-| `factory.yaml` of a factory that imports or extends anything, or that is imported, in a step | `stages` | `factory.yaml <step>: it has steps inside it, which hive can't read yet in a factory that imports or extends anything, or that is imported` |
 | `factory.yaml` | `agentDefaults` | `factory.yaml: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults` |
 | `factory.yaml` | An entry of `codeForges` other than `github` | `factory.yaml: its codeForges has gitlab, and hive can only work with github`, one for each |
 | `factory.yaml`, in an entry of `repositories` | A `codeForge` other than `github` | `factory.yaml: its repository acme/api is on gitlab, and hive can only work with github`, one for each |
@@ -198,7 +197,7 @@ The spec leaves keys that start with `x-` to each tool, so its schema lets any o
 | A step with steps inside it | `factory.yaml ship: it has x-mya, which hive doesn't know. On a step with steps inside it, hive reads no key of its own` |
 | An edge of the `start` inside a step | `factory.yaml ship start: its edge to build has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads only x-label` |
 
-- **It holds for a factory and a routine alike,** and for one that is imported. The problem is the same in both, and says which keys are for only one of them, since hive doesn't always know which of the two it has when it makes this check. Where [an import is involved](#steps-inside-a-step), steps inside a step are refused before it. What follows from that is checked after it: [a routine](routines.md#what-a-routine-does-and-keeps) has refusals of its own for the keys that only a card's factory has a use for, and [a factory that cards go through](#what-hive-refuses-of-020) for those that only a routine has.
+- **It holds for a factory and a routine alike,** and for one that is imported. The problem is the same in both, and says which keys are for only one of them, since hive doesn't always know which of the two it has when it makes this check. What follows from that is checked after it: [a routine](routines.md#what-a-routine-does-and-keeps) has refusals of its own for the keys that only a card's factory has a use for, and [a factory that cards go through](#what-hive-refuses-of-020) for those that only a routine has.
 - **A key that holds a mapping passes,** as in `x-warp: { team: ours }`, since that is the spec's form for another tool's settings. With any other value, also a list or `null`, it is refused.
 - **An unknown key anywhere else passes,** such as in a `worker.md` or on an edge from one step to another, since hive reads none of its own there. One of hive's own keys is refused in more places, as the next part says.
 
@@ -221,9 +220,8 @@ hive refuses one of [its own keys](step-keys.md#every-key-that-hive-reads) in th
 | The top of `factory.yaml` | All but those of a routine | `factory.yaml: it has x-may, which does nothing there. hive reads it only on a step, and not in a routine` |
 
 - **What the key holds doesn't matter,** so one with a mapping or `null` is refused too.
-- **It holds for a factory and a routine alike,** for one that is imported, and for a `blueprint` or a `worker.md` that [extends an import](#what-a-factory-can-extend). Steps inside a step are the exception, as the next two points say.
+- **It holds for a factory and a routine alike,** for one that is imported, and for a `blueprint` or a `worker.md` that [extends an import](#what-a-factory-can-extend). Steps inside a step are the exception, as the next point says.
 - **In a routine, a key that the table leaves to a problem of its own may go unnamed.** Those problems, for a step with steps inside it, are a factory's alone. A routine is refused for having steps inside a step, and of these keys it is told only of those that [do nothing in a routine's step](routines.md#what-a-routine-does-and-keeps), such as `x-services`. Every other key that the table's three rows on steps inside a step refuse is named in a routine too.
-- **Where an import is involved, steps inside a step are refused first.** A factory or a routine that imports or extends anything isn't told of a key in those three rows until it has no steps inside a step. One that is imported isn't told of a key in any row until then.
 - **The retired `x-push` and `x-test-runs` are refused in these places too,** and the problem says what took the key's place. Two places are left to checks of their own. `x-push` on a step is refused with [what to write instead](step-keys.md#what-a-steps-agent-may-do), and in a factory, on a step with steps inside it, with [what goes on a step inside](#steps-inside-a-step). `x-test-runs` at the top is refused in [a routine](routines.md#what-a-routine-does-and-keeps), and in [a factory that cards go through](#what-hive-refuses-of-020) only as a key that a routine has, which `hive show` doesn't tell.
 - **Inside the spec's other mappings hive doesn't look,** such as a `harness`, `integrations` or `scorerDefaults`, nor in an import file.
 
@@ -514,6 +512,18 @@ blueprint:
 - **The expanded factory has the text in the place of the tags,** in the prompt's file, or in the step's `prompt` in `factory.yaml` when the shared blueprint has it there, or when another step has the same file. No tag is left in any step's prompt. `params` can't leave a prompt in `factory.yaml` with no text at all, which the spec's schema refuses. One that has none by its defaults alone, such as a single slot with no default that nothing fills, is an empty file in the expanded factory, `empty.md`, or `empty-2.md` and so on when a prompt has that name already.
 - **A text can't declare a parameter,** so it can have no line that [is a tag](#parameters-of-a-prompt).
 
+**`staffing`, `workers`, `gateOverrides` and `params` reach [steps inside a step](#steps-inside-a-step) too,** at any depth, each by its own name with nothing before it. When the shared `ship` has `check` inside it, this gives `check` to another worker:
+
+```yaml
+blueprint:
+  extends: base/default
+  staffing:
+    check: strict-reviewer
+```
+
+- **`staffing` and `workers` change the worker of an outer step too,** such as that of `ship`. The [rules for that worker](#steps-inside-a-step) hold for the new one, so it can't be the blueprint's own.
+- **An outer step takes no gate and no `params`,** since no agent runs at it. hive says so: `factory.yaml ship: it has steps inside it, so no agent runs at it: put its gates on a step inside it`, or `factory.yaml blueprint: its params names tone of ship, and ship of base/default has no prompt`.
+
 #### Filling a shared worker's parameters
 
 **A worker that extends a shared one can change a sentence of its text,** with `params`, by the parameter, and add text of its own, where the shared `worker.md` [declares a parameter](#parameters-of-a-prompt) for it. When the shared reviewer has the slots `tone` and `additional_instructions`, this one fills both:
@@ -542,7 +552,7 @@ Send back any change that has no test.
 - **A worker that the inner factory imports can be selected too,** as one of the inner factory's own. The blueprint still goes by the last folder of the import's `path`.
 - **An inner import file goes by [the same rules](#imports) as an outer one,** such as a commit by its 40-character SHA. What is wrong with it is a problem of the outer factory, after the chain that leads to it: `imports/base.yaml: acme/parts at <sha>: imports/more.yaml: its source names "main", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>`.
 - **A chain can't come back to a factory that it has already been through,** which is the same repo, commit and `path`, with the owner and the repo in any capitals. hive looks for that before it fetches any import of a factory, and fetches none of them when one comes back.
-- **What hive can't read yet, it refuses in an inner factory too:** [steps inside a step](#steps-inside-a-step), a step that extends, `extends` for settings, and the spec's own parts under `warp/` and `team/`.
+- **What hive can't read yet, it refuses in an inner factory too:** a step that extends, `extends` for settings, and the spec's own parts under `warp/` and `team/`.
 
 #### The expanded factory
 
