@@ -112,7 +112,7 @@ test("the shadow follows a digit into its notches, with no gap at a corner, and 
 for (const width of [WORD.width, 200]) {
   test(`under a word ${width} wide, the version ends where the word does, with none of its shadow cut off`, () => {
     const pixels = pixelsOf("0.0.0")!;
-    const { height, rectangles } = rectanglesOf(pixels, width);
+    const { rectangles } = rectanglesOf(pixels, width);
     const near = (actual: number, expected: number, what: string) => assert.ok(Math.abs(actual - expected) < 1e-9, `${what} is ${actual}, not ${expected}`);
     const scale = width / WORD.width;
     const full = rectanglesOf(pixels, WORD.width).rectangles;
@@ -122,9 +122,8 @@ for (const width of [WORD.width, 200]) {
     });
     near(Math.min(...rectangles.map(({ left }) => left)), width - 59 * scale, "the left edge");
     near(Math.max(...rectangles.map(({ left, width }) => left + width)), width, "the shadow's right edge");
-    near(Math.max(...rectangles.map(({ top, height }) => top + height)), height, "the shadow's bottom edge");
-    near(height, 18 * scale, "the height");
-    assert.ok(TOP + WORD.height * scale + GAP + height <= HEIGHT, "it fits in the header");
+    near(Math.max(...rectangles.map(({ top, height }) => top + height)), 18 * scale, "the shadow's bottom edge");
+    assert.ok(TOP + WORD.height * scale + GAP + 18 * scale <= HEIGHT, "it fits in the header");
   });
 }
 
@@ -150,7 +149,6 @@ for (const [version, running, waiting, length, wings] of LINES) {
         const start = Math.min(...rectanglesOf(pixels, width).rectangles.map(({ left }) => left));
         near(line.left + line.width + 8 * scale, start, "the end of the line and the gap");
       }
-      assert.deepEqual(bees.map(({ wings }) => wings), wings);
       // A running test's bee beats its wings, as the GIF does, and a queued one's is still.
       assert.deepEqual(bees.map(({ picture }) => picture), wings.map((wing) => (wing === "up" ? "bee-beat.gif" : "bee-flat.svg")));
       bees.forEach((bee, i) => {

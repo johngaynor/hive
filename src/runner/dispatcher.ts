@@ -47,7 +47,7 @@ import { noteDispatched } from "../card/log.ts";
 import { plain } from "../plain.ts";
 import { openQueue } from "./queue.ts";
 import type { End, Queue } from "./queue.ts";
-import { AREAS, DISPATCHING, HOST, IS_SHARD, LIMIT, MOST_WAITING, OTHER_HIVE, OWN, PORT, PROTOCOL, SHARD, SHARDS, addressFile, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, linesFrom, ownAddress, ownName, shownName, tokenHere, workerKey } from "./reach.ts";
+import { AREAS, DISPATCHING, HOST, IS_SHARD, LIMIT, MOST_WAITING, OTHER_HIVE, OWN, PORT, PROTOCOL, SHARD, SHARDS, addressFile, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, ownAddress, ownName, shownName, textsFrom, tokenHere, workerKey, workerLine } from "./reach.ts";
 import type { Line, Purged, State, WorkerState } from "./reach.ts";
 import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";
@@ -89,6 +89,9 @@ const NAME_TAKEN = "the dispatcher's own computer has this name, in its ~/.hive/
 
 /** Why a worker gets no runs that is held. */
 const HELD = "2 runs failed on it before any test started";
+
+/** Why a worker doesn't get a run again of which it sent a line that no worker sends. It has nothing of that line. */
+const BAD_LINE = "sent a line that isn't valid";
 
 /** Of how many queues a run has to go back from a machine, since it failed there before any test, until the machine is held. HELD says it too. */
 const MOST_BACK = 2;
@@ -142,7 +145,7 @@ interface Run {
   alone: number;
   /** Says "change" when any of this has changed. */
   news: EventEmitter;
-  /** The workers that couldn't start it, which don't get it again, each with why. */
+  /** The workers that couldn't start it, or sent a line of it that isn't valid, which don't get it again, each with why. */
   notBy: Map<string, string>;
   /** The worker that it went back from since it failed there before any test, or null when it never did. It doesn't get the run again while another could take it. */
   backFrom: string | null;
@@ -416,6 +419,8 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   let free: { worker: string; to: ServerResponse; done: () => void }[] = [];
   /** Why each name was refused last, so that it is said once and not each time that it tries again. */
   const refusals = new Map<string, string>();
+  /** The process of each worker that sent a line that isn't valid, by the worker's name, so that it is said once and not for each run. */
+  const badLines = new Map<string, string>();
   let closed = false;
   /** The file of the machines that are switched off, as it was last read, and the names in it. One that can't be read counts as none. */
   let offNow = ifRead(offText) ?? "";
@@ -600,7 +605,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
 
   /** Whether both are names of one worker, which may start again with another form of its name. */
   const isOneWorker = (one: string, other: string) => workerKey(one) === workerKey(other);
-  /** Whether the worker has said that it couldn't start the run. */
+  /** Whether the worker has said that it couldn't start the run, or sent a line of it that isn't valid. */
   const couldNotStart = ({ notBy }: Run, worker: string) => [...notBy.keys()].some((name) => isOneWorker(name, worker));
   /** Whether a machine that could take the run may only not be back yet: any soon after a start, and the dispatcher's own worker for a lease after it has gone, since it starts again when it has died. One that dies at each start, or hangs, isn't waited for longer. */
   const mayComeBack = (run: Run) => {
@@ -696,6 +701,21 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     giveOut();
     giveUp();
     tellPlaces();
+  };
+
+  /** Puts the run of that take back for another worker, since its own can't do it, or ends it when no other can. `explain` tells its hive test why, when that hasn't heard it yet. */
+  const cantRun = (number: string, why: string, explain = () => {}) => {
+    const { run: id, worker } = takes.get(number)!;
+    const run = runs.get(id)!;
+    const name = shownName(worker);
+    run.notBy.set(worker, why);
+    drop(number);
+    queue.putBack(id);
+    recordBack(run, `The tests couldn't be run on ${name}: ${why}`);
+    explain();
+    giveUp();
+    if (runs.has(id)) tell(id, { back: `The tests couldn't be run on ${name}, so the run goes back in the queue.` });
+    settle();
   };
 
   /** Takes back the run that the worker has, if any. */
@@ -1018,9 +1038,21 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       /** It is still the run of this worker, which sends its output in this request. */
       const isOwn = () => !closed && takes.get(number) === take && take.output === to;
       let next = Number(query.get("from"));
+      let isRefused = false;
       try {
-        for await (const { line } of linesFrom(request)) {
+        for await (const { text } of textsFrom(request)) {
+          if (isRefused) continue; // To return would close the connection, maybe before the worker has its answer.
           if (!isOwn()) return; // The worker has been told, or knows.
+          const line = workerLine(text);
+          if (line === null) {
+            isRefused = true;
+            const { id: process } = workers.get(worker)!;
+            if (badLines.get(worker) !== process) says(`${shownName(worker)}: ${BAD_LINE}.`);
+            badLines.set(worker, process);
+            cantRun(number, BAD_LINE, () => tell(id, { err: Buffer.from(`${shownName(worker)}: ${BAD_LINE}\n`).toString("base64") }));
+            refuse(to, 400);
+            continue;
+          }
           if (next++ < run.kept.printed()) continue; // It came before the connection broke.
           if ("code" in line || "failed" in line) {
             const hasPassed = "code" in line && line.code === 0;
@@ -1042,14 +1074,8 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
               settle();
             }
           } else if ("unstarted" in line) {
-            run.notBy.set(worker, line.unstarted);
-            drop(number);
             says(`${shownName(worker)}: couldn't start a run: ${line.unstarted}`);
-            queue.putBack(id);
-            recordBack(run, `The tests couldn't be run on ${shownName(worker)}: ${line.unstarted}`);
-            giveUp();
-            if (runs.has(id)) tell(id, { back: `The tests couldn't be run on ${shownName(worker)}, so the run goes back in the queue.` });
-            settle();
+            cantRun(number, line.unstarted);
           } else {
             tell(id, line);
             if (run.kept.tests().ended > 0) hasRunTests(worker); // Now, since the run may be cancelled before its end.

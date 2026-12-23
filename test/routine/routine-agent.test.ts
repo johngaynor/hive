@@ -9,6 +9,7 @@ import { fileOf } from "../../src/git/git.ts";
 import { makeWorktree, throwawayOf } from "../../src/git/worktree.ts";
 import { readEnded } from "../../src/routine/ended.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
+import { DEAD_CODE, sharedRoutine } from "../factory/imports-shared.ts";
 import { API_KEY, answered, clonedRepo, commands, event, fakeClaude, fakeKeychain, inSpace, linkSecondRepo, ownSpaceFolder, setAccount, setBilling, setEnv, subagentEvent, subagentStarted, swap } from "../fake-claude.ts";
 import { FLAKY, cutShortIn, endedIn, hive, numbered, stateOf, testing } from "./routine-shared.ts";
 
@@ -165,7 +166,29 @@ for (const [key, refused] of SUBAGENTS) {
   });
 }
 
-test("a routine's agent works at the effort that its spec gives", async (t) => {
+test("a routine that extends an import has its agent do the import's step, with hive's own keys as the import has them, reports under its own name, and goes on as it began when its files change", async (t) => {
+  const { folder: own } = sharedRoutine(t, undefined, { ownHome: false }); // The repo's space is in the home that this file's tests share.
+  const card = { title: "A title", text: "A text" };
+  const folder = commands(t, { claude: `here=$(dirname "$0"); printf '%s\\n' "$@" > "$here/args"; cat > "$here/message"; printf '%s' '${answered("s1", { report: "Found.", card })}'` });
+  const { checkout } = clonedRepo(t);
+  const report = await runRoutine(own, checkout, {
+    start: () => {
+      writeFileSync(path.join(own, "factory.yaml"), "name: Broken\n");
+      writeFileSync(path.join(own, "imports/base.yaml"), "source: acme/other\n");
+    },
+  });
+  assert.equal(report?.problem, null);
+  const message = readFileSync(path.join(folder, "message"), "utf8");
+  assert.ok(message.includes(readFileSync(path.join(DEAD_CODE, "stages/find.md"), "utf8").trim()), message);
+  const args = readFileSync(path.join(folder, "args"), "utf8");
+  assert.ok(args.includes("You find what a repo no longer uses"), "the agent is the import's worker");
+  assert.deepEqual(args.split("\n").filter((arg) => /^--(model|disallowedTools)=/.test(arg)).sort(), ["--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup,Grep,Glob,WebSearch,WebFetch", "--model=opus"]);
+  assert.equal(report.card?.label, "Flow/research");
+  assert.match(path.basename(path.dirname(report.file)), /^my-dead-code-\d/);
+  assert.equal(endedIn(checkout).name, "my-dead-code");
+});
+
+test("a routine's agent works at the effort that its spec gives",async (t) => {
   const own = mkdtempSync(path.join(tmpdir(), "hive-"));
   t.after(() => rmSync(own, { recursive: true }));
   cpSync(FLAKY, own, { recursive: true });
