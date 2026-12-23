@@ -6,13 +6,15 @@
 // Under the rows is Holds, with a choice of how long, and the button Set, which sets
 // what is picked through level.ts, as hive rent level does. The tile then reads again
 // at once, and Set waits for that, since the old level shows until then. Why it was
-// refused shows until the next pick or Set. At the bottom is a list of what the
-// scaler did, and why.
+// refused shows until the next pick or Set. Under that, Now has how many runs wait,
+// how many of the rented machines have a run and are idle, and why a rent was
+// refused. At the bottom is a list of what the scaler did, and why.
 //
 // autoscaler.ts reads that from the level's file, the dispatcher and scaler.jsonl,
 // and never asks AWS. It also puts what each level does in words. The tile reads as
 // Compute comes on, every 15 seconds and after each Set, only while Compute shows and
-// the window can be seen.
+// the window can be seen. Between two reads it is drawn again every 2 seconds, since
+// Now says how long ago it last read.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, window } from "herdr";
@@ -23,8 +25,11 @@ import { setTo } from "./rented.js";
 import { diamond } from "./tests.js";
 import { frame } from "./tile.js";
 import { v3View } from "./v3-view.js";
+import { lookedAgo } from "./watching.js";
 
 const READ_MS = 15_000;
+/** How often how long ago it last read is drawn anew. */
+const AGE_MS = 2000;
 /** How high a line of the list is. */
 const ROW = 23;
 /** The least height of the list with its title, which leaves room for four lines. */
@@ -58,6 +63,8 @@ async function take() {
 export class AutoscalerTile {
   /** What autoscaler.ts last said, and null before it has. */
   data = null;
+  /** When the last read ended. */
+  looked = 0;
   busy = false;
   /** Whether Compute showed when last looked. */
   open = false;
@@ -70,6 +77,10 @@ export class AutoscalerTile {
     if (checking()) return;
     cx.timer.every(READ_MS, (cx) => this.look(cx, true));
     cx.timer.every(BLINK_MS, (cx) => this.blink(cx));
+    cx.timer.every(AGE_MS, (cx) => {
+      const saysWhen = this.data?.dispatcher !== undefined; // Not before the first read, nor when the last one failed.
+      if (saysWhen && shows() && window()?.visible !== false) cx.notify(); // A redraw draws the whole window again.
+    });
   }
 
   /** Turns the square of Set faint or back, only while level.ts runs and the tile can be seen, since a redraw draws the whole window again. */
@@ -82,7 +93,7 @@ export class AutoscalerTile {
   /** Reads while Compute shows: on the timer, or else at once when it has just come on. */
   look(cx, timed) {
     const wasOpen = this.open;
-    this.open = isV3() && v3View() === "compute";
+    this.open = shows();
     if (this.open && (timed || !wasOpen)) this.read(cx);
   }
 
@@ -95,9 +106,10 @@ export class AutoscalerTile {
       if (sets !== this.sets) return; // Another read goes on in its place, or the next one is to come.
       const isNew = this.set.stale || JSON.stringify(data) !== JSON.stringify(this.data);
       this.data = data;
+      this.looked = Date.now();
       this.set = { ...this.set, stale: false };
       this.busy = false;
-      if (isNew) cx.notify(); // A redraw draws the whole window again.
+      if (isNew) cx.notify(); // Else the timer has when it read drawn soon enough.
     });
   }
 
@@ -128,12 +140,15 @@ export class AutoscalerTile {
 
   draw(t, _narrow, _width, _height, cx) {
     this.look(cx, false); // It is also drawn while it doesn't show.
-    return tile(t, this.data, this.set, { pick: (more, cx) => this.pick(more, cx), apply: (cx) => this.apply(cx) });
+    return tile(t, this.data, this.set, { pick: (more, cx) => this.pick(more, cx), apply: (cx) => this.apply(cx) }, lookedAgo(this.looked, Date.now()));
   }
 }
 
-/** `data` is what `take` gives, or null before the first read. `set` is how setting a level stands, and `on` what a click on a row, a time and Set does. */
-function tile(t, data, set, on) {
+/** Whether Compute shows. */
+const shows = () => isV3() && v3View() === "compute";
+
+/** `data` is what `take` gives, or null before the first read. `set` is how setting a level stands, `on` what a click on a row, a time and Set does, and `ago` how long ago the data was read. */
+function tile(t, data, set, on, ago) {
   const box = frame(t).gap(8);
   const title = div().id("autoscaler-title").flex_none().text_size(13).font_semibold().text_color(t.foreground).child("Autoscaler");
   const why = (problem) => div().flex_none().w_full().text_color(t.ansi1).child(problem);
@@ -158,6 +173,7 @@ function tile(t, data, set, on) {
       .child(v_flex().flex_none().w_full().gap(1).children(levels.map((row) => choice(t, levelRow(t, row, row.level === its.chosen), row.level === its.chosen, set.busy, (cx) => on.pick({ picked: row.level }, cx)))))
       .child(setRow(t, its, set, on))
       .when(set.why !== null, (el) => el.child(why(set.why).id("autoscaler-why")))
+      .children(standsNow(t, dispatcher, ago))
       .child(v_flex().id("autoscaler-did").flex_1().min_h(LEAST).w_full().gap(4)
         .child(h_flex().flex_none().w_full().gap(8).items_center()
           .child(div().flex_none().text_size(10).text_color(t.dim).child("What it did, and why"))
@@ -165,6 +181,39 @@ function tile(t, data, set, on) {
         .child(did.problem !== undefined ? why(did.problem)
           : did.lines.length === 0 ? div().flex_none().text_color(t.dim).child("Nothing yet.")
           : v_flex().id("autoscaler-did-rows").flex_1().min_h(0).w_full().pr(8).overflow_y_scrollbar().children(did.lines.map((line, i) => row(t, line, i))))));
+}
+
+/** The section Now: its head, its cells, and why a rent was refused when the dispatcher gives a reason. */
+function standsNow(t, { waiting, busy, idle, why }, ago) {
+  return [
+    h_flex().id("autoscaler-now").flex_none().w_full().gap(8).items_center().text_size(10).text_color(t.dim)
+      .child("Now")
+      .child(div().flex_1().h(1).bg(t.border))
+      .child(`looked ${ago}`),
+    h_flex().id("autoscaler-cells").flex_none().w_full().gap(6)
+      .child(cell(t, t.blocked, waiting, "runs wait"))
+      .child(cell(t, t.accent, busy, "with a run"))
+      .child(cell(t, t.foreground, idle, "idle")),
+    ...(why ? [refused(t, why)] : []),
+  ];
+}
+
+/** A figure over its words. One that isn't known, as with no dispatcher, is a dash. */
+function cell(t, color, count, says) {
+  return v_flex().flex_1().min_w(0).gap(1).px(10).py(7).rounded(7).border_1().border_color(t.border)
+    .child(figure(20, color, typeof count === "number" ? String(count) : "–"))
+    .child(words(t, says));
+}
+
+/** Why a rent was refused, on one line, though AWS's words can have several. The tooltip has them as they are. */
+function refused(t, why) {
+  return h_flex().id("autoscaler-refused").relative().flex_none().w_full().gap(8).px(9).py(5).items_center().text_size(11)
+    // The tint and the edge are apart from the text, since only they are thinned, each as the design has it.
+    .child(div().id("autoscaler-refused-tint").absolute().top(0).left(0).size_full().rounded(6).bg(t.ansi1).opacity(0.05))
+    .child(div().id("autoscaler-refused-edge").absolute().top(0).left(0).size_full().rounded(6).border_1().border_color(t.ansi1).opacity(0.4))
+    .child(div().flex_none().size(8).child(diamond(t)))
+    .child(div().flex_none().font_semibold().text_color(t.ansi1).child("Rent refused"))
+    .child(div().id("autoscaler-refused-why").flex_1().min_w(0).truncate().text_color(t.foreground).tooltip(why).child(why.replace(/\s+/g, " ")));
 }
 
 /** What the scaler did, by its name in scaler.jsonl: the word for it, and its colour of the theme. */
@@ -261,9 +310,10 @@ const ROWS = [
   { level: "aggressive", rents: "each waiting run, plus 1 spare", most: "32", idle: "3 min", needsTime: false },
   { level: "max", rents: "nothing: all at once, for a set time", most: "32", idle: "never", needsTime: true },
 ];
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, a level with no end and one for a while, no dispatcher, one that can't answer, a level that can't be read, and a script that failed. The list has a line of each kind, none, 200, or why it can't be read. Those after them have how setting a level stands too, where that isn't as at first: with a level and a time picked, with Max and no time, while Set runs, and with a refusal. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, a level with no end and one for a while, no dispatcher, one of an older hive, one that can't answer, a level that can't be read, a rent that was refused, and a script that failed. The list has a line of each kind, none, 200, or why it can't be read. Those after them have how setting a level stands too, where that isn't as at first: with a level and a time picked, with Max and no time, while Set runs, and with a refusal. */
 const MODERATE = { level: "moderate", until: null };
-const RUNNING = { state: "running", hour: 1.36 };
+const RUNNING = { state: "running", hour: 1.36, waiting: 9, busy: 5, idle: 1, why: null };
+const REFUSED = "No machine was rented as rent-52960. AWS said:\n  hive-rent-arm64: An error occurred (UnauthorizedOperation) when calling the RunInstances operation: You are not authorized to perform this operation";
 const NOW = new Date(2026, 0, 5, 14, 21, 2).getTime();
 const done = (i, did, what, why) => ({ time: new Date(NOW - i * 97_000).toISOString(), did, what, why });
 const KINDS = [
@@ -277,8 +327,9 @@ const USUAL = { level: MODERATE, dispatcher: RUNNING, did: { lines: KINDS } };
 const SAMPLES = [
   null,
   USUAL,
-  { level: { level: "aggressive", until: "22 Dec 16:02" }, dispatcher: { state: "running", hour: 13.44 }, did: { lines: Array.from({ length: 200 }, (_, i) => done(i, "rented", "rent-12, rent-13, rent-14, rent-15", "9 runs waited, with 3 of 32 rented")) } },
+  { level: { level: "aggressive", until: "22 Dec 16:02" }, dispatcher: { ...RUNNING, hour: 13.44, why: REFUSED }, did: { lines: Array.from({ length: 200 }, (_, i) => done(i, "rented", "rent-12, rent-13, rent-14, rent-15", "9 runs waited, with 3 of 32 rented")) } },
   { level: MODERATE, dispatcher: { state: "off" }, did: NONE },
+  { level: MODERATE, dispatcher: { ...RUNNING, hour: null, busy: null, idle: null }, did: NONE },
   { level: MODERATE, dispatcher: { state: "unknown", problem: "The dispatcher gave no answer in 5 seconds." }, did: { lines: [], problem: "EISDIR: illegal operation on a directory, read" } },
   { level: { level: null, problem: "/Users/you/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate, aggressive, max and off. Set one with hive rent level <level>." }, dispatcher: RUNNING, did: NONE },
   { problem: "node ended with 1" },
@@ -292,5 +343,5 @@ const SET_SAMPLES = [
 
 export function samples(t) {
   const all = [...SAMPLES.map((data) => [data, AT_REST]), ...SET_SAMPLES.map((set) => [USUAL, { ...AT_REST, ...set }])];
-  return all.map(([data, set], i) => div().id(`autoscaler-tile-sample-${i}`).w(600).h(480).flex_none().child(tile(t, data && { levels: ROWS, ...data }, set, {})));
+  return all.map(([data, set], i) => div().id(`autoscaler-tile-sample-${i}`).w(600).h(480).flex_none().child(tile(t, data && { levels: ROWS, ...data }, set, {}, "6s ago")));
 }

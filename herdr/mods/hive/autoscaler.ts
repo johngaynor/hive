@@ -1,8 +1,10 @@
 // Prints the level at which the dispatcher rents machines by itself, with until
 // when it holds, whether this computer's dispatcher runs, with what the rented
-// machines cost together for an hour, what each level does, and what the scaler
-// did, with why, as JSON. autoscaler-tile.js draws it. It goes by the level's file,
-// the dispatcher, scaler.jsonl and LEVELS alone, and never asks AWS.
+// machines cost together for an hour, how many runs wait, how many rented machines
+// have a run and are idle, and why a rent was refused, what each level does, and
+// what the scaler did, with why, as JSON. autoscaler-tile.js draws it. It goes by
+// the level's file, the dispatcher, scaler.jsonl and LEVELS alone, and never asks
+// AWS.
 
 import { HiveError, saidBy } from "../../../src/error.ts";
 import { plain } from "../../../src/plain.ts";
@@ -22,8 +24,22 @@ interface Holds {
   until: string | null;
 }
 
-/** Whether a dispatcher runs. `hour` is what all rented machines cost for an hour, in dollars, or null from a dispatcher of an older hive, which doesn't say. */
-type Dispatcher = { state: "off" } | { state: "running"; hour: number | null };
+/** How things stand at a dispatcher that runs. `hour`, `busy` and `idle` are null from one of an older hive, which doesn't say which machines are rented. */
+interface Running {
+  state: "running";
+  /** What all rented machines cost for an hour, in dollars. */
+  hour: number | null;
+  /** How many runs wait. */
+  waiting: number;
+  /** How many of the rented machines have a run, and how many are idle. One that can't be reached or is switched off is in neither. */
+  busy: number | null;
+  idle: number | null;
+  /** Why a machine couldn't be rented, or why AWS couldn't be asked, or null when nothing failed. */
+  why: string | null;
+}
+
+/** Whether a dispatcher runs, and how things stand there. */
+type Dispatcher = { state: "off" } | Running;
 
 /** What a level does, in words: what a machine is rented for, how many are at most, and how long one has no run before it is given back. One that `needsTime` can't be set from now on. */
 interface LevelRow {
@@ -79,7 +95,16 @@ async function levelHere(): Promise<Holds> {
 async function dispatcherHere(): Promise<Dispatcher> {
   const stands = await standsHere();
   if (stands === null) return { state: "off" };
-  return { state: "running", hour: stands.rentedCost === undefined ? null : stands.machines.reduce((sum, { rented }) => sum + (rented?.price ?? 0), 0) };
+  const rented = stands.rentedCost === undefined ? null : stands.machines.filter((machine) => machine.rented !== undefined);
+  const count = (state: "busy" | "idle") => rented?.filter((machine) => machine.state === state).length ?? null;
+  return {
+    state: "running",
+    hour: rented?.reduce((sum, machine) => sum + (machine.rented?.price ?? 0), 0) ?? null,
+    waiting: stands.waiting,
+    busy: count("busy"),
+    idle: count("idle"),
+    why: stands.renting?.why ?? null,
+  };
 }
 
 const isKnown = (line: ScalerLine): line is Known => ["rented", "gave-back", "refused", "level"].includes(line.did);
