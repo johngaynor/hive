@@ -1,14 +1,14 @@
 // Starts hive: space, factories, design
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { factoryOf } from "../../src/space/space.ts";
 import { git } from "../../src/git/git.ts";
-import { DEFAULT, clonedHive, clonedRepo, inSpace, linkLost, linkSecondRepo, swap, whyRefused } from "../fake-claude.ts";
+import { DEFAULT, FACTORY, clonedHive, clonedRepo, inSpace, linkLost, linkSecondRepo, swap, whyRefused } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
 import { strict } from "../factory/imports-shared.ts";
 import "../leftovers.ts";
@@ -238,6 +238,66 @@ for (const [what, ask, given] of REFUSED) {
   });
 }
 
+/** Has the factory in `folder`, which is for any repo, be only for `repo` of the owner acme. */
+const isFor = (folder: string, repo: string) => swap(folder, "factory.yaml", "repositories: []", `repositories: [{ owner: acme, name: ${repo} }]`);
+
+/** Has the repo in `checkout` be acme/<name> on GitHub. */
+const onGitHub = (checkout: string, name: string) => git(checkout, "remote", "add", "upstream", `https://github.com/acme/${name}.git`);
+
+/** What a hive space command prints of the repos of acme named in `not`, which the factory in `folder` isn't for, since it is for `repo` of acme. */
+const notForText = (folder: string, repo: string, not: string[]) =>
+  not.length === 0 ? "" : `No card starts through the factory in a repo that it isn't for:\n${not.map((one) => `  ${folder} is for acme/${repo}, not for acme/${one}\n`).join("")}`;
+
+/** Has git fail to list the remotes of the repo in `checkout`, which it still opens: the address of one has no value. */
+const breakRemotes = (checkout: string) => appendFileSync(path.join(checkout, ".git/config"), '[remote "broken"]\n\turl\n');
+
+/** How hive says that it can't tell whether the factory is for the repo in `main`, before git's own words. */
+const cantTell = (main: string) => `hive can't tell whether the factory is for the repo in ${main}: `;
+
+test("hive space new says which of its repos the factory isn't for, or that it can't tell, also with --dry-run and --json, and makes the space all the same", (t) => {
+  const { checkout, name } = newRepo(t);
+  const web = repoCalled(t, "web");
+  onGitHub(checkout, "api");
+  onGitHub(web, "web");
+  // A new space can name only a factory that hive ships, and those are for any repo, so this is a hive that ships one more.
+  const copy = clonedHive(t).checkout;
+  const folder = path.join(copy, "factories/small");
+  cpSync(FACTORY, folder, { recursive: true });
+  isFor(folder, "api");
+  const space = path.join(SPACES, name);
+  const runs = (dryRun: boolean) => {
+    const run = (...more: string[]) => {
+      rmSync(space, { recursive: true, force: true });
+      const { status, stdout, stderr } = spawnSync(process.execPath, [path.join(copy, "src/cli.ts"), "space", "new", name, "--repo", checkout, "--repo", web, "--factory", "small", ...more, ...(dryRun ? ["--dry-run"] : [])], { cwd: checkout, encoding: "utf8" });
+      assert.equal(stderr, "");
+      assert.equal(status, 0);
+      assert.deepEqual(spacesAndRepos()[name], dryRun ? undefined : { yaml: "factory: small\n", repos: { repo: checkout, web } });
+      return stdout;
+    };
+    const plain = run();
+    const json = JSON.parse(run("--json")) as { written: boolean; notFor?: string[]; untouched: string[] };
+    assert.equal(json.written, !dryRun);
+    return { plain, json };
+  };
+  const made = `  hive.yaml:\n    + factory: small\n  repos/repo → ${checkout}\n  repos/web → ${web}\n`;
+  for (const dryRun of [true, false]) {
+    const { plain, json } = runs(dryRun);
+    assert.ok(plain.includes(`${made}${notForText(folder, "api", ["web"])}Left as it is:\n`), plain);
+    assert.deepEqual(json.notFor, [`${folder} is for acme/api, not for acme/web`]);
+    assert.equal(json.untouched.length, 2);
+  }
+
+  breakRemotes(web);
+  for (const dryRun of [true, false]) {
+    const { plain, json } = runs(dryRun);
+    assert.ok(plain.includes(`${made}Left as it is:\n`), plain);
+    assert.equal(json.notFor, undefined);
+    assert.equal(json.untouched.length, 3);
+    assert.ok(json.untouched[2]!.startsWith(cantTell(web)), json.untouched[2]);
+    assert.ok(plain.endsWith(`  ${json.untouched[2]}\n`), plain);
+  }
+});
+
 /** What hive space factory says of the cards that are under way, once it has set `factory`. */
 const underWay = (factory: string) => `Cards under way keep the factory that they started with. Only the cards that start from now on go through ${factory}.`;
 
@@ -419,6 +479,136 @@ test("hive space factory --repo --dry-run says what it would write, and writes n
     }
   }
 });
+
+/** A case of a space with the repos acme/api and acme/web: the repo of acme that its own factory small is for, its hive.yaml before and after, what hive space factory acme is given, the repos that it says the factory isn't for, what it says of the cards that start from now on, what else is done to the space's repos first, and how each note on what hive can't tell starts. */
+interface NotFor {
+  small: string;
+  before: string;
+  after: string;
+  args: string[];
+  not: string[];
+  next: string;
+  first?: (t: TestContext, at: Repos) => void;
+  notes?: (at: Repos) => string[];
+}
+
+/** The folder repos of the space, and the main folder of its repo web. */
+interface Repos {
+  repos: string;
+  web: string;
+}
+
+/** How hive says that it passes over the link `name` in repos, before why. */
+const cantUse = (name: string) => `hive can't use repos/${name}, so it doesn't say whether the factory is for it: `;
+
+const setsSmall: NotFor = { small: "api", before: "factory: default\n", after: "factory: space:small\n", args: ["space:small"], not: ["web"], next: "Only the cards that start from now on go through space:small." };
+
+const NOT_FOR: [what: string, NotFor][] = [
+  ["one of the space's two", setsSmall],
+  ["both of the space's two", { ...setsSmall, small: "docs", not: ["api", "web"] }],
+  ["one that has a factory of its own", { ...setsSmall, before: "factory: default\nrepo-factories:\n  web: default\n", after: "factory: space:small\nrepo-factories:\n  web: default\n" }],
+  ["one that is linked twice, once", { ...setsSmall, first: (_, { repos }) => symlinkSync("web", path.join(repos, "zz")) }],
+  [
+    "one that the space has two checkouts of, once",
+    {
+      ...setsSmall,
+      first: (t, { repos }) => {
+        const { checkout } = clonedRepo(t, { space: false });
+        onGitHub(checkout, "web");
+        symlinkSync(checkout, path.join(repos, "zz"));
+      },
+    },
+  ],
+  ["one beside a link that leads to itself", { ...setsSmall, first: (_, { repos }) => symlinkSync("loop", path.join(repos, "loop")), notes: () => [cantUse("loop")] }],
+  ["one beside a link that leads nowhere", { ...setsSmall, first: (_, { repos }) => symlinkSync("gone", path.join(repos, "zz")), notes: ({ repos }) => [`${cantUse("zz")}It leads to ${path.join(repos, "gone")}, which isn't there`] }],
+  ["one beside a link to a folder in no checkout", { ...setsSmall, first: (_, { repos, web }) => symlinkSync(path.dirname(web), path.join(repos, "zz")), notes: ({ web }) => [`${cantUse("zz")}It leads to ${path.dirname(web)}, which is no git checkout`] }],
+  ["one beside a link to where hive runs no git", { ...setsSmall, first: (t, { repos }) => linkLost(t, path.join(repos, "zz")), notes: () => [cantUse("zz")] }],
+  [
+    "none, with a note, when repos can't be read",
+    {
+      ...setsSmall,
+      not: [],
+      first: (_, { repos }) => {
+        rmSync(repos, { recursive: true });
+        symlinkSync("repos", repos);
+      },
+      notes: ({ repos }) => [`hive can't read ${repos}, so it can't tell which of the space's repos the factory isn't for: `],
+    },
+  ],
+  ["one beside one whose remotes git can't list", { ...setsSmall, small: "docs", not: ["api"], first: (_, { web }) => breakRemotes(web), notes: ({ web }) => [cantTell(web)] }],
+  [
+    "none, with a note, when git can't list the remotes of that of --repo",
+    {
+      ...setsSmall,
+      after: "factory: default\nrepo-factories:\n  web: space:small\n",
+      args: ["space:small", "--repo", "web"],
+      not: [],
+      next: "Only the cards of the repo web that start from now on go through space:small.",
+      first: (_, { web }) => breakRemotes(web),
+      notes: ({ web }) => [cantTell(web)],
+    },
+  ],
+  [
+    "none, with a note, when git can't list the remotes of that of --remove",
+    {
+      ...setsSmall,
+      before: "factory: space:small\nrepo-factories:\n  web: default\n",
+      args: ["--repo", "web", "--remove"],
+      not: [],
+      next: "The cards of the repo web that start from now on go by the space's factory again, if that is for the repo.",
+      first: (_, { web }) => breakRemotes(web),
+      notes: ({ web }) => [cantTell(web)],
+    },
+  ],
+  ["that of --repo", { ...setsSmall, after: "factory: default\nrepo-factories:\n  web: space:small\n", args: ["space:small", "--repo", "web"], next: "Only the cards of the repo web that start from now on go through space:small." }],
+  ["none, when it is for that of --repo", { ...setsSmall, after: "factory: default\nrepo-factories:\n  api: space:small\n", args: ["space:small", "--repo", "api"], not: [], next: "Only the cards of the repo api that start from now on go through space:small." }],
+  [
+    "that of --remove, which goes back to it",
+    { ...setsSmall, before: "factory: space:small\nrepo-factories:\n  web: default\n", args: ["--repo", "web", "--remove"], next: "No card of the repo web starts from now on, since the space's factory isn't for it." },
+  ],
+  [
+    "none, when it is for that of --remove",
+    { ...setsSmall, before: "factory: space:small\nrepo-factories:\n  api: default\n", args: ["--repo", "api", "--remove"], not: [], next: "The cards of the repo api that start from now on go through the space's factory again." },
+  ],
+];
+
+for (const [what, { small, before, after, args, not, next, first, notes }] of NOT_FOR) {
+  test(`hive space factory, also with --dry-run and --json, makes the change and names the repos that the factory isn't for: ${what}`, (t) => {
+    const { checkout: web } = clonedRepo(t, { space: false });
+    const space = inSpace(t, web, { file: before, factories: ["small"] });
+    const repos = path.join(space, "repos");
+    renameSync(path.join(repos, path.basename(path.dirname(web))), path.join(repos, "web"));
+    const api = linkSecondRepo(t, space, web)[0]!;
+    onGitHub(web, "web");
+    onGitHub(api, "api");
+    first?.(t, { repos, web });
+    const starts = [`Cards under way keep the factory that they started with. ${next}`, ...(notes?.({ repos, web }) ?? [])];
+    const folder = path.join(space, "factories/small");
+    isFor(folder, small);
+    const file = path.join(space, "hive.yaml");
+    for (const dryRun of [true, false]) {
+      const run = (...more: string[]) => {
+        writeFileSync(file, before);
+        const { status, stdout, stderr } = hive(api, "space", "factory", "acme", ...args, ...more, ...(dryRun ? ["--dry-run"] : []));
+        assert.equal(stderr, "");
+        assert.equal(status, 0);
+        assert.equal(readFileSync(file, "utf8"), dryRun ? before : after);
+        return stdout;
+      };
+      const [header, ...rest] = run().split("\n");
+      assert.ok(header!.endsWith(dryRun ? "--dry-run writes nothing:" : `in ${space}:`), header);
+      const lines = rest.findIndex((line) => !line.startsWith("  "));
+      assert.equal(rest[0], "  hive.yaml:");
+      const json = JSON.parse(run("--json")) as { written: boolean; notFor?: string[]; untouched: string[] };
+      assert.equal(json.written, !dryRun);
+      assert.deepEqual(json.notFor, not.length === 0 ? undefined : not.map((one) => `${folder} is for acme/${small}, not for acme/${one}`));
+      // A note ends in the words of git or the system, so only its start is compared.
+      assert.deepEqual(json.untouched.map((note, at) => note.slice(0, starts[at]?.length)), starts);
+      assert.equal(json.untouched[0], starts[0]);
+      assert.equal(rest.slice(lines).join("\n"), `${notForText(folder, small, not)}Left as it is:\n${json.untouched.map((note) => `  ${note}\n`).join("")}`);
+    }
+  });
+}
 
 /** What hive says of the name shop, which is none of the repos of the space acme, whose one repo is in `checkout`. */
 const noShop = (checkout: string) => `The space acme has no repo named shop:\n  repos/${path.basename(path.dirname(checkout))} → ${checkout}`;

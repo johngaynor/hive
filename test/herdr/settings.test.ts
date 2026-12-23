@@ -32,8 +32,10 @@ const SWITCHED = (on: string[], problem: string | null = null) => ({ code: 0, st
 const DEFAULT_ON = ["needs-human", "failed", "waiting-on-you", "limit-wait", "cant-rent"];
 
 const layoutOf = (name: string) => JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", `herdr/layouts/${name}.json`), "utf8"));
+/** The node `id` in `node`, or undefined. */
+const find = (node: any, id: string): any => (node.id === id ? node : (node.children ?? []).map((kid: any) => find(kid, id)).find(Boolean));
 /** The stack of V3's views in the layout that is on. */
-const views = () => world.layout.children[0].children.find(({ id }: { id: string }) => id === "v3-views");
+const views = () => find(world.layout, "v3-views");
 /** Has V3 show `view`, as a click on it in the switch does, after which its head row is drawn again. */
 async function goTo(view: string): Promise<void> {
   const { applyV3View, pickV3View }: any = await import("../../herdr/mods/hive/v3-view.js");
@@ -1012,6 +1014,30 @@ for (const [what, kept, widget, dimmed, sets, before, after, on] of WIDGET_CLICK
     assert.equal(now[widget].fill, TRACK(on));
   });
 }
+
+test("in a narrow column, a new API key's name has its own line, the Billing and Telegram buttons wrap, and the bar's two sizes shrink or go under their words, which keep room to be read", async () => {
+  const { settings } = await open();
+  const { ids } = read(settings.draw(THEME));
+  /** The element that has the one with this id right in it. */
+  const rowOf = (id: string) => {
+    const within = (el: any): any => (Array.isArray(el?.kids) ? (el.kids.some((kid: any) => kid?.elementId === id) ? el : el.kids.map(within).find(Boolean)) : undefined);
+    return within(ids.get("settings-columns"));
+  };
+  const name = ids.get("settings-anthropic-key-name");
+  assert.deepEqual([name.spans, "wide" in name], [true, false], "a new API key's name has a line of its own");
+  const key = rowOf("settings-anthropic-key-save");
+  assert.deepEqual(key.kids.map((one: any) => [one.elementId, "grows" in one && one.leastWide === 0]), [["settings-anthropic-key", true], ["settings-anthropic-key-save", false]]);
+  assert.ok(!("fixed" in ids.get("settings-bar-size")), "the two sizes of the bar share the room that there is");
+  for (const size of ["thin", "regular"]) {
+    const { wide, leastWide, ...box } = ids.get(`settings-bar-${size}`);
+    assert.deepEqual([wide, leastWide, "fixed" in box], [96, 0, false], size);
+  }
+  // The row wraps once its words at their least width, the gap and both sizes don't fit. It has about 220 pixels in a window 1920 wide, and about 159 in one 1512 wide.
+  const sizes = rowOf("settings-bar-size");
+  const [words] = sizes.kids;
+  assert.deepEqual([sizes.wraps, words.grows, words.leastWide], [true, true, 120], "the words of Size aren't squeezed to a sliver beside the sizes");
+  for (const id of ["settings-billing-api", "settings-notifier-test"]) assert.equal(rowOf(id).wraps, true, `the buttons beside ${id} wrap`);
+});
 
 /** What the dialog has kept of the bar's size. */
 const sizeSets = () => world.sets.filter(([key]: [string]) => key === "hive-bar-size");

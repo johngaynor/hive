@@ -68,6 +68,9 @@ const herdrSpace = (id: string, more: object = {}) => ({ id, name: id, active: t
 /** What main.js tells of the Herdr space `space`, whose repo's space has `label`. */
 const told = (space: string, label: string | null) => ({ space, label, cards: [] });
 
+/** The node `id` in `node`, or undefined. */
+const find = (node: any, id: string): any => (node.id === id ? node : (node.children ?? []).map((kid: any) => find(kid, id)).find(Boolean));
+
 /** The Factory tile beside the Space tile in V3's Settings, in Herdr's space s1, with what `more` changes of the world. */
 async function tiles(more: object = {}) {
   fakeHerdr();
@@ -75,7 +78,7 @@ async function tiles(more: object = {}) {
   const layout = JSON.parse(readFileSync(path.join(import.meta.dirname, "../../herdr/layouts/hive-v3.json"), "utf8"));
   newWorld({ layout, spaces: [herdrSpace("s1")], kept: { "hive-seen": told("s1", "Space/acme") }, ...more });
   world.answer = (what: string, asked: { child: string }) => {
-    if (what === "layout.select") world.layout.children[0].children.find(({ id }: { id: string }) => id === "v3-views").active = asked.child;
+    if (what === "layout.select") find(world.layout, "v3-views").active = asked.child;
   };
   await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it, since it and dashboard.js import each other.
   const { SettingsSpaceTile }: any = await import("../../herdr/mods/hive/settings-space-tile.js");
