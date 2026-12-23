@@ -309,6 +309,8 @@ export interface State {
   waiting: string[];
   /** How many of those wait for the one machine that they are pinned to, and so hold up no run that isn't. It is left out when none does, and by a dispatcher of an older hive. */
   pinned?: number | undefined;
+  /** The machine that each of those is pinned to, as the repo's hive.yaml names it, so one that several are pinned to is there as often. It is left out when none is pinned, and by a dispatcher of an older hive. */
+  pinnedTo?: string[] | undefined;
   /** What all rented machines cost, also those that have left or have no price any more. A dispatcher of an older hive leaves it out. */
   rentedCost?: RentedCost | undefined;
   /** How it rents machines at AWS by itself. A dispatcher of an older hive leaves it out. */
