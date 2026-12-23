@@ -13,7 +13,6 @@ import { samples as barSamples } from "./bar.js";
 import { samples as cardTimelineTileSamples } from "./card-timeline-tile.js";
 import { samples as chatSamples } from "./chat.js";
 import { samples as dashboardSamples } from "./dashboard.js";
-import { samples as factoriesSamples } from "./factories.js";
 import { samples as factoryTileSamples } from "./factory-tile.js";
 import { samples as fleetTileSamples } from "./fleet-tile.js";
 import { samples as flowTileSamples } from "./flow-tile.js";
@@ -71,7 +70,6 @@ export const GROUPS = {
   routines: routinesSamples,
   "routines-across": routinesAcrossSamples,
   "services-tile": servicesTileSamples,
-  factories: factoriesSamples,
   needs: needsSamples,
   ask: askSamples,
   stuck: stuckSamples,

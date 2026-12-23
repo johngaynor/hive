@@ -166,11 +166,8 @@ export function readFactory(folder: string, { ofRoutine = false, anyForeman = fa
   /** The effort in `harness`, or `inherited` where it doesn't have the key. OFS has null and an empty text clear what is inherited. */
   const effortOf = (harness: OfsModel["harness"], where: string, inherited: string): string => {
     if (harness === undefined || !Object.hasOwn(harness, "reasoningLevel")) return inherited;
-    const effort = harness.reasoningLevel ?? "";
-    if (effort !== "" && !EFFORTS.includes(effort)) {
-      problems.push(`${where}: its reasoningLevel is ${JSON.stringify(effort)}, and hive can only give ${EFFORTS.slice(0, -1).join(", ")} or ${EFFORTS.at(-1)}`);
-    }
-    return effort;
+    problems.push(...wrongEffort(harness, where));
+    return harness.reasoningLevel ?? "";
   };
   const defaultEffort = effortOf(workerDefaults.harness, `${SPEC} workerDefaults`, "");
   problems.push(...unknownKeys(spec.data as OfsFactory, `${SPEC}: it`, `At the top, hive reads only ${listed(TOP_KEYS)}, flat or under ${OURS}, and only in a routine`));
@@ -587,7 +584,7 @@ function readWork(folder: string, spec: OfsFactory, problems: string[]): Pick<Ro
   const stages = stagesIn(spec.blueprint);
   const outer = stages.filter(({ stage }) => Object.hasOwn(stage, "stages"));
   problems.push(...outer.map(({ name }) => `${SPEC} ${name}: it has steps inside it, and hive runs only one step, with none inside it, in a routine`));
-  // Before readFactory, whose problem with such a key's value would alone have its author mend a key that does nothing. That is still so for a routine that imports something, or whose own folder has a skill, an automation that is on or breaks its schema, a file such as a runner that breaks its schema, or one of these that can't be read, since `expanded` refuses it with what readFactory finds, or with that skill, automation or file, before this reads it. The blueprint has passed only its schema here, so one that extends another has no start and no stages.
+  // Before readFactory, whose problem with such a key's value would alone have its author mend a key that does nothing. That is still so for a routine that imports something, or whose own folder has a skill, an automation with any problem but the step that its stage names, a file such as a runner that breaks its schema, or one of these that can't be read, since `expanded` refuses it with what readFactory finds, or with that skill, automation or file, before this reads it. The blueprint has passed only its schema here, so one that extends another has no start and no stages.
   const { start }: Partial<NonNullable<OfsFactory["blueprint"]>> = spec.blueprint ?? {};
   for (const { name, stage } of stages) {
     for (const as of CARD_KEYS.flatMap((key) => settingOf(stage, key)?.as ?? [])) problems.push(`${SPEC} ${name}: it has ${as}, which does nothing in a routine`);
@@ -647,6 +644,13 @@ const EXTENDS = "it extends a shared blueprint, which hive can't read yet";
 const HARNESS = "claude-code";
 /** What a `reasoningLevel` can be, in the order that a refusal names them: the levels that `claude --effort` takes, but for `ultracode`, which is more than a level. */
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+
+/** A problem, as of `where`, when `harness` has a `reasoningLevel` that hive can't give. One that is no text is left to the schema's problem. */
+export function wrongEffort(harness: unknown, where: string): string[] {
+  const effort = mapping(harness)?.reasoningLevel;
+  if (typeof effort !== "string" || effort === "" || EFFORTS.includes(effort)) return [];
+  return [`${where}: its reasoningLevel is ${JSON.stringify(effort)}, and hive can only give ${EFFORTS.slice(0, -1).join(", ")} or ${EFFORTS.at(-1)}`];
+}
 
 /** The factory.yaml in `folder`, read once, with `reader`, and what its schema and hive's version of it refuse. */
 export function readSpec(folder: string, reader: Reader = readFile): { data: unknown; problems: string[] } {
@@ -731,7 +735,7 @@ interface OfsFactory {
   name: string;
   description?: string | null;
   repositories: { owner: string; name: string }[];
-  /** OFS lets a factory go without it when it has `extends` or `agentDefaults`, which hive refuses, so one that passes has it. */
+  /** OFS lets a factory go without it when it has `extends` or `agentDefaults`. readFactory refuses both, since an expanded factory has the workerDefaults that its `extends` gave it, so one that passes has it. */
   workerDefaults?: OfsModel;
   blueprint?: { worker: string; start: { to: OfsEdges }; stages: Record<string, OfsStage> };
 }
@@ -928,6 +932,51 @@ function only<T extends object, K extends keyof T>(from: T, ...keys: K[]): Pick<
   return Object.fromEntries(keys.filter((key) => key in from).map((key) => [key, from[key]])) as Pick<T, K>;
 }
 
+// The words and the checks that notYet and notYetAtTop share.
+const HOOKS = "it has hooks, which hive can't run yet";
+const AUTH = "its harness has auth, which hive can't carry out yet";
+const POLICY = "it has a networkPolicy, which hive can't carry out yet";
+const RUNNER = "it names a runner, and hive runs every agent on this computer";
+const ROUTER = "is a router, which hive can't read yet";
+
+type Read = Record<string, unknown> | null;
+
+const has = (from: Read, key: string): boolean => from !== null && Object.hasOwn(from, key);
+const hasAuth = (from: Read): boolean => {
+  const harness = mapping(from?.harness);
+  return has(harness, "auth") && harness?.auth !== null;
+};
+const hasPolicy = (from: Read): boolean => has(from, "networkPolicy") && from?.networkPolicy !== null;
+const isRouter = (model: unknown): boolean => typeof model === "string" && model.startsWith("router:");
+const hasRouter = (from: Read): boolean => isRouter(from?.model) || isRouter(mapping(from?.harness)?.model);
+
+/** A problem for each of `keys` that `from` has and that isn't empty. The schema may have refused the file, so a value that is no list or mapping is left to its problem. */
+function promised(from: Read, where: string, ...keys: string[]): string[] {
+  return keys.filter((key) => {
+    const value = from?.[key];
+    return Object.keys(Array.isArray(value) ? value : (mapping(value) ?? {})).length > 0;
+  }).map((key) => `${where}: it has ${key}, which hive can't give an agent yet`);
+}
+
+/** The part of what notYet finds that a settings block can have too, at the top of `spec`, a factory.yaml or such a block, and in its `workerDefaults`. `where` is what the problems start with, such as `factory.yaml`. */
+export function notYetAtTop(spec: unknown, where: string): string[] {
+  const top = mapping(spec);
+  const defaults = mapping(top?.workerDefaults);
+  const inDefaults = `${where} workerDefaults`;
+  return [
+    ...(has(top, "hooks") ? [`${where}: ${HOOKS}`] : []),
+    ...(has(defaults, "hooks") ? [`${inDefaults}: ${HOOKS}`] : []),
+    ...(hasAuth(defaults) ? [`${inDefaults}: ${AUTH}`] : []),
+    ...(defaults?.runner != null ? [`${inDefaults}: ${RUNNER}`] : []),
+    ...(hasRouter(defaults) ? [`${inDefaults}: its model ${ROUTER}`] : []),
+    ...(hasPolicy(top) ? [`${where}: ${POLICY}`] : []),
+    ...promised(top, where, "mcpServers", "secrets", "cloudProviders"),
+    ...promised(defaults, inDefaults, "mcpServers", "secrets"),
+    ...misplacedKeys(defaults ?? {}, inDefaults, "it"),
+    ...(has(top, "agentDefaults") ? [`${where}: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults`] : []),
+  ];
+}
+
 /**
  * What OFS lets a factory have and hive can't carry out yet: hooks, a
  * `networkPolicy`, `harness.auth`, and the shared settings, blueprints and workers
@@ -952,42 +1001,12 @@ function only<T extends object, K extends keyof T>(from: T, ...keys: K[]): Pick<
  * `x-hive`: the blueprint, its start, an edge of a stage, `workerDefaults` and a
  * worker. That is checked here,
  * since those of a blueprint that extends are gone once it is expanded. With
- * `follows`, the `extends` of the blueprint, of its steps and of the workers are
- * left out, for the one that follows them.
+ * `follows`, the `extends` at the top, of the blueprint, of its steps and of the
+ * workers are left out, for the one that follows them.
  */
 export function notYet(spec: unknown, workers: { name: string; settings: unknown }[], follows = false): string[] {
-  const problems: string[] = [];
-  const has = (from: Record<string, unknown> | null, key: string) => from !== null && Object.hasOwn(from, key);
-  const hooks = "it has hooks, which hive can't run yet";
-  // The schema may have refused the file, so a value that is no list or mapping is left to its problem.
-  const promised = (from: Record<string, unknown> | null, where: string, ...keys: string[]) => {
-    for (const key of keys) {
-      const value = from?.[key];
-      if (Object.keys(Array.isArray(value) ? value : (mapping(value) ?? {})).length > 0) problems.push(`${where}: it has ${key}, which hive can't give an agent yet`);
-    }
-  };
-  const auth = "its harness has auth, which hive can't carry out yet";
-  const hasAuth = (from: Record<string, unknown> | null) => {
-    const harness = mapping(from?.harness);
-    return has(harness, "auth") && harness?.auth !== null;
-  };
-  const hasPolicy = (from: Record<string, unknown> | null) => has(from, "networkPolicy") && from?.networkPolicy !== null;
-  const policy = "it has a networkPolicy, which hive can't carry out yet";
-  const runner = "it names a runner, and hive runs every agent on this computer";
-  const isRouter = (model: unknown) => typeof model === "string" && model.startsWith("router:");
-  const hasRouter = (from: Record<string, unknown> | null) => isRouter(from?.model) || isRouter(mapping(from?.harness)?.model);
-  const router = "is a router, which hive can't read yet";
+  const problems = notYetAtTop(spec, SPEC);
   const factory = mapping(spec);
-  const defaults = mapping(factory?.workerDefaults);
-  if (has(factory, "hooks")) problems.push(`${SPEC}: ${hooks}`);
-  if (has(defaults, "hooks")) problems.push(`${SPEC} workerDefaults: ${hooks}`);
-  if (hasAuth(defaults)) problems.push(`${SPEC} workerDefaults: ${auth}`);
-  if (defaults?.runner != null) problems.push(`${SPEC} workerDefaults: ${runner}`);
-  if (hasRouter(defaults)) problems.push(`${SPEC} workerDefaults: its model ${router}`);
-  if (hasPolicy(factory)) problems.push(`${SPEC}: ${policy}`);
-  promised(factory, SPEC, "mcpServers", "secrets", "cloudProviders");
-  promised(defaults, `${SPEC} workerDefaults`, "mcpServers", "secrets");
-  problems.push(...misplacedKeys(defaults ?? {}, `${SPEC} workerDefaults`, "it"));
   // What isn't as OFS shapes it has a problem from the schema already.
   const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
   const isText = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
@@ -999,28 +1018,27 @@ export function notYet(spec: unknown, workers: { name: string; settings: unknown
     const { owner, name, codeForge } = mapping(repo) ?? {};
     if (isText(owner) && isText(name) && isOther(codeForge)) problems.push(`${SPEC}: its repository ${owner}/${name} is on ${codeForge}, and hive can only work with ${FORGE}`);
   }
-  if (has(factory, "extends")) problems.push(`${SPEC}: it extends shared settings, which hive can't read yet`);
-  if (has(factory, "agentDefaults")) problems.push(`${SPEC}: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults`);
+  if (!follows && has(factory, "extends")) problems.push(`${SPEC}: it extends shared settings, which hive can't read yet`);
   const blueprint = mapping(factory?.blueprint);
   if (!follows && has(blueprint, "extends")) problems.push(`${SPEC} blueprint: ${EXTENDS}`);
   problems.push(...misplacedKeys(blueprint ?? {}, `${SPEC} blueprint`, "it"), ...misplacedKeys(mapping(blueprint?.start) ?? {}, `${SPEC} start`, "it"));
   for (const { name, stage } of stagesIn(blueprint)) {
     if (!follows && has(stage, "extends")) problems.push(`${SPEC} ${name}: ${EXTENDS}`);
     const model = settingOf(stage, "x-model");
-    if (isRouter(model?.value)) problems.push(`${SPEC} ${name}: its ${model!.as} ${router}`);
+    if (isRouter(model?.value)) problems.push(`${SPEC} ${name}: its ${model!.as} ${ROUTER}`);
     for (const edge of list(stage.to)) {
       const to = mapping(edge)?.stage;
       if (isText(to)) problems.push(...misplacedKeys(edge as object, `${SPEC} ${name}`, `its edge to ${to}`));
     }
   }
   for (const { name, settings } of workers) {
-    if (has(mapping(settings), "hooks")) problems.push(`workers/${name}: ${hooks}`);
+    if (has(mapping(settings), "hooks")) problems.push(`workers/${name}: ${HOOKS}`);
     if (has(mapping(settings), "spawnableBy")) problems.push(`workers/${name}: it has spawnableBy, which the spec doesn't allow beside a blueprint`);
-    if (hasAuth(mapping(settings))) problems.push(`workers/${name}: ${auth}`);
-    if (hasPolicy(mapping(settings))) problems.push(`workers/${name}: ${policy}`);
-    if (mapping(settings)?.runner != null) problems.push(`workers/${name}: ${runner}`);
-    if (hasRouter(mapping(settings))) problems.push(`workers/${name}: its model ${router}`);
-    promised(mapping(settings), `workers/${name}`, "mcpServers", "secrets");
+    if (hasAuth(mapping(settings))) problems.push(`workers/${name}: ${AUTH}`);
+    if (hasPolicy(mapping(settings))) problems.push(`workers/${name}: ${POLICY}`);
+    if (mapping(settings)?.runner != null) problems.push(`workers/${name}: ${RUNNER}`);
+    if (hasRouter(mapping(settings))) problems.push(`workers/${name}: its model ${ROUTER}`);
+    problems.push(...promised(mapping(settings), `workers/${name}`, "mcpServers", "secrets"));
     problems.push(...misplacedKeys(mapping(settings) ?? {}, `workers/${name}`, "it"));
     if (!follows && has(mapping(settings), "extends")) problems.push(`workers/${name}: it extends a shared worker, which hive can't read yet`);
   }

@@ -66,7 +66,7 @@ test("all-spaces.ts prints each space by name, with its factory, its watch and i
   for (const checkout of [one, two, empty]) assert.deepEqual(find(after, checkout!), find(before, checkout!), "the others are as they were");
 });
 
-test("a card whose factory was expanded has the folder of its own factory, as the Factories tab lists that, and all-spaces.ts gives its name", (t) => {
+test("a card whose factory was expanded has the folder of its own factory, as hive factories lists that, and all-spaces.ts gives its name", (t) => {
   const { checkout } = clonedRepo(t);
   cardAt(checkout, "Sort the orders");
   const { folder } = worktreesOf(checkout).worktrees[0]!;
