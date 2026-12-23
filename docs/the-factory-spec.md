@@ -525,7 +525,7 @@ blueprint:
 
 #### A step that extends
 
-**A step can take a whole shared blueprint,** with `extends` and a `to`, among the factory's own steps. Here `checks` has all the steps of the blueprint `checks` that `imports/team.yaml` selects:
+**A step can take a whole shared blueprint,** with `extends` and a `to`, among the factory's own steps. Here `checks` has all the steps of the blueprint `checks` that `imports/shared.yaml` selects:
 
 ```yaml
 blueprint:
@@ -533,7 +533,7 @@ blueprint:
   start: { to: triage }
   stages:
     triage: { worker: lead, prompt: { file: stages/triage.md }, to: checks }
-    checks: { extends: team/checks, to: release }
+    checks: { extends: shared/checks, to: release }
     release: { worker: lead, prompt: { file: stages/release.md }, to: end }
 ```
 
@@ -653,7 +653,7 @@ These are problems of the factory, beside those of its import files above. `<rep
 | A prompt file of the blueprint, but not one that [a step that extends](#a-step-that-extends) brings, would be in the place of the `factory.yaml`, an import file or a `worker.md`, also in other capitals | `factory.yaml <step>: its prompt <file> is where the expanded factory keeps a file of its own` |
 | hive can't write in `~/.hive/expanded` | `hive can't keep the expanded factory in ~/.hive/expanded: `, and then why |
 
-The `extends` of [a step](#a-step-that-extends) has the same four as a blueprint's, with the step's name, as in `factory.yaml checks: it extends team/checks, and there is no imports/team.yaml`. Two steps of one name, where one or both come from an import, are [a problem as ever](#steps-inside-a-step).
+The `extends` of [a step](#a-step-that-extends) has the same four as a blueprint's, with the step's name, as in `factory.yaml checks: it extends shared/checks, and there is no imports/shared.yaml`. Two steps of one name, where one or both come from an import, are [a problem as ever](#steps-inside-a-step).
 
 A worker's `extends` has the same four too, as in `workers/reviewer: it extends base/reviewer, and there is no imports/base.yaml`, with `<import>/<worker>` and `the worker reviewer` in the others. What is wrong with the expanded factory as a whole, such as a step whose worker neither the import nor the factory has, is a problem as in any factory.
 

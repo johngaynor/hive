@@ -5,7 +5,7 @@ A software factory, built from scratch and kept as simple as it can be.
 It has two parts:
 
 - **The spec** says what the steps are, in plain [Open Factory Spec](https://github.com/warpdotdev/open-factory-spec).
-  Each one is a folder in `factories/`. A step can have [steps inside it](docs/the-factory-spec.md#steps-inside-a-step), its own or those of [a shared blueprint that it extends](docs/the-factory-spec.md#a-step-that-extends).
+  Each one is a folder in `factories/`. A step can have [steps inside it](docs/the-factory-spec.md#steps-inside-a-step), also by extending a shared blueprint.
 - **The engine** reads a spec, runs cards through it, and watches their pull requests.
   It knows nothing about any one spec, so it runs others too, such as [the docs factory](docs/the-docs-factory.md#the-docs-factory).
 
@@ -25,7 +25,7 @@ Or print its steps, the ways a card comes in and the edges between them as a Mer
 hive show factories/default --mermaid
 ```
 
-It prints a `flowchart LR`, one edge to a line, from `start((start))` to `done((end))`, with each edge's `when` as its label. Paste it into a ```` ```mermaid ```` block in a README, a pull request or an issue, wherever Markdown draws Mermaid, and the factory's flow is drawn there.
+It prints a `flowchart LR`, one edge to a line, from `start((start))` to `done((end))`, with each edge's `when` as its label. Paste it into a ```` ```mermaid ```` block in a README, a pull request or an issue, wherever Markdown draws Mermaid.
 
 Put your repo in [a space](docs/spaces.md#spaces), which names the factory that its cards go through. Then run a card, from any checkout of the repo, or from [its space's folder](docs/spaces.md#spaces):
 

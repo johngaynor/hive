@@ -848,6 +848,8 @@ interface Steps {
   from?: string;
   /** The workers that `base` selects, when they aren't those of checks. */
   workers?: string;
+  /** The file of the expanded factory that the import's prompt of read is in, where the test checks that. */
+  readIn?: string;
 }
 
 type Seen = [step: string, agent: string, prompt: string, next: string];
@@ -874,10 +876,15 @@ const STEPPED: [what: string, blueprint: string, more: Steps, steps: Seen[]][] =
   [
     "beside one of its own whose prompt is where hive would put the import's, in other capitals",
     around(`mine: { worker: lead, prompt: { file: Extended/1/stages/read.md }, to: checks }, ${CHECKS_STEP}`, "mine"),
-    { files: { "Extended/1/stages/read.md": "Read mine." } },
+    { files: { "Extended/1/stages/read.md": "Read mine." }, readIn: "extended-2/1/stages/read.md" }, // Named, since on Linux the two would be two files in any case.
     [["triage", "lead", "Triage it.", "mine"], ["mine", "lead", "Read mine.", "read"], READ, COUNT, RELEASE],
   ],
-  ["called ..", around('"..": { extends: base/checks, to: release }', ".."), {}, [TRIAGE, READ, COUNT, RELEASE]],
+  [
+    "called .., beside one of its own whose prompt has the path of the import's",
+    around('mine: { worker: lead, prompt: { file: stages/read.md }, to: ".." }, "..": { extends: base/checks, to: release }', "mine"),
+    { files: { "stages/read.md": "Read mine." }, readIn: "extended/1/stages/read.md" },
+    [["triage", "lead", "Triage it.", "mine"], ["mine", "lead", "Read mine.", "read"], READ, COUNT, RELEASE],
+  ],
   [
     "and an import whose prompt declares a parameter",
     around(CHECKS_STEP),
@@ -933,6 +940,7 @@ for (const [what, blueprint, more, steps] of STEPPED) {
       next.flatMap(({ step, labelled = [] }) => [...labelled.map((way) => `${way.step} by ${way.labels.join()}`), step]).join(", "),
     ]);
     assert.deepEqual(read, steps);
+    if (more.readIn !== undefined) assert.equal(readFileSync(path.join(plain, more.readIn), "utf8"), "Read it.");
     assert.deepEqual(tagged(plain), []);
     assert.doesNotMatch(readFileSync(path.join(plain, "factory.yaml"), "utf8"), /\bextends:/);
   });
@@ -1282,6 +1290,32 @@ const WRONG: [what: string, wrong: Wrong][] = [
     {
       local: (folder) => { stepping("look: { extends: base/default, to: end }")(folder); rmSync(path.join(folder, "imports"), { recursive: true }); },
       problems: () => ["factory.yaml look: it extends base/default, and there is no imports/base.yaml"],
+    },
+  ],
+  [
+    "has a step that extends one of an import file with a problem",
+    {
+      local: (folder) => { stepping("look: { extends: base/default, to: end }")(folder); withImports(folder, { "base.yaml": importing("main") }); },
+      problems: () => [`${BASE}: its source names "main", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>`],
+    },
+  ],
+  [
+    "has a step that extends one that may be in an imports that is closed",
+    {
+      local: (folder) => {
+        stepping("look: { extends: base/default, to: end }")(folder);
+        chmodSync(path.join(folder, "imports"), 0o000);
+        return path.join(folder, "imports");
+      },
+      problems: (_, folder) => [`imports: it can't be read: EACCES: permission denied, scandir '${folder}/imports'`],
+    },
+  ],
+  [
+    "has a step that extends one of a factory that can't be used",
+    {
+      shared: write("stages/plan.md", "<slot/>"),
+      local: stepping("look: { extends: base/default, to: end }"),
+      problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: stages/plan.md: its tag <slot/> has no name`],
     },
   ],
   [
@@ -1809,13 +1843,23 @@ for (const [what, change, name] of OWN_DECLARED) {
   });
 }
 
-/** Each row is a part of the test factory that the import extends, what declares a parameter in it, how the import extends it, how the outer factory would fill it, and the problem. */
+/** Each row is whose parameter it is, what changes the test factory first, how the import extends that, how the outer factory would fill the parameter, and the problem. */
 const SETTLED: [what: string, innermost: (factory: string) => void, change: (factory: string) => void, local: (folder: string) => void, problem: string][] = [
-  ["blueprint", prompted({ plan: HOW }), () => {}, blueprint("base/strict", ", params: { plan: { how: Ours. } }"), "factory.yaml blueprint: its params names how of plan, which stages/plan.md of base/strict doesn't declare"],
-  ["worker", slotted("reviewer"), reviewer("extends: base/reviewer"), reviewer("extends: base/reviewer"), "workers/reviewer: it has text of its own, and base/reviewer declares no additional_instructions for it to fill"],
+  [
+    "an import's own step, beside one that extends",
+    checksFactory,
+    (factory) => {
+      swap(factory, BASE, "foreman, reviewer", "foreman, reviewer, auditor, counter");
+      madeOf(factory, "blueprint: { worker: foreman, start: { to: plan }, stages: { plan: { worker: foreman, prompt: { file: stages/plan.md }, to: look }, look: { extends: base/default, to: end } } }", { "stages/plan.md": HOW }, []);
+    },
+    blueprint("base/strict", ", params: { plan: { how: Ours. } }"),
+    "factory.yaml blueprint: its params names how of plan, which stages/plan.md of base/strict doesn't declare",
+  ],
+  ["the blueprint that its import extends", prompted({ plan: HOW }), () => {}, blueprint("base/strict", ", params: { plan: { how: Ours. } }"), "factory.yaml blueprint: its params names how of plan, which stages/plan.md of base/strict doesn't declare"],
+  ["the worker that its import extends", slotted("reviewer"), reviewer("extends: base/reviewer"), reviewer("extends: base/reviewer"), "workers/reviewer: it has text of its own, and base/reviewer declares no additional_instructions for it to fill"],
 ];
 for (const [what, innermost, change, local, problem] of SETTLED) {
-  test(`a factory can't fill a parameter of a ${what} that its import extends, since that one has settled it`, (t) => {
+  test(`a factory can't fill a parameter of ${what}, since the import has settled it`, (t) => {
     const { folder } = chainOf(t, change, undefined, innermost);
     local(folder);
     assert.throws(() => expanded(folder), (error) => {
