@@ -86,7 +86,7 @@ mkdir -p ~/.hive && echo api > ~/.hive/billing
 To go back, put `subscription` there in the same way, or remove the file.
 
 - **It holds for every card and routine on this computer,** from the next step that starts, with no restart of the watch. A step that is running finishes on what it started with. Chats in Herdr stay on your Claude Code sign-in.
-- **In API mode, Claude Code gets the key,** and [keeps it from the commands and hooks that it runs](docs/what-an-agent-can-do.md). The repo's tests [don't get it](docs/tests.md#the-tests). Other than when you save it in the settings, hive itself doesn't save the key, and it never prints it or logs it: where the agent's answer has it, hive puts `<the key>`.
+- **In API mode, Claude Code gets the key,** and [keeps it from the commands and hooks that it runs](docs/what-an-agent-can-do.md). The repo's tests [don't get it](docs/tests.md#the-tests). Unless you save it in the settings, hive itself doesn't save the key, and it never prints it or logs it: where the agent's answer has it, hive puts `<the key>`.
 - **Only the file decides.** An `ANTHROPIC_API_KEY` in the environment that hive runs in is never used, and no agent gets it.
 - **hive never falls back to the subscription.** When the keychain has no key, or the file holds anything else, the step stops before its agent starts and says how to put that right. `hive resume` then goes on.
 
