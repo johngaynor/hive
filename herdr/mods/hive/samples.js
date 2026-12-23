@@ -19,6 +19,7 @@ import { samples as runsSamples } from "./runs.js";
 import { samples as servicesSamples } from "./services.js";
 import { samples as servicesTabSamples } from "./services-tab.js";
 import { samples as testsSamples } from "./tests.js";
+import { samples as tileSamples } from "./tile.js";
 import { samples as viewsSamples } from "./views.js";
 import { samples as workSamples } from "./work.js";
 
@@ -48,6 +49,7 @@ export const GROUPS = {
   machines: machinesSamples,
   rented: rentedSamples,
   factories: factoriesSamples,
+  tile: tileSamples,
   views: viewsSamples,
   bar: barSamples,
   settings: (t, { settings }) => settings.samples(t),

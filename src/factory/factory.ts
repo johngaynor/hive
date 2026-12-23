@@ -548,6 +548,9 @@ const MOST_PULLS = 1000;
 const USES = "x-uses";
 const MOST_USES = 365;
 
+/** The keys at the top of a routine's spec that go with its blueprint, so that one that extends the blueprint gets them too. TEST_RUNS is one so that readRoutine refuses it there as well. */
+export const ROUTINE_KEYS = [PULLS, USES, TEST_RUNS];
+
 /** hive's own key on an edge of the start, for the label of the cards that take it, and on a gate, for that of the cards that it asks. */
 export const LABEL = "x-label";
 
