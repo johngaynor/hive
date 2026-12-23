@@ -1,4 +1,4 @@
-// What the settings dialog runs for the keys in the macOS keychain.
+// What the settings run for the keys in the macOS keychain.
 //
 // With nothing given, it prints, as JSON, whether the keychain has the key for
 // Linear, the Anthropic Admin key and the token of hive's Telegram bot, each as
@@ -6,7 +6,7 @@
 // LINEAR_API_KEY is set. For that it reads no key: it asks only for the item that
 // would hold one. It also prints as `paired` the chat that hive notifier has
 // paired, or null, and as `hive` the command of the hive that the panel is linked
-// from, which the dialog runs `notifier pair`, `unpair` and `test` with. Given
+// from, which the settings run `notifier pair`, `unpair` and `test` with. Given
 // `--paired`, it prints only `paired`, and asks the keychain nothing.
 // As `apiKeys`, it prints the name of each Anthropic API key in the keychain,
 // default for the item hive-anthropic and <name> for hive-anthropic/<name>, or
@@ -23,7 +23,7 @@
 // characters that a key can have, which is all that is checked of it. Herdr can
 // give a program nothing but arguments, which every process list shows, so the key
 // comes through a file. `--ready`, with the same after it, makes a folder that only
-// the user can open, and prints the file in it that the dialog is to write the key
+// the user can open, and prints the file in it that the settings are to write the key
 // to, which doesn't have the name of an API key in its path. Each of these runs,
 // and each with nothing given, deletes that folder first, or as soon as it has read
 // the key, so that one that a crash left there goes too. So only one key can be on
@@ -53,7 +53,7 @@ const SAVE_PATIENCE = 60_000;
 const NO_ITEM = 44;
 /** The folder that a key goes through, which is there only while one does. */
 const HANDOVER = path.join(homedir(), ".hive", "keys");
-/** The hive that the panel is linked from, as cards.ts has it, for the dialog to run `hive notifier` with. */
+/** The hive that the panel is linked from, as cards.ts has it, for the settings to run `hive notifier` with. */
 const HIVE = ["node", path.join(import.meta.dirname, "../../../src/cli.ts")];
 /** What a bot's token is like, as BotFather gives one: the bot's number, a colon, and letters, digits, _ and -. */
 const TOKEN = /^\d+:[A-Za-z0-9_-]+$/;
@@ -174,7 +174,7 @@ function clear(): void {
   rmSync(HANDOVER, { recursive: true, force: true });
 }
 
-/** The key that the dialog wrote to `file`, which is in no file after this. */
+/** The key that the settings wrote to `file`, which is in no file after this. */
 function take(file: string): string {
   try {
     return readFileSync(file, "utf8").trim();

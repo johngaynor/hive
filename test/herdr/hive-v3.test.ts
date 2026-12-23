@@ -13,7 +13,7 @@ function nodes(node: any): any[] {
 
 const byId = (layout: any, id: string) => nodes(layout).find((node) => node.id === id);
 
-test("hive-v3 has the root of hive, no sidebar, a head row, and under it a stack of Overview, with Chat and the tiles in two columns, and Compute, with its three tiles, each at its size", () => {
+test("hive-v3 has the root of hive, no sidebar, a head row, and under it a stack of Overview, with Chat and the tiles in two columns, Compute, with its three tiles, each at its size, and Settings, with the tile Space and the block of the other columns", () => {
   const v3 = layoutOf("hive-v3");
   const hive = layoutOf("hive");
   const { children: [window, bar, ...more], ...root } = v3;
@@ -108,6 +108,26 @@ test("hive-v3 has the root of hive, no sidebar, a head row, and under it a stack
               gap("v3-compute-bottom"),
             ],
           },
+          {
+            id: "v3-settings",
+            type: "column",
+            resizable: false,
+            children: [
+              gap("v3-settings-top"),
+              {
+                id: "v3-settings-body",
+                type: "row",
+                resizable: false,
+                children: [
+                  gap("v3-settings-left"),
+                  // Each of the four columns has its 6 pixels at its right in its own quarter, so that all four are as wide. The block has three.
+                  { id: "v3-settings-first", type: "row", size: { weight: 1 }, resizable: false, children: [tile("v3-settings-space", { weight: 1 }, { part: "settings-space" }), gap("v3-settings-space-right")] },
+                  { id: "v3-settings-rest", type: "block", size: { weight: 3 }, content: { mod: "hive", props: { part: "settings" } } },
+                ],
+              },
+              gap("v3-settings-bottom"),
+            ],
+          },
         ],
       },
       { id: "hive-v3", type: "row", size: { px: 0 }, hidden: true, children: [] },
@@ -126,21 +146,19 @@ function start(name: string, kept: string, more: object = {}) {
 }
 
 const BUTTONS = ["view-layout-vibe", "view-layout-v3"];
-const SWITCH = ["v3-view-overview", "v3-view-compute"];
+const SWITCH = ["v3-view-overview", "v3-view-compute", "v3-view-settings"];
 
 for (const kept of ["vibe", "work"]) {
-  test(`in hive-v3, with ${kept} kept, the head row has the logo, the space selector and the switch, with Overview lit, at the left, the four counts in its middle, and the two layout buttons, with V3 lit, and the gear at the right, and nothing opens a view of Vibe`, async () => {
+  test(`in hive-v3, with ${kept} kept, the head row has the logo, the space selector and the switch, with Overview lit, at the left, the four counts in its middle, and the two layout buttons, with V3 lit, and no gear at the right, and nothing opens a view of Vibe`, async () => {
     start("hive-v3", kept);
     const { ViewsHead, show }: any = await import("../../herdr/mods/hive/views.js");
-    const { openSettings }: any = await import("../../herdr/mods/hive/settings.js");
     const { togglePixel }: any = await import("../../herdr/mods/hive/pixel.js");
     const { applyLayout }: any = await import("../../herdr/mods/hive/layout.js");
     const row = new ViewsHead().draw(THEME);
     const { texts, ids } = drawn(row);
-    assert.deepEqual(texts.map(({ text }) => text), ["Space", "api", "Overview", "Compute", "–", "need you", "–", "working", "–", "tests", "–", "weekly", "Vibe", "V3"]);
-    assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["v3-logo", "space-selector", "space-selector-face", "v3-switch", ...SWITCH, "v3-counts", "v3-count-needs", "v3-count-working", "v3-count-tests", "v3-count-weekly", ...BUTTONS, "view-settings"]);
+    assert.deepEqual(texts.map(({ text }) => text), ["Space", "api", "Overview", "Compute", "Settings", "–", "need you", "–", "working", "–", "tests", "–", "weekly", "Vibe", "V3"]);
+    assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["v3-logo", "space-selector", "space-selector-face", "v3-switch", ...SWITCH, "v3-counts", "v3-count-needs", "v3-count-working", "v3-count-tests", "v3-count-weekly", ...BUTTONS]);
     assert.deepEqual([...SWITCH, ...BUTTONS].filter((id) => ids.get(id).fill === "selected"), ["v3-view-overview", "view-layout-v3"]);
-    assert.equal(ids.get("view-settings").click, openSettings);
     const [logo, selector, toggle, , counts, , end] = row.kids;
     assert.deepEqual([row.kids.length, logo.elementId, selector.elementId, toggle.elementId, counts.elementId], [7, "v3-logo", "space-selector", "v3-switch", "v3-counts"], "the counts, with free room on both sides, are between the switch and the buttons at the end");
     assert.deepEqual([logo, selector, toggle, end].map(({ fixed }) => fixed), [true, true, true, true], "which all stay whole");
@@ -164,7 +182,7 @@ for (const kept of ["vibe", "work"]) {
 }
 
 /** The ids in the row of V3 after those of the word and the version. */
-const AFTER_LOGO = ["space-selector", "space-selector-face", "v3-switch", ...SWITCH, "v3-counts", "v3-count-needs", "v3-count-working", "v3-count-tests", "v3-count-weekly", ...BUTTONS, "view-settings"];
+const AFTER_LOGO = ["space-selector", "space-selector-face", "v3-switch", ...SWITCH, "v3-counts", "v3-count-needs", "v3-count-working", "v3-count-tests", "v3-count-weekly", ...BUTTONS];
 
 test("in hive-v3, with the version 1.2.3 read, it stands 6 after the word hive, in pixels whose bottom is level with the word's", async () => {
   start("hive-v3", "vibe");
@@ -230,6 +248,11 @@ const CLICKS: [from: string, to: string, runs: unknown[]][] = [
   ["compute", "overview", [selects("overview")]],
   ["overview", "overview", []],
   ["compute", "compute", []],
+  ["overview", "settings", [selects("settings")]],
+  ["compute", "settings", [selects("settings")]],
+  ["settings", "overview", [selects("overview")]],
+  ["settings", "compute", [selects("compute")]],
+  ["settings", "settings", []],
 ];
 for (const [from, to, runs] of CLICKS) {
   test(`in hive-v3, with ${from} showing, a click on ${to} ${runs.length === 0 ? "does nothing" : "shows that one, and lights its button"}`, async (t) => {
@@ -275,8 +298,8 @@ test("Compute shows again after a visit to Vibe, though Herdr loads the layout w
   assert.deepEqual(world.sets, []);
 });
 
-for (const [id, title] of [["v3-fleet", "Fleet"], ["v3-autoscaler", "Autoscaler"], ["v3-scaling", "Scaling trends"]] as const) {
-  test(`the tile ${title} of Compute has only its title, in the design's frame, and reads nothing`, async () => {
+for (const [id, title, view] of [["v3-fleet", "Fleet", "Compute"], ["v3-autoscaler", "Autoscaler", "Compute"], ["v3-scaling", "Scaling trends", "Compute"], ["v3-settings-space", "Space", "Settings"]] as const) {
+  test(`the tile ${title} of ${view} has only its title, in the design's frame, and reads nothing`, async () => {
     start("hive-v3", "vibe");
     world.props = byId(world.layout, `${id}-tile`).content.props;
     const Hive = (await import("../../herdr/mods/hive/main.js")).default;
@@ -290,6 +313,39 @@ for (const [id, title] of [["v3-fleet", "Fleet"], ["v3-autoscaler", "Autoscaler"
     assert.deepEqual([world.asked, world.runs, cx.timers], [[], [], []]);
   });
 }
+
+test("the block beside Space in Settings has three columns as wide as each other, Linear over Bottom bar, Claude, and Notifications, each a tile in the design's frame that scrolls by itself, with Linear at most half as high as its column, and no chat", async () => {
+  start("hive-v3", "vibe");
+  world.props = byId(world.layout, "v3-settings-rest").content.props;
+  const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+  const cx = context();
+  const block: any = new Hive();
+  block.init({}, cx);
+  const draw = (height: number) => {
+    block.height = height;
+    return drawn(block.render(cx)).ids;
+  };
+  const ids = draw(801);
+  const columns = ids.get("settings-columns");
+  assert.equal(columns.fill, "chrome", "what is around and between the tiles");
+  const tilesOf = (column: any) => column.kids.map(({ elementId }: any) => elementId);
+  assert.deepEqual(columns.kids.map(tilesOf), [["settings-linear-tile", "settings-bar-tile"], ["settings-claude-tile"], ["settings-notifications-tile"]]);
+  for (const column of columns.kids) assert.deepEqual([column.grows, column.leastWide, column.padRight], [true, 0, 6], "and all share the width evenly");
+  assert.equal(columns.kids[0].apart, 6);
+  for (const [name, title] of [["linear", "Linear"], ["bar", "Bottom bar"], ["claude", "Claude"], ["notifications", "Notifications"]]) {
+    const { edge, corner, fill, kids: [head, body, ...more] } = ids.get(`settings-${name}-tile`);
+    assert.deepEqual([edge, corner, fill, head.kids, head.textSize, head.bold, more], ["border", 8, "background", [title], 13, true, []]);
+    assert.deepEqual([body.elementId, body.scrollsY], [`settings-${name}-body`, true]);
+    if (name !== "linear") assert.deepEqual([body.grows, body.leastHigh], [true, 0], `${title} is as high as its tile has room for, and not as what it holds, so that it scrolls`);
+  }
+  const tileOf = (name: string) => ids.get(`settings-${name}-tile`);
+  assert.equal(tileOf("linear").fixed, true, "Linear is as high as it needs");
+  assert.deepEqual([tileOf("bar").grows, tileOf("bar").leastHigh], [true, 0], "and Bottom bar has the rest of the column");
+  assert.deepEqual([tileOf("claude").whole, tileOf("notifications").whole], [true, true], "the others have all of theirs");
+  // The title, the space around it and the border take 50 pixels.
+  assert.equal(ids.get("settings-linear-body").mostHigh, 350);
+  assert.ok(!("mostHigh" in draw(Infinity).get("settings-linear-body")), "until the block has been measured, it is as high as it needs");
+});
 
 test("the Chat section asks Herdr to show and focus the chat while Overview shows, and in Vibe whichever view was chosen, and for nothing while Compute shows or has yet to show again after a visit to Vibe", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: NOW }); // Chat asks for the same again after 200 ms.
@@ -412,19 +468,23 @@ for (const [file, kept, click, to, runs, after] of SWITCHES) {
   });
 }
 
-/** Each row is the layout file that is on, the choice kept, the button that is clicked, and the file it needs, which Herdr doesn't have. */
+/** Each row is the layout file that is on, the choice kept, the id of what is clicked, and the file it needs, which Herdr doesn't have. */
 const MISSING: [file: string, kept: string, click: string, missing: string][] = [
-  ["hive", "vibe", "v3", "hive-v3"],
-  ["hive-v3", "work", "vibe", "hive"],
+  ["hive", "vibe", "view-layout-v3", "hive-v3"],
+  ["hive", "vibe", "view-settings", "hive-v3"],
+  ["hive-v3", "work", "view-layout-vibe", "hive"],
 ];
 for (const [file, kept, click, missing] of MISSING) {
   test(`in ${file} with ${kept} kept, a click on ${click} when Herdr has no layout ${missing} says so once, and does nothing else`, async () => {
     start(file, kept, { layouts: ["hive", "hive-v3"].filter((name) => name !== missing) });
     const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
-    await drawn(new ViewsHead().draw(THEME)).ids.get(`view-layout-${click}`).click({}, context());
+    await drawn(new ViewsHead().draw(THEME)).ids.get(click).click({}, context());
     assert.deepEqual(world.posted, [{ title: `Herdr has no layout ${missing}`, body: "Run `just herdr` in hive's folder, then click again.", level: "warning" }]);
     assert.deepEqual([world.runs, world.sets], [[], []], "Herdr is asked for nothing, and nothing is kept");
     assert.equal(world.kept["hive-layout"], kept);
+    world.layout = layoutOf("hive-v3");
+    await headRow();
+    assert.deepEqual(world.runs, [], "and V3 still shows Overview once it comes on");
   });
 }
 

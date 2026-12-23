@@ -1,4 +1,4 @@
-// What the settings dialog runs for the organization's API spend this month. It
+// What the settings run for the organization's API spend this month. It
 // reads the Admin API key in the macOS keychain, and asks Anthropic's cost
 // endpoint how much the organization of that key has spent since 00:00 UTC on the
 // 1st of this month, as the Claude Console's cost page counts it, in UTC.
