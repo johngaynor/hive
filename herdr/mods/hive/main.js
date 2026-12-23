@@ -39,9 +39,8 @@
 // sidebar, and draws only the row's background. It also reads the limits of the
 // Claude accounts every 2 minutes, as the Usage section does elsewhere, for the
 // settings and the bar. The part `needs` is the tile
-// Needs you there, which needs.js draws, and `ask` and `stuck` are the dialogs that a click on one of
-// its rows opens, which ask-dialog.js draws for a card that asks and stuck-dialog.js for a stuck one,
-// and Herdr shows as it does the settings. The part `test-runs` is the
+// Needs you there, which needs.js draws, and `ask`, `stuck` and `stands` are the dialogs that a click on one of its
+// rows opens, which ask-dialog.js, stuck-dialog.js and stands-dialog.js draw and Herdr shows as it does the settings. The part `test-runs` is the
 // tile Test runs, which runs-tile.js draws, `balance` is the tile Test balance, which
 // balance.js draws and reads for, `mac` is the tile This Mac, which mac-tile.js
 // draws and reads for, and `services-tile` is the tile Services, which
@@ -81,6 +80,7 @@ import { ServicesTile } from "./services-tile.js";
 import { Settings } from "./settings.js";
 import { SpaceView } from "./space.js";
 import { SpaceMenu } from "./space-menu.js";
+import { StandsDialog } from "./stands-dialog.js";
 import { StuckDialog } from "./stuck-dialog.js";
 import { closeIdle } from "./tabs.js";
 import { TestsSection, machines, waiting } from "./tests.js";
@@ -117,6 +117,7 @@ const SECTIONS = {
   needs: (cx) => new NeedsSection(cx),
   ask: (cx) => new AskDialog(cx),
   stuck: (cx) => new StuckDialog(cx),
+  stands: (cx) => new StandsDialog(cx),
   "test-runs": (cx) => new RunsTile(cx),
   balance: (cx) => new BalanceTile(cx),
   mac: (cx) => new MacTile(cx),

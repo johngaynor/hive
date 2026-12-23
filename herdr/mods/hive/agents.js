@@ -266,7 +266,7 @@ export function openCard(card) {
   else goTo(card);
 }
 
-/** An amount in dollars, with cents under $100. */
+/** What a card has cost, as its row and the dialogs of stands-dialog.js and stuck-dialog.js say it. */
 export function money(dollars) {
   return `$${dollars.toFixed(dollars < 100 ? 2 : 0)}`;
 }

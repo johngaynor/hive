@@ -8,12 +8,13 @@
 // Like the dialog of ask-dialog.js, it goes by the card's folder, so it follows the
 // card in what main.js last read, and only takes a click: needs.js sends it, as
 // sending.js says, and shows why one wasn't sent too. What the two share is in
-// card-dialog.js.
+// card-dialog.js, and what they share with that of a See PR card in dialog.js.
 import { div } from "gpui-kit";
 import { InputState, TextView, v_flex } from "gpui-base";
 import { checking, props } from "herdr";
 import { AGE_MS, money } from "./agents.js";
-import { BOX_MS, Followed, SIZE, boxRow, button, buttonRow, close, fact, factLines, failureLines, failuresOf, frame, handOver, head, noteLine, openDialog, sendButton, sentLine, stepFact } from "./card-dialog.js";
+import { BOX_MS, Followed, SIZE, boxRow, close, factLines, failureLines, failuresOf, handOver, noteLine, openDialog, sendButton, sentLine } from "./card-dialog.js";
+import { button, buttonsRow, dialogOf, fact, issueButton, onStep } from "./dialog.js";
 import { modelName } from "./find.js";
 import { stoodFor } from "./needs.js";
 import { sent } from "./seen.js";
@@ -122,8 +123,7 @@ function page(t, { card, note, sent, box, failures }, on) {
     ...(card.resume ? [resumeButton(t, card.resume, on)] : []),
     ...(card.answer ? [sendButton(t, "stuck", box, on.goOn)] : []),
   ];
-  return frame(t, "stuck")
-    .children(head(t, "stuck", card, on.close))
+  return dialogOf(t, "stuck", card, on.close)
     .children(stuck ? why(t, card) : [])
     .children(stuck ? factLines("stuck", facts(t, card)) : [])
     // The buttons stay at the bottom, also when nothing above them fills the dialog.
@@ -132,7 +132,7 @@ function page(t, { card, note, sent, box, failures }, on) {
     .when(note !== null, (el) => el.child(noteLine(t, "stuck", note)))
     .when(sent !== undefined, (el) => el.child(sentLine(t, "stuck", sent === null ? "hive resume is on its way" : `Your answer is on its way: ${sent}`)))
     .children(takes && card.answer ? [boxRow(t, "stuck", box)] : [])
-    .children(buttonRow(t, "stuck", ways, card, "Linear"));
+    .children(buttonsRow(t, ways, issueButton(t, "stuck-issue", "Linear", card?.issue)));
 }
 
 /** Whether the last step said more than the reason has, which is so unless that has the whole of it. */
@@ -158,7 +158,7 @@ function why(t, card) {
 function facts(t, card) {
   const { model, cost, name, folder } = card;
   return [
-    ...stepFact(t, card),
+    ...(card.at < card.steps.length ? [onStep(t, card)] : []),
     ...(model ? [fact(t, "Agent", modelName(model))] : []),
     ...(cost != null ? [fact(t, "Cost", `${money(cost)} so far, at API prices`)] : []),
     fact(t, "Worktree", div().id("stuck-worktree").w_full().truncate().tooltip(folder).child(name)),

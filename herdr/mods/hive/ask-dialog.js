@@ -11,13 +11,14 @@
 //
 // Herdr shows the dialog above everything, as this mod once more, and closes it
 // on Esc or a click beside it. What it shares with the dialog of a stuck card is in
-// card-dialog.js.
+// card-dialog.js, and what both share with that of a See PR card in dialog.js.
 import { div } from "gpui-kit";
 import { InputState, TextView, h_flex, v_flex } from "gpui-base";
 import { checking, props } from "herdr";
 import { AGE_MS } from "./agents.js";
 import { whyNot } from "./answers.js";
-import { BOX_MS, Followed, SIZE, boxRow, button, buttonRow, close, fact, factLines, failureLines, failuresOf, frame, handOver, head, noteLine, openDialog, sendButton, sentLine, stepFact } from "./card-dialog.js";
+import { BOX_MS, Followed, SIZE, boxRow, close, factLines, failureLines, failuresOf, handOver, noteLine, openDialog, sendButton, sentLine } from "./card-dialog.js";
+import { button, buttonsRow, dialogOf, fact, issueButton, onStep } from "./dialog.js";
 import { modelName } from "./find.js";
 import { stoodFor } from "./needs.js";
 import { sent } from "./seen.js";
@@ -128,8 +129,7 @@ export function samples(t) {
 
 /** `card` is the one to show, or null when it was gone before the dialog could read it, `asks` what it asks, or last did, `note` why it takes no answer, or null, `sent` the answer that is on its way, `box` the one to type in, `whole` whether all that it asks shows, and `failures` its answers that hive didn't get. */
 function page(t, { card, asks, note, sent, box, whole, failures }, on) {
-  return frame(t, "ask")
-    .children(head(t, "ask", card, on.close))
+  return dialogOf(t, "ask", card, on.close)
     .children(asks === null ? [] : [question(t, card, asks, note, whole, on)])
     .children(card === null || note !== null ? [] : factLines("ask", facts(t, card)))
     .children(failureLines(t, "ask", failures))
@@ -155,7 +155,11 @@ function question(t, card, { text, brief }, note, whole, on) {
 
 /** The step that the card is on, and the model of it when the factory names one. */
 function facts(t, card) {
-  return [...stepFact(t, card), ...(card.model ? [fact(t, "Agent", `${modelName(card.model)} · stopped until you answer`)] : [])];
+  const { steps, at, model } = card;
+  return [
+    ...(at < steps.length ? [onStep(t, card)] : []),
+    ...(model ? [fact(t, "Agent", `${modelName(model)} · stopped until you answer`)] : []),
+  ];
 }
 
 /** The box and the buttons for the answer, when it `takes` one, and the button that opens the card's issue. */
@@ -167,5 +171,5 @@ function foot(t, card, asks, takes, box, on) {
       : [button(t, "ask-yes", "Yes", "Say yes to what it recommends", answer("yes"), true), button(t, "ask-no", "No", "Say no to what it recommends", answer("no"))]),
     sendButton(t, "ask", box, on.send),
   ];
-  return [...(takes ? [boxRow(t, "ask", box)] : []), ...buttonRow(t, "ask", answers, card, "Open in Linear")];
+  return [...(takes ? [boxRow(t, "ask", box)] : []), ...buttonsRow(t, answers, issueButton(t, "ask-issue", "Open in Linear", card?.issue))];
 }
