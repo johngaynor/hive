@@ -952,6 +952,18 @@ const BESIDE: [what: string, change: (folder: string) => string | void, problems
     (folder) => { const shut = path.join(folder, "workers/foreman/skills"); mkdirSync(shut, { recursive: true }); chmodSync(shut, 0o000); return shut; },
     (folder) => [`workers/foreman/skills: it can't be read: EACCES: permission denied, scandir '${folder}/workers/foreman/skills'`],
   ],
+  [
+    "a closed folder in its skills",
+    (folder) => { const shut = path.join(folder, "skills/tidy"); mkdirSync(shut, { recursive: true }); chmodSync(shut, 0o000); return shut; },
+    (folder) => [`skills/tidy: it can't be read: EACCES: permission denied, scandir '${folder}/skills/tidy'`],
+  ],
+  ["a SKILL.md that is a link to nothing", (folder) => { mkdirSync(path.join(folder, "skills/tidy"), { recursive: true }); symlinkSync("nowhere", path.join(folder, "skills/tidy/SKILL.md")); }, () => noSkill("skills/tidy")],
+  ["a skill in a folder called SKILL.md, which is none itself", withSkills("skills/SKILL.md"), () => noSkill("skills/SKILL.md")],
+  [
+    "a skill of a worker whose worker.md can't be read",
+    (folder) => { withSkills("workers/other/skills/tidy")(folder); mkdirSync(path.join(folder, "workers/other/worker.md")); },
+    () => [`workers/other/worker.md: it ${IS_FOLDER}`, ...noSkill("workers/other/skills/tidy")],
+  ],
 ];
 for (const [what, change, problems] of BESIDE) {
   for (const [which, make] of [["imports nothing", copyOfFactory], ["imports", (t: TestContext) => strictOf(t).folder]] as const) {
@@ -975,6 +987,19 @@ for (const [what, change, problems] of BESIDE) {
     });
   }
 }
+
+// Not a row of BESIDE, since a factory that extends a blueprint has no steps of its own.
+test("a factory that imports nothing and has a step's prompt in a SKILL.md of its own can't be used, and what is wrong with its steps is listed too", (t) => {
+  const folder = copyOfFactory(t);
+  withSkills("skills/tidy")(folder);
+  planIs("skills/tidy/SKILL.md")(folder);
+  rmSync(path.join(folder, "stages/pr.md"));
+  assert.throws(() => expanded(folder), (error) => {
+    assert.ok(error instanceof FactoryError, String(error));
+    assert.deepEqual(error.problems, ["factory.yaml pr: its prompt stages/pr.md doesn't exist", ...noSkill("skills/tidy")]);
+    return true;
+  });
+});
 
 test("a routine with a skill can't be used, whether it imports something or not, and one whose import has a skill can", (t) => {
   const { folder } = sharedRoutine(t, withSkills("skills/tidy", "workers/finder/skills/look"));

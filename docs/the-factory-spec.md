@@ -32,7 +32,7 @@ hive refuses a `runner` in the same way. The spec's runners are cloud sandboxes 
 
 `mcpServers`, `secrets` and `cloudProviders` promise a worker MCP servers, secrets or a sign-in to a cloud, and hive can't give an agent any of them yet. The worker would run, and be paid for, without the tool or the credential that it was promised, so hive refuses these too. An empty one, such as `secrets: []`, promises nothing, and passes.
 
-hive refuses a skill in the factory's own folder for the same reason. In the spec, a skill reaches a worker just by being there: a `SKILL.md` at any depth under `skills/`, or under `workers/<name>/skills/` for that worker alone. hive gives no agent a skill, so the workers would run without what the factory seems to give them. That goes for a routine too, and for a factory that imports something and one that doesn't. A `skills/` with no `SKILL.md` in it passes. Any `SKILL.md` there counts, also one that a step has as its prompt.
+hive refuses a skill in the factory's own folder for the same reason. In the spec, a skill reaches a worker just by being there: a `SKILL.md` at any depth under `skills/`, or under `workers/<name>/skills/` for that worker alone. hive gives no agent a skill, so the workers would run without what the factory seems to give them. That goes for a routine too, and for a factory that imports something and one that doesn't. A `skills/` with no `SKILL.md` in it passes, unless it or something in it [can't be read](#files-that-cant-be-read). Any `SKILL.md` there counts, also one that a step has as its prompt.
 
 **The skills in an import's own folder are let be,** at any depth of imports. They don't come with what a factory takes from there, and whoever writes the factory can't take them out. An import file that selects `skills` [is refused](#imports).
 
@@ -66,7 +66,7 @@ A skill has no key, so its problem names its folder:
 | `skills/` | `skills/<skill>: hive gives no agent a skill yet`, one for each |
 | `workers/<name>/skills/` | `workers/<name>/skills/<skill>: hive gives no agent a skill yet`, one for each |
 
-In a factory that imports and extends nothing, these are listed beside all that is wrong with its steps and prompts, and hold none of that back. In one that imports or extends something, they hold back the same checks as a key above.
+In a factory that imports and extends nothing, these are listed beside what hive finds wrong with its steps and prompts, and hold none of that back. In one that imports or extends something, they hold back the same checks as a key above. In a routine of either kind, they also hold back the rules that only a routine has, such as that its step has [no gate and no `x-web`](routines.md#what-a-routine-does-and-keeps). A `skills` that can't be read holds back the same.
 
 **hive refuses hooks by decision,** and not because the work is still to be done:
 
@@ -113,7 +113,8 @@ When hive reads a factory, or a routine, a file of it that is there and can't be
 | The folder `workers` | `workers: it can't be read: ` |
 | A `worker.md` | `workers/<name>/worker.md: it can't be read: ` |
 | The prompt file of a step | `factory.yaml <step>: its prompt <file> can't be read: ` |
-| The folder `skills`, a worker's `skills`, or a folder in one | `skills: it can't be read: `, `workers/<name>/skills: it can't be read: ` or `skills/<folder>: it can't be read: `. A worker whose `worker.md` can't be read either has only the problem of that |
+| The folder `skills`, or a worker's | `skills: it can't be read: ` or `workers/<name>/skills: it can't be read: `. A worker whose `worker.md` can't be read either has only the problem of that |
+| A folder at any depth in one of these, or a link there that leads nowhere, whatever its name | `skills/<path>: it can't be read: `, or the same after `workers/<name>/`. A `SKILL.md` that is such a link is [a skill](#what-hive-refuses-of-020) instead |
 
 **Which factories and routines there are is settled before that.** Of those that hive ships, in `factories/` and `routines/` of its own checkout, hive knows only the ones whose `factory.yaml` it can find. So one in a closed folder, or whose `factory.yaml` is a link that leads nowhere, is left out with no problem told. A space's own are the folders in its `factories/`, so a link there that leads nowhere is none.
 

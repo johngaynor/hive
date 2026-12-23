@@ -79,8 +79,8 @@ type Extended = { from: Import; name: string } | { problem: string } | null;
  * fetched yet, or with `fetch` false, has that as a problem, and expands each that
  * imports or extends something itself first, in the same way. It throws a
  * FactoryError for `folder` that lists every problem. For one that imports and
- * extends nothing, it does so only when there are skills in `folder`, and leaves
- * all else to readFactory.
+ * extends nothing, it does so only when skillProblems finds something, with what
+ * readFactory finds beside that, and otherwise leaves all else to readFactory.
  */
 export function expanded(folder: string, { fetch = true }: { fetch?: boolean } = {}): string {
   return expandedAfter(folder, [], fetch);
@@ -187,9 +187,11 @@ function problemsOf(folder: string): string[] {
 
 /**
  * A problem for each skill in the factory's own folder, since in the spec a skill
- * reaches a worker just by being there, and hive gives no agent one. `ofWorkers`
- * is what readWorkers finds wrong. An expanded factory has none, since hive wrote
- * each of its files, and a prompt that an import has in a SKILL.md is one of them.
+ * reaches a worker just by being there, and hive gives no agent one. There is one
+ * too for what skillsIn can't read, but for the `skills` of a worker whose
+ * worker.md can't be read either. `ofWorkers` is what readWorkers finds wrong. An
+ * expanded factory gets none, since hive wrote each of its files, and a prompt
+ * that an import has in a SKILL.md can be one of them.
  */
 function skillProblems(folder: string, ofWorkers: string[]): string[] {
   if (path.dirname(path.resolve(folder)) === path.join(homedir(), ".hive", EXPANDED)) return [];
@@ -208,7 +210,7 @@ function skillProblems(folder: string, ofWorkers: string[]): string[] {
   ];
 }
 
-/** A problem for each skill at any depth in the folder `at` of the factory in `folder`, and for each folder there that can't be read. It follows links, but for one that leads back to a folder that it is in, of which `above` has the real paths. */
+/** A problem for each skill at any depth in the folder `at` of the factory in `folder`, and for each folder that can't be read, `at` too, and each other thing there that can't be looked at, such as a link to nothing. It follows links, but for one that leads back to a folder that it is in, of which `above` has the real paths. */
 function skillsIn(folder: string, at: string, above: string[] = []): string[] {
   const here = path.join(folder, at);
   const unread = (error: unknown, file: string) => (isMissing(path.join(folder, file), error) ? [] : [`${file}: it can't be read: ${(error as Error).message}`]);
