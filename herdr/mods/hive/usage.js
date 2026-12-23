@@ -3,9 +3,13 @@
 // Also the account that the section shows, which is picked in the settings and
 // kept by its name, so that Herdr has it still when it starts again.
 // It is a file of its own since limits.js imports settings.js, which would else
-// have to import limits.js back. It also runs limits.ts, for the Usage section
-// and for the bar's Usage widget, which reads it where no Usage section does.
-import { appHome, exec, setShared, shared } from "herdr";
+// have to import limits.js back. It also runs limits.ts, for the Usage section,
+// for the bar's Usage widget, which reads it in Work, and for the block at the
+// left of the head row in hive-v3, which has no Usage section.
+import { appHome, exec, setShared, shared, window } from "herdr";
+
+/** How often the limits are read, as the Usage section does. */
+export const LIMITS_MS = 2 * 60_000;
 
 /** What limits.ts prints: the billing, the agents' account, the API key and the accounts with their limits. It throws an Error that says why when limits.ts couldn't run. */
 export async function readLimits() {
@@ -21,13 +25,46 @@ const WARNING = 75;
 const CRITICAL = 90;
 export const NO_LIMITS = "None: signed out, or on an API key.";
 
-/** The accounts as limits.ts gave them when the Usage section last read them in this run of Herdr, or null before that. Herdr keeps shared values when it starts again, so the section clears it when it starts. */
+/** The accounts as limits.ts gave them when the Usage section, or the part that reads in its place, last read them in this run of Herdr, or null before that. Herdr keeps shared values when it starts again, so that part clears it when it starts. */
 export function usage() {
   return shared(USAGE) ?? null;
 }
 
 export function tellUsage(accounts) {
   if (JSON.stringify(accounts) !== JSON.stringify(usage())) setShared(USAGE, accounts); // It has every part of Herdr drawn again.
+}
+
+/** The reads of the limits by a part of the panel that isn't the Usage section, while no such section reads them. */
+export class UsageReads {
+  /** Whether a read of limits.ts is running, whether there has been one, and whether this part was the one to read the limits when it last looked. */
+  busy = false;
+  readOnce = false;
+  reading = false;
+
+  /** Reads the limits while `reads` says that this part is the one to: on the timer, or else at once when that has just become its job, as when Work hides the Usage section, or the bar or its Usage is switched on. */
+  look(cx, reads, timed) {
+    const now = reads && (timed || !this.reading);
+    this.reading = reads;
+    if (now) this.read(cx);
+  }
+
+  /** Has limits.ts read the limits, and shares the accounts that it read, as the Usage section does. Not while the window can't be seen, but for the first read. */
+  read(cx) {
+    if (this.busy || (this.readOnce && window()?.visible === false)) return;
+    this.busy = true;
+    this.readOnce = true;
+    cx.spawn(async (cx) => {
+      let accounts;
+      try {
+        ({ accounts } = await readLimits());
+      } catch (error) {
+        accounts = [{ name: null, limits: null, problem: error.message }]; // Old figures would pass for the ones now.
+      }
+      this.busy = false;
+      tellUsage(accounts);
+      cx.notify();
+    });
+  }
 }
 
 const SPEND = "hive-spend";

@@ -21,7 +21,8 @@
 // nor a removal changes the pick.
 // Claude's also shows the usage of every account, with its figures or why it has
 // none, as the Usage section on the left last read it and shared it through
-// usage.js. Until that section's first read in this run of Herdr, it says that
+// usage.js, or in the layout hive-v3, which has no such section, the block at the
+// left of its head row. Until the first read in this run of Herdr, it says that
 // the usage is being read. With two accounts or more, a click on one has the
 // Usage section show it at once, and the one it shows is marked. usage.js keeps
 // the pick, by the account's name.
