@@ -209,7 +209,7 @@ A card starts at the first of these whose label its issue has, or else at the on
 - **Only the issue's own labels count,** not those of the issue it is a part of. A GitHub issue and a card that is only text have none, as far as hive goes.
 - **The card that a routine starts goes by the routine's label too,** whether or not [its issue](routines.md#where-a-routines-card-goes) has it, and so does the card that hive starts for [the pr step's card](routines.md#where-the-pr-steps-cards-go), by the step's label. `hive run` on such an issue goes by the issue's own labels alone.
 - **It is settled once, as the run starts,** and kept with the run.
-- **It works only on the edges of a start and on gates,** as the next parts say. On any other edge hive doesn't look at it.
+- **It works only on the edges of a start and on gates,** as the next parts say. hive refuses a factory with one on an edge from one step to another, or in [another of the wrong places](the-factory-spec.md#one-of-hives-own-keys-in-the-wrong-place) that it looks at.
 
 **The `start` inside a step goes by labels too,** where a step has [steps inside it](the-factory-spec.md#steps-inside-a-step), at any depth and wherever that step comes in the factory. Here each card goes through triage, and then one with `Flow/fast` goes to fast and any other to plan:
 
