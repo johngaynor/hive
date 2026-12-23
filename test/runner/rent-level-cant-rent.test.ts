@@ -11,6 +11,7 @@ import type { TestContext } from "node:test";
 import type { Event } from "../../src/card/events.ts";
 import { readLines } from "../../src/card/log.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
+import { readScaled } from "../../src/runner/scaler-log.ts";
 import { test, until } from "../dispatching.ts";
 import { commands, setEnv } from "../fake-claude.ts";
 import { MINUTE } from "./dispatcher-shared.ts";
@@ -26,7 +27,9 @@ const NO_PROFILE = "The AWS profile that hive rents with can't be read from ~/.h
 /** The lines of the events file, without the id and the time of each, and with ~ for the test's home folder. */
 const events = () => readLines<Event>(path.join(process.env.HOME!, ".hive/events.jsonl")).map(({ id: _id, time: _time, summary, ...rest }) => ({ ...rest, summary: summary.replaceAll(process.env.HOME!, "~") }));
 const cantRent = (summary: string) => ({ event: "cant-rent", summary });
-const setLevel = (level: string) => writeFileSync(dispatcherFile("rent-level"), `${level}\n`);
+/** How many tries to rent were refused. Each look that asks AWS in vain adds one while the level would rent, also when the profile can't be read and no aws runs. */
+const refusals = () => readScaled().filter(({ did }) => did === "refused").length;
+const setLevel =(level: string) => writeFileSync(dispatcherFile("rent-level"), `${level}\n`);
 const setProfile = (name: string) => writeFileSync(dispatcherFile("aws-profile"), `${name}\n`);
 const noProfile = () => rmSync(dispatcherFile("aws-profile"), { recursive: true });
 
@@ -70,7 +73,7 @@ const SCENES: [what: string, level: string, play: (scene: Scene, t: TestContext)
     ["the file with the AWS profile can't be read", () => mkdirSync(dispatcherFile("aws-profile")), 0, NO_PROFILE],
   ] as [string, (cloud: Scene["cloud"]) => void, number, string][]).map(([what, breaks, calls, why]): (typeof SCENES)[number] => [
     `none is written while no run waits, and one is at the first look at which one does, before AWS is asked again, when ${what}`,
-    "moderate",
+    "aggressive", // It would rent for a run at once, so that each try once one waits is refused, also one that runs no aws.
     async (scene) => {
       const { cloud, look, handsIn } = scene;
       await busyMini(scene);
@@ -80,7 +83,12 @@ const SCENES: [what: string, level: string, play: (scene: Scene, t: TestContext)
       assert.deepEqual([cloud.calls(), events()], [calls, []]);
       await handsIn("a");
       await look();
-      assert.deepEqual([cloud.calls(), events()], [calls, [cantRent(`${why} 1 run waits.`)]]);
+      const line = cantRent(`${why} 1 run waits.`);
+      assert.deepEqual([cloud.calls(), refusals(), events()], [calls, 0, [line]]);
+      await look();
+      assert.equal(refusals(), 0, "it isn't tried again yet");
+      await look(5 * MINUTE);
+      assert.deepEqual([refusals(), events()], [1, [line]], "it is tried again");
     },
   ]),
   ...([
@@ -101,7 +109,7 @@ const SCENES: [what: string, level: string, play: (scene: Scene, t: TestContext)
       const before = cloud.calls();
       cloud.fails(null);
       await look();
-      assert.deepEqual([cloud.calls(), cloud.launched()], [before, []], "the profile is the same");
+      assert.deepEqual([cloud.calls(), cloud.launched(), refusals()], [before, [], 1], "the profile is the same, so only the first look tried");
       changes();
       await look();
       assert.deepEqual(cloud.launched(), drawn(1));
