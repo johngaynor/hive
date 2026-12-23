@@ -132,7 +132,7 @@ export function samples(t) {
 /** `card` is the one to show, or null when it was gone before the dialog could read it, `asks` what it asks, or last did, `note` why it takes no answer, or null, `sent` the answer that is on its way, `box` the one to type in, `whole` whether all that it asks shows, and `failures` its answers that hive didn't get. */
 function page(t, { card, asks, note, sent, box, whole, failures }, on) {
   const color = card === null ? t.muted : t[COLORS[card.status]];
-  const close = div().id("ask-close").flex_none().px(4).text_size(16).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground)).tooltip("Close").on_click(on.close).child("×");
+  const close = div().id("ask-close").flex_none().px(4).text_size(16).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground)).tooltip("Close").on_click(on.close).child("×");
   return v_flex().id("ask").size_full().px(16).py(14).gap(9).bg(t.chrome).text_size(12).text_color(t.foreground)
     .child(h_flex().flex_none().w_full().gap(9).items_center()
       .children(card === null ? [div().flex_1()] : [
@@ -150,9 +150,9 @@ function page(t, { card, asks, note, sent, box, whole, failures }, on) {
     // What you typed can be long, and the buttons have to stay in sight.
     .children(failures.map(([key, failure]) => v_flex().id(`ask-failure-${key}`).flex_none().w_full().max_h(90).gap(2).overflow_y_scrollbar()
       .child(div().text_color(t.ansi1).child(unsentLine(failure)))
-      .child(div().text_color(t.muted).child(`You answered: ${failure.text}`))))
+      .when(failure.text !== null, (el) => el.child(div().text_color(t.muted).child(`You answered: ${failure.text}`)))))
     .when(note !== null, (el) => el.child(div().flex_none().text_color(t.muted).child(note)))
-    .when(sent !== undefined, (el) => el.child(div().id("ask-sent").flex_none().w_full().truncate().text_color(t.working).tooltip(sent).child(`Your answer is on its way: ${sent}`)))
+    .when(sent !== undefined, (el) => el.child(div().id("ask-sent").flex_none().w_full().truncate().text_color(t.muted).tooltip(sent).child(`Your answer is on its way: ${sent}`)))
     .children(foot(t, card, asks, note === null && sent === undefined, box, on));
 }
 
@@ -160,9 +160,12 @@ function page(t, { card, asks, note, sent, box, whole, failures }, on) {
 function question(t, card, { text, brief }, note, whole, on) {
   const all = whole || !brief;
   return v_flex().flex_1().min_h(0).w_full().gap(6)
-    .child(v_flex().id("ask-question").flex_1().min_h(0).w_full().px(11).py(9).gap(5).rounded(6).border_1().border_color(note === null ? t.blocked : t.border).bg(t.surface).overflow_y_scrollbar()
-      .when(note === null, (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child(`${card.steps[card.at] ?? "It"} asked ${stoodFor(card.since)} ago`)))
-      .child(div().w_full().text_size(13).child(TextView.markdown(all ? "ask-text" : "ask-brief", all ? text : brief).raw_html(false).selectable(true))))
+    .child(v_flex().relative().flex_1().min_h(0).w_full().rounded(6).bg(t.surface)
+      // The edge is under the text and apart from it, since only it is thinned, to a third as the design has it.
+      .child(div().id("ask-question-edge").absolute().top(0).left(0).size_full().rounded(6).border_1().border_color(note === null ? t.blocked : t.border).opacity(note === null ? 0.33 : 1))
+      .child(v_flex().id("ask-question").flex_1().min_h(0).w_full().px(12).py(10).gap(5).overflow_y_scrollbar()
+        .when(note === null, (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child(`${card.steps[card.at] ?? "It"} asked ${stoodFor(card.since)} ago`)))
+        .child(div().w_full().text_size(13).child(TextView.markdown(all ? "ask-text" : "ask-brief", all ? text : brief).raw_html(false).selectable(true)))))
     .when(Boolean(brief), (el) => el.child(h_flex().flex_none().text_size(11).child(all
       ? small(t, "ask-less", "Show less", "Go back to its brief", (_event, cx) => on.show(false, cx))
       : small(t, "ask-all", "Show all", "Show all that its step handed off", (_event, cx) => on.show(true, cx)))));
@@ -188,8 +191,9 @@ function foot(t, card, asks, takes, box, on) {
       : [button(t, "ask-yes", "Yes", "Say yes to what it recommends", answer("yes"), true), button(t, "ask-no", "No", "Say no to what it recommends", answer("no"))]),
     button(t, "ask-send", "Send", ...(typed.trim() === "" ? [] : ["Send what you typed", answer(typed)])),
   ];
-  const issue = card?.issue ?? null;
-  const opens = issue === null ? [] : [button(t, "ask-issue", /^https:\/\/linear\.app\//.test(issue) ? "Open in Linear" : "Open issue", "Open its issue in the browser", (_event, cx) => cx.open_url(issue))];
+  const issue = card?.issue ?? "";
+  // It comes from the card's run, and anything but a web page could open an app.
+  const opens = !/^https?:\/\//.test(issue) ? [] : [button(t, "ask-issue", /^https:\/\/linear\.app\//.test(issue) ? "Open in Linear" : "Open issue", "Open its issue in the browser", (_event, cx) => cx.open_url(issue))];
   return [
     ...(takes ? [h_flex().id("ask-box").flex_none().w_full().h(32).items_center().rounded(6).border_1().border_color(t.input).bg(t.background)
       .when(box !== null, (el) => el.child(Input.new(box).flex_1().min_w(0).h(30).px(8).text_size(12).text_color(t.foreground)))] : []),
@@ -198,10 +202,11 @@ function foot(t, card, asks, takes, box, on) {
   ];
 }
 
-/** The design system's large Button, for an answer to a question. The one that is `first` of its group stands out, and one with no `click` waits. */
+/** The design system's large Button, for an answer to a question. The one that is `first` of its group stands out, and one with no `click` waits. `hover` is see-through, so the fill is under the button, which it then lightens. */
 function button(t, id, label, tip, click, first = false) {
-  const box = h_flex().id(id).flex_none().h(32).px(12).items_center().rounded(6).border_1().text_size(13)
-    .border_color(first ? t.solid : t.input).bg(first ? t.solid : t.raised).text_color(first ? t.solid_foreground : t.foreground).child(label);
-  if (click === undefined) return box.opacity(0.6);
-  return box.cursor_pointer().tooltip(tip).when(!first, (el) => el.hover((s) => s.bg(t.hover))).on_click(click);
+  const box = h_flex().id(id).flex_none().h(32).px(12).items_center().rounded(6).border_1().text_size(13).font_medium()
+    .border_color(first ? t.solid : t.input).text_color(first ? t.solid_foreground : t.foreground).child(label);
+  return div().flex_none().rounded(6).bg(first ? t.solid : t.raised).child(click === undefined
+    ? box.opacity(0.6)
+    : box.cursor_pointer().tooltip(tip).hover((s) => s.bg(t.hover)).on_click(click));
 }

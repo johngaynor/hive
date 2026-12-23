@@ -12,9 +12,15 @@
 // both. The dialog may be closed right after a click, so it only takes, and the
 // tile Needs you, which stays, does the rest: needs.js looks for what toSend in
 // seen.js has.
+//
+// The view can still go before it has looked again: Herdr restarts, or you switch
+// the layout. The card would then count as Working for good, with no way to answer
+// it. So underWay in seen.js has all that hive hasn't been seen to take, and a new
+// tile Needs you looks at those, whichever view sent them. The Agents section of
+// Vibe lets go of them instead.
 import { appHome, exec, spaces } from "herdr";
 import { mayResume, maySend, mayTell, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken } from "./answers.js";
-import { seen, sent, tellSent, tellUnsent, unsent } from "./seen.js";
+import { seen, sent, tellSent, tellUnderWay, tellUnsent, underWay, unsent } from "./seen.js";
 import { openAnswer } from "./tabs.js";
 
 /** How long hive has to take an answer, before the card can be answered again. */
@@ -35,19 +41,31 @@ export const placeOf = ({ repo, space }) => repo ?? space;
 /** Marks `text` as on its way to the card that asks, and gives what `go` sends, or null when it can't be sent, as when another is on its way. */
 export function take(card, text, failures) {
   if (!maySend(card, new Set(Object.keys(sent())), text)) return null;
-  return mark(card, card.asks.key, text, failures);
+  return mark(card, "asks", text, failures);
 }
 
-/** Marks `text`, null for a resume, as sent by `key`, and gives it with the place and the Herdr space that it was sent from. The tab opens in that space, whichever you are in by then. */
-function mark(card, key, text, failures) {
+/** Marks `text`, null for a resume, as sent by the key of the card's part `of`, and gives it with the place and the Herdr space that it was sent from. The tab opens in that space, whichever you are in by then. */
+function mark(card, of, text, failures) {
+  const { key } = card[of];
+  const place = placeOf(seen());
   tellSent({ ...sent(), [key]: text });
+  tellUnderWay({ ...underWay(), [key]: { card, of, text, place } });
   failures.delete(key);
-  return { card, text, place: placeOf(seen()), space: spaces().find((space) => space.active)?.id };
+  return { card, text, place, space: spaces().find((space) => space.active)?.id };
 }
+
+/** `all` without these keys. */
+const without = (all, keys) => Object.fromEntries(Object.entries(all).filter(([key]) => !keys.includes(key)));
 
 /** Lets the keys be used again. */
 export function letGo(...keys) {
-  tellSent(Object.fromEntries(Object.entries(sent()).filter(([key]) => !keys.includes(key))));
+  tellSent(without(sent(), keys));
+  looked(...keys);
+}
+
+/** Notes that what was sent by these keys needs no more look at what became of it. */
+function looked(...keys) {
+  if (keys.some((key) => key in underWay())) tellUnderWay(without(underWay(), keys));
 }
 
 export class Sending {
@@ -85,7 +103,15 @@ export class Sending {
     cx.spawn(async (cx) => {
       const why = whyNotTaken(await look(card.folder), card);
       if (why !== null) this.fail(card, card.asks.key, { ...answer, why }, cx);
+      else looked(card.asks.key);
     });
+  }
+
+  /** Has what an earlier view left under way looked at, a while from now. That view may have gone just before it opened the tab, or just after, so hive gets as long as ever to take it. */
+  lookAgain() {
+    for (const { card, of, text, place } of Object.values(underWay())) {
+      this.cx.timer.after(TAKES_MS, (cx) => (of === "asks" ? this.check(card, { place, text }, cx) : this.checkCarriedOn(card, of, { place, text }, cx)));
+    }
   }
 
   /** Resumes the stuck card, or with a `text` tells it that, as what to do differently, once a fresh look has shown that it is stuck the same. */
@@ -94,7 +120,7 @@ export class Sending {
     if (text === null ? !mayResume(card, keys) : !mayTell(card, keys, text)) return;
     const of = text === null ? "resume" : "answer";
     const { key, command } = card[of];
-    const { place, space } = mark(card, key, text, this.failures);
+    const { place, space } = mark(card, of, text, this.failures);
     cx.notify();
     cx.spawn(async (cx) => {
       let why = whyNotResumed(await look(card.folder), card, of);

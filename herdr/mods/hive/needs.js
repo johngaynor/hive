@@ -10,7 +10,8 @@
 //
 // This also sends the answers that the dialog took, as sending.js says, since the
 // dialog can be closed by then. Why one wasn't sent is over the rows, until you
-// clear it or answer again.
+// clear it or answer again. A tile made anew, as when Herdr restarts or you come
+// from Vibe, looks at what became of the answers and resumes still under way then.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
@@ -41,6 +42,7 @@ export class NeedsSection {
     if (checking()) return;
     this.sending = new Sending(cx, sharedFailures);
     forget();
+    this.sending.lookAgain();
     cx.timer.every(AGE_MS, (cx) => {
       if (window()?.visible !== false) cx.notify();
     });
@@ -126,13 +128,13 @@ function line(color, text) {
   return div().flex_none().py(4).text_color(color).child(text);
 }
 
-/** An answer that hive didn't get, and what it said, so that you can use it again. */
+/** An answer that hive didn't get, and what it said, so that you can use it again, or a resume, which has no text. */
 function notSent(t, key, failure) {
   return h_flex().id(`needs-unsent-${key}`).flex_none().w_full().py(4).gap(8).items_start()
     .child(v_flex().flex_1().min_w(0)
       .child(div().text_color(t.ansi1).child(unsentLine(failure)))
-      .child(div().text_color(t.muted).child(`You answered: ${failure.text}`)))
-    .child(div().id(`needs-unsent-clear-${key}`).flex_none().px(5).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
+      .when(failure.text !== null, (el) => el.child(div().text_color(t.muted).child(`You answered: ${failure.text}`))))
+    .child(div().id(`needs-unsent-clear-${key}`).flex_none().px(5).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground))
       .tooltip("Clear this").on_click((_event, cx) => {
         sharedFailures.delete(key);
         cx.notify();

@@ -25,6 +25,17 @@ export function tellSent(answers) {
   setShared(SENT, answers);
 }
 
+const UNDER_WAY = "hive-answers-under-way";
+
+/** The answers and resumes that hive hasn't been seen to take yet, by their key in `sent`: the `card`, the `text`, the `place` that they were sent from, and `of`, which part of the card has the key: asks, resume or answer. Shared, so that a view made after the one that sent them can look at what became of them. */
+export function underWay() {
+  return shared(UNDER_WAY) ?? {};
+}
+
+export function tellUnderWay(answers) {
+  setShared(UNDER_WAY, answers);
+}
+
 const TO_SEND = "hive-v3-to-send";
 const UNSENT = "hive-v3-unsent";
 
