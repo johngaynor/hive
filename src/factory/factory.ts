@@ -370,7 +370,7 @@ export function readRoutine(folder: string): Routine {
 
 /** The one step of the routine in `folder` and its agent, or null when its spec can't be read as a factory's. Why hive can't run it is added to `problems`. */
 function readWork(folder: string, spec: OfsFactory, problems: string[]): Pick<Routine, "step" | "agent"> | null {
-  // Before readFactory, whose problem with such a key's value would alone have its author mend a key that does nothing. That is still so for a routine that imports something, or that has a skill or a `skills` that can't be read in its own folder, since `expanded` refuses it with what readFactory finds, or with the skill, before this reads it. The blueprint has passed only its schema here, so one that extends another has no start and no stages.
+  // Before readFactory, whose problem with such a key's value would alone have its author mend a key that does nothing. That is still so for a routine that imports something, or whose own folder has a skill, an automation that is on, or one of either that can't be read, since `expanded` refuses it with what readFactory finds, or with the skill or the automation, before this reads it. The blueprint has passed only its schema here, so one that extends another has no start and no stages.
   const { start, stages = {} }: Partial<NonNullable<OfsFactory["blueprint"]>> = spec.blueprint ?? {};
   for (const [name, stage] of Object.entries(stages)) {
     for (const key of CARD_KEYS) if (Object.hasOwn(stage, key)) problems.push(`${SPEC} ${name}: it has ${key}, which does nothing in a routine`);
@@ -454,12 +454,17 @@ export function readWorkers(folder: string, reader: Reader = readFile): { worker
     const bytes = reader(path.join(folder, file));
     if (bytes === null) return [];
     if ("why" in bytes) return [{ name, settings: undefined, prompt: "", problems: [`${file}: it can't be read: ${bytes.why}`] }];
-    const text = bytes.toString();
-    const [, top = "", prompt = text] = /^---\r?\n([\s\S]*?\r?\n)?---(?:\r?\n([\s\S]*))?$/.exec(text) ?? [];
+    const { top, prompt } = splitTop(bytes.toString());
     const { data, problems } = readYaml(top, file, "worker.schema.json");
     return [{ name, settings: data, prompt: prompt.trim(), problems }];
   });
   return { workers, problems: workers.flatMap(({ problems }) => problems) };
+}
+
+/** Splits `text`, of a file such as a worker.md, into the settings at its top, as YAML, and the prompt below them. With no settings, `top` is empty and all of it is the prompt. */
+export function splitTop(text: string): { top: string; prompt: string } {
+  const [, top = "", prompt = text] = /^---\r?\n([\s\S]*?\r?\n)?---(?:\r?\n([\s\S]*))?$/.exec(text) ?? [];
+  return { top, prompt };
 }
 
 /** `text`, a prompt, with the default of each parameter that it declares in its place. What is wrong with its declarations is added to `problems`, as of `where`, but for what is there already, since two steps can share a file. */

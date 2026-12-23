@@ -10,7 +10,9 @@
 // the same way, into a folder and with a record of its own. All of this goes for
 // a routine too, which is written as a factory is. What only a routine may not
 // have, readRoutine refuses in what it expands to, and what only a factory that
-// cards go through may not have, readForCards does.
+// cards go through may not have, readForCards does. An automation that is on, or
+// a skill, in the own folder of a factory or a routine is refused here, since
+// readFactory reads imports too, whose automations and skills are let be.
 
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -18,7 +20,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { stringify } from "yaml";
 import { hiveFolder, writeOwn } from "../files.ts";
-import { FactoryError, LABEL, LEADS, ROUTINE_KEYS, SPEC, notYet, readFactory, readSpec, readWorkers } from "./factory.ts";
+import { FactoryError, LABEL, LEADS, ROUTINE_KEYS, SPEC, notYet, readFactory, readSpec, readWorkers, splitTop } from "./factory.ts";
 import type { Factory, Worker } from "./factory.ts";
 import { fetchImport, folderOf, importLinks, leadTo, linkProblems, linkTo, loopsOf, readImports, unreadable, whereOf } from "./imports.ts";
 import type { Import } from "./imports.ts";
@@ -26,13 +28,13 @@ import { filledWith, readParameters, tagIn } from "./parameters.ts";
 import type { Given, Piece } from "./parameters.ts";
 import { isMissing, isThere, readFile } from "./read.ts";
 import type { Reader } from "./read.ts";
-import { mapping } from "./schema.ts";
+import { mapping, parseYaml } from "./schema.ts";
 
 /** The folder in ~/.hive that the expanded factories are in. */
 const EXPANDED = "expanded";
 
 /** What the records go by. It has to change with what hive makes of the same files, or refuses in them, so that no record of an older hive is taken for this one's. */
-const RECORDS = "11";
+const RECORDS = "12";
 
 /** The parameter of a shared worker that the own text of a worker that extends it fills. */
 const OWN_TEXT = "additional_instructions";
@@ -80,8 +82,9 @@ type Extended = { from: Import; name: string } | { problem: string } | null;
  * fetched yet, or with `fetch` false, has that as a problem, and expands each that
  * imports or extends something itself first, in the same way. It throws a
  * FactoryError for `folder` that lists every problem. For one that imports and
- * extends nothing, it does so only when skillProblems finds something, with what
- * readFactory finds beside that, and otherwise leaves all else to readFactory.
+ * extends nothing, it does so only when something is wrong with its automations
+ * or its skills, with what readFactory finds beside that, and otherwise leaves
+ * any problem to readFactory, or to readRoutine for a routine.
  */
 export function expanded(folder: string, { fetch = true }: { fetch?: boolean } = {}): string {
   return expandedAfter(folder, [], fetch);
@@ -115,9 +118,10 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean): string 
   const extendsBlueprint = blueprint !== null && Object.hasOwn(blueprint, "extends");
   const extendsWorker = ({ settings }: Worker) => Object.hasOwn(mapping(settings) ?? {}, "extends");
   const read = readImports(folder, reader);
-  const skills = chain.length === 0 ? skillProblems(folder, ofWorkers) : []; // An import's own are let be, since whoever writes this factory can't take them out.
+  // The automations and skills of an import are let be, since only the blueprint and the workers come from it. An expanded factory has none, and what is in their place there is a prompt.
+  const unused = chain.length === 0 && !isExpanded(folder) ? [...automationProblems(folder), ...skillProblems(folder, ofWorkers)] : [];
   if (read.imports.length === 0 && read.problems.length === 0 && !extendsBlueprint && !workers.some(extendsWorker)) {
-    if (skills.length > 0) throw new FactoryError(folder, [...problemsOf(folder), ...skills]);
+    if (unused.length > 0) throw new FactoryError(folder, [...problemsOf(folder), ...unused]);
     return folder;
   }
 
@@ -139,7 +143,7 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean): string 
     ...read.problems,
     ...loops,
     ...takenTwice(read.imports, workers, extending),
-    ...skills,
+    ...unused,
   ];
   if (loops.length > 0) throw new FactoryError(folder, problems); // Before anything more is fetched for a chain that has no end.
 
@@ -190,14 +194,45 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean): string 
   }
 }
 
-/** All that readFactory finds wrong with the factory in `folder`. */
+/**
+ * What is wrong with the automations of the factory or routine in `folder`: each
+ * that is on, since hive starts nothing from one, and each that hive can't tell
+ * that of. The spec has one on unless its `enabled` is false, and hive checks
+ * nothing else of it. It reads them with no Reader that keeps them, or they would
+ * go into the expanded factory.
+ */
+function automationProblems(folder: string): string[] {
+  const all = path.join(folder, "automations");
+  let names: string[];
+  try {
+    names = readdirSync(all).sort();
+  } catch (error) {
+    return isMissing(all, error) ? [] : [`automations: it can't be read: ${(error as Error).message}`];
+  }
+  return names.flatMap((name) => {
+    const file = `automations/${name}/automation.md`;
+    const bytes = readFile(path.join(folder, file));
+    if (bytes === null) return [];
+    if ("why" in bytes) return [`${file}: it can't be read: ${bytes.why}`];
+    const { data, problems } = parseYaml(splitTop(bytes.toString()).top, file);
+    if (problems.length > 0) return problems;
+    return mapping(data)?.enabled === false ? [] : [`automations/${name}: it has triggers, which hive can't carry out yet`];
+  });
+}
+
+/** Whether `folder` is one that hive expanded a factory into, as a card is saved with and its sub-issues start with. */
+function isExpanded(folder: string): boolean {
+  return path.dirname(path.resolve(folder)) === path.join(homedir(), ".hive", EXPANDED);
+}
+
+/** What readFactory finds wrong with the factory in `folder`. */
 function problemsOf(folder: string): string[] {
   try {
     readFactory(folder);
     return [];
   } catch (error) {
-    if (!(error instanceof FactoryError)) throw error;
-    return error.problems;
+    if (error instanceof FactoryError) return error.problems;
+    throw error;
   }
 }
 
@@ -205,12 +240,9 @@ function problemsOf(folder: string): string[] {
  * A problem for each skill in the factory's own folder, since in the spec a skill
  * reaches a worker just by being there, and hive gives no agent one. There is one
  * too for what skillsIn can't read, but for the `skills` of a worker whose
- * worker.md can't be read either. `ofWorkers` is what readWorkers finds wrong. An
- * expanded factory gets none, since hive wrote each of its files, and a prompt
- * that an import has in a SKILL.md can be one of them.
+ * worker.md can't be read either. `ofWorkers` is what readWorkers finds wrong.
  */
 function skillProblems(folder: string, ofWorkers: string[]): string[] {
-  if (path.dirname(path.resolve(folder)) === path.join(homedir(), ".hive", EXPANDED)) return [];
   let workers: string[] = [];
   try {
     workers = readdirSync(path.join(folder, "workers")).sort();
