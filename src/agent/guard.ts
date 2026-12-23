@@ -318,7 +318,7 @@ function expansionEnd(text: string, at: number, quoted: Quoted, inner: string[],
     const command = text.slice(at + 1, end).replace(quoted === "quotes" ? /\\([\\`$"])/g : /\\([\\`$])/g, "$1");
     if (quoted === "arithmetic" && command.includes('\\"')) throw new Unreadable(); // Some shells take the escape off there, and others keep it.
     inner.push(command);
-    if (quoted === "heredoc" && command.includes('\\"')) inner.push(command.replaceAll('\\"', '"')); // Some shells take these off there too.
+    if ((quoted === "heredoc" || quoted === "offset") && command.includes('\\"')) inner.push(command.replaceAll('\\"', '"')); // Some shells take these off there too.
     return end + 1;
   }
   if (BROKEN.test(text.slice(at))) throw new BrokenLine();
@@ -404,8 +404,34 @@ function arithmeticEnd(text: string, start: number, command: boolean, inner: str
   throw new Unreadable();
 }
 
-/** zsh's flags at the start of a `${…}`, where its `lastIndex` is, as the `(f)` of `${(f)X}`. */
-const FLAGS = /\((?:[^()$`'"\\{}]|\\[^()$`'"{}])*\)/y;
+/**
+ * Where zsh's flags end that a `${…}` can have at `start`, as the `(f)` of
+ * `${(f)X}`, and whether an `e` is among them. The text that a flag takes, as
+ * the `:` of `(s:::)`, is none. The end is `start` itself when there are none,
+ * and when a quote, a brace or a substitution is in them, so that these are read
+ * as in the rest of the `${…}`. Flags that can't be read count as an `e`.
+ */
+function flagsAt(text: string, start: number): { end: number; expands: boolean } {
+  if (text[start] !== "(") return { end: start, expands: false };
+  let expands = false;
+  let i = start + 1;
+  while (text[i] !== ")") {
+    const flag = text[i++];
+    if (flag === undefined) return { end: start, expands: true };
+    if (flag === "e") expands = true;
+    if (!"gjlrsIZ_".includes(flag)) continue;
+    const open = text[i];
+    if (open === undefined) return { end: start, expands: true };
+    const close = ")]}>"["([{<".indexOf(open)] ?? open;
+    // `l` and `r` take up to three texts.
+    for (let taken = 0; taken < ("lr".includes(flag) ? 3 : 1) && text[i] === open; taken++) {
+      const end = text.indexOf(close, i + 1);
+      if (end < 0) return { end: start, expands: true };
+      i = end + 1;
+    }
+  }
+  return { end: /['"`{}]|\$\(/.test(text.slice(start, i)) ? start : i + 1, expands };
+}
 
 /**
  * The head of a `${…}`, as `braceEnd` keeps it, after which a `'` quotes when
@@ -429,6 +455,22 @@ function decoded(text: string): string {
   });
 }
 
+/** What makes a substitution with a `$`, with a `${` or with a backslash before it, where its `lastIndex` is, also past quotes that the shell drops. A backslash does so when it takes the escape off a sign, or is itself what escapes the first of two. */
+const AFTER_DOLLAR = /(?:["']|\$"|\\\n)*(?:[({]|\$')/y;
+const AFTER_BRACE = /(?:["']|\$"|\\\n)*(?:[\s|]|\$')/y;
+const AFTER_ESCAPE = /(?:["']|\$"|\\\n)*(?:[\\`]|\$[({'])/y;
+
+/** Whether what `made` ends with could be part of a substitution with the text from `at` on. */
+function joins(made: string, text: string, at: number): boolean {
+  const after = made.endsWith("${") ? AFTER_BRACE : made.endsWith("$") ? AFTER_DOLLAR : made.endsWith("\\") ? AFTER_ESCAPE : null;
+  if (after === null) return false;
+  after.lastIndex = at;
+  return after.test(text);
+}
+
+/** Whether the text, once the shell has dropped the double quotes in it, has the start of a substitution. */
+const runs = (text: string) => RUNS.test(text.replaceAll('"', ""));
+
 /**
  * Where a `${…}` ends whose text starts at `start`. When it is itself in double
  * quotes, a `'` in it quotes in some shells and after some operators, as in
@@ -438,22 +480,27 @@ function decoded(text: string): string {
  * in `${X:'$(…)'}`, a `'` is a plain character to bash also with no double quotes
  * around, also in another `${…}` there, so one with a substitution between two of
  * them is Unreadable too. So is a `$'…'` that could make one there, or in double
- * quotes in the word after an operator such as `:-`, since bash reads its escapes
- * before it looks for a substitution. With an `e` among zsh's flags, so is any
- * quoted or escaped sign of one.
+ * quotes in the word after an operator such as `:-`, by itself or with what comes
+ * after it, since bash reads its escapes before it looks for a substitution. So is
+ * a `$` in either place that makes one once the shell drops a `"` after it. With an
+ * `e` among zsh's flags, so is any quoted or escaped sign of one.
  */
 function braceEnd(text: string, start: number, quoted: Quoted, inner: string[], nested: boolean): number {
   if (/[\s|]/.test(text[start] ?? "")) throw new Unreadable(); // `${ command; }`, which newer shells run.
-  FLAGS.lastIndex = start;
-  const flags = FLAGS.exec(text)?.[0] ?? "";
+  const flags = flagsAt(text, start);
   const before = again;
-  if (flags.includes("e")) again = true;
+  if (flags.expands) again = true;
   const strict = quoted !== false && quoted !== "offset";
-  let i = start + flags.length;
+  let i = flags.end;
   let head = ""; // The text so far after the flags, with `§` for each expansion and each quoted part, and without what is in an index.
   let depth = 0; // Of the brackets of an index.
   const add = (part: string) => {
     if (depth === 0) head += part;
+  };
+  /** Whether bash looks for a substitution in what a `$'…'` makes here, and in what is left once it drops a `"`. */
+  const counts = () => {
+    const operator = QUOTES_AFTER.exec(head);
+    return !operator || quoted === "arithmetic" || quoted === "offset" || (quoted !== false && operator[1] === undefined);
   };
   while (i < text.length) {
     const char = text[i]!;
@@ -476,22 +523,22 @@ function braceEnd(text: string, start: number, quoted: Quoted, inner: string[], 
       const end = ansi ? unescaped(text, from, "'") : text.indexOf("'", from);
       if (end < 0) break;
       const hidden = text.slice(from, end);
-      const operator = QUOTES_AFTER.exec(head);
-      if ((strict && /["{}]/.test(hidden)) || ((quoted || !operator) && RUNS.test(hidden))) break;
+      if ((strict && /["{}]/.test(hidden)) || ((quoted || !QUOTES_AFTER.test(head)) && runs(hidden))) break;
       const made = ansi ? decoded(hidden) : hidden;
       if (again && LOOSE.test(made)) break;
-      const counts = !operator || quoted === "arithmetic" || quoted === "offset" || (quoted && operator[1] === undefined); // Whether bash looks for a substitution in what a `$'…'` makes.
-      if (ansi && counts && (RUNS.test(made) || (made.endsWith("$") && /[({$'"`\\]/.test(text[end + 1] ?? "")))) break;
+      if (ansi && counts() && (runs(made) || joins(made, text, end + 1))) break;
       add("§");
       i = end + 1;
     } else if (char === "$" || char === "`") {
       const end = expansionEnd(text, i, quoted || (QUOTES_AFTER.test(head) ? false : "offset"), inner, true);
-      if (end === i && runsAgain(text, i)) break;
+      if (end === i && (runsAgain(text, i) || (joins(char, text, i + 1) && counts()))) break;
       add(end > i ? "§" : char);
       i = Math.max(i + 1, end);
     } else if (char === '"') {
-      i = quotedEnd(text, i + 1, strict ? "}'" : "", inner, true);
+      const end = quotedEnd(text, i + 1, strict ? "}'" : "", inner, true);
+      if (text[end - 2] === "$" && joins("$", text, end) && counts()) break;
       add("§");
+      i = end;
     } else if (!strict && (char === "<" || char === ">") && text[i + 1] === "(") {
       i = substitutionEnd(text, i + 2, inner);
       add("§");
