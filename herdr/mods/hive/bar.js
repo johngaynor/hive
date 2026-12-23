@@ -62,17 +62,16 @@
 // of the last test that gave figures.
 //
 // At the right end, after a gap, is Usage: how much of the Claude weekly limit
-// is used. At Thin it has every account that usage.js shares, in that order and
-// whichever is picked in the settings: its name, a meter, its figure and when
-// the week starts again, as in "56% · Mon 6am". The name is its email, or without
+// is used. At both sizes it has every account that usage.js shares, in that order
+// and whichever is picked in the settings. At Thin each has its name, a meter, its
+// figure and when the week starts again, as in "56% · Mon 6am", on one line. At
+// Regular each is a column, with its name over its figure, the meter and when the
+// week starts again. The name is its email, or without
 // one the name of its folder in ~/.hive/accounts, or "claude's account" for the
 // one that claude itself uses. After the first 3 is how many more there are, such
 // as "+2", with a line for each in its tooltip. An account with no figures has an
 // empty meter and "–", with why in its tooltip, but one that is alone says why in
-// the widget, as the Usage section does. At Regular it has only the account that
-// the sidebar's Usage section shows, the one picked in the settings or else the
-// first: a line with a meter filled to its figure, which ends with when the week
-// starts again, or why it has no figures.
+// the widget, as the Usage section does.
 // In a layout with no Usage section to read the limits, the bar reads limits.ts
 // itself while Usage shows, every 2 minutes as that section does, and at once
 // when that becomes its job, and shares what it read through usage.js. But in hive-v3 the block at the left of
@@ -88,7 +87,7 @@ import { isV3 } from "./layout.js";
 import { seen } from "./seen.js";
 import { ServicesSwitch } from "./services.js";
 import { askMacs, diamond, dropHereReading, dropReadings, here, hereName, hereReadings, machines, readings, tellHereReadings, waiting } from "./tests.js";
-import { LIMITS_MS, UsageReads, noteOf, picked, row, shown, tellUsage, usage } from "./usage.js";
+import { LIMITS_MS, UsageReads, noteOf, row, tellUsage, usage } from "./usage.js";
 import { ONE_UNREAD, SOME_WATCHED, lookedAgo, spaceWatch } from "./watching.js";
 import { WifiReads, linkedOf, pingsText, speedText, trafficText, wifiText, wifiTip } from "./wifi-reads.js";
 
@@ -113,7 +112,7 @@ export const WIDGETS = {
   services: { name: "Services", says: "The watch, the dispatcher and the notifier. Regular adds when each last looked, and the Start or Stop button." },
   machines: { name: "Machines", says: "Each machine's CPU / memory. Regular adds the chart of its last readings and how far its test run has got, and how many runs wait." },
   wifi: { name: "Wi-Fi", says: "Wi-Fi, or \"Ethernet\" while the Mac is on Ethernet, and the latency to the internet, from pings to the internet and the router that send a few hundred bytes every 5 seconds. Nothing else it reads sends any. Its tooltip has both latencies, and the Wi-Fi's noise beside its signal. Regular adds the link's rate and the signal, the download and upload in use, and a click runs a measured test." },
-  usage: { name: "Usage", says: "Each Claude account's email and weekly limit, with a meter and when the week starts again. Regular shows only the account picked under Claude." },
+  usage: { name: "Usage", says: "Each Claude account's email and weekly limit, with a meter and when the week starts again. Regular puts each on two lines." },
 };
 
 /** The sizes of the bar, by their names, with what the settings call each and how high it is. The layout has it at Thin. */
@@ -555,20 +554,43 @@ function accountThin(t, account, i) {
       .when(resets !== "", (el) => el.child(`· ${resets}`)));
 }
 
-/** The Usage widget at Regular, of the account picked in the settings, or else the first: a line for the weekly limit, with its name, its figure, a meter filled to it and when the week starts again, as the design has them. */
+/**
+ * The Usage widget at Regular: a column for each account, with its name over its
+ * figure, a meter and when the week starts again, as the design has that line. It
+ * has as many accounts as at Thin, and then how many more there are. An account
+ * alone with no figures says why in the column's place, and before the first read
+ * it is "Weekly –" with an empty meter.
+ */
 function usageRegular(t, { usage: accounts }) {
-  const { weekly: { name, figure, ink: color, used, color: meter, resets }, note, problem } = limitsOf(t, shown(accounts ?? [], picked()));
-  const box = v_flex().id("bar-usage").flex_none().w(190).gap(4).text_color(t.muted);
-  if (note !== null) return box.child(usageNote(t, note, problem));
-  return box.child(h_flex().id("bar-usage-weekly").flex_none().gap(8).items_center()
-    .child(div().flex_none().w(44).child(name))
-    .child(div().flex_none().w(28).font_semibold().text_color(color).child(figure))
-    .child(div().flex_1().min_w(0).h(4).rounded(2).overflow_hidden().bg(t.surface).child(div().id("bar-usage-weekly-meter").h_full().w(`${used}%`).rounded(2).bg(meter)))
-    .child(h_flex().flex_none().w(48).justify_end().text_color(t.dim)
-      .when(resets !== "", (el) => el.child(div().id("bar-usage-resets").min_w(0).truncate().tooltip(resets).child(resets)))));
+  const all = accounts ?? [];
+  const { weekly, note, problem } = limitsOf(t, all[0]);
+  const box = h_flex().id("bar-usage").flex_none().gap(14).items_center().text_color(t.muted);
+  if (all.length === 0) return box.w(190).child(lineRegular(t, "bar-usage-weekly", weekly).flex_1().min_w(0));
+  if (all.length === 1 && note !== null) return box.w(190).child(usageNote(t, note, problem));
+  const left = all.slice(MOST_ACCOUNTS);
+  return box.children(all.slice(0, MOST_ACCOUNTS).map((account, i) => accountRegular(t, account, i)))
+    .when(left.length > 0, (el) => el.child(moreAccounts(t, left)));
 }
 
-/** What `herdr-app check` draws: Services at Thin with nothing read, all running, some running, and Usage with figures, with none, and with a problem, at both sizes, and at Thin also with two accounts, one of them signed out, and with five, with a Stop and a Start that can't be pressed at Regular, and Machines in each state, this computer first, with Services and Usage or without. Wi-Fi is connected in each of those, with a usual latency, and then each of its states, of the measured test, of the latency and of the traffic in use is drawn alone, and last Services alone with the watches of a space with several repos. They are few, since the check stops a drawing that takes too long. */
+/** One account of the Usage widget at Regular, the one at `i`. */
+function accountRegular(t, account, i) {
+  const name = accountName(account);
+  return v_flex().id(`bar-usage-${i}`).flex_none().w(190).gap(2)
+    .child(div().id(`bar-usage-${i}-name`).truncate().tooltip(name).child(name))
+    .child(lineRegular(t, `bar-usage-${i}`, limitsOf(t, account).weekly, figureTip(t, account)));
+}
+
+/** A weekly limit on one line at Regular, as `row` of usage.js gives it: its figure, a meter filled to it in the room that is left, and when the week starts again. The figure has the tooltip `tip`. Without one there is no account yet, and the line starts with the limit's name. The ids start with `id`. */
+function lineRegular(t, id, { name, figure, ink: color, used, color: meter, resets }, tip = null) {
+  return h_flex().gap(8).items_center()
+    .when(tip === null, (el) => el.child(div().flex_none().w(44).child(name)))
+    .child(div().id(`${id}-figure`).flex_none().w(28).font_semibold().text_color(color).when(tip !== null, (el) => el.tooltip(tip)).child(figure))
+    .child(div().flex_1().min_w(0).h(4).rounded(2).overflow_hidden().bg(t.surface).child(div().id(`${id}-meter`).h_full().w(`${used}%`).rounded(2).bg(meter)))
+    .child(h_flex().flex_none().w(48).justify_end().text_color(t.dim)
+      .when(resets !== "", (el) => el.child(div().id(`${id}-resets`).min_w(0).truncate().tooltip(resets).child(resets))));
+}
+
+/** What `herdr-app check` draws: Services at Thin with nothing read, all running, some running, and Usage with figures, with none, and with a problem, with two accounts, one of them signed out, and with five, at both sizes, with a Stop and a Start that can't be pressed at Regular, and Machines in each state, this computer first, with Services and Usage or without. Wi-Fi is connected in each of those, with a usual latency, and then each of its states, of the measured test, of the latency and of the traffic in use is drawn alone, and last Services alone with the watches of a space with several repos. They are few, since the check stops a drawing that takes too long. */
 const RUNNING = { running: { pid: 7, since: 0 } };
 const NOW = 1_000_000;
 /** Each state of the Wi-Fi as wifi.ts says it, or null while it is first read. */
@@ -628,6 +650,8 @@ const SAMPLES = [
   [{ usage: FIVE }, ["services", "machines"], "thin"],
   [{ watch: { ...RUNNING, looked: NOW - 20_000 }, dispatcher: RUNNING, notifier: { running: null }, usage: FIGURES }, ["machines"], "regular", { label: "Stop", can: true, tip: "Interrupt hive watch and hive dispatcher, as Ctrl-C does", click() {} }],
   [{ usage: HIGH }, ["services", "machines"], "regular"],
+  [{ usage: TWO }, ["services", "machines"], "regular"],
+  [{ usage: FIVE }, ["services", "machines"], "regular"],
   [{ usage: BROKEN }, ["machines"], "regular", { label: "Start", can: false, tip: "", click() {} }],
   [{ watch: RUNNING, dispatcher: RUNNING, notifier: RUNNING, usage: FIGURES }, [], "thin"],
   [{ watch: RUNNING, dispatcher: RUNNING, notifier: RUNNING, usage: FIGURES }, [], "regular", { label: "Stop", can: true, tip: "", click() {} }],
