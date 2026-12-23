@@ -39,7 +39,7 @@ import { small, tag } from "./switch.js";
 import { age, goTo, tabFor } from "./tabs.js";
 import { NO_REPO } from "./watching.js";
 
-/** How often a card's time is drawn again, which counts in minutes. */
+/** How often a card's time is drawn again, which counts in minutes, here, in issues-section.js and in the tile Needs you. */
 export const AGE_MS = 30_000;
 /** How long `hive stop` gets. It gives up by itself after about 20 seconds, and says why, so this is well over that. */
 const STOP_MS = 60_000;

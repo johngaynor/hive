@@ -7,7 +7,7 @@ import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { expanded, filesIn } from "../factory/expand.ts";
-import { SPEC, readFactory } from "../factory/factory.ts";
+import { SPEC, readFactory, sharedWithin } from "../factory/factory.ts";
 import type { Factory } from "../factory/factory.ts";
 import { fetchAll } from "../factory/imports.ts";
 import { isMisnamed } from "../space/space.ts";
@@ -39,7 +39,8 @@ export function show(factory: Factory): string {
   const lines = [`${factory.name}, for ${factory.repos.join(", ") || "any repo"}`, `Starts at ${factory.first}`];
   for (const { label, step } of factory.labelled) lines.push(`Starts at ${step}, for a card with the label ${label}`);
   for (const step of Object.values(factory.steps)) {
-    const own = step.agent === factory.mainAgent ? "the main agent" : "a fresh session";
+    const outer = sharedWithin(step);
+    const own = step.agent === factory.mainAgent ? "the main agent" : outer === undefined ? "a fresh session" : `carries on its session within ${outer}`;
     lines.push("", `${step.name} (${step.agent}, ${own})`);
     if (step.model !== "") lines.push(`  runs on ${step.model}`);
     const { effort } = factory.agents[step.agent]!;
