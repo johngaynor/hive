@@ -581,7 +581,7 @@ export const LABEL = "x-label";
 /** A key that a stage once had for whether its agent may push. */
 const PUSH = "x-push";
 
-/** hive's own keys in each of the four places where it reads some, in the order that a refusal names them: on a step, also those that a routine's step can't have, on an edge of the start, on a gate, and at the top. A key in any other place is refused, by misplacedKeys. readFactory can't tell a routine from a factory, so its refusal says which keys are for only one of the two. */
+/** hive's own keys in each of the four places where it reads some, in the order that a refusal names them: on a step, also those that a routine's step can't have, on an edge of the start, on a gate, and at the top. misplacedKeys refuses a key of one of them in another, and any in the places that notYet has it check. readFactory can't tell a routine from a factory, so its refusal says which keys are for only one of the two. */
 const STEP_KEYS = ["x-model", "x-subagents", "x-card"];
 const CARD_STEP_KEYS = ["x-web", "x-may", ...CARD_KEYS];
 const START_KEYS = [LABEL];
@@ -646,7 +646,7 @@ function only<T extends object, K extends keyof T>(from: T, ...keys: K[]): Pick<
  * is refused too, since hive reads only `workerDefaults`. So is a forge other than
  * GitHub, for a repo or in `codeForges`, since hive works with GitHub alone, and a
  * card would find that out only partway. And so is one of hive's own `x-` keys in
- * each place where hive reads none: the blueprint, its start, an edge of a stage,
+ * these places, where hive reads none: the blueprint, its start, an edge of a stage,
  * `workerDefaults` and a worker. That is checked here, since those of a blueprint
  * that extends are gone once it is expanded. With `follows`, the `extends` of the
  * blueprint and of the workers are left out, for the one that follows them.

@@ -96,11 +96,11 @@ The spec leaves keys that start with `x-` to each tool, so its schema lets any o
 
 - **It holds for a factory and a routine alike,** and for one that is imported. hive makes this check before it knows which of the two it has, so the problem is the same in both, and says which keys are for only one of them. What follows from that is checked after it: [a routine](routines.md#what-a-routine-does-and-keeps) has refusals of its own for the keys that only a card's factory has a use for, and [a factory that cards go through](#what-hive-refuses-of-020) for those that only a routine has.
 - **A key that holds a mapping passes,** as in `x-warp: { team: ours }`, since that is the spec's form for another tool's settings. With any other value, also a list or `null`, it is refused.
-- **An unknown key anywhere else passes,** such as in a `worker.md` or on an edge from one step to another, since hive reads none of its own there. One of hive's own keys doesn't, as the next part says.
+- **An unknown key anywhere else passes,** such as in a `worker.md` or on an edge from one step to another, since hive reads none of its own there. One of hive's own keys is refused in more places, as the next part says.
 
 ### One of hive's own keys in the wrong place
 
-hive refuses one of [its own keys](step-keys.md#every-key-that-hive-reads) in a place where it does nothing. Otherwise `x-may: read` at the top of a `worker.md` would look like a limit, and hold the worker to nothing. The problem names the key, where it is and where it belongs:
+hive refuses one of [its own keys](step-keys.md#every-key-that-hive-reads) in the places below, where it does nothing. Otherwise `x-may: read` at the top of a `worker.md` would look like a limit, and hold the worker to nothing. The problem names the key, where it is and where it belongs:
 
 | Where | Which of hive's keys are refused | Such as |
 | -- | -- | -- |
@@ -115,7 +115,7 @@ hive refuses one of [its own keys](step-keys.md#every-key-that-hive-reads) in a 
 
 - **What the key holds doesn't matter,** so one with a mapping or `null` is refused too.
 - **It holds for a factory and a routine alike,** for one that is imported, and for a `blueprint` or a `worker.md` that [extends an import](#what-a-factory-can-extend).
-- **The retired `x-push` and `x-test-runs` are refused everywhere,** and the problem says what took their place.
+- **The retired `x-push` and `x-test-runs` are refused in these places too,** and the problem says what took the key's place. Two places are left to checks of their own. `x-push` on a step is refused with [what to write instead](step-keys.md#what-a-steps-agent-may-do). `x-test-runs` at the top is refused in [a routine](routines.md#what-a-routine-does-and-keeps), and in [a factory that cards go through](#what-hive-refuses-of-020) only as a key that a routine has, which `hive show` doesn't tell.
 - **Inside the spec's other mappings hive doesn't look,** such as a `harness`, `integrations` or `scorerDefaults`, nor in an import file.
 
 ## What another runtime does with hive's keys
