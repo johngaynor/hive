@@ -1,4 +1,4 @@
-// What the charts of rented-chart.js and balance-chart.js share. It imports
+// What the charts of balance-chart.js and scaling-chart.js share. It imports
 // nothing of Herdr's, so that the tests can run it.
 
 /**

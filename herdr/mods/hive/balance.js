@@ -74,7 +74,7 @@ function choose(view, cx) {
   cx.notify();
 }
 
-/** Has level.ts set the level, for that time or with none from now on, and gives back why it couldn't, or null. */
+/** Has level.ts set the level, for that time or with none from now on, and gives back why it couldn't, or null. autoscaler-tile.js has it too. */
 async function setTo(level, ...time) {
   try {
     const { code, stderr } = await exec("node", [`${appHome()}/mods/hive/level.ts`, level, ...time]);

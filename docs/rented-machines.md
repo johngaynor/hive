@@ -370,7 +370,7 @@ The time is a whole number from 1 up with `m` for minutes or `h` for hours, such
 - **A level that you set for a while over another one for a while** goes back to that one when its time isn't over yet, and otherwise to the one before it.
 - **When the file can't be read or has no level in it,** `--for` is refused, since the level to go back to isn't known. Set one without `--for` first.
 
-`hive rent level` alone says the level, until when it holds and which one is next if it was set for a while, how many machines are rented, and why when AWS can't be reached or when a machine couldn't be rented. The Rented tab in [Herdr](your-cards-in-herdr.md#your-cards-in-herdr) shows the same at its top, and sets the level too, from now on or for 30 minutes, 1, 2 or 4 hours. The tile Autoscaler of hive-v3 sets it for the same times. The tile Test balance of hive-v3 sets a level with one click, max for 10 minutes and any other from now on, but not the level that holds already. So to keep a level that you set for a while, use `hive rent level`, the Rented tab or Autoscaler.
+`hive rent level` alone says the level, until when it holds and which one is next if it was set for a while, how many machines are rented, and why when AWS can't be reached or when a machine couldn't be rented. In [Herdr](your-cards-in-herdr.md#your-cards-in-herdr), the tile Autoscaler, in the view Compute of hive-v3, shows the level and until when it holds, and sets it too, from now on or for 30 minutes, 1, 2 or 4 hours. The tile Test balance of hive-v3 sets a level with one click, max for 10 minutes and any other from now on, but not the level that holds already. So to keep a level that you set for a while, use `hive rent level` or Autoscaler.
 
 The dispatcher looks every 15 seconds which runs wait and which machines AWS lists. At `off`, it asks AWS only while a machine whose name is `rent-` and a number from 1, such as `rent-7` or `rent-48213`, has [a price](tests.md#what-rented-machines-cost). Each that hive rents has one until it is given back. So while none is rented, it doesn't call `aws` at all.
 
@@ -493,7 +493,7 @@ The same file has a line for each change of [the level](#let-hive-rent-by-itself
 - **`from`** is the level that held until then, and **`to`** the one that holds from then on.
 - **`why`** says whether you set it, with the time as you gave it to `--for`, or its time ended.
 
-`hive rent level`, and the Rented tab and hive-v3's Autoscaler and Test balance in Herdr, add the line as they set the level, also while no dispatcher runs. The dispatcher adds the one of a time that ended. When none ran at that moment, the next one adds it as it starts, or hive does when you set another level before that.
+`hive rent level`, and hive-v3's Autoscaler and Test balance in Herdr, add the line as they set the level, also while no dispatcher runs. The dispatcher adds the one of a time that ended. When none ran at that moment, the next one adds it as it starts, or hive does when you set another level before that.
 
 The lines aren't always in the order of their times. A line of rented machines has the time of a launch, and one of a refused launch the time at which it failed, but either can be added a minute or more later, so it can come after a level that changed in between.
 
