@@ -851,7 +851,7 @@ const USAGE_READS: [what: string, bar: object, layout: object | null, visible: b
   ["in Work, with the window hidden", {}, WORK, false, false, [1, 1]],
   ["in Vibe, where the Usage section reads", {}, VIBE, true, false, [0, 0]],
   ["in hive-v2 with Work kept, whose sidebar's Usage section reads", { "hive-layout": "work" }, layoutOf("hive-v2"), true, false, [0, 0]],
-  ["in hive-v3 with Work kept, which has no Usage section", { "hive-layout": "work" }, layoutOf("hive-v3"), true, true, [1, 2]],
+  ["in hive-v3 with Work kept, where the head row's reader reads", { "hive-layout": "work" }, layoutOf("hive-v3"), true, false, [0, 0]],
   ["in Work, with the bar off", { "hive-bar": false }, WORK, true, false, [0, 0]],
   ["in a layout with no Usage section, with Usage switched off", { "hive-bar-off": ["usage", "machines", "wifi"] }, NO_USAGE, true, true, [0, 0]],
 ];

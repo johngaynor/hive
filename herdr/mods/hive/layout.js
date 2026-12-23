@@ -32,7 +32,8 @@
 // and no terminals, so nothing is applied in it. You switch to it with a click on
 // V3 in any layout, which keeps the choice of Vibe or Work as going to V2 does, and
 // from it with a click on Vibe, Work or V2. What the word's view in the sidebar
-// reads for the other parts, the block at the left of the head row reads there.
+// reads for the other parts, the block at the left of the head row reads there, and
+// the limits of the Claude accounts too, which the Usage section reads in Vibe.
 import { layout, run, setShared, shared } from "herdr";
 import { find } from "./chat.js";
 import { openTerminals } from "./terminals.js";

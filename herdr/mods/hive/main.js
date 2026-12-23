@@ -40,7 +40,9 @@
 // The layout hive-v3 has no sidebar, and so no word. The word's view is there as
 // the part `reader`, the 80 pixels at the left of the head row that are left free
 // for the window's own buttons. It reads and applies all that it does in the
-// sidebar, and draws only the row's background. The part `tile` is a tile there
+// sidebar, and draws only the row's background. It also reads the limits of the
+// Claude accounts every 2 minutes, as the Usage section does elsewhere, for the
+// settings and the bar. The part `tile` is a tile there
 // that has only its title for now, which tile.js draws.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -67,10 +69,11 @@ import { SpaceView } from "./space.js";
 import { closeIdle } from "./tabs.js";
 import { TestsSection, machines, waiting } from "./tests.js";
 import { Tile } from "./tile.js";
+import { LIMITS_MS, UsageReads, tellUsage } from "./usage.js";
 import { ViewsHead } from "./views.js";
 import { WorkSection } from "./work.js";
 import { checkedSamples } from "./samples.js"; // After the files it draws, so that they load in the order above.
-import { applyLayout } from "./layout.js";
+import { applyLayout, isV3 } from "./layout.js";
 import { openTerminals } from "./terminals.js";
 import { GAP, SIDE, TOP, WORD, lineOf, pixelsOf, rectanglesOf } from "./wordmark.js";
 
@@ -162,6 +165,11 @@ export default class Hive extends View {
     applyBar(); // The same of the bar along the bottom.
     cx.timer.every(READ_MS, (cx) => this.look(cx));
     this.look(cx);
+    if (!this.wordless) return;
+    tellUsage(null); // Herdr keeps it from its last run, when it would pass for the figures now.
+    this.limits = new UsageReads();
+    cx.timer.every(LIMITS_MS, (cx) => this.limits.look(cx, isV3(), true));
+    this.limits.look(cx, isV3(), true);
   }
 
   /** Reads the repo's cards and watch, and this computer's dispatcher and notifier, and tells the other sections. */
@@ -199,6 +207,7 @@ export default class Hive extends View {
   render(cx) {
     const t = theme();
     if (this.section === null && !checking() && activeSpace()?.id !== this.space?.id) this.look(cx);
+    this.limits?.look(cx, isV3(), false); // At once when V3 is on again.
     const narrow = this.width < NARROW;
     // `herdr-app check` draws this once, and stops it after about 50 ms, with "interrupted" wherever it then is. All the
     // samples together don't fit in that, so the check runs once for each group of samples.js, which checked.js names in a

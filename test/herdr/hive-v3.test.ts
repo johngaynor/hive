@@ -28,47 +28,58 @@ test("hive-v3 has the root of hive, no sidebar, a head row, and under it Chat an
   assert.equal(new Set(ids).size, ids.length, "each id is there once");
   for (const gone of ["sidebar", "spaces", "hive", "hive-tests", "hive-services", "hive-limits", "hive-work", "right-body"]) assert.ok(!ids.includes(gone), gone);
 
+  // The whole of each node is compared, so that one that is hidden, or has any other setting, fails.
   const gap = (id: string) => ({ id, type: "row", size: { px: 6 }, children: [] });
-  const [head, top, body, bottom, mark] = window.children;
-  assert.deepEqual([window.id, window.type, window.resizable, window.children.length], ["window", "column", false, 5]);
-  assert.deepEqual(head, {
-    id: "v3-head",
-    type: "row",
-    size: { px: 40 },
+  const box = (id: string, type: string, size: object, children: object[]) => ({ id, type, size, resizable: false, divider: { width: 6, color: "chrome" }, children });
+  const tile = (id: keyof typeof TILES, size: object) => ({
+    id,
+    type: "column",
+    size,
+    resizable: false,
+    background: "background",
+    corners: { radii: [8, 8, 8, 8], outside: "chrome" }, // The design's, where Chat and Issues keep Vibe's 11.
+    children: [{ id: `${id}-tile`, type: "block", content: { mod: "hive", props: { part: "tile", title: TILES[id] } } }],
+  });
+  assert.deepEqual([byId(hive, "chat").size, byId(hive, "issues").size], [{ weight: 1 }, { weight: 1 }], "both of Vibe's fill the rest");
+  assert.deepEqual(window, {
+    id: "window",
+    type: "column",
     resizable: false,
     children: [
-      { id: "hive-reader", type: "block", size: { px: 80 }, window_drag: true, content: { mod: "hive", props: { part: "reader" } } },
-      { id: "right-head", type: "block", size: { weight: 1 }, window_drag: true, content: { mod: "hive", props: { part: "views" } } },
+      {
+        id: "v3-head",
+        type: "row",
+        size: { px: 40 },
+        resizable: false,
+        children: [
+          { id: "hive-reader", type: "block", size: { px: 80 }, window_drag: true, content: { mod: "hive", props: { part: "reader" } } },
+          { id: "right-head", type: "block", size: { weight: 1 }, window_drag: true, content: { mod: "hive", props: { part: "views" } } },
+        ],
+      },
+      gap("v3-body-top"),
+      {
+        id: "v3-body",
+        type: "row",
+        resizable: false,
+        children: [
+          gap("v3-body-left"),
+          box("v3-columns", "row", { weight: 1 }, [
+            box("v3-left", "column", { weight: 2 }, [tile("v3-needs", { px: 240 }), byId(hive, "chat")]),
+            box("v3-right", "column", { weight: 3 }, [
+              box("v3-top", "row", { px: 220 }, [tile("v3-runs", { weight: 1 }), tile("v3-balance", { px: 480 })]),
+              box("v3-lower", "row", { weight: 1 }, [
+                byId(hive, "issues"),
+                box("v3-side", "column", { px: 420 }, [tile("v3-mac", { px: 158 }), tile("v3-services", { weight: 1 })]),
+              ]),
+            ]),
+          ]),
+          gap("v3-body-right"),
+        ],
+      },
+      gap("v3-body-bottom"),
+      { id: "hive-v3", type: "row", size: { px: 0 }, hidden: true, children: [] },
     ],
   });
-  assert.deepEqual([top, bottom], [gap("v3-body-top"), gap("v3-body-bottom")]);
-  assert.deepEqual(mark, { id: "hive-v3", type: "row", size: { px: 0 }, hidden: true, children: [] });
-  const [left, columns, right] = body.children;
-  assert.deepEqual([body.id, body.type, body.resizable, body.children.length, left, right], ["v3-body", "row", false, 3,gap("v3-body-left"), gap("v3-body-right")]);
-
-  /** A box's id, type and size, and what is in it, down to the tiles, Chat and Issues. */
-  const tree = (node: any): unknown => {
-    const isBox = !(node.id in TILES) && node.id !== "chat" && node.id !== "issues";
-    if (node.id !== "issues") assert.equal(node.resizable, false, `${node.id} can't be dragged to another size`); // Vibe's Issues, which has one part, doesn't say.
-    if (isBox) assert.deepEqual(node.divider, { width: 6, color: "chrome" }, node.id);
-    return isBox ? [node.id, node.type, node.size, node.children.map(tree)] : [node.id, node.size];
-  };
-  assert.deepEqual(tree(columns), ["v3-columns", "row", { weight: 1 }, [
-    ["v3-left", "column", { weight: 2 }, [["v3-needs", { px: 240 }], ["chat", { weight: 1 }]]],
-    ["v3-right", "column", { weight: 3 }, [
-      ["v3-top", "row", { px: 220 }, [["v3-runs", { weight: 1 }], ["v3-balance", { px: 480 }]]],
-      ["v3-lower", "row", { weight: 1 }, [
-        ["issues", { weight: 1 }],
-        ["v3-side", "column", { px: 420 }, [["v3-mac", { px: 158 }], ["v3-services", { weight: 1 }]]],
-      ]],
-    ]],
-  ]]);
-  for (const id of ["chat", "issues"]) assert.deepEqual(byId(v3, id), byId(hive, id), `${id} is Vibe's`);
-  for (const [id, title] of Object.entries(TILES)) {
-    const { background, corners, children } = byId(v3, id);
-    assert.deepEqual([background, corners], ["background", byId(hive, "issues").corners], id);
-    assert.deepEqual(children, [{ id: `${id}-tile`, type: "block", content: { mod: "hive", props: { part: "tile", title } } }]);
-  }
 });
 
 /** A fresh world with the layout of `name` on, in which `kept` is the choice of Vibe or Work. Herdr switches the layout as it is asked to. */
@@ -146,7 +157,7 @@ for (const [file, kept, click, to, after] of SWITCHES) {
   });
 }
 
-test("each empty tile draws only the title that the layout gives it, in the muted colour", async () => {
+test("each empty tile draws only the title that the layout gives it, in the muted colour, in the design's frame", async () => {
   start("hive-v3", "vibe");
   const Hive = (await import("../../herdr/mods/hive/main.js")).default;
   for (const [id, title] of Object.entries(TILES)) {
@@ -154,9 +165,66 @@ test("each empty tile draws only the title that the layout gives it, in the mute
     const cx = context();
     const tile: any = new Hive();
     tile.init({}, cx);
-    assert.deepEqual(drawn(tile.render(cx)).texts, [{ text: title, color: "muted" }]);
+    const { texts, ids } = drawn(tile.render(cx));
+    assert.deepEqual(texts, [{ text: title, color: "muted" }]);
+    const { edge, corner } = ids.get("tile");
+    assert.deepEqual([edge, corner], ["border", 8], "a border, as round as the layout cuts the tile's corners");
     assert.deepEqual([cx.timers, world.asked, world.runs], [[], [], []], "it reads nothing");
   }
+});
+
+/** An account as limits.ts prints it, with this much of its week used. */
+const printed = (name: string, used: number) => ({ name, folders: [null], limits: { asOf: Date.UTC(2100), weekly: { used, resets: "Mon 6am", resetsAt: Date.UTC(2100) } }, problem: null });
+/** Each row is what is kept of the bar, what is so before the 2 minutes are over, and how often limits.ts has run after them. */
+const LIMITS: [what: string, bar: object, meanwhile: () => void, runs: number][] = [
+  ["the bar off, as it is at first", {}, () => {}, 2],
+  ["the bar on", { "hive-bar": true, "hive-bar-off": ["machines", "wifi"] }, () => {}, 2],
+  ["the bar on and its Usage off", { "hive-bar": true, "hive-bar-off": ["machines", "wifi", "usage"] }, () => {}, 2],
+  ["the window hidden by then", {}, () => (world.visible = false), 1],
+  ["Vibe on by then, whose Usage section reads them", {}, () => (world.layout = layoutOf("hive")), 1],
+];
+for (const [what, bar, meanwhile, runs] of LIMITS) {
+  test(`in hive-v3, with ${what}, the limits are read once as it starts, for the settings and the bar, and ${runs === 2 ? "again" : "not again"} after 2 minutes`, async () => {
+    start("hive-v3", "vibe");
+    Object.assign(world.kept, { "hive-usage": [printed("old@acme.test", 88)], ...bar });
+    const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+    const { Settings }: any = await import("../../herdr/mods/hive/settings.js");
+    const asked = (): number[] => world.asked.flatMap(([, [file]]: [string, string[]], i: number) => (path.basename(file!) === "limits.ts" ? [i] : []));
+    const cxs = ["reader", "bar"].map((part) => {
+      world.props = { part };
+      const cx = context();
+      const view: any = new Hive();
+      view.init({}, cx);
+      view.render(cx);
+      return cx;
+    });
+    const settings = new Settings(context());
+    const said = () => drawn(settings.draw(THEME)).texts.map(({ text }) => text);
+    assert.ok(said().includes("Reading your Claude accounts…"), "not what Herdr kept from its last run");
+    assert.equal(asked().length, 1, "by one of the two alone");
+
+    world.reads[asked()[0]!]({ code: 0, stdout: JSON.stringify({ accounts: [printed("me@acme.test", 9), printed("b@acme.test", 31)] }), stderr: "" });
+    await new Promise(setImmediate);
+    const { texts, ids } = drawn(settings.draw(THEME));
+    assert.deepEqual([0, 1].map((i) => drawn(ids.get(`settings-account-${i}`)).texts.map(({ text }) => text)), [["me@acme.test"], ["b@acme.test"]], "the agents' account can be chosen");
+    assert.ok(["9%", "31%"].every((figure) => texts.some(({ text }) => text === figure)), "and the usage shows");
+
+    meanwhile();
+    for (const cx of cxs) for (const { ms, tick } of cx.timers) if (ms === 120_000) tick(context());
+    assert.equal(asked().length, runs);
+  });
+}
+
+test("in hive-v3, when limits.ts fails, the settings say why", async () => {
+  start("hive-v3", "vibe");
+  world.props = { part: "reader" };
+  const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+  const { Settings }: any = await import("../../herdr/mods/hive/settings.js");
+  const reader: any = new Hive();
+  reader.init({}, context());
+  world.reads.at(-1)({ code: 1, stdout: "", stderr: "file:///x\nError: claude isn't installed\n" });
+  await new Promise(setImmediate);
+  assert.ok(drawn(new Settings(context()).draw(THEME)).texts.some(({ text }) => text === "claude isn't installed"));
 });
 
 test("in hive-v3, the block at the left of the head row reads the cards of the space you are in for the other parts, applies the bar, and draws no words", async () => {
@@ -168,10 +236,11 @@ test("in hive-v3, the block at the left of the head row reads the cards of the s
   const reader: any = new Hive();
   reader.init({}, cx);
   assert.deepEqual(world.runs, [["layout.show", { id: "hive-bar" }]], "and it opens no terminals, though Work is kept");
-  assert.deepEqual(world.asked.map(([, [file, ...folders]]: [string, string[]]) => [path.basename(file!), ...folders]), [["cards.ts", "/code/api"]]);
-  assert.deepEqual(cx.timers.map(({ ms }: { ms: number }) => ms), [5000], "and again every 5 seconds");
+  assert.deepEqual(world.asked.map(([, [file, ...folders]]: [string, string[]]) => [path.basename(file!), ...folders]), [["cards.ts", "/code/api"], ["limits.ts"]]);
+  assert.deepEqual(cx.timers.map(({ ms }: { ms: number }) => ms), [5000, 120_000], "and again every 5 seconds, and the limits every 2 minutes");
   const found = { repo: "/code/api", label: "Space/api", cards: [], watch: null, version: "1.2.3" };
   world.reads.shift()({ code: 0, stdout: JSON.stringify(found), stderr: "" });
+  world.reads.shift()({ code: 0, stdout: JSON.stringify({ accounts: [] }), stderr: "" });
   await Promise.all(cx.spawned);
   assert.deepEqual(world.kept["hive-seen"], { ...found, space: "read" });
   const { texts, ids } = drawn(reader.render(cx));
