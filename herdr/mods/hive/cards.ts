@@ -29,7 +29,7 @@ import type { Did, Entry } from "../../../src/card/log.ts";
 import { hasOrigin, readAt } from "../../../src/git/origin.ts";
 import { progressOf } from "../../../src/runner/progress.ts";
 import { dispatcherOf, notifierOf } from "../../../src/runner/reach.ts";
-import { MOST_TIMES, isFinished, issuesShown, position, ranTooOften, sentFor, waitsFor } from "../../../src/card/position.ts";
+import { MOST_TIMES, isFinished, issuesShown, nextOf, position, ranTooOften, sentFor, waitsFor } from "../../../src/card/position.ts";
 import { readOwnRoutine, routines } from "../../../src/routine/routine.ts";
 import { readRuns } from "../../../src/runner/runs.ts";
 import { standsHere } from "../../../src/runner/stands.ts";
@@ -620,9 +620,14 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
     const { next, gate, slices } = position(factory, run);
     // At a gate it still stands on the step that the gate is of, and one that is broken down ends there.
     const on = gate !== undefined || slices !== undefined ? run.handoffs.at(-1)!.step : next;
-    // A step that only a label leads to is left out of a card that has nothing to do with it.
-    const own = [factory.first, run.start, on, ...run.handoffs.map(({ step }) => step)];
-    card.steps = Object.keys(factory.steps).filter((name) => own.includes(name) || !factory.labelled.some(({ step }) => step === name));
+    // A step that a label leads to, at the start or inside a step, is left out of a card that didn't start there, hasn't been there and can't come there.
+    const byLabel = [...factory.labelled, ...Object.values(factory.steps).flatMap(({ next }) => next.flatMap(({ labelled = [] }) => labelled))].map(({ step }) => step);
+    const own = new Set([run.start ?? factory.first, on, ...run.handoffs.map(({ step }) => step)]);
+    for (const name of own) {
+      if (!Object.hasOwn(factory.steps, name)) continue; // The end, or a start that the factory has lost since.
+      for (const { step } of nextOf(factory.steps[name]!, run)) own.add(step); // A set goes on to what is added on the way.
+    }
+    card.steps = Object.keys(factory.steps).filter((name) => name === factory.first || own.has(name) || !byLabel.includes(name));
     card.at = on === END ? card.steps.length : card.steps.indexOf(on);
     // The watch has the run while it clears a merged card away, so this comes before whether one is running.
     const merged = next === END || !running ? mergedStand(run, watch) : null;

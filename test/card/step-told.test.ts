@@ -13,7 +13,7 @@ import { runStep } from "../../src/card/step.ts";
 import { git } from "../../src/git/git.ts";
 import { KEY, answered, clonedRepo, commitAll, copyOfFactory, fakeClaude, leaveSpace, newRun, ownSpaceFolder, setEnv, swap } from "../fake-claude.ts";
 import { sharedDefault, strict, tempFolder, writeWorker } from "../factory/imports-shared.ts";
-import { AUDITED, NESTED, nested } from "../factory/nested-shared.ts";
+import { AUDITED, BY_LABEL, DEEP, NESTED, nested } from "../factory/nested-shared.ts";
 import { SECRETS, factory, toldAsAllowed } from "./step-shared.ts";
 
 /** What Claude Code is told that the main agent may run, in a repo that names no commands. */
@@ -77,6 +77,26 @@ test("the agent of a step inside a step chooses among the ways of the inner step
   const schema = JSON.parse(args.find((arg) => arg.startsWith("--json-schema="))!.slice("--json-schema=".length));
   assert.deepEqual(schema.properties.next.enum, ["release", "end", "build"]);
 });
+
+/** Each row is the labels that a run kept, or undefined for one that began before hive kept them, and the step in ship of DEEP that look leads to in it. */
+const INNER: [labels: string[] | undefined, step: string][] = [
+  [undefined, "plan"],
+  [["Flow/fast"], "quick"],
+  [["Flow/deep"], "walk"],
+  [["Flow/fast", "Flow/deep"], "rush"],
+];
+for (const [labels, step] of INNER) {
+  test(`a run with ${labels?.join(" and ") ?? "no labels kept"} goes into a step with steps inside at ${step}, and its agent is told of no other way in`, async (t) => {
+    const its = readFactory(nested(copyOfFactory(t), DEEP));
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Seen.", next: step })]);
+    const { next } = await runStep(its, its.steps.look!, { ...newRun("Ship it", claude.folder), ...(labels === undefined ? {} : { labels }) });
+    assert.equal(next, step);
+    const { args, message } = claude.calls()[0]!;
+    assert.ok(message.includes(`it isn't used.\n  - ${step}: It holds. And: It is big.\n  - end: It holds. And: It is small.\n- **brief:**`), message);
+    const schema = JSON.parse(args.find((arg) => arg.startsWith("--json-schema="))!.slice("--json-schema=".length));
+    assert.deepEqual(schema.properties.next.enum, [step, "end"]);
+  });
+}
 
 test("the hand-off of any other agent than the main one has the commit that the worktree was at as it began", async (t) => {
   const { checkout } = clonedRepo(t);
@@ -306,6 +326,26 @@ test("the worker of a step with steps inside it carries its session on there, an
   const prompt = args.find((arg) => arg.startsWith("--append-system-prompt="))!;
   assert.ok(prompt.includes("Indent with three spaces.") && !prompt.includes("Find nothing wrong."), "it is given the default branch's CLAUDE.md, not the worktree's");
 });
+
+/** BY_LABEL with ship's own worker at both steps inside it, and with a way from ship right back into it. */
+const ROUND = BY_LABEL.replace("worker: lead, prompt: Do it fast.", "worker: shipper, prompt: Do it fast.")
+  .replace("worker: lead, prompt: Plan it.", "worker: shipper, prompt: Plan it.")
+  .replace("      to: release\n", "      to: [{ stage: release, when: It is out. }, { stage: ship, when: It needs more. }]\n");
+/** Each row is the labels that a run kept, the step in ship that it is at, where that step's last hand-off went, or null when it failed, and whether the step carries on the session of that hand-off. */
+const BACK_IN: [labels: string[] | undefined, step: string, next: string | null, carriesOn: boolean][] = [
+  [["Flow/fast"], "fast", "fast", false],
+  [undefined, "plan", "plan", false],
+  [["Flow/fast"], "fast", null, true],
+];
+for (const [labels, step, next, carriesOn] of BACK_IN) {
+  test(`${step} inside a step, run again after it ${next === null ? "failed" : "left that step and came right back in"}, ${carriesOn ? "carries its session on" : "gets a fresh session"}`, async (t) => {
+    const its = readFactory(nested(copyOfFactory(t), ROUND));
+    const claude = fakeClaude(t, [answered("s2", { status: "done", handoff: "Done.", next: "release" })]);
+    const before: Handoff = { step, text: "Did some.", next, needsHuman: false, session: "s1", answers: [] };
+    await runStep(its, its.steps[step]!, { ...newRun("Ship it", claude.folder), handoffs: [before], ...(labels === undefined ? {} : { labels }) });
+    assert.deepEqual(claude.calls()[0]!.args.filter((arg) => arg.startsWith("--resume")), carriesOn ? ["--resume=s1"] : []);
+  });
+}
 
 /** Each row is a file that a card's branch has a text of its own in, and whether origin's default branch has the file too. */
 const OWN_GUIDANCE: [what: string, file: string, onOrigin: boolean][] = [

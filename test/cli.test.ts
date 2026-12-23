@@ -18,7 +18,7 @@ import { worktreesOf } from "../src/git/worktree.ts";
 import { DEFAULT, DOCS, KEY, answered, clonedRepo, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, ghIssue, inSpace, linearIssue, linkSecondRepo, modeOf, setEnv, standInForLinear, swap } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import { sharedDefault, strict } from "./factory/imports-shared.ts";
-import { AUDITED, nested } from "./factory/nested-shared.ts";
+import { AUDITED, DEEP, BY_LABEL as INNER_BY_LABEL, nested } from "./factory/nested-shared.ts";
 import { unfetchShipped } from "./factory/shipped-shared.ts";
 import "./leftovers.ts";
 
@@ -62,7 +62,7 @@ const UNREAD_KEYS: [what: string, from: string, to: string, problem: string][] =
     "x-label on an edge from one step to another",
     "when: Nothing must be fixed. }",
     "when: Nothing must be fixed., x-label: Flow/fast }",
-    "factory.yaml review: its edge to qa has x-label, which does nothing there. hive reads it only on an edge of the start or on a gate, and not in a routine",
+    "factory.yaml review: its edge to qa has x-label, which does nothing there. hive reads it only on an edge of a start or on a gate, and not in a routine",
   ],
 ];
 for (const [what, from, to, problem] of UNREAD_KEYS) {
@@ -248,6 +248,65 @@ test("a card goes through the steps inside a step and then the one after it, and
   const log = readFileSync(path.join(checkout, ".git/hive-log.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Entry);
   assert.deepEqual(log.filter(({ event }) => event !== "started").map(({ step, event }) => [step, event]), [["triage", "done"], ["build", "done"], ["check", "needs-human"], ["check", "done"], ["release", "done"]]);
 });
+
+test("show says which label leads to which step inside a step, and --mermaid draws it", (t) => {
+  const folder = nested(copyOfFactory(t), INNER_BY_LABEL.replace("Triage it., to: ship", "Triage it., to: [{ stage: ship, when: It is clear. }, { stage: end, when: It is not. }]").replace("Release it., to: end", "Release it., to: ship"));
+  const { status, stdout, stderr } = hive(folder, "show", folder);
+  assert.equal(status, 0, stderr);
+  assert.ok(stdout.includes("\ntriage (lead, the main agent)\n  runs on opus\n  then fast, for a card with the label Flow/fast: It is clear.\n  then plan: It is clear.\n  then end: It is not.\n"), stdout);
+  assert.ok(stdout.endsWith("\nrelease (lead, the main agent)\n  runs on opus\n  then fast, for a card with the label Flow/fast\n  then plan\n"), stdout);
+
+  const drawn = hive(folder, "show", nested(folder, INNER_BY_LABEL), "--mermaid");
+  assert.equal(drawn.status, 0, drawn.stderr);
+  assert.deepEqual(drawn.stdout.split("\n"), [
+    "flowchart LR",
+    '  start((start)) -->|"any other card"| triage',
+    '  triage -->|"Flow/fast"| fast',
+    "  triage --> plan",
+    "  fast --> release",
+    "  plan --> release",
+    "  release --> done((end))",
+    "",
+  ]);
+  const both = nested(folder, INNER_BY_LABEL.replace("start: { to: triage }", "start: { to: [{ stage: ship, when: To ship., x-label: Flow/ship }, { stage: triage, when: Any other. }] }").replace("Triage it., to: ship", "Triage it., to: [{ stage: ship, when: It is clear. }]"));
+  const { stdout: shown } = hive(folder, "show", both);
+  assert.ok(shown.startsWith("Nested, for any repo\nStarts at triage\nStarts at fast, for a card with the labels Flow/ship and Flow/fast\nStarts at plan, for a card with the label Flow/ship\n\n"), shown);
+  const { stdout: chart } = hive(folder, "show", both, "--mermaid");
+  assert.ok(chart.includes('\n  start((start)) -->|"Flow/ship and Flow/fast"| fast\n  start -->|"Flow/ship"| plan\n  start -->|"any other card"| triage\n  triage -->|"Flow/fast · It is clear."| fast\n  triage -->|"It is clear."| plan\n'), chart);
+});
+
+test("show says which labels a way from one step to another needs when it needs two, and --mermaid draws it", (t) => {
+  const folder = nested(copyOfFactory(t), DEEP);
+  const { stdout, stderr } = hive(folder, "show", folder);
+  const [big, small] = ["It holds. And: It is big.", "It holds. And: It is small."];
+  assert.ok(stdout.includes(`\n  then rush, for a card with the labels Flow/deep and Flow/fast: ${big}\n  then walk, for a card with the label Flow/deep: ${big}\n  then quick, for a card with the label Flow/fast: ${big}\n  then plan: ${big}\n  then end: ${small}\n`), stdout + stderr);
+  const { stdout: chart } = hive(folder, "show", folder, "--mermaid");
+  assert.ok(chart.includes(`\n  look -->|"Flow/deep and Flow/fast · ${big}"| rush\n  look -->|"Flow/deep · ${big}"| walk\n  look -->|"Flow/fast · ${big}"| quick\n  look -->|"${big}"| plan\n  look -->|"${small}"| done((end))\n`), chart);
+});
+
+/** Each row is the labels of a card's issue, and the step inside ship that it goes to after triage. */
+const AFTER_TRIAGE: [what: string, labels: { name: string; group: string }[], step: string][] = [
+  ["with the label Flow/fast", [{ name: "fast", group: "Flow" }], "fast"],
+  ["without it", [], "plan"],
+];
+for (const [what, labels, step] of AFTER_TRIAGE) {
+  test(`a card ${what} goes from triage to ${step} inside the next step, and then by the outer step's to`, (t) => {
+    const done = answered("lead", { status: "done", handoff: "Done." });
+    const claude = fakeClaude(t, [done, done, done]);
+    const { checkout } = clonedRepo(t);
+    // It stands in for Linear in hive's own process, where the test can't.
+    const linear = path.join(path.dirname(checkout), "linear.mjs");
+    writeFileSync(linear, `globalThis.fetch = async () => new Response(${JSON.stringify(JSON.stringify({ data: { issue: linearIssue({ number: 12, title: "Ship it", labels }) } }))});\n`);
+    setEnv(t, "NODE_OPTIONS", `--import=${pathToFileURL(linear)}`);
+    setEnv(t, "LINEAR_API_KEY", KEY);
+
+    const { status, stderr } = hive(checkout, "run", nested(copyOfFactory(t), INNER_BY_LABEL), "LAB-12");
+    assert.equal(status, 0, stderr);
+    const run = readRun(path.join(`${checkout}-worktrees`, "lab-12-ship-it"))!;
+    assert.deepEqual(run.handoffs.map(({ step, next }) => [step, next]), [["triage", step], [step, "release"], ["release", "end"]]);
+    assert.equal(claude.calls().length, 3);
+  });
+}
 
 test("show says that the worker of a step with steps inside it carries on its session within that step, and that any other worker's step there gets a fresh one", (t) => {
   const folder = nested(copyOfFactory(t), AUDITED);

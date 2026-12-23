@@ -85,7 +85,7 @@ test("the test factory can be used, and has the steps, workers, gates, starts an
   assert.equal(factory.mainAgent, "foreman");
   assert.deepEqual(Object.values(factory.agents).map(({ name, role }) => [name, role]), [["foreman", "foreman"], ["reviewer", "review"]]);
   assert.equal(factory.first, "plan");
-  assert.deepEqual(factory.labelled, [{ label: "Flow/research", step: "research" }, { label: "Flow/fast", step: "fast" }]);
+  assert.deepEqual(factory.labelled, [{ labels: ["Flow/research"], step: "research" }, { labels: ["Flow/fast"], step: "fast" }]);
   assert.deepEqual(
     Object.values(factory.steps).map(({ name, agent, gates, next }) => [name, agent, gates.map(({ name, label }) => [name, label]), next.map(({ step, when }) => [step, when])]),
     [
