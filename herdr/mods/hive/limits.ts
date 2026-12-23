@@ -42,7 +42,7 @@ export interface Account {
 }
 
 /** How much of a limit is used. */
-export interface Limit {
+interface Limit {
   /** In percent. */
   used: number;
   /** When it starts again from nothing, in ms since 1970, and as a person says it. */
@@ -50,7 +50,7 @@ export interface Limit {
   resets: string;
 }
 
-export interface Limits {
+interface Limits {
   /** When Anthropic gave these figures, in ms since 1970. With no connection, Claude Code gives the last ones it got. */
   asOf: number;
   /** Null when Claude Code gives no figure for it. */

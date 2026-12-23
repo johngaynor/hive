@@ -23,7 +23,7 @@ export const REPORT = "report.md";
 const MOST_ENDED = 100;
 
 /** What became of a routine's card. */
-export type Became =
+type Became =
   /** There was none to make. */
   | { what: "none" }
   /** It was only printed, since the repo's hive.yaml has no place for it. */
@@ -68,7 +68,7 @@ interface Line extends Partial<End>, Partial<Omit<Cut, "name">> {
 }
 
 /** A routine that ended with a report. */
-export interface Reported extends End {
+interface Reported extends End {
   how?: undefined;
   id: string;
   /** When it ended, in UTC. */
@@ -80,7 +80,7 @@ export interface Reported extends End {
 }
 
 /** A routine that ended with no report. */
-export interface CutShort extends Cut {
+interface CutShort extends Cut {
   id: string;
   /** When it began, in UTC, or null when that wasn't noted. */
   began: string | null;

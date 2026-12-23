@@ -47,7 +47,7 @@ const BLOCKS = {
   work: ["hive-work"],
 };
 /** The choices, and what the row's buttons call each. */
-export const LAYOUTS = { vibe: "Vibe", work: "Work" };
+const LAYOUTS = { vibe: "Vibe", work: "Work" };
 /** What the buttons of the row offer: the two choices, V2, the layout hive-v2, and V3, the layout hive-v3. */
 export const CHOICES = { ...LAYOUTS, v2: "V2", v3: "V3" };
 /** The id of the hidden row that only the layout hive-v2 has. */
@@ -94,7 +94,7 @@ export async function switchLayout(choice) {
 }
 
 /** vibe or work, as kept. With nothing chosen, it is vibe. */
-export function layoutChoice() {
+function layoutChoice() {
   return shared(KEY) === "work" ? "work" : "vibe";
 }
 

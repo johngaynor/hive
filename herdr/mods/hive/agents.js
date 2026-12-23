@@ -162,7 +162,7 @@ function section(t, box, at, search, steps, clear, view) {
 }
 
 /** What is in place of the cards, or above them when they are from an earlier look. With a repo whose cards couldn't be read, it can't say that there are none. */
-export function noteOf(at) {
+function noteOf(at) {
   return noCardsNote(at) ?? (at.cards.length === 0 && unreadRepos(at).length === 0 ? "No cards yet. Start one with hive run." : null);
 }
 

@@ -14,7 +14,7 @@ import { dispatcherFile, shownName } from "./reach.ts";
 const MOST = 300;
 
 /** What a machine ran the tests with when it showed that it can, by the dispatcher's name for it. */
-export type Shown = Map<string, string>;
+type Shown = Map<string, string>;
 
 /** What a worker says that it runs the tests with, as one plain line of limited length, since it can send anything. */
 export function toolsIn(text: string): string {

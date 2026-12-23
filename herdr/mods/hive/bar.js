@@ -301,7 +301,7 @@ function machinesNow(now) {
  * them: its cell, as cellsOf gives it, its short name at Thin, and how far its
  * run is at Regular. `own` is the name that the user gave this computer, or null.
  */
-export function machinesOf(rows, gauges, own, waits, now) {
+function machinesOf(rows, gauges, own, waits, now) {
   const named = rows.length === 0 ? [{ name: own ?? HERE, state: "idle", text: "idle", since: null, tests: null }] : rows;
   const cells = cellsOf(named, gauges, 0, null, now, own ?? HERE);
   return {
@@ -311,14 +311,14 @@ export function machinesOf(rows, gauges, own, waits, now) {
 }
 
 /** A machine's name at Thin: without its account, and without the first word of this computer's own name, as john- of john-ms-m5m, when it starts with that. */
-export function shortName(name, own) {
+function shortName(name, own) {
   const plain = short(name);
   const prefix = own?.includes("-") ? `${own.split("-")[0]}-` : null;
   return prefix !== null && plain.startsWith(prefix) && plain.length > prefix.length ? plain.slice(prefix.length) : plain;
 }
 
 /** How far a machine's run is, as Regular shows it: its words, whether they are a count, the share done in percent, and how long it has run. */
-export function runOf({ state, since, tests = null }, now) {
+function runOf({ state, since, tests = null }, now) {
   const time = state === "busy" ? ranFor(since, now) : "";
   if (state === "unreachable") return { words: "unreachable", count: false, problem: true, done: 0, time: "" };
   if (tests !== null && tests.all !== null && tests.all !== undefined) return { words: `${tests.ended}/${tests.all}`, count: true, problem: false, done: tests.all === 0 ? 0 : (100 * tests.ended) / tests.all, time };
@@ -327,7 +327,7 @@ export function runOf({ state, since, tests = null }, now) {
 }
 
 /** How long it has run, such as 46s, 1m 46s or 1h 5m, and nothing when no one knows since when. */
-export function ranFor(since, now) {
+function ranFor(since, now) {
   if (since === null || since === undefined) return "";
   const seconds = Math.max(0, Math.floor((now - since) / 1000));
   if (seconds < 60) return `${seconds}s`;
