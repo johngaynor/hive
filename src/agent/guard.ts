@@ -323,6 +323,11 @@ function expansionEnd(text: string, at: number, quoted: Quoted, inner: string[],
   }
   if (BROKEN.test(text.slice(at))) throw new BrokenLine();
   const next = text[at + 1];
+  if (next === "$") {
+    // The shell's process ID. A bracket or a `'` right after it is text or a plain quote to bash, and zsh can read it with the second `$`. In a heredoc it is only text, and what is in it is read as such.
+    if (quoted !== "heredoc" && (quoted ? /^\$\$(\\\n)*[({[]/ : /^\$\$(\\\n)*[({[']/).test(text.slice(at))) throw new Unreadable();
+    return at + 2;
+  }
   if (next === "(") {
     if (text[at + 2] === "(") return arithmeticEnd(text, at + 3, false, inner);
     return substitutionEnd(text, at + 2, inner);
@@ -527,32 +532,35 @@ let endless = false;
  * after it. In a substitution, its last line may end with the `)` that closes
  * that. With an empty word, some shells end it there at the first line with any
  * `)` in it, so one with a `)` in its text is Unreadable. Outside of one, a
- * heredoc with no end goes on to the end of the command.
+ * heredoc with no end goes on to the end of the command. `joined` is its text
+ * with the lines joined that a backslash cuts, unless its word is quoted. The
+ * shell does that before it takes the tabs off, so the tabs of a line that
+ * another goes on in stay.
  */
-function heredocAt(command: string, start: number, { text, heredoc }: Redir, inSubstitution: boolean): { body: string; next: number } {
+function heredocAt(command: string, start: number, { text, heredoc }: Redir, inSubstitution: boolean): { body: string; joined: string; next: number } {
   const { delimiter, quoted } = heredoc!;
   const lines = command.slice(start).split("\n");
   const strip = (line: string) => (text === "<<-" ? line.replace(/^\t+/, "") : line); // The shell takes the tabs, and only tabs, off each line of a `<<-`, its last one too.
+  const join = (some: string[]) => (quoted ? some : some.join("\n").replace(/\\([\s\S])/g, (all, char) => (char === "\n" ? "" : all)).split("\n")).map(strip);
   const last = lines.findIndex((line) => strip(line) === delimiter);
   const closed = inSubstitution ? lines.findIndex((line) => strip(line).startsWith(`${delimiter})`)) : -1;
   if (inSubstitution && delimiter === "" && lines.slice(0, Math.max(last, closed)).some((line) => line.includes(")"))) throw new Unreadable();
   if (closed >= 0 && (last < 0 || closed < last)) {
     if (last >= 0) throw new Unreadable();
     const line = lines[closed]!;
-    return { body: lines.slice(0, closed).map(strip).join("\n"), next: start + lines.slice(0, closed + 1).join("\n").length - line.length + line.indexOf(")", line.indexOf(delimiter) + delimiter.length) };
+    const joined = join(lines.slice(0, closed + 1));
+    if (joined.findIndex((one) => one === delimiter || one.startsWith(`${delimiter})`)) !== joined.length - 1) throw new Unreadable();
+    return { body: lines.slice(0, closed).map(strip).join("\n"), joined: joined.slice(0, -1).join("\n"), next: start + lines.slice(0, closed + 1).join("\n").length - line.length + line.indexOf(")", line.indexOf(delimiter) + delimiter.length) };
   }
   if (last < 0) {
     if (inSubstitution) throw new Unreadable();
     endless = true;
-    return { body: lines.map(strip).join("\n"), next: command.length };
+    return { body: lines.map(strip).join("\n"), joined: join(lines).join("\n"), next: command.length };
   }
   const whole = lines.slice(0, last + 1);
-  if (!quoted && whole.some((line) => line.endsWith("\\"))) {
-    // The shell joins a line that ends with a backslash to the next one, before it looks for the end.
-    const joined = whole.join("\n").replace(/\\([\s\S])/g, (all, char) => (char === "\n" ? "" : all)).split("\n").map(strip);
-    if (joined.indexOf(delimiter) !== joined.length - 1) throw new Unreadable();
-  }
-  return { body: whole.slice(0, -1).map(strip).join("\n"), next: start + whole.join("\n").length + 1 };
+  const joined = join(whole);
+  if (joined.indexOf(delimiter) !== joined.length - 1) throw new Unreadable(); // The shell joins the lines before it looks for the end.
+  return { body: whole.slice(0, -1).map(strip).join("\n"), joined: joined.slice(0, -1).join("\n"), next: start + whole.join("\n").length + 1 };
 }
 
 /** The character before `at`, as the shell reads it once it has joined the lines that a backslash cuts. */
@@ -720,9 +728,10 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
       end();
       i++;
       for (const redir of waiting.splice(0)) {
-        const { body, next } = heredocAt(command, i, redir, inSubstitution);
+        const { body, joined, next } = heredocAt(command, i, redir, inSubstitution);
         redir.heredoc!.body = body;
         redir.heredoc!.seen = redir.heredoc!.quoted ? body : heredocSeen(body, redir.inner);
+        if (joined !== body) heredocSeen(joined, redir.inner); // For its commands, where a joined line makes others, as in `$('g\⏎it' push)`.
         i = next;
       }
       tokens.push({ kind: "op", text: "\n" });
@@ -2322,7 +2331,7 @@ function readsAround(tokens: Token[], place: Place, cwd: string, moved: boolean,
 }
 
 /** Why a command that hive can't read is refused. */
-const CANT_READ = "hive can't read this command. Write it plainly, with each quote closed and each heredoc ended.";
+const CANT_READ = "hive can't read this command. Write it plainly, with each quote closed and each heredoc ended. The shell runs each `$(…)` in the text of a heredoc too, unless its end word is quoted, as in `<<'EOF'`.";
 
 /**
  * gitReads of a command given as text, as one that a substitution or another
