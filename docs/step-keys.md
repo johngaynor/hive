@@ -10,7 +10,7 @@ plan:
   to: build
 ```
 
-It takes any name that `claude --model` does. hive doesn't check that there is such a model, so a wrong name fails when the step runs.
+It takes any name that `claude --model` does. One that starts with `router:`, the spec's form for a shared model router, [hive refuses](the-factory-spec.md#what-hive-refuses-of-020) when it reads the factory. It doesn't check that there is a model of any other name, so a wrong one fails when the step runs.
 A step with [steps inside it](the-factory-spec.md#steps-inside-a-step) runs no agent, so this key and each other that hive has for a step go on a step inside it, and hive refuses them on the outer one.
 The first of these that is set counts, and `hive show` prints what each step ends up with:
 
@@ -33,7 +33,7 @@ These are all the `x-` keys that hive reads in the `factory.yaml` of a factory o
 | [`x-web`](#letting-a-step-use-the-web) | A step | `true` or `false` | `false` | `networkPolicy`, in part: it names hosts and not tools, on a worker or the factory and not on a step. hive refuses it | **Harm:** with no policy, the network is open at every step, and the session that read pages goes on to write and push |
 | [`x-label`](#starting-at-another-step-by-a-label) on an edge | An edge of the start, the blueprint's or one inside a step | The name of a label | The edge is for any other card. Exactly one has to be without it | `when` on the edge, in part: prose that an agent judges. An edge has both, and hive goes by the label | **Harm:** an agent picks the first step, and a card wrongly sent to fast gets no review and no qa |
 | [`x-label`](#asking-at-a-gate-only-by-a-label) on a gate | A gate of a step | The name of a label | The gate asks every card | `when` on the gate, in part: prose that an agent judges | Mild: the gate may ask every card, or none |
-| [`x-model`](#setting-a-steps-model) | A step | The name of a model | The worker's model, then that of `workerDefaults`, then Claude Code's choice | `model` or `harness.model`, on a worker or `workerDefaults` and never on a step. hive reads those too | Cost only: every step of a worker runs on one model |
+| [`x-model`](#setting-a-steps-model) | A step | The name of a model, but none that starts with `router:` | The worker's model, then that of `workerDefaults`, then Claude Code's choice | `model` or `harness.model`, on a worker or `workerDefaults` and never on a step. hive reads those too | Cost only: every step of a worker runs on one model |
 | [`x-subagents`](#letting-a-step-start-subagents) | A step | `true` or `false` | `false` | None. `spawnableBy` is on a worker, and isn't allowed beside a blueprint | Cost only: nothing keeps a step from starting subagents |
 | [`x-findings`](#asking-a-step-for-its-findings) | A step | `true` or `false` | `false` | A scorer, in part: it grades finished work, in a file of its own | The findings are in no log. They move no card in hive either |
 | [`x-services`](#bringing-up-a-steps-services) | A step | `none`, `data`, `all`, or a list of the services' names | `none` | None. A runner's `setupCommands` is nearest, and hive refuses a runner | Quality: no stack comes up, so qa has nothing to try and review runs no tests |

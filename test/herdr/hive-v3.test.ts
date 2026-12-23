@@ -103,7 +103,7 @@ for (const kept of ["vibe", "work"]) {
     assert.deepEqual(BUTTONS.filter((id) => ids.get(id).fill === "selected"), ["view-layout-v3"]);
     assert.equal(ids.get("view-settings").click, openSettings);
     await ids.get("view-layout-v3").click({}, context());
-    for (const view of ["dashboard", "routines", "machines", "factories", "runs", "work", "pixel"]) show(view);
+    for (const view of ["dashboard", "routines", "machines", "factories", "work", "pixel"]) show(view);
     togglePixel();
     applyLayout();
     assert.deepEqual(world.runs, [], "nor does Herdr get asked to show or hide what V3 hasn't");

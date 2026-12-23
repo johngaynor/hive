@@ -265,7 +265,7 @@ function chart(t, id, its) {
         .child(div().flex_none().child(name)))));
 }
 
-/** The bars and the scale that rented-chart.js has worked out, as runs.js draws those of the Tests tab, and its line over the bars. */
+/** The bars and the scale that rented-chart.js has worked out, and its line over the bars. */
 function plot(t, id, { bars, line, scale }) {
   const part = (i) => (100 * i) / (scale.length - 1);
   return div().id(`${id}-plot`).flex_none().w_full().overflow_x_scroll()

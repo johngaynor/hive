@@ -803,6 +803,7 @@ const NOT_RUN = "it has hooks, which hive can't run yet";
 const NO_AUTH = "its harness has auth, which hive can't carry out yet";
 const NO_POLICY = "it has a networkPolicy, which hive can't carry out yet";
 const NOT_ELSEWHERE = "it names a runner, and hive runs every agent on this computer";
+const NO_ROUTER = "is a router, which hive can't read yet";
 const MCP_SERVERS = "{ tickets: { command: tickets-mcp } }";
 const SECRETS = "[NPM_TOKEN]";
 
@@ -820,9 +821,9 @@ function workerWithAuth(auth: string): string {
  * Each row is a one-step factory that the schemas of OFS 0.2.0 pass, by its
  * factory.yaml and the top of its worker one's worker.md, and the problems that
  * hive gives for it, one on each line, since it reads only that version, carries
- * out none of what the version adds, has no runners, works with no forge but
- * GitHub, and refuses an `x-` key that it doesn't know where it reads its own,
- * and one of its own where it doesn't read that one.
+ * out none of what the version adds, has no runners or model routers, works with
+ * no forge but GitHub, and refuses an `x-` key that it doesn't know where it
+ * reads its own, and one of its own where it doesn't read that one.
  */
 const NOT_YET: [what: string, spec: string, worker: string, problem: string][] = [
   ['schemaVersion "0.1"', `${SPEC_HEAD.replace('"0.2.0"', '"0.1"')}${DEFAULTS}${blueprint("to: end")}`, "", 'factory.yaml: its schemaVersion is "0.1", and hive reads only "0.2.0", so change it to "0.2.0"'],
@@ -848,6 +849,11 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string][] =
   ]),
   ["a runner in workerDefaults", `${SPEC_HEAD}workerDefaults: { model: opus, runner: big }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: ${NOT_ELSEWHERE}`],
   ["a runner in a worker", `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, "runner: big\n", `workers/one: ${NOT_ELSEWHERE}`],
+  ...[["model", "model: router:base/cheap"], ["harness.model", "harness: { type: claude-code, model: router:base/cheap }"]].flatMap(([key, model]): [string, string, string, string][] => [
+    [`a router as ${key} in workerDefaults`, `${SPEC_HEAD}workerDefaults: { ${model} }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: its model ${NO_ROUTER}`],
+    [`a router as ${key} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `${model}\n`, `workers/one: its model ${NO_ROUTER}`],
+  ]),
+  ["a router as a step's x-model", `${SPEC_HEAD}${DEFAULTS}${blueprint("x-model: router:base/cheap, to: end")}`, "", `factory.yaml look: its x-model ${NO_ROUTER}`],
   ["extends and no workerDefaults", `${SPEC_HEAD}extends: shared/base\n${blueprint("to: end")}`, "", "factory.yaml: it extends shared settings, which hive can't read yet"],
   ["agentDefaults and no workerDefaults", `${SPEC_HEAD}agentDefaults: { model: opus }\n${blueprint("to: end")}`, "", "factory.yaml: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults"],
   ["a blueprint that extends, with no worker, start or stages", `${SPEC_HEAD}${DEFAULTS}blueprint: { extends: shared/flow }`, "", "factory.yaml blueprint: it extends a shared blueprint, which hive can't read yet"],
@@ -948,6 +954,18 @@ for (const [what, spec, worker, problem] of NOT_YET) {
   });
 }
 
+test("a factory or a routine with a router as the x-model of a step inside a step is refused, and the routine for that step too", (t) => {
+  const folder = oneStep(t, `${SPEC_HEAD}${DEFAULTS}${withInside({ inner: ", x-model: router:base/cheap" })}`);
+  const problem = `factory.yaml read: its x-model ${NO_ROUTER}`;
+  for (const [read, problems] of [[readFactory, [problem]], [readRoutine, [INSIDE, problem]]] as const) {
+    assert.throws(() => read(folder), (error) => {
+      assert.ok(error instanceof FactoryError, String(error));
+      assert.deepEqual(error.problems, problems);
+      return true;
+    });
+  }
+});
+
 /** Each row is a factory.yaml down to its blueprint, and the top of worker one's worker.md where it has one, with something that hive lets pass, and runs on opus. */
 const TAKEN: [what: string, head: string, worker?: string][] = [
   ["a repo on github", `${withRepos("{ owner: acme, name: api, codeForge: github }")}${DEFAULTS}`],
@@ -956,6 +974,7 @@ const TAKEN: [what: string, head: string, worker?: string][] = [
   ["runner: null in workerDefaults", `${SPEC_HEAD}workerDefaults: { model: opus, runner: null }\n`],
   ["runner: null in a worker", `${SPEC_HEAD}${DEFAULTS}`, "runner: null\n"],
   ["a runner in scorerDefaults", `${SPEC_HEAD}${DEFAULTS}scorerDefaults: { runner: big }\n`],
+  ["a router as model in scorerDefaults", `${SPEC_HEAD}${DEFAULTS}scorerDefaults: { model: router:base/cheap }\n`],
   ["harness.auth: null in workerDefaults", headWithAuth("null")],
   ["harness.auth: null in a worker", `${SPEC_HEAD}${DEFAULTS}`, workerWithAuth("null")],
   ["networkPolicy: null", `${SPEC_HEAD}networkPolicy: null\n${DEFAULTS}`],
