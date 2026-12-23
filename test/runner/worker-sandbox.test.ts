@@ -17,6 +17,7 @@ import { runScript } from "../../src/runner/worker.ts";
 import { CLI, KEY_NAMES, SAYS_KEYS, TAKES, dispatcherIn, hiveTest, otherComputer, ownHome, portOf, repoWithFile, runsOn, startDispatcher, startTest, startWorker, test, tokenOf, until } from "../dispatching.ts";
 import type { Dispatching } from "../dispatching.ts";
 import { setEnv } from "../fake-claude.ts";
+import { HAS_SANDBOX, SANDBOX, isSealed } from "../mac-sandbox.ts";
 import { KEPT } from "./worker-shared.ts";
 
 /** Each row is where a worker's machine has hive's keys, and what sets them there. */
@@ -35,24 +36,8 @@ for (const [where, set] of KEYS_IN) {
   });
 }
 
-/** What a worker sandboxes its tests with on a Mac. */
-const SANDBOX = "/usr/bin/sandbox-exec";
-const HAS_SANDBOX = existsSync(SANDBOX);
-
 /** What hive says at the start of a worker, where its tests aren't sandboxed. */
 const UNSANDBOXED = " Its tests aren't sandboxed, since this computer has no sandbox-exec.";
-
-/** Whether this runs in hive's sandbox already, as hive's own tests do through a dispatcher on a Mac. A sandbox can't start inside that one. */
-function isSealed(): boolean {
-  const mark = process.env.HIVE_SANDBOX;
-  if (mark === undefined) return false;
-  try {
-    readFileSync(mark);
-    return false;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
 
 /** The files of keys, sign-ins and what the user typed that a test isn't to read, from the home folder: hive's, the keychains, and some of what the agents can't read either. */
 const KEYS = [
