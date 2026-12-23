@@ -225,7 +225,7 @@ A skill has no key, so its problem names its folder:
 
 In a factory that imports and extends nothing, these are listed beside what hive finds wrong with its steps and prompts, and hold none of that back. In one that imports or extends something, they hold back the same checks as a key above. In a routine of either kind, they also hold back the rules that only a routine has, such as that its step has [no gate and no `x-web`](routines.md#what-a-routine-does-and-keeps). For cards, they hold back [the keys that only a routine has](#what-hive-refuses-of-020) too. A `skills` that can't be read holds back the same.
 
-**A factory that cards go through can't have a key that only a routine has.** hive's own `x-pulls`, `x-uses` and the retired `x-test-runs`, at the top of `factory.yaml`, do nothing for a card. So with one of them there, no card starts through the factory, no space can be set to name it, and `hive factories` lists the problem, one for each key: `factory.yaml: it has x-pulls, and only a routine has that key`. The same goes for a key that [comes with the blueprint of an import](#what-a-factory-can-extend). `hive show` and `hive expand` don't tell this, since they take [a routine](routines.md)'s folder too. A card that is under way through such a factory goes on.
+**A factory that cards go through can't have a key that only a routine has.** hive's own `x-pulls`, `x-uses` and the retired `x-test-runs`, at the top of `factory.yaml`, do nothing for a card. So with one of them there, no card starts through the factory, no space can be set to name it, and `hive factories` lists the problem, one for each key: `factory.yaml: it has x-pulls, and only a routine has that key`. The same goes for `pulls` and `uses` [under `x-hive`](step-keys.md#the-same-keys-under-x-hive), as in `it has x-hive.pulls`, and for a key that [comes with the blueprint of an import](#what-a-factory-can-extend). `hive show` and `hive expand` don't tell this, since they take [a routine](routines.md)'s folder too. A card that is under way through such a factory goes on.
 
 **hive refuses hooks by decision,** and not because the work is still to be done:
 
@@ -290,15 +290,15 @@ The spec leaves keys that start with `x-` to each tool, so its schema lets any o
 
 | Where | Problem |
 | -- | -- |
-| A step | `factory.yaml research: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-services, x-keep-services, x-tests and x-findings` |
-| An edge of the start | `factory.yaml start: its edge to research has x-lable, which hive doesn't know. On an edge of the start, hive reads only x-label, and not in a routine` |
-| A gate | `factory.yaml plan: its gate approve-plan has x-lable, which hive doesn't know. On a gate, hive reads only x-label, and not in a routine` |
-| The top of `factory.yaml` | `factory.yaml: it has x-pull, which hive doesn't know. At the top, hive reads only x-pulls and x-uses, and only in a routine` |
+| A step | `factory.yaml research: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-services, x-keep-services, x-tests and x-findings, each flat or under x-hive` |
+| An edge of the start | `factory.yaml start: its edge to research has x-lable, which hive doesn't know. On an edge of the start, hive reads only x-label, flat or under x-hive, and not in a routine` |
+| A gate | `factory.yaml plan: its gate approve-plan has x-lable, which hive doesn't know. On a gate, hive reads only x-label, flat or under x-hive, and not in a routine` |
+| The top of `factory.yaml` | `factory.yaml: it has x-pull, which hive doesn't know. At the top, hive reads only x-pulls and x-uses, flat or under x-hive, and only in a routine` |
 | A step with steps inside it | `factory.yaml ship: it has x-mya, which hive doesn't know. On a step with steps inside it, hive reads no key of its own` |
-| An edge of the `start` inside a step | `factory.yaml ship start: its edge to build has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads only x-label` |
+| An edge of the `start` inside a step | `factory.yaml ship start: its edge to build has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads only x-label, flat or under x-hive` |
 
 - **It holds for a factory and a routine alike,** and for one that is imported. The problem is the same in both, and says which keys are for only one of them, since hive doesn't always know which of the two it has when it makes this check. What follows from that is checked after it: [a routine](routines.md#what-a-routine-does-and-keeps) has refusals of its own for the keys that only a card's factory has a use for, and [a factory that cards go through](#what-hive-refuses-of-020) for those that only a routine has.
-- **A key that holds a mapping passes,** as in `x-warp: { team: ours }`, since that is the spec's form for another tool's settings. With any other value, also a list or `null`, it is refused.
+- **A key that holds a mapping passes,** as in `x-warp: { team: ours }`, since that is the spec's form for another tool's settings. With any other value, also a list or `null`, it is refused. hive's own mapping, `x-hive`, it reads, and [checks what is in it](#what-is-wrong-with-an-x-hive). So a misspelt `x-hive` passes too: with `x-hvie: { may: read }`, hive takes the mapping for another tool's, reads nothing in it, and tells nobody that the step has no `may`.
 - **An unknown key anywhere else passes,** such as in a `worker.md` or on an edge from one step to another, since hive reads none of its own there. One of hive's own keys is refused in more places, as the next part says.
 
 ### One of hive's own keys in the wrong place
@@ -324,6 +324,20 @@ hive refuses one of [its own keys](step-keys.md#every-key-that-hive-reads) in th
 - **In a routine, a key that the table leaves to a problem of its own may go unnamed.** Those problems, for a step with steps inside it, are a factory's alone. A routine is refused for having steps inside a step, and of these keys it is told only of those that [do nothing in a routine's step](routines.md#what-a-routine-does-and-keeps), such as `x-services`. Every other key that the table's three rows on steps inside a step refuse is named in a routine too.
 - **The retired `x-push` and `x-test-runs` are refused in these places too,** and the problem says what took the key's place. Two places are left to checks of their own. `x-push` on a step is refused with [what to write instead](step-keys.md#what-a-steps-agent-may-do), and in a factory, on a step with steps inside it, with [what goes on a step inside](#steps-inside-a-step). `x-test-runs` at the top is refused in [a routine](routines.md#what-a-routine-does-and-keeps), and in [a factory that cards go through](#what-hive-refuses-of-020) only as a key that a routine has, which `hive show` doesn't tell.
 - **Inside the spec's other mappings hive doesn't look,** such as a `harness`, `integrations` or `scorerDefaults`, nor in an import file.
+
+### What is wrong with an `x-hive`
+
+Each of hive's keys can be written [under `x-hive`](step-keys.md#the-same-keys-under-x-hive), without its `x-`, which is the form that the spec recommends, and the flat keys still work. What hive refuses of a flat key in the place where it reads it, such as a wrong value, it refuses of the same key under `x-hive`, and the problem then names it as `x-hive.may`. The problems of the two parts above are of flat keys alone. In all of the places there, these are the ones of an `x-hive`:
+
+| What | Problem |
+| -- | -- |
+| An `x-hive` that is no mapping | `factory.yaml plan: its x-hive must be a mapping` |
+| A key in it that hive doesn't read in that place: one that it doesn't know, a retired one, or one that belongs elsewhere | `factory.yaml plan: its x-hive has mya, which hive doesn't know there` |
+| The same key both flat and in it | `factory.yaml plan: it has both x-may and x-hive.may, so keep only x-hive.may` |
+
+- **On an edge or a gate, the problem names that,** as in `factory.yaml start: the x-hive of its edge to research must be a mapping`, `factory.yaml plan: the x-hive of its gate approve-plan has may, which hive doesn't know there` and `factory.yaml start: its edge to research has both x-label and x-hive.label, so keep only x-hive.label`.
+- **Where hive reads no key, each key in an `x-hive` is refused,** such as in a `worker.md` or `workerDefaults`: `workers/reviewer: its x-hive has may, which hive doesn't know there`. An empty one, `x-hive: {}`, says nothing and passes.
+- **On a step with [steps inside it](#steps-inside-a-step),** a key of a step gets the problem that its flat key gets there: `put its x-hive.model on a step inside it`.
 
 ## The repos that a factory and its workers name
 
@@ -359,7 +373,7 @@ requiredRepos:
 
 ## What another runtime does with hive's keys
 
-The limits of a hive factory are hive's own. The ones that a factory sets are in keys that start with `x-`, which the spec leaves to each tool, so another runtime of the spec takes the same `factory.yaml` and passes over them. The graph, the workers and the prompts still hold there. Each of these limits is then at most asked for in the prompts, where they speak of it at all, and nothing enforces it.
+The limits of a hive factory are hive's own. The ones that a factory sets are in keys that start with `x-`, flat or under `x-hive`, which the spec leaves to each tool, so another runtime of the spec takes the same `factory.yaml` and passes over them. The graph, the workers and the prompts still hold there. Each of these limits is then at most asked for in the prompts, where they speak of it at all, and nothing enforces it.
 
 With [the default factory](the-default-factory.md#the-default-factory), the loss of three could do harm:
 
@@ -611,7 +625,7 @@ What a card gets comes from here:
 
 The import's own `workerDefaults` don't come with it. So a shared worker with no model of its own runs on the one in the factory's `workerDefaults`.
 
-A routine's `x-pulls` and `x-uses`, at the top of its `factory.yaml`, come with its blueprint, also through an import that itself extends. A value of [the routine that extends it](routines.md#a-routine-that-extends-an-import) takes the place of the import's. In a factory that cards go through, either is [a problem](#what-hive-refuses-of-020), also when it comes from the import.
+A routine's `x-pulls` and `x-uses`, at the top of its `factory.yaml`, come with its blueprint, also through an import that itself extends. A value of [the routine that extends it](routines.md#a-routine-that-extends-an-import) takes the place of the import's, whichever of the two is flat or [under `x-hive`](step-keys.md#the-same-keys-under-x-hive). In a factory that cards go through, either is [a problem](#what-hive-refuses-of-020), also when it comes from the import.
 
 **A factory can change the gates of the blueprint that it extends,** with `gateOverrides`, by the step and then the gate. With this one, hive asks at the plan step of every card, and not only of one with [the gate's label](step-keys.md#asking-at-a-gate-only-by-a-label):
 
@@ -628,10 +642,10 @@ blueprint:
 | `null` | Gone. A step with no gate left has no `gates` |
 | `prompt` or `outputs`, for a gate that the step has | The same gate, with that text in place of the import's |
 | A `when` with text, for a gate that the step has | The same gate, with that text in place of the import's. Its `x-label` stays, so hive asks the same cards as before |
-| `when: ""`, or one of only spaces, for a gate that the step has | The same gate with neither `when` nor `x-label`, so hive asks every card |
+| `when: ""`, or one of only spaces, for a gate that the step has | The same gate with neither `when` nor `x-label`, nor a `label` under `x-hive`, so hive asks every card |
 | A gate that the step doesn't have | A new gate, after those that the step has, with that `prompt` and `outputs`, which it needs, and its `when` if that has text. It has no `x-label`, so hive asks every card |
 
-What isn't written of a gate stays as the import has it. `gateOverrides` can't set an `x-label`, which the spec's schema refuses there.
+What isn't written of a gate stays as the import has it. `gateOverrides` can't set an `x-label` or an `x-hive`, which the spec's schema refuses there.
 
 **A factory can change a sentence of a step's prompt,** with `params`, by the step and then the parameter, where the shared prompt [declares that parameter](#parameters-of-a-prompt):
 
