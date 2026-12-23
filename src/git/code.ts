@@ -2,6 +2,8 @@
 // code than that hive has loaded, and starts it again with the new code. The
 // watch, the dispatcher and the notifier, which run for long, all do so.
 
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { git, gitAside } from "./git.ts";
@@ -20,6 +22,9 @@ const LOADED = ["src", "schemas"];
 
 /** How long the dispatcher and the notifier wait between two looks at their code, in milliseconds. */
 const LOOK = 2000;
+
+/** How long this process gets to hear a stop that has come, in milliseconds. */
+const HEARS = 100;
 
 /** The code of the hive in `folder`, as its checkout has it now. It throws when git can't say. */
 export function codeIn(folder: string): Code {
@@ -55,8 +60,14 @@ export async function whenChanged(changed: () => void, stop: AbortSignal): Promi
   }
 }
 
-/** Has the new code take this hive's place in the same process, so that the terminal and Herdr still have it. It keeps this hive's environment, which node v24.1.0 would otherwise drop, with `HOME` among it. Let go of each lock first, since the new code would take that for another hive's. */
-export function startAgain(): never {
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.removeAllListeners(signal); // From here on a stop ends this process, since one that a listener here caught would be lost with this code.
-  return process.execve!(process.execPath, [process.execPath, ...process.execArgv, ...process.argv.slice(1)], process.env);
+/** Has the new code take this hive's place in the same process, so that the terminal and Herdr still have it. It keeps this hive's environment, which node v24.1.0 would otherwise drop, with `HOME` among it. Let go of each lock first, since the new code would take that for another hive's. It gives back only when a stop has come, which the new code wouldn't know of: one that `stop` tells of, or one that came just before the listeners here went, and that none of them heard. */
+export async function startAgain(stop: AbortSignal): Promise<void> {
+  const witness = spawn("cat", { stdio: ["pipe", "ignore", "ignore"] }); // It is in this hive's process group, so a Ctrl-C or the panel's Stop ends it too, whether or not a listener here hears that.
+  const wasStopped = once(witness, "exit").then(([, signal]) => signal !== null, () => false); // Without a cat, hive goes on all the same.
+  witness.stdin?.on("error", () => {}); // It may have ended already.
+  await setTimeout(HEARS); // A stop that came before the cat did is heard by now.
+  if (!stop.aborted) for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.removeAllListeners(signal); // From here on a stop ends this process, since one that a listener here caught would be lost with this code.
+  witness.stdin?.end(); // Which ends the cat, unless a stop has.
+  if ((await wasStopped) || stop.aborted) return;
+  process.execve!(process.execPath, [process.execPath, ...process.execArgv, ...process.argv.slice(1)], process.env);
 }
