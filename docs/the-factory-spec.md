@@ -76,6 +76,21 @@ Until then, a rule for an agent goes in one of these, and no real need has turne
 
 Every other key of the spec that hive doesn't read, such as `integrations` or `requiredRepos`, is let through by the schema and left alone, and so are the spec's other kinds of file, such as `settings/` and `skills/`. Its import files hive does read, as the next part says. `scorerDefaults` is left alone too, also with a `runner`, an `mcpServers` or a `secrets` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
 
+### An `x-` key that hive doesn't know
+
+The spec leaves keys that start with `x-` to each tool, so its schema lets any of them through. hive refuses one that it doesn't know in the four places where it reads keys of its own. Otherwise a misspelt [`x-may`](step-keys.md#what-a-steps-agent-may-do), such as `x-mya: edit`, would leave its step at `change`, able to push, and nobody would be told. The problem names the key and those that hive reads there:
+
+| Where | Problem |
+| -- | -- |
+| A step | `factory.yaml research: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-web, x-subagents, x-may, x-findings, x-services, x-keep-services, x-tests and x-card` |
+| An edge of the start | `factory.yaml start: its edge to research has x-lable, which hive doesn't know. On an edge of the start, hive reads only x-label` |
+| A gate | `factory.yaml plan: its gate approve-plan has x-lable, which hive doesn't know. On a gate, hive reads only x-label` |
+| The top of `factory.yaml` | `factory.yaml: it has x-pull, which hive doesn't know. At the top, hive reads only x-pulls and x-uses` |
+
+- **It holds for a factory and a routine alike,** and for one that is imported. `x-pulls` and `x-uses` do something only [in a routine](routines.md), and pass in a factory too.
+- **A key that holds a mapping passes,** as in `x-warp: { team: ours }`, since that is the spec's form for another tool's settings. With any other value, also a list or `null`, it is refused.
+- **An unknown key anywhere else passes,** such as in a `worker.md` or on an edge from one step to another. So does one of hive's own keys in a place where it does nothing, such as `x-may` at the top.
+
 ## Files that can't be read
 
 When hive reads a factory, or a routine, a file of it that is there and can't be read is a problem of it, and isn't taken for one that is missing. That is so for a file that is closed or in a closed folder, a folder in the place of a file, a file in the place of `workers`, and a link that leads nowhere. After each comes why:

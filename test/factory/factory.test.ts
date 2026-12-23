@@ -520,8 +520,8 @@ function workerWithAuth(auth: string): string {
  * Each row is a one-step factory that the schemas of OFS 0.2.0 pass, by its
  * factory.yaml and the top of its worker one's worker.md, and the problems that
  * hive gives for it, one on each line, since it reads only that version, carries
- * out none of what the version adds, has no runners, and works with no forge but
- * GitHub.
+ * out none of what the version adds, has no runners, works with no forge but
+ * GitHub, and refuses an `x-` key that it doesn't know where it reads its own.
  */
 const NOT_YET: [what: string, spec: string, worker: string, problem: string][] = [
   ['schemaVersion "0.1"', `${SPEC_HEAD.replace('"0.2.0"', '"0.1"')}${DEFAULTS}${blueprint("to: end")}`, "", 'factory.yaml: its schemaVersion is "0.1", and hive reads only "0.2.0", so change it to "0.2.0"'],
@@ -566,6 +566,25 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string][] =
     "",
     "factory.yaml: its codeForges has gitlab, and hive can only work with github\nfactory.yaml: its codeForges has bitbucket, and hive can only work with github",
   ],
+  ...["edit", "[edit]", "null"].map((value): [string, string, string, string] => [
+    `x-mya: ${value} on a step`,
+    `${SPEC_HEAD}${DEFAULTS}${blueprint(`to: end, x-mya: ${value}`)}`,
+    "",
+    "factory.yaml look: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-web, x-subagents, x-may, x-findings, x-services, x-keep-services, x-tests and x-card",
+  ]),
+  [
+    "x-lable on an edge of the start",
+    `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end").replace("to: look", "to: [{ stage: look, when: Any card., x-lable: Flow/look }]")}`,
+    "",
+    "factory.yaml start: its edge to look has x-lable, which hive doesn't know. On an edge of the start, hive reads only x-label",
+  ],
+  [
+    "x-lable on a gate",
+    `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end, gates: { ok: { prompt: OK?, outputs: A yes., x-lable: Flow/ok } }")}`,
+    "",
+    "factory.yaml look: its gate ok has x-lable, which hive doesn't know. On a gate, hive reads only x-label",
+  ],
+  ["x-pull at its top", `${SPEC_HEAD}x-pull: 3\n${DEFAULTS}${blueprint("to: end")}`, "", "factory.yaml: it has x-pull, which hive doesn't know. At the top, hive reads only x-pulls and x-uses"],
 ];
 
 /** SPEC_HEAD with `repos`, in YAML, as its repositories. */
@@ -616,6 +635,7 @@ const TAKEN: [what: string, head: string, worker?: string][] = [
   ["cloudProviders: {}", `${SPEC_HEAD}cloudProviders: {}\n${DEFAULTS}`],
   ["mcpServers in scorerDefaults", `${SPEC_HEAD}${DEFAULTS}scorerDefaults: { mcpServers: ${MCP_SERVERS} }\n`],
   ["secrets in scorerDefaults", `${SPEC_HEAD}${DEFAULTS}scorerDefaults: { secrets: ${SECRETS} }\n`],
+  ["another tool's settings at its top", `${SPEC_HEAD}x-warp: { team: ours }\n${DEFAULTS}`],
 ];
 
 for (const [what, head, worker] of TAKEN) {
@@ -623,6 +643,24 @@ for (const [what, head, worker] of TAKEN) {
     const folder = oneStep(t, `${head}${blueprint("to: end")}`, worker);
     assert.equal(readFactory(folder).agents.one!.model, "opus");
     assert.equal(readRoutine(folder).agent.model, "opus");
+  });
+}
+
+/** Each row puts an `x-` key that hive reads nothing from into a copy of the test factory: the file, and what to swap for what. */
+const PASSED_OVER: [what: string, file: string, from: string, to: string][] = [
+  ["another tool's settings on a step", "factory.yaml", "to: build\n", "to: build\n      x-warp: { team: ours }\n"],
+  ["another tool's settings on an edge of the start", "factory.yaml", "x-label: Flow/research }", "x-label: Flow/research, x-warp: { team: ours } }"],
+  ["another tool's settings on a gate", "factory.yaml", "x-label: Flow/approve-plan }", "x-label: Flow/approve-plan, x-warp: { team: ours } }"],
+  ["another tool's settings at its top", "factory.yaml", "repositories: []", "x-warp: { team: ours }\nrepositories: []"],
+  ["a key that hive reads only on a step at its top", "factory.yaml", "repositories: []", "x-may: edit\nrepositories: []"],
+  ["a key that hive doesn't know on an edge of a step", "factory.yaml", "when: Nothing must be fixed. }", "when: Nothing must be fixed., x-lable: Flow/qa }"],
+  ["a key that hive doesn't know in a worker.md", "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nx-mya: edit"],
+];
+for (const [what, file, from, to] of PASSED_OVER) {
+  test(`a factory with ${what} reads as the one without it`, (t) => {
+    const folder = copyOfFactory(t);
+    swap(folder, file, from, to);
+    assert.deepEqual(readFactory(folder), readFactory(FACTORY));
   });
 }
 

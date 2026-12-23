@@ -47,6 +47,17 @@ test("show prints the effort of each step whose worker has one, and nothing abou
   assert.equal(stdout.match(/effort/g)?.length, 1, "only the reviewer's step says so");
 });
 
+test("show says that a factory with a misspelt x-may can't be used, with the step, the key and the keys that hive reads there", (t) => {
+  const folder = copyOfFactory(t);
+  swap(folder, "factory.yaml", "x-may: edit ", "x-mya: edit ");
+  const { status, stdout, stderr } = hive(folder, "show", folder);
+  assert.deepEqual([status, stdout, stderr], [
+    1,
+    "",
+    `${folder} can't be used:\n- factory.yaml research: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-web, x-subagents, x-may, x-findings, x-services, x-keep-services, x-tests and x-card\n`,
+  ]);
+});
+
 /** The lines of the test factory's flowchart. */
 const FLOWCHART = [
   "flowchart LR",
