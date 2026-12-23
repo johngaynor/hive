@@ -207,6 +207,22 @@ export function ownAddress(): string | null {
   return isOneOf(address, [HOST]) ? HOST : address;
 }
 
+/** The networks that need no warning: this computer's loopback, which nothing leaves, and those from which Tailscale gives each computer its addresses, since it encrypts what goes between them. */
+const SAFE: [network: string, prefix: number, family: "ipv4" | "ipv6"][] = [
+  ["127.0.0.0", 8, "ipv4"], // Loopback in IPv4.
+  ["::1", 128, "ipv6"], // Loopback in IPv6, which is one address.
+  ["100.64.0.0", 10, "ipv4"], // Tailscale's in IPv4, which is the range for carrier-grade NAT, so a provider may use it too.
+  ["fd7a:115c:a1e0::", 48, "ipv6"], // Tailscale's in IPv6, which is its own part of the private addresses.
+];
+
+/** Whether what crosses the network of this IP address of the dispatcher may be unencrypted, in whatever way the address is written. It goes by the address alone, so it is also true for another VPN. With null, for HOST alone, nothing crosses one. */
+export function mayNotEncrypt(address: string | null): boolean {
+  if (address === null) return false;
+  const list = new BlockList();
+  for (const [network, prefix, family] of SAFE) list.addSubnet(network, prefix, family);
+  return !list.check(address, isIPv6(address) ? "ipv6" : "ipv4");
+}
+
 /** Whether an IP address is one of those, in whatever way it is written, such as ::ffff:127.0.0.1 for 127.0.0.1. */
 function isOneOf(address: string, those: string[]): boolean {
   const family = (one: string) => (isIPv6(one) ? "ipv6" : "ipv4");
