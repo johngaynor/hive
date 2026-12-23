@@ -1191,11 +1191,26 @@ const GUARDED: [command: string, says: string][] = [
   ['cat <<EOF\n$(echo "$(echo "$(echo ")"))")"; git push origin main)\nEOF', "refused"],
   ["cat <<EOF\n`echo $(echo $'\\'')' $(git push origin main) \\')`\nEOF", "refused"],
   ["cat <<EOF\n$(echo ${X:-$(git push origin main)})\nEOF", "refused"],
-  // With such an end, only what is in the text from there on counts, by a program's name or by a variable where one could be.
-  ["cat <<EOF\n$(echo a # b)\n$GIT push origin main\n)\nEOF", "refused"],
+  ['cat <<EOF\n$(echo "$(echo "$(echo ")")"; git push origin main)")\nEOF', "refused"], // Here only the end of the one inside is wrong.
+  ["cat <<EOF\n$(echo ${X:-`git push origin main`})\nEOF", "refused"],
+  ["cat <<EOF\n$(echo a;# b)\ngit push origin main\n)\nEOF", "refused"],
+  // Where a bracket after the shell's process ID starts no substitution, and a single quote in a sum quotes nothing.
+  ["cat <<EOF\n$$('$(git push origin main)')\nEOF", "refused"],
+  ["cat <<EOF\n$(echo \"$$('$(git push origin main)')\")\nEOF", "refused"],
+  ["cat <<EOF\n$(( '$(git push origin main)' ))\nEOF", "refused"],
+  ["cat <<EOF\n$$(git push origin main)\nEOF", "nothing"],
+  // With an end that isn't sure, only what is in the text from there on counts: a program's name, or anything that the shell could make one of, wherever it is.
+  ...["$GIT push origin main", "2>/dev/null $GIT push origin main", "g{i..i}t push origin main", "/usr/bin/gi? push origin main", "echo `$GIT push origin main`", "x=`$GIT push origin main`", 'X="a b" $GIT push origin main'].map((run): [string, string] => [`cat <<EOF\nat $(date # )\n${run}\n)\nEOF`, "refused"]),
+  ["cat <<EOF\nat $(case a in a) g{i..i}t push origin main;; esac)\nEOF", "refused"],
+  ["cat <<EOF\nat `date # now` and `$GIT push origin main`\nEOF", "refused"],
+  ...["`$GIT push origin main`", "$(2>/dev/null $GIT push origin main)", "$(g{i..i}t push origin main)"].map((run): [string, string] => [`cat <<EOF\nat $(date # now) and ${run}\nEOF`, "refused"]),
   ["cat <<EOF\n$(date # now)\nEOF", "nothing"],
   ["cat <<EOF\ngit at $(date # now)\nEOF", "nothing"],
   ["cat <<EOF\n$(date # now) git\nEOF", "refused"],
+  ["cat <<EOF\n$(date # now) $HOME\nEOF", "refused"],
+  // With one that is sure, what follows is only text.
+  ["cat <<EOF\n$(date) is when git ran in $HOME\nEOF", "nothing"],
+  ["cat <<EOF\n$((1<<2)) git\nEOF", "nothing"],
   [`cat <<EOF\n${"$(echo ".repeat(30)}a${")".repeat(30)} git\nEOF`, "refused"],
   // A second one, after a command or a sum.
   ["cat <<EOF\n$(date) $(git push origin main)\nEOF", "refused"],
@@ -1204,6 +1219,10 @@ const GUARDED: [command: string, says: string][] = [
   ["cat <<-EOF\n\t$(git\\\n\tpush origin main)\n\tEOF", "refused"],
   ["cat <<-EOF\n\t$(git log\\\n\t--output=x)\n\tEOF", "refused"],
   ["cat <<EOF\nEO\\\nF\ngit push origin main\nEOF", "refused"],
+  ["cat <<EOF\nEO\\\nF\necho '$(git push origin main)'\nEOF", "refused"], // For a shell that doesn't end it at a joined line.
+  ["cat <<EOF\nEO\\\nF\necho '$(2>/dev/null $GIT push origin main)'\nEOF", "refused"],
+  ["cat <<EOF\nEO\\\nF\nls", "nothing"],
+  ["cat <<'EOF'\na\\\nEOF\ngit push origin main\nEOF", "refused"],
   ["cat <<EOF\na\\\\\n$(git push origin main)\nEOF", "refused"],
   ["cat <<EOF\na\\\\\nEOF\necho git", "nothing"],
   // And where the shell runs none of it, or nothing that the guard has a word on.
@@ -1979,6 +1998,7 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   for (const command of ["git blame --contents ../outside.txt README.md", "git grep -f ../outside.txt"]) assert.match(await guardWhy(args, folder, { command }), /only a file in the card's folder/, `${command} is refused with which files git may read`);
   for (const command of ["! git fetch origin", "! hive test", "! gh pr view 1", 'until git grep -q -e "$X"; do git status; done']) assert.match(await guardWhy(args, folder, { command }), /^Run this on its own/, `${command} is refused as a command to run on its own`);
   for (const command of ['git grep -n"$X"', "git blame -L $A,$B README.md", 'git blame -L "$A,$B" README.md', 'git grep "$X"']) assert.match(await guardWhy(args, folder, { command }), /Write each option of git out.*`git blame -L"\$FROM,\$TO"`/, `${command} is refused with how to write it`);
+  for (const command of ['cat <<EOF\n$(echo "${A:-$B}") git\nEOF', "sh -c 'cat <<EOF\n$(git log # x)\nEOF'"]) assert.match(await guardWhy(args, folder, { command }), /in the text of a heredoc ends.*`<<'EOF'`.*a `\$\{…\}` with more than plain text/, `${command} is refused with how to write its heredoc`);
   for (const command of ['echo "$\\\nx"', `sh -c 'git log; echo "$\\\nx"'`]) assert.match(await guardWhy(args, folder, { command }), /Write what follows the `\$` on the same line/, `${command} is refused with how to write its lines`);
   assert.match(await guardWhy(args, folder, { command: "git log --output=x" }), /leave out `--output`, and read what git prints/, "and so does that of --output");
   for (const command of ["git log -O../outside.txt", "cd src && git log -O order.txt"]) assert.match(await guardWhy(args, folder, { command }), /as in `git diff -Oorder\.txt`, with no `cd` before it/, `and so does that of ${command}`);
