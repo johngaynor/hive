@@ -18,7 +18,7 @@ import { worktreesOf } from "../src/git/worktree.ts";
 import { DEFAULT, DOCS, KEY, answered, clonedRepo, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, ghIssue, inSpace, linearIssue, linkSecondRepo, modeOf, setEnv, standInForLinear, swap } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import { sharedDefault, strict } from "./factory/imports-shared.ts";
-import { nested } from "./factory/nested-shared.ts";
+import { AUDITED, nested } from "./factory/nested-shared.ts";
 import { unfetchShipped } from "./factory/shipped-shared.ts";
 import "./leftovers.ts";
 
@@ -50,16 +50,29 @@ test("show prints the effort of each step whose worker has one, and nothing abou
   assert.equal(stdout.match(/effort/g)?.length, 1, "only the reviewer's step says so");
 });
 
-test("show says that a factory with a misspelt x-may can't be used, with the step, the key and the keys that hive reads there", (t) => {
-  const folder = copyOfFactory(t);
-  swap(folder, "factory.yaml", "x-may: edit ", "x-mya: edit ");
-  const { status, stdout, stderr } = hive(folder, "show", folder);
-  assert.deepEqual([status, stdout, stderr], [
-    1,
-    "",
-    `${folder} can't be used:\n- factory.yaml research: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-services, x-keep-services, x-tests and x-findings\n`,
-  ]);
-});
+/** Each row is an x- key that hive reads nothing from in a copy of the test factory: what to swap for what in its factory.yaml, and the problem. */
+const UNREAD_KEYS: [what: string, from: string, to: string, problem: string][] = [
+  [
+    "a misspelt x-may",
+    "x-may: edit ",
+    "x-mya: edit ",
+    "factory.yaml research: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-services, x-keep-services, x-tests and x-findings",
+  ],
+  [
+    "x-label on an edge from one step to another",
+    "when: Nothing must be fixed. }",
+    "when: Nothing must be fixed., x-label: Flow/fast }",
+    "factory.yaml review: its edge to qa has x-label, which does nothing there. hive reads it only on an edge of the start or on a gate, and not in a routine",
+  ],
+];
+for (const [what, from, to, problem] of UNREAD_KEYS) {
+  test(`show says that a factory with ${what} can't be used, with the step, the key and what hive reads`, (t) => {
+    const folder = copyOfFactory(t);
+    swap(folder, "factory.yaml", from, to);
+    const { status, stdout, stderr } = hive(folder, "show", folder);
+    assert.deepEqual([status, stdout, stderr], [1, "", `${folder} can't be used:\n- ${problem}\n`]);
+  });
+}
 
 /** The lines of the test factory's flowchart. */
 const FLOWCHART = [
@@ -234,6 +247,41 @@ test("a card goes through the steps inside a step and then the one after it, and
   assert.deepEqual([resumed[1], resumed[2], resumed.at(-1)], [["--resume=lead"], [], ["--resume=lead"]], "the main agent carries its session on inside the step and after it");
   const log = readFileSync(path.join(checkout, ".git/hive-log.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Entry);
   assert.deepEqual(log.filter(({ event }) => event !== "started").map(({ step, event }) => [step, event]), [["triage", "done"], ["build", "done"], ["check", "needs-human"], ["check", "done"], ["release", "done"]]);
+});
+
+test("show says that the worker of a step with steps inside it carries on its session within that step, and that any other worker's step there gets a fresh one", (t) => {
+  const folder = nested(copyOfFactory(t), AUDITED);
+  const { status, stdout, stderr } = hive(folder, "show", folder);
+  assert.equal(status, 0, stderr);
+  assert.deepEqual(stdout.split("\n").filter((line) => /^\w+ \(/.test(line)), [
+    "triage (lead, the main agent)",
+    "first (auditor, carries on its session within audit)",
+    "count (checker, a fresh session)",
+    "second (auditor, carries on its session within audit)",
+    "release (lead, the main agent)",
+  ]);
+});
+
+test("the worker of a step with steps inside it carries on its session there, and starts a fresh one when the card comes into that step again", (t) => {
+  const done = (session: string, next?: string) => answered(session, { status: "done", handoff: `From ${session}.`, ...(next === undefined ? {} : { next }) });
+  const round = (n: number, next: string) => [done(`auditor-${n}`), done(`checker-${n}`), done(`auditor-${n}`), done("lead", next)];
+  const claude = fakeClaude(t, [done("lead"), ...round(1, "first"), ...round(2, "end")]);
+  const { checkout } = clonedRepo(t);
+  const { status, stderr } = hive(checkout, "run", nested(copyOfFactory(t), AUDITED), "Ship it");
+  assert.equal(status, 0, stderr);
+  const { handoffs } = readRun(path.join(`${checkout}-worktrees`, "ship-it"))!;
+  const resumed = claude.calls().map(({ args }, i) => [handoffs[i]!.step, args.find((arg) => arg.startsWith("--resume="))]);
+  assert.deepEqual(resumed, [
+    ["triage", undefined],
+    ["first", undefined],
+    ["count", undefined],
+    ["second", "--resume=auditor-1"],
+    ["release", "--resume=lead"],
+    ["first", undefined],
+    ["count", undefined],
+    ["second", "--resume=auditor-2"],
+    ["release", "--resume=lead"],
+  ]);
 });
 
 test("a card runs in a worktree of its own, and starting it twice is refused", (t) => {
