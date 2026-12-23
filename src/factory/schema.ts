@@ -8,7 +8,7 @@ import { parse } from "yaml";
 /** The version of OFS that hive reads, whose schemas are in schemas/ofs-<version>/. */
 export const SCHEMA_VERSION = "0.2.0";
 
-const SCHEMAS = ["common.schema.json", "factory.schema.json", "worker.schema.json", "import.schema.json"];
+const SCHEMAS = ["common.schema.json", "factory.schema.json", "worker.schema.json", "import.schema.json", "automation.schema.json"];
 
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 for (const name of SCHEMAS) {
@@ -21,7 +21,7 @@ export function mapping(value: unknown): Record<string, unknown> | null {
 }
 
 /** Parses YAML, and checks it against no schema. `data` is undefined when it isn't YAML, and an empty mapping when it is empty. */
-export function parseYaml(text: string, file: string): { data: unknown; problems: string[] } {
+function parseYaml(text: string, file: string): { data: unknown; problems: string[] } {
   try {
     return { data: parse(text) ?? {}, problems: [] };
   } catch (error) {
@@ -35,7 +35,8 @@ export function readYaml(text: string, file: string, schema: string): { data: un
   if (ofYaml.length > 0) return { data, problems: ofYaml };
   const check = ajv.getSchema(schema)!;
   if (check(data)) return { data, problems: [] };
-  const problems = check.errors!.map(({ instancePath, message, params }) => {
+  // The error of an `if` only says that its `then` or `else` failed, and what failed in there has an error of its own.
+  const problems = check.errors!.filter(({ keyword }) => keyword !== "if").map(({ instancePath, message, params }) => {
     const at = instancePath.split("/").slice(1).join(".");
     const key = params.additionalProperty === undefined ? "" : `: ${params.additionalProperty}`;
     return `${file}${at === "" ? "" : ` ${at}`}: ${message}${key}`;
