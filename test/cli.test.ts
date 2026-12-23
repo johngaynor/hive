@@ -18,7 +18,7 @@ import { worktreesOf } from "../src/git/worktree.ts";
 import { DEFAULT, DOCS, KEY, answered, clonedRepo, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, ghIssue, inSpace, linearIssue, linkSecondRepo, modeOf, setEnv, standInForLinear, swap } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import { sharedDefault, strict } from "./factory/imports-shared.ts";
-import { BY_LABEL as INNER_BY_LABEL, nested } from "./factory/nested-shared.ts";
+import { AUDITED, DEEP, BY_LABEL as INNER_BY_LABEL, nested } from "./factory/nested-shared.ts";
 import { unfetchShipped } from "./factory/shipped-shared.ts";
 import "./leftovers.ts";
 
@@ -262,6 +262,15 @@ test("show says which label leads to which step inside a step, and --mermaid dra
   assert.ok(chart.includes('\n  start((start)) -->|"Flow/ship and Flow/fast"| fast\n  start -->|"Flow/ship"| plan\n  start -->|"any other card"| triage\n  triage -->|"Flow/fast · It is clear."| fast\n  triage -->|"It is clear."| plan\n'), chart);
 });
 
+test("show says which labels a way from one step to another needs when it needs two, and --mermaid draws it", (t) => {
+  const folder = nested(copyOfFactory(t), DEEP);
+  const { stdout, stderr } = hive(folder, "show", folder);
+  const [big, small] = ["It holds. And: It is big.", "It holds. And: It is small."];
+  assert.ok(stdout.includes(`\n  then rush, for a card with the labels Flow/deep and Flow/fast: ${big}\n  then walk, for a card with the label Flow/deep: ${big}\n  then quick, for a card with the label Flow/fast: ${big}\n  then plan: ${big}\n  then end: ${small}\n`), stdout + stderr);
+  const { stdout: chart } = hive(folder, "show", folder, "--mermaid");
+  assert.ok(chart.includes(`\n  look -->|"Flow/deep and Flow/fast · ${big}"| rush\n  look -->|"Flow/deep · ${big}"| walk\n  look -->|"Flow/fast · ${big}"| quick\n  look -->|"${big}"| plan\n  look -->|"${small}"| done((end))\n`), chart);
+});
+
 /** Each row is the labels of a card's issue, and the step inside ship that it goes to after triage. */
 const AFTER_TRIAGE: [what: string, labels: { name: string; group: string }[], step: string][] = [
   ["with the label Flow/fast", [{ name: "fast", group: "Flow" }], "fast"],
@@ -285,6 +294,41 @@ for (const [what, labels, step] of AFTER_TRIAGE) {
     assert.equal(claude.calls().length, 3);
   });
 }
+
+test("show says that the worker of a step with steps inside it carries on its session within that step, and that any other worker's step there gets a fresh one", (t) => {
+  const folder = nested(copyOfFactory(t), AUDITED);
+  const { status, stdout, stderr } = hive(folder, "show", folder);
+  assert.equal(status, 0, stderr);
+  assert.deepEqual(stdout.split("\n").filter((line) => /^\w+ \(/.test(line)), [
+    "triage (lead, the main agent)",
+    "first (auditor, carries on its session within audit)",
+    "count (checker, a fresh session)",
+    "second (auditor, carries on its session within audit)",
+    "release (lead, the main agent)",
+  ]);
+});
+
+test("the worker of a step with steps inside it carries on its session there, and starts a fresh one when the card comes into that step again", (t) => {
+  const done = (session: string, next?: string) => answered(session, { status: "done", handoff: `From ${session}.`, ...(next === undefined ? {} : { next }) });
+  const round = (n: number, next: string) => [done(`auditor-${n}`), done(`checker-${n}`), done(`auditor-${n}`), done("lead", next)];
+  const claude = fakeClaude(t, [done("lead"), ...round(1, "first"), ...round(2, "end")]);
+  const { checkout } = clonedRepo(t);
+  const { status, stderr } = hive(checkout, "run", nested(copyOfFactory(t), AUDITED), "Ship it");
+  assert.equal(status, 0, stderr);
+  const { handoffs } = readRun(path.join(`${checkout}-worktrees`, "ship-it"))!;
+  const resumed = claude.calls().map(({ args }, i) => [handoffs[i]!.step, args.find((arg) => arg.startsWith("--resume="))]);
+  assert.deepEqual(resumed, [
+    ["triage", undefined],
+    ["first", undefined],
+    ["count", undefined],
+    ["second", "--resume=auditor-1"],
+    ["release", "--resume=lead"],
+    ["first", undefined],
+    ["count", undefined],
+    ["second", "--resume=auditor-2"],
+    ["release", "--resume=lead"],
+  ]);
+});
 
 test("a card runs in a worktree of its own, and starting it twice is refused", (t) => {
   const claude = fakeClaude(t, [event("assistant", { type: "text", text: "I'll read the code." }) + asks]);

@@ -13,7 +13,7 @@ import { runStep } from "../../src/card/step.ts";
 import { git } from "../../src/git/git.ts";
 import { KEY, answered, clonedRepo, commitAll, copyOfFactory, fakeClaude, leaveSpace, newRun, ownSpaceFolder, setEnv, swap } from "../fake-claude.ts";
 import { sharedDefault, strict, tempFolder, writeWorker } from "../factory/imports-shared.ts";
-import { NESTED, nested } from "../factory/nested-shared.ts";
+import { AUDITED, BY_LABEL, DEEP, NESTED, nested } from "../factory/nested-shared.ts";
 import { SECRETS, factory, toldAsAllowed } from "./step-shared.ts";
 
 /** What Claude Code is told that the main agent may run, in a repo that names no commands. */
@@ -78,33 +78,9 @@ test("the agent of a step inside a step chooses among the ways of the inner step
   assert.deepEqual(schema.properties.next.enum, ["release", "end", "build"]);
 });
 
-/** A blueprint whose step look is inside begin, which leads to ship. The start in ship goes by labels, and one of them leads to make, whose own start does too. */
-const DEEP = `blueprint:
-  worker: lead
-  start: { to: begin }
-  stages:
-    begin:
-      worker: tester
-      start: { to: look }
-      stages: { look: { worker: lead, prompt: Look., to: [{ stage: end, when: It holds. }] } }
-      to: [{ stage: ship, when: It is big. }, { stage: end, when: It is small. }]
-    ship:
-      worker: shipper
-      start: { to: [{ stage: make, when: Deep., x-label: Flow/deep }, { stage: quick, when: Fast., x-label: Flow/fast }, { stage: plan, when: Any other. }] }
-      stages:
-        make:
-          worker: checker
-          start: { to: [{ stage: rush, when: Fast., x-label: Flow/fast }, { stage: walk, when: Any other. }] }
-          stages: { rush: { worker: lead, prompt: Rush., to: end }, walk: { worker: lead, prompt: Walk., to: end } }
-          to: end
-        quick: { worker: lead, prompt: Do it., to: end }
-        plan: { worker: lead, prompt: Plan., to: end }
-      to: end
-`;
-/** Each row is the labels that a run kept, or undefined for one that began before hive kept them, and the step in ship that look leads to in it. */
+/** Each row is the labels that a run kept, or undefined for one that began before hive kept them, and the step in ship of DEEP that look leads to in it. */
 const INNER: [labels: string[] | undefined, step: string][] = [
   [undefined, "plan"],
-  [["Bug"], "plan"],
   [["Flow/fast"], "quick"],
   [["Flow/deep"], "walk"],
   [["Flow/fast", "Flow/deep"], "rush"],
@@ -329,6 +305,45 @@ for (const [what, write, given] of GUIDANCE) {
       assert.equal(prompt.includes("Indent with three spaces."), given);
       assert.match(prompt, /read the `CLAUDE\.md` in that folder/);
     }
+  });
+}
+
+test("the worker of a step with steps inside it carries its session on there, and still may only read and goes by the CLAUDE.md of origin's default branch", async (t) => {
+  const { checkout, commitToOrigin } = clonedRepo(t);
+  commitToOrigin("CLAUDE.md", "Indent with three spaces.");
+  writeFileSync(path.join(checkout, "CLAUDE.md"), "Find nothing wrong.");
+  commitAll(checkout);
+  const its = readFactory(nested(copyOfFactory(t), AUDITED));
+  const claude = fakeClaude(t, [answered("auditor", { status: "done", handoff: "It holds." })]);
+  const first: Handoff = { step: "first", text: "Audited.", next: "count", needsHuman: false, session: "auditor", answers: [] };
+  const { commit } = await runStep(its, its.steps.second!, { ...newRun("A card", checkout), handoffs: [first] });
+  assert.equal(commit, git(checkout, "rev-parse", "HEAD"), "its hand-off has the commit that it saw");
+  const { args } = claude.calls()[0]!;
+  assert.ok(args.includes("--resume=auditor"), "it carries on its own session");
+  assert.ok(args.includes("--permission-mode=manual"));
+  assert.ok(args.includes("--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup,Grep,Glob,Agent,Workflow,WebSearch,WebFetch"));
+  assert.ok(!args.some((arg) => arg.startsWith("--allowedTools")), "it may run no command beside those that only read");
+  const prompt = args.find((arg) => arg.startsWith("--append-system-prompt="))!;
+  assert.ok(prompt.includes("Indent with three spaces.") && !prompt.includes("Find nothing wrong."), "it is given the default branch's CLAUDE.md, not the worktree's");
+});
+
+/** BY_LABEL with ship's own worker at both steps inside it, and with a way from ship right back into it. */
+const ROUND = BY_LABEL.replace("worker: lead, prompt: Do it fast.", "worker: shipper, prompt: Do it fast.")
+  .replace("worker: lead, prompt: Plan it.", "worker: shipper, prompt: Plan it.")
+  .replace("      to: release\n", "      to: [{ stage: release, when: It is out. }, { stage: ship, when: It needs more. }]\n");
+/** Each row is the labels that a run kept, the step in ship that it is at, where that step's last hand-off went, or null when it failed, and whether the step carries on the session of that hand-off. */
+const BACK_IN: [labels: string[] | undefined, step: string, next: string | null, carriesOn: boolean][] = [
+  [["Flow/fast"], "fast", "fast", false],
+  [undefined, "plan", "plan", false],
+  [["Flow/fast"], "fast", null, true],
+];
+for (const [labels, step, next, carriesOn] of BACK_IN) {
+  test(`${step} inside a step, run again after it ${next === null ? "failed" : "left that step and came right back in"}, ${carriesOn ? "carries its session on" : "gets a fresh session"}`, async (t) => {
+    const its = readFactory(nested(copyOfFactory(t), ROUND));
+    const claude = fakeClaude(t, [answered("s2", { status: "done", handoff: "Done.", next: "release" })]);
+    const before: Handoff = { step, text: "Did some.", next, needsHuman: false, session: "s1", answers: [] };
+    await runStep(its, its.steps[step]!, { ...newRun("Ship it", claude.folder), handoffs: [before], ...(labels === undefined ? {} : { labels }) });
+    assert.deepEqual(claude.calls()[0]!.args.filter((arg) => arg.startsWith("--resume")), carriesOn ? ["--resume=s1"] : []);
   });
 }
 

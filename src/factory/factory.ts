@@ -14,7 +14,7 @@ export interface Factory {
   name: string;
   /** Each repo the factory works on, as owner/name. */
   repos: string[];
-  /** The agent that carries its session on from step to step, but for a fresh one after a step that has the web. Every other agent gets a fresh one each time. */
+  /** The agent that carries its session on from step to step, but for a fresh one after a step that has the web. Every other agent gets a fresh one each time, but at a step that sharedWithin names an outer step for. */
   mainAgent: string;
   agents: Record<string, Agent>;
   /** The step a card starts at that has none of the labels in `labelled`. */
@@ -71,8 +71,17 @@ export interface Step {
   inputs: string;
   outputs: string;
   gates: Gate[];
+  /** The steps that it is inside, from the innermost out. One of the blueprint's own has none. */
+  within: Outer[];
   /** Where a card can go from here, in order. */
   next: Next[];
+}
+
+/** A step with steps inside it, as those know it. */
+interface Outer {
+  name: string;
+  /** The worker of the steps inside it, whose own steps right there share a session. */
+  worker: string;
 }
 
 /** What a step's agent may do, as its `x-may` says. */
@@ -113,6 +122,8 @@ export interface Next {
   labelled?: Labelled[];
   /** When the card goes this way. It always does when this isn't there. */
   when?: string;
+  /** The names of the steps around the one it is from that the card is through with when it goes this way, from the innermost out. It can go right back into the last of them. Not there when it leaves none. */
+  leaves?: string[];
 }
 
 export const END = "end";
@@ -243,7 +254,7 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
     if (Object.hasOwn(stage, "x-push")) problems.push(`${where}: x-push is gone: write x-may: edit on a step inside it in place of x-push: false, and take out x-push: true`);
     checkLabels(stage.start.to, `${where} start`);
   };
-  /** The step called `stageName`, which has none inside it. Where a card goes from it is settled once every step is read, so `next` is empty. */
+  /** The step called `stageName`, which has none inside it. Where a card goes from it, and what it is in, is settled once every step is read, so `next` and `within` are empty. */
   const readStep = (stageName: string, stage: OfsStage): Step => {
     const where = `${SPEC} ${stageName}`;
     const model = stage["x-model"] ?? agents[stage.worker]?.model ?? "";
@@ -294,6 +305,7 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
         problems.push(`${where}: the ${LABEL} of its gate ${gateName} must be the name of a label`);
         return read;
       }),
+      within: [],
       next: [],
     };
   };
@@ -309,6 +321,7 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
   // With no problem, each edge leads to a step beside it, and each start has one edge without a label, but for a start inside a routine's step, which readWork refuses.
   for (const step of Object.values(steps)) {
     const scope = scopeOf.get(step.name)!;
+    step.within = outersOf(scope);
     step.next = ways(scope, edges(scope.stages[step.name]!.to));
   }
   const { step: first, labelled = [] } = startOf(blueprint);
@@ -372,11 +385,21 @@ function ways(scope: Scope, next: Next[]): Next[] {
     if (step !== END) return [way(firstIn(scope, step), when)];
     if (scope.name === undefined) return [way({ step: END }, when)];
     const { name, around } = scope;
-    return ways(around!, edges(around!.stages[name]!.to)).map((outer) => way(outer, joined(when, outer.when)));
+    return ways(around!, edges(around!.stages[name]!.to)).map((outer) => ({ ...way(outer, joined(when, outer.when)), leaves: [name, ...(outer.leaves ?? [])] }));
   });
 }
 
-/** The way `to`, taken `when`. */
+/** The steps that the steps of `scope` are inside, from the innermost out. */
+function outersOf({ name, worker, around }: Scope): Outer[] {
+  return name === undefined ? [] : [{ name, worker }, ...outersOf(around!)];
+}
+
+/** The name of the step that `step` is right inside, when its agent is that one's worker, which carries its session on from step to step there. */
+export function sharedWithin({ agent, within: [outer] }: Step): string | undefined {
+  return outer?.worker === agent ? outer.name : undefined;
+}
+
+/** The way to where `to` leads, taken `when`. */
 function way({ step, labelled }: Next, when: string | undefined): Next {
   return { step, ...(labelled === undefined ? {} : { labelled }), ...(when === undefined ? {} : { when }) };
 }
@@ -402,8 +425,10 @@ export interface FactoryGraph {
 interface GraphStep {
   name: string;
   agent: string;
-  /** Whether its agent is the main one, which carries its session on. Otherwise it gets a fresh session. */
+  /** Whether its agent is the main one, which carries its session on. Otherwise it gets a fresh session, unless `sharedWithin` is there. */
   main: boolean;
+  /** The step around it within which its agent carries its session on, when it does. */
+  sharedWithin?: string;
   model: string;
   web: boolean;
   may: May;
@@ -419,17 +444,22 @@ export function graphOf(factory: Factory): FactoryGraph {
   const steps = Object.values(factory.steps);
   return {
     name: factory.name,
-    steps: steps.map(({ name, agent, model, web, may, card, services, gates }) => ({
-      name,
-      agent,
-      main: agent === factory.mainAgent,
-      model,
-      web,
-      may,
-      card,
-      services,
-      gates: gates.map(({ name: gate, prompt, outputs, when, label }) => ({ name: gate, prompt, outputs, ...(when === undefined ? {} : { when }), ...(label === undefined ? {} : { label }) })),
-    })),
+    steps: steps.map((step) => {
+      const { name, agent, model, web, may, card, services, gates } = step;
+      const shared = sharedWithin(step);
+      return {
+        name,
+        agent,
+        main: agent === factory.mainAgent,
+        ...(shared === undefined ? {} : { sharedWithin: shared }),
+        model,
+        web,
+        may,
+        card,
+        services,
+        gates: gates.map(({ name: gate, prompt, outputs, when, label }) => ({ name: gate, prompt, outputs, ...(when === undefined ? {} : { when }), ...(label === undefined ? {} : { label }) })),
+      };
+    }),
     starts: [...factory.labelled.map(({ step, labels }) => ({ step, label: allOf(labels) })), { step: factory.first }],
     edges: steps.flatMap(({ name, next }) =>
       next.flatMap(({ step, labelled = [], when }) => {
@@ -511,7 +541,7 @@ function readWork(folder: string, spec: OfsFactory, problems: string[]): Pick<Ro
   const stages = stagesIn(spec.blueprint);
   const outer = stages.filter(({ stage }) => Object.hasOwn(stage, "stages"));
   problems.push(...outer.map(({ name }) => `${SPEC} ${name}: it has steps inside it, and hive runs only one step, with none inside it, in a routine`));
-  // Before readFactory, whose problem with such a key's value would alone have its author mend a key that does nothing. That is still so for a routine that imports something, since `expanded` has readFactory read it before this does. The blueprint has passed only its schema here, so one that extends another has no start and no stages.
+  // Before readFactory, whose problem with such a key's value would alone have its author mend a key that does nothing. That is still so for a routine that imports something, or whose own folder has a skill, an automation that is on, or one of either that can't be read, since `expanded` refuses it with what readFactory finds, or with the skill or the automation, before this reads it. The blueprint has passed only its schema here, so one that extends another has no start and no stages.
   const { start }: Partial<NonNullable<OfsFactory["blueprint"]>> = spec.blueprint ?? {};
   for (const { name, stage } of stages) {
     for (const key of CARD_KEYS) if (Object.hasOwn(stage, key)) problems.push(`${SPEC} ${name}: it has ${key}, which does nothing in a routine`);

@@ -6,7 +6,7 @@
 import { HiveError } from "../error.ts";
 import { END, stepFor } from "../factory/factory.ts";
 import type { Factory, Gate, Next, Step } from "../factory/factory.ts";
-import type { Note, Run, Slice } from "./run-types.ts";
+import type { Handoff, Note, Run, Slice } from "./run-types.ts";
 import type { IssueName } from "../trackers/tracker.ts";
 
 /** How often one step may run, or the watch may send a card back, without getting anywhere, so that a card that keeps going round stops by itself. */
@@ -49,7 +49,7 @@ export function gatesOf({ gates }: Pick<Step, "gates">, { labels = [] }: Pick<Ru
 
 /** Where a card can go from `step` in `run`, in order: each way to a step whose own start has labels leads where those that its card had as it began have it go. */
 export function nextOf({ next }: Pick<Step, "next">, { labels = [] }: Pick<Run, "labels">): Next[] {
-  return next.map((way) => ({ step: stepFor(way, labels), ...(way.when === undefined ? {} : { when: way.when }) }));
+  return next.map(({ labelled = [], ...way }) => ({ ...way, step: stepFor({ step: way.step, labelled }, labels) }));
 }
 
 /** The step that the watch sends a card back to for what it saw on its pull request: the last that ran with the main agent and has `change`, so may push, or else the card's last step. */
@@ -61,6 +61,26 @@ export function sentBackTo(factory: Factory, { handoffs }: Pick<Run, "handoffs">
 /** OFS leaves open what a human can say at a gate. Here, approving goes on, and anything else is what to change. */
 export function approves(answer: string): boolean {
   return /^approved?[.!]?$/i.test(answer);
+}
+
+/**
+ * The last hand-offs of `run`, from when the card last came into the step
+ * `outer`, which has steps inside it. The card is through with that step once
+ * it went on from one inside to the end or by an edge that leaves it, also when
+ * that leads right back in. A step that runs again, as for an answer or a
+ * change asked for at its gate, went nowhere. Where an edge inside `outer` and
+ * one that leaves it lead to the same step, a hand-off doesn't say which it
+ * took, and it counts as the one inside.
+ */
+export function stayIn(factory: Factory, run: Pick<Run, "handoffs" | "labels">, outer: string): Handoff[] {
+  const { handoffs } = run;
+  const isOutside = ({ step }: Handoff) => !factory.steps[step]?.within.some(({ name }) => name === outer);
+  const left = ({ step, next, answers }: Handoff) => {
+    if (next === null || !answers.every(approves)) return false;
+    const taken = nextOf(factory.steps[step]!, run).filter((way) => way.step === next);
+    return next === END || (taken.length > 0 && taken.every(({ leaves = [] }) => leaves.includes(outer)));
+  };
+  return handoffs.slice(handoffs.findLastIndex((handoff) => isOutside(handoff) || left(handoff)) + 1);
 }
 
 /** Whether a step has run as often as it may since a human last answered or had the run go on, or the watch last sent the card back. The watch keeps its own count of that. */
