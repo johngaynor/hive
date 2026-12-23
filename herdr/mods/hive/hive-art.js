@@ -9,7 +9,8 @@
 //
 // What moves is shapes of their own, placed anew each time: what blinks on a cell, the
 // hive's door, the bubbles and the bees. A cell that rises or sinks is another shape at
-// each height, in whole pixels. moving.js says where each is, and how high.
+// each height, in whole pixels, and a cloud another at each size and drift. moving.js
+// says where each is, and how high.
 
 /** The colours of a cell in each state: its top, the edge of that, and its walls. */
 const STATES = {
@@ -36,15 +37,18 @@ const DOWN = 9.6;
 /** A bee, a letter for each pixel, and the colour of each. It faces right. */
 const BEE = ["..ww...", ".www...", "ykyky..", "kykykyd", ".kyky.."];
 const BEE_COLORS = { w: "#f4efe2", y: "#ffb52e", k: "#1c1206", d: "#fff3d0" };
-/** How high the core of a comb is once it is up, a cell with a card, and one with none. */
+/** How high the core of a comb is once it is up, a cell with a card, and one with none, and those of one on a cloud, where a run of the tests is what a card is on the floor. */
 export const HIGH = { core: 21, card: 18, empty: 6 };
+export const CLOUD_HIGH = { core: 12, card: 11, empty: 5 };
 /** How far over the top of its cell a bubble is. */
 const OVER = 5;
 /** The dark that the floor is on. */
 export const DARK = "#0f0e0d";
 
-/** The room that a cell, the hive and a bubble take round the point that they stand on or, for a bubble, point at. What blinks has it round the middle of its cell's top, and a bee, with the honey under it, round its own middle. */
+/** The room that a cell, a comb on a cloud, the cloud, the hive and a bubble take round the point that they stand on or, for a bubble, point at. What blinks has it round the middle of its cell's top, and a bee, with the honey under it, round its own middle. */
 export const CELL_BOX = { left: -11, top: -28, width: 22, height: 35 };
+export const COMB_BOX = { left: -24, top: -25, width: 48, height: 37 };
+export const CLOUD_BOX = { left: -40, top: -14, width: 80, height: 28 };
 export const HIVE_BOX = { left: -60, top: -77, width: 108, height: 110 };
 export const BUBBLE_BOX = { left: -5, top: -11, width: 11, height: 11 };
 export const BLINK_BOX = { left: -5, top: -3, width: 10, height: 7 };
@@ -103,11 +107,12 @@ function hex(x, y, s, color) {
   return poly([[x, y - 6.5 * s], [x + 11 * s, y - 3.2 * s], [x + 11 * s, y + 3.2 * s], [x, y + 6.5 * s], [x - 11 * s, y + 3.2 * s], [x - 11 * s, y - 3.2 * s]], color);
 }
 
-/** The two walls that show of a cell that is `h` high and stands on `x` and `y`. */
-function walls(x, y, h, left, right) {
+/** The two walls that show of a cell that is `h` high, whose top is `s` of its own size, and that stands on `x` and `y`. */
+function walls(x, y, h, left, right, s = 1) {
+  const [wide, side, front] = [11 * s, 3.2 * s, 6.5 * s];
   return [
-    poly([[x - 11, y + 3.2 - h], [x, y + 6.5 - h], [x, y + 6.5], [x - 11, y + 3.2]], left),
-    poly([[x, y + 6.5 - h], [x + 11, y + 3.2 - h], [x + 11, y + 3.2], [x, y + 6.5]], right),
+    poly([[x - wide, y + side - h], [x, y + front - h], [x, y + front], [x - wide, y + side]], left),
+    poly([[x, y + front - h], [x + wide, y + side - h], [x + wide, y + side], [x, y + front]], right),
   ];
 }
 
@@ -128,13 +133,15 @@ const MARKS = {
   nopr: (x, y) => [hex(x, y, 0.45, "#1d150c")],
 };
 
-/** What blinks on the top of a cell: the middle of a working one, that of a stuck one, bright or dim, and the light of a core, on or off. */
+/** What blinks on the top of a cell: the middle of a working one, that of a stuck one, bright or dim, and the light of a core, on or off, also that of a small one on a cloud. */
 const BLINKS = {
   pulse: () => hex(0, 0.5, 0.42, "#ffd166"),
   bright: () => hex(0, 0.5, 0.42, "#ff8a7a"),
   dim: () => hex(0, 0.5, 0.42, "#96241f"),
   on: () => rect(-5, 2.5, 2, 1, "#3ae02c"),
   off: () => rect(-5, 2.5, 2, 1, "#1c5a18"),
+  "small on": () => rect(-2, 1.5, 1, 1, "#3ae02c"),
+  "small off": () => rect(-2, 1.5, 1, 1, "#1c5a18"),
 };
 /** What blinks, by its name, on a cell whose top has its middle on the pixel 0, 0. */
 export const blinkShapes = (name) => [BLINKS[name]()];
@@ -149,9 +156,17 @@ export function hiveAt({ width, cy }) {
   return { x: Math.round(width / 2), y: cy + 2, depth: cy + 4 };
 }
 
-/** What a comb that stands on `x` and `y` is made of, from back to front: for each place of AROUND, the cell there, by its state in `cells`, `empty` or `core`, and the pixel that it stands on. The design has cells between two rows of pixels too. Here each is on a whole one, so that all cells in one state are the same shapes. */
-export function cellsOf(cells, x, y) {
-  return AROUND.map(([across, down], i) => ({ kind: i === CORE ? "core" : cells[i] ?? "empty", x: x + across * ACROSS, y: Math.floor(y + down * DOWN) }));
+/** Where the clouds of the rented machines are in the picture of `layout`, in the order that they fill: the outer column first, in each the rows in the middle first, and the left before the right. */
+export function slotsOf({ width, cols, rows, y, dy, stag }) {
+  const cx = Math.round(width / 2);
+  const middle = (rows - 1) / 2;
+  const order = Array.from({ length: rows }, (_, row) => row).sort((a, b) => Math.abs(a - middle) - Math.abs(b - middle));
+  return cols.flatMap((col, i) => order.flatMap((row) => [-1, 1].map((side) => [cx + side * col, y + row * dy + (i % 2 ? stag : 0)])));
+}
+
+/** What a comb that stands on `x` and `y`, `s` of its own size, is made of, from back to front: for each place of AROUND, the cell there, by its state in `cells`, `empty` or `core`, and the pixel that it stands on. The design has cells between two pixels too. Here each is on a whole one, so that all cells in one state are the same shapes. */
+export function cellsOf(cells, x, y, s = 1) {
+  return AROUND.map(([across, down], i) => ({ kind: i === CORE ? "core" : cells[i] ?? "empty", x: Math.round(x + across * ACROSS * s), y: Math.floor(y + down * DOWN * s) }));
 }
 
 /** Where the bubble over a cell that is `h` high, and stands on `x` and `y`, points at. */
@@ -159,16 +174,41 @@ export function bubbleAt(x, y, h) {
   return [x, y - h - OVER];
 }
 
-/** A cell of this kind, as cellsOf has it, which is `h` high, in whole pixels, and stands on the pixel 0, 0. It is in the middle of that pixel's row, where its corners are the sharpest. */
-export function cellShapes(kind, h) {
+/** A cell of this kind, as cellsOf has it, which is `h` high, in whole pixels, and stands on the pixel 0, 0. It is in the middle of that pixel's row, where its corners are the sharpest. One on a cloud is `s` of its own size, and plainer. */
+export function cellShapes(kind, h, s = 1) {
   const y = 0.5;
   const top = y - h;
-  if (kind === "core") return [...walls(0, y, h, "#5c5b60", "#3b3a3f"), hex(0, top, 1, "#b5b4b9"), hex(0, top, 0.8, "#828185"), hex(0, top, 0.3, "#66656a")];
+  if (kind === "core") return [...walls(0, y, h, "#5c5b60", "#3b3a3f", s), hex(0, top, s, "#b5b4b9"), hex(0, top, 0.8 * s, "#828185"), ...(s === 1 ? [hex(0, top, 0.3, "#66656a")] : [])];
   const { top: color, edge, left, right } = STATES[kind];
+  if (s !== 1) return [...walls(0, y, h, left, right, s), hex(0, top, s, edge), hex(0, top, 0.78 * s, color)];
   return [
     ...walls(0, y, h, left, right), ...grooves(0, y, h, left, right),
     hex(0, top, 1, edge), hex(0, top, kind === "empty" ? 0.78 : 0.8, color), ...(MARKS[kind]?.(0, top) ?? []),
   ];
+}
+
+/** These shapes, `x` to the right and `y` down from where they are. */
+const shifted = (shapes, x, y) => shapes.map(({ color, top, spans }) => ({ color, top: top + y, spans: spans.map(([from, to]) => [from + x, to + x]) }));
+
+/** A whole comb that stands on 0, 0, `s` of its own size: its `cells`, as cellsOf gives them for there, each with how `high` it is. */
+export const combShapes = (cells, s) => cells.flatMap(({ kind, x, y, high }) => shifted(cellShapes(kind, high, s), x, y));
+
+/** The puffs of a cloud, behind its comb and in front of it, from back to front: how far each is across and down from where the comb stands, its radius, its colour, and which way it drifts. */
+const PUFFS = {
+  behind: [[-33, -6, 9, "#4b5061", 1], [34, -7, 10, "#4b5061", -1], [-34, -8, 6, "#8a92a8", 1], [34, -10, 7, "#8a92a8", -1], [0, 2, 18, "#4b5061", 0]],
+  before: [
+    [-16, 9, 8, "#2c2f3a", 0], [16, 9, 8, "#2c2f3a", 0], [0, 11, 8, "#2c2f3a", 0],
+    [-24, 5, 8, "#5b6174", 1], [-5, 8, 7, "#5b6174", 0], [13, 7, 8, "#5b6174", 0], [30, 4, 7, "#5b6174", -1],
+    [-25, 3, 5, "#a3abc0", 1], [-5, 6, 4, "#8a92a8", 0], [13, 5, 5, "#a3abc0", 0], [31, 2, 4, "#8a92a8", -1],
+  ],
+};
+
+/** How much of the size in PUFFS a cloud is drawn at in a layout with the scale `s`, when it is up to the share `size` of its full size. */
+export const cloudScale = (size, s) => s * (0.55 + 0.45 * size);
+
+/** The half of a cloud `behind` its comb or `before` it, which stands on 0, 0, is drawn at `scale`, and whose outer puffs are `drift` pixels from their places. */
+export function cloudShapes(half, scale, drift) {
+  return PUFFS[half].map(([x, y, r, color, way]) => puff(Math.round(x * scale) + way * drift, Math.round(y * scale), Math.max(2, Math.round(r * scale)), color));
 }
 
 /** A bee with its middle on 0, 0, which faces left with `flip`, and has a drop of honey under it with `honey`. */
@@ -235,9 +275,9 @@ export function hash(a, b) {
 
 /** What never moves in the picture of `layout`: the cloud banks behind the places of the rented machines, and the floor, brighter round the hive. Some of it is outside the picture. */
 export function backgroundShapes(layout) {
-  const { width, height, cy, rx, ry, s, cols, rows, y: first, dy, stag } = layout;
+  const { width, height, cy, rx, ry, s } = layout;
   const cx = Math.round(width / 2);
-  const banks = cols.flatMap((col, i) => Array.from({ length: rows }, (_, row) => [-1, 1].map((side) => [cx + side * col, first + row * dy + (i % 2 ? stag : 0)])).flat());
+  const banks = slotsOf(layout);
   const floor = [];
   for (let r = -18; r <= 18; r++) for (let q = -11; q <= 11; q++) {
     const [x, y] = floorAt(layout, [q, r]);

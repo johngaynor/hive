@@ -59,6 +59,9 @@
 0.1 test/herdr/find.test.ts
 0.2 test/herdr/fleet-tile.test.ts
 0.1 test/herdr/fleet.test.ts
+0.1 test/herdr/flow-figures.test.ts
+0.7 test/herdr/flow-log.test.ts
+0.1 test/herdr/flow-tile.test.ts
 0.3 test/herdr/flow.test.ts
 1.2 test/herdr/give-back.test.ts
 0.2 test/herdr/graph.test.ts
