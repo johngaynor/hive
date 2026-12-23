@@ -16,7 +16,7 @@ import { samples as dashboardSamples } from "./dashboard.js";
 import { samples as factoriesSamples } from "./factories.js";
 import { samples as fleetTileSamples } from "./fleet-tile.js";
 import { samples as flowTileSamples } from "./flow-tile.js";
-import { movingSamples as sceneMovingSamples, samples as sceneSamples } from "./hive-scene.js";
+import { cloudSamples as sceneCloudSamples, moreCloudSamples as sceneMoreCloudSamples, movingCloudSamples as sceneMovingCloudSamples, movingSamples as sceneMovingSamples, samples as sceneSamples } from "./hive-scene.js";
 import { samples as limitsSamples } from "./limits.js";
 import { samples as macTileSamples } from "./mac-tile.js";
 import { samples as needsSamples } from "./needs.js";
@@ -51,6 +51,9 @@ export const GROUPS = {
   pixel: () => pixelSamples(),
   "hive-scene": () => sceneSamples(),
   "hive-scene-moving": () => sceneMovingSamples(),
+  "hive-scene-clouds": () => sceneCloudSamples(),
+  "hive-scene-clouds-more": () => sceneMoreCloudSamples(),
+  "hive-scene-clouds-moving": () => sceneMovingCloudSamples(),
   dashboard: dashboardSamples,
   space: (t, { spaceView }) => spaceView.samples(t),
   "space-repos": (t, { spaceView }) => spaceView.repoSamples(t),
