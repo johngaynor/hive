@@ -17,6 +17,7 @@ import { dispatchHere, ownHome, until } from "../dispatching.ts";
 import type { Here } from "../dispatching.ts";
 import { cloudAws } from "../fake-aws.ts";
 import type { Cloud } from "../fake-aws.ts";
+import { fakeRandom } from "../fake-random.ts";
 import { MINUTE, switchOff } from "./dispatcher-shared.ts";
 
 export const SECOND = 1000;
@@ -70,8 +71,9 @@ export interface Scene {
   again: () => Promise<void>;
 }
 
-/** Starts the dispatcher at the level, or with none set for null. Its own worker is switched off, so that each run waits for one that the test has. */
+/** Starts the dispatcher at the level, or with none set for null. Its own worker is switched off, so that each run waits for one that the test has. The machines that it launches are named as `drawn` has it. */
 export async function sceneOf(t: TestContext, level: string | null): Promise<Scene> {
+  fakeRandom(t);
   const home = ownHome(t, "exit 0");
   mkdirSync(path.join(home, ".hive/dispatcher"), { recursive: true });
   switchOff(home);
@@ -174,7 +176,10 @@ export async function busyMini({ works, handsIn }: Scene): Promise<Working> {
   return mini;
 }
 
+/** The names of so many machines that the test itself adds. */
 export const names = (count: number) => Array.from({ length: count }, (_, i) => `rent-${i + 1}`);
+/** The names of the first machines that the dispatcher launches, as fakeRandom has them drawn, without the first `after` of them. */
+export const drawn = (count: number, after = 0) => Array.from({ length: count }, (_, i) => `rent-${10_001 + after + i}`);
 export const sorted = (all: string[]) => [...all].sort();
 export const allEnded = (runs: HandedIn[]) => until("every run has ended", () => runs.every(({ hasEnded }) => hasEnded()));
 /** How the dispatcher says that the worker of that name stands, or undefined when it doesn't list it. */
