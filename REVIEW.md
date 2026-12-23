@@ -11,4 +11,5 @@ The kinds of fault that recur in hive. The review step reads this file from the 
 - Text that a change adds to the README or a doc in `docs/`, a `CLAUDE.md`, a prompt or a comment says only what the code does, and names for the agents to run only commands that their guard allows. From #352, #412 and #433.
 - A test waits for the very state that it then acts on or checks, not for an earlier sign of it such as a printed line, a logged line or a saved file. From #490, #554, #562 and #574.
 - A test that expects an answer leaves room for a machine that stalls for a few seconds: only a case about the limit itself has a short one, and a big table doesn't start all its processes at once. From #595, #596, #672 and #674.
+- A test fails when the behaviour that its name gives is broken: its data tells right from wrong, such as figures that differ and aren't 0, and it checks the result itself. From #655, #673, #675, #678 and #680.
 - A message that hive prints or shows stays true after the change, also one that was there before it: in every state that leads to it, and with the real cause. From #655, #663, #670 and #680.
