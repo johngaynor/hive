@@ -55,7 +55,10 @@ async function services(seen: object, more: object = {}) {
       assert.equal(texts.length, 2);
       return [texts[1]!.text, "click" in button(drawn)];
     },
-    tip: (drawn = button(draw())) => ("tip" in drawn ? drawn.tip : undefined),
+    tip: () => {
+      const drawn = button(draw());
+      return "tip" in drawn ? drawn.tip : undefined;
+    },
     /** A click on the button as it was `drawn`. */
     click: (drawn = draw()) => {
       const cx = context();

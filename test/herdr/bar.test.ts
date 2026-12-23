@@ -175,7 +175,7 @@ const readsAsked = () => asked(null);
 const latencyAsked = () => asked("--latency");
 const testsAsked = () => asked("--test");
 
-/** The bar, on at `size` with what else is `kept`, made with the Wi-Fi's reads answered in turn with `answers`, a tick after each, and then the latency's with `latencies`. Machines and Usage are switched off unless `kept` says else, so that the bar reads no machines and no limits. It gives the bar's section, its `cx`, and what it draws. */
+/** The bar, on at `size` with what else is `kept`, made with the Wi-Fi's reads answered in turn with `answers`, a tick after each, and then the latency's with `latencies`. Machines and Usage are switched off unless `kept` says else, so that the bar reads no machines and no limits. It gives the bar's `cx`, and what it draws. */
 async function wifiBar(size: "thin" | "regular", answers: object[] = [WIFI], kept: object = {}, latencies: object[] = []) {
   newWorld({ kept: { "hive-bar": true, "hive-bar-size": size, "hive-bar-off": ["machines", "usage"], ...kept } });
   fakeHerdr();
@@ -200,7 +200,7 @@ async function wifiBar(size: "thin" | "regular", answers: object[] = [WIFI], kep
     world.reads[testsAsked().at(-1)!](answer);
     await new Promise(setImmediate);
   };
-  return { section, cx, draw, said, click: () => draw().ids.get("bar-wifi").click?.({}, context()), answer };
+  return { cx, draw, said, click: () => draw().ids.get("bar-wifi").click?.({}, context()), answer };
 }
 
 test("in the bar, Wi-Fi comes after Services, with a thin line before it, which goes when Services is switched off", async () => {

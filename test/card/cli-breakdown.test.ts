@@ -94,7 +94,8 @@ Left from before the card was sent back, and still open. Close each one, or it l
 
 test("the watch prints the sub-issues that it broke a card down into, which of them it started, and what the others wait for", async (t) => {
   const { gh, checkout, folder, orders, csv, filters, link, made, noPull } = leftSliced(t);
-  gh.answers = [noPull, ghIssue(orders), made(csv), made(filters), "{}", ghIssue({ ...csv, parent: orders }), noPull];
+  const first = ghIssue({ ...csv, parent: orders }); // It is read as a card, and then for who wrote it.
+  gh.answers = [noPull, ghIssue(orders), made(csv), made(filters), "{}", first, first, noPull];
   const watching = spawn(process.execPath, [CLI, "watch"], { cwd: checkout, stdio: ["ignore", "pipe", "inherit"] });
   t.after(() => watching.kill("SIGKILL")); // A watch that is left running would keep the tests from ending.
   let printed = "";
