@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { graphOf } from "../../herdr/mods/hive/graph.js";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "../fake-herdr.ts";
 
 const TEAMS = { "hive-teams": { s1: "LAB", s2: "OPS" } };
@@ -13,7 +14,8 @@ const NO_CONNECTION ={ code: 1, stdout: "", stderr: "Error: Couldn't reach Linea
 /** The section of Dependencies and Issues as it is when Herdr starts, with what a person and the clock do to it. */
 async function panel() {
   fakeHerdr();
-  (globalThis as any).window = { paint_path: (path: object, color: string) => ({ size_full: () => ({ kids: [], painted: color, path }) }) }; // Herdr's own, for the lines of Dependencies.
+  // Herdr's own, for the lines of Dependencies. What it gives is as big as what it is in, `whole`, only once it was asked to be.
+  (globalThis as any).window = { paint_path: (path: object, color: string) => ({ kids: [], painted: color, path, whole: false, size_full() { return { ...this, whole: true }; } }) };
   await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it, since it and dashboard.js import each other.
   const { IssuesSection } = await import("../../herdr/mods/hive/issues-section.js");
   const start = context();
@@ -250,8 +252,14 @@ test("the Dependencies tab, before Issues, places what the one read found as car
 
 /** The two paths of a relation's element, its line and its chevron, each solid, 1.5 thick and painted over the whole of it: the colours they have, each once, and the points of each, in the graph's own pixels. */
 function relation(link: any): { colors: string[]; line: number[][]; chevron: number[][] } {
-  const [line, chevron, ...more] = link.kids.map(({ atLeft, atTop, kids: [{ painted, path }] }: any) => {
-    assert.deepEqual([atLeft, atTop, path.thick, "dashes" in path], [0, 0, 1.5, false], link.elementId);
+  const [line, chevron, ...more] = link.kids.map((box: any) => {
+    const { atLeft, atTop, kids: [{ painted, path, whole }] } = box;
+    // The box's own are looked for by name, since any name that isn't there reads as a method of the kit's.
+    assert.deepEqual(
+      { atLeft, atTop, apart: "apartFromFlow" in box, whole: "whole" in box, pathWhole: whole, thick: path.thick, dashed: "dashes" in path },
+      { atLeft: 0, atTop: 0, apart: true, whole: true, pathWhole: true, thick: 1.5, dashed: false },
+      `${link.elementId} is painted over the whole of its element, solid and 1.5 thick`,
+    );
     const part = (at: string) => {
       assert.match(at, /^[\d.]+%$/, "a place is a share of the element");
       return Number(at.slice(0, -1)) / 100;
@@ -267,7 +275,8 @@ test("the Dependencies tab joins each blocker to what it blocks with a line in t
   const { pick, answer, draw, search } = await panel();
   // LAB-5 waits for LAB-4 and for another space's LAB-3, and LAB-4 for LAB-2.
   pick("Dependencies");
-  await answer(LISTS(LABELLED(ISSUE("LAB-5", "LAB-4", "LAB-3"), "Space/api"), LABELLED(ISSUE("LAB-4", "LAB-2"), "Space/api"), LABELLED(ISSUE("LAB-3"), "Space/web"), LABELLED(ISSUE("LAB-2"), "Space/api")));
+  const issues = [LABELLED(ISSUE("LAB-5", "LAB-4", "LAB-3"), "Space/api"), LABELLED(ISSUE("LAB-4", "LAB-2"), "Space/api"), LABELLED(ISSUE("LAB-3"), "Space/web"), LABELLED(ISSUE("LAB-2"), "Space/api")];
+  await answer(LISTS(...issues));
   /** The ids of the graph's own elements, in the order they are drawn, and each element by its id. */
   const drawn = () => {
     const { ids } = draw();
@@ -276,19 +285,19 @@ test("the Dependencies tab joins each blocker to what it blocks with a line in t
   const { order, ids } = drawn();
   const links = ["link-LAB-4-LAB-5", "link-LAB-3-LAB-5", "link-LAB-2-LAB-4"];
   assert.deepEqual(order.filter((id) => id.startsWith("link-")), links);
-  for (const id of links) {
+  // Where graph.js puts them, which graph.test.ts checks.
+  const graph = graphOf(issues, issues, "Space/api", 600) as unknown as { width: number; height: number; links: { from: string; to: string; points: number[][]; chevron: number[][] }[] };
+  assert.deepEqual(graph.links.map(({ from, to, points }) => [`link-${from}-${to}`, points.length]), [[links[0], 2], [links[1], 26], [links[2], 13]], "one is straight, one has a curve on each side of a column that it skips, and one is a curve");
+  for (const { from, to, points, chevron } of graph.links) {
+    const id = `link-${from}-${to}`;
     const link = ids.get(id);
-    const graph = ids.get("deps").kids[0];
-    assert.deepEqual([link.atLeft, link.atTop, link.wide, link.high], [0, 0, graph.wide, graph.high], `${id} is as big as the graph`);
-    const { colors, line, chevron } = relation(link);
-    assert.deepEqual(colors, ["dim"], `${id} is drawn in the dim colour`);
-    const [, blocker, blocked] = /^link-(LAB-\d)-(LAB-\d)$/.exec(id)!;
-    const edge = ids.get(`dep-${blocked}`).atLeft;
-    const y = line.at(-1)![1]!;
-    const near = (points: number[][], expected: number[][]) => points.flat().forEach((at, i) => assert.ok(Math.abs(at - expected.flat()[i]!) < 1e-6, `${id}: ${points} is not ${expected}`));
-    near([line[0]!, line.at(-1)!], [[ids.get(`dep-${blocker}`).atLeft + 112, line[0]![1]!], [edge - 5, y]]);
-    assert.equal(chevron.length, 3);
-    near(chevron, [[edge - 6, y - 4], [edge, y], [edge - 6, y + 4]]);
+    assert.deepEqual(["apartFromFlow" in link, link.atLeft, link.atTop, link.wide, link.high], [true, 0, 0, graph.width, graph.height], `${id} is as big as the graph, and moves no card`);
+    const painted = relation(link);
+    assert.deepEqual(painted.colors, ["dim"], `${id} is drawn in the dim colour`);
+    /** To a millionth of a pixel, since the shares of the element that are painted are rounded. */
+    const places = (some: number[][]) => some.map((point) => point.map((at) => at.toFixed(6)));
+    assert.deepEqual(places(painted.line), places(points), `${id} goes through each point of its line`);
+    assert.deepEqual(places(painted.chevron), places(chevron), `${id} ends in its chevron`);
   }
   assert.ok(order.indexOf(links.at(-1)!) < order.findIndex((id) => id.startsWith("dep-")), "the lines are behind the cards");
 
