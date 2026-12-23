@@ -11,8 +11,10 @@
 //
 // This also sends the answers and resumes that the dialogs took, as sending.js says,
 // since a dialog can be closed by then. Why one wasn't sent is over the rows, until
-// you clear it or try again. A tile made anew, as when Herdr restarts or you come
-// from Vibe, looks at what became of the answers and resumes still under way then.
+// you clear it or try again, but only while the cards of the place that it was sent
+// from show, and not in another space that you go to. A tile made anew, as when
+// Herdr restarts or you come from Vibe, looks at what became of the answers and
+// resumes still under way then.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";

@@ -19,7 +19,7 @@
 // it. So underWay in seen.js has all that hive hasn't been seen to take, and a new
 // tile Needs you looks at those, whichever view sent them. The Agents section of
 // Vibe lets go of them instead.
-import { appHome, exec, spaces } from "herdr";
+import { appHome, exec } from "herdr";
 import { mayResume, maySend, mayTell, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken } from "./answers.js";
 import { seen, sent, tellSent, tellUnderWay, tellUnsent, underWay, unsent } from "./seen.js";
 import { openAnswer } from "./tabs.js";
@@ -52,14 +52,15 @@ export function takeOn(card, text, failures) {
   return mark(card, text === null ? "resume" : "answer", text, failures);
 }
 
-/** Marks `text`, null for a resume, as sent by the key of the card's part `of`, and gives it with that, and the place and the Herdr space that it was sent from. The tab opens in that space, whichever you are in by then. */
+/** Marks `text`, null for a resume, as sent by the key of the card's part `of`, and gives it with that, and the place and the Herdr space that the card was read in. The tab opens in that space, whichever you are in by then. You can be in another already at the click, since the cards of the one before show until main.js has read those of the new one. */
 function mark(card, of, text, failures) {
   const { key } = card[of];
+  const { space } = seen();
   const place = placeOf(seen());
   tellSent({ ...sent(), [key]: text });
   tellUnderWay({ ...underWay(), [key]: { card, of, text, place } });
   failures.delete(key);
-  return { card, of, text, place, space: spaces().find((space) => space.active)?.id };
+  return { card, of, text, place, space };
 }
 
 /** `all` without these keys. */

@@ -24,6 +24,7 @@ import { samples as runsTileSamples } from "./runs-tile.js";
 import { samples as servicesSamples } from "./services.js";
 import { samples as servicesTabSamples } from "./services-tab.js";
 import { samples as servicesTileSamples } from "./services-tile.js";
+import { samples as spaceMenuSamples } from "./space-menu.js";
 import { samples as stuckSamples } from "./stuck-dialog.js";
 import { samples as testsSamples } from "./tests.js";
 import { samples as viewsSamples } from "./views.js";
@@ -62,6 +63,7 @@ export const GROUPS = {
   balance: balanceSamples,
   "mac-tile": macTileSamples,
   views: viewsSamples,
+  "space-menu": spaceMenuSamples,
   bar: barSamples,
   settings: (t, { settings }) => settings.samples(t),
 };

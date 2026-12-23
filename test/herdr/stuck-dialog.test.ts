@@ -23,8 +23,8 @@ const again = () => stuck({ text: "build failed: No disk.", resume: resumes("r2"
 /** The same card once it runs. */
 const working = () => stuck({ status: "Working", text: "build", resume: null, answer: null });
 
-/** What the panel last read, in the repo at `repo`. */
-const reads = (cards: object[], repo = "/code/api") => (world.kept["hive-seen"] = { repo, cards, watch: null });
+/** What the panel last read, in the repo at `repo`, for the Herdr space s1. */
+const reads = (cards: object[], repo = "/code/api") => (world.kept["hive-seen"] = { repo, cards, watch: null, space: "s1" });
 
 /** V3 with these cards, whose tile Needs you is drawn, and the dialog of the card in /code/sort over it. */
 async function v3(cards: object[]) {
