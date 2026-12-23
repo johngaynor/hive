@@ -207,8 +207,8 @@ function pressComputer(cx, at, { button, can }, start, stop) {
   cx.timer.after(button === "Start" ? STARTS_MS : STOPS_MS, (cx) => cx.notify());
 }
 
-/** What the watches and the dispatcher did, the newest first, each line with the icon of its service and whether that runs. Either has none before the first look, when it can't be read, and from an older cards.ts. In the folder of a space with several repos, `space` has the lines of all their watches, each with its `repo`, whose own watch counts, and one that can't be read counts as none. */
-function didOf({ watch, watches, did: space, dispatcher }) {
+/** What the watches and the dispatcher did, the newest first, each line with the icon of its service and whether that runs, for the Services tile of hive-v3 too. Either has none before the first look, when it can't be read, and from an older cards.ts. In the folder of a space with several repos, `space` has the lines of all their watches, each with its `repo`, whose own watch counts, and one that can't be read counts as none. */
+export function didOf({ watch, watches, did: space, dispatcher }) {
   const of = (service, icon) => (service?.did ?? []).map((line) => ({ ...line, icon, runs: service.running !== null }));
   const watched = (watches ?? []).filter(({ running }) => running === true).map(({ name }) => name);
   const eye = space ? space.map((line) => ({ ...line, icon: "eye", runs: watched.includes(line.repo) })) : of(watch, "eye");

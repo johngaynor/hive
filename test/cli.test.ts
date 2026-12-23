@@ -9,6 +9,8 @@ import { pathToFileURL } from "node:url";
 import { parse } from "yaml";
 import { fileOf, git } from "../src/git/git.ts";
 import { fromOfCase } from "../src/card/card.ts";
+import type { Event } from "../src/card/events.ts";
+import type { Entry } from "../src/card/log.ts";
 import { readRun, saveRun } from "../src/card/run-file.ts";
 import { readFactory } from "../src/factory/factory.ts";
 import { readImports } from "../src/factory/imports.ts";
@@ -16,6 +18,7 @@ import { worktreesOf } from "../src/git/worktree.ts";
 import { DEFAULT, DOCS, KEY, answered, clonedRepo, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, ghIssue, inSpace, linearIssue, linkSecondRepo, modeOf, setEnv, standInForLinear, swap } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import { sharedDefault, strict } from "./factory/imports-shared.ts";
+import { nested } from "./factory/nested-shared.ts";
 import { unfetchShipped } from "./factory/shipped-shared.ts";
 import "./leftovers.ts";
 
@@ -181,6 +184,56 @@ test("a card goes through hive's factory docs to its end, sent back once on the 
   const resumed = claude.calls().map(({ args }) => args.filter((arg) => arg.startsWith("--resume")));
   const writer = ["--resume=writer"];
   assert.deepEqual(resumed, [[], writer, [], writer, [], writer, writer]);
+});
+
+test("show lists the steps inside a step by their own names, in their order, with their own keys, and not the step that they are in", (t) => {
+  const folder = nested(copyOfFactory(t));
+  const { status, stdout, stderr } = hive(folder, "show", folder);
+  assert.equal(status, 0, stderr);
+  assert.deepEqual(stdout.split("\n"), [
+    "Nested, for any repo",
+    "Starts at triage",
+    "",
+    "triage (lead, the main agent)",
+    "  runs on opus",
+    "  then build",
+    "",
+    "build (lead, the main agent)",
+    "  runs on sonnet",
+    "  may change files, but not commit, push or open a pull request",
+    "  then check",
+    "",
+    "check (checker, a fresh session)",
+    "  runs on opus",
+    "  may only read",
+    "  then release: It holds.",
+    "  then build: It doesn't hold.",
+    "",
+    "release (lead, the main agent)",
+    "  runs on opus",
+    "  then end",
+    "",
+  ]);
+});
+
+test("a card goes through the steps inside a step and then the one after it, and the log and the events file have each by its own name", (t) => {
+  const done = (session: string, next?: string) => answered(session, { status: "done", handoff: `From ${session}.`, ...(next === undefined ? {} : { next }) });
+  const claude = fakeClaude(t, [done("lead"), done("lead"), answered("checker", { status: "needs-human", handoff: "Is it enough?" }), done("checker", "release"), done("lead")]);
+  const { checkout } = clonedRepo(t);
+  const folder = path.join(`${checkout}-worktrees`, "ship-it");
+
+  const { status, stderr } = hive(checkout, "run", nested(copyOfFactory(t)), "Ship it");
+  assert.equal(status, 0, stderr);
+  const events = readFileSync(path.join(process.env.HOME!, ".hive/events.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Event);
+  assert.deepEqual(events.filter(({ worktree }) => worktree === folder).map(({ event, summary }) => [event, summary]), [["started", "Started, at triage"], ["needs-human", "check asks you: Is it enough?"]]);
+  const answer = hive(folder, "answer", "yes");
+  assert.equal(answer.status, 0, answer.stderr);
+
+  assert.deepEqual(readRun(folder)!.handoffs.map(({ step, next }) => [step, next]), [["triage", "build"], ["build", "check"], ["check", null], ["check", "release"], ["release", "end"]]);
+  const resumed = claude.calls().map(({ args }) => args.filter((arg) => arg.startsWith("--resume")));
+  assert.deepEqual([resumed[1], resumed[2], resumed.at(-1)], [["--resume=lead"], [], ["--resume=lead"]], "the main agent carries its session on inside the step and after it");
+  const log = readFileSync(path.join(checkout, ".git/hive-log.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Entry);
+  assert.deepEqual(log.filter(({ event }) => event !== "started").map(({ step, event }) => [step, event]), [["triage", "done"], ["build", "done"], ["check", "needs-human"], ["check", "done"], ["release", "done"]]);
 });
 
 test("a card runs in a worktree of its own, and starting it twice is refused", (t) => {

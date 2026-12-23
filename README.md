@@ -5,7 +5,7 @@ A software factory, built from scratch and kept as simple as it can be.
 It has two parts:
 
 - **The spec** says what the steps are, in plain [Open Factory Spec](https://github.com/warpdotdev/open-factory-spec).
-  Each one is a folder in `factories/`.
+  Each one is a folder in `factories/`. A step can have [steps inside it](docs/the-factory-spec.md#steps-inside-a-step).
 - **The engine** reads a spec, runs cards through it, and watches their pull requests.
   It knows nothing about any one spec, so it runs others too, such as [the docs factory](docs/the-docs-factory.md#the-docs-factory).
 
@@ -25,7 +25,7 @@ Or print its steps, the ways a card comes in and the edges between them as a Mer
 hive show factories/default --mermaid
 ```
 
-It prints a `flowchart LR`, one edge to a line, from `start((start))` to `done((end))`, with each edge's `when` as its label. Paste it into a ```` ```mermaid ```` block in a README, a pull request or an issue, wherever Markdown draws Mermaid, and the factory's flow is drawn there, with no drawing to keep by hand.
+It prints a `flowchart LR`, one edge to a line, from `start((start))` to `done((end))`, with each edge's `when` as its label. Paste it into a ```` ```mermaid ```` block in a README, a pull request or an issue, wherever Markdown draws Mermaid, and the factory's flow is drawn there.
 
 Put your repo in [a space](docs/spaces.md#spaces), which names the factory that its cards go through. Then run a card, from any checkout of the repo, or from [its space's folder](docs/spaces.md#spaces):
 
@@ -223,7 +223,7 @@ Each subject has a doc of its own in `docs/`:
 - [What an agent can do](docs/what-an-agent-can-do.md): what each step's agent may read, run and change.
 - [Designs on claude.ai](docs/designs-on-claude-ai.md): designs that a card, a repo or a space names.
 - [Local services](docs/local-services.md): the services that a repo's cards need, such as a database or its app.
-- [The factory spec](docs/the-factory-spec.md): the version of the Open Factory Spec that hive reads, its schemas, what of it hive refuses, how a prompt declares parameters, how hive fetches what a factory imports, and what a factory can extend.
+- [The factory spec](docs/the-factory-spec.md): the version of the Open Factory Spec that hive reads, what of it hive refuses, a prompt's parameters, and what a factory can import and extend.
 - [The default factory](docs/the-default-factory.md): the steps that hive's own factory takes a card through, and the labels that change them.
 - [The docs factory](docs/the-docs-factory.md): hive's factory for a card that changes only docs, its steps and how to use it.
 - [A step's keys](docs/step-keys.md): the keys of a step or a gate in `factory.yaml`: `x-model`, `x-web`, `x-subagents`, `x-may`, `x-findings`, `x-services` and `x-label`. Also a worker's effort.

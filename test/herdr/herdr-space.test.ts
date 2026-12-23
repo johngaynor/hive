@@ -274,9 +274,9 @@ const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout
     (t, space, checkout) => {
       const [api] = linkSecondRepo(t, space, checkout) as [string, string];
       rmSync(path.join(api, ".git/HEAD"));
-      symlinkSync(checkout, path.join(space, "repos/again"));
+      symlinkSync(checkout, path.join(space, "repos/ag\u0007ain"));
     },
-    (space, checkout) => [`The space ${space} has more than one repo`, `\n  again → ${checkout}\n`, `\n  ${path.basename(path.dirname(checkout))} → ${checkout}\n`],
+    (space, checkout) => [`The space ${space} has more than one repo`, `\n  ag␇ain → ${checkout}\n`, `\n  ${path.basename(path.dirname(checkout))} → ${checkout}\n`],
     ["api"],
   ],
   [
@@ -368,14 +368,14 @@ const UNREAD: [what: string, make: (t: TestContext, api: string) => void, why: R
   ],
   [
     "whose folder for hive's files git can't name",
-    (t, api) => failGit(t, api, "rev-parse --path-format=absolute --git-common-dir", "fatal: It is broken."),
-    /^fatal: It is broken\.$/,
+    (t, api) => failGit(t, api, "rev-parse --path-format=absolute --git-common-dir", "fatal: It is \u001b[31mbroken."),
+    /^fatal: It is ␛\[31mbroken\.$/,
     true,
     false,
     true,
   ],
   ["whose .git is damaged", (_, api) => rmSync(path.join(api, ".git/HEAD")), /^fatal: not a git repository/, false],
-  ["that git refuses to open, as for its owner", (t, api) => failGit(t, api, "", "fatal: detected dubious ownership"), /^fatal: detected dubious ownership$/, false],
+  ["that git refuses to open, as for its owner", (t, api) => failGit(t, api, "", "fatal: detected \u001b[31mdubious ownership"), /^fatal: detected ␛\[31mdubious ownership$/, false],
 ];
 for (const [what, make, why, opens, watched, lost] of UNREAD) {
   test(`from the folder of a space with two repos, one ${what} leaves the cards of the other and what its watch did, and the panel names it and says why`, (t) => {
