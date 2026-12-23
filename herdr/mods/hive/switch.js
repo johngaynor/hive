@@ -6,6 +6,7 @@
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { appHome, exec } from "herdr";
+import { BLINKED, mark } from "./dropdown.js";
 import { presses, tellPresses } from "./seen.js";
 import { keyOf, spaceWatch } from "./watching.js";
 
@@ -92,6 +93,11 @@ export function small(t, id, label, tip, click) {
   return button.text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover)).on_click(click);
 }
 
+/** The small button at work, which takes no click: its label says what is happening, after a square that is `faint` for half of each blink. */
+export function smallAtWork(t, id, label, faint) {
+  return frame(t, id).gap(6).bg(t.raised).text_color(t.muted).child(mark(t, true).opacity(faint ? BLINKED : 1)).child(label);
+}
+
 /** One of a few choices, in the form of the small button, drawn lit when it is the chosen one. */
 export function choice(t, id, label, lit, click) {
   const button = pill(t, id, label).cursor_pointer().on_click(click);
@@ -113,6 +119,7 @@ export function repoTag(t, id, repo) {
 }
 
 /** What the small button and a choice share. */
-function pill(t, id, label) {
-  return h_flex().id(id).h(18).px(8).items_center().rounded(5).border_1().border_color(t.input).child(label);
-}
+const pill = (t, id, label) => frame(t, id).child(label);
+
+/** The same with nothing in it yet. */
+const frame = (t, id) => h_flex().id(id).h(18).px(8).items_center().rounded(5).border_1().border_color(t.input);
