@@ -1,8 +1,7 @@
-// What the Work sidebar's cell for this computer and the bar's Machines widget
-// show, worked out from how the machines stand and the readings of each: a cell
-// for each machine, with its figures, colours and tooltip, and how big the Work
-// block's cells are. It imports nothing of Herdr's, so that the tests can run it.
-// work.js, with grid.js, and bar.js draw what this gives.
+// What the bar's Machines widget shows, worked out from how the machines stand
+// and the readings of each: a cell for each machine, with its figures, colours
+// and tooltip. It imports nothing of Herdr's, so that the tests can run it.
+// bar.js draws what this gives.
 
 /** The name of this computer's row, as tests.ts has it, while the user has given it none. */
 export const HERE = "this Mac";
@@ -12,12 +11,8 @@ export const KEPT = 80;
 const WARNING = 75;
 const CRITICAL = 90;
 
-/** What the Work block is made of, in pixels. The layout has its height at the sidebar's width of 320. */
-export const SIDE = 16;
-export const GAP = 6;
+/** The padding of a cell that grid.js draws, in pixels. */
 export const PAD = 8;
-/** How high this computer's row is in the narrow form. */
-export const NARROW_ROW = 28;
 
 /** How high a figure is, as a word for its colour: `off` is a machine with no reading to show. */
 export function levelOf(percent) {
@@ -103,9 +98,4 @@ function tipOf(row, agents, now) {
   if (row.state === "busy") return and(row.id ?? row.text);
   if (agents > 0) return `${agents} ${agents === 1 ? "agent" : "agents"}`;
   return and(row.state === "off" ? "off" : "idle");
-}
-
-/** How wide a cell of the Work block is, and how high, as the sidebar is `width` wide: half of what its sides and the gap between the two leave. */
-export function cellSide(width) {
-  return Math.floor((width - 2 * SIDE - GAP) / 2);
 }

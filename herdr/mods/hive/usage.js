@@ -4,7 +4,7 @@
 // kept by its name, so that Herdr has it still when it starts again.
 // It is a file of its own since limits.js imports settings.js, which would else
 // have to import limits.js back. It also runs limits.ts, for the Usage section,
-// for the bar's Usage widget, which reads it in Work, and for the block at the
+// for the bar's Usage widget in a layout with no such section, and for the block at the
 // left of the head row in hive-v3, which has no Usage section.
 import { appHome, exec, setShared, shared, window } from "herdr";
 
@@ -41,7 +41,7 @@ export class UsageReads {
   readOnce = false;
   reading = false;
 
-  /** Reads the limits while `reads` says that this part is the one to: on the timer, or else at once when that has just become its job, as when Work hides the Usage section, or the bar or its Usage is switched on. */
+  /** Reads the limits while `reads` says that this part is the one to: on the timer, or else at once when that has just become its job, as when a layout with no Usage section comes on, or the bar or its Usage is switched on. */
   look(cx, reads, timed) {
     const now = reads && (timed || !this.reading);
     this.reading = reads;
