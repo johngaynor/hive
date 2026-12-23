@@ -302,14 +302,14 @@ interface Desk {
   goOn: (to: ServerResponse, run: number, query: URLSearchParams) => void;
   /** No one wants the run any more. */
   drop: (to: ServerResponse, run: number) => void;
-  /** Hears how a worker stands, and gives it a run once there is one when it is ready. */
-  giveWork: (to: ServerResponse, query: URLSearchParams) => void;
+  /** Hears how a worker stands, and gives it a run once there is one when it is ready. Only a request from this computer can have the name of its own worker. */
+  giveWork: (to: ServerResponse, query: URLSearchParams, isFromHere: boolean) => void;
   /** Takes what a worker tells of its run, from the line on whose number it gives. */
   takeOutput: (request: IncomingMessage, to: ServerResponse, take: string, query: URLSearchParams) => Promise<void>;
   /** Hears that a worker still has its run, and says how many lines of its output are here. */
   heartbeat: (to: ServerResponse, take: string, query: URLSearchParams) => void;
-  /** A worker was stopped by whoever runs it. */
-  leave: (to: ServerResponse, query: URLSearchParams) => void;
+  /** A worker was stopped by whoever runs it. Only a request from this computer can say so of its own worker. */
+  leave: (to: ServerResponse, query: URLSearchParams, isFromHere: boolean) => void;
   /** Says how the workers stand, and which runs wait. */
   tellState: (to: ServerResponse) => void;
   /** Cancels every run, waiting or running, and says how many of each name. Each hive test is told why. */
@@ -340,6 +340,7 @@ interface Desk {
 
 /** The addresses from which only this computer itself can reach it, as node gives them. They are compared as text, since one that can't be parsed must not end the dispatcher. */
 const FROM_HERE = [HOST, `::ffff:${HOST}`, "::1"];
+const isFromHere = ({ socket }: IncomingMessage) => FROM_HERE.includes(socket.remoteAddress ?? "");
 
 function serve(tokens: Tokens, desk: Desk): Server {
   const has = ({ headers }: IncomingMessage, token: string) => {
@@ -349,7 +350,7 @@ function serve(tokens: Tokens, desk: Desk): Server {
   /** Whether the request may do what its route does. `isOfRun` is whether that is about a run that was handed in, for which an older hive test sends the workers' token. */
   const isKnown = (request: IncomingMessage, pathname: string, isOfRun: boolean) => {
     if (!/^\/(?:runs(?:\/.*)?|state|purge)$/.test(pathname)) return has(request, tokens.workers);
-    return FROM_HERE.includes(request.socket.remoteAddress ?? "") && (has(request, tokens.own) || (isOfRun && has(request, tokens.workers)));
+    return isFromHere(request) && (has(request, tokens.own) || (isOfRun && has(request, tokens.workers)));
   };
   const handle = async (request: IncomingMessage, to: ServerResponse) => {
     const { pathname, searchParams } = URL.parse(request.url!, `http://${HOST}`) ?? { pathname: "", searchParams: new URLSearchParams() }; // Anyone on the network can send one that can't be read.
@@ -362,8 +363,8 @@ function serve(tokens: Tokens, desk: Desk): Server {
     const [, take, what] = /^POST \/takes\/([\da-f-]+)\/(output|heartbeat)$/.exec(route) ?? [];
     if (route === "POST /runs") await desk.handIn(request, to, searchParams);
     else if (!Number.isNaN(run)) request.method === "GET" ? desk.goOn(to, run, searchParams) : desk.drop(to, run);
-    else if (route === "GET /work") desk.giveWork(to, searchParams);
-    else if (route === "POST /leave") desk.leave(to, searchParams);
+    else if (route === "GET /work") desk.giveWork(to, searchParams, isFromHere(request));
+    else if (route === "POST /leave") desk.leave(to, searchParams, isFromHere(request));
     else if (route === "GET /state") desk.tellState(to);
     else if (route === "POST /purge") desk.purge(to, searchParams);
     else if (what === "output") await desk.takeOutput(request, to, take!, searchParams);
@@ -949,9 +950,9 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       refuse(to, 204);
       settle();
     },
-    giveWork: (to, query) => {
+    giveWork: (to, query, isFromHere) => {
       const [name, id, version] = ["worker", "id", "version"].map((part) => query.get(part));
-      if (!name || !id || (name !== OWN && !isName(name))) return refuse(to, 400);
+      if (!name || !id || (name === OWN ? !isFromHere : !isName(name))) return refuse(to, 400);
       if (closed) return refuse(to, 204);
       const before = workers.get(name);
       if (name !== OWN && isOwnName(name)) {
@@ -1057,8 +1058,9 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       take.isOver ||= query.has("over");
       to.writeHead(204, { connection: "close", "x-got": runs.get(take.run)!.kept.printed() }).end();
     },
-    leave: (to, query) => {
+    leave: (to, query, isFromHere) => {
       const name = query.get("worker") ?? "";
+      if (name === OWN && !isFromHere) return refuse(to, 400);
       if (workers.get(name)?.id === query.get("id") && !closed) {
         hear(name);
         lookPrices(); // It was up until now.
