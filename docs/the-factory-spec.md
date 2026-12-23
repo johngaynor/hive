@@ -74,7 +74,7 @@ Each of these is a problem of the factory, listed with the others of its steps:
 | The `start` inside a step has no edge without an `x-label`, or more than one, as the blueprint's own can't either | `factory.yaml ship start: it needs exactly one edge without an x-label, for a card with none of the labels, and has 2` |
 | An `x-label` on the `start` inside a step isn't the name of a label | `factory.yaml ship start: the x-label of its edge to build must be the name of a label` |
 
-**hive takes two things that the spec doesn't.** The spec says that the blueprint's worker must not do anything inside a step. In hive it can do steps there, as `lead` does `build` above, since no other worker may change files. And the spec lets no two workers hold each other's steps in a circle. hive refuses that only where one of a worker's outer steps is inside another of its own, and not where `shipper` has an outer step of `checker` inside one step, and `checker` one of `shipper` inside another.
+**hive takes some things here that the spec doesn't,** such as `lead` doing `build` above, inside a step. [Where hive differs from the spec](#where-hive-differs-from-the-spec) has them.
 
 **The steps inside a step can come from an import,** when the step has `extends` in place of a `start` and `stages`, as [A step that extends](#a-step-that-extends) says. All of the above then goes for them too.
 
@@ -108,6 +108,26 @@ audit:
 - **The web ends it too.** After a step that [could use the web](step-keys.md#letting-a-step-use-the-web), another step starts a fresh session, for the blueprint's worker and the outer step's alike.
 - **The outer step's worker may still only read,** and is given the `CLAUDE.md` of origin's default branch, as any worker but the blueprint's.
 - **hive can't always tell that a card left.** When a step goes to `first` by an edge inside `audit`, and also by `end` and the `to` of `audit`, its hand-off says only `first`. hive then takes it that the card stayed, and carries the session on.
+
+## Where hive differs from the spec
+
+hive reads these parts of the spec, and does something else with them than the spec says. What it doesn't read at all, it [refuses or leaves alone](#what-hive-refuses-of-020).
+
+**Workers:**
+
+- **The blueprint's worker can do steps inside a step.** The spec says that it must not do anything there. In hive no other worker may change files, so in [the example above](#steps-inside-a-step) `lead` does `build` inside `ship`.
+- **Two workers can hold each other's steps in a circle,** which the spec doesn't allow. hive refuses that only where one of a worker's outer steps is inside another of its own, and not where `shipper` has an outer step of `checker` inside one step, and `checker` one of `shipper` inside another.
+- **The `worker` of a step or of the blueprint takes only a plain name.** The spec also takes a shared worker there, such as `base/reviewer`. hive then says `factory.yaml review: there is no agent base/reviewer in workers/`. Write `reviewer`, once an import file selects it.
+- **A worker that an import selects goes by its plain name,** and not by `@<alias>/<name>` as in the spec. So two imports [can't select workers of the same name](#the-expanded-factory). The selected worker is there also when a worker of the factory's own, under another name, extends it.
+- **A `harness` replaces the shared one whole,** in a worker that extends a shared one. The spec merges the two by field, and drops the inherited settings only when the `type` changes. So [name the model again](#what-a-factory-can-extend) to keep it.
+- **The new worker in a blueprint's `workers` doesn't have to extend the one that it replaces,** as it does in the spec. [What a factory can extend](#what-a-factory-can-extend) says what it needs.
+
+**Edges and gates:**
+
+- **The step's own agent picks among all the edges that have a `when`,** in one choice as it hands off. The spec evaluates them in order. So write each `when` to hold by itself, and not as what is left once those before it don't hold.
+- **Nobody judges the `when` of a gate.** hive only shows it to you. A gate asks every card, unless it has an [`x-label`](step-keys.md#asking-at-a-gate-only-by-a-label), which hive goes by alone.
+- **The `outputs` of a gate are neither shown to you nor checked against your answer.** `approve` or `approved` has the card go on, and any other answer runs the step again, with that answer as what to change.
+- **The agent chooses the next step before you answer the gate,** as if you approve. So the `when` of an edge can't go by your answer.
 
 ## What hive refuses of 0.2.0
 
@@ -194,13 +214,16 @@ Until then, a rule for an agent goes in one of these, and no real need has turne
 
 Every other key of the spec that hive doesn't read, such as `integrations` or `requiredRepos`, is let through by the schema and left alone. `scorerDefaults` is left alone too, also with a `runner`, an `mcpServers`, a `secrets` or a model that starts with `router:` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
 
-**Six more kinds of file in the spec do nothing in hive.** In the own folder of a factory or a routine, hive leaves these alone, and each is safe to leave unread:
+**Of `repositories`, hive checks only the forge,** as the table above says. `hive show` prints the repos after the factory's name, or `any repo` when there are none, and nothing keeps a card of another repo from going through the factory. hive never reads the `deferred` of one.
+
+**Seven more kinds of file in the spec do nothing in hive.** In the own folder of a factory or a routine, hive leaves these alone, and each is safe to leave unread:
 
 | Left alone | Why |
 | -- | -- |
 | `scorers/` | In the spec, a scorer grades a sample of finished work, and nothing there says that its result blocks or repeats a run. hive scores nothing, so you lose a measure, and not a check |
+| `benchmarks/` | hive runs no benchmark, and no card or routine goes by one. So here too you lose a measure, and not a check |
 | `settings/` | Shared settings take effect only through `extends` at the top of `factory.yaml`, which hive refuses |
-| `runners/` | A runner takes effect only where a `runner` names it, which hive refuses in `workerDefaults` and in a worker |
+| `runners/` | A runner takes effect only where a `runner` names it, which hive refuses in `workerDefaults` and in a worker. A `runner` can also be named in `scorerDefaults`, which passes and runs nothing, since hive has no scorers |
 | `routers/` | A router takes effect only through a model that starts with `router:`, which hive refuses in `workerDefaults`, in a worker and as a step's `x-model` |
 | `webhooks/` | A webhook takes effect only through an automation that is on, which hive refuses |
 | `warp-factory-component-exports.yaml` | This export manifest names bundles, each only a list of parts by name. A bundle takes effect only through the `bundles` of an import file, which [hive refuses](#imports) |
@@ -383,7 +406,7 @@ workers: { include: [foreman, reviewer] }
 | The alias has a space in it | `<file>: the name of an import can't have a space in it` |
 | Both `imports/base.yaml` and `imports/base.yml` are there | `imports/base.yml: imports/base.yaml is the same import` |
 | The source names no ref | `<file>: its source names no commit, and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>` |
-| The ref is anything but a SHA in full, in lowercase | `<file>: its source names "v1.2.0", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>` |
+| The ref is anything but a SHA in full, in lowercase | `<file>: its source names "v1.2.0", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>`. A 64-character SHA fails `import.schema.json`, so it gets the schema's words instead, as in the first row |
 | The source names another host than `github.com` | `<file>: its source is on gitlab.com, and hive can only fetch from github.com` |
 | The owner or the repo has something in it that GitHub allows in none, such as an owner with a `/` | `<file>: its source names "acme/group/parts", which can't be a repo of github.com` |
 | The source has a `codeForge` that isn't null | `<file>: its source names a codeForge, which hive can't read yet` |
@@ -447,7 +470,7 @@ blueprint:
     review: strict-reviewer
 ```
 
-- **A worker is named in one of two ways:** by its plain name, such as `strict-reviewer`, for one of the factory's own or one that an import selects, or as `<alias>/<name>`, such as `base/foreman`, for the worker `foreman` that `imports/base.yaml` selects. The expanded factory has the plain name in the step, and no `staffing`.
+- **A worker is named in one of two ways,** but for the `worker` of a step or of the blueprint, which [takes only a plain name](#where-hive-differs-from-the-spec): by its plain name, such as `strict-reviewer`, for one of the factory's own or one that an import selects, or as `<alias>/<name>`, such as `base/foreman`, for the worker `foreman` that `imports/base.yaml` selects. The expanded factory has the plain name in the step, and no `staffing`.
 - **All else in the step stays as the import has it,** its `x-` keys too, but for the gates that `gateOverrides`, below, changes. A step with no `x-may` goes by the worker that it then has: `change` for the blueprint's worker, and `read` for any other. A step whose `x-may` is `edit` or `change` can't go to any worker but the blueprint's.
 - **A new reviewer needs `workerRole: review`** at the top of its `worker.md`, since that is how hive tells a reviewer. One that extends a shared reviewer has it from there, unless it sets another `workerRole`.
 
