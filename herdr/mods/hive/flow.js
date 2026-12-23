@@ -227,11 +227,23 @@ function wordsOn(x1, x2, y) {
  * @returns {{ points: Point[], head: Point[] }}
  */
 function pathOf(corners) {
+  return { points: rounded(corners, BEND), head: headOf(corners[corners.length - 2], corners[corners.length - 1]) };
+}
+
+/**
+ * The points of the short lines through `corners`, from the first to the last, with each one between them rounded by
+ * `radius`, or by half of the shorter of the two runs that meet there when that is less. graph.js rounds its loops with
+ * it too.
+ * @param {Point[]} corners
+ * @param {number} radius
+ * @returns {Point[]}
+ */
+export function rounded(corners, radius) {
   /** @type {Point[]} */
   const points = [corners[0]];
   for (let i = 1; i < corners.length - 1; i++) {
     const [before, corner, after] = [corners[i - 1], corners[i], corners[i + 1]];
-    const r = Math.min(BEND, distance(before, corner) / 2, distance(corner, after) / 2);
+    const r = Math.min(radius, distance(before, corner) / 2, distance(corner, after) / 2);
     const a = toward(corner, before, r);
     const b = toward(corner, after, r);
     for (let s = 0; s <= BEND_STEPS; s++) {
@@ -240,9 +252,8 @@ function pathOf(corners) {
       points.push([(1 - u) ** 2 * a[0] + 2 * (1 - u) * u * corner[0] + u ** 2 * b[0], (1 - u) ** 2 * a[1] + 2 * (1 - u) * u * corner[1] + u ** 2 * b[1]]);
     }
   }
-  const last = corners[corners.length - 1];
-  points.push(last);
-  return { points, head: headOf(corners[corners.length - 2], last) };
+  points.push(corners[corners.length - 1]);
+  return points;
 }
 
 /** An arrowhead at `tip`, pointing from `from`. */
