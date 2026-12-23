@@ -280,10 +280,14 @@ test("a card keeps its cell in the tile Needs you when the cards come in another
   assert.deepEqual(combsIn(again()), { "-4,2": "work work work work work work", "4,-4": "work ask - - - -" });
 });
 
-test("the hive scene paints what stands further back first, with the hive between the combs behind and before it", async () => {
-  const { ids } = await tile({ repo: "/code/api", cards: working(48) });
-  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string" && /^scene-(comb|hive)/.test(id)).map((id) => id.replace("scene-", "")),
-    ["comb-4,-4", "comb--4,-4", "comb--8,-4", "comb-8,-4", "hive", "comb--4,2", "comb-4,2", "comb-8,2", "comb--8,2"]);
+test("the hive scene paints what stands further back first, with the hive between the combs behind and before it, and each cloud by where it stands", async () => {
+  const { ids } = await tile({ repo: "/code/api", cards: working(48) }, {}, WIDE, [MAC, ...rented(24)]);
+  const clouds = (...slots: number[]) => slots.map((slot) => `cloud-${slot}`);
+  // The clouds in a row stand on 38, 47, 75, 84, 112 and 121, the combs on 45.6 and 103.2, and the hive counts as on 88.
+  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string" && /^scene-(comb|hive|cloud)/.test(id)).map((id) => id.replace("scene-", "")), [
+    ...clouds(2, 3, 14, 15), "comb-4,-4", "comb--4,-4", "comb--8,-4", "comb-8,-4", ...clouds(8, 9, 20, 21, 0, 1, 12, 13, 6, 7, 18, 19),
+    "hive", "comb--4,2", "comb-4,2", "comb-8,2", "comb--8,2", ...clouds(4, 5, 16, 17, 10, 11, 22, 23),
+  ]);
 });
 
 test("the hive scene builds the paths of a cell and of what blinks once, for all cells in its state and at every size", async () => {
@@ -308,11 +312,12 @@ const MOVES: [what: string, pixels: [x: number, y: number][], colors: string[]][
   ["the middle of a working cell", [[268, 94]], ["#ffab24", "#ffd166"]],
   ["the middle of a stuck cell", [[290, 94]], ["#96241f", "#ff8a7a"]],
   ["the light of a core", [[274, 85]], ["#1c5a18", "#3ae02c"]],
+  ["the light of a core on a cloud, a pixel on the core's top", [[21, 65], [22, 65], [23, 65]], ["#828185 #1c5a18 #828185", "#828185 #3ae02c #828185"]],
   ["the row over the usual place of a bubble", [[257, 68]], ["#8fd0ff", "-"]],
   ["the hive's door, at its corner", [[353, 93], [353, 94]], ["#1c1206 #1c1206", "#1c1206 #7a4210", "#7a4210 #7a4210"]],
 ];
 test("the cells, the lights, the bubbles and the hive's door move in the tile Needs you as the time goes by", async () => {
-  const { again } = await tile({ repo: "/code/api", cards: [card("works", "Working"), card("stuck", "Stuck"), card("asks", "Asking")] });
+  const { again } = await tile({ repo: "/code/api", cards: [card("works", "Working"), card("stuck", "Stuck"), card("asks", "Asking")] }, {}, WIDE, [MAC, ...rented(1)]);
   const seen = MOVES.map(() => new Set<string>());
   for (let i = 0; i < 60; i++) {
     mock.timers.tick(100);
@@ -376,6 +381,10 @@ for (const [what, machines, count, clouds] of COUNTED) {
     const [room, last] = head.kids.slice(-2);
     assert.deepEqual([head.wraps, room.grows, room.kids.length, last.elementId, last.fixed], [true, true, 0, "needs-rented", true], "it is at the right end, after the room that is left, and wraps whole");
     assert.deepEqual(cloudsIn(ids), Array.from({ length: clouds }, (_, i) => i));
+    for (const seen of [undefined, { repo: null, cards: [], problem: "node ended with 1" }]) {
+      const unread = await tile(seen, {}, WIDE, machines);
+      assert.deepEqual([unread.words("needs-rented")[0]!.text, cloudsIn(unread.ids).length], [`${count} of 32 machines rented`, clouds], "it doesn't go by the cards, which weren't read");
+    }
   });
 }
 
@@ -387,6 +396,7 @@ const CLOUD: [what: string, x: number, y: number, busy: string, idle: string | u
   ["the top of the cell of the run, over the cloud behind it", 18, 70, "#ffab24", "#5c5b60"],
   ["the wall of that cell", 21, 73, "#955c15", "#6d4c1c"],
   ["the top of the cell beside it, which is empty", 30, 75, "#1d150c", "#1d150c"],
+  ["the light of the core, which is on at first", 22, 65, "#3ae02c", "#3ae02c"],
 ];
 for (const state of ["busy", "idle"]) {
   test(`a rented machine that is ${state} is a comb between the two halves of a cloud in the tile Needs you, ${state === "busy" ? "with one amber cell" : "with none but empty cells"}`, async () => {
@@ -395,33 +405,56 @@ for (const state of ["busy", "idle"]) {
   });
 }
 
-test("a machine that is rented has its cloud come up in the tile Needs you as the time goes by, also when you go to another repo or space meanwhile", async () => {
+/** When the first cloud is looked at in GROWN: 0.6 seconds after its machine came, 1.7 seconds after, once it stands, and 1.1 seconds after its machine went. */
+const [SWELLS, HALF, STANDS, SINKS] = [0, 1, 2, 3];
+/** Pixels of the first cloud, and what is painted there at each of those times, or undefined for only the floor. They are worked out by hand from the design: the cloud is then up to 0.2, 0.54, 1 and 0.7 of its size, and the core 0, 6, 12 and 2 high. */
+const GROWN: [what: string, x: number, y: number, colors: (string | undefined)[]][] = [
+  ["the cloud behind the comb, and then the comb's left cell over it, first its wall and then its top", 7, 73, ["#4b5061", "#4b5061", "#4d3412", "#1d150c"]],
+  ["the cloud behind the comb, further out", 3, 72, [undefined, "#4b5061", "#8a92a8", "#4b5061"]],
+  ["the cloud in front of the comb", 22, 77, ["#8a92a8", "#8a92a8", "#8a92a8", "#8a92a8"]],
+  ["the top of the core once it stands", 24, 62, [undefined, undefined, "#828185", undefined]],
+  ["the top of the core when it is half up, its wall later, and the wall of a cell behind it as it sinks first", 24, 69, [undefined, "#828185", "#3b3a3f", "#4d3412"]],
+  ["the top of the core when it is nearly down, and its wall before", 24, 72, [undefined, "#b5b4b9", "#3b3a3f", "#828185"]],
+  ["the edge of the core's top, then the top of the cell of the run, and the wall of a cell behind that", 18, 70, [undefined, "#b5b4b9", "#ffab24", "#33220c"]],
+];
+/** Fails unless the first cloud and its comb are painted as GROWN has them at the time `when`. */
+function looksGrown(ids: Map<string, any>, when: number, why: string) {
+  const pixel = pixelsIn(ids);
+  assert.deepEqual(GROWN.map(([what, x, y]) => [what, pixel(x, y)]), GROWN.map(([what, , , colors]) => [what, colors[when]]), why);
+}
+
+test("a machine that is rented has its cloud swell and its comb rise in the tile Needs you as the time goes by, also when you go to another repo or space meanwhile", async () => {
   const { again } = await tile({ space: "s1", repo: "/code/api", cards: [] }, {}, WIDE, [MAC]);
-  const isUp = () => pixelsIn(again())(18, 70) === "#ffab24";
   world.kept["hive-machines"] = [MAC, ...rented(1, "busy")];
   again();
   mock.timers.tick(600);
   world.kept["hive-seen"] = { space: "s2", repo: "/code/web", cards: [] };
-  assert.deepEqual([cloudsIn(again()), isUp()], [[0], false], "it is still coming");
-  mock.timers.tick(3000);
-  assert.equal(isUp(), true);
+  looksGrown(again(), SWELLS, "the cloud swells, with no comb yet");
+  mock.timers.tick(1100);
+  looksGrown(again(), HALF, "the comb is half up");
+  mock.timers.tick(2000);
+  looksGrown(again(), STANDS, "the comb stands");
   world.kept["hive-seen"] = { space: "s2", repo: "/code/api", cards: [] };
-  assert.equal(isUp(), true, "and it stays up in another repo");
+  looksGrown(again(), STANDS, "and it stays up in another repo");
 });
 
 test("the rented machines that are first read stand at once in the tile Needs you, sink while the dispatcher can't say, and come back to their own clouds", async () => {
   const { again } = await tile({ repo: "/code/api", cards: [] });
   mock.timers.tick(5000);
   world.kept["hive-machines"] = [MAC, ...rented(2, "busy")];
-  assert.deepEqual([pixelsIn(again())(18, 70), cloudsIn(again())], ["#ffab24", [0, 1]]);
+  looksGrown(again(), STANDS, "they stand at once");
   world.kept["hive-machines"] = [];
-  assert.deepEqual(cloudsIn(again()), [0, 1]);
-  mock.timers.tick(2000);
+  looksGrown(again(), STANDS, "they don't vanish");
+  mock.timers.tick(1100);
+  looksGrown(again(), SINKS, "the comb sinks as its cloud shrinks");
+  mock.timers.tick(900);
   assert.deepEqual(cloudsIn(again()), []);
   world.kept["hive-machines"] = [MAC, ...rented(2).slice(1)];
   again();
   mock.timers.tick(5000);
-  assert.deepEqual(cloudsIn(again()), [1]);
+  const ids = again();
+  // The tops of the cores of the first two clouds.
+  assert.deepEqual([cloudsIn(ids), pixelsIn(ids)(24, 62), pixelsIn(ids)(710, 62)], [[1], undefined, "#828185"]);
 });
 
 test("the clouds of the hive scene and their combs share few paths, so that Herdr has few to build", async () => {
@@ -460,13 +493,14 @@ const [NO_HONEY, HONEY] = [["", ""], ["..hh...", "..hh..."]].map((rows) => rows.
 const LETTERS: Record<string, string> = { "#f4efe2": "w", "#ffb52e": "y", "#1c1206": "k", "#fff3d0": "d", "#ffd166": "h" };
 
 test("each bee of the hive scene is painted where moving.js has it at the time, facing the way that it flies, with honey on its way back", async () => {
-  // A working card at each side of the hive, and one stuck, among cards that ask.
+  // A working card at each side of the hive, and one stuck, among cards that ask, and a rented machine with a run at each side.
   const cards = [card("left", "Working"), ...Array.from({ length: 5 }, (_, i) => card(`asks-${i}`, "Asking")), card("right", "Working"), card("stuck", "Stuck")];
-  const { again } = await tile({ repo: "/code/api", cards });
-  const { combsOf }: any = await import("../../herdr/mods/hive/combs.js");
-  const { beesOf, flyingAt, risen }: any = await import("../../herdr/mods/hive/moving.js");
-  const bees = beesOf(risen(combsOf(cards, {}).combs));
-  assert.equal(bees.length, 10);
+  const machines = [MAC, ...rented(2, "busy")];
+  const { again } = await tile({ repo: "/code/api", cards }, {}, WIDE, machines);
+  const { cloudsOf, combsOf }: any = await import("../../herdr/mods/hive/combs.js");
+  const { CLOUDS, beesOf, flyingAt, risen }: any = await import("../../herdr/mods/hive/moving.js");
+  const bees = beesOf([...risen(combsOf(cards, {}).combs), ...risen(cloudsOf(machines).combs, CLOUDS)]);
+  assert.deepEqual([bees.length, bees.filter(({ id }: { id: string }) => id.startsWith("cloud-")).length], [12, 2]);
   const looks = new Set<string>();
   let now = 0;
   for (let i = 0; i < 50; i++) {

@@ -203,6 +203,7 @@ const CLOUD_HEIGHTS: [what: string, looks: [number, object[]][], at: number, clo
   ["the comb of a machine that goes sinks, the core first, as its cloud shrinks", WENT, 21.1, "0.70", "2.3", "1.5, 2.0, 2.5, 3.0, 3.4, 3.9"],
   ["the cloud of a machine that went is gone", WENT, 21.73, null, "", ""],
   ["a machine that takes the cloud of one that went at the same look has that one's comb sink", SWAPPED, 21.1, "0.70", "2.3", "1.5, 2.0, 2.5, 3.0, 3.4, 3.9"],
+  ["a machine that runs tests and takes the cloud of another that did has the cell of that one's run sink", [[0, [runs]], [20, [machine("rent-2", "busy")]]], 20.4, "1.00", "12.0", "work 8.0, 5.0, 5.0, 5.0, 5.0, 5.0"],
   ["a machine that took the cloud of another has its own comb rise", SWAPPED, 21.7, "0.54", "6.0", "1.4, 0.7, 0.2, 0.0, 0.0, 0.0"],
 ];
 for (const [what, looks, at, cloud, core, cells] of CLOUD_HEIGHTS) {
