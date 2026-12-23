@@ -3,19 +3,18 @@
 // all-spaces.js draws, is a part of the stack too, but has no tab or icon here. The row looks like the row of
 // chats, which chat.js draws. Near its end are the buttons Vibe and V3,
 // which switch the layout, as layout.js does it, the one that is on lit. They are in the row of every layout, so that you can always get back.
-// At its end are six icons, in this order: the two arrows show the Routines tab, the computer
-// the Machines tab, the factory the Factories tab, which factories.js draws,
+// At its end are five icons, in this order: the two arrows show the Routines tab,
+// the factory the Factories tab, which factories.js draws,
 // the next one shows your terminals, the bee shows the pixel hive,
-// and the gear switches to V3 with its view Settings showing, which settings.js draws. Right after the Machines icon stands the
-// count of what needs doing on all the machines, as machines.js works it out. The Routines icon
-// has no count, since no routine needs anything from you.
+// and the gear switches to V3 with its view Settings showing, which settings.js draws. No icon
+// has a count. The Routines icon needs none, since no routine needs anything from you.
 //
 // The right side is narrow in Vibe, between Chat and the Agents panel. When the row
 // doesn't fit, the word gives up its room first, and scrolls sideways in what the
 // buttons and the icons leave. Where even those don't fit, the end of the row, with the
 // gear, is cut off.
 //
-// The layout has it above the stack with the seven, so it is there in all of
+// The layout has it above the stack with the six, so it is there in all of
 // them. It reads which one shows from the layout each time it is drawn, since a
 // click elsewhere can change that too.
 //
@@ -44,7 +43,7 @@ import { MONO } from "./issues.js";
 import { CHOICES, hasLayout, isV3, layoutOn, switchLayout } from "./layout.js";
 import { UNKNOWN, figureOf, needsOf } from "./needs.js";
 import { workingCount } from "./pieces.js";
-import { seen, sent, verdict } from "./seen.js";
+import { seen, sent } from "./seen.js";
 import { activeName, spaceSelector } from "./space-menu.js";
 import { machines, waiting } from "./tests.js";
 import { row as limitRow, shown as accountShown, usage } from "./usage.js";
@@ -54,7 +53,7 @@ import { WORD, pixelsOf, versionBeside } from "./wordmark.js";
 const STACK = "right-body";
 /** How wide the word hive is in the row of hive-v3. */
 const LOGO = 72;
-/** The part of the stack of each view whose tab is a word, and that word. The All spaces view, `all-spaces`, has neither a word nor an icon. The others have an icon each: `routines`, `machines`, `factories`, the terminals, which are `work`, and the pixel hive, which is `pixel`. */
+/** The part of the stack of each view whose tab is a word, and that word. The All spaces view, `all-spaces`, has neither a word nor an icon. The others have an icon each: `routines`, `factories`, the terminals, which are `work`, and the pixel hive, which is `pixel`. */
 const VIEWS = { dashboard: "Dashboard" };
 
 /** The part of the stack that shows. */
@@ -87,20 +86,19 @@ export class ViewsHead {
     }
     const answered = new Set(Object.keys(sent()));
     const { cards = [], watch } = seen();
-    return head(t, shown(), needing(cards, answered, watch?.needs).count, verdict(), on);
+    return head(t, shown(), needing(cards, answered, watch?.needs).count, on);
   }
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: each view shown, the Machines count at each level, also while its icon is lit, and the row of hive-v3 with a space, with one whose name is too long for the selector, and with none active, with each of its views shown, with a version and with none, and with its counts known, not known, and with too little room for them. They are few, since the check stops a drawing that takes too long. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: each view shown, with a count on the Dashboard's tab and with none, and the row of hive-v3 with a space, with one whose name is too long for the selector, and with none active, with each of its views shown, with a version and with none, and with its counts known, not known, and with too little room for them. They are few, since the check stops a drawing that takes too long. */
 export function samples(t) {
-  const none = { count: 0, level: "pending" };
-  const states = [["dashboard", 0, none], ["routines", 1, none], ["machines", 0, { count: 2, level: "warning" }], ["factories", 0, none], ["work", 0, { count: 1, level: "warning" }], ["pixel", 0, { count: 3, level: "critical" }]];
+  const states = [["dashboard", 0], ["routines", 1], ["factories", 0], ["work", 0], ["pixel", 0]];
   const cards = ["Asking", "Stuck", "Working"].map((status, i) => ({ name: `card-${i}`, folder: `/code/card-${i}`, status, since: 0, asks: null, resume: null }));
   const known = { at: { repo: "/code/api", cards }, answers: {}, rows: ["busy", "idle", "off"].map((state) => ({ state })), waits: 1, account: { limits: { weekly: { used: 56, resets: "Mon 6am", resetsAt: Infinity } } }, rented: { count: 3, hour: 0.68, today: 4.2 } };
   const unknown = { at: {}, answers: {}, rows: [], waits: 0, account: undefined, rented: null };
   const v3 = [["10.23.456789", "api", "overview", known, 1200], [null, "a-space-with-a-name-that-is-too-long-for-the-selector", "compute", known, 760], [null, null, "overview", unknown, 1200], [null, "api", "settings", known, 1200], [null, "api", "cards", known, 1200]];
   return [
-    ...states.map(([view, waiting, machines]) => div().id(`views-sample-${view}`).h(40).flex_none().child(head(t, view, waiting, machines, "vibe"))),
+    ...states.map(([view, waiting]) => div().id(`views-sample-${view}`).h(40).flex_none().child(head(t, view, waiting, "vibe"))),
     ...v3.map(([version, space, view, read, width], i) => div().id(`views-sample-v3-layout-${i}`).w(width).h(40).flex_none().child(bareHead(t, "v3", version, space, view, countsOf(t, read)))),
   ];
 }
@@ -175,8 +173,8 @@ function viewSwitch(t, view) {
     }));
 }
 
-/** `waiting` is how many questions, other cards, machines and main folders need you, less the cards whose answer or resume is on its way, which the Dashboard's tab says. `machines` is how all the machines stand, whose count stands right after the Machines icon. `on` is the layout on, whose button is lit. */
-function head(t, view, waiting, machines, on) {
+/** `waiting` is how many questions, other cards, machines and main folders need you, less the cards whose answer or resume is on its way, which the Dashboard's tab says. `on` is the layout on, whose button is lit. */
+function head(t, view, waiting, on) {
   return h_flex().size_full().px(12).gap(16).items_center().bg(t.chrome).border_b(1).border_color(t.border).text_size(12)
     .child(h_flex().id("view-tabs").min_w(0).h_full().gap(16).items_center().overflow_x_scroll()
       .children(Object.keys(VIEWS).map((each) => tab(t, each, each === view, { count: each === "dashboard" ? waiting : 0, color: t.blocked }))))
@@ -184,7 +182,6 @@ function head(t, view, waiting, machines, on) {
     .child(h_flex().flex_none().gap(4)
       .child(layoutButtons(t, on))
       .child(icon(t, "view-routines", "cycle", "Routines", view === "routines", () => show("routines")))
-      .child(icon(t, "view-machines", "machine", "Machines", view === "machines", () => show("machines"), { count: machines.count, color: machines.level === "critical" ? t.ansi1 : t.blocked }))
       .child(icon(t, "view-factories", "factory", "Factories", view === "factories", () => show("factories")))
       .child(icon(t, "view-work", "terminal", "Terminals", view === "work", () => show("work")))
       .child(icon(t, "view-pixel", "bee", "Hive", view === "pixel", () => show("pixel")))
@@ -202,13 +199,11 @@ function layoutButtons(t, on) {
   }));
 }
 
-/** An icon at the end of the row, which is `file` with .svg after it. It is `lit` while what it shows does. A press on it is kept from the row, as on a tab. A `count` above 0 stands right after it, in the same box, so that a click on the number is one on the icon. */
-function icon(t, id, file, tip, lit, click, { count, color } = { count: 0 }) {
-  return h_flex().id(id).flex_none().h(24).items_center().justify_center().rounded(6).text_color(lit ? t.foreground : t.muted).cursor_pointer()
-    .when(count === 0, (el) => el.w(24)).when(count > 0, (el) => el.px(4).gap(4))
+/** An icon at the end of the row, which is `file` with .svg after it. It is `lit` while what it shows does. A press on it is kept from the row, as on a tab. */
+function icon(t, id, file, tip, lit, click) {
+  return h_flex().id(id).flex_none().w(24).h(24).items_center().justify_center().rounded(6).text_color(lit ? t.foreground : t.muted).cursor_pointer()
     .when(lit, (el) => el.bg(t.selected)).when(!lit, (el) => el.hover((s) => s.text_color(t.foreground).bg(t.hover))).tooltip(tip)
-    .on_mouse_down("left", (_event, cx) => cx.stop_propagation()).on_click(click).child(svg(`mods/hive/${file}.svg`).size(15))
-    .when(count > 0, (el) => el.child(div().text_color(color).child(String(count))));
+    .on_mouse_down("left", (_event, cx) => cx.stop_propagation()).on_click(click).child(svg(`mods/hive/${file}.svg`).size(15));
 }
 
 /** The row also drags the window, so a press on a tab is kept from it. */
