@@ -86,6 +86,25 @@ for (const [kept, runs] of [[undefined, []], ["vibe", []], ["work", SHOWN_AGAIN]
   });
 }
 
+test("a click on the gear in Vibe, whose tip is Settings, has Herdr switch to V3 with the Settings view showing, and opens no dialog", async (t) => {
+  fakeHerdr();
+  newWorld({ layout: layoutOf("hive") });
+  world.answer = (what: string, asked: { name: string; stack: string; child: string }) => {
+    if (what === "layout.switch") world.layout = layoutOf(asked.name);
+    if (what === "layout.select") byId(world.layout, asked.stack).active = asked.child;
+  };
+  const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
+  const row = () => drawn(new ViewsHead().draw(THEME)).ids;
+  t.after(() => row().get("v3-view-overview").click({}, context())); // The mod keeps the choice for as long as it runs, so for the next test too.
+  const gear = row().get("view-settings");
+  assert.equal(gear.tip, "Settings");
+  await gear.click({}, context());
+  row(); // As V3 comes on.
+  assert.deepEqual(world.runs, [["layout.switch", { name: "hive-v3" }], ["layout.select", { stack: "v3-views", child: "v3-settings" }]]);
+  assert.equal(row().get("v3-view-settings").fill, "selected");
+  assert.deepEqual([world.overlays, world.posted], [[], []]);
+});
+
 test("in Vibe, with too little room for the row of tabs, the tabs that are words give it up and scroll, and the layout buttons and the icons keep theirs", async () => {
   fakeHerdr();
   newWorld({ layout: layoutOf("hive") });

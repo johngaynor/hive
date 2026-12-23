@@ -76,9 +76,9 @@ const CARDS = [
 /** Each row is how many runs wait, whether the bar shows, and the words of the count of the tests. */
 const WAITS: [waiting: number, bar: boolean, words: string][] = [[0, true, "tests"], [1, false, "tests, 1 waits"], [3, true, "tests, 3 wait"]];
 for (const [waiting, bar, words] of WAITS) {
-  test(`in hive-v3, with ${waiting} waiting and the bar ${bar ? "on" : "off"}, the head row has the figures of the tiles Needs you and Test runs and of the Usage widget, and ends the tests' with "${words}"`, async () => {
+  test(`in hive-v3, with ${waiting} waiting and the bar ${bar ? "on" : "off"}, the head row has the figures of the tiles Needs you and Test runs and of the Usage widget at Regular, and ends the tests' with "${words}"`, async () => {
     const { draw } = await v3(
-      { "hive-bar": bar, "hive-answers": { q2: "Yes" }, "hive-usage-pick": "b@acme.test" },
+      { "hive-bar": bar, "hive-bar-size": "regular", "hive-answers": { q2: "Yes" }, "hive-usage-pick": "b@acme.test" },
       { "cards.ts": [cardsOf(CARDS)], "tests.ts": [testsOf(waiting, "idle", "busy", "busy", "off", "unreachable", "idle", "idle")], "limits.ts": [limitsOf(account("me@acme.test", 9), account("b@acme.test", 56))] },
     );
     const head = draw("views");
@@ -205,5 +205,5 @@ test("in hive-v3, with too little room for the head row, the space around the co
   assert.deepEqual([box.leastWide, box.clips, "fixed" in box, "grows" in box, "centred" in box, "wraps" in box], [0, true, false, false, false, false], "it gives up its room, and cuts off what is at its right end");
   assert.deepEqual(box.kids.map(({ elementId, fixed }: any) => [elementId, fixed]), NAMES.map((name) => [`v3-count-${name}`, true]), "no count is squeezed");
   assert.equal(end.fixed, true);
-  assert.deepEqual(["view-layout-vibe", "view-layout-v3", "view-settings"].filter((id) => !drawn(end).ids.has(id) || !ids.has(id)), []);
+  assert.deepEqual(["view-layout-vibe", "view-layout-v3"].filter((id) => !drawn(end).ids.has(id) || !ids.has(id)), []);
 });

@@ -918,25 +918,27 @@ const account = (name: string | null, limits: object | null, problem: string | n
 const of = (weekly: object | null) => ({ asOf: Infinity, weekly });
 const WEEKLY = of(limit(56, "Mon 6am"));
 
-/** The Usage widget's texts with their colours, and at Regular each meter's width and colour, whatever its id. */
+/** The Usage widget's texts with their colours, and each meter's width and colour, whatever its id. */
 function usageOf(tree: any) {
   const { texts, ids } = drawn(drawn(tree).ids.get("bar-usage"));
   const meters = [...ids.keys()].filter((id: string) => /^bar-usage-.*-meter$/.test(id)).map((id) => ids.get(id));
   return { said: texts.map(({ text, color }) => [text, color]), meters: meters.map((meter) => [meter.wide, meter.fill]) };
 }
 
-/** Each row is the limits, the size, what the widget says, each with its colour, and at Regular each meter's width and colour. */
+/** Each row is the limits, the size, what the widget says, each with its colour, and each meter's width and colour. */
 const FIGURES: [what: string, limits: object, size: "thin" | "regular", said: string[][], meters: string[][]][] = [
-  ["a weekly figure", WEEKLY, "thin", [["Weekly", "muted"], ["56%", "foreground"], ["· Mon 6am", "muted"]], []],
-  ["no weekly figure", of(null), "thin", [["Weekly", "muted"], ["–", "dim"]], []],
-  ["a week that has started again", of(limit(56, "Mon 6am", 0)), "thin", [["Weekly", "muted"], ["–", "dim"]], []],
+  ["a weekly figure", WEEKLY, "thin", [["me@acme.test", "muted"], ["56%", "foreground"], ["· Mon 6am", "muted"]], [["56%", "accent"]]],
+  ["no weekly figure", of(null), "thin", [["me@acme.test", "muted"], ["–", "dim"]], [["0%", "accent"]]],
+  ["a week that has started again", of(limit(56, "Mon 6am", 0)), "thin", [["me@acme.test", "muted"], ["–", "dim"]], [["0%", "accent"]]],
+  ["little left of the week", of(limit(76, "Mon 6am")), "thin", [["me@acme.test", "muted"], ["76%", "foreground"], ["· Mon 6am", "muted"]], [["76%", "blocked"]]],
+  ["almost none left of the week", of(limit(92, "Dec 21 12:30pm")), "thin", [["me@acme.test", "muted"], ["92%", "foreground"], ["· Dec 21 12:30pm", "muted"]], [["92%", "ansi1"]]],
   ["a weekly figure", WEEKLY, "regular", [["Weekly", "muted"], ["56%", "foreground"], ["Mon 6am", "dim"]], [["56%", "accent"]]],
   ["a week that has started again", of(limit(56, "Mon 6am", 0)), "regular", [["Weekly", "muted"], ["–", "dim"]], [["0%", "accent"]]],
   ["little left of the week", of(limit(76, "Mon 6am")), "regular", [["Weekly", "muted"], ["76%", "foreground"], ["Mon 6am", "dim"]], [["76%", "blocked"]]],
   ["almost none left of the week", of(limit(92, "Dec 21 12:30pm")), "regular", [["Weekly", "muted"], ["92%", "foreground"], ["Dec 21 12:30pm", "dim"]], [["92%", "ansi1"]]],
 ];
 for (const [what, limits, size, said, meters] of FIGURES) {
-  test(`at ${size}, with ${what}, the Usage widget says ${said.map(([text]) => text).join(" ")}${size === "regular" ? ", with a meter filled to it" : ""}`, async () => {
+  test(`at ${size}, with ${what}, the Usage widget says ${said.map(([text]) => text).join(" ")}, with a meter filled to it`, async () => {
     newWorld({ kept: { "hive-bar": true, "hive-bar-size": size, "hive-usage": [account("me@acme.test", limits)] } });
     fakeHerdr();
     const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
@@ -944,21 +946,88 @@ for (const [what, limits, size, said, meters] of FIGURES) {
   });
 }
 
-test("the Usage widget has the figures of the first account, of the one picked when there is one, and of another at once when it is picked in the settings", async () => {
-  newWorld({ kept: { "hive-bar": true, "hive-usage": [account("me@acme.test", of(limit(30, "Mon 6am"))), account("b@acme.test", of(limit(50, "Tue 9am")))] } });
+/** Each row is the size, and what the widget says of two accounts with none picked, or one that is gone, and with the second picked. */
+const PICKS: [size: "thin" | "regular", first: string[], second: string[]][] = [
+  ["thin", ["me@acme.test", "30%", "· Mon 6am", "b@acme.test", "80%", "· Tue 9am"], ["me@acme.test", "30%", "· Mon 6am", "b@acme.test", "80%", "· Tue 9am"]],
+  ["regular", ["Weekly", "30%", "Mon 6am"], ["Weekly", "80%", "Tue 9am"]],
+];
+for (const [size, first, second] of PICKS) {
+  test(`at ${size}, the Usage widget has ${size === "thin" ? "both accounts in their order, whichever is picked" : "the first account, or the one picked, at once when it is picked in the settings"}`, async () => {
+    newWorld({ kept: { "hive-bar": true, "hive-bar-size": size, "hive-usage": [account("me@acme.test", of(limit(30, "Mon 6am"))), account("b@acme.test", of(limit(80, "Tue 9am")))] } });
+    fakeHerdr();
+    const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
+    const { Settings } = await import("../../herdr/mods/hive/settings.js");
+    const bar = new BarSection();
+    const said = () => usageOf(bar.draw(THEME)).said.map(([text]) => text);
+    assert.deepEqual(said(), first, "with none picked");
+    world.kept["hive-usage-pick"] = "b@acme.test";
+    assert.deepEqual(said(), second, "with the second picked");
+    world.kept["hive-usage-pick"] = "gone@acme.test";
+    assert.deepEqual(said(), first, "when the one picked is gone");
+    drawn(new Settings(context()).draw(THEME)).ids.get("settings-usage-1").click({}, context());
+    assert.equal(world.kept["hive-usage-pick"], "b@acme.test");
+    assert.deepEqual(said(), second, "with the second clicked in the settings");
+  });
+}
+
+/** The Usage widget's elements by their ids, at `size` with these accounts read, and what usageOf gives of it. */
+async function usageAt(size: "thin" | "regular", accounts: object[] | null) {
+  newWorld({ kept: { "hive-bar": true, "hive-bar-size": size, "hive-usage": accounts } });
   fakeHerdr();
   const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
-  const { Settings } = await import("../../herdr/mods/hive/settings.js");
-  const bar = new BarSection();
-  const figures = () => usageOf(bar.draw(THEME)).said.map(([text]) => String(text)).filter((text) => text.endsWith("%"));
-  assert.deepEqual(figures(), ["30%"], "the first, with none picked");
-  world.kept["hive-usage-pick"] = "b@acme.test";
-  assert.deepEqual(figures(), ["50%"], "the one picked");
-  world.kept["hive-usage-pick"] = "gone@acme.test";
-  assert.deepEqual(figures(), ["30%"], "the first, when the one picked is gone");
-  drawn(new Settings(context()).draw(THEME)).ids.get("settings-usage-1").click({}, context());
-  assert.deepEqual(figures(), ["50%"], "the one clicked in the settings");
+  const tree = new BarSection().draw(THEME);
+  return { ids: drawn(tree).ids, ...usageOf(tree) };
+}
+
+test("at Thin, each account's email, cut when it is long, has the whole of it in its tooltip, and its figure has a tooltip that says whose limit it is, how much is used and when it starts again", async () => {
+  const { ids, meters } = await usageAt("thin", [account("you@example.com", of(limit(75, "Mon 6am"))), account("b@acme.test", of(null))]);
+  assert.deepEqual(meters, [["75%", "blocked"], ["0%", "accent"]]);
+  const track = ids.get("bar-usage-0").kids[1];
+  assert.deepEqual([track.wide, track.high, track.fill], [48, 4, "surface"], "the meter has a track to fill");
+  assert.ok(ids.get("bar-usage-0-name").cut);
+  assert.equal(ids.get("bar-usage-0-name").tip, "you@example.com");
+  assert.equal(ids.get("bar-usage-0-figure").tip, "Weekly limit of you@example.com: 75% used, starts again Mon 6am");
+  assert.equal(ids.get("bar-usage-1-figure").tip, "Weekly limit of b@acme.test: no figure");
 });
+
+test("at Thin, with five accounts, the Usage widget has the first three and then +2, whose tooltip has a line for each account left out", async () => {
+  const three = ["a", "b", "c"].map((name) => account(`${name}@acme.test`, WEEKLY));
+  const { ids, said, meters } = await usageAt("thin", [...three, account("d@acme.test", WEEKLY), account(null, null)]);
+  assert.deepEqual(said, [...["a", "b", "c"].flatMap((name) => [[`${name}@acme.test`, "muted"], ["56%", "foreground"], ["· Mon 6am", "muted"]]), ["+2", "dim"]]);
+  assert.equal(meters.length, 3);
+  assert.equal(ids.get("bar-usage-more").tip, "d@acme.test: Weekly 56% · Mon 6am\nclaude's account: None: signed out, or on an API key.");
+  const other = await usageAt("thin", [...three, account("d@acme.test", of(null)), account("e@acme.test", null, "no answer")]);
+  assert.equal(other.ids.get("bar-usage-more").tip, "d@acme.test: Weekly –\ne@acme.test: no answer");
+  assert.ok(!(await usageAt("thin", three)).ids.has("bar-usage-more"), "with three, none is left out");
+});
+
+/** Each row is the second of two accounts, which has no figures, its name in the widget, the colour of its dash, and what the dash's tooltip says. */
+const BESIDE: [what: string, account: object, name: string, color: string, tip: string][] = [
+  ["signed out", account(null, null), "claude's account", "dim", "None: signed out, or on an API key."],
+  ["that can't be read", account("b@acme.test", null, "Claude Code can't say how much is used: no answer"), "b@acme.test", "ansi1", "Claude Code can't say how much is used: no answer"],
+];
+for (const [what, second, name, color, tip] of BESIDE) {
+  test(`at Thin, one of two accounts ${what} has its name, an empty meter and a dash, with why in the dash's tooltip`, async () => {
+    const { ids, said, meters } = await usageAt("thin", [account("me@acme.test", WEEKLY), second]);
+    assert.deepEqual(said, [["me@acme.test", "muted"], ["56%", "foreground"], ["· Mon 6am", "muted"], [name, "muted"], ["–", color]]);
+    assert.deepEqual(meters, [["56%", "accent"], ["0%", "accent"]]);
+    assert.equal(ids.get("bar-usage-1-figure").tip, tip);
+  });
+}
+
+/** Each row is the size, the accounts, of which there are none yet, and the meters that the widget then has: only Regular has one, and it is empty. */
+const NONE_READ: [what: string, size: "thin" | "regular", accounts: object[] | null, meters: string[][]][] = [
+  ["before the first read", "thin", null, []],
+  ["with no accounts", "thin", [], []],
+  ["before the first read", "regular", null, [["0%", "accent"]]],
+  ["with no accounts", "regular", [], [["0%", "accent"]]],
+];
+for (const [what, size, accounts, meters] of NONE_READ) {
+  test(`at ${size}, ${what}, the Usage widget says Weekly –, with ${meters.length === 0 ? "no" : "an empty"} meter`, async () => {
+    const drawnNow = await usageAt(size, accounts);
+    assert.deepEqual({ said: drawnNow.said, meters: drawnNow.meters }, { said: [["Weekly", "muted"], ["–", "dim"]], meters });
+  });
+}
 
 /** Each row is the size, the account, and what the widget says in place of its figures, in which colour. */
 const NOTES: [size: "thin" | "regular", account: object, said: string, color: string][] = [

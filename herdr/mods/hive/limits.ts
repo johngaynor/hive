@@ -18,6 +18,7 @@ import { promisify } from "node:util";
 import { apiKeyMissing, readAccount, readApiKey, readBilling } from "../../../src/agent/billing.ts";
 import type { AgentsAccount, ApiKeyPick, Billing } from "../../../src/agent/billing.ts";
 import { clock } from "../../../src/agent/resets.ts";
+import { plain } from "../../../src/plain.ts";
 
 /** All that this prints. */
 export interface Reading {
@@ -119,11 +120,17 @@ function limitOf(window: Window | null | undefined, now: Date): Limit | null {
   return { used: window.utilization, resetsAt: resets.getTime(), resets: clock(resets, now) };
 }
 
-/** Each account once, with all the folders that are signed in to it. */
+/** Each account once, with all the folders that are signed in to it. Its name and problem are safe to show, on one line each, and its folders are as they are, since the settings pick one by its name. */
 export async function accounts(): Promise<Account[]> {
   const all = await Promise.all([read(null), ...otherFolders().map(read)]);
   const once = all.filter(({ name }, i) => name === null || all.findIndex((other) => other.name === name) === i);
-  return once.map((account) => (account.name === null ? account : { ...account, folders: all.filter(({ name }) => name === account.name).flatMap(({ folders }) => folders) }));
+  const whole = once.map((account) => (account.name === null ? account : { ...account, folders: all.filter(({ name }) => name === account.name).flatMap(({ folders }) => folders) }));
+  return whole.map((account) => ({ ...account, name: account.name && oneLine(account.name), problem: account.problem && oneLine(account.problem) }));
+}
+
+/** The text on one line, with a sign in place of each control character, since others wrote it and the bar and the notifier's brief have a line for each account. */
+function oneLine(text: string): string {
+  return plain(text).replace(/\s*\n\s*/g, " ");
 }
 
 function otherFolders(): string[] {
@@ -164,13 +171,13 @@ function orNull<T>(read: () => T): T | null {
   try {
     return read();
   } catch {
-    return null; // The settings dialog says why.
+    return null; // The settings say why.
   }
 }
 
 if (import.meta.main) {
   const all = await accounts();
-  // They are read last, since the accounts can take a minute, and the settings dialog may have set them meanwhile.
+  // They are read last, since the accounts can take a minute, and the settings may have set them meanwhile.
   const billing = orNull(readBilling);
   const name = orNull(readApiKey);
   const apiKey = name === null ? null : { name, missing: billing === "api" && (await apiKeyMissing(name)) };

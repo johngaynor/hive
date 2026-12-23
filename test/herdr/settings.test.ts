@@ -31,10 +31,37 @@ const SWITCHED = (on: string[], problem: string | null = null) => ({ code: 0, st
 /** The events that are on when ~/.hive/notify isn't there. */
 const DEFAULT_ON = ["needs-human", "failed", "waiting-on-you", "limit-wait", "cant-rent"];
 
-/** Opens the dialog, which then waits for the billing to be read. `opened` is the `cx` it was made with. What keys.ts, account.ts, api-key.ts and notify.ts are asked is kept out of `world`. They have answered `keys`, `account`, `apiKey` and `switches`, or wait for `answerKeys`, `answerAccount`, `answerApiKey` and `answerSwitches` when that is null. */
-async function open(more: object = {}, keys: object | null = KEYS(), account: object | null = ON(null), apiKey: object | null = PAYS("default"), switches: object | null = SWITCHED(DEFAULT_ON)) {
-  newWorld(more);
+const layoutOf = (name: string) => JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", `herdr/layouts/${name}.json`), "utf8"));
+/** The stack of V3's views in the layout that is on. */
+const views = () => world.layout.children[0].children.find(({ id }: { id: string }) => id === "v3-views");
+/** Has V3 show `view`, as a click on it in the switch does, after which its head row is drawn again. */
+async function goTo(view: string): Promise<void> {
+  const { applyV3View, pickV3View }: any = await import("../../herdr/mods/hive/v3-view.js");
+  pickV3View(view);
+  applyV3View();
+}
+
+/** Has V3 come on, with Overview active as Herdr loads it, and then show the view that was chosen, as its head row has it do. */
+async function toV3(): Promise<void> {
+  world.layout = layoutOf("hive-v3");
+  const { applyV3View }: any = await import("../../herdr/mods/hive/v3-view.js");
+  applyV3View();
+}
+
+/** A fresh world with V3 on and `view` showing, in which Herdr shows a view as it is asked to. `more` is what differs. */
+async function v3World(view: string, more: object): Promise<void> {
+  newWorld({ layout: layoutOf("hive-v3"), ...more });
   fakeHerdr();
+  world.answer = (what: string, asked: { child: string }) => {
+    if (what === "layout.select") views().active = asked.child;
+  };
+  await goTo(view);
+  world.runs = [];
+}
+
+/** Opens the settings, as the view that V3 shows, which then wait for the billing to be read. `opened` is the `cx` they were made with. What keys.ts, account.ts, api-key.ts and notify.ts are asked is kept out of `world`. They have answered `keys`, `account`, `apiKey` and `switches`, or wait for `answerKeys`, `answerAccount`, `answerApiKey` and `answerSwitches` when that is null. */
+async function open(more: object = {}, keys: object | null = KEYS(), account: object | null = ON(null), apiKey: object | null = PAYS("default"), switches: object | null = SWITCHED(DEFAULT_ON)) {
+  await v3World("settings", more);
   const { Settings } = await import("../../herdr/mods/hive/settings.js");
   const opened = context();
   const settings = new Settings(opened);
@@ -48,6 +75,9 @@ async function open(more: object = {}, keys: object | null = KEYS(), account: ob
   if (switches !== null) answerSwitches(switches);
   return { settings, opened, answerKeys, answerAccount, answerApiKey, answerSwitches };
 }
+
+/** What is drawn in the tile of a section, linear, bar, claude or notifications, with its title first. */
+const tile = (settings: any, name: string) => read(read(settings.draw(THEME)).ids.get(`settings-${name}-tile`));
 
 const OK = (key: string, name: string) => ({ code: 0, stdout: JSON.stringify({ team: { key, name } }), stderr: "" });
 /** What billing.ts answers when hive's agents are billed so, and when it fails. */
@@ -496,7 +526,7 @@ const USAGES: [what: string, shared: object[] | undefined, shown: string[][]][] 
 for (const [what, shared, shown] of USAGES) {
   test(`under Claude, Usage shows each account's figures when ${what}`, async () => {
     const { settings } = await open(shared === undefined ? {} : { kept: { "hive-usage": shared } });
-    const { texts } = read(settings.draw(THEME));
+    const { texts } = tile(settings, "claude");
     const usage = texts.findIndex(({ text }) => text === "Usage");
     const key = texts.findIndex(({ text }) => text === "Admin key");
     assert.ok(usage > texts.findIndex(({ text }) => text === "API"), "it comes after Billing's choices");
@@ -546,11 +576,12 @@ async function openWithKey(key: Key) {
   paste(settings, key);
   /** What is shown below the box of a key, in its section, and whether its Save is dimmed. */
   const shows = (of = key) => {
-    const { texts, ids } = read(settings.draw(THEME));
+    const { ids } = read(settings.draw(THEME));
+    const { texts } = tile(settings, of === "linear" ? "linear" : of === "telegram" ? "notifications" : "claude");
     const at = (heading: string) => texts.findIndex(({ text }) => text === heading);
-    // Each key's part ends where the next begins. The Admin key's ends at the monthly credit, when that is there, and else at Bottom bar, the section after Claude's.
+    // Each key's part ends where the next begins. The Admin key's ends at the monthly credit, when that is there, and else with the tile, as Linear's does.
     const apiKeys = [texts.findIndex(({ text }) => ABOUT_API_KEY.test(text)), at("Usage")] as const;
-    const section = texts.slice(...({ linear: [0, at("Claude")], default: apiKeys, work: apiKeys, admin: [at("Admin key"), at("Monthly credit") === -1 ? at("Bottom bar") : at("Monthly credit")], telegram: [at("Notifications"), at("Notifier")] } as const)[of]);
+    const section = texts.slice(...({ linear: [0, texts.length], default: apiKeys, work: apiKeys, admin: [at("Admin key"), at("Monthly credit") === -1 ? texts.length : at("Monthly credit")], telegram: [0, at("Notifier")] } as const)[of]);
     const said = section.slice(section.findIndex(({ text }) => text === "Save") + 1);
     return { said: said.map(({ text, color }) => [text, color]), dimmed: ids.get(SAVED[of].button).alpha === 0.5 };
   };
@@ -912,11 +943,10 @@ for (const [what, running, ends, later, dot, said] of NOTIFIER_PRESSES) {
   });
 }
 
-/** The Bottom bar section, from its heading to Notifications: what it says, each with its colour, and its switches. */
+/** The Bottom bar section, from its title on: what it says, each with its colour, and its switches. */
 function bottomBar(settings: any) {
-  const { texts, ids } = read(settings.draw(THEME));
-  const part = texts.slice(texts.findIndex(({ text }) => text === "Bottom bar"), texts.findIndex(({ text }) => text === "Notifications"));
-  return { said: part.map(({ text, color }) => [text, color]), bar: ids.get("settings-bar"), services: ids.get("settings-bar-services"), machines: ids.get("settings-bar-machines"), wifi: ids.get("settings-bar-wifi"), usage: ids.get("settings-bar-usage") };
+  const { texts, ids } = tile(settings, "bar");
+  return { said: texts.map(({ text, color }) => [text, color]), bar: ids.get("settings-bar"), services: ids.get("settings-bar-services"), machines: ids.get("settings-bar-machines"), wifi: ids.get("settings-bar-wifi"), usage: ids.get("settings-bar-usage") };
 }
 
 /** What the dialog has kept of the bar, and what Herdr was asked to do with it. */
@@ -947,10 +977,10 @@ for (const [what, kept, on, run] of BAR_CLICKS) {
 const BAR_LINE = "A bar along the bottom of the window, on this computer, in every space. It changes at once.";
 const SERVICES_SAYS = "The watch, the dispatcher and the notifier. Regular adds when each last looked, and the Start or Stop button.";
 const WIFI_SAYS = "Wi-Fi, or \"Ethernet\" while the Mac is on Ethernet, and the latency to the internet, from pings to the internet and the router that send a few hundred bytes every 5 seconds. Nothing else it reads sends any. Its tooltip has both latencies, and the Wi-Fi's noise beside its signal. Regular adds the link's rate and the signal, the download and upload in use, and a click runs a measured test.";
-const SIZE_LINE = "Thin is one line of text. Regular has room for charts and meters.";
+const SIZE_LINE = "Thin has room for one line. Regular has room for two, and for charts.";
 /** All that the section says, with how many widgets show, at Thin: Services, Machines, Wi-Fi, then Usage. */
 const MACHINES_SAYS = "Each machine's CPU / memory. Regular adds the chart of its last readings and how far its test run has got, and how many runs wait.";
-const USAGE_SAYS = "The weekly limit. Regular adds a meter, and when the week starts again.";
+const USAGE_SAYS = "Each Claude account's email and weekly limit, with a meter and when the week starts again. Regular shows only the account picked under Claude.";
 const BAR_SAID = (count: string) => [["Bottom bar", "foreground"], [BAR_LINE, "muted"], ["Size", "foreground"], [SIZE_LINE, "muted"], ["Thin", "accent_foreground"], ["Regular", "muted"], ["Show the bar", "foreground"], ["Services", "foreground"], [SERVICES_SAYS, "muted"], ["Machines", "foreground"], [MACHINES_SAYS, "muted"], ["Wi-Fi", "foreground"], [WIFI_SAYS, "muted"], ["Usage", "foreground"], [USAGE_SAYS, "muted"], [count, "dim"]];
 /** Each row is what is kept of the bar as the dialog opens, the widget whose switch is clicked, whether that switch is dimmed, what a click on it then keeps, how many widgets show before and after, and whether the widget is then on. */
 const WIDGET_CLICKS: [what: string, kept: object, widget: "services" | "machines" | "wifi" | "usage", dimmed: boolean, sets: unknown[][], before: string, after: string, on: boolean][] = [
@@ -1090,14 +1120,18 @@ test("after Pair, the dialog looks every 3 seconds whether a chat has paired, as
   };
   assert.deepEqual(await tick(null), [], "nothing waits before Pair");
 
-  const cx = context();
-  read(settings.draw(THEME)).ids.get("settings-notifier-pair").click({}, cx);
-  cx.open = false;
-  world.reads.shift()(SAID(PAIR_CODE));
-  await setImmediate();
-  world.reads.shift()(SAID(JSON.stringify({ paired: null })));
-  await Promise.all(cx.spawned);
-  world.asked = [];
+  /** Clicks Pair, which shows a code. */
+  const pair = async () => {
+    const cx = context();
+    read(settings.draw(THEME)).ids.get("settings-notifier-pair").click({}, cx);
+    cx.open = false;
+    world.reads.shift()(SAID(PAIR_CODE));
+    await setImmediate();
+    world.reads.shift()(SAID(JSON.stringify({ paired: null })));
+    await Promise.all(cx.spawned);
+    world.asked = [];
+  };
+  await pair();
 
   const looks = [["node", [KEYS_SCRIPT, "--paired"], { timeout: 40_000 }]];
   assert.deepEqual(await tick(null), looks);
@@ -1105,6 +1139,253 @@ test("after Pair, the dialog looks every 3 seconds whether a chat has paired, as
   assert.deepEqual(await tick("-1001234"), looks);
   assert.deepEqual(telegramPart(settings).said, [TOKEN_SET, REMOVE_TOKEN, CHAT_PAIRED("-1001234"), ...PAIR_BUTTONS]);
   assert.deepEqual(await tick(null), [], "it looks no more");
+
+  await pair();
+  await goTo("overview");
+  assert.deepEqual(await tick(null), [], "nor while another view shows, though a code waits");
+  world.layout = layoutOf("hive");
+  assert.deepEqual(await tick(null), [], "nor while Vibe is on");
+});
+
+/** The scripts that the settings read with, by name, in order, with those that the answer of keys.ts has it run. */
+const READS = ["billing.ts", "keys.ts", "account.ts", "api-key.ts", "notify.ts", "spend.ts"];
+/** What each of them answers. The Admin key is set, so spend.ts runs too. */
+const ANSWERED: Record<string, object> = {
+  "billing.ts": BILLED("subscription"),
+  "keys.ts": KEYS({ admin: { set: true }, telegram: { set: true }, paired: null, hive: BOT }),
+  "account.ts": ON(null),
+  "api-key.ts": PAYS("default"),
+  "notify.ts": SWITCHED(DEFAULT_ON),
+  "spend.ts": { code: 0, stdout: JSON.stringify({ spend: { cents: 1234, refreshedAt: null }, credit: { dollars: 200, day: null } }), stderr: "" },
+};
+
+/** Answers all that the settings read, until they read no more, and gives back the scripts that ran, by name, in order. */
+async function answerAll(): Promise<string[]> {
+  const ran: string[] = [];
+  await setImmediate();
+  while (world.reads.length > 0) {
+    const asked = world.asked.splice(0).map(([, [script]]: [string, string[]]) => path.basename(script!));
+    ran.push(...asked);
+    world.reads.splice(0).forEach((answer: (with_: object) => void, i: number) => answer(ANSWERED[asked[i]!]!));
+    await setImmediate();
+  }
+  return ran;
+}
+
+/** Has the settings drawn, as Herdr does whenever something has changed, and gives back the scripts that then ran. */
+async function redrawn(settings: any): Promise<string[]> {
+  settings.draw(THEME, false, 900, 800, context());
+  return answerAll();
+}
+
+/** Each row is the view that shows as the settings are made, what happens then, and what they read when they are next drawn. */
+const SHOWINGS: [what: string, from: string, then: () => Promise<void>, reads: string[]][] = [
+  ["another view shows", "overview", async () => {}, []],
+  ["Settings is picked", "overview", () => goTo("settings"), READS],
+  ["Settings goes on showing", "settings", async () => {}, []],
+  ["Compute is picked", "settings", () => goTo("compute"), []],
+  ["Compute is picked, and Settings again before they are drawn", "settings", async () => (await goTo("compute"), goTo("settings")), READS],
+  ["Vibe comes on", "settings", async () => void (world.layout = layoutOf("hive")), []],
+  ["Vibe comes on, and then V3 again with Settings picked", "settings", async () => ((world.layout = layoutOf("hive")), toV3()), READS],
+];
+for (const [what, from, then, reads] of SHOWINGS) {
+  test(`when ${what}, with ${from} showing first, the settings ${reads.length === 0 ? "read nothing" : "read all that they show, and once"}`, async () => {
+    await v3World(from, {});
+    const { Settings } = await import("../../herdr/mods/hive/settings.js");
+    const opened = context();
+    const settings: any = new Settings(opened);
+    opened.open = false;
+    assert.deepEqual(await answerAll(), from === "settings" ? READS : [], "only while they show");
+    await then();
+    assert.deepEqual(await redrawn(settings), reads);
+    assert.deepEqual(await redrawn(settings), []);
+    const tick = context();
+    opened.timers[0].tick(tick);
+    assert.deepEqual(await answerAll(), [], "nor by the timer");
+  });
+}
+
+test("each time the settings come to show, what was typed and said before is gone, and the credit that is kept is in its box", async () => {
+  await v3World("settings", { kept: { "hive-teams": { s1: "LAB" } } });
+  const { Settings } = await import("../../herdr/mods/hive/settings.js");
+  const settings: any = new Settings(context());
+  await answerAll();
+  const said = () => read(settings.draw(THEME)).texts.map(({ text }) => text);
+  // Each is said of what its box holds again later, so that it would show again if it were kept.
+  const SAID = ["This space's team is Lab (LAB).", "The box is empty. Paste a key to save it.", "no credit file"];
+  settings.save(context());
+  world.reads.shift()(OK("LAB", "Lab"));
+  settings.saveKey("linear", context());
+  settings.setCredit("credit", context());
+  world.reads.shift()(FAILED("Error: no credit file"));
+  await setImmediate();
+  world.asked = [];
+  assert.deepEqual(SAID.filter((text) => said().includes(text)), SAID);
+  settings.box.set_value("1 2");
+  settings.keyBoxes.admin.set_value("sk-ant-admin-typed");
+  settings.keyName.set_value("work");
+  settings.creditBoxes.credit.set_value("5");
+  await goTo("overview");
+  await redrawn(settings);
+  await goTo("settings");
+  await redrawn(settings);
+  assert.deepEqual([settings.box, settings.keyBoxes.admin, settings.keyName, settings.creditBoxes.credit].map((box) => box.value()), ["LAB", "", "", "200"]);
+  assert.deepEqual(SAID.filter((text) => said().includes(text)), []);
+  assert.ok(!read(settings.draw(THEME)).texts.some(({ color }) => color === "ansi1"));
+});
+
+test("a key that is being saved while the settings go and come back stays in its box, keys.ts isn't run beside the save, and why it failed is said", async () => {
+  await v3World("settings", {});
+  const { Settings } = await import("../../herdr/mods/hive/settings.js");
+  const settings: any = new Settings(context());
+  await answerAll();
+  settings.keyBoxes.linear.set_value("lin_api_pasted");
+  const save = context();
+  settings.saveKey("linear", save);
+  const [ready] = world.reads.splice(0);
+  world.asked = [];
+  await goTo("overview");
+  assert.deepEqual(await redrawn(settings), []);
+  await goTo("settings");
+  assert.deepEqual(await redrawn(settings), READS.filter((script) => !["keys.ts", "spend.ts"].includes(script)));
+  ready(FAILED("Error: no folder"));
+  assert.deepEqual(await answerAll(), ["keys.ts", "spend.ts"], "which the save ends with");
+  await Promise.all(save.spawned);
+  assert.equal(settings.keyBoxes.linear.value(), "lin_api_pasted");
+  assert.ok(read(settings.draw(THEME)).texts.some(({ text, color }) => text === "no folder" && color === "ansi1"));
+});
+
+/** Each row is what still runs as you leave the view, what starts it before the view is left and shown once more, what starts it after that, whether the view's own reads are in by the time you leave for good, and the scripts that then still start. */
+const LEFT: [what: string, before: (settings: any) => void, after: (settings: any) => void, answered: boolean, reads: string[]][] = [
+  ["the keys are read", () => {}, () => {}, false, []],
+  ["the keys are read, and one was removed since that began", () => {}, (settings) => settings.remove("linear", context()), false, []],
+  ["the credit is set, after which the view would read the spend", (settings) => (settings.creditBoxes.credit.set_value("5"), settings.setCredit("credit", context())), () => {}, true, []],
+  // keys.ts keeps the key, and says which keys there are, with which every save ends.
+  ["a key is saved, after which the view would read the spend", (settings) => (settings.keyBoxes.linear.set_value("lin_api_pasted"), settings.saveKey("linear", context())), () => {}, true, ["keys.ts", "keys.ts"]],
+];
+for (const [what, before, after, answered, reads] of LEFT) {
+  test(`when you leave the settings while ${what}, ${reads.length === 0 ? "nothing more is read" : "only what the save needs is run"}`, async () => {
+    await v3World("settings", {});
+    const { Settings } = await import("../../herdr/mods/hive/settings.js");
+    const settings: any = new Settings(context());
+    await answerAll();
+    /** The scripts that run, by name, each with what answers it, which are then left out of `world`. */
+    const running = () => {
+      const names = world.asked.splice(0).map(([, [script]]: [string, string[]]) => path.basename(script!));
+      return world.reads.splice(0).map((answer: (with_: object) => void, i: number) => [names[i], answer] as [string, (with_: object) => void]);
+    };
+    before(settings);
+    const held = running();
+    await goTo("overview");
+    assert.deepEqual(await redrawn(settings), []);
+    await goTo("settings");
+    settings.draw(THEME, false, 900, 800, context());
+    await setImmediate();
+    after(settings);
+    if (answered) await answerAll();
+    held.push(...running());
+    assert.ok(held.length > 0, "something still runs");
+    await goTo("overview");
+    // The last one first, so that the removal ends before the read of the keys.
+    for (const [name, answer] of held.reverse()) {
+      answer(ANSWERED[name]!);
+      await setImmediate();
+    }
+    assert.deepEqual(await answerAll(), reads);
+  });
+}
+
+const TWO_SPACES = (active: string) => ["s1", "s2"].map((id) => ({ id, name: `space ${id}`, active: id === active, tabs: [] }));
+
+/** Each row is how you leave the Linear team of the space s1, and how you come back to it. */
+const RETURNS: [what: string, leave: () => Promise<void>, back: () => Promise<void>][] = [
+  ["the view", () => goTo("overview"), () => goTo("settings")],
+  ["the space", async () => void (world.spaces = TWO_SPACES("s2")), async () => void (world.spaces = TWO_SPACES("s1"))],
+];
+for (const [left, leave, back] of RETURNS) {
+  for (const [what, answer, said, color, kept] of ANSWERS) {
+    test(`when you leave ${left} while Linear is asked about a team, and come back, the box still has the team, and once Linear gives ${what}, that is said`, async () => {
+      await v3World("settings", { spaces: TWO_SPACES("s1") });
+      const { Settings } = await import("../../herdr/mods/hive/settings.js");
+      const settings: any = new Settings(context());
+      await answerAll();
+      settings.box.set_value("lab");
+      const save = context();
+      settings.save(save);
+      const [end] = world.reads.splice(0);
+      world.asked = [];
+      await leave();
+      await redrawn(settings);
+      await back();
+      await redrawn(settings);
+      const linear = () => tile(settings, "linear");
+      assert.equal(settings.box.value(), "lab");
+      assert.ok(linear().texts.some(({ text }) => text === "Asking Linear for the team LAB…"));
+      assert.equal(linear().ids.get("settings-set").alpha, 0.5, "Set is dimmed");
+      end(answer);
+      await Promise.all(save.spawned);
+      assert.deepEqual(linear().texts.filter(({ text }) => text === said), [{ text: said, color }]);
+      assert.equal(linear().ids.get("settings-set").alpha, 1);
+      assert.equal(settings.box.value(), kept === null ? "lab" : "LAB");
+      assert.deepEqual(world.kept["hive-teams"], kept ?? undefined);
+    });
+  }
+}
+
+test("when another space with the same Linear team is picked, what was said of the team of the space before goes", async () => {
+  await v3World("settings", { spaces: TWO_SPACES("s1"), kept: { "hive-teams": { s1: "LAB", s2: "LAB" } } });
+  const { Settings } = await import("../../herdr/mods/hive/settings.js");
+  const settings: any = new Settings(context());
+  await answerAll();
+  const said = () => tile(settings, "linear").texts.some(({ text }) => text === "This space's team is Lab (LAB).");
+  const save = context();
+  settings.save(save);
+  world.reads.shift()(OK("LAB", "Lab"));
+  await Promise.all(save.spawned);
+  assert.ok(said());
+  world.spaces = TWO_SPACES("s2");
+  world.asked = [];
+  await redrawn(settings);
+  assert.deepEqual([settings.box.value(), said()], ["LAB", false]);
+});
+
+test("when another space is picked while the settings show, the Linear team's box gets that space's team, and what was typed goes, and an answer for the space before is kept for it alone", async () => {
+  await v3World("settings", { spaces: TWO_SPACES("s1"), kept: { "hive-teams": { s1: "LAB", s2: "WEB" } } });
+  const { Settings } = await import("../../herdr/mods/hive/settings.js");
+  const settings: any = new Settings(context());
+  await answerAll();
+  /** Goes to the space `id`, and gives back what the settings read then. */
+  const goToSpace = async (id: string) => {
+    world.spaces = TWO_SPACES(id);
+    return redrawn(settings);
+  };
+  /** What the Linear tile says of the team, below its title, up to the part of the key. */
+  const team = () => {
+    const { texts } = tile(settings, "linear");
+    return texts.slice(2, texts.findIndex(({ text }) => text === "Linear key")).map(({ text }) => text);
+  };
+  const ABOUT = (id: string) => `The key of the team whose open issues the Issues tab lists for the space space ${id}. Leave it empty for none.`;
+
+  settings.box.set_value("1 2");
+  settings.save(context());
+  assert.equal(team().length, 3, "what was typed can't be a key");
+  assert.deepEqual(await goToSpace("s2"), [], "nothing is read again");
+  assert.deepEqual([settings.box.value(), team()], ["WEB", [ABOUT("s2"), "Set"]]);
+
+  settings.box.set_value("ops");
+  const save = context();
+  settings.save(save);
+  const [answer] = world.reads.splice(0);
+  world.asked = [];
+  await goToSpace("s1");
+  assert.deepEqual([settings.box.value(), team()], ["LAB", [ABOUT("s1"), "Set"]]);
+  assert.equal(tile(settings, "linear").ids.get("settings-set").alpha, 1, "a team can be set there meanwhile");
+  answer(OK("OPS", "Ops"));
+  await Promise.all(save.spawned);
+  assert.deepEqual(world.kept["hive-teams"], { s1: "LAB", s2: "OPS" });
+  assert.deepEqual([settings.box.value(), team()], ["LAB", [ABOUT("s1"), "Set"]]);
+  await goToSpace("s2");
+  assert.equal(settings.box.value(), "OPS");
 });
 
 /** Each row is how keys.ts ends the save of the bot's token, what its calls end with after that, before the keychain is looked at again, and what is said of it, if anything. */
@@ -1336,14 +1617,14 @@ for (const [how, set] of SETS) {
     await Promise.all(opened.spawned);
     /** The spend line, what the boxes hold, whether their Set is dimmed, and what is said of each, in the Admin key's part. */
     const shows = () => {
-      const { texts, ids } = read(settings.draw(THEME));
+      const { texts, ids } = tile(settings, "claude");
       const at = (text: string) => texts.findIndex((one) => one.text === text);
       const saidOf = (from: number, to: number) => texts.slice(from, to).filter(({ color }) => color === "ansi1").map(({ text }) => text);
       return {
         line: texts.filter(({ text }) => /^API (spend|credit)/.test(text)).map(({ text }) => text),
         boxes: [settings.creditBoxes.credit.value(), settings.creditBoxes.day.value()],
         dimmed: [ids.get("settings-credit-set").alpha, ids.get("settings-credit-day-set").alpha].map((alpha) => alpha === 0.5),
-        red: [saidOf(at("Monthly credit"), at("Credit day")), saidOf(at("Credit day"), at("Bottom bar"))],
+        red: [saidOf(at("Monthly credit"), at("Credit day")), saidOf(at("Credit day"), texts.length)],
       };
     };
     const SLICE_1 = "API spend this month: about $12.34, as of 4h ago";
