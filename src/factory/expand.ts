@@ -24,7 +24,7 @@ import { stringify } from "yaml";
 import { hiveFolder, writeOwn } from "../files.ts";
 import { FactoryError, LABEL, LEADS, OURS, ROUTINE_KEYS, SPEC, nameOf, notYet, notYetAtTop, readFactory, readSpec, readWorkers, settingOf, splitTop, stagesIn, wrongEffort } from "./factory.ts";
 import type { Factory, Setting, Worker } from "./factory.ts";
-import { fetchImport, folderOf, importLinks, leadTo, linkProblems, linkTo, loopsOf, readImports, unreadable, whereOf } from "./imports.ts";
+import { fetchImport, folderOf, importLinks, isOnlySettings, leadTo, linkProblems, linkTo, loopsOf, readImports, unreadable, whereOf } from "./imports.ts";
 import type { Import } from "./imports.ts";
 import { filledWith, readParameters, tagIn } from "./parameters.ts";
 import type { Given, Piece } from "./parameters.ts";
@@ -572,8 +572,7 @@ function readShared(one: Import, block: string | null, chain: Import[], fetch: b
   const root = path.join(fetched.folder, at);
   const { workerDefaults, problems } = readBlocks(one, root, block);
   try {
-    const isOnlySettings = one.settings.length > 0 && one.blueprints.length === 0 && one.workers.length === 0;
-    const theirs = isOnlySettings ? { root, blueprint: {}, keys: new Map(), workers: new Map(), files: new Map() } : readTheirs(one, root, chain, fetch);
+    const theirs = isOnlySettings(one) ? { root, blueprint: {}, keys: new Map(), workers: new Map(), files: new Map() } : readTheirs(one, root, chain, fetch);
     if ("problems" in theirs) return { problems: [...problems, ...theirs.problems] };
     return problems.length > 0 ? { problems } : { ...theirs, workerDefaults };
   } catch (error) {

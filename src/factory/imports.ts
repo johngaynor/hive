@@ -138,9 +138,10 @@ export function unreadable(one: Import, error: Error): string {
 
 /**
  * Fetches each import of the factory or routine in `folder` that isn't fetched
- * yet, and those of the factories that they lead to, at any depth. `lines` says
- * where each is, with those of an inner factory right after the import that leads
- * to it, and `problems` is all that is wrong. It fetches none of the imports of a
+ * yet, and those of the factories that they lead to, at any depth. An import that
+ * selects only settings leads to none. `lines` says where each is and which
+ * settings it selects, with those of an inner factory right after the import that
+ * leads to it, and `problems` is all that is wrong. It fetches none of the imports of a
  * factory with a problem in its own import files, or with one that comes back to
  * a factory of `chain`, the imports that led to `folder`, from the outermost on.
  * It reads nothing but import files.
@@ -156,7 +157,9 @@ export function fetchAll(folder: string, chain: Import[] = []): { lines: string[
       problems.push(fetched.problem);
       continue;
     }
-    lines.push(`${one.file}: ${said(one)}, in ${fetched.folder}`);
+    const settings = one.settings.length === 0 ? "" : `, with the settings ${one.settings.join(" and ")}`;
+    lines.push(`${one.file}: ${said(one)}${settings}, in ${fetched.folder}`);
+    if (isOnlySettings(one)) continue;
     const root = path.join(fetched.folder, folderOf(one));
     let links: string[];
     try {
@@ -174,6 +177,11 @@ export function fetchAll(folder: string, chain: Import[] = []): { lines: string[
     problems.push(...inner.problems.map((problem) => `${leadTo(one)}${problem}`));
   }
   return { lines, problems };
+}
+
+/** Whether `one` selects settings and neither blueprints nor workers, so that hive reads no factory in its folder. */
+export function isOnlySettings(one: Import): boolean {
+  return one.settings.length > 0 && one.blueprints.length === 0 && one.workers.length === 0;
 }
 
 /** The folder in the repo that `one` is about, in one form however it is written, and "." for the whole repo. */
