@@ -91,24 +91,84 @@ function start(name: string, kept: string, more: object = {}) {
 const BUTTONS = ["view-layout-vibe", "view-layout-v3"];
 
 for (const kept of ["vibe", "work"]) {
-  test(`in hive-v3, with ${kept} kept, the head row has only the two layout buttons, with V3 lit, and the gear, and nothing opens a view`, async () => {
+  test(`in hive-v3, with ${kept} kept, the head row has only the space selector, the two layout buttons, with V3 lit, and the gear, and nothing opens a view`, async () => {
     start("hive-v3", kept);
     const { ViewsHead, show }: any = await import("../../herdr/mods/hive/views.js");
     const { openSettings }: any = await import("../../herdr/mods/hive/settings.js");
     const { togglePixel }: any = await import("../../herdr/mods/hive/pixel.js");
     const { applyLayout }: any = await import("../../herdr/mods/hive/layout.js");
     const { texts, ids } = drawn(new ViewsHead().draw(THEME));
-    assert.deepEqual(texts.map(({ text }) => text), ["Vibe", "V3"]);
-    assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), [...BUTTONS, "view-settings"]);
+    assert.deepEqual(texts.map(({ text }) => text), ["Space", "api", "Vibe", "V3"]);
+    assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["space-selector", "space-selector-face", ...BUTTONS, "view-settings"]);
     assert.deepEqual(BUTTONS.filter((id) => ids.get(id).fill === "selected"), ["view-layout-v3"]);
     assert.equal(ids.get("view-settings").click, openSettings);
     await ids.get("view-layout-v3").click({}, context());
-    for (const view of ["dashboard", "routines", "machines", "factories", "runs", "work", "pixel"]) show(view);
+    for (const view of ["dashboard", "routines", "machines", "factories", "work", "pixel"]) show(view);
     togglePixel();
     applyLayout();
     assert.deepEqual(world.runs, [], "nor does Herdr get asked to show or hide what V3 hasn't");
   });
 }
+
+/** `count` spaces of Herdr, s1 and on, of which the one called `active` is, if any. */
+const spacesOf = (count: number, active: string | null) => Array.from({ length: count }, (_, i) => ({ id: `s${i + 1}`, name: `space ${i + 1}`, active: `s${i + 1}` === active, tabs: [] }));
+
+/** Each row is Herdr's spaces, the name that the selector has, and its tooltip. */
+const SELECTED: [what: string, spaces: object[], name: string, tip: string][] = [
+  ["the second of three spaces active", spacesOf(3, "s2"), "space 2", "space 2"],
+  ["no space active", spacesOf(3, null), "–", "No space is active"],
+];
+for (const [what, spaces, name, tip] of SELECTED) {
+  test(`in hive-v3, with ${what}, the space selector has the word Space, a light and ${name}`, async () => {
+    start("hive-v3", "vibe", { spaces });
+    const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
+    const selector = drawn(new ViewsHead().draw(THEME)).ids.get("space-selector");
+    const { texts, fills } = drawn(selector);
+    assert.deepEqual(texts.map(({ text }) => text), ["Space", name]);
+    assert.deepEqual(fills, ["raised", "accent"], "the button's own, and the light");
+    assert.equal(selector.tip, tip);
+  });
+}
+
+/** Each row is how many spaces Herdr has, and how high the dialog is that a click on the selector opens. */
+const HEIGHTS: [count: number, height: number][] = [
+  [0, 30], // Room for one line.
+  [3, 80],
+  [12, 305], // The most that fit.
+  [13, 320],
+  [40, 320],
+];
+for (const [count, height] of HEIGHTS) {
+  test(`in hive-v3, a click on the space selector opens a dialog ${height} high with a line for each of ${count} spaces, in Herdr's order, that scrolls`, async () => {
+    start("hive-v3", "vibe", { spaces: spacesOf(count, "s2") });
+    const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
+    drawn(new ViewsHead().draw(THEME)).ids.get("space-selector").click({}, context());
+    assert.equal(world.overlays.length, 1);
+    const [{ props, ...asked }] = world.overlays;
+    assert.deepEqual(asked, { mod: "hive", kind: "dialog", width: 296, height });
+
+    world.props = { ...props, overlay: "o1" };
+    const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+    const cx = context();
+    const menu: any = new Hive();
+    menu.init({}, cx);
+    const { texts, ids } = drawn(menu.render(cx));
+    const lines = spacesOf(count, "s2").flatMap(({ name, active }) => (active ? ["✓", name] : [name]));
+    assert.deepEqual(texts.map(({ text }) => text), lines);
+    assert.equal(ids.get("space-menu-lines").scrollsY, true);
+    assert.deepEqual([world.asked, world.runs, world.closed], [[], [], []], "it reads nothing, and nothing is picked yet");
+  });
+}
+
+test("in hive-v3, a click on a line of the space menu has Herdr show that space, and closes the menu", async () => {
+  start("hive-v3", "vibe", { spaces: spacesOf(3, "s2"), props: { part: "space-menu", overlay: "o1" } });
+  const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+  const cx = context();
+  const menu: any = new Hive();
+  menu.init({}, cx);
+  drawn(menu.render(cx)).ids.get("space-menu-s3").click({}, context());
+  assert.deepEqual([world.runs, world.closed], [[["space.select", { id: "s3" }]], ["o1"]]);
+});
 
 /** What has Herdr show the blocks of hive that the choice Work, which hive once had, hid. */
 const SHOWN_AGAIN = ["hive-tests", "hive-services", "hive-limits", "middle", "side"].map((id) => ["layout.show", { id }]);

@@ -5,9 +5,9 @@
 // all-spaces.js draws, is a part of the stack too, but has no tab or icon here. The row looks like the row of
 // chats, which chat.js draws. Near its end are the buttons Vibe and V3,
 // which switch the layout, as layout.js does it, the one that is on lit. They are in the row of every layout, so that you can always get back.
-// At its end are seven icons, in this order: the two arrows show the Routines tab, the computer
-// the Machines tab, the factory the Factories tab, which factories.js draws, the report the Tests view,
-// which runs.js draws, the next one shows your terminals, the bee shows the pixel hive,
+// At its end are six icons, in this order: the two arrows show the Routines tab, the computer
+// the Machines tab, the factory the Factories tab, which factories.js draws,
+// the next one shows your terminals, the bee shows the pixel hive,
 // and the gear opens the settings, which settings.js draws. Right after the Machines icon stands the
 // count of what needs doing on all the machines, as machines.js works it out. The Routines icon
 // has no count, since no routine needs anything from you.
@@ -17,12 +17,13 @@
 // buttons and the icons leave. Where even those don't fit, the end of the row, with the
 // gear, is cut off.
 //
-// The layout has it above the stack with the eleven, so it is there in all of
+// The layout has it above the stack with the ten, so it is there in all of
 // them. It reads which one shows from the layout each time it is drawn, since a
 // click elsewhere can change that too.
 //
 // The layout hive-v3 has none of the views, so its row, which is over the whole window, has only
-// the layout buttons, with V3 lit, and the gear, and nothing shows a view there.
+// the space selector at its left, which space-menu.js draws, and the layout buttons, with V3
+// lit, and the gear at its end, and nothing shows a view there.
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { layout, run } from "herdr";
@@ -31,9 +32,10 @@ import { find, tabBox } from "./chat.js";
 import { CHOICES, isV3, layoutOn, switchLayout } from "./layout.js";
 import { seen, sent, verdict } from "./seen.js";
 import { openSettings } from "./settings.js";
+import { activeName, spaceSelector } from "./space-menu.js";
 
 const STACK = "right-body";
-/** The part of the stack of each view whose tab is a word, and that word. The Services tab is `services-tab`, since `services` is the sidebar's section. The All spaces view, `all-spaces`, has neither a word nor an icon. The others have an icon each: `routines`, `machines`, `factories`, the Tests view, which is `runs`, since `tests` is the sidebar's section too, the terminals, which are `work`, and the pixel hive, which is `pixel`. */
+/** The part of the stack of each view whose tab is a word, and that word. The Services tab is `services-tab`, since `services` is the sidebar's section. The All spaces view, `all-spaces`, has neither a word nor an icon. The others have an icon each: `routines`, `machines`, `factories`, the terminals, which are `work`, and the pixel hive, which is `pixel`. */
 const VIEWS = { dashboard: "Dashboard", space: "Space", "services-tab": "Services", rented: "Rented" };
 
 /** The part of the stack that shows. */
@@ -52,23 +54,25 @@ export function show(view) {
 export class ViewsHead {
   draw(t) {
     const on = layoutOn();
-    if (on === "v3") return bareHead(t, on);
+    if (on === "v3") return bareHead(t, on, activeName());
     const answered = new Set(Object.keys(sent()));
     const { cards = [], watch } = seen();
     return head(t, shown(), needing(cards, answered, watch?.needs).count, verdict(), on);
   }
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: each view shown, the Machines count at each level, also while its icon is lit, and the row of hive-v3. They are few, since the check stops a drawing that takes too long. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: each view shown, the Machines count at each level, also while its icon is lit, and the row of hive-v3 with a space, with one whose name is too long for the selector, and with none active. They are few, since the check stops a drawing that takes too long. */
 export function samples(t) {
   const none = { count: 0, level: "pending" };
-  const states = [...Object.keys(VIEWS).map((view, i) => [view, i, none]), ["routines", 0, none], ["machines", 0, { count: 2, level: "warning" }], ["factories", 0, none], ["runs", 0, none], ["work", 0, { count: 1, level: "warning" }], ["pixel", 0, { count: 3, level: "critical" }]];
-  return [...states.map(([view, waiting, machines]) => div().id(`views-sample-${view}`).h(40).flex_none().child(head(t, view, waiting, machines, "vibe"))), div().id("views-sample-v3-layout").h(40).flex_none().child(bareHead(t, "v3"))];
+  const states = [...Object.keys(VIEWS).map((view, i) => [view, i, none]), ["routines", 0, none], ["machines", 0, { count: 2, level: "warning" }], ["factories", 0, none], ["work", 0, { count: 1, level: "warning" }], ["pixel", 0, { count: 3, level: "critical" }]];
+  return [...states.map(([view, waiting, machines]) => div().id(`views-sample-${view}`).h(40).flex_none().child(head(t, view, waiting, machines, "vibe"))),
+    ...["api", "a-space-with-a-name-that-is-too-long-for-the-selector", null].map((name, i) => div().id(`views-sample-v3-layout-${i}`).h(40).flex_none().child(bareHead(t, "v3", name)))];
 }
 
-/** The row with only the layout buttons, with `on` lit, and the gear, at its end, as in hive-v3. */
-function bareHead(t, on) {
+/** The row with only the space selector, with `space` as the active space's name, or null, and at its end the layout buttons, with `on` lit, and the gear, as in hive-v3. */
+function bareHead(t, on, space) {
   return h_flex().size_full().px(12).gap(16).items_center().bg(t.chrome).border_b(1).border_color(t.border).text_size(12)
+    .child(spaceSelector(t, space))
     .child(div().flex_1())
     .child(h_flex().flex_none().gap(4).child(layoutButtons(t, on)).child(icon(t, "view-settings", "cog", "Settings", false, openSettings)));
 }
@@ -84,7 +88,6 @@ function head(t, view, waiting, machines, on) {
       .child(icon(t, "view-routines", "cycle", "Routines", view === "routines", () => show("routines")))
       .child(icon(t, "view-machines", "machine", "Machines", view === "machines", () => show("machines"), { count: machines.count, color: machines.level === "critical" ? t.ansi1 : t.blocked }))
       .child(icon(t, "view-factories", "factory", "Factories", view === "factories", () => show("factories")))
-      .child(icon(t, "view-runs", "report", "Tests", view === "runs", () => show("runs")))
       .child(icon(t, "view-work", "terminal", "Terminals", view === "work", () => show("work")))
       .child(icon(t, "view-pixel", "bee", "Hive", view === "pixel", () => show("pixel")))
       .child(icon(t, "view-settings", "cog", "Settings", false, openSettings)));
