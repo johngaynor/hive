@@ -12,15 +12,14 @@
 // the version, and whether this computer's dispatcher and notifier run. Those
 // three are of no repo, so they are read also where the cards can't be.
 //
-// The layout hive has this mod sixteen times: for the word, the Agents section, which agents.js draws, the section of
+// The layout hive has this mod fifteen times: for the word, the Agents section, which agents.js draws, the section of
 // Dependencies and Issues, which issues-section.js draws with the two lists of issues.js, the two parts of the Chat section, which chat.js draws, the Tests section,
 // which tests.js draws, the Services section, which services.js draws, the
 // Usage section, which limits.js draws, the Dashboard, which dashboard.js draws, the All spaces
 // view, which all-spaces.js draws, the Routines tab, which
 // routineview.js draws, the pixel hive, which
-// pixel.js draws, the Machines tab, which
-// machines.js draws, the Factories tab, which
-// factories.js draws, and the row of tabs and icons that switches between those six and your terminals, which views.js draws.
+// pixel.js draws, the Factories tab, which
+// factories.js draws, and the row of tabs and icons that switches between those five and your terminals, which views.js draws.
 // The Dashboard has a word there, the All spaces view has nothing there, and the others an icon.
 // Under the sidebar and the body is the bar along the bottom, which bar.js draws, and which
 // the word's view also applies as Herdr starts, shown or hidden, as the settings chose.
@@ -47,7 +46,8 @@
 // services-tile.js draws. Those, Chat and the issues are its view Overview. The
 // switch in its head row, which views.js draws as the rest of that row, shows the
 // view Cards in their place, with the parts `pipeline`, `card-timeline` and `flow`,
-// which pipeline-tile.js, card-timeline-tile.js and flow-tile.js draw,
+// which pipeline-tile.js, card-timeline-tile.js and flow-tile.js draw, the last of
+// which also reads for its own while Cards shows,
 // or the view Compute, with the parts `fleet`, `autoscaler` and
 // `scaling-trends`, which fleet-tile.js, autoscaler-tile.js and scaling-tile.js draw,
 // each of which also reads for its own while Compute shows,
@@ -75,7 +75,6 @@ import { RENTED_MS, RentedReads, tellRentedTotals } from "./head-rented.js";
 import { IssuesSection } from "./issues-section.js";
 import { LimitsSection } from "./limits.js";
 import { MacTile } from "./mac-tile.js";
-import { MachinesView } from "./machines.js";
 import { NeedsSection } from "./needs.js";
 import { PipelineTile } from "./pipeline-tile.js";
 import { PixelHive, togglePixel } from "./pixel.js";
@@ -116,7 +115,6 @@ const SECTIONS = {
   "all-spaces": (cx) => new AllSpacesView(cx),
   routines: () => new RoutinesView(),
   pixel: () => new PixelHive(),
-  machines: (cx) => new MachinesView(cx),
   factories: (cx) => new FactoriesView(cx),
   views: () => new ViewsHead(),
   settings: (cx) => new Settings(cx),
@@ -132,7 +130,7 @@ const SECTIONS = {
   "services-tile": () => new ServicesTile(),
   pipeline: () => new PipelineTile(),
   "card-timeline": () => new CardTimelineTile(),
-  flow: () => new FlowTile(),
+  flow: (cx) => new FlowTile(cx),
   fleet: (cx) => new FleetTile(cx),
   autoscaler: (cx) => new AutoscalerTile(cx),
   "scaling-trends": (cx) => new ScalingTile(cx),

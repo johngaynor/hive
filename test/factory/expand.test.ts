@@ -129,6 +129,11 @@ const ROUTINES: [what: string, make: (t: TestContext) => string][] = [
   ["a routine that imports nothing", (t) => { const folder = path.join(tempFolder(t), "own"); cpSync(DEAD_CODE, folder, { recursive: true }); return folder; }],
   ["a routine that imports", (t) => sharedRoutine(t).folder],
 ];
+/** Each of both, with how hive reads it. */
+const OWNERS: [what: string, make: (t: TestContext) => string, read: (folder: string) => unknown][] = [
+  ...FACTORIES.map(([what, make]): (typeof OWNERS)[number] => [what, make, expanded]),
+  ...ROUTINES.map(([what, make]): (typeof OWNERS)[number] => [what, make, readOwnRoutine]),
+];
 
 const NIGHTLY = "automations/nightly/automation.md";
 const isOn = (name: string) => `automations/${name}: it has triggers, which hive can't carry out yet`;
@@ -172,7 +177,10 @@ const AUTOMATIONS: [what: string, make: (folder: string) => string | void, ...st
   ["an automation.md that is closed", shutting(NIGHTLY), `${NIGHTLY}: it can't be read: EACCES`],
   ["an automation.md in a folder that is closed", shutting("automations/nightly"), `${NIGHTLY}: it can't be read: EACCES`],
 ];
-for (const [what, make, ...starts] of AUTOMATIONS) {
+for (const row of AUTOMATIONS) triedWith(...row);
+
+/** Has a test for each of FACTORIES of a row of AUTOMATIONS, or of a table like it. */
+function triedWith(...[what, make, ...starts]: (typeof AUTOMATIONS)[number]): void {
   for (const [owner, own] of FACTORIES) {
     test(`${owner} and has ${what} in its own folder ${starts.length === 0 ? "can" : "can't"} be used`, (t) => {
       const folder = own(t);
@@ -238,6 +246,46 @@ for (const [what, settings, ...problems] of ROUTINE_AUTOMATIONS) {
   }
 }
 
+/** Writes `file` of a factory or a routine with `settings`, which are at its top when it is a .md. */
+const withSettings = (file: string, settings: string) => (folder: string) => {
+  mkdirSync(path.dirname(path.join(folder, file)), { recursive: true });
+  writeFileSync(path.join(folder, file), file.endsWith(".md") ? `---\n${settings}\n---\nGrade it.\n` : `${settings}\n`);
+};
+
+const RUNNER = "platform: { linux: { dockerImage: ubuntu } }";
+const TASK = "title: Tidy\nprompt: Tidy it.\nsuccessCriteria: It is tidy.";
+/** Each row is a file of a kind that hive only checks against its schema, settings that pass that, and a line with a key that the schema doesn't have. */
+const CHECKED: [file: string, settings: string, unknown: string][] = [
+  ["scorers/tone/scorer.md", "name: Tone\nscopeMode: task\nlabels: [{ value: good, score: 1 }, { value: bad, score: 0 }]\npassingScore: 0.5", "grade: high"],
+  ["runners/big.yaml", RUNNER, "cpu: 4"],
+  ["runners/big.yml", RUNNER, "cpu: 4"],
+  ["webhooks/deploys.yaml", "secretName: DEPLOYS", "url: here"],
+  ["webhooks/deploys.yml", "secretName: DEPLOYS", "url: here"],
+  ["settings/house.yaml", "description: Ours.\nworkerDefaults: { model: opus }", "blueprint: none"],
+  ["settings/house.yml", "description: Ours.\nworkerDefaults: { model: opus }", "blueprint: none"],
+  ["benchmarks/speed/suite.yaml", "name: Speed\nscopeMode: task", "seconds: 9"],
+  ["benchmarks/speed/tasks/tidy.yaml", TASK, "seconds: 9"],
+  ["benchmarks/speed/tasks/tidy.yml", TASK, "seconds: 9"],
+  ["warp-factory-component-exports.yaml", 'schemaVersion: "0.2.0"', "parts: all"],
+];
+for (const [file, settings, unknown] of CHECKED) {
+  for (const [owner, own, read] of OWNERS) {
+    test(`${owner} can have a ${file} in its own folder, but not with a key that its schema doesn't have`, (t) => {
+      const folder = own(t);
+      const plain = expanded(folder);
+      withSettings(file, settings)(folder);
+      read(folder);
+      assert.equal(expanded(folder), plain, "the same as without it");
+      withSettings(file, `${settings}\n${unknown}`)(folder);
+      assert.throws(() => read(folder), (error) => {
+        assert.ok(error instanceof FactoryError, String(error));
+        assert.deepEqual(error.problems, [`${file}: must NOT have additional properties: ${unknown.split(":")[0]}`]);
+        return true;
+      });
+    });
+  }
+}
+
 test("a routine with an automation that hive do starts and two with a wrong stage is told of both of those", (t) => {
   const folder = ROUTINES[0]![1](t);
   for (const [name, stage] of [["first", "stage: find\n"], ["second", "stage: look\n"], ["third", ""]] as const) automation(name, `${stage}triggers: [${DO}]`)(folder);
@@ -263,7 +311,33 @@ for (const [what, make, settings, problem] of SHOWN) {
   });
 }
 
-for (const file of [NIGHTLY, "automations"]) {
+/** Writes a valid `file` of CHECKED in a factory, closes `at` there, and gives that back, for the test to open again. */
+const closing = (file: string, at: string) => (folder: string) => {
+  withSettings(file, CHECKED.find(([one]) => one === file)![1])(folder);
+  chmodSync(path.join(folder, at), 0o000);
+  return path.join(folder, at);
+};
+
+/** Each row is as one of AUTOMATIONS, for the files of CHECKED and their folders. */
+const CHECKED_FOLDERS: typeof AUTOMATIONS = [
+  ["a runner that isn't YAML", withSettings("runners/big.yaml", "platform: [linux"), "runners/big.yaml: Flow sequence"],
+  ["a scorer whose settings aren't YAML", withSettings("scorers/tone/scorer.md", "labels: [good"), "scorers/tone/scorer.md: Flow sequence"],
+  ["a runner that is closed", closing("runners/big.yaml", "runners/big.yaml"), "runners/big.yaml: it can't be read: EACCES"],
+  ["a scorer.md that is a folder", (folder) => void mkdirSync(path.join(folder, "scorers/tone/scorer.md"), { recursive: true }), "scorers/tone/scorer.md: it can't be read: EISDIR"],
+  ["a runners that is closed", closing("runners/big.yaml", "runners"), "runners: it can't be read: EACCES"],
+  ["a scorers that is a file", (folder) => writeFileSync(path.join(folder, "scorers"), ""), "scorers: it can't be read: ENOTDIR"],
+  ["a benchmarks that is a link to nothing", (folder) => symlinkSync("nowhere", path.join(folder, "benchmarks")), "benchmarks: it can't be read: ENOENT"],
+  ["a suite whose tasks is closed", closing("benchmarks/speed/tasks/tidy.yaml", "benchmarks/speed/tasks"), "benchmarks/speed/tasks: it can't be read: EACCES"],
+  ["a suite whose folder is closed", closing("benchmarks/speed/suite.yaml", "benchmarks/speed"), "benchmarks/speed/suite.yaml: it can't be read: EACCES", "benchmarks/speed/tasks: it can't be read: EACCES"],
+  ["a README.md in its runners", withSettings("runners/README.md", "cpu: 4")],
+  ["a README.md in its benchmarks", withSettings("benchmarks/README.md", "seconds: 9")],
+  ["a suite.yml, which isn't a suite.yaml,", withSettings("benchmarks/speed/suite.yml", "seconds: 9")],
+  ["a warp-factory-component-exports.yml, which isn't the .yaml,", withSettings("warp-factory-component-exports.yml", "parts: all")],
+  ["a suite with no suite.yaml and no tasks", (folder) => void mkdirSync(path.join(folder, "benchmarks/speed"), { recursive: true })],
+];
+for (const row of CHECKED_FOLDERS) triedWith(...row);
+
+for (const file of [NIGHTLY, "automations", "scorers/tone/scorer.md", "runners"]) {
   test(`an expanded factory with a prompt of its import's in ${file} is read as it is, as when a card's sub-issues start with it`, (t) => {
     const { folder } = strictOf(t, (factory) => {
       mkdirSync(path.dirname(path.join(factory, file)), { recursive: true });
@@ -427,6 +501,7 @@ const LET_THROUGH: [what: string, records: string, change: (factory: string) => 
   ["has an x- key at its top that hive doesn't know", "12", withKeys("x-other: 1"), "factory.yaml: it has x-other, which hive doesn't know. At the top, hive reads only x-pulls and x-uses, and only in a routine"],
   ["has x-may in workerDefaults", "14",harnessEnd('model: "" }\n  x-may: read'), "factory.yaml workerDefaults: it has x-may, which does nothing there. hive reads it only on a step, and not in a routine"],
   ["names a router as the model in workerDefaults", "17", harnessEnd("model: router:base/cheap }"), "factory.yaml workerDefaults: its model is a router, which hive can't read yet"],
+  ["has a worker that isn't selected and requires a repo that the import doesn't have", "23",(factory) => writeWorker(factory, "other", "requiredRepos: [{ owner: acme, name: web }]", "Theirs."), "workers/other: its requiredRepos has acme/web, which the factory's repositories doesn't have"],
 ];
 
 for (const [what, records, change, problem] of LET_THROUGH) {
@@ -543,6 +618,20 @@ for (const [what, local, shared, gives] of MERGED) {
     assert.equal(steps.review!.agent, "reviewer");
   });
 }
+
+/** Gives a factory the repo acme/web, and a reviewer that requires it. */
+const requiringWeb = (factory: string) => {
+  swap(factory, "factory.yaml", "repositories: []", "repositories: [{ owner: acme, name: web }]");
+  writeWorker(factory, "reviewer", "workerRole: review\nrequiredRepos: [{ owner: acme, name: web }]", "Review it.");
+};
+
+test("a factory that has the repo which a worker of its import requires can take that worker", (t) => {
+  const { folder } = strictOf(t, requiringWeb);
+  swap(folder, "factory.yaml", "repositories: []", "repositories: [{ owner: acme, name: api }, { owner: acme, name: web }]");
+  const plain = expanded(folder);
+  assert.deepEqual(readFactory(plain).repos, ["acme/api", "acme/web"]);
+  assert.match(readFileSync(path.join(plain, "workers/reviewer/worker.md"), "utf8"), /^requiredRepos:/m);
+});
 
 test("a local worker that extends a shared one under another name is a worker by itself, and one that extends nothing comes as it is", (t) => {
   const { folder, sha } = strictOf(t, slotted("reviewer"));
@@ -1682,6 +1771,11 @@ const WRONG: [what: string, wrong: Wrong][] = [
       problems: () => ["factory.yaml plan: more than one step has this name, and each needs one of its own, also inside a step"],
     },
   ],
+  // Each worker is held to the repos of the factory that takes it, though the import has the one that it requires.
+  ...([["takes a worker that requires", () => {}], ["has a worker that extends one which requires", (folder) => writeWorker(folder, "reviewer", "extends: base/reviewer\ndescription: Ours.", "")]] as [string, (folder: string) => void][]).map(([what, local]): [string, Wrong] => [
+    `${what} a repo that only the import has`,
+    { shared: requiringWeb, local, problems: () => ["workers/reviewer: its requiredRepos has acme/web, which the factory's repositories doesn't have"] },
+  ]),
   // Two of them at once, each listed.
   ["has hooks and selects a worker that isn't there", { local: (folder, sha) => { write("factory.yaml", `${extending()}hooks: []\n`)(folder); imports("default", "foreman, reviewer, auditor")(folder, sha); }, problems: () => ["factory.yaml: it has hooks, which hive can't run yet", `${BASE}: it selects the worker auditor, and ${IN} has no workers/auditor/worker.md`] }],
 ];
@@ -1812,13 +1906,13 @@ test("a routine with a skill can't be used, whether it imports something or not,
   }
 });
 
-/** Each row is a key on the step of a routine that imports nothing, which does nothing in a routine, and what is told of it beside a problem with the routine's skills or automations. */
+/** Each row is a key on the step of a routine that imports nothing, which does nothing in a routine, and what is told of it beside a problem with the routine's skills, automations or runners. */
 const BESIDE_SKILLS: [key: string, told: string[]][] = [
   ["x-tests: false", ["factory.yaml find: its x-tests can only be first, not false"]],
   ["x-services: none", []],
 ];
 for (const [key, told] of BESIDE_SKILLS) {
-  test(`a routine with ${key} on its step isn't told that the key does nothing while it has a skill, a skills that can't be read or an automation with a schedule, and is with one that hive do starts`, (t) => {
+  test(`a routine with ${key} on its step isn't told that the key does nothing while it has a skill, a skills that can't be read, an automation with a schedule or a runner that breaks its schema, and is with an automation that hive do starts`, (t) => {
     const own = path.join(tempFolder(t), "dead-code");
     cpSync(DEAD_CODE, own, { recursive: true });
     swap(own, "factory.yaml", "to: end", `to: end\n      ${key}`);
@@ -1843,6 +1937,9 @@ for (const [key, told] of BESIDE_SKILLS) {
     assert.deepEqual(problems(), [...told, SCHEDULED]);
     automation("nightly", `stage: find\ntriggers: [${DO}]`)(own);
     assert.deepEqual(problems(), [doesNothing, ...told], "with an automation that hides nothing");
+    rmSync(path.join(own, "automations"), { recursive: true });
+    withSettings("runners/big.yaml", `${RUNNER}\ncpu: 4`)(own);
+    assert.deepEqual(problems(), [...told, "runners/big.yaml: must NOT have additional properties: cpu"]);
   });
 }
 
@@ -1906,6 +2003,7 @@ const CHAINS: [what: string, change: (factory: string) => void, workers: string,
     reshaped(planWrapped),
   ],
   ["blueprint.extends, with an automation that is on in both", automation("nightly", SCHEDULE), "foreman, reviewer", () => {}, automation("nightly", SCHEDULE)],
+  ["blueprint.extends, with a runner that breaks its schema in both", withSettings("runners/big.yaml", "cpu: 4"), "foreman, reviewer", () => {}, withSettings("runners/big.yaml", "cpu: 4")],
   ["a worker that extends", reviewer("extends: base/reviewer"), "foreman, reviewer", ({ agents }) => { agents.reviewer!.prompt += "\n\nBe strict."; }, slotted("reviewer")],
   [
     "staffing",

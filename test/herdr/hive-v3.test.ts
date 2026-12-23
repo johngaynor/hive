@@ -196,7 +196,7 @@ for (const kept of ["vibe", "work"]) {
       assert.deepEqual([pressButton, cx.stopped], ["left", true], `a press on ${id} doesn't drag the window`);
     }
     await ids.get("view-layout-v3").click({}, context());
-    for (const view of ["dashboard", "routines", "machines", "factories", "work", "pixel"]) show(view);
+    for (const view of ["dashboard", "routines", "factories", "work", "pixel"]) show(view);
     togglePixel();
     applyLayout();
     assert.deepEqual(world.runs, [], "nor does Herdr get asked to show or hide what V3 hasn't");
@@ -327,8 +327,8 @@ test("Compute shows again after a visit to Vibe, though Herdr loads the layout w
   assert.deepEqual(world.sets, []);
 });
 
-/** Each row is a tile of Cards, by its id in the layout, and its title. */
-const CARDS_TILES: [id: string, title: string][] = [["v3-pipeline", "Pipeline"], ["v3-card-timeline", "Card timeline"], ["v3-flow", "Flow"]];
+/** Each row is a tile of Cards that has nothing in it yet, by its id in the layout, and its title. */
+const CARDS_TILES: [id: string, title: string][] = [["v3-pipeline", "Pipeline"], ["v3-card-timeline", "Card timeline"]];
 for (const [id, title] of CARDS_TILES) {
   test(`the tile ${title} of Cards has only its title, in the design's frame, and reads nothing`, async () => {
     start("hive-v3", "vibe");

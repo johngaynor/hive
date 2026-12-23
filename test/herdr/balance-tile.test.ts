@@ -107,7 +107,7 @@ const SAID = {
 /** The switch's texts while that view shows, each with its colour. */
 const switchOf = (view: View): [text: string, color: string][] => EVERY.map((each) => [VIEWS[each].word, each === view ? "background" : "muted"]);
 /** The Scaler column's texts while SAID's level holds, each with its colour. */
-const SCALER: [text: string, color: string][] = [["Scaler", "muted"], ["Off", "muted"], ["Low", "muted"], ["Moderate", "background"], ["Aggressive", "muted"], ["up to 8 rented", "dim"]];
+const SCALER: [text: string, color: string][] = [["Scaler", "muted"], ["Off", "muted"], ["Low", "muted"], ["Moderate", "background"], ["Aggressive", "muted"], ["Max", "muted"], ["up to 8 rented", "dim"]];
 
 /** The tile as the layout hive-v3 has it, in a world of its own. */
 async function tile() {
@@ -261,10 +261,11 @@ function scaler(ids: Map<string, any>) {
   const [word, frame, caption] = ids.get("balance-scaler").kids;
   return { word: textOf(word), choices: frame.kids.map(textOf), marked: frame.kids.filter(isMarked).map(textOf), caption: textOf(caption) };
 }
-const CHOICES = ["Off", "Low", "Moderate", "Aggressive"];
+const CHOICES = ["Off", "Low", "Moderate", "Aggressive", "Max"];
+const SOON = new Date(2026, 11, 22, 16, 2).getTime();
 
 /** Each row is a level that the test gives, and the choice that is marked for it. */
-const MARKED: [level: string, ends: number | null, marked: string][] = [["off", null, "Off"], ["low", null, "Low"], ["moderate", null, "Moderate"], ["aggressive", null, "Aggressive"], ["low", new Date(2026, 11, 22, 16, 2).getTime(), "Low"]];
+const MARKED: [level: string, ends: number | null, marked: string][] = [["off", null, "Off"], ["low", null, "Low"], ["moderate", null, "Moderate"], ["aggressive", null, "Aggressive"], ["low", SOON, "Low"], ["max", SOON, "Max"]];
 for (const [level, ends, marked] of MARKED) {
   test(`the Test balance tile marks ${marked} in the Scaler column beside the chart, and only the other choices take a click, while ${level} holds ${ends === null ? "with no end" : "for a while"}`, async () => {
     const { see, answer } = await tile();
@@ -281,7 +282,7 @@ for (const [level, ends, marked] of MARKED) {
     assert.deepEqual([...its(word, "textSize"), ...its(frame, "edge", "corner", "apart"), ...its(caption, "textSize")], [11, "input", 6, 1, 10]);
     for (const choice of frame.kids) assert.deepEqual(its(choice, "high", "corner", "textSize"), [21, 4, 11]);
     const others = frame.kids.filter((_: object, i: number) => CHOICES[i] !== marked);
-    assert.deepEqual(others.map(takesClick), [true, true, true]);
+    assert.deepEqual(others.map(takesClick), [true, true, true, true]);
     for (const el of [row, column, word, frame, caption, ...frame.kids.filter((kid: object) => !others.includes(kid))]) assert.equal(takesClick(el), false);
   });
 }
@@ -328,19 +329,24 @@ async function setting(level: string | null = "moderate", ends: number | null = 
 const DONE = { code: 0, stdout: "The level is set.\n", stderr: "" };
 const WHY = "The level can't be saved to /Users/you/.hive/dispatcher/rent-level: EACCES: permission denied";
 const REFUSED = { code: 1, stdout: "", stderr: `${WHY}\n` };
-const SOON = new Date(2026, 11, 22, 16, 2).getTime();
 
 /** Each row is the level that holds, or null for none that can be read, when it ends, the choice that is clicked, and what level.ts is then given, or null when it isn't run. */
 const CLICKED: [holds: string | null, ends: number | null, word: string, args: string[] | null][] = [
   ["moderate", null, "Low", ["low"]],
   ["low", SOON, "Aggressive", ["aggressive"]],
+  ["max", SOON, "Off", ["off"]],
+  ["max", SOON, "Low", ["low"]],
   ["max", SOON, "Moderate", ["moderate"]],
+  ["max", SOON, "Aggressive", ["aggressive"]],
   [null, null, "Off", ["off"]],
+  ["moderate", null, "Max", ["max", "10m"]],
+  [null, null, "Max", ["max", "10m"]],
   ["moderate", null, "Moderate", null],
   ["low", SOON, "Low", null],
+  ["max", SOON, "Max", null],
 ];
 for (const [holds, ends, word, args] of CLICKED) {
-  test(`a click on ${word} in the Scaler column runs ${args === null ? "nothing" : `level.ts with ${args.join(" ")} alone`} while ${holds ?? "no known level"} holds${ends === null ? "" : " for a while"}`, async () => {
+  test(`a click on ${word} in the Scaler column runs ${args === null ? "nothing" : `level.ts with exactly ${args.join(" ")}`} while ${holds ?? "no known level"} holds${ends === null ? "" : " for a while"}`, async () => {
     const it = await setting(null);
     const before = it.choice(word); // As it was drawn before the read that marks it.
     it.timer.tick(context());
@@ -456,7 +462,7 @@ const FILES: [what: string, text: string | null | "a folder", level: object | nu
   ...(["off", "low", "moderate", "aggressive"] as const).map((level, i): [string, string, object, string[], string] => [`${level} has no end`, `${level}\n`, forever(level), [CHOICES[i]!], `up to ${LEVELS[level].most} rented`]),
   ["low holds for a while", `low ${LATER.toISOString()}\nmoderate\n`, { level: "low", most: LEVELS.low.most, ends: LATER.getTime() }, ["Low"], UNTIL],
   ["the time of low is over", `low ${OVER.toISOString()}\nmoderate\n`, forever("moderate"), ["Moderate"], `up to ${LEVELS.moderate.most} rented`],
-  ["max holds", `max ${LATER.toISOString()}\nlow\n`, { level: "max", most: LEVELS.max.most, ends: LATER.getTime() }, [], `Max ${UNTIL}`],
+  ["max holds", `max ${LATER.toISOString()}\nlow\n`, { level: "max", most: LEVELS.max.most, ends: LATER.getTime() }, ["Max"], UNTIL],
   ["the file has no level that hive knows", "fast\n", null, [], "No level set"],
   ["the file can't be read", "a folder", null, [], "No level set"],
 ];

@@ -178,6 +178,10 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
     const settings = passed as OfsWorker;
     const harness = settings.harness?.type ?? workerDefaults.harness?.type ?? HARNESS;
     if (harness !== HARNESS) problems.push(`workers/${worker}: it runs on ${harness}, and hive can only run ${HARNESS}`);
+    for (const { owner, name: repo } of settings.requiredRepos ?? []) {
+      // Each by itself, since an owner can have a / in it.
+      if (!repositories.some((has) => has.owner === owner && has.name === repo)) problems.push(`workers/${worker}: its requiredRepos has ${owner}/${repo}, which the factory's repositories doesn't have`);
+    }
     const model = settings.harness?.model ?? settings.model ?? workerDefaults.harness?.model ?? workerDefaults.model ?? "";
     const effort = effortOf(settings.harness, `workers/${worker}`, defaultEffort);
     agents[worker] = { name: worker, description: settings.description ?? "", prompt: filled(prompt, `workers/${worker}/worker.md`, problems), model, effort, role: settings.workerRole ?? "custom" };
@@ -549,7 +553,7 @@ function readWork(folder: string, spec: OfsFactory, problems: string[]): Pick<Ro
   const stages = stagesIn(spec.blueprint);
   const outer = stages.filter(({ stage }) => Object.hasOwn(stage, "stages"));
   problems.push(...outer.map(({ name }) => `${SPEC} ${name}: it has steps inside it, and hive runs only one step, with none inside it, in a routine`));
-  // Before readFactory, whose problem with such a key's value would alone have its author mend a key that does nothing. That is still so for a routine that imports something, or whose own folder has a skill, one that can't be read, or an automation with any problem but the step that its stage names, since `expanded` refuses it with what readFactory finds, or with the skill or the automation, before this reads it. The blueprint has passed only its schema here, so one that extends another has no start and no stages.
+  // Before readFactory, whose problem with such a key's value would alone have its author mend a key that does nothing. That is still so for a routine that imports something, or whose own folder has a skill, an automation with any problem but the step that its stage names, a file such as a runner that breaks its schema, or one of these that can't be read, since `expanded` refuses it with what readFactory finds, or with that skill, automation or file, before this reads it. The blueprint has passed only its schema here, so one that extends another has no start and no stages.
   const { start }: Partial<NonNullable<OfsFactory["blueprint"]>> = spec.blueprint ?? {};
   for (const { name, stage } of stages) {
     for (const key of CARD_KEYS) if (Object.hasOwn(stage, key)) problems.push(`${SPEC} ${name}: it has ${key}, which does nothing in a routine`);
@@ -695,6 +699,8 @@ interface OfsFactory {
 interface OfsWorker extends OfsModel {
   description?: string | null;
   workerRole?: string | null;
+  /** The repos that it needs, each of which has to be one of the factory's `repositories`. */
+  requiredRepos?: { owner: string; name: string }[];
 }
 
 /** Which model to run on: by its name alone, or with the harness to run it in, which can also say how hard it thinks. */

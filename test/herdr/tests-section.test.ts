@@ -32,12 +32,12 @@ test("the Tests section has the dispatcher's machines and never asks how busy th
   assert.deepEqual([timers.map(({ ms }: any) => ms), scripts()], [[2000], ["tests.ts"]], "it reads only tests.ts");
   const line = {
     dispatcher: true, waiting: 1,
-    rows: [row("this Mac", "busy", "a-card · build", { tests: { ended: 2, failed: 0, all: 9 } }), row("you@mini", "unreachable", "unreachable", { more: "can't run the tests: it has gone" })],
+    rows: [row("this Mac", "busy", "a-card · build", { tests: { ended: 2, failed: 0, all: 9 }, isRented: false }), row("you@mini", "unreachable", "unreachable", { more: "can't run the tests: it has gone", isRented: true })],
   };
   await answer("tests.ts", says(line));
+  assert.deepEqual(panel.machines().map(({ isRented }: any) => isRented), [false, true], "the hive scene and Needs you read it");
   assert.deepEqual(words(), ["Tests", "1 of 2 busy, 1 in queue", "this Mac", "a-card · build", "", "2 of 9", "mini", "unreachable", "", ""]);
   assert.deepEqual(panel.machines().map(({ name, state }: any) => [name, state]), [["this Mac", "busy"], ["you@mini", "unreachable"]]);
-  assert.deepEqual(panel.otherNames(), ["you@mini"], "the Machines tab reads it");
   assert.equal(panel.waiting(), 1, "the line under the word reads how many wait");
 
   // The same again shares nothing again, since that would draw all of Herdr again.
@@ -59,13 +59,13 @@ test("the Tests section has the dispatcher's machines and never asks how busy th
   assert.equal(panel.waiting(), 0, "none waits while the dispatcher can't say");
 
   const HOW = "Run hive dispatcher here and hive worker on other machines, and they show here.";
-  // One that is switched off and has no run has no row here. The Machines tab and the bar still get it, with whether it is off and its tier, for the tab's switch and tag.
+  // One that is switched off and has no run has no row here. The bar and the tile Fleet still get it, with whether it is off and its tier.
   for (const [state, text, shown, isOff, tier] of [["idle", "idle", ["0 of 1 busy, 0 in queue", "this Mac", "idle", "", ""], undefined, undefined], ["busy", "a-card · build", ["1 of 1 busy, 0 in queue", "this Mac", "a-card · build", "", ""], true, 2], ["off", "off", [""], true, 1]] as const) {
     tick();
     await answer("tests.ts", says({ dispatcher: false, waiting: 0, rows: [row("this Mac", state, text, isOff === undefined ? {} : { isOff, tier })] }));
     assert.deepEqual(words(), ["Tests", ...shown, HOW]);
     assert.deepEqual(panel.machines().map(({ name, state, isOff, tier }: any) => [name, state, isOff, tier]), [["this Mac", state, isOff, tier]]);
-    assert.deepEqual(panel.otherNames(), []);
+    assert.ok(!("isRented" in panel.machines()[0]), "a dispatcher of an older hive doesn't say which are rented");
   }
 });
 
@@ -116,40 +116,32 @@ for (const [what, of, more, failed, tag] of TAGS) {
   });
 }
 
-test("a name that this computer gets, changes or loses shows at the next look in Tests and the Machines tab, also while there are no rows", async () => {
-  const { answer, tick, words } = await section();
-  const { MachinesView }: any = await import("../../herdr/mods/hive/machines.js");
-  const tab = new MachinesView(context());
-  /** The name on the first card of the tab, with what it says of this computer. */
-  const shows = () => {
-    const { ids } = drawn(tab.draw(THEME, false, 1000));
-    return ["-name", "-about"].map((end) => drawn(ids.get([...ids.keys()].find((id) => String(id).endsWith(end))!)).texts[0]!.text);
-  };
+test("a name that this computer gets, changes or loses shows at the next look in Tests, and the other parts of Herdr get it, also while there are no rows", async () => {
+  const { panel, answer, tick, words } = await section();
 
   const PROBLEM = "The dispatcher gave no answer in 5 seconds.";
   const alone = (name: string) => ({ dispatcher: false, waiting: 0, rows: [row(name, "idle", "idle")] });
   const both = (name: string) => ({ dispatcher: true, waiting: 0, rows: [row(name, "idle", "idle"), row("mini", "idle", "idle")] });
-  /** Each row is what tests.ts says, the name in Tests and on the tab's card, and whether Tests has rows. Each comes after the one before it. */
-  const LOOKS: [said: { name: string | null }, name: string, card: string, hasRows: boolean][] = [
-    [{ name: null, problem: PROBLEM } as { name: null }, "this Mac", "This Mac", false],
-    [{ name: "studio", problem: PROBLEM } as { name: string }, "studio", "studio", false],
-    [{ name: null, ...alone("this Mac") }, "this Mac", "This Mac", true],
-    [{ name: "studio", ...alone("studio") }, "studio", "studio", true],
-    [{ name: "john-ms-m5m", ...both("john-ms-m5m") }, "john-ms-m5m", "john-ms-m5m", true],
-    [{ name: "studio", problem: PROBLEM } as { name: string }, "studio", "studio", false],
-    [{ name: null, problem: PROBLEM } as { name: null }, "this Mac", "This Mac", false],
+  /** Each row is what tests.ts says, and what Tests shows then: the name in its first row, or why it has no rows. Each comes after the one before it. */
+  const LOOKS: [said: { name: string | null; [more: string]: unknown }, shows: string][] = [
+    [{ name: null, problem: PROBLEM }, PROBLEM],
+    [{ name: "studio", problem: PROBLEM }, PROBLEM],
+    [{ name: null, ...alone("this Mac") }, "this Mac"],
+    [{ name: "studio", ...alone("studio") }, "studio"],
+    [{ name: "john-ms-m5m", ...both("john-ms-m5m") }, "john-ms-m5m"],
+    [{ name: "studio", problem: PROBLEM }, PROBLEM],
+    [{ name: null, problem: PROBLEM }, PROBLEM],
   ];
-  for (const [i, [said, name, card, hasRows]] of LOOKS.entries()) {
-    world.kept["hive-seen"] = { cards: [{ name: "a-card", status: "Working", text: `build, running the tests on ${name}` }] };
+  for (const [i, [said, shows]] of LOOKS.entries()) {
     if (i > 0) tick();
     await answer("tests.ts", says(said));
-    assert.equal(words()[2], hasRows ? name : PROBLEM);
-    assert.deepEqual(shows(), [card, "1 agent working · running tests"]);
+    assert.equal(words()[2], shows);
+    assert.equal(panel.hereName(), said.name);
   }
 
   tick();
   await answer("tests.ts", says({ name: "studio", problem: PROBLEM }));
   tick();
   await answer("tests.ts", FAILS);
-  assert.equal(shows()[0], "studio", "a look that failed as a whole says nothing of the name");
+  assert.equal(panel.hereName(), "studio", "a look that failed as a whole says nothing of the name");
 });
