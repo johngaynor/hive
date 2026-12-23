@@ -131,7 +131,10 @@ case $call in
   "sudo grep "*) [ -e "$BOX/etc/\${call##*/}" ] ;;
   "sudo tee "*) cat >> "$BOX/etc/\${call##*/}" ;;
   "sudo rm -f /etc/hive-tests-user") rm -f "$BOX/etc/hive-tests-user" ;;
-  "sudo tailscale "* | "sudo snap "* | "sudo loginctl "* | "sudo systemctl "*) exec "$@" ;;
+  "sudo tailscale "* | "sudo snap "* | "sudo loginctl "* | "sudo systemctl "* | "sudo iptables "*) exec "$@" ;;
+  "sudo env "*" install iptables") ln -s "$BOX/stand-in" "$BOX/bin/iptables" ;;
+  "iptables --check "*) [ -e "$BOX/rules" ] && [ "$(cat "$BOX/rules")" = "\${*:2}" ] || { echo "iptables: Bad rule" >&2; exit 1; } ;;
+  "iptables --append "*) echo "\${*:2}" >> "$BOX/rules" ;;
   "snap install "*) ln -s "$BOX/stand-in" "$BOX/bin/aws" ;;
   "tailscale up "*) file=\${2#--auth-key=file:}; cp -p "$file" "$BOX/key-given" ;;
   "tailscale status "*) echo "$STATUS" ;;
@@ -150,9 +153,11 @@ function machine(t: TestContext, missing: string[] = []) {
   writeFileSync(at("os-release"), UBUNTU);
   const image = at("100% hive/rent/image.sh");
   writeFileSync(image, readFileSync(image, "utf8").replace("/etc/os-release", at("os-release")));
+  const boot = at("100% hive/rent/boot.sh");
+  writeFileSync(boot, readFileSync(boot, "utf8").replace("/etc/hive-tests-user", at("etc/hive-tests-user")));
   const end = at("100% hive/rent/end.sh");
   writeFileSync(end, readFileSync(end, "utf8").replace("/proc/uptime", at("uptime")));
-  for (const command of ["aws", "curl", "date", "git", "id", "loginctl", "npm", "snap", "sudo", "systemctl", "tailscale", "uname"]) {
+  for (const command of ["aws", "curl", "date", "git", "id", "iptables", "loginctl", "npm", "snap", "sudo", "systemctl", "tailscale", "uname"]) {
     if (!missing.includes(command)) symlinkSync(at("stand-in"), at("bin", command));
   }
   symlinkSync(at("stand-in"), at("100% hive/bin/hive"));
@@ -179,6 +184,13 @@ function machine(t: TestContext, missing: string[] = []) {
   return { at, run };
 }
 
+/** One from an image on which rent/image.sh has made the tests' user. */
+function withTestsUser(t: TestContext) {
+  const made = machine(t);
+  writeFileSync(made.at("etc/hive-tests-user"), "hive-tests\n");
+  return made;
+}
+
 const mode = (file: string) => statSync(file).mode & 0o777;
 
 const asks = (rest: string) => `curl --silent --show-error --max-time 10 --header X-aws-ec2-metadata-token: a-session --write-out \\n%{http_code} http://169.254.169.254/latest/meta-data/${rest}`;
@@ -188,9 +200,15 @@ const SESSION = "curl --silent --show-error --max-time 10 --fail --request PUT -
 const NAMED = [SESSION, asks("tags/instance/Name")];
 /** What starts the timer that ends the machine. */
 const TIMED = ["systemctl --user daemon-reload", "systemctl --user enable --now hive.rent-end.timer"];
+/** The firewall's rule that keeps the tests' user from the machine's role. */
+const RULE = "OUTPUT --proto tcp --destination 169.254.169.254 --match owner --uid-owner hive-tests --jump REJECT";
+const ADDS_RULE = [`sudo iptables --append ${RULE}`, `iptables --append ${RULE}`];
+/** What sets that rule when it isn't there yet. */
+const RULED = [`sudo iptables --check ${RULE}`, `iptables --check ${RULE}`, ...ADDS_RULE];
 /** All that rent/boot.sh calls, in order, on a machine on which each step works at once. */
 const BOOT = [
   ...TIMED,
+  ...RULED,
   ...NAMED,
   asks("placement/region"),
   reads("tailscale-key"),
@@ -210,14 +228,16 @@ const KEYS: [what: string, key: string, file: string, tagged: boolean][] = [
 ];
 
 for (const [what, key, file, tagged] of KEYS) {
-  test(`rent/boot.sh has a timer end the machine, finds its name and secrets, joins Tailscale with ${what}, updates hive and installs the worker, and does so again at the next boot`, (t) => {
-    const { at, run } = machine(t);
+  test(`rent/boot.sh has a timer end the machine, keeps the tests' user from its role, finds its name and secrets, joins Tailscale with ${what}, updates hive and installs the worker, and when run again leaves one firewall rule`, (t) => {
+    const { at, run } = withTestsUser(t);
     const token = at("home/.hive/dispatcher/token");
     const log = at("home/.hive/rent-boot.log");
     for (const boot of ["first", "second"]) {
       const { status, stdout, stderr, calls, sleeps } = run("boot.sh", { KEY: key });
       assert.deepEqual([status, stdout, stderr, sleeps], [0, "The worker ubuntu@rent-7 is installed.\n", "", 0], boot);
-      assert.deepEqual(calls, BOOT.map((call) => (tagged && call.endsWith(JOINS) ? `${call} --advertise-tags=tag:rent` : call)));
+      const expected = boot === "first" ? BOOT : BOOT.filter((call) => !ADDS_RULE.includes(call));
+      assert.deepEqual(calls, expected.map((call) => (tagged && call.endsWith(JOINS) ? `${call} --advertise-tags=tag:rent` : call)));
+      assert.equal(readFileSync(at("rules"), "utf8"), `${RULE}\n`);
       assert.deepEqual([readFileSync(at("key-given"), "utf8"), mode(at("key-given"))], [file, 0o600]);
       assert.deepEqual([readFileSync(token, "utf8"), mode(token), mode(path.dirname(token))], [`${TOKEN}\n`, 0o600, 0o700]);
       assert.deepEqual(readdirSync(path.dirname(token)), ["token"]);
@@ -226,6 +246,11 @@ for (const [what, key, file, tagged] of KEYS) {
     }
   });
 }
+
+test("rent/boot.sh sets no firewall rule and still installs the worker on a machine from an older image, which has no user for the tests", (t) => {
+  const { status, stderr, calls } = machine(t).run("boot.sh");
+  assert.deepEqual([status, stderr, calls], [0, "", BOOT.filter((call) => !RULED.includes(call))]);
+});
 
 test("rent/end.sh install writes the units of the timer that runs it once a minute, and starts that", (t) => {
   const { at, run } = machine(t);
@@ -305,9 +330,9 @@ const CONTROLS = "\u001b[2J\u0007\b\u000b\r\u001f\u007f\u0080\u009f é\t☕";
 // A carriage return at the end is a sign too, and only one before a line break is a part of that.
 for (const name of ["web-1", "rent-0", "rent-01", "rent-7x", "my-rent-7", "rent-", `rent-7${CONTROLS}`, "rent-7\r", "rent-7\r\nrent-8", ""]) {
   test(`rent/boot.sh starts no worker and reads no parameter with ${name === "" ? "no Name tag" : `the Name tag ${plain(JSON.stringify(name))}`}`, (t) => {
-    const { status, stdout, stderr, calls, sleeps } = machine(t).run("boot.sh", { NAME: name });
+    const { status, stdout, stderr, calls, sleeps } = withTestsUser(t).run("boot.sh", { NAME: name });
     const why = name === "" ? NO_TAG : `This machine's Name tag is "${plain(name)}", and not rent-<number>, so it starts no worker.`;
-    assert.deepEqual([status, stdout, stderr, calls, sleeps], [1, "", `${why}\n`, [...TIMED, ...NAMED], 0]);
+    assert.deepEqual([status, stdout, stderr, calls, sleeps], [1, "", `${why}\n`, [...TIMED, ...RULED, ...NAMED], 0]);
   });
 }
 
@@ -319,8 +344,9 @@ const PARAMETERS = STILL("reading its parameters from Parameter Store");
 const UPDATE = STILL("updating hive");
 /** What the boot says when it goes on without the timer, as in the row where ~/.hive is a file, so that neither the timer's log nor the token can be written. */
 const NOT_TIMED = "This machine doesn't end itself, since its timer can't be set up.";
-/** Each row is what never works, what the stand-ins do for that, a line that says why, how often the script waits at most, its last line, and the commands that it has called by then, after those for the timer. */
+/** Each row is what never works, what the stand-ins do for that, a line that says why, how often the script waits at most, its last line, and the commands that it has called by then, after those for the timer and the firewall's rule. */
 const NEVER: [what: string, env: Record<string, string>, why: string, waits: number, last: string, commands: string[]][] = [
+  ["the firewall's rule", { FAILS: "iptables*", SAYS: CONTROLS }, `It broke: ${plain(CONTROLS)}`, 30, STILL("keeping the tests from this machine's AWS role"), []],
   ["the metadata service", { FAILS: "curl*", SAYS: CONTROLS }, `It broke: ${plain(CONTROLS)}`, 30, NAMING, ["curl"]],
   ["the read of the Name tag, with a 500", { ANSWERS: "curl*/instance/Name", ANSWER: "Oops\n500" }, "The instance metadata service answered 500 for tags/instance/Name.", 30, NAMING, ["curl"]],
   ["the read of the region, with a 500", { ANSWERS: "curl*/region", ANSWER: "Oops\n500" }, "The instance metadata service answered 500 for placement/region.", 30, NAMING, ["curl"]],
@@ -338,27 +364,27 @@ const NEVER: [what: string, env: Record<string, string>, why: string, waits: num
 
 for (const [what, env, why, waits, last, commands] of NEVER) {
   test(`rent/boot.sh ends with 1, hides the secrets and does nothing after it when this never works: ${what}`, (t) => {
-    const { at, run } = machine(t);
+    const { at, run } = withTestsUser(t);
     const isFile = why === NOT_TIMED;
     if (isFile) writeFileSync(at("home/.hive"), ""); // So that the folder in it can't be made.
     const { status, stdout, stderr, calls, sleeps } = run("boot.sh", env);
     assert.deepEqual([status, stdout, stderr.trimEnd().split("\n").at(-1)], [1, "", last]);
     // The clock also has the time that the calls take, so that there can be fewer waits on a slow computer.
     assert.ok(sleeps <= waits && sleeps >= waits - 10, `it waited ${sleeps} times`);
-    assert.deepEqual([...new Set(calls.map((call) => call.split(" ")[0]))], [...(isFile ? [] : ["systemctl"]), ...commands]);
+    assert.deepEqual([...new Set(calls.map((call) => call.split(" ")[0]))], [...new Set([...(isFile ? [] : ["systemctl"]), "sudo", "iptables", ...commands])]);
     assert.ok(stderr.split("\n").includes(why), stderr);
   });
 }
 
 test("rent/boot.sh goes on once a step works, here at its third try", (t) => {
-  const { status, calls, sleeps } = machine(t).run("boot.sh", { FAILS: "tailscale*", TIMES: "2" });
+  const { status, calls, sleeps } = withTestsUser(t).run("boot.sh", { FAILS: "tailscale*", TIMES: "2" });
   const joins = BOOT.indexOf(JOINS) + 1;
   assert.deepEqual([status, sleeps], [0, 2]);
   assert.deepEqual(calls, [...BOOT.slice(0, joins), `sudo ${JOINS}`, JOINS, `sudo ${JOINS}`, JOINS, ...BOOT.slice(joins)]);
 });
 
 test("rent/boot.sh removes the file with the key also when it is stopped, and installs no worker", (t) => {
-  const { status, calls } = machine(t).run("boot.sh", { KILLS: "tailscale*" });
+  const { status, calls } = withTestsUser(t).run("boot.sh", { KILLS: "tailscale*" });
   assert.deepEqual([status, calls], [143, BOOT.slice(0, BOOT.indexOf(JOINS) + 1)]);
 });
 
@@ -393,7 +419,7 @@ const ready = (isNew: boolean) => [
 ];
 
 test("rent/image.sh installs what is missing and has rent/boot.sh run at each boot but not now, and can run again", (t) => {
-  const { at, run } = machine(t, ["aws", "tailscale"]);
+  const { at, run } = machine(t, ["aws", "iptables", "tailscale"]);
   const done = "This machine is ready to become an image. Stop it and make the image now, before anything joins it to Tailscale.\n";
   const log = at("home/.hive/rent-boot.log");
   const first = run("image.sh");
@@ -404,6 +430,7 @@ test("rent/image.sh installs what is missing and has rent/boot.sh run at each bo
     "sudo sh <file>",
     "sudo snap install aws-cli --classic",
     "snap install aws-cli --classic",
+    "sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 --yes install iptables",
     ...ready(true),
   ]);
   const inEtc = () => ["cron.deny", "at.deny", "hive-tests-user"].map((name) => readFileSync(at("etc", name), "utf8"));

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Has a rented machine at AWS take hive's test runs, with nobody signed in to
-# it: it finds its name and its secrets, joins Tailscale, updates this checkout
-# and installs the worker. Before all that, it has a timer run rent/end.sh, which
-# shuts the machine down in the end, also when a step here fails. The unit that
-# rent/image.sh writes runs it at each boot of a machine made from the image.
-# Safe to run again.
+# it: it keeps the tests from the machine's AWS role, finds its name and its
+# secrets, joins Tailscale, updates this checkout and installs the worker. Before
+# all that, it has a timer run rent/end.sh, which shuts the machine down in the
+# end, also when a step here fails. The unit that rent/image.sh writes runs it at
+# each boot of a machine made from the image. Safe to run again.
 #
 # It never shows the workers' token or what it joins Tailscale with, which is an
 # auth key or an OAuth client's secret, nor gives either to a command as an
@@ -14,7 +14,9 @@ set -euo pipefail
 
 checkout=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 . "$checkout/rent/plain.sh"
-metadata=http://169.254.169.254/latest
+metadata_address=169.254.169.254
+metadata=http://$metadata_address/latest
+tests_mark=/etc/hive-tests-user # Holds the name of the user that the tests run as. rent/image.sh writes it.
 PATH=$PATH:/snap/bin # Where aws is, which a unit may not have on its PATH.
 
 # So that git and npm give up on a connection that hangs, rather than outlast the 5 minutes.
@@ -87,6 +89,18 @@ ask() {
       return 1
       ;;
   esac
+}
+
+# Has the firewall refuse the tests' user all connections to the service that hands
+# out this machine's role, which may read the secrets. A reboot takes the rule away.
+# A machine from an older image has no such user, and its tests run as this one,
+# which needs the role itself.
+refuse_role() {
+  local user rule
+  [ -e "$tests_mark" ] || return 0
+  user=$(cat -- "$tests_mark" 2>&1) || { hidden "$user" >&2; return 1; }
+  rule=(OUTPUT --proto tcp --destination "$metadata_address" --match owner --uid-owner "$user" --jump REJECT)
+  sudo iptables --check "${rule[@]}" > /dev/null 2>&1 < /dev/null || quietly sudo iptables --append "${rule[@]}"
 }
 
 # A wrong name or none ends the script here: trying again wouldn't change it.
@@ -163,6 +177,8 @@ main() {
   # The install of the worker tries this again, and fails when it still can't be done.
   quietly "$checkout/rent/end.sh" install || echo "This machine doesn't end itself, since its timer can't be set up." >&2
   user=$(id -un)
+  # As early as it can be, since a worker from an earlier boot starts by itself.
+  patiently "keeping the tests from this machine's AWS role" refuse_role
   patiently "reading its name and region from AWS" read_name
   patiently "reading its parameters from Parameter Store" read_parameters
   patiently "joining Tailscale" join_tailscale
