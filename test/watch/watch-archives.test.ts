@@ -98,11 +98,12 @@ for (const [what, issue, archives] of ROWS) {
   });
 }
 
-test("a pass that archives three issues notes how many", async (t) => {
+test("a pass that archives three of four issues, as Linear refuses one, notes three", async (t) => {
   const { checkout, watch } = archiveRepo(t);
-  archivingLinear(t, [5, 6, 7].map((number) => ({ number, completed: 1 / 60 })));
+  const linear = archivingLinear(t, [5, 6, 7, 8].map((number) => ({ number, completed: 1 / 60 })), /issueArchive.*"id-6"/s);
   await pass(watch);
-  assert.deepEqual(didFor(checkout, "LAB").filter((line) => line.includes("rchive")), ["LAB: Archived 3 closed issues"]);
+  assert.deepEqual(linear.archived, ["id-5", "id-6", "id-7", "id-8"], "each is asked for, the refused one too");
+  assert.deepEqual(didFor(checkout, "LAB").filter((line) => line.includes("Archived")), ["LAB: Archived 3 closed issues"]);
 });
 
 /** Each row is why a closed issue is held back, the issue, and what holds it, which gives back what ends that. */

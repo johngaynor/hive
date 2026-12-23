@@ -187,6 +187,8 @@ It leaves these alone:
 - **A closed issue with an open sub-issue,** until the last of those is closed, since hive gives the parent's text to each sub-issue's card.
 - **A closed issue whose card still has its worktree in the repo,** such as one that you [stopped from Linear](#stopping-a-card-from-linear), so that a move to Todo can still have it go on. It is archived within about an hour once the worktree is gone. A card in another repo doesn't count.
 
+**A change in the middle of a try can come too late.** The watch reads the list of closed issues once per try, and then archives them one by one. It looks for the worktree again right before each, but not at the issue. So one that you reopen in that time, or that gets an open sub-issue, can be archived all the same. When an issue that you just reopened is gone from the board, restore it in Linear, since the watch starts no archived issue from Todo. The next try leaves it alone, as it is open or has an open sub-issue.
+
 When Linear can't be reached or refuses, the watch says why once, goes on with all else that it does, and tries again an hour later. It says so again only when the reason changes, or after a try that went well. An issue that Linear refuses doesn't keep the others from being archived, but after three refused in a row the watch leaves the rest to the next try.
 
 This is for Linear only. With `issues: github`, or no `issues` at all, the watch archives nothing.
