@@ -203,11 +203,19 @@ test("the Autoscaler tile lists the newest 200 of 250 lines, the newest first wh
   see();
   await answer({ code: 0, stdout, stderr: "" });
   const { ids } = see();
-  const { kids, scrollsY, grows, leastHigh } = ids.get("autoscaler-did-rows");
-  assert.deepEqual(kids.map((row: any) => drawn(row).texts.at(-1)!.text), ["the later in the file", "the earlier in the file", ...Array.from({ length: 198 }, (_, i) => `second ${247 - i}`)]);
-  assert.deepEqual([scrollsY, grows, leastHigh], [true, true, 0]);
-  assert.equal(ids.get("autoscaler-body").scrollsY, true, "in a low window the tile scrolls");
-  assert.ok(ids.get("autoscaler-did").leastHigh >= 3 * ids.get("autoscaler-did-0").high, "and the list keeps room for a few lines");
+  const rows = ids.get("autoscaler-did-rows").kids;
+  assert.deepEqual(rows.map((row: any) => drawn(row).texts.at(-1)!.text), ["the later in the file", "the earlier in the file", ...Array.from({ length: 198 }, (_, i) => `second ${247 - i}`)]);
+  // Any name that isn't there reads as a method of the kit's.
+  const has = (el: any, ...names: string[]) => Object.fromEntries(names.filter((name) => name in el).map((name) => [name, el[name]]));
+  const fits = (id: string) => has(ids.get(id), "grows", "leastHigh", "scrollsY");
+  const { leastHigh: least, ...list } = fits("autoscaler-did");
+  assert.deepEqual({ body: fits("autoscaler-body"), list, rows: fits("autoscaler-did-rows"), shrink: rows.filter((row: any) => !("fixed" in row)).length }, {
+    body: { grows: true, leastHigh: 0, scrollsY: true }, // As high as the tile has room for, and not as what it holds, so that it scrolls in a low window.
+    list: { grows: true }, // All the height that is left in a tall one.
+    rows: { grows: true, leastHigh: 0, scrollsY: true },
+    shrink: 0, // Or they would all be squeezed in, with nothing to scroll.
+  });
+  assert.ok(least >= 3 * rows[0].high, "in a low window the list keeps room for a few lines");
 });
 
 test("the Autoscaler tile is drawn again after the first read, and then only when what it read has changed", async () => {
