@@ -7,6 +7,7 @@
 // computer, and works only from there. Both are only ever read from their files
 // and sent to the dispatcher, and are in no argument, environment or output.
 
+import { lookup } from "node:dns/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { request } from "node:http";
 import type { ClientRequest } from "node:http";
@@ -219,6 +220,31 @@ export function mayNotEncrypt(address: string | null): boolean {
   for (const [network, prefix, family] of SAFE) list.addSubnet(network, prefix, family);
   return !list.check(address, isIPv6(address) ? "ipv6" : "ipv4");
 }
+
+/** How long the lookup of a dispatcher's name has, in milliseconds, before the worker goes on without it. docs/tests.md names it too. */
+const LOOKUP_LIMIT = 2000;
+
+/**
+ * The first IP address that `host`, a name or an IP address, leads to and that mayNotEncrypt is true for, or null when it is true for none.
+ * One is enough, since node may connect to any of them. When the name can't be looked up within `limit` milliseconds, it gives back why. It never fails.
+ */
+export async function unsafeAddressOf(host: string, { look = lookup as Look, limit = LOOKUP_LIMIT } = {}): Promise<{ address: string | null } | { why: string }> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`there was no answer in ${limit / 1000} seconds`)), limit);
+  });
+  try {
+    const all = await Promise.race([look(host, { all: true }), late]);
+    return { address: all.map(({ address }) => address).find(mayNotEncrypt) ?? null };
+  } catch (error) {
+    return { why: (error as Error).message };
+  } finally {
+    clearTimeout(timer); // Or it would hold up the end of hive install worker.
+  }
+}
+
+/** Looks up all IP addresses of a name, and gives back an IP address as it is. */
+type Look = (host: string, options: { all: true }) => Promise<{ address: string }[]>;
 
 /** Whether an IP address is one of those, in whatever way it is written, such as ::ffff:127.0.0.1 for 127.0.0.1. */
 function isOneOf(address: string, those: string[]): boolean {
