@@ -984,9 +984,11 @@ const SIZED: [size: "thin" | "regular", time: string[]][] = [
 ];
 
 for (const [size] of SIZED) {
-  test(`at ${size}, each account's email, cut when it is long, has the whole of it in its tooltip, and its figure has a tooltip that says whose limit it is, how much is used and when it starts again`, async () => {
+  test(`at ${size}, the accounts are side by side, each ${size === "thin" ? "on one line" : "a column with its email over the rest"}, where the email, cut when it is long, has the whole of it in its tooltip, and the figure has a tooltip that says whose limit it is, how much is used and when it starts again`, async () => {
     const { ids, meters } = await usageAt(size, [account("you@example.com", of(limit(75, "Mon 6am"))), account("b@acme.test", of(null)), account("c@acme.test", of(limit(90, "Dec 21 12:30pm")))]);
     assert.deepEqual(meters, [["75%", "blocked"], ["0%", "accent"], ["90%", "ansi1"]]);
+    const each = size === "thin" ? "across" : "down";
+    assert.deepEqual(["bar-usage", "bar-usage-0", "bar-usage-1", "bar-usage-2"].map((id) => ids.get(id).stacked), ["across", each, each, each], "which way the widget and each account lay out what is in them");
     assert.ok(ids.get("bar-usage-0-name").cut);
     assert.equal(ids.get("bar-usage-0-name").tip, "you@example.com");
     assert.equal(ids.get("bar-usage-0-figure").tip, "Weekly limit of you@example.com: 75% used, starts again Mon 6am");
@@ -996,9 +998,10 @@ for (const [size] of SIZED) {
       assert.deepEqual([track.wide, track.high, track.fill], [48, 4, "surface"], "the meter has a track to fill");
       return;
     }
-    assert.deepEqual([0, 1, 2].map((i) => ids.get(`bar-usage-${i}`).wide), [190, 190, 190], "each is a column");
+    assert.deepEqual([0, 1, 2].map((i) => ids.get(`bar-usage-${i}`).wide), [190, 190, 190], "how wide each column is");
     const [name, line] = ids.get("bar-usage-0").kids;
-    assert.deepEqual([name, line].map((part) => drawn(part).texts.map(({ text }) => text)), [["you@example.com"], ["75%", "Mon 6am"]], "the email is over the rest");
+    assert.deepEqual([name, line].map((part) => drawn(part).texts.map(({ text }) => text)), [["you@example.com"], ["75%", "Mon 6am"]], "the email comes first, and the rest is under it");
+    assert.equal(line.stacked, "across", "the figure, the meter and the time are on one line");
     const track = line.kids[1];
     assert.deepEqual([track.grows, track.high, track.fill], [true, 4, "surface"], "the meter has a track to fill, in the room that is left");
     assert.deepEqual([0, 2].map((i) => [ids.get(`bar-usage-${i}-resets`).cut, ids.get(`bar-usage-${i}-resets`).tip]), [[true, "Mon 6am"], [true, "Dec 21 12:30pm"]], "a time that is cut has all of it in its tooltip");
@@ -1043,6 +1046,7 @@ for (const [what, size, accounts, meters] of NONE_READ) {
   test(`at ${size}, ${what}, the Usage widget says Weekly –, with ${meters.length === 0 ? "no" : "an empty"} meter`, async () => {
     const drawnNow = await usageAt(size, accounts);
     assert.deepEqual({ said: drawnNow.said, meters: drawnNow.meters }, { said: [["Weekly", "muted"], ["–", "dim"]], meters });
+    if (size === "regular") assert.equal(drawnNow.ids.get("bar-usage").wide, 190, "the meter has room");
   });
 }
 
@@ -1061,6 +1065,7 @@ for (const [size, shown, said, color] of NOTES) {
     const tree = new BarSection().draw(THEME);
     assert.deepEqual(usageOf(tree), { said: [[said, color]], meters: [] });
     assert.equal(drawn(tree).ids.get("bar-usage-note").tip, said);
+    if (size === "regular") assert.equal(drawn(tree).ids.get("bar-usage").wide, 190, "the note has a column's room");
   });
 }
 
