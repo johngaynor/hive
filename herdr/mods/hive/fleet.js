@@ -11,7 +11,7 @@ const NONE = "–";
 const WORDS = { busy: "Running", idle: "Idle", unreachable: "Lost", off: "Off" };
 
 /** An amount in dollars, to the cent. */
-const dollars = (amount) => `$${amount.toFixed(2)}`;
+export const dollars = (amount) => `$${amount.toFixed(2)}`;
 
 /** A price for an hour, to the cent, or in full when it has more places than that, such as $0.357. */
 const priceOf = (price) => ((String(price).split(".")[1] ?? "").length > 2 ? `$${price}` : dollars(price));

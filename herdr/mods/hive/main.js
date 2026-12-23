@@ -36,8 +36,9 @@
 // for the window's own buttons. It reads and applies all that it does in the
 // sidebar, and draws only the row's background. It also reads the limits of the
 // Claude accounts every 2 minutes, as the Usage section does elsewhere, for the
-// settings, the bar and the head row's counts, which views.js draws. As it starts, it
-// clears the cards and the limits that Herdr kept from its last run. The part `needs` is the tile
+// settings, the bar and the head row's counts, which views.js draws, and every 15
+// seconds what is rented, for two of those counts, as head-rented.js says. As it starts, it
+// clears the cards, the limits and what was rented that Herdr kept from its last run. The part `needs` is the tile
 // Needs you there, which needs.js draws, and `ask` and `stands` are the dialogs that a click on one of its rows
 // opens, which ask-dialog.js and stands-dialog.js draw and Herdr shows as this mod once more. The part `test-runs` is the
 // tile Test runs, which runs-tile.js draws, `balance` is the tile Test balance, which
@@ -66,6 +67,7 @@ import { ChatHead, NoChat } from "./chat.js";
 import { Dashboard } from "./dashboard.js";
 import { FactoriesView } from "./factories.js";
 import { FleetTile } from "./fleet-tile.js";
+import { RENTED_MS, RentedReads, tellRentedTotals } from "./head-rented.js";
 import { IssuesSection } from "./issues-section.js";
 import { LimitsSection } from "./limits.js";
 import { MacTile } from "./mac-tile.js";
@@ -187,9 +189,10 @@ export default class Hive extends View {
     applyLayout(); // Only for what an older hive hid.
     applyBar(); // As the settings chose it, which Herdr kept over a restart.
     if (this.wordless) {
-      // Herdr keeps both from its last run, when they would pass for the cards and the figures now, as in the head row's counts.
+      // Herdr keeps these from its last run, when they would pass for the cards and the figures now, as in the head row's counts.
       tell({});
       tellUsage(null);
+      tellRentedTotals(null);
     }
     cx.timer.every(READ_MS, (cx) => this.look(cx));
     this.look(cx);
@@ -197,6 +200,9 @@ export default class Hive extends View {
     this.limits = new UsageReads();
     cx.timer.every(LIMITS_MS, (cx) => this.limits.look(cx, isV3(), true));
     this.limits.look(cx, isV3(), true);
+    this.rented = new RentedReads();
+    cx.timer.every(RENTED_MS, (cx) => this.rented.look(cx, isV3(), true));
+    this.rented.look(cx, isV3(), true);
   }
 
   /** Reads the repo's cards and watch, and this computer's dispatcher and notifier, and tells the other sections. */
@@ -233,7 +239,7 @@ export default class Hive extends View {
   render(cx) {
     const t = theme();
     if (this.section === null && !checking() && activeSpace()?.id !== this.space?.id) this.look(cx);
-    this.limits?.look(cx, isV3(), false); // At once when V3 is on again.
+    for (const reads of [this.limits, this.rented]) reads?.look(cx, isV3(), false); // At once when V3 is on again.
     const narrow = this.width < NARROW;
     // `herdr-app check` draws this once, and stops it after about 50 ms, with "interrupted" wherever it then is. All the
     // samples together don't fit in that, so the check runs once for each group of samples.js, which checked.js names in a
