@@ -19,7 +19,7 @@ import type { Run } from "./run-types.ts";
 import { cardName, dropWorktree, makeWorktree } from "../git/worktree.ts";
 
 /** A card that was started, with none of its steps run yet. */
-export interface Started {
+interface Started {
   run: Run;
   branch: string;
   /** Lets go of the run, which is locked until then. */

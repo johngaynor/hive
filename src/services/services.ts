@@ -27,10 +27,10 @@ import type { AppUrl } from "./app.ts";
 /** The recipes that hive knows how to run. */
 export const RECIPES = ["postgres", "redis", "command"] as const;
 
-export type Recipe = (typeof RECIPES)[number];
+type Recipe = (typeof RECIPES)[number];
 
 /** A database or cache, run from its own image. */
-export interface DataService {
+interface DataService {
   recipe: "postgres" | "redis";
   /** The image's tag, when the repo names one. */
   version?: string;
@@ -39,7 +39,7 @@ export interface DataService {
 }
 
 /** A command of the repo's, such as its app, run in a Node image with the checkout as its folder. */
-export interface CommandService {
+interface CommandService {
   recipe: "command";
   command: string;
   /** The port that it listens on in its container. Docker picks the host's. */
@@ -53,7 +53,7 @@ export interface CommandService {
   depends_on: string[];
 }
 
-export type Service = DataService | CommandService;
+type Service = DataService | CommandService;
 
 /** The services by their names, empty when a repo names none. */
 export type Services = Record<string, Service>;
@@ -309,10 +309,10 @@ export function composeFile(services: Services, checkout: string, hosts: string[
 const WORKTREE_LABEL = "hive.worktree";
 
 /** The file in a card's worktree with the host and port of each service that is up for it, which git leaves alone. */
-export const SERVICES_FILE = ".hive-services.env";
+const SERVICES_FILE = ".hive-services.env";
 
 /** A service that is up for a card, and where it is reached from the Mac. */
-export interface ServiceUp {
+interface ServiceUp {
   name: string;
   recipe: Recipe;
   host: string;
@@ -322,7 +322,7 @@ export interface ServiceUp {
 }
 
 /** The Compose project of the card in `folder`, named by its worktree's folder, so that no two cards share one. */
-export function projectOf(folder: string): string {
+function projectOf(folder: string): string {
   return `hive-${path.basename(folder)}`;
 }
 
@@ -497,13 +497,13 @@ function dropApp(folder: string): void {
 }
 
 /** The file in ~/.hive that sets how many cards on this Mac may have their services up at once. */
-export const SLOTS_FILE = "service-slots";
+const SLOTS_FILE = "service-slots";
 
 /** A gigabyte, as hw.memsize counts it. */
 const GB = 1024 ** 3;
 
 /** How full this Mac's memory is, as macOS says. */
-export type Pressure = "normal" | "warning" | "critical";
+type Pressure = "normal" | "warning" | "critical";
 
 const PRESSURE: Record<string, Pressure> = { 1: "normal", 2: "warning", 4: "critical" };
 
@@ -522,7 +522,7 @@ export function memoryHere(): { size: number; pressure: Pressure } {
 }
 
 /** The service slots of a Mac with `size` bytes of memory when no file sets them: one for each 4 GB above 8 GB, and never fewer than 1. */
-export function defaultSlots(size: number): number {
+function defaultSlots(size: number): number {
   return Math.max(1, Math.floor((size / GB - 8) / 4));
 }
 
@@ -706,7 +706,7 @@ The same are in \`${SERVICES_FILE}\` at the root of the worktree, as \`${envName
 }
 
 /** The command services that are up on the tailnet, each with its URL there. */
-export function appsOf(addresses: ServiceUp[]): AppUrl[] {
+function appsOf(addresses: ServiceUp[]): AppUrl[] {
   return addresses.flatMap(({ name, url }) => (url === undefined ? [] : [{ name, url }]));
 }
 

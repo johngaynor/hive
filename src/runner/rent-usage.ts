@@ -16,7 +16,7 @@ const PERIODS: [name: string, days: number][] = [["today", 1], ["7 days", 7], ["
 const LONGEST = 30;
 
 /** What the rented machines did in a period. */
-export interface Sums {
+interface Sums {
   /** The hours that they were up, and those of them with a run. */
   up: number;
   busy: number;

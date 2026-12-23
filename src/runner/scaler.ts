@@ -163,7 +163,7 @@ export function decide(level: Level, facts: Facts, machines: Machine[], now: num
   return { rent, idle: [...idleOnes], silent: [...silent] };
 }
 
-export interface Scaler {
+interface Scaler {
   /** Notes which workers are connected, and looks whether to rent or give back when it is time to and the last look is done. It doesn't wait for that. */
   look: () => void;
   /** This computer slept, so when each worker was last connected isn't known any more. */

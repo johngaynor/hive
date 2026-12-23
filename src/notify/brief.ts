@@ -14,7 +14,7 @@ import { standsHere } from "../runner/stands.ts";
 import type { Stands } from "../runner/stands.ts";
 
 /** The most cards that the brief has a line for. The rest are counted in one line after them. */
-export const MOST_LINES = 10;
+const MOST_LINES = 10;
 
 /** Whether `text` is the command for the brief, by either name, and with the bot's name after it, as Telegram adds in a group. */
 export const isBrief = (text: string): boolean => /^\/(brief|executive_brief)(@\w+)?$/.test(text.trim());

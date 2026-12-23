@@ -1,0 +1,146 @@
+// Starts hive: test
+// The spare machine that the dispatcher rents at the level aggressive, and in how
+// many shards a run of all the tests goes at each level. rent-level-shared.ts has
+// the dispatcher that these run.
+
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import type { TestContext } from "node:test";
+import { setLevel } from "../../src/runner/level.ts";
+import { dispatcherFile } from "../../src/runner/reach.ts";
+import { standsHere } from "../../src/runner/stands.ts";
+import { repoWithFile, startTest, test, until } from "../dispatching.ts";
+import { MINUTE } from "./dispatcher-shared.ts";
+import { LOOK, allEnded, busyMini, cantReach, isFree, names, sceneOf, sorted } from "./rent-level-shared.ts";
+import type { Scene, Working } from "./rent-level-shared.ts";
+
+/** Each row is how things stand, the level, or null when none was set, and what happens then. */
+const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestContext) => Promise<void>][] = [
+  [
+    "a spare is rented beside the machine for the one run that waits, stays while that one has the run, and is given back 10 minutes after the run ended, with the other one",
+    "aggressive",
+    async (scene) => {
+      const { cloud, look, works, handsIn } = scene;
+      await busyMini(scene);
+      const run = await handsIn("a");
+      for (let i = 0; i < 3; i++) await look(); // Neither is connected yet, and no more are rented for that.
+      assert.deepEqual(cloud.launched(), ["rent-1", "rent-2"]);
+      const first = await works("ubuntu@rent-1");
+      await until("rent-1 has the run", () => first.has() !== null);
+      await works("ubuntu@rent-2");
+      for (const ms of [LOOK, 10 * MINUTE, 30 * MINUTE, LOOK]) assert.deepEqual(await look(ms), []);
+      assert.deepEqual(cloud.launched(), ["rent-1", "rent-2"]);
+      first.passAll();
+      await allEnded([run]);
+      await until("rent-1 has no run", isFree("ubuntu@rent-1"));
+      assert.deepEqual(await look(10 * MINUTE - LOOK), []);
+      assert.deepEqual(sorted(await look()), ["rent-1", "rent-2"]);
+      await until("both are terminated", () => cloud.terminated().length >= 2);
+      assert.deepEqual(sorted(cloud.terminated()), ["rent-1", "rent-2"]);
+      assert.deepEqual(cloud.launched(), ["rent-1", "rent-2"]);
+    },
+  ],
+  ...([
+    ["one of 2 idle machines is the spare goes as one", [], "The tests run as one, since fewer than 2 machines are free."],
+    ["one of 3 idle machines is the spare goes as 2 shards", ["studio"], "The tests run as 2 shards, one for each machine that is free, and what they print shows once all have ended."],
+    ["one of 4 idle machines is the spare goes as the 3 shards that hive.yaml says", ["studio", "imac"], "The tests run as 3 shards, as the repo's hive.yaml says, and what they print shows once all have ended."],
+  ] as [string, string[], string][]).map(([what, others, says]): (typeof SCENES)[number] => [
+    `a run of all the tests with test-shards: 3 while ${what}`,
+    "aggressive",
+    async (scene, t) => {
+      const { cloud, look, works, handsIn } = scene;
+      const mini = await busyMini(scene);
+      await handsIn("a");
+      await look();
+      assert.deepEqual(cloud.launched(), ["rent-1", "rent-2"]);
+      const first = await works("ubuntu@rent-1");
+      await until("rent-1 has the run", () => first.has() !== null);
+      mini.passAll();
+      await until("mini has no run", isFree("mini"));
+      for (const name of ["ubuntu@rent-2", ...others]) (await works(name)).passAll();
+      const { machines, renting } = (await standsHere())!;
+      assert.deepEqual([machines.filter(({ state }) => state === "idle").length, renting], [2 + others.length, { rented: 2, why: null, spare: 1 }]);
+      const split = startTest(t, repoWithFile(t, 3).checkout);
+      assert.equal(await split.ended, 0, split.said());
+      assert.deepEqual(split.said().match(/^The tests run as .*$/gm), [says]);
+      first.passAll();
+      await until("rent-1 has no run", isFree("ubuntu@rent-1"));
+      assert.deepEqual((await standsHere())!.renting, { rented: 2, why: null }, "no machine is spare once none is in use");
+    },
+  ]),
+  ...([
+    ["with test-shards: 4 at max while 8 machines are idle goes as 8 shards", 4, "max", 8, 8, "The tests run as 8 shards, the most at the level max, and what they print shows once all have ended."],
+    ["with test-shards: 4 at max while 9 machines are idle goes as no more than 8 shards", 4, "max", 9, 8, "The tests run as 8 shards, the most at the level max, and what they print shows once all have ended."],
+    ["with test-shards: 4 at max while 5 machines are idle goes as 5 shards", 4, "max", 5, 5, "The tests run as 5 shards, one for each machine that is free, and what they print shows once all have ended."],
+    ["with test-shards: 10 at max while 10 machines are idle goes as the 10 shards that hive.yaml says", 10, "max", 10, 10, "The tests run as 10 shards, as the repo's hive.yaml says, and what they print shows once all have ended."],
+    ["with test-shards: 4 at max while 1 machine is idle goes as one", 4, "max", 1, 0, "The tests run as one, since fewer than 2 machines are free."],
+    ["with test-shards: 4 at max while a run waits goes as one", 4, "max", 0, 0, "The tests run as one, since 1 run waits for a machine."],
+    ["with no test-shards at max while 8 machines are idle goes as one", undefined, "max", 8, 0, null],
+    ["with test-shards: 4 at low while 8 machines are idle goes as the 4 shards that hive.yaml says", 4, "low", 8, 4, "The tests run as 4 shards, as the repo's hive.yaml says, and what they print shows once all have ended."],
+  ] as [what: string, testShards: number | undefined, level: string, idle: number, shards: number, says: string | null][]).map(([what, testShards, level, idle, shards, says]): (typeof SCENES)[number] => [
+    `a run of all the tests ${what}`,
+    "off",
+    async (scene, t) => {
+      await setLevel(level, "2h"); // The clock stands still, so the dispatcher rents none.
+      const mini = idle === 0 ? await busyMini(scene) : null; // With none idle, a run waits.
+      if (mini !== null) await scene.handsIn("a");
+      for (const name of names(idle)) (await scene.works(`ubuntu@${name}`)).passAll();
+      const run = startTest(t, repoWithFile(t, testShards).checkout);
+      if (mini !== null) await until("hive test says how the tests run", () => run.said().includes("The tests run as "));
+      mini?.passAll();
+      assert.equal(await run.ended, 0, run.said());
+      assert.deepEqual(run.said().match(/^The tests run as .*$/gm), says === null ? null : [says]);
+      const passed = run.said().match(/^Shard \d+ of \d+ passed on /gm) ?? [];
+      assert.deepEqual(sorted(passed), sorted(Array.from({ length: shards }, (_, i) => `Shard ${i + 1} of ${shards} passed on `)));
+    },
+  ]),
+  ...([
+    ["since the dispatcher started", () => writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-1\n0.16 ubuntu@rent-2\n"), false],
+    ["since the dispatcher started, and the file of the prices can't be read", () => mkdirSync(dispatcherFile("prices")), false],
+    ["after it had listed the machines", () => {}, true], // They have no price, so only that list tells of them.
+  ] as [string, () => void, boolean][]).map(([what, setPrices, isListed]): (typeof SCENES)[number] => [
+    `while AWS can't be reached ${what}, the dispatcher says which machine is spare, and gives it back 10 minutes after the last run ended`,
+    "aggressive",
+    async ({ cloud, look, works, handsIn }) => {
+      setPrices();
+      for (const name of names(2)) cloud.add(name);
+      const first = await works("ubuntu@rent-1");
+      const run = await handsIn("a");
+      await until("rent-1 has the run", () => first.has() !== null);
+      await works("ubuntu@rent-2");
+      if (isListed) assert.deepEqual(await look(), []);
+      else assert.deepEqual((await standsHere())!.renting, { rented: null, why: null, spare: 1 }, "also before the first look");
+      cloud.fails("Unable to locate credentials");
+      for (const ms of [LOOK, 11 * MINUTE]) assert.deepEqual(await look(ms), []);
+      assert.deepEqual((await standsHere())!.renting, { rented: null, why: cantReach("Unable to locate credentials").trimEnd(), spare: 1 });
+      first.passAll();
+      await allEnded([run]);
+      await until("rent-1 has no run", isFree("ubuntu@rent-1"));
+      cloud.fails(null);
+      assert.deepEqual(await look(5 * MINUTE), []);
+      assert.deepEqual((await standsHere())!.renting, { rented: 2, why: null }, "AWS lists the machines again");
+      assert.deepEqual(await look(5 * MINUTE - LOOK), []);
+      assert.deepEqual(sorted(await look()), names(2));
+    },
+  ]),
+  [
+    "a machine that is being given back is no spare",
+    "aggressive",
+    async ({ cloud, look, works, handsIn }) => {
+      const machines: Working[] = [];
+      for (const name of names(2)) {
+        cloud.add(name);
+        machines.push(await works(`ubuntu@${name}`));
+      }
+      const goesOn = cloud.holdsLists();
+      assert.deepEqual(sorted(await look(10 * MINUTE)), names(2));
+      await handsIn("a"); // Neither is switched off yet, since that waits for AWS.
+      await until("one has the run", () => machines.some(({ has }) => has() !== null));
+      const stands = (await standsHere())!;
+      assert.deepEqual([stands.machines.filter(({ state }) => state === "idle").length, stands.renting], [1, { rented: 2, why: null }]);
+      goesOn();
+    },
+  ],
+];
+
+for (const [what, level, play] of SCENES) test(what, async (t) => play(await sceneOf(t, level), t));

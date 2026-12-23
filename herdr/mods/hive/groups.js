@@ -23,7 +23,7 @@ export function ownIssues(issues, label) {
  * The space's label, `label`, when the issue has no label of a space at all, so that the watch won't start it from
  * Todo until it has that one. Null when it has one, or when `label` is null, since the space can't be told.
  */
-export function noSpaceOf({ labels = [] }, label) {
+function noSpaceOf({ labels = [] }, label) {
   return label !== null && !labels.some((name) => name.startsWith(SPACE)) ? label : null;
 }
 
