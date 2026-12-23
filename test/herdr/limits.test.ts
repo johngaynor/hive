@@ -126,6 +126,13 @@ test("an account that can't be read, or is signed out, goes by its folder's name
   ]);
 });
 
+test("an account's name and problem are on one line each, with a sign for each control character, and its folder stays as it is", (t) => {
+  const folder = "b\u001b[31m\nred";
+  const refused = JSON.stringify({ type: "control_response", response: { subtype: "error", request_id: "limits", error: "first\r\nsecond\u001b[2K" } });
+  signedIn(t, used("me@acme.test", 20), { [folder]: `${refused}\n` });
+  assert.deepEqual(read().accounts.slice(1), [{ name: "b␛[31m red", folders: [folder], limits: null, problem: "Claude Code can't say how much is used: first second␛[2K" }]);
+});
+
 test("the panel is told when there is no claude", (t) => {
   home(t);
   setEnv(t, "PATH", "/usr/bin:/bin");
