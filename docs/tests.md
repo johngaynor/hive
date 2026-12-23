@@ -275,6 +275,11 @@ hive worker 100.101.102.103
 Add the port when it isn't 4483, as in `100.101.102.103:5000`. Each machine runs one run at a time. A waiting run goes to a free machine of the lowest [tier](#running-the-tests-on-other-machines) that has one, and within a tier to the one that asked for work first. Every machine is in tier 1 until you set another, that computer too, so none of them goes first until you do. When every machine of tier 1 is busy or off, the run goes at once to a free one of tier 2, and so on: it never waits for a better one to be free, and a run that has started stays on its machine until it ends.
 
 - **The worker goes by its machine's hostname.** Give it another name after the address, as in `hive worker 100.101.102.103 you@mini-1`. Use one that `ssh` on the dispatcher's computer accepts, since the Herdr panel reads by that name how busy the machine is. For that, `ssh` has to get in without asking for anything, so use a key, and connect once by hand first so that it knows the machine. One that `ssh` can't read still shows its run there. Two workers can't have the same name.
+- **The worker warns of a network that may not encrypt.** Others on such a network could read your code, or answer in the dispatcher's place and run commands on the worker's machine.
+  - `hive worker` and `hive install worker` each warn when the address is neither loopback nor one of Tailscale's, [as the dispatcher does](#listening-on-one-address), and then go on all the same.
+  - A name, such as `mac.local`, is judged by all the addresses that it leads to, and one that may not encrypt is enough for the warning.
+  - When the name can't be looked up within 2 seconds, they say that hive can't tell whether the network encrypts, and go on too.
+  - A worker warns once at each start, and not again for each run. It looks a name up again each time that it reaches the dispatcher, but doesn't judge it again. So when the name leads to another address later, on a network that may not encrypt, the worker uses that with no warning until its next start. An IP address in place of the name closes that gap.
 - **You can name the dispatcher's computer too,** so that `hive test`, the dispatcher's terminal, the report of a [routine](routines.md#routines), [the log](the-log.md#the-log), [`hive compute`](#what-the-tests-use), the watch and [the Herdr panel](your-cards-in-herdr.md#your-cards-in-herdr), with its Tests view, name every machine in one way. Put the name in the file `~/.hive/name` on that computer:
 
   ```sh
@@ -383,7 +388,7 @@ On Linux, the worker is a unit of your own systemd, in `~/.config/systemd/user/h
   - It is still there when systemd can't stop it, but may not start at login or at boot any more. hive says so. That goes for `hive uninstall worker` too.
   - It has been stopped, and starts no more, when hive then can't put the new unit in place of the old one, or systemd can't start the new worker. hive says so. It removes the old unit too, or names its file when it can't.
 
-What the worker says goes to `~/.hive/worker.log`, which only you can read. To start it again, such as after an update of hive, run the same `hive install worker` again.
+What the worker says goes to `~/.hive/worker.log`, which only you can read. That includes its warning of [a network that may not encrypt](#running-the-tests-on-other-machines), at each start. To start it again, such as after an update of hive, run the same `hive install worker` again.
 
 ### Listening on one address
 
@@ -397,7 +402,7 @@ Until you do, it listens on `127.0.0.1` alone, so no other machine can reach it,
 
 - **Start each worker with that address,** as in `hive worker 100.101.102.103`. A name such as `mac.local` may lead to another address of the computer, which refuses it.
 - **Nothing changes on the computer itself.** The dispatcher also listens on `127.0.0.1`, which no other machine can reach, for `hive test`, its own worker, the watch and the Herdr panel there. It takes the name of its own worker, `this Mac`, from this computer alone, also when another one has the right token.
-- **The dispatcher warns of a network that may not encrypt.** It does so at each start when the address is neither the computer's own loopback, such as `127.0.0.1` or `::1`, nor one of Tailscale's, which are those in `100.64.0.0/10` and `fd7a:115c:a1e0::/48`. The warning says that the workers' token and your code cross that network unencrypted unless something else encrypts it, and advises the computer's Tailscale address. The dispatcher then runs all the same. hive goes by the address alone, so it can't tell another VPN from a network that doesn't encrypt, and warns of both. When your VPN encrypts what crosses it, you can leave the address as it is.
+- **The dispatcher warns of a network that may not encrypt.** It does so at each start when the address is neither the computer's own loopback, such as `127.0.0.1` or `::1`, nor one of Tailscale's, which are those in `100.64.0.0/10` and `fd7a:115c:a1e0::/48`. The warning says that the workers' token and your code cross that network unencrypted unless something else encrypts it, and advises the computer's Tailscale address. The dispatcher then runs all the same. hive goes by the address alone, so it can't tell another VPN from a network that doesn't encrypt, and warns of both. When your VPN encrypts what crosses it, you can leave the address as it is. [A worker warns too](#running-the-tests-on-other-machines), on its own machine.
 - **The dispatcher doesn't start without the address.** When the computer doesn't have it just then, such as while Tailscale is off, or when the file has something that isn't an IP address, such as a name, it says so and ends. It never listens on every network instead.
 
 Remove the file, or empty it, and start the dispatcher again, to have it listen on `127.0.0.1` alone, where no other machine reaches it.

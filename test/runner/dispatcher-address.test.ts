@@ -14,7 +14,7 @@ import type { TestContext } from "node:test";
 import { lineNow } from "../../herdr/mods/hive/tests.ts";
 import { openQueue } from "../../src/runner/queue.ts";
 import { HOST, PROTOCOL, ask, dispatcherFile, mayNotEncrypt } from "../../src/runner/reach.ts";
-import { CLI, HERE, LIMIT, NAMED, WAITS, answerAt, didIn, dispatchHere, dispatcherIn, hasBegun, hiveTest, letEnd, logOf, otherComputer, ownAddresses, ownHome, ownTokenOf, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startWorker, tokenOf, uses } from "../dispatching.ts";
+import { CLI, HERE, LIMIT, NAMED, WAITS, answerAt, didIn, dispatchHere, dispatcherIn, finish, hasBegun, hiveTest, letEnd, logOf, otherComputer, ownAddresses, ownHome, ownTokenOf, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startWorker, tokenOf, uses } from "../dispatching.ts";
 import { setEnv, until } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
 import { butTurns, holdIn, ofRoutine, startAll, test } from "./dispatcher-shared.ts";
@@ -218,7 +218,7 @@ const KINDS: [kind: string, warns: boolean, addresses: (string | null)[]][] = [
   ["just outside Tailscale's in IPv4", true, ["100.63.255.255", "100.128.0.0", "::ffff:100.128.0.0"]],
   ["Tailscale's in IPv6", false, ["fd7a:115c:a1e0::", "fd7a:115c:a1e0:ffff:ffff:ffff:ffff:ffff"]],
   ["just outside Tailscale's in IPv6", true, ["fd7a:115c:a1df:ffff:ffff:ffff:ffff:ffff", "fd7a:115c:a1e1::"]],
-  ["on a local network", true, ["192.168.1.5", "10.0.0.5", "172.16.0.5", "::ffff:192.168.1.5", "fd00::1"]],
+  ["on a local network", true, ["192.168.1.5", "10.0.0.5", "172.16.0.5", "::ffff:192.168.1.5", "fd00::1", "fe80::1%en0"]],
   ["public", true, ["203.0.113.5", "2001:db8::1"]],
 ];
 for (const [kind, warns, those] of KINDS) {
@@ -227,16 +227,27 @@ for (const [kind, warns, those] of KINDS) {
   });
 }
 
-test("with an address on a network that may not encrypt, the dispatcher warns of it at its start, and runs tests as ever", async (t) => {
+test("with an address on a network that may not encrypt, the dispatcher and a worker each warn of it once, at the start, and run tests as ever", async (t) => {
   const other = (await (addresses ??= ownAddresses())).find(mayNotEncrypt);
   assert.ok(other !== undefined, "this computer is on a network besides Tailscale's, so that the dispatcher can listen on an address there");
-  const home = ownHome(t, "exit 0");
+  const home = ownHome(t, NAMED);
   setIn(home, "address", `${other}\n`);
   const { said } = await dispatcherIn(home);
   const warning = `Warning: the workers' token and your code cross the network of ${other} unencrypted, unless something else encrypts it, such as a VPN. Others on that network may read them. Put this computer's Tailscale address in ${home}/.hive/address instead, and start the dispatcher again.\n`;
   assert.ok(said().includes(warning), said());
-  const { status, stderr } = hiveTest(repoWithFile(t).checkout);
-  assert.deepEqual([status, stderr.replace(WAITS, "")], [0, HERE]); // With no dispatcher, hive test runs the tests itself, and says that in place of HERE.
+  const a = startNamed(t, "a");
+  await until("a runs here", () => hasBegun(home, "a")); // So the worker has every run after it.
+
+  const mini = otherComputer(t, tokenOf(home));
+  const worker = startWorker(mini, `${other.includes(":") ? `[${other}]` : other}:${portOf(home)}`, "mini");
+  for (const name of ["b", "c"]) {
+    const run = startNamed(t, name);
+    await until(`${name} runs there`, () => hasBegun(mini.home, name));
+    await finish(run, mini.home);
+  }
+  await finish(a, home);
+  for (const all of [said(), worker.said()]) assert.equal(all.split("Warning: ").length, 2, all);
+  assert.ok(worker.said().startsWith(`Warning: the workers' token and your code cross the network of ${other} unencrypted, `), worker.said());
 });
 
 test("with an address to listen on, the dispatcher says it, a worker takes runs by it, and hive test, the dispatcher's own worker and the panel go on as ever", async (t) => {
