@@ -195,7 +195,7 @@ function rentedLines({ level, left, before }: RentedBy, launches: { name: string
   return reasons.flatMap(({ its, why }) => (its.length === 0 ? [] : [{ time: new Date(its.at(-1)!.at).toISOString(), did: "rented", machines: its.map(({ name }) => name), why }]));
 }
 
-/** Why a machine that is idle is given back at the level. The most that a level rents makes one go only at off, where it is 0. */
+/** Why a machine that is idle is given back at the level. The idle time of off is 0, so there the reason is the level itself. */
 const idleReason = (level: Level) => (level === "off" ? "the level went to off, and it had no run" : `idle for ${LEVELS[level].idle / 60_000} min, with no run waiting`);
 
 const textOf = (error: unknown) => (error instanceof Error ? error.message : String(error));

@@ -207,6 +207,15 @@ const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void
     ["is idle for 3 minutes at low", "low", IDLE_AT_LOW, async ({ look }) => {
       assert.deepEqual(await look(3 * MINUTE), ["rent-1"]);
     }],
+    ["is idle for 10 minutes at moderate", "moderate", "idle for 10 min, with no run waiting", async ({ look }) => {
+      assert.deepEqual(await look(10 * MINUTE), ["rent-1"]);
+    }],
+    ["is idle for 3 minutes at low, and whose worker goes only once the level is off,", "low", IDLE_AT_LOW, async ({ cloud, look }) => {
+      assert.deepEqual(await look(3 * MINUTE), ["rent-1"]);
+      await until("it is terminated", () => cloud.terminated().length > 0);
+      await setLevel("off");
+      assert.deepEqual(await look(), ["rent-1"], "its worker is still there, and the dispatcher has read the new level");
+    }],
     ["was idle for 5 minutes at moderate when the level went to low", "moderate", IDLE_AT_LOW, async ({ look }) => {
       assert.deepEqual(await look(5 * MINUTE), []);
       await setLevel("low");
