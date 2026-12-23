@@ -29,6 +29,8 @@ import { levelOf, readingsOf, verdictOf } from "./readings.js";
 const READ_MS = 5000;
 /** How many bars a chart has room for: 2 minutes of them. */
 const KEPT = 24;
+/** How high a chart is. */
+const HIGH = 34;
 /** After this long with no round, as when the Mac slept, the bars no longer stand for the last 2 minutes. */
 const STALE_MS = 60_000;
 
@@ -150,7 +152,7 @@ function tile(t, id, data, bars) {
   // A reading that couldn't be taken has no value, nor has any before the first read.
   const [use, mem, volume] = [data?.cpu?.value, data?.mem?.value, data?.disk?.value];
   const cores = data?.cores ?? null;
-  const chartOf = (key) => chart(t, `${id}-${key}-chart`, bars.map((bar) => bar[key]));
+  const chartOf = (key) => chart(t, `${id}-${key}-chart`, bars.map((bar) => bar[key]), KEPT, HIGH);
   return v_flex().id(id).size_full().overflow_hidden().rounded(8).border_1().border_color(t.border).p(10).gap(6).bg(t.background).text_size(12).text_color(t.muted)
     .child(head(t, id, data))
     .child(h_flex().id(`${id}-cells`).flex_1().min_h(0).items_stretch().gap(6)
@@ -193,13 +195,13 @@ function cell(t, id, name, { level, share, problem }, figure) {
     .child(div().flex_1());
 }
 
-/** The bars of a chart, each in the colour of its own level, with the newest at the right and brighter. It always has all its places, so that its left end is 2 minutes ago. */
-function chart(t, id, shares) {
-  const places = [...Array(KEPT - shares.length).fill(null), ...shares];
-  return h_flex().id(id).flex_none().h(34).gap(2).items_end().children(places.map((share, i) => {
+/** The bars of a chart `high` pixels high, each in the colour of its own level, with the newest at the right and brighter. It always has all its places, `kept` of them, so that its left end is as long ago as the label under it says. The tile Fleet draws its own with it too. */
+export function chart(t, id, shares, kept, high) {
+  const places = [...Array(kept - shares.length).fill(null), ...shares];
+  return h_flex().id(id).flex_none().h(high).gap(2).items_end().children(places.map((share, i) => {
     const place = div().flex_1();
     if (share === null) return place;
-    const [level, isNewest] = [levelOf(share), i === KEPT - 1];
+    const [level, isNewest] = [levelOf(share), i === kept - 1];
     return place.h(`${Math.round(share)}%`).min_h(1).rounded(1.5).bg(level === "ok" && !isNewest ? t.muted : inkOf(t, level)).opacity(isNewest ? 1 : PAST);
   }));
 }
@@ -215,8 +217,8 @@ function parts(t, id, { share, level }) {
 /** The line at the bottom of a cell, for what is said there. */
 const line = (size, ink) => h_flex().flex_none().h(13).items_end().text_size(size).line_height(1.1).text_color(ink);
 
-/** The line under a chart. */
-function under(t, left, right) {
+/** The line under a chart, also under those of the tile Fleet. */
+export function under(t, left, right) {
   return line(9, t.dim)
     .child(div().flex_1().min_w(0).truncate().when(left !== "", (el) => el.child(left)))
     .child(div().flex_none().child(right));
