@@ -13,8 +13,8 @@ function nodes(node: any): any[] {
 
 const byId = (layout: any, id: string) => nodes(layout).find((node) => node.id === id);
 
-/** The five tiles that are empty for now, and the title of each. */
-const TILES = { "v3-needs": "Needs you", "v3-runs": "Test runs", "v3-balance": "Test balance", "v3-mac": "This Mac", "v3-services": "Services" };
+/** The four tiles that are empty for now, and the title of each. */
+const TILES = { "v3-needs": "Needs you", "v3-balance": "Test balance", "v3-mac": "This Mac", "v3-services": "Services" };
 
 test("hive-v3 has the root of hive, no sidebar, a head row, and under it Chat and the tiles in two columns, each at its size", () => {
   const v3 = layoutOf("hive-v3");
@@ -31,14 +31,14 @@ test("hive-v3 has the root of hive, no sidebar, a head row, and under it Chat an
   // The whole of each node is compared, so that one that is hidden, or has any other setting, fails.
   const gap = (id: string) => ({ id, type: "row", size: { px: 6 }, children: [] });
   const box = (id: string, type: string, size: object, children: object[]) => ({ id, type, size, resizable: false, divider: { width: 6, color: "chrome" }, children });
-  const tile = (id: keyof typeof TILES, size: object) => ({
+  const tile = (id: string, size: object, props: object = { part: "tile", title: TILES[id as keyof typeof TILES] }) => ({
     id,
     type: "column",
     size,
     resizable: false,
     background: "background",
     corners: { radii: [8, 8, 8, 8], outside: "chrome" }, // The design's, where Chat and Issues keep Vibe's 11.
-    children: [{ id: `${id}-tile`, type: "block", content: { mod: "hive", props: { part: "tile", title: TILES[id] } } }],
+    children: [{ id: `${id}-tile`, type: "block", content: { mod: "hive", props } }],
   });
   assert.deepEqual([byId(hive, "chat").size, byId(hive, "issues").size], [{ weight: 1 }, { weight: 1 }], "both of Vibe's fill the rest");
   assert.deepEqual(window, {
@@ -66,7 +66,7 @@ test("hive-v3 has the root of hive, no sidebar, a head row, and under it Chat an
           box("v3-columns", "row", { weight: 1 }, [
             box("v3-left", "column", { weight: 2 }, [tile("v3-needs", { px: 240 }), byId(hive, "chat")]),
             box("v3-right", "column", { weight: 3 }, [
-              box("v3-top", "row", { px: 220 }, [tile("v3-runs", { weight: 1 }), tile("v3-balance", { px: 480 })]),
+              box("v3-top", "row", { px: 220 }, [tile("v3-runs", { weight: 1 }, { part: "test-runs" }), tile("v3-balance", { px: 480 })]),
               box("v3-lower", "row", { weight: 1 }, [
                 byId(hive, "issues"),
                 box("v3-side", "column", { px: 420 }, [tile("v3-mac", { px: 158 }), tile("v3-services", { weight: 1 })]),
