@@ -35,6 +35,7 @@ export const GROUPS = {
   agents: (t, { agents }) => agents.samples(t),
   issues: (t, { issues }) => issues.samples(t),
   "issues-across": (t, { issues }) => issues.acrossSamples(t),
+  "issues-agents": (t, { issues }) => issues.agentsSamples(t),
   tests: testsSamples,
   services: servicesSamples,
   limits: limitsSamples,
