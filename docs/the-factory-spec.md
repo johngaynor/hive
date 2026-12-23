@@ -51,7 +51,7 @@ A card goes through triage, build, check and release.
 - **A step goes only to one beside it, or to `end`.** So `build` can go to `check`, and not to `release` or `ship`.
 - **Where both edges have a `when`, the agent chooses among the joined ways.** When `check` goes to `end` with `It holds.`, and `ship` goes to `release` with `It is big.` and to `end` with `It is small.`, the agent of `check` has the ways `It holds. And: It is big.` to `release` and `It holds. And: It is small.` to the end. With a `when` on only one of the two edges, the way has that one.
 - **A step inside takes all that any other step does,** such as gates and [hive's own `x-` keys](step-keys.md#setting-a-steps-model). Only a step of the blueprint's worker may change files, inside a step too.
-- **The outer step's worker does nothing itself,** since hive moves the card. The spec has that worker run the steps inside, and those with the same worker share its session. In hive, a step of the blueprint's worker carries on the session of that worker's step before it, inside a step or not, unless [that one could use the web](step-keys.md#letting-a-step-use-the-web). Each step of any other worker starts a fresh one.
+- **The outer step's worker does nothing itself,** since hive moves the card. The spec has that worker run the steps inside, and those with the same worker share its session. In hive they share one too, [as below](#which-session-a-step-inside-a-step-has).
 - **`inputs` and `outputs` of an outer step pass,** but no agent is given them. So do another tool's settings, in an `x-` key that [holds a mapping](#an-x--key-that-hive-doesnt-know).
 
 A card under way when its factory comes to have steps inside a step goes on, as long as the factory still has each step that the card has been at or goes to. Otherwise it is left as it was, and `hive resume` and the watch's list say `<name> has no step <step> any more, so this run can't go on. Start it again.` That is so for a card at a step that now has others inside it.
@@ -78,6 +78,35 @@ Each of these is a problem of the factory, listed with the others of its steps:
 
 **Only a factory that imports nothing can have steps inside a step yet.** In one that imports or extends anything, and in one that is imported, also for its workers alone, each outer step is a problem: `factory.yaml ship: it has steps inside it, which hive can't read yet in a factory that imports or extends anything, or that is imported`. Of such an imported factory, hive doesn't check the steps any further, so what else is wrong with them is told only once none has steps inside it. A blueprint that the import selects and that isn't there is told at once, and so is a worker, unless the imported factory imports or extends something itself. Where hive finds a link before that, such as in the place of its `factory.yaml` or of a worker, only the links are told. [A routine](routines.md#what-a-routine-does-and-keeps) can't have them either.
 
+### Which session a step inside a step has
+
+It goes by the step's worker:
+
+| Worker of the step | Its session | In `hive show` |
+| -- | -- | -- |
+| The blueprint's | The main one, carried on from that worker's step before it, inside a step or not | `the main agent` |
+| That of the outer step that it is right inside | Carried on from that worker's last step right there, since the card came into the outer step | `carries on its session within audit` |
+| Any other | A fresh one each time | `a fresh session` |
+
+Here `first` and `second` share a session, so `auditor` still knows at `second` what it read at `first`. `count` has one of its own:
+
+```yaml
+audit:
+  worker: auditor
+  start: { to: first }
+  stages:
+    first: { worker: auditor, prompt: { file: stages/first.md }, to: count }
+    count: { worker: checker, prompt: { file: stages/count.md }, to: second }
+    second: { worker: auditor, prompt: { file: stages/second.md }, to: end }
+  to: release
+```
+
+- **It ends when the card leaves the outer step.** When the card comes into `audit` again, `first` starts a fresh session, also when `audit` leads right back to itself. A step that runs again, for your answer or a change that you ask for at its gate, hasn't left, and carries its session on.
+- **Each outer step has a session of its own.** Two outer steps of `auditor` don't share one. In an outer step of another worker, also one inside `audit`, a step of `auditor` starts a fresh one.
+- **The web ends it too.** After a step that [could use the web](step-keys.md#letting-a-step-use-the-web), another step starts a fresh session, for the blueprint's worker and the outer step's alike.
+- **The outer step's worker may still only read,** and is given the `CLAUDE.md` of origin's default branch, as any worker but the blueprint's.
+- **hive can't always tell that a card left.** When a step goes to `first` by an edge inside `audit`, and also by `end` and the `to` of `audit`, its hand-off says only `first`. hive then takes it that the card stayed, and carries the session on.
+
 ## What hive refuses of 0.2.0
 
 The spec 0.2.0 has hooks, a `networkPolicy`, shared settings, blueprints and workers that a factory takes in with `extends`, and `harness.auth`, which says where a harness gets its credentials. Of these, hive carries out only a blueprint and workers, of a factory or of [a routine](routines.md#a-routine-that-extends-an-import), that [extend what it imports](#what-a-factory-can-extend). A hook that went unread could be one that was meant to refuse something, and an `auth` that went unread would have you think that a run is paid for as the factory says. So hive doesn't pass over the rest: each is a problem of the factory, and the factory, or routine, can't be used. A key in the table below, a problem of the schema or its version, or a `factory.yaml`, `workers` or `worker.md` that [can't be read](#files-that-cant-be-read) ends the read before hive checks the factory's own steps, its prompts and the parameters that these declare. What those checks find is listed only once that is put right. An automation holds them back too in a factory or a routine that imports or extends something. In any other, its problem is listed with what they find. In every routine, it holds back [the rules that only a routine has](routines.md#a-routine-that-extends-an-import), such as that it has one step and no gate. In a factory that imports or extends something, the list can still have what is wrong with an import, or with how the factory extends it, and that holds back the same checks.
@@ -85,6 +114,10 @@ The spec 0.2.0 has hooks, a `networkPolicy`, shared settings, blueprints and wor
 hive refuses a `runner` in the same way. The spec's runners are cloud sandboxes of its own, which hive doesn't have, so an agent that was meant to run in one would run on your own computer. `runner: null` names none, and passes.
 
 `mcpServers`, `secrets` and `cloudProviders` promise a worker MCP servers, secrets or a sign-in to a cloud, and hive can't give an agent any of them yet. The worker would run, and be paid for, without the tool or the credential that it was promised, so hive refuses these too. An empty one, such as `secrets: []`, promises nothing, and passes.
+
+hive refuses a skill in the factory's own folder for the same reason. In the spec, a skill reaches a worker just by being there: a `SKILL.md` at any depth under `skills/`, or under `workers/<name>/skills/` for that worker alone. hive gives no agent a skill, so the workers would run without what the factory seems to give them. That goes for a routine too, and for a factory that imports something and one that doesn't. A `skills/` with no `SKILL.md` in it passes, unless it or something in it [can't be read](#files-that-cant-be-read). Any `SKILL.md` there counts, also one that a step has as its prompt.
+
+**The skills in an import's own folder are let be,** at any depth of imports. They don't come with what a factory takes from there, and whoever writes the factory can't take them out. An import file that selects `skills` [is refused](#imports).
 
 The spec also lets a factory say where its repos are hosted. hive works with GitHub alone, so it refuses any other forge in the same way, rather than let a card find that out only partway. `github` passes, and so does an empty `codeForges`.
 
@@ -120,6 +153,15 @@ In the spec, a model can also be a shared model router, as `router:<alias>/<name
 - **`enabled: false` at the top of the `automation.md` passes,** since such an automation promises nothing. The spec has an automation on when it doesn't say, so one with no `enabled` is refused, and so is any other value, such as the text `"false"`. hive reads nothing else of the file, so it doesn't check it against the spec's schema.
 - **An import's own automations are let be,** on or off, at any depth of imports. A factory takes only the blueprint and the workers that it selects from an import, so none of those automations come with them. An import file that selects `automations` [is refused](#imports).
 
+A skill has no key, so its problem names its folder:
+
+| In | Problem |
+| -- | -- |
+| `skills/` | `skills/<skill>: hive gives no agent a skill yet`, one for each |
+| `workers/<name>/skills/` | `workers/<name>/skills/<skill>: hive gives no agent a skill yet`, one for each |
+
+In a factory that imports and extends nothing, these are listed beside what hive finds wrong with its steps and prompts, and hold none of that back. In one that imports or extends something, they hold back the same checks as a key above. In a routine of either kind, they also hold back the rules that only a routine has, such as that its step has [no gate and no `x-web`](routines.md#what-a-routine-does-and-keeps). For cards, they hold back [the keys that only a routine has](#what-hive-refuses-of-020) too. A `skills` that can't be read holds back the same.
+
 **A factory that cards go through can't have a key that only a routine has.** hive's own `x-pulls`, `x-uses` and the retired `x-test-runs`, at the top of `factory.yaml`, do nothing for a card. So with one of them there, no card starts through the factory, no space can be set to name it, and `hive factories` lists the problem, one for each key: `factory.yaml: it has x-pulls, and only a routine has that key`. The same goes for a key that [comes with the blueprint of an import](#what-a-factory-can-extend). `hive show` and `hive expand` don't tell this, since they take [a routine](routines.md)'s folder too. A card that is under way through such a factory goes on.
 
 **hive refuses hooks by decision,** and not because the work is still to be done:
@@ -141,7 +183,7 @@ Until then, a rule for an agent goes in one of these, and no real need has turne
 
 **Of a `harness`, hive reads `type`, `model` and `reasoningLevel`,** in `workerDefaults` and in a worker. The `type` can only be `claude-code`, and the `reasoningLevel` is [the worker's effort](step-keys.md#setting-a-workers-effort). A level that hive can't give is a problem of the factory: `workers/<name>: its reasoningLevel is "ultra", and hive can only give low, medium, high, xhigh or max`, or the same after `factory.yaml workerDefaults`.
 
-Every other key of the spec that hive doesn't read, such as `integrations` or `requiredRepos`, is let through by the schema and left alone, and so are the spec's other kinds of file, such as `settings/` and `skills/`, but for the automations above. Its import files hive does read, as [Imports](#imports) says. `scorerDefaults` is left alone too, also with a `runner`, an `mcpServers`, a `secrets` or a model that starts with `router:` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
+Every other key of the spec that hive doesn't read, such as `integrations` or `requiredRepos`, is let through by the schema and left alone, and so are the spec's other kinds of file, such as `settings/`, but for the automations and skills above. Its import files hive does read, as [Imports](#imports) says. `scorerDefaults` is left alone too, also with a `runner`, an `mcpServers`, a `secrets` or a model that starts with `router:` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
 
 ### An `x-` key that hive doesn't know
 
@@ -158,7 +200,32 @@ The spec leaves keys that start with `x-` to each tool, so its schema lets any o
 
 - **It holds for a factory and a routine alike,** and for one that is imported. The problem is the same in both, and says which keys are for only one of them, since hive doesn't always know which of the two it has when it makes this check. Where [an import is involved](#steps-inside-a-step), steps inside a step are refused before it. What follows from that is checked after it: [a routine](routines.md#what-a-routine-does-and-keeps) has refusals of its own for the keys that only a card's factory has a use for, and [a factory that cards go through](#what-hive-refuses-of-020) for those that only a routine has.
 - **A key that holds a mapping passes,** as in `x-warp: { team: ours }`, since that is the spec's form for another tool's settings. With any other value, also a list or `null`, it is refused.
-- **An unknown key anywhere else passes,** such as in a `worker.md` or on an edge from one step to another. So does one of hive's own keys in a place where hive reads it in neither a factory nor a routine, such as `x-may` at the top.
+- **An unknown key anywhere else passes,** such as in a `worker.md` or on an edge from one step to another, since hive reads none of its own there. One of hive's own keys is refused in more places, as the next part says.
+
+### One of hive's own keys in the wrong place
+
+hive refuses one of [its own keys](step-keys.md#every-key-that-hive-reads) in the places below, where it does nothing. Otherwise `x-may: read` at the top of a `worker.md` would look like a limit, and hold the worker to nothing. The problem names the key, where it is and where it belongs:
+
+| Where | Which of hive's keys are refused | Such as |
+| -- | -- | -- |
+| An edge from one step to another | All | `factory.yaml build: its edge to review has x-label, which does nothing there. hive reads it only on an edge of the start or on a gate, and not in a routine` |
+| The `start` itself | All | `factory.yaml start: it has x-label, which does nothing there. hive reads it only on an edge of the start or on a gate, and not in a routine` |
+| The `blueprint` | All | `factory.yaml blueprint: it has x-model, which does nothing there. hive reads it only on a step` |
+| `workerDefaults` | All | `factory.yaml workerDefaults: it has x-web, which does nothing there. hive reads it only on a step, and not in a routine` |
+| A `worker.md` | All | `workers/reviewer: it has x-may, which does nothing there. hive reads it only on a step, and not in a routine` |
+| A step | Those of the start, a gate and the top | `factory.yaml plan: it has x-pulls, which does nothing there. hive reads it only at the top of a routine` |
+| A step with [steps inside it](#steps-inside-a-step) | Those of the start, a gate and the top. In a factory, those of a step have [a problem of their own](#steps-inside-a-step) | `factory.yaml ship: it has x-pulls, which does nothing there. hive reads it only at the top of a routine` |
+| The `start` inside a step | All | `factory.yaml ship start: it has x-may, which does nothing there. hive reads it only on a step, and not in a routine` |
+| An edge of the `start` inside a step | All but `x-label`, which in a factory has [a problem of its own](#steps-inside-a-step) | `factory.yaml ship start: its edge to build has x-may, which does nothing there. hive reads it only on a step, and not in a routine` |
+| An edge of the start, or a gate | All but `x-label` | `factory.yaml plan: its gate approve-plan has x-tests, which does nothing there. hive reads it only on a step, and not in a routine` |
+| The top of `factory.yaml` | All but those of a routine | `factory.yaml: it has x-may, which does nothing there. hive reads it only on a step, and not in a routine` |
+
+- **What the key holds doesn't matter,** so one with a mapping or `null` is refused too.
+- **It holds for a factory and a routine alike,** for one that is imported, and for a `blueprint` or a `worker.md` that [extends an import](#what-a-factory-can-extend). Steps inside a step are the exception, as the next two points say.
+- **In a routine, a key that the table leaves to a problem of its own may go unnamed.** Those problems, for a step with steps inside it and for an edge of the `start` inside it, are a factory's alone. A routine is refused for having steps inside a step, and of these keys it is told only of those that [do nothing in a routine's step](routines.md#what-a-routine-does-and-keeps), such as `x-services`. Every other key that the table's three rows on steps inside a step refuse is named in a routine too.
+- **Where an import is involved, steps inside a step are refused first.** A factory or a routine that imports or extends anything isn't told of a key in those three rows until it has no steps inside a step. One that is imported isn't told of a key in any row until then.
+- **The retired `x-push` and `x-test-runs` are refused in these places too,** and the problem says what took the key's place. Two places are left to checks of their own. `x-push` on a step is refused with [what to write instead](step-keys.md#what-a-steps-agent-may-do), and in a factory, on a step with steps inside it, with [what goes on a step inside](#steps-inside-a-step). `x-test-runs` at the top is refused in [a routine](routines.md#what-a-routine-does-and-keeps), and in [a factory that cards go through](#what-hive-refuses-of-020) only as a key that a routine has, which `hive show` doesn't tell.
+- **Inside the spec's other mappings hive doesn't look,** such as a `harness`, `integrations` or `scorerDefaults`, nor in an import file.
 
 ## What another runtime does with hive's keys
 
@@ -176,7 +243,7 @@ No key makes another runtime refuse such a factory. The spec has one device for 
 
 ## Files that can't be read
 
-When hive reads a factory, or a routine, a file of it that is there and can't be read is a problem of it, and isn't taken for one that is missing. That is so for a file that is closed or in a closed folder, a folder in the place of a file, a file in the place of `workers` or `automations`, and a link that leads nowhere. After each comes why:
+When hive reads a factory, or a routine, a file of it that is there and can't be read is a problem of it, and isn't taken for one that is missing. That is so for a file that is closed or in a closed folder, a folder in the place of a file, a file in the place of `workers`, `automations` or `skills`, and a link that leads nowhere. After each comes why:
 
 | What can't be read | Problem |
 | -- | -- |
@@ -186,12 +253,14 @@ When hive reads a factory, or a routine, a file of it that is there and can't be
 | The prompt file of a step | `factory.yaml <step>: its prompt <file> can't be read: ` |
 | The folder `automations`, but not an import's | `automations: it can't be read: ` |
 | An `automation.md`, but not an import's | `automations/<name>/automation.md: it can't be read: ` |
+| The folder `skills`, or a worker's, but not an import's | `skills: it can't be read: ` or `workers/<name>/skills: it can't be read: `. A worker whose `worker.md` can't be read either has only the problem of that |
+| A folder at any depth in one of these, or a link there that leads nowhere, whatever its name | `skills/<path>: it can't be read: `, or the same after `workers/<name>/`. A `SKILL.md` that is such a link is [a skill](#what-hive-refuses-of-020) instead |
 
 An `automation.md` whose settings aren't YAML is a problem too: `automations/<name>/automation.md: `, and then why.
 
 **Which factories and routines there are is settled before that.** Of those that hive ships, in `factories/` and `routines/` of its own checkout, hive knows only the ones whose `factory.yaml` it can find. So one in a closed folder, or whose `factory.yaml` is a link that leads nowhere, is left out with no problem told. A space's own are the folders in its `factories/`, so a link there that leads nowhere is none.
 
-**Each of the first three in the table [holds other problems back](#what-hive-refuses-of-020),** those of the factory's own steps, prompts and parameters. In a factory that imports and extends nothing, a step's prompt file is read as the steps are checked, so its problem is listed with theirs. In one that imports or extends something, the factory's own prompt files are read before that. So there the problem of one is listed with those of the first three, and holds the others back too. The two of automations hold back what [an automation that is on](#what-hive-refuses-of-020) does.
+**Each of the first three in the table [holds other problems back](#what-hive-refuses-of-020),** those of the factory's own steps, prompts and parameters. In a factory that imports and extends nothing, a step's prompt file is read as the steps are checked, so its problem is listed with theirs. In one that imports or extends something, the factory's own prompt files are read before that. So there the problem of one is listed with those of the first three, and holds the others back too. Those of automations and of skills hold back what [an automation that is on, or a skill,](#what-hive-refuses-of-020) does.
 
 ## Parameters of a prompt
 
@@ -515,7 +584,7 @@ These are problems of the factory, beside those of its import files above. `<rep
 | There is no `factory.yaml` in the import's folder, also when it selects only workers | `<file>: <repo> has no factory.yaml in <path>` |
 | The factory there can't be used itself, and imports and extends nothing | `<file>: the factory in <path> of <repo> can't be used:`, and then each of its problems as `<file>: <problem>` |
 | hive can't look into its folder, such as when it was closed after it was fetched | `<file>: the factory in <path> of <repo> can't be read: `, and then why |
-| It can't be used, and has an import file, or an `extends` anywhere | `<file>: <repo>: <problem>`, one for each problem that it would have as a card's own factory, but for those of its automations, as in `imports/base.yaml: acme/parts at <sha>: factory.yaml blueprint: it extends more/default, and there is no imports/more.yaml`. At each depth, one more `<file>: <repo>: ` comes before it |
+| It can't be used, and has an import file, or an `extends` anywhere | `<file>: <repo>: <problem>`, one for each problem that it would have as a card's own factory, but for those of its automations and skills, as in `imports/base.yaml: acme/parts at <sha>: factory.yaml blueprint: it extends more/default, and there is no imports/more.yaml`. At each depth, one more `<file>: <repo>: ` comes before it |
 | An import leads back to a factory that the chain has already been through | `<file>: it comes back to a factory that it has already been through: acme/one at <sha>, its folder factories/a, then acme/two at <sha>, its folder factories/b, then acme/one at <sha>, its folder factories/a`, after the `<file>: <repo>: ` of each factory on the way, as above |
 | The import selects a blueprint of another name than its folder's | `<file>: it selects the blueprint strict, and <path> gives only default` |
 | It selects a worker that isn't there | `<file>: it selects the worker auditor, and <path> has no workers/auditor/worker.md` |

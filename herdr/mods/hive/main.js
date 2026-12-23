@@ -30,15 +30,16 @@
 //
 // In Vibe, Chat is alone in the middle column, beside the sidebar. A column at the
 // far right has Agents over the section that shows Dependencies or Issues, picked by
-// its two pills, each with a search box of its own.
+// its two pills, each with a search box of its own. V3 has only the second of them,
+// with a third pill there, Agents, for the cards.
 //
 // The layout hive-v3 has no sidebar, and so no word. The word's view is there as
 // the part `reader`, the 80 pixels at the left of the head row that are left free
 // for the window's own buttons. It reads and applies all that it does in the
 // sidebar, and draws only the row's background. It also reads the limits of the
 // Claude accounts every 2 minutes, as the Usage section does elsewhere, for the
-// settings and the bar. The part `tile` is a tile there
-// that has only its title for now, which tile.js draws. The part `test-runs` is the
+// settings and the bar. The part `needs` is the tile
+// Needs you there, which needs.js draws. The part `test-runs` is the
 // tile Test runs, which runs-tile.js draws, `balance` is the tile Test balance, which
 // balance.js draws and reads for, `mac` is the tile This Mac, which mac-tile.js
 // draws and reads for, and `services-tile` is the tile Services, which
@@ -58,6 +59,7 @@ import { IssuesSection } from "./issues-section.js";
 import { LimitsSection } from "./limits.js";
 import { MacTile } from "./mac-tile.js";
 import { MachinesView } from "./machines.js";
+import { NeedsSection } from "./needs.js";
 import { PixelHive, togglePixel } from "./pixel.js";
 import { RentedView } from "./rented.js";
 import { RoutinesView } from "./routineview.js";
@@ -71,7 +73,6 @@ import { Settings } from "./settings.js";
 import { SpaceView } from "./space.js";
 import { closeIdle } from "./tabs.js";
 import { TestsSection, machines, waiting } from "./tests.js";
-import { Tile } from "./tile.js";
 import { LIMITS_MS, UsageReads, tellUsage } from "./usage.js";
 import { ViewsHead } from "./views.js";
 import { checkedSamples } from "./samples.js"; // After the files it draws, so that they load in the order above.
@@ -104,7 +105,7 @@ const SECTIONS = {
   views: () => new ViewsHead(),
   settings: (cx) => new Settings(cx),
   bar: (cx) => new BarSection(cx),
-  tile: () => new Tile(props().title),
+  needs: (cx) => new NeedsSection(cx),
   "test-runs": (cx) => new RunsTile(cx),
   balance: (cx) => new BalanceTile(cx),
   mac: (cx) => new MacTile(cx),
