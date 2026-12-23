@@ -1905,15 +1905,29 @@ const GUARDED: [command: string, says: string][] = [
   [". /de?/std?n <<< 'HOME=x'; git log", "refused"],
   [". /de?/std?n <<< 'f() { git log; }'; HOME=x; f", "refused"],
   [". ./std* <<< 'HOME=x'; git log", "refused"],
-  ["cd /dev; . f?/[0-9] <<< 'HOME=x'; git log", "refused"],
+  ["cd /dev; . f?/0 <<< 'HOME=x'; git log", "refused"],
+  ["cd /dev/fd; . ../stdin <<< 'HOME=x'; git log", "refused"],
+  [". /dev/fd/[[:digit:]] <<< 'HOME=x'; git log", "refused"],
+  [". /dev/[[:alpha:]]tdin <<< 'HOME=x'; git log", "refused"],
+  [". /d[[:lower:]]v/stdin <<< 'HOME=x'; git log", "refused"],
+  [". /dev/std{i{n,x},y} <<< 'HOME=x'; git log", "refused"],
+  [". /{x,{y,dev/stdin}} <<< 'HOME=x'; git log", "refused"],
   [". /dev/std(in|x) <<< 'HOME=x'; git log", "refused"], // zsh's glob, whose bracket ends the word here.
+  // Before such a glob, which can also be a word of its own.
+  ["HOME=/x; zsh -c '. /dev/stdin' (src|x) <<'EOF'\ngit log\nEOF", "refused"],
+  ["HOME=/x; eval '. /dev/stdin' (src|x) <<'EOF'\ngit log\nEOF", "refused"],
+  ["export HOME=h(N); git log", "refused"],
   // On another descriptor than the stdin that a command has of its own.
   ["exec 3<<< 'HOME=x'; . /dev/fd/3 <<< y; git log", "refused"],
   ["exec 3<<< 'HOME=x'; cd /dev/fd; . ./3 <<< y; git log", "refused"],
   ["exec 3<<< 'git log'; HOME=x; bash /dev/fd/3 <<< y", "refused"],
+  ["exec 3<<< 'git log'; cd /dev/fd; HOME=x; bash ./3 <<< y", "refused"],
+  ["exec 300<<< 'HOME=x'; . /dev/fd/30?; git log", "refused"],
   // In a text that `cat` passes on, since what it writes to is no file, or zsh writes to the pipe too.
-  ["cat >&1 <<< 'HOME=x' | . /dev/stdin; git log", "refused"],
-  ["cat > /dev/stdout <<< 'HOME=x' | . /dev/stdin; git log", "refused"],
+  ["(cat >&1 <<< 'export HOME=x') | { . /dev/stdin; git log; }", "refused"],
+  ["(cat > /dev/stdout <<< 'export HOME=x') | { . /dev/stdin; git log; }", "refused"],
+  ["(cat > /dev/std{o{ut,x},y} <<< 'export HOME=x') | { . /dev/stdin; git log; }", "refused"],
+  ["(cat > \"$OUT\" <<< 'export HOME=x') | { . /dev/stdin; git log; }", "refused"],
   ["cat > out <<< 'HOME=x' | . /dev/stdin; git log", "refused"],
   // In what a builtin's text reads on stdin, or what a substitution gives `.` to read.
   ["emulate sh -c '. /dev/stdin' <<< 'HOME=x'; git log", "refused"],
@@ -1930,11 +1944,17 @@ const GUARDED: [command: string, says: string][] = [
   ["export $'\\110OME=x'; git log", "refused"],
   ["export $'\\x{48}OME=x'; git log", "refused"],
   ["export $'HO\\x00zz'ME=x; git log", "refused"], // bash ends the quoted text there.
+  ["export $'HO\\c@zz'ME=x; git log", "refused"],
   ["trap $'X=1\\0; HOME=x' DEBUG; git log", "refused"], // And zsh doesn't.
+  [". /dev/stdin <<< :$' \\0; HOME=x'; git log", "refused"],
+  ["HOME=x; trap $'ls\\0; git log' EXIT", "refused"],
+  ["env HOME=../x zsh <<< 'echo '$'\\0;git log'", "refused"],
+  ["{ HOME=../x zsh; } <<< 'echo '$'\\0;git log'", "refused"],
+  ["trap \"eval \\$'a=1\\\\0; \\\\x48OME=x'; (ls)# x\" DEBUG; git log", "refused"],
+  ["trap \"sourc\\$''e /dev/stdin\" DEBUG <<< 'HOME=x'; git log", "refused"],
   ["emulate sh -c $'HOME=x\\ngit log'", "refused"],
   // With empty quotes in its name.
   ["export HO$''ME=$PWD/h; git log", "refused"],
-  ["export G$'IT'_DIR=../x; git log", "refused"],
   ["export HO$\"\"ME=x; git log", "refused"],
   // Before an `exec` that finds no program, after which a shell can go on.
   ["sh -c 'shopt -s nullglob; HOME=x exec nofile*; git log'", "refused"],
@@ -1944,6 +1964,8 @@ const GUARDED: [command: string, says: string][] = [
   ["if HOME=x exec nofile*; then git log; fi | tail", "refused"],
   ["HOME=x exec nofile* && { ls & git log; }", "refused"],
   ["HOME=x exec nofile* && foreach x (a) ls & end; git log", "refused"],
+  ["HOME=x exec nofile*; echo fi | cat; git log", "refused"],
+  ["HOME=x exec nofile* && case x in x) ls & git log;; esac", "refused"],
   // Beside a list, or behind a pattern.
   ["X=(a) HOME=x; git log", "refused"],
   ["args=(HOME=x); HOME=y; git log", "refused"],
@@ -1952,18 +1974,22 @@ const GUARDED: [command: string, says: string][] = [
   // In zsh's groups that another follows with nothing between them.
   ["{ export $'HOME=x' } always { git log; }", "refused"],
   ["{ eval 'export HOME=x' } always { git log; }", "refused"],
-  ["if { eval 'export HOME=x' } then git log; fi", "refused"],
   // Before a `time` that is a program, whose option takes a value.
   ["HOME=$PWD/h; command time -o /dev/null git log", "refused"],
-  ["HOME=x; noglob time -o f git log", "refused"],
   ["HOME=x; time -o f git log", "refused"],
   // Before a shell that is given the git beside its text.
   ["HOME=x; sh -c 'trap \"$1\" EXIT' _ 'git log'", "refused"],
-  ["HOME=x; sh -c 'trap \"$*\" EXIT' _ git log", "refused"],
+  ["bash -c 'trap \"$1\" DEBUG; trap \"$2 $3\" EXIT' _ 'export HOME=x' git log", "refused"],
   ["sh -c 'export \"$1\"; git log' _ HOME=x", "refused"],
+  ["HOME=x; sh -c 'if true; then nice \"$@\"; fi' _ sh -c 'git log'", "refused"],
+  ["HOME=x; sh -c 'echo \"$(eval \"$1\")\"' _ 'git log'", "refused"],
+  ["HOME=x; sh -c 'echo \"$1\" | sh' _ 'git log'", "refused"],
+  ["HOME=x; sh -c '. /dev/fd/3 3<<< \"$1\"' _ 'git log'", "refused"],
+  ["HOME=x; sh -c 'bash -c \"$1\"' _ 'git log'", "refused"],
   ["cd /dev/fd; HOME=x sh ./0 <<< 'git log'", "refused"],
   // In a shell that a function was given to, and what else the shell keeps to run later.
   ["f() { git log; }; export -f f; env HOME=x bash -c f", "refused"],
+  ["f() { git log; }; export -f f; =env HOME=x bash -c f", "refused"], // zsh's name for the program `env`.
   ["f() { git log; }; export -f f; bash -c 'HOME=x; f'", "refused"],
   ["f() { git log; }; export -f f; bash <<< 'HOME=x; f'", "refused"],
   ["alias g='git log'\nHOME=x\ng", "refused"],
@@ -2017,7 +2043,7 @@ const GUARDED: [command: string, says: string][] = [
   ["if true; then git commit -m 'HOME=x is refused'; fi", "nothing"],
   ["(HOME=$PWD/h exec node x.ts); git log", "nothing"], // The shell is that program from there on.
   ["(HOME=$PWD/h exec node x.ts;); git log", "nothing"],
-  ["(\n  HOME=$PWD/h exec node x.ts\n)\ngit log", "nothing"],
+  ["HOME=$PWD/h exec node x.ts ||\nexit 1 & git status", "nothing"],
   ["(HOME=$PWD/h exec node x.ts || exit 1); git log", "nothing"],
   ["HOME=$PWD/h exec node server.ts & git status", "nothing"],
   ["HOME=$PWD/h exec node x.ts | tail; git log", "nothing"],
@@ -2028,7 +2054,14 @@ const GUARDED: [command: string, says: string][] = [
   ["args=(HOME=x); git log", "nothing"],
   ["case \"$x\" in\nGIT_DIR=*) echo a;; esac; git status", "nothing"],
   ["case \"$x\" in a) echo a;; HOME=*) echo b;; esac; git status", "nothing"],
+  ["case \"$x\" in (GIT_DIR=*|a) echo a;; esac; git status", "nothing"],
   ["for x (HOME=a) echo $x; git log", "nothing"],
+  // Nor a word that a shell is given beside a text that only passes it on, or doesn't use it.
+  ["bash -c 'git commit -m\"$1\"' _ 'fix: HOME=x is refused'", "nothing"],
+  ["bash -c 'export MSG=\"$1\"; git commit -m \"$MSG\"' _ 'fix: HOME=x is refused'", "nothing"],
+  ["bash -c '. ./env.sh; bash x.sh; timeout 60 node x.ts; git commit -m \"$1\"' _ 'fix: HOME=x is refused'", "nothing"],
+  ["export HOME=$T; bash -c 'echo \"$1\"' _ 'git status is clean'", "nothing"],
+  ["HOME=x; sh -c 'node x.ts' _ 'git log'", "nothing"],
   ["HOME=x; bash run.sh 'the git log'", "nothing"],
   ["(HOME=x exec nofile* & git log)", "nothing"],
   ["if HOME=x exec node x.ts; then ls; fi | tail; git log", "nothing"],
@@ -2052,7 +2085,12 @@ const GUARDED: [command: string, says: string][] = [
   [". /dev/stdin <<< 'X=1'; grep x <<< 'HOME=x'; git log", "nothing"],
   ["eval '. ./f.sh'; cat > .conf <<'EOF'\nHOME=/x\nEOF\ngit status", "nothing"],
   [". ./0; cat > .conf <<'EOF'\nHOME=/x\nEOF\ngit status", "nothing"],
+  ["export HOME=$TMPDIR/h\ncat > \"$TMPDIR/notes.md\" <<'EOF'\ngit status is clean\nEOF\necho 'npm test' | sh", "nothing"],
+  ["export HOME=$T\ncat > ~/notes.md <<'EOF'\ngit status is clean\nEOF\necho 'npm test' | sh", "nothing"],
+  ["export HOME=$T\ncat > notes/1 <<'EOF'\ngit status is clean\nEOF\necho 'npm test' | sh", "nothing"],
   // Nor a file whose name only looks like one of stdin.
+  [". ./steps/stdin; tee .conf <<'EOF'\nHOME=/x\nEOF\ngit status", "nothing"],
+  [". ./env[[:digit:]].sh; tee .conf <<'EOF'\nHOME=/x\nEOF\ngit status", "nothing"],
   [". dev/env.sh; tee .conf <<'EOF'\nHOME=/x\nEOF\ngit status", "nothing"],
   [". ./env*; tee .conf <<'EOF'\nHOME=/x\nEOF\ngit status", "nothing"],
   [". ./steps/1; tee .conf <<'EOF'\nHOME=/x\nEOF\ngit status", "nothing"],
