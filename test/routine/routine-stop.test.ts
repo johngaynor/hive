@@ -12,6 +12,7 @@ import { isGoing, rowsIn, startDispatcher } from "../dispatching.ts";
 import { answered, clonedRepo, commands, holdWorktrees, setEnv, until } from "../fake-claude.ts";
 import { STOP } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";
+import { HAS_SANDBOX, whereNoSandboxStarts } from "../mac-sandbox.ts";
 import { CLI, cutShortIn, doneApart, hive, logOf, numbered, stateOf, uses } from "./routine-shared.ts";
 
 const TESTS = "the second run is on";
@@ -152,6 +153,23 @@ test("when the tests can't be run, hive do says why, and leaves only that the ro
   assert.ok(!readdirSync(path.join(checkout, ".git")).includes("hive-reports"));
   assert.deepEqual(await cutShortIn(checkout, from), { name: "flaky-tests", how: "failed", timed: true, runs: 0, why: stderr.trim() });
 });
+
+if (HAS_SANDBOX) {
+  test("when the tests can't be run on a Mac where the sandbox can't start, hive do says why too, with no report", async (t) => {
+    const { checkout } = clonedRepo(t);
+    const before = stateOf(checkout);
+    const from = Date.now();
+    const here = commands(t, { just: 'touch "$(dirname "$0")/ran"', claude: `hive test; printf '%s' '${answered("s1", { report: "No tests.", card: null })}'` });
+    const { file, args, env } = whereNoSandboxStarts(t, [process.execPath, CLI, "do", "flaky-tests"], path.join(here, "just"), true);
+    const { status, stdout, stderr } = spawnSync(file, args, { cwd: checkout, env, encoding: "utf8" });
+    assert.deepEqual([status, stderr], [1, "The tests couldn't be run: The sandbox for the tests can't start: sandbox-exec: sandbox_apply: Operation not permitted\n"]);
+    assert.doesNotMatch(stdout, /report/);
+    assert.deepEqual(stateOf(checkout), before);
+    assert.ok(!readdirSync(path.join(checkout, ".git")).includes("hive-reports"));
+    assert.deepEqual(await cutShortIn(checkout, from), { name: "flaky-tests", how: "failed", timed: true, runs: 0, why: stderr.trim() });
+    assert.equal(existsSync(path.join(here, "ran")), false);
+  });
+}
 
 test("when claude isn't installed, hive do in a chat says so and fails, as outside one, and doesn't say that the routine runs on", (t) => {
   const { checkout } = clonedRepo(t);

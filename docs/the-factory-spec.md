@@ -55,6 +55,8 @@ The spec also lets a factory say where its repos are hosted. hive works with Git
 | `factory.yaml` | An entry of `codeForges` other than `github` | `factory.yaml: its codeForges has gitlab, and hive can only work with github`, one for each |
 | `factory.yaml`, in an entry of `repositories` | A `codeForge` other than `github` | `factory.yaml: its repository acme/api is on gitlab, and hive can only work with github`, one for each |
 
+**A factory that cards go through can't have a key that only a routine has.** hive's own `x-pulls`, `x-uses` and the retired `x-test-runs`, at the top of `factory.yaml`, do nothing for a card. So with one of them there, no card starts through the factory, no space can be set to name it, and `hive factories` lists the problem, one for each key: `factory.yaml: it has x-pulls, and only a routine has that key`. The same goes for a key that [comes with the blueprint of an import](#what-a-factory-can-extend). `hive show` and `hive expand` don't tell this, since they take [a routine](routines.md)'s folder too. A card that is under way through such a factory goes on.
+
 **hive refuses hooks by decision,** and not because the work is still to be done:
 
 - **The spec asks for it.** A runtime that can't enforce a factory's hooks has to reject the run before a worker starts, as `SPEC.md` says under "Hook sources and enforcement", at the commit [named above](#the-schemas). `strict: false` doesn't change that.
@@ -74,7 +76,21 @@ Until then, a rule for an agent goes in one of these, and no real need has turne
 
 **Of a `harness`, hive reads `type`, `model` and `reasoningLevel`,** in `workerDefaults` and in a worker. The `type` can only be `claude-code`, and the `reasoningLevel` is [the worker's effort](step-keys.md#setting-a-workers-effort). A level that hive can't give is a problem of the factory: `workers/<name>: its reasoningLevel is "ultra", and hive can only give low, medium, high, xhigh or max`, or the same after `factory.yaml workerDefaults`.
 
-Every other key of the spec that hive doesn't read, such as `integrations` or `requiredRepos`, is let through by the schema and left alone, and so are the spec's other kinds of file, such as `settings/` and `skills/`. Its import files hive does read, as the next part says. `scorerDefaults` is left alone too, also with a `runner`, an `mcpServers` or a `secrets` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
+Every other key of the spec that hive doesn't read, such as `integrations` or `requiredRepos`, is let through by the schema and left alone, and so are the spec's other kinds of file, such as `settings/` and `skills/`. Its import files hive does read, as [Imports](#imports) says. `scorerDefaults` is left alone too, also with a `runner`, an `mcpServers` or a `secrets` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
+
+## What another runtime does with hive's keys
+
+The limits of a hive factory are hive's own. The ones that a factory sets are in keys that start with `x-`, which the spec leaves to each tool, so another runtime of the spec takes the same `factory.yaml` and passes over them. The graph, the workers and the prompts still hold there. Each of these limits is then at most asked for in the prompts, where they speak of it at all, and nothing enforces it.
+
+With [the default factory](the-default-factory.md#the-default-factory), the loss of three could do harm:
+
+- **A reviewer that can edit and push.** Without `x-may`, only the prompts ask the reviewer to change nothing, and research to push nothing.
+- **The web open at every step.** Without `x-web`, and with no `networkPolicy`, which hive refuses, every step can reach the network. No prompt asks a step to stay off the web. The session that read pages then goes on to write and push.
+- **An agent that picks the first step.** Without `x-label`, an agent judges the `when` of each edge of the start. A card that it wrongly sends to fast gets no review and no qa.
+
+[The table of every key](step-keys.md#every-key-that-hive-reads) has the rest, with the spec's nearest key to each.
+
+No key makes another runtime refuse such a factory. The spec has one device for that, since a runtime that can't enforce a factory's hooks has to reject the run, but [hive refuses hooks itself](#what-hive-refuses-of-020). So before you run a hive factory elsewhere, set these limits in that runtime's own way. Set those that no key holds too: hive's sandbox and its guard limit every agent, such as to pushing only the card's branch and never by force, as [What an agent can do](what-an-agent-can-do.md#what-an-agent-can-do) says.
 
 ## Files that can't be read
 
@@ -283,7 +299,7 @@ What a card gets comes from here:
 
 The import's own `workerDefaults` don't come with it. So a shared worker with no model of its own runs on the one in the factory's `workerDefaults`.
 
-A routine's `x-pulls` and `x-uses`, at the top of its `factory.yaml`, come with its blueprint, also through an import that itself extends. A value of [the routine that extends it](routines.md#a-routine-that-extends-an-import) takes the place of the import's.
+A routine's `x-pulls` and `x-uses`, at the top of its `factory.yaml`, come with its blueprint, also through an import that itself extends. A value of [the routine that extends it](routines.md#a-routine-that-extends-an-import) takes the place of the import's. In a factory that cards go through, either is [a problem](#what-hive-refuses-of-020), also when it comes from the import.
 
 **A factory can change the gates of the blueprint that it extends,** with `gateOverrides`, by the step and then the gate. With this one, hive asks at the plan step of every card, and not only of one with [the gate's label](step-keys.md#asking-at-a-gate-only-by-a-label):
 
@@ -374,7 +390,7 @@ Send back any change that has no test.
 - **Nothing removes these folders.** When you delete one by hand, a card under way through it can't go on: `factory.yaml: there isn't one in <folder>`.
 - **No agent can write there,** or read it, as with what is fetched.
 
-**`hive expand <factory>` prints the factory that a card gets:** its folder, its files and its `factory.yaml`.
+**`hive expand <factory>` prints the plain factory:** its folder, its files and its `factory.yaml`.
 
 ```
 factories/strict expands to /Users/you/.hive/expanded/<hash>, with these files:
@@ -388,7 +404,7 @@ name: Strict
 …
 ```
 
-Of a factory with nothing to expand, it says `<folder> extends nothing, so a card goes through it as it is.` For one that can't be used, it says `<folder> can't be used:`, lists each problem, and exits with 1.
+Of a factory with nothing to expand, it says `<folder> extends nothing, so hive reads it as it is.` For one that can't be used, it says `<folder> can't be used:`, lists each problem, and exits with 1. A key that [only a routine has](#what-hive-refuses-of-020) is no problem here, though no card goes through a factory with one.
 
 For a routine's folder, it prints the same. It can't tell a routine from a factory, so it doesn't check [the rules that only a routine has](routines.md#a-routine-that-extends-an-import), such as that it has one step. `hive do` checks those.
 

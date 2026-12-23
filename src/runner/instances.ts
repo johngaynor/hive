@@ -427,13 +427,14 @@ export async function rentMachines(count: string, says: (line: string) => void, 
  * none. None gets a name of `taken`, which are those that AWS may not list yet,
  * or one that it `avoids`, such as one where a run that waits may not go.
  * `onLaunch` is told of each machine that is or may be launched, and `stop` ends
- * it with those that were launched by then. It throws as rentMachines does. With
- * `holds`, it launches on spot only, some at the same time, and one that can't be
- * launched keeps no other from being: `holds` is told of it, and it isn't thrown.
+ * it with those that were launched by then. It throws as rentMachines does, but
+ * when fewer names are left than machines to rent, it rents one for each of those.
+ * With `holds`, it launches on spot only, some at the same time, and one that can't
+ * be launched keeps no other from being: `holds` is told of it, and it isn't thrown.
  */
 export async function rentUpTo(count: (rented: Instance[]) => number, how: Pick<Renting, "says" | "taken" | "avoids" | "onLaunch" | "stop" | "holds">): Promise<void> {
   const free = takeRenting();
-  if (free !== null) await rentLocked(free, count, { ...how, waits: WAITS });
+  if (free !== null) await rentLocked(free, count, { ...how, waits: WAITS, mayRentFewer: true });
 }
 
 /** How rentLocked rents. */
@@ -444,6 +445,8 @@ interface Renting {
   taken?: () => string[];
   /** Whether no machine is to get that name now, though none has it. */
   avoids?: (name: string) => boolean;
+  /** Whether it rents as many as there are names left when that is fewer than it is to rent. Otherwise it rents none then, and throws. */
+  mayRentFewer?: boolean;
   /** Told of each machine that is launched, or for false may be. */
   onLaunch: (name: string, isSure: boolean) => void;
   stop?: AbortSignal;
@@ -526,8 +529,8 @@ export function mayBeRented(): string[] | null {
 /** Whether a rented machine may be there, by mayBeRented. One may when the prices can't be read. */
 export const mayHaveRented = () => mayBeRented()?.length !== 0;
 
-/** The lowest names that no rented machine and no connected worker has, nor one of `taken` or one that it `avoids`, as many as `counted` says for the machines that are rented now, or fewer when not so many are left. It throws a HiveError when there would be more than 32 machines, but with `holds` it gives the names that are left. */
-async function freeNames(counted: (rented: Instance[]) => number, { taken = () => [], avoids = () => false, stop, holds }: Renting): Promise<string[]> {
+/** The lowest names that no rented machine and no connected worker has, nor one of `taken` or one that it `avoids`, as many as `counted` says for the machines that are rented now, or fewer when not so many are left. It throws a HiveError when there would be more than 32 machines, but with `mayRentFewer` it gives the names that are left. */
+async function freeNames(counted: (rented: Instance[]) => number, { taken = () => [], avoids = () => false, stop, mayRentFewer = false }: Renting): Promise<string[]> {
   const instances = await rentedInstances(LIMIT, stop);
   const count = counted(instances);
   if (count === 0) return [];
@@ -535,7 +538,7 @@ async function freeNames(counted: (rented: Instance[]) => number, { taken = () =
   const rented = new Set(instances.map(({ name }) => name));
   const others = NAMES.filter((name) => !rented.has(name) && (taken().includes(name) || isThere(known, name))); // Such as one whose instance has no tag.
   const all = instances.length + others.length;
-  if (holds === undefined && all + count > NAMES.length) throw new HiveError(`hive rents ${NAMES.length} machines at most, ${NAMES[0]} to ${NAMES.at(-1)}, and ${all} are rented now.`);
+  if (!mayRentFewer && all + count > NAMES.length) throw new HiveError(`hive rents ${NAMES.length} machines at most, ${NAMES[0]} to ${NAMES.at(-1)}, and ${all} are rented now.`);
   return NAMES.filter((name) => !rented.has(name) && !others.includes(name) && !avoids(name)).slice(0, count);
 }
 

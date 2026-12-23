@@ -170,6 +170,22 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       assert.deepEqual(cloud.launched(), ["rent-1"]);
     },
   ],
+  [
+    "31 machines are rented for 32 runs that wait while a connected worker that AWS doesn't list has the name rent-1",
+    "aggressive",
+    async (scene) => {
+      const { cloud, look, connects, handsIn } = scene;
+      await busyMini(scene);
+      cloud.add("rent-1", false);
+      await connects("ubuntu@rent-1", "just isn't installed"); // So it takes none of the runs.
+      for (let i = 0; i < 32; i++) await handsIn(`run-${i}`);
+      for (let i = 0; i < 3; i++) {
+        await look();
+        assert.deepEqual(cloud.launched(), names(32).slice(1));
+        assert.deepEqual((await standsHere())!.renting, { rented: 31, why: null });
+      }
+    },
+  ],
 ];
 
 for (const [what, level, play] of SCENES) test(what, async (t) => play(await sceneOf(t, level), t));
