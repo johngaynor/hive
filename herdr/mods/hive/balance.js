@@ -84,7 +84,7 @@ async function setTo(level, ...time) {
   }
 }
 
-/** What `script` says, such as balance.ts, when it is run with those arguments, or `{ problem }` when it couldn't be run. Old figures would pass for those now. scaling-tile.js and fleet-runs.js have it too. */
+/** What `script` says, such as balance.ts, when it is run with those arguments, or `{ problem }` when it couldn't be run. Old figures would pass for those now. scaling-tile.js, fleet-runs.js and flow-tile.js have it too. */
 export async function take(script, ...args) {
   try {
     const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/${script}`, ...args]);
