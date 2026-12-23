@@ -1,5 +1,6 @@
 // A dropdown with its menu, and the button beside it, as the design system's
-// Dropdown, Menu and Button have them. The Rented tab sets the level with them.
+// Dropdown, Menu and Button have them. The Rented tab sets the level with them,
+// and the Autoscaler tile of hive-v3 with the button.
 //
 // The menu opens in the flow of the page, right under its dropdown, and pushes
 // down what is below, since nothing in the mod floats over what is drawn after it.
@@ -7,7 +8,7 @@ import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 
 /** How faint a control is while it waits, as the design's opacity-waiting has it. */
-const WAITING = 0.45;
+export const WAITING = 0.45;
 /** How often the square of a button at work turns faint or back, in milliseconds, and how faint. That is 4 of the design's frames, so it blinks every 8. The mod has no animation, so who draws the button has it drawn again. The small button at work of switch.js has them too. */
 export const BLINK_MS = 440;
 export const BLINKED = 0.25;
