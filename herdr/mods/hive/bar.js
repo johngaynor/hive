@@ -80,7 +80,7 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, layout, run, setShared, shared, window } from "herdr";
-import { HERE, KEPT, cellsOf, short } from "./cells.js";
+import { HERE, KEPT, cellsOf, shortName } from "./cells.js";
 import { find } from "./chat.js";
 import { fill, ink } from "./grid.js";
 import { isV3 } from "./layout.js";
@@ -298,13 +298,6 @@ function machinesOf(rows, gauges, own, waits, now) {
     waits,
     all: named.map((each, i) => ({ cell: cells[i], thin: i === 0 ? (own ?? "Mac") : shortName(each.name, own), run: runOf(each, now) })),
   };
-}
-
-/** A machine's name at Thin: without its account, and without the first word of this computer's own name, as john- of john-ms-m5m, when it starts with that. */
-function shortName(name, own) {
-  const plain = short(name);
-  const prefix = own?.includes("-") ? `${own.split("-")[0]}-` : null;
-  return prefix !== null && plain.startsWith(prefix) && plain.length > prefix.length ? plain.slice(prefix.length) : plain;
 }
 
 /** How far a machine's run is, as Regular shows it: its words, whether they are a count, the share done in percent, and how long it has run. */
