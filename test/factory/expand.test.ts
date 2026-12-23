@@ -233,7 +233,7 @@ const LET_THROUGH: [what: string, records: string, change: (factory: string) => 
   ["has harness.auth in workerDefaults", "3", harnessEnd('model: "", auth: { source: environment } }'), "factory.yaml workerDefaults: its harness has auth, which hive can't carry out yet"],
   ["has a wrong declaration in a worker that isn't selected", "4", (factory) => writeWorker(factory, "other", "description: Theirs.", "<slot/>"), "workers/other/worker.md: its tag <slot/> has no name"],
   ["has secrets in workerDefaults", "5", harnessEnd('model: "" }\n  secrets: [NPM_TOKEN]'), "factory.yaml workerDefaults: it has secrets, which hive can't give an agent yet"],
-  ["names a router as the model in workerDefaults", "10", harnessEnd("model: router:base/cheap }"), "factory.yaml workerDefaults: its model is a router, which hive can't read yet"],
+  ["names a router as the model in workerDefaults", "11", harnessEnd("model: router:base/cheap }"), "factory.yaml workerDefaults: its model is a router, which hive can't read yet"],
 ];
 
 for (const [what, records, change, problem] of LET_THROUGH) {
