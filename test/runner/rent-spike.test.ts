@@ -1,0 +1,59 @@
+// Starts hive: rent spike
+// What hive rent spike says and how it ends, and that it asks the dispatcher for a
+// spike only when it says so. rent-spike-rents.test.ts has what the dispatcher
+// does then, and rent-level-gives-back.test.ts how the machines are given back.
+
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { USAGE } from "../../src/cli/usage.ts";
+import { dispatcherFile } from "../../src/runner/reach.ts";
+import { CLI, LIMIT, ownHome, test } from "../dispatching.ts";
+import { fakeDispatcher } from "../fake-dispatcher.ts";
+
+const asked = (level: string) => `Asked the dispatcher to rent up to 32 machines. The level stays ${level}, which gives each back after 3 minutes with no run.\n`;
+const OFF = "The level is off, which gives each machine back as soon as it has no run, so a spike would rent for nothing. Set another level with hive rent level, then spike again.\n";
+const NO_DISPATCHER = "No dispatcher is running, so nothing was rented. Start it, then spike again.\n";
+const FAR = "2099-12-22T10:32:00.000Z";
+
+/** Each row is the file of the level, or null for none, or "a folder" in its place, whether a dispatcher runs, or 500 for one that can't answer, what is given after spike, and what the command says: on stdout when it asks for a spike, and else on stderr. The test's home folder is ~ in what it says. */
+const SAYS: [what: string, file: string | null, dispatcher: boolean | 500, given: string[], asks: boolean, says: string][] = [
+  ["asks at low", "low\n", true, [], true, asked("low")],
+  ["asks at moderate", "moderate\n", true, [], true, asked("moderate")],
+  ["asks at aggressive", "aggressive\n", true, [], true, asked("aggressive")],
+  ["asks at a level that was set for a while over off", `low ${FAR}\noff\n`, true, [], true, asked("low")],
+  ["is refused with no dispatcher", "low\n", false, [], false, NO_DISPATCHER],
+  ["is refused with a dispatcher that can't answer", "low\n", 500, [], false, "The dispatcher didn't say how its machines stand. It answered with 500.\n"],
+  ["is refused at off", "off\n", true, [], false, OFF],
+  ["is refused when no level was set", null, true, [], false, OFF],
+  ["is refused at max", `max ${FAR}\nlow\n`, true, [], false, "The level is max, which holds 32 machines already.\n"],
+  ["is refused when the file has no level", "fast\n", true, [], false, "~/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate, aggressive, max and off. Set one with hive rent level <level>.\n"],
+  ["is refused when the level can't be read", "a folder", true, [], false, "The level at which the dispatcher rents can't be read from ~/.hive/dispatcher/rent-level: EISDIR: illegal operation on a directory, read\n"],
+  ["prints the usage with an argument", "low\n", true, ["now"], false, `${USAGE}\n`],
+  ["prints the usage with an empty argument", "low\n", true, [""], false, `${USAGE}\n`],
+];
+
+for (const [what, file, dispatcher, given, asks, says] of SAYS) {
+  test(`hive rent spike ${what}`, async (t) => {
+    if (dispatcher === false) ownHome(t, "exit 0");
+    else await fakeDispatcher(t, (to) => to.writeHead(dispatcher === 500 ? 500 : 200).end(JSON.stringify({ workers: [], waiting: [], renting: { rented: 0, why: null } })));
+    const [level, spike] = [dispatcherFile("rent-level"), dispatcherFile("rent-spike")];
+    mkdirSync(path.dirname(level), { recursive: true });
+    if (file === "a folder") mkdirSync(level);
+    else if (file !== null) writeFileSync(level, file);
+    const before = Date.now();
+    const ended = await new Promise((resolve) => {
+      execFile(process.execPath, [CLI, "rent", "spike", ...given], { timeout: LIMIT, killSignal: "SIGKILL" }, (error, stdout, stderr) => {
+        const [out, err] = [stdout, stderr].map((text) => text.replaceAll(process.env.HOME!, "~"));
+        resolve({ status: error === null ? 0 : error.code, stdout: out, stderr: err });
+      });
+    });
+    assert.deepEqual(ended, asks ? { status: 0, stdout: says, stderr: "" } : { status: 1, stdout: "", stderr: says });
+    if (file !== "a folder") assert.equal(existsSync(level) ? readFileSync(level, "utf8") : null, file, "the level stays");
+    assert.equal(existsSync(spike), asks);
+    if (!asks) return;
+    const at = Date.parse(readFileSync(spike, "utf8").trim());
+    assert.ok(at >= before && at <= Date.now(), "it says when the spike was asked for");
+  });
+}
