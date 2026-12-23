@@ -69,3 +69,10 @@ issues: LAB
 # one for each machine that is free, each a run of its own with TEST_SHARD=i/k.
 # See "Taking turns with the tests" in docs/tests.md.
 test-shards: 4
+
+# A run of only this test area through the dispatcher goes only to this machine,
+# and fails when that can't take it. Herdr's check of the mod needs herdr-app, which
+# only the dispatcher's own computer has. See "A test area that runs on one
+# machine" in docs/tests.md.
+test-on:
+  herdr/mod-check: this Mac

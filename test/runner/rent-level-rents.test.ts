@@ -35,6 +35,20 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     },
   ],
   [
+    "no machine is rented for a run that waits for the machine that it is pinned to, and one is for a run beside it that isn't pinned",
+    "low",
+    async (scene) => {
+      const { cloud, look, handsIn } = scene;
+      await busyMini(scene);
+      await handsIn("a", undefined, "mini");
+      for (const ms of [10 * MINUTE, LOOK, 10 * MINUTE]) await look(ms);
+      assert.deepEqual(cloud.launched(), []);
+      await handsIn("b");
+      for (const ms of [10 * MINUTE, LOOK, LOOK]) await look(ms);
+      assert.deepEqual(cloud.launched(), ["rent-10001"]);
+    },
+  ],
+  [
     "one machine is rented for a run in 3 shards, and none once a machine has one of them",
     "low",
     async (scene) => {

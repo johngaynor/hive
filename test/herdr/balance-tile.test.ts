@@ -1,7 +1,8 @@
 // Starts hive: none
 // The Test balance tile of hive-v3: what balance.ts prints of the lines and the rent
-// level that the dispatcher keeps, what the tile draws of that, when it reads, and
-// how a click in its Scaler column sets the level.
+// level that the dispatcher keeps, what the tile draws of that in each of its two
+// views, how its switch picks one, when it reads, and how a click in its Scaler
+// column sets the level.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -30,17 +31,33 @@ async function printed(t: TestContext, fill: (file: string) => void) {
   return JSON.parse(stdout);
 }
 
-test("balance.ts prints the chart of the lines that are kept, without a damaged one", async (t) => {
-  const before = Date.now();
-  const lines = [[300, 1, 0, 1, 0], [20, 4, 6, 7, 2], [1, 2, 1, 3, 9]].map(([ago, own, rented, running, waiting]) => ({ time: new Date(before - ago! * 60_000).toISOString(), own: own!, rented: rented!, running: running!, waiting: waiting! }));
-  const chart = await printed(t, (file) => writeFileSync(file, `${lines.map((line) => JSON.stringify(line)).join("\n")}\n{"time":"20`));
-  const level = { level: "off", most: 0, ends: null }; // As for a hive that never had one set.
-  const charts = [before, Date.now()].map((now) => ({ ...balanceChart(lines, now), level })); // Another 5 minutes may have begun meanwhile.
-  assert.ok(charts.some((one) => isDeepStrictEqual(one, chart)), JSON.stringify(chart));
-  assert.equal(chart.waited, 11);
-});
+/** Lines from so many minutes before `now`, each with its figures. */
+const linesAt = (now: number, figures: number[][]) => figures.map(([ago, own, rented, running, waiting]) => ({ time: new Date(now - ago! * 60_000).toISOString(), own: own!, rented: rented!, running: running!, waiting: waiting! }));
+const textOfLines = (lines: object[]) => lines.map((line) => `${JSON.stringify(line)}\n`).join("");
 
-test("balance.ts prints null with no file", async (t) => assert.equal(await printed(t, () => {}), null));
+/** Each row is the lines that are kept, as `linesAt` takes them, and the mean of each view's chart, or null for a view with no chart. */
+const PRINTED: [what: string, figures: number[][], means: { "2h": string | null; "8h": string | null }][] = [
+  ["the charts of both views, each from the lines of its own hours", [[300, 1, 0, 1, 0], [20, 4, 6, 7, 2], [1, 2, 1, 3, 9]], { "2h": "3.5", "8h": "2.3" }],
+  ["the chart of the 8 hours, and null for the 2, when all the lines are older than those", [[300, 1, 0, 1, 0], [180, 4, 3, 7, 2]], { "2h": null, "8h": "1.5" }],
+];
+for (const [what, figures, means] of PRINTED) {
+  test(`balance.ts prints ${what}, without a damaged line`, async (t) => {
+    const before = Date.now();
+    const lines = linesAt(before, figures);
+    const said = await printed(t, (file) => writeFileSync(file, `${textOfLines(lines)}{"time":"20`));
+    const level = { level: "off", most: 0, ends: null }; // As for a hive that never had one set.
+    const either = [before, Date.now()].map((now) => ({ "2h": balanceChart(lines, now, "2h"), "8h": balanceChart(lines, now, "8h"), level })); // Another minute may have begun meanwhile.
+    assert.ok(either.some((one) => isDeepStrictEqual(one, said)), JSON.stringify(said));
+    assert.deepEqual({ "2h": said["2h"]?.mean ?? null, "8h": said["8h"]?.mean ?? null }, means);
+  });
+}
+
+for (const [what, fill] of [
+  ["no file", () => {}],
+  ["only a line older than the 8 hours", (file: string) => writeFileSync(file, textOfLines(linesAt(Date.now(), [[600, 1, 0, 1, 0]])))],
+] as const) {
+  test(`balance.ts prints null with ${what}`, async (t) => assert.equal(await printed(t, fill), null));
+}
 
 test("balance.ts prints why the file can't be read", async (t) => {
   const { problem } = await printed(t, (file) => mkdirSync(file)); // Which no one can read as a file.
@@ -48,25 +65,28 @@ test("balance.ts prints why the file can't be read", async (t) => {
 });
 
 const says = (data: unknown) => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
-const TIPS = ["13:45 · 2 running, 0 in the queue · 4 machines up (3 rented) · 2 idle", "13:50 · 5 running, 2 in the queue · 4 machines up (1 rented) · 3 waiting", "13:55 · 4 running, 0 in the queue · 4 machines up (1 rented)", "14:00 · 1 running, 0 in the queue · 4 machines up (1 rented) · 3 idle"];
-/** A chart as balance.ts prints it, with 4 machines up in each bar, 1 of them rented, but for 3 in the first: 3 are idle now, with the rented one, none was 5 minutes ago, 3 runs waited before that, 2 of the 3 rented ones were idle in the first, and there is no line before. */
-const CHART = {
-  bars: [
-    ...Array.from({ length: 92 }, () => null),
-    { ownBusy: 25, ownIdle: 0, rentedBusy: 25, rentedIdle: 50, waiting: 0, tip: TIPS[0] },
-    { ownBusy: 75, ownIdle: 0, rentedBusy: 25, rentedIdle: 0, waiting: 75, tip: TIPS[1] },
-    { ownBusy: 75, ownIdle: 0, rentedBusy: 25, rentedIdle: 0, waiting: 0, tip: TIPS[2] },
-    { ownBusy: 25, ownIdle: 50, rentedBusy: 0, rentedIdle: 25, waiting: 0, tip: TIPS[3] },
-  ],
-  marks: ["+4", "+2", "0", "−2", "−4"],
-  times: ["06:05", "08:05", "10:05", "12:05", "now"],
-  rented: 1,
-  mean: "0.6",
-  waited: 135,
+type View = "2h" | "8h";
+/** What pointing at each of the last four bars says, which are from these times on. */
+const tipsAt = (...times: [string, string, string, string]) => ["2 running, 0 in the queue · 4 machines up (3 rented) · 2 idle", "5 running, 2 in the queue · 4 machines up (1 rented) · 3 waiting", "4 running, 0 in the queue · 4 machines up (1 rented)", "1 running, 0 in the queue · 4 machines up (1 rented) · 3 idle"].map((tip, i) => `${times[i]} · ${tip}`);
+const TIPS = { "2h": tipsAt("13:47", "13:48", "13:49", "13:50"), "8h": tipsAt("13:45", "13:50", "13:55", "14:00") };
+/** The bars of a chart, with 4 machines up in each of the last four, 1 of them rented, but for 3 in the first of those: 3 are idle now, with the rented one, none was in the bar before, 3 runs waited before that, 2 of the 3 rented ones were idle in the first, and there is no line for the `before` bars. */
+const barsOf = (before: number, tips: string[]) => [
+  ...Array.from({ length: before }, () => null),
+  { ownBusy: 25, ownIdle: 0, rentedBusy: 25, rentedIdle: 50, waiting: 0, tip: tips[0] },
+  { ownBusy: 75, ownIdle: 0, rentedBusy: 25, rentedIdle: 0, waiting: 75, tip: tips[1] },
+  { ownBusy: 75, ownIdle: 0, rentedBusy: 25, rentedIdle: 0, waiting: 0, tip: tips[2] },
+  { ownBusy: 25, ownIdle: 50, rentedBusy: 0, rentedIdle: 25, waiting: 0, tip: tips[3] },
+];
+const MARKS = ["+4", "+2", "0", "−2", "−4"];
+/** What balance.ts prints: the chart of each view, whose bars, times, mean and waiting time differ, and the level. */
+const SAID = {
+  "2h": { bars: barsOf(116, TIPS["2h"]), marks: MARKS, times: ["11:51", "12:21", "12:51", "13:21", "now"], rented: 1, mean: "0.9", waited: 12 },
+  "8h": { bars: barsOf(92, TIPS["8h"]), marks: MARKS, times: ["06:05", "08:05", "10:05", "12:05", "now"], rented: 1, mean: "0.6", waited: 135 },
   level: { level: "moderate", most: 8, ends: null as number | null },
 };
-const HEAD = ["1", "/ 0.6", "rented · 8 h avg", "135 min", "runs spent waiting"];
-/** The Scaler column's texts while CHART's level holds, each with its colour. */
+/** The switch's texts while that view shows, each with its colour. */
+const switchOf = (view: View): [text: string, color: string][] => [["2 h", view === "2h" ? "background" : "muted"], ["8 h", view === "8h" ? "background" : "muted"]];
+/** The Scaler column's texts while SAID's level holds, each with its colour. */
 const SCALER: [text: string, color: string][] = [["Scaler", "muted"], ["Off", "muted"], ["Low", "muted"], ["Moderate", "background"], ["Aggressive", "muted"], ["up to 8 rented", "dim"]];
 
 /** The tile as the layout hive-v3 has it, in a world of its own. */
@@ -87,44 +107,135 @@ async function tile() {
     world.reads.pop()(said);
     await new Promise(setImmediate);
   };
-  return { see, answer, endLast, start, timer: start.timers[0]! };
+  /** A choice of the switch, as it is drawn now. */
+  const side = (view: View) => see().ids.get(`balance-view-${view}`);
+  /** Has the tile show that view, for this test only, since the mod keeps the choice for as long as it runs, so for the next test too. */
+  const show = (t: TestContext, view: View) => {
+    const pick = (one: View) => {
+      const el = side(one);
+      if ("click" in el) el.click({}, context());
+    };
+    t.after(() => pick("2h"));
+    pick(view);
+  };
+  return { see, answer, endLast, side, show, start, timer: start.timers[0]! };
 }
 
-/** Each row is how balance.ts ended, and all that the tile says then, with the colour of each. */
-const DRAWN: [what: string, said: object, texts: [text: string, color: string][]][] = [
-  ["there is a chart", says(CHART), [...HEAD.map((text, i): [string, string] => [text, ["foreground", "dim", "muted", "blocked", "muted"][i]!]), ...[...CHART.marks, ...CHART.times].map((text): [string, string] => [text, "dim"]), ...SCALER]],
-  ["no dispatcher ran", says(null), [["No dispatcher ran in the last 8 hours.", "muted"]]],
-  ["the file can't be read", says({ problem: "EACCES: permission denied" }), [["Couldn't read the last 8 hours: EACCES: permission denied", "ansi1"]]],
-  ["balance.ts fails", { code: 1, stdout: "", stderr: "file:///load.ts:1\n\nError: it broke\n    at readLoads" }, [["Couldn't read the last 8 hours: it broke", "ansi1"]]],
-  ["balance.ts ends without a word", { code: 137, stdout: "", stderr: "" }, [["Couldn't read the last 8 hours: node ended with 137", "ansi1"]]],
+/** The texts of a view's chart with those over it, the switch and the Scaler column. */
+const chartTexts = (view: View, mean: string, waited: string): [text: string, color: string][] => [
+  ["1", "foreground"], [mean, "dim"], [`rented · ${view === "2h" ? "2 h" : "8 h"} avg`, "muted"], [waited, "blocked"], ["runs spent waiting", "muted"],
+  ...switchOf(view), ...[...MARKS, ...SAID[view].times].map((text): [string, string] => [text, "dim"]), ...SCALER,
 ];
-for (const [what, said, texts] of DRAWN) {
-  test(`the Test balance tile says only what is so now, in the frame of the other tiles, when ${what}`, async () => {
-    const { see, answer, timer } = await tile();
+const UNREADABLE = says({ problem: "EACCES: permission denied" });
+/** Each row is how balance.ts ended, the view that shows, and all that the tile says then, the switch with it, with the colour of each. */
+const DRAWN: [what: string, said: object, view: View, texts: [text: string, color: string][]][] = [
+  ["there is a chart", says(SAID), "2h", chartTexts("2h", "/ 0.9", "12 min")],
+  ["there is a chart", says(SAID), "8h", chartTexts("8h", "/ 0.6", "135 min")],
+  ["no dispatcher ran", says(null), "2h", [["No dispatcher ran in the last 2 hours.", "muted"], ...switchOf("2h")]],
+  ["no dispatcher ran", says(null), "8h", [["No dispatcher ran in the last 8 hours.", "muted"], ...switchOf("8h")]],
+  ["one ran only before the 2 hours", says({ ...SAID, "2h": null }), "2h", [["No dispatcher ran in the last 2 hours.", "muted"], ...switchOf("2h")]],
+  ["one ran only before the 2 hours", says({ ...SAID, "2h": null }), "8h", chartTexts("8h", "/ 0.6", "135 min")],
+  ["the file can't be read", UNREADABLE, "2h", [["Couldn't read the last 2 hours: EACCES: permission denied", "ansi1"], ...switchOf("2h")]],
+  ["the file can't be read", UNREADABLE, "8h", [["Couldn't read the last 8 hours: EACCES: permission denied", "ansi1"], ...switchOf("8h")]],
+  ["balance.ts fails", { code: 1, stdout: "", stderr: "file:///load.ts:1\n\nError: it broke\n    at readLoads" }, "2h", [["Couldn't read the last 2 hours: it broke", "ansi1"], ...switchOf("2h")]],
+  ["balance.ts ends without a word", { code: 137, stdout: "", stderr: "" }, "2h", [["Couldn't read the last 2 hours: node ended with 137", "ansi1"], ...switchOf("2h")]],
+];
+for (const [what, said, view, texts] of DRAWN) {
+  test(`the Test balance tile says only what is so now, in the frame of the other tiles, when ${what} and ${view} shows`, async (t) => {
+    const { see, answer, show, timer } = await tile();
+    show(t, view);
     const all = () => see().texts.map(({ text, color }) => [text, color]);
-    assert.deepEqual(all(), [["Looking…", "muted"]]);
-    await answer(says({ ...CHART, rented: 7 }));
+    assert.deepEqual(all(), [["Looking…", "muted"], ...switchOf(view)]);
+    await answer(says({ ...SAID, "2h": { ...SAID["2h"], rented: 7 }, "8h": { ...SAID["8h"], rented: 7 } }));
     timer.tick(context());
     await answer(said);
     assert.deepEqual(all(), texts);
-    const { edge, corner } = see().ids.get("balance");
+    const { ids } = see();
+    const { edge, corner } = ids.get("balance");
     assert.deepEqual([edge, corner], ["border", 8]);
+    const [left, right, ...more] = ids.get("balance-head").kids;
+    assert.deepEqual([its(left, "grows", "leastWide"), right.elementId, its(right, "fixed"), more], [[true, 0], "balance-view", [true], []], "the switch keeps its room at the right end");
   });
 }
 
 /** What those are of the element, or null for one that it wasn't given, since any name that isn't there reads as a method of the kit's. */
 const its = (el: any, ...names: string[]) => names.map((name) => (name in el ? el[name] : null));
 
-/** The Scaler column that the tile draws: the word over the frame, the choices in their order, those of them that are marked, and the caption. It fails when a choice is marked only in part, so that the others are known to have nothing of the mark. */
-function scaler(ids: Map<string, any>) {
-  const textOf = (el: any) => drawn(el).texts.map(({ text }) => text).join(" ");
-  const [word, frame, caption] = ids.get("balance-scaler").kids;
-  const isMarked = (choice: any) => {
-    const look = its(choice, "fill", "color", "bold");
-    if (isDeepStrictEqual(look, ["foreground", "background", true])) return true;
-    assert.deepEqual(look, [null, "muted", null], `${textOf(choice)} has nothing of the mark`);
-    return false;
+const textOf = (el: any) => drawn(el).texts.map(({ text }) => text).join(" ");
+
+/** Whether a choice has the mark. It fails when it is marked only in part, so that the others are known to have nothing of the mark. */
+function isMarked(choice: any): boolean {
+  const look = its(choice, "fill", "color", "bold");
+  if (isDeepStrictEqual(look, ["foreground", "background", true])) return true;
+  assert.deepEqual(look, [null, "muted", null], `${textOf(choice)} has nothing of the mark`);
+  return false;
+}
+
+test("the Test balance tile shows the last 2 hours when Herdr starts, before any click on its switch", async () => {
+  fakeHerdr();
+  newWorld({ layout: layoutOf("hive-v3") });
+  const file: string = "../../herdr/mods/hive/balance.js?as-herdr-starts"; // Loaded anew, since the other tests click the switch of the one that main.js has.
+  const { BalanceTile } = await import(file);
+  const start = context();
+  const fresh = new BalanceTile(start);
+  world.reads.shift()(says(SAID));
+  await new Promise(setImmediate);
+  const { texts } = drawn(fresh.draw(THEME, false, 480, 220, context()));
+  assert.deepEqual(texts.map(({ text, color }) => [text, color]), chartTexts("2h", "/ 0.9", "12 min"));
+});
+
+test("a click on the choice of the Test balance tile's switch that isn't marked shows the other view at once, with no read, and one on the marked choice does nothing", async (t) => {
+  const { see, answer, side, show, start } = await tile();
+  show(t, "2h"); // It starts from there, whatever another test left, and is put back there.
+  await answer(says(SAID));
+  const [asked, drawnAgain] = [world.asked.length, start.later.notified];
+  /** Which view the tile shows, by its switch, its figures and its bars. */
+  const shows = () => {
+    const { ids, texts } = see();
+    const frame = ids.get("balance-view");
+    assert.deepEqual(its(frame, "edge", "corner", "apart"), ["input", 7, 2]);
+    for (const choice of frame.kids) assert.deepEqual([its(choice, "corner", "textSize"), takesClick(choice)], [[5, 11], !isMarked(choice)]);
+    return { choices: frame.kids.map(textOf), marked: frame.kids.filter(isMarked).map(textOf), words: texts[2]!.text, bars: ids.get("balance-places").kids.length };
   };
+  const TWO = { choices: ["2 h", "8 h"], marked: ["2 h"], words: "rented · 2 h avg", bars: 120 };
+  const EIGHT = { choices: ["2 h", "8 h"], marked: ["8 h"], words: "rented · 8 h avg", bars: 96 };
+  assert.deepEqual(shows(), TWO);
+
+  const other = side("8h");
+  const click = context();
+  other.click({}, click);
+  assert.equal(click.notified, 1);
+  assert.deepEqual(shows(), EIGHT);
+
+  const again = context();
+  other.click({}, again); // As it was drawn before its view showed.
+  assert.equal(again.notified, 0);
+  assert.deepEqual(shows(), EIGHT);
+
+  side("2h").click({}, context());
+  assert.deepEqual(shows(), TWO);
+  assert.deepEqual([world.asked.length, start.later.notified], [asked, drawnAgain], "nothing was read");
+});
+
+test("the Test balance tile keeps the view that was chosen while it is drawn again, after a visit to Vibe, and when Herdr makes the tile anew", async (t) => {
+  const { see, answer, show, timer } = await tile();
+  await answer(says(SAID));
+  show(t, "8h");
+  const marked = (drawnNow: ReturnType<typeof see>) => drawnNow.ids.get("balance-view").kids.filter(isMarked).map(textOf);
+  assert.deepEqual([marked(see()), marked(see())], [["8 h"], ["8 h"]]);
+  world.layout = layoutOf("hive");
+  timer.tick(context());
+  see();
+  world.layout = layoutOf("hive-v3");
+  assert.deepEqual(marked(see()), ["8 h"]);
+  await answer(says(SAID));
+  assert.deepEqual(marked(see()), ["8 h"], "also once it has read again");
+  assert.deepEqual(marked((await tile()).see()), ["8 h"], "a new tile");
+});
+
+/** The Scaler column that the tile draws: the word over the frame, the choices in their order, those of them that are marked, and the caption. */
+function scaler(ids: Map<string, any>) {
+  const [word, frame, caption] = ids.get("balance-scaler").kids;
   return { word: textOf(word), choices: frame.kids.map(textOf), marked: frame.kids.filter(isMarked).map(textOf), caption: textOf(caption) };
 }
 const CHOICES = ["Off", "Low", "Moderate", "Aggressive"];
@@ -134,7 +245,7 @@ const MARKED: [level: string, ends: number | null, marked: string][] = [["off", 
 for (const [level, ends, marked] of MARKED) {
   test(`the Test balance tile marks ${marked} in the Scaler column beside the chart, and only the other choices take a click, while ${level} holds ${ends === null ? "with no end" : "for a while"}`, async () => {
     const { see, answer } = await tile();
-    await answer(says({ ...CHART, level: { level, most: 7, ends } }));
+    await answer(says({ ...SAID, level: { level, most: 7, ends } }));
     const { ids } = see();
     assert.deepEqual(scaler(ids), { word: "Scaler", choices: CHOICES, marked: [marked], caption: ends === null ? "up to 7 rented" : "until 16:02" });
 
@@ -165,7 +276,7 @@ function takesClick(el: any): boolean {
 }
 
 /** What balance.ts prints with the chart while that level holds, or with none that can be read. */
-const holding = (level: string | null, ends: number | null = null) => says({ ...CHART, level: level === null ? null : { level, most: 7, ends } });
+const holding = (level: string | null, ends: number | null = null) => says({ ...SAID, level: level === null ? null : { level, most: 7, ends } });
 
 /** The tile once it has read that this level holds, with its choices, by their words, its caption, and a click on a choice. */
 async function setting(level: string | null = "moderate", ends: number | null = null) {
@@ -334,19 +445,19 @@ for (const [what, text, level, marked, caption] of FILES) {
       else if (text !== null) writeFileSync(dispatcherFile("rent-level"), text);
     });
     assert.deepEqual(said.level, level);
-    assert.equal(said.bars.length, 96, "the chart is there");
+    assert.deepEqual([said["2h"].bars.length, said["8h"].bars.length], [120, 96], "the charts are there");
 
     const { see, answer } = await tile();
     await answer(says(said));
     const { ids } = see();
     assert.deepEqual(scaler(ids), { word: "Scaler", choices: CHOICES, marked, caption });
-    assert.equal(ids.get("balance-places").kids.length, 96, "the chart is drawn");
+    assert.equal(ids.get("balance-places").kids.length, 120, "the chart is drawn");
   });
 }
 
 test("the Test balance tile has each time where its bar starts, and the design's room between the figures and the chart", async () => {
   const { see, answer } = await tile();
-  await answer(says(CHART));
+  await answer(says(SAID));
   const { ids } = see();
   const times = ids.get("balance-times").kids.map((time: any) => its(time, "atLeft", "wide", "centred", "atRight"));
   assert.deepEqual({ times, room: [...its(ids.get("balance"), "apart"), ...its(ids.get("balance-chart"), "padTop")] }, {
@@ -356,13 +467,14 @@ test("the Test balance tile has each time where its bar starts, and the design's
   });
 });
 
-test("the Test balance tile's bars go up for the machines that are up, yours and on them the rented ones, each with the idle ones in a lighter colour, and down for runs that wait, and each says its figures under the pointer", async () => {
-  const { see, answer } = await tile();
-  await answer(says(CHART));
+for (const [view, before] of [["2h", 116], ["8h", 92]] as const) test(`the Test balance tile's bars go up for the machines that are up, yours and on them the rented ones, each with the idle ones in a lighter colour, and down for runs that wait, and each says its figures under the pointer, when ${view} shows`, async (t) => {
+  const { see, answer, show } = await tile();
+  show(t, view);
+  await answer(says(SAID));
   const { ids } = see();
   /** Which way each bar with something in it goes, and its parts from the middle on: how high each is, its colour, and what it leaves free below and above that, so that the line at zero shows and the parts don't touch. */
   const parts = (id: string) => ids.get(id).kids.map((bar: any) => (bar.kids.length === 0 ? null : [bar.stacked, ...bar.kids.map((part: any) => [part.high, part.kids[0]?.fill, ...its(part, "padBottom", "padTop")])]));
-  const none = Array.from({ length: 92 }, () => null);
+  const none = Array.from({ length: before }, () => null);
   const someRentedIdle = ["up", ["25%", "#5a5342", 1, null], ["25%", "accent", 1, null], ["50%", "#ffd787", 1, null]];
   const allBusy = ["up", ["75%", "#5a5342", 1, null], ["25%", "accent", 1, null]];
   assert.deepEqual(parts("balance-up"), [...none, someRentedIdle, allBusy, allBusy, ["up", ["25%", "#5a5342", 1, null], ["50%", "dim", 1, null], ["25%", "#ffd787", 1, null]]], "from the middle up");
@@ -375,7 +487,7 @@ test("the Test balance tile's bars go up for the machines that are up, yours and
   assert.deepEqual(ids.get("balance-marks").kids.map((mark: any) => mark.atTop), ["0%", "25%", "50%", "75%", "100%"]);
 
   const places = ids.get("balance-places").kids.map((place: any) => ("tip" in place ? [place.tip, place.high, place.hovered({ bg: (color: string) => color })] : null));
-  assert.deepEqual(places, [...none.map(() => null), ...TIPS.map((tip) => [tip, "100%", "hover"])], "the whole height takes the pointer, also at zero, and nothing where there is no line");
+  assert.deepEqual(places, [...none.map(() => null), ...TIPS[view].map((tip) => [tip, "100%", "hover"])], "the whole height takes the pointer, also at zero, and nothing where there is no line");
 });
 
 test("the Test balance tile reads as it starts and once a minute, only while hive-v3 is on, and at once when it is on again", async () => {
@@ -385,13 +497,13 @@ test("the Test balance tile reads as it starts and once a minute, only while hiv
   see();
   tick();
   assert.deepEqual(world.asked, [["node", ["/home/herdr/mods/hive/balance.ts"]]], "one read at a time");
-  await answer(says(CHART));
+  await answer(says(SAID));
   assert.equal(start.later.notified, 1);
   see();
   assert.equal(world.asked.length, 1, "it only draws again");
   tick();
   assert.equal(world.asked.length, 2);
-  await answer(says(CHART));
+  await answer(says(SAID));
   world.layout = layoutOf("hive");
   tick();
   see();
@@ -405,10 +517,10 @@ test("the Test balance tile reads as it starts and once a minute, only while hiv
 
 test("the Test balance tile is drawn again only when what it read has changed", async () => {
   const { answer, timer } = await tile();
-  await answer(says(CHART));
+  await answer(says(SAID));
   const cx = context();
   timer.tick(cx);
-  await answer(says(CHART));
+  await answer(says(SAID));
   assert.equal(cx.later.notified, 0);
   timer.tick(cx);
   await answer(says(null));
