@@ -22,8 +22,10 @@
 //
 // The layout hive-v3 has none of these views, but two of its own, Overview and Compute, as v3-view.js
 // has them. Its row, which is over the whole window, has at the left the word hive with the
-// version of hive beside it, once that is read, the space selector, which space-menu.js draws,
-// and a switch between those two, and at the right the layout buttons, with V3 lit, and the gear.
+// version of hive beside it, the space selector, which space-menu.js draws, and a switch
+// between those two, and at the right the layout buttons, with V3 lit, and the gear. Before
+// the version is first read, and when a look can't read it, only the word is there, until a
+// look can.
 import { div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { layout, run } from "herdr";

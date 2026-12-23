@@ -175,6 +175,7 @@ test("in hive-v3, with the version 1.2.3 read, it stands 6 after the word hive, 
   assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["v3-logo", "v3-version", ...AFTER_LOGO]);
   const [logo, selector, toggle, , end] = row.kids;
   assert.deepEqual([row.kids.length, row.apart, logo.apart, logo.kids.length], [5, 16, 6, 2]);
+  assert.equal(logo.stacked, "across", "the two stand side by side");
   const [picture, version] = logo.kids;
   assert.deepEqual([picture.file, version.elementId], ["mods/hive/hive.svg", "v3-version"], "the word is first");
   assert.deepEqual([logo, version, selector, toggle, end].map(({ fixed }) => fixed), [true, true, true, true, true], "which all stay whole");
@@ -190,6 +191,8 @@ test("in hive-v3, with the version 1.2.3 read, it stands 6 after the word hive, 
 const VERSIONLESS: [what: string, seen: object | undefined][] = [
   ["nothing read yet", undefined],
   ["a version that isn't known", { version: "unknown" }],
+  // As main.js tells it when neither the cards nor what is of no repo could be read.
+  ["a read that failed", { repo: "/code/api", cards: [], watch: null, problem: "node ended with 1", away: false, dispatcher: { problem: "node ended with 1" }, notifier: { problem: "node ended with 1" }, space: "s1" }],
 ];
 for (const [what, seen] of VERSIONLESS) {
   test(`in hive-v3, with ${what}, only the word hive stands before the space selector`, async () => {
