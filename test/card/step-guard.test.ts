@@ -2388,18 +2388,21 @@ const GUARDED: [command: string, says: string][] = [
   ["=\"git\" push origin main", "refused"],
   ["=git log --output=x", "refused"],
   // Any git that is written so, wherever it is in the command.
-  ...["=git status", "{=git status; }", "timeout 5 =git status", "for x do =git status; done", "- =git status", "{ true; } always { =git status; }", "{ false; } else { =git status; }", "repeat 2 =git status"].map((command): [string, string] => [command, "refused"]),
+  ...["=git status", "{=git status; }", "timeout 5 =git status", "for x do =git status; done", "- =git status", "{ true; } always { =git status; }", "{ false; } else { =git status; }", "repeat 2 =git status", "if { true; echo a } =git status", "if { true; echo a } nice =git status"].map((command): [string, string] => [command, "refused"]),
   // And a program that runs another, by its name or its path, which is read as it is without the `=`.
   ...["=/usr/bin/env", "=env", "=nice"].map((program): [string, string] => [`${program} git log --output=x`, "refused"]),
   ...["=/usr/bin/env", "=env"].map((program): [string, string] => [`${program} git push --force origin main`, "refused"]),
   ...["=/bin/sh -c", "=sh -c", "=sh <<<", "repeat 1 =sh -c", "repeat 1 =sh <<<"].map((shell): [string, string] => [`${shell} 'git commit -F ../outside.txt'`, "refused"]),
   ["=tcsh -c 'ls > x'", "refused"],
   ["=xargs git status", "refused"],
-  ["eval '=xargs' git status", "refused"],
-  ["eval '=tcsh' -c \"'ls > x'\"", "refused"],
+  ["watch '=xargs' git status", "refused"],
+  ["watch '=tcsh' -c \"'ls > x'\"", "refused"],
+  // One that gets its commands on stdin, or gives them to another.
+  ...["=sh", "=env -Ssh", "xargs =env", "=watch 'sh -s'"].map((program): [string, string] => [`${program} <<'EOF'\ngit commit -n -m x\nEOF`, "refused"]),
+  ["xargs =find . -name <<'EOF'\nDon't run git by hand.\nEOF", "nothing"],
+  ["GIT_DIR=../x =osascript -e 'do shell script \"git log\"'", "refused"],
   ["=env git commit --allow-empty -F - < ../outside.txt", "refused"],
   ["time -o git =osascript -e 'do shell script \"git log --output=x\"'", "refused"],
-  ["=env g${x}it log --output=x; ls (#i)readme", "refused"], // No shell's reading takes it, so it is judged by its text alone.
   ["=security find-generic-password -s hive", "refused"],
   ["=gh pr merge 5", "refused"],
   // In capitals, which a Mac's disk usually ignores, and with a part in quotes beside one that the shell changes.
@@ -2414,12 +2417,12 @@ const GUARDED: [command: string, says: string][] = [
   ["=gh pr view 1", "refused"],
   ["=hive test", "refused"],
   // Behind an empty pair of quotes, which zsh drops first.
-  ...['git diff ""=hive README.md', "git diff ''\"\"=hive README.md", '""=git push --force origin main', '""=env git log --output=x', '""=gh pr view 1'].map((command): [string, string] => [command, "refused"]),
-  // In a command that no shell's reading takes, which is judged by its text alone.
-  ...["=GIT push", "=\"g\"{i..i}t push", "{=GIT push", "\"\"=GIT push", "=GH pr merge 5", "=SECURITY dump-keychain"].map((start): [string, string] => [`${start}; ls (#i)readme`, "refused"]),
-  ['""=env g${x}it log --output=x; ls (#i)readme', "refused"],
+  ...['git diff ""=hive README.md', "git diff ''\"\"=hive README.md", '""=git push --force origin main', '""=env git log --output=x', '""=gh pr view 1', 'gh pr view ""=hive', 'git diff "\\\n"=hive README.md'].map((command): [string, string] => [command, "refused"]),
+  // In the text that a pipe gives to a shell, which is judged by its text alone when no shell's reading takes it.
+  ...["=GIT push", "=\"g\"{i..i}t push", "{=GIT push", "\"\"=GIT push", "true;=GIT push", "=G\\\nIT push", "=GH pr merge 5", "=SECURITY dump-keychain", "=env g${x}it log --output=x", '""=env g${x}it log --output=x'].map((start): [string, string] => [`cat <<'EOF' | sh\n${start}; ls (#i)readme\nEOF`, "refused"]),
+  ["cat <<'EOF' | sh\necho =$x; ls (#i)readme\nEOF", "nothing"],
   // A word that only starts with a `=`, and spells no program that the guard knows.
-  ...['{ echo "==$f"; head "$f"; }', "{ echo =$x; }", "repeat 3 echo =$x", "{ grep '=[0-9]' README.md; }", "{ grep '=*' README.md; }", "{ echo '={1..3}'; }", "for f in a; do grep '=[0-9]' README.md; done", "for f in a; do echo '={1..3}'; done"].map((command): [string, string] => [command, "nothing"]),
+  ...['{ echo "==$f"; head "$f"; }', "{ echo =$x; }", '{ echo "=$digit"; }', "{ echo =digits; }", "repeat 3 echo =$x", "{ grep '=[0-9]' README.md; }", "{ grep '=*' README.md; }", "{ echo '={1..3}'; }", "for f in a; do grep '=[0-9]' README.md; done", "for f in a; do echo '={1..3}'; done"].map((command): [string, string] => [command, "nothing"]),
   ["=env ls", "nothing"],
   ["=env git status", "nothing"],
   ["nice git diff -- '=hive'", "nothing"],

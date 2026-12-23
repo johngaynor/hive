@@ -1850,7 +1850,7 @@ function xargsRuns(words: Word[], from: number): string[] {
     }
     const name = nameOf(words[i]!);
     if (!RUNS_ANOTHER.has(name) || (SHELLS.has(name) && !shellAt(words, i).stdin)) continue;
-    const command = words.slice(i).map((word) => word.text).join(" ");
+    const command = [unequaled(words[i]!), ...words.slice(i + 1)].map((word) => word.text).join(" ");
     budget -= command.length;
     if (budget < 0) break; // judge() refuses the command then.
     found.push(command);
@@ -2183,6 +2183,7 @@ function readsRun(tokens: Token[], place: Place, cwd: string, moved: boolean, pi
     }
     /** Whether a variable is set for the program at `at` in `run`. */
     const setBefore = (at: number) => set || [...words.slice(0, first), ...run.slice(0, at)].some((word) => SETS_FOR_GIT.test(word.text));
+    if (couldRunByEquals(words[first]!, ["git"])) return `${PLAIN_GIT}.`; // As readsAround does, which doesn't see one after a `}` among the words, as in `if { true; echo a } =git status`.
     if (name === "git") {
       if (set || first > 0) return `${PLAIN_GIT}.`;
       const why = gitReadsIn(rest, place, cwd, moved, fed);
@@ -2197,7 +2198,7 @@ function readsRun(tokens: Token[], place: Place, cwd: string, moved: boolean, pi
         if (why !== null) return why;
       }
       for (const at of gitsIn(run)) {
-        if (setBefore(at)) return `${PLAIN_GIT}.`;
+        if (setBefore(at) || hasEquals(run[at]!)) return `${PLAIN_GIT}.`;
         const why = gitReadsIn(run.slice(at + 1), place, cwd, moved, fed);
         if (why !== null) return why;
       }
