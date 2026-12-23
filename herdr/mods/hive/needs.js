@@ -9,6 +9,8 @@
 //
 // The scene is drawn as big as the tile's width lets it. The tile asks Herdr to be
 // higher when that is bigger than its own size, so that the rows keep their room.
+// The scene moves, as moving.js says. So the tile is drawn again many times a second,
+// which has Herdr draw its whole window again, but only while the tile can be seen.
 //
 // main.js reads the cards. This draws them, and says why there are none in the
 // words of the Agents section. A card whose answer or resume is on its way counts
@@ -28,13 +30,16 @@ import { shownAs } from "./answers.js";
 import { openAsk } from "./ask-dialog.js";
 import { LAYOUTS, combsOf, stripOf } from "./combs.js";
 import { DARK } from "./hive-art.js";
-import { strip } from "./hive-scene.js";
+import { SAMPLED, strip } from "./hive-scene.js";
 import { MONO } from "./issues.js";
+import { isV3 } from "./layout.js";
+import { Moving, risen } from "./moving.js";
 import { seen, sent, tellToSend, tellUnsent, toSend, unsent } from "./seen.js";
 import { Sending, letGo, placeOf, sharedFailures, unsentLine } from "./sending.js";
 import { openStands } from "./stands-dialog.js";
 import { openStuck } from "./stuck-dialog.js";
 import { frame } from "./tile.js";
+import { overviewHidden } from "./v3-view.js";
 import { NO_REPO } from "./watching.js";
 
 /** The statuses of a card that needs you, in the order of the rows. */
@@ -49,10 +54,19 @@ const NAME = 110;
 export const UNKNOWN = "–";
 /** How often it looks for an answer or a resume to send. */
 const SEND_MS = 300;
+/** How often the scene is drawn again, which is about 16 times a second, as in its design. */
+const SCENE_MS = 62;
 
 export class NeedsSection {
-  /** The cell of each card in the scene, as combsOf gives them, so that a card keeps its own from one draw to the next. A tile made anew, and one that has shown another space, gives the cells out afresh. */
+  /** The cell of each card in the scene, as combsOf gives them, so that a card keeps its own from one draw to the next. A tile made anew, and one that goes to another space or repo, gives the cells out afresh. */
   seats = new Map();
+  /** How the combs rise and sink. It starts afresh with the seats, so that what is there then stands already. */
+  moving = new Moving();
+  /** The Herdr space and the repo that both are of. */
+  of = null;
+  /** The time in the scene, in seconds, and the computer's at the last draw. It never goes back, as the computer's can, which would sink the combs that rose since. */
+  now = 0;
+  last = Date.now();
   height = null; // What the layout was last asked for, so that the first draw at a known width always asks, since Herdr may have kept another.
 
   constructor(cx) {
@@ -69,14 +83,29 @@ export class NeedsSection {
       tellToSend([]);
       for (const answer of answers) this.sending.go(answer, cx);
     });
+    cx.timer.every(SCENE_MS, (cx) => {
+      if (window()?.visible !== false && isV3() && !overviewHidden()) cx.notify();
+    });
   }
 
   draw(t, _narrow, width) {
     this.fit(width);
     const at = seen();
-    const { seats, combs } = combsOf(at.cards ?? [], sent(), this.seats);
+    this.move(at);
+    return tile(t, at, { combs: this.moving.at(this.now), now: this.now }, width);
+  }
+
+  /** Lets the time go on to now, and has the combs rise and sink for the cards of `at`, what the panel last read. */
+  move(at) {
+    const now = Date.now();
+    this.now += Math.max(0, now - this.last) / 1000;
+    this.last = now;
+    const of = `${at.space} ${at.repo}`;
+    if (of !== this.of) Object.assign(this, { of, seats: new Map(), moving: new Moving() });
+    if (at.cards === undefined || (at.problem && at.cards.length === 0)) return; // Not read yet, so the first cards that are stand already.
+    const { seats, combs } = combsOf(at.cards, sent(), this.seats);
     this.seats = seats;
-    return tile(t, at, combs, width);
+    this.moving.look(combs, this.now);
   }
 
   /** Herdr is asked to resize the tile when its width gives the scene another size that needs it. */
@@ -131,7 +160,7 @@ export function samples(t) {
     [{ repo: null, cards: [], noRepo: NO_REPO }],
     [{ repo: null, repos, cards: [], noRepo: NO_REPO, unread: [{ name: "docs", why: "fatal: detected dubious ownership in repository at '/code/docs'" }] }],
     [{ repo: "/code/api", cards }, {}, 300],
-  ].map(([at, failures = {}, width = 760], i) => div().id(`needs-sample-${i}`).w(width).h(stripOf(width).height).flex_none().child(tile(t, at, combsOf(at.cards, {}).combs, width, failures)));
+  ].map(([at, failures = {}, width = 760], i) => div().id(`needs-sample-${i}`).w(width).h(stripOf(width).height).flex_none().child(tile(t, at, { combs: risen(combsOf(at.cards, {}).combs), now: SAMPLED }, width, failures)));
 }
 
 /** A count of cards as it shows. When not all of the cards could be read, `known` is false. A 0 could then hide a card, so a dash stands for it. */
@@ -151,8 +180,8 @@ export function needsOf(at, answers) {
   return { cards, rows, known, figure: figureOf(rows.length, known), color: rows.length > 0 ? "blocked" : "muted" };
 }
 
-/** `at` is what the panel last read, as seen.js has it, `combs` those of its cards, as combsOf gives them, `width` how wide the tile is, and `failures` the answers that hive didn't get, as `unsent` there has them. Those that were sent from another place aren't shown. */
-function tile(t, at, combs, width, failures = unsent()) {
+/** `at` is what the panel last read, as seen.js has it, `moment` the `combs` of its cards, as `at` of Moving gives them, and the time in the scene as `now`, `width` how wide the tile is, and `failures` the answers that hive didn't get, as `unsent` there has them. Those that were sent from another place aren't shown. */
+function tile(t, at, moment, width, failures = unsent()) {
   const lost = Object.entries(failures).filter(([, { place }]) => place === placeOf(at));
   const needs = needsOf(at, sent());
   const { rows, known } = needs;
@@ -162,7 +191,7 @@ function tile(t, at, combs, width, failures = unsent()) {
   const names = nameWidth(rows);
   return frame(t).gap(8)
     .child(head(t, needs))
-    .child(scene(combs, width))
+    .child(scene(moment, width))
     // The notes scroll with the rows, since why a space can't be used can be longer than the tile.
     .when(!none || lost.length > 0, (el) => el.child(v_flex().id("needs-rows").flex_1().min_h(0).pr(8).overflow_y_scrollbar()
       .when(note !== null, (el) => el.child(line(at.problem ? t.ansi1 : t.muted, note)))
@@ -171,12 +200,12 @@ function tile(t, at, combs, width, failures = unsent()) {
       .children(rows.map((card) => row(t, card, names)))));
 }
 
-/** The hive scene with these `combs`, in the middle of a tile that is `width` wide, which cuts it off at both sides when it is narrower. It has only its dark before Herdr has said how wide the tile is. */
-function scene(combs, width) {
+/** The hive scene with these `combs` at the time `now`, in the middle of a tile that is `width` wide, which cuts it off at both sides when it is narrower. It has only its dark before Herdr has said how wide the tile is. */
+function scene({ combs, now }, width) {
   const room = div().id("needs-hive").relative().flex_none().w_full().overflow_hidden().bg(DARK);
   if (!Number.isFinite(width)) return room.h(LAYOUTS.strip.height);
   const { size, left } = stripOf(width);
-  return room.h(LAYOUTS.strip.height * size).child(strip(combs, size).absolute().left(left).top(0));
+  return room.h(LAYOUTS.strip.height * size).child(strip(combs, now, size).absolute().left(left).top(0));
 }
 
 /** A line in place of the rows, or above them. */

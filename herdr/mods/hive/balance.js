@@ -84,10 +84,10 @@ async function setTo(level) {
   }
 }
 
-/** What `script` says, such as balance.ts, or `{ problem }` when it couldn't be run. Old figures would pass for those now. scaling-tile.js has it too. */
-export async function take(script) {
+/** What `script` says, such as balance.ts, when it is run with those arguments, or `{ problem }` when it couldn't be run. Old figures would pass for those now. scaling-tile.js and fleet-runs.js have it too. */
+export async function take(script, ...args) {
   try {
-    const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/${script}`]);
+    const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/${script}`, ...args]);
     if (code !== 0) throw new Error(stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`);
     return JSON.parse(stdout);
   } catch (error) {
