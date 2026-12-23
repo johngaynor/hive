@@ -75,8 +75,9 @@ export async function accountsOf(read?: () => Promise<Account[]>): Promise<Accou
   }
 }
 
-// What follows says of an account what the Usage widget says, by the rules of `row` and `noteOf` in
-// herdr/mods/hive/usage.js, which node can't load, since it imports Herdr's own module. Keep the two alike.
+// What follows says of an account what the bar's Usage widget says of one that it leaves out, by the rules of `row` and
+// `noteOf` in herdr/mods/hive/usage.js, which node can't load, since it imports Herdr's own module. Keep the two alike,
+// but for the name of claude's own account with no email, which the bar has little room for and calls "claude's account".
 
 /** What is said in place of the figures when an account has none and no problem, as usage.js's NO_LIMITS. */
 const NO_LIMITS = "None: signed out, or on an API key.";

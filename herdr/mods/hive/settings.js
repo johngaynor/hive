@@ -1160,7 +1160,7 @@ function barPart(t, bar, switchBar, sizeBar, switchWidget) {
     h_flex().flex_none().flex_wrap().gap(16).px(16).py(14).items_center().rounded(12).bg(t.chrome).border_1().border_color(t.border)
       .child(v_flex().flex_1().min_w(0)
         .child(div().font_semibold().text_color(t.foreground).child("Size"))
-        .child(div().text_size(12).text_color(t.muted).child("Thin is one line of text. Regular has room for charts and meters.")))
+        .child(div().text_size(12).text_color(t.muted).child("Thin has room for one line. Regular has room for two, and for charts.")))
       .child(h_flex().id("settings-bar-size").flex_none().p(3).rounded(10).bg(t.background).border_1().border_color(t.border).opacity(bar.on ? 1 : 0.5)
         .children(Object.entries(SIZES).map(([size, { name }]) => sizeChoice(t, `settings-bar-${size}`, name, size === (bar.size ?? "thin"), (cx) => sizeBar(size, cx))))),
     v_flex().flex_none().px(16).py(4).rounded(12).bg(t.chrome).border_1().border_color(t.border)

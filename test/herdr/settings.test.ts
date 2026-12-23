@@ -977,10 +977,10 @@ for (const [what, kept, on, run] of BAR_CLICKS) {
 const BAR_LINE = "A bar along the bottom of the window, on this computer, in every space. It changes at once.";
 const SERVICES_SAYS = "The watch, the dispatcher and the notifier. Regular adds when each last looked, and the Start or Stop button.";
 const WIFI_SAYS = "Wi-Fi, or \"Ethernet\" while the Mac is on Ethernet, and the latency to the internet, from pings to the internet and the router that send a few hundred bytes every 5 seconds. Nothing else it reads sends any. Its tooltip has both latencies, and the Wi-Fi's noise beside its signal. Regular adds the link's rate and the signal, the download and upload in use, and a click runs a measured test.";
-const SIZE_LINE = "Thin is one line of text. Regular has room for charts and meters.";
+const SIZE_LINE = "Thin has room for one line. Regular has room for two, and for charts.";
 /** All that the section says, with how many widgets show, at Thin: Services, Machines, Wi-Fi, then Usage. */
 const MACHINES_SAYS = "Each machine's CPU / memory. Regular adds the chart of its last readings and how far its test run has got, and how many runs wait.";
-const USAGE_SAYS = "The weekly limit. Regular adds a meter, and when the week starts again.";
+const USAGE_SAYS = "Each Claude account's email and weekly limit, with a meter and when the week starts again. Regular shows only the account picked under Claude.";
 const BAR_SAID = (count: string) => [["Bottom bar", "foreground"], [BAR_LINE, "muted"], ["Size", "foreground"], [SIZE_LINE, "muted"], ["Thin", "accent_foreground"], ["Regular", "muted"], ["Show the bar", "foreground"], ["Services", "foreground"], [SERVICES_SAYS, "muted"], ["Machines", "foreground"], [MACHINES_SAYS, "muted"], ["Wi-Fi", "foreground"], [WIFI_SAYS, "muted"], ["Usage", "foreground"], [USAGE_SAYS, "muted"], [count, "dim"]];
 /** Each row is what is kept of the bar as the dialog opens, the widget whose switch is clicked, whether that switch is dimmed, what a click on it then keeps, how many widgets show before and after, and whether the widget is then on. */
 const WIDGET_CLICKS: [what: string, kept: object, widget: "services" | "machines" | "wifi" | "usage", dimmed: boolean, sets: unknown[][], before: string, after: string, on: boolean][] = [
