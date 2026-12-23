@@ -59,6 +59,7 @@
 39.3 test/herdr/herdr-space.test.ts
 41.2 test/herdr/herdr.test.ts
 0.2 test/herdr/hive-v2.test.ts
+0.2 test/herdr/hive-v3.test.ts
 0.3 test/herdr/issues.test.ts
 3.3 test/herdr/limits.test.ts
 0.2 test/herdr/load.test.ts
@@ -142,6 +143,7 @@
 41.5 test/runner/rent-down.test.ts
 38.0 test/runner/rent-level-for.test.ts
 47.5 test/runner/rent-level-gives-back.test.ts
+95.2 test/runner/rent-level-kept.test.ts
 35.6 test/runner/rent-level-listed.test.ts
 33.1 test/runner/rent-level-max.test.ts
 44.4 test/runner/rent-level-rents.test.ts

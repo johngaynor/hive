@@ -3,9 +3,8 @@
 // stays listed. rent-level-shared.ts has the dispatcher that these run.
 
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import type { TestContext } from "node:test";
-import { pricesNow } from "../../src/runner/prices.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
 import { standsHere } from "../../src/runner/stands.ts";
 import { test } from "../dispatching.ts";
@@ -23,6 +22,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     ["with no instance at off, where one has a price", "off", "ubuntu@rent-1", () => writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-2\n")],
     ["whose instance has no tag", "low", "ubuntu@rent-1", (cloud) => cloud.add("rent-1", false)],
     ["whose name has no user", "low", "rent-32", () => {}],
+    ...["ubuntu@rent-7", "ubuntu@rent-33", "ubuntu@rent-48213"].map((name) => [`called ${name}`, "low", name, () => {}]),
   ] as [string, string, string, (cloud: Cloud) => void][]).map(([what, level, name, arrange]): (typeof SCENES)[number] => [
     `a rented worker that has gone, ${what}, is listed no more from the next look on`,
     level,
@@ -37,7 +37,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
   ...([
     ["a rented worker whose instance still runs", "low", "ubuntu@rent-1", (cloud) => cloud.add("rent-1"), LOOK],
     ["a rented worker at off, where no machine has a price and AWS isn't asked,", "off", "ubuntu@rent-1", () => {}, 60 * MINUTE],
-    ...["mini-1", "ubuntu@rent-33", "rent-1@mini-1", "ubuntu@my-rent-1"].map((name) => [`a worker called ${name}`, "low", name, () => {}, 60 * MINUTE]),
+    ...["mini-1", "ubuntu@rent-0", "ubuntu@rent-01", "rent-1@mini-1", "ubuntu@my-rent-1"].map((name) => [`a worker called ${name}`, "low", name, () => {}, 60 * MINUTE]),
   ] as [string, string, string, (cloud: Cloud) => void, number][]).map(([what, level, name, arrange, ms]): (typeof SCENES)[number] => [
     `${what} stays listed as unreachable once it has gone`,
     level,
@@ -77,25 +77,6 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       for (let i = 0; i < 2; i++) await look();
       assert.equal((await standOf("ubuntu@rent-3"))?.state, "idle");
       assert.equal(said(), 1, here.said());
-    },
-  ],
-  [
-    "a machine that is listed no more keeps its tier, its price and what it has cost",
-    "low",
-    async ({ look, works }) => {
-      const files = [["tiers", "4 ubuntu@rent-1\n"], ["prices", "6 ubuntu@rent-1\n"]] as const;
-      for (const [file, text] of files) writeFileSync(dispatcherFile(file), text);
-      const first = await works("ubuntu@rent-1");
-      await look(4 * MINUTE);
-      await first.vanish();
-      await (await works("ubuntu@rent-1")).vanish(); // It was last heard from just now, so it has cost 4 minutes.
-      const before = (await standsHere())!.rentedCost!.week;
-      assert.equal(before.toFixed(2), "0.40");
-      await look();
-      assert.equal(await standOf("ubuntu@rent-1"), undefined);
-      assert.equal((await standsHere())!.rentedCost!.week, before);
-      for (const [file, text] of files) assert.equal(readFileSync(dispatcherFile(file), "utf8"), text);
-      assert.match(await pricesNow(), /^ubuntu@rent-1 +\$6 an hour +not connected +\$0\.40$/m);
     },
   ],
 ];
