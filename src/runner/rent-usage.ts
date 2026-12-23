@@ -31,7 +31,7 @@ type Counted = Stretch & { busy: number; level: string };
 const secondsOf = ({ from, to }: Stretch) => (Date.parse(to) - Date.parse(from)) / 1000;
 
 /** Whether the line has what the dispatcher says of the runs. One from before hive kept that has none of it, and a damaged one can have a part. */
-function isCounted(stretch: Stretch): stretch is Counted {
+export function isCounted(stretch: Stretch): stretch is Counted {
   const { busy, runs, level } = stretch as unknown as Record<string, unknown>;
   return typeof busy === "number" && busy >= 0 && busy <= secondsOf(stretch) && Number.isInteger(runs) && (runs as number) >= 0 && typeof level === "string";
 }
