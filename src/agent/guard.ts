@@ -968,7 +968,7 @@ const READS: Record<string, { long: [name: string, value: boolean][]; short: str
   },
   merge: { long: [["file", true]], short: "F", next: "sXm", attached: "S", longValues: ["message", "strategy", "strategy-option"] },
   blame: { long: [], short: "", next: "", attached: "L", longValues: [], paths: { long: ["contents"], short: "" } },
-  grep: { long: [], short: "", next: "eABCm", attached: "O", longValues: [], paths: { long: [], short: "f" }, ends: true },
+  grep: { long: [["no-index", false]], short: "", next: "eABCm", attached: "O", longValues: [], paths: { long: [], short: "f" }, ends: true },
   diff: {
     long: [
       ["no-index", false],
@@ -1000,6 +1000,7 @@ const NO_STDIN_FILE = "git takes no stdin from a file: give it as a heredoc, as 
 const NO_BRACES = "Write each word out, with no braces for the shell to expand, as in `git add src/a.ts src/b.ts`";
 const NO_PATHSPEC_FILE = "git reads no paths from a file here: name them as words, as in `git restore src/a.ts`, or give them on stdin, as in `--pathspec-from-file=- <<'EOF'`";
 const IN_WORKTREE = "git diff compares only what is in the card's folder: name paths inside it, as in `git diff HEAD~1 -- src`";
+const GREP_IN_WORKTREE = "git grep searches only the card's worktree here: search it with plain `git grep`, without `--no-index`, or other files with `grep -r`";
 const FILE_IN_WORKTREE = "git reads only a file in the card's folder here: name one inside it, as in `git grep -f patterns.txt`, with no `cd` before it in the command, or give it on stdin, as in `git grep -f - <<'EOF'`";
 const SPELLED_OUT = "Write each option of git out, with no variable, substitution or glob in its name, since the shell could make another option of it. Put a value with one in quotes and right after its option, as in `git commit -m\"$MESSAGE\"`, `git grep -e\"$WORD\"` or `git blame -L\"$FROM,$TO\"`, and start a path with `./`, as in `./\"$FILE\"`. A list, such as `\"$@\"` or `\"${LIST[@]}\"`, isn't taken in quotes either, since the shell makes several words of it";
 const NO_OUTPUT = "git writes its output to no file here: leave out `--output`, and read what git prints";
@@ -1089,7 +1090,7 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, fed
   if (sub === undefined) return null;
   if (sub.expands) return couldBe(sub.raw, Object.keys(READS)) ? `${PLAIN_GIT}, with its command by its plain name.` : null;
   if (reads === undefined) return null;
-  const why = (long: string) => (long === "pathspec-from-file" ? `${NO_PATHSPEC_FILE}.` : long === "no-index" ? `${IN_WORKTREE}, without \`--no-index\`.` : long === "output" ? `${NO_OUTPUT}.` : `${NO_FILE}.`);
+  const why = (long: string) => (long === "pathspec-from-file" ? `${NO_PATHSPEC_FILE}.` : long === "no-index" ? (sub.text === "grep" ? `${GREP_IN_WORKTREE}.` : `${IN_WORKTREE}, without \`--no-index\`.`) : long === "output" ? `${NO_OUTPUT}.` : `${NO_FILE}.`);
   const args = rest.slice(at + 1);
   /** Whether the value of an option in `paths` is a file that git may not read. Without a value, git itself refuses the option. */
   const barred = (value: Word | undefined) => value !== undefined && value.text !== "-" && (moved || outside(value, place, cwd));
