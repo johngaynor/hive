@@ -150,8 +150,9 @@ for (const kept of ["vibe", "work"]) {
     assert.deepEqual([toggle.high, toggle.edge, toggle.fill], [32, "border", "chrome"], "one frame, which fits in the row");
     for (const id of SWITCH) {
       const cx = context();
-      ids.get(id).press({}, cx);
-      assert.equal(cx.stopped, true, `a press on ${id} doesn't drag the window`);
+      const { press, pressButton } = ids.get(id);
+      press({}, cx);
+      assert.deepEqual([pressButton, cx.stopped], ["left", true], `a press on ${id} doesn't drag the window`);
     }
     await ids.get("view-layout-v3").click({}, context());
     for (const view of ["dashboard", "routines", "machines", "factories", "runs", "work", "pixel"]) show(view);
@@ -199,7 +200,11 @@ for (const [from, to, runs] of CLICKS) {
   });
 }
 
-test("Compute shows again after a visit to Vibe, though Herdr loads the layout with Overview active, and is asked for once while Herdr has yet to show it", async (t) => {
+/** The time in the tests that go by how long ago Herdr was asked. */
+const NOW = 1_000_000_000_000;
+
+test("Compute shows again after a visit to Vibe, though Herdr loads the layout with Overview active, and is asked for again only when Herdr hasn't shown it in 200 ms", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
   backAfter(t);
   start("hive-v3", "vibe");
   await goTo("compute");
@@ -212,9 +217,15 @@ test("Compute shows again after a visit to Vibe, though Herdr loads the layout w
   assert.equal(byId(world.layout, "v3-views").active, "v3-overview");
   world.runs = [];
   const ids = await headRow();
+  assert.equal(ids.get("v3-view-overview").fill, "selected", "the one that shows is lit until then");
+  t.mock.timers.setTime(NOW + 199);
   await headRow();
   assert.deepEqual(world.runs, [selects("compute")]);
-  assert.equal(ids.get("v3-view-overview").fill, "selected", "the one that shows is lit until then");
+  world.answer = answer;
+  t.mock.timers.setTime(NOW + 200);
+  await headRow();
+  assert.deepEqual(world.runs, [selects("compute"), selects("compute")]);
+  assert.equal((await headRow()).get("v3-view-compute").fill, "selected");
   assert.deepEqual(world.sets, []);
 });
 
@@ -234,7 +245,8 @@ for (const [id, title] of [["v3-fleet", "Fleet"], ["v3-autoscaler", "Autoscaler"
   });
 }
 
-test("the Chat section asks Herdr to show and focus the chat while Overview shows, and for nothing while Compute does, nor just after a visit to Vibe, when Compute has yet to show again", async (t) => {
+test("the Chat section asks Herdr to show and focus the chat while Overview shows, and in Vibe whichever view was chosen, and for nothing while Compute shows or has yet to show again after a visit to Vibe", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW }); // Chat asks for the same again after 200 ms.
   backAfter(t);
   const folder = "/code/api";
   start("hive-v3", "vibe", {
@@ -254,9 +266,19 @@ test("the Chat section asks Herdr to show and focus the chat while Overview show
   assert.deepEqual(asks(), shown);
   await goTo("compute");
   assert.deepEqual(asks(), []);
+  world.layout = layoutOf("hive");
+  assert.deepEqual(asks(), shown, "in Vibe, with Compute chosen");
   world.layout = layoutOf("hive-v3");
   assert.deepEqual(asks(), [], "with Overview active for a moment");
+
+  byId(world.layout, "v3-views").active = "v3-compute";
+  const { answer } = world;
+  world.answer = null;
   await goTo("overview");
+  assert.equal(byId(world.layout, "v3-views").active, "v3-compute");
+  assert.deepEqual(asks(), [], "with Overview chosen, which Herdr has yet to show");
+  world.answer = answer;
+  byId(world.layout, "v3-views").active = "v3-overview";
   assert.deepEqual(asks(), shown);
 });
 
