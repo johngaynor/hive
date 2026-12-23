@@ -26,7 +26,7 @@ import { startWatch, stopWatch, stopWatches } from "./watch.js";
 import { SOME_WATCHED, STARTS_MS, dispatcherTip, heightOf, keyOf, listed, notifierTip, tipOf, watchLine } from "./watching.js";
 
 /**
- * Each service has its `title`, its `icon`, as the name of its file without .svg, the `tip` of how it stands, and the `command` that runs it, when the button does.
+ * Each service has its `title`, its `icon`, as the name of its file without .svg, the `tip` of how it stands, and the `command` that runs it.
  * One that is `optional` is for some only, as the notifier is for those who use Telegram, so that one that is off doesn't keep the button from Stop.
  */
 const WATCH = { title: "Watch", icon: "eye", tip: tipOf, command: "hive watch" };
@@ -185,13 +185,12 @@ export class ServicesSection {
   }
 }
 
-/** What the button says and which services a click is for, of those that it starts and stops. It is Stop only when one of them runs and all that can be started does, but for those that are optional. It can be pressed when there is something to do, and nothing is on its way up or out. */
+/** What the button says and which services a click is for, of `all` of them. It is Stop only when one of them runs and all that can be started does, but for those that are optional. It can be pressed when there is something to do, and nothing is on its way up or out. */
 function buttonOf(all) {
-  const both = all.filter(({ words }) => words.command !== undefined);
-  const on = both.filter(({ at }) => processesOf(at).length > 0);
-  const off = both.filter(({ at }) => (at?.watches ? at.button === "Start" : at && !at.problem && at.repo !== null && !at.running && !at.cant));
+  const on = all.filter(({ at }) => processesOf(at).length > 0);
+  const off = all.filter(({ at }) => (at?.watches ? at.button === "Start" : at && !at.problem && at.repo !== null && !at.running && !at.cant));
   const [label, these] = on.length > 0 && off.every(({ words }) => words.optional) ? ["Stop", on] : ["Start", off];
-  return { label, these, can: these.length > 0 && !both.some(({ at }) => at?.starting || at?.stopping) };
+  return { label, these, can: these.length > 0 && !all.some(({ at }) => at?.starting || at?.stopping) };
 }
 
 /** What hovering the button says it does. */

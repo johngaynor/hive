@@ -5,6 +5,7 @@ import { globSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, w
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { parse } from "yaml";
 import { dealt, readTimes, unlisted } from "./shards.ts";
 
 // What report.test.ts leaves out too, and why.
@@ -28,6 +29,17 @@ test("each of hive's own test files has a line in test/times.txt, and one with n
   const none = unlisted(globSync("test/**/*.test.ts", { cwd: root }).sort(), readTimes(path.join(root, "test/times.txt")));
   assert.deepEqual(none, [], `these have no line in test/times.txt, and docs/tests.md says how to get their times: ${none.join(", ")}`);
   assert.deepEqual(unlisted(["test/a.test.ts", "test/b.test.ts"], new Map([["test/a.test.ts", 1]])), ["test/b.test.ts"]);
+});
+
+test("the workflow of hive's own pull requests runs every shard of the tests, and its check waits for them", () => {
+  const file = ".github/workflows/tests.yml";
+  const { on, jobs } = parse(readFileSync(path.join(import.meta.dirname, "..", file), "utf8"));
+  // Only the plain form, since a filter such as paths: would leave the tests out of some pull requests.
+  assert.equal(on, "pull_request", `${file} has to run on pull_request, with no filter, not on ${JSON.stringify(on)}`);
+  const shards: string[] = jobs.shard.strategy.matrix.shard;
+  assert.ok(shards.length > 0, `${file} lists no shards`);
+  assert.deepEqual(shards, shardsOf(shards.length), `the list of shards in ${file} isn't whole, from 1/N to N/N with each there once: ${shards.join(", ")}`);
+  assert.ok([jobs.tests.needs].flat().includes("shard"), `the job tests in ${file} has to need the job shard, so that it waits for every shard and goes by their result`);
 });
 
 /** Each row is the test files, in no order, the times that are listed, each TEST_SHARD, and the files that each of those gets, in their order. */
