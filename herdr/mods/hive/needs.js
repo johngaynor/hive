@@ -26,7 +26,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, run, window } from "herdr";
 import { AGE_MS, COLORS, noCardsNote, stepBars, stepsTip, unreadRepos } from "./agents.js";
-import { shownAs } from "./answers.js";
+import { NEEDS, shownAs } from "./answers.js";
 import { openAsk } from "./ask-dialog.js";
 import { LAYOUTS, combsOf, stripOf } from "./combs.js";
 import { DARK } from "./hive-art.js";
@@ -42,8 +42,6 @@ import { frame } from "./tile.js";
 import { overviewHidden } from "./v3-view.js";
 import { NO_REPO } from "./watching.js";
 
-/** The statuses of a card that needs you, in the order of the rows. */
-const NEEDS = ["Asking", "Approve?", "Stuck", "See PR", "No PR"];
 /** The counts of the head row: the word of each, the statuses that it counts, and its colour when it isn't 0. */
 const COUNTS = [["asking", ["Asking", "Approve?"], "blocked"], ["stuck", ["Stuck"], "ansi1"], ["to merge", ["See PR"], "foreground"], ["no PR", ["No PR"], "foreground"]];
 /** How wide the column of the statuses is, which "Approve?" fits in. */
