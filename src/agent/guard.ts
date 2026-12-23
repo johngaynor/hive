@@ -838,9 +838,12 @@ function splitByEnv(rest: Word[]): string | null {
 /** The programs that the guard has a word on. */
 const GUARDED = ["git", "gh", "hive", "security"];
 
+/** The text without its quotes and backslashes, a `$` before a quote and the line breaks that a backslash joins. */
+const bare = (text: string) => text.replace(/\\\n|\$(?=['"])|['"\\]/g, "");
+
 /** Whether the text has one of the programs in it as a word, also one that quotes, backslashes or a line break cut up, as in `g''it`. */
 const mentions = (text: string, programs: string[]) =>
-  [text, text.replace(/\\\n|\$(?=['"])|['"\\]/g, "")].some((one) => programs.some((name) => new RegExp(`(^|[^\\w.-])${name}([^\\w.-]|$)`).test(one)));
+  [text, bare(text)].some((one) => programs.some((name) => new RegExp(`(^|[^\\w.-])${name}([^\\w.-]|$)`).test(one)));
 
 /** Whether a command that can't be read could run one of the programs: when it mentions one, or when a variable, a substitution or a glob is where a program could be, as in `g${x}it`. The shell runs some of these, as one whose heredoc has no end. */
 const couldRun = (command: string, programs: string[]) =>
@@ -915,8 +918,8 @@ function kindOf(part: Token[], from: "own" | "command" | "piece"): Kind | null {
 /** What `isGuarded` said of each command, so that each is judged once. A command that runs another has every run of its words judged, and each of those has its own judged again, which without this grows twice as long with each word, as in `nice nice … nice`, and the guard would answer too late. */
 const judged = new Map<string, boolean>();
 
-/** What `gitReadsOf` said of each command, by whether a command before it may have moved, whether a variable that steers git was set before it and whether its stdin is a file, so that each is read once. */
-const readsSaid = new Map<string, string | null>();
+/** What `gitReadsOf` said of each command, by whether a command before it may have moved, whether a variable that steers git was set before it and whether its stdin is a file, so that each is read once, with whether it sets such a variable itself. */
+const readsSaid = new Map<string, { why: string | null; steers: boolean }>();
 
 /** What `outside` said of each path, by the folder that it is taken from, since asking the disk is slow and a command can name one many times. */
 const outsideSaid = new Map<string, boolean>();
@@ -1034,90 +1037,168 @@ const ADVICE: Record<string, { file?: string; word?: string }> = {
 const PLAIN_GIT = "Run git in the card's own folder, as plain `git <command>`, with no `-C`, `-c`, `--git-dir`, `--work-tree`, `--config-env` or `--exec-path`, and no variable set before it";
 const UNSTEERED = "Set no variable that steers git before it in the command: not `HOME`, `XDG_CONFIG_HOME` or one whose name starts with `GIT_`. Run git in a command of its own, with none of them set";
 
-/** Whether the word sets a variable that has git take its settings, or what it works on, from elsewhere, for the command after it or for `export`. */
-const steers = ({ text }: Word) => /^(HOME|XDG_CONFIG_HOME|GIT_\w*)\+?=/.test(text);
+/** The names of the variables that have git take its settings, or what it works on, from elsewhere, with the `=` that sets one. */
+const STEERING = "(HOME|XDG_CONFIG_HOME|GIT_\\w*)\\+?=";
+const STEERS = new RegExp(`^${STEERING}`);
+const NAMES_STEERING = new RegExp(`(^|\\W)${STEERING}`);
 
-/** Where the command of a part starts, as commandAt has it, also after `time` with its options and after `function f`, and which of the variables before it, by where they are, steer git. A word after the command, as in `grep HOME= x`, is only its argument. */
-function leadOf(words: Word[]): { at: number; steering: Set<number> } {
+/** Whether the word sets such a variable, for the command after it or for `export`, also with its name in quotes such as `$'…'`. One with an escape in those, as in `$'\x48OME=x'`, could. */
+const steers = ({ text, raw }: Word) => {
+  const name = raw.split("=", 1)[0]!;
+  return STEERS.test(text) || STEERS.test(bare(raw)) || (name.includes("$'") && /\\[xuU0-7]/.test(name));
+};
+
+/** Whether a text has a word in it that looks as if it set such a variable, for what the guard can't read more closely. */
+const couldSteer = (text: string) => NAMES_STEERING.test(text) || NAMES_STEERING.test(bare(text));
+
+/** What comes before the command of a part: where the command starts, which of the variables before it, by where they are, steer git, and whether the part starts a function by `function`. */
+interface Lead {
+  at: number;
+  steering: Set<number>;
+  defines: boolean;
+}
+
+/** The Lead of a part. The command starts where commandAt has it, but also after `time`, `coproc` and `function f`, and after `builtin`, `command` and zsh's modifiers, each with its options. A word after the command, as in `grep HOME= x`, is only its argument. */
+function leadOf(words: Word[]): Lead {
+  const opens = (word: Word | undefined) => word !== undefined && (RESERVED.has(word.raw) || word.raw.startsWith("{"));
   const set: number[] = [];
+  let defines = false;
   let at = commandAt(words, set);
   while (at < words.length) {
-    const { raw } = unbraced(words[at]!);
-    if (raw !== "time" && raw !== "function") break;
-    at++;
-    if (raw === "time") while (at < words.length && /^(-p|--)$/.test(words[at]!.text)) at++;
-    else while (at < words.length && !words[at]!.raw.startsWith("{")) at++;
+    const { raw, text } = unbraced(words[at]!);
+    if (raw === "function") {
+      defines = true;
+      at++;
+      while (at < words.length && !opens(words[at])) at++; // Its names. Its body can be any group, as in `function f if …`.
+    } else if (raw === "coproc") {
+      at++;
+      if (at < words.length && NAME.test(words[at]!.raw) && !opens(words[at]) && opens(words[at + 1])) at++; // Its name, which it has only before a group.
+    } else if (raw === "time" || text === "builtin" || text === "command" || MODIFIERS.has(text)) {
+      at++;
+      while (at < words.length && /^-./.test(words[at]!.text)) at++;
+    } else break;
     at = commandAt(words, set, at);
   }
-  return { at, steering: new Set(set.filter((one) => steers(unbraced(words[one]!)))) };
+  return { at, steering: new Set(set.filter((one) => steers(unbraced(words[one]!)))), defines };
+}
+
+/** The Lead of a part, and that of the words after a `]]` in it, since the part can start inside a test, as at `-n b ]] then …` in `[[ -n a && -n b ]] then …`. */
+function leadsOf(words: Word[]): { words: Word[]; lead: Lead; from: number }[] {
+  const from = afterTest(words, 0);
+  const after = words.slice(from);
+  return [{ words, lead: leadOf(words), from: 0 }, ...(after.length > 0 ? [{ words: after, lead: leadOf(after), from }] : [])];
 }
 
 /** The builtins after which a shell can keep a variable that was set before them, as in `HOME=x export HOME`: those that POSIX calls special, which `sh` keeps it after, and those that give a variable to the commands after them. */
 const KEEPS = new Set([":", ".", "source", "eval", "exec", "export", "readonly", "declare", "typeset", "local", "set", "unset", "shift", "times", "trap", "break", "continue", "return"]);
 
-/** Whether a part sets a variable that steers git for the parts after it: as only variables, as in `HOME=x`, by `export`, before a builtin in KEEPS, or in a text that `eval` or `source` reads, of which `here` is what a `<<<` gives. One before any other command is only for that command. */
-function steersLater(words: Word[], here: Word[], { at, steering }: { at: number; steering: Set<number> }): boolean {
-  let program = at;
-  while (program < words.length && (["builtin", "command"].includes(words[program]!.text) || MODIFIERS.has(words[program]!.text))) {
-    program++;
-    while (program < words.length && /^-./.test(words[program]!.text)) program++;
-  }
-  if (program >= words.length) return steering.size > 0;
-  const name = unbraced(words[program]!).text;
-  if (steering.size > 0 && KEEPS.has(name)) return true;
-  if (name === "export") return words.slice(program + 1).some(steers);
-  if (name === "eval") return textSteers(words.slice(program + (words[program + 1]?.text === "--" ? 2 : 1)).map((word) => word.text).join(" "));
-  return (name === "." || name === "source") && here.length > 0 && runsStdin(words) && here.some(({ text }) => textSteers(text));
+/** The builtins, beside `eval`, of which a word is a text that the shell itself runs, then or later. */
+const KEEPS_TEXT = new Set(["trap", "alias", "emulate"]);
+
+/** What a part or a text does with the variables that steer git: whether one is set for what follows it, whether one is set at all, if only for a command in it, and whether it defines a function. */
+interface Change {
+  later: boolean;
+  any: boolean;
+  defines: boolean;
 }
 
-/** What `textSteers` said of each text, so that each is read once. */
-const steersSaid = new Map<string, boolean>();
+/** The texts that the redirections of the command give on stdin, by a `<<<` or a heredoc. */
+const givenIn = (tokens: Token[]) => redirsOf(tokens).flatMap(({ text, target, heredoc }) => (heredoc !== undefined ? [heredoc.body] : text === "<<<" && target !== undefined ? [target.text] : []));
 
-/** Whether a text that the shell reads as commands of its own, as `eval` has it do, sets such a variable for what follows. One that can't be read could. */
-function textSteers(text: string): boolean {
-  let said = steersSaid.get(text);
-  if (said !== undefined) return said;
+/** Whether `.` or `source`, with these words after it, could read its stdin, under any name of it, as in `. //dev/stdin`. */
+const sourcesStdin = (rest: Word[]) => rest.length === 0 || rest.some(({ raw, text }) => /[$`]/.test(raw) || /(^|\/)(dev|proc|fd|stdin)(\/|$)/i.test(text));
+
+/**
+ * What a part changes, by its words and their Lead. A variable is set for what
+ * follows by a part of only variables, as `HOME=x`, by `export`, before a
+ * builtin in KEEPS, or in a text that the shell reads itself: that of `eval` or
+ * of a builtin in KEEPS_TEXT, or what `.` reads on stdin, for which each text in
+ * `given` counts, since a group around it or an `exec` could have given it that.
+ * One before any other command is only for that command.
+ */
+function changeOf(words: Word[], { at, steering, defines }: Lead, given: string[]): Change {
+  const any = steering.size > 0;
+  const program = words[at];
+  if (program === undefined) return { later: any, any, defines };
+  const name = unbraced(program).text;
+  const rest = words.slice(at + 1);
+  const replaces = name === "exec" && rest.some(({ text }, i) => !text.startsWith("-") && !/^-[cl]*a$/.test(rest[i - 1]?.text ?? "")); // It then runs that program in place of the shell, which nothing follows.
+  const change = { later: any && KEEPS.has(name) && !replaces, any, defines };
+  const isSource = name === "." || name === "source";
+  const texts: string[] = [];
+  if (name === "export") change.later ||= rest.some(steers);
+  else if (name === "eval") {
+    const text = rest.slice(rest[0]?.text === "--" ? 1 : 0).map((word) => word.text).join(" ");
+    texts.push(text);
+    if (/(^|[\s;&|({])(\.|source)(\s|$)/.test(bare(text))) texts.push(...given);
+  } else if (KEEPS_TEXT.has(name)) texts.push(...rest.map(({ text }) => (name === "alias" ? text.replace(/^[^=\s]*=/, "") : text)));
+  else if (isSource && sourcesStdin(rest)) texts.push(...given);
+  // What `. <(…)` reads is only known once it runs, and so is a program that a variable names, which could be `export`.
+  if (isSource) change.later ||= innerOf(rest).some(couldSteer);
+  else if (/[$`]/.test(program.raw)) change.later ||= rest.some(({ text }) => couldSteer(text));
+  for (const text of texts) {
+    if (--budget < 0) return { later: true, any: true, defines: true }; // Each `.` goes through all that is in `given`.
+    const inText = changeIn(text);
+    change.later ||= inText.later;
+    change.any ||= inText.any;
+    change.defines ||= inText.defines;
+  }
+  change.any ||= change.later;
+  return change;
+}
+
+/** What `changeIn` said of each text, so that each is read once. */
+const changesSaid = new Map<string, Change>();
+
+/** What a text changes that the shell reads as commands of its own, as `eval` has it do. In one that can't be read, whatever looks like a variable or a function counts. */
+function changeIn(text: string): Change {
+  const known = changesSaid.get(text);
+  if (known !== undefined) return known;
+  const all = { later: true, any: true, defines: true };
   budget -= text.length * shellsFor(text).length;
-  if (budget < 0) return true;
+  if (budget < 0) return all;
+  let said: Change;
   try {
-    said = readingsOf(text).some((tokens) => tokens === null || commandsIn(tokens).some((part) => steersLater(wordsOf(part), hereStrings(part), leadOf(wordsOf(part)))));
+    const changes = readingsOf(text).flatMap((tokens) => {
+      if (tokens === null) return [{ later: couldSteer(text), any: couldSteer(text), defines: /\(\s*\)|\bfunction\b/.test(text) }];
+      const given = givenIn(tokens);
+      const parts = commandsIn(tokens).flatMap((part) => leadsOf(wordsOf(part)).map(({ words, lead }) => changeOf(words, lead, given)));
+      return [...parts, { later: false, any: false, defines: hasFunction(tokens) }];
+    });
+    said = { later: changes.some(({ later }) => later), any: changes.some(({ any }) => any), defines: changes.some(({ defines }) => defines) };
   } catch (error) {
     if (!(error instanceof BrokenLine)) throw error;
-    said = true;
+    said = all;
   }
-  steersSaid.set(text, said);
+  changesSaid.set(text, said);
   return said;
 }
 
-/** Whether the command defines a function, as in `f() { …; }` or `function f { …; }`, or could in a text that `eval` or `source` reads. `x=()` is an empty array. */
-function definesFunction(tokens: Token[]): boolean {
+/** Whether the command defines a function as `f() { …; }` does. `x=()` is an empty array. One by `function` is in its part's Lead. */
+function hasFunction(tokens: Token[]): boolean {
   const isOp = (token: Token | undefined, text: string) => token?.kind === "op" && token.text === text;
-  const words = [...wordsOf(tokens), ...hereStrings(tokens)];
-  const isRead = words.some(({ text }) => ["eval", "source", "."].includes(text));
-  return (
-    words.some(({ text }) => text === "function" || (isRead && /\(\s*\)|\bfunction\b/.test(text))) ||
-    tokens.some((token, at) => {
-      const before = tokens[at - 1];
-      return isOp(token, "(") && isOp(tokens[at + 1], ")") && !(before?.kind === "word" && before.raw.endsWith("="));
-    })
-  );
+  return tokens.some((token, at) => {
+    const before = tokens[at - 1];
+    return isOp(token, "(") && isOp(tokens[at + 1], ")") && !(before?.kind === "word" && before.raw.endsWith("="));
+  });
 }
 
 /** Programs that take variables for the command that they run among their own words. */
 const TAKES_VARIABLES = new Set(["env", "sudo", "doas"]);
 
-/** Where the first word is that sets a variable that steers git for a command after it, among words that a program in RUNS_ANOTHER starts, or the end of the words when there is none. Any other word that looks like one, as in `grep HOME= src`, is an argument. */
+/** Programs whose words are only text, patterns and files, so that one that looks as if it set a variable, as in `grep HOME= src`, sets none. */
+const TAKES_WORDS = new Set(["grep", "egrep", "fgrep", "rg", "ag", "echo", "printf", "sed", "awk", "cat", "head", "tail", "wc", "ls", "test", "["]);
+
+/** Where the first word is that could set a variable that steers git for a command after it, among words that a program in RUNS_ANOTHER starts, or the end of the words when there is none. Any word that looks like one counts, since a program that the guard doesn't know may take it so, as `arch -e HOME=x` does, but for the words of one in TAKES_WORDS. */
 function steeredFrom(words: Word[]): number {
   const { steering } = leadOf(words);
   let taken = false; // Whether one of TAKES_VARIABLES came before.
-  let open = false; // Whether a command could start here, right after a program that runs one, or after a variable there.
+  let plain = false; // Whether one of TAKES_WORDS did.
   for (const [at, word] of words.entries()) {
-    const { text } = unbraced(word);
-    const isSetting = /^[A-Za-z_]\w*\+?=/.test(text);
-    if (steering.has(at) || (steers(unbraced(word)) && (taken || open))) return at;
-    const name = path.basename(text);
+    if (steering.has(at) || (steers(unbraced(word)) && (taken || !plain))) return at;
+    const name = path.basename(unbraced(word).text);
     taken ||= TAKES_VARIABLES.has(name);
-    open = RUNS_ANOTHER.has(name) || (open && isSetting);
+    plain ||= TAKES_WORDS.has(name);
   }
   return words.length;
 }
@@ -1347,11 +1428,13 @@ const couldMove = ({ text }: Word) => /\b(cd|pushd|popd)\b/.test(text);
  * `grep 'git log' < x`. `here` is the text of a `<<<` that they are given, which
  * is read elsewhere, but for a `<` or a `>` in it for one of OTHER_SHELLS, and
  * for a git in it that xargs or the like could give to another program.
- * `steered` is whether a variable that steers git is set for all of these words.
+ * `steered` is whether a variable that steers git is set for all of these words,
+ * and `seen` as in gitReadsOf.
  */
-function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place, cwd: string, start: boolean, steered: boolean, stdin: boolean): { why: string | null; moved: boolean } {
+function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place, cwd: string, seen: { steers: boolean }, start: boolean, steered: boolean, stdin: boolean): { why: string | null; moved: boolean } {
   let moved = start;
   const firstSteer = steeredFrom(words);
+  seen.steers ||= firstSteer < words.length;
   const isSteered = (at: number) => steered || firstSteer < at;
   const hasSign = ({ text }: Word) => /[<>]/.test(text);
   const lastSign = here.some(hasSign) ? words.length : words.findLastIndex(hasSign);
@@ -1361,7 +1444,7 @@ function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place,
     const git = words.findIndex(({ text }, at) => gits[at] && !/\s/.test(text)); // A text such as `git log -- src/git` only ends as git's path does.
     const all = git < 0 || words.some((word) => path.basename(word.text) === "osascript");
     for (const [i, { text }] of words.slice(1, all ? words.length : git).entries()) {
-      const why = gitReadsOf(text, place, cwd, moved, isSteered(i + 1), false, true);
+      const why = gitReadsOf(text, place, cwd, seen, moved, isSteered(i + 1), false, true);
       if (why !== null) return { why, moved };
     }
   }
@@ -1384,13 +1467,13 @@ function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place,
       const given = program === "env" ? splitByEnv(rest) : textOf(program, rest);
       const texts = JOINS_WORDS.has(program) ? runBy(rest) : given === null || given === undefined ? [] : [given];
       for (const text of texts) {
-        const why = gitReadsOf(text, place, cwd, moved, isSteered(at), stdin);
+        const why = gitReadsOf(text, place, cwd, seen, moved, isSteered(at), stdin);
         if (why !== null) return { why, moved };
       }
       if (TAKES_C.has(program) && !isRead) {
         const fed = stdin && given === undefined && /^[-+]/.test(rest[0]?.text ?? ""); // Else its text was read above, or its first word is a script, and the others are only arguments.
         for (const { text } of rest) {
-          const why = gitReadsOf(text, place, cwd, moved, isSteered(at), fed, true);
+          const why = gitReadsOf(text, place, cwd, seen, moved, isSteered(at), fed, true);
           if (why !== null) return { why, moved };
         }
         isRead = true;
@@ -1414,18 +1497,22 @@ function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place,
  * around it. `piece` is whether it is only a piece of text, which may be no
  * command: a `<` that this is unsure of counts for nothing in one, as in an
  * address. A function runs where it is called, so in a command that defines one,
- * a variable that steers git counts for every git, also for one before it.
+ * a variable that steers git counts for every git, also for one before it, and
+ * wherever in the command it is set, as in a substitution. `seen` is as in
+ * gitReadsOf.
  */
-function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, steered = false, fed = false, piece = false): string | null {
-  const seen = { steers: false };
-  const why = readsInOrder(tokens, place, cwd, moved, steered, fed, piece, seen);
-  if (why !== null || steered || !seen.steers || !definesFunction(tokens)) return why;
-  return readsInOrder(tokens, place, cwd, moved, true, fed, piece, seen);
+function gitReads(tokens: Token[], place: Place, cwd: string, seen = { steers: false }, moved = false, steered = false, fed = false, piece = false): string | null {
+  const own = { steers: false, defines: hasFunction(tokens) };
+  const why = readsInOrder(tokens, place, cwd, own, moved, steered, fed, piece);
+  seen.steers ||= own.steers;
+  if (why !== null || steered || !own.steers || !own.defines) return why;
+  return readsInOrder(tokens, place, cwd, own, moved, true, fed, piece);
 }
 
-/** What gitReads says of the parts of the command in the order that they stand in. It sets `seen.steers` when one sets a variable that steers git, if only for itself. */
-function readsInOrder(tokens: Token[], place: Place, cwd: string, moved: boolean, steered: boolean, fed: boolean, piece: boolean, seen: { steers: boolean }): string | null {
+/** What gitReads says of the parts of the command in the order that they stand in. It sets `seen.steers` when one sets a variable that steers git, if only for itself or in a command that it runs, and `seen.defines` when one defines a function. */
+function readsInOrder(tokens: Token[], place: Place, cwd: string, seen: { steers: boolean; defines: boolean }, moved: boolean, steered: boolean, fed: boolean, piece: boolean): string | null {
   const { parts, unsure } = partsIn(tokens);
+  const given = givenIn(tokens);
   const targets = redirsOf(tokens).flatMap(({ target }) => target ?? []);
   if (unsure && !piece && [...wordsOf(tokens), ...targets].some((word) => mentions(word.text, ["git"]))) return NO_STDIN_FILE;
   let testing = false; // Whether a `[[` before this part is still open, as in `[[ a && b ]]`, which `commandsIn` cuts at the `&&`.
@@ -1433,14 +1520,13 @@ function readsInOrder(tokens: Token[], place: Place, cwd: string, moved: boolean
     const around = fed || (held && !(unsure && piece));
     const here = hereStrings(part); // Each can be a command, so it is read on its own below.
     const all = wordsOf(part);
-    const lead = leadOf(all);
-    const firstSteer = [...lead.steering][0] ?? all.length;
+    const leads = leadsOf(all).map(({ lead, from }) => ({ first: from + ([...lead.steering][0] ?? all.length), end: from + lead.at, sets: lead.steering.size > 0 }));
     let at = 0; // Where the next word is.
     for (const token of part) {
       // The shell runs what is in the command's own words before it sets the variables before it, and what is in a later variable, as in `HOME=x Y=$(…)`, or a redirection after that.
-      const isSet = token.kind === "word" ? firstSteer < at && at < lead.at : lead.steering.size > 0;
+      const isSet = leads.some(({ first, end, sets }) => (token.kind === "word" ? first < at && at < end : sets));
       for (const inner of innerOf([token])) {
-        const why = gitReadsOf(inner, place, cwd, moved, steered || isSet, around, piece); // The shell runs it before it redirects the command that it is in.
+        const why = gitReadsOf(inner, place, cwd, seen, moved, steered || isSet, around, piece); // The shell runs it before it redirects the command that it is in.
         if (why !== null) return why;
       }
       if (token.kind === "word") at++;
@@ -1450,10 +1536,12 @@ function readsInOrder(tokens: Token[], place: Place, cwd: string, moved: boolean
     for (const word of all) testing = word.raw !== "]]" && (testing || unbraced(word).raw === "[[");
     for (const words of isAfterTest ? [all, all.slice(afterTest(all, 0))] : [all]) {
       const first = words.findIndex((word) => !isAssignment(unbraced(word)));
-      const own = words === all ? lead : leadOf(words);
+      const own = leadOf(words);
+      const change = changeOf(words, own, given);
       const isSet = steered || own.steering.size > 0; // Also by a variable that is only for this part.
-      steered ||= steersLater(words, here, own);
-      seen.steers ||= isSet || steered;
+      steered ||= change.later;
+      seen.steers ||= change.any;
+      seen.defines ||= change.defines;
       if (first < 0) continue;
       const { raw, text } = unbraced(words[first]!);
       const name = path.basename(text);
@@ -1473,10 +1561,10 @@ function readsInOrder(tokens: Token[], place: Place, cwd: string, moved: boolean
         const texts = isRun || pieces ? here : [];
         if (bracesBehind([...words.slice(from), ...texts])) return `${NO_BRACES}.`;
         for (const word of texts) {
-          const why = gitReadsOf(word.text, place, cwd, moved, isSet, isRun && part.some(isFromFile), !isRun); // zsh gives a program both, the text and the file.
+          const why = gitReadsOf(word.text, place, cwd, seen, moved, isSet, isRun && part.some(isFromFile), !isRun); // zsh gives a program both, the text and the file.
           if (why !== null) return why;
         }
-        const behind = readsBehind(words.slice(from), here, pieces, place, cwd, moved, isSet, stdin);
+        const behind = readsBehind(words.slice(from), here, pieces, place, cwd, seen, moved, isSet, stdin);
         if (behind.why !== null) return behind.why;
         moved = behind.moved || texts.some(couldMove); // As `. /dev/stdin <<< 'cd ..'` does.
       }
@@ -1486,22 +1574,27 @@ function readsInOrder(tokens: Token[], place: Place, cwd: string, moved: boolean
   return null;
 }
 
-/** gitReads of a command given as text, as one that a substitution or another program runs, or of a `piece` of text, which counts only for a git that it names when it can't be read. */
-function gitReadsOf(command: string, place: Place, cwd: string, moved: boolean, steered: boolean, fed: boolean, piece = false): string | null {
+/** gitReads of a command given as text, as one that a substitution or another program runs, or of a `piece` of text, which counts only for a git that it names when it can't be read. It sets `seen.steers` when the command sets a variable that steers git anywhere in it, but not for a piece, since most are only arguments. */
+function gitReadsOf(command: string, place: Place, cwd: string, seen: { steers: boolean }, moved: boolean, steered: boolean, fed: boolean, piece = false): string | null {
   budget -= command.length;
   if (budget < 0) return TOO_MANY;
   const key = `${moved ? "moved" : "here"} ${steered ? "steered" : "unsteered"} ${fed ? "fed" : "unfed"} ${piece ? "piece" : "command"}\n${command}`;
-  if (readsSaid.has(key)) return readsSaid.get(key)!;
-  budget -= command.length * (shellsFor(command).length - 1);
-  let said: string | null = null;
-  try {
-    for (const tokens of readingsOf(command, piece)) said ??= tokens !== null ? gitReads(tokens, place, cwd, moved, steered, fed, piece) : (piece ? mentions : couldRun)(command, ["git"]) ? CANT_READ : null;
-  } catch (error) {
-    if (!(error instanceof BrokenLine)) throw error;
-    said = NO_BROKEN_LINE;
+  let said = readsSaid.get(key);
+  if (said === undefined) {
+    budget -= command.length * (shellsFor(command).length - 1);
+    const own = { steers: false };
+    let why: string | null = null;
+    try {
+      for (const tokens of readingsOf(command, piece)) why ??= tokens !== null ? gitReads(tokens, place, cwd, own, moved, steered, fed, piece) : (piece ? mentions : couldRun)(command, ["git"]) ? CANT_READ : null;
+    } catch (error) {
+      if (!(error instanceof BrokenLine)) throw error;
+      why = NO_BROKEN_LINE;
+    }
+    said = { why, steers: own.steers };
+    readsSaid.set(key, said);
   }
-  readsSaid.set(key, said);
-  return said;
+  if (!piece) seen.steers ||= said.steers;
+  return said.why;
 }
 
 /** Whether the command, or one that it runs, is one that the guard has a word on. `piece` is whether it is only a piece of text, as `runBy` cuts it, which may be no command: when it can't be read, it counts only for a program that it names. */
@@ -1666,12 +1759,13 @@ function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
  * in RUNS_ANOTHER, such as `flock` or `trap`, nor one that a redirection hides
  * in what one of OTHER_SHELLS is given under another name, nor a change
  * of folder but by one of MOVES before the git, nor a variable that is set but by
- * an assignment or `export`, as by `read` or `declare`, nor one that a loop sets
- * after the git in its body. There, the sandbox is what keeps hive's own files in
- * git's folders, but it keeps few other files from being read. Every other git
- * runs in the sandbox as it is. Then it takes the commands that run outside the
- * sandbox only on their own, in the forms that it knows. Where shells read the
- * command in different ways, it is refused when any of those readings is.
+ * an assignment or `export`, as by `read` or `declare`, nor one that a script
+ * sets, nor one that a loop sets after the git in its body. There, the sandbox
+ * is what keeps hive's own files in git's folders, but it keeps few other files
+ * from being read. Every other git runs in the sandbox as it is. Then it takes
+ * the commands that run outside the sandbox only on their own, in the forms that
+ * it knows. Where shells read the command in different ways, it is refused when
+ * any of those readings is.
  */
 export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: unknown }, place: Place, cwd: string): Verdict {
   if (input.dangerouslyDisableSandbox === true) return { deny: "Every command runs in the sandbox. Run it without dangerouslyDisableSandbox." };
@@ -1680,7 +1774,7 @@ export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: un
   judged.clear();
   readsSaid.clear();
   outsideSaid.clear();
-  steersSaid.clear();
+  changesSaid.clear();
   budget = budgetFor(command.length);
   let readings: (Token[] | null)[];
   try {
