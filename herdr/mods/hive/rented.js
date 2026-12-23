@@ -86,8 +86,8 @@ const SEVERAL = [
 ];
 /** The level in the words of hive rent level: at off with no dispatcher, set for a while, and with a reason from AWS. */
 const LEVEL_OFF = { level: "off", text: "The level is off: the dispatcher rents no machines, and gives each one that is rented back once it has no run and no run waits for it.\nNo machine is rented.\nNo dispatcher is running, so this counts once one runs." };
-const LEVEL_FOR_A_WHILE = { level: "low", text: "The level is low until 22 Dec 16:02, and then off: the dispatcher rents a machine for each run that waits, 5 at most, and gives each back after 3 minutes with no run.\n1 machine is rented." };
-const LEVEL_NO_AWS = { level: "low", text: "The level is low: the dispatcher rents a machine for each run that waits, 5 at most, and gives each back after 3 minutes with no run.\nHow many machines are rented can't be told.\nhive can't reach AWS with this computer's sign-in: Unable to locate credentials. Sign in, such as with aws sso login or aws configure, and run this again." };
+const LEVEL_FOR_A_WHILE = { level: "low", text: "The level is low until 22 Dec 16:02, and then off: the dispatcher rents a machine for each run that has waited 10 minutes, 5 at most, and gives each back after 3 minutes with no run. A run that no busy machine could take doesn't wait.\n1 machine is rented." };
+const LEVEL_NO_AWS = { level: "low", text: "The level is low: the dispatcher rents a machine for each run that has waited 10 minutes, 5 at most, and gives each back after 3 minutes with no run. A run that no busy machine could take doesn't wait.\nHow many machines are rented can't be told.\nhive can't reach AWS with this computer's sign-in: Unable to locate credentials. Sign in, such as with aws sso login or aws configure, and run this again." };
 /** The chart at SAMPLED of a day with a line in each quarter hour in which `isKept`, counted back from now: 4 own machines, rented ones that come and go, and runs that wait until they have come, so that there are more runs than machines at times and fewer at others. */
 const chartWhere = (isKept) => machinesChart(Array.from({ length: 96 }, (_, i) => i).filter(isKept).map((i) => ({ time: new Date(SAMPLED - i * 15 * MINUTE).toISOString(), own: i % 40 < 30 ? 4 : 3, rented: Math.max(0, 12 - (i % 32)), running: 4, waiting: i % 32 })), SAMPLED);
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it, each with its width and height: before the first read, with several machines up in a wide tab and in a narrow one, with none, and a dispatcher that doesn't say, without a reason and with one. Then with the level: at off, set for a while, also in a narrow tab, and with a reason from AWS. Last with how the dropdowns and Set stand, where that isn't as at first: with each menu open, while Set runs, with a refusal, and with a level that can't be read. After those, with the chart: of a full day, of a day with a gap in a narrow tab, with one quarter hour alone in the gap, with no line at all, and with lines that can't be read. */
@@ -99,13 +99,13 @@ const SAMPLES = [
   [{ machines: [], cost: null }, 1000, 80],
   [{ problem: "The dispatcher gave no answer in 5 seconds." }, 1000, 80],
   [{ level: LEVEL_OFF, machines: [], cost: null }, 1000, 216],
-  [{ level: LEVEL_FOR_A_WHILE, machines: SEVERAL.slice(-1), cost: COST }, 1000, 376],
-  [{ level: LEVEL_FOR_A_WHILE, machines: SEVERAL.slice(-1), cost: COST }, 420, 456],
-  [{ level: LEVEL_NO_AWS, machines: [], cost: COST }, 1000, 256],
+  [{ level: LEVEL_FOR_A_WHILE, machines: SEVERAL.slice(-1), cost: COST }, 1000, 396],
+  [{ level: LEVEL_FOR_A_WHILE, machines: SEVERAL.slice(-1), cost: COST }, 420, 496],
+  [{ level: LEVEL_NO_AWS, machines: [], cost: COST }, 1000, 276],
   [{ level: LEVEL_OFF, machines: [], cost: null }, 1000, 350, { ...AT_REST, menu: "level" }],
   [{ level: LEVEL_OFF, machines: [], cost: null }, 420, 420, { ...AT_REST, picked: { level: "low", time: "30m" }, menu: "time" }],
   [{ level: LEVEL_OFF, machines: [], cost: null }, 1000, 216, { ...AT_REST, picked: { level: "low" }, busy: true }],
-  [{ level: LEVEL_FOR_A_WHILE, machines: [], cost: COST }, 1000, 240, { ...AT_REST, why: "Max holds 32 machines, at about $4.20 an hour, so it needs a time." }],
+  [{ level: LEVEL_FOR_A_WHILE, machines: [], cost: COST }, 1000, 260, { ...AT_REST, why: "Max holds 32 machines, at about $4.20 an hour, so it needs a time." }],
   [{ level: { level: null, text: "~/.hive/dispatcher/rent-level has no level that hive knows." }, machines: [], cost: null }, 1000, 180],
   [{ machines: SEVERAL.slice(-1), cost: COST, chart: chartWhere(() => true) }, 1000, 400],
   [{ machines: [], cost: COST, chart: chartWhere((i) => i < 20 || i === 35 || i > 50) }, 420, 360],
