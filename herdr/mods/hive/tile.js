@@ -1,8 +1,8 @@
 // A tile of the layout hive-v3 that has nothing in it yet: only its title, at the
-// top left. The layout has it three times, each with a title of its own: Needs
-// you, Test balance and Services. Its frame, which the tile Test runs of
-// runs-tile.js has too, is the design's: a thin border with corners of 8, where
-// Chat and Issues beside it have Vibe's, of 11.
+// top left. The layout has it twice, each with a title of its own: Needs
+// you and Services. Its frame, which the tiles Test runs of runs-tile.js and Test
+// balance of balance.js have too, is the design's: a thin border with corners of 8,
+// where Chat and Issues beside it have Vibe's, of 11.
 import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 
