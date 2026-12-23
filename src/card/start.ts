@@ -11,7 +11,7 @@ import { noteCardEvent } from "./events.ts";
 import { designsOf } from "../repo/designs-of.ts";
 import { readForCards } from "../factory/expand.ts";
 import { firstStep, keptLabels } from "../factory/factory.ts";
-import { repoInSpace, repoOfIssue } from "../space/space.ts";
+import { repoInSpace, repoOfIssue, whyNotFor } from "../space/space.ts";
 import type { RepoInSpace } from "../space/space.ts";
 import { agentLeft } from "./stop.ts";
 import { agentLeftIn, lockRun, lockStart, readRun, saveRun } from "./run-file.ts";
@@ -42,11 +42,11 @@ export function isStartedElsewhere(error: unknown, repo: string, name: string): 
 /**
  * Starts the card in the repo that `checkout` is of, to go through the factory
  * in the folder `factory`. The repo has to be in a space, whichever factory that
- * names, and the card's issue may have no `Repo/` label that names another repo,
- * or none of the space. When the card can't start, it throws a HiveError and
- * leaves nothing behind. Nothing else runs in this process meanwhile, so that
- * two that start the same card can't get in each other's way. `byWatch` is
- * whether a watch starts it, which the run keeps from the first, so that the
+ * names, the card's issue may have no `Repo/` label that names another repo, or
+ * none of the space, and the factory has to be for the repo, as whyNotFor says.
+ * When the card can't start, it throws a HiveError and leaves nothing behind.
+ * Nothing else runs in this process meanwhile, so that two that start the same
+ * card can't get in each other's way. `byWatch` is whether a watch starts it, which the run keeps from the first, so that the
  * next watch carries it on whenever its watch is stopped. A factory that imports
  * is expanded first, and the card stays with the folder that this gives. `from`
  * is the factory's own folder when `factory` is such a folder already, as it is
@@ -55,6 +55,8 @@ export function isStartedElsewhere(error: unknown, repo: string, name: string): 
 export function startCard(checkout: string, factory: string, { card, labels, issue }: Card, byWatch = false, from?: string): Started {
   refuseOthers(repoInSpace(checkout), card, labels); // Every start comes through here, so this is what keeps a repo with no space, and one that the issue isn't for, from getting a card.
   const { plain, factory: read } = readForCards(factory); // When the factory can't be used, nothing is made.
+  const why = whyNotFor(from ?? factory, read.repos, checkout);
+  if (why !== null) throw new HiveError(why);
   const own = from ?? (plain === factory ? undefined : factory);
   const start = firstStep(read, labels);
   // The labels that its gates and the starts inside its steps ask for are settled now too, as the start is, so that a later change of label moves nothing.

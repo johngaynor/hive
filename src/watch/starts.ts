@@ -100,19 +100,19 @@ const FROM_TODO: Cause = { since: "it is in Todo", after: "from Todo", free: "no
  * the owner of hive's key put in Todo, as startIssue says. One that someone else
  * put there isn't read again until it changes. Each is
  * started in the factory that the repo's space names by then, and none is when
- * that can't be told. Before it reads the list, it has the tracker make the
- * space's label, and the repo's where the space has several, each with its group,
- * where the team has neither, as makeLabel does, and says once what it made. When
- * either fails, it reads no list and starts none.
+ * that can't be told or isn't for the repo. Before it reads the list, it has
+ * the tracker make the space's label, and the repo's where the space has several,
+ * each with its group, where the team has neither, as makeLabel does, and says
+ * once what it made. When either fails, it reads no list and starts none.
  * It goes by what a list of them says first, and says
  * nothing of one that it leaves alone by that, since every pass finds it again.
- * What it says of one that can't be started, of a factory that can't be told, of
- * a label that can't be made and of a list that can't be read, it says once,
- * until that changes. An issue may
- * have been made just now, by something that is starting it itself, such as a
- * routine: the one that comes first starts it, and the watch says nothing when
- * that is the other. It comes after the cards are looked at, so that what a
- * merge started has a card by then.
+ * What it says of one that can't be started, of a factory that can't be told or
+ * isn't for the repo, of a label that can't be made and of a list that can't be
+ * read, it says once, until that changes. An issue may have been made just now,
+ * by something that is starting it itself, such as a routine: the one that comes
+ * first starts it, and the watch says nothing when that is the other.
+ * It comes after the cards are looked at, so that what a merge started has a card
+ * by then.
  */
 async function startTodo(watch: Watch, asks: () => Asks, stop?: AbortSignal): Promise<void> {
   const halted = async () => watch.ending || (stop !== undefined && (await isStopped(stop)));
