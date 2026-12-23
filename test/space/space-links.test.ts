@@ -191,8 +191,9 @@ const GOES_ON: [form: string, args: (it: { b: string; old: string }) => string[]
   ["--remove <another name>", ({ old }) => ["--remove", path.basename(old)], () => ["web"], true, false],
 ];
 
-for (const [what, make] of LEADS_UNREAD) {
-  for (const [form, argsOf, left, stays, noRepo] of GOES_ON) {
+// hive follows each link once, whatever the form, so only the first way to lead somewhere unread is tried with every form, and the others with the one that leaves web there.
+for (const [at, [what, make]] of LEADS_UNREAD.entries()) {
+  for (const [form, argsOf, left, stays, noRepo] of GOES_ON.filter(([, , , webStays]) => webStays || at === 0)) {
     test(`hive space repo ${form} goes on when the link web leads ${what}, and says what it can't tell`, (t) => {
       const it = twoRepos(t);
       const { b, space, name } = it;

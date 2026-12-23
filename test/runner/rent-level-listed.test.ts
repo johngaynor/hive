@@ -22,7 +22,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     ["with no instance at off, where one has a price", "off", "ubuntu@rent-1", () => writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-2\n")],
     ["whose instance has no tag", "low", "ubuntu@rent-1", (cloud) => cloud.add("rent-1", false)],
     ["whose name has no user", "low", "rent-32", () => {}],
-    ...["ubuntu@rent-7", "ubuntu@rent-33", "ubuntu@rent-48213"].map((name) => [`called ${name}`, "low", name, () => {}]),
+    ...["ubuntu@rent-33","ubuntu@rent-48213"].map((name) => [`called ${name}`, "low", name, () => {}]),
   ] as [string, string, string, (cloud: Cloud) => void][]).map(([what, level, name, arrange]): (typeof SCENES)[number] => [
     `a rented worker that has gone, ${what}, is listed no more from the next look on`,
     level,

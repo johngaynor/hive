@@ -21,10 +21,10 @@
 1.8 test/card/run-file.test.ts
 62.2 test/card/run.test.ts
 17.2 test/card/step-accounts.test.ts
-10.0 test/card/step-card-design.test.ts
+6.0 test/card/step-card-design.test.ts
 11.8 test/card/step-guard.test.ts
 17.0 test/card/step-handoff.test.ts
-36.0 test/card/step-repo-design.test.ts
+14.3 test/card/step-repo-design.test.ts
 16.1 test/card/step-services.test.ts
 13.8 test/card/step-told.test.ts
 73.3 test/cli.test.ts
@@ -181,7 +181,7 @@
 0.3 test/services/services.test.ts
 4.1 test/shards.test.ts
 37.5 test/space/space-commands.test.ts
-37.7 test/space/space-links.test.ts
+14.9 test/space/space-links.test.ts
 39.7 test/space/space-rename.test.ts
 28.8 test/space/space-repo.test.ts
 40.3 test/space/space.test.ts
