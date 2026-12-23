@@ -17,7 +17,7 @@
 // to AWS. The pane has it too, and Give back when done for a rented machine that has a
 // run, which ends first. giving.js does both, and knows which are on their way, whatever
 // state the dispatcher has them in, and why one couldn't be given back. The row and the
-// pane both go by that, and have why under the row and at the foot of the pane.
+// pane both go by that, and have why under the row and under the pane's lines.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
@@ -180,7 +180,7 @@ function backButton(t, id, full, label, tip, { givingOf, giveBack, faint }) {
 const BACK_TIP = "Give it back to AWS, as hive rent down does";
 const DONE_TIP = "Give it back to AWS once its run has ended. Herdr has to stay open until then";
 
-/** The picked machine, as pickedOf gives it, or what to do when there is none. At its foot are why it couldn't be given back, if it couldn't, and the button that gives it back. */
+/** The picked machine, as pickedOf gives it, or what to do when there is none. Under its lines is why it couldn't be given back, if it couldn't, and at the foot the button that gives it back. */
 function pane(t, its, giving) {
   const box = v_flex().id("fleet-picked").flex_none().w(PANE).min_h(0).overflow_hidden().gap(7).pl(PANE_GAP).border_l(1).border_color(t.border).text_color(t.muted);
   if (its === null) return box.child("Pick a machine.");
@@ -191,12 +191,13 @@ function pane(t, its, giving) {
       .child(iconOf(t, isRented, state))
       .child(div().id("fleet-picked-name").min_w(0).truncate().text_size(14).font_semibold().text_color(state === "off" ? t.dim : t.foreground).tooltip(full).child(name))
       .child(div().flex_none().text_size(11).font_semibold().text_color(colorOf(t, state)).child(word)))
-    .child(v_flex().flex_none().w_full()
-      .children(lines.map(([label, text], i) => h_flex().flex_none().w_full().h(19).gap(8).items_center().text_size(11)
-        .child(div().flex_none().w(LABEL).text_color(t.muted).child(label))
-        .child(div().id(`fleet-picked-line-${i}`).flex_1().min_w(0).truncate().text_color(t.foreground).tooltip(text).child(text)))))
-    .child(div().flex_1())
-    .when(why !== null, (el) => el.child(div().id("fleet-picked-failed").flex_none().w_full().text_size(11).text_color(t.ansi1).child(why.replaceAll("\n", " "))))
+    // What aws says can be long. So this scrolls, and the button under it stays in reach.
+    .child(v_flex().id("fleet-picked-body").flex_1().min_h(0).w_full().gap(7).pr(BAR).overflow_y_scrollbar()
+      .child(v_flex().flex_none().w_full()
+        .children(lines.map(([label, text], i) => h_flex().flex_none().w_full().h(19).gap(8).items_center().text_size(11)
+          .child(div().flex_none().w(LABEL).text_color(t.muted).child(label))
+          .child(div().id(`fleet-picked-line-${i}`).flex_1().min_w(0).truncate().text_color(t.foreground).tooltip(text).child(text)))))
+      .when(why !== null, (el) => el.child(div().id("fleet-picked-failed").flex_none().w_full().text_size(11).text_color(t.ansi1).child(why.replaceAll("\n", " ")))))
     .when(busy || back !== null, (el) => el.child(h_flex().flex_none().w_full().pt(7).border_t(1).border_color(t.border).text_size(11).font_medium()
       .child(backButton(t, "fleet-picked-back", full, back, state === "busy" ? DONE_TIP : BACK_TIP, giving))));
 }
@@ -225,7 +226,7 @@ function machine(t, id, isRented, { name, full, state, word, runs, shard, tip, u
   return [row, div().id(`${id}-failed`).flex_none().w_full().pl(ICON + GAP).pb(6).truncate().text_size(11).text_color(t.ansi1).tooltip(why).child(why.replaceAll("\n", " "))];
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: nothing read, a problem, no dispatcher, a machine in each state, yours and rented, the idle one of which has Give back, and those with a filter picked. Then one that couldn't be given back and one on its way, and one on its way with its square faint, all with no machine picked. Last, each picked: one that runs, a rented one that runs, which has Give back when done, a rented one that is lost, a rented one that is idle, which has Give back, and that one when it couldn't be given back and when it is on its way. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: nothing read, a problem, no dispatcher, a machine in each state, yours and rented, the idle one of which has Give back, and those with a filter picked. Then one that couldn't be given back and one on its way, and one on its way with its square faint, all with no machine picked. Last, each picked: one that runs, a rented one that runs, which has Give back when done, a rented one that is lost, a rented one that is idle, which has Give back, and that one when it couldn't be given back, also with a reason too long for the pane, and when it is on its way. */
 const NOW = 1_000_000_000;
 const row = (name, state, more = {}) => ({ name, state, text: state, more: null, since: NOW - 360_000, ...more });
 const EACH = [
@@ -248,7 +249,7 @@ const SAMPLES = [
   [{ dispatcher: true }, [row("this Mac", "idle"), ...rented], "all", 290, { whys: { "you@rent-9": REFUSED, "you@rent-11": null } }],
   [{ dispatcher: true }, [row("this Mac", "idle"), rented[1]], "all", 190, { whys: { "you@rent-9": null }, faint: true }],
   ...[mine, rented[0], rented[2], rented[1]].map((one) => [{ dispatcher: true }, [one], "all", 220, { name: one.name }]),
-  ...[REFUSED, null].map((why) => [{ dispatcher: true }, [rented[1]], "all", 280, { name: "you@rent-9", whys: { "you@rent-9": why } }]),
+  ...[REFUSED, REFUSED.repeat(5), null].map((why) => [{ dispatcher: true }, [rented[1]], "all", 280, { name: "you@rent-9", whys: { "you@rent-9": why } }]),
 ];
 
 export function samples(t) {

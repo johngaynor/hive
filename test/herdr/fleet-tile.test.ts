@@ -490,6 +490,7 @@ for (const [state, label] of Object.entries(OFFERS)) {
     it.press("name");
     assert.deepEqual(it.buttons(), [state === "idle" ? IDLE_BUTTON : null, [`${label}:foreground`, true, true]]);
     const before = it.paneBack();
+    assert.equal(before.tip, state === "busy" ? "Give it back to AWS once its run has ended. Herdr has to stay open until then" : "Give it back to AWS, as hive rent down does");
     const click = it.run(before);
     assert.equal(click.notified, 1);
     it.run(before); // The second of a double click.
@@ -613,9 +614,11 @@ test("the square before Giving back… blinks while a machine is on its way back
 });
 
 const REFUSED = "You are not authorized.\nrent-1 wasn't given back. It gets test runs again.";
+const LONG = `You are not authorized. Encoded authorization failure message: ${"4GIOHlTkIaWHQD0Q".repeat(60)}\nrent-1 wasn't given back. It gets test runs again.`;
 /** Each row is how give-back.ts ended, and all that the tile then says of it. */
 const FAILED: [what: string, ended: () => object, why: string][] = [
   ["refuses", () => ({ code: 1, stdout: "", stderr: `${REFUSED}\n` }), REFUSED],
+  ["refuses at length, as with AWS's encoded message", () => ({ code: 1, stdout: "", stderr: LONG }), LONG],
   ["can't be started", () => Promise.reject(new Error("No such program: node")), "Couldn't give it back: No such program: node"],
   ["is ended for taking too long", () => Promise.reject(new Error("timed out")), "Couldn't give it back: timed out"],
   ["ends without a word, as when it is killed", () => ({ code: 137, stdout: "", stderr: "" }), "Couldn't give it back: node ended with 137"],
@@ -636,6 +639,14 @@ for (const [what, ended, why] of FAILED) {
       await it.readAgain(it.saying(state));
       assert.deepEqual([it.buttons(), it.failure()?.at(-1), it.paneFailure()], [[row, pane], why, [shown, false]], state);
     }
+    // However long the reason is, all of it can be scrolled to, and the button stays in place under it.
+    const { ids } = it.draw();
+    const parts = ids.get("fleet-picked").kids;
+    const body = ids.get("fleet-picked-body");
+    assert.deepEqual([body.scrollsY, body.grows, body.leastHigh], [true, true, 0], "the body takes the room that is left, and scrolls");
+    assert.ok(drawn(body).ids.has("fleet-picked-failed"));
+    const foot = parts.at(-1);
+    assert.deepEqual([parts.indexOf(body), drawn(foot).ids.has("fleet-picked-back"), foot.fixed], [parts.length - 2, true, true], "the button is under the body, not in it");
     it.run(it.paneBack());
     assert.deepEqual([it.given().length, it.buttons(), it.failure(), it.paneFailure()], [2, [AT_WORK, AT_WORK], null, null], "the next click takes it away");
   });
