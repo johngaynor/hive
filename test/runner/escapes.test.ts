@@ -1,6 +1,7 @@
 // Starts hive: test
 // What tests print through the dispatcher comes out of hive test with its colours,
-// and with no other control sequence, since a terminal would act on it.
+// and with no other sequence that starts with an escape character, since a
+// terminal would act on it.
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -93,7 +94,7 @@ const RUNS: [what: string, forAgent: boolean][] = [
 ];
 
 for (const [what, forAgent] of RUNS) {
-  test(`hive test shows what tests print through the dispatcher with its colours and text, and no other control sequence, ${what}`, async (t) => {
+  test(`hive test shows what tests print through the dispatcher with its colours and text, and no other escape sequence, ${what}`, async (t) => {
     setEnv(t, "HIVE_FOR_AGENT", forAgent ? "yes" : undefined);
     const lines = (stream: Stream) => KINDS.flatMap(([, prints]) => chunked(prints).flatMap((chunks) => [...chunks, BETWEEN].map((chunk) => printed(stream, chunk))));
     const { said, ended } = await hiveTestWith(t, (to) => {

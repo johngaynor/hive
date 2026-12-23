@@ -992,7 +992,7 @@ function inLine(ahead: number): string {
   return `waiting to run the tests, ${ahead === 0 ? "next" : nth(ahead + 1)} in line`;
 }
 
-/** Shows what tests print elsewhere, as it comes, or puts it in the file of `to`, and takes out the marks, and then each control sequence but colours. */
+/** Shows what tests print elsewhere, as it comes, or puts it in the file of `to`, and takes out the marks, and then each sequence that starts with an escape character, but for colours. */
 function show(output: Readable, marks: Marks, to: Output): void {
   const print = (text: string) => {
     if (to.file === undefined) return process.stdout.write(text, "latin1");

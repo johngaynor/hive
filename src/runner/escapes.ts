@@ -1,7 +1,9 @@
-// Takes the control sequences out of what tests print through the dispatcher, but
-// for colours, since a terminal acts on them: some hide what was printed before,
-// and one sets the clipboard. plain in src/plain.ts, which shows each control
-// character as a sign, would lose the colours too.
+// Takes the control sequences that start with an escape character out of what
+// tests print through the dispatcher, but for colours, since a terminal acts on
+// them: some hide what was printed before, and one sets the clipboard. Those that
+// start with a control character of their own, such as U+009B, still come through.
+// plain in src/plain.ts, which shows each control character as a sign, would lose
+// the colours too.
 
 /** How many bytes of a sequence are read, at most, before it counts as one that never ends. docs/tests.md names it too. */
 const LONGEST = 4096;
@@ -16,7 +18,7 @@ const COLOUR = /^\x1b\[[\d;:]*m$/;
 
 /** Reads one stream of what one start of the tests prints, a chunk at a time. Each character of the text is a byte, as in latin1. */
 export interface EscapeReader {
-  /** The text with no control sequence in it but colours. One that has come only in part is kept for the next text. */
+  /** The text with no sequence in it that starts with an escape character, but for colours. One that has come only in part is kept for the next text. */
   read: (text: string) => string;
   /** What is to show of a sequence that is still kept, when nothing more comes. */
   rest: () => string;
