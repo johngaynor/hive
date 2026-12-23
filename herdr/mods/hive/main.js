@@ -46,7 +46,9 @@
 // draws and reads for, and `services-tile` is the tile Services, which
 // services-tile.js draws. Those, Chat and the issues are its view Overview. The
 // switch in its head row, which views.js draws as the rest of that row, shows the
-// view Compute in their place, with the parts `fleet`, `autoscaler` and
+// view Cards in their place, with the parts `pipeline`, `card-timeline` and `flow`,
+// which pipeline-tile.js, card-timeline-tile.js and flow-tile.js draw,
+// or the view Compute, with the parts `fleet`, `autoscaler` and
 // `scaling-trends`, which fleet-tile.js, autoscaler-tile.js and scaling-tile.js draw,
 // each of which also reads for its own while Compute shows,
 // or the view Settings, with the part `settings-space`, which settings-space-tile.js draws with what space.js has of the space you are in,
@@ -63,16 +65,19 @@ import { AutoscalerTile } from "./autoscaler-tile.js";
 import { BalanceTile } from "./balance.js";
 import { BarSection, applyBar } from "./bar.js";
 import { beeIn } from "./bee.js";
+import { CardTimelineTile } from "./card-timeline-tile.js";
 import { ChatHead, NoChat } from "./chat.js";
 import { Dashboard } from "./dashboard.js";
 import { FactoriesView } from "./factories.js";
 import { FleetTile } from "./fleet-tile.js";
+import { FlowTile } from "./flow-tile.js";
 import { RENTED_MS, RentedReads, tellRentedTotals } from "./head-rented.js";
 import { IssuesSection } from "./issues-section.js";
 import { LimitsSection } from "./limits.js";
 import { MacTile } from "./mac-tile.js";
 import { MachinesView } from "./machines.js";
 import { NeedsSection } from "./needs.js";
+import { PipelineTile } from "./pipeline-tile.js";
 import { PixelHive, togglePixel } from "./pixel.js";
 import { RentedView } from "./rented.js";
 import { RoutinesView } from "./routineview.js";
@@ -127,6 +132,9 @@ const SECTIONS = {
   balance: (cx) => new BalanceTile(cx),
   mac: (cx) => new MacTile(cx),
   "services-tile": () => new ServicesTile(),
+  pipeline: () => new PipelineTile(),
+  "card-timeline": () => new CardTimelineTile(),
+  flow: () => new FlowTile(),
   fleet: (cx) => new FleetTile(cx),
   autoscaler: (cx) => new AutoscalerTile(cx),
   "scaling-trends": (cx) => new ScalingTile(cx),
