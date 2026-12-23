@@ -5,12 +5,13 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { expanded } from "../../src/factory/expand.ts";
-import { FactoryError, readRoutine } from "../../src/factory/factory.ts";
+import { FactoryError } from "../../src/factory/factory.ts";
 import { fetchImport, readImports } from "../../src/factory/imports.ts";
 import type { Import } from "../../src/factory/imports.ts";
-import { copyOfFactory, setEnv, waitLess } from "../fake-claude.ts";
+import { readOwnRoutine } from "../../src/routine/routine.ts";
+import { copyOfFactory, setEnv, swap, waitLess } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
-import { sharedRepo, tempFolder, withImports } from "./imports-shared.ts";
+import { sharedRepo, sharedRoutine, tempFolder, withImports, writeWorker } from "./imports-shared.ts";
 
 const SHA = "131a6e04ef01c287967a0470a55a9cf48b05b907";
 const RIGHT = `source: acme/parts@${SHA}\n`;
@@ -100,16 +101,18 @@ test("each way to write a source gives its import, in the order of the aliases",
   });
 });
 
-const NOT_USED = "imports/base.yaml: a routine can't use what it imports yet";
+/** Reads a routine as Herdr's Routines tab does, with no fetch. */
+const readUnfetched = (folder: string) => readOwnRoutine(folder, { fetch: false });
+const NOT_FETCHED = `imports/base.yaml: ${SHA} of acme/parts isn't fetched yet`;
 const NO_COMMIT = `imports/base.yaml: its source names no commit, ${ONLY_A_COMMIT}`;
 
 /** Each row is a reader, what it reads a copy of, that copy's import file and what else is wrong with its spec, and the problems. */
 const REFUSED: [what: string, read: (folder: string) => unknown, from: "factory" | "routine", text: string, spec: string, problems: string[]][] = [
   ["a factory with a wrong import", expanded, "factory", "source: acme/parts", "", [NO_COMMIT]],
   ["a factory with a wrong import and hooks", expanded, "factory", "source: acme/parts", "hooks: []\n", ["factory.yaml: it has hooks, which hive can't run yet", NO_COMMIT]],
-  ["a routine with a right import", readRoutine, "routine", RIGHT, "", [NOT_USED]],
-  ["a routine with a wrong import", readRoutine, "routine", "source: acme/parts", "", [NO_COMMIT]],
-  ["a routine with an import and a key that the spec doesn't have", readRoutine, "routine", RIGHT, "more: true\n", ["factory.yaml: must NOT have additional properties: more", NOT_USED]],
+  ["a routine with an import that isn't fetched, read without a fetch,", readUnfetched, "routine", RIGHT, "", [NOT_FETCHED]],
+  ["a routine with a wrong import", readUnfetched, "routine", "source: acme/parts", "", [NO_COMMIT]],
+  ["a routine with such an import and a key that the spec doesn't have", readUnfetched, "routine", RIGHT, "more: true\n", ["factory.yaml: must NOT have additional properties: more", NOT_FETCHED]],
 ];
 
 for (const [what, read, from, text, spec, problems] of REFUSED) {
@@ -126,6 +129,32 @@ for (const [what, read, from, text, spec, problems] of REFUSED) {
     assert.throws(() => read(folder), (error) => {
       assert.ok(error instanceof FactoryError, String(error));
       assert.deepEqual(error.problems, problems);
+      return true;
+    });
+  });
+}
+
+/** Has the step of the routine in `folder` end as in `rest`. */
+const ending = (rest: string) => (folder: string) => swap(folder, "factory.yaml", "to: end", rest);
+
+/** Each row is what is wrong with a routine that extends an import, what makes it so in the import or in the routine's own folder, and the problem. */
+const FROM_IMPORT: [what: string, change: { shared?: (routine: string) => void; own?: (folder: string) => void }, problem: string][] = [
+  ["two steps from its import", { shared: ending("to: tell\n    tell: { worker: finder, prompt: Tell., to: end }") }, "factory.yaml: it has 2 steps, and hive runs only one in a routine"],
+  ["a gate from its import", { shared: ending("to: end\n      gates: { ok: { prompt: OK?, outputs: A yes. } }") }, "factory.yaml find: it has a gate, and no one is asked anything in a routine"],
+  ["x-web from its import", { shared: ending("to: end\n      x-web: true") }, "factory.yaml find: it has x-web, and a routine's agent can't use the web"],
+  ["x-may from its import", { shared: ending("to: end\n      x-may: read") }, "factory.yaml find: it has x-may, and what a routine's agent may do is fixed"],
+  ["a blueprint that its import doesn't select", { own: (folder) => swap(folder, "factory.yaml", "base/dead-code", "base/other") }, "factory.yaml blueprint: it extends base/other, and imports/base.yaml doesn't select the blueprint other"],
+  ["a worker that extends one that its import doesn't select", { own: (folder) => writeWorker(folder, "mine", "extends: base/other", "") }, "workers/mine: it extends base/other, and imports/base.yaml doesn't select the worker other"],
+  ["an x-pulls of its own that hive can't take", { own: (folder) => swap(folder, "factory.yaml", "repositories: []", "repositories: []\nx-pulls: 0") }, "factory.yaml: its x-pulls must be a whole number from 1 to 1000"],
+];
+
+for (const [what, { shared, own }, problem] of FROM_IMPORT) {
+  test(`a routine that extends an import, with ${what}, is refused under its own folder`, (t) => {
+    const { folder } = sharedRoutine(t, shared);
+    own?.(folder);
+    assert.throws(() => readOwnRoutine(folder), (error) => {
+      assert.ok(error instanceof FactoryError, String(error));
+      assert.equal(error.message, `${folder} can't be used:\n- ${problem}`);
       return true;
     });
   });

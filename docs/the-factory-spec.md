@@ -26,7 +26,7 @@ hive reads no older version beside it. A factory of 0.1 needs only that first li
 
 ## What hive refuses of 0.2.0
 
-The spec 0.2.0 has hooks, a `networkPolicy`, shared settings, blueprints and workers that a factory takes in with `extends`, and `harness.auth`, which says where a harness gets its credentials. Of these, hive carries out only a factory's blueprint and workers that [extend what it imports](#what-a-factory-can-extend). A hook that went unread could be one that was meant to refuse something, and an `auth` that went unread would have you think that a run is paid for as the factory says. So hive doesn't pass over the rest: each is a problem of the factory, listed with all its other problems, and the factory, or routine, can't be used.
+The spec 0.2.0 has hooks, a `networkPolicy`, shared settings, blueprints and workers that a factory takes in with `extends`, and `harness.auth`, which says where a harness gets its credentials. Of these, hive carries out only a blueprint and workers, of a factory or of [a routine](routines.md#a-routine-that-extends-an-import), that [extend what it imports](#what-a-factory-can-extend). A hook that went unread could be one that was meant to refuse something, and an `auth` that went unread would have you think that a run is paid for as the factory says. So hive doesn't pass over the rest: each is a problem of the factory, listed with all its other problems, and the factory, or routine, can't be used.
 
 hive refuses a `runner` in the same way. The spec's runners are cloud sandboxes of its own, which hive doesn't have, so an agent that was meant to run in one would run on your own computer. `runner: null` names none, and passes.
 
@@ -71,8 +71,6 @@ Until then, a rule for an agent goes in one of these, and no real need has turne
 **A factory can't say who pays for a run.** Which account or API key hive's agents are billed to is yours to set, as [the README](../README.md#hive) says, and a factory's author may not pick it for you. So hive refuses `harness.auth` with `source: environment` and with `source: secret` alike. `auth: null` sets nothing, so it passes.
 
 **A `networkPolicy` is refused since it would say what isn't so.** In the spec, a factory with no policy may reach the network, while in hive [a command in the sandbox](what-an-agent-can-do.md) reaches no host, but for `localhost` at a step whose services are up. So `deniedHosts` alone would ask hive to open the network to those commands. And `{}`, which in the spec denies all egress but the platform's, would be false in hive, since not all that an agent does is in that sandbox. The tests that `hive test` runs can reach any host, the `git` and `gh` commands that need your sign-in reach GitHub, and the web tools of a step with [`x-web: true`](step-keys.md#letting-a-step-use-the-web) reach the web. Taking the key out changes none of this. `networkPolicy: null` sets nothing, so it passes.
-
-**A routine can't extend anything yet.** Its problems are `factory.yaml blueprint: it extends a shared blueprint, which a routine can't do yet`, `workers/<name>: it extends a shared worker, which hive can't read yet`, and `imports/base.yaml: a routine can't use what it imports yet` for each import file with nothing else wrong.
 
 **Of a `harness`, hive reads `type`, `model` and `reasoningLevel`,** in `workerDefaults` and in a worker. The `type` can only be `claude-code`, and the `reasoningLevel` is [the worker's effort](step-keys.md#setting-a-workers-effort). A level that hive can't give is a problem of the factory: `workers/<name>: its reasoningLevel is "ultra", and hive can only give low, medium, high, xhigh or max`, or the same after `factory.yaml workerDefaults`.
 
@@ -217,6 +215,7 @@ Here `factories/strict` of `acme/parts` has an `imports/more.yaml` of its own. T
 - **When GitHub gives no answer or can't be reached,** hive tries up to 3 times in all: 15 seconds each for the first two and 60 for the last, with a pause of 2 seconds between them. The problem then ends with `it gave no answer in 60 seconds, the last of 3 tries`, or with what git printed and `, the last of 3 tries`. A refusal isn't tried again.
 - **Such a stall adds up.** Each import that isn't fetched yet can take about a minute and a half, one after the other, each time that hive expands the factory. So two of them can hold a pass of the watch for about three minutes. The imports of an import count too, and hive knows of them only once that one is fetched. So with GitHub down, a chain stops at its first commit that isn't fetched yet, after about a minute and a half. When each is answered only on its last try, a chain of three holds a pass for about four and a half minutes. What was fetched is kept, so the next pass asks only for the rest. `hive factories` and Herdr's Factories and All spaces tabs expand every space's own factories and [hive's two](#changing-hives-own-factories), again for each space, and the one that a space uses twice. For cards under way, a pass tries each factory that it can't expand only once, however many cards go through it.
 - **To show a card under way, or the tests that it runs, Herdr never fetches what the card's factory imports,** since it reads them again and again. While such an import isn't fetched, the card is stuck there, and its text is the first problem of its factory, such as `<folder> can't be used: <file>: <sha> of <owner>/<repo> isn't fetched yet`. That stays so until something else has fetched it, such as a pass of the watch or `hive resume`. What the tabs expand, as said above, does fetch.
+- **Nor does Herdr's Routines tab fetch what a routine imports.** It leaves out a routine whose import isn't fetched yet, until `hive do`, `hive expand` or `hive imports` has fetched it.
 - **When hive can't make, read or write its folders there,** such as with a file in the place of one, the problem is `<file>: hive can't keep <owner>/<repo> in ~/.hive/sources: `, and then why.
 - **With a problem, it says `<folder>'s imports can't be used:`,** lists each one, and exits with 1. A problem of an inner import file comes after the chain that leads to it, in the words that `hive expand` has for it. The command fetches none of the imports of a factory while any of that factory's own import files has a problem, but goes on with the other factories.
 - **With no import files,** it says `<folder> imports nothing.`
@@ -227,7 +226,7 @@ Here `factories/strict` of `acme/parts` has an `imports/more.yaml` of its own. T
 
 ### What a factory can extend
 
-A factory can take its whole blueprint from an import, and workers. Its `factory.yaml` then has no steps of its own:
+A factory can take its whole blueprint from an import, and workers. So can [a routine](routines.md#a-routine-that-extends-an-import), by the same rules and with the same problems. Its `factory.yaml` then has no steps of its own:
 
 ```yaml
 schemaVersion: "0.2.0"
@@ -359,7 +358,7 @@ Send back any change that has no test.
 
 #### The expanded factory
 
-**hive expands such a factory into a plain one,** with no `extends`, no `staffing`, no `workers` in its blueprint, no `gateOverrides`, no `params` and no `imports/`, and a card goes through that. It does so for `hive run`, the watch, `hive show`, `hive factories`, `hive space new` and `hive space factory`. A factory that imports and extends nothing is read from its own folder, as ever.
+**hive expands such a factory into a plain one,** with no `extends`, no `staffing`, no `workers` in its blueprint, no `gateOverrides`, no `params` and no `imports/`, and a card goes through that. It does so for `hive run`, the watch, `hive show`, `hive factories`, `hive space new` and `hive space factory`, and for a routine, `hive do`. A factory that imports and extends nothing is read from its own folder, as ever.
 
 - **Each expanded factory has a folder of its own,** `~/.hive/expanded/<hash>/`, where the hash is the SHA-256 of its files. hive writes it into a folder beside that one, which gets its name only once all the files are there and hive has read them as a factory with no problem. The same files always give the same folder, and hive never changes one.
 - **What is expanded once isn't expanded again.** A `.json` file beside the folders keeps which one a factory's own files gave, so hive needs neither the network nor the fetched copy again until one of those files changes. An inner factory that imports or extends something has a folder and such a file of its own, so two factories that extend it have it expanded only once. A newer hive that refuses more, or makes something else of the same files, expands it again.
@@ -386,6 +385,8 @@ name: Strict
 ```
 
 Of a factory with nothing to expand, it says `<folder> extends nothing, so a card goes through it as it is.` For one that can't be used, it says `<folder> can't be used:`, lists each problem, and exits with 1.
+
+For a routine's folder, it prints the same. It can't tell a routine from a factory, so it doesn't check [the rules that only a routine has](routines.md#a-routine-that-extends-an-import), such as that it has one step. `hive do` checks those.
 
 These are problems of the factory, beside those of its import files above. `<repo>` is the repo and its commit, as in `johngaynor/hive-factories at <sha>`, and `<path>` the import's `path`, or `the root` when it has none:
 

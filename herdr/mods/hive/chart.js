@@ -29,7 +29,7 @@ const LETTER = 6;
  * @param {{ on: string | null, ended: string, seconds: number }[]} ran
  * @param {{ on: string | null, name: string, color: string }[]} machines
  * @param {{ since: string | null, now: number, hours: number, bars: number, width: number, byDay?: boolean }} about
- * @returns {{ bars: { parts: { on: string | null, color: string, percent: number }[], tip: string | null }[], scale: number[], labels: { ago: string, at: string }[], note: { text: string, share: number } | null }}
+ * @returns {{ bars: { parts: { color: string, percent: number }[], tip: string | null }[], scale: number[], labels: { ago: string, at: string }[], note: { text: string, share: number } | null }}
  */
 export function chartOf(ran, machines, { since, now, hours, bars, width, byDay = false }) {
   const start = now - hours * HOUR;
@@ -45,13 +45,13 @@ export function chartOf(ran, machines, { since, now, hours, bars, width, byDay =
     }
   }
   const slots = times.map((its, i) => {
-    const parts = machines.map(({ on, name, color }) => ({ on, name, color, time: its.get(on) ?? 0 })).filter(({ time }) => time >= 500); // Less would say 0s.
+    const parts = machines.map(({ on, name, color }) => ({ name, color, time: its.get(on) ?? 0 })).filter(({ time }) => time >= 500); // Less would say 0s.
     return { from: start + i * size, to: start + (i + 1) * size, parts, total: parts.reduce((sum, { time }) => sum + time, 0) };
   });
   const step = stepFor(Math.max(...slots.map(({ total }) => total)) / MINUTE);
   return {
     bars: slots.map(({ from, to, parts, total }, i) => ({
-      parts: parts.map(({ on, color, time }) => ({ on, color, percent: (100 * time) / (STEPS * step * MINUTE) })),
+      parts: parts.map(({ color, time }) => ({ color, percent: (100 * time) / (STEPS * step * MINUTE) })),
       tip: parts.length === 0 ? null : [`${byDay ? `${weekdayOf(from)} ` : ""}${timeOf(from)} to ${i === bars - 1 ? "now" : timeOf(to)}`, lasted(total), ...parts.map(({ name, time }) => `${name} ${lasted(time)}`)].join(" · "),
     })),
     scale: Array.from({ length: STEPS + 1 }, (_, i) => i * step),
