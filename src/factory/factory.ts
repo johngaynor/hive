@@ -201,12 +201,12 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
       }
       if (isOuter(stage)) {
         problems.push(...unknownKeys(stage, `${where}: it`, "On a step with steps inside it, hive reads no key of its own"));
-        // checkOuter has its own words for these, and for a routine readWork refuses the whole step.
+        // What misplacedKeys leaves out here, and on the edges below, checkOuter has its own words for. It isn't called for a routine, where readWork refuses the whole step, so there those keys may go unnamed.
         problems.push(...misplacedKeys(stage, `${where}: it`, [...LEAF_KEYS, PUSH]));
         problems.push(...misplacedKeys(stage.start, `${where} start: it`));
         for (const edge of typeof stage.start.to === "string" ? [] : stage.start.to) {
           problems.push(...unknownKeys(edge, `${where} start: its edge to ${edge.stage}`, "On an edge of a start inside a step, hive reads no key of its own"));
-          problems.push(...misplacedKeys(edge, `${where} start: its edge to ${edge.stage}`, [LABEL])); // checkOuter has its own words for this one.
+          problems.push(...misplacedKeys(edge, `${where} start: its edge to ${edge.stage}`, [LABEL]));
         }
         if (!ofRoutine) checkOuter(name, stage, scope);
         readScope({ ...stage, name, around: scope });
@@ -716,7 +716,7 @@ export const LABEL = "x-label";
 /** A key that a stage once had for whether its agent may push. */
 const PUSH = "x-push";
 
-/** hive's own keys in each of the four places where it reads some, in the order that a refusal names them: on a step, also those that a routine's step can't have, on an edge of the start, on a gate, and at the top. misplacedKeys refuses a key of one of them in another, and any in the places where hive reads none. readFactory isn't told on every read whether it has a routine, such as when it reads an import, so its refusal is the same for both and says which keys are for only one of the two. */
+/** hive's own keys in each of the four places where it reads some, in the order that a refusal names them: on a step, also those that a routine's step can't have, on an edge of the start, on a gate, and at the top. misplacedKeys refuses a key of one of them in another, and any in the places that notYet has it check, and on a step with steps inside it, the start inside that and the edges of that start, but for those that checkOuter refuses. readFactory isn't told on every read whether it has a routine, such as when it reads an import, so its refusal is the same for both and says which keys are for only one of the two. */
 const STEP_KEYS = ["x-model", "x-subagents", "x-card"];
 const CARD_STEP_KEYS = ["x-web", "x-may", ...CARD_KEYS];
 const START_KEYS = [LABEL];
