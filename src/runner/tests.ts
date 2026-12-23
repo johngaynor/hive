@@ -32,7 +32,7 @@ import type { Tested } from "../card/log.ts";
 import { markReader } from "./marks.ts";
 import type { Counts, Marks } from "./marks.ts";
 import { nth, plain, quoted } from "../plain.ts";
-import { AREAS, NOT_RUN, SHARDS, ask as askDispatcher, dispatcherHere, linesFrom, ownName, ownNameOrOwn } from "./reach.ts";
+import { AREA, AREAS, NOT_RUN, PINNED, SHARDS, ask as askDispatcher, dispatcherHere, linesFrom, ownName, ownNameOrOwn } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
 import { position } from "../card/position.ts";
 import { RUNS_FOLDER, howEnded, keepRun, outputOf, whenFree } from "./runs.ts";
@@ -42,7 +42,7 @@ import { routineIn } from "../routine/routine-note.ts";
 import type { RoutineNote } from "../routine/routine-note.ts";
 import { isLocked, readRun } from "../card/run-file.ts";
 import { servicesEnv } from "../services/services.ts";
-import { readTestShards } from "../repo/commands.ts";
+import { readTestOn, readTestShards } from "../repo/commands.ts";
 import { standsHere } from "./stands.ts";
 import type { Stands } from "./stands.ts";
 import { countTests, lockTests, noteTester, noteTests, readReport, reportTests, testsReport } from "./tests-report.ts";
@@ -85,7 +85,8 @@ exit $code`;
  * computer, they go through that, and as shards, as testInShards says, when the
  * repo's hive.yaml on origin's default branch has test-shards, the run is of
  * all of them and the dispatcher's machines are free for them, as shardsNow
- * says. Otherwise they run here at once, on a Mac in
+ * says. A run of only one area goes only to the machine that test-on there pins
+ * that area to, if any. Otherwise they run here at once, on a Mac in
  * hive's sandbox, as on a worker, and in the checkout of hive that runs this
  * not at all. At a step whose services are up, they always run here, outside
  * the dispatcher's queue, with where the services are in their environment, since
@@ -140,7 +141,8 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
         sayNone(); // It has just ended.
         return counted(checkout, await testNoted(checkout, {}), { card });
       }
-      const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, queue, { areas, first });
+      const pinned = dispatcher !== null && areas.length === 1 ? machineOf(checkout, areas[0]!) : null;
+      const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, queue, { areas, first, pinned });
       if (dispatcher !== null && through === null) sayNone(); // It has just ended.
       const keep = services === null ? undefined : () => keepResults(checkout, step!);
       return counted(checkout, through ?? (await testNoted(checkout, { areas, env: services?.env ?? {}, keep })), { card, areas: some });
@@ -164,6 +166,18 @@ function shardsOf(checkout: string): number | null {
   }
 }
 
+/** The machine that the repo's hive.yaml on origin's default branch pins the area to, as it names it, which it says, or null for none. When that can't be read, the area isn't pinned, and it says why. */
+function machineOf(checkout: string, area: string): string | null {
+  try {
+    const machine = readTestOn(checkout, area);
+    if (machine !== null) console.error(plain(`${area} runs on ${machine}, where the repo's hive.yaml pins it.`));
+    return machine;
+  } catch (error) {
+    console.error(plain(`The tests run with no area pinned, since hive can't tell which are: ${saidBy(error)}`));
+    return null;
+  }
+}
+
 /** Into how many shards a run goes, and why that many, as hive test says it. */
 interface Split {
   n: number;
@@ -178,7 +192,8 @@ interface Split {
  * idle, or when the dispatcher can't say. Otherwise it goes as one shard for each
  * idle machine, and no more than `testShards`, or than SHARDS_AT_MAX when that is
  * higher and the dispatcher rents at the level max. A machine that the dispatcher
- * keeps as a spare doesn't count as idle. When the dispatcher has just ended, it
+ * keeps as a spare doesn't count as idle, and a run that waits for the one machine
+ * that it is pinned to doesn't count as one that waits. When the dispatcher has just ended, it
  * goes as one, and says nothing, since handing it in says that none runs.
  */
 async function shardsNow(testShards: number): Promise<Split | null> {
@@ -190,8 +205,9 @@ async function shardsNow(testShards: number): Promise<Split | null> {
     return null;
   }
   if (stands === null) return null;
-  if (stands.waiting > 0) {
-    console.error(`The tests run as one, since ${stands.waiting === 1 ? "1 run waits" : `${stands.waiting} runs wait`} for a machine.`);
+  const waiting = stands.waiting - (stands.pinned ?? 0);
+  if (waiting > 0) {
+    console.error(`The tests run as one, since ${waiting === 1 ? "1 run waits" : `${waiting} runs wait`} for a machine.`);
     return null;
   }
   const free = stands.machines.filter(({ state }) => state === "idle").length - (stands.renting?.spare ?? 0);
@@ -357,9 +373,6 @@ function packed(folder: string): Buffer {
   }
 }
 
-/** What the name of an area can be. It reaches a shell through the repo's justfile, so it has nothing in it that means something there, and can't be taken for an option. */
-export const AREA = /^[\w./][\w./-]*$/;
-
 /** Why the tests of `checkout` can't be run by area, or null when they can. just is asked last, so that it runs only when nothing else is in the way. */
 function whyNoAreas(checkout: string, areas: string[], routine: RoutineNote | null): string | null {
   const odd = areas.find((area) => !AREA.test(area));
@@ -457,14 +470,15 @@ function counted(checkout: string, tested: Tested, of: Pick<Use, "card" | "areas
  * and other runs of the same checkout may go on meanwhile. So this one then notes
  * what it does and how far it is only while it is the one on this computer, for
  * the Herdr panel. A dispatcher of an older hive would run all the tests in place
- * of `areas`, so this cancels the run then, and throws why.
+ * of `areas`, or give a run that is `pinned` to any machine, so this cancels the
+ * run then, and throws why.
  */
 async function testThrough(dispatcher: Dispatcher, folder: string, queue: string, own: Own): Promise<Tested | null> {
   return printing(folder, own.out, (output) => handIn(dispatcher, folder, queue, own, output));
 }
 
 /** Does what testThrough says, with what the tests print going to `output`. */
-async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { out, areas = [], shard, first = false, load, filesRan }: Own, output: Output): Promise<Ran | null> {
+async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { out, areas = [], shard, first = false, pinned = null, load, filesRan }: Own, output: Output): Promise<Ran | null> {
   const since = Date.now();
   if (out === undefined) noteTests(folder, TO_RUN);
   const files = shard?.joint.files ?? packed(folder);
@@ -562,10 +576,16 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
       heard += size;
     }
   };
-  /** Cancels the run when the dispatcher that gave this answer would run all the tests in place of the areas, or of the shard. */
+  /** What this run needs the dispatcher to know, each as what an older one can't do, and the header by which one says that it knows it. */
+  const needs: [cant: string, header: string][] = [
+    ...(pinned !== null ? [["on the machine that an area is pinned to", PINNED] as [string, string]] : []),
+    ...(areas.length > 0 ? [["by area", AREAS] as [string, string]] : []),
+    ...(shard !== undefined ? [["in shards", SHARDS] as [string, string]] : []),
+  ];
+  /** Cancels the run when the dispatcher that gave this answer would run all the tests in place of the areas, or of the shard, or would give a pinned run to any machine. */
   const checkAreas = async (answer: IncomingMessage) => {
-    const [cant, header] = areas.length > 0 ? ["by area", AREAS] : shard !== undefined ? ["in shards", SHARDS] : [null, ""];
-    if (cant === null || answer.headers[header] !== undefined) return;
+    const [cant] = needs.find(([, header]) => answer.headers[header] === undefined) ?? [];
+    if (cant === undefined) return;
     answer.on("error", () => {}).destroy();
     if (run !== undefined) await cancelRun(run);
     throw new HiveError(`The dispatcher runs an older hive, which can't run the tests ${cant}. Start the dispatcher again, then run the tests again.`);
@@ -574,7 +594,7 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
   try {
     let answer: IncomingMessage;
     try {
-      const request = askDispatcher(dispatcher, "POST", "/runs", { queue, checkout: folder, ...(areas.length > 0 ? { areas: areas.join(" ") } : {}), ...(shard === undefined ? {} : { shard: shard.name }), ...(first ? { first: "yes" } : {}) }, signal);
+      const request = askDispatcher(dispatcher, "POST", "/runs", { queue, checkout: folder, ...(areas.length > 0 ? { areas: areas.join(" ") } : {}), ...(shard === undefined ? {} : { shard: shard.name }), ...(first ? { first: "yes" } : {}), ...(pinned === null ? {} : { pinned }) }, signal);
       request.end(files);
       [answer] = (await once(request, "response")) as [IncomingMessage];
     } catch {
@@ -685,6 +705,8 @@ interface Own {
   shard?: { name: string; joint: Joint } | undefined;
   /** For a run through the dispatcher: whether it goes out before every run that waits and isn't so marked, as at a step with `x-tests: first`. */
   first?: boolean;
+  /** For a run through the dispatcher: the only machine that it is to go to, as the repo's hive.yaml names it, or null for any. */
+  pinned?: string | null;
   /** More variables for the tests, when they run here, such as where the card's services are. */
   env?: Record<string, string>;
   /** For once the tests have ended by themselves, here: keeps what they left, and gives back what to say of it, which is printed before the tests that failed. */

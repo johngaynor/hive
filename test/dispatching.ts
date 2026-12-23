@@ -81,6 +81,20 @@ export function repoWithFile(t: TestContext, shards?: number): { checkout: strin
   return { checkout };
 }
 
+/** A test area, and what hive test says of it when the repo's hive.yaml pins it to that machine. */
+export const PINNED_AREA = "herdr/mod-check";
+export const pinsTo = (machine: string) => `${PINNED_AREA} runs on ${machine}, where the repo's hive.yaml pins it.\n`;
+
+/** A clone whose hive.yaml on origin pins PINNED_AREA to that machine, with a file that has `name`, which isn't committed. */
+export function pinnedRepo(t: TestContext, machine: string, name = "pinned"): { checkout: string } {
+  const { checkout, commitToOrigin } = clonedRepo(t);
+  commitToOrigin("justfile");
+  commitToOrigin("hive.yaml", `test-on:\n  ${PINNED_AREA}: ${machine}\n`);
+  git(checkout, "pull", "--quiet");
+  writeFileSync(path.join(checkout, "name"), name);
+  return { checkout };
+}
+
 /** What tests do that say which shard they are, by TEST_SHARD, in the file shards in the home folder, or none when they are no shard. */
 export const SAYS_SHARD = 'echo "${TEST_SHARD-none}" >> "$HOME/shards"';
 

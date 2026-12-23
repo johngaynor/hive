@@ -16,7 +16,8 @@ import { saidBy } from "../error.ts";
 import { git } from "../git/git.ts";
 import { hasOrigin, latestOf } from "../git/origin.ts";
 import { routineIn } from "../routine/routine-note.ts";
-import { AREA, takesAreas } from "./tests.ts";
+import { AREA } from "./reach.ts";
+import { takesAreas } from "./tests.ts";
 
 /** The file that lists what needs all the tests, the modules of each hive command and the helpers that start the CLI, by its path from the repo's root. */
 const CHANGED_FILE = "test/changed.yaml";
