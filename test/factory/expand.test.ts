@@ -1016,6 +1016,35 @@ test("a routine with a skill can't be used, whether it imports something or not,
   }
 });
 
+/** Each row is a key on the step of a routine that imports nothing, which does nothing in a routine, and what is told of it beside a problem with the routine's skills. */
+const BESIDE_SKILLS: [key: string, told: string[]][] = [
+  ["x-tests: false", ["factory.yaml find: its x-tests can only be first, not false"]],
+  ["x-services: none", []],
+];
+for (const [key, told] of BESIDE_SKILLS) {
+  test(`a routine with ${key} on its step isn't told that the key does nothing while it has a skill, or a skills that can't be read`, (t) => {
+    const own = path.join(tempFolder(t), "dead-code");
+    cpSync(DEAD_CODE, own, { recursive: true });
+    swap(own, "factory.yaml", "to: end", `to: end\n      ${key}`);
+    const problems = (): string[] => {
+      try {
+        readOwnRoutine(own);
+      } catch (error) {
+        assert.ok(error instanceof FactoryError, String(error));
+        return error.problems;
+      }
+      return [];
+    };
+    const doesNothing = `factory.yaml find: it has ${key.split(":")[0]}, which does nothing in a routine`;
+    assert.deepEqual(problems(), [doesNothing, ...told], "with no skill");
+    withSkills("skills/tidy")(own);
+    assert.deepEqual(problems(), [...told, ...noSkill("skills/tidy")]);
+    rmSync(path.join(own, "skills"), { recursive: true });
+    writeFileSync(path.join(own, "skills"), "");
+    assert.deepEqual(problems(), [...told, `skills: it can't be read: ENOTDIR: not a directory, scandir '${own}/skills'`]);
+  });
+}
+
 test("an expanded factory with a step's prompt of its import in a SKILL.md is read as it is, as for a sub-issue's card", (t) => {
   const { folder } = strictOf(t, (factory) => { withSkills("skills/tidy")(factory); planIs("skills/tidy/SKILL.md")(factory); });
   const plain = expanded(folder);
