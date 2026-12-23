@@ -10,14 +10,17 @@ import { samples as askSamples } from "./ask-dialog.js";
 import { samples as autoscalerTileSamples } from "./autoscaler-tile.js";
 import { samples as balanceSamples, shortSamples as balanceShortSamples } from "./balance.js";
 import { samples as barSamples } from "./bar.js";
+import { samples as cardTimelineTileSamples } from "./card-timeline-tile.js";
 import { samples as chatSamples } from "./chat.js";
 import { samples as dashboardSamples } from "./dashboard.js";
 import { samples as factoriesSamples } from "./factories.js";
 import { samples as fleetTileSamples } from "./fleet-tile.js";
+import { samples as flowTileSamples } from "./flow-tile.js";
 import { movingSamples as sceneMovingSamples, samples as sceneSamples } from "./hive-scene.js";
 import { samples as limitsSamples } from "./limits.js";
 import { samples as macTileSamples } from "./mac-tile.js";
 import { samples as needsSamples } from "./needs.js";
+import { samples as pipelineTileSamples } from "./pipeline-tile.js";
 import { samples as pixelSamples } from "./pixel.js";
 import { samples as rentedSamples } from "./rented.js";
 import { acrossSamples as routinesAcrossSamples, samples as routinesSamples } from "./routineview.js";
@@ -66,6 +69,9 @@ export const GROUPS = {
   balance: balanceSamples,
   "balance-short": balanceShortSamples,
   "mac-tile": macTileSamples,
+  pipeline: pipelineTileSamples,
+  "card-timeline": cardTimelineTileSamples,
+  flow: flowTileSamples,
   fleet: fleetTileSamples,
   autoscaler: autoscalerTileSamples,
   "scaling-trends": scalingTileSamples,
