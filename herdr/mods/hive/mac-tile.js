@@ -1,10 +1,9 @@
 // The tile This Mac of the layout hive-v3: a head row with what this Mac is and
 // how it stands, over three cells in one row, CPU, Memory and Disk. machine.ts
-// takes the readings, as it does for the Machines tab, and readings.js says what
-// they mean. The verdict goes by those readings alone, as the Machines tab's does, so
-// it also counts the GPU and an update that is ready, which the tile doesn't show.
-// While a dispatcher runs and this Mac can't run its tests, that tab says
-// `unreachable` instead. The tile doesn't, since it doesn't know of that.
+// takes the readings, and readings.js says what they mean. The verdict goes by
+// those readings alone: it counts those past a limit, also the GPU's, and an update
+// that is ready, which the tile doesn't show. It says nothing of test runs, also
+// while a dispatcher runs and this Mac can't run its tests.
 //
 // The tile reads by itself, whether or not the bottom bar is on, and only while
 // hive-v3 is. It keeps the bars of its two charts itself too: one for each read,
@@ -20,12 +19,11 @@
 // purpose in their 24 bars and 2 minutes, so that they move with the figures.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { checking, window } from "herdr";
+import { appHome, checking, exec, window } from "herdr";
 import { isV3 } from "./layout.js";
-import { take } from "./machines.js";
 import { levelOf, readingsOf, verdictOf } from "./readings.js";
 
-/** How often this Mac is read, as the Machines tab does. Each of those rounds has one place in the charts. */
+/** How often this Mac is read. Each of those rounds has one place in the charts. */
 const READ_MS = 5000;
 /** How many bars a chart has room for: 2 minutes of them. */
 const KEPT = 24;
@@ -39,6 +37,17 @@ const DISK_GB = 1e9;
 const MONO = "JetBrains Mono";
 /** How faint the bars are that aren't the newest. */
 const PAST = 0.7;
+
+/** What machine.ts says of this Mac, or `{ problem }` when it couldn't run. An old figure would pass for the one now. */
+async function take() {
+  try {
+    const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/machine.ts`]);
+    if (code !== 0) throw new Error(stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`);
+    return JSON.parse(stdout);
+  } catch (error) {
+    return { problem: error.message };
+  }
+}
 
 export class MacTile {
   /** What machine.ts last said, and null before it has. */
@@ -168,7 +177,7 @@ function tile(t, id, data, bars) {
           .child(line(10, t.muted).child(div().flex_1().min_w(0).truncate().child(`${Math.round((volume.total - volume.free) / DISK_GB)} GB used`))))));
 }
 
-/** What the Mac is, and at the right a light and the verdict on its readings, worded and coloured as the Machines tab does that. The light is green when all is fine. */
+/** What the Mac is, and at the right a light and the verdict on its readings, in the words of readings.js and the colour of its level. The light is green when all is fine. */
 function head(t, id, data) {
   const { level, text } = verdictOf(readingsOf(data), data?.update);
   const ink = level === "ok" ? t.dim : inkOf(t, level);

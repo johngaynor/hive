@@ -500,17 +500,6 @@
                       }
                     },
                     {
-                      "id": "machines",
-                      "type": "block",
-                      "background": "background",
-                      "content": {
-                        "mod": "hive",
-                        "props": {
-                          "part": "machines"
-                        }
-                      }
-                    },
-                    {
                       "id": "factories",
                       "type": "block",
                       "background": "background",

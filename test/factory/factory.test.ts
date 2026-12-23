@@ -221,7 +221,8 @@ const MISDECLARED: [what: string, lines: string, problem: string][] = [
 /** Each row breaks a copy of the test factory one way: the file, what to swap for what, and the problem it gives. */
 const BROKEN: [what: string, file: string, from: string, to: string, problem: string][] = [
   ["a key OFS doesn't have", "factory.yaml", "outputs: The plan, on one page.", "output: The plan.", "factory.yaml blueprint.stages.plan: must NOT have additional properties: output"],
-  ["nothing for its secrets", "factory.yaml", "\nblueprint:\n", "\nsecrets: null\nblueprint:\n", "factory.yaml secrets: must be array"],
+  ["the same key twice", "factory.yaml", "name: Default\n", "name: Default\nname: Default\n", "factory.yaml: Map keys must be unique at line 3, column 1:"],
+  ["nothing for its secrets", "factory.yaml", "\nblueprint:\n","\nsecrets: null\nblueprint:\n", "factory.yaml secrets: must be array"],
   ["an agent that isn't there", "factory.yaml", "worker: reviewer", "worker: critic", "factory.yaml review: there is no agent critic in workers/"],
   ["a step that isn't there", "factory.yaml", "stage: pr,", "stage: ship,", "factory.yaml qa: it goes to ship, which isn't a step"],
   ["a first step that isn't there", "factory.yaml", "stage: plan, when: Any other", "stage: end, when: Any other", "factory.yaml start: it goes to end, which isn't a step"],
@@ -822,8 +823,9 @@ function workerWithAuth(auth: string): string {
  * factory.yaml and the top of its worker one's worker.md, and the problems that
  * hive gives for it, one on each line, since it reads only that version, carries
  * out none of what the version adds, has no runners or model routers, works with
- * no forge but GitHub, and refuses an `x-` key that it doesn't know where it
- * reads its own, and one of its own where it doesn't read that one.
+ * no forge but GitHub, holds each `requiredRepos` to the factory's
+ * `repositories`, and refuses an `x-` key that it doesn't know where it reads its
+ * own, and one of its own where it doesn't read that one.
  */
 const NOT_YET: [what: string, spec: string, worker: string, problem: string][] = [
   ['schemaVersion "0.1"', `${SPEC_HEAD.replace('"0.2.0"', '"0.1"')}${DEFAULTS}${blueprint("to: end")}`, "", 'factory.yaml: its schemaVersion is "0.1", and hive reads only "0.2.0", so change it to "0.2.0"'],
@@ -872,6 +874,24 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string][] =
     `${SPEC_HEAD}codeForges: [github, gitlab, bitbucket]\n${DEFAULTS}${blueprint("to: end")}`,
     "",
     "factory.yaml: its codeForges has gitlab, and hive can only work with github\nfactory.yaml: its codeForges has bitbucket, and hive can only work with github",
+  ],
+  [
+    "two requiredRepos that its repositories doesn't have, around one that it has",
+    `${withRepos("{ owner: acme, name: api }")}${DEFAULTS}${blueprint("to: end")}`,
+    "requiredRepos: [{ owner: acme, name: web }, { owner: acme, name: api }, { owner: other, name: api }]\n",
+    "workers/one: its requiredRepos has acme/web, which the factory's repositories doesn't have\nworkers/one: its requiredRepos has other/api, which the factory's repositories doesn't have",
+  ],
+  ...[["Acme", "api"], ["acme", "API"]].map(([owner, name]): [string, string, string, string] => [
+    `${owner}/${name} in requiredRepos and acme/api in its repositories`,
+    `${withRepos("{ owner: acme, name: api }")}${DEFAULTS}${blueprint("to: end")}`,
+    `requiredRepos: [{ owner: ${owner}, name: ${name} }]\n`,
+    `workers/one: its requiredRepos has ${owner}/${name}, which the factory's repositories doesn't have`,
+  ]),
+  [
+    "a requiredRepos entry that parts its owner and name elsewhere than its repositories does",
+    `${withRepos("{ owner: acme/web, name: api }")}${DEFAULTS}${blueprint("to: end")}`,
+    "requiredRepos: [{ owner: acme, name: web/api }]\n",
+    "workers/one: its requiredRepos has acme/web/api, which the factory's repositories doesn't have",
   ],
   ...["edit", "[edit]", "null"].map((value): [string, string, string, string] => [
     `x-mya: ${value} on a step`,
@@ -969,6 +989,7 @@ test("a factory or a routine with a router as the x-model of a step inside a ste
 /** Each row is a factory.yaml down to its blueprint, and the top of worker one's worker.md where it has one, with something that hive lets pass, and runs on opus. */
 const TAKEN: [what: string, head: string, worker?: string][] = [
   ["a repo on github", `${withRepos("{ owner: acme, name: api, codeForge: github }")}${DEFAULTS}`],
+  ["requiredRepos that its repositories has", `${withRepos("{ owner: acme, name: api }, { owner: acme, name: web }, { owner: acme, name: app }")}${DEFAULTS}`, "requiredRepos: [{ owner: acme, name: web }, { owner: acme, name: api }]\n"],
   ["codeForges: [github]", `${SPEC_HEAD}codeForges: [github]\n${DEFAULTS}`],
   ["codeForges: []", `${SPEC_HEAD}codeForges: []\n${DEFAULTS}`],
   ["runner: null in workerDefaults", `${SPEC_HEAD}workerDefaults: { model: opus, runner: null }\n`],
@@ -1140,6 +1161,24 @@ for (const [what, file, from, to, problem] of BROKEN) {
     assert.throws(() => readFactory(folder), (error) => {
       assert.ok(error instanceof FactoryError);
       assert.deepEqual(error.problems, [problem]);
+      return true;
+    });
+  });
+}
+
+/** Each row is a name that OFS keeps for itself, so that no step can have it. */
+const RESERVED = ["start", "end", "foreman"];
+for (const name of RESERVED) {
+  test(`a factory with a step named ${name} is refused, and not for anything else in that step`, (t) => {
+    const withStep = (called: string) => {
+      const folder = copyOfFactory(t);
+      swap(folder, "factory.yaml", "\n  stages:\n", `\n  stages:\n    ${called}: { worker: foreman, prompt: Look., to: end }\n`);
+      return folder;
+    };
+    assert.ok(Object.hasOwn(readFactory(withStep("spare")).steps, "spare")); // The problems don't name the step.
+    assert.throws(() => readFactory(withStep(name)), (error) => {
+      assert.ok(error instanceof FactoryError);
+      assert.deepEqual(error.problems, ["factory.yaml blueprint.stages: must NOT be valid", "factory.yaml blueprint.stages: property name must be valid"]);
       return true;
     });
   });
