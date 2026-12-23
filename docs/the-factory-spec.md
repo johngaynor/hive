@@ -84,14 +84,14 @@ The spec leaves keys that start with `x-` to each tool, so its schema lets any o
 
 | Where | Problem |
 | -- | -- |
-| A step | `factory.yaml research: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-web, x-subagents, x-may, x-findings, x-services, x-keep-services, x-tests and x-card` |
-| An edge of the start | `factory.yaml start: its edge to research has x-lable, which hive doesn't know. On an edge of the start, hive reads only x-label` |
-| A gate | `factory.yaml plan: its gate approve-plan has x-lable, which hive doesn't know. On a gate, hive reads only x-label` |
-| The top of `factory.yaml` | `factory.yaml: it has x-pull, which hive doesn't know. At the top, hive reads only x-pulls and x-uses` |
+| A step | `factory.yaml research: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-services, x-keep-services, x-tests and x-findings` |
+| An edge of the start | `factory.yaml start: its edge to research has x-lable, which hive doesn't know. On an edge of the start, hive reads only x-label, and not in a routine` |
+| A gate | `factory.yaml plan: its gate approve-plan has x-lable, which hive doesn't know. On a gate, hive reads only x-label, and not in a routine` |
+| The top of `factory.yaml` | `factory.yaml: it has x-pull, which hive doesn't know. At the top, hive reads only x-pulls and x-uses, and only in a routine` |
 
-- **It holds for a factory and a routine alike,** and for one that is imported. `x-pulls` and `x-uses` do something only [in a routine](routines.md), and pass in a factory too.
+- **It holds for a factory and a routine alike,** and for one that is imported. hive makes this check before it knows which of the two it has, so the problem is the same in both, and says which keys are for only one of them. What follows from that is checked after it: [a routine](routines.md#what-a-routine-does-and-keeps) has refusals of its own for the keys that only a card's factory has a use for, and [a factory that cards go through](#what-hive-refuses-of-020) for those that only a routine has.
 - **A key that holds a mapping passes,** as in `x-warp: { team: ours }`, since that is the spec's form for another tool's settings. With any other value, also a list or `null`, it is refused.
-- **An unknown key anywhere else passes,** such as in a `worker.md` or on an edge from one step to another. So does one of hive's own keys in a place where it does nothing, such as `x-may` at the top.
+- **An unknown key anywhere else passes,** such as in a `worker.md` or on an edge from one step to another. So does one of hive's own keys in a place where hive reads it in neither a factory nor a routine, such as `x-may` at the top.
 
 ## What another runtime does with hive's keys
 

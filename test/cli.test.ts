@@ -54,7 +54,7 @@ test("show says that a factory with a misspelt x-may can't be used, with the ste
   assert.deepEqual([status, stdout, stderr], [
     1,
     "",
-    `${folder} can't be used:\n- factory.yaml research: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-web, x-subagents, x-may, x-findings, x-services, x-keep-services, x-tests and x-card\n`,
+    `${folder} can't be used:\n- factory.yaml research: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-services, x-keep-services, x-tests and x-findings\n`,
   ]);
 });
 

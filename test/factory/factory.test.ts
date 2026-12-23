@@ -593,21 +593,21 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string][] =
     `x-mya: ${value} on a step`,
     `${SPEC_HEAD}${DEFAULTS}${blueprint(`to: end, x-mya: ${value}`)}`,
     "",
-    "factory.yaml look: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-web, x-subagents, x-may, x-findings, x-services, x-keep-services, x-tests and x-card",
+    "factory.yaml look: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-services, x-keep-services, x-tests and x-findings",
   ]),
   [
     "x-lable on an edge of the start",
-    `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end").replace("to: look", "to: [{ stage: look, when: Any card., x-lable: Flow/look }]")}`,
+    `${SPEC_HEAD}${DEFAULTS}${startingAt("{ stage: look, when: Any card., x-lable: Flow/look }")}`,
     "",
-    "factory.yaml start: its edge to look has x-lable, which hive doesn't know. On an edge of the start, hive reads only x-label",
+    "factory.yaml start: its edge to look has x-lable, which hive doesn't know. On an edge of the start, hive reads only x-label, and not in a routine",
   ],
   [
     "x-lable on a gate",
     `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end, gates: { ok: { prompt: OK?, outputs: A yes., x-lable: Flow/ok } }")}`,
     "",
-    "factory.yaml look: its gate ok has x-lable, which hive doesn't know. On a gate, hive reads only x-label",
+    "factory.yaml look: its gate ok has x-lable, which hive doesn't know. On a gate, hive reads only x-label, and not in a routine",
   ],
-  ["x-pull at its top", `${SPEC_HEAD}x-pull: 3\n${DEFAULTS}${blueprint("to: end")}`, "", "factory.yaml: it has x-pull, which hive doesn't know. At the top, hive reads only x-pulls and x-uses"],
+  ["x-pull at its top", `${SPEC_HEAD}x-pull: 3\n${DEFAULTS}${blueprint("to: end")}`, "", "factory.yaml: it has x-pull, which hive doesn't know. At the top, hive reads only x-pulls and x-uses, and only in a routine"],
 ];
 
 /** SPEC_HEAD with `repos`, in YAML, as its repositories. */
