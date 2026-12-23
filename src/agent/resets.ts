@@ -22,11 +22,11 @@ export function clock(at: Date, now: Date): string {
 }
 
 /** What the session did, to follow "the session ", such as `stopped at the weekly limit, which resets Mon 6am`. `said` is Claude Code's own text, of which it gives the first line where it tells more than the limit does, such as when the limit resets. */
-export function limitLine({ kind, resets, name }: Limit, said: string, now = new Date()): string {
+export function limitLine({ kind, resets, name }: Limit, said: string): string {
   const text = said.trim().split("\n")[0]!.trim();
   if (kind === "credits") return `stopped, since the account or API key has no credit left to pay for it: ${text}`;
   const limit = name === undefined ? "a usage limit" : `the ${name} limit`;
-  return resets === undefined ? `stopped at ${limit}: ${text}` : `stopped at ${limit}, which resets ${clock(resets, now)}`;
+  return resets === undefined ? `stopped at ${limit}: ${text}` : `stopped at ${limit}, which resets ${clock(resets, new Date())}`;
 }
 
 /** How a step that stopped at a limit is shown, from why its session gave no answer, which starts with the line that limitLine gives: such as `build stopped at the weekly limit, which resets Mon 6am`. */

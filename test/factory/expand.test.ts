@@ -1,4 +1,4 @@
-// Starts hive: expand, show
+// Starts hive: expand, imports, show
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs, { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -12,9 +12,10 @@ import { expanded } from "../../src/factory/expand.ts";
 import { FactoryError, readFactory } from "../../src/factory/factory.ts";
 import type { Factory } from "../../src/factory/factory.ts";
 import { fetchImport, readImports } from "../../src/factory/imports.ts";
+import { readOwnRoutine } from "../../src/routine/routine.ts";
 import { copyOfFactory, setEnv, swap } from "../fake-claude.ts";
 import { FACTORY, hive } from "../fake-cli.ts";
-import { extending, importing, sharedDefault, strict, tempFolder, withImports, writeWorker } from "./imports-shared.ts";
+import { DEAD_CODE, extending, importing, sharedDefault, sharedRoutine, strict, tempFolder, withImports, writeWorker } from "./imports-shared.ts";
 
 /** The folders in ~/.hive/expanded, those that a factory is being written into too. */
 function kept(): string[] {
@@ -1179,6 +1180,32 @@ test("hive expand prints one plain factory for a chain, with the reviewer that t
   assert.doesNotMatch(files, /^ {2}imports/m);
   assert.equal(parse(printed).blueprint.stages.review.worker, "strict-reviewer");
   assert.doesNotMatch(printed, /\b(extends|staffing):/);
+});
+
+test("hive expand and hive imports print for a routine what they print for a factory, and the routine that hive reads has its own name, the step without the gate that it takes out, and its own worker on that", (t) => {
+  const { folder, sha, fetched } = sharedRoutine(t, (routine) => {
+    slotted("finder")(routine);
+    swap(routine, "factory.yaml", "to: end", "gates: { ok: { prompt: OK?, outputs: A yes. } }\n      to: end");
+  });
+  writeWorker(folder, "my-finder", "extends: base/finder\ndescription: Finds less.", "Leave out the tests.");
+  writeWorker(folder, "lead", "description: Leads.", "You lead.");
+  blueprint("base/dead-code", ", staffing: { find: my-finder }, workers: { finder: lead }, gateOverrides: { find: { ok: null } }")(folder);
+  const { status, stdout, stderr } = hive(folder, "expand", folder);
+  assert.deepEqual([status, stderr], [0, ""]);
+  const plain = expanded(folder);
+  assert.equal(path.dirname(plain), path.join(homedir(), ".hive/expanded"));
+  const files = ["factory.yaml", "stages/find.md", ...["finder", "lead", "my-finder"].map((name) => `workers/${name}/worker.md`)];
+  const printed = readFileSync(path.join(plain, "factory.yaml"), "utf8");
+  assert.equal(stdout, `${folder} expands to ${plain}, with these files:\n${files.map((file) => `  ${file}\n`).join("")}\n${printed}`);
+  const { find } = parse(readFileSync(path.join(DEAD_CODE, "factory.yaml"), "utf8")).blueprint.stages;
+  assert.deepEqual(parse(printed).blueprint, { worker: "lead", start: { to: "find" }, stages: { find: { ...find, worker: "my-finder" } } });
+  const imports = hive(folder, "imports", folder);
+  assert.deepEqual([imports.status, imports.stdout, imports.stderr], [0, `${BASE}: acme/parts at ${sha}, its folder routines/dead-code, in ${fetched}/${sha}\n`, ""]);
+
+  const { name, step, agent } = readOwnRoutine(folder);
+  assert.deepEqual([name, step.gates, step.model, step.card, step.subagents], ["my-dead-code", [], "opus", "Flow/research", true]);
+  assert.deepEqual([agent.name, agent.description], ["my-finder", "Finds less."]);
+  assert.ok(agent.prompt.startsWith("You find what a repo no longer uses") && agent.prompt.endsWith("\nLeave out the tests."), agent.prompt);
 });
 
 test("hive expand says that a factory extends nothing, and prints the problems of one that can't be used, also when it isn't there", (t) => {
