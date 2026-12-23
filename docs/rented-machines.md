@@ -429,6 +429,7 @@ Which tries have a line:
 
 - **Each try has one line,** and the looks while the dispatcher [waits to try again](#let-hive-rent-by-itself) have none. At `max`, each machine that is refused has a line of its own, so one look can add 32, and so can the next try a minute later.
 - **While AWS can't be reached,** the dispatcher asks again every 5 minutes, also at `max`. It adds a line each time that the level would rent a machine, and none when it wouldn't, as at `low` with no run waiting.
+- **A machine that has gone while AWS can't be reached** still counts as on its way, since the dispatcher can't tell. That holds for each machine with no worker connected that was rented when AWS last answered, or that has [a price](tests.md#what-rented-machines-cost), also after 10 minutes. So a run that it could take adds no line, however long it waits, and the machine still counts towards the most that the level rents, such as the 32 of `max`.
 - **A launch for which hive can't tell whether it worked** counts as refused, and `why` says so. So does a rent that fails for a reason on this computer, such as prices that can't be read or saved.
 - **A launch that fails as the dispatcher stops, or once `max` has ended,** has no line.
 

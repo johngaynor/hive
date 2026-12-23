@@ -313,7 +313,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
   /** How many machines to rent now, of `all` that are to be rented beside `its`: without the ones that are to wait, at a level that `holds` its machines. */
   const nowOf = (all: number, its: Machine[], holds: boolean) => (holds ? all - [...again.keys()].filter((name) => isLater(name) && !its.some((one) => one.name === name)).length : all);
 
-  /** Whether the level would rent a machine now, while AWS can't say which there are. Those that may be rented then count as on their way. */
+  /** Whether the level would rent a machine now, while AWS can't say which there are. Each that `known` names and that has no worker counts as on its way, however long it has had none, so one that has gone still does. */
   const wouldRent = () => {
     const now = facts();
     if (now === null || signal.aborted) return false;
