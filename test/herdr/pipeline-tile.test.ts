@@ -14,8 +14,8 @@ const find = (node: any, id: string): any => (node.id === id ? node : (node.chil
 
 const NOW = new Date(2026, 0, 5, 18, 0).getTime();
 const MINUTE = 60_000;
-const FOLDER = "/hive/factories/default";
-const OTHER = "/spaces/acme/factories/docs";
+const FOLDER = "/hive/factories/main";
+const OTHER = "/spaces/acme/factories/text";
 const STEPS = ["plan", "build", "review", "pr"];
 /** A card as cards.ts gives it, that has stood so for `minutes`. */
 const card = (name: string, status: string, at: number, minutes = 0, more: object = {}) => ({ id: null, title: `About ${name}`, name, folder: `/code/${name}`, status, text: "", since: NOW - minutes * MINUTE, steps: STEPS, at, factory: FOLDER, asks: null, resume: null, answer: null, stop: null, ...more });

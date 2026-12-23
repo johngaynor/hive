@@ -5,8 +5,8 @@ import { test } from "node:test";
 import { factoryToShow, pipelineOf, stoodFor, usedIn } from "../../herdr/mods/hive/pipeline.js";
 
 const MINUTE = 60_000;
-const FOLDER = "/hive/factories/default";
-const OTHER = "/spaces/acme/factories/docs";
+const FOLDER = "/hive/factories/main";
+const OTHER = "/spaces/acme/factories/text";
 const STEPS = ["plan", "build", "review", "pr"];
 /** A factory that starts at plan, or at research or fast with a label, and in which build goes to audit with another. */
 const GRAPH = {
