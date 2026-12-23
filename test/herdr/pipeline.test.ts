@@ -3,6 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { cardsOfRepo, factoriesOf, factoryToShow, pipelineOf, repoToShow, reposOf, stoodFor, usedIn } from "../../herdr/mods/hive/pipeline.js";
+import { plain as drawnPlain } from "../../herdr/mods/hive/plain.js";
+import { plain } from "../../src/plain.ts";
 
 const MINUTE = 60_000;
 const FOLDER = "/hive/factories/main";
@@ -132,6 +134,7 @@ const SHOWN: [what: string, cards: Card[], used: string[], kept: string | null, 
   ["the one kept, though another has more cards by now", [...working(FOLDER, 1), ...working(OTHER, 2)], [], FOLDER, true, FOLDER],
   ["the one kept that the space uses, though only another has cards by now", working(OTHER, 1), [FOLDER, OTHER], FOLDER, true, FOLDER],
   ["another once the one kept is neither used nor a card's", working(OTHER, 1), [OTHER], FOLDER, true, OTHER],
+  ["the one with the most cards, and not the first by name or one that the space uses, once the one kept is gone", [...working(FOLDER, 1), ...working(OTHER, 2)], [FOLDER], "/z/gone", true, OTHER],
   ["the one kept while something isn't known, though another has the cards", working(OTHER, 1), [OTHER], FOLDER, false, FOLDER],
 ];
 for (const [what, cards, used, kept, sure, shows] of SHOWN) {
@@ -150,6 +153,11 @@ const CHOICES: [what: string, cards: Card[], used: string[], shows: string | nul
 for (const [what, cards, used, shows, choices] of CHOICES) {
   test(`the factories to choose from are ${what}`, () => assert.deepEqual(factoriesOf(cards, used, shows).map(({ folder, name }) => [folder, name]), choices));
 }
+
+test("the panel's signs for control characters are those that hive prints", () => {
+  const all = Array.from({ length: 0x100 }, (_, code) => `a${String.fromCharCode(code)}b`).join("") + "\r\n␛é🐝";
+  assert.equal(drawnPlain(all), plain(all));
+});
 
 const API = { name: "api", folder: "/code/api" };
 const WEB = { name: "web", folder: "/code/web" };

@@ -17,8 +17,12 @@
 // tell the space or not all cards could be read, it stays.
 //
 // In a space with several repos, a chip beside it picks one of them, or all, as at the
-// start. That is kept here too, until the space has no such repo. A read that failed gives
-// no repos, so then there are no chips and all the cards show, and the pick is back with them.
+// start. That is kept here too, until a read that worked doesn't have that repo among
+// several, as when the space has only one left. A read that failed gives no repos either,
+// so then there are no chips and all the cards show, but the pick is back with them.
+//
+// The names of factories, repos, steps and cards are as others wrote them. The tile goes
+// by them as they are, and draws them with signs for their control characters.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
@@ -27,6 +31,7 @@ import { current, take } from "./factories.js";
 import { MONO } from "./issues.js";
 import { figureOf, needsOf } from "./needs.js";
 import { cardsOfRepo, factoriesOf, factoryToShow, needsYou, pipelineOf, repoToShow, reposOf, stoodFor, usedIn } from "./pipeline.js";
+import { plain } from "./plain.js";
 import { Reads } from "./reads.js";
 import { figure } from "./runs-tile.js";
 import { seen, sent } from "./seen.js";
@@ -107,7 +112,7 @@ function tile(t, at, { cards, known: allKnown }, data, name, now, kept) {
   if (folder !== null && !at.problem) kept.factories.set(at.space, folder);
   const repos = reposOf(at.repos);
   const repo = repoToShow(repos, kept.repos.get(at.space) ?? null);
-  if (repo === null && repos.length > 0 && !at.problem) kept.repos.delete(at.space); // It is gone, so it isn't picked again unasked.
+  if (repo === null && at.repo !== undefined && !at.problem) kept.repos.delete(at.space); // Cards were read, and it is gone, so it isn't picked again unasked.
   const known = repo === null ? allKnown : !at.problem && !(at.unread ?? []).some((one) => one.name === repo);
   const graph = spaces?.flatMap(({ factories }) => factories).find((factory) => factory.folder === folder)?.graph ?? null;
   const { under, needs, unplaced, columns, pile } = pipelineOf(cardsOfRepo(cards, repo), folder, graph);
@@ -121,7 +126,7 @@ function tile(t, at, { cards, known: allKnown }, data, name, now, kept) {
     ...unreadRepos(at).map((why) => [t.ansi1, why]),
     ...(data?.problem === undefined ? [] : [[t.ansi1, `Couldn't read the factories: ${data.problem}`]]),
   ];
-  const tip = ["In no column, since hive can't tell the step:", ...unplaced.map(({ id, name, text }) => `${id ?? name}: ${text}`)].join("\n");
+  const tip = plain(["In no column, since hive can't tell the step:", ...unplaced.map(({ id, name, text }) => `${id ?? name}: ${text}`)].join("\n"));
   return frame(t).gap(8)
     .child(h_flex().id("pipeline-head").flex_none().w_full().flex_wrap().gap_x(14).gap_y(4).items_baseline()
       .child(div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child("Pipeline"))
@@ -131,12 +136,12 @@ function tile(t, at, { cards, known: allKnown }, data, name, now, kept) {
       .child(div().flex_1())
       .children(factorySwitch(t, factoriesOf(cards, used.folders, folder), folder, pickIn(kept.factories)))
       .children(repoChips(t, repos, repo, pickIn(kept.repos))))
-    .children(notes.map(([color, text], i) => div().id(`pipeline-note-${i}`).flex_none().w_full().text_color(color).child(text)))
+    .children(notes.map(([color, text], i) => div().id(`pipeline-note-${i}`).flex_none().w_full().text_color(color).child(plain(text))))
     .child(h_flex().id("pipeline-columns").flex_1().min_h(0).w_full().gap(6).items_stretch()
       .children(columns.map((one) => column(t, one, known, now))))
     .when(pile !== null, (el) => el.child(h_flex().id("pipeline-pile").flex_none().w_full().gap(6).pt(7).items_center().border_t(1).border_color(t.border).text_size(11)
       .child(div().flex_none().size(LIGHT).bg(t.ansi1))
-      .child(div().min_w(0).truncate().font_semibold().text_color(t.foreground).child(`${pile.step} is where cards pile up`))
+      .child(div().min_w(0).truncate().font_semibold().text_color(t.foreground).child(`${plain(pile.step)} is where cards pile up`))
       .child(div().flex_none().text_color(t.muted).child(`${pile.count} cards`))));
 }
 
@@ -144,7 +149,7 @@ function tile(t, at, { cards, known: allKnown }, data, name, now, kept) {
 function factorySwitch(t, factories, shows, pick) {
   if (factories.length < 2) return [];
   const buttons = factories.map(({ folder, name }) => {
-    const button = h_flex().id(`pipeline-factory-${folder}`).flex_none().h(20).px(9).items_center().rounded(5).text_size(11).tooltip(folder).child(name);
+    const button = h_flex().id(`pipeline-factory-${folder}`).flex_none().h(20).px(9).items_center().rounded(5).text_size(11).tooltip(plain(folder)).child(plain(name));
     if (folder === shows) return button.bg(t.foreground).text_color(t.background).font_semibold();
     return button.text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_event, cx) => pick(folder, cx));
   });
@@ -157,14 +162,14 @@ function factorySwitch(t, factories, shows, pick) {
 function repoChips(t, names, shows, pick) {
   if (names.length === 0) return [];
   return [h_flex().id("pipeline-repos").min_w(0).flex_wrap().gap(2).items_center()
-    .children([null, ...names].map((name) => pill(t, name ?? "All repos", name === shows, 0, name === shows ? undefined : (cx) => pick(name, cx))))];
+    .children([null, ...names].map((name) => pill(t, plain(name ?? "All repos"), name === shows, 0, name === shows ? undefined : (cx) => pick(name, cx))))];
 }
 
 /** The column of a step, as pipelineOf gives it, whose cards scroll by themselves. */
 function column(t, { step, cards, needs }, known, now) {
   return v_flex().id(`pipeline-step-${step}`).flex_1().min_w(0).min_h(0).gap(6).p(9).rounded(8).border_1().border_color(t.border)
     .child(h_flex().flex_none().w_full().gap(6).items_baseline()
-      .child(div().id(`pipeline-step-${step}-name`).min_w(0).truncate().font_semibold().text_color(t.foreground).tooltip(step).child(step))
+      .child(div().id(`pipeline-step-${step}-name`).min_w(0).truncate().font_semibold().text_color(t.foreground).tooltip(plain(step)).child(plain(step)))
       .child(div().flex_none().font_family(MONO).text_size(COUNT).line_height(1).font_semibold().text_color(cards.length > 0 ? t.foreground : t.dim).child(figureOf(cards.length, known)))
       .child(div().flex_1())
       .when(needs > 0, (el) => el.child(div().flex_none().text_size(10).font_semibold().text_color(t.blocked).child(`${needs} need you`))))
@@ -173,7 +178,8 @@ function column(t, { step, cards, needs }, known, now) {
 }
 
 /** A card: its light, which is hollow while it works, as in the design, and whose tooltip has the status, since a state is never told by its colour alone, and its title, then its name and how long it has stood so, and its text, if any. */
-function card(t, { id, name, title, folder, status, since, text }, now) {
+function card(t, { id, name, folder, status, since, ...its }, now) {
+  const [called, title, text] = [id ?? name, its.title, its.text].map(plain);
   const color = t[COLORS[status]];
   const needs = needsYou({ status });
   const light = div().id(`pipeline-light-${folder}`).flex_none().size(LIGHT).tooltip(status);
@@ -183,7 +189,7 @@ function card(t, { id, name, title, folder, status, since, text }, now) {
         .child(status === "Working" ? light.border_1().border_color(color) : light.bg(color)))
       .child(div().id(`pipeline-title-${folder}`).flex_1().min_w(0).max_h(LINES * LINE).overflow_hidden().text_size(12).line_height(LINE / 12).font_semibold().text_color(t.foreground).tooltip(title).child(title)))
     .child(h_flex().w_full().gap(6).items_center().font_family(MONO).text_size(10)
-      .child(div().id(`pipeline-name-${folder}`).flex_1().min_w(0).truncate().text_color(t.dim).tooltip(id ?? name).child(id ?? name))
+      .child(div().id(`pipeline-name-${folder}`).flex_1().min_w(0).truncate().text_color(t.dim).tooltip(called).child(called))
       .child(div().id(`pipeline-time-${folder}`).flex_none().text_color(t.muted).child(stoodFor(since, now))))
     .when(Boolean(text), (el) => el.child(div().id(`pipeline-text-${folder}`).w_full().truncate().text_size(10).text_color(needs ? color : t.muted).when(needs, (el) => el.font_semibold()).tooltip(text).child(text)));
 }
