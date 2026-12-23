@@ -388,10 +388,27 @@ const NO_JUST = "just isn't installed, or isn't on your PATH";
  * can start several runs at once. While a dispatcher runs, they all go to it, in
  * a queue of the routine's own, and otherwise they go one after another, always
  * here. Each is logged as the routine's and has its output kept, with one line
- * printed that says how it ended and where that is.
+ * printed that says how it ended and where that is. With no dispatcher, and when
+ * they can't run here, it throws why. keepRun notes that for the routine, but for
+ * that it takes a lock, which needs ps. Where the sandbox can't start, ps may not
+ * either, so why is asked first, and counts for more than that ps failed.
  */
-async function testForRoutine(checkout: string, { name, kept }: RoutineNote): Promise<number> {
-  if (dispatcherHere() === null) sandboxed(checkout).done(); // For why it can't run them, as in runTests, and before the lock, which needs ps: where the sandbox can't start, ps may not either.
+async function testForRoutine(checkout: string, routine: RoutineNote): Promise<number> {
+  let why: unknown = null;
+  try {
+    if (dispatcherHere() === null) sandboxed(checkout).done();
+  } catch (error) {
+    why = error;
+  }
+  try {
+    return await testKept(checkout, routine);
+  } catch (error) {
+    throw why ?? error;
+  }
+}
+
+/** Does what testForRoutine says, but for why they can't run where ps can't. */
+async function testKept(checkout: string, { name, kept }: RoutineNote): Promise<number> {
   const done = noteTester(checkout);
   try {
     // Asked only now, so that no run begins that the routine doesn't know of as it stops them.

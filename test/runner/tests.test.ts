@@ -19,10 +19,11 @@ import { newWatch, pass } from "../../src/watch/watch.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { CLI, KEY_NAMES, RUNS_HERE, SAYS_KEYS, cardAt, hiveTest, logOf, uses } from "../dispatching.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
-import { FACTORY, answered, breakPs, clonedRepo, commands, copyOfFactory, fakeGh, modeOf, newRun, setEnv, until } from "../fake-claude.ts";
+import { FACTORY, answered, clonedRepo, commands, copyOfFactory, fakeGh, modeOf, newRun, setEnv, until } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { HEADING } from "../last-part.ts";
 import { remember } from "../leftovers.ts";
+import { HAS_SANDBOX, isSealed, whereNoSandboxStarts } from "../mac-sandbox.ts";
 
 const factory = readFactory(FACTORY);
 
@@ -161,22 +162,6 @@ test("with no dispatcher, hive test gives the tests git's settings in the enviro
   const has = "GIT_CONFIG_COUNT=2\nGIT_CONFIG_KEY_0=hive.first\nGIT_CONFIG_VALUE_0=one\nGIT_CONFIG_KEY_1=hive.last\nGIT_CONFIG_VALUE_1=two\n";
   assert.deepEqual(hiveTest(checkout), { status: 0, stdout: has, stderr: RUNS_HERE });
 });
-
-/** What sandboxes the tests on a Mac. */
-const SANDBOX = "/usr/bin/sandbox-exec";
-const HAS_SANDBOX = existsSync(SANDBOX);
-
-/** Whether this runs in hive's sandbox already, as hive's own tests do through a dispatcher on a Mac. A sandbox can't start inside that one. */
-function isSealed(): boolean {
-  const mark = process.env.HIVE_SANDBOX;
-  if (mark === undefined) return false;
-  try {
-    readFileSync(mark);
-    return false;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
 
 /** The checkout of hive that runs these tests. */
 const HIVE_CHECKOUT = realpathSync(path.join(import.meta.dirname, "../.."));
@@ -333,16 +318,28 @@ if (HAS_SANDBOX) {
       homeWithKeys(t);
       const here = commands(t, { just: 'touch "$(dirname "$0")/ran"' });
       const folder = make(t, clonedRepo(t).checkout);
-      const command = [process.execPath, CLI, "test"];
-      const sealed = isSealed();
-      if (sealed) breakPs(t); // As in the sandbox below, where ps can't start. hive's own lets it.
-      const env = { ...process.env };
-      // A sandbox can't start inside another. In hive's, a mark that isn't hive's changes nothing.
-      if (sealed) env.HIVE_SANDBOX = path.join(here, "just");
-      else command.unshift(SANDBOX, "-p", '(version 1)(allow default)(deny file-read* (literal "/hive-sandbox-probe"))');
-      const { status, stderr } = spawnSync(command[0]!, command.slice(1), { cwd: folder, env, encoding: "utf8", timeout: 60_000, killSignal: "SIGKILL" });
+      const { file, args, env } = whereNoSandboxStarts(t, [process.execPath, CLI, "test"], path.join(here, "just"), false);
+      const { status, stderr } = spawnSync(file, args, { cwd: folder, env, encoding: "utf8", timeout: 60_000, killSignal: "SIGKILL" });
       assert.equal(status, 1, stderr);
       assert.ok(stderr.endsWith("The sandbox for the tests can't start: sandbox-exec: sandbox_apply: Operation not permitted\n"), stderr);
+      assert.equal(existsSync(path.join(here, "ran")), false);
+    });
+
+    test(`while a dispatcher runs, on a Mac where the sandbox can't start, hive test of ${whose} still goes to the dispatcher`, async (t) => {
+      let asked = false;
+      await fakeDispatcher(t, (to) => {
+        asked = true;
+        to.writeHead(500).end("Not now.");
+      });
+      const here = commands(t, { just: 'touch "$(dirname "$0")/ran"' });
+      const folder = make(t, clonedRepo(t).checkout);
+      const { file, args, env } = whereNoSandboxStarts(t, [process.execPath, CLI, "test"], path.join(here, "just"), true); // To see that the dispatcher runs, hive needs ps.
+      const { status, stderr } = await new Promise<{ status: unknown; stderr: string }>((done) => {
+        execFile(file, args, { cwd: folder, env, encoding: "utf8" }, (error, _, stderr) => done({ status: error === null ? 0 : error.code, stderr }));
+      });
+      assert.deepEqual([status, asked], [1, true], stderr);
+      assert.match(stderr, /^The dispatcher didn't take the tests\./m);
+      assert.doesNotMatch(stderr, /sandbox/);
       assert.equal(existsSync(path.join(here, "ran")), false);
     });
   }
