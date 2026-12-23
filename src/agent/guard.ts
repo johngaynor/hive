@@ -182,7 +182,7 @@ interface Word {
   raw: string;
   /** Whether it has a quote or an escape in it. */
   quoted: boolean;
-  /** Whether the shell would change it: a variable, a substitution, `$'…'`, a glob, a brace or a tilde. */
+  /** Whether the shell would change it: a variable, a substitution, `$'…'`, a glob, a brace, a tilde, or a `=` at its start, as in `=git`, which zsh makes into the full path of the program `git`. */
   expands: boolean;
   /** Whether the shell could make several words of it: by a variable or a substitution outside quotes, or by a list such as `"$@"` or `"${X[@]}"`, or zsh's `"${=X}"`, inside them too. */
   splits: boolean;
@@ -907,7 +907,7 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
       dollar(current(), false);
     } else {
       const w = current();
-      if ("*?[{~".includes(char)) w.expands = true;
+      if ("*?[{~".includes(char) || (char === "=" && w.text === "")) w.expands = true;
       if ("*?[".includes(char)) w.globs = true;
       brace(w, char);
       w.text += char;
@@ -989,6 +989,39 @@ function unbraced(word: Word): Word {
   return braces === 0 ? word : { ...word, raw: word.raw.slice(braces), text: word.text.slice(braces) };
 }
 
+/** An unquoted `=` at the start of a word as it is written, also behind empty quotes, as in `""=git`, which zsh drops first. */
+const EQUALS = /^(?:''|"(?:\\\n)*")*=/;
+
+/** Whether the word starts with an unquoted `=`, with more after it, as `=git` does, which zsh makes into the full path of the program `git`. */
+const hasEquals = (word: Pick<Word, "raw" | "text">) => word.text.length > 1 && EQUALS.test(word.raw);
+
+/** The word as the name of the program that zsh runs for it: without the `=` of `=git` or `="git"`. Any other word stays as it is. */
+const unequaled = (word: Word): Word => (hasEquals(word) ? { ...word, raw: word.raw.replace(EQUALS, ""), text: word.text.slice(1) } : word);
+
+/** Whether the text has the letters of the name in it, in their order, in capitals or not. */
+function spells(text: string, name: string): boolean {
+  let at = 0;
+  for (const char of text.toLowerCase()) if (char === name[at]) at++;
+  return at === name.length;
+}
+
+/**
+ * Whether the word starts with an unquoted `=`, and what is after that could
+ * name one of `programs`, as `couldBe` has it. It goes by the text, since zsh
+ * takes the quotes off, as in `="g"{i..i}t`, before it looks for the program.
+ * Most words that start with a `=` are only arguments, such as the `==$f` of
+ * `echo "==$f"` or the `=[0-9]` of a grep, so the letters of the name have to
+ * be there, and one with a variable or a substitution counts for nothing here.
+ */
+const couldRunByEquals = (word: Pick<Word, "raw" | "text">, programs: string[]) =>
+  hasEquals(word) && !/[$`]/.test(word.text) && programs.some((name) => spells(word.text, name) && couldBe(word.text.slice(1), [name]));
+
+/** The name of the program that the word is, where a command can start, without its folder, and without what `unbraced` and `unequaled` take off. */
+const programOf = (word: Word) => path.basename(unequaled(unbraced(word)).text);
+
+/** The same, but for a `{` that it starts with, which stays. */
+const nameOf = (word: Word) => path.basename(unequaled(word).text);
+
 /** Where the `do` or the `{` is of the loop at `at`, as in `for x do git log`, or the end of the words when they are only what it goes through. */
 function bodyAt(words: Word[], at: number): number {
   let body = at + 1;
@@ -1020,8 +1053,8 @@ function commandAt(words: Word[]): number {
 /** Where the command starts after zsh's `-` or `repeat` at `at`, past any more of them, the number of each `repeat`, variables, a `{` and what a `for` goes through. */
 function afterZshWords(words: Word[], at: number): number {
   while (at < words.length) {
-    const { raw, text } = words[at]!;
-    const name = path.basename(text); // As kindOf reads it.
+    const { raw } = words[at]!;
+    const name = nameOf(words[at]!); // As kindOf reads it.
     if (name === "repeat") at += 2;
     else if (raw === "for" || raw === "foreach") {
       at = bodyAt(words, at);
@@ -1269,7 +1302,7 @@ function textOf(program: string, rest: Word[]): string | undefined {
 /** Whether one of the words is a program that reads its stdin as commands: a shell, or `source`, with nothing after it but options or a file such as `/dev/stdin`. So it isn't one in `bash check.sh`. */
 function runsStdin(words: Word[]): boolean {
   return words.some((word, at) => {
-    const name = path.basename(unbraced(word).text);
+    const name = programOf(word);
     if (!TAKES_C.has(name) && name !== "source" && name !== ".") return false;
     const next = words[at + 1];
     if (next === undefined) return true;
@@ -1318,16 +1351,21 @@ const names = (programs: string[]) => {
 const NAMES_GIT = names(["git"]);
 const NAMES_GUARDED = names(GUARDED);
 
-/** Whether the text has one of the programs in it as a word, also one that quotes, backslashes or a line break cut up, as in `g''it`. */
+/** Whether the text has one of the programs in it as a word, also one that quotes, backslashes or a line break cut up, as in `g''it`, or one that `couldRunByEquals` knows, as `=GIT`. */
 const mentions = (text: string, programs: string[]) =>
-  [text, text.replace(/\\\n|\$(?=['"])|['"\\]/g, "")].some((one) => programs.some((name) => new RegExp(`(^|[^\\w.-])${name}([^\\w.-]|$)`).test(one)));
+  [text, text.replace(/\\\n|\$(?=['"])|['"\\]/g, "")].some((one) => programs.some((name) => new RegExp(`(^|[^\\w.-])${name}([^\\w.-]|$)`).test(one))) ||
+  text
+    .replaceAll("\\\n", "")
+    .split(/[\s;&|()]+/)
+    .map((word) => word.replace(/^\{+/, ""))
+    .some((raw) => couldRunByEquals({ raw, text: raw.replace(/['"\\]/g, "") }, programs));
 
 /** Whether a command that can't be read could run one of the programs: when it mentions one, or when a variable, a substitution or a glob is where a program could be, as in `g${x}it`. The shell runs some of these, as one whose heredoc has no end. */
 const couldRun = (command: string, programs: string[]) =>
   mentions(command, programs) ||
   command.split(/[;&|(){}\n]/).some((part) => {
     const words = part.split(/\s+/).filter((word) => word !== "" && !/^[A-Za-z_]\w*\+?=/.test(word));
-    const first = path.basename(words[0] ?? "");
+    const first = path.basename((words[0] ?? "").replace(EQUALS, ""));
     const places = RUNS_ANOTHER.has(first) || COMES_BEFORE.has(first) ? words : words.slice(0, 1);
     return places.some((word) => /[$`*?[]/.test(word));
   });
@@ -1371,8 +1409,10 @@ function kindOf(part: Token[], from: "own" | "command" | "piece"): Kind | null {
   const program = words[first]!;
   // The agent's own shell leaves a `{fd}` as it is, where it takes none for a descriptor. In a command within, csh would make `{git}` into `git`, and xargs or find put a name in place of it.
   if (from === "own" && /^\{[A-Za-z_]\w*(\[\w*\])?\}$/.test(program.raw)) return null;
-  if (program.expands) return couldBe(program.raw, GUARDED) ? "hidden" : null;
-  const name = path.basename(program.text);
+  const name = nameOf(program);
+  if (program.expands && (!hasEquals(program) || /[$`]/.test(program.text))) return couldBe(program.raw, GUARDED) ? "hidden" : null;
+  // One such as `=GIT`, which a Mac's disk usually takes for git. `=git` itself, or `=env`, is judged below by its name.
+  if (!GUARDED.includes(name) && couldRunByEquals(program, GUARDED)) return "hidden";
   if (RUNS_ANOTHER.has(name)) {
     const piece = from === "piece";
     const run = withSplit(words.slice(first));
@@ -1553,6 +1593,7 @@ function realPath(from: string, written: string): string | null {
 function outside(word: Word, place: Place, cwd: string): boolean {
   if (/[$`]/.test(word.raw) || word.inner.length > 0 || word.range || /[*?[]/.test(word.raw) || /\{[^}]*(,|\.\.)[^}]*\}/.test(word.raw)) return true;
   if (word.text.startsWith("/") || word.text.startsWith("~")) return true;
+  if (EQUALS.test(word.raw)) return true; // zsh makes `=hive` into the path of the program `hive`. In quotes it is a file's name.
   const key = `${cwd}\0${word.text}`;
   let said = outsideSaid.get(key);
   if (said === undefined) {
@@ -1595,8 +1636,8 @@ const TAKES_TEXT = new Set(["eval", "env", "sh", "bash", "zsh", "dash", "ksh", "
 function bracesBehind(words: Word[]): boolean {
   const last = words.findLastIndex((word) => word.braces);
   if (last < 0) return false;
-  if (words.some((word, at) => path.basename(word.text) === "git" && bracesFrom(words, at + 1, last))) return true;
-  const program = words.findIndex((word) => TAKES_TEXT.has(path.basename(word.text).toLowerCase())); // A Mac's disk usually ignores case.
+  if (words.some((word, at) => nameOf(word) === "git" && bracesFrom(words, at + 1, last))) return true;
+  const program = words.findIndex((word) => TAKES_TEXT.has(nameOf(word).toLowerCase())); // A Mac's disk usually ignores case.
   return program >= 0 && last >= program && words.some((word) => /git/i.test(word.raw.replace(/\\\n|['"\\]/g, "")));
 }
 
@@ -1714,9 +1755,10 @@ function attachedIn(run: Word[]): string[] {
   const found: string[] = [];
   let own = true;
   let attaches = false; // Whether a program in ATTACHES was named, whose options can come after the value of another, as in `script -O log -c'…'`.
-  for (const { text } of run) {
+  for (const word of run) {
+    const { text } = word;
     if (!text.startsWith("-")) {
-      const name = path.basename(text);
+      const name = nameOf(word);
       own = RUNS_ANOTHER.has(name);
       if (own || GUARDED.includes(name)) attaches = ATTACHES.has(name);
       continue;
@@ -1755,7 +1797,7 @@ function* runBy(run: Word[]): Generator<string> {
   const texts = words.map((word) => word.text);
   for (let at = 0; at < texts.length; at++) {
     const text = texts[at]!;
-    const name = path.basename(text);
+    const name = path.basename(text.replace(/^=/, "")); // Quoted or not, since it is read again unquoted.
     if (GUARDED.includes(name) || !/^[\w@%+=:,./-]+$/.test(text) || isAssignment(words[at]!) || SETS.test(text) || WORDS_FROM_ELSEWHERE.has(name) || MOVES.has(name) || isOtherShell(name)) {
       const unquoted = texts.slice(at).join(" ");
       yield unquoted;
@@ -1783,7 +1825,7 @@ function withSplit(words: Word[]): Word[] {
     const { text } = word;
     if (!env || !text.startsWith("-")) {
       out.push(word);
-      if (!env || !SETS.test(text)) env = path.basename(text) === "env";
+      if (!env || !SETS.test(text)) env = nameOf(word) === "env";
       continue;
     }
     const split = /^-[iv0]*S([\s\S]*)$/.exec(text) ?? /^--s[a-z-]*(?:=([\s\S]*))?$/.exec(text);
@@ -1847,7 +1889,7 @@ function programsIn(words: Word[], wanted: (name: string) => boolean): number[] 
   };
   for (; at < words.length; at++) {
     const { text } = words[at]!;
-    const name = path.basename(text);
+    const name = nameOf(words[at]!);
     if (finding && (text === ";" || text === "+")) enter("find");
     else if (program === "find") {
       if (!/^-(exec|ok)(dir)?$/.test(text)) continue;
@@ -1903,7 +1945,7 @@ function namesStdin({ text, expands, inner }: Word): boolean {
 
 /** The command that the shell at `at` is given by `-c`, if any, and whether it takes commands from its stdin, or, with only marks for its command, as the `{}` or `%` of `xargs`, from what fills those in. It does unless it clearly has a script or a command that doesn't, or is only asked its version. An option that isn't known here could take the word after it, so then it does too. */
 function shellAt(words: Word[], at: number): { command?: Word | undefined; stdin: boolean } {
-  const fish = path.basename(words[at]!.text) === "fish";
+  const fish = nameOf(words[at]!) === "fish";
   let command = false;
   let stdin = false;
   let i = at + 1;
@@ -1952,9 +1994,9 @@ function xargsRuns(words: Word[], from: number): string[] {
       if (takesNext || /^--[^=]+$/.test(text)) starts.add(i + 2);
       continue;
     }
-    const name = path.basename(text);
+    const name = nameOf(words[i]!);
     if (!RUNS_ANOTHER.has(name) || (SHELLS.has(name) && !shellAt(words, i).stdin)) continue;
-    const command = words.slice(i).map((word) => word.text).join(" ");
+    const command = [unequaled(words[i]!), ...words.slice(i + 1)].map((word) => word.text).join(" ");
     budget -= command.length;
     if (budget < 0) break; // judge() refuses the command then.
     found.push(command);
@@ -2036,7 +2078,7 @@ function readerIn(run: Word[]): Omit<Reader, "words"> | null {
   const setBefore = setIn(run);
   const found: { set: boolean; data: boolean }[] = [];
   for (const at of programsIn(run, (name) => SHELLS.has(name) || name === "." || name === "source")) {
-    if (SHELLS.has(path.basename(run[at]!.text))) {
+    if (SHELLS.has(nameOf(run[at]!))) {
       const { command, stdin } = shellAt(run, at);
       if (stdin) found.push({ set: setBefore(at) || (command !== undefined && setsIn(command.text)), data: false });
     } else if (run[at + 1] !== undefined && namesStdin(run[at + 1]!)) found.push({ set: setBefore(at), data: false });
@@ -2054,7 +2096,7 @@ function readerIn(run: Word[]): Omit<Reader, "words"> | null {
     if (!plain && listed < at) found.push({ set: setBefore(run.length), data: lastWord > at }); // It puts what it reads after its own words, where `env` can set one.
   }
   // The programs that read a word again, by the last word in which a command reads stdin.
-  const again = (word: Word) => READS_AGAIN.has(path.basename(word.text)) && !SHELLS.has(path.basename(word.text));
+  const again = (word: Word) => READS_AGAIN.has(nameOf(word)) && !SHELLS.has(nameOf(word));
   const first = run.findIndex(again);
   if (first >= 0) {
     const reads = (text: string) => /\s/.test(text) && commandReadsStdin(text);
@@ -2190,11 +2232,11 @@ function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place,
   let moved = start;
   const hasSign = (word: Word) => /[<>]/.test(wholeText(word));
   const lastSign = here.some(hasSign) ? words.length : words.findLastIndex(hasSign);
-  const gits = words.map((word) => path.basename(word.text) === "git");
+  const gits = words.map((word) => path.basename(unequaled(word).text) === "git");
   const lastGit = gits.lastIndexOf(true);
   if (pieces) {
     const git = words.findIndex(({ text }, at) => gits[at] && !/\s/.test(text)); // A text such as `git log -- src/git` only ends as git's path does.
-    const all = git < 0 || words.some((word) => path.basename(word.text) === "osascript");
+    const all = git < 0 || words.some((word) => path.basename(unequaled(word).text) === "osascript");
     for (const { text } of words.slice(1, all ? words.length : git)) {
       const why = gitReadsOf(text, place, cwd, moved, false, true);
       if (why !== null) return { why, moved };
@@ -2203,13 +2245,14 @@ function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place,
   let isRead = false; // Whether each word from here on was read as a piece of text for a shell before it.
   for (let at = 0; at < words.length; at++) {
     const word = unbraced(words[at]!);
-    const program = path.basename(word.text);
+    const program = programOf(word);
     if (lastSign > at && isOtherShell(program)) return { why: `hive can't tell how ${program} reads a \`<\` or a \`>\`. Run the command in bash, or give it to ${program} with neither in it.`, moved };
     const after = () => {
       budget -= words.length - at; // So that many of them cost no more than the budget.
       return words.slice(at + 1);
     };
     if (WORDS_FROM_ELSEWHERE.has(program) && (lastGit > at || here.some((word) => mentions(wholeText(word), ["git"])))) return { why: `Run git on its own, not through ${program}, which gives it words that hive can't see.`, moved };
+    if (couldRunByEquals(word, ["git"])) return { why: `${PLAIN_GIT}.`, moved };
     if (program === "git") {
       if (at > 0 && /^[A-Za-z_]\w*\+?=/.test(unbraced(words[at - 1]!).text)) return { why: `${PLAIN_GIT}.`, moved };
       const why = gitReadsIn(after(), place, cwd, moved, stdin);
@@ -2272,27 +2315,28 @@ function readsRun(tokens: Token[], place: Place, cwd: string, moved: boolean, pi
     }
     const first = words.findIndex((word) => !isAssignment(word));
     if (first < 0) continue;
-    const name = path.basename(words[first]!.text);
+    const name = nameOf(words[first]!);
     const run = runsAnother(name) ? withSplit(words.slice(first)) : words.slice(first);
     const rest = run.slice(1);
     const fed = part.some(isFromFile);
     const strings = hereStrings(part);
     // Any word with the name counts, and a heredoc only when it is surely the program, since it can be the data of another.
-    const other = isOtherShell(name) || runsAnother(name) ? run.findIndex((word) => isOtherShell(path.basename(word.text))) : -1;
+    const other = isOtherShell(name) || runsAnother(name) ? run.findIndex((word) => isOtherShell(nameOf(word))) : -1;
     const given = other < 0 ? [] : [...[...run.slice(other + 1), ...strings].map(wholeText), ...(programsIn(run, isOtherShell).length > 0 ? textsOf(part) : [])];
     if (given.some((text) => /[<>]/.test(text))) {
-      const known = path.basename(run[other]!.text);
+      const known = nameOf(run[other]!);
       return `hive can't tell how ${known} reads a \`<\` or a \`>\`. Run the command in bash, or give it to ${known} with neither in it.`;
     }
     /** Whether a variable is set for the program at `at` in `run`. */
     const setBefore = (at: number) => set || [...words.slice(0, first), ...run.slice(0, at)].some((word) => SETS_FOR_GIT.test(word.text));
+    if (couldRunByEquals(words[first]!, ["git"])) return `${PLAIN_GIT}.`; // As readsAround does, which doesn't see one after a `}` among the words, as in `if { true; echo a } =git status`.
     if (name === "git") {
       if (set || first > 0) return `${PLAIN_GIT}.`;
       const why = gitReadsIn(rest, place, cwd, moved, fed);
       if (why !== null) return why;
     } else if (runsAnother(name)) {
       const giver = programsIn(run, (one) => WORDS_FROM_ELSEWHERE.has(one))[0];
-      if (giver !== undefined && [...run.slice(giver + 1), ...strings].some((word) => path.basename(word.text) === "git")) return `Run git on its own, not through ${path.basename(run[giver]!.text)}, which gives it words that hive can't see.`;
+      if (giver !== undefined && [...run.slice(giver + 1), ...strings].some((word) => nameOf(word) === "git")) return `Run git on its own, not through ${nameOf(run[giver]!)}, which gives it words that hive can't see.`;
       if (bracesBehind([...words.slice(first), ...strings])) return `${NO_BRACES}.`;
       // With no program there, the text after a `<<<` is run by none.
       for (const text of [...(words[commandAt(words)] === undefined ? [] : strings.map((word) => word.text)), ...attachedIn(run)]) {
@@ -2300,7 +2344,7 @@ function readsRun(tokens: Token[], place: Place, cwd: string, moved: boolean, pi
         if (why !== null) return why;
       }
       for (const at of gitsIn(run)) {
-        if (setBefore(at)) return `${PLAIN_GIT}.`;
+        if (setBefore(at) || hasEquals(run[at]!)) return `${PLAIN_GIT}.`;
         const why = gitReadsIn(run.slice(at + 1), place, cwd, moved, fed);
         if (why !== null) return why;
       }
@@ -2310,10 +2354,10 @@ function readsRun(tokens: Token[], place: Place, cwd: string, moved: boolean, pi
       }
       // The words of a program that reads them again were judged above, but for a variable that it hands on.
       const [setForAll, setInRun] = [setBefore(0), setIn(run)];
-      const again = run.findIndex((word, at) => (setForAll || setInRun(at)) && READS_AGAIN.has(path.basename(word.text)));
+      const again = run.findIndex((word, at) => (setForAll || setInRun(at)) && READS_AGAIN.has(nameOf(word)));
       if (again >= 0) {
         // The language of osascript isn't the shell's, so there any mention of git counts.
-        const apple = run.findIndex((word, at) => at >= again && path.basename(word.text) === "osascript");
+        const apple = run.findIndex((word, at) => at >= again && nameOf(word) === "osascript");
         if (apple >= 0 && [...run.slice(apple + 1), ...strings].some((word) => NAMES_GIT.test(wholeText(word)))) return `${PLAIN_GIT}.`;
         for (const text of [...attachedIn(run), ...run.slice(again + 1).map((word) => word.text)].filter((text) => /\s/.test(text))) {
           const why = gitReadsOf(text, place, cwd, moved, false, true, true);
@@ -2346,13 +2390,14 @@ function readsAround(tokens: Token[], place: Place, cwd: string, moved: boolean,
     for (const words of isAfterTest ? [all, all.slice(afterTest(all, 0))] : [all]) {
       const first = words.findIndex((word) => !isAssignment(unbraced(word)));
       if (first < 0) continue;
-      const { raw, text } = unbraced(words[first]!);
-      const name = path.basename(text);
+      const { raw } = unbraced(words[first]!);
+      const name = programOf(words[first]!);
       // A redirection after words of the shell, as in `do wc -l < a`, is for the program after them.
       const program = words[commandAt(words)];
-      const runs = program === undefined ? "" : path.basename(unbraced(program).text);
+      const runs = program === undefined ? "" : programOf(program);
       const stdin = (runs === "git" || runs === "-" || RUNS_ANOTHER.has(runs)) && (around || part.some(isFromFile)); // A git after any other program is taken for its argument, as in `do grep git "$f"`.
       if (stdin && runs === "git") return NO_STDIN_FILE;
+      if (couldRunByEquals(unbraced(words[first]!), ["git"])) return `${PLAIN_GIT}.`; // Only zsh runs `=git`, and plain `git` does the same.
       if (name === "git") {
         if (set || first > 0) return `${PLAIN_GIT}.`;
         const why = gitReadsIn(words.slice(1), place, cwd, moved, stdin);

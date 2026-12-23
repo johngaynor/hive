@@ -302,15 +302,15 @@ The sign-in needs these permissions, as a policy. The last lets it give the mach
 
 ## Let hive rent by itself
 
-`hive rent level low` has the dispatcher rent a machine for each run that waits, as `hive rent up` does, and give each one back once it is idle, as `hive rent down` does:
+`hive rent level low` has the dispatcher rent a machine for each run that has waited 10 minutes, as `hive rent up` does, and give each one back once it is idle, as `hive rent down` does. Each level has its own figures:
 
-| Level | A machine is rented for | Most machines | No run before it is given back |
-|---|---|---|---|
-| `max` | nothing: all 32 are rented at once | 32 | never, while the level holds |
-| `aggressive` | each waiting run, plus 1 spare | 32 | 10 minutes |
-| `moderate` | each waiting run | 8 | 10 minutes |
-| `low` | each waiting run | 5 | 3 minutes |
-| `off` | nothing | 0 | none: it is given back at once |
+| Level | A machine is rented for | A run waits before a machine is rented | Most machines | No run before it is given back |
+|---|---|---|---|---|
+| `max` | nothing: all 32 are rented at once | | 32 | never, while the level holds |
+| `aggressive` | each waiting run, plus 1 spare | no time | 32 | 10 minutes |
+| `moderate` | each waiting run | no time | 8 | 10 minutes |
+| `low` | each waiting run | 10 minutes | 5 | 3 minutes |
+| `off` | nothing | | 0 | none: it is given back at once |
 
 At every level, a machine stays while a run waits that it could take, as the rules further down say.
 
@@ -363,6 +363,15 @@ The dispatcher looks every 15 seconds which runs wait and which machines AWS lis
 - **A run that one of your own machines is free to take** doesn't count. A machine is your own when it has no price.
 - **A run in [shards](tests.md#taking-turns-with-the-tests) counts as one,** and only while no machine has any of its shards.
 - **A run for which a rented machine is free or on its way** has no other one rented. A machine is on its way from its launch until its worker has connected. A machine isn't free for a run that couldn't be started there, or that [went back from there](tests.md#running-the-tests-on-other-machines) and is to go to another machine.
+
+**At `low`, a machine is rented for a run only once the run has waited 10 minutes,** since one of the busy machines is often free before that. As the dispatcher looks every 15 seconds, the machine is rented up to 15 seconds after that:
+
+- **The time is each run's own.** It counts from when the run last started to wait, by the rules above. A run in shards has one time, from when it started to wait as a whole. A run that a machine took and that then went back in its queue starts anew.
+- **Until then, the run still goes to any machine that asks for one,** your own or rented. When one takes it, nothing is rented for it.
+- **A run that no busy machine could take doesn't wait,** since it would gain nothing by it, so a machine is rented for it at the next look. A busy machine could take it when it is your own or rented, has a run, is switched on, isn't held and can run tests, and the run isn't one that couldn't be started there, or that [went back from there](tests.md#running-the-tests-on-other-machines) and is to go to another machine. A machine that has just ended a run still counts as busy until it asks for the next one, for a minute at most, since it looks at its tools first.
+- **The time only holds back renting.** In all else, a run that hasn't waited that long counts as waiting. So no machine that could take it is given back meanwhile, as said below.
+- **When the level changes,** each run is judged by the new level's time and by how long it has waited already. So after a change from `low` to `aggressive`, machines are rented for all the waiting runs at the next look, up to the cap.
+- **A dispatcher that has just started** counts from when it first saw the run wait.
 
 The cap counts every machine with the tag `hive-rent=yes` that is pending or running, also one that is still starting, is switched off, is [held](tests.md#running-the-tests-on-other-machines) or can't run tests. Those last three take no waiting run. A machine without that tag isn't counted.
 
