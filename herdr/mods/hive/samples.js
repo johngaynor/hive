@@ -21,7 +21,7 @@ import { samples as limitsSamples } from "./limits.js";
 import { samples as macTileSamples } from "./mac-tile.js";
 import { samples as needsSamples } from "./needs.js";
 import { samples as pipelineTileSamples } from "./pipeline-tile.js";
-import { samples as pixelSamples } from "./pixel.js";
+import { fullSamples as pixelFullSamples, moreSamples as pixelMoreSamples, samples as pixelSamples } from "./pixel.js";
 import { acrossSamples as routinesAcrossSamples, samples as routinesSamples } from "./routineview.js";
 import { samples as runsTileSamples } from "./runs-tile.js";
 import { daySamples as scalingDaySamples, monthSamples as scalingMonthSamples, samples as scalingTileSamples } from "./scaling-tile.js";
@@ -48,7 +48,15 @@ export const GROUPS = {
   services: servicesSamples,
   limits: limitsSamples,
   chat: chatSamples,
-  pixel: () => pixelSamples(),
+  "pixel-panel": () => pixelSamples("panel"),
+  "pixel-panel-full": () => pixelFullSamples("panel"),
+  "pixel-panel-more": () => pixelMoreSamples("panel"),
+  "pixel-strip": () => pixelSamples("strip"),
+  "pixel-strip-full": () => pixelFullSamples("strip"),
+  "pixel-strip-more": () => pixelMoreSamples("strip"),
+  "pixel-square": () => pixelSamples("square"),
+  "pixel-square-full": () => pixelFullSamples("square"),
+  "pixel-square-more": () => pixelMoreSamples("square"),
   "hive-scene": () => sceneSamples(),
   "hive-scene-moving": () => sceneMovingSamples(),
   "hive-scene-clouds": () => sceneCloudSamples(),

@@ -1,41 +1,28 @@
-// The pixel hive: a picture of the machines that run tests, over the side that
-// your terminals are on. The hive is this computer, with the minis around it,
-// and bees fly to those that run tests. A bee around the hive is a card in the
-// repo you are in that is working, or one that asks you, and then the bee is
-// agitated, or one that is stuck, and then it is furious. There is one for each,
-// up to 16, the furious ones first, then the agitated ones. A working card's bee
-// has a small bee behind it for each subagent that the card has open, up to 3.
+// The Hive view of Vibe: the hive scene of hive-scene.js, over the side that your
+// terminals are on, with a cell for each card under way in the repo you are in and a
+// comb on a cloud for each rented machine, as in the tile Needs you of hive-v3. It is
+// drawn in the layout of the design that can be drawn biggest in the room, as roomOf of
+// combs.js says. The scene moves, so the view is drawn again many times a second, which
+// has Herdr draw its whole window again, but only while the view can be seen.
+//
+// main.js reads the cards, and the Tests section the machines, which tests.js shares.
 //
 // The layout has a stack there, with the terminals, the pages and this. The bee
 // in the row above it, which views.js draws, shows this, and so does the word hive
 // in the sidebar, which also puts it away. Going to another tab of Herdr closes
 // this, so that it is never over something that you went to look at.
 //
-// The layout hive-v3 doesn't have this view, and its word hive takes no click. There
-// the tile Needs you, of needs.js, has another picture, that of hive-scene.js.
-import { div, image } from "gpui-kit";
-import { spaces } from "herdr";
-import { PICTURE, PIECES, moodCounts, piecesOf, scaleFor } from "./pieces.js";
+// The layout hive-v3 doesn't have this view, and its word hive takes no click.
+import { div } from "gpui-kit";
+import { checking, spaces, window } from "herdr";
+import { LAYOUTS, roomOf } from "./combs.js";
+import { DARK } from "./hive-art.js";
+import { SAMPLED, SCENE_MS, paintScene, sampleCards, sampleClouds } from "./hive-scene.js";
+import { CLOUDS, Scene, risen } from "./moving.js";
 import { seen, sent } from "./seen.js";
 import { closedHere } from "./tabs.js";
 import { machines } from "./tests.js";
 import { asked, show, shown } from "./views.js";
-
-/** The dark around the island in the pictures. */
-const DARK = "#0d0b0a";
-
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: the machines, and how many cards are stuck, how many ask you and how many are working, which is none, some, as many as there are places for bees, of one mood and of all three, and more than that. The last one has how many subagents each working card has open too: none, 1, 2, 3 and more than 3. They are few, since the check stops a drawing that takes too long, but have every kind of piece. */
-const SAMPLES = [
-  [[], 0, 0, 0],
-  [["idle", "unreachable", "unreachable", "unreachable"], 0, 0, 0],
-  [["busy", "busy", "unreachable", "idle"], 0, 16, 0],
-  [["busy", "busy", "unreachable", "idle"], 1, 1, 3],
-  [["idle", "idle", "idle", "idle"], 0, 0, 16],
-  [["idle", "idle", "idle", "idle"], 3, 5, 8],
-  [["idle", "busy", "busy", "busy", "busy"], 0, 0, 19],
-  [["idle", "idle", "idle", "idle"], 17, 0, 2],
-  [["idle", "idle", "idle", "idle"], 0, 0, 5, [0, 1, 2, 3, 5]],
-].map(([states, furious, agitated, working, subagents]) => [states.map((state) => ({ state })), { furious, agitated, working, subagents }]);
 
 /** Nothing with no space open, and just after Herdr has started. */
 const activeTab = () => spaces().find((space) => space.active)?.tabs.find((tab) => tab.active)?.id;
@@ -49,6 +36,14 @@ export class PixelHive {
   /** The tab that the picture is over, since it was last opened. */
   over = undefined;
   opened = 0;
+  scene = new Scene();
+
+  constructor(cx) {
+    if (checking()) return;
+    cx.timer.every(SCENE_MS, (cx) => {
+      if (window()?.visible !== false && shown() === "pixel") cx.notify();
+    });
+  }
 
   draw(_t, _narrow, width, height) {
     const tab = activeTab();
@@ -57,29 +52,29 @@ export class PixelHive {
     this.over ??= tab;
     if (closedHere(this.over)) this.over = tab; // Herdr shows another tab in place of one that the panel closed.
     if (shown() === "pixel" && tab !== this.over) show("work"); // It is also drawn while it doesn't show.
-    // Drawn again whenever main.js has read a change in the cards, which it does every 5 seconds, so the bees follow them.
-    return scene(machines(), moodCounts(seen().cards ?? [], sent()), width, height);
+    this.scene.look(seen(), sent(), machines());
+    return room((layout) => this.scene.combs(layout), this.scene.now, width, height);
   }
 }
 
-export function samples() {
-  return SAMPLES.map(([rows, counts], i) => div().id(`pixel-sample-${i}`).h(240).flex_none().child(scene(rows, counts, 800, 480)));
+/** The scene at the time `now`, in the middle of a room of this size. `combsIn` gives its combs in a layout. */
+function room(combsIn, now, width, height) {
+  const dark = div().id("pixel").relative().size_full().overflow_hidden().bg(DARK);
+  if (!Number.isFinite(width) || !Number.isFinite(height)) return dark; // Herdr has yet to say how much room there is.
+  const { name, size, left, top } = roomOf(width, height);
+  return dark.child(paintScene(combsIn(LAYOUTS[name]), now, size, name).absolute().left(left).top(top));
 }
 
-function scene(rows, counts, width, height) {
-  if (!Number.isFinite(width)) return div().size_full().bg(DARK); // Herdr has yet to say how much room there is.
-  const scale = scaleFor(width, height);
-  const [w, h] = [PICTURE.width * scale, PICTURE.height * scale];
-  return div().id("pixel").relative().size_full().overflow_hidden().bg(DARK)
-    .child(picture(rows, counts, scale).absolute().left(Math.round((width - w) / 2)).top(Math.round((height - h) / 2)));
+/** The view in a room that the layout `name` just fits, with this many cards of every state and this many rented machines. */
+function sample(name, cards, rented) {
+  const { width, height } = LAYOUTS[name];
+  const combsIn = (layout) => [...risen(sampleCards(cards), undefined, layout), ...risen(sampleClouds(rented), CLOUDS, layout)];
+  return div().id(`pixel-sample-${name}-${cards}`).w(width).h(height).flex_none().child(room(combsIn, SAMPLED, width, height));
 }
 
-/** The picture alone, each of its pixels drawn `scale` big, from what piecesOf takes. Its pieces go by its corner, so whoever draws it makes it `absolute` or `relative`. */
-function picture(rows, counts, scale) {
-  const piece = (name) => {
-    const [left, top, w, h] = PIECES[name].map((pixels) => pixels * scale);
-    return div().absolute().left(left).top(top).w(w).h(h).overflow_hidden()
-      .child(image(`mods/hive/pixel/${name}.gif`).absolute().left(-scale).top(-scale).w(w + 2 * scale).h(h + 2 * scale));
-  };
-  return div().w(PICTURE.width * scale).h(PICTURE.height * scale).children(piecesOf(rows, counts).map(piece));
-}
+/** What `herdr-app check` draws, so that a mistake in the view fails it, for the layout `name`: with no card, and with cards of every state and a rented machine. */
+export const samples = (name) => [sample(name, 0, 0), sample(name, 7, 1)];
+
+/** The same with as many cards and rented machines as there is room for, and with more of both, each a check of its own, since two of them don't fit in one. */
+export const fullSamples = (name) => [sample(name, 48, 24)];
+export const moreSamples = (name) => [sample(name, 60, 30)];

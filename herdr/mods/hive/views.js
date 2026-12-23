@@ -5,7 +5,7 @@
 // which switch the layout, as layout.js does it, the one that is on lit. They are in the row of every layout, so that you can always get back.
 // At its end are five icons, in this order: the two arrows show the Routines tab,
 // the factory the Factories tab, which factories.js draws,
-// the next one shows your terminals, the bee shows the pixel hive,
+// the next one shows your terminals, the bee shows the Hive view, which pixel.js draws,
 // and the gear switches to V3 with its view Settings showing, which settings.js draws. No icon
 // has a count. The Routines icon needs none, since no routine needs anything from you.
 //
@@ -53,7 +53,7 @@ import { WORD, pixelsOf, versionBeside } from "./wordmark.js";
 const STACK = "right-body";
 /** How wide the word hive is in the row of hive-v3. */
 const LOGO = 72;
-/** The part of the stack of each view whose tab is a word, and that word. The All spaces view, `all-spaces`, has neither a word nor an icon. The others have an icon each: `routines`, `factories`, the terminals, which are `work`, and the pixel hive, which is `pixel`. */
+/** The part of the stack of each view whose tab is a word, and that word. The All spaces view, `all-spaces`, has neither a word nor an icon. The others have an icon each: `routines`, `factories`, the terminals, which are `work`, and the Hive view, which is `pixel`. */
 const VIEWS = { dashboard: "Dashboard" };
 
 /** The part of the stack that shows. */
