@@ -20,6 +20,7 @@ const REMOTES: [what: string, remotes: Record<string, string>, settings: Record<
   ["a remote that gh repo set-default marked with another repo", { upstream: at("acme/api") }, { "remote.upstream.gh-resolved": "parent/api" }, "parent/api"],
   ["a mark of gh's on a remote on another host", { another: "https://gitlab.com/me/api.git", upstream: at("acme/api") }, { "remote.another.gh-resolved": "base" }, "acme/api"],
   ["an origin that is pushed to GitHub", {}, { "remote.origin.pushurl": at("acme/api") }, "acme/api"],
+  ["an upstream that is fetched from one repo on GitHub and pushed to another", { upstream: at("acme/api") }, { "remote.upstream.pushurl": at("me/api") }, "acme/api"],
   ["an address that insteadOf makes one on GitHub", { upstream: "hub:acme/api" }, { "url.https://github.com/.insteadOf": "hub:" }, "acme/api"],
 ];
 for (const [what, remotes, settings, repo] of REMOTES) {
@@ -53,6 +54,9 @@ test("each form of an address on github.com gives its repo, and no other address
     ["https://github.com@evil.test/acme/api", null],
     ["https://evil.test/github.com/acme/api", null],
     ["git@evil.test:github.com/acme/api", null],
+    ["git@gitlab.com:acme/api.git", null],
+    ["git@work:acme/api.git", null],
+    ["ssh://git@gitlab.com/acme/api.git", null],
     ["https://github.com/acme", null],
     ["https://github.com/acme/api/pulls", null],
     ["/srv/github.com/acme/api", null],

@@ -254,7 +254,7 @@ repositories:
 - **The repo of a card is the one on GitHub that `gh` works with there,** which `issues: github` means too. hive reads it from the checkout's git remotes, without asking GitHub: the remote that `gh repo set-default` marked, or else `upstream`, `github` or `origin`, in that order, or else any other that is on GitHub. So in a fork with a remote `upstream`, it is the repo that this leads to.
 - **Only an address on `github.com` counts,** over https or ssh. A name for it from your `~/.ssh/config`, as in `git@work:acme/api.git`, doesn't. In a checkout with no such remote, the reason ends in `not for the repo in <its main folder>, which has no remote on GitHub`.
 - **Capitals make no difference,** since GitHub takes `Acme/API` and `acme/api` as the same repo.
-- **A card under way goes on** with the factory that it started with, also when that has come to be for other repos since. Its sub-issues and the issues that its merge frees are new starts, so they then don't start.
+- **A card under way goes on** with the factory that it started with, also when that has come to be for other repos since. Its sub-issues and the issues that its merge frees are new starts through [the same folder](spaces.md#spaces), so they go by the `repositories` there. For a factory that imports and extends nothing, that is its own folder, so none of them starts once the factory isn't for the repo any more. For any other, it is the one that hive expanded it into for the card, where a later change of `repositories` doesn't come, so they still start.
 
 A worker's `requiredRepos` names those of the factory's repos that it needs. hive doesn't read it yet.
 

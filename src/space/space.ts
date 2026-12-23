@@ -633,9 +633,9 @@ export function whyNotHere(whose: IssueRepo, { space, label }: RepoInSpace): str
  * ships, and hive:<name> or space:<name> is only that source's. It throws a
  * HiveError that says what to do when spaceOf does, when the space's hive.yaml
  * can't be read or has a `repo-factories` that isn't a mapping, when what it names
- * for the repo is no factory that either has, when that is the space's own and
- * can't be used, in whose place hive uses none of its own, or when it isn't for
- * the repo, as whyNotFor says.
+ * for the repo is no factory that either has, or when that is the space's own and
+ * can't be used, in whose place hive uses none of its own. When the factory isn't
+ * for the repo, it throws one with only the reason, as whyNotFor gives it.
  */
 export function factoryOf(checkout: string): string {
   const space = spaceOf(checkout);
