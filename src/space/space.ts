@@ -27,6 +27,7 @@ import { FactoryError, graphOf } from "../factory/factory.ts";
 import type { FactoryGraph } from "../factory/factory.ts";
 import { checkoutOf, git } from "../git/git.ts";
 import { githubRepoOf } from "../git/github-repo.ts";
+import { NoGitThere } from "../git/place.ts";
 import { worktreesOf } from "../git/worktree.ts";
 
 const FACTORIES = path.join(import.meta.dirname, "../../factories");
@@ -234,30 +235,30 @@ function reposOrClosed(space: string): RepoOrClosed[] {
   return repos;
 }
 
-/** Whether git opens the repo in `main`, and why not, as `closed`, when there is one that it can't open. */
-function triedAt(main: string): { opens: boolean; closed: string | null } {
+/** Whether git opens the repo in `main`, and why not, as `closed`, when there is one that it can't open. `refused` is whether that is since `main` is in a worktree in which hive runs no git. */
+function triedAt(main: string): { opens: boolean; closed: string | null; refused: boolean } {
   try {
     git(main, "rev-parse", "--show-toplevel");
-    return { opens: true, closed: null };
+    return { opens: true, closed: null, refused: false };
   } catch (error) {
-    return { opens: false, closed: whyClosed(main, error) };
+    return { opens: false, closed: whyClosed(main, error), refused: error instanceof NoGitThere };
   }
 }
 
-/** A link in the `repos` of a space, by name, with the main folder of its repo, or why it can't be used, with the folder that it leads to, or null when it can't be followed there. */
-export type LinkOrWhy = { name: string; main: string; why: null } | { name: string; main: string | null; why: string };
+/** A link in the `repos` of a space, by name, with the main folder of its repo, or why it can't be used, with the folder that it leads to, or null when it can't be followed there. `mayBeRepo` is whether it may be meant for a repo's main folder all the same: not when it leads to a folder or file that is no git checkout, or into a worktree in which hive runs no git. */
+export type LinkOrWhy = { name: string; main: string; why: null } | { name: string; main: string | null; why: string; mayBeRepo: boolean };
 
 /** Each link in the `repos` of the space in `space`, in order, also a second one to the same repo, and one that can't be used, which leaves the others as they are. One whose name starts with a dot is left out when it leads to no repo, so that a stray .DS_Store counts for nothing. It throws a SpacesUnread when it can't read `repos` itself. */
 export function eachLink(space: string): LinkOrWhy[] {
   return linkNames(space).flatMap((name): LinkOrWhy[] => {
     const link = path.join(space, "repos", name);
-    const none = (main: string | null, why: string) => (name.startsWith(".") ? [] : [{ name, main, why }]);
+    const none = (main: string | null, why: string) => (name.startsWith(".") ? [] : [{ name, main, why, mayBeRepo: main === null }]);
     let main: string;
     try {
       main = realpathSync.native(link);
     } catch (error) {
       const { code, message } = error as NodeJS.ErrnoException;
-      if (code !== "ENOENT" && code !== "ENOTDIR") return [{ name, main: null, why: message }];
+      if (code !== "ENOENT" && code !== "ENOTDIR") return [{ name, main: null, why: message, mayBeRepo: true }];
       let target: string;
       try {
         target = readlinkSync(link);
@@ -266,8 +267,8 @@ export function eachLink(space: string): LinkOrWhy[] {
       }
       return none(null, `It leads to ${missingAt(path.isAbsolute(target) ? target : `${path.dirname(link)}/${target}`)}, which isn't there`);
     }
-    const { opens, closed } = triedAt(main);
-    if (closed !== null) return [{ name, main, why: closed }];
+    const { opens, closed, refused } = triedAt(main);
+    if (closed !== null) return [{ name, main, why: closed, mayBeRepo: !refused }];
     return opens ? [{ name, main, why: null }] : none(main, `It leads to ${main}, which is no git checkout`);
   });
 }
@@ -796,7 +797,8 @@ function namedFactory(find: () => ResolvedFactory): FoundFactory {
  * its factory `own` is for none of the repos that go by it. `byRepo` is what
  * repoFactories gives. A repo whose factory can't be used has that as its problem
  * already. One that can't be read is left out, but `own` may be for it, so there is
- * then no such `problem`. None is told when the space's links can't be read. So
+ * then no such `problem`. A link by which no card goes, as mainsOf leaves out,
+ * doesn't keep it back. None is told when the space's links can't be read. So
  * nothing here keeps the spaces from being listed. The links are followed only
  * when a factory is for some repos alone.
  */
@@ -822,10 +824,10 @@ function whichNotFor(space: string, own: FoundFactory, byRepo: (FoundFactory & {
   return forNone ? { notFor, problem: [...new Set(byOwn.map(({ why }) => why))].join("\n") } : { notFor };
 }
 
-/** A link in a space's repos/, by name, with the main folder of its repo. `opens` is false when hive can't read a repo there, with the folder that the link leads to, or null when it can't be followed. */
+/** A link in a space's repos/, by name, with the main folder of its repo. `opens` is false when there may be a repo there that hive can't read, with the folder that the link leads to, or null when it can't be followed. */
 type MainLink = { name: string; main: string; opens: true } | { name: string; main: string | null; opens: false };
 
-/** Each link in the repos/ of the space in `space`, in order. One to another folder of a repo is left out, since no card goes by it. None when repos/ can't be read. */
+/** Each link in the repos/ of the space in `space`, in order. One by which no card goes is left out: one to another folder of a repo, such as a worktree, also one in which hive runs no git, or to a folder or file that is no git checkout. None when repos/ can't be read. */
 function mainsOf(space: string): MainLink[] {
   let links: LinkOrWhy[];
   try {
@@ -834,14 +836,22 @@ function mainsOf(space: string): MainLink[] {
     if (error instanceof SpacesUnread) return [];
     throw error;
   }
-  return links.flatMap(({ name, main, why }): MainLink[] => {
-    if (why !== null) return [{ name, main, opens: false }];
+  return links.flatMap((link): MainLink[] => {
+    const { name, main } = link;
+    if (link.why !== null) return link.mayBeRepo ? [{ name, main, opens: false }] : [];
     try {
-      return realpathSync.native(worktreesOf(main).repo) === main ? [{ name, main, opens: true }] : [];
+      return mainOf(link.main) === main ? [{ name, main: link.main, opens: true }] : [];
     } catch {
-      return [{ name, main, opens: false }]; // git can't list its worktrees.
+      return [{ name, main, opens: false }]; // git can't use its own .git, or can't list its worktrees.
     }
   });
+}
+
+/** The main folder of the repo that `folder`, which git opens, is in. It throws, as git does, when `folder` has a .git that git can't use. Git passes over such a one, and may have taken a repo further up in its place. */
+function mainOf(folder: string): string {
+  const own = path.join(folder, ".git");
+  if (lstatSync(own, { throwIfNoEntry: false }) !== undefined) git(folder, "rev-parse", "--resolve-git-dir", own);
+  return realpathSync.native(worktreesOf(folder).repo);
 }
 
 /** How a problem with a name itself under `repo-factories` starts, and not one with the repo or the factory. */
@@ -878,9 +888,7 @@ function mainNamed(space: string, name: string): string {
   let main: string;
   try {
     git(leads, "rev-parse", "--show-toplevel");
-    const own = path.join(leads, ".git");
-    if (existsSync(own)) git(leads, "rev-parse", "--resolve-git-dir", own); // Git passes over a .git that it can't open, and may have taken a repo further up in its place.
-    main = realpathSync.native(worktreesOf(leads).repo);
+    main = mainOf(leads);
   } catch (error) {
     if (error instanceof HiveError) return leads;
     const closed = whyClosed(leads, error);

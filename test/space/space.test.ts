@@ -858,6 +858,69 @@ const NOT_FOR: [what: string, file: string, isFor: string, make: (t: TestContext
     ["web"],
   ],
   [
+    "the link to the repo that its factory is for leads to itself",
+    "factory: small\n",
+    "api",
+    (_, repos) => {
+      rmSync(path.join(repos, "api"));
+      symlinkSync(path.join(repos, "api"), path.join(repos, "api"));
+    },
+    "  Uses the space acme's factory small\n",
+    ["web"],
+  ],
+  [
+    "the repo that its factory is for is inside another, and its git folder is damaged", // Git passes over that git folder and finds the outer repo.
+    "factory: small\n",
+    "api",
+    (_, repos, web) => {
+      rmSync(path.join(repos, "api"));
+      mkdirSync(path.join(web, "inner/.git"), { recursive: true });
+      symlinkSync(path.join(web, "inner"), path.join(repos, "api"));
+    },
+    "  Uses the space acme's factory small\n",
+    ["web"],
+  ],
+  // No card goes by the other links in these, so they don't keep hive from saying that its factory is for none.
+  [
+    "its factory is for neither repo, beside a link to a folder in no checkout and a stray file",
+    "factory: small\n",
+    "app",
+    (_, repos, web) => {
+      symlinkSync(path.dirname(web), path.join(repos, "notes"));
+      writeFileSync(path.join(repos, "todo.txt"), "");
+    },
+    "  Uses the space acme's factory small\n",
+    [],
+    ["No card of it starts:", ["api", "web"]],
+  ],
+  [
+    "its factory is for neither repo, beside a link to a worktree whose .git was replaced",
+    "factory: small\n",
+    "app",
+    (t, repos) => symlinkSync(replacedWorktree(t), path.join(repos, "tree")),
+    "  Uses the space acme's factory small\n",
+    [],
+    ["No card of it starts:", ["api", "web"]],
+  ],
+  [
+    "its factory is for neither repo, beside a link that leads nowhere and has a factory of its own",
+    "factory: small\nrepo-factories: { gone: docs }\n",
+    "app",
+    (_, repos, web) => symlinkSync(path.join(web, "gone"), path.join(repos, "gone")),
+    "  Uses the space acme's factory small\n  Its hive.yaml names a factory for the repo gone, which the space doesn't have\n",
+    [],
+    ["No card of it starts:", ["api", "web"]],
+  ],
+  [
+    "its factory isn't for one repo, and the remotes of the other, which names the same, can't be read",
+    "factory: small\nrepo-factories: { web: space:small }\n",
+    "app",
+    (t, _, web) => gitFails(t, web, "remote --verbose"),
+    "  Uses the space acme's factory small\n  Its repo web uses the space acme's factory small\n",
+    [],
+    ["No card of its other repos starts:", ["api"]],
+  ],
+  [
     "its factory is for neither repo, and git can't open one that has a factory of its own",
     "factory: small\nrepo-factories: { web: docs }\n",
     "app",
