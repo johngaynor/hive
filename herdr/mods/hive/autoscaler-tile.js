@@ -172,8 +172,8 @@ function state(t, { state, problem }) {
 const ROWS = [
   { level: "off", rents: "nothing", most: "0", idle: "at once" },
   { level: "low", rents: "each run that waits 10 min", most: "5", idle: "3 min" },
-  { level: "moderate", rents: "each run that waits 5 min, or at once when 5 wait", most: "8", idle: "10 min" },
-  { level: "aggressive", rents: "each waiting run, plus 1 spare", most: "32", idle: "10 min" },
+  { level: "moderate", rents: "each run that waits 5 min, or at once when 5 wait", most: "8", idle: "3 min" },
+  { level: "aggressive", rents: "each waiting run, plus 1 spare", most: "32", idle: "3 min" },
   { level: "max", rents: "nothing: all at once, for a set time", most: "32", idle: "never" },
 ];
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, a level with no end and one for a while, no dispatcher, one that can't answer, a level that can't be read, and a script that failed. The list has a line of each kind, none, 200, or why it can't be read. */
@@ -183,7 +183,7 @@ const NOW = new Date(2026, 0, 5, 14, 21, 2).getTime();
 const done = (i, did, what, why) => ({ time: new Date(NOW - i * 97_000).toISOString(), did, what, why });
 const KINDS = [
   done(0, "rented", "rent-15, rent-16", "2 runs waited, with 6 of 8 rented"),
-  done(1, "gave-back", "rent-2", "idle for 10 min, with no run waiting"),
+  done(1, "gave-back", "rent-2", "idle for 3 min, with no run waiting"),
   done(2, "refused", "", "hive can't reach AWS with this computer's sign-in:\n  Unable to locate credentials."),
   done(3, "level", "low → moderate", "you set it, for 2h"),
 ];
