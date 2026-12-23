@@ -1,7 +1,7 @@
-// What the tests of the rent-level*.test.ts files share: the dispatcher in this
-// process, by a clock that the test moves, with workers and hive tests that are
-// requests to it. It calls no test() itself: test/count.ts loads it once for all
-// of them.
+// What the tests of the rent-level*.test.ts files, scaler-log.test.ts and
+// rent-spike-rents.test.ts share: the dispatcher in this process, by a clock that
+// the test moves, with workers and hive tests that are requests to it. It calls no
+// test() itself: test/count.ts loads it once for all of them.
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -12,6 +12,7 @@ import path from "node:path";
 import type { TestContext } from "node:test";
 import { HOST, PROTOCOL, asText, ask, dispatcherFile, tokenHere } from "../../src/runner/reach.ts";
 import type { Line } from "../../src/runner/reach.ts";
+import { askForSpike } from "../../src/runner/spike.ts";
 import { standsHere } from "../../src/runner/stands.ts";
 import { dispatchHere, ownHome, until } from "../dispatching.ts";
 import type { Here } from "../dispatching.ts";
@@ -183,6 +184,14 @@ export async function busyMini({ works, handsIn }: Scene): Promise<Working> {
   await handsIn("first");
   await until("mini has a run", () => mini.has() !== null);
   return mini;
+}
+
+/** Has a spike rent so many machines, beside those that the test adds, which are all that is missing to 32 and never connect. */
+export async function spiked({ cloud, look }: Scene, count: number): Promise<void> {
+  for (const name of names(32 - count)) cloud.add(name);
+  await askForSpike();
+  await look();
+  assert.deepEqual(sorted(cloud.launched()), drawn(count));
 }
 
 /** The names of so many machines that the test itself adds. */

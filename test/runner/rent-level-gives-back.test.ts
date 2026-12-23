@@ -5,12 +5,15 @@
 import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import type { TestContext } from "node:test";
+import { setLevel } from "../../src/runner/level.ts";
 import { switchMachine } from "../../src/runner/off.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
+import { readScaled } from "../../src/runner/scaler-log.ts";
+import type { GaveBack } from "../../src/runner/scaler-log.ts";
 import { test, until } from "../dispatching.ts";
 import { MINUTE } from "./dispatcher-shared.ts";
-import { DAY, LOOK, allEnded, busyMini, givenBackAtOnce, isFree, sceneOf } from "./rent-level-shared.ts";
-import type { Scene } from "./rent-level-shared.ts";
+import { DAY, LOOK, SECOND, allEnded, busyMini, drawn, givenBackAtOnce, isFree, sceneOf, sorted, spiked } from "./rent-level-shared.ts";
+import type { Scene, Working } from "./rent-level-shared.ts";
 
 /** Each row is how things stand, the level, or null when none was set, and what happens then. */
 const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestContext) => Promise<void>][] = [
@@ -205,6 +208,95 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       await until("mini has the run", () => mini.has() === "/a");
       assert.deepEqual(await look(3 * MINUTE - LOOK), []);
       assert.deepEqual(await look(), ["rent-1"]);
+    },
+  ],
+  [
+    "a spiked machine is given back once it has been connected with no run for 3 minutes, and not at 2 minutes 59 seconds, and its line says why",
+    "low",
+    async (scene) => {
+      const { cloud, look, pass, works } = scene;
+      await spiked(scene, 2);
+      const first = await works("ubuntu@rent-10001");
+      pass(SECOND);
+      await works("ubuntu@rent-10002");
+      assert.deepEqual(await look(3 * MINUTE - SECOND), ["rent-10001"]);
+      await until("it is terminated", () => cloud.terminated().length > 0);
+      await first.leave();
+      const lines = () => readScaled().filter(({ did }) => did === "gave-back") as GaveBack[];
+      await until("there is a line", () => lines().length > 0);
+      assert.deepEqual(lines().map(({ machines, why }) => [machines, why]), [[["rent-10001"], "idle for 3 min, with no run waiting"]]);
+    },
+  ],
+  [
+    "a spiked machine isn't given back while a run waits that it could take, and is 3 minutes after another one took that run",
+    "low",
+    async (scene) => {
+      const { look, connects, handsIn } = scene;
+      const mini = await busyMini(scene);
+      await spiked(scene, 1);
+      await connects("ubuntu@rent-10001");
+      await handsIn("a");
+      assert.deepEqual(await look(5 * MINUTE), []);
+      mini.ends({ code: 0 });
+      await until("mini has the run", () => mini.has() === "/a");
+      assert.deepEqual(await look(3 * MINUTE - LOOK), []);
+      assert.deepEqual(await look(), ["rent-10001"]);
+    },
+  ],
+  [
+    "spiked machines that are still starting are waited for, for 10 minutes",
+    "low",
+    async (scene) => {
+      const { look } = scene;
+      await spiked(scene, 32);
+      assert.deepEqual(await look(10 * MINUTE - LOOK), []);
+      assert.deepEqual(sorted(await look()), drawn(32));
+    },
+  ],
+  [
+    "none of 32 spiked machines is given back for being over the cap of 5, and low rents no more until fewer than 5 are rented",
+    "low",
+    async (scene) => {
+      const { cloud, look, works, handsIn } = scene;
+      await spiked(scene, 32);
+      const machines: Working[] = [];
+      for (const name of drawn(5)) {
+        const machine = await works(`ubuntu@${name}`);
+        await handsIn(`run for ${name}`);
+        await until(`${name} has a run`, () => machine.has() !== null);
+        machines.push(machine);
+      }
+      await handsIn("waits");
+      assert.deepEqual([await look(), cloud.launched().length], [[], 32]);
+      for (const name of drawn(27, 5)) cloud.takesBack(name);
+      assert.deepEqual([await look(10 * MINUTE), cloud.launched().length], [[], 32], "5 are rented, and a run has waited for 10 minutes");
+      await machines[0]!.rests();
+      await machines[0]!.leave();
+      cloud.takesBack("rent-10001");
+      await look();
+      assert.deepEqual(cloud.launched().slice(32), ["rent-10033"]);
+    },
+  ],
+  [
+    "at off, a spiked machine with no run is given back at the next look, and one with a run once that has ended",
+    "low",
+    async (scene) => {
+      const { here, cloud, look, works, handsIn } = scene;
+      await spiked(scene, 2);
+      const busy = await works("ubuntu@rent-10001");
+      const run = await handsIn("a");
+      await until("it has a run", () => busy.has() !== null);
+      const idle = await works("ubuntu@rent-10002");
+      await setLevel("off");
+      assert.deepEqual(await look(), ["rent-10002"]);
+      await until("it is terminated", () => cloud.terminated().length > 0);
+      await idle.leave();
+      await until("it is given back", () => here.said().includes("Gave rent-10002 back.\n"));
+      assert.deepEqual(await look(), []);
+      busy.passAll();
+      await allEnded([run]);
+      await until("it has no run", isFree("ubuntu@rent-10001"));
+      await givenBackAtOnce(scene, "rent-10001");
     },
   ],
 ];
