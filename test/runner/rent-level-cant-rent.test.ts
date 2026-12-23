@@ -12,7 +12,7 @@ import { dispatcherFile } from "../../src/runner/reach.ts";
 import { test, until } from "../dispatching.ts";
 import { commands, setEnv } from "../fake-claude.ts";
 import { MINUTE } from "./dispatcher-shared.ts";
-import { busyMini, cantReach, sceneOf } from "./rent-level-shared.ts";
+import { busyMini, cantReach, drawn, sceneOf } from "./rent-level-shared.ts";
 import type { Scene } from "./rent-level-shared.ts";
 
 const ENDED = "aws: [ERROR]: Your session has expired. Please reauthenticate using 'aws login'";
@@ -91,7 +91,7 @@ const SCENES: [what: string, level: string, play: (scene: Scene, t: TestContext)
       assert.deepEqual([cloud.calls(), events().length], [3, 1]);
       cloud.fails(null);
       await look(5 * MINUTE);
-      assert.deepEqual([cloud.launched(), events().length], [["rent-1"], 1]);
+      assert.deepEqual([cloud.launched(), events().length], [drawn(1), 1]);
       cloud.fails(ENDED);
       await look();
       const line = cantRent(`${NO_SIGN_IN} 1 run waits.`);
@@ -139,7 +139,7 @@ const SCENES: [what: string, level: string, play: (scene: Scene, t: TestContext)
       cloud.fails(noLaunch, "run-instances");
       cloud.fails(noEnd, "terminate-instances");
       await look(10 * MINUTE);
-      await until("the launch is refused", () => here.said().includes(`No machine was rented as rent-2. AWS said:\n  hive-rent-arm64: ${noLaunch}\n`));
+      await until("the launch is refused", () => here.said().includes(`No machine was rented as ${drawn(1)[0]}. AWS said:\n  hive-rent-arm64: ${noLaunch}\n`));
       await until("the termination is refused", () => here.said().includes(`${cantReach(noEnd)}rent-1 wasn't given back.`));
       await look();
       assert.deepEqual(events(), []);
