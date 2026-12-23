@@ -19,6 +19,12 @@ export type Stand = Omit<WorkerState, "since"> & {
   isOwn: boolean;
 };
 
+/** How many runs wait for the one machine that they are pinned to. */
+export interface WaitingFor {
+  name: string;
+  runs: number;
+}
+
 export interface Stands {
   /** This computer, and then the others by name. */
   machines: Stand[];
@@ -28,6 +34,8 @@ export interface Stands {
   waiting: number;
   /** How many of those are pinned to one machine, which is left out as in State. */
   pinned?: State["pinned"];
+  /** How many of those wait for each machine, sorted by name. A machine has the name that it has in `machines`, or the one in the repo's hive.yaml when it isn't there. It is left out as `pinnedTo` is in State. */
+  waitingFor?: WaitingFor[];
   /** What all rented machines cost, or undefined when the dispatcher is of an older hive. */
   rentedCost: State["rentedCost"];
   /** How the dispatcher rents machines by itself. It is left out when the dispatcher is of an older hive. */
@@ -66,7 +74,7 @@ export async function standsHere(limit = LIMIT): Promise<Stands | null> {
 }
 
 /** The machines of the dispatcher on the computer whose hostname is `host`, and which is shown as `name`. A worker that was started there too has that hostname, and is no other machine: it only counts when it alone has a run. */
-export function standsIn({ workers, waiting, pinned, rentedCost, renting, level }: State, host = hostname(), name = ownNameOrOwn()): Stands {
+export function standsIn({ workers, waiting, pinned, pinnedTo, rentedCost, renting, level }: State, host = hostname(), name = ownNameOrOwn()): Stands {
   const own: Stand = { state: "idle", why: null, isOff: false, tier: 1, since: null, checkout: null, ...workers.find((worker) => worker.name === OWN), name, isOwn: true };
   const isHere = ({ name }: WorkerState) => bare(name) === bare(host);
   const beside = workers.find((worker) => isHere(worker) && worker.state === "busy");
@@ -75,5 +83,13 @@ export function standsIn({ workers, waiting, pinned, rentedCost, renting, level 
     .filter((worker) => worker.name !== OWN && !isHere(worker))
     .sort((a, b) => (a.name < b.name ? -1 : 1))
     .map((worker) => ({ ...worker, isOwn: false }));
-  return { machines: [here, ...others], running: workers.flatMap(({ checkout }) => checkout ?? []), waiting: waiting.length, ...(pinned === undefined ? {} : { pinned }), rentedCost, ...(renting === undefined ? {} : { renting }), ...(level === undefined ? {} : { level }) };
+  /** The name on the row of the machine that hive.yaml names so, which may leave out the user in front, or what hive.yaml has when it has no row. */
+  const nameOn = (pin: string) => (pin === OWN || [name, host].some((own) => bare(own) === bare(pin)) ? name : (others.find((other) => bare(other.name) === bare(pin))?.name ?? pin));
+  const waitingFor = pinnedTo === undefined ? {} : { waitingFor: countEach(pinnedTo.map(nameOn)) };
+  return { machines: [here, ...others], running: workers.flatMap(({ checkout }) => checkout ?? []), waiting: waiting.length, ...(pinned === undefined ? {} : { pinned }), ...waitingFor, rentedCost, ...(renting === undefined ? {} : { renting }), ...(level === undefined ? {} : { level }) };
+}
+
+/** How often each name is there, sorted by name. */
+function countEach(names: string[]): WaitingFor[] {
+  return [...new Set(names)].sort((a, b) => (a < b ? -1 : 1)).map((name) => ({ name, runs: names.filter((one) => one === name).length }));
 }
