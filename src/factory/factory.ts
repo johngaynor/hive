@@ -650,7 +650,7 @@ export function readSpec(folder: string, reader: Reader = readFile): { data: unk
 /** A worker of a factory, as its worker.md has it. */
 export interface Worker {
   name: string;
-  /** An OfsWorker when there are no problems, and undefined when the file can't be read or its settings aren't YAML. */
+  /** An OfsWorker when there are no problems, and undefined when the file can't be read, lacks one of its two lines of `---`, or has settings that aren't YAML. */
   settings: unknown;
   prompt: string;
   problems: string[];
@@ -670,16 +670,19 @@ export function readWorkers(folder: string, reader: Reader = readFile): { worker
     const bytes = reader(path.join(folder, file));
     if (bytes === null) return [];
     if ("why" in bytes) return [{ name, settings: undefined, prompt: "", problems: [`${file}: it can't be read: ${bytes.why}`] }];
-    const { top, prompt } = splitTop(bytes.toString());
-    const { data, problems } = readYaml(top, file, "worker.schema.json");
-    return [{ name, settings: data, prompt: prompt.trim(), problems }];
+    const parts = splitTop(bytes.toString());
+    if (parts === null) return [{ name, settings: undefined, prompt: "", problems: [`${file}: it must start with a line of --- and have a second one that ends its settings`] }];
+    const { data, problems } = readYaml(parts.top, file, "worker.schema.json");
+    return [{ name, settings: data, prompt: parts.prompt.trim(), problems }];
   });
   return { workers, problems: workers.flatMap(({ problems }) => problems) };
 }
 
-/** Splits `text`, of a file such as a worker.md, into the settings at its top, as YAML, and the prompt below them. With no settings, `top` is empty and all of it is the prompt. */
-export function splitTop(text: string): { top: string; prompt: string } {
-  const [, top = "", prompt = text] = /^---\r?\n([\s\S]*?\r?\n)?---(?:\r?\n([\s\S]*))?$/.exec(text) ?? [];
+/** Splits `text`, of a file such as a worker.md, into the settings at its top, as YAML, and the prompt below them. It is null when `text` doesn't start with a line of `---`, or has no second one to end the settings. */
+export function splitTop(text: string): { top: string; prompt: string } | null {
+  const parts = /^---\r?\n([\s\S]*?\r?\n)?---(?:\r?\n([\s\S]*))?$/.exec(text);
+  if (parts === null) return null;
+  const [, top = "", prompt = ""] = parts;
   return { top, prompt };
 }
 

@@ -812,7 +812,7 @@ for (const [what, end, problem] of NO_ROUTINE) {
     writeFileSync(path.join(folder, "factory.yaml"), `schemaVersion: "0.2.0"\nname: A routine\nrepositories: []\nworkerDefaults: { model: opus }\n${end}\n`);
     for (const worker of ["one", "other"]) {
       mkdirSync(path.join(folder, "workers", worker), { recursive: true });
-      writeFileSync(path.join(folder, "workers", worker, "worker.md"), "You look.");
+      writeFileSync(path.join(folder, "workers", worker, "worker.md"), "---\n---\nYou look.");
     }
     assert.throws(() => readRoutine(folder), (error) => {
       assert.ok(error instanceof FactoryError, String(error));
@@ -1019,7 +1019,7 @@ function oneStep(t: TestContext, spec: string, worker = ""): string {
   t.after(() => rmSync(folder, { recursive: true }));
   writeFileSync(path.join(folder, "factory.yaml"), `${spec}\n`);
   mkdirSync(path.join(folder, "workers/one"), { recursive: true });
-  writeFileSync(path.join(folder, "workers/one/worker.md"), worker === "" ? "You look." : `---\n${worker}---\nYou look.`);
+  writeFileSync(path.join(folder, "workers/one/worker.md"), `---\n${worker}---\nYou look.`);
   return folder;
 }
 
@@ -1245,6 +1245,41 @@ for (const [what, make, ...starts] of UNREADABLE) {
     } finally {
       if (typeof shut === "string") chmodSync(shut, 0o700); // So that it can be cleared away.
     }
+  });
+}
+
+/** Each row is a worker.md without the two lines of `---` that OFS has around its settings. */
+const UNFENCED: [what: string, text: string][] = [
+  ["no closing ---", "---\nworkerRole: review\nYou review.\n"],
+  ["no opening ---", "workerRole: review\n---\nYou review.\n"],
+  ["text before its opening ---", "You review.\n---\nworkerRole: review\n---\nBe strict.\n"],
+  ["no --- at all", "You review.\n"],
+  ["line ends that are CR alone", "---\rworkerRole: review\r---\rYou review.\r"],
+];
+for (const [what, text] of UNFENCED) {
+  test(`a factory with a worker.md with ${what} is refused, with only that problem`, (t) => {
+    const folder = copyOfFactory(t);
+    writeFileSync(path.join(folder, "workers/reviewer/worker.md"), text);
+    assert.throws(() => readFactory(folder), (error) => {
+      assert.ok(error instanceof FactoryError, String(error));
+      assert.deepEqual(error.problems, ["workers/reviewer/worker.md: it must start with a line of --- and have a second one that ends its settings"]);
+      return true;
+    });
+  });
+}
+
+/** Each row is a worker.md with its two lines of `---`, and the role and the prompt that its agent then has. */
+const FENCED: [what: string, text: string, role: string, prompt: string][] = [
+  ["an empty block", "---\n---\nYou review.\n", "custom", "You review."],
+  ["CRLF line ends", "---\r\nworkerRole: review\r\n---\r\nYou review.\r\n", "review", "You review."],
+  ["nothing after its closing ---, not even a line end", "---\nworkerRole: review\n---", "review", ""],
+];
+for (const [what, text, role, prompt] of FENCED) {
+  test(`a factory with a worker.md with ${what} can be used`, (t) => {
+    const folder = copyOfFactory(t);
+    writeFileSync(path.join(folder, "workers/reviewer/worker.md"), text);
+    const { reviewer } = readFactory(folder).agents;
+    assert.deepEqual([reviewer!.role, reviewer!.prompt], [role, prompt]);
   });
 }
 
