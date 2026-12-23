@@ -1,10 +1,11 @@
 // Starts hive: none
 // The chart of the Scaling trends tile of hive-v3, for each of its ranges: its bars,
-// scales, marks of the time and what pointing at a bar says. Also the figures of the
-// tile's head row: the median wait, the rents and the refusals.
+// scales, marks of the time and what pointing at a bar says. Then the figures of the
+// tile's head row: the median wait, the rents and the refusals. Then its grid of when
+// runs wait: its rows, how opaque each cell is and what pointing at one says.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { medianWait, rentsOf, scalingChart } from "../../herdr/mods/hive/scaling-chart.js";
+import { medianWait, rentsOf, scalingChart, waitsGrid } from "../../herdr/mods/hive/scaling-chart.js";
 import { setEnv } from "../fake-claude.ts";
 
 const [DAY, WEEK, MONTH] = ["24 hours", "7 days", "30 days"] as const;
@@ -181,4 +182,62 @@ const RENTS: [what: string, range: Range, lines: ReturnType<typeof did>[], figur
 ];
 for (const [what, range, lines, figures] of RENTS) {
   test(`the rents and refusals of ${range} count ${what}`, () => assert.deepEqual(rentsOf(lines, NOW, range), figures));
+}
+
+/** A line of when that many runs waited. */
+const waits = (day: number, hour: number, minute: number, waiting: number, second = 0) => line(day, hour, minute, 1, 0, 0, waiting, second);
+/** The rows of the grid at each range, from the top down. */
+const ROWS = { [DAY]: DAYS, [WEEK]: DAYS, [MONTH]: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] };
+
+/** Each row is the range, the lines, and the cells that have one, by their row and hour, as how opaque each is. It is null for no grid. */
+const GRIDS: [what: string, range: Range, lines: Line[], cells: Record<string, Record<number, number>> | null][] = [
+  ["the mean of the lines of an hour, and others by their share of the largest", WEEK, [waits(17, 10, 0, 6), waits(22, 14, 1, 1), waits(17, 10, 59, 2, 59), waits(16, 0, 0, 2), waits(16, 23, 9, 3)], { "Wed 16": { 0: 0.65, 23: 0.825 }, "Thu 17": { 10: 1 }, "Tue 22": { 14: 0.475 } }],
+  ["the last 7 days, and not just its own day", DAY, [waits(16, 9, 0, 4), waits(22, 9, 0, 2)], { "Wed 16": { 9: 1 }, "Tue 22": { 9: 0.65 } }],
+  ["the mean over the same weekday of each week", MONTH, [waits(1, 9, 0, 4), waits(8, 9, 0, 2), waits(22, 9, 0, 0), waits(20, 9, 0, 4), waits(21, 9, 0, 1)], { Mon: { 9: 0.475 }, Tue: { 9: 0.65 }, Sun: { 9: 1 } }],
+  ["0 for an hour in which no run waited, which isn't one with no line", WEEK, [waits(22, 9, 0, 0), waits(22, 10, 0, 1)], { "Tue 22": { 9: 0, 10: 1 } }],
+  ["only 0 when no run waited at all", MONTH, [waits(22, 9, 0, 0)], { Tue: { 9: 0 } }],
+  ["nothing from before its first day, nor from after now", WEEK, [waits(15, 23, 59, 9, 59), waits(16, 0, 0, 1), waits(22, 14, 4, 9)], { "Wed 16": { 0: 1 } }],
+  ["nothing from before the 30 times 24 hours, nor from after now", MONTH, [waits(-8, 13, 0, 9), waits(-8, 14, 2, 9, 59), waits(-8, 14, 3, 1), waits(22, 9, 0, 2), waits(22, 14, 4, 9)], { Tue: { 9: 1 }, Sun: { 14: 0.65 } }],
+  ["its rows with a line of just 24 hours ago", DAY, [waits(21, 14, 3, 1)], { "Mon 21": { 14: 1 } }],
+  ["no cell with a line when the only ones are of before its first day", WEEK, [waits(15, 14, 3, 1)], {}],
+  ["no rows with no line", WEEK, [], null],
+  ["no rows with only lines of before and after the 24 hours", DAY, [waits(21, 14, 2, 1), waits(22, 14, 4, 1)], null],
+  ["no rows with only lines of before and after the 7 times 24 hours", WEEK, [waits(15, 14, 2, 1), waits(22, 14, 4, 1)], null],
+  ["no rows with only lines of before and after the 30 times 24 hours", MONTH, [waits(-8, 14, 2, 1), waits(22, 14, 4, 1)], null],
+];
+for (const [what, range, lines, cells] of GRIDS) {
+  test(`the grid of when runs wait at ${range} has ${what}`, () => {
+    const grid = waitsGrid(lines, NOW, range);
+    if (grid === null || cells === null) return assert.equal(grid, cells);
+    assert.deepEqual(grid.map((row) => [row.name, row.cells.length]), ROWS[range].map((name) => [name, 24]));
+    const has = grid.map((row) => [row.name, Object.fromEntries(row.cells.flatMap((cell, hour) => (cell === null ? [] : [[hour, near(cell.opacity)]])))] as const);
+    assert.deepEqual(Object.fromEntries(has.filter(([, those]) => Object.keys(those).length > 0)), cells);
+  });
+}
+
+/** What pointing at the cells that have a line says, from the top down. */
+const tipsOf = (lines: Line[], now: number, range: Range) => waitsGrid(lines, now, range)!.flatMap(({ cells }) => cells.flatMap((cell) => (cell === null ? [] : [cell.tip])));
+
+for (const [range, days] of [[DAY, ["Thu 17", "Tue 22"]], [WEEK, ["Thu 17", "Tue 22"]], [MONTH, ["Tue", "Thu"]]] as const) {
+  test(`pointing at a cell of the grid of when runs wait at ${range} says its day, its hour and the mean, also of 0`, () => {
+    const lines = [4, 4, 4, 5, 4].map((waiting, minute) => waits(17, 10, minute, waiting));
+    const said = { "Thu 17": "10:00 · 4.2", "Tue 22": "09:00 · 0.0", Tue: "09:00 · 0.0", Thu: "10:00 · 4.2" };
+    assert.deepEqual(tipsOf([...lines, waits(22, 9, 5, 0)], NOW, range), days.map((day) => `${day} ${said[day]} runs waiting on average`));
+  });
+}
+
+const TO_NOVEMBER = ["Mon 26", "Tue 27", "Wed 28", "Thu 29", "Fri 30", "Sat 31", "Sun 1"];
+/** Each row is now, the lines as when each is of and how many runs waited, the names of the grid's rows at 7 days in New York, and what pointing at the cells that have a line says, up to the mean. */
+const NEW_YORK: [what: string, now: string, lines: [time: string, waiting: number][], names: string[], tips: string[]][] = [
+  ["one cell for an hour that the clock has twice", "2026-11-01T06:33:00Z", [["2026-11-01T05:31:00Z", 1], ["2026-11-01T06:31:00Z", 3]], TO_NOVEMBER, ["Sun 1 01:00 · 2.0"]],
+  ["a row for each day, late on a day with an hour more", "2026-11-02T04:30:00Z", [["2026-10-26T05:00:00Z", 1]], TO_NOVEMBER, ["Mon 26 01:00 · 1.0"]],
+  ["nothing of the day a month before that has the name of one of its rows", "2027-03-16T18:03:00Z", [["2027-02-16T14:00:00Z", 9], ["2027-03-16T13:00:00Z", 1]], ["Wed 10", "Thu 11", "Fri 12", "Sat 13", "Sun 14", "Mon 15", "Tue 16"], ["Tue 16 09:00 · 1.0"]],
+];
+for (const [what, now, lines, names, tips] of NEW_YORK) {
+  test(`the grid of when runs wait has ${what}`, (t) => {
+    setEnv(t, "TZ", "America/New_York");
+    const all = lines.map(([time, waiting]) => ({ time, own: 1, rented: 0, running: 0, waiting }));
+    assert.deepEqual(waitsGrid(all, Date.parse(now), WEEK)!.map(({ name }) => name), names);
+    assert.deepEqual(tipsOf(all, Date.parse(now), WEEK), tips.map((tip) => `${tip} runs waiting on average`));
+  });
 }

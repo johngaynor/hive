@@ -2,8 +2,9 @@
 // or a glob, before run.sh runs them, for hive to show how far they are. Node's
 // test runner only knows once it has run them all. So this loads each file with a
 // `test` that counts instead, which runs none of them. It takes about a tenth of
-// a second. With TEST_SHARD, it counts only the files of that shard, which it
-// takes from shards.ts, as run.ts does.
+// a second. With TEST_SHARD, it counts only the files of that shard, and with
+// TEST_WITHOUT none of the areas in it. It takes its files from shards.ts, as
+// run.ts does.
 
 import { appendFileSync, globSync } from "node:fs";
 import { pathToFileURL } from "node:url";

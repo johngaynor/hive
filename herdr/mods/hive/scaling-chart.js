@@ -2,31 +2,33 @@
 // hours, 7 days or 30 days: a bar for each 10 minutes, hour or 4 hours, up for the
 // machines that were up, with the idle ones at the top, and down for the runs that
 // waited, with what pointing at it says, the marks of both scales and those of the
-// time. Also the figures of the tile's head row over that time: how long runs usually
-// waited, how many machines were rented and how many rents were refused. It imports
-// nothing of Herdr's, so that the tests can run it. scaling.ts reads the lines that
-// hive keeps, and scaling-tile.js draws.
+// time. Beside it is the grid of when runs wait, a cell for each hour of the day on
+// each of 7 days, or of each day of the week. Also the figures of the tile's head row
+// over that time: how long runs usually waited, how many machines were rented and how
+// many rents were refused. It imports nothing of Herdr's, so that the tests can run it.
+// scaling.ts reads the lines that hive keeps, and scaling-tile.js draws.
 import { timeOf } from "./chart.js";
 
 const HOUR = 60 * 60_000;
 /** The least that each scale goes to. */
 const LEAST = 2;
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+/** How opaque a cell of the grid is at least, when any run waited in it. */
+const FAINTEST = 0.3;
 
 /**
- * The ranges that the tile has a choice of, in its order, each by its words. `days` is
- * how many times 24 hours it is. `each` is how long a bar is, in words, and `starts`
- * gives when each bar starts, up to the one that goes on at `now`. `mark` gives the
- * moment of a mark under the chart, by how many marks it is before the newest, and
- * `nameOf` its name.
+ * The ranges that the tile has a choice of, in its order, each by its words. `length` is
+ * how long it is, `each` how long a bar is, in words, and `starts` gives when each bar
+ * starts, up to the one that goes on at `now`. `mark` gives the moment of a mark under
+ * the chart, by how many marks it is before the newest, and `nameOf` its name.
  *
  * @typedef {"24 hours" | "7 days" | "30 days"} Range
- * @type {Record<Range, { days: number, each: string, starts: (now: number) => number[], mark: (now: number, back: number) => number, nameOf: (at: number) => string }>}
+ * @type {Record<Range, { length: number, each: string, starts: (now: number) => number[], mark: (now: number, back: number) => number, nameOf: (at: number) => string }>}
  */
 export const RANGES = {
-  "24 hours": { days: 1, each: "each 10 minutes", starts: (now) => evenStarts(now, 144, HOUR / 6), mark: (now, back) => now - intoHour(now) - back * 4 * HOUR, nameOf: timeOf },
-  "7 days": { days: 7, each: "each hour", starts: (now) => evenStarts(now, 168, HOUR), mark: midnight, nameOf: dayOf },
-  "30 days": { days: 30, each: "each 4 hours", starts: (now) => fourHourStarts(now, 180), mark: (now, back) => midnight(now, 5 * back), nameOf: dayOf },
+  "24 hours": { length: 24 * HOUR, each: "each 10 minutes", starts: (now) => evenStarts(now, 144, HOUR / 6), mark: (now, back) => now - intoHour(now) - back * 4 * HOUR, nameOf: timeOf },
+  "7 days": { length: 7 * 24 * HOUR, each: "each hour", starts: (now) => evenStarts(now, 168, HOUR), mark: midnight, nameOf: dayOf },
+  "30 days": { length: 30 * 24 * HOUR, each: "each 4 hours", starts: (now) => fourHourStarts(now, 180), mark: (now, back) => midnight(now, 5 * back), nameOf: dayOf },
 };
 
 /**
@@ -137,7 +139,7 @@ export function rentsOf(lines, now, range) {
  */
 function isIn(range, now, time) {
   const at = Date.parse(time);
-  return at > now - RANGES[range].days * 24 * HOUR && at <= now;
+  return at > now - RANGES[range].length && at <= now;
 }
 
 /**
@@ -150,6 +152,53 @@ function lengthOf(seconds) {
   const minutes = Math.floor(seconds / 60);
   if (minutes === 0) return `${seconds}s`;
   return minutes < 60 ? `${minutes}m ${two(seconds % 60)}s` : `${Math.floor(minutes / 60)}h ${two(minutes % 60)}m`;
+}
+
+/**
+ * The grid of when runs wait, from the lines as `scalingChart` takes them, or null when
+ * none of them is of the `range` up to `now`. It has a row for each of the last 7 days,
+ * today the last, also at 24 hours. At 30 days it has one for each day of the week, from
+ * Monday, by the lines of that range. A row has a cell for each hour of the day, by the
+ * local clock, so an hour that the clock has twice is one cell. A cell goes by the mean
+ * of the runs that waited, and is null when it has no line. `opacity` is 0 when none
+ * waited, and else goes from FAINTEST to 1 by the mean's share of the largest one.
+ *
+ * @param {{ time: string, waiting: number }[]} lines
+ * @param {number} now
+ * @param {Range} range
+ * @returns {{ name: string, cells: ({ opacity: number, tip: string } | null)[] }[] | null}
+ */
+export function waitsGrid(lines, now, range) {
+  const from = now - RANGES[range].length;
+  const byWeekday = range === "30 days";
+  const first = byWeekday ? from : midnight(now, 6);
+  const names = Array.from({ length: 7 }, (_, i) => (byWeekday ? /** @type {string} */ (WEEKDAYS[(i + 1) % 7]) : dayOf(midnight(now, 6 - i))));
+  const rows = names.map((name) => ({ name, sums: Array.from({ length: 24 }, () => ({ lines: 0, waiting: 0 })) }));
+  let isEmpty = true;
+  for (const { time, waiting } of lines) {
+    const at = Date.parse(time);
+    if (at > now) continue; // As when the clock was set back.
+    if (at >= from) isEmpty = false;
+    if (at < first) continue;
+    const clock = new Date(at);
+    const sum = rows[names.indexOf(byWeekday ? /** @type {string} */ (WEEKDAYS[clock.getDay()]) : dayOf(at))]?.sums[clock.getHours()];
+    if (sum === undefined) continue;
+    sum.lines++;
+    sum.waiting += waiting;
+  }
+  if (isEmpty) return null;
+  const largest = Math.max(...rows.flatMap(({ sums }) => sums.map((sum) => (sum.lines === 0 ? 0 : sum.waiting / sum.lines))));
+  return rows.map(({ name, sums }) => ({
+    name,
+    cells: sums.map((sum, hour) => {
+      if (sum.lines === 0) return null;
+      const mean = sum.waiting / sum.lines;
+      return {
+        opacity: mean === 0 ? 0 : FAINTEST + ((1 - FAINTEST) * mean) / largest,
+        tip: `${name} ${String(hour).padStart(2, "0")}:00 · ${mean.toFixed(1)} runs waiting on average`,
+      };
+    }),
+  }));
 }
 
 /** How long the clock's hour has gone on. It is taken off and the minutes aren't set to 0, which would go to the first of an hour that the clock has twice. */

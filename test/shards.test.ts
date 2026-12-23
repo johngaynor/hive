@@ -6,21 +6,26 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { parse } from "yaml";
-import { dealt, readTimes, unlisted } from "./shards.ts";
+import { dealt, leftIn, readTimes, unlisted } from "./shards.ts";
 
 // What report.test.ts leaves out too, and why.
-const { NODE_TEST_CONTEXT: _, TEST_SHARD: __, TEST_TIMEOUT: ___, TEST_TIMES: ____, ...env } = process.env;
+const { NODE_TEST_CONTEXT: _, TEST_SHARD: __, TEST_TIMEOUT: ___, TEST_TIMES: ____, TEST_WITHOUT: _____, ...env } = process.env;
 
 /** The TEST_SHARD of each of that many shards. */
 const shardsOf = (total: number) => Array.from({ length: total }, (_, at) => `${at + 1}/${total}`);
 
-test("each of hive's own test files is in exactly one shard, for 1 to 12 shards", () => {
+test("each of hive's own test files is in exactly one shard, for 1 to 12 shards, and with TEST_WITHOUT each but those that it leaves out", () => {
   const root = path.join(import.meta.dirname, "..");
   const files = globSync("test/**/*.test.ts", { cwd: root }).sort();
   const times = readTimes(path.join(root, "test/times.txt"));
   assert.ok(times.size > 0, "test/times.txt lists times");
-  for (let total = 1; total <= 12; total++) {
-    assert.deepEqual(shardsOf(total).flatMap((shard) => dealt(files, times, shard)).sort(), files, `${total} shards`);
+  const check = "test/herdr/mod-check.test.ts";
+  assert.ok(files.includes(check), `${check} is there`);
+  for (const [without, expected] of [[undefined, files], ["herdr/mod-check", files.filter((file) => file !== check)]] as const) {
+    const left = leftIn(files, without);
+    for (let total = 1; total <= 12; total++) {
+      assert.deepEqual(shardsOf(total).flatMap((shard) => dealt(left, times, shard)).sort(), expected, `${total} shards, without ${without ?? "none"}`);
+    }
   }
 });
 
