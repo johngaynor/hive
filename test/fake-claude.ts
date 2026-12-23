@@ -21,6 +21,7 @@ import "./leftovers.ts";
 process.env.HIVE_DISPATCHER_PORT = "0"; // Any that is free, since test files run at once, and whoever runs them may have a dispatcher on the usual one.
 delete process.env.HIVE_FOR_AGENT; // An agent may run them, and a hive test that a test starts is as one by hand.
 delete process.env.HIVE_CHAT; // They may be run from a chat, and a hive that a test starts is to stay with the test.
+delete process.env.HIVE_OWN_CLAUDE_CONFIG_DIR; // A chat on an account, or an agent there, may hand it on, and what hive hides goes by it.
 
 // hive counts every run of the tests in the home folder, and those that a test makes aren't real ones.
 const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-home-")));
@@ -116,6 +117,8 @@ interface Call {
   billedTo: string | null;
   /** The CLAUDE_CONFIG_DIR in its environment, or null when that had none. */
   configDir: string | null;
+  /** The HIVE_OWN_CLAUDE_CONFIG_DIR in its environment, or null when that had none. */
+  ownConfigDir: string | null;
   /** Which of the tokens that Claude Code puts before its own sign-in its environment had. */
   tokens: string[];
   /** The CLAUDE_CODE_RETRY_WATCHDOG in its environment, or null when that had none. */
@@ -457,7 +460,7 @@ function fakeCommand(t:TestContext, name: string, outputs: (string | Error)[], c
 const fs = require("node:fs");
 const [log, outputs, complaint] = ${JSON.stringify([log, outputs.map((output) => (output instanceof Error ? { error: output.message } : output)), complaint])};
 const before = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\\n").length : 0;
-const call = { args: process.argv.slice(2), message: ${message}, cwd: process.cwd(), hadKey: "LINEAR_API_KEY" in process.env, billedTo: process.env.ANTHROPIC_API_KEY ?? null, configDir: process.env.CLAUDE_CONFIG_DIR ?? null, tokens: ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"].filter((name) => name in process.env), watchdog: process.env.CLAUDE_CODE_RETRY_WATCHDOG ?? null, scrub: process.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB ?? null,effortLevel: process.env.CLAUDE_CODE_EFFORT_LEVEL ?? null, at: Date.now() };
+const call = { args: process.argv.slice(2), message: ${message}, cwd: process.cwd(), hadKey: "LINEAR_API_KEY" in process.env, billedTo: process.env.ANTHROPIC_API_KEY ?? null, configDir: process.env.CLAUDE_CONFIG_DIR ?? null, ownConfigDir: process.env.HIVE_OWN_CLAUDE_CONFIG_DIR ?? null, tokens: ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"].filter((name) => name in process.env), watchdog: process.env.CLAUDE_CODE_RETRY_WATCHDOG ?? null, scrub: process.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB ?? null,effortLevel: process.env.CLAUDE_CODE_EFFORT_LEVEL ?? null, at: Date.now() };
 fs.appendFileSync(log, JSON.stringify(call) + "\\n");
 const output = outputs[Math.min(before, outputs.length - 1)];
 process.stdout.write(output.error === undefined ? output : "");

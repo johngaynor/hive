@@ -161,8 +161,8 @@ const SAMPLES = [
   [SPACES_READ, "hive", null, [], undefined, "Couldn't start a chat: no room"],
 ];
 
-/** What factories.ts says, or `{ problem }` when the factories couldn't be read. An old list would pass for the one now. */
-async function take() {
+/** What factories.ts says, or `{ problem }` when the factories couldn't be read. An old list would pass for the one now. The tile Pipeline of hive-v3 reads them with it too. */
+export async function take() {
   try {
     const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/factories.ts`]);
     if (code !== 0) throw new Error(stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`);

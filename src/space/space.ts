@@ -693,6 +693,8 @@ interface NamedFactory {
   uses?: { written: string; name: string; whose: "space" | "hive"; folder: string; called: string };
   /** What is wrong with what is named, so that no card goes through it. When that is the factory, it is what factoryOf says. That the factory isn't for a repo is in `notFor` of the SpaceListing instead, but for a space's `factory` that is for none of the repos that go by it. */
   problem?: string;
+  /** Only with a problem that keeps hive from telling whether a factory is named, and which: the hive.yaml can't be read or used, or the repo can't be opened. With any other problem and no `uses`, there is surely none that cards go through. */
+  unsure?: true;
 }
 
 /** A NamedFactory, and when the factory can be used, its folder and the repos that it is for. */
@@ -784,6 +786,7 @@ function namedFactory(find: () => ResolvedFactory): FoundFactory {
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
     listing.problem = error.message;
+    if (error instanceof Untold || error instanceof SpacesUnread) listing.unsure = true;
     return { listing };
   }
 }
@@ -876,7 +879,7 @@ function mainNamed(space: string, name: string): string {
   } catch (error) {
     if (error instanceof HiveError) return leads;
     const closed = whyClosed(leads, error);
-    throw new HiveError(closed === null ? noSuchRepo(name) : `hive can't open this repo: ${closed}`);
+    throw closed === null ? new HiveError(noSuchRepo(name)) : new Untold(`hive can't open this repo: ${closed}`);
   }
   if (main !== leads) throw new HiveError(`${namesFor(name)}but its link leads to ${leads}, and not to the repo's main folder, which is ${main}. So no card goes by what is named there`);
   return main;
@@ -927,6 +930,9 @@ export class SpacesUnread extends HiveError {
   }
 }
 
+/** That hive can't tell which factory a space's hive.yaml names, for the space or for one of its repos, since the file can't be used or the repo can't be opened. That the file isn't there, or names none that there is, is no such error. */
+class Untold extends HiveError {}
+
 /** What `read` gives, or null when what it reads isn't there. Any other failure is told, since a space that can't be read isn't one that is missing. */
 function ifThere<T>(read: () => T): T | null {
   try {
@@ -970,12 +976,12 @@ function writtenFactories(space: string): WrittenFactories {
   try {
     data = parse(text);
   } catch (error) {
-    throw unusableFactory(space, `isn't YAML: ${(error as Error).message.split("\n")[0]!.replace(/[.:]$/, "")}`);
+    throw new Untold(unusableFactory(space, `isn't YAML: ${(error as Error).message.split("\n")[0]!.replace(/[.:]$/, "")}`).message);
   }
   const { factory, "repo-factories": byRepo } = Object(data) as Record<string, unknown>;
   if (byRepo === undefined || byRepo === null) return { factory, byRepo: {} };
   if (typeof byRepo !== "object" || Array.isArray(byRepo)) {
-    throw new HiveError(`${path.join(space, "hive.yaml")} has a repo-factories that isn't a mapping. It has to give each repo that it names, by its link in the space's repos/, a factory, in lines such as:\n  repo-factories:\n    <repo>: <factory>\n${listed(space)}`);
+    throw new Untold(`${path.join(space, "hive.yaml")} has a repo-factories that isn't a mapping. It has to give each repo that it names, by its link in the space's repos/, a factory, in lines such as:\n  repo-factories:\n    <repo>: <factory>\n${listed(space)}`);
   }
   return { factory, byRepo: byRepo as Record<string, unknown> };
 }

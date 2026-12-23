@@ -15,7 +15,7 @@ import { readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { apiKeyMissing, readAccount, readApiKey, readBilling } from "../../../src/agent/billing.ts";
+import { apiKeyMissing, inAccount, readAccount, readApiKey, readBilling } from "../../../src/agent/billing.ts";
 import type { AgentsAccount, ApiKeyPick, Billing } from "../../../src/agent/billing.ts";
 import { clock } from "../../../src/agent/resets.ts";
 import { plain } from "../../../src/plain.ts";
@@ -142,12 +142,12 @@ function otherFolders(): string[] {
   }
 }
 
-/** Asks the Claude Code that keeps its sign-in in `folder`, or in its usual one when that is null. */
+/** Asks the Claude Code that keeps its sign-in in `folder`, or, when that is null, where claude itself does, also when this runs in a chat on an account. */
 async function read(folder: string | null): Promise<Account> {
   let name = folder && path.basename(folder);
   const folders = [name];
   try {
-    const output = await ask(folder === null ? process.env : { ...process.env, CLAUDE_CONFIG_DIR: folder });
+    const output = await ask(inAccount(process.env, folder));
     name = emailIn(output) ?? name;
     return { name, folders, limits: limitsIn(output), problem: null };
   } catch (error) {

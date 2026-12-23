@@ -131,6 +131,9 @@ export const END = "end";
 /** OFS's `workerRole` of a worker that reviews, which is how hive tells a reviewer, whatever the factory names its steps and workers. */
 export const REVIEW_ROLE = "review";
 
+/** OFS's `workerRole` of the one worker of a factory that drives its blueprint. */
+const FOREMAN_ROLE = "foreman";
+
 /** How a problem ends that only leads to those after it, which are what is wrong with a factory that this one imports. */
 export const LEADS = "can't be used:";
 
@@ -148,8 +151,8 @@ export class FactoryError extends HiveError {
   }
 }
 
-/** Reads the factory in `folder`, or throws a FactoryError that lists every problem it has. It refuses every `extends`, and doesn't look at import files, so a factory that may import something is read from the folder that `expanded` gives for it. With `ofRoutine`, for the spec of a routine, it leaves out what is wrong with a step for having steps inside it, since readWork refuses each such step, and advice on what goes on a step inside would be wrong there. */
-export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?: boolean } = {}): Factory {
+/** Reads the factory in `folder`, or throws a FactoryError that lists every problem it has. It refuses every `extends`, and doesn't look at import files, so a factory that may import something is read from the folder that `expanded` gives for it. With `ofRoutine`, for the spec of a routine, it leaves out what is wrong with a step for having steps inside it, since readWork refuses each such step, and advice on what goes on a step inside would be wrong there. With `anyForeman`, it leaves out what is wrong with its foreman. That is for a factory that another one imports, since OFS's rules on that hold for what the other one expands to, which can have a foreman of its own, and for the factory of a card under way, which may have started before hive checked this and can't be given another. */
+export function readFactory(folder: string, { ofRoutine = false, anyForeman = false }: { ofRoutine?: boolean; anyForeman?: boolean } = {}): Factory {
   const spec = readSpec(folder);
   const { workers: read, problems: ofWorkers } = readWorkers(folder);
   const workers = read ?? [];
@@ -170,8 +173,8 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
     return effort;
   };
   const defaultEffort = effortOf(workerDefaults.harness, `${SPEC} workerDefaults`, "");
-  problems.push(...unknownKeys(spec.data as OfsFactory, `${SPEC}: it`, `At the top, hive reads only ${listed(TOP_KEYS)}, and only in a routine`));
-  problems.push(...misplacedKeys(spec.data as OfsFactory, `${SPEC}: it`, ROUTINE_KEYS));
+  problems.push(...unknownKeys(spec.data as OfsFactory, `${SPEC}: it`, `At the top, hive reads only ${listed(TOP_KEYS)}, flat or under ${OURS}, and only in a routine`));
+  problems.push(...misplacedKeys(spec.data as OfsFactory, SPEC, "it", ROUTINE_KEYS));
 
   const agents: Record<string, Agent> = {};
   for (const { name: worker, settings: passed, prompt } of workers) {
@@ -190,6 +193,7 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
     if (!Object.hasOwn(agents, worker)) problems.push(`${where}: there is no agent ${worker} in workers/`);
   };
   checkAgent(blueprint.worker, `${SPEC} blueprint`);
+  if (!anyForeman) problems.push(...foremanProblems(Object.values(agents), blueprint.worker));
 
   const names = stagesIn(blueprint).map(({ name }) => name);
   const twice = new Set(names.filter((name, index) => names.indexOf(name) !== index));
@@ -202,12 +206,17 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
   /** Adds what is wrong with the labels of the start that leads to `to`, which `where` names. */
   const checkLabels = (to: OfsEdges, where: string): void => {
     const starts = startEdges(to);
-    const others = starts.filter((edge) => !(LABEL in edge)).length;
-    if (others !== 1) problems.push(`${where}: it needs exactly one edge without an ${LABEL}, for a card with none of the labels, and has ${others}`);
-    for (const edge of starts) {
-      const label = edge[LABEL];
+    const labels = starts.flatMap((edge) => {
+      const label = settingOf(edge, LABEL);
+      return label === undefined ? [] : [{ ...label, stage: edge.stage }];
+    });
+    const others = starts.length - labels.length;
+    // The form that the start has its labels in, and the flat one when it has both or none.
+    const as = labels.find((label) => label.as === LABEL)?.as ?? labels[0]?.as ?? LABEL;
+    if (others !== 1) problems.push(`${where}: it needs exactly one edge without an ${as}, for a card with none of the labels, and has ${others}`);
+    for (const { as, value, stage } of labels) {
       // OFS's schema lets a tool's own keys hold anything.
-      if (LABEL in edge && (typeof label !== "string" || label.trim() === "")) problems.push(`${where}: the ${LABEL} of its edge to ${edge.stage} must be the name of a label`);
+      if (typeof value !== "string" || value.trim() === "") problems.push(`${where}: the ${as} of its edge to ${stage} must be the name of a label`);
     }
   };
   /** Reads the steps of `scope` into `steps`, with those inside a step in its place, and adds what is wrong with them. */
@@ -233,12 +242,13 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
       if (isOuter(stage)) {
         problems.push(...unknownKeys(stage, `${where}: it`, "On a step with steps inside it, hive reads no key of its own"));
         // What misplacedKeys leaves out here, checkOuter has its own words for. It isn't called for a routine, where readWork refuses the whole step, so there those keys may go unnamed.
-        problems.push(...misplacedKeys(stage, `${where}: it`, [...LEAF_KEYS, PUSH]));
-        problems.push(...misplacedKeys(stage.start, `${where} start: it`));
+        problems.push(...misplacedKeys(stage, where, "it", [...LEAF_KEYS, PUSH]));
+        problems.push(...misplacedKeys(stage.start, `${where} start`, "it"));
         for (const edge of startEdges(stage.start.to)) {
-          problems.push(...unknownKeys(edge, `${where} start: its edge to ${edge.stage}`, `On an edge of a start inside a step, hive reads only ${listed(START_KEYS)}`));
-          problems.push(...misplacedKeys(edge, `${where} start: its edge to ${edge.stage}`, START_KEYS));
-          if (LABEL in edge) innerLabels.add(String(edge[LABEL]));
+          problems.push(...unknownKeys(edge, `${where} start: its edge to ${edge.stage}`, `On an edge of a start inside a step, hive reads only ${listed(START_KEYS)}, flat or under ${OURS}`));
+          problems.push(...misplacedKeys(edge, `${where} start`, `its edge to ${edge.stage}`, START_KEYS));
+          const label = settingOf(edge, LABEL);
+          if (label !== undefined) innerLabels.add(String(label.value));
         }
         if (!ofRoutine) checkOuter(name, stage, scope);
         readScope({ ...stage, name, around: scope });
@@ -258,7 +268,8 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
       }
     }
     // Refused rather than passed over, since no agent runs at it for them to hold for, and no one would be asked at its gates.
-    for (const key of LEAF_KEYS) if (Object.hasOwn(stage, key)) problems.push(`${where}: it has steps inside it, so no agent runs at it: put its ${key} on a step inside it`);
+    const onLeaves = [...(Object.hasOwn(stage, "gates") ? ["gates"] : []), ...LEAF_KEYS.flatMap((key) => settingOf(stage, key)?.as ?? [])];
+    problems.push(...onLeaves.map((key) => `${where}: it has steps inside it, so no agent runs at it: put its ${key} on a step inside it`));
     // No step can have it, so what takes its place is what goes on a step inside.
     if (Object.hasOwn(stage, "x-push")) problems.push(`${where}: x-push is gone: write x-may: edit on a step inside it in place of x-push: false, and take out x-push: true`);
     checkLabels(stage.start.to, `${where} start`);
@@ -266,54 +277,64 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
   /** The step called `stageName`, which has none inside it. Where a card goes from it, and what it is in, is settled once every step is read, so `next` and `within` are empty. */
   const readStep = (stageName: string, stage: OfsStage): Step => {
     const where = `${SPEC} ${stageName}`;
-    const model = stage["x-model"] ?? agents[stage.worker]?.model ?? "";
+    /** The stage's setting for `key`, or `without` when it has none. */
+    const setting = (key: string, without: unknown): Setting => settingOf(stage, key) ?? { as: key, value: without };
+    /** Whether the stage's setting for `key` is true. It is false without the key. */
+    const isOn = (key: string): boolean => {
+      const { as, value } = setting(key, false);
+      if (typeof value !== "boolean") problems.push(`${where}: its ${as} must be true or false`);
+      return value === true;
+    };
+    const ownModel = setting("x-model", null);
+    const model = ownModel.value ?? agents[stage.worker]?.model ?? "";
     // OFS's schema lets a tool's own keys hold anything. An agent's model has passed it, and may be empty.
-    if (stage["x-model"] != null && (typeof model !== "string" || model.trim() === "")) problems.push(`${where}: its x-model must be the name of a model`);
-    const { "x-web": web = false, "x-subagents": subagents = false, "x-keep-services": keepServices = false, "x-findings": findings = false } = stage;
-    if (typeof web !== "boolean") problems.push(`${where}: its x-web must be true or false`);
-    if (typeof subagents !== "boolean") problems.push(`${where}: its x-subagents must be true or false`);
-    if (typeof findings !== "boolean") problems.push(`${where}: its x-findings must be true or false`);
+    if (ownModel.value != null && (typeof model !== "string" || model.trim() === "")) problems.push(`${where}: its ${ownModel.as} must be the name of a model`);
+    const web = isOn("x-web");
+    const subagents = isOn("x-subagents");
+    const findings = isOn("x-findings");
     // Refused rather than ignored, since an x-push: false that went unread would let the step push.
     if (Object.hasOwn(stage, PUSH)) problems.push(`${where}: x-push is gone: write x-may: edit in place of x-push: false, and take out x-push: true`);
-    problems.push(...unknownKeys(stage, `${where}: it`, `On a step, hive reads ${listed(STEP_KEYS)}, and outside a routine also ${listed(CARD_STEP_KEYS)}`));
-    problems.push(...misplacedKeys(stage, `${where}: it`, [...STEP_KEYS, ...CARD_STEP_KEYS, PUSH]));
+    problems.push(...unknownKeys(stage, `${where}: it`, `On a step, hive reads ${listed(STEP_KEYS)}, and outside a routine also ${listed(CARD_STEP_KEYS)}, each flat or under ${OURS}`));
+    problems.push(...misplacedKeys(stage, where, "it", [...LEAF_KEYS, PUSH]));
     const isMain = stage.worker === blueprint.worker;
-    const may = Object.hasOwn(stage, "x-may") ? stage["x-may"] : isMain ? "change" : "read";
-    if (!MAYS.includes(may as May)) problems.push(`${where}: its x-may must be read, edit or change`);
+    const { as: asMay, value: may } = setting("x-may", isMain ? "change" : "read");
+    if (!MAYS.includes(may as May)) problems.push(`${where}: its ${asMay} must be read, edit or change`);
     // Only the main agent may change files. A step of any other can only read, so more there would ask what can't be given.
     else if (!isMain && may !== "read") {
-      problems.push(`${where}: its x-may can only be read for a step of ${stage.worker}, since only ${blueprint.worker}, the blueprint's worker, may change files`);
+      problems.push(`${where}: its ${asMay} can only be read for a step of ${stage.worker}, since only ${blueprint.worker}, the blueprint's worker, may change files`);
     }
-    if (typeof keepServices !== "boolean") problems.push(`${where}: its x-keep-services must be true or false`);
-    const card = "x-card" in stage ? stage["x-card"] : "";
-    if ("x-card" in stage && (typeof card !== "string" || card.trim() === "")) problems.push(`${where}: its x-card must be the name of a label`);
-    const services = stepServices(stage["x-services"]);
-    if (services === null) problems.push(`${where}: its x-services must be none, data, all or a list of service names`);
-    if ("x-tests" in stage && stage["x-tests"] !== TESTS_FIRST) problems.push(`${where}: its x-tests can only be ${TESTS_FIRST}, not ${JSON.stringify(stage["x-tests"])}`);
+    const keepServices = isOn("x-keep-services");
+    const card = settingOf(stage, "x-card");
+    if (card !== undefined && (typeof card.value !== "string" || card.value.trim() === "")) problems.push(`${where}: its ${card.as} must be the name of a label`);
+    const { as: asServices, value: named } = setting("x-services", undefined);
+    const services = stepServices(named);
+    if (services === null) problems.push(`${where}: its ${asServices} must be none, data, all or a list of service names`);
+    const tests = settingOf(stage, "x-tests");
+    if (tests !== undefined && tests.value !== TESTS_FIRST) problems.push(`${where}: its ${tests.as} can only be ${TESTS_FIRST}, not ${JSON.stringify(tests.value)}`);
     return {
       name: stageName,
       agent: stage.worker,
       model: String(model),
-      web: web === true,
-      subagents: subagents === true,
+      web,
+      subagents,
       may: MAYS.includes(may as May) ? (may as May) : "read",
-      card: String(card),
+      card: String(card?.value ?? ""),
       services: services ?? "none",
-      keepServices: keepServices === true,
-      testsFirst: stage["x-tests"] === TESTS_FIRST,
-      findings: findings === true,
+      keepServices,
+      testsFirst: tests?.value === TESTS_FIRST,
+      findings,
       prompt: readPrompt(folder, stage.prompt, where, problems),
       inputs: stage.inputs ?? "",
       outputs: stage.outputs ?? "",
       gates: Object.entries(stage.gates ?? {}).map(([gateName, gate]): Gate => {
-        problems.push(...unknownKeys(gate, `${where}: its gate ${gateName}`, `On a gate, hive reads only ${listed(GATE_KEYS)}, and not in a routine`));
-        problems.push(...misplacedKeys(gate, `${where}: its gate ${gateName}`, GATE_KEYS));
+        problems.push(...unknownKeys(gate, `${where}: its gate ${gateName}`, `On a gate, hive reads only ${listed(GATE_KEYS)}, flat or under ${OURS}, and not in a routine`));
+        problems.push(...misplacedKeys(gate, where, `its gate ${gateName}`, GATE_KEYS));
         const read = { name: gateName, ...only(gate, "prompt", "outputs", "when") };
-        if (!(LABEL in gate)) return read;
-        const label = gate[LABEL];
+        const label = settingOf(gate, LABEL);
+        if (label === undefined) return read;
         // OFS's schema lets a tool's own keys hold anything.
-        if (typeof label === "string" && label.trim() !== "") return { ...read, label };
-        problems.push(`${where}: the ${LABEL} of its gate ${gateName} must be the name of a label`);
+        if (typeof label.value === "string" && label.value.trim() !== "") return { ...read, label: label.value };
+        problems.push(`${where}: the ${label.as} of its gate ${gateName} must be the name of a label`);
         return read;
       }),
       within: [],
@@ -324,8 +345,8 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
 
   for (const edge of startEdges(blueprint.start.to)) {
     if (!Object.hasOwn(blueprint.stages, edge.stage)) problems.push(`${SPEC} start: it goes to ${edge.stage}, which ${names.includes(edge.stage) ? "is a step inside another" : "isn't a step"}`);
-    problems.push(...unknownKeys(edge, `${SPEC} start: its edge to ${edge.stage}`, `On an edge of the start, hive reads only ${listed(START_KEYS)}, and not in a routine`));
-    problems.push(...misplacedKeys(edge, `${SPEC} start: its edge to ${edge.stage}`, START_KEYS));
+    problems.push(...unknownKeys(edge, `${SPEC} start: its edge to ${edge.stage}`, `On an edge of the start, hive reads only ${listed(START_KEYS)}, flat or under ${OURS}, and not in a routine`));
+    problems.push(...misplacedKeys(edge, `${SPEC} start`, `its edge to ${edge.stage}`, START_KEYS));
   }
   checkLabels(blueprint.start.to, `${SPEC} start`);
 
@@ -347,6 +368,16 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
     innerLabels: [...innerLabels],
     steps,
   };
+}
+
+/** What is wrong with the foreman of a factory with `agents`, whose blueprint has `worker` as its own: OFS has exactly one, and that is the blueprint's worker. A `worker` that isn't one of `agents` is told already. */
+function foremanProblems(agents: Agent[], worker: string): string[] {
+  const foremen = agents.filter(({ role }) => role === FOREMAN_ROLE).map(({ name }) => name).sort();
+  const [foreman] = foremen;
+  if (foreman === undefined) return [`${SPEC}: no worker is the foreman, and one has to have workerRole: ${FOREMAN_ROLE}`];
+  if (foremen.length > 1) return [`${SPEC}: it has ${foremen.length} foremen, ${listed(foremen)}, and can have only one`];
+  if (worker === foreman || !agents.some(({ name }) => name === worker)) return [];
+  return [`${SPEC} blueprint: its worker ${worker} isn't the foreman, which is ${foreman}`];
 }
 
 /** The steps of the blueprint itself, or those inside one of its steps, with where a card starts among them. */
@@ -379,9 +410,9 @@ function firstIn(scope: Scope, name: string): Next {
 /** Where the start of `scope` leads, with a card's labels in the order of its edges, and the edge without one last. A labelled edge to a step whose own start has labels gives a way for each of those, which needs them both. */
 function startOf(scope: Scope): Next {
   const starts = startEdges(scope.start.to);
-  const other = starts.find((edge) => !(LABEL in edge)) ?? starts[0]!; // There is one, but for what readWork refuses.
+  const other = starts.find((edge) => settingOf(edge, LABEL) === undefined) ?? starts[0]!; // There is one, but for what readWork refuses.
   const ways = [...starts.filter((edge) => edge !== other), other].flatMap((edge): Labelled[] => {
-    const own = edge === other ? [] : [String(edge[LABEL])];
+    const own = edge === other ? [] : [String(settingOf(edge, LABEL)?.value)];
     const { step, labelled = [] } = firstIn(scope, edge.stage);
     return [...labelled, { labels: [], step }].map((way) => ({ labels: [...new Set([...own, ...way.labels])], step: way.step }));
   });
@@ -535,17 +566,20 @@ export function readRoutine(folder: string): Routine {
   if (problems.length > 0) throw new FactoryError(folder, problems);
   const spec = data as OfsFactory;
   if (Object.hasOwn(spec, TEST_RUNS)) problems.push(`${SPEC}: ${TEST_RUNS} is gone, and the prompt of its step says how many runs of the tests to make`);
-  const pulls = (spec as { [PULLS]?: unknown })[PULLS] ?? 0;
-  if (Object.hasOwn(spec, PULLS) && !(Number.isInteger(pulls) && (pulls as number) >= 1 && (pulls as number) <= MOST_PULLS)) {
-    problems.push(`${SPEC}: its ${PULLS} must be a whole number from 1 to ${MOST_PULLS}`);
-  }
-  const uses = (spec as { [USES]?: unknown })[USES] ?? 0;
-  if (Object.hasOwn(spec, USES) && !(Number.isInteger(uses) && (uses as number) >= 1 && (uses as number) <= MOST_USES)) {
-    problems.push(`${SPEC}: its ${USES} must be a whole number from 1 to ${MOST_USES}`);
-  }
+  /** The number that the spec has for `key`, or 0 without it. */
+  const numberOf = (key: string, most: number): number => {
+    const setting = settingOf(spec, key);
+    if (setting === undefined) return 0;
+    const { as, value } = setting;
+    if (typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= most) return value;
+    problems.push(`${SPEC}: its ${as} must be a whole number from 1 to ${most}`);
+    return 0;
+  };
+  const pulls = numberOf(PULLS, MOST_PULLS);
+  const uses = numberOf(USES, MOST_USES);
   const work = readWork(folder, spec, problems);
   if (work === null || problems.length > 0) throw new FactoryError(folder, problems);
-  return { name: path.basename(folder), description: spec.description?.trim() ?? "", ...work, pulls: pulls as number, uses: uses as number };
+  return { name: path.basename(folder), description: spec.description?.trim() ?? "", ...work, pulls, uses };
 }
 
 /** The one step of the routine in `folder` and its agent, or null when its spec can't be read as a factory's. Why hive can't run it is added to `problems`. */
@@ -556,10 +590,11 @@ function readWork(folder: string, spec: OfsFactory, problems: string[]): Pick<Ro
   // Before readFactory, whose problem with such a key's value would alone have its author mend a key that does nothing. That is still so for a routine that imports something, or whose own folder has a skill, an automation that is on or breaks its schema, a file such as a runner that breaks its schema, or one of these that can't be read, since `expanded` refuses it with what readFactory finds, or with that skill, automation or file, before this reads it. The blueprint has passed only its schema here, so one that extends another has no start and no stages.
   const { start }: Partial<NonNullable<OfsFactory["blueprint"]>> = spec.blueprint ?? {};
   for (const { name, stage } of stages) {
-    for (const key of CARD_KEYS) if (Object.hasOwn(stage, key)) problems.push(`${SPEC} ${name}: it has ${key}, which does nothing in a routine`);
+    for (const as of CARD_KEYS.flatMap((key) => settingOf(stage, key)?.as ?? [])) problems.push(`${SPEC} ${name}: it has ${as}, which does nothing in a routine`);
   }
   for (const edge of Array.isArray(start?.to) ? start.to : []) {
-    if (Object.hasOwn(edge, LABEL)) problems.push(`${SPEC} start: its edge to ${edge.stage} has ${LABEL}, which does nothing in a routine`);
+    const label = settingOf(edge, LABEL);
+    if (label !== undefined) problems.push(`${SPEC} start: its edge to ${edge.stage} has ${label.as}, which does nothing in a routine`);
   }
   let factory: Factory;
   try {
@@ -569,15 +604,17 @@ function readWork(folder: string, spec: OfsFactory, problems: string[]): Pick<Ro
     problems.push(...error.problems);
     return null;
   }
+  if (factory.repos.length > 0) problems.push(`${SPEC}: it has repositories, and a routine works in the repo that it is started in`);
   if (outer.length > 0) return null; // What is below looks its step up beside the blueprint's own.
   const steps = Object.values(factory.steps);
   if (steps.length > 1) problems.push(`${SPEC}: it has ${steps.length} steps, and hive runs only one in a routine`);
   const step = steps[0]!; // The start leads to one, so there is one.
   if (step.gates.length > 0) problems.push(`${SPEC} ${step.name}: it has a gate, and no one is asked anything in a routine`);
-  if (step.web) problems.push(`${SPEC} ${step.name}: it has x-web, and a routine's agent can't use the web`);
-  // The step's own may is that of a card's step, also without the key, so the spec says whether the key is there.
   const stage = spec.blueprint!.stages[step.name]!;
-  if (Object.hasOwn(stage, "x-may")) problems.push(`${SPEC} ${step.name}: it has x-may, and what a routine's agent may do is fixed`);
+  if (step.web) problems.push(`${SPEC} ${step.name}: it has ${settingOf(stage, "x-web")!.as}, and a routine's agent can't use the web`);
+  // The step's own may is that of a card's step, also without the key, so the spec says whether the key is there.
+  const may = settingOf(stage, "x-may");
+  if (may !== undefined) problems.push(`${SPEC} ${step.name}: it has ${may.as}, and what a routine's agent may do is fixed`);
   return { step, agent: factory.agents[step.agent]! };
 }
 
@@ -720,6 +757,8 @@ interface OfsStage {
   /** A gate's `x-label` is hive's own key too: the label of the cards that it asks. */
   gates?: Record<string, { prompt: string; outputs: string; when?: string; [LABEL]?: unknown }>;
   to: OfsEdges;
+  /** The mapping that hive's own keys can be in, each without its `x-`, which settingOf reads. So can those of an edge, a gate and the top. */
+  [OURS]?: unknown;
   /** hive's own key, since OFS has no model for a stage. */
   "x-model"?: unknown;
   /** hive's own key too: whether the stage's agent can use the web. */
@@ -753,8 +792,8 @@ function isOuter(stage: OfsStage): stage is OuterStage {
   return stage.stages !== undefined;
 }
 
-/** The keys of a stage that say something of the agent that does it, or of what comes right after that: OFS's gates, and hive's own keys. */
-const LEAF_KEYS = ["gates", "x-model", "x-web", "x-subagents", "x-may", "x-card", "x-services", "x-keep-services", "x-tests", "x-findings"];
+/** hive's own keys of a stage, which all say something of the agent that does it, or of what comes right after that. */
+const LEAF_KEYS = ["x-model","x-web", "x-subagents", "x-may", "x-card", "x-services", "x-keep-services", "x-tests", "x-findings"];
 
 /** Each stage of `blueprint`, which may not have passed its schema, by its name, followed by those inside it, at any depth. `at` is where it is in the blueprint, as a problem of the schema has that, such as `stages.ship.stages.build`. What is no mapping is left out. */
 export function stagesIn(blueprint: unknown): { name: string; at: string; stage: Record<string, unknown> }[] {
@@ -764,6 +803,29 @@ export function stagesIn(blueprint: unknown): { name: string; at: string; stage:
     const at = `stages.${name.replaceAll("~", "~0").replaceAll("/", "~1")}`; // Ajv's path is a JSON Pointer.
     return [{ name, at, stage }, ...stagesIn(stage).map((inner) => ({ ...inner, at: `${at}.${inner.at}` }))];
   });
+}
+
+/** The mapping that OFS recommends for a runtime's own settings. Each of hive's flat keys can be in it instead, by its name there. */
+export const OURS = "x-hive";
+
+/** The name in OURS of `key`, one of hive's flat keys, such as `may` for `x-may`. */
+export function nameOf(key: string): string {
+  return key.slice("x-".length);
+}
+
+/** One of hive's own settings, as a factory has it. */
+export interface Setting {
+  /** The key as it is written, for a problem to name it: `x-may`, or `x-hive.may` for one in OURS. */
+  as: string;
+  value: unknown;
+}
+
+/** What `from`, a stage, an edge, a gate or the top of a spec, has for `key`, one of hive's flat keys, whether it is flat or in OURS, or undefined when it has neither. With both, which misplacedKeys refuses, it is the one in OURS. */
+export function settingOf(from: object, key: string): Setting | undefined {
+  const ours = mapping((from as { [OURS]?: unknown })[OURS]);
+  const name = nameOf(key);
+  if (ours !== null && Object.hasOwn(ours, name)) return { as: `${OURS}.${name}`, value: ours[name] };
+  return Object.hasOwn(from, key) ? { as: key, value: (from as Record<string, unknown>)[key] } : undefined;
 }
 
 /** The one code forge that hive works with, as OFS names it. */
@@ -802,21 +864,38 @@ const START_KEYS = [LABEL];
 const GATE_KEYS = [LABEL];
 const TOP_KEYS = [PULLS, USES];
 
-/** Every key that hive knows, with the two that are gone, which each have a refusal of their own. */
-const KNOWN_KEYS = new Set([...STEP_KEYS, ...CARD_STEP_KEYS, ...START_KEYS, ...GATE_KEYS, ...TOP_KEYS, PUSH, TEST_RUNS]);
+/** The two keys that are gone, which each have a refusal of their own. They were only ever flat, so OURS has no name for either. */
+const GONE_KEYS = [PUSH, TEST_RUNS];
 
-/** A problem for each `x-` key of `from` that hive doesn't know, since a misspelt x-may that went unread would leave a step able to push. `it` is what has the key, and `reads` says which keys hive reads there. A key that holds a mapping is another tool's settings, as OFS has them, so it passes. */
+/** Every flat key that hive knows, also those that are gone. */
+const KNOWN_KEYS = new Set([...STEP_KEYS, ...CARD_STEP_KEYS, ...START_KEYS, ...GATE_KEYS, ...TOP_KEYS, ...GONE_KEYS]);
+
+/** A problem for each `x-` key of `from` that hive doesn't know, since a misspelt x-may that went unread would leave a step able to push. `it` is what has the key, and `reads` says which keys hive reads there. A key that holds a mapping is another tool's settings, as OFS has them, so it passes. OURS is left to misplacedKeys. */
 function unknownKeys(from: object, it: string, reads: string): string[] {
   return Object.entries(from)
-    .filter(([key, value]) => key.startsWith("x-") && !KNOWN_KEYS.has(key) && mapping(value) === null)
+    .filter(([key, value]) => key.startsWith("x-") && key !== OURS && !KNOWN_KEYS.has(key) && mapping(value) === null)
     .map(([key]) => `${it} has ${key}, which hive doesn't know. ${reads}`);
 }
 
-/** A problem for each of hive's own keys that `from` has and that isn't one of `here`, those with a meaning or a refusal of their own in that place, since an x-may that went unread would look like a limit that holds. `it` is as unknownKeys has it. What the key holds doesn't matter, since the name is hive's. */
-function misplacedKeys(from: object, it: string, here: string[] = []): string[] {
-  return Object.keys(from)
+/** A problem for each of hive's own keys that `from` has and that isn't one of `here`, those with a meaning or a refusal of their own in that place, since an x-may that went unread would look like a limit that holds, and what is wrong with its OURS. `where` is where `from` is, and `what` is what it is there: `it`, or such as `its edge to build`. What the key holds doesn't matter, since the name is hive's. */
+function misplacedKeys(from: object, where: string, what: string, here: string[] = []): string[] {
+  const flat = Object.keys(from)
     .filter((key) => KNOWN_KEYS.has(key) && !here.includes(key))
-    .map((key) => `${it} has ${key}, which does nothing there. ${placeOf(key)}`);
+    .map((key) => `${where}: ${what} has ${key}, which does nothing there. ${placeOf(key)}`);
+  return [...flat, ...wrongOurs(from, where, what, here.filter((key) => !GONE_KEYS.includes(key)))];
+}
+
+/** A problem for the OURS of `from` when it is no mapping, for each key in it that isn't the name of one of `here`, the flat keys that hive reads in that place, and for each of `here` that `from` has both ways. `where` and `what` are as misplacedKeys has them. */
+function wrongOurs(from: object, where: string, what: string, here: string[]): string[] {
+  if (!Object.hasOwn(from, OURS)) return [];
+  const its = what === "it" ? `its ${OURS}` : `the ${OURS} of ${what}`;
+  const ours = mapping((from as { [OURS]?: unknown })[OURS]);
+  if (ours === null) return [`${where}: ${its} must be a mapping`];
+  const names = here.map(nameOf);
+  return [
+    ...Object.keys(ours).filter((name) => !names.includes(name)).map((name) => `${where}: ${its} has ${name}, which hive doesn't know there`),
+    ...here.filter((key) => Object.hasOwn(from, key) && Object.hasOwn(ours, nameOf(key))).map((key) => `${where}: ${what} has both ${key} and ${OURS}.${nameOf(key)}, so keep only ${OURS}.${nameOf(key)}`),
+  ];
 }
 
 /** Where `key`, one of KNOWN_KEYS, belongs, as a sentence. */
@@ -869,8 +948,9 @@ function only<T extends object, K extends keyof T>(from: T, ...keys: K[]): Pick<
  * such model, and the step would fail partway through a card. So is a worker's
  * `spawnableBy`, whatever it holds, since OFS doesn't allow it beside a blueprint,
  * which hive requires, though its schema of a worker can't tell. And so is one of
- * hive's own `x-` keys in these places, where hive reads none: the blueprint, its
- * start, an edge of a stage, `workerDefaults` and a worker. That is checked here,
+ * hive's own `x-` keys in these places, where hive reads none, flat or under
+ * `x-hive`: the blueprint, its start, an edge of a stage, `workerDefaults` and a
+ * worker. That is checked here,
  * since those of a blueprint that extends are gone once it is expanded. With
  * `follows`, the `extends` of the blueprint, of its steps and of the workers are
  * left out, for the one that follows them.
@@ -907,7 +987,7 @@ export function notYet(spec: unknown, workers: { name: string; settings: unknown
   if (hasPolicy(factory)) problems.push(`${SPEC}: ${policy}`);
   promised(factory, SPEC, "mcpServers", "secrets", "cloudProviders");
   promised(defaults, `${SPEC} workerDefaults`, "mcpServers", "secrets");
-  problems.push(...misplacedKeys(defaults ?? {}, `${SPEC} workerDefaults: it`));
+  problems.push(...misplacedKeys(defaults ?? {}, `${SPEC} workerDefaults`, "it"));
   // What isn't as OFS shapes it has a problem from the schema already.
   const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
   const isText = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
@@ -923,13 +1003,14 @@ export function notYet(spec: unknown, workers: { name: string; settings: unknown
   if (has(factory, "agentDefaults")) problems.push(`${SPEC}: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults`);
   const blueprint = mapping(factory?.blueprint);
   if (!follows && has(blueprint, "extends")) problems.push(`${SPEC} blueprint: ${EXTENDS}`);
-  problems.push(...misplacedKeys(blueprint ?? {}, `${SPEC} blueprint: it`), ...misplacedKeys(mapping(blueprint?.start) ?? {}, `${SPEC} start: it`));
+  problems.push(...misplacedKeys(blueprint ?? {}, `${SPEC} blueprint`, "it"), ...misplacedKeys(mapping(blueprint?.start) ?? {}, `${SPEC} start`, "it"));
   for (const { name, stage } of stagesIn(blueprint)) {
     if (!follows && has(stage, "extends")) problems.push(`${SPEC} ${name}: ${EXTENDS}`);
-    if (isRouter(stage["x-model"])) problems.push(`${SPEC} ${name}: its x-model ${router}`);
+    const model = settingOf(stage, "x-model");
+    if (isRouter(model?.value)) problems.push(`${SPEC} ${name}: its ${model!.as} ${router}`);
     for (const edge of list(stage.to)) {
       const to = mapping(edge)?.stage;
-      if (isText(to)) problems.push(...misplacedKeys(edge as object, `${SPEC} ${name}: its edge to ${to}`));
+      if (isText(to)) problems.push(...misplacedKeys(edge as object, `${SPEC} ${name}`, `its edge to ${to}`));
     }
   }
   for (const { name, settings } of workers) {
@@ -940,7 +1021,7 @@ export function notYet(spec: unknown, workers: { name: string; settings: unknown
     if (mapping(settings)?.runner != null) problems.push(`workers/${name}: ${runner}`);
     if (hasRouter(mapping(settings))) problems.push(`workers/${name}: its model ${router}`);
     promised(mapping(settings), `workers/${name}`, "mcpServers", "secrets");
-    problems.push(...misplacedKeys(mapping(settings) ?? {}, `workers/${name}: it`));
+    problems.push(...misplacedKeys(mapping(settings) ?? {}, `workers/${name}`, "it"));
     if (!follows && has(mapping(settings), "extends")) problems.push(`workers/${name}: it extends a shared worker, which hive can't read yet`);
   }
   return problems;
