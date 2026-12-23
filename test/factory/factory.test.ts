@@ -782,12 +782,6 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string][] =
     [`a router as ${key} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `${model}\n`, `workers/one: its model ${NO_ROUTER}`],
   ]),
   ["a router as a step's x-model", `${SPEC_HEAD}${DEFAULTS}${blueprint("x-model: router:base/cheap, to: end")}`, "", `factory.yaml look: its x-model ${NO_ROUTER}`],
-  [
-    "a router as the x-model of a step inside a step",
-    `${SPEC_HEAD}${DEFAULTS}blueprint: { worker: one, start: { to: look }, stages: { look: { worker: two, start: { to: read }, stages: { read: { worker: one, prompt: Read., x-model: router:base/cheap, to: end } }, to: end } } }`,
-    "",
-    `factory.yaml read: its x-model ${NO_ROUTER}`,
-  ],
   ["extends and no workerDefaults", `${SPEC_HEAD}extends: shared/base\n${blueprint("to: end")}`, "", "factory.yaml: it extends shared settings, which hive can't read yet"],
   ["agentDefaults and no workerDefaults", `${SPEC_HEAD}agentDefaults: { model: opus }\n${blueprint("to: end")}`, "", "factory.yaml: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults"],
   ["a blueprint that extends, with no worker, start or stages", `${SPEC_HEAD}${DEFAULTS}blueprint: { extends: shared/flow }`, "", "factory.yaml blueprint: it extends a shared blueprint, which hive can't read yet"],
@@ -855,6 +849,18 @@ for (const [what, spec, worker, problem] of NOT_YET) {
     }
   });
 }
+
+test("a factory or a routine with a router as the x-model of a step inside a step is refused, and the routine for that step too", (t) => {
+  const folder = oneStep(t, `${SPEC_HEAD}${DEFAULTS}${withInside({ inner: ", x-model: router:base/cheap" })}`);
+  const problem = `factory.yaml read: its x-model ${NO_ROUTER}`;
+  for (const [read, problems] of [[readFactory, [problem]], [readRoutine, [INSIDE, problem]]] as const) {
+    assert.throws(() => read(folder), (error) => {
+      assert.ok(error instanceof FactoryError, String(error));
+      assert.deepEqual(error.problems, problems);
+      return true;
+    });
+  }
+});
 
 /** Each row is a factory.yaml down to its blueprint, and the top of worker one's worker.md where it has one, with something that hive lets pass, and runs on opus. */
 const TAKEN: [what: string, head: string, worker?: string][] = [
