@@ -149,7 +149,8 @@ for (const [what, worker, prices, rented, isRented] of RENTED) {
 /** Each row is what the dispatcher says of the areas and the shard of a busy machine's run, which one of an older hive doesn't, and what hovering its row says then, with the areas and the shard that the row has. */
 const OF_RUN: [what: string, says: Pick<WorkerState, "areas" | "shard">, more: string, has: [areas?: string[], shard?: string]][] = [
   ["a shard", { areas: [], shard: "2/4" }, "mini, shard 2 of 4 of all the tests, in /code/mini", [[], "2/4"]],
-  ["a run of some areas", { areas: ["tests", "herdr", "card", "watch"], shard: "" }, "mini, the areas tests herdr card watch, in /code/mini", [["tests", "herdr", "card", "watch"], ""]],
+  ["a shard of some areas", { areas: ["runner", "card"], shard: "2/4" }, "mini, shard 2 of 4 of the areas runner card, in /code/mini", [["runner", "card"], "2/4"]],
+  ["a run of some areas", { areas: ["tests", "herdr", "card", "watch"], shard: "" },"mini, the areas tests herdr card watch, in /code/mini", [["tests", "herdr", "card", "watch"], ""]],
   ["a run of all the tests as one", { areas: [], shard: "" }, "mini, all the tests, in /code/mini", [[], ""]],
   ["a run that a dispatcher of an older hive has", {}, "mini, in /code/mini", []],
 ];

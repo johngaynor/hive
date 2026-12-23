@@ -108,8 +108,16 @@ test("a TEST_SHARD that is no shard is refused, so that a run of no tests doesn'
 const FILES: Record<string, string[]> = { one: ["a"], two: ["b", "c"], three: ["d", "e", "f"], four: ["g", "h", "i", "j"] };
 const TIMES = "2.0 test/four.test.ts\n1.0 test/one.test.ts\n3.0 test/three.test.ts\n5.0 test/two.test.ts\n";
 
-for (const [shard, files] of [["1/2", ["two", "one"]], ["2/2", ["three", "four"]]] as const) {
-  test(`shard ${shard} of hive's own tests runs its files with the longest first, and counts the tests of those`, (t) => {
+/** Each row is a shard, the areas that run.sh is given, or none for all the tests, and the files that it runs, in their order. The file two takes the longest, so a shard of the other three would be another one if two were dealt out too. */
+const OWN_SHARDS: [shard: string, areas: string[], files: string[]][] = [
+  ["1/2", [], ["two", "one"]],
+  ["2/2", [], ["three", "four"]],
+  ["1/2", ["one", "three", "four"], ["three"]],
+  ["2/2", ["one", "three", "four"], ["four", "one"]],
+];
+
+for (const [shard, areas, files] of OWN_SHARDS) {
+  test(`shard ${shard} of ${areas.length === 0 ? "hive's own tests" : `the areas ${areas.join(" ")} of hive's own tests`} runs its files with the longest first, and counts the tests of those`, (t) => {
     const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
     t.after(() => rmSync(folder, { recursive: true }));
     mkdirSync(path.join(folder, "test"));
@@ -117,7 +125,7 @@ for (const [shard, files] of [["1/2", ["two", "one"]], ["2/2", ["three", "four"]
     for (const [file, names] of Object.entries(FILES)) writeFileSync(path.join(folder, `test/${file}.test.ts`), `import { test } from "node:test";\n${names.map((name) => `test("${name}", () => {});\n`).join("")}`);
     const report = path.join(folder, "report.txt");
     writeFileSync(report, "");
-    const { status, stdout, stderr } = spawnSync("sh", [path.join(import.meta.dirname, "run.sh")], { cwd: folder, env: { ...env, TEST_SHARD: shard, HIVE_TESTS_REPORT: report }, encoding: "utf8" });
+    const { status, stdout, stderr } = spawnSync("sh", [path.join(import.meta.dirname, "run.sh"), ...areas], { cwd: folder, env: { ...env, TEST_SHARD: shard, HIVE_TESTS_REPORT: report }, encoding: "utf8" });
     assert.equal(status, 0, stdout + stderr);
     const lines = readFileSync(report, "utf8").split("\n");
     const tests = files.flatMap((file) => FILES[file]!);
