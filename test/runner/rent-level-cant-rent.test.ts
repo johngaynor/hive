@@ -1,9 +1,10 @@
 // Starts hive: none
 // When the dispatcher writes to the events file that it can't rent, since AWS
-// can't be reached. rent-level-shared.ts has the dispatcher that these run.
+// can't be reached or the profile to ask it with can't be read.
+// rent-level-shared.ts has the dispatcher that these run.
 
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import type { Event } from "../../src/card/events.ts";
@@ -19,8 +20,10 @@ const ENDED = "aws: [ERROR]: Your session has expired. Please reauthenticate usi
 const NO_SIGN_IN = cantReach(ENDED).trimEnd();
 const NO_AWS = "hive rents machines with the aws command, and there is none here. Install the AWS CLI and sign in.";
 
-/** The lines of the events file, without the id and the time of each. */
-const events = () => readLines<Event>(path.join(process.env.HOME!, ".hive/events.jsonl")).map(({ id: _id, time: _time, ...rest }) => rest);
+const NO_PROFILE = "The AWS profile that hive rents with can't be read from ~/.hive/dispatcher/aws-profile: EISDIR: illegal operation on a directory, read.";
+
+/** The lines of the events file, without the id and the time of each, and with ~ for the test's home folder. */
+const events = () => readLines<Event>(path.join(process.env.HOME!, ".hive/events.jsonl")).map(({ id: _id, time: _time, summary, ...rest }) => ({ ...rest, summary: summary.replaceAll(process.env.HOME!, "~") }));
 const cantRent = (summary: string) => ({ event: "cant-rent", summary });
 const setLevel = (level: string) => writeFileSync(dispatcherFile("rent-level"), `${level}\n`);
 
@@ -30,6 +33,7 @@ const SCENES: [what: string, level: string, play: (scene: Scene, t: TestContext)
     ["the sign-in has ended and a run waits", ["a"], (cloud) => cloud.fails(`${ENDED}.`), `${NO_SIGN_IN} 1 run waits.`],
     ["the sign-in has ended and two runs wait", ["a", "b"], (cloud) => cloud.fails(`${ENDED}.`), `${NO_SIGN_IN} 2 runs wait.`],
     ["there is no aws and a run waits", ["a"], (_cloud, t) => setEnv(t, "PATH", commands(t, { ps: 'exec /bin/ps "$@"' })), `${NO_AWS} 1 run waits.`], // The locks need ps.
+    ["the file with the AWS profile can't be read and a run waits", ["a"], () => mkdirSync(dispatcherFile("aws-profile")), `${NO_PROFILE} 1 run waits.`],
   ] as [string, string[], (cloud: Scene["cloud"], t: TestContext) => void, string][]).map(([what, runs, breaks, summary]): (typeof SCENES)[number] => [
     `one event is written, of no card and no repo, when ${what}`,
     "moderate",
