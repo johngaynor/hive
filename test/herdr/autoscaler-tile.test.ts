@@ -1,8 +1,9 @@
 // Starts hive: none
 // The Autoscaler tile of hive-v3's Compute: what autoscaler.ts says that each level
 // does, what it prints of that, of the level that holds, of the dispatcher and of
-// what the scaler did, with no question to AWS, what the tile draws of it all, when
-// it reads, and how it sets the level that is picked, through level.ts.
+// what the scaler did, with no question to AWS, what level.ts sets and refuses, what
+// the tile draws of it all, when it reads, and how it sets the level that is picked,
+// through level.ts.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -14,6 +15,7 @@ import { promisify } from "node:util";
 import { levelRows } from "../../herdr/mods/hive/autoscaler.ts";
 import { plain } from "../../src/plain.ts";
 import { LEVELS } from "../../src/runner/level.ts";
+import { momentOf } from "../../src/runner/prices.ts";
 import { OWN, dispatcherFile } from "../../src/runner/reach.ts";
 import type { WorkerState } from "../../src/runner/reach.ts";
 import { fakeAws } from "../fake-aws.ts";
@@ -136,6 +138,50 @@ for (const [what, file, dispatcher, prints, scaler] of PRINTS) {
     const stdout = await printed();
     assert.deepEqual(JSON.parse(stdout.replaceAll(plain(process.env.HOME!), "~")), { levels: ROWS, did: { lines: [] }, ...prints });
     assert.equal(called().length, 0);
+  });
+}
+
+/** What hive says that a level does, by its name. */
+const DOES: Record<string, string> = {
+  low: ": the dispatcher rents a machine for each run that has waited 10 minutes, 5 at most, and gives each back after 3 minutes with no run. A run that no busy machine could take doesn't wait.",
+  max: ": the dispatcher rents 32 machines at once, on spot only, and gives none back for being idle.",
+};
+/** Each row is what level.ts is given while moderate holds, and for how long that level then holds, with null for no end, or why it is refused. */
+const SETS: [args: string[], gives: number | null | string][] = [
+  [["low"], null],
+  [["low", "30m"], 30 * MINUTE],
+  [["low", "1h"], 60 * MINUTE],
+  [["low", "2h"], 120 * MINUTE],
+  [["low", "4h"], 240 * MINUTE],
+  [["max", "2h"], 120 * MINUTE],
+  [["low", "3h"], "A level can be set for 30m, 1h, 2h or 4h here, and not for 3h."],
+  [["fast"], "There is no level called fast. The levels are low, moderate, aggressive, max and off."],
+  [["\u001b[31mfast"], "There is no level called ␛[31mfast. The levels are low, moderate, aggressive, max and off."],
+  [["max"], "Max holds 32 machines, at about $4.20 an hour, so it needs a time."],
+  [[], "Give a level, and a time or none, as in low 2h."],
+  [["low", "2h", "more"], "Give a level, and a time or none, as in low 2h."],
+];
+for (const [args, gives] of SETS) {
+  test(`level.ts ${typeof gives === "string" ? "refuses" : "sets"} ${JSON.stringify(args)}, and says ${typeof gives === "string" ? "why" : "what the level does"}`, async (t) => {
+    homeAlone(t);
+    const called = fakeAws(t, "never");
+    const file = dispatcherFile("rent-level");
+    writeFileSync(file, "moderate\n");
+    const before = Date.now();
+    const { code = 0, stdout, stderr } = await promisify(execFile)(process.execPath, [path.join(ROOT, "herdr/mods/hive/level.ts"), ...args], { timeout: 60_000, killSignal: "SIGKILL" }).catch((error) => error);
+    const after = Date.now();
+    const kept = readFileSync(file, "utf8");
+    assert.equal(called().length, 0);
+    if (typeof gives === "string") return assert.deepEqual([code, stdout, stderr, kept], [1, "", `${gives}\n`, "moderate\n"]);
+    const [level] = args;
+    let until = "";
+    if (gives === null) assert.equal(kept, `${level}\n`);
+    else {
+      const ends = Date.parse(new RegExp(`^${level} (\\S+)\\nmoderate\\n$`).exec(kept)?.[1] ?? assert.fail(kept));
+      assert.ok(ends >= before + gives && ends <= after + gives, kept);
+      until = ` until ${momentOf(ends)}, and then moderate`;
+    }
+    assert.deepEqual([code, stdout, stderr], [0, `The level is ${level}${until}${DOES[level!]}\nNo dispatcher is running, so this counts once one runs.\n`, ""]);
   });
 }
 

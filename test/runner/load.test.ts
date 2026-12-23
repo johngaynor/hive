@@ -97,7 +97,7 @@ test("a line of the load that can't be written is left out, and why is said once
   const folder = path.join(home, ".hive/dispatcher");
   const [first = "", ...more] = saysAt(1);
   assert.deepEqual(more, []);
-  const [before, after] = [`How many machines and runs there are can't be kept in ${file}: EISDIR`, ". Until it can, the chart in the Rented tab has gaps."];
+  const [before, after] = [`How many machines and runs there are can't be kept in ${file}: EISDIR`, ". Until it can, the file has gaps."];
   assert.ok(first.startsWith(before) && first.endsWith(after), first);
   assert.deepEqual(saysAt(2), []);
   renameSync(folder, `${folder}-gone`);

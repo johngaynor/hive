@@ -12,9 +12,6 @@
 // machine on and off do. The card shows the new state once the Tests section
 // has read it again. Its first tag then is the machine's tier, such as tier 2,
 // which hive machine tier sets.
-//
-// The rows of the Rented tab's table are drawn with two of the same pieces: head
-// and about.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces, window } from "herdr";
@@ -197,15 +194,15 @@ function rowsOf(cards, width, draw) {
 /** The box of a card, with nothing in it yet. */
 const box = (t, id) => v_flex().id(id).flex_1().min_w(0).p(16).gap(12).rounded(4).border_1().border_color(t.border).bg(t.chrome).text_size(12).text_color(t.muted);
 
-/** The first row of a card: the machine's light and its name, which is whole in the tooltip, since it can be cut off or lack the user in front. What a tab adds goes at its right end. */
-export function head(t, id, { name, full, state }) {
+/** The first row of a card: the machine's light and its name, which is whole in the tooltip, since it can be cut off or lack the user in front. What a card adds goes at its right end. */
+function head(t, id, { name, full, state }) {
   return h_flex().gap(8).items_center()
     .child(light(t, { state }))
     .child(div().id(`${id}-name`).flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground).tooltip(full).child(name));
 }
 
 /** The line of what a machine is doing, in red for one that is unreachable. */
-export function about(t, id, { state, about, tip }) {
+function about(t, id, { state, about, tip }) {
   return div().id(`${id}-about`).truncate().when(state === "unreachable", (el) => el.text_color(t.ansi1)).when(tip !== "", (el) => el.tooltip(tip)).child(about);
 }
 

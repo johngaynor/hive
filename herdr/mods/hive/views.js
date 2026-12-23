@@ -1,5 +1,5 @@
-// The row of tabs over the right side, which switches between the Dashboard and the
-// Rented tab, which rented.js draws. Those two are words. Rented has no count, since nothing in it waits for you. The All spaces view, which
+// The row of tabs over the right side, which switches between the Dashboard, the only
+// one that is a word, and the views that have an icon. The All spaces view, which
 // all-spaces.js draws, is a part of the stack too, but has no tab or icon here. The row looks like the row of
 // chats, which chat.js draws. Near its end are the buttons Vibe and V3,
 // which switch the layout, as layout.js does it, the one that is on lit. They are in the row of every layout, so that you can always get back.
@@ -11,11 +11,11 @@
 // has no count, since no routine needs anything from you.
 //
 // The right side is narrow in Vibe, between Chat and the Agents panel. When the row
-// doesn't fit, the words give up their room first, and scroll sideways in what the
+// doesn't fit, the word gives up its room first, and scrolls sideways in what the
 // buttons and the icons leave. Where even those don't fit, the end of the row, with the
 // gear, is cut off.
 //
-// The layout has it above the stack with the eight, so it is there in all of
+// The layout has it above the stack with the seven, so it is there in all of
 // them. It reads which one shows from the layout each time it is drawn, since a
 // click elsewhere can change that too.
 //
@@ -55,7 +55,7 @@ const STACK = "right-body";
 /** How wide the word hive is in the row of hive-v3. */
 const LOGO = 72;
 /** The part of the stack of each view whose tab is a word, and that word. The All spaces view, `all-spaces`, has neither a word nor an icon. The others have an icon each: `routines`, `machines`, `factories`, the terminals, which are `work`, and the pixel hive, which is `pixel`. */
-const VIEWS = { dashboard: "Dashboard", rented: "Rented" };
+const VIEWS = { dashboard: "Dashboard" };
 
 /** The part of the stack that shows. */
 export const shown = () => find(layout(), STACK)?.active;
@@ -94,7 +94,7 @@ export class ViewsHead {
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it: each view shown, the Machines count at each level, also while its icon is lit, and the row of hive-v3 with a space, with one whose name is too long for the selector, and with none active, with each of its views shown, with a version and with none, and with its counts known, not known, and with too little room for them. They are few, since the check stops a drawing that takes too long. */
 export function samples(t) {
   const none = { count: 0, level: "pending" };
-  const states = [...Object.keys(VIEWS).map((view, i) => [view, i, none]), ["routines", 0, none], ["machines", 0, { count: 2, level: "warning" }], ["factories", 0, none], ["work", 0, { count: 1, level: "warning" }], ["pixel", 0, { count: 3, level: "critical" }]];
+  const states = [["dashboard", 0, none], ["routines", 1, none], ["machines", 0, { count: 2, level: "warning" }], ["factories", 0, none], ["work", 0, { count: 1, level: "warning" }], ["pixel", 0, { count: 3, level: "critical" }]];
   const cards = ["Asking", "Stuck", "Working"].map((status, i) => ({ name: `card-${i}`, folder: `/code/card-${i}`, status, since: 0, asks: null, resume: null }));
   const known = { at: { repo: "/code/api", cards }, answers: {}, rows: ["busy", "idle", "off"].map((state) => ({ state })), waits: 1, account: { limits: { weekly: { used: 56, resets: "Mon 6am", resetsAt: Infinity } } }, rented: { count: 3, hour: 0.68, today: 4.2 } };
   const unknown = { at: {}, answers: {}, rows: [], waits: 0, account: undefined, rented: null };
