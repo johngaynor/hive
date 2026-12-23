@@ -1,6 +1,7 @@
-// What the dispatcher did by itself to have the machines that the level asks for,
-// and why, a line for each time, in ~/.hive/dispatcher/scaler.jsonl, such as
-// {"time":"2026-12-22T14:21:02.000Z","did":"rented","machines":["rent-15","rent-16"],"why":"2 runs waited, with 6 of 8 rented"}.
+// Which machines the dispatcher rented and gave back by itself, and why, a line for
+// each time, in ~/.hive/dispatcher/scaler.jsonl, such as
+// {"time":"2026-12-22T14:21:02.000Z","did":"rented","machines":["rent-15","rent-16"],"why":"2 runs waited, with 6 of 8 rented"}
+// {"time":"2026-12-22T15:10:47.000Z","did":"gave-back","machines":["rent-15"],"why":"idle for 10 min, with no run waiting"}.
 // Only the dispatcher writes the file, and it keeps the last 30 days of it.
 
 import { linesIn } from "../card/log.ts";
@@ -25,6 +26,13 @@ export interface Rented extends ScalerLine {
   why: string;
 }
 
+/** The machine that was given back, alone in `machines`. */
+export interface GaveBack extends ScalerLine {
+  did: "gave-back";
+  machines: string[];
+  why: string;
+}
+
 const isLine = (line: Partial<ScalerLine> | null): line is ScalerLine => typeof line?.time === "string" && !Number.isNaN(Date.parse(line.time)) && typeof line.did === "string";
 
 /** The lines of the file, without the damaged ones, or none when there is no file. It throws when the file can't be read. */
@@ -34,7 +42,7 @@ export function readScaled(): ScalerLine[] {
 
 export interface ScalerLog {
   /** Adds the line. One that can't be written is left out, and why is said once, until one could be written or the reason is another. */
-  keep: (line: Rented) => void;
+  keep: (line: Rented | GaveBack) => void;
   /** Drops the old lines once the clock is on another day, as openDrop has it. */
   dropDaily: (now: number) => void;
 }

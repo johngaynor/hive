@@ -1,7 +1,8 @@
 // Starts hive: none
-// The line that the dispatcher keeps of each rent and why, and how it drops those
-// older than 30 days: the module alone, by a clock that the test sets, and then
-// through the dispatcher that rent-level-shared.ts has.
+// The line that the dispatcher keeps of each rent and of each machine that it gives
+// back, with why, and how it drops those older than 30 days: the module alone, by a
+// clock that the test sets, and then through the dispatcher that
+// rent-level-shared.ts has.
 
 import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -9,13 +10,14 @@ import path from "node:path";
 import { test as plainTest } from "node:test";
 import type { TestContext } from "node:test";
 import { setLevel } from "../../src/runner/level.ts";
+import { switchMachine } from "../../src/runner/off.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
 import { openScalerLog, readScaled } from "../../src/runner/scaler-log.ts";
-import type { Rented } from "../../src/runner/scaler-log.ts";
+import type { GaveBack, Rented } from "../../src/runner/scaler-log.ts";
 import { ownHome, test, until } from "../dispatching.ts";
 import { MINUTE } from "./dispatcher-shared.ts";
-import { DAY, LOOK, busyMini, drawn, names, sceneOf, sorted } from "./rent-level-shared.ts";
-import type { Scene } from "./rent-level-shared.ts";
+import { DAY, LOOK, SECOND, allEnded, busyMini, drawn, isFree, names, sceneOf, sorted } from "./rent-level-shared.ts";
+import type { Scene, Working } from "./rent-level-shared.ts";
 
 const BEGAN = Date.parse("2026-12-22T14:15:20.000Z");
 /** From BEGAN until a quarter past midnight of the next day, in UTC. */
@@ -118,11 +120,119 @@ plainTest("when the old lines of the scaler can't be dropped, the file stays as 
 });
 
 /** The lines of the file, each with its time as milliseconds, and with its machines sorted, since max launches some at the same time. */
-const kept = () => readScaled().map((line) => ({ ...line, time: Date.parse(line.time), machines: sorted((line as Rented).machines) }));
+const kept = () => readScaled().map((line) => ({ ...line, time: Date.parse(line.time), machines: sorted((line as Rented | GaveBack).machines) }));
 const rented = (time: number, machines: string[], why: string) => ({ time, did: "rented", machines, why });
+
+const gaveBack = (time: number, name: string, why: string) => ({ time, did: "gave-back", machines: [name], why });
+const IDLE_AT_LOW = "idle for 3 min, with no run waiting";
+const SILENT = "no worker was connected for 10 min";
+
+/** Has the worker of rent-1 go once its instance is terminated, and waits until there is a line. */
+async function goes({ cloud, pass }: Scene, machine: Working): Promise<void> {
+  await until("it is terminated", () => cloud.terminated().length > 0);
+  pass(SECOND); // The line has when the worker had gone, and not when the instance was terminated.
+  await machine.leave();
+  await until("there is a line", () => kept().length > 0);
+}
 
 /** Each row is how things stand, the level, and what happens then. */
 const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void>][] = [
+  ...([
+    ["is idle for 3 minutes at low", "low", IDLE_AT_LOW, async ({ look }) => {
+      assert.deepEqual(await look(3 * MINUTE), ["rent-1"]);
+    }],
+    ["was idle for 5 minutes at moderate when the level went to low", "moderate", IDLE_AT_LOW, async ({ look }) => {
+      assert.deepEqual(await look(5 * MINUTE), []);
+      await setLevel("low");
+      assert.deepEqual(await look(), ["rent-1"]);
+    }],
+    ["was idle for a minute at low when the level went to off", "low", "the level went to off, and it had no run", async ({ look }) => {
+      assert.deepEqual(await look(MINUTE), []);
+      await setLevel("off");
+      assert.deepEqual(await look(), ["rent-1"]);
+    }],
+  ] as [string, string, string, (scene: Scene) => Promise<void>][]).map(([what, level, why, play]): (typeof SCENES)[number] => [
+    `a machine that ${what} is given back, and a line says why`,
+    level,
+    async (scene) => {
+      scene.cloud.add("rent-1");
+      writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-1\n"); // Or AWS isn't asked at off.
+      const machine = await scene.works("ubuntu@rent-1");
+      await play(scene);
+      await goes(scene, machine);
+      assert.deepEqual(kept(), [gaveBack(Date.now(), "rent-1", why)]);
+    },
+  ]),
+  ...["low", "off"].map((level): (typeof SCENES)[number] => [
+    `a machine with no worker for 10 minutes at ${level} is terminated, and a line says why`,
+    level,
+    async ({ cloud, look }) => {
+      cloud.add("rent-1");
+      writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-1\n");
+      assert.deepEqual(await look(10 * MINUTE), ["rent-1"]);
+      await until("there is a line", () => kept().length > 0);
+      assert.deepEqual(kept(), [gaveBack(Date.now(), "rent-1", SILENT)]);
+    },
+  ]),
+  [
+    "a machine that AWS doesn't terminate has no line until it does",
+    "low",
+    async ({ cloud, here, look }) => {
+      cloud.add("rent-1");
+      cloud.fails("You are not authorized", "terminate-instances");
+      await look(10 * MINUTE);
+      await until("it says that the machine stays", () => here.said().includes("rent-1 wasn't given back."));
+      await look();
+      assert.deepEqual(kept(), []);
+      cloud.fails(null, "terminate-instances");
+      assert.deepEqual(await look(5 * MINUTE), ["rent-1"]);
+      await until("there is a line", () => kept().length > 0);
+      assert.deepEqual(kept(), [gaveBack(Date.now(), "rent-1", SILENT)]);
+    },
+  ],
+  [
+    "a machine that is switched on while it is being given back has no line until it is idle again and goes",
+    "low",
+    async (scene) => {
+      const { cloud, here, look, works, handsIn } = scene;
+      cloud.add("rent-1");
+      const machine = await works("ubuntu@rent-1");
+      const goesOn = cloud.holdsLists();
+      assert.deepEqual(await look(3 * MINUTE), ["rent-1"]);
+      const run = await handsIn("a"); // It isn't switched off yet, since that waits for AWS.
+      await until("it has a run", () => machine.has() !== null);
+      goesOn();
+      await until("the dispatcher waits", () => here.said().includes("Waiting for the run on rent-1 to end.\n"));
+      await switchMachine("rent-1", false);
+      await until("it says that the machine stays", () => here.said().includes("rent-1 was switched on for test runs while it was being given back, so it stays.\n"));
+      assert.deepEqual(await look(), []);
+      assert.deepEqual(kept(), []);
+      machine.passAll();
+      await allEnded([run]);
+      await until("it has no run", isFree("ubuntu@rent-1"));
+      assert.deepEqual(await look(3 * MINUTE), ["rent-1"]);
+      await goes(scene, machine);
+      assert.deepEqual(kept(), [gaveBack(Date.now(), "rent-1", IDLE_AT_LOW)]);
+    },
+  ],
+  [
+    "a machine that has gone has one line, also when what hive kept for its name can't be taken away",
+    "low",
+    async (scene) => {
+      const { cloud, here, look, works } = scene;
+      cloud.add("rent-1");
+      const machine = await works("ubuntu@rent-1");
+      assert.deepEqual(await look(3 * MINUTE), ["rent-1"]);
+      await until("it is terminated", () => cloud.terminated().length > 0);
+      mkdirSync(dispatcherFile("held")); // Which can't be read then.
+      await goes(scene, machine);
+      const lines = [gaveBack(Date.now(), "rent-1", IDLE_AT_LOW)];
+      assert.deepEqual(kept(), lines);
+      await until("it says what may still be there", () => here.said().includes("rent-1 was given back. What hive kept for its name may still be there."));
+      for (const ms of [LOOK, 5 * MINUTE]) assert.deepEqual(await look(ms), []);
+      assert.deepEqual(kept(), lines, "it isn't given back again");
+    },
+  ],
   [
     "a look that rents for a run and for the spare keeps a line for each, and one that rents only a spare keeps one",
     "aggressive",

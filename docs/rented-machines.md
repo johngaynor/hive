@@ -398,9 +398,9 @@ The cap counts every machine with the tag `hive-rent=yes` that is pending or run
 
 **A dispatcher that [starts by itself](tests.md#a-dispatcher-that-starts-by-itself) has the `PATH` of your login shell,** so `aws` has to be on that.
 
-## See what the dispatcher rented, and why
+## See what the dispatcher rented and gave back, and why
 
-The file `~/.hive/dispatcher/scaler.jsonl` has which machines the dispatcher [rented by itself](#let-hive-rent-by-itself), when and why. Only you can read it. The dispatcher adds a line for each look that rents, once that look's launches are over and AWS lists the machines, or a minute later when it doesn't:
+The file `~/.hive/dispatcher/scaler.jsonl` has which machines the dispatcher [rented and gave back by itself](#let-hive-rent-by-itself), when and why. Only you can read it. The dispatcher adds a line for each look that rents, once that look's launches are over and AWS lists the machines, or a minute later when it doesn't:
 
 ```
 {"time":"2026-12-22T14:21:02.000Z","did":"rented","machines":["rent-48213","rent-90412"],"why":"2 runs waited, with 6 of 8 rented"}
@@ -416,7 +416,21 @@ A look at `aggressive` that rents for runs and for the spare adds a line for eac
 
 **A machine that you rent with `hive rent up` has no line,** since that doesn't go through the dispatcher. Neither has one that AWS refused, or one for which hive can't tell whether it was launched.
 
-**The file has the last 30 days.** The dispatcher drops the lines that are older as it starts, and once a day while it runs. When it can't, it goes on, leaves the file as it was, and says why once. When a line can't be written, it leaves that line out, goes on renting, and says why once.
+The dispatcher also adds a line for each machine that it gives back, once the machine has gone:
+
+```
+{"time":"2026-12-22T15:10:47.000Z","did":"gave-back","machines":["rent-48213"],"why":"idle for 10 min, with no run waiting"}
+```
+
+`time` is when the giving back was over, in UTC. That is once the machine's worker has gone too, which can take 2 minutes after its instance is terminated. `why` is one of these, by the level that held when the dispatcher decided it:
+
+- **`idle for 10 min, with no run waiting`:** it had no run for the level's time, which is 3 minutes at `low`, and no run waited that it could take. After a change to any level but `off`, a machine goes by the new level's time, and the line has that one.
+- **`the level went to off, and it had no run`:** the level was `off`. A machine that you rented by hand while it was `off` already has this one too.
+- **`no worker was connected for 10 min`:** its worker never connected, or left. It is the same at every level, also at `off`.
+
+**A machine that you give back with `hive rent down` has no line,** since that doesn't go through the dispatcher. It has one only if the dispatcher was giving it back at the same moment. A machine that stays has none either, such as one that you switched on meanwhile or that AWS refused to terminate, nor has one that AWS took back or that ended itself. When the dispatcher stops just as AWS terminates a machine, the line can be missing.
+
+**The file has the last 30 days.** The dispatcher drops the lines that are older as it starts, and once a day while it runs. When it can't, it goes on, leaves the file as it was, and says why once. When a line can't be written, it leaves that line out, goes on renting and giving back, and says why once.
 
 ## What hive keeps for a name
 
