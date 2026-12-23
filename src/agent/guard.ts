@@ -255,7 +255,7 @@ const isOtherShell = (program: Word) => OTHER_SHELLS.includes(path.basename(prog
 const shellsFor = (command: string) => (/[<>]/.test(command) ? SHELLS : SHELLS.slice(0, 1));
 
 /** The command as each shell reads it, with null for one that can't read it, as each is judged by itself: another may still run it. A heredoc with no end gives null beside its reading: the shell runs what is beside it, but the guard may have missed its end, as when its word has a space in quotes, and taken a command after it for its text. `piece` is as in `lex`. It throws Refused for a command that is refused whatever it runs. */
-const readingsOf = (command: string, piece = false) =>
+const readingsOf = (command: string, piece: Piece = false) =>
   shellsFor(command).flatMap((shell) => {
     try {
       const { tokens, endless } = lex(command, shell, piece);
@@ -274,7 +274,7 @@ class Refused extends Error {}
 
 const NO_BROKEN_LINE = "hive can't tell where the words of this command end, since a line in it ends with a `\\` in a variable or a substitution. Write what follows the `$` on the same line.";
 const CANT_READ = "hive can't read this command. Write it plainly, with each quote closed and each heredoc ended.";
-const NO_SURE_END = "hive can't tell where a heredoc, or a substitution in the text of a heredoc ends. Quote the heredoc's end word, as in `<<'EOF'`, or write each substitution in its text plainly, with no `case`, comment, `$'…'`, other heredoc or a `${…}` with more than plain text in it, no single quote in a sum and few brackets within others, and put the end word on a line of its own.";
+const NO_SURE_END = "hive can't tell where a heredoc, or a substitution in the text of a heredoc ends. Quote the heredoc's end word, as in `<<'EOF'`, or write each substitution in its text plainly, with no `case`, comment, `$'…'`, other heredoc, `$[…]` with more than a short sum in it or a `${…}` with more than plain text in it, no single quote in a sum and few brackets within others, and put the end word on a line of its own.";
 
 /** Where the bracket is that closes one just before `start`, with what is quoted in between skipped over. */
 function closing(text: string, start: number, open: string, close: string): number {
@@ -325,8 +325,8 @@ function closingBacktick(text: string, start: number): number {
 /** How deep `sureEnd` follows brackets and substitutions within others, so that a command with very many costs little time. */
 const DEEPEST = 20;
 
-/** A `${…}`, or a `$[…]`, which is an older form of a sum, with nothing in it that could hide its end. */
-const PLAIN_BRACES = /\$(?:\{[^'"`\\(){}$]*\}|\[[\w\s+*/%-]*\])/y;
+/** A `${…}`, or a `$[…]`, which is an older form of a sum, with nothing in it that could hide its end. Where a shell has no `$[…]`, what is in it could be commands, so a plain one is on one line, and has no two words side by side. */
+const PLAIN_BRACES = /\$(?:\{[^'"`\\(){}$]*\}|\[(?![^\]\n]*\w[ \t]+\$?\w)(?:\$\w|[\w \t+*/%-])*\])/y;
 
 /**
  * Where the bracket is that closes one just before `start`, in a command with
@@ -363,7 +363,7 @@ function sureEnd(text: string, start: number, depth: number): number {
   throw new Unreadable();
 }
 
-/** Where what starts at `at` ends, when that is a pair with a backslash, a substitution, a `${…}` or a `$[…]`, which are the same in double quotes as outside any, or `at` for any other character. It throws Unreadable as `sureEnd` does. */
+/** Where what starts at `at` ends, when that is a pair with a backslash, a `$$`, a substitution, a `${…}` or a `$[…]`, which are the same in double quotes as outside any, or `at` for any other character. It throws Unreadable as `sureEnd` does. */
 function sureEndOfPart(text: string, at: number, depth: number): number {
   if (text[at] === "\\") return at + 1;
   if (text[at] === "`") {
@@ -372,7 +372,11 @@ function sureEndOfPart(text: string, at: number, depth: number): number {
     if (sureEnd(`${inside})`, 0, depth + 1) !== inside.length) throw new Unreadable();
     return end;
   }
-  if (text.startsWith("$$(", at) || text.startsWith("$${", at)) throw new Unreadable();
+  if (text.startsWith("$$", at)) {
+    const next = text[at + 2];
+    if (next === "(" || next === "{") throw new Unreadable();
+    return next === "'" ? at : at + 1; // `lex` takes a `$'` there for a `$'…'`, which `sureEnd` looks for from the second `$`.
+  }
   if (text.startsWith("$(", at)) return sureEnd(text, at + 2, depth + 1);
   if (!text.startsWith("${", at) && !text.startsWith("$[", at)) return at;
   PLAIN_BRACES.lastIndex = at;
@@ -380,9 +384,12 @@ function sureEndOfPart(text: string, at: number, depth: number): number {
   return PLAIN_BRACES.lastIndex - 1;
 }
 
-/** Refuses a command for a text in it that the guard can't tell apart from commands, when that names one of the programs that it has a word on, or has anything that the shell could make such a name of: a variable, a substitution, a wildcard or a brace. It doesn't look at where in the text that is, since it can't tell where a command starts. In a `piece` of text, which may be no command, only a name counts. */
-function refuseUnsure(text: string, piece: boolean): void {
-  if ((!piece && /[$`*?[{]/.test(text)) || mentions(text, GUARDED)) throw new Refused(NO_SURE_END);
+/** Whether a text is only a piece of one, which may be no command, such as a word given to another program. It is `shell` for one given to what could be a shell, which may well run it. */
+type Piece = boolean | "shell";
+
+/** Refuses a command for a text in it that the guard can't tell apart from commands, when that names one of the programs that it has a word on, or has anything that the shell could make such a name of: a variable, a substitution, a wildcard or a brace. It doesn't look at where in the text that is, since it can't tell where a command starts. In a `piece` that isn't given to a shell, only a name counts here. */
+function refuseUnsure(text: string, piece: Piece): void {
+  if ((piece !== true && /[$`*?[{]/.test(text)) || mentions(text, GUARDED)) throw new Refused(NO_SURE_END);
 }
 
 /**
@@ -395,7 +402,7 @@ function refuseUnsure(text: string, piece: boolean): void {
  * substitution itself. The command up to the end that was found is given all the
  * same. `piece` is as in `lex`.
  */
-function innerOfText(text: string, piece: boolean): string[] {
+function innerOfText(text: string, piece: Piece): string[] {
   const inner: string[] = [];
   for (let i = 0; i < text.length; i++) {
     if (text[i] === "\\" || text.startsWith("$$", i)) {
@@ -437,7 +444,7 @@ const goesOn = (line: string) => /(?<!\\)(\\\\)*\\$/.test(line);
  * joined, and then what follows is text of its own, which goes to `refuseUnsure`.
  * `piece` is as in `lex`.
  */
-function heredocIn(written: string[], delimiter: string, quoted: boolean, tabbed: boolean, piece: boolean): { body: string; taken: number; endless: boolean } {
+function heredocIn(written: string[], delimiter: string, quoted: boolean, tabbed: boolean, piece: Piece): { body: string; taken: number; endless: boolean } {
   const lines: string[] = [];
   let taken = 0;
   while (taken < written.length) {
@@ -462,8 +469,8 @@ const LISTS = /^(?:@|\w+\[\s*[@(]|[=^~]+[\w@*{]|\{[=^~(!])/;
 const BROKEN = /\$(?:[{=^~]*\\\n|\w+(?:\\\n)+\[)/;
 const BROKEN_HERE = new RegExp(`^${BROKEN.source}`);
 
-/** The command in words, operators and redirections, as the shell reads it, and whether it has a heredoc with no line that ends it, which goes on to the end of the command. `piece` is whether it is only a piece of text, which may be no command, so that a `#` that zsh could read differently in one doesn't make it unreadable, and `refuseUnsure` refuses less in one. */
-function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; endless: boolean } {
+/** The command in words, operators and redirections, as the shell reads it, and whether it has a heredoc with no line that ends it, which goes on to the end of the command. `piece` is whether it is only a piece of text, which may be no command, so that a `#` that zsh could read differently in one doesn't make it unreadable, and `refuseUnsure` refuses less in one that isn't given to a shell. */
+function lex(command: string, shell: Shell, piece: Piece): { tokens: Token[]; endless: boolean } {
   const tokens: Token[] = [];
   const waiting: Redir[] = []; // Heredocs, whose text starts on the next line.
   let endless = false;
@@ -1385,6 +1392,9 @@ const MOVES = new Set(["cd", "pushd", "popd"]);
 /** Whether a text that a shell could read as commands has one of MOVES in it. */
 const couldMove = ({ text }: Word) => /\b(cd|pushd|popd)\b/.test(text);
 
+/** Whether the word is a program in TAKES_C, also in capitals, or could become one by what the shell changes in it. */
+const couldBeShell = (word: Word) => (word.expands ? couldBe(word.raw, [...TAKES_C]) : TAKES_C.has(path.basename(word.text).toLowerCase()));
+
 /**
  * What gitReads says of words of which each could start a command that a word
  * of the shell or a program before it runs, as after `then` or `timeout 10`,
@@ -1396,9 +1406,11 @@ const couldMove = ({ text }: Word) => /\b(cd|pushd|popd)\b/.test(text);
  * does. The words after git are its own, such as a commit's message, but for
  * osascript, whose every word can be a script. A piece isn't taken for given
  * the file that `stdin` is about, since most are only arguments, as in
- * `grep 'git log' < x`. `here` is the text of a `<<<` that they are given, which
- * is read elsewhere, but for a `<` or a `>` in it for one of OTHER_SHELLS, and
- * for a git in it that xargs or the like could give to another program.
+ * `grep 'git log' < x`. One after what could be a shell is a `shell` piece,
+ * since the guard may not see its `-c`, as in `bash -{c,e} '…'`. `here`
+ * is the text of a `<<<` that they are given, which is read elsewhere, but for a
+ * `<` or a `>` in it for one of OTHER_SHELLS, and for a git in it that xargs or
+ * the like could give to another program.
  */
 function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place, cwd: string, start: boolean, stdin: boolean): { why: string | null; moved: boolean } {
   let moved = start;
@@ -1409,9 +1421,11 @@ function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place,
   if (pieces) {
     const git = words.findIndex(({ text }, at) => gits[at] && !/\s/.test(text)); // A text such as `git log -- src/git` only ends as git's path does.
     const all = git < 0 || words.some((word) => path.basename(word.text) === "osascript");
-    for (const { text } of words.slice(1, all ? words.length : git)) {
-      const why = gitReadsOf(text, place, cwd, moved, false, true);
+    let toShell = false; // Whether a word before this one could be a shell.
+    for (const [at, word] of words.slice(0, all ? words.length : git).entries()) {
+      const why = at === 0 ? null : gitReadsOf(word.text, place, cwd, moved, false, toShell ? "shell" : true);
       if (why !== null) return { why, moved };
+      toShell ||= couldBeShell(unbraced(word));
     }
   }
   let isRead = false; // Whether each word from here on was read as a piece of text for a shell before it.
@@ -1439,7 +1453,7 @@ function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place,
       if (TAKES_C.has(program) && !isRead) {
         const fed = stdin && given === undefined && /^[-+]/.test(rest[0]?.text ?? ""); // Else its text was read above, or its first word is a script, and the others are only arguments.
         for (const { text } of rest) {
-          const why = gitReadsOf(text, place, cwd, moved, fed, true);
+          const why = gitReadsOf(text, place, cwd, moved, fed, "shell");
           if (why !== null) return { why, moved };
         }
         isRead = true;
@@ -1462,13 +1476,13 @@ function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place,
  * whether it is only a piece of text, which may be no command: a `<` that this
  * is unsure of counts for nothing in one, as in an address.
  */
-function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, fed = false, piece = false): string | null {
+function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, fed = false, piece: Piece = false): string | null {
   const { parts, unsure } = partsIn(tokens);
   const targets = redirsOf(tokens).flatMap(({ target }) => target ?? []);
   if (unsure && !piece && [...wordsOf(tokens), ...targets].some((word) => mentions(word.text, ["git"]))) return NO_STDIN_FILE;
   let testing = false; // Whether a `[[` before this part is still open, as in `[[ a && b ]]`, which `commandsIn` cuts at the `&&`.
   for (const { part, fed: held } of parts) {
-    const around = fed || (held && !(unsure && piece));
+    const around = fed || (held && (!unsure || piece === false));
     for (const inner of innerOf(part)) {
       const why = gitReadsOf(inner, place, cwd, moved, around, piece); // The shell runs it before it redirects the command that it is in.
       if (why !== null) return why;
@@ -1499,7 +1513,7 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, fed
         const texts = isRun || pieces ? here : [];
         if (bracesBehind([...words.slice(from), ...texts])) return `${NO_BRACES}.`;
         for (const word of texts) {
-          const why = gitReadsOf(word.text, place, cwd, moved, isRun && part.some(isFromFile), !isRun); // zsh gives a program both, the text and the file.
+          const why = gitReadsOf(word.text, place, cwd, moved, isRun && part.some(isFromFile), !isRun && (words.some(couldBeShell) ? "shell" : true)); // zsh gives a program both, the text and the file.
           if (why !== null) return why;
         }
         const behind = readsBehind(words.slice(from), here, pieces, place, cwd, moved, stdin);
@@ -1513,10 +1527,10 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, fed
 }
 
 /** gitReads of a command given as text, as one that a substitution or another program runs, or of a `piece` of text, which counts only for a git that it names when it can't be read. */
-function gitReadsOf(command: string, place: Place, cwd: string, moved: boolean, fed: boolean, piece = false): string | null {
+function gitReadsOf(command: string, place: Place, cwd: string, moved: boolean, fed: boolean, piece: Piece = false): string | null {
   budget -= command.length;
   if (budget < 0) return TOO_MANY;
-  const key = `${moved ? "moved" : "here"} ${fed ? "fed" : "unfed"} ${piece ? "piece" : "command"}\n${command}`;
+  const key = `${moved ? "moved" : "here"} ${fed ? "fed" : "unfed"} ${piece === "shell" ? "shell" : piece ? "piece" : "command"}\n${command}`;
   if (readsSaid.has(key)) return readsSaid.get(key)!;
   budget -= command.length * (shellsFor(command).length - 1);
   let said: string | null = null;
