@@ -1,6 +1,7 @@
 // The tile Test runs of the layout hive-v3: how many machines run tests, how many
 // runs wait and how many machines are idle, then a row for each machine that runs
-// tests, with how far its run is, and under those how many wait. A machine that
+// tests, with how far its run is, and under those how many wait, and for which
+// machine when hive.yaml pins them to one. A machine that
 // can't be reached, or that is switched off and has no run, is in none of it.
 //
 // It draws what tests.ts prints. The tile is always there in hive-v3, whether or not
@@ -64,8 +65,8 @@ export class RunsTile {
 /** The machines that run tests, which are those with a row. */
 const busyOf = (rows) => rows.filter(({ state }) => state === "busy");
 
-/** How long a run has run, such as 0m 35s, 5m 08s or 1h 05m, and nothing when no one knows since when. */
-function ranFor(since, now) {
+/** How long a run has run, such as 0m 35s, 5m 08s or 1h 05m, and nothing when no one knows since when. The pane of the tile Fleet has it too. */
+export function ranFor(since, now) {
   if (since === null || since === undefined) return "";
   const seconds = Math.max(0, Math.floor((now - since) / 1000));
   const two = (figure) => String(figure).padStart(2, "0");
@@ -92,9 +93,19 @@ function tile(t, at, width, now) {
     .child(runs.length === 0
       ? div().flex_1().min_h(0).child("No tests are running.")
       : v_flex().id("runs-list").flex_1().min_h(0).pr(8).overflow_y_scrollbar().children(runs.map((run, i) => row(t, partsOf(t, run, i, nameWidth, now), i))))
-    .when(at.waiting > 0, (el) => el.child(h_flex().id("runs-waiting").flex_none().gap(8).pt(6).items_center().border_t(1).border_color(t.border).text_size(11).text_color(t.blocked)
+    .when(at.waiting > 0, (el) => el.child(h_flex().id("runs-waiting").flex_none().flex_wrap().gap_x(8).gap_y(2).pt(6).items_center().border_t(1).border_color(t.border).text_size(11).text_color(t.blocked)
       .child(div().flex_none().size(7).rounded(4).border_1().border_color(t.blocked))
-      .child(div().font_semibold().child(`${at.waiting} waiting`))));
+      .children(waitingParts(at).flatMap((part, i) => (i === 0 ? [part] : [div().flex_none().child("·"), part])))));
+}
+
+/** The parts of the line under the rows: how many of the runs that wait may go to any machine, and how many wait for each machine that they are pinned to, with why in a tooltip. A dispatcher of an older hive doesn't say that of any, so then all are in the first part. */
+function waitingParts({ waiting, waitingFor = [] }) {
+  const anywhere = waiting - waitingFor.reduce((sum, { runs }) => sum + runs, 0);
+  const why = (name, runs) => (runs === 1 ? `test-on in hive.yaml pins this run to ${name}, so no other machine takes it.` : `test-on in hive.yaml pins these runs to ${name}, so no other machine takes them.`);
+  return [
+    ...(anywhere > 0 ? [div().font_semibold().child(`${anywhere} waiting`)] : []),
+    ...waitingFor.map(({ name, runs }, i) => div().id(`runs-waiting-${i}`).font_semibold().tooltip(why(name, runs)).child(`${runs} waiting for ${short(name)}`)),
+  ];
 }
 
 /** Large figures of the head row, in that size and each with its colour, and the words after them. The tile Fleet draws its own with it too. */
@@ -137,7 +148,7 @@ function twoLines(t, { text, shard, name, bar, failed, count, time }, i) {
     .child(line().children(present(bar, name, count)));
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: nothing read, a problem, no run, and every kind of run, wide and narrow. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: nothing read, a problem, no run, every kind of run, wide and narrow, and runs that wait for a machine that they are pinned to. */
 const NOW = 1_000_000_000;
 const busy = (name, text, more = {}) => ({ name, state: "busy", text, since: NOW - 35_000, tests: { ended: 11, failed: 0, all: 93 }, ...more });
 const RUNS = {
@@ -158,6 +169,7 @@ const SAMPLES = [
   [{ waiting: 0, rows: RUNS.rows.slice(4) }, 640],
   [RUNS, 640],
   [RUNS, 200],
+  [{ waiting: 4, waitingFor: [{ name: "this Mac", runs: 1 }, { name: "you@mini-1", runs: 2 }], rows: RUNS.rows.slice(2) }, 640],
 ];
 
 export function samples(t) {

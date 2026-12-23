@@ -8,10 +8,10 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { promisify } from "node:util";
 import { lineNow } from "../../herdr/mods/hive/tests.ts";
-import type { Row } from "../../herdr/mods/hive/tests.ts";
+import type { Line, Row } from "../../herdr/mods/hive/tests.ts";
 import { noteInUse } from "../../src/runner/in-use.ts";
 import { OWN, dispatcherFile } from "../../src/runner/reach.ts";
-import type { WorkerState } from "../../src/runner/reach.ts";
+import type { State, WorkerState } from "../../src/runner/reach.ts";
 import { standsHere, standsIn } from "../../src/runner/stands.ts";
 import { lockTests, noteTests, reportTests } from "../../src/runner/tests-report.ts";
 import { noteRoutine } from "../../src/routine/routine-note.ts";
@@ -100,6 +100,26 @@ test("the panel gets each machine's tier from the dispatcher, and tier 1 for one
   await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [{ ...idle(OWN), tier: 1 }, { ...busy("mini-1"), tier: 2 }, { ...off("mini-2"), tier: 3 }, idle("mini-3")], waiting: [] })));
   assert.deepEqual((await lineNow()).rows.map(({ name, tier }) => [name, tier]), [[OWN, 1], ["mini-1", 2], ["mini-2", 3], ["mini-3", 1]]);
 });
+
+/** Each row is the machines that the runs that wait are pinned to, as the dispatcher says them, the name that the user gave this computer, or null for none, and how many runs then wait for each machine. The other machine is you@mini.local. */
+const PINNED_TO: [what: string, says: Partial<State>, name: string | null, waitingFor: { name: string; runs: number }[] | undefined][] = [
+  ["this Mac, which has no name", { pinned: 1, pinnedTo: [OWN] }, null, [{ name: OWN, runs: 1 }]],
+  ["this Mac, by that and by its own name", { pinned: 2, pinnedTo: [OWN, "Studio.local"] }, "studio", [{ name: "studio", runs: 2 }]],
+  ["this Mac, by its hostname", { pinned: 1, pinnedTo: [hostname()] }, null, [{ name: OWN, runs: 1 }]],
+  ["a machine whose row has a longer name", { pinned: 1, pinnedTo: ["mini"] }, null, [{ name: "you@mini.local", runs: 1 }]],
+  ["a machine that has no row", { pinned: 1, pinnedTo: ["Mini-9"] }, null, [{ name: "Mini-9", runs: 1 }]],
+  ["two machines, the last one first", { pinned: 3, pinnedTo: ["mini", "a-mini", "mini"] }, null, [{ name: "a-mini", runs: 1 }, { name: "you@mini.local", runs: 2 }]],
+  ["a machine that a dispatcher of an older hive doesn't name", { pinned: 1 }, null, undefined],
+];
+
+for (const [what, pins, name, waitingFor] of PINNED_TO) {
+  test(`the panel gets how many runs wait for each machine, by the name on its row, when they are pinned to ${what}`, async (t) => {
+    await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [idle(OWN), busy("you@mini.local")], waiting: ["/a", "/b", "/c", "/d"], ...pins })));
+    if (name !== null) nameIt(name);
+    const said = JSON.parse((await panelSays()).stdout) as Line;
+    assert.deepEqual([said.waiting, said.waitingFor, "waitingFor" in said], [4, waitingFor, waitingFor !== undefined]);
+  });
+}
 
 const CONNECTED = { ...idle("mini"), isConnected: true, rented: { price: 0.17, since: 7, cost: 0.12345 } };
 const LEFT = { ...gone("you@mini"), isConnected: false };
