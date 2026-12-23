@@ -40,6 +40,7 @@ const priceOf = (price) => ((String(price).split(".")[1] ?? "").length > 2 ? `$$
  * computer as `here`, and the `others` by name, each null when it gave none.
  *
  * @typedef {{ cpu: number, memory: number }} Reading
+ * @typedef {{ time: number, cpu: number, memory: number }} Timed
  * @typedef {{ text: string, share: number, level: string }} Load
  * @typedef {{ name: string, full: string, state: string, word: string, cpu: Load, memory: Load, runs: string, shard: string, tip: string, up: string, price: string, canGiveBack: boolean }} FleetRow
  * @param {any[]} rows
@@ -51,10 +52,8 @@ const priceOf = (price) => ((String(price).split(".")[1] ?? "").length > 2 ? `$$
  */
 export function fleetOf(rows, own, now, filter = "all", readings = { here: null, others: {} }) {
   const filters = Object.fromEntries(Object.entries(FILTERS).map(([key, { keeps }]) => [key, rows.filter(keeps).length]));
-  // Another machine that is lost can't be read, so what it gave before that is old. This computer is read also while it can't run the tests.
-  const readingOf = (row, i) => (i === 0 ? readings.here : row.state === "unreachable" ? null : (readings.others[row.name] ?? null));
   // Named and given its reading before any is left out, since this computer is known by being the first.
-  const named = namedOf(rows, own).map((its, i) => ({ ...its, reading: readingOf(its.row, i) })).filter(({ row }) => FILTERS[filter].keeps(row));
+  const named = namedOf(rows, own).map((its, i) => ({ ...its, reading: readingOf(readings, its.row, i) })).filter(({ row }) => FILTERS[filter].keeps(row));
   const yours = named.filter(({ row }) => FILTERS.yours.keeps(row));
   const rented = named.filter(({ row }) => FILTERS.rented.keeps(row)).sort((a, b) => short(a.row.name).localeCompare(short(b.row.name), "en", { numeric: true }));
   const section = (key, title, note, its) => (its.length === 0 ? [] : [{ key, title: `${title} · ${its.length}`, note, rows: its.map(({ row, name, reading }) => rowOf(row, name, reading, now)) }]);
@@ -68,6 +67,9 @@ export function fleetOf(rows, own, now, filter = "all", readings = { here: null,
   };
 }
 
+/** How busy the machine of that row is now, the first of which is this computer. Another machine that is lost can't be read, so what it gave before that is old. This computer is read also while it can't run the tests. */
+const readingOf = (readings, row, i) => (i === 0 ? readings.here : row.state === "unreachable" ? null : (readings.others[row.name] ?? null));
+
 /** How much is in use, in percent, as it shows and as a share of a bar, with its level: `ok`, `warning`, `critical`, or `none` with no reading. */
 const loadOf = (share) => (share === undefined ? { text: NONE, share: 0, level: "none" } : { text: `${Math.round(share)}%`, share, level: levelOf(share) });
 
@@ -78,13 +80,34 @@ const KEPT_MS = 30 * 60_000;
  * The readings of one machine, the oldest first, each with its time, with `reading`
  * added, or nothing when it is null, and without those of over 30 minutes ago.
  *
- * @param {{ time: number, cpu: number, memory: number }[]} history
+ * @param {Timed[]} history
  * @param {Reading | null} reading
  * @param {number} now
  */
 export function withReading(history, reading, now) {
   const kept = history.filter(({ time }) => now - time <= KEPT_MS);
   return reading === null ? kept : [...kept, { time: now, cpu: reading.cpu, memory: reading.memory }];
+}
+
+/** How many bars a chart of the picked machine has room for, each for as long as BAR_MS: together as long as the readings are kept. */
+export const BARS = 15;
+const BAR_MS = KEPT_MS / BARS;
+
+/**
+ * The bars of a machine's last 30 minutes, the oldest first, one for each 2 minutes
+ * counted back from now: the means of the readings in them, in whole percents as they
+ * are drawn, or null for 2 minutes with no reading.
+ *
+ * @param {Timed[]} history
+ * @param {number} now
+ * @returns {(Reading | null)[]}
+ */
+export function barsOf(history, now) {
+  return Array.from({ length: BARS }, (_, i) => {
+    const its = history.filter(({ time }) => Math.floor((now - time) / BAR_MS) === BARS - 1 - i);
+    const mean = (/** @type {"cpu" | "memory"} */ key) => Math.round(its.reduce((sum, reading) => sum + reading[key], 0) / its.length);
+    return its.length === 0 ? null : { cpu: mean("cpu"), memory: mean("memory") };
+  });
 }
 
 /**
@@ -94,17 +117,26 @@ export function withReading(history, reading, now) {
  * `back` is what the button that gives it back says, or null for one that has none: a
  * rented machine has it when it is idle, and also when it has a run, which ends first.
  *
+ * `cpu` and `memory` are as in its row, by `readings` as fleetOf takes them, and `high`
+ * has the words for each of them that is past a limit, with its level. `bars` are those
+ * of its readings in `history`, as fleetHistory of fleet-reads.js has them, also of a
+ * machine that can't be read now.
+ *
  * @param {any[]} rows
  * @param {string | null} picked
  * @param {string | null} own
  * @param {number} now
- * @returns {{ name: string, full: string, state: string, word: string, isRented: boolean, lines: [label: string, text: string][], back: string | null } | null}
+ * @param {{ here: Reading | null, others: Record<string, Reading | null> }} [readings]
+ * @param {{ here: Timed[], others: Record<string, Timed[]> }} [history]
+ * @returns {{ name: string, full: string, state: string, word: string, isRented: boolean, cpu: Load, memory: Load, high: { text: string, level: string }[], bars: (Reading | null)[], lines: [label: string, text: string][], back: string | null } | null}
  */
-export function pickedOf(rows, picked, own, now) {
-  const its = namedOf(rows, own).find(({ row }) => row.name === picked);
-  if (its === undefined) return null;
-  const { row } = its;
-  const { name, full, state, word, runs, up, price, canGiveBack } = rowOf(row, its.name, null, now);
+export function pickedOf(rows, picked, own, now, readings = { here: null, others: {} }, history = { here: [], others: {} }) {
+  const i = rows.findIndex(({ name }) => name === picked);
+  if (i === -1) return null;
+  const row = rows[i];
+  const { name, full, state, word, cpu, memory, runs, up, price, canGiveBack } = rowOf(row, namedOf(rows, own)[i].name, readingOf(readings, row, i), now);
+  const high = [{ text: "CPU high", level: cpu.level }, { text: "memory high", level: memory.level }].filter(({ level }) => level === "warning" || level === "critical");
+  const bars = barsOf((i === 0 ? history.here : history.others[row.name]) ?? [], now);
   const isRented = row.rented !== undefined;
   /** @type {[label: string, text: string][]} */
   const lines = [["Kind", isRented ? "rented" : "yours"]];
@@ -112,7 +144,7 @@ export function pickedOf(rows, picked, own, now) {
   // No one knows the time and the cost of one that isn't connected, so it has its price alone.
   if (isRented) lines.push(["Up", up === NONE ? `${price} an hour` : `${up} · ${dollars(row.rented.cost)} so far at ${price} an hour`]);
   const back = canGiveBack ? "Give back" : isRented && state === "busy" ? "Give back when done" : null;
-  return { name, full, state, word, isRented, lines, back };
+  return { name, full, state, word, isRented, cpu, memory, high, bars, lines, back };
 }
 
 /**
