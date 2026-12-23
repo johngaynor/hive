@@ -2706,32 +2706,61 @@ function splitsFolders(text: string): boolean {
  * as `./0` after `cd /dev/fd`, or by a name that the shell makes up. All from
  * the first bracket or brace of a name to the last one counts as any text, since
  * these can hold others, as in `[[:digit:]]`. A file in a folder that can't be
- * `/dev` or `/dev/fd`, as `steps/1`, is none. A link to one isn't known, as `l/0`
- * after `ln -s /dev/fd l`, or `l/stdout` after `ln -s /dev l`.
+ * `/dev` or `/dev/fd`, as `steps/1`, is none. A `..` after a variable can lead
+ * out of a folder in its value, as in `/$X/../stdout`, so then any folder could be
+ * one of these. A link to one isn't known, as `l/0` after `ln -s /dev/fd l`, or
+ * `l/stdout` after `ln -s /dev l`.
  */
 function couldBeDescriptor(file: string): boolean {
   const plain = withoutDefaults(file);
   if (splitsFolders(plain)) return true;
-  const [last = "", folder] = path.posix
-    .normalize(plain)
-    .split("/")
-    .reverse()
-    .map((part) => part.replace(/[[{].*[\]}]|<\d*-\d*>/gs, "*").replace(/\*+/g, "*"));
-  const name = last.replace(/`+/g, "*");
+  const [end = "", above] = path.posix.normalize(plain).split("/").reverse();
+  const globbed = (part: string) => part.replace(/[[{].*[\]}]|<\d*-\d*>/gs, "*").replace(/\*+/g, "*");
+  const folder = above === undefined ? undefined : globbed(above);
+  const hasFolders = end.includes("`"); // Then its name starts anywhere after that.
+  const last = globbed(end);
+  const name = hasFolders ? `*${last.slice(Math.max(last.lastIndexOf("`"), last.lastIndexOf("*")) + 1)}` : last;
   if (`${folder}${name}`.replace(/[^*?]/g, "").length > 8) return true; // It would take long to tell.
-  const isIn = (one: string) => folder === undefined || last.includes("`") || folder === ".." || folder.startsWith("~") || couldBe(folder, [one]);
+  const anywhere = hasFolders || /[$`].*\/\.\.(\/|$)/s.test(plain);
+  const isIn = (one: string) => anywhere || folder === undefined || folder === ".." || folder.startsWith("~") || couldBe(folder, [one]);
   return (couldBe(name, ["stdin", "stdout", "stderr"]) && isIn("dev")) || (/^[\d*?]+$|[$`]/.test(name) && isIn("fd"));
 }
 
-/** Whether `.`, `source` or a shell, with these words after it, could read its stdin or another descriptor. A glob of zsh's that a bracket cuts, as `/dev/std(in|x)`, can be any file. */
+/** Whether `.`, `source` or a shell, with these words after it, could read its stdin or another descriptor. A glob of zsh's that a bracket cuts, as `/dev/std(in|x)`, can be any file. A lone `=` is what withFiles left, or bash's reading of a `=(…)`, which bash doesn't run. */
 function sourcesStdin(rest: Word[]): boolean {
   const file = rest.find(({ text }) => !text.startsWith("-"));
   return file === undefined || (file.cut && file.raw !== "=") || couldBeDescriptor(file.text);
 }
 
-/** The words of a part, with a plain `=` for each `=(…)` of zsh's, which is a new file with what a command prints, and none that the part or what is around it is given. One stays as it is when that command passes on its stdin, as `=(cat)`, or when the part has a text of its own, which the command could read. */
+/** Whether no command in the text can pass on the stdin that the text gets: only those known here count, as `echo`, `node` with a script, whose own use of it isn't known, and `cat` with files that can't be that stdin. */
+function leavesStdin(text: string): boolean {
+  budget -= text.length * shellsFor(text).length;
+  if (budget < 0) return false;
+  let readings: (Token[] | null)[] = [null];
+  try {
+    readings = readingsOf(text);
+  } catch (error) {
+    if (!(error instanceof BrokenLine)) throw error;
+  }
+  return readings.every((tokens) => tokens !== null && commandsIn(tokens).every((part) => innerOf(part).every(leavesStdin) && partLeavesStdin(part)));
+}
+
+/** What leavesStdin says of one command of the text, without its substitutions. */
+function partLeavesStdin(part: Token[]): boolean {
+  if (redirsOf(part).some(({ text }) => text.startsWith("<"))) return false;
+  const words = wordsOf(part).map((word) => decoded(word, true));
+  const at = words.findIndex((word) => !isAssignment(word));
+  if (at < 0) return true;
+  const name = nameOf(words[at]!);
+  const rest = words.slice(at + 1);
+  if (!["echo", "printf", "ls", "pwd", "date", "true", ":", "node", "cat"].includes(name) || isRenamed(name)) return false;
+  if (name === "node") return rest.length > 0 && !rest[0]!.expands && !rest[0]!.text.startsWith("-") && !couldBeDescriptor(rest[0]!.text);
+  return name !== "cat" || (rest.length > 0 && rest.every(({ text, cut }) => !cut && !text.startsWith("-") && !couldBeDescriptor(text)));
+}
+
+/** The words of a part, with a plain `=` for each `=(…)` of zsh's, which is a new file with what a command prints, and none that the part or what is around it is given. One stays as it is unless that command surely leaves its stdin alone, or when the part has a text of its own, which the command could read. */
 const withFiles = (part: Token[], words: Word[]) =>
-  textsOf(part).length > 0 ? words : words.map((word) => (word.raw.startsWith("=(") && !word.inner.some((command) => GIVES_STDIN.test(command)) ? { ...word, raw: "=", text: "=" } : word));
+  textsOf(part).length > 0 ? words : words.map((word) => (word.raw.startsWith("=(") && word.inner.every(leavesStdin) ? { ...word, raw: "=", text: "=" } : word));
 
 /** Whether a command, by its words, could read a text that it is given on another descriptor than stdin, as in `exec 3<<< x; . /dev/fd/3`. */
 function readsOther(run: Word[]): boolean {
@@ -2911,10 +2940,16 @@ const ONLY_TEXT_OF: Record<string, Set<string>> = {
 };
 
 /** An expansion that can run what is in a variable: any but that of a plain name, a default for it, or a part of it, as in `${1@P}`, zsh's `${(e)1}`, a sum or a subscript. So can a `((…))`. */
-const RUNS_VALUE = /\$\{(?!#?(?:\w+|[@*#?$!-])(?:\[(?:[@*]|\d+)\])?(?:\}|:?[-+=?]|[%#/,^]|::?\d+(?::\d+)?\}))|\$\w+\[(?!(?:[@*]|\d+)\])|\$[=~^]|\(\(/;
+const RUNS_VALUE = /\$\{(?!#?(?:\w+|[@*#?$!-])(?:\[(?:[@*]|\d+)\])?(?:\}|:?[-+=?]|[%#/,^]|::?\d+(?::\d+)?\}))|\$(?:\w+|[@*#?$!-])(?:\[(?:[@*]|\d+)\])*\[(?!(?:[@*]|\d+)\])|\$[=~^]|\(\(/;
+
+/** The name of a variable with a subscript that isn't a plain number, which the shell works out as a sum. */
+const SUBSCRIPT = /^\w+\[(?!(?:[@*]|\d+)\])/;
+
+/** The builtins that take the names of variables, which can have a subscript. `printf` does by its `-v`. */
+const NAMES_VARIABLES = new Set([...ONLY_SETS, "unset", "read", "mapfile", "readarray", "getopts", "wait"]);
 
 /** A variable whose value a shell or another program runs or expands again, with the `=` that sets it. */
-const VALUE_IS_RUN = /^(PS\d|PROMPT\w*|BASH_ENV|ENV|SHELL|\w*(PAGER|EDITOR|VISUAL|BROWSER|COMMAND)|GIT_\w*)\+?=/;
+const VALUE_IS_RUN = /^(PS\d|PROMPT\w*|BASH_ENV|ENV|SHELL|\w*(PAGER|EDITOR|VISUAL|BROWSER|COMMAND|_RSH)|LESS\w*|EXINIT|VIMINIT|GIT_\w*)\+?=/;
 
 /** A sum in a test: an option that compares numbers, or `-v`, which reads a subscript. */
 const SUMS = /^-(eq|ne|lt|le|gt|ge|v)$/;
@@ -2922,8 +2957,26 @@ const SUMS = /^-(eq|ne|lt|le|gt|ge|v)$/;
 /** Whether a text, as it is written, has a variable or a substitution in it that the shell puts text in the place of. What is in single quotes stays as it is, and `$?`, `$#`, `$$` and `$!` are only numbers. */
 const isMade = (raw: string) => /[$`]/.test(raw.replace(/\\[\s\S]|'[^']*'|"(?:[^"\\]|\\[\s\S])*"/g, (all) => (all[0] === '"' ? all : "")).replace(/\$[?#$!](?!\w)/g, ""));
 
-/** Whether the word gives a variable a value that the shell makes no more words of, and that nothing runs. */
-const isValue = (word: Word) => isAssignment(word) && !word.splits && !VALUE_IS_RUN.test(word.text);
+/** Whether the word gives a variable a value that the shell makes no more words of, and that nothing runs. After `export` and the like, quotes can stand around all of it, as in `export "X=$1"`. */
+const isValue = (word: Word) => SETS.test(word.text) && !word.splits && !VALUE_IS_RUN.test(word.text);
+
+/** The command that `judge()` is given, which it sets, as each shell could read it again. */
+let whole: string[] = [];
+
+/** What `isRenamed` said of each name. */
+const renamedSaid = new Map<string, boolean>();
+
+/** Whether the command that `judge()` is given has the name mean something else than the program or builtin that it is of, anywhere in it: by an `alias`, a `hash` or a function, which a shell in it can get too. When a name there is made up, as in `alias {echo,ls}=eval`, it could be any. */
+function isRenamed(name: string): boolean {
+  let said = renamedSaid.get(name);
+  if (said === undefined) {
+    const one = name.replace(/\W/g, "\\$&");
+    const [aliased, defined, any] = [new RegExp(`(^|[^\\w.-])${one}\\]?=`), new RegExp(`(^|[^\\w.-])${one}\\s*\\(\\s*\\)|\\bfunction\\s[^;{(]{0,200}(?<![\\w.-])${one}(?![\\w.-])`), /\b(alias|hash)\s[^=;\n]{0,200}[$`{*?[]/];
+    said = whole.some((text) => (/\b(\w*alias(es)?|hash|functions|commands)\b/.test(text) && aliased.test(text)) || defined.test(text) || any.test(text));
+    renamedSaid.set(name, said);
+  }
+  return said;
+}
 
 /** Whether the program, with the words after it, only passes on or prints what a variable among them has, and neither runs it, sets a variable that it names, nor works out a sum with it. A program that isn't known here doesn't count as one. What a script of node's does with it isn't known either, but the guard reads no script. */
 function passesOn(name: string, rest: Word[]): boolean {
@@ -2932,10 +2985,7 @@ function passesOn(name: string, rest: Word[]): boolean {
   if (Object.hasOwn(ONLY_TEXT_OF, name)) return first !== undefined && ONLY_TEXT_OF[name]!.has(first.text);
   if (ONLY_SETS.has(name)) return rest.every((word) => !isMade(word.raw) || isValue(word));
   if (name === "printf") return first !== undefined && !isMade(first.raw) && !/^-|%(?![sqb%])/.test(first.text); // zsh works out a sum for a `%d`.
-  if (name === "[" || name === "test") {
-    const args = rest.filter(({ text }) => text !== "]");
-    return !args.some((word) => word.splits) && !(args.length === 2 && isMade(args[0]!.raw)); // `[ $1 ]` and `[ "$1" "$2" ]` could be `[ -v … ]`.
-  }
+  if (name === "[" || name === "test") return plainTests(rest);
   return name === "node" && first !== undefined && !first.expands && !first.text.startsWith("-"); // Not `node -e "$1"`.
 }
 
@@ -2949,7 +2999,46 @@ function usesWords(command: string): boolean {
   } catch (error) {
     if (!(error instanceof BrokenLine)) throw error;
   }
-  return readings.some((tokens) => tokens === null || commandsIn(tokens).some((part) => innerOf(part).some(usesWords) || partUses(part)));
+  return readings.some((tokens) => tokens === null || testsSum(tokens) || commandsIn(tokens).some((part) => innerOf(part).some(usesWords) || partUses(part)));
+}
+
+/** Whether these words of one test compare numbers, or look a variable up by `-v`, with something that isn't surely a number, whose value the shell could work out as a sum. */
+const sums = (test: Word[]) => test.some(({ text }) => SUMS.test(text)) && test.some(({ text }) => !/^(-?\d+|\$[?#$!]|-\w+|[!()\]])$/.test(text));
+
+/** Whether a `[[ … ]]` among the tokens does so, in any of the tests that an operator or a bracket cuts it into, as `x -eq 1` in `[[ -n a && ( x -eq 1 ) ]]`. */
+function testsSum(tokens: Token[]): boolean {
+  let test: Word[] | null = null; // The words of the test here, or null outside `[[ … ]]`.
+  for (const token of tokens) {
+    if (token.kind === "redir") continue;
+    if (test === null) {
+      if (isWord(token, /^\{*\[\[$/)) test = [];
+    } else if (token.kind === "word" && token.raw !== "]]") test.push(decoded(token, true));
+    else {
+      if (sums(test)) return true;
+      test = token.kind === "word" ? null : [];
+    }
+  }
+  return test !== null && sums(test);
+}
+
+/** The tests that a `-a` or a `-o` joins among the words of a `[` or a `test`, each without its `!` and brackets. */
+function testsOf(rest: Word[]): Word[][] {
+  const tests: Word[][] = [[]];
+  for (const word of rest) {
+    if (/^-[ao]$/.test(word.text)) tests.push([]);
+    else if (!/^[!()\]]$/.test(word.text)) tests.at(-1)!.push(word);
+  }
+  return tests;
+}
+
+/** Whether the words of a `[` or a `test` can only be tests that work out no sum, whatever a variable among them has: no option or operator is made up, as in `[ $1 ]` or `[ "$1" "$2" ]`, which could be `[ -v … ]`. */
+function plainTests(rest: Word[]): boolean {
+  return testsOf(rest).every((test) => {
+    if (test.some((word) => word.splits && isMade(word.raw))) return false;
+    if (test.length < 2) return true;
+    const operator = test[test.length - 2]!.text; // The `-n` of `-n x`, or the `=` of `x = y`.
+    return test.length === 2 ? /^-[a-zA-Z]$/.test(operator) : test.length === 3 && /^([=!]=|[=<>]|-(nt|ot|ef|eq|ne|lt|le|gt|ge))$/.test(operator);
+  });
 }
 
 /** What usesWords says of one command of the text, without its substitutions. */
@@ -2958,13 +3047,15 @@ function partUses(part: Token[]): boolean {
   if (words.some((word) => VALUE_IS_RUN.test(word.text) && isMade(word.raw))) return true;
   const { at, from } = leadOf(words);
   const name = at < words.length ? nameOf(unbraced(words[at]!)) : "";
-  const tests = name === "test" || words.some(({ raw }) => /^\{*\[\[?$|^\]\]$/.test(raw));
-  if (tests && words.some(({ text }) => SUMS.test(text)) && words.some(({ text }) => !/^(-?\d+|\$[?#$!]|-\w+|\{*\[\[?|\]\]?|!|test)$/.test(text))) return true;
+  if ((name === "test" || name === "[") && testsOf(words.slice(at + 1)).some(sums)) return true;
   if (words.slice(0, at).some(({ raw }, i) => raw === "repeat" && !/^\d+$/.test(words[i + 1]?.text ?? ""))) return true; // Its number is a sum.
+  // So is the subscript of what is set, as in `a[x]=1`, `a=([x]=1)`, `unset "a[x]"` and `: {a[x]}>f`.
+  if (words.some((word, i) => /^\[(?!\d+\]).+\]\+?=/s.test(word.raw) || (i === at && SUBSCRIPT.test(unbraced(word).raw))) || part.some((token) => token.kind === "redir" && /\[(?!\d+\])/.test(token.fd ?? ""))) return true;
+  if ((NAMES_VARIABLES.has(name) || (name === "printf" && words[at + 1]?.text.startsWith("-"))) && words.slice(at + 1).some(({ text }) => SUBSCRIPT.test(text))) return true;
   if (name === "" || (/^-[a-zA-Z]$/.test(name) && words.some(({ raw }) => raw === "]]"))) return false; // Or the end of a test that commandsIn cut, as in `[[ -n a && -n b ]]`. It gives what follows the `]]` as a command too.
   // What works out a sum, also with no `$`, as `let x` does, or gives a variable a type that does, as `declare -i x`.
-  if (["let", "integer", "float"].includes(name) || name.includes("[", 1)) return true;
-  if (ONLY_SETS.has(name) && words.slice(at + 1).some(({ text }) => text.startsWith("-") && !/^-[xrgaA]+$/.test(text))) return true;
+  if (["let", "integer", "float"].includes(name)) return true;
+  if (ONLY_SETS.has(name) && words.slice(at + 1).some(({ text }) => text.startsWith("-") && !(name === "export" ? /^-[xrgaAfpn]+$/ : /^-[xrgaAfp]+$/).test(text))) return true; // The `-n` of `declare` has a name stand for another.
   const run = withSplit([unbraced(words[from]!), ...words.slice(from + 1)]);
   // What reads a stdin runs what any command of the text could give it.
   if (readerOfStdin(run) !== null) return true;
@@ -2974,7 +3065,8 @@ function partUses(part: Token[]): boolean {
     const rest = run.slice(one + 1);
     const own = SHELLS.has(nameOf(run[one]!)) ? shellAt(run, one).command : undefined;
     if (own !== undefined) {
-      if (usesWords(own.text)) return true;
+      // It has its own words and variables, whose use isn't followed from here.
+      if (/[$`]/.test(own.text.replace(/\$[?#$!](?!\w)/g, "")) || usesWords(own.text)) return true;
     } else if (KEEPS_TEXT.has(nameOf(run[one]!))) {
       const texts = rest.map(({ text }) => (nameOf(run[one]!) === "alias" ? text.replace(/^[^=\s]*=/, "") : text));
       if ([...texts, texts.join(" ")].some(usesWords)) return true;
@@ -2984,7 +3076,7 @@ function partUses(part: Token[]): boolean {
   if (programsIn(run, (name) => ["script", "watch", "parallel", "osascript"].includes(name)).length > 0) return part.some((token) => /[$`]/.test(rawOf(token)));
   // In the text of a heredoc, single quotes keep nothing from the shell.
   if (!part.some((token) => (token.kind === "redir" && token.heredoc !== undefined ? !token.heredoc.quoted && /[$`]/.test(token.heredoc.seen) : isMade(rawOf(token))))) return false;
-  return words.slice(from, at).some((word) => isMade(word.raw) && !isValue(word)) || !passesOn(name, words.slice(at + 1));
+  return words.slice(from, at).some((word) => isMade(word.raw) && !isValue(word)) || !passesOn(name, words.slice(at + 1)) || isRenamed(name);
 }
 
 /** What the programs do that the words run in a shell or a process of their own, whose variables end with it. */
@@ -3245,6 +3337,8 @@ function judge(input: { command?: unknown; dangerouslyDisableSandbox?: unknown }
   stdinSaid.clear();
   outsideSaid.clear();
   steeringSaid.clear();
+  renamedSaid.clear();
+  whole = readAgain(command);
   budget = budgetFor(command.length);
   let verdicts: Verdict[];
   try {
