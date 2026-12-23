@@ -310,7 +310,7 @@ The sign-in needs these permissions, as a policy. The last lets it give the mach
 | Level | A machine is rented for | A run waits before a machine is rented | Most machines | No run before it is given back |
 |---|---|---|---|---|
 | `max` | nothing: all 32 are rented at once | | 32 | never, while the level holds |
-| `aggressive` | each waiting run, plus 1 spare | no time | 10 | 10 minutes |
+| `aggressive` | each waiting run, plus 1 spare | no time | 32 | 10 minutes |
 | `moderate` | each waiting run | no time | 8 | 10 minutes |
 | `low` | each waiting run | 10 minutes | 5 | 3 minutes |
 | `off` | nothing | | 0 | none: it is given back at once |
@@ -323,7 +323,7 @@ At every level, a machine stays while a run waits that it could take, as the rul
 
 - **It is there while a run waits or a rented machine has one,** and isn't given back for being idle meanwhile. When it takes a run, the dispatcher rents another one.
 - **It is given back 10 minutes after the last of those runs ended,** if no other run has come by then.
-- **The cap counts it.** With 10 machines that all have a run, there is no spare.
+- **The cap counts it.** With 32 machines that all have a run, there is no spare.
 - **It doesn't count as a free machine when a run is split into [shards](tests.md#taking-turns-with-the-tests).**
 
 **`max` rents 32 machines at once and holds them for a while,** whether runs wait or not:
@@ -359,6 +359,8 @@ The time is a whole number from 1 up with `m` for minutes or `h` for hours, such
 
 The dispatcher looks every 15 seconds which runs wait and which machines AWS lists. At `off`, it asks AWS only while a machine whose name is `rent-` and a number from 1, such as `rent-7` or `rent-48213`, has [a price](tests.md#what-rented-machines-cost). Each that hive rents has one until it is given back. So while none is rented, it doesn't call `aws` at all.
 
+**At `low`, `moderate` and `aggressive`, the machines that one look rents are launched one after another,** which can be 32 at `aggressive`. Once the first is being launched, the others are too, unless AWS refuses one, which ends it. That is so also when you set another level meanwhile, such as `off`, when the level's time is over or when the runs no longer wait. Only then does the dispatcher look again, and give back what isn't needed by the rules of the level that holds by then. To have it launch no more, stop the dispatcher.
+
 **A run counts as waiting** when no machine has it and its `hive test` is still there, but for these:
 
 - **A run that one of your own machines is free to take** doesn't count. A machine is your own when it has no price.
@@ -374,7 +376,7 @@ The dispatcher looks every 15 seconds which runs wait and which machines AWS lis
 - **When the level changes,** each run is judged by the new level's time and by how long it has waited already. So after a change from `low` to `aggressive`, machines are rented for all the waiting runs at the next look, up to the cap.
 - **A dispatcher that has just started** counts from when it first saw the run wait.
 
-The cap counts every machine with the tag `hive-rent=yes` that is pending or running, also one that is still starting, is switched off, is [held](tests.md#running-the-tests-on-other-machines) or can't run tests. Those last three take no waiting run.
+The cap counts every machine with the tag `hive-rent=yes` that is pending or running, also one that is still starting, is switched off, is [held](tests.md#running-the-tests-on-other-machines) or can't run tests. Those last three take no waiting run. A machine without that tag isn't counted, but while its worker is connected as one of `rent-1` to `rent-32`, no other machine gets that name. The dispatcher then rents only as many as there are names left.
 
 **These rules hold for machines that you rented by hand too,** but only for those with the tag `hive-rent=yes`:
 

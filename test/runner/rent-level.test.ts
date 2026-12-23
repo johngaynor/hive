@@ -30,7 +30,7 @@ import type { HandedIn, Working } from "./rent-level-shared.ts";
 const AT_LEVELS: [level: string | null, waiting: number, rents: number, idle: number, wait: number][] = [
   ["low", 7, 5, 3 * MINUTE, 10 * MINUTE],
   ["moderate", 10, 8, 10 * MINUTE, LOOK],
-  ["aggressive", 10, 10, 10 * MINUTE, LOOK], // The cap counts the spare too.
+  ["aggressive", 32, 32, 10 * MINUTE, LOOK], // The cap counts the spare too.
   ["off", 7, 0, 0, LOOK],
   [null, 7, 0, 0, LOOK],
 ];
@@ -169,6 +169,11 @@ for (const [what, runs, seconds, stands, level, rent] of WAITS) {
   });
 }
 
+test("the level aggressive counts the spare in its cap, so it wants 32 machines for 32 runs that wait, and not 33", async () => {
+  const runs = names(32).map((name) => run({ of: `run for ${name}` }));
+  assert.equal(decide("aggressive", { runs, workers: [], getsNone: () => false }, [], NOW).rent, 32); // The names that are left would hold the dispatcher to 32 all the same.
+});
+
 /** Each row is whether rent-2, which is idle longer than rent-1, is being given back, and which machines are given back then, while rent-3 has a run. */
 const SPARES: [what: string, isLeaving: boolean, idle: string[]][] = [
   ["the machine that is idle longest as the spare, and gives back the other idle one", false, ["rent-1"]],
@@ -194,7 +199,7 @@ for (const isFirst of [true, false]) {
 
 const LOW = "The level is low: the dispatcher rents a machine for each run that has waited 10 minutes, 5 at most, and gives each back after 3 minutes with no run. A run that no busy machine could take doesn't wait.\n";
 const MODERATE = "The level is moderate: the dispatcher rents a machine for each run that waits, 8 at most, and gives each back after 10 minutes with no run.\n";
-const AGGRESSIVE = "The level is aggressive: the dispatcher rents a machine for each run that waits and 1 spare, 10 at most, and gives each back after 10 minutes with no run. The spare stays while a run waits or a rented machine has one.\n";
+const AGGRESSIVE = "The level is aggressive: the dispatcher rents a machine for each run that waits and 1 spare, 32 at most, and gives each back after 10 minutes with no run. The spare stays while a run waits or a rented machine has one.\n";
 const MAX = "The level is max: the dispatcher rents 32 machines at once, on spot only, and gives none back for being idle.\n";
 const OFF = "The level is off: the dispatcher rents no machines, and gives each one that is rented back once it has no run and no run waits for it.\n";
 const NO_DISPATCHER = "No dispatcher is running, so this counts once one runs.\n";
