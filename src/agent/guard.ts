@@ -598,15 +598,18 @@ function afterTest(words: Word[], at: number): number {
   return Math.min(end + 1, words.length);
 }
 
-/** Where the command starts in the words of a part, after words of the shell, variables and a test in `[[ … ]]`: as at `git` in `do git log`, `} then git log`, `for x do git log`, `repeat 2 git log` or `if [[ -n x ]] then git log`. */
-function commandAt(words: Word[]): number {
+/** Where the command starts in the words of a part, after words of the shell, variables and a test in `[[ … ]]`: as at `git` in `do git log`, `} then git log`, `for x do git log`, `repeat 2 git log` or `if [[ -n x ]] then git log`. The variables that it passes are added to `set`. */
+function commandAt(words: Word[], set: Word[] = []): number {
   let at = 0;
   while (at < words.length) {
     const word = unbraced(words[at]!);
     if (["for", "foreach", "select"].includes(word.raw)) at = bodyAt(words, at);
     else if (word.raw === "[[") at = afterTest(words, at);
     else if (word.raw === "repeat") at += 2;
-    else if (isAssignment(word) || SHELL_WORDS.has(word.raw) || COMES_BEFORE.has(word.raw)) at++;
+    else if (isAssignment(word)) {
+      set.push(word);
+      at++;
+    } else if (SHELL_WORDS.has(word.raw) || COMES_BEFORE.has(word.raw)) at++;
     else return at;
   }
   return words.length;
@@ -912,7 +915,7 @@ function kindOf(part: Token[], from: "own" | "command" | "piece"): Kind | null {
 /** What `isGuarded` said of each command, so that each is judged once. A command that runs another has every run of its words judged, and each of those has its own judged again, which without this grows twice as long with each word, as in `nice nice … nice`, and the guard would answer too late. */
 const judged = new Map<string, boolean>();
 
-/** What `gitReadsOf` said of each command, by whether a command before it may have moved and whether its stdin is a file, so that each is read once. */
+/** What `gitReadsOf` said of each command, by whether a command before it may have moved, whether a variable that steers git was set before it and whether its stdin is a file, so that each is read once. */
 const readsSaid = new Map<string, string | null>();
 
 /** What `outside` said of each path, since asking the disk is slow and a command can name one many times. */
@@ -1006,6 +1009,21 @@ const NO_OUTPUT = "git writes its output to no file here: leave out `--output`, 
 const ORDER_IN_WORKTREE = "git reads a file for the order of a diff only in the card's folder: give `-O` a relative path inside it, as in `git diff -Oorder.txt`, with no `cd` before it in the command";
 const WRITTEN_OUT = "Write each word out where git could take it as an option: a path with a folder or a name first, as in `./*.ts` or `src/*.ts`, a commit by its name or hash, and an option by its full name, with no variable or substitution in its place";
 const PLAIN_GIT = "Run git in the card's own folder, as plain `git <command>`, with no `-C`, `-c`, `--git-dir`, `--work-tree`, `--config-env` or `--exec-path`, and no variable set before it";
+const UNSTEERED = "Set no variable that steers git before it in the command: not `HOME`, `XDG_CONFIG_HOME` or one whose name starts with `GIT_`. Run git in a command of its own, with none of them set";
+
+/** Whether the word sets a variable that has git take its settings, or what it works on, from elsewhere, for the command after it or for `export`. */
+const steers = ({ text }: Word) => /^(HOME|XDG_CONFIG_HOME|GIT_\w*)\+?=/.test(text);
+
+/** Whether a text that a shell could read as commands sets such a variable. */
+const couldSteer = ({ text }: Word) => /(^|\W)(HOME|XDG_CONFIG_HOME|GIT_\w*)\+?=/.test(text);
+
+/** Whether the words of a part, or those after a word of the shell in it, set such a variable for the parts after it: as only variables, as in `HOME=x`, or by `export`. One before another command is only for that command. */
+function steersLater(words: Word[]): boolean {
+  const set: Word[] = [];
+  const at = commandAt(words, set);
+  if (at === words.length) return set.some(steers);
+  return path.basename(unbraced(words[at]!).text) === "export" && words.slice(at + 1).some(steers);
+}
 
 /** The real path of a file, following each link along it, as far as the path is there, and the rest of it as it is written. Null for a path through a link that leads nowhere, which could lead anywhere once its target is made. */
 function realPath(from: string, written: string): string | null {
@@ -1073,8 +1091,9 @@ function bracesBehind(words: Word[]): boolean {
   return program >= 0 && last >= program && words.some((word) => /git/i.test(word.text.replace(/\\\n|['"\\]/g, "")));
 }
 
-/** Why a git command, in its words after `git`, could read a file outside the card's folder or write what it prints to a file, or null when nothing in it, as it is written, does either. What a variable or a substitution puts later in a word isn't seen. `fed` is whether its stdin is a file. */
-function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, fed: boolean): string | null {
+/** Why a git command, in its words after `git`, could read a file outside the card's folder or write what it prints to a file, or null when nothing in it, as it is written, does either. What a variable or a substitution puts later in a word isn't seen. `steered` is whether a variable that steers git was set before it, and `fed` whether its stdin is a file. */
+function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, steered: boolean, fed: boolean): string | null {
+  if (steered) return `${UNSTEERED}.`;
   if (fed) return NO_STDIN_FILE;
   let at = 0;
   while (at < rest.length && rest[at]!.text.startsWith("-")) {
@@ -1221,9 +1240,17 @@ const couldMove = ({ text }: Word) => /\b(cd|pushd|popd)\b/.test(text);
  * `grep 'git log' < x`. `here` is the text of a `<<<` that they are given, which
  * is read elsewhere, but for a `<` or a `>` in it for one of OTHER_SHELLS, and
  * for a git in it that xargs or the like could give to another program.
+ * `steered` is whether a variable that steers git is set for these words, and
+ * `steersNext`, of what it gives back, whether they set one for the parts after
+ * them too, as `builtin export HOME=x` and `eval 'HOME=x'` do, and
+ * `env HOME=x ls` doesn't.
  */
-function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place, cwd: string, start: boolean, stdin: boolean): { why: string | null; moved: boolean } {
+function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place, cwd: string, start: boolean, steered: boolean, stdin: boolean): { why: string | null; moved: boolean; steersNext: boolean } {
   let moved = start;
+  let steersNext = false;
+  const lastSteer = words.findLastIndex((word) => steers(unbraced(word)));
+  const firstSteer = words.findIndex((word) => steers(unbraced(word)));
+  const isSteered = (at: number) => steered || (firstSteer >= 0 && firstSteer < at);
   const hasSign = ({ text }: Word) => /[<>]/.test(text);
   const lastSign = here.some(hasSign) ? words.length : words.findLastIndex(hasSign);
   const gits = words.map((word) => path.basename(word.text) === "git");
@@ -1231,47 +1258,49 @@ function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place,
   if (pieces) {
     const git = words.findIndex(({ text }, at) => gits[at] && !/\s/.test(text)); // A text such as `git log -- src/git` only ends as git's path does.
     const all = git < 0 || words.some((word) => path.basename(word.text) === "osascript");
-    for (const { text } of words.slice(1, all ? words.length : git)) {
-      const why = gitReadsOf(text, place, cwd, moved, false, true);
-      if (why !== null) return { why, moved };
+    for (const [i, { text }] of words.slice(1, all ? words.length : git).entries()) {
+      const why = gitReadsOf(text, place, cwd, moved, isSteered(i + 1), false, true);
+      if (why !== null) return { why, moved, steersNext };
     }
   }
   let isRead = false; // Whether each word from here on was read as a piece of text for a shell before it.
   for (let at = 0; at < words.length; at++) {
     const word = unbraced(words[at]!);
     const program = path.basename(word.text);
-    if (lastSign > at && isOtherShell(word)) return { why: `hive can't tell how ${program} reads a \`<\` or a \`>\`. Run the command in bash, or give it to ${program} with neither in it.`, moved };
+    if (lastSign > at && isOtherShell(word)) return { why: `hive can't tell how ${program} reads a \`<\` or a \`>\`. Run the command in bash, or give it to ${program} with neither in it.`, moved, steersNext };
     const after = () => {
       budget -= words.length - at; // So that many of them cost no more than the budget.
       return words.slice(at + 1);
     };
-    if (WORDS_FROM_ELSEWHERE.has(program) && (lastGit > at || here.some(({ text }) => mentions(text, ["git"])))) return { why: `Run git on its own, not through ${program}, which gives it words that hive can't see.`, moved };
+    if (WORDS_FROM_ELSEWHERE.has(program) && (lastGit > at || here.some(({ text }) => mentions(text, ["git"])))) return { why: `Run git on its own, not through ${program}, which gives it words that hive can't see.`, moved, steersNext };
+    if (lastSteer > at && (program === "export" || ((program === "time" || SHELL_WORDS.has(word.raw)) && steersLater(after())))) steersNext = true;
     if (program === "git") {
-      if (at > 0 && /^[A-Za-z_]\w*\+?=/.test(unbraced(words[at - 1]!).text)) return { why: `${PLAIN_GIT}.`, moved };
-      const why = gitReadsIn(after(), place, cwd, moved, stdin);
-      if (why !== null) return { why, moved };
+      if (at > 0 && /^[A-Za-z_]\w*\+?=/.test(unbraced(words[at - 1]!).text)) return { why: `${PLAIN_GIT}.`, moved, steersNext };
+      const why = gitReadsIn(after(), place, cwd, moved, isSteered(at), stdin);
+      if (why !== null) return { why, moved, steersNext };
     } else if (TAKES_C.has(program) || JOINS_WORDS.has(program) || program === "env") {
       const rest = after();
       const given = program === "env" ? splitByEnv(rest) : textOf(program, rest);
       const texts = JOINS_WORDS.has(program) ? runBy(rest) : given === null || given === undefined ? [] : [given];
       for (const text of texts) {
-        const why = gitReadsOf(text, place, cwd, moved, stdin);
-        if (why !== null) return { why, moved };
+        const why = gitReadsOf(text, place, cwd, moved, isSteered(at), stdin);
+        if (why !== null) return { why, moved, steersNext };
       }
       if (TAKES_C.has(program) && !isRead) {
         const fed = stdin && given === undefined && /^[-+]/.test(rest[0]?.text ?? ""); // Else its text was read above, or its first word is a script, and the others are only arguments.
         for (const { text } of rest) {
-          const why = gitReadsOf(text, place, cwd, moved, fed, true);
-          if (why !== null) return { why, moved };
+          const why = gitReadsOf(text, place, cwd, moved, isSteered(at), fed, true);
+          if (why !== null) return { why, moved, steersNext };
         }
         isRead = true;
       }
       if (program === "eval" && rest.some(couldMove)) moved = true;
+      if (program === "eval" && rest.some(couldSteer)) steersNext = true;
     }
-    if (budget < 0) return { why: TOO_MANY, moved };
+    if (budget < 0) return { why: TOO_MANY, moved, steersNext };
     if (MOVES.has(program)) moved = true;
   }
-  return { why: null, moved };
+  return { why: null, moved, steersNext };
 }
 
 /**
@@ -1279,21 +1308,27 @@ function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place,
  * folder or write what it prints to a file, or could, or null when the guard
  * sees nothing in it that does. `moved` is whether a command before it may have
  * left the folder that the hook was told of, so that a path of git diff, or the
- * file of `-O`, can't be judged from there. `fed` is whether the command gets
- * its stdin from a file, by a redirection of what is around it. `piece` is
- * whether it is only a piece of text, which may be no command: a `<` that this
- * is unsure of counts for nothing in one, as in an address.
+ * file of `-O`, can't be judged from there. `steered` is whether a variable
+ * that `steers` git was set before it, after which every git is refused. `fed`
+ * is whether the command gets its stdin from a file, by a redirection of what is
+ * around it. `piece` is whether it is only a piece of text, which may be no
+ * command: a `<` that this is unsure of counts for nothing in one, as in an
+ * address.
  */
-function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, fed = false, piece = false): string | null {
+function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, steered = false, fed = false, piece = false): string | null {
   const { parts, unsure } = partsIn(tokens);
   const targets = redirsOf(tokens).flatMap(({ target }) => target ?? []);
   if (unsure && !piece && [...wordsOf(tokens), ...targets].some((word) => mentions(word.text, ["git"]))) return NO_STDIN_FILE;
   let testing = false; // Whether a `[[` before this part is still open, as in `[[ a && b ]]`, which `commandsIn` cuts at the `&&`.
   for (const { part, fed: held } of parts) {
     const around = fed || (held && !(unsure && piece));
-    for (const inner of innerOf(part)) {
-      const why = gitReadsOf(inner, place, cwd, moved, around, piece); // The shell runs it before it redirects the command that it is in.
-      if (why !== null) return why;
+    let set = steered; // Whether such a variable is set before each word, as before the `$(…)` in `HOME=x Y=$(…)`.
+    for (const token of part) {
+      for (const inner of innerOf([token])) {
+        const why = gitReadsOf(inner, place, cwd, moved, set, around, piece); // The shell runs it before it redirects the command that it is in.
+        if (why !== null) return why;
+      }
+      if (token.kind === "word" && isAssignment(unbraced(token)) && steers(unbraced(token))) set = true;
     }
     const here = hereStrings(part); // Each can be a command, so it is read on its own below.
     const all = wordsOf(part);
@@ -1302,6 +1337,8 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, fed
     for (const word of all) testing = word.raw !== "]]" && (testing || unbraced(word).raw === "[[");
     for (const words of isAfterTest ? [all, all.slice(afterTest(all, 0))] : [all]) {
       const first = words.findIndex((word) => !isAssignment(unbraced(word)));
+      const isSet = steered || words.slice(0, Math.max(first, 0)).some((word) => steers(unbraced(word))); // Also by a variable that is only for this part.
+      steered ||= steersLater(words);
       if (first < 0) continue;
       const { raw, text } = unbraced(words[first]!);
       const name = path.basename(text);
@@ -1312,7 +1349,7 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, fed
       if (stdin && runs === "git") return NO_STDIN_FILE;
       if (name === "git") {
         if (first > 0) return `${PLAIN_GIT}.`;
-        const why = gitReadsIn(words.slice(1), place, cwd, moved, stdin);
+        const why = gitReadsIn(words.slice(1), place, cwd, moved, isSet, stdin);
         if (why !== null) return why;
       } else if (name === "-" || RUNS_ANOTHER.has(name) || COMES_BEFORE.has(raw) || isOtherShell(unbraced(words[first]!))) {
         const from = raw === "for" || raw === "foreach" ? bodyAt(words, first) : first; // The words before that are only what the loop goes through.
@@ -1321,12 +1358,13 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, fed
         const texts = isRun || pieces ? here : [];
         if (bracesBehind([...words.slice(from), ...texts])) return `${NO_BRACES}.`;
         for (const word of texts) {
-          const why = gitReadsOf(word.text, place, cwd, moved, isRun && part.some(isFromFile), !isRun); // zsh gives a program both, the text and the file.
+          const why = gitReadsOf(word.text, place, cwd, moved, isSet, isRun && part.some(isFromFile), !isRun); // zsh gives a program both, the text and the file.
           if (why !== null) return why;
         }
-        const behind = readsBehind(words.slice(from), here, pieces, place, cwd, moved, stdin);
+        const behind = readsBehind(words.slice(from), here, pieces, place, cwd, moved, isSet, stdin);
         if (behind.why !== null) return behind.why;
         moved = behind.moved || texts.some(couldMove); // As `. /dev/stdin <<< 'cd ..'` does.
+        steered ||= behind.steersNext || texts.some(couldSteer);
       }
       if (MOVES.has(name)) moved = true;
     }
@@ -1335,15 +1373,15 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, fed
 }
 
 /** gitReads of a command given as text, as one that a substitution or another program runs, or of a `piece` of text, which counts only for a git that it names when it can't be read. */
-function gitReadsOf(command: string, place: Place, cwd: string, moved: boolean, fed: boolean, piece = false): string | null {
+function gitReadsOf(command: string, place: Place, cwd: string, moved: boolean, steered: boolean, fed: boolean, piece = false): string | null {
   budget -= command.length;
   if (budget < 0) return TOO_MANY;
-  const key = `${moved ? "moved" : "here"} ${fed ? "fed" : "unfed"} ${piece ? "piece" : "command"}\n${command}`;
+  const key = `${moved ? "moved" : "here"} ${steered ? "steered" : "unsteered"} ${fed ? "fed" : "unfed"} ${piece ? "piece" : "command"}\n${command}`;
   if (readsSaid.has(key)) return readsSaid.get(key)!;
   budget -= command.length * (shellsFor(command).length - 1);
   let said: string | null = null;
   try {
-    for (const tokens of readingsOf(command, piece)) said ??= tokens !== null ? gitReads(tokens, place, cwd, moved, fed, piece) : (piece ? mentions : couldRun)(command, ["git"]) ? CANT_READ : null;
+    for (const tokens of readingsOf(command, piece)) said ??= tokens !== null ? gitReads(tokens, place, cwd, moved, steered, fed, piece) : (piece ? mentions : couldRun)(command, ["git"]) ? CANT_READ : null;
   } catch (error) {
     if (!(error instanceof BrokenLine)) throw error;
     said = NO_BROKEN_LINE;
@@ -1485,18 +1523,19 @@ function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
  * `git diff` with such a path; by a brace expansion, which could make any of
  * these; with stdin from a file, also when a group, a loop or a program around
  * it is given that; or with `-C`, `-c`, `--git-dir`, `--work-tree`,
- * `--config-env`, `--exec-path` or a variable before it. It also
- * refuses a `git log`, `git show` or `git diff` that writes what it prints to a
- * file, by `--output` in any spelling, with `-` too, or by an option whose name
- * the shell makes up. It doesn't see all that: not an option that a variable, a
- * substitution or an odd form of the shell hides, nor a git that is run by a
- * program that isn't in RUNS_ANOTHER, such as `flock` or `trap`, nor one that a
- * redirection hides in what one of OTHER_SHELLS is given under another name, nor
- * a change of folder but by one of MOVES before the git. There, the sandbox is what keeps hive's own files
- * in git's folders, but it keeps few other files from being read. Every other git
- * runs in the sandbox as it is. Then it takes the commands that run outside the
- * sandbox only on their own, in the forms that it knows. Where shells read the
- * command in different ways, it is refused when any of those readings is.
+ * `--config-env`, `--exec-path` or a variable right before it; or after one that
+ * `steers` git, anywhere before it in the command. It also refuses a `git log`,
+ * `git show` or `git diff` that writes what it prints to a file, by `--output`
+ * in any spelling, with `-` too, or by an option whose name the shell makes up.
+ * It doesn't see all that: not an option that a variable, a substitution or an
+ * odd form of the shell hides, nor a git that is run by a program that isn't
+ * in RUNS_ANOTHER, such as `flock` or `trap`, nor one that a redirection hides
+ * in what one of OTHER_SHELLS is given under another name, nor a change of folder but by one of MOVES before the git, nor a variable that is
+ * set but by an assignment or `export`, as by `read` or `declare`. There, the
+ * sandbox is what keeps hive's own files in git's folders, but it keeps few
+ * other files from being read. Every other git runs in the sandbox as
+ * it is. Then it takes the commands that run outside the sandbox only
+ * on their own, in the forms that it knows. Where shells read the command in different ways, it is refused when any of those readings is.
  */
 export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: unknown }, place: Place, cwd: string): Verdict {
   if (input.dangerouslyDisableSandbox === true) return { deny: "Every command runs in the sandbox. Run it without dangerouslyDisableSandbox." };

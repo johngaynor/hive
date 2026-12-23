@@ -1523,6 +1523,54 @@ const GUARDED: [command: string, says: string][] = [
   ["timeout 5 xargs git log", "refused"],
   ["parallel git log ::: README.md", "refused"],
   ["timeout 5 cd .. \\; git diff outside.txt card/README.md", "refused"],
+  // A variable that steers git, set in a part of the command before git's.
+  ["HOME=$PWD/h; git log", "refused"],
+  ["HOME=$PWD/h && git log", "refused"],
+  ["HOME=$PWD/h\ngit log", "refused"],
+  ["GIT_CONFIG_KEY_0=x; git log", "refused"],
+  ["GIT_AUTHOR_NAME=x; git log -1", "refused"],
+  ["XDG_CONFIG_HOME=x; git log", "refused"],
+  ["HOME+=x; git log", "refused"],
+  ["X=1 HOME=x; git log", "refused"],
+  ["export GIT_DIR=../x; git log", "refused"],
+  ["export HOME=x && git log", "refused"],
+  ["export X=1 \"HOME=x\"; git log", "refused"],
+  ["HOME=x; ls; git log", "refused"],
+  ["HOME=x; sh -c 'git log'", "refused"],
+  ["HOME=x; echo $(git log)", "refused"],
+  ["HOME=x; timeout 5 git log", "refused"],
+  ["HOME=x; bash <<< 'git log'", "refused"],
+  ["sh -c 'HOME=x; git log'", "refused"],
+  ["sh -c 'git log'; HOME=x; sh -c 'git log'", "refused"], // What is said of the first `sh -c` doesn't go for the second.
+  ["{ HOME=x; git log; }", "refused"],
+  ["(HOME=x); git log", "refused"],
+  ["if true; then HOME=x; fi; git log", "refused"],
+  ["if true; then export HOME=x; fi; git log", "refused"],
+  ["for x in a; do HOME=x; done; git log", "refused"],
+  ["function f { HOME=x; }; f; git log", "refused"],
+  ["time HOME=x; git log", "refused"],
+  ["builtin export HOME=x; git log", "refused"],
+  ["eval 'HOME=x'; git log", "refused"],
+  ["eval export HOME=x; git log", "refused"],
+  [". /dev/stdin <<< 'HOME=x'; git log", "refused"],
+  // Or before a program or a substitution of the same part.
+  ["HOME=x sh -c 'git log'", "refused"],
+  ["HOME=x bash <<< 'git log'", "refused"],
+  ["env HOME=x sh -c 'git log'", "refused"],
+  ["env HOME=x nice git log", "refused"],
+  ["HOME=x Y=$(git log)", "refused"],
+  // Any other variable, and one of these that git doesn't get.
+  ["X=1; git log", "nothing"],
+  ["export X=1; git log", "nothing"],
+  ["MY_HOME=x; NOT_GIT_DIR=x; git log", "nothing"],
+  ["X=1; sh -c 'git log'", "nothing"],
+  ["git log; HOME=x", "nothing"],
+  ["HOME=x; ls", "nothing"],
+  ["HOME=$(git log)", "nothing"],
+  ["HOME=x ls; git log", "nothing"],
+  ["sh -c 'HOME=x'; git log", "nothing"],
+  ["echo HOME=x; git log", "nothing"],
+  ["for x in HOME=x; do git log; done", "nothing"],
   // A redirection before the program, or among its words, hides neither.
   ["2>/dev/null git push origin main", "refused"],
   ["2>/dev/null git fetch origin", "refused"],
@@ -1931,6 +1979,7 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   for (const command of ['echo "$\\\nx"', `sh -c 'git log; echo "$\\\nx"'`]) assert.match(await guardWhy(args, folder, { command }), /Write what follows the `\$` on the same line/, `${command} is refused with how to write its lines`);
   assert.match(await guardWhy(args, folder, { command: "git log --output=x" }), /leave out `--output`, and read what git prints/, "and so does that of --output");
   for (const command of ["git log -O../outside.txt", "cd src && git log -O order.txt"]) assert.match(await guardWhy(args, folder, { command }), /as in `git diff -Oorder\.txt`, with no `cd` before it/, `and so does that of ${command}`);
+  assert.match(await guardWhy(args, folder, { command: "HOME=x; git log" }), /^Set no variable that steers git before it in the command: not `HOME`, `XDG_CONFIG_HOME` or one whose name starts with `GIT_`/, "a git after a variable that steers it is refused with which variables those are");
   for (const command of ["git show $sha", "git log --out{put,}=x"]) assert.match(await guardWhy(args, folder, { command }), /^Write each word out .* a commit by its name or hash, .* an option by its full name/,`and so does that of ${command}`);
   assert.match(await guardWhy(args, folder, { command: "git add src/{a,b}.ts" }), /^Write each word out/, "a brace expansion is refused with how to do without it");
   // A session that may change files but push nothing, as research's, is guarded the same.
