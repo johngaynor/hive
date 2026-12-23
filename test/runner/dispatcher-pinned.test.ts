@@ -76,6 +76,18 @@ test("a run of the folder that holds a pinned area goes as two, the pinned one o
   assert.deepEqual(statuses(home), ["passed", "passed"]);
 });
 
+test("a run of all the tests has its pinned area start on its machine, which is free and in the lowest tier, and the rest on another that is free", async (t) => {
+  const dispatcher = await dispatcherWith(t, `${SAYS_WITHOUT}\n${NAMED}`, { tiers: "2 mini\n" });
+  const { home, said } = dispatcher;
+  await until("this Mac takes runs", () => said().includes("this Mac: takes runs.\n"));
+  const mini = await joins(t, dispatcher, "mini");
+  const run = startTest(t, pinnedRepo(t, "this Mac").checkout);
+  await until("both parts run", () => [home, mini.home].every((one) => hasBegun(one, "pinned")));
+  assert.deepEqual([home, mini.home].map(withoutIn), [[`${PINNED_AREA}: none`], [`all: ${PINNED_AREA}`]]);
+  for (const one of [home, mini.home]) letEnd(one, "pinned");
+  assert.equal(await run.ended, 0, run.said());
+});
+
 test("a wider run fails and cancels the rest, which runs on another machine, once its pinned area can't run on its own", async (t) => {
   const dispatcher = await dispatcherWith(t, NAMED);
   const { home, said } = dispatcher;
