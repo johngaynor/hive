@@ -191,6 +191,10 @@ interface Word {
   range: boolean;
   /** Whether the shell would make several words of it by a brace expansion, as of `src/{a,b}.ts`, or could. */
   braces: boolean;
+  /** Whether it has an unquoted `}` that no `{` in it opens, at which zsh ends a group, as in `{ mv a b}`. */
+  closes: boolean;
+  /** Whether it is the last word before a `(` in the same command, which bash takes only after a function's name, an array's or a pattern, and with which zsh can run code for a glob, as in `*(e:'mv a b':)`. */
+  cut: boolean;
   /** The commands that its substitutions run. */
   inner: string[];
 }
@@ -321,17 +325,21 @@ function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; 
   let i = 0;
   const brackets: boolean[] = []; // Those open here, each with whether it is in a sum, as in `((…))`, or a glob, as in `a(…)`.
   let open: boolean[] = []; // The unquoted braces open in the word, each with whether it has had a `,` or `..`.
+  let depth = 0; // How many of the word's unquoted braces are open, without those that a `}` closed.
   let dotAt = -1; // How long the word's `raw` was after its last unquoted dot.
   const current = (): Word => {
     if (word === null) {
-      word = { kind: "word", text: "", raw: "", quoted: false, expands: false, splits: false, globs: false, range: false, braces: false, inner: [] };
+      word = { kind: "word", text: "", raw: "", quoted: false, expands: false, splits: false, globs: false, range: false, braces: false, closes: false, cut: false, inner: [] };
       open = [];
+      depth = 0;
       dotAt = -1;
     }
     return word;
   };
-  /** Marks the word when an unquoted character, which isn't added to it yet, ends a brace expansion. */
+  /** Marks the word when an unquoted character, which isn't added to it yet, ends a brace expansion or a group. */
   const brace = (w: Word, char: string) => {
+    if (char === "{") depth++;
+    else if (char === "}" && --depth < 0) w.closes = true;
     if (char === "{") open.push(false);
     else if (char === "," || (char === "." && dotAt === w.raw.length)) {
       if (open.length > 0) open[open.length - 1] = true;
@@ -411,7 +419,7 @@ function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; 
     const char = command[i]!;
     const direct = "<>&".includes(char) ? shell.redirs.find((text) => past(text) > 0) : undefined;
     const range = shell.ranges && char === "<" ? /^<\d*-\d*>/.exec(command.slice(i, command.indexOf(">", i) + 1)) : null;
-    const substitution = char === "<" || char === ">" ? past(`${char}(`) : -1; // Where what a `<(` or `>(` runs starts.
+    const substitution = char === "<" || char === ">" || (char === "=" && word === null) ? past(`${char}(`) : -1; // Where what a `<(`, a `>(` or zsh's `=(` runs starts. An array's `x=(` isn't one.
     if (char === "\\" && command[i + 1] === "\n") {
       i += 2;
     } else if (char === " " || char === "\t") {
@@ -443,6 +451,11 @@ function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; 
       const attached = word as Word | null; // The functions above change it, which TypeScript doesn't see.
       end();
       const text = [";;&", "&&", "||", ";;", ";&", "|&"].find((op) => command.startsWith(op, i)) ?? char;
+      if (text === "(" && !piece) {
+        // Not in a piece, which can be plain text, as in `see git log (all)`.
+        const last = tokens.findLast((token) => token.kind !== "redir");
+        if (last?.kind === "word") last.cut = true;
+      }
       operator(text);
       if (text === "(") brackets.push(brackets.at(-1) === true || before(command, i) === "(" || (attached !== null && !attached.raw.endsWith("="))); // `x=(…)` is an array, whose lines can have comments.
       else if (text === ")") brackets.pop(); // The `)` of a pattern in a `case` closes none.
@@ -1006,6 +1019,7 @@ const SPELLED_OUT = "Write each option of git out, with no variable, substitutio
 const NO_OUTPUT = "git writes its output to no file here: leave out `--output`, and read what git prints";
 const ORDER_IN_WORKTREE = `git reads a file for the order of a diff only in the card's folder: give \`-O\` a relative path inside it, as in \`git diff -Oorder.txt\`. ${ALONE}`;
 const WRITTEN_OUT = "Write each word out where git could take it as an option: a path with a folder or a name first, as in `./*.ts` or `src/*.ts`, a commit by its name or hash, and an option by its full name, with no variable or substitution in its place";
+const NO_BRACKET = "Write each word of this git out, with no `(` right after one, since zsh can run a command for a glob that ends in brackets. Put a `(` that is only text in quotes";
 const PLAIN_GIT = "Run git in the card's own folder, as plain `git <command>`, with no `-C`, `-c`, `--git-dir`, `--work-tree`, `--config-env` or `--exec-path`, and no variable set before it";
 
 /** The real path of a file, following each link along it, as far as the path is there, and the rest of it as it is written. Null for a path through a link that leads nowhere, which could lead anywhere once its target is made. */
@@ -1090,6 +1104,8 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
   if (sub === undefined) return null;
   if (sub.expands) return couldBe(sub.raw, Object.keys(READS)) ? `${PLAIN_GIT}, with its command by its plain name.` : null;
   if (reads === undefined) return null;
+  // The words after the brackets are git's too, and would be taken for another command's.
+  if ((reads.paths !== undefined || WRITES.includes(sub.text)) && rest.some((word) => word.cut)) return `${NO_BRACKET}.`;
   const why = (long: string) => (long === "pathspec-from-file" ? `${NO_PATHSPEC_FILE}.` : long === "no-index" ? `${IN_WORKTREE}, without \`--no-index\`.` : long === "output" ? `${NO_OUTPUT}.` : `${NO_FILE}.`);
   const args = rest.slice(at + 1);
   /** Whether the value of an option in `paths` is a file that git may not read. Without a value, git itself refuses the option. */
@@ -1222,12 +1238,11 @@ const couldMove = ({ text }: Word) => /\b(cd|pushd|popd)\b/.test(text);
  * `grep 'git log' < x`. `here` is the text of a `<<<` that they are given, which
  * is read elsewhere, but for a `<` or a `>` in it for one of OTHER_SHELLS, and
  * for a git in it that xargs or the like could give to another program.
- * `start` and `before` are what `moved` and `preceded` of gitReads are as the
- * words start. A program that only runs another isn't a command before it.
+ * `start` is what `moved` of gitReads is as the words start, and `preceded` is
+ * as there. A program that only runs another isn't a command before it.
  */
-function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place, cwd: string, start: boolean, before: boolean, stdin: boolean): { why: string | null; moved: boolean } {
+function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place, cwd: string, start: boolean, preceded: boolean, stdin: boolean): { why: string | null; moved: boolean } {
   let moved = start;
-  let preceded = before;
   const hasSign = ({ text }: Word) => /[<>]/.test(text);
   const lastSign = here.some(hasSign) ? words.length : words.findLastIndex(hasSign);
   const gits = words.map((word) => path.basename(word.text) === "git");
@@ -1235,7 +1250,9 @@ function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place,
   if (pieces) {
     const git = words.findIndex(({ text }, at) => gits[at] && !/\s/.test(text)); // A text such as `git log -- src/git` only ends as git's path does.
     const all = git < 0 || words.some((word) => path.basename(word.text) === "osascript");
-    for (const { text } of words.slice(1, all ? words.length : git)) {
+    for (const { text: written, inner } of words.slice(1, all ? words.length : git)) {
+      // Without what its substitutions run, which gitReads has judged already, each with what came before it. Here each would come after itself.
+      const text = moved ? written : inner.reduce((rest, one) => rest.replace(one, () => ""), written);
       const why = gitReadsOf(text, place, cwd, moved, preceded, false, true);
       if (why !== null) return { why, moved };
     }
@@ -1280,10 +1297,32 @@ function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place,
     }
     if (budget < 0) return { why: TOO_MANY, moved };
     if (MOVES.has(program)) moved = true;
-    // zsh ends a group at a `}` among the words, as in `{ mv a b } always { git … }`, and the body of a function runs only where it is called, which can be after any command.
-    if (word.raw === "}" || program === "function") preceded = true;
   }
   return { why: null, moved };
+}
+
+/** What can run a git that it is given only after other commands: programs that take several commands, and run them one after another or at once, and words of the shell whose command runs later, where a function is called or a trap goes off. */
+const RUNS_LATER = new Set([...WORDS_FROM_ELSEWHERE, "osascript", "function", "trap"]);
+
+/** Whether zsh could end a group in the part with words after it, which can hold another command, as in `{ mv a b } always { git … }`, `{ mv a b} always …` or `{mv} always …`. */
+function endsGroup(part: Token[]): boolean {
+  const ends = (word: Word) => word.closes || (/^\{.+\}$/s.test(word.raw) && !word.braces);
+  const last = part.findLastIndex((token) => token.kind === "word");
+  return part.slice(0, Math.max(last, 0)).some((token) => (token.kind === "word" ? ends(token) : token.kind === "redir" && token.target !== undefined && ends(token.target)));
+}
+
+/**
+ * Whether a command in the part could run before a git in it, so that each git
+ * there is judged as one after another command, wherever it is: in a word, a
+ * substitution or a `<<<`. That is so with one of RUNS_LATER before the first
+ * git, and where a group ends. A part that starts with git itself can end one
+ * only when that started in an earlier part, or not at all.
+ */
+function hasEarlier(part: Token[]): boolean {
+  const names = wordsOf(part).flatMap((word) => (isAssignment(unbraced(word)) ? [] : [path.basename(unbraced(word).text)]));
+  if (names[0] === "git") return false;
+  const git = names.indexOf("git");
+  return names.slice(0, git < 0 ? names.length : git).some((name) => RUNS_LATER.has(name)) || endsGroup(part);
 }
 
 /**
@@ -1306,6 +1345,7 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, pre
   let testing = false; // Whether a `[[` before this part is still open, as in `[[ a && b ]]`, which `commandsIn` cuts at the `&&`.
   for (const { part, fed: held } of parts) {
     const around = fed || (held && !(unsure && piece));
+    if (hasEarlier(part)) preceded = true;
     for (const inner of innerOf(part)) {
       const why = gitReadsOf(inner, place, cwd, moved, preceded, around, piece); // The shell runs it before it redirects the command that it is in.
       if (why !== null) return why;
@@ -1313,6 +1353,7 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, pre
     }
     const here = hereStrings(part); // Each can be a command, so it is read on its own below.
     const all = wordsOf(part);
+    if (all.some((word) => word.cut)) preceded = true; // zsh runs what is in the brackets of a glob before the command that it is a word of.
     // The words after a test are judged as well as the whole, and not in its place, so that a `[[` that is none, as in `echo [[`, hides nothing.
     const isAfterTest = testing || (all.length > 0 && unbraced(all[0]!).raw === "[[");
     for (const word of all) testing = word.raw !== "]]" && (testing || unbraced(word).raw === "[[");
@@ -1330,7 +1371,8 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, pre
         if (first > 0) return `${PLAIN_GIT}.`;
         const why = gitReadsIn(words.slice(1), place, cwd, moved, preceded, stdin);
         if (why !== null) return why;
-      } else if (name === "-" || RUNS_ANOTHER.has(name) || COMES_BEFORE.has(raw) || isOtherShell(unbraced(words[first]!))) {
+      }
+      if (name === "-" || RUNS_ANOTHER.has(name) || COMES_BEFORE.has(raw) || isOtherShell(unbraced(words[first]!)) || endsGroup(part)) {
         const from = raw === "for" || raw === "foreach" ? bodyAt(words, first) : first; // The words before that are only what the loop goes through.
         const pieces = RUNS_ANOTHER.has(name) && program !== undefined; // With no program there, the text after a `<<<` is run by none, as in `done <<< '…'`.
         const isRun = here.length > 0 && runsStdin(words);
@@ -1339,6 +1381,7 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, pre
         for (const word of texts) {
           const why = gitReadsOf(word.text, place, cwd, moved, preceded, isRun && part.some(isFromFile), !isRun); // zsh gives a program both, the text and the file.
           if (why !== null) return why;
+          if (isRun) preceded = true; // zsh gives a shell each of several such texts, one after another.
         }
         const behind = readsBehind(words.slice(from), here, pieces, place, cwd, moved, preceded, stdin);
         if (behind.why !== null) return behind.why;
