@@ -70,7 +70,7 @@ export function readingOf(said: string): Reading | null {
     if (parts.has("darwin")) {
       const sysctl = parts.get("sysctl")![0]!;
       const size = Number(/^hw\.memsize: (\d+)$/m.exec(sysctl)?.[1]);
-      const { total, used, pressure } = memoryOf(size, parts.get("vm_stat")![0]!, sysctl, "0");
+      const { total, used, pressure } = memoryOf(size, parts.get("vm_stat")![0]!, sysctl);
       reading = { cpu: cpuOfIostat(parts.get("iostat")![0]!), memory: clamp((100 * used) / total), pressure };
     } else if (parts.has("linux")) {
       const [first, second] = parts.get("stat")!;

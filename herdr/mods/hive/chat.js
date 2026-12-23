@@ -81,7 +81,6 @@ export async function startChat(labelFolder, folder, first) {
   if (code !== 0) throw new Error(stderr.trim() || `hc ended with ${code}`);
   const chat = JSON.parse(stdout);
   pick(labelFolder, chat);
-  return chat;
 }
 
 /** Starts chats, for the + in the head and the button on the page. */

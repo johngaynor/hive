@@ -363,6 +363,29 @@ for (const [what, rule] of IDLE) {
   });
 }
 
+/** Each row is what the test-analysis routine is told of how a machine compares with the others, and the rule that says so. */
+const MACHINES: [what: string, rule: RegExp][] = [
+  ["not to hold the medians of all of a machine's runs against another machine's", /\bDon't hold these medians of two machines against each other\b/],
+  ["to compare a run only with full runs that passed on other machines, on the same UTC day and with about as many tests", /\*\*peers\*\*: the full runs that passed on other machines, that ended on the same UTC day, which is the date in `time`, and whose `tests` is within 10% of its own, with exactly 10% still counted\./],
+  ["to leave out a run with no tests or too few peers", /\bLeave a run with no `tests`, or with fewer than 3 peers, out of the comparison\./],
+  ["to compare each machine with 10 or more compared runs, by the median of its seconds over its peers'", /\bFor each machine with 10 or more compared runs, give how many it has, and its \*\*median ratio\*\*: the median, over those runs, of the run's `seconds` over the median `seconds` of its peers\b/],
+  ["to take the ratio of each run before their median", /\bTake that ratio for each run first, and then the median of the ratios\./],
+  ["how to take the median seconds of a machine's peers", /\bGive also the median of the `seconds` of those runs, and beside it its peers': the median, over the same runs, of the median `seconds` of each run's peers\./],
+  ["to call a machine a finding at a median ratio of 1.25 or more", /\bIt is a finding for each machine whose median ratio is 1\.25 or more\./],
+  ["to take the median of what each run took over its peers as the cost", /\bIts cost is the median, over the same runs, of the run's `seconds` less the median `seconds` of its peers\. Take that difference for each run first, and then the median of the differences\./],
+  ["to name each machine with too few compared runs, also with none, and that it is no finding", /\bName each machine with fewer than 10 compared runs, with how many it has, also when it has none\. It is no finding\./],
+  ["to say that there is nothing to compare when no machine has enough", /\bWhen no machine has 10, say that there is nothing to compare, and it is no finding\./],
+  ["to say so when the history has full runs that passed, but none with 3 peers", /\bnone that a heading can use, such as [^\n]*\bno such run with 3 peers\b[^\n]*, say so under that heading, and it is no finding\./],
+  ["to give a slow machine's compared runs, its median ratio and its seconds beside its peers' in the card", /\bFor a slow machine, how many of its runs were compared, the median ratio of their seconds to their peers', and its median seconds over those runs beside its peers'\./],
+];
+for (const [what, rule] of MACHINES) {
+  test(`the test-analysis routine is told ${what}`, () => {
+    const { prompt } = readFactory(path.join(import.meta.dirname, "../../routines/test-analysis")).steps.analyse!;
+    assert.match(prompt, rule);
+    assert.doesNotMatch(prompt, /fastest machine/i);
+  });
+}
+
 /** Each row ends the spec of a routine in a way that hive can't take, and has the problem that it gives. */
 const NO_ROUTINE: [what: string, end: string, problem: string][] = [
   ["x-test-runs", `x-test-runs: 2\n${blueprint("to: end")}`, "factory.yaml: x-test-runs is gone, and the prompt of its step says how many runs of the tests to make"],

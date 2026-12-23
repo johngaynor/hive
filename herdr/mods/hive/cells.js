@@ -60,7 +60,7 @@ export function keepReadings(before, macs) {
  * reading now, which is null when it couldn't be read. `agents` is how many
  * cards work on this computer, and `problem` why it couldn't be read.
  *
- * @typedef {{ name: string, unreachable: boolean, light: string, cpu: string, cpuLevel: string, bars: { percent: number, level: string }[], memory: string, memoryShare: number, memoryLevel: string, tip: string }} Cell
+ * @typedef {{ name: string, light: string, cpu: string, cpuLevel: string, bars: { percent: number, level: string }[], memory: string, memoryShare: number, memoryLevel: string, tip: string }} Cell
  * @param {any[]} rows
  * @param {Record<string, any>} gauges
  * @param {number} [agents]
@@ -84,7 +84,6 @@ function cellOf(row, gauge, agents, problem, now) {
   const percent = (value) => (value === null ? "–" : `${Math.round(value)}%`);
   return {
     name: short(row.name),
-    unreachable,
     light: unreachable ? "unreachable" : lit ? "busy" : "idle",
     cpu: percent(reading === null ? null : reading.cpu),
     cpuLevel: reading === null ? "off" : levelOf(reading.cpu),
