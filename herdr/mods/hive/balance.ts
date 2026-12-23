@@ -1,4 +1,4 @@
-// Prints the charts of the machines that were up lately, and the runs beyond them, as
+// Prints the charts of the machines that were up lately, and the runs that waited, as
 // JSON, for the Test balance tile of the layout hive-v3 to draw: one for each of the
 // views that balance-chart.js has, by its name, which is null when no line is kept of
 // that view's time. It prints null alone when none is kept of the 8 hours, which hold
