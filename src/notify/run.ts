@@ -46,7 +46,7 @@ const CODE_LENGTH = 8;
 const AGAIN = 5000;
 
 /** What is told of a notifier while it runs. */
-export interface Told {
+interface Told {
   /** It reads the updates of the bot called `bot`. */
   listening?: (bot: string) => void;
   /** What it did, or what went wrong, which it tries again. */

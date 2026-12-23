@@ -58,7 +58,7 @@ export interface Need {
 }
 
 /** When a watch last looked, and what it found. */
-export interface Look {
+interface Look {
   at: Date;
   needs: Need[];
 }

@@ -16,7 +16,7 @@ export const until = (what: string, isSo: () => boolean) => untilIn(what, isSo, 
 /** A test that fails when it isn't done in time, as in dispatcher.test.ts. */
 export const test = (name: string, work: (t: TestContext) => Promise<void>) => anyTest(name, { timeout: 2 * LIMIT }, work);
 
-export interface Busy {
+interface Busy {
   /** Runs here. */
   a: Named;
   /** Runs on mini. */

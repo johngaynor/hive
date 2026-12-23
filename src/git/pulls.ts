@@ -188,7 +188,7 @@ export async function updateBranch({ folder }: Worktree, { url, base }: Pull): P
 }
 
 /** A merged pull request, with what its description says. */
-export interface Merged {
+interface Merged {
   number: number;
   title: string;
   /** In UTC, such as 2026-12-13T10:00:00Z. */
