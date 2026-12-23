@@ -67,7 +67,7 @@ export async function lineNow(): Promise<Line> {
 }
 
 /** The price of each machine in hive's file, by its name, or null for one with none. While the file can't be read, none has one, so that the machines still show. */
-function pricesNow(): (worker: string) => number | null {
+export function pricesNow(): (worker: string) => number | null {
   try {
     return pricesIn(pricesText());
   } catch (error) {
