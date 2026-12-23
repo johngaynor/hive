@@ -33,6 +33,8 @@ const TEXT = 14;
 const UP = 500 / 9;
 /** How faint the idle machines are: the design system's opacity of a second series. */
 const IDLE = 0.5;
+/** How far a day's name is to the right of the line where that day starts, as in the design. */
+const DAY_GAP = 4;
 /** A day that starts after this much of the chart's width, in percent, has its name end at the right edge, or that would be cut off. */
 const LATE = 95;
 
@@ -133,6 +135,6 @@ function plot(t, id, { bars, up, down, days }) {
         .child(layer("places").flex().children(bars.map((bar, i) => place(t, `${id}-bar-${i}`, bar)))))
       .child(div().id(`${id}-days`).relative().flex_none().w_full().h(TEXT).text_color(t.muted).children(days.map(({ name, at }) => {
         const box = h_flex().absolute().top(0).h(TEXT).items_center();
-        return (at > LATE ? box.right(0) : box.left(`${at}%`)).child(name);
+        return (at > LATE ? box.right(0) : box.left(`${at}%`).pl(DAY_GAP)).child(name);
       }))));
 }

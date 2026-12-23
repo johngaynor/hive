@@ -151,7 +151,7 @@ test("the Scaling trends tile has 5 parts of 9 above its middle line, a mark and
   assert.deepEqual(ids.get("scaling-marks").kids.map((mark: any) => ninths(mark.atTop)), [0, 2.5, 5, 7, 9]);
   assert.deepEqual(ids.get("scaling-lines").kids.map((line: any) => [ninths(line.atTop), line.fill]), [[0, "border"], [2.5, "border"], [5, "input"], [7, "border"], [9, "border"]]);
   assert.deepEqual(ids.get("scaling-day-lines").kids.map((line: any) => its(line, "atLeft", "fill")), [["0%", "border"], ["50%", "border"], ["99%", "border"]]);
-  assert.deepEqual(ids.get("scaling-days").kids.map((day: any) => its(day, "atLeft", "atRight")), [["0%", null], ["50%", null], [null, 0]], "the last would be cut off at its line");
+  assert.deepEqual(ids.get("scaling-days").kids.map((day: any) => its(day, "atLeft", "padLeft", "atRight")), [["0%", 4, null], ["50%", 4, null], [null, null, 0]], "each is 4 right of its line, as in the design, but for the last, which would be cut off there");
 });
 
 test("the Scaling trends tile reads once a minute only while Compute shows, and at once when that comes on, also after Vibe", async () => {
