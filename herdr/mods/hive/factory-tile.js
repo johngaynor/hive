@@ -1,0 +1,67 @@
+// The tile Factory of the layout hive-v3, across the bottom of its view Settings: its
+// title, and under that a factory of the hive space that you are in as a flowchart,
+// which factory-chart.js draws, with no cards on its steps. It is the factory whose
+// row was last clicked in the tile Space, or else the one that the space uses. The
+// chart scrolls both ways by itself.
+//
+// It reads nothing. The tile Space, which space.js fills, reads the space, and
+// space-read.js has what it last read and which factory was clicked. So where that
+// tile says that it looks, that there is no space or why a read failed, this one
+// does too, and after a read that failed, it keeps the chart under the reason.
+import { div } from "gpui-kit";
+import { v_flex } from "gpui-base";
+import { DEFAULT, GATED, LOOPS, chartParts } from "./factory-chart.js";
+import { LOOKING, NO_SPACE, clicked, factoryDrawn, knownHere, spaceRead, unreadLine, where } from "./space-read.js";
+import { frame } from "./tile.js";
+
+const ID = "factory";
+
+export class FactoryTile {
+  draw(t) {
+    return tile(t, ID, knownHere(spaceRead(), where()), clicked());
+  }
+}
+
+/** The tile, for what is `known` of the space, as knownHere gives it, and the factory that was clicked, as `at`, or null. The title is as those of the tiles above it. */
+function tile(t, id, known, at) {
+  return frame(t).gap(8)
+    .child(div().flex_none().h(20).text_size(13).font_semibold().text_color(t.foreground).child("Factory"))
+    .child(body(t, id, known, at));
+}
+
+/** All that is under the title. A flowchart scrolls in a box of its own, under its head line, and anything else scrolls as a whole. */
+function body(t, id, known, at) {
+  const { space, problem } = known;
+  const factory = factoryDrawn(known, at);
+  const charted = factory !== null && factory.problems === undefined;
+  return v_flex().id(id).w_full().flex_1().min_h(0).gap(8)
+    .when(!charted, (el) => el.overflow_y_scrollbar())
+    .when(problem !== undefined, (el) => el.child(div().id(`${id}-unread`).flex_none().text_color(t.ansi1).child(unreadLine(problem))))
+    .children(space === undefined ? (problem === undefined ? [div().child(LOOKING)] : [])
+      : space === null ? [div().child(NO_SPACE)]
+      : chartParts(t, `${id}-chart`, factory, (box) => box.flex_1().min_h(0).overflow_scroll()));
+}
+
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
+const HIVES = "/Users/you/.hive/hive/factories";
+const factory = (name, more = {}) => ({ name, whose: "hive", folder: `${HIVES}/${name}`, called: `hive's factory ${name}`, used: false, graph: DEFAULT, ...more });
+const BROKEN = factory("broken", { graph: undefined, problems: ["factory.yaml: name: isn't a string", "steps.build: names the agent nosuch, which isn't there"] });
+const having = (...factories) => ({ of: "s1", space: { name: "api", factories } });
+const UNREAD = "hive can't read your spaces: EACCES: permission denied, scandir '/Users/you/.hive/spaces'";
+// Each is what is known of the space, and the folder of the factory clicked, if one was.
+const SAMPLES = [
+  [{}],
+  [having(factory("default", { used: true }))],
+  [having(factory("default", { used: true }), factory("gated", { graph: GATED })), `${HIVES}/gated`],
+  [having(factory("loops", { used: true, graph: LOOPS }))],
+  [having({ ...BROKEN, used: true })],
+  [having(factory("default"))],
+  [{ of: "s1", space: null }],
+  [{ problem: UNREAD }],
+  [{ ...having(factory("default", { used: true })), problem: UNREAD }],
+];
+
+export function samples(t) {
+  return SAMPLES.map(([known, folder], i) =>
+    div().id(`factory-tile-sample-${i}`).w(1200).h(320).flex_none().child(tile(t, `factory-tile-sample-${i}-view`, known, folder === undefined ? null : { of: "s1", space: "api", folder })));
+}

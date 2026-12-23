@@ -17,7 +17,7 @@
 // which tests.js draws, the Services section, which services.js draws, the
 // Usage section, which limits.js draws, the Dashboard, which dashboard.js draws, the All spaces
 // view, which all-spaces.js draws, the Routines tab, which
-// routineview.js draws, the pixel hive, which
+// routineview.js draws, the Hive view, which
 // pixel.js draws, the Factories tab, which
 // factories.js draws, and the row of tabs and icons that switches between those five and your terminals, which views.js draws.
 // The Dashboard has a word there, the All spaces view has nothing there, and the others an icon.
@@ -46,13 +46,14 @@
 // services-tile.js draws. Those, Chat and the issues are its view Overview. The
 // switch in its head row, which views.js draws as the rest of that row, shows the
 // view Cards in their place, with the parts `pipeline`, `card-timeline` and `flow`,
-// which pipeline-tile.js, card-timeline-tile.js and flow-tile.js draw, the last of
-// which also reads for its own while Cards shows,
+// which pipeline-tile.js, card-timeline-tile.js and flow-tile.js draw, the first
+// and the last of which also read for their own while Cards shows,
 // or the view Compute, with the parts `fleet`, `autoscaler` and
 // `scaling-trends`, which fleet-tile.js, autoscaler-tile.js and scaling-tile.js draw,
 // each of which also reads for its own while Compute shows,
 // or the view Settings, with the part `settings-space`, which settings-space-tile.js draws with what space.js has of the space you are in,
-// and `settings`, the tiles Linear, Bottom bar, Claude and Notifications, which settings.js draws.
+// `settings`, the tiles Linear, Bottom bar, Claude and Notifications, which settings.js draws,
+// and under them `settings-factory`, the tile Factory, which factory-tile.js draws from what the tile Space read.
 // The part `space-menu` is in no layout: Herdr shows it as a dialog too, the menu of
 // the space selector of the head row, which space-menu.js draws.
 import { View, div, image } from "gpui-kit";
@@ -69,6 +70,7 @@ import { CardTimelineTile } from "./card-timeline-tile.js";
 import { ChatHead, NoChat } from "./chat.js";
 import { Dashboard } from "./dashboard.js";
 import { FactoriesView } from "./factories.js";
+import { FactoryTile } from "./factory-tile.js";
 import { FleetTile } from "./fleet-tile.js";
 import { FlowTile } from "./flow-tile.js";
 import { RENTED_MS, RentedReads, tellRentedTotals } from "./head-rented.js";
@@ -114,11 +116,12 @@ const SECTIONS = {
   dashboard: (cx) => new Dashboard(cx),
   "all-spaces": (cx) => new AllSpacesView(cx),
   routines: () => new RoutinesView(),
-  pixel: () => new PixelHive(),
+  pixel: (cx) => new PixelHive(cx),
   factories: (cx) => new FactoriesView(cx),
   views: () => new ViewsHead(),
   settings: (cx) => new Settings(cx),
   "settings-space": (cx) => new SettingsSpaceTile(cx),
+  "settings-factory": () => new FactoryTile(),
   bar: (cx) => new BarSection(cx),
   needs: (cx) => new NeedsSection(cx),
   ask: (cx) => new AskDialog(cx),
@@ -128,7 +131,7 @@ const SECTIONS = {
   balance: (cx) => new BalanceTile(cx),
   mac: (cx) => new MacTile(cx),
   "services-tile": () => new ServicesTile(),
-  pipeline: () => new PipelineTile(),
+  pipeline: (cx) => new PipelineTile(cx),
   "card-timeline": () => new CardTimelineTile(),
   flow: (cx) => new FlowTile(cx),
   fleet: (cx) => new FleetTile(cx),
@@ -268,9 +271,9 @@ export default class Hive extends View {
   }
 }
 
-/** A click shows the pixel hive, or puts it away. */
+/** A click shows the Hive view, or puts it away. */
 function word(width) {
-  return div().id("word").flex_none().mt(TOP).cursor_pointer().tooltip("Watch the bees at work on your tests").on_click(togglePixel)
+  return div().id("word").flex_none().mt(TOP).cursor_pointer().tooltip("Watch the bees at work on your cards").on_click(togglePixel)
     .child(image("mods/hive/hive.svg").w(width).h(width * WORD.height / WORD.width));
 }
 

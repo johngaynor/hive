@@ -4,6 +4,7 @@ import { giveBack, rentMachines, rentedText } from "../runner/instances.ts";
 import { levelText, rentedByHand, setLevel } from "../runner/level.ts";
 import { profileText, removeProfile, setProfile } from "../runner/profile.ts";
 import { usageText } from "../runner/rent-usage.ts";
+import { askForSpike } from "../runner/spike.ts";
 import { say } from "./out.ts";
 
 /** hive rent: lists the machines that are rented now. */
@@ -32,6 +33,11 @@ export async function rentDown(which: string): Promise<void> {
 /** hive rent level: sets the level at which the dispatcher rents by itself, for that `time` when there is one, or with no `level` says which it is, until when, and how many machines are rented. */
 export async function rentLevel(level?: string, time?: string): Promise<void> {
   say(level === undefined ? await levelText() : await setLevel(level, time));
+}
+
+/** hive rent spike: asks the dispatcher to rent machines once, until as many are rented as max holds, and leaves the level as it is. */
+export async function rentSpike(): Promise<void> {
+  say(await askForSpike());
 }
 
 /** hive rent profile: has hive ask AWS with the profile called `name` from now on, once AWS has answered with it, or with this computer's own sign-in for --none. With no `name` it says with which of them hive asks. */

@@ -433,7 +433,7 @@ const LET_THROUGH: [what: string, records: string, change: (factory: string) => 
   ["has a worker that isn't selected and requires a repo that the import doesn't have", "23",(factory) => writeWorker(factory, "other", "requiredRepos: [{ owner: acme, name: web }]", "Theirs."), "workers/other: its requiredRepos has acme/web, which the factory's repositories doesn't have"],
   ["has a worker that isn't selected and whose worker.md has no ---", "25", (factory) => { writeWorker(factory, "other", "", ""); writeFileSync(path.join(factory, "workers/other/worker.md"), "Theirs.\n"); }, "workers/other/worker.md: it must start with a line of --- and have a second one that ends its settings"],
   ["has a key under x-hive in workerDefaults", "26", harnessEnd('model: "" }\n  x-hive: { may: read }'), "factory.yaml workerDefaults: its x-hive has may, which hive doesn't know there"],
-  ["overrides a worker in place", "27", overriding("workers/@more/reviewer"), ...noOverride("reviewer", "more")],
+  ["overrides a worker in place", "28", overriding("workers/@more/reviewer"), ...noOverride("reviewer", "more")],
 ];
 
 for (const [what, records, change, problem] of LET_THROUGH) {
