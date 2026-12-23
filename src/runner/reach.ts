@@ -38,10 +38,11 @@ export const PORT = 4483;
  * token, so those two take either. Nor has a dispatcher such a number
  * for hive test. So one that can run only some areas of the tests says so in each
  * answer about a run, in the header AREAS, one that can run a shard of them in
- * the header SHARDS, and one that can keep a run for one machine in the header
- * PINNED, and hive test goes by those.
+ * the header SHARDS, one that can keep a run for one machine in the header
+ * PINNED, and one that can have the tests of a run leave some areas out in the
+ * header WITHOUT, and hive test goes by those.
  */
-export const PROTOCOL = 7; // 7 is the first whose worker says in `tools` what it runs the tests with.
+export const PROTOCOL = 8; // 8 is the first whose worker takes in WITHOUT the areas that the tests are to leave out.
 
 /** The header that is `yes` in the dispatcher's answer to a worker whose PROTOCOL is another, and in no other answer. */
 export const OTHER_HIVE = "x-other-hive";
@@ -62,6 +63,9 @@ export const SHARDS = "x-shards";
 
 /** The header that is `yes` in what a dispatcher that knows runs that are pinned to one machine answers to hive test. */
 export const PINNED = "x-pinned";
+
+/** The header that is `yes` in what a dispatcher that knows TEST_WITHOUT answers to hive test, and that has the areas that the tests of a run are to leave out when it goes to a worker, as AREAS has those that it is of. */
+export const WITHOUT = "x-without";
 
 /** The header that has the shard of a run that goes to a worker, such as 2/4, or nothing for all the tests. */
 export const SHARD = "x-shard";

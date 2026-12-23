@@ -47,7 +47,7 @@ import { noteDispatched } from "../card/log.ts";
 import { plain } from "../plain.ts";
 import { openQueue } from "./queue.ts";
 import type { End, Queue } from "./queue.ts";
-import { AREAS, DISPATCHING, HOST, IS_SHARD, LIMIT, LONGEST_LINE, MOST_WAITING, OTHER_HIVE, OWN, PINNED, PORT, PROTOCOL, SHARD, SHARDS, addressFile, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, ownAddress, ownName, shownName, textsFrom, tokenHere, workerKey, workerLine } from "./reach.ts";
+import { AREA, AREAS, DISPATCHING, HOST, IS_SHARD, LIMIT, LONGEST_LINE, MOST_WAITING, OTHER_HIVE, OWN, PINNED, PORT, PROTOCOL, SHARD, SHARDS, WITHOUT, addressFile, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, ownAddress, ownName, shownName, textsFrom, tokenHere, workerKey, workerLine } from "./reach.ts";
 import type { Line, Purged, State, WorkerState } from "./reach.ts";
 import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";
@@ -137,6 +137,8 @@ interface Run {
   areas: string[];
   /** The shard of all the tests that it is, such as 2/4, or "" when it is no shard. */
   shard: string;
+  /** The areas that its tests are to leave out, since each is pinned to a machine and is a run of its own, or none. */
+  without: string[];
   /** The only machine that it is to go to, as the repo's hive.yaml names it, or "" when it may go to any. */
   pinned: string;
   kept: Kept;
@@ -574,7 +576,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     noteShown(shown, worker, workers.get(worker)!.tools, says);
   };
 
-  const newRun = (agent: string, checkout: string, areas: string[], shard: string, pinned: string, kept: Kept, backFrom: string | null = null): Run => ({ agent, checkout, areas, shard, pinned, kept, to: null, sent: 0, alone: Date.now(), news: new EventEmitter(), notBy: new Map(), backFrom, place: null });
+  const newRun = (agent: string, checkout: string, areas: string[], shard: string, without: string[], pinned: string, kept: Kept, backFrom: string | null = null): Run => ({ agent, checkout, areas, shard, without, pinned, kept, to: null, sent: 0, alone: Date.now(), news: new EventEmitter(), notBy: new Map(), backFrom, place: null });
 
   /** Ends the run. Its hive test is told the last line, when there is one, and is gone otherwise. */
   const end = (id: number, how: End, last?: Line) => {
@@ -666,7 +668,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       if (id === null) continue;
       queue.renew(id, Date.now() + lease);
       const run = runs.get(id)!;
-      const { checkout, areas, shard, kept } = run;
+      const { checkout, areas, shard, without, kept } = run;
       run.place = null;
       let files: Buffer;
       try {
@@ -682,7 +684,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       to.on("close", () => {
         if (!to.writableFinished && takes.has(number)) broke(worker);
       });
-      to.writeHead(200, { "x-take": number, "x-lease": lease, "x-checkout": encodeURIComponent(checkout), [AREAS]: encodeURIComponent(areas.join(" ")), [SHARD]: shard }).end(files);
+      to.writeHead(200, { "x-take": number, "x-lease": lease, "x-checkout": encodeURIComponent(checkout), [AREAS]: encodeURIComponent(areas.join(" ")), [SHARD]: shard, [WITHOUT]: encodeURIComponent(without.join(" ")) }).end(files);
       recordRun(run, `Started on ${shownName(worker)}${shard === "" ? "" : ` (shard ${shard.replace("/", " of ")})`}`);
       tell(id, { running: true, ...(worker === OWN ? {} : { on: worker }) });
     }
@@ -885,14 +887,14 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
 
   // What an earlier dispatcher left.
   const isOther = queue.protocol() !== PROTOCOL;
-  for (const { id, agent, checkout, areas, shard, pinned, backFrom, by } of queue.left()) {
+  for (const { id, agent, checkout, areas, shard, without, pinned, backFrom, by } of queue.left()) {
     const { kept, why = howEnded("cancelled") } = keptOrDropped(id, checkout);
     if (kept === null || checkout === null) {
       queue.end(id, "cancelled");
       if (checkout !== null) record(nameOf(checkout), why);
       continue;
     }
-    const run = newRun(agent, checkout, areas, shard, pinned, kept, backFrom);
+    const run = newRun(agent, checkout, areas, shard, without, pinned, kept, backFrom);
     runs.set(id, run);
     const last = kept.ended();
     if (last !== null) { // It was killed before it could note that in the queue.
@@ -920,7 +922,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     if (runs.has(id) || over.has(id)) continue;
     const { kept } = keptOrDropped(id, null);
     if (kept === null || kept.ended() === null) forget(id);
-    else over.set(id, newRun("", "", [], "", "", kept));
+    else over.set(id, newRun("", "", [], "", [], "", kept));
   }
   /** Until then, a worker that could do the runs may only not be back. */
   const patientUntil = runs.size > 0 ? Date.now() + lease : 0;
@@ -1009,11 +1011,12 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   return {
     handIn: async (request, to, query) => {
       const [agent, checkout, shard = "", pinned = ""] = [query.get("queue"), query.get("checkout"), query.get("shard") ?? undefined, query.get("pinned") ?? undefined];
-      if (agent === null || checkout === null || (shard !== "" && !IS_SHARD.test(shard)) || (pinned !== "" && pinned !== OWN && !isName(pinned))) return refuse(to, 400);
+      const without = areasIn(query.get("without"));
+      if (agent === null || checkout === null || (shard !== "" && !IS_SHARD.test(shard)) || !without.every((area) => AREA.test(area)) || (pinned !== "" && pinned !== OWN && !isName(pinned))) return refuse(to, 400);
       const files = Buffer.concat((await request.toArray()) as Buffer[]);
       if (to.destroyed || closed) return void to.destroy();
       const areas = areasIn(query.get("areas"));
-      const id = queue.add(agent, checkout, areas, shard, query.get("first") === "yes", pinned); // A hive test of an older hive marks none.
+      const id = queue.add(agent, checkout, areas, shard, query.get("first") === "yes", pinned, without); // A hive test of an older hive marks none.
       let kept: Kept;
       try {
         kept = keep(id, files);
@@ -1023,9 +1026,9 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
         record(nameOf(checkout), howEnded("failed", undefined, { failed }));
         return refuse(to, 507, failed);
       }
-      const run = newRun(agent, checkout, areas, shard, pinned, kept);
+      const run = newRun(agent, checkout, areas, shard, without, pinned, kept);
       runs.set(id, run);
-      to.writeHead(200, { "x-run": id, [AREAS]: "yes", [SHARDS]: "yes", [PINNED]: "yes" });
+      to.writeHead(200, { "x-run": id, [AREAS]: "yes", [SHARDS]: "yes", [PINNED]: "yes", [WITHOUT]: "yes" });
       startFollowing(id, run, to, 0);
       settle();
       if (runs.has(id) && isWaiting(id)) tell(id, { waiting: true });
@@ -1036,7 +1039,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       if (run === undefined) return refuse(to, 404);
       const from = Number(query.get("from"));
       if (!Number.isInteger(from) || from < 0 || from > run.kept.size()) return refuse(to, 400);
-      to.writeHead(200, { [AREAS]: "yes", [SHARDS]: "yes", [PINNED]: "yes" }).flushHeaders(); // Nothing more may come of it for long.
+      to.writeHead(200, { [AREAS]: "yes", [SHARDS]: "yes", [PINNED]: "yes", [WITHOUT]: "yes" }).flushHeaders(); // Nothing more may come of it for long.
       startFollowing(id, run, to, from);
       missing.delete(id);
       settle();

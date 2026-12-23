@@ -83,29 +83,29 @@ test("a table from before a run outlasted its dispatcher can be opened, and then
   const added = queue.add("B", "/b", ["tests", "step"], "", true);
   assert.deepEqual(queue.order(), [added, 2], "the run that waited is not first");
   assert.equal(queue.next("mini", [], "a process", "a take"), added);
-  const shard = queue.add("C", "/c", [], "2/4");
+  const shard = queue.add("C", "/c", [], "2/4", false, "", ["herdr/mod-check", "watch"]);
   assert.deepEqual(queue.left(), [
-    { id: 1, agent: "A", checkout: null, areas: [], shard: "", pinned: "", backFrom: null, by: { worker: "this Mac", process: "", take: "", tools: "" } },
-    { id: 2, agent: "D", checkout: null, areas: [], shard: "", pinned: "", backFrom: null, by: null },
-    { id: added, agent: "B", checkout: "/b", areas: ["tests", "step"], shard: "", pinned: "", backFrom: null, by: { worker: "mini", process: "a process", take: "a take", tools: "" } },
-    { id: shard, agent: "C", checkout: "/c", areas: [], shard: "2/4", pinned: "", backFrom: null, by: null },
+    { id: 1, agent: "A", checkout: null, areas: [], shard: "", without: [], pinned: "", backFrom: null, by: { worker: "this Mac", process: "", take: "", tools: "" } },
+    { id: 2, agent: "D", checkout: null, areas: [], shard: "", without: [], pinned: "", backFrom: null, by: null },
+    { id: added, agent: "B", checkout: "/b", areas: ["tests", "step"], shard: "", without: [], pinned: "", backFrom: null, by: { worker: "mini", process: "a process", take: "a take", tools: "" } },
+    { id: shard, agent: "C", checkout: "/c", areas: [], shard: "2/4", without: ["herdr/mod-check", "watch"], pinned: "", backFrom: null, by: null },
   ]);
   assert.equal(queue.next("mini"), 2, "it goes out before C, whose queue came later");
 });
 
-test("the table keeps what the worker of a run runs the tests with while it has it, and the machine that the run is pinned to and the worker that it went back from for good", (t) => {
+test("the table keeps what the worker of a run runs the tests with while it has it, and the machine that the run is pinned to, the areas that it leaves out and the worker that it went back from for good", (t) => {
   const folder = mkdtempSync(path.join(tmpdir(), "hive-queue-"));
   t.after(() => rmSync(folder, { recursive: true }));
   const file = path.join(folder, "runs.db");
   let queue = openQueue(file);
   t.after(() => queue.close());
-  const id = queue.add("A", "", ["tests"], "", false, "this Mac");
+  const id = queue.add("A", "", ["tests"], "", false, "this Mac", ["tests/slow"]);
   /** What another dispatcher finds of the run. */
   const found = () => {
     queue.close();
     queue = openQueue(file);
-    const [{ pinned, backFrom, by }] = queue.left() as [Left];
-    assert.equal(pinned, "this Mac");
+    const [{ pinned, without, backFrom, by }] = queue.left() as [Left];
+    assert.deepEqual([pinned, without], ["this Mac", ["tests/slow"]]);
     return [backFrom, by && [by.worker, by.tools]];
   };
   queue.next("mini", [], "", "", "just 0.1");

@@ -7,6 +7,9 @@
 # With TEST_SHARD, such as 1/12, it runs only that shard of those files, as CI does
 # in each of its jobs. Each file is in one shard. shards.ts deals them out by how
 # long each takes, which test/times.txt lists.
+# With TEST_WITHOUT, such as "herdr/mod-check watch", it leaves out the files of those
+# areas, also of a shard, since hive test runs them on the machine that hive.yaml pins
+# them to. A run that has no file left passes.
 # With TEST_TIMES=1, as in CI, the last that it prints is a line for each file that
 # ran, with how long it took, as test/times.txt has it.
 # Each test has 2 minutes, or TEST_TIMEOUT in milliseconds. One that takes longer

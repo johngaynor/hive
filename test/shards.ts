@@ -1,6 +1,7 @@
 // Deals the test files out to the shards by how long each takes, so that the
 // shards end at about the same time. run.ts and count.ts both take the files of
 // their shard from here, so that the tests that are counted are those that run.
+// The files of the areas in TEST_WITHOUT are taken out first.
 //
 // test/times.txt lists the times, in the folder that the tests run in. Each line
 // has the seconds, a space and the path of a test file, as in
@@ -8,9 +9,15 @@
 
 import { readFileSync } from "node:fs";
 
-/** Those of `files` that are in the shard that TEST_SHARD names, or all of them without it, with the longest first. */
+/** Those of `files` that are in the shard that TEST_SHARD names, or all of them without it, with the longest first. Those that TEST_WITHOUT leaves out are in no shard. */
 export function ownShard(files: string[]): string[] {
-  return dealt(files, readTimes("test/times.txt"), process.env.TEST_SHARD);
+  return dealt(leftIn(files, process.env.TEST_WITHOUT), readTimes("test/times.txt"), process.env.TEST_SHARD);
+}
+
+/** Those of `files` that are in none of the areas in `without`, which has a space between them, as TEST_WITHOUT does. An area is as run.sh has it: the file of that name, and every file in the folder of that name. */
+export function leftIn(files: string[], without: string | undefined): string[] {
+  const areas = (without ?? "").split(" ").filter((area) => area !== "");
+  return files.filter((file) => !areas.some((area) => file === `test/${area}.test.ts` || file.startsWith(`test/${area}/`)));
 }
 
 /**
