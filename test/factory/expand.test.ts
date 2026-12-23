@@ -1279,10 +1279,14 @@ test("hive expand and hive imports print for a routine what they print for a fac
   assert.ok(agent.prompt.startsWith("You find what a repo no longer uses") && agent.prompt.endsWith("\nLeave out the tests."), agent.prompt);
 });
 
-test("hive expand says that a factory extends nothing, and prints the problems of one that can't be used, also when it isn't there", (t) => {
+test("hive expand says that a factory extends nothing, also of one with x-pulls, which no card goes through, and prints the problems of one that it can't read, also when it isn't there", (t) => {
   const { folder, sha } = strictOf(t);
-  const none = hive(folder, "expand", FACTORY);
-  assert.deepEqual([none.status, none.stdout, none.stderr], [0, `${FACTORY} extends nothing, so a card goes through it as it is.\n`, ""]);
+  const notForCards = copyOfFactory(t);
+  withKeys("x-pulls: 3")(notForCards);
+  for (const plain of [FACTORY, notForCards]) {
+    const none = hive(folder, "expand", plain);
+    assert.deepEqual([none.status, none.stdout, none.stderr], [0, `${plain} extends nothing, so hive reads it as it is.\n`, ""]);
+  }
   withImports(folder, { "base.yaml": importing(sha, "default", "foreman, auditor") });
   const wrong = hive(folder, "expand", folder);
   assert.deepEqual([wrong.status, wrong.stdout, wrong.stderr], [1, "", `${folder} can't be used:\n- ${BASE}: it selects the worker auditor, and ${IN} has no workers/auditor/worker.md\n`]);

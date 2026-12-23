@@ -376,7 +376,7 @@ Send back any change that has no test.
 - **Nothing removes these folders.** When you delete one by hand, a card under way through it can't go on: `factory.yaml: there isn't one in <folder>`.
 - **No agent can write there,** or read it, as with what is fetched.
 
-**`hive expand <factory>` prints the factory that a card gets:** its folder, its files and its `factory.yaml`.
+**`hive expand <factory>` prints the plain factory:** its folder, its files and its `factory.yaml`.
 
 ```
 factories/strict expands to /Users/you/.hive/expanded/<hash>, with these files:
@@ -390,7 +390,7 @@ name: Strict
 …
 ```
 
-Of a factory with nothing to expand, it says `<folder> extends nothing, so a card goes through it as it is.` For one that can't be used, it says `<folder> can't be used:`, lists each problem, and exits with 1.
+Of a factory with nothing to expand, it says `<folder> extends nothing, so hive reads it as it is.` For one that can't be used, it says `<folder> can't be used:`, lists each problem, and exits with 1. A key that [only a routine has](#what-hive-refuses-of-020) is no problem here, though no card goes through a factory with one.
 
 For a routine's folder, it prints the same. It can't tell a routine from a factory, so it doesn't check [the rules that only a routine has](routines.md#a-routine-that-extends-an-import), such as that it has one step. `hive do` checks those.
 
