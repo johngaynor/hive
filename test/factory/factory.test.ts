@@ -221,7 +221,8 @@ const MISDECLARED: [what: string, lines: string, problem: string][] = [
 /** Each row breaks a copy of the test factory one way: the file, what to swap for what, and the problem it gives. */
 const BROKEN: [what: string, file: string, from: string, to: string, problem: string][] = [
   ["a key OFS doesn't have", "factory.yaml", "outputs: The plan, on one page.", "output: The plan.", "factory.yaml blueprint.stages.plan: must NOT have additional properties: output"],
-  ["nothing for its secrets", "factory.yaml", "\nblueprint:\n", "\nsecrets: null\nblueprint:\n", "factory.yaml secrets: must be array"],
+  ["the same key twice", "factory.yaml", "name: Default\n", "name: Default\nname: Default\n", "factory.yaml: Map keys must be unique at line 3, column 1:"],
+  ["nothing for its secrets", "factory.yaml", "\nblueprint:\n","\nsecrets: null\nblueprint:\n", "factory.yaml secrets: must be array"],
   ["an agent that isn't there", "factory.yaml", "worker: reviewer", "worker: critic", "factory.yaml review: there is no agent critic in workers/"],
   ["a step that isn't there", "factory.yaml", "stage: pr,", "stage: ship,", "factory.yaml qa: it goes to ship, which isn't a step"],
   ["a first step that isn't there", "factory.yaml", "stage: plan, when: Any other", "stage: end, when: Any other", "factory.yaml start: it goes to end, which isn't a step"],
@@ -1166,6 +1167,24 @@ for (const [what, file, from, to, problem] of BROKEN) {
     assert.throws(() => readFactory(folder), (error) => {
       assert.ok(error instanceof FactoryError);
       assert.deepEqual(error.problems, [problem]);
+      return true;
+    });
+  });
+}
+
+/** Each row is a name that OFS keeps for itself, so that no step can have it. */
+const RESERVED = ["start", "end", "foreman"];
+for (const name of RESERVED) {
+  test(`a factory with a step named ${name} is refused, and not for anything else in that step`, (t) => {
+    const withStep = (called: string) => {
+      const folder = copyOfFactory(t);
+      swap(folder, "factory.yaml", "\n  stages:\n", `\n  stages:\n    ${called}: { worker: foreman, prompt: Look., to: end }\n`);
+      return folder;
+    };
+    assert.ok(Object.hasOwn(readFactory(withStep("spare")).steps, "spare")); // The problems don't name the step.
+    assert.throws(() => readFactory(withStep(name)), (error) => {
+      assert.ok(error instanceof FactoryError);
+      assert.deepEqual(error.problems, ["factory.yaml blueprint.stages: must NOT be valid", "factory.yaml blueprint.stages: property name must be valid"]);
       return true;
     });
   });
