@@ -1,8 +1,8 @@
 // Starts hive: none
 // The Test balance tile of hive-v3: what balance.ts prints of the lines and the rent
-// level that the dispatcher keeps, what the tile draws of that in each of its two
-// views, how its switch picks one, when it reads, and how a click in its Scaler
-// column sets the level.
+// level that the dispatcher keeps, what the tile draws of that in each of its views,
+// how its switch picks one, when it reads, and how a click in its Scaler column sets
+// the level.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -20,6 +20,17 @@ import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fa
 const ROOT = path.join(import.meta.dirname, "../..");
 const layoutOf = (name: string) => JSON.parse(readFileSync(path.join(ROOT, `herdr/layouts/${name}.json`), "utf8"));
 
+/** The tile's views, in the order of its switch: what that calls each, its time in words, and how many bars it has. */
+const VIEWS = {
+  "30m": { word: "30 m", span: "30 minutes", bars: 30 },
+  "2h": { word: "2 h", span: "2 hours", bars: 120 },
+  "8h": { word: "8 h", span: "8 hours", bars: 96 },
+};
+type View = keyof typeof VIEWS;
+const EVERY = Object.keys(VIEWS) as View[];
+/** What `of` gives for each view, by its name. */
+const byView = <T>(of: (view: View) => T) => Object.fromEntries(EVERY.map((view) => [view, of(view)])) as Record<View, T>;
+
 /** What balance.ts prints, in a home folder of the test's own, in which `fill` has put what the dispatcher keeps. */
 async function printed(t: TestContext, fill: (file: string) => void) {
   const home = mkdtempSync(path.join(tmpdir(), "hive-home-"));
@@ -36,9 +47,10 @@ const linesAt = (now: number, figures: number[][]) => figures.map(([ago, own, re
 const textOfLines = (lines: object[]) => lines.map((line) => `${JSON.stringify(line)}\n`).join("");
 
 /** Each row is the lines that are kept, as `linesAt` takes them, and the mean of each view's chart, or null for a view with no chart. */
-const PRINTED: [what: string, figures: number[][], means: { "2h": string | null; "8h": string | null }][] = [
-  ["the charts of both views, each from the lines of its own hours", [[300, 1, 0, 1, 0], [20, 4, 6, 7, 2], [1, 2, 1, 3, 9]], { "2h": "3.5", "8h": "2.3" }],
-  ["the chart of the 8 hours, and null for the 2, when all the lines are older than those", [[300, 1, 0, 1, 0], [180, 4, 3, 7, 2]], { "2h": null, "8h": "1.5" }],
+const PRINTED: [what: string, figures: number[][], means: Record<View, string | null>][] = [
+  ["the charts of all views, each from the lines of its own time", [[300, 1, 0, 1, 0], [60, 1, 3, 1, 0], [20, 4, 6, 7, 2], [1, 2, 1, 3, 9]], { "30m": "3.5", "2h": "3.3", "8h": "2.5" }],
+  ["null for the 30 minutes alone, when all the lines are older than those", [[300, 1, 0, 1, 0], [60, 4, 3, 7, 2]], { "30m": null, "2h": "3.0", "8h": "1.5" }],
+  ["the chart of the 8 hours, and null for the others, when all the lines are older than 2 hours", [[300, 1, 0, 1, 0], [180, 4, 3, 7, 2]], { "30m": null, "2h": null, "8h": "1.5" }],
 ];
 for (const [what, figures, means] of PRINTED) {
   test(`balance.ts prints ${what}, without a damaged line`, async (t) => {
@@ -46,9 +58,9 @@ for (const [what, figures, means] of PRINTED) {
     const lines = linesAt(before, figures);
     const said = await printed(t, (file) => writeFileSync(file, `${textOfLines(lines)}{"time":"20`));
     const level = { level: "off", most: 0, ends: null }; // As for a hive that never had one set.
-    const either = [before, Date.now()].map((now) => ({ "2h": balanceChart(lines, now, "2h"), "8h": balanceChart(lines, now, "8h"), level })); // Another minute may have begun meanwhile.
+    const either = [before, Date.now()].map((now) => ({ ...byView((view) => balanceChart(lines, now, view)), level })); // Another minute may have begun meanwhile.
     assert.ok(either.some((one) => isDeepStrictEqual(one, said)), JSON.stringify(said));
-    assert.deepEqual({ "2h": said["2h"]?.mean ?? null, "8h": said["8h"]?.mean ?? null }, means);
+    assert.deepEqual(byView((view) => said[view]?.mean ?? null), means);
   });
 }
 
@@ -65,10 +77,13 @@ test("balance.ts prints why the file can't be read", async (t) => {
 });
 
 const says = (data: unknown) => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
-type View = "2h" | "8h";
 /** What pointing at each of the last four bars says, which are from these times on. */
 const tipsAt = (...times: [string, string, string, string]) => ["2 running, 0 in the queue · 4 machines up (3 rented) · 2 idle", "5 running, 2 in the queue · 4 machines up (1 rented) · 3 waiting", "4 running, 0 in the queue · 4 machines up (1 rented)", "1 running, 0 in the queue · 4 machines up (1 rented) · 3 idle"].map((tip, i) => `${times[i]} · ${tip}`);
-const TIPS = { "2h": tipsAt("13:47", "13:48", "13:49", "13:50"), "8h": tipsAt("13:45", "13:50", "13:55", "14:00") };
+const TIPS = {
+  "30m": tipsAt("13:47", "13:48", "13:49", "13:50"),
+  "2h": tipsAt("13:47", "13:48", "13:49", "13:50"),
+  "8h": tipsAt("13:45", "13:50", "13:55", "14:00"),
+};
 /** The bars of a chart, with 4 machines up in each of the last four, 1 of them rented, but for 3 in the first of those: 3 are idle now, with the rented one, none was in the bar before, 3 runs waited before that, 2 of the 3 rented ones were idle in the first, and there is no line for the `before` bars. */
 const barsOf = (before: number, tips: string[]) => [
   ...Array.from({ length: before }, () => null),
@@ -80,12 +95,13 @@ const barsOf = (before: number, tips: string[]) => [
 const MARKS = ["+4", "+2", "0", "−2", "−4"];
 /** What balance.ts prints: the chart of each view, whose bars, times, mean and waiting time differ, and the level. */
 const SAID = {
+  "30m": { bars: barsOf(26, TIPS["30m"]), marks: MARKS, times: ["13:21", "13:31", "13:41", "now"], rented: 1, mean: "1.2", waited: 7 },
   "2h": { bars: barsOf(116, TIPS["2h"]), marks: MARKS, times: ["11:51", "12:21", "12:51", "13:21", "now"], rented: 1, mean: "0.9", waited: 12 },
   "8h": { bars: barsOf(92, TIPS["8h"]), marks: MARKS, times: ["06:05", "08:05", "10:05", "12:05", "now"], rented: 1, mean: "0.6", waited: 135 },
   level: { level: "moderate", most: 8, ends: null as number | null },
 };
 /** The switch's texts while that view shows, each with its colour. */
-const switchOf = (view: View): [text: string, color: string][] => [["2 h", view === "2h" ? "background" : "muted"], ["8 h", view === "8h" ? "background" : "muted"]];
+const switchOf = (view: View): [text: string, color: string][] => EVERY.map((each) => [VIEWS[each].word, each === view ? "background" : "muted"]);
 /** The Scaler column's texts while SAID's level holds, each with its colour. */
 const SCALER: [text: string, color: string][] = [["Scaler", "muted"], ["Off", "muted"], ["Low", "muted"], ["Moderate", "background"], ["Aggressive", "muted"], ["up to 8 rented", "dim"]];
 
@@ -123,20 +139,22 @@ async function tile() {
 
 /** The texts of a view's chart with those over it, the switch and the Scaler column. */
 const chartTexts = (view: View, mean: string, waited: string): [text: string, color: string][] => [
-  ["1", "foreground"], [mean, "dim"], [`rented · ${view === "2h" ? "2 h" : "8 h"} avg`, "muted"], [waited, "blocked"], ["runs spent waiting", "muted"],
+  ["1", "foreground"], [mean, "dim"], [`rented · ${VIEWS[view].word} avg`, "muted"], [waited, "blocked"], ["runs spent waiting", "muted"],
   ...switchOf(view), ...[...MARKS, ...SAID[view].times].map((text): [string, string] => [text, "dim"]), ...SCALER,
 ];
 const UNREADABLE = says({ problem: "EACCES: permission denied" });
 /** Each row is how balance.ts ended, the view that shows, and all that the tile says then, the switch with it, with the colour of each. */
-const DRAWN: [what: string, said: object, view: View, texts: [text: string, color: string][]][] = [
+type Drawn = [what: string, said: object, view: View, texts: [text: string, color: string][]];
+const DRAWN: Drawn[] = [
+  ["there is a chart", says(SAID), "30m", chartTexts("30m", "/ 1.2", "7 min")],
   ["there is a chart", says(SAID), "2h", chartTexts("2h", "/ 0.9", "12 min")],
   ["there is a chart", says(SAID), "8h", chartTexts("8h", "/ 0.6", "135 min")],
-  ["no dispatcher ran", says(null), "2h", [["No dispatcher ran in the last 2 hours.", "muted"], ...switchOf("2h")]],
-  ["no dispatcher ran", says(null), "8h", [["No dispatcher ran in the last 8 hours.", "muted"], ...switchOf("8h")]],
-  ["one ran only before the 2 hours", says({ ...SAID, "2h": null }), "2h", [["No dispatcher ran in the last 2 hours.", "muted"], ...switchOf("2h")]],
-  ["one ran only before the 2 hours", says({ ...SAID, "2h": null }), "8h", chartTexts("8h", "/ 0.6", "135 min")],
-  ["the file can't be read", UNREADABLE, "2h", [["Couldn't read the last 2 hours: EACCES: permission denied", "ansi1"], ...switchOf("2h")]],
-  ["the file can't be read", UNREADABLE, "8h", [["Couldn't read the last 8 hours: EACCES: permission denied", "ansi1"], ...switchOf("8h")]],
+  ...EVERY.map((view): Drawn => ["no dispatcher ran", says(null), view, [[`No dispatcher ran in the last ${VIEWS[view].span}.`, "muted"], ...switchOf(view)]]),
+  ["one ran only before the 30 minutes", says({ ...SAID, "30m": null }), "30m", [["No dispatcher ran in the last 30 minutes.", "muted"], ...switchOf("30m")]],
+  ["one ran only before the 30 minutes", says({ ...SAID, "30m": null }), "2h", chartTexts("2h", "/ 0.9", "12 min")],
+  ["one ran only before the 2 hours", says({ ...SAID, "30m": null, "2h": null }), "2h", [["No dispatcher ran in the last 2 hours.", "muted"], ...switchOf("2h")]],
+  ["one ran only before the 2 hours", says({ ...SAID, "30m": null, "2h": null }), "8h", chartTexts("8h", "/ 0.6", "135 min")],
+  ...EVERY.map((view): Drawn => ["the file can't be read", UNREADABLE, view, [[`Couldn't read the last ${VIEWS[view].span}: EACCES: permission denied`, "ansi1"], ...switchOf(view)]]),
   ["balance.ts fails", { code: 1, stdout: "", stderr: "file:///load.ts:1\n\nError: it broke\n    at readLoads" }, "2h", [["Couldn't read the last 2 hours: it broke", "ansi1"], ...switchOf("2h")]],
   ["balance.ts ends without a word", { code: 137, stdout: "", stderr: "" }, "2h", [["Couldn't read the last 2 hours: node ended with 137", "ansi1"], ...switchOf("2h")]],
 ];
@@ -146,7 +164,7 @@ for (const [what, said, view, texts] of DRAWN) {
     show(t, view);
     const all = () => see().texts.map(({ text, color }) => [text, color]);
     assert.deepEqual(all(), [["Looking…", "muted"], ...switchOf(view)]);
-    await answer(says({ ...SAID, "2h": { ...SAID["2h"], rented: 7 }, "8h": { ...SAID["8h"], rented: 7 } }));
+    await answer(says({ ...SAID, ...byView((each) => ({ ...SAID[each], rented: 7 })) }));
     timer.tick(context());
     await answer(said);
     assert.deepEqual(all(), texts);
@@ -184,7 +202,7 @@ test("the Test balance tile shows the last 2 hours when Herdr starts, before any
   assert.deepEqual(texts.map(({ text, color }) => [text, color]), chartTexts("2h", "/ 0.9", "12 min"));
 });
 
-test("a click on the choice of the Test balance tile's switch that isn't marked shows the other view at once, with no read, and one on the marked choice does nothing", async (t) => {
+test("a click on a choice of the Test balance tile's switch that isn't marked shows its view at once, with no read, and one on the marked choice does nothing", async (t) => {
   const { see, answer, side, show, start } = await tile();
   show(t, "2h"); // It starts from there, whatever another test left, and is put back there.
   await answer(says(SAID));
@@ -197,23 +215,21 @@ test("a click on the choice of the Test balance tile's switch that isn't marked 
     for (const choice of frame.kids) assert.deepEqual([its(choice, "corner", "textSize"), takesClick(choice)], [[5, 11], !isMarked(choice)]);
     return { choices: frame.kids.map(textOf), marked: frame.kids.filter(isMarked).map(textOf), words: texts[2]!.text, bars: ids.get("balance-places").kids.length };
   };
-  const TWO = { choices: ["2 h", "8 h"], marked: ["2 h"], words: "rented · 2 h avg", bars: 120 };
-  const EIGHT = { choices: ["2 h", "8 h"], marked: ["8 h"], words: "rented · 8 h avg", bars: 96 };
-  assert.deepEqual(shows(), TWO);
+  const whole = (view: View) => ({ choices: EVERY.map((each) => VIEWS[each].word), marked: [VIEWS[view].word], words: `rented · ${VIEWS[view].word} avg`, bars: VIEWS[view].bars });
+  assert.deepEqual(shows(), whole("2h"));
 
-  const other = side("8h");
-  const click = context();
-  other.click({}, click);
-  assert.equal(click.notified, 1);
-  assert.deepEqual(shows(), EIGHT);
+  for (const view of [...EVERY.filter((each) => each !== "2h"), "2h"] as const) {
+    const other = side(view);
+    const click = context();
+    other.click({}, click);
+    assert.equal(click.notified, 1);
+    assert.deepEqual(shows(), whole(view));
 
-  const again = context();
-  other.click({}, again); // As it was drawn before its view showed.
-  assert.equal(again.notified, 0);
-  assert.deepEqual(shows(), EIGHT);
-
-  side("2h").click({}, context());
-  assert.deepEqual(shows(), TWO);
+    const again = context();
+    other.click({}, again); // As it was drawn before its view showed.
+    assert.equal(again.notified, 0);
+    assert.deepEqual(shows(), whole(view));
+  }
   assert.deepEqual([world.asked.length, start.later.notified], [asked, drawnAgain], "nothing was read");
 });
 
@@ -445,7 +461,7 @@ for (const [what, text, level, marked, caption] of FILES) {
       else if (text !== null) writeFileSync(dispatcherFile("rent-level"), text);
     });
     assert.deepEqual(said.level, level);
-    assert.deepEqual([said["2h"].bars.length, said["8h"].bars.length], [120, 96], "the charts are there");
+    assert.deepEqual(byView((view) => said[view]?.bars.length), byView((view) => VIEWS[view].bars), "the charts are there");
 
     const { see, answer } = await tile();
     await answer(says(said));
@@ -455,26 +471,34 @@ for (const [what, text, level, marked, caption] of FILES) {
   });
 }
 
-test("the Test balance tile has each time where its bar starts, and the design's room between the figures and the chart", async () => {
-  const { see, answer } = await tile();
-  await answer(says(SAID));
-  const { ids } = see();
-  const times = ids.get("balance-times").kids.map((time: any) => its(time, "atLeft", "wide", "centred", "atRight"));
-  assert.deepEqual({ times, room: [...its(ids.get("balance"), "apart"), ...its(ids.get("balance-chart"), "padTop")] }, {
-    // The first is at the left edge, the last ends at the right one, and the others have their middle at 25%, 50% and 75%.
-    times: [[0, null, null, null], ["12.5%", "25%", true, null], ["37.5%", "25%", true, null], ["62.5%", "25%", true, null], [null, null, null, 0]],
-    room: [8, 8],
+/** Where the times of a chart with five of them stand, but for the first and the last: their middles are at 25%, 50% and 75%. */
+const QUARTERS: [left: string, wide: string][] = [["12.5%", "25%"], ["37.5%", "25%"], ["62.5%", "25%"]];
+/** Each row is a view, and where its times between the first and the last stand, and how wide each is, to a hundredth. Those of the 30 minutes have their middles at a third and two thirds. */
+const PLACED: [view: View, between: [left: string, wide: string][]][] = [["30m", [["16.67%", "33.33%"], ["50%", "33.33%"]]], ["2h", QUARTERS], ["8h", QUARTERS]];
+for (const [view, between] of PLACED) {
+  test(`the Test balance tile has each time where its bar starts, and the design's room between the figures and the chart, when ${view} shows`, async (t) => {
+    const { see, answer, show } = await tile();
+    show(t, view);
+    await answer(says(SAID));
+    const { ids } = see();
+    const rounded = (place: unknown) => (typeof place === "string" ? `${Number(Number.parseFloat(place).toFixed(2))}%` : place);
+    const times = ids.get("balance-times").kids.map((time: any) => its(time, "atLeft", "wide", "centred", "atRight").map(rounded));
+    assert.deepEqual({ times, room: [...its(ids.get("balance"), "apart"), ...its(ids.get("balance-chart"), "padTop")] }, {
+      // The first is at the left edge, and the last ends at the right one.
+      times: [[0, null, null, null], ...between.map((place) => [...place, true, null]), [null, null, null, 0]],
+      room: [8, 8],
+    });
   });
-});
+}
 
-for (const [view, before] of [["2h", 116], ["8h", 92]] as const) test(`the Test balance tile's bars go up for the machines that are up, yours and on them the rented ones, each with the idle ones in a lighter colour, and down for runs that wait, and each says its figures under the pointer, when ${view} shows`, async (t) => {
+for (const view of EVERY) test(`the Test balance tile's bars go up for the machines that are up, yours and on them the rented ones, each with the idle ones in a lighter colour, and down for runs that wait, and each says its figures under the pointer, when ${view} shows`, async (t) => {
   const { see, answer, show } = await tile();
   show(t, view);
   await answer(says(SAID));
   const { ids } = see();
   /** Which way each bar with something in it goes, and its parts from the middle on: how high each is, its colour, and what it leaves free below and above that, so that the line at zero shows and the parts don't touch. */
   const parts = (id: string) => ids.get(id).kids.map((bar: any) => (bar.kids.length === 0 ? null : [bar.stacked, ...bar.kids.map((part: any) => [part.high, part.kids[0]?.fill, ...its(part, "padBottom", "padTop")])]));
-  const none = Array.from({ length: before }, () => null);
+  const none = Array.from({ length: VIEWS[view].bars - 4 }, () => null);
   const someRentedIdle = ["up", ["25%", "#5a5342", 1, null], ["25%", "accent", 1, null], ["50%", "#ffd787", 1, null]];
   const allBusy = ["up", ["75%", "#5a5342", 1, null], ["25%", "accent", 1, null]];
   assert.deepEqual(parts("balance-up"), [...none, someRentedIdle, allBusy, allBusy, ["up", ["25%", "#5a5342", 1, null], ["50%", "dim", 1, null], ["25%", "#ffd787", 1, null]]], "from the middle up");
