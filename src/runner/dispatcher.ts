@@ -1185,8 +1185,8 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       dropNamesakes();
       lookPrices(); // So that it has a price or a level that was just set.
       const waiting = queue.order().flatMap((id) => runs.get(id) ?? []);
-      const pinned = waiting.filter((run) => run.pinned !== "").length;
-      const state: State = { workers: [...workers].map(([name, standing]) => stateOf(name, standing)), waiting: waiting.map(({ checkout }) => checkout), ...(pinned === 0 ? {} : { pinned }), rentedCost: times.cost(Date.now()), renting: scaler.state(), level: levelAt(levels, Date.now()) };
+      const pinnedTo = waiting.flatMap(({ pinned }) => (pinned === "" ? [] : [pinned]));
+      const state: State = { workers: [...workers].map(([name, standing]) => stateOf(name, standing)), waiting: waiting.map(({ checkout }) => checkout), ...(pinnedTo.length === 0 ? {} : { pinned: pinnedTo.length, pinnedTo }), rentedCost: times.cost(Date.now()), renting: scaler.state(), level: levelAt(levels, Date.now()) };
       to.writeHead(200, { "content-type": "application/json", connection: "close" }).end(JSON.stringify(state));
     },
     purge: (to, query) => {

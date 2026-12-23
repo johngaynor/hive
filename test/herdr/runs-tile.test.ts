@@ -121,6 +121,34 @@ for (const [what, line, words] of EMPTY) {
   });
 }
 
+/** What the tooltip of a part says for one run, and for more. */
+const PINS_ONE = (machine: string) => `test-on in hive.yaml pins this run to ${machine}, so no other machine takes it.`;
+const PINS_MORE = (machine: string) => `test-on in hive.yaml pins these runs to ${machine}, so no other machine takes them.`;
+
+/** Each row is what waits, how many runs that is in all, how many of them wait for each machine, which a dispatcher of an older hive doesn't say, and the line under the rows, with the tooltip of each part for a machine. */
+const WAITING: [what: string, waiting: number, waitingFor: { name: string; runs: number }[] | undefined, line: string, tips: string[]][] = [
+  ["one pinned run alone", 1, [{ name: "this Mac", runs: 1 }], "1 waiting for this Mac", [PINS_ONE("this Mac")]],
+  ["a pinned run and three that aren't", 4, [{ name: "this Mac", runs: 1 }], "3 waiting · 1 waiting for this Mac", [PINS_ONE("this Mac")]],
+  ["runs pinned to two machines", 3, [{ name: "mini-1", runs: 1 }, { name: "studio", runs: 1 }], "1 waiting · 1 waiting for mini-1 · 1 waiting for studio", [PINS_ONE("mini-1"), PINS_ONE("studio")]],
+  ["two runs pinned to one machine", 2, [{ name: "studio", runs: 2 }], "2 waiting for studio", [PINS_MORE("studio")]],
+  ["a run pinned to a machine with a user in front", 1, [{ name: "you@mini-1", runs: 1 }], "1 waiting for mini-1", [PINS_ONE("you@mini-1")]],
+  ["no run that is known to be pinned, as with none or a dispatcher of an older hive,", 9, undefined, "9 waiting", []],
+];
+for (const [what, waiting, waitingFor, line, tips] of WAITING) {
+  test(`with ${what} in the queue, the line under the rows of the Test runs tile says ${JSON.stringify(line)}`, async (t) => {
+    const { draw } = await tile(t, says({ waiting, waitingFor, rows: [busy("this Mac", "a-card · build"), row("mini-1", "idle")] }));
+    for (const width of [WIDE, NARROW]) {
+      const { ids } = draw(width);
+      const under = ids.get("runs-waiting");
+      const { texts, ids: parts } = drawn(under);
+      assert.equal(texts.map(({ text }) => text).join(" "), line);
+      assert.equal(under.wraps, true, "so that every part shows in a narrow tile");
+      assert.deepEqual([...parts].flatMap(([id, part]) => (/^runs-waiting-\d+$/.test(id) ? [part.tip] : [])), tips);
+      assert.deepEqual(said(drawn(ids.get("runs-head"))), HEAD(1, 2, waiting, 1), "the figure at the top is of all of them");
+    }
+  });
+}
+
 test("the rows of the Test runs tile scroll, wide or narrow, and the head row and the line of the queue stay in place", async (t) => {
   const rows = Array.from({ length: 20 }, (_, i) => busy(`mini-${i}`, `card-${i} · build`));
   const { draw } = await tile(t, says({ waiting: 1, rows }));
