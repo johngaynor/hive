@@ -44,12 +44,6 @@ const HOUR = 3600;
 /** The columns, each with how many days it goes back, today included. */
 const PERIODS: [name: string, days: number][] = [["today", 1], ["7 days", 7], ["30 days", 30]];
 
-/** How many of the last runs the Tests view in Herdr lists. */
-const LAST = 15;
-
-/** From how many seconds a run counts as having waited for a machine. A shorter time is what it takes to hand the run in and have a free machine take it. */
-const LONG_WAIT = 3;
-
 /** Counts a run of the tests of `checkout`. */
 export function countUse(checkout: string, run: Omit<Use, "time" | "repo">): void {
   const use: Use = { time: new Date().toISOString(), repo: path.basename(worktreesOf(checkout).repo), ...run };
@@ -98,79 +92,6 @@ Rent is what Linux VMs on AWS would cost, at $${RENT} for each vCPU-hour. That i
 could be, since you also pay for a VM while it starts and while its tests wait.`;
 }
 
-/** What the tests used since the first run that was counted, for the Tests view in Herdr. */
-interface Usage {
-  /** When that run ended, in UTC, or null when none has been counted. */
-  since: string | null;
-  /** In vCPU-hours. */
-  hours: number;
-  runs: number;
-  /** How many of those runs waited long for a machine, as LONG_WAIT has it. */
-  waited: number;
-  /** What as much would cost to rent, in US dollars. */
-  rent: number;
-  /** The name that the user gave this computer, or null when it has none. */
-  name: string | null;
-  /** Those that have run tests, in the order of their first run. */
-  machines: MachineUsage[];
-  /** The runs that ended last, the newest first. */
-  last: LastRun[];
-  /** The runs that ended in the last 5 days, in the order that they did. */
-  ran: Ran[];
-}
-
-interface LastRun extends Omit<Use, "on" | "waited" | "passed" | "tests" | "card" | "areas" | "shard"> {
-  /** The machine's name, or null for this one. */
-  on: string | null;
-  /** Whether it is one of those that waited long. */
-  waitedLong: boolean;
-  /** These are as in Use, or null where the line has none. */
-  waited: number | null;
-  passed: boolean | null;
-  tests: number | null;
-  card: { id: string | null; title: string } | null;
-}
-
-/** A run of the tests, for the charts of when each machine ran them. */
-interface Ran {
-  /** As in MachineUsage. */
-  on: string | null;
-  /** When it ended, in UTC. */
-  ended: string;
-  /** How long it took, which says when it began. */
-  seconds: number;
-}
-
-interface MachineUsage {
-  /** Its name, or null for this one. */
-  on: string | null;
-  /** In vCPU-hours, and those of the last 24 hours. */
-  hours: number;
-  day: number;
-  runs: number;
-  /** The processor time of a run, on average, in seconds. */
-  cpu: number;
-}
-
-/** Sums up every run that was counted, by machine, and gives the last ones. It throws when they can't be read, so that this isn't taken for no runs. */
-export function usage(now = new Date()): Usage {
-  const name = ownName();
-  const uses = readUses().map((use) => ({ ...use, on: otherThan(name, use.on) })).sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
-  const inLast = (days: number) => uses.filter(({ time }) => now.getTime() - Date.parse(time) < days * 24 * HOUR * 1000);
-  const day = inLast(1);
-  const machines = [...new Set(uses.map(({ on }) => on ?? null))].map((on) => {
-    const isIts = (use: Use) => (use.on ?? null) === on;
-    const its = uses.filter(isIts);
-    return { on, hours: hours(its), day: hours(day.filter(isIts)), runs: its.length, cpu: (hours(its) * HOUR) / its.length };
-  });
-  const last = uses.slice(-LAST).reverse().map((use) => {
-    const { time, repo, on = null, waited = null, seconds, cpu, passed = null, tests = null, card = null } = use;
-    return { time, repo, on, waited, waitedLong: waitedLong(use), seconds, cpu, passed, tests, card };
-  });
-  const ran = inLast(5).map(({ on = null, time, seconds }) => ({ on, ended: time, seconds }));
-  return { since: uses[0]?.time ?? null, hours: hours(uses), runs: uses.length, waited: uses.filter(waitedLong).length, rent: hours(uses) * RENT, name, machines, last, ran };
-}
-
 /** The runs of the tests of the repo whose main folder is called `repo` that ended in the last `days` × 24 hours, the oldest first, each without its card, with the machine as in Use. A line that isn't a run is left out. It throws when they can't be read, so that this isn't taken for no runs. */
 export function usesOf(repo: string, days: number): Omit<Use, "card">[] {
   const now = Date.now();
@@ -186,10 +107,6 @@ function otherThan(own: string | null, on: string | undefined): string | undefin
   return on === undefined || isOwnName(on, own) ? undefined : on;
 }
 
-function waitedLong({ waited = 0 }: Use): boolean {
-  return waited >= LONG_WAIT;
-}
-
 function readUses(): Use[] {
   let text: string;
   try {
@@ -201,7 +118,7 @@ function readUses(): Use[] {
   return linesIn<unknown>(text).filter(isUse);
 }
 
-/** Whether a line has all that a run has, for the sums, the chart and the list. A damaged one can still be JSON. */
+/** Whether a line has all that a run has, each of the right kind. A damaged one can still be JSON. */
 function isUse(line: unknown): line is Use {
   const { time, repo, on, waited, seconds, cpu, passed, tests, card, areas, shard } = (line ?? {}) as Partial<Record<keyof Use, unknown>>;
   return typeof time === "string" && !Number.isNaN(Date.parse(time)) && typeof repo === "string" && (on === undefined || typeof on === "string") && Number.isFinite(seconds) && Number.isFinite(cpu)

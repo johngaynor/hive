@@ -47,7 +47,7 @@ async function pullIn(folder: string): Promise<Pull | null> {
 
 /** What a message of `event` offers to merge, or null when it offers nothing: when it isn't of a pull request that waits for the human, or that can't be merged now. Throws when GitHub or git can't be asked. */
 export async function offerOf(event: Event, card: Card | null): Promise<Offer | null> {
-  if (event.event !== "waiting-on-you" || event.worktree === undefined || event.pull === undefined) return null;
+  if (event.event !== "waiting-on-you" || event.worktree === undefined || event.pull === undefined || event.repo === undefined) return null;
   const pull = await pullIn(event.worktree);
   if (pull === null || whyUnmergeable(pull) !== null) return null;
   const latest = latestOf(event.repo);

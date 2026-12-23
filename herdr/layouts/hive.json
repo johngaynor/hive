@@ -500,17 +500,6 @@
                       }
                     },
                     {
-                      "id": "services-tab",
-                      "type": "block",
-                      "background": "background",
-                      "content": {
-                        "mod": "hive",
-                        "props": {
-                          "part": "services-tab"
-                        }
-                      }
-                    },
-                    {
                       "id": "pixel",
                       "type": "block",
                       "window_drag": true,
@@ -518,17 +507,6 @@
                         "mod": "hive",
                         "props": {
                           "part": "pixel"
-                        }
-                      }
-                    },
-                    {
-                      "id": "runs",
-                      "type": "block",
-                      "background": "background",
-                      "content": {
-                        "mod": "hive",
-                        "props": {
-                          "part": "runs"
                         }
                       }
                     },
