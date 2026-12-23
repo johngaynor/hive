@@ -87,6 +87,7 @@ function after(...looks: [at: number, cards: object[]][]) {
 
 const [one, two] = [card("one"), card("two")];
 const asks = card("one", "Asking", { asks: { key: "q1" } });
+const asksToo = card("two", "Asking", { asks: { key: "q2" } });
 const NEW: [number, object[]][] = [[0, []], [10, [one]]];
 const LEFT: [number, object[]][] = [[0, [asks]], [10, []]];
 /**
@@ -107,6 +108,8 @@ const HEIGHTS: [what: string, looks: [number, object[]][], at: number, core: str
   ["a card joins a comb that stands", [[0, [one]], [10, [one, two]]], 10.45, "21.0", "work 18.0, work 12.0, 6.0, 6.0, 6.0, 6.0"],
   ["one of two cards leaves", [[0, [one, two]], [10, [one]]], 10.4, "21.0", "work 18.0, work 12.0, 6.0, 6.0, 6.0, 6.0"],
   ["one of two cards has left", [[0, [one, two]], [10, [one]]], 10.8, "21.0", "work 18.0, 6.0, 6.0, 6.0, 6.0, 6.0"],
+  ["a card leaves as another takes its cell, and still sinks", [[0, [one]], [10, [asksToo]]], 10.2, "21.0", "work 16.1, 6.0, 6.0, 6.0, 6.0, 6.0"],
+  ["the card that took the cell of another rises in it", [[0, [one]], [10, [asksToo]]], 10.7, "21.0", "ask 16.5, 6.0, 6.0, 6.0, 6.0, 6.0"],
   ["the last card leaves, and sinks as it last looked", LEFT, 10.4, "21.0", "ask 12.0, 6.0, 6.0, 6.0, 6.0, 6.0"],
   ["the last card has sunk, and the comb follows, the core first", LEFT, 10.8, "13.9", "4.7, 5.1, 5.5, 5.8, 6.0, 6.0"],
   ["a comb is there until all of it has sunk", LEFT, 11.72, "0.0", "0.0, 0.0, 0.0, 0.0, 0.0, 0.0"],
@@ -154,30 +157,47 @@ test("a card has no bee in the hive scene while its cell rises or sinks", () => 
   assert.deepEqual(beesIn(after(...LEFT).at(10.4)), ["home", "home"]);
 });
 
-/** Where the bee of a card with this status is over 60 seconds, at 50 times each, but while it is in the hive. */
-function ways(status: string) {
-  const [bee] = beesOf(risen(combsOf(some(1, status), {}).combs));
+/** Where the bee with this id is over 60 seconds, 50 times in each, with this many cards of a status, or null while it is in the hive. */
+function ways(id: string, count: number, status: string) {
+  const bee = beesOf(risen(combsOf(some(count, status), {}).combs)).find((bee) => bee.id === id);
   return Array.from({ length: 3000 }, (_, i) => flyingAt(bee as any, i / 50));
 }
+/** The least and the most of what `ways` has of `x` or `y`. */
+const spread = (all: ReturnType<typeof ways>, of: "x" | "y") => [Math.min(...all.map((way) => way![of])), Math.max(...all.map((way) => way![of]))];
 /** The top of the first cell of the first comb, in the design's strip, and the hive's door, where a bee starts. */
 const TOP = [268, 112 - 18] as const;
 const DOOR = [345, 86] as const;
 
-test("a bee flies between the hive's door and a working cell in the hive scene, and comes back with honey", () => {
-  const all = ways("Working");
-  const out = all.filter((way) => way !== null);
-  assert.ok(out.length < all.length, "it is in the hive for a time");
-  const near = (honey: boolean, [x, y]: readonly [number, number]) => out.some((way) => way.honey === honey && Math.hypot(way.x - x, way.y - y) <= 3);
-  assert.deepEqual([near(false, DOOR), near(false, [TOP[0], TOP[1] - 3]), near(true, [TOP[0], TOP[1] - 3]), near(true, DOOR)], [true, true, true, true]);
-  assert.ok(out.every(({ x }) => x >= TOP[0] - 2 && x <= DOOR[0] + 2), "and nowhere past either");
-  assert.ok(out.every(({ flip, honey }) => flip !== honey), "it faces left on its way to a comb at the left, and right on its way back");
-});
+/** Each row is the side of the hive that a comb is at, a card in it, as the id of its bee and how many cards there are, the top of its cell, and whether its bee faces left on the way out. */
+const SIDES: [side: string, id: string, count: number, top: readonly [number, number], left: boolean][] = [["left", "0", 1, TOP, true], ["right", "10", 7, [444, 55 - 18], false]];
+for (const [side, id, count, [topX, topY], left] of SIDES) {
+  test(`a bee flies between the hive's door and a working cell at its ${side} in the hive scene, and comes back with honey`, () => {
+    const all = ways(id, count, "Working");
+    const out = all.filter((way) => way !== null);
+    assert.ok(out.length < all.length, "it is in the hive for a time");
+    const near = (honey: boolean, [x, y]: readonly [number, number]) => out.some((way) => way.honey === honey && Math.hypot(way.x - x, way.y - y) <= 3);
+    assert.deepEqual([near(false, DOOR), near(false, [topX, topY - 3]), near(true, [topX, topY - 3]), near(true, DOOR)], [true, true, true, true]);
+    assert.ok(out.every(({ x }) => x >= Math.min(topX, DOOR[0]) - 2 && x <= Math.max(topX, DOOR[0]) + 2), "and nowhere past either");
+    assert.ok(out.every(({ flip, honey }) => flip === (honey ? !left : left)), "it faces the way that it flies");
+  });
+}
 
 test("a bee circles over a card that needs you in the hive scene, and one sits still on a stuck card", () => {
-  const circles = ways("Asking");
-  const spread = (of: "x" | "y") => [Math.min(...circles.map((way) => way![of])), Math.max(...circles.map((way) => way![of]))];
-  assert.deepEqual([spread("x"), spread("y")], [[TOP[0] - 13, TOP[0] + 13], [TOP[1] - 10, TOP[1] - 2]]);
-  assert.deepEqual([...new Set(ways("Stuck").map((way) => `${way!.x},${way!.y}`))], [`${TOP[0] + 1},${TOP[1] - 2}`]);
+  const circles = ways("0", 1, "Asking");
+  assert.deepEqual([spread(circles, "x"), spread(circles, "y")], [[TOP[0] - 13, TOP[0] + 13], [TOP[1] - 10, TOP[1] - 2]]);
+  assert.deepEqual([...new Set(ways("0", 1, "Stuck").map((way) => `${way!.x},${way!.y}`))], [`${TOP[0] + 1},${TOP[1] - 2}`]);
+});
+
+test("the two bees around the hive fly round its top in the hive scene, each on its own way, and face the way that they fly", () => {
+  const both = ["home-0", "home-1"].map((id) => ways(id, 0, "Working"));
+  // The hive's middle is at 367, and the middle of their way 40 down.
+  for (const way of both) assert.deepEqual([spread(way, "x"), spread(way, "y")], [[367 - 54, 367 + 54], [40 - 18, 40 + 18]]);
+  assert.deepEqual(both.map(([start]) => start), [{ x: 421, y: 40, flip: false, honey: false }, { x: 340, y: 36, flip: true, honey: false }]);
+  for (const way of both) {
+    // A change of one pixel, just as it turns, can still be of the way before.
+    const turns = way.slice(10).filter((at, i) => Math.abs(at!.x - way[i]!.x) > 1 && at!.flip === way[i]!.flip && at!.flip !== at!.x < way[i]!.x);
+    assert.deepEqual(turns, []);
+  }
 });
 
 /** Each row is a cell's kind, and what blinks on it over 6 seconds. */
