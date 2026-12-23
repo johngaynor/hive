@@ -1924,6 +1924,17 @@ const GUARDED: [command: string, says: string][] = [
   ["=GH pr merge 5", "refused"],
   ["=~/bin/env git push --force origin main", "refused"],
   ["=env '\"git\"' commit --{file=../outside.txt,trailer='x:{'}", "refused"],
+  ["{=GIT log --output=x; }", "refused"], // Only gitReads sees this one, since `kindOf` takes no `{` off a word.
+  // The forms that run outside the sandbox are taken only by their plain names.
+  ["=gh pr view 1", "refused"],
+  ["=hive test", "refused"],
+  // Behind an empty pair of quotes, which zsh drops first.
+  ...['git diff ""=hive README.md', "git diff ''\"\"=hive README.md", '""=git push --force origin main', '""=env git log --output=x', '""=gh pr view 1'].map((command): [string, string] => [command, "refused"]),
+  // In a command that no shell's reading takes, which is judged by its text alone.
+  ...["=GIT push", "=\"g\"{i..i}t push", "{=GIT push", "\"\"=GIT push", "=GH pr merge 5", "=SECURITY dump-keychain"].map((start): [string, string] => [`${start}; ls (#i)readme`, "refused"]),
+  ['""=env g${x}it log --output=x; ls (#i)readme', "refused"],
+  // A word that only starts with a `=`, and spells no program that the guard knows.
+  ...['{ echo "==$f"; head "$f"; }', "{ echo =$x; }", "repeat 3 echo =$x", "{ grep '=[0-9]' README.md; }", "{ grep '=*' README.md; }", "{ echo '={1..3}'; }", "for f in a; do grep '=[0-9]' README.md; done", "for f in a; do echo '={1..3}'; done", "echo =$x; ls (#i)readme"].map((command): [string, string] => [command, "nothing"]),
   ["=env ls", "nothing"],
   ["=env git status", "nothing"],
   ["nice git diff -- '=hive'", "nothing"],

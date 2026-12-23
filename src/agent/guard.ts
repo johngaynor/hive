@@ -532,7 +532,7 @@ function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; 
       backtick(w);
     } else {
       const w = current();
-      if ("*?[{~".includes(char) || (char === "=" && w.raw === "")) w.expands = true;
+      if ("*?[{~".includes(char) || (char === "=" && w.text === "")) w.expands = true;
       if ("*?[".includes(char)) w.globs = true;
       brace(w, char);
       w.text += char;
@@ -584,14 +584,32 @@ function unbraced(word: Word): Word {
   return braces === 0 ? word : { ...word, raw: word.raw.slice(braces), text: word.text.slice(braces) };
 }
 
+/** An unquoted `=` at the start of a word as it is written, also behind empty quotes, as in `""=git`, which zsh drops first. */
+const EQUALS = /^(?:''|"(?:\\\n)*")*=/;
+
 /** Whether the word starts with an unquoted `=`, with more after it, as `=git` does, which zsh makes into the full path of the program `git`. */
-const hasEquals = (word: Word) => word.raw.length > 1 && word.raw.startsWith("=");
+const hasEquals = (word: Pick<Word, "raw" | "text">) => word.text.length > 1 && EQUALS.test(word.raw);
 
 /** The word as the name of the program that zsh runs for it: without the `=` of `=git` or `="git"`. Any other word stays as it is. */
-const unequaled = (word: Word): Word => (hasEquals(word) ? { ...word, raw: word.raw.slice(1), text: word.text.slice(1) } : word);
+const unequaled = (word: Word): Word => (hasEquals(word) ? { ...word, raw: word.raw.replace(EQUALS, ""), text: word.text.slice(1) } : word);
 
-/** Whether the word starts with an unquoted `=`, and what is after that could name one of `programs`, as `couldBe` has it. It goes by the text, since zsh takes the quotes off, as in `="g"{i..i}t`, before it looks for the program. */
-const couldRunByEquals = (word: Word, programs: string[]) => hasEquals(word) && couldBe(word.text.slice(1), programs);
+/** Whether the text has the letters of the name in it, in their order, in capitals or not. */
+function spells(text: string, name: string): boolean {
+  let at = 0;
+  for (const char of text.toLowerCase()) if (char === name[at]) at++;
+  return at === name.length;
+}
+
+/**
+ * Whether the word starts with an unquoted `=`, and what is after that could
+ * name one of `programs`, as `couldBe` has it. It goes by the text, since zsh
+ * takes the quotes off, as in `="g"{i..i}t`, before it looks for the program.
+ * Most words that start with a `=` are only arguments, such as the `==$f` of
+ * `echo "==$f"` or the `=[0-9]` of a grep, so the letters of the name have to
+ * be there, and one with a variable or a substitution counts for nothing here.
+ */
+const couldRunByEquals = (word: Pick<Word, "raw" | "text">, programs: string[]) =>
+  hasEquals(word) && !/[$`]/.test(word.text) && programs.some((name) => spells(word.text, name) && couldBe(word.text.slice(1), [name]));
 
 /** The name of the program that the word is, where a command can start, without its folder, and without what `unbraced` and `unequaled` take off. */
 const programOf = (word: Word) => path.basename(unequaled(unbraced(word)).text);
@@ -847,16 +865,21 @@ function splitByEnv(rest: Word[]): string | null {
 /** The programs that the guard has a word on. */
 const GUARDED = ["git", "gh", "hive", "security"];
 
-/** Whether the text has one of the programs in it as a word, also one that quotes, backslashes or a line break cut up, as in `g''it`. */
+/** Whether the text has one of the programs in it as a word, also one that quotes, backslashes or a line break cut up, as in `g''it`, or one that `couldRunByEquals` knows, as `=GIT`. */
 const mentions = (text: string, programs: string[]) =>
-  [text, text.replace(/\\\n|\$(?=['"])|['"\\]/g, "")].some((one) => programs.some((name) => new RegExp(`(^|[^\\w.-])${name}([^\\w.-]|$)`).test(one)));
+  [text, text.replace(/\\\n|\$(?=['"])|['"\\]/g, "")].some((one) => programs.some((name) => new RegExp(`(^|[^\\w.-])${name}([^\\w.-]|$)`).test(one))) ||
+  text
+    .replaceAll("\\\n", "")
+    .split(/[\s;&|()]+/)
+    .map((word) => word.replace(/^\{+/, ""))
+    .some((raw) => couldRunByEquals({ raw, text: raw.replace(/['"\\]/g, "") }, programs));
 
 /** Whether a command that can't be read could run one of the programs: when it mentions one, or when a variable, a substitution or a glob is where a program could be, as in `g${x}it`. The shell runs some of these, as one whose heredoc has no end. */
 const couldRun = (command: string, programs: string[]) =>
   mentions(command, programs) ||
   command.split(/[;&|(){}\n]/).some((part) => {
     const words = part.split(/\s+/).filter((word) => word !== "" && !/^[A-Za-z_]\w*\+?=/.test(word));
-    const first = path.basename((words[0] ?? "").replace(/^=/, ""));
+    const first = path.basename((words[0] ?? "").replace(EQUALS, ""));
     const places = RUNS_ANOTHER.has(first) || COMES_BEFORE.has(first) ? words : words.slice(0, 1);
     return places.some((word) => /[$`*?[]/.test(word));
   });
@@ -898,7 +921,7 @@ function kindOf(part: Token[], from: "own" | "command" | "piece"): Kind | null {
   // The agent's own shell leaves a `{fd}` as it is, where it takes none for a descriptor. In a command within, csh would make `{git}` into `git`, and xargs or find put a name in place of it.
   if (from === "own" && /^\{[A-Za-z_]\w*(\[\w*\])?\}$/.test(program.raw)) return null;
   const name = path.basename(unequaled(program).text);
-  if (program.expands && !hasEquals(program)) return couldBe(program.raw, GUARDED) ? "hidden" : null;
+  if (program.expands && (!hasEquals(program) || /[$`]/.test(program.text))) return couldBe(program.raw, GUARDED) ? "hidden" : null;
   // One such as `=GIT`, which a Mac's disk usually takes for git. `=git` itself, or `=env`, is judged below by its name.
   if (!GUARDED.includes(name) && couldRunByEquals(program, GUARDED)) return "hidden";
   const rest = words.slice(first + 1);
@@ -1064,7 +1087,7 @@ function realPath(from: string, written: string): string | null {
 function outside(word: Word, place: Place, cwd: string): boolean {
   if (/[$`]/.test(word.raw) || word.inner.length > 0 || word.range || /[*?[]/.test(word.raw) || /\{[^}]*(,|\.\.)[^}]*\}/.test(word.raw)) return true;
   if (word.text.startsWith("/") || word.text.startsWith("~")) return true;
-  if (word.raw.startsWith("=")) return true; // zsh makes `=hive` into the path of the program `hive`. In quotes it is a file's name.
+  if (EQUALS.test(word.raw)) return true; // zsh makes `=hive` into the path of the program `hive`. In quotes it is a file's name.
   const key = `${cwd}\0${word.text}`;
   let said = outsideSaid.get(key);
   if (said === undefined) {
