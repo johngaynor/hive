@@ -6,7 +6,7 @@
 // it reads, and how it sets the level that is picked, through level.ts.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync,readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -186,17 +186,21 @@ for (const [args, gives] of SETS) {
   });
 }
 
-/** Each row is the level that holds, how spike.ts then ends, and what it says: on stdout when it asks for a spike, and else on stderr. rent-spike.test.ts has every way in which hive refuses one. */
+/** Each row is what the level's file has, how spike.ts then ends, and what it says, with ~ for the test's home folder, whose name has a control character: on stdout when it asks for a spike, and else on stderr. rent-spike.test.ts has every way in which hive refuses one. */
 const SPIKES: [level: string, code: number, says: string][] = [
   ["low", 0, "Asked the dispatcher to rent up to 32 machines. The level stays low, which gives each back after 3 minutes with no run.\n"],
   ["off", 1, "The level is off, which gives each machine back as soon as it has no run, so a spike would rent for nothing. Set another level with hive rent level, then spike again.\n"],
+  ["fast", 1, `${NO_LEVEL}\n`],
 ];
 for (const [level, code, says] of SPIKES) {
-  test(`spike.ts ${code === 0 ? "asks the dispatcher for a spike" : "is refused, and says why"}, as hive rent spike, while ${level} holds`, async (t) => {
+  test(`spike.ts ${code === 0 ? "asks the dispatcher for a spike" : "is refused, and says why"}, as hive rent spike, while the level's file has ${level}`, async (t) => {
     await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ ...having(), renting: { rented: 0, why: null } })));
+    const home = path.join(process.env.HOME!, "\u001bhome");
+    symlinkSync(process.env.HOME!, home); // The same folder, by a name with a control character.
+    setEnv(t, "HOME", home);
     writeFileSync(dispatcherFile("rent-level"), `${level}\n`);
     const { code: ended = 0, stdout, stderr } = await promisify(execFile)(process.execPath, [path.join(ROOT, "herdr/mods/hive/spike.ts")], { timeout: 60_000, killSignal: "SIGKILL" }).catch((error) => error);
-    assert.deepEqual([ended, stdout, stderr], code === 0 ? [0, says, ""] : [1, "", says]);
+    assert.deepEqual([ended, ...[stdout, stderr].map((text) => text.replaceAll(plain(home), "~"))], code === 0 ? [0, says, ""] : [1, "", says]);
     assert.equal(existsSync(dispatcherFile("rent-spike")), code === 0);
     assert.equal(readFileSync(dispatcherFile("rent-level"), "utf8"), `${level}\n`, "the level stays");
   });
@@ -539,6 +543,7 @@ for (const [holds, clicks, marked, args] of PICKS) {
     assert.deepEqual(it.marked(), marked);
     assert.deepEqual([it.texts("set"), it.has(it.el("set"), "alpha"), it.clickable().includes("set")], args === null ? ["Set", 0.45, false] : ["Set", null, true]);
     assert.equal(it.lit(), args === null ? null : "hover", "only a Set that takes a click lightens under the pointer");
+    assert.deepEqual([it.el("set"), it.el("set").kids[0]].map((el) => [it.has(el, "spans"), it.has(el, "centred")]), [[null, null], [null, null]], "it is as wide as its label");
     if (args !== null) it.click("set");
     assert.deepEqual(it.sets(), args === null ? [] : [["node", ["/home/herdr/mods/hive/level.ts", ...args]]]);
   });

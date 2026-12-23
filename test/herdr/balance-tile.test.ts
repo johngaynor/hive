@@ -629,9 +629,16 @@ for (const [level, ends, tip] of USELESS) {
     assert.deepEqual(it.spikes(), []);
     assert.equal(isLit(it.dropdown()), true, "a level can be set");
   });
+
+  test(`Spike stays busy, with no tooltip, when a read that ends while spike.ts runs has ${level ?? "no known level"}`, async () => {
+    const it = await setting("low");
+    it.clickSpike();
+    await it.reads(holding(level, ends));
+    assert.deepEqual([it.shown(), textOf(it.spike()), ...its(it.spike(), "tip", "click", "alpha")], [FACES.find(([one]) => one === level)![2], "Spiking…", null, null, null]);
+  });
 }
 
-test("the caption of the Scaler column says that a spike worked until the next read but the one that follows at once, or the next level that is set", async () => {
+test("the caption of the Scaler column says that a spike worked until the next read but the one that follows at once, the next spike or the next level that is set", async () => {
   const it = await setting();
   const works = async () => {
     it.clickSpike();
@@ -644,6 +651,15 @@ test("the caption of the Scaler column says that a spike worked until the next r
   assert.equal(await it.reads(holding("moderate")), 1, "it is drawn again, though the level is the same");
   assert.deepEqual(it.caption(), USUAL);
   await works();
+  const lit = it.spike();
+  it.clickSpike();
+  assert.deepEqual(it.caption(), USUAL, "the next spike takes it away");
+  await it.reads(holding("moderate"));
+  assert.equal(textOf(it.spike()), "Spiking…", "a read that ends meanwhile leaves it busy");
+  assert.equal(it.clickSpike(lit).notified, 0);
+  await it.answer(DONE);
+  assert.deepEqual(it.caption(), SPIKED);
+  await it.endLast(holding("moderate"));
   it.pick("Low");
   assert.deepEqual(it.caption(), USUAL, "the next set takes it away");
   await it.endLast(REFUSED);
