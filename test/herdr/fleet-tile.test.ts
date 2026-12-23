@@ -385,6 +385,28 @@ async function giving(t: TestContext) {
     cx.open = false; // The call has returned, as it does before the command ends.
     return cx;
   };
+  /** A click on a part of a machine's row, by the end of its id, which goes on to each element that it is in, up to the row, until something stops it, as Herdr's does. */
+  const press = (what: string, which = aws) => {
+    const found = its(which);
+    const part = found(what);
+    /** The part and all that it is in, from the part up to `el`, or nothing when it isn't in there. */
+    const way = (el: any): any[] => {
+      if (el === part) return [el];
+      const up = typeof el === "string" ? [] : (el.kids.map(way).find((up: any[]) => up.length > 0) ?? []);
+      return up.length > 0 ? [...up, el] : [];
+    };
+    const elements = way(found(""));
+    assert.ok(elements.length > 1, `${what} is in the row`);
+    const cx = context();
+    for (const el of elements) if (!cx.stopped && "click" in el) el.click({}, cx);
+    cx.open = false;
+    return cx;
+  };
+  /** What the pane says first, and the names of the machines whose rows are marked. */
+  const picked = () => {
+    const { ids } = it.draw();
+    return [drawn(ids.get("fleet-picked")).texts[0]!.text, [...ids].filter(([id, el]) => /^fleet-(yours|rented)-\d+$/.test(id) && "fill" in el).map(([id]) => ids.get(`${id}-name`).tip)];
+  };
   /** Why it couldn't be given back, which is right under its row: what shows, its colour, whether that is cut short, and its tooltip. */
   const failure = (which = aws) => {
     const found = its(which);
@@ -400,7 +422,7 @@ async function giving(t: TestContext) {
     world.reads[world.asked.lastIndexOf(given().findLast(([, [, name]]: [string, string[]]) => name === which))](ended);
     await new Promise(setImmediate);
   };
-  return { ...it, aws, other, saying, its, button, run, click: (which = aws) => run(its(which)("back")), failure, given, end };
+  return { ...it, aws, other, saying, its, button, run, press, picked, click: (which = aws) => run(its(which)("back")), failure, given, end };
 }
 const IDLE_BUTTON = ["Give back:foreground", true, true];
 const AT_WORK = ["Giving back…:muted", false, false];
@@ -410,17 +432,22 @@ test("a click on Give back runs give-back.ts for that machine by the name that A
   const it = await giving(t);
   assert.deepEqual(it.button(), IDLE_BUTTON);
   const before = it.its()("back");
-  const click = it.click();
+  const NONE = ["Pick a machine.", []];
+  assert.deepEqual(it.picked(), NONE);
+  const click = it.press("back");
   assert.equal(click.notified, 1);
+  assert.deepEqual(it.picked(), NONE, "a click on Give back");
   it.run(before); // The second of a double click, before the button is drawn anew.
+  assert.deepEqual(it.button(), AT_WORK);
+  it.press("back");
+  assert.deepEqual(it.picked(), NONE, "a click on Giving back…");
   assert.deepEqual(it.given(), [["node", ["/home/herdr/mods/hive/give-back.ts", it.aws], { timeout: 7_200_000 }]]);
-  for (const what of ["at work", "idle"]) {
-    const cx = it.run(it.its()("back-box"));
-    assert.equal(cx.stopped, true, what);
-    if (what === "at work") await it.end(DONE);
-  }
+  await it.end(DONE);
   assert.equal(click.later.notified, 1, "it is drawn again once the command has ended");
   assert.deepEqual([it.button(), it.failure()], [IDLE_BUTTON, null], "while the dispatcher still has it as idle");
+  it.press("name");
+  assert.deepEqual(it.picked(), [it.aws, [`ubuntu@${it.aws}`]], "a click beside the button is one on the row");
+  assert.equal(it.given().length, 1);
 });
 
 test("Giving back… stays and takes no click whatever state the machine has meanwhile, also in a tile that is made anew", async (t) => {
