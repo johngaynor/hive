@@ -78,8 +78,9 @@
 // Pair showed waits, the dialog has keys.ts look every 3 seconds whether a chat
 // has paired, which asks the keychain nothing, and once one has, says so in place
 // of the code. Last, it says whether the notifier runs, in the words and colour that
-// watching.js gives, from what the panel last read. Services starts
-// and stops it, so while it is off, the line says to start it there.
+// watching.js gives, from what the panel last read. While it is off, the line says
+// to start it with `hive notifier` in a terminal, since the button of Services
+// says Stop once the watch and the dispatcher run.
 //
 // Herdr shows the dialog above everything, as this mod once more, and closes it
 // on Esc or a click beside it.
@@ -116,7 +117,7 @@ const KEYS = {
   },
   telegram: {
     name: "Telegram", called: "Telegram bot's token", item: "hive-telegram", box: "settings-telegram-token", saving: "Checking the token with Telegram…",
-    about: "The token of a bot of your own, which @BotFather in Telegram gives when you make one. hive checks it with Telegram, and then keeps it in place of the one before. hive notifier, which Services starts, reads what is sent to the bot, and no agent gets the token.",
+    about: "The token of a bot of your own, which @BotFather in Telegram gives when you make one. hive checks it with Telegram, and then keeps it in place of the one before. hive notifier reads what is sent to the bot, and no agent gets the token.",
   },
 };
 /** How long a run of `hive notifier pair`, `unpair` or `test` gets, in milliseconds. It gives the keychain 30 seconds and Telegram 30, and then has to say so. */
@@ -1053,7 +1054,7 @@ function toggle(t, id, on, dimmed, click) {
     .child(div().flex_none().w(22).h(22).rounded(11).bg(on ? t.accent_foreground : t.muted));
 }
 
-/** Whether the notifier runs, in the words and the colour that notifierLine gives, with where to start it while it is off. It has no button, since Services starts and stops it. */
+/** Whether the notifier runs, in the words and the colour that notifierLine gives, with how to start it while it is off. It has no button of its own. */
 function notifierStatus(t, { color, words, button, can, below, fault }) {
   return [
     h_flex().flex_none().gap(8).items_center().pt(4)
@@ -1061,7 +1062,7 @@ function notifierStatus(t, { color, words, button, can, below, fault }) {
       .child(div().flex_none().text_color(t.foreground).child("Notifier"))
       .child(div().flex_1().min_w(0).text_color(t.dim).child(words)),
     ...(below === null ? [] : [said(t, { text: below, bad: fault })]),
-    ...(button === "Start" && can ? [said(t, { text: "Start it from Services", bad: false })] : []),
+    ...(button === "Start" && can ? [said(t, { text: "Start it with hive notifier in a terminal", bad: false })] : []),
   ];
 }
 

@@ -69,7 +69,7 @@ In the folder of a [space](spaces.md#spaces) with several repos, such as `~/.hiv
 
 - **One Ctrl-C stops them all,** with each step that they started, and the command ends once they have, with exit 130. A second Ctrl-C ends them at once, and doesn't wait for the steps. Closing the terminal ends the watches too.
 - **One that ends with an error doesn't end the others.** The command says `web: its watch has ended:` and then why. It exits with 1 once the others have been stopped. To watch that repo again meanwhile, run `hive watch` in its main folder.
-- **One can be stopped alone,** as with Stop in the sidebar's **Services** in [Herdr](your-cards-in-herdr.md#your-cards-in-herdr), in a Herdr space whose folder is that repo's. That stops the dispatcher and the notifier too. The command says `web: its watch has stopped.` and goes on with the others. It ends once none is left.
+- **One can be stopped without the others,** as with Stop in the sidebar's **Services** in [Herdr](your-cards-in-herdr.md#your-cards-in-herdr), in a Herdr space whose folder is that repo's. The button says Stop there only once the dispatcher runs too, or when the panel can't read whether it does, and otherwise Start, which starts a dispatcher. Its Stop ends the dispatcher and the notifier as well, if they run. The command says `web: its watch has stopped.` and goes on with the others. It ends once none is left.
 - **The watch of hive's own repo starts itself again there as it does alone,** after a change to hive's code. The others go on with the code that they began with.
 - **A repo that is added to the space later isn't watched** until you start the command again.
 
@@ -113,7 +113,7 @@ A repo of the space that has no watch is passed over. For a space with no repo, 
 A watch that runs goes on after either command.
 
 - **It starts only at login.** Once it has ended, also by a crash, it stays off until the next login or until you start it.
-- **Stop it from [Herdr](your-cards-in-herdr.md#your-cards-in-herdr),** with Stop in the sidebar's **Services**, which stops the dispatcher and the notifier too. The watch's steps stop with it, as with Ctrl-C.
+- **Stop it from [Herdr](your-cards-in-herdr.md#your-cards-in-herdr),** with Stop in the sidebar's **Services**, in a Herdr space whose folder is that repo's. The button says Stop there only once the dispatcher runs too, or when the panel can't read whether it does. While the dispatcher is off it says Start, so press that first, which starts the dispatcher, and then Stop, which ends the dispatcher and the notifier as well, if they run. The watch's steps stop with it, as with Ctrl-C.
 - **It reads Linear's key from the keychain,** unless your login shell sets `LINEAR_API_KEY`, so save the key there first, as shown further up. hive puts no key in the file that launchd reads.
 - **`node`, `claude`, `gh` and `git` have to be on the `PATH` of a login shell,** which on a Mac is set in `~/.zprofile`, not in `~/.zshrc`. The install checks only `node`, and says so when it isn't there.
 - **The repo and the checkout of hive have to stay where they are.** Once you have moved the repo, uninstall its watch by the old folder and install it by the new one. Once you have moved hive, install the watches again.

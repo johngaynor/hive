@@ -102,7 +102,7 @@ const NOTIFIER_LINES: [what: string, at: object | undefined, presses: object, wo
   ["runs since today", NOTIFIES, {}, "running since 14:02", "Stop", true],
   ["runs since an earlier day", { running: { pid: 7, since: new Date(2026, 0, 4, 18, 0).getTime() } }, {}, "running since Jan 4 18:00", "Stop", true],
   ["was told to stop", NOTIFIES, { stops: { [KEY]: { at: ago(19) } } }, "stopping…", "Stop", false],
-  ["was told to stop a while ago", NOTIFIES, { stops: { [KEY]: { at: ago(20) } } }, "running since 14:02", "Stop", true, "It hasn't stopped yet. Stop again ends it at once, without waiting for its read of the bot to end."],
+  ["was told to stop a while ago", NOTIFIES, { stops: { [KEY]: { at: ago(20) } } }, "running since 14:02", "Stop", true, "It hasn't stopped yet."],
   ["couldn't be stopped", NOTIFIES, { stops: { [KEY]: { at: ago(1), why: "Couldn't stop it: no" } } }, "running since 14:02", "Stop", true, "Couldn't stop it: no", true],
 ];
 for (const [what, at, presses, words, button = null, can = false, below = null, fault = false, here] of NOTIFIER_LINES) {

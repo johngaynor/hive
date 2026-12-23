@@ -464,12 +464,18 @@ An icon is green while its service runs, yellow while it starts, and grey while 
 
 In the folder of a space with several repos, the button is for the watches of all of them. They count as on when every repo has a watch, and as off when none or only some have:
 
-- **Start** runs [`hive watch` in the space's folder](watching-the-cards.md#watching-a-whole-space), in one tab, which starts a watch for each repo. When only some of the repos have a watch, hive starts none and says so in that tab. The button has no Stop for those then, so stop them first, each with Ctrl-C where it runs.
+- **Start** runs [`hive watch` in the space's folder](watching-the-cards.md#watching-a-whole-space), in one tab, which starts a watch for each repo. When only some of the repos have a watch, hive starts none and says so in that tab. The button has no Stop for those then, so stop them first: with Ctrl-C in the terminal that each runs in, or, as for a watch that [started at login](watching-the-cards.md#a-watch-that-starts-at-login) and has none, with the button in a Herdr space whose folder is that repo's. There it says Stop once the dispatcher runs, and stops the dispatcher and the notifier too.
 - **Stop** interrupts the watch of each repo once. If one can't be interrupted, only that one is tried again by the next Stop.
 
 For those watches, the button goes by a press on the button of the bottom bar's Services widget too. When the watch of one of the repos can't be read, it leaves all of them alone.
 
-After a press, the button is dimmed until each service has started or ended. A Start that brought up nothing can be pressed again after 10 seconds, and a Stop that couldn't interrupt anything at once. The button is dimmed too when there is nothing to start or stop. The watch can't be started in a space with no repo or in one on another computer, and the dispatcher and the notifier can't when all your spaces are on another computer. When a service couldn't be interrupted and the button says Start by then, stop it with Ctrl-C where it runs. That is also how to stop one service alone.
+After a press, the button is dimmed until each service has started or ended. A Start that brought up nothing can be pressed again after 10 seconds, and a Stop that couldn't interrupt anything at once. The button is dimmed too when there is nothing to start or stop. The watch can't be started in a space with no repo or in one on another computer, and the dispatcher and the notifier can't when all your spaces are on another computer.
+
+The button has no Stop for one service alone, nor for one that couldn't be interrupted once it says Start again. How to stop one then depends on where it runs:
+
+- **In a terminal,** press Ctrl-C there. In that of a `hive watch` for a whole space, this [stops the watches of all its repos](watching-the-cards.md#watching-a-whole-space).
+- **A dispatcher or a notifier that launchd started** has no terminal. `hive uninstall dispatcher` or `hive uninstall notifier` stops it, and it then no longer starts by itself until you install it again.
+- **A watch that launchd started** has no terminal either, and goes on after `hive uninstall watch`. Stop it with the button, along with the dispatcher and the notifier, which it does once the dispatcher runs too.
 
 They go on when you close Herdr's window, since Herdr keeps its terminals running. After a restart of the computer, each comes back only when you installed it, [the watch](watching-the-cards.md#a-watch-that-starts-at-login), [the dispatcher](tests.md#a-dispatcher-that-starts-by-itself) or [the notifier](telegram-notifications.md#telegram-notifications).
 

@@ -16,7 +16,7 @@ export const ONE_UNREAD = [...SOME_WATCHED, { name: "docs", running: null, proce
 
 /** How long Start reads as starting at most, in that section, the bar's Services widget and the settings. The panel sees what was started within five seconds. */
 export const STARTS_MS = 10_000;
-/** How long the watches of a space with several repos, a notifier and, in the Routines tab, a routine have to end, before Stop can be pressed again or it is said that they haven't. A watch waits for its sessions, and a second Ctrl-C has it quit without that. */
+/** How long a Stop counts as pressed. After that, Stop on a routine in the Routines tab can be pressed again, the settings say that a notifier hasn't stopped yet, and for the watches of a space with several repos, a press on the sidebar's button no longer dims the bar's, nor the other way round. The button that was pressed stays dimmed until what it stopped has ended. */
 export const STOPS_MS = 20_000;
 
 /** Tells a watch, a dispatcher or a routine from any other, as its pid and when it started, since a pid comes again. */
@@ -56,7 +56,7 @@ export function watchLine(at, presses, now) {
   const looked = watch.looked == null ? null : `looked ${lookedAgo(watch.looked, now)}`;
   if (watch.running) {
     const doing = `running since ${new Date(watch.running.since).toTimeString().slice(0, 5)}`;
-    return runsLine(watch.running, presses, now, `${doing} · ${looked ?? "hasn't looked yet"}`, "its sessions");
+    return runsLine(watch.running, presses, now, `${doing} · ${looked ?? "hasn't looked yet"}`, "It hasn't stopped yet. Stop again ends it at once, without waiting for its sessions.");
   }
   if (isStarting(repo, presses, now)) return STARTING;
   return { color: "dim", words: ["off, so pull requests aren't looked at", ...(looked === null ? [] : [looked])].join(" · "), button: "Start", can: true, below: null, fault: false };
@@ -128,16 +128,16 @@ export function notifierLine(notifier, presses, now, { cant } = {}) {
   if (notifier === undefined) return { ...none, color: "dim", words: "Looking…", below: null };
   const { running, problem } = notifier;
   if (problem) return { ...none, color: "ansi1", words: "unknown", below: `Couldn't read the notifier: ${problem}`, fault: true };
-  if (running) return runsLine(running, presses, now, `running since ${whenOf(running.since, now)}`, "its read of the bot to end"); // It can run for days.
+  if (running) return runsLine(running, presses, now, `running since ${whenOf(running.since, now)}`, "It hasn't stopped yet."); // It can run for days. The button that was pressed stays dimmed until it has ended, so this says nothing of another Stop.
   if (isStarting("notifier", presses, now)) return STARTING;
   return { color: "dim", words: "off, so nothing reads what is sent to the bot", button: "Start", can: cant === undefined, below: cant ?? null, fault: false };
 }
 
-/** The status of a watch or a notifier that runs, with `words` unless it is being stopped. `waits` is what it waits for before it ends. */
-function runsLine(running, presses, now, words, waits) {
+/** The status of a watch or a notifier that runs, with `words` unless it is being stopped. `late` is said below them when it still runs a while after a Stop. */
+function runsLine(running, presses, now, words, late) {
   const stop = presses.stops[keyOf(running)];
   if (stop && !stop.why && now - stop.at < STOPS_MS) return { color: "ansi2", words: "stopping…", button: "Stop", can: false, below: null, fault: false };
-  const below = stop ? stop.why ?? `It hasn't stopped yet. Stop again ends it at once, without waiting for ${waits}.` : null;
+  const below = stop ? stop.why ?? late : null;
   return { color: "ansi2", words, button: "Stop", can: true, below, fault: Boolean(stop?.why) };
 }
 

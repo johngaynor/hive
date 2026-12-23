@@ -79,19 +79,6 @@ const asked = (name: string) => world.runs.filter(([asked]: string[]) => asked =
 
 const NOW = new Date(2026, 0, 5, 18, 0).getTime();
 
-test("a dispatcher that the sidebar's Start started a moment ago and its Stop has ended since is off, and can be started again", async () => {
-  const { see, shows, colors, click } = await services({ repo: null, dispatcher: dispatcher(null) });
-  const stands = () => [...shows(), colors()[1]];
-  click();
-  assert.deepEqual(stands(), ["Start", false, "ansi3"]);
-  see({ repo: null, dispatcher: dispatcher(RUNNING) });
-  assert.deepEqual(stands(), ["Stop", true, "ansi2"]);
-  click();
-  assert.deepEqual(stands(), ["Stop", false, "ansi2"]);
-  see({ repo: null, dispatcher: dispatcher(null) });
-  assert.deepEqual(stands(), ["Start", true, "dim"]);
-});
-
 const THERE = { repo: null, cards: [], watch: null, problem: "this space is on another computer", away: true };
 const BROKEN = { problem: "Error: broken" };
 const UNREAD_WATCH = { repo: "/code/api", watch: null, ...BROKEN, away: false };
@@ -105,6 +92,28 @@ const several = (api: boolean, web: boolean | null) => ({
 /** The same, with the dispatcher and the notifier that run, if any. */
 const severalWith = (api: boolean, web: boolean | null, running: object | null, notifying: object | null) => ({ ...several(api, web), dispatcher: dispatcher(running), notifier: notifier(notifying) });
 const SPACE_TAB = { ...WATCH_TAB, folder: "/s" };
+
+/** Each row is what the sidebar's button starts and stops, and what the panel reads while that is off, and while it runs. */
+const RESTARTS: [what: string, off: object, on: object][] = [
+  ["a dispatcher", { repo: null, dispatcher: dispatcher(null) }, { repo: null, dispatcher: dispatcher(RUNNING) }],
+  ["the watches of a space with several repos, the dispatcher and the notifier", severalWith(false, false, null, null), severalWith(true, true, RUNNING, NOTIFYING)],
+];
+for (const [what, off, on] of RESTARTS) {
+  test(`after the sidebar's Start and then its Stop, all within 10 seconds, ${what} can be started again`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: NOW });
+    const { see, shows, colors, click } = await services(off);
+    const stands = () => [...shows(), colors()[1]];
+    click();
+    assert.deepEqual(stands(), ["Start", false, "ansi3"]);
+    see(on);
+    assert.deepEqual(stands(), ["Stop", true, "ansi2"]);
+    click();
+    assert.deepEqual(stands(), ["Stop", false, "ansi2"]);
+    see(off);
+    assert.deepEqual(stands(), ["Start", true, "dim"]);
+  });
+}
+
 /** Each row is what the panel read, the spaces there are, the button's word, its tip, which it has only when it can be pressed, and the tabs that a click opens or the processes that it interrupts. */
 const BUTTONS: [what: string, seen: object, spaces: object[], word: "Start" | "Stop", tip?: string, does?: unknown[]][] = [
   ["both are off", both(null, null), [HERE], "Start", "Run hive watch and hive dispatcher, each in a tab of its own", [WATCH_TAB, tabIn("s1")]],
