@@ -73,7 +73,7 @@ function waiting(t: TestContext) {
   const pull = (change: object = {}) => gh.set({ [branch]: ghPull({ headRefOid: commit, ...change }) });
   pull();
   const event = (name: EventName = "waiting-on-you"): Event => ({ id: randomUUID(), time: new Date().toISOString(), event: name, repo: checkout, card: "a-card", title: "A card", worktree: folder, summary: "Needs you: it changes hive.yaml, so it waits for you to merge it", pull: URL, issue: LINEAR });
-  return { checkout, folder, branch, commit, gh, pull, event };
+  return { folder, branch, commit, gh, pull, event };
 }
 
 const sentOf = (telegram: FakeTelegram) => telegram.asked().filter(({ method }) => method === "sendMessage");
