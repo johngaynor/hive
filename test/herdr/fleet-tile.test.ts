@@ -169,7 +169,7 @@ const ROWS = [
 ];
 
 test("the Fleet tile has the figures in its head row, in the design's sizes, the column heads, and a row for each machine under Yours and Rented, says nothing of no dispatcher while one runs, and doesn't read how the machines stand itself", async (t) => {
-  const { draw, tick, reads } = await fleet(t, says(ROWS, { name: OWN }));
+  const { draw, tick, every, reads } = await fleet(t, says(ROWS, { name: OWN }));
   const { ids } = draw();
   assert.deepEqual(lit(draw()), ["All"], "nothing has been picked since the mod was loaded");
   assert.deepEqual(words(ids.get("fleet-head")), [
@@ -205,8 +205,11 @@ test("the Fleet tile has the figures in its head row, in the design's sizes, the
   for (const [id, tip] of [["yours-2", WHY], ["rented-1", WHY], ["yours-3", OFF], ["rented-2", OFF]]) assert.deepEqual([ids.get(`fleet-${id}-runs`).cut, ids.get(`fleet-${id}-runs`).tip], [true, tip], id);
   assert.equal(ids.get("fleet-yours-0-shard").tip, "Shard 1 of 3");
   assert.deepEqual([ids.get("tile").edge, ids.get("tile").corner], ["border", 8], "the frame of the other tiles");
-  tick();
-  assert.ok(!reads().includes("tests.ts"));
+  assert.deepEqual(every, [2000, 5000, 440]);
+  for (const ms of every) {
+    tick(ms);
+    assert.ok(!reads().includes("tests.ts"), `the timer of ${ms} ms`);
+  }
 });
 
 test("a row of the Fleet tile has a bar and a percentage for its CPU and its memory, orange from 75% and red from 90%, greyed below that on one that is off, and with no reading a dash beside an empty bar", async (t) => {
@@ -547,13 +550,14 @@ const LATER: [what: string, rows: object[], ms: number, view: string, visible: b
 ];
 for (const [what, rows, ms, view, visible, again, filter] of LATER) {
   test(`after ${what}, the Fleet tile is ${again === 1 ? "drawn again, once" : "not drawn again"}`, async (t) => {
-    const { draw, tick, show, pick } = await fleet(t, says(rows));
+    const { draw, tick, blink, show, pick } = await fleet(t, says(rows));
     if (filter !== undefined) pick(filter);
     draw();
     show(view);
     world.visible = visible;
     t.mock.timers.setTime(NOW + ms);
     assert.equal(tick(), again);
+    assert.deepEqual([tick(5000), blink()], [0, 0], "the timers that read and that blink ask for no drawing");
     draw();
     assert.equal(tick(), 0, "its times are now those that it shows");
   });
