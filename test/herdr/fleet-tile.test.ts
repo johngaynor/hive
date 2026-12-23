@@ -201,6 +201,12 @@ test("40 machines in the Fleet tile scroll under the head row, the filters and t
   assert.equal(rows.length, 40);
   assert.ok(rows.every(([, { fixed }]) => fixed), "none is squeezed");
   for (const id of ["fleet-head", "fleet-filters", "fleet-columns"]) assert.deepEqual([ids.get(id).fixed, drawn(list).ids.has(id)], [true, false], id);
+  const holding = (el: any) => el.kids.find((kid: any) => drawn(kid).ids.has("fleet-list"));
+  const both = holding(ids.get("tile"));
+  const left = holding(both);
+  assert.equal(left.stacked, "down");
+  assert.deepEqual(left.kids.map((kid: any) => kid.elementId), ["fleet-filters", "fleet-columns", "fleet-list"], "one under the other");
+  for (const [what, el] of [["the list and the pane", both], ["the left column", left], ["the list", list]]) assert.deepEqual([el.grows, el.leastHigh], [true, 0], `${what} is as high as the room that is left, not as its rows`);
   assert.ok(!ids.has("fleet-rented"));
   assert.deepEqual(words(ids.get("fleet-head")).slice(-4), ["0:foreground", "in trouble:muted", "$0.00:accent", "an hour for 0 rented:muted"]);
 });
@@ -225,7 +231,7 @@ test("a click on a row of the Fleet tile picks its machine: that row alone is ma
   const { ids } = draw();
   const both = ids.get("tile").kids.find(({ kids }: any) => kids?.includes(ids.get("fleet-picked")));
   assert.equal(both.stacked, "across");
-  assert.deepEqual(both.kids.map((kid: any) => ["fleet-columns", "fleet-list", "fleet-picked"].filter((id) => drawn(kid).ids.has(id))), [["fleet-columns", "fleet-list"], ["fleet-picked"]], "the pane is at the right of the list, and doesn't scroll with it");
+  assert.deepEqual(both.kids.map((kid: any) => ["fleet-head", "fleet-filters", "fleet-columns", "fleet-list", "fleet-picked"].filter((id) => drawn(kid).ids.has(id))), [["fleet-filters", "fleet-columns", "fleet-list"], ["fleet-picked"]], "the pane is at the right of the filters and the list, and doesn't scroll with it");
 
   assert.equal(click("fleet-yours-1"), 1);
   assert.deepEqual(marked(), ["fleet-yours-1:selected"]);
@@ -267,9 +273,13 @@ test("a filter of the Fleet tile that leaves out the picked machine keeps it in 
   const now = draw();
   assert.ok(!now.ids.has("fleet-rented-0"), "the filter leaves it out");
   assert.equal(words(now.ids.get("fleet-picked"))[0], "hidden-rent:foreground");
+  const up = () => words(draw().ids.get("fleet-picked")).at(-1);
+  assert.equal(up(), "38m · $0.10 so far at $0.17 an hour:foreground");
   assert.equal(tick(), 0, "no time has changed");
   t.mock.timers.setTime(NOW + MINUTE);
   assert.equal(tick(), 1);
+  assert.equal(up(), "39m · $0.10 so far at $0.17 an hour:foreground");
+  assert.equal(tick(), 0, "its time is now the one that it shows");
 });
 
 /** What Herdr kept from its last run. */

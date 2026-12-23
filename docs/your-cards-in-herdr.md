@@ -33,7 +33,7 @@ Under the filters are two sections, **Yours**, with your Mac first, and **Rented
 - **Up,** for how long a rented machine has been up, such as `38m` or `1h 12m`. It is a dash for yours, and for a rented one that isn't connected.
 - **Per hour,** the price of a rented machine, such as `$0.17`, and a dash for yours.
 
-Click a row to pick its machine. The row is then marked, and the pane at the right of the list has the machine's icon, name and state, over these lines:
+Click a row to pick its machine. The row is then marked, and the pane at the right of the filters and the list has the machine's icon, name and state, over these lines:
 
 - **Running,** only while it runs tests: the card and its step, and how many of the tests have ended, such as `41 of 96 tests`. While no one knows how many there are, it has those that have ended, such as `87 tests so far`, or only the card before the first has.
 - **Kind,** `rented` or `yours`.
