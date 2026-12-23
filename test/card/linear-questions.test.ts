@@ -28,12 +28,12 @@ const WITH_NEEDS_HUMAN = [NEEDS_HUMAN, ...STATES.started!];
 /** What Linear answers, as a team whose started statuses are `started`. The requests that `fails` finds get an error. Each comment gets the next id. */
 function questionLinear(t: TestContext, started = WITH_NEEDS_HUMAN, fails?: RegExp): () => { query: string; variables: Record<string, string> }[] {
   let comments = 0;
-  const requests = fakeLinear(t, (query: string, variables: Record<string, string>) => {
+  const requests = fakeLinear(t, (query: string) => {
     if (fails?.test(query)) return { errors: [{ message: `It is refused for ${KEY}.` }] };
     if (query.includes("commentCreate")) return { data: { commentCreate: { success: true, comment: { id: `comment-${++comments}` } } } };
     if (query.includes("commentResolve")) return { data: { commentResolve: { success: true } } };
     if (query.includes("issueUpdate")) return { data: { issueUpdate: { success: true } } };
-    if (/team\(/.test(query)) return { data: { team: { states: { nodes: variables.type === "started" ? started : STATES[variables.type!] } } } };
+    if (/team\(/.test(query)) return { data: { team: { states: { nodes: started } } } };
     return { data: { issue: linearIssue(ISSUE) } };
   });
   return () => requests.map(({ init }) => JSON.parse(init.body as string) as { query: string; variables: Record<string, string> });
