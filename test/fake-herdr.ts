@@ -95,6 +95,13 @@ function element(): any {
   return proxy;
 }
 
+/** An element that also keeps which way it lays out what is in it, as `stacked`: "across" for h_flex and "down" for v_flex. */
+function laidOut(stacked: "across" | "down"): any {
+  const drawn = element();
+  drawn.stacked = stacked;
+  return drawn;
+}
+
 /** An element that also keeps which file it draws, as an icon or a picture. */
 function drawing(file: string): any {
   const drawn = element();
@@ -125,8 +132,8 @@ const kit = () => ({
   div: element,
   svg: drawing,
   image: drawing,
-  h_flex: element,
-  v_flex: element,
+  h_flex: () => laidOut("across"),
+  v_flex: () => laidOut("down"),
   PathBuilder: { fill: element, stroke },
   TextView: { new: element, markdown: (id: string, text: string) => element().id(id).child(text) },
   Input: { new: element },
