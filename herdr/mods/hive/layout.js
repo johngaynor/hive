@@ -5,9 +5,9 @@
 // hive-v3 has no sidebar: a head row with the word hive, the space selector, which
 // space-menu.js draws and which changes the space there, a switch between its views
 // Overview, Cards, Compute and Settings, six counts, of the cards, the test machines, the rented
-// ones and the weekly limit, and the buttons, and under it the view that is picked,
-// as v3-view.js has it. Overview has Chat on the left, below the tile Needs you, and on
-// the right the tiles Test runs and Test balance over Issues, This Mac and Services.
+// ones and the weekly limit, and the buttons. Under it, at the left of every view, is the tile
+// Needs you over Chat, and at the right the view that is picked,
+// as v3-view.js has it. Overview has the tiles Test runs and Test balance over Issues, This Mac and Services.
 // Cards has the tiles Pipeline, Card timeline and Flow, of pipeline-tile.js,
 // card-timeline-tile.js and flow-tile.js. Compute has the tiles Fleet, Autoscaler and Scaling trends, of fleet-tile.js,
 // autoscaler-tile.js and scaling-tile.js. Settings has the tile Space, of
