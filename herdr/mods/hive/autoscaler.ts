@@ -41,12 +41,13 @@ interface Running {
 /** Whether a dispatcher runs, and how things stand there. */
 type Dispatcher = { state: "off" } | Running;
 
-/** What a level does, in words: what a machine is rented for, how many are at most, and how long one has no run before it is given back. */
+/** What a level does, in words: what a machine is rented for, how many are at most, and how long one has no run before it is given back. One that `needsTime` can't be set from now on. */
 interface LevelRow {
   level: string;
   rents: string;
   most: string;
   idle: string;
+  needsTime: boolean;
 }
 
 type Known = Rented | GaveBack | Refused | LevelChange;
@@ -69,7 +70,7 @@ export interface Autoscaler {
 
 /** What each level does, in words, with off first and the others in the order that they are given in. */
 export function levelRows({ off, ...others }: typeof LEVELS): LevelRow[] {
-  return Object.entries({ off, ...others }).map(([level, figures]) => ({ level, rents: rentsFor(figures), most: String(figures.most), idle: idleFor(figures.idle) }));
+  return Object.entries({ off, ...others }).map(([level, figures]) => ({ level, rents: rentsFor(figures), most: String(figures.most), idle: idleFor(figures.idle), needsTime: figures.holds }));
 }
 
 const minutes = (ms: number) => `${ms / 60_000} min`;
