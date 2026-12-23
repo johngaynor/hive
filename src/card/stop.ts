@@ -16,7 +16,7 @@ import { watchOf } from "../watch/file.ts";
 const MOST_SECONDS = 20;
 
 /** Sends SIGINT to the process group that `pid` is in, so that the sessions it runs hear it too. It throws when there is no such process. */
-export function interrupt(pid: number): void {
+function interrupt(pid: number): void {
   process.kill(-groupOf(pid), "SIGINT");
 }
 

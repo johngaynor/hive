@@ -78,7 +78,7 @@ const LEAVES = 2000;
 /** How much of what the script says is kept, in characters, to say why a run couldn't start. */
 const KEPT = 2000;
 
-export interface Worker {
+interface Worker {
   /** What the dispatcher and hive test call its machine. */
   name: string;
   /** How to reach the dispatcher now. It can throw. */

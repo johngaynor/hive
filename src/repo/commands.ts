@@ -27,7 +27,7 @@ const SETTINGS_FILE = ".claude/settings.json";
 /** Claude Code's settings. hive passes most of them on as they are. */
 export type Settings = Record<string, unknown>;
 
-export interface Rules {
+interface Rules {
   /** The commands that its agents may run, or none when it names none. */
   commands: string[];
   /** Its settings for Claude Code, empty when it has none. */

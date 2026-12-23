@@ -53,7 +53,7 @@ export interface SpaceCards {
   why?: string;
 }
 
-export type AllSpaces = { agents: string; spaces: SpaceCards[] } | { problem: string };
+type AllSpaces = { agents: string; spaces: SpaceCards[] } | { problem: string };
 
 type Read = ReturnType<typeof cardsOf>;
 
