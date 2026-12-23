@@ -1,0 +1,140 @@
+// What the tile Pipeline of the layout hive-v3 shows: which factory, how many of its
+// cards are under way and need you, a column for each step with the cards on it, and the
+// step where they pile up. It imports nothing of Herdr's, so that the tests can run it.
+// pipeline-tile.js draws it.
+import { NEEDS } from "./answers.js";
+
+/** From this many cards on, a step can be the one where they pile up. */
+const PILE = 3;
+
+/**
+ * @typedef {{ id: string | null, name: string, status: string, since: number, steps: string[], at: number, factory: string | null }} Card
+ * @typedef {{ steps: { name: string }[], starts: { step: string, label?: string }[], edges: { from: string, to: string, label?: string }[] }} Graph
+ * @typedef {{ uses?: { folder: string }, unsure?: true }} Named
+ * @typedef {Named & { name: string, repos?: (Named & { name: string })[] }} Space
+ */
+
+/** @param {{ status: string }} card */
+const isUnderWay = ({ status }) => status !== "Finished";
+/**
+ * Whether a card, as `shownAs` of answers.js gives it, needs you.
+ * @param {{ status: string }} card
+ */
+export const needsYou = ({ status }) => NEEDS.includes(status);
+
+/**
+ * The folders of the factories that the space called `name` uses, for all of its repos and for one, from the
+ * `spaces` that factories.ts lists, or null before it has. `all` is false when there may be others: while the spaces
+ * or which one it is aren't known, and when hive can't tell the factory of the space or of a repo, which is `unsure`
+ * then. One with neither that nor `uses` surely has none that cards go through, as a space that names one only for its repos.
+ * @param {Space[] | null} spaces
+ * @param {string | null} name
+ */
+export function usedIn(spaces, name) {
+  const space = spaces?.find((one) => one.name === name);
+  const named = space === undefined ? [] : [space, ...(space.repos ?? [])];
+  return { folders: named.flatMap(({ uses }) => (uses === undefined ? [] : [uses.folder])), all: space !== undefined && !named.some(({ unsure }) => unsure) };
+}
+
+/**
+ * The folder of the factory to show, or null with none: `kept`, the one that showed last, while it is still one that
+ * the space uses or a card under way has, or else the one of those with the most cards under way, and the first by the
+ * folder's name when they have the same. `used` has those that the space uses. `sure` says whether `cards` and `used`
+ * are surely all of them. While they may not be, `kept` stays, since what has it may be missing.
+ * @param {Card[]} cards
+ * @param {string[]} used
+ * @param {string | null} kept
+ * @param {boolean} sure
+ */
+export function factoryToShow(cards, used, kept, sure) {
+  /** @type {Map<string, number>} */
+  const counts = new Map(used.map((folder) => [folder, 0]));
+  for (const { factory } of cards.filter(isUnderWay)) if (factory !== null) counts.set(factory, (counts.get(factory) ?? 0) + 1);
+  if (kept !== null && (!sure || counts.has(kept))) return kept;
+  const nameOf = (/** @type {string} */ folder) => folder.split("/").at(-1) ?? "";
+  const compare = (/** @type {string} */ a, /** @type {string} */ b) => (a < b ? -1 : a > b ? 1 : 0);
+  const [first] = [...counts].sort(([a, m], [b, n]) => n - m || compare(nameOf(a), nameOf(b)) || compare(a, b));
+  return first?.[0] ?? null;
+}
+
+/**
+ * What the tile shows of the factory in `folder`, whose `graph` is as factories.ts gives it, or null when it isn't
+ * known. `cards` are all of the space's, as `shownAs` gives them. A step that only a label leads to has a column only
+ * while a card is on it. So has one that isn't in the graph, after the others, as when the run goes through a copy of
+ * the factory from before it lost the step, or the factories were read before it got it. With no graph, the steps are
+ * those that the cards have. `unplaced` has the cards with no steps, since cards.ts couldn't tell where they stand, and
+ * their `text` says why. They count too. A card of no factory, which has no run or one that can't be read, does not.
+ * @template {Card} C
+ * @param {C[]} cards
+ * @param {string | null} folder
+ * @param {Graph | null} graph
+ */
+export function pipelineOf(cards, folder, graph) {
+  const its = cards.filter((card) => isUnderWay(card) && card.factory !== null && card.factory === folder);
+  /** @type {Map<string, C[]>} */
+  const on = new Map();
+  /** @type {C[]} */
+  const unplaced = [];
+  for (const card of its) {
+    const step = card.at === card.steps.length ? card.steps.at(-1) : card.steps[card.at];
+    if (step === undefined) unplaced.push(card);
+    else on.set(step, [...(on.get(step) ?? []), card]);
+  }
+  const all = graph === null ? stepsOf(its) : graph.steps.map(({ name }) => name);
+  const always = graph === null ? new Set(all) : withNoLabel(graph);
+  const steps = [...all.filter((step) => always.has(step) || on.has(step)), ...[...on.keys()].filter((step) => !all.includes(step))];
+  const columns = steps.map((step) => {
+    const here = [...(on.get(step) ?? [])].sort((a, b) => Number(needsYou(b)) - Number(needsYou(a)) || a.since - b.since);
+    return { step, cards: here, needs: here.filter(needsYou).length };
+  });
+  return { under: its.length, needs: its.filter(needsYou).length, unplaced, columns, pile: pileOf(columns) };
+}
+
+/**
+ * The steps that a card with no label can come to.
+ * @param {Graph} graph
+ */
+function withNoLabel({ starts, edges }) {
+  const reached = new Set(starts.filter(({ label }) => label === undefined).map(({ step }) => step));
+  // A set goes on to what is added on the way.
+  for (const step of reached) for (const { from, to, label } of edges) if (from === step && label === undefined) reached.add(to);
+  return reached;
+}
+
+/**
+ * All the steps that `cards` have. A card's leave out those that only a label it doesn't have leads to, so it starts
+ * from the card with the most, and each step that is missing goes after the one before it, or first when none is.
+ * @param {Card[]} cards
+ */
+function stepsOf(cards) {
+  const [first = [], ...others] = cards.map(({ steps }) => steps).sort((a, b) => b.length - a.length);
+  const all = [...first];
+  for (const steps of others) {
+    steps.forEach((step, i) => {
+      if (!all.includes(step)) all.splice(i === 0 ? 0 : all.indexOf(steps[i - 1] ?? "") + 1, 0, step);
+    });
+  }
+  return all;
+}
+
+/**
+ * The step with the most cards, when it has enough of them and no other has as many, or null.
+ * @param {{ step: string, cards: unknown[] }[]} columns
+ */
+function pileOf(columns) {
+  const [first, second] = [...columns].sort((a, b) => b.cards.length - a.cards.length);
+  if (first === undefined || first.cards.length < PILE || first.cards.length === second?.cards.length) return null;
+  return { step: first.step, count: first.cards.length };
+}
+
+/**
+ * How long a card has stood as it does, `since` then, such as 22m, 1h 05m or 2d.
+ * @param {number} since
+ * @param {number} now
+ */
+export function stoodFor(since, now) {
+  const minutes = Math.max(0, Math.floor((now - since) / 60_000));
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours}h ${String(minutes % 60).padStart(2, "0")}m` : `${Math.floor(hours / 24)}d`;
+}
