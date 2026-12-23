@@ -159,7 +159,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       await busyMini(scene);
       await handsIn("a");
       cloud.fails(NOT_ALLOWED, "run-instances");
-      await look();
+      await look(10 * MINUTE);
       assert.ok(here.said().includes("No machine was rented as rent-10001."), here.said());
       cloud.fails(null, "run-instances");
       await setLevel("max", "2h");

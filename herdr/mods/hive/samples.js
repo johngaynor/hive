@@ -11,11 +11,13 @@ import { samples as chatSamples } from "./chat.js";
 import { samples as dashboardSamples } from "./dashboard.js";
 import { samples as factoriesSamples } from "./factories.js";
 import { samples as limitsSamples } from "./limits.js";
+import { samples as macTileSamples } from "./mac-tile.js";
 import { samples as machinesSamples } from "./machines.js";
 import { samples as pixelSamples } from "./pixel.js";
 import { samples as rentedSamples } from "./rented.js";
 import { acrossSamples as routinesAcrossSamples, samples as routinesSamples } from "./routineview.js";
 import { samples as runsSamples } from "./runs.js";
+import { samples as runsTileSamples } from "./runs-tile.js";
 import { samples as servicesSamples } from "./services.js";
 import { samples as servicesTabSamples } from "./services-tab.js";
 import { samples as testsSamples } from "./tests.js";
@@ -50,6 +52,8 @@ export const GROUPS = {
   rented: rentedSamples,
   factories: factoriesSamples,
   tile: tileSamples,
+  "test-runs": runsTileSamples,
+  "mac-tile": macTileSamples,
   views: viewsSamples,
   bar: barSamples,
   settings: (t, { settings }) => settings.samples(t),
