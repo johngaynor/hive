@@ -418,28 +418,33 @@ function arithmeticEnd(text: string, start: number, command: boolean, inner: str
  * `${(f)X}`, and whether an `e` is among them. The text that a flag takes, as
  * the `:` of `(s:::)`, is none. The end is `start` itself when there are none,
  * and when a quote, a brace or a substitution is in them, so that these are read
- * as in the rest of the `${…}`. Flags that can't be read count as an `e`.
+ * as in the rest of the `${…}`. Flags that can't be read count as an `e`, as do
+ * those with a line that goes on in them, and those of 200 characters or more.
  */
 function flagsAt(text: string, start: number): { end: number; expands: boolean } {
   if (text[start] !== "(") return { end: start, expands: false };
+  const unread = { end: start, expands: true };
+  const flags = text.slice(start, start + 200);
   let expands = false;
-  let i = start + 1;
-  while (text[i] !== ")") {
-    const flag = text[i++];
-    if (flag === undefined) return { end: start, expands: true };
+  let i = 1;
+  while (flags[i] !== ")") {
+    const flag = flags[i++];
+    if (flag === undefined) return unread;
     if (flag === "e") expands = true;
     if (!"gjlrsIZ_".includes(flag)) continue;
-    const open = text[i];
-    if (open === undefined) return { end: start, expands: true };
+    const open = flags[i];
+    if (open === undefined) return unread;
     const close = ")]}>"["([{<".indexOf(open)] ?? open;
     // `l` and `r` take up to three texts.
-    for (let taken = 0; taken < ("lr".includes(flag) ? 3 : 1) && text[i] === open; taken++) {
-      const end = text.indexOf(close, i + 1);
-      if (end < 0) return { end: start, expands: true };
+    for (let taken = 0; taken < ("lr".includes(flag) ? 3 : 1) && flags[i] === open; taken++) {
+      const end = flags.indexOf(close, i + 1);
+      if (end < 0) return unread;
       i = end + 1;
     }
   }
-  return { end: /['"`{}]|\$\(/.test(text.slice(start, i)) ? start : i + 1, expands };
+  const seen = flags.slice(0, i);
+  if (seen.includes("\\\n")) return unread;
+  return { end: /['"`{}]|\$\(/.test(seen) ? start : start + i + 1, expands };
 }
 
 /**
@@ -464,18 +469,47 @@ function decoded(text: string): string {
   });
 }
 
-/** What makes a substitution with a `$`, with a `${` or with a backslash before it, where its `lastIndex` is, also past quotes that the shell drops. A backslash does so when it takes the escape off a sign, or is itself what escapes the first of two. */
-const AFTER_DOLLAR = /(?:["']|\$"|\\\n)*(?:[({]|\$')/y;
-const AFTER_BRACE = /(?:["']|\$"|\\\n)*(?:[\s|]|\$')/y;
-const AFTER_ESCAPE = /(?:["']|\$"|\\\n)*(?:[\\`]|\$[({'])/y;
+/** `next` where the pattern's `lastIndex` is, also past quotes that the shell drops. With 16 of those there it matches whatever comes next, so that the time for many of them doesn't grow with their square. */
+const pastQuotes = (next: RegExp) => new RegExp(`(?:["']|\\$"|\\\\\\n){16}|(?:["']|\\$"|\\\\\\n){0,15}(?:${next.source})`, "y");
 
-/** Whether what `made` ends with could be part of a substitution with the text from `at` on. */
-function joins(made: string, text: string, at: number): boolean {
-  const after = made.endsWith("${") ? AFTER_BRACE : made.endsWith("$") ? AFTER_DOLLAR : made.endsWith("\\") ? AFTER_ESCAPE : null;
-  if (after === null) return false;
+/**
+ * What makes a substitution with a `$`, with a `${` or with a backslash before
+ * it. A `$` also does so by taking the `$` of a real one for its second, as the
+ * shell's process ID, so that the rest is only text, where a `'` hides nothing.
+ * A backslash does so when it takes the escape off a sign, or the sign's own
+ * meaning.
+ */
+const AFTER: Record<string, RegExp> = {
+  $: pastQuotes(/[({]|\$(?:['(]|\{(?!\w+\}))/),
+  "${": pastQuotes(/[\s|]|\$'/),
+  "\\": pastQuotes(/[\\`]|\$[({']/),
+};
+
+/** The `$`, `${` or backslash that the text ends with, when nothing before it in the text escapes it or takes it for its own, as the first `$` of a `$$` does. */
+function tailOf(text: string): string {
+  let tail = "";
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]!;
+    const next = text[i + 1];
+    if (char === "\\" && next === "\n") i++;
+    else if ((char === "\\" && next !== undefined) || (char === "$" && next === "$")) {
+      tail = "";
+      i++;
+    } else tail = char === "$" || char === "\\" ? char : char === "{" && tail === "$" ? "${" : "";
+  }
+  return tail;
+}
+
+/** Whether such a `tail` could be part of a substitution with the text from `at` on. */
+function joins(tail: string, text: string, at: number): boolean {
+  const after = AFTER[tail];
+  if (after === undefined) return false;
   after.lastIndex = at;
   return after.test(text);
 }
+
+/** The text without the double quotes that the shell drops from it, which are those that aren't escaped. */
+const unquoted = (text: string) => text.replace(/(\\[\s\S])|"/g, "$1");
 
 /** Whether the text, once the shell has dropped the double quotes in it, has the start of a substitution. */
 const runs = (text: string) => RUNS.test(text.replaceAll('"', ""));
@@ -535,7 +569,7 @@ function braceEnd(text: string, start: number, quoted: Quoted, inner: string[], 
       if ((strict && /["{}]/.test(hidden)) || ((quoted || !QUOTES_AFTER.test(head)) && runs(hidden))) break;
       const made = ansi ? decoded(hidden) : hidden;
       if (again && LOOSE.test(made)) break;
-      if (ansi && counts() && (runs(made) || joins(made, text, end + 1))) break;
+      if (ansi && counts() && (runs(made) || joins(tailOf(unquoted(made)), text, end + 1))) break;
       add("§");
       i = end + 1;
     } else if (char === "$" || char === "`") {
@@ -545,7 +579,7 @@ function braceEnd(text: string, start: number, quoted: Quoted, inner: string[], 
       i = Math.max(i + 1, end);
     } else if (char === '"') {
       const end = quotedEnd(text, i + 1, strict ? "}'" : "", inner, true);
-      if (text[end - 2] === "$" && joins("$", text, end) && counts()) break;
+      if (tailOf(text.slice(i + 1, end - 1)) === "$" && joins("$", text, end) && counts()) break;
       add("§");
       i = end;
     } else if (!strict && (char === "<" || char === ">") && text[i + 1] === "(") {
