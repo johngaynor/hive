@@ -410,7 +410,7 @@ The file `~/.hive/dispatcher/scaler.jsonl` has which machines the dispatcher [re
 
 - **`time`** is when the last machine of the line was launched, in UTC.
 - **`machines`** has every machine that the look rented for that reason.
-- **`why`** says what the level rented them for: runs that waited, the spare of `aggressive`, or `max`, which holds its machines whether runs wait or not. For the first two, it also says how many machines were rented before that look, and the most that the level rents. The runs are those with no machine free or on its way, so there can be more of them than machines in the line, as when the cap lets no more be rented.
+- **`why`** says what the level rented them for: runs that waited, the spare of `aggressive`, or `max`, which holds its machines whether runs wait or not. For the first two, it also says how many machines were rented before that look, and the most that the level rents. The runs are those that the look was to rent a machine for, by [the rules of the level](#let-hive-rent-by-itself): no machine was free or on its way for them, and at `low` and `moderate`, a run that still had to wait for the level's time isn't one of them. There can be more of them than machines in the line, as when the cap lets no more be rented or AWS refuses one.
 
 A look at `aggressive` that rents for runs and for the spare adds a line for each. The first machines that it launched count for the runs.
 

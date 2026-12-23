@@ -80,7 +80,7 @@ export interface Machine {
 /** How many machines to rent, and the names of those to give back: the ones that are idle, and the ones whose worker didn't connect in time. */
 export interface Decision {
   rent: number;
-  /** For how many runs a machine is wanted that isn't there, also when the level's most lets fewer be rented. What is rented beyond them is spare, except at a level that holds its machines. */
+  /** How many of the runs that a machine may be rented for by now have none free or on its way, also when the level's most lets fewer be rented. What is rented beyond them is spare, except at a level that holds its machines. */
   left: number;
   idle: string[];
   silent: string[];

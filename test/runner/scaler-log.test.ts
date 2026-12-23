@@ -156,6 +156,33 @@ const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void
     },
   ],
   [
+    "a look that rents while 2 machines are on their way counts only the run that neither is there for",
+    "aggressive",
+    async (scene) => {
+      const { look, handsIn } = scene;
+      await busyMini(scene);
+      await handsIn("a");
+      await look();
+      const before = kept();
+      for (const name of ["b", "c"]) await handsIn(name);
+      await look();
+      assert.deepEqual(kept().slice(before.length), [rented(Date.now(), ["rent-10003"], "1 run waited, with 2 of 32 rented"), rented(Date.now(), ["rent-10004"], "a spare, with 2 of 32 rented")]);
+    },
+  ],
+  [
+    "a look at low counts only the run that has waited 10 minutes, and not 3 that have waited a minute",
+    "low",
+    async (scene) => {
+      const { look, handsIn } = scene;
+      await busyMini(scene);
+      await handsIn("a");
+      await look(9 * MINUTE);
+      for (const name of ["b", "c", "d"]) await handsIn(name);
+      await look(MINUTE);
+      assert.deepEqual(kept(), [rented(Date.now(), ["rent-10001"], "1 run waited, with 0 of 5 rented")]);
+    },
+  ],
+  [
     "a look at max keeps one line, with only the machines that it rented",
     "off",
     async ({ cloud, look }) => {
