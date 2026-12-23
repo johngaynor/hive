@@ -7,5 +7,4 @@ Each tracker that a card can come from is a file in `src/trackers/`. To add one,
 What decides what a card or a routine does next goes in `src/card/` or `src/routine/`, not in `src/cli/`, which only reads the command, calls the engine and prints what it gives back. That is the rule for new code. Some of what is there differs from it, such as:
 
 - **`src/watch/`** has much of what decides what a card does next once the watch looks at it, such as sending it back for a conflict or a failed check, in `src/watch/back.ts`.
-- **`src/cli/design.ts`** makes the folder of `hive design card` itself.
 - **`src/cli/install.ts`** handles the signals that stop the dispatcher, a worker and the notifier, and starts each again with new code.

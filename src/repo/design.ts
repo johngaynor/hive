@@ -357,6 +357,16 @@ export function ownDesignFolder(checkout: string, issue: string): string {
   return sharedFile(checkout, path.join("hive-design", "own", folderName(issue)));
 }
 
+/** Makes that folder where it isn't there, and has only the user open it from then on, also when others could before. It gives back where it is. It is in the git folder, where agents can write, so a link there throws a HiveError: through one, the mode of a folder elsewhere would change. */
+export function makeOwnDesignFolder(checkout: string, issue: string): string {
+  const folder = ownDesignFolder(checkout, issue);
+  const shared = path.dirname(path.dirname(path.dirname(folder))); // The folder is hive-design/own/<issue> there.
+  refuseLink(shared, path.relative(shared, folder));
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  chmodSync(folder, 0o700); // Or one that was there before would keep the mode it has.
+  return folder;
+}
+
 /** Each file in the folder `design`, by its path from there, other than hive's own copies and records, in order. */
 function filesIn(design: string): string[] {
   if (!existsSync(design)) return [];
