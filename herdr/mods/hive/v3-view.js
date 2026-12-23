@@ -1,6 +1,6 @@
 // Which view the layout hive-v3 shows under its head row: Overview, with Chat and
-// the tiles beside it, Compute, with the tiles Fleet, Autoscaler and Scaling
-// trends, or Settings, with the tile Space and those that settings.js draws. They are
+// the tiles beside it, Cards, with the tiles Pipeline, Card timeline and Flow,
+// Compute, with the tiles Fleet, Autoscaler and Scaling trends, or Settings, with the tile Space and those that settings.js draws. They are
 // a stack in the layout, as Vibe's views are, and the switch in the head row, which
 // views.js draws, picks one. The gear of Vibe's row picks Settings too, as it has V3 come on.
 //
@@ -12,7 +12,7 @@ import { layout, run } from "herdr";
 import { find } from "./chat.js";
 
 /** The views, and what the switch calls each. */
-export const V3_VIEWS = { overview: "Overview", compute: "Compute", settings: "Settings" };
+export const V3_VIEWS = { overview: "Overview", cards: "Cards", compute: "Compute", settings: "Settings" };
 const STACK = "v3-views";
 /** The part of the stack that has the view. */
 const partOf = (view) => `v3-${view}`;
