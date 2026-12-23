@@ -1,8 +1,10 @@
 // What the tile Pipeline of the layout hive-v3 shows: which factory and repo, and those
 // to choose from, how many of their cards are under way and need you, a column for each
-// step with the cards on it, and the step where they pile up. It imports nothing of Herdr's, so that the tests can run it.
+// step with the cards on it, and the step where they pile up. And the issues that wait to
+// start, for the column Todo. It imports nothing of Herdr's, so that the tests can run it.
 // pipeline-tile.js draws it.
 import { NEEDS } from "./answers.js";
+import { groupsOf, repoNameOf } from "./groups.js";
 
 /** From this many cards on, a step can be the one where they pile up. */
 const PILE = 3;
@@ -11,6 +13,8 @@ const PILE = 3;
  * @typedef {{ id: string | null, name: string, status: string, since: number, steps: string[], at: number, factory: string | null, repo?: string | null }} Card
  * @typedef {{ steps: { name: string }[], starts: { step: string, label?: string }[], edges: { from: string, to: string, label?: string }[] }} Graph
  * @typedef {{ uses?: { folder: string }, unsure?: true }} Named
+ * @typedef {{ id: string, identifier: string, title: string, state: { name: string, type: string, position: number }, parent: { id: string } | null, labels?: string[], blockers: { id: string }[] }} Issue
+ * @typedef {{ list: Issue[] | null, all?: Issue[] | null, repos?: { name: string, links: string[] }[] | null, problem: string | null, unread?: object[] }} Issues What `state` of issues.js gives.
  * @typedef {Named & { name: string, repos?: (Named & { name: string })[] }} Space
  */
 
@@ -112,6 +116,28 @@ export const repoToShow = (names, picked) => (picked !== null && names.includes(
  * @param {string | null} repo
  */
 export const cardsOfRepo = (cards, repo) => (repo === null ? cards : cards.filter((card) => card.repo === repo));
+
+/**
+ * The issues that wait to start, for the column Todo: those in a status of Linear's type `unstarted`, in the order of
+ * the Issues list, so that a sub-issue is where its parent is. Of the repo of the name `repo`, or of all with null, when
+ * those with no label of a repo are there too. `waitsFor` is the name of the first open issue that blocks one, or null.
+ * `known` is false while they can't be read, or haven't been. What was read before is then still given.
+ * @param {Issues} at
+ * @param {string | null} repo
+ * @returns {{ known: boolean, issues: { id: string, name: string, title: string, status: string, waitsFor: string | null }[] }}
+ */
+export function todoOf({ list, all, repos, problem, unread = [] }, repo) {
+  const nameById = new Map((all ?? []).map(({ id, identifier }) => [id, identifier])); // Only open ones are read.
+  /** @type {Issue[]} */
+  const inOrder = groupsOf(list ?? [], []).flatMap(({ rows }) => rows.map(({ issue }) => issue));
+  const issues = inOrder
+    .filter((issue) => issue.state.type === "unstarted" && (repo === null || repoNameOf(issue, repos ?? []) === repo))
+    .map(({ id, identifier, title, state, blockers }) => {
+      const blocker = blockers.find((one) => nameById.has(one.id));
+      return { id, name: identifier, title, status: state.name, waitsFor: (blocker && nameById.get(blocker.id)) ?? null };
+    });
+  return { known: list !== null && !problem && unread.length === 0, issues };
+}
 
 /**
  * What the tile shows of the factory in `folder`, whose `graph` is as factories.ts gives it, or null when it isn't

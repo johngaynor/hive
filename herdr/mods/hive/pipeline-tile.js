@@ -3,6 +3,12 @@
 // the cards on it, those that need you first, and under them the step where cards pile
 // up, when one has more than the others. pipeline.js works that out.
 //
+// Before the steps is the column Todo, with the issues that wait to start and what each
+// waits for. Those are what the section of Dependencies and Issues read, which goes on in
+// every view of V3, so this asks Linear nothing. They go by the repo that is picked and not
+// by the factory, which an issue has none of. The column is always there, and says why in
+// it when they can't be read.
+//
 // main.js reads the cards. This draws them, and says why there are none in the words of
 // the Agents section. The factories and their steps it reads itself, with factories.ts, as
 // Cards comes on, every 60 seconds and as you go to another space, only while Cards shows
@@ -29,14 +35,15 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, window } from "herdr";
 import { AGE_MS, COLORS, noCardsNote, pill, unreadRepos } from "./agents.js";
-import { MONO } from "./issues.js";
+import { MONO, READ, READ_ACROSS, STALE, issuesHere } from "./issues.js";
 import { figureOf, needsOf } from "./needs.js";
-import { cardsOfRepo, factoriesOf, factoryToShow, needsYou, pipelineOf, repoToShow, reposOf, stoodFor, usedIn } from "./pipeline.js";
+import { cardsOfRepo, factoriesOf, factoryToShow, needsYou, pipelineOf, repoToShow, reposOf, stoodFor, todoOf, usedIn } from "./pipeline.js";
 import { plain } from "./plain.js";
 import { Reads } from "./reads.js";
 import { figure } from "./runs-tile.js";
 import { seen, sent } from "./seen.js";
 import { current } from "./space-chat.js";
+import { issuesNote } from "./teams.js";
 import { frame } from "./tile.js";
 import { v3View } from "./v3-view.js";
 
@@ -51,6 +58,8 @@ const LINE = 15;
 const LINES = 2;
 /** The size of a light. */
 const LIGHT = 7;
+/** The opacity of an issue that waits for another. */
+const WAITS = 0.7;
 
 /** The folder of the factory that shows, by the id of the Herdr space, and the name of the repo that is picked, or null for all, by keyOf. */
 const kept = { factories: new Map(), repos: new Map() };
@@ -114,14 +123,14 @@ export class PipelineTile {
     this.look(cx, false); // It is also drawn while it doesn't show.
     const at = seen();
     const { data } = this.reads;
-    return tile(t, at, needsOf(at, sent()), data, current(), Date.now(), kept);
+    return tile(t, at, needsOf(at, sent()), data, issuesHere(), current(), Date.now(), kept);
   }
 }
 
 const isSeen = () => v3View() === "cards" && window()?.visible !== false;
 
-/** The tile, for `at`, what the panel last read, as seen.js has it, what needsOf gives for it, `data`, what factories.ts last said, or null, the name of the hive space that you are in as `name`, and the factories that show and the repos that are picked as `kept`, where it keeps the factory that it picks once cards were read, and what a click picks. */
-function tile(t, at, { cards, known: allKnown }, data, name, now, kept) {
+/** The tile, for `at`, what the panel last read, as seen.js has it, what needsOf gives for it, `data`, what factories.ts last said, or null, the space's `issues`, as issuesHere gives them, the name of the hive space that you are in as `name`, and the factories that show and the repos that are picked as `kept`, where it keeps the factory that it picks once cards were read, and what a click picks. */
+function tile(t, at, { cards, known: allKnown }, data, issues, name, now, kept) {
   const spaces = Array.isArray(data?.spaces) ? data.spaces : null;
   const used = usedIn(spaces, name);
   const folder = factoryToShow(cards, used.folders, kept.factories.get(at.space) ?? null, allKnown && used.all);
@@ -136,6 +145,8 @@ function tile(t, at, { cards, known: allKnown }, data, name, now, kept) {
   const known = repo === null ? allKnown : !at.problem && !(at.unread ?? []).some((one) => one.name === repo);
   const graph = spaces?.flatMap(({ factories }) => factories).find((factory) => factory.folder === folder)?.graph ?? null;
   const { under, needs, unplaced, columns, pile } = pipelineOf(cardsOfRepo(cards, repo), folder, graph);
+  const todo = todoOf(issues, repo);
+  const waiting = figureOf(todo.known ? todo.issues.length : 0, todo.known); // Always a dash while they can't be read, also with those of the read before.
   const pickIn = (picks, key) => (picked, cx) => {
     picks.set(key, picked);
     cx.notify();
@@ -153,11 +164,13 @@ function tile(t, at, { cards, known: allKnown }, data, name, now, kept) {
       .child(div().id("pipeline-under").flex_none().when(unplaced.length > 0, (el) => el.tooltip(tip))
         .child(figure(t, HEAD, under === 1 ? "card under way" : "cards under way", [figureOf(under, known), t.foreground])))
       .child(div().id("pipeline-needs").flex_none().child(figure(t, HEAD, "need you", [figureOf(needs, known), needs > 0 ? t.blocked : t.muted])))
+      .child(div().id("pipeline-wait").flex_none().child(figure(t, HEAD, "wait to start", [waiting, t.dim])))
       .child(div().flex_1())
       .children(factorySwitch(t, factoriesOf(cards, used.folders, folder), folder, pickIn(kept.factories, at.space)))
       .children(repoChips(t, repos, repo, pickIn(kept.repos, picksOf))))
     .children(notes.map(([color, text], i) => div().id(`pipeline-note-${i}`).flex_none().w_full().text_color(color).child(plain(text))))
     .child(h_flex().id("pipeline-columns").flex_1().min_h(0).w_full().gap(6).items_stretch()
+      .child(todoColumn(t, todo, waiting, issues))
       .children(columns.map((one) => column(t, one, known, now))))
     .when(pile !== null, (el) => el.child(h_flex().id("pipeline-pile").flex_none().w_full().gap(6).pt(7).items_center().border_t(1).border_color(t.border).text_size(11)
       .child(div().flex_none().size(LIGHT).bg(t.ansi1))
@@ -185,15 +198,52 @@ function repoChips(t, names, shows, pick) {
     .children([null, ...names].map((name) => pill(t, plain(name ?? "All repos"), name === shows, 0, name === shows ? undefined : (cx) => pick(name, cx))))];
 }
 
+/** A column with nothing in it yet, as wide as the others. */
+const box = (t, id) => v_flex().id(id).flex_1().min_w(0).min_h(0).gap(6).p(9).rounded(8).border_1().border_color(t.border);
+/** What a column's cards or issues are in, which scrolls by itself. */
+const list = (id) => v_flex().id(id).flex_1().min_h(0).w_full().gap(5).pr(8).overflow_y_scrollbar();
+
+/** The column Todo: the issues that wait to start, as todoOf gives them, with how many as `count`. While they can't be read, or haven't been, it says why over those of the read before, by `state`, which issuesHere gives. */
+function todoColumn(t, { known, issues }, count, state) {
+  const note = known ? null : issuesNote({ ...state, count: state.list?.length ?? null });
+  const wrong = Boolean(state.problem) || (state.unread ?? []).length > 0;
+  return box(t, "pipeline-todo")
+    .child(h_flex().flex_none().w_full().gap(6).items_baseline()
+      .child(div().min_w(0).truncate().font_semibold().text_color(t.muted).child("Todo"))
+      .child(div().flex_none().font_family(MONO).text_size(COUNT).line_height(1).font_semibold().text_color(t.dim).child(count)))
+    .child(div().flex_none().w_full().truncate().text_size(10).text_color(t.muted).child("waits to start"))
+    .child(list("pipeline-todo-issues")
+      .when(note !== null, (el) => el.child(div().id("pipeline-todo-note").flex_none().w_full().text_size(11).text_color(wrong ? t.ansi1 : t.muted).child(plain(note))))
+      .children(issues.map((one) => waitingIssue(t, one))));
+}
+
+/** An issue in the column Todo: its title, its name and the issue that it waits for, if any, when it is fainter and its light is dim. The light's tooltip has its status in Linear. */
+function waitingIssue(t, { id, waitsFor, ...its }) {
+  const [name, title, status] = [its.name, its.title, its.status].map(plain);
+  const waits = waitsFor === null ? null : plain(`waits for ${waitsFor}`);
+  return v_flex().id(`pipeline-issue-${id}`).flex_none().w_full().gap(3).px(9).py(7).rounded(7).bg(t.chrome).border_1().border_color(t.border)
+    .when(waits !== null, (el) => el.opacity(WAITS))
+    .child(titled(t, div().id(`pipeline-issue-light-${id}`).flex_none().size(LIGHT).tooltip(status).bg(waits === null ? t.foreground : t.dim), `pipeline-issue-title-${id}`, title))
+    .child(div().id(`pipeline-issue-name-${id}`).w_full().truncate().font_family(MONO).text_size(10).text_color(t.dim).tooltip(name).child(name))
+    .when(waits !== null, (el) => el.child(div().id(`pipeline-issue-waits-${id}`).w_full().truncate().text_size(10).text_color(t.muted).tooltip(waits).child(waits)));
+}
+
+/** The first row of a card or an issue: its `light`, and its title on two lines at most, with all of it in the tooltip. */
+function titled(t, light, id, title) {
+  return h_flex().w_full().gap(6).items_start()
+    .child(h_flex().flex_none().h(LINE).items_center().child(light))
+    .child(div().id(id).flex_1().min_w(0).max_h(LINES * LINE).overflow_hidden().text_size(12).line_height(LINE / 12).font_semibold().text_color(t.foreground).tooltip(title).child(title));
+}
+
 /** The column of a step, as pipelineOf gives it, whose cards scroll by themselves. */
 function column(t, { step, cards, needs }, known, now) {
-  return v_flex().id(`pipeline-step-${step}`).flex_1().min_w(0).min_h(0).gap(6).p(9).rounded(8).border_1().border_color(t.border)
+  return box(t, `pipeline-step-${step}`)
     .child(h_flex().flex_none().w_full().gap(6).items_baseline()
       .child(div().id(`pipeline-step-${step}-name`).min_w(0).truncate().font_semibold().text_color(t.foreground).tooltip(plain(step)).child(plain(step)))
       .child(div().flex_none().font_family(MONO).text_size(COUNT).line_height(1).font_semibold().text_color(cards.length > 0 ? t.foreground : t.dim).child(figureOf(cards.length, known)))
       .child(div().flex_1())
       .when(needs > 0, (el) => el.child(div().flex_none().text_size(10).font_semibold().text_color(t.blocked).child(`${needs} need you`))))
-    .child(v_flex().id(`pipeline-step-${step}-cards`).flex_1().min_h(0).w_full().gap(5).pr(8).overflow_y_scrollbar()
+    .child(list(`pipeline-step-${step}-cards`)
       .children(cards.map((one) => card(t, one, now))));
 }
 
@@ -204,17 +254,14 @@ function card(t, { id, name, folder, status, since, ...its }, now) {
   const needs = needsYou({ status });
   const light = div().id(`pipeline-light-${folder}`).flex_none().size(LIGHT).tooltip(status);
   return v_flex().id(`pipeline-card-${folder}`).flex_none().w_full().gap(3).px(9).py(7).rounded(7).bg(t.chrome).border_1().border_color(needs ? color : t.border)
-    .child(h_flex().w_full().gap(6).items_start()
-      .child(h_flex().flex_none().h(LINE).items_center()
-        .child(status === "Working" ? light.border_1().border_color(color) : light.bg(color)))
-      .child(div().id(`pipeline-title-${folder}`).flex_1().min_w(0).max_h(LINES * LINE).overflow_hidden().text_size(12).line_height(LINE / 12).font_semibold().text_color(t.foreground).tooltip(title).child(title)))
+    .child(titled(t, status === "Working" ? light.border_1().border_color(color) : light.bg(color), `pipeline-title-${folder}`, title))
     .child(h_flex().w_full().gap(6).items_center().font_family(MONO).text_size(10)
       .child(div().id(`pipeline-name-${folder}`).flex_1().min_w(0).truncate().text_color(t.dim).tooltip(called).child(called))
       .child(div().id(`pipeline-time-${folder}`).flex_none().text_color(t.muted).child(stoodFor(since, now))))
     .when(Boolean(text), (el) => el.child(div().id(`pipeline-text-${folder}`).w_full().truncate().text_size(10).text_color(needs ? color : t.muted).when(needs, (el) => el.font_semibold()).tooltip(text).child(text)));
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: a card in each state, with one that no column has and a step that only a label leads to, nothing read yet, a read that failed after one that worked, a repo and the factories that can't be read, no card, 40 cards on one step, and two factories and several repos, with one of the repos picked. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: a card in each state, with one that no column has and a step that only a label leads to, nothing read yet, a read that failed after one that worked, a repo and the factories that can't be read, no card, 40 cards on one step, and two factories and several repos, with one of the repos picked. The issues are read, of a read before one that failed, not read yet, none, and those of several repos. */
 const FOLDER = "/Users/you/.hive/hive/factories/default";
 const STEPS = ["plan", "build", "review", "pr"];
 const NOW = 1_000_000_000;
@@ -250,18 +297,19 @@ const ACROSS = [
   ...EACH.slice(0, 4).map((one, i) => ({ ...one, repo: i % 2 === 0 ? "api" : "web" })),
   sample("write-the-guide", "Working", 0, { repo: "web", steps: ["write", "check"], factory: "/Users/you/.hive/spaces/api/factories/docs" }),
 ];
-/** Each is what the panel read, what factories.ts said and the repo that is picked, if one is. */
+const NO_ISSUES = { ...READ, list: [], all: [] };
+/** Each is what the panel read, what factories.ts said, the issues, and the repo that is picked, if one is. */
 const SAMPLES = [
-  [{ repo: "/code/api", cards: EACH }, FACTORIES],
-  [{}, null],
-  [{ repo: "/code/api", cards: EACH.slice(0, 3), problem: "node ended with 1" }, FACTORIES],
-  [{ repo: null, repos: [{ name: "api", folder: "/code/api" }], cards: EACH.slice(0, 3), unread: [{ name: "docs", why: "fatal: detected dubious ownership in repository at '/code/docs'" }] }, { problem: "EACCES: permission denied, scandir '/Users/you/.hive/spaces'" }],
-  [{ repo: "/code/api", cards: [] }, FACTORIES],
-  [{ repo: "/code/api", cards: MANY }, FACTORIES],
-  [{ repo: null, repos: ["api", "web", "docs"].map((name) => ({ name, folder: `/code/${name}` })), cards: ACROSS }, FACTORIES, "web"],
+  [{ repo: "/code/api", cards: EACH }, FACTORIES, READ],
+  [{}, null, { teams: [], list: null, problem: null, looking: true }],
+  [{ repo: "/code/api", cards: EACH.slice(0, 3), problem: "node ended with 1" }, FACTORIES, STALE],
+  [{ repo: null, repos: [{ name: "api", folder: "/code/api" }], cards: EACH.slice(0, 3), unread: [{ name: "docs", why: "fatal: detected dubious ownership in repository at '/code/docs'" }] }, { problem: "EACCES: permission denied, scandir '/Users/you/.hive/spaces'" }, NO_ISSUES],
+  [{ repo: "/code/api", cards: [] }, FACTORIES, NO_ISSUES],
+  [{ repo: "/code/api", cards: MANY }, FACTORIES, READ],
+  [{ repo: null, repos: ["api", "web", "docs"].map((name) => ({ name, folder: `/code/${name}` })), cards: ACROSS }, FACTORIES, READ_ACROSS, "web"],
 ];
 
 export function samples(t) {
-  return SAMPLES.map(([at, data, repo = null], i) => div().id(`pipeline-tile-sample-${i}`).w(1200).h(500).flex_none()
-    .child(tile(t, at, needsOf(at, {}), data, "api", NOW, { factories: new Map(), repos: new Map([[keyOf(at.space, at.hiveSpace), repo]]) })));
+  return SAMPLES.map(([at, data, issues, repo = null], i) => div().id(`pipeline-tile-sample-${i}`).w(1200).h(500).flex_none()
+    .child(tile(t, at, needsOf(at, {}), data, issues, "api", NOW, { factories: new Map(), repos: new Map([[keyOf(at.space, at.hiveSpace), repo]]) })));
 }
