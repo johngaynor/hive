@@ -192,6 +192,14 @@ const FAILED = { text: "Couldn't read the cards: node ended with 1", color: "ans
 const REPOS = ["api", "web"].map((name) => ({ name, folder: `/code/${name}` }));
 const ONE = [card("one", "Working", 1)];
 const COLUMNS = ["plan –", "build 1", "review –", "pr –"];
+/** Why JSON.parse can't read `text`, in the words of the Node that runs. */
+const unparsed = (text: string): string => {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    return (error as Error).message;
+  }
+};
 /** Each row is what the panel read, how factories.ts ended, the two counts, what the tile says over the columns, and each column with its count. */
 const NOTES: [what: string, seen: object | undefined, said: object, counts: string, notes: object[], columns: string[]][] = [
   ["nothing read yet", undefined, LISTED, "– –", [{ text: "Looking for cards.", color: "muted" }], []],
@@ -201,6 +209,8 @@ const NOTES: [what: string, seen: object | undefined, said: object, counts: stri
   ["no repo", { repo: null, label: null, cards: [], noRepo: null }, LISTED, "– –", [{ text: "Open a terminal in a repo to see its cards.", color: "muted" }], []],
   ["no card", { repo: "/code/api", cards: [] }, LISTED, "0 0", [], STEPS.map((step) => `${step} 0`)],
   ["factories that can't be read", { repo: "/code/api", cards: [card("short", "Working", 0, 0, { steps: ["plan", "pr"] })] }, FAILS, "1 0", [{ text: "Couldn't read the factories: it broke", color: "ansi1" }], ["plan 1", "pr 0"]],
+  ["factories that can't be read, with no word of why", { repo: "/code/api", cards: ONE }, { code: 7, stdout: "", stderr: "" }, "1 0", [{ text: "Couldn't read the factories: node ended with 7", color: "ansi1" }], ["plan 0", "build 1", "review 0", "pr 0"]],
+  ["factories that aren't JSON", { repo: "/code/api", cards: ONE }, { code: 0, stdout: "not json", stderr: "" }, "1 0", [{ text: `Couldn't read the factories: ${unparsed("not json")}`, color: "ansi1" }], ["plan 0", "build 1", "review 0", "pr 0"]],
 ];
 for (const [what, seen, said, counts, notes, columns] of NOTES) {
   test(`the Pipeline tile, with ${what}, says ${notes.length > 0 ? "so" : "nothing"} over ${columns.length > 0 ? "its columns" : "no columns"}, and has no 0 for what it doesn't know`, async (t) => {

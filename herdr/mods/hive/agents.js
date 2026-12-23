@@ -2,8 +2,7 @@
 // first, each with its steps, the model of the step it is on, how it stands and
 // since when. A click on one goes to the tab that hive runs it in, or opens one
 // in its folder. A click on one that waits for your answer shows what it asks,
-// in the Dashboard, and one on a stuck card why it is stuck. openCard does
-// that, for a click on a card in the Factories chart too. In the folder of a space
+// in the Dashboard, and one on a stuck card why it is stuck. In the folder of a space
 // with several repos, it has the cards of all of them, each with its repo's name.
 //
 // It is the top one of the two sections in the column at the far right of the
@@ -261,8 +260,8 @@ function row(t, card, idWidth, withSteps, { presses, stop, opens }) {
       .when(cost !== null, (el) => el.child(div().id(`cost-${folder}`).tooltip("What its steps have cost so far, as Claude Code works it out").child(money(cost)))));
 }
 
-/** What a click on a card does, as `shownAs` in answers.js gives it: one that asks something, or is stuck, shows in the Dashboard, and any other goes to its tab, or opens one in its folder. The Factories chart's cards do the same. */
-export function openCard(card) {
+/** What a click on a card does, as `shownAs` in answers.js gives it: one that asks something, or is stuck, shows in the Dashboard, and any other goes to its tab, or opens one in its folder. */
+function openCard(card) {
   if (card.asks || card.status === "Stuck") openDashboard(card.folder);
   else goTo(card);
 }

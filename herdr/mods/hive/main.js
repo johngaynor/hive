@@ -13,14 +13,13 @@
 // three are of no repo, so they are read also where the cards can't be. A new read
 // is also what can end the pick of a card in hive-v3, as card-pick.js says.
 //
-// The layout hive has this mod fifteen times: for the word, the Agents section, which agents.js draws, the section of
+// The layout hive has this mod fourteen times: for the word, the Agents section, which agents.js draws, the section of
 // Dependencies and Issues, which issues-section.js draws with the two lists of issues.js, the two parts of the Chat section, which chat.js draws, the Tests section,
 // which tests.js draws, the Services section, which services.js draws, the
 // Usage section, which limits.js draws, the Dashboard, which dashboard.js draws, the All spaces
 // view, which all-spaces.js draws, the Routines tab, which
 // routineview.js draws, the Hive view, which
-// pixel.js draws, the Factories tab, which
-// factories.js draws, and the row of tabs and icons that switches between those five and your terminals, which views.js draws.
+// pixel.js draws, and the row of tabs and icons that switches between those four and your terminals, which views.js draws.
 // The Dashboard has a word there, the All spaces view has nothing there, and the others an icon.
 // Under the sidebar and the body is the bar along the bottom, which bar.js draws, and which
 // the word's view also applies as Herdr starts, shown or hidden, as the settings chose.
@@ -72,7 +71,6 @@ import { lookAtPick } from "./card-pick.js";
 import { CardTimelineTile } from "./card-timeline-tile.js";
 import { ChatHead, NoChat } from "./chat.js";
 import { Dashboard } from "./dashboard.js";
-import { FactoriesView } from "./factories.js";
 import { FactoryTile } from "./factory-tile.js";
 import { FleetTile } from "./fleet-tile.js";
 import { FlowTile } from "./flow-tile.js";
@@ -121,7 +119,6 @@ const SECTIONS = {
   "all-spaces": (cx) => new AllSpacesView(cx),
   routines: () => new RoutinesView(),
   pixel: (cx) => new PixelHive(cx),
-  factories: (cx) => new FactoriesView(cx),
   views: () => new ViewsHead(),
   settings: (cx) => new Settings(cx),
   "settings-space": (cx) => new SettingsSpaceTile(cx),

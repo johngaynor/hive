@@ -1,7 +1,7 @@
 // Prints the cards of every space in ~/.hive/spaces, as JSON, for the All spaces
 // tab to draw: first the line of Agents that /brief starts with, counted over
 // them all, and then each space by name, as `hive factories` lists them, with the
-// factory that its cards go through in the words of the Factories tab, whether a
+// factory that its cards go through in the words of the tile Space, whether a
 // watch runs for its repo, and its cards as the Dashboard reads them, or why they
 // can't be read. A space with several repos has the cards of all of them, each
 // with its repo's name, which of the repos have a watch, and why for each repo
@@ -38,9 +38,9 @@ export interface CardRow {
 
 export interface SpaceCards {
   name: string;
-  /** The factory that its cards go through, as the Factories tab says it, such as "hive's factory default", or null when it names none that can be found. */
+  /** The factory that its cards go through, as the tile Space says it, such as "hive's factory default", or null when it names none that can be found. */
   factory: string | null;
-  /** Why no card of it starts, when one doesn't, as the Factories tab says it. */
+  /** Why no card of it starts, when one doesn't, as the tile Space says it. */
   factoryProblem?: string;
   /** Whether a hive watch runs for its repo, or null when it has no one repo. */
   watch: boolean | null;
