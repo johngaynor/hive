@@ -1953,7 +1953,6 @@ const GUARDED: [command: string, says: string][] = [
   ["G=git; echo \"${X:$(('$('))}';$G push origin main)'))}\"", "refused"],
   ["G=git; echo \"${PWD#'$(case x # \"\nin x) $G push origin main;; esac)'}\"", "refused"],
   ["G=git; echo \"${PWD#'$(cat <<E # \"\n)\nE\n$G push origin main)'}\"", "refused"],
-  [Array(2000).fill("echo \"${X//'`'/}\"").join("; "), "refused"], // Too many to read in time.
   // What the shell runs after such a substitution, in the `${…}` or after the `}` that ends it there.
   ...["git push origin main", "gh pr merge 1", "git log --output=x"].map((command): [string, string] => [`echo "\${X:-$(: # "\n)}"; ${command} #}"`, "refused"]),
   ["echo ${X:-$(: # \"\n)}; git push origin main #\"}", "refused"],
@@ -1964,15 +1963,33 @@ const GUARDED: [command: string, says: string][] = [
   ["echo \"${PWD#'$(git push origin main)$(# \"\n)'}\"", "refused"],
   ["G=git; echo \"${PWD#'$(# \"\n)`$G push origin main`'}\"", "refused"],
   ["G=git; echo \"${X:$(('$($G push origin main # \"\n)'))}\"", "refused"],
+  ["echo \"${X:$(('$(: # \"\n)$(git push origin main)'))}\"", "refused"],
+  // A command that the shell runs before it comes to an error on a later line.
+  ["echo \"${X:-$(git push origin main # \"\n)}\"\n}\"", "refused"],
+  ["echo \"${X:-$(: # \"\n)}\"; git push origin main\necho ')' }\"", "refused"],
+  // Where the guard can't be sure of the end that the shell finds.
+  ...["case\\\n x # \"\nin x)", "ca\\\nse x # \"\nin x)", ": $((#a)) # \"\n", ": (#i) # \"\n", ": $$'\\' # \"\n", ": $'\\' # \"\n"].map((start): [string, string] => [`G=git; echo "\${X:-$(${start} $G push origin main)}" #}"`, "refused"]),
+  ["G=git; echo \"${X:-$(cat <\\\n<E # \"\n)\nE\n$G push origin main)}\" #}\"", "refused"],
+  ["echo \"${X:- $(cat <<E # \"\n)\nE\n>x g$@it push origin main)}\" #}\"", "refused"],
+  ["echo ${X:-$(: # \"\n)}#\"\n\"; git push origin main #\"')'(}", "refused"],
+  ["echo \"${X:-$(: # \"\n: \\\")}\"; git push origin main #}\"", "refused"],
+  ["echo \"${X:-$(: # \"\n: a#)}\"; git push origin main #}\"", "refused"],
+  // Where it is sure, only what the shell runs counts.
+  ["echo \"${X:-$(: # \"\n)}\"; git status #}\"", "nothing"],
+  ["echo \"${X:-$(cat <<< a # \"\n)}\"; git status #}\"", "nothing"],
+  ["X=\"${X#'$('}\"; X=\"${X%')'}\"; git log -1", "nothing"],
+  ["git status; while read -r l; do echo \"${l//'`'/}\"; echo \"${l//'`'/}\"; done < notes.md", "nothing"],
+  ["git status; { echo \"${X//'`'/}\"; echo \"${Y//'`'/}\"; } < notes.md", "nothing"],
+  ["git diff HEAD~1; cd src; echo \"${X//'`'/}\"; echo \"${Y//'`'/}\"", "nothing"],
+  ["git status; echo \"${X//'`'/}\"; echo 'a `b}'", "nothing"],
+  ...["`", "$("].map((sign): [string, string] => [Array(2000).fill(`echo "\${X#'${sign}'}"`).join("; "), "nothing"]),
   // Quotes that hide a sign of a substitution with no end, or that have no end.
   ["echo \"${X//'`'/}\"", "nothing"],
   ["echo \"${X//'`'/git}\"", "nothing"],
   ["echo \"${X#'$('}\"", "nothing"],
   ["echo \"${X#'$('}\"; (ls)", "nothing"],
   ["echo \"${X#'$('}\"; git log -1 && (ls)", "nothing"],
-  ["echo \"${X#'$('}\"; echo \"$(git status)\"", "nothing"],
-  ["echo \"${X#'$('}\"; git commit -m 'fix (#12)'", "nothing"],
-  ["echo \"${X//'`'/}\"; (git status)", "nothing"],
+  ...["fix (#12)", "handle the case of x", "handle the case (x)", "a << b"].map((message): [string, string] => [`echo "\${X#'$('}"; git commit -m '${message}'`, "nothing"]),
   ["echo \"${X//'`'/}\"; git commit -m 'use `x`'", "nothing"],
   ["echo \"${X//'`'/}\"; git status; echo \"${Y//'`'/}\"; git log -1", "nothing"], // Here a shell that takes the `'` for plain text ends the first one at the second.
   ["echo \"${X:-\"${Y#it's}\" git}\"", "nothing"],

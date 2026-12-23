@@ -253,23 +253,52 @@ const isOtherShell = (program: Word) => OTHER_SHELLS.includes(path.basename(prog
 /** Those of the shells that could each read the command in a way of its own: one stands for them all when it has no redirection. */
 const shellsFor = (command: string) => (/[<>]/.test(command) ? SHELLS : SHELLS.slice(0, 1));
 
-/** The command as each shell reads it, with null for one that can't read it, as each is judged by itself: another may still run it. A heredoc with no end gives null beside its reading: the shell runs what is beside it, but the guard may have missed its end, as when its word has a space in quotes, and taken a command after it for its text. So does a `${…}` whose end the shell may see elsewhere. `piece` is as in `lex`. It throws BrokenLine for a command that is refused whatever it runs. */
+/** The command as each shell reads it, with null for one that can't read it, as each is judged by itself: another may still run it. A heredoc with no end gives null beside its reading: the shell runs what is beside it, but the guard may have missed its end, as when its word has a space in quotes, and taken a command after it for its text. `piece` is as in `lex`. It throws Refused for a command that is refused whatever it runs. */
 const readingsOf = (command: string, piece = false) =>
   shellsFor(command).flatMap((shell) => {
     try {
-      const { tokens, endless } = lex(command, shell, piece);
-      return endless ? [tokens, null] : [tokens];
+      const { tokens, endless, others } = lex(command, shell, piece);
+      return [tokens, ...(endless ? [null] : []), ...others.flatMap((quotes) => (command.includes("#") ? [true, false] : [true]).flatMap((comments) => followed(command, shell, piece, { ...quotes, comments })))];
     } catch (error) {
       if (error instanceof Unreadable) return [null];
       throw error;
     }
   });
 
+/** The command in one more reading, as `readingsOf` gives it, for a shell that could see the end of a `${…}` elsewhere. With no way to be sure of what it runs, the command is refused, and a `piece` counts as one that can't be read. */
+function followed(command: string, shell: Shell, piece: boolean, reading: Followed): (Token[] | null)[] {
+  budget -= command.length;
+  try {
+    const { tokens, endless } = lex(command, shell, piece, reading);
+    return endless ? [tokens, null] : [tokens];
+  } catch (error) {
+    if (error instanceof Unfinished) return error.tokens.length > 0 ? [error.tokens] : [];
+    if (!(error instanceof Unreadable)) throw error;
+    if (piece) return [null];
+    throw new Refused(CANT_READ);
+  }
+}
+
 /** A command that a shell can't read, as one with a quote that isn't closed. */
 class Unreadable extends Error {}
 
-/** A command with a line that goes on right after a `$`, as BROKEN finds it. A shell runs it, so unlike an Unreadable one it isn't let through when it has no name of a program in it. */
-class BrokenLine extends Error {}
+/** A command that surely has no end for the shell that reads it so. The shell runs only the lines before it, whose `tokens` these are when they aren't the same in every reading. */
+class Unfinished extends Error {
+  readonly tokens: Token[];
+  constructor(tokens: Token[]) {
+    super();
+    this.tokens = tokens;
+  }
+}
+
+/** A command that is refused whatever it runs, and `why`: one with a line that goes on right after a `$`, as BROKEN finds it, or with a `${…}` whose end can't be told. A shell may run it, so unlike an Unreadable one it isn't let through when it has no name of a program in it. */
+class Refused extends Error {
+  readonly why: string;
+  constructor(why: string) {
+    super();
+    this.why = why;
+  }
+}
 
 const NO_BROKEN_LINE = "hive can't tell where the words of this command end, since a line in it ends with a `\\` in a variable or a substitution. Write what follows the `$` on the same line.";
 const CANT_READ = "hive can't read this command. Write it plainly, with each quote closed and each heredoc ended.";
@@ -353,6 +382,11 @@ const READINGS: Reading[] = [
   { pattern: true, sum: false },
 ];
 
+/** A reading that `lex` follows through the whole command, also where a `${…}` ends after the `}` that `closing` finds. `comments` is whether a `#` starts a comment inside a substitution, which old versions of bash don't always see. */
+interface Followed extends Reading {
+  comments: boolean;
+}
+
 /** The start of a `${…}`, up to the end of the variable's name: zsh's flags, signs such as the `#` of `${#X}`, and the name. A `#` or a `!` can be the name itself, as in `${#:-x}`. */
 const HEAD = /(?:\([^)$`'"]*\))?(?:[=^~]|\+(?=\w)|[!#](?=\w|[@*#?$!-]\}))*(?:\w+|[@*#?!-]|\$(?![{(]))?/y;
 
@@ -375,72 +409,86 @@ interface Level {
   single: boolean;
 }
 
+/** What shells can read in ways that `commandEnd` doesn't know: a line that goes on, `$$`, zsh's and old bash's `$[`, and a sum. */
+const UNKNOWN = /\\\n|\$[$[]|\$\(\(/y;
+/** The same outside double quotes: `$'…'`, which dash doesn't have, and a sum. */
+const UNKNOWN_BARE = /\$'|\(\(/y;
+/** A `${…}` with nothing in it that a shell could take for a quote, an escape or a substitution. */
+const PLAIN_VARIABLE = /\$\{[^\\'"`$(){}]*\}/y;
+
+/** Whether the pattern, which is a sticky one, matches at `at`. */
+function matchesAt(pattern: RegExp, text: string, at: number): boolean {
+  pattern.lastIndex = at;
+  return pattern.test(text);
+}
+
 /**
- * Where the command ends that starts at `from`: at the `)` of the `$(…)` that it
- * is in, or, for one that `isWhole`, at the end of the text. -1 is for one that
- * no shell can find the end of, as after the `$(` of `"${X#'$('}"`, and null for
- * one that this can't tell of, as with a `case`, a heredoc, or a `'` in a sum or
- * a `${…}`. Unlike `closing`, it takes no quote in a comment for one, unless
- * `comments` is false, as for a shell that has none there.
+ * Where the `)` is of the `$(…)` whose command starts at `from`. -1 is for one
+ * that surely has none for any shell, as after the `$(` of `"${X#'$('}"`, and
+ * null for one that this isn't sure of, as with something in it that is UNKNOWN,
+ * a `case` or a heredoc, unless no `)` that could close it comes after that.
+ * Unlike `closing`, it takes no quote in a comment for one when there are
+ * `comments`.
  */
-function commandEnd(text: string, from: number, isWhole: boolean, comments: boolean): number | null {
-  const open = [isWhole ? "" : "$("]; // What is open here, by what opened it.
-  let inSum = !isWhole && text[from] === "(";
-  let startsWord = true;
+function commandEnd(text: string, from: number, comments: boolean): number | null {
+  const open = ["("]; // The brackets and double quotes that are open here.
+  let unsure = text[from] === "("; // Whether the end can be later than where this finds it.
+  let escaped = -1; // Where the character is that comes right after an escaped one.
   let i = from;
+  const doubt = (at: number) => (text.includes(")", at) ? null : -1);
   while (i < text.length) {
-    const inside = open.at(-1)!;
-    const isCommand = inside !== '"' && inside !== "${";
+    const inQuotes = open.at(-1) === '"';
     const char = text[i]!;
+    if (matchesAt(UNKNOWN, text, i) || (!inQuotes && matchesAt(UNKNOWN_BARE, text, i))) return doubt(i);
     if (char === "\\") {
-      if (text[i + 1] !== "\n") startsWord = false;
       i += 2;
-      continue;
-    }
-    const starts = startsWord;
-    startsWord = isCommand && " \t\n;&|()<>".includes(char);
-    if (char === "`") {
+      escaped = i;
+    } else if (char === "`") {
       const end = closingTick(text, i);
       if (end < 0) return -1;
       i = end + 1;
     } else if (text.startsWith("$(", i)) {
-      open.push("$(");
+      open.push("(");
       i += 2;
-      startsWord = true;
-      if (text[i] === "(") inSum = true;
     } else if (text.startsWith("${", i)) {
-      open.push("${");
-      i += 2;
+      if (!matchesAt(PLAIN_VARIABLE, text, i)) return doubt(i);
+      i = PLAIN_VARIABLE.lastIndex;
     } else if (char === '"') {
-      if (inside === '"') open.pop();
+      if (inQuotes) open.pop();
       else open.push('"');
       i++;
-    } else if (inside === "${" && char === "}") {
-      open.pop();
-      i++;
-    } else if (inside === "${" && char === "'") return null;
-    else if (!isCommand) i++;
-    else if (char === "'" || text.startsWith("$'", i)) {
-      if (inSum) return null;
-      const end = char === "$" ? closingAnsi(text, i) : text.indexOf("'", i + 1);
+    } else if (inQuotes) i++;
+    else if (char === "'") {
+      const end = text.indexOf("'", i + 1);
       if (end < 0) return -1;
       i = end + 1;
     } else if (char === "(") {
       open.push("(");
       i++;
     } else if (char === ")") {
-      if (inside !== "") open.pop();
-      if (open.length === 0) return i;
-      startsWord = inside !== "$(";
+      open.pop();
+      if (open.length === 0) return unsure ? null : i;
       i++;
-    } else if (char === "#" && starts && comments) {
+    } else if (char === "#" || (text.startsWith("<<", i) && !text.startsWith("<<<", i))) {
       const next = text.indexOf("\n", i);
-      i = next < 0 ? text.length : next;
+      const isComment = char === "#" && (i === from || (i !== escaped && " \t\n;&|".includes(text[i - 1]!)));
+      if (isComment && comments) {
+        if (next < 0) return -1;
+        i = next;
+        continue;
+      }
+      if (!isComment) {
+        if (next >= 0 && text.includes(")", next)) return null; // What it hides, as a comment or a heredoc's text, ends at a line's end.
+        unsure = true;
+      }
+      i += char === "#" ? 1 : 2;
     } else if (text.startsWith("<<<", i)) i += 3;
-    else if (text.startsWith("<<", i) || (starts && /^case\s/.test(text.slice(i, i + 5)))) return null;
-    else i++;
+    else {
+      if (text.startsWith("case", i)) unsure = true; // The `)` of a pattern closes nothing.
+      i++;
+    }
   }
-  return isWhole && open.length === 1 ? text.length : -1;
+  return -1;
 }
 
 /** Where the name ends of the `${…}` whose text starts at `from`. */
@@ -454,21 +502,19 @@ function afterName(text: string, from: number): number {
  * that it starts with. `around` is whether double quotes are around it. An inner
  * `"` ends no such quotes, as bash has it. It gives the commands that the
  * substitutions run, and what is `left` with a `1` in place of each substitution
- * and each `${…}`. `before` and `after` are what the whole command has around
- * the text, without the `${` but with the `}`.
+ * and each `${…}`.
  *
- * Where `closing` finds no end of a substitution in the text, a shell can still
- * find one, also after the `}` that the guard sees. From there on it goes by
- * `commandEnd`, on through `after` too, to the `}` that the shell sees. It then
- * also gives the whole command, with a plain `${X}` in place of the `${…}`, so
- * that what comes after that `}` is judged. When a shell could find no end of the
- * `${…}` or of the command, it runs none of it, and what was found from there on
- * is dropped. `unsure` is whether this can't be told.
+ * Its `end` is `seen` when the text is all of it. Where `closing` finds no end of
+ * a substitution in the text, a shell can still find one, also after the `}` that
+ * the guard sees. The end is `open` then, unless `follow` is given, with what the
+ * whole command has `after` the text, from its `}` on. With that, it goes by
+ * `commandEnd` from there, and gives the place in the text and `after` that
+ * comes right after the `}` that the shell sees. That is `none` when the shell
+ * surely finds none, and `unsure` when this can't tell.
  */
-function scan(text: string, part: "name" | "sum", around: boolean, reading: Reading, comments: boolean, before: string, after: string): { found: string[]; left: string; unsure: boolean } {
+function scan(text: string, part: "name" | "sum", around: boolean, reading: Reading, follow?: { after: string; comments: boolean }): { found: string[]; left: string; end: "seen" | "open" | "none" | "unsure" | number } {
   const found: string[] = [];
-  let sure = -1; // How many were found before a substitution that `closing` finds no end of, or -1 when there is none yet.
-  let unsure = false;
+  let past = false; // Whether it came to a substitution that `closing` finds no end of.
   let left = "";
   const levels: Level[] = [{ part, around, open: false, depth: 0, single: false }]; // Each `${…}` open here, as a loop, since a command can have more of them in each other than the stack has room for.
   let i = part === "name" ? afterName(text, 0) : 0;
@@ -481,34 +527,31 @@ function scan(text: string, part: "name" | "sum", around: boolean, reading: Read
     if (char === "\\") i += 2;
     else if (char === "`" || text.startsWith("$(", i)) {
       let substitution: { to: number; inner: string[] } | undefined;
-      if (sure < 0) {
+      if (!past) {
         try {
           substitution = substitutionAt(text, i);
         } catch (error) {
           if (!(error instanceof Unreadable)) throw error;
-          budget -= text.length + after.length; // The rest is read again for each `${…}`. Past the budget, the command is refused.
-          if (budget < 0) break;
-          sure = found.length;
-          text += after;
-          after = "";
+          if (follow === undefined) return { found, left, end: "open" };
+          past = true;
+          text += follow.after;
         }
       }
       if (substitution === undefined) {
-        const closer = char === "`" ? closingTick(text, i) : commandEnd(text, i + 2, false, comments);
-        if (closer === null) return { found, left, unsure: true };
-        if (closer < 0) break;
+        const closer = char === "`" ? closingTick(text, i) : commandEnd(text, i + 2, follow!.comments);
+        if (closer !== null && closer < 0) return { found, left, end: "none" };
+        if (closer === null || part === "sum") return { found, left, end: "unsure" }; // Where the sum ends then isn't known.
         substitution = substitutionAt(text, i, closer);
-        if (part === "sum") return { found: [...found, ...substitution.inner], left, unsure: true }; // Where the sum ends then isn't known.
       }
       const { to, inner } = substitution;
       const inside = text.slice(i + 2, to - 1);
       let isCommand = true;
-      if (char === "$" && inner.length > 0 && inside.startsWith("(") && (sure < 0 ? closing(inside, 1, "(", ")") : commandEnd(inside, 1, false, comments)) === inside.length - 1) {
+      if (char === "$" && !past && inner.length > 0 && inside.startsWith("(") && closing(inside, 1, "(", ")") === inside.length - 1) { // `commandEnd` is never sure of a sum.
         budget -= inside.length; // It is read again at each level that it is in. Past the budget, the command is refused.
         if (budget >= 0) {
-          const sum = scan(inside, "sum", false, reading, comments, "", text.slice(to - 1) + after);
+          const sum = scan(inside, "sum", false, reading, follow && { ...follow, after: text.slice(to - 1) + follow.after });
           found.push(...sum.found);
-          unsure ||= sum.unsure;
+          if (sum.end !== "seen") return { found, left, end: sum.end };
           isCommand = !isSum(sum.left.replace(/"([^"()]*)"/g, "$1"), /^\([\w\s$+*/%<>&|^~!=?:,()[\]#.-]*\)$/);
         }
       }
@@ -525,11 +568,9 @@ function scan(text: string, part: "name" | "sum", around: boolean, reading: Read
       levels.pop();
       i++;
       continue;
-    } else if (char === "}" && sure >= 0 && !level.open) {
-      const rest = text.slice(i + 1);
-      if (commandEnd(around ? `"${rest}` : rest, 0, true, comments) === -1) break;
-      return { found: [...found, `${before}\${X}${rest}`], left, unsure };
-    } else {
+    } else if (char === "}" && past && !level.open) return { found, left, end: i + 1 };
+    else if (past && ((char === '"' && level.around) || (!quoted && text.startsWith("$'", i)))) return { found, left, end: "unsure" }; // Shells differ on both.
+    else {
       const end = quoted ? -1 : char === "'" ? text.indexOf("'", i + 1) : text.startsWith("$'", i) ? closingAnsi(text, i) : -1; // One with no end hides nothing.
       if (char === '"') level.open = !level.open;
       else if (level.part === "index" && !level.open && end < 0) {
@@ -541,21 +582,19 @@ function scan(text: string, part: "name" | "sum", around: boolean, reading: Read
     }
     if (levels.length === 1) left += text.slice(start, i);
   }
-  return { found: sure < 0 ? found : found.slice(0, sure), left, unsure };
+  return { found, left, end: past ? "none" : "seen" };
 }
 
 /**
- * The commands that the substitutions run in the `${…}` of the command that
- * starts at `from` and ends with the `}` at `to`, also in a `${…}` within it, in
- * each of the READINGS, and whether the guard is `unsure` that these are all.
- * `inQuotes` is whether the `${…}` is in double quotes.
+ * The commands that the substitutions run in what is between the braces of a
+ * `${…}`, also in a `${…}` within it, in each of the READINGS, and those of the
+ * READINGS that are `open`, as `scan` has it. `inQuotes` is whether the `${…}` is
+ * in double quotes, and `quotes` whether the command has a `'` in it or after it.
  */
-function substitutionsIn(command: string, from: number, to: number, inQuotes: boolean): { inner: string[]; unsure: boolean } {
-  const text = command.slice(from + 2, to);
-  if (!/`|\$\(/.test(text)) return { inner: [], unsure: false };
-  const readings = command.includes("'", from) ? READINGS : READINGS.slice(0, 1); // One after the `}` counts too, since the shell can take that for a part of it.
-  const scans = (command.includes("#", from) ? [true, false] : [true]).flatMap((comments) => readings.map((reading) => scan(text, "name", inQuotes, reading, comments, command.slice(0, from), command.slice(to))));
-  return { inner: [...new Set(scans.flatMap(({ found }) => found))], unsure: scans.some(({ unsure }) => unsure) };
+function substitutionsIn(text: string, inQuotes: boolean, quotes: boolean): { inner: string[]; open: Reading[] } {
+  if (!/`|\$\(/.test(text)) return { inner: [], open: [] };
+  const scans = (quotes ? READINGS : READINGS.slice(0, 1)).map((reading) => ({ reading, ...scan(text, "name", inQuotes, reading) }));
+  return { inner: [...new Set(scans.flatMap(({ found }) => found))], open: scans.flatMap(({ reading, end }) => (end === "open" ? [reading] : [])) };
 }
 
 /** A `$…` that the shell can make several words of inside double quotes too: `$@`, `$X[@]` of zsh, `$=X`, `$^X` and `$~X` of zsh, and a `${…}` with an `@`, with one of zsh's flags or with `!`, which names another variable, maybe a list. */
@@ -565,10 +604,12 @@ const LISTS = /^(?:@|\w+\[\s*[@(]|[=^~]+[\w@*{]|\{[=^~(!])/;
 const BROKEN = /\$(?:[{=^~]*\\\n|\w+(?:\\\n)+\[)/;
 const BROKEN_HERE = new RegExp(`^${BROKEN.source}`);
 
-/** The command in words, operators and redirections, as the shell reads it, and whether it is `endless`: it has a heredoc with no line that ends it, which goes on to the end of the command, or a `${…}` whose end the shell may see elsewhere. `piece` is whether it is only a piece of text, which may be no command, so that a `#` that zsh could read differently in one doesn't make it unreadable. */
-function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; endless: boolean } {
+/** The command in words, operators and redirections, as the shell reads it, and whether it is `endless`: it has a heredoc with no line that ends it, which goes on to the end of the command. `piece` is whether it is only a piece of text, which may be no command, so that a `#` that zsh could read differently in one doesn't make it unreadable. Each `${…}` ends where `closing` says, and `others` are the READINGS in which one could end elsewhere. Given one of them as `followed`, it ends each `${…}` where that reading does, and throws Unfinished when that surely has no end. */
+function lex(command: string, shell: Shell, piece: boolean, followed?: Followed): { tokens: Token[]; endless: boolean; others: Reading[] } {
   const tokens: Token[] = [];
   const waiting: Redir[] = []; // Heredocs, whose text starts on the next line.
+  const others = new Set<Reading>();
+  let elsewhere = false; // Whether a `${…}` before this ended elsewhere than `closing` says.
   let endless = false;
   let targetless: Redir | null = null; // The redirection that the next word is the target of.
   let word: Word | null = null;
@@ -623,11 +664,27 @@ function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; 
     w.inner.push(...inner);
     i = to;
   };
+  /** Where the `${…}` at `i` ends, whose `}` is at `at` as `closing` has it, and the commands that its substitutions run. */
+  const variable = (at: number, inQuotes: boolean): { to: number; inner: string[] } => {
+    const text = command.slice(i + 2, at);
+    if (followed === undefined) {
+      const { inner, open } = substitutionsIn(text, inQuotes, command.includes("'", i));
+      for (const reading of open) others.add(reading);
+      return { to: at + 1, inner };
+    }
+    const { found, end } = scan(text, "name", inQuotes, followed, { after: command.slice(at), comments: followed.comments });
+    if (end === "unsure") throw new Unreadable();
+    const to = typeof end === "number" ? i + 2 + end : at + 1;
+    // Without a `"` after it, the double quotes that it is in have no end either.
+    if (end === "none" || (to !== at + 1 && inQuotes && !command.includes('"', to))) throw new Unfinished(elsewhere ? tokens.slice(0, tokens.findLastIndex((token) => token.kind === "op" && token.text === "\n") + 1) : []);
+    if (typeof end === "number") elsewhere = true;
+    return { to, inner: found };
+  };
   /** Reads a `$…` at `i` into the word, inside double quotes or outside any. */
   const dollar = (w: Word, inQuotes: boolean) => {
     const next = command[i + 1];
     const after = command.slice(i + 1);
-    if (BROKEN_HERE.test(command.slice(i))) throw new BrokenLine();
+    if (BROKEN_HERE.test(command.slice(i))) throw new Refused(NO_BROKEN_LINE);
     const lists = LISTS.test(after);
     if (lists || (!inQuotes && next !== undefined && /[\w@*#?$!({-]/.test(next))) w.splits = true;
     if (next === "(") {
@@ -636,11 +693,10 @@ function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; 
     }
     if (next === "{") {
       const at = closing(command, i + 2, "{", "}");
-      if (BROKEN.test(command.slice(i + 2, at))) throw new BrokenLine(); // `closing` could have taken a `{` after it for one that opens.
-      if (/@|\$[=^~]|\$\{[=^~(!]/.test(command.slice(i + 1, at).replaceAll("\\\n", ""))) w.splits = true;
-      const { inner, unsure } = substitutionsIn(command, i, at, inQuotes);
-      if (unsure) endless = true;
-      return expansion(w, at + 1, inner);
+      const { to, inner } = variable(at, inQuotes);
+      if (BROKEN.test(command.slice(i + 2, to - 1))) throw new Refused(NO_BROKEN_LINE); // `closing` could have taken a `{` after it for one that opens.
+      if (/@|\$[=^~]|\$\{[=^~(!]/.test(command.slice(i + 1, to - 1).replaceAll("\\\n", ""))) w.splits = true;
+      return expansion(w, to, inner);
     }
     if (next === "'" && !inQuotes) {
       const at = closingAnsi(command, i);
@@ -793,7 +849,7 @@ function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; 
   }
   end();
   while (tokens.length > 0 && tokens.at(-1)!.kind === "op" && (tokens.at(-1) as Op).text === "\n") tokens.pop();
-  return { tokens, endless: endless || waiting.length > 0 };
+  return { tokens, endless: endless || waiting.length > 0, others: [...others] };
 }
 
 /** The commands among the tokens, each with the words and redirections between two operators. */
@@ -1629,8 +1685,8 @@ function gitReadsOf(command: string, place: Place, cwd: string, moved: boolean, 
   try {
     for (const tokens of readingsOf(command, piece)) said ??= tokens !== null ? gitReads(tokens, place, cwd, moved, fed, piece) : (piece ? mentions : couldRun)(command, ["git"]) ? CANT_READ : null;
   } catch (error) {
-    if (!(error instanceof BrokenLine)) throw error;
-    said = NO_BROKEN_LINE;
+    if (!(error instanceof Refused)) throw error;
+    said = error.why;
   }
   readsSaid.set(key, said);
   return said;
@@ -1658,7 +1714,7 @@ function guards(command: string, piece: boolean): boolean {
       return innerOf(tokens).some((inner) => isGuarded(inner, piece)) || commandsIn(tokens).some((part) => kindOf(part, piece ? "piece" : "command") !== null);
     });
   } catch (error) {
-    if (error instanceof BrokenLine) return true;
+    if (error instanceof Refused) return true;
     throw error;
   }
 }
@@ -1814,7 +1870,7 @@ export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: un
   try {
     readings = readingsOf(command);
   } catch (error) {
-    if (error instanceof BrokenLine) return { deny: NO_BROKEN_LINE };
+    if (error instanceof Refused) return { deny: error.why };
     throw error;
   }
   const verdicts = readings.map((tokens) => (tokens !== null ? judgeReading(tokens, place, cwd) : couldRun(command, GUARDED) ? { deny: CANT_READ } : null));
