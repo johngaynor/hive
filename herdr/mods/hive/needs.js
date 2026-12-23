@@ -2,7 +2,8 @@
 // way, how many of them need you and why, and a row for each that does, with its
 // steps and how long it has stood so. A click on the row of a card that asks
 // something opens the dialog that ask-dialog.js draws, where you answer it. A click
-// on any other row does nothing yet.
+// on any other row does nothing yet. While no card needs you, it has the pixel hive
+// of pixel.js in place of the rows.
 //
 // main.js reads the cards. This draws them, and says why there are none in the
 // words of the Agents section. A card whose answer or resume is on its way counts
@@ -21,8 +22,11 @@ import { AGE_MS, COLORS, noCardsNote, stepBars, stepsTip, unreadRepos } from "./
 import { shownAs } from "./answers.js";
 import { openAsk } from "./ask-dialog.js";
 import { MONO } from "./issues.js";
+import { PICTURE, moodCounts } from "./pieces.js";
+import { DARK, picture } from "./pixel.js";
 import { seen, sent, tellToSend, tellUnsent, toSend, unsent } from "./seen.js";
 import { Sending, letGo, placeOf, sharedFailures, unsentLine } from "./sending.js";
+import { machines } from "./tests.js";
 import { frame } from "./tile.js";
 import { NO_REPO } from "./watching.js";
 
@@ -34,6 +38,8 @@ const COUNTS = [["asking", ["Asking", "Approve?"], "blocked"], ["stuck", ["Stuck
 const STATUS = 54;
 /** How wide the column of the names gets at most for a card with no issue, whose name can be long. An issue's name always shows whole. */
 const NAME = 110;
+/** How big each pixel of the pixel hive is, whose picture is too high for the tile at its own size. */
+const SCALE = 0.5;
 /** What stands for a figure that isn't known. */
 const UNKNOWN = "–";
 /** How often it looks for an answer to send. */
@@ -98,6 +104,8 @@ export function samples(t) {
     [{ repo: "/code/api", cards }, failures],
     [{ repo: "/code/api", cards, problem: "node ended with 1" }],
     [{ repo: "/code/api", cards: [] }],
+    [{ repo: "/code/api", cards: cards.filter(({ status }) => status === "Working") }],
+    [{ repo: "/code/api", cards: [] }, failures],
     [{ repo: null, cards: [], noRepo: NO_REPO }],
     [{ repo: null, repos, cards: [], noRepo: NO_REPO, unread: [{ name: "docs", why: "fatal: detected dubious ownership in repository at '/code/docs'" }] }],
   ].map(([at, failures = {}], i) => div().id(`needs-sample-${i}`).h(240).flex_none().child(tile(t, at, failures)));
@@ -117,12 +125,20 @@ function tile(t, at, failures = unsent()) {
   return frame(t).gap(8)
     .child(head(t, cards, rows, known))
     // The notes scroll with the rows, since why a space can't be used can be longer than the tile.
-    .child(v_flex().id("needs-rows").flex_1().min_h(0).pr(8).overflow_y_scrollbar()
+    .when(!none || lost.length > 0, (el) => el.child(v_flex().id("needs-rows").flex_1().min_h(0).pr(8).overflow_y_scrollbar()
       .when(note !== null, (el) => el.child(line(at.problem ? t.ansi1 : t.muted, note)))
       .children(unread.map((why) => line(t.ansi1, why)))
       .children(lost.map(([key, failure]) => notSent(t, key, failure)))
-      .when(none, (el) => el.child(line(t.muted, "Nothing needs you.")))
-      .children(rows.map((card) => row(t, card, width))));
+      .children(rows.map((card) => row(t, card, width)))))
+    .when(none, (el) => el.child(hive(at.cards ?? [], lost.length > 0)));
+}
+
+/** The pixel hive, in the middle of the room under the head row, with a bee for each of the `cards` that is working. `under` says whether it is under answers that weren't sent, and then it is only as high as its picture, which leaves them the rest of the room. */
+function hive(cards, under) {
+  return h_flex().id("needs-hive").w_full().items_center().justify_center().overflow_hidden().bg(DARK)
+    .when(under, (el) => el.flex_none().h(PICTURE.height * SCALE))
+    .when(!under, (el) => el.flex_1().min_h(0))
+    .child(picture(machines(), moodCounts(cards, sent()), SCALE).relative().flex_none());
 }
 
 /** A line in place of the rows, or above them. */
