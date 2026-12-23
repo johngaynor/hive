@@ -7,12 +7,13 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import type { IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { lineNow } from "../../herdr/mods/hive/tests.ts";
 import { openQueue } from "../../src/runner/queue.ts";
-import { HOST, PROTOCOL, dispatcherFile, mayNotEncrypt } from "../../src/runner/reach.ts";
+import { HOST, PROTOCOL, ask, dispatcherFile, mayNotEncrypt } from "../../src/runner/reach.ts";
 import { CLI, HERE, LIMIT, NAMED, WAITS, answerAt, didIn, dispatchHere, dispatcherIn, hasBegun, hiveTest, letEnd, logOf, otherComputer, ownAddresses, ownHome, ownTokenOf, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startWorker, tokenOf, uses } from "../dispatching.ts";
 import { setEnv, until } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
@@ -135,6 +136,38 @@ test("each route hears only the token that is for it, and those of hive test and
     assert.equal(await ended, 0);
     assert.equal(butTurns(said()), `${name} is done\n`);
   }
+});
+
+test("the name of the dispatcher's own worker is heard from this computer alone, and its worker takes runs after another computer has tried it", async (t) => {
+  const other = (await ownAddresses()).find((host) => host !== "::1" && !host.startsWith("127."));
+  assert.ok(other !== undefined, "this computer is on a network, so that a request can come from an address that isn't its own loopback");
+  const home = ownHome(t, "exit 0");
+  setIn(home, "address", `${other}\n`);
+  const go = path.join(home, "go");
+  writeFileSync(process.env.SHELL!, `#!/bin/sh\nuntil [ -e "${go}" ]; do sleep 0.05; done\nexec sh -c "$2"\n`); // The dispatcher's own worker looks for just in it, so it asks for no work until then.
+  const { said } = await dispatcherIn(home);
+  const [port, token] = [portOf(home), tokenOf(home)];
+  const asks: [from: string, method: "GET" | "POST", route: string, worker: string, id: string, status: number][] = [
+    [other, "GET", "/work", "this Mac", "x", 400],
+    [HOST, "GET", "/work", "this Mac", "x", 204],
+    [other, "POST", "/leave", "this Mac", "x", 400],
+    [HOST, "GET", "/work", "this Mac", "y", 409], // Since x is still there.
+    [HOST, "POST", "/leave", "this Mac", "x", 204],
+    [other, "GET", "/work", "mini", "z", 204],
+  ];
+  const got: typeof asks = [];
+  for (const [host, method, route, worker, id] of asks) {
+    const request = ask({ host, port, token }, method, route, { worker, id, version: String(PROTOCOL) }, AbortSignal.timeout(5000)).end();
+    const [answer] = (await once(request, "response")) as [IncomingMessage];
+    answer.resume();
+    got.push([host, method, route, worker, id, answer.statusCode!]);
+  }
+  assert.deepEqual(got, asks);
+  const before = said().length; // The one that stood in for it was said to take runs too.
+  writeFileSync(go, "");
+  await until("its own worker takes runs", () => said().slice(before).includes("this Mac: takes runs.\n"));
+  const { status, stderr } = hiveTest(repoWithFile(t).checkout);
+  assert.deepEqual([status, stderr.replace(WAITS, "")], [0, HERE]);
 });
 
 /** Puts `text` in the file with the name of the computer that has that home folder, or in the one with the address that its dispatcher listens on. */
