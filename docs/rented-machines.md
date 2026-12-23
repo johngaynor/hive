@@ -49,7 +49,7 @@ The parameter `/hive/rent/tailscale-key` takes either the secret of a Tailscale 
 
 1. In the access rules, make the tag `tag:rent`, with `autogroup:admin` as its owner.
 2. Make an OAuth client with only the scope Auth Keys, with write access, and the tag `tag:rent`. Its secret is shown once, so copy it then.
-3. Let the access rules have `tag:rent` reach the dispatcher's computer, and your own machines reach `tag:rent`, unless a rule allows everything already. A machine with a tag is no longer one of your own there, so a rule for your own machines doesn't cover it.
+3. Let the access rules have `tag:rent` reach only the dispatcher's port on the dispatcher's computer, which is 4483 unless `HIVE_DISPATCHER_PORT` says another, and your own machines reach `tag:rent`, as for `ssh`. A rule that allows everything has to go for that. The rules to copy are further down, after what the tests on such a machine can do. A machine with a tag is no longer one of your own there, so a rule for your own machines doesn't cover it.
 
 `rent/boot.sh` joins a machine with the secret as `tag:rent`, and as ephemeral, so Tailscale removes it by itself some time after it goes offline.
 
@@ -82,7 +82,20 @@ aws iam create-instance-profile --instance-profile-name hive-rent
 aws iam add-role-to-instance-profile --instance-profile-name hive-rent --role-name hive-rent
 ```
 
-**The tests that run on such a machine can read these parameters too,** the OAuth client's secret or the auth key among them. Whoever has it can join machines of their own to your Tailscale. So have your access rules there let `tag:rent` reach only the dispatcher's computer, and give an auth key that tag too when you make it.
+**The tests that run on such a machine can read these parameters too,** the OAuth client's secret or the auth key among them. Whoever has it can join machines of their own to your Tailscale. The tests also run as the machine's own user, who can use `sudo` with no password, so they can do anything on that machine.
+
+**So have your access rules in Tailscale let `tag:rent` reach only the dispatcher's port on the dispatcher's computer,** and give an auth key that tag too when you make it. The port is 4483, unless `HIVE_DISPATCHER_PORT` says another. The second of these rules does that, and the first has your own machines reach everything, `tag:rent` among it, as for `ssh`:
+
+```json
+"grants": [
+  {"src": ["autogroup:member"], "dst": ["*"], "ip": ["*"]},
+  {"src": ["tag:rent"], "dst": ["<the dispatcher's Tailscale address>"], "ip": ["tcp:4483"]}
+]
+```
+
+- **Put them in place of a rule that lets everything reach everything,** which a new Tailscale network has. What any rule allows is allowed, so with that one still there, `tag:rent` reaches everything too. The same goes for any other rule that `tag:rent` comes under.
+- **Other machines with a tag need rules of their own then,** since the first rule covers only machines with no tag.
+- **When your rules are narrower already,** add only the second, and one that has your own machines reach `tag:rent` if none does.
 
 **Set up the machine that becomes the image.** Rent it on demand, since AWS can't stop a one-time spot instance, with no role, and with a name such as `hive-image`, not `rent-1`. [Set it up](#set-it-up) as above. Then run this there, and go on only when it says `This machine is ready to become an image.`
 
