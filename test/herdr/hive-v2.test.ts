@@ -14,9 +14,9 @@ function nodes(node: any): any[] {
 
 const byId = (layout: any, id: string) => nodes(layout).find((node) => node.id === id);
 
-test("just herdr links both layouts into Herdr's folder, and hive-v2 is a layout with the root Herdr takes", () => {
+test("just herdr links the three layouts into Herdr's folder, and hive-v2 is a layout with the root Herdr takes", () => {
   const recipe = readFileSync(here("justfile"), "utf8").split("\nherdr ")[1]!.split("\n\n")[0]!;
-  for (const name of ["hive", "hive-v2"]) {
+  for (const name of ["hive", "hive-v2", "hive-v3"]) {
     assert.ok(recipe.includes(`ln -sfn "{{justfile_directory()}}/herdr/layouts/${name}.json" "{{home}}/layouts/${name}.json"`), name);
   }
   assert.equal(layoutOf("hive-v2").id, "root");
@@ -90,8 +90,8 @@ for (const [name, v2] of [["hive-v2", true], ["hive", false], [null, false]] as 
   });
 }
 
-/** The buttons of the three layouts, just left of the gear. */
-const BUTTONS = ["view-layout-vibe", "view-layout-work", "view-layout-v2"];
+/** The buttons of the four layouts, just left of the gear. */
+const BUTTONS = ["view-layout-vibe", "view-layout-work", "view-layout-v2", "view-layout-v3"];
 
 /** Each row is what is kept of the Vibe or Work choice. */
 for (const kept of [{}, { "hive-layout": "work" }]) {
@@ -101,7 +101,7 @@ for (const kept of [{}, { "hive-layout": "work" }]) {
     const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
     const { openSettings }: any = await import("../../herdr/mods/hive/settings.js");
     const { texts, ids } = drawn(new ViewsHead().draw(THEME));
-    assert.deepEqual(texts.map(({ text }) => text), ["Terminal", "Vibe", "Work", "V2"]);
+    assert.deepEqual(texts.map(({ text }) => text), ["Terminal", "Vibe", "Work", "V2", "V3"]);
     assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["view-terminal", ...BUTTONS, "view-settings"]);
     assert.deepEqual(BUTTONS.filter((id) => ids.get(id).fill === "selected"), ["view-layout-v2"]);
     assert.equal(ids.get("view-settings").click, openSettings);
