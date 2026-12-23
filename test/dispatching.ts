@@ -296,9 +296,9 @@ export const portOf = (home: string) => Number(readFileSync(path.join(home, ".hi
 export const tokenOf = (home: string) => readFileSync(path.join(home, ".hive/dispatcher/token"), "utf8");
 export const ownTokenOf = (home: string) => readFileSync(path.join(home, ".hive/dispatcher/own-token"), "utf8");
 
-/** What a request with no token gets at that address, for a path that the dispatcher has unless it is given: a status, or the code of the error. */
-export async function answerAt(host: string, port: number, route = "/state"): Promise<number | string | undefined> {
-  const request = ask({ host, port, token: "" }, "GET", route, {}, AbortSignal.timeout(5000)).end();
+/** What a request with no token gets at that address, for a path that the dispatcher has: a status, or the code of the error. */
+export async function answerAt(host: string, port: number): Promise<number | string | undefined> {
+  const request = ask({ host, port, token: "" }, "GET", "/state", {}, AbortSignal.timeout(5000)).end();
   return once(request, "response").then(([{ statusCode }]) => statusCode as number, (error: NodeJS.ErrnoException) => error.code);
 }
 
