@@ -46,8 +46,8 @@
 // services-tile.js draws. Those, Chat and the issues are its view Overview. The
 // switch in its head row, which views.js draws as the rest of that row, shows the
 // view Cards in their place, with the parts `pipeline`, `card-timeline` and `flow`,
-// which pipeline-tile.js, card-timeline-tile.js and flow-tile.js draw, the last of
-// which also reads for its own while Cards shows,
+// which pipeline-tile.js, card-timeline-tile.js and flow-tile.js draw, the first
+// and the last of which also read for their own while Cards shows,
 // or the view Compute, with the parts `fleet`, `autoscaler` and
 // `scaling-trends`, which fleet-tile.js, autoscaler-tile.js and scaling-tile.js draw,
 // each of which also reads for its own while Compute shows,
@@ -131,7 +131,7 @@ const SECTIONS = {
   balance: (cx) => new BalanceTile(cx),
   mac: (cx) => new MacTile(cx),
   "services-tile": () => new ServicesTile(),
-  pipeline: () => new PipelineTile(),
+  pipeline: (cx) => new PipelineTile(cx),
   "card-timeline": () => new CardTimelineTile(),
   flow: (cx) => new FlowTile(cx),
   fleet: (cx) => new FleetTile(cx),

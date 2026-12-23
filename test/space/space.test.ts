@@ -485,10 +485,11 @@ for (const [what, text, given] of CLAUDE_MDS) {
   });
 }
 
-/** Each row is a way that a space can't be used, how it comes to that given the space's folder, and what hive says of it. */
-const BROKEN: [what: string, make: (space: string) => void, says: string[]][] = [
+/** Each row is a way that a space can't be used, how it comes to that given the space's folder, what hive says of it, and whether hive can't tell then what the file names. */
+const BROKEN: [what: string, make: (space: string) => void, says: string[], unsure?: true][] = [
   ["it has no hive.yaml", (space) => rmSync(path.join(space, "hive.yaml")), unusable("isn't there")()],
-  ["its hive.yaml isn't YAML", (space) => writeFileSync(path.join(space, "hive.yaml"), "factory: [default"), unusable("isn't YAML")()],
+  ["its hive.yaml can't be read", (space) => chmodSync(path.join(space, "hive.yaml"), 0o000), ["hive can't read your spaces", "EACCES: permission denied"], true],
+  ["its hive.yaml isn't YAML", (space) => writeFileSync(path.join(space, "hive.yaml"), "factory: [default"), unusable("isn't YAML")(), true],
   ["its hive.yaml names no factory", (space) => writeFileSync(path.join(space, "hive.yaml"), "issues: LAB\n"), unusable("names no factory")()],
   ["neither it nor hive has the factory", (space) => writeFileSync(path.join(space, "hive.yaml"), "factory: nosuch\n"), unusable("names the factory nosuch, which neither the space nor hive has")()],
   [
@@ -496,7 +497,7 @@ const BROKEN: [what: string, make: (space: string) => void, says: string[]][] = 
     (space) => writeFileSync(path.join(space, "hive.yaml"), "factory: acme:small\n"),
     unusable("names the factory acme:small, but acme: is no prefix that hive knows.")(),
   ],
-  ["its repo-factories isn't a mapping", (space) => writeFileSync(path.join(space, "hive.yaml"), "factory: default\nrepo-factories: small\n"), NO_MAPPING],
+  ["its repo-factories isn't a mapping", (space) => writeFileSync(path.join(space, "hive.yaml"), "factory: default\nrepo-factories: small\n"), NO_MAPPING, true],
   [
     "its own factory that it names can't be used",
     (space) => {
@@ -515,7 +516,7 @@ const BROKEN: [what: string, make: (space: string) => void, says: string[]][] = 
   ],
 ];
 
-for (const [what, make, says] of BROKEN) {
+for (const [what, make, says, unsure] of BROKEN) {
   test(`hive factories says what is wrong with a space when ${what}, lists the others, and exits with 0`, (t) => {
     const { checkout } = clonedRepo(t, { space: false });
     const space = inSpace(t, checkout);
@@ -526,6 +527,7 @@ for (const [what, make, says] of BROKEN) {
     const [acme, healthy] = JSON.parse(stdout).spaces;
     assert.equal(acme.name, "acme");
     for (const part of says) assert.ok(acme.problem.includes(part), `${part} is in ${acme.problem}`);
+    assert.equal(acme.unsure, unsure);
     const ownUnusable = existsSync(path.join(space, "factories/default"));
     if (ownUnusable) {
       const ownFolder = path.join(space, "factories/default");
@@ -620,6 +622,14 @@ const WRONG_BY_REPO: [what: string, file: (name: string) => string, link: (t: Te
     ({ why }) => `  Uses hive's factory default\n  Its repo api uses the space acme's factory small\n  No card of its repo api starts:\n${below(why)}\n`,
   ],
   [
+    "it names no factory for itself, and a good one for a repo",
+    () => "repo-factories: { api: docs }\n",
+    () => {},
+    () => [{ name: "api", uses: HIVES_DOCS }],
+    () => "  Its repo api uses hive's factory docs\n",
+    "  No card of its other repos starts:\n",
+  ],
+  [
     "its factory is one that nobody has, and a repo has a good one",
     () => "factory: nosuch\nrepo-factories: { api: docs }\n",
     () => {},
@@ -691,7 +701,7 @@ const WRONG_BY_REPO: [what: string, file: (name: string) => string, link: (t: Te
       symlinkSync(checkout, path.join(repos, "web"));
       commands(t, { git: `if [ "$(pwd -P)" = "${checkout}" ]; then echo 'fatal: detected dubious ownership' >&2; exit 128; fi\nPATH="${process.env.PATH}" exec git "$@"` });
     },
-    () => [{ name: "web", problem: "hive can't open this repo: fatal: detected dubious ownership" }],
+    () => [{ name: "web", problem: "hive can't open this repo: fatal: detected dubious ownership", unsure: true }],
     () => "  Uses hive's factory default\n  No card of its repo web starts:\n    hive can't open this repo: fatal: detected dubious ownership\n",
   ],
   [
@@ -703,7 +713,7 @@ const WRONG_BY_REPO: [what: string, file: (name: string) => string, link: (t: Te
       chmodSync(checkout, 0o000);
       return () => chmodSync(checkout, 0o755);
     },
-    ({ web }) => [{ name: "web", problem: `hive can't open this repo: EACCES: permission denied, lstat '${web}/.git'` }],
+    ({ web }) => [{ name: "web", problem: `hive can't open this repo: EACCES: permission denied, lstat '${web}/.git'`, unsure: true }],
     ({ web }) => `  Uses hive's factory default\n  No card of its repo web starts:\n    hive can't open this repo: EACCES: permission denied, lstat '${web}/.git'\n`,
   ],
   [
@@ -713,7 +723,7 @@ const WRONG_BY_REPO: [what: string, file: (name: string) => string, link: (t: Te
       mkdirSync(path.join(own, "inner/.git"), { recursive: true });
       symlinkSync(path.join(own, "inner"), path.join(repos, "web"));
     },
-    ({ web }) => [{ name: "web", problem: `hive can't open this repo: fatal: not a gitdir '${web}/.git'` }],
+    ({ web }) => [{ name: "web", problem: `hive can't open this repo: fatal: not a gitdir '${web}/.git'`, unsure: true }],
     ({ web }) => `  Uses hive's factory default\n  No card of its repo web starts:\n    hive can't open this repo: fatal: not a gitdir '${web}/.git'\n`,
   ],
   [
@@ -734,7 +744,7 @@ const WRONG_BY_REPO: [what: string, file: (name: string) => string, link: (t: Te
     "a link that leads to itself is named", // It is the first by name, so hive meets it as it looks for the space of api, and says the same there.
     () => "factory: default\nrepo-factories: { '0': docs }\n",
     (_, repos) => symlinkSync(path.join(repos, "0"), path.join(repos, "0")),
-    ({ why }) => [{ name: "0", problem: why }],
+    ({ why }) => [{ name: "0", problem: why, unsure: true }],
     ({ why }) => `  Uses hive's factory default\n  No card of its repo 0 starts:\n${below(why)}\n`,
   ],
   [
@@ -775,6 +785,7 @@ for (const [what, file, link, repos, says, starts] of WRONG_BY_REPO) {
     assert.deepEqual(acme.repos, repos(given));
     assert.deepEqual(acme.uses, starts === undefined ? HIVES_DEFAULT : undefined);
     assert.equal(acme.problem === undefined, starts === undefined);
+    assert.equal(acme.unsure, undefined, "what its hive.yaml names is known");
     assert.deepEqual(acme.factories.slice(1), shipped(starts === undefined ? DEFAULT : null));
     assert.deepEqual(healthy, { name: "good", folder: good, claudeMd: false, uses: HIVES_DEFAULT, factories: shipped(DEFAULT) });
 

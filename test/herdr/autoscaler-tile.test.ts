@@ -402,16 +402,19 @@ test("the Autoscaler tile says how long ago it last read, which goes on between 
   assert.equal(drawnAt(26_000), 0, "it couldn't read, so it says no time");
 });
 
-test("the Autoscaler tile says in red why a rent was refused, cut short, with the whole of it in the tooltip, only while there is a reason", async () => {
+test("the Autoscaler tile says in red the whole reason why a rent was refused, on as many lines as it needs, only while there is one", async () => {
   const { see, answer, timers } = await tile(v3("compute"));
   see();
   await answer(says({ level: MODERATE, dispatcher: running(0.5, { idle: 1, why: RENT_REFUSED }) }));
   const { texts, ids } = see();
-  assert.deepEqual(texts.slice(-5).map(({ text, color }) => [text, color]), [["idle", "muted"], ["Rent refused", "ansi1"], [RENT_REFUSED.replace("\n  ", " "), "foreground"], ...NOTHING], "between the cells and the list, on one line");
+  assert.deepEqual(texts.slice(-5).map(({ text, color }) => [text, color]), [["idle", "muted"], ["Rent refused", "ansi1"], [RENT_REFUSED.replace("\n  ", " "), "foreground"], ...NOTHING], "between the cells and the list, with its line break as a space");
   assert.equal(ids.get("autoscaler-refused-edge").edge, "ansi1");
   assert.deepEqual([ids.get("autoscaler-refused-tint")?.fill, ids.get("autoscaler-refused-tint")?.alpha], ["ansi1", 0.05]);
-  const why = ids.get("autoscaler-refused-why");
-  assert.deepEqual([why.cut, why.tip], [true, RENT_REFUSED]);
+  // Any name that isn't there reads as a method of the kit's.
+  const has = (id: string, ...names: string[]) => Object.fromEntries(names.filter((name) => name in ids.get(id)).map((name) => [name, ids.get(id)[name]]));
+  assert.deepEqual(has("autoscaler-refused-why", "cut", "clips", "high", "mostHigh", "tip", "grows", "leastWide"), { grows: true, leastWide: 0 }, "it wraps in the width that is left, with nothing cut and no tooltip");
+  assert.deepEqual(has("autoscaler-refused", "fromStart", "middled", "high", "mostHigh", "clips", "holds", "fixed"), { fromStart: true, holds: true, fixed: true }, "as high as its lines, also in a low window, with the rest beside the first of them");
+  for (const id of ["autoscaler-refused-tint", "autoscaler-refused-edge"]) assert.deepEqual(has(id, "apartFromFlow", "whole", "high"), { apartFromFlow: true, whole: true }, `${id} covers the whole row`);
   timers[0]!.tick(context());
   await answer(says({ level: MODERATE, dispatcher: running(0.5, { idle: 1 }) }));
   assert.equal(see().ids.has("autoscaler-refused"), false);
