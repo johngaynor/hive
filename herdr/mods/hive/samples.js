@@ -23,7 +23,7 @@ import { samples as pixelSamples } from "./pixel.js";
 import { samples as rentedSamples } from "./rented.js";
 import { acrossSamples as routinesAcrossSamples, samples as routinesSamples } from "./routineview.js";
 import { samples as runsTileSamples } from "./runs-tile.js";
-import { samples as scalingTileSamples } from "./scaling-tile.js";
+import { daySamples as scalingDaySamples, monthSamples as scalingMonthSamples, samples as scalingTileSamples } from "./scaling-tile.js";
 import { samples as servicesSamples } from "./services.js";
 import { samples as servicesTileSamples } from "./services-tile.js";
 import { samples as settingsSpaceTileSamples } from "./settings-space-tile.js";
@@ -34,8 +34,8 @@ import { samples as viewsSamples } from "./views.js";
 
 /**
  * Each group's samples, in the order they are drawn, from the theme `t` and the
- * agents, issues and settings sections and the Space tab, as `spaceTab`, which main.js
- * makes before drawing, since their boxes can't be made while drawing.
+ * agents, issues and settings sections and what the tile Space holds, as `spaceView`, which
+ * main.js makes before drawing, since their boxes can't be made while drawing.
  */
 export const GROUPS = {
   agents: (t, { agents }) => agents.samples(t),
@@ -49,8 +49,8 @@ export const GROUPS = {
   pixel: () => pixelSamples(),
   "hive-scene": () => sceneSamples(),
   dashboard: dashboardSamples,
-  space: (t, { spaceTab }) => spaceTab.samples(t),
-  "space-repos": (t, { spaceTab }) => spaceTab.repoSamples(t),
+  space: (t, { spaceView }) => spaceView.samples(t),
+  "space-repos": (t, { spaceView }) => spaceView.repoSamples(t),
   "all-spaces": allSpacesSamples,
   routines: routinesSamples,
   "routines-across": routinesAcrossSamples,
@@ -67,6 +67,8 @@ export const GROUPS = {
   fleet: fleetTileSamples,
   autoscaler: autoscalerTileSamples,
   "scaling-trends": scalingTileSamples,
+  "scaling-trends-day": scalingDaySamples,
+  "scaling-trends-month": scalingMonthSamples,
   views: viewsSamples,
   "space-menu": spaceMenuSamples,
   bar: barSamples,

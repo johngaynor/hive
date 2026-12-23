@@ -16,9 +16,9 @@ import { dispatch } from "../../src/runner/dispatcher.ts";
 import { DISPATCHING, HOST, asText, dispatcherFile } from "../../src/runner/reach.ts";
 import { git } from "../../src/git/git.ts";
 import { lock } from "../../src/lock.ts";
-import { HERE, LOST, NAMED, RUNS_HERE, WAITS, cardAt, didFor, didIn, dispatchHere, hiveTest, isGoing, letEnd, logOf, ownHome, repoWithFile, rowsIn, startDispatcher, startTest, startedBy, uses } from "../dispatching.ts";
+import { HERE, LOST, NAMED, PINNED_AREA, RUNS_HERE, WAITS, cardAt, didFor, didIn, dispatchHere, hiveTest, isGoing, letEnd, logOf, ownHome, pinnedRepo, pinsTo, repoWithFile, rowsIn, startDispatcher, startTest, startedBy, uses } from "../dispatching.ts";
 import type { Named } from "../dispatching.ts";
-import { clonedRepo, setEnv, until } from "../fake-claude.ts";
+import { clonedRepo, commands, setEnv, until } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
 import { MINUTE, butTurns, startAll, test } from "./dispatcher-shared.ts";
 
@@ -186,14 +186,18 @@ for (const [when, begins, says, code] of RESETS) {
 
 const TOO_OLD = "The dispatcher runs an older hive, which can't run the tests by area. Start the dispatcher again, then run the tests again.\n";
 
-/** Each row is when the dispatcher is one that knows no areas, the requests whose answer says that it does, what hive test then says, and what it has asked for. */
-const OLDER: [when: string, knows: string[], says: string, asks: string[]][] = [
-  ["takes a run", [], TOO_OLD, ["POST /runs", "DELETE /runs/7"]],
-  ["is there after a newer one that took a run", ["POST"], `${WAITS}${LOST}${TOO_OLD}`, ["POST /runs", "GET /runs/7", "DELETE /runs/7"]],
+const TOO_OLD_TO_PIN = TOO_OLD.replace("by area", "on the machine that an area is pinned to");
+
+/** Each row is what the run is of, when the dispatcher is an older one, the headers by which each of its answers says what it knows, the requests whose answer says all that this hive needs, what hive test then says, and what it has asked for. A pinned run is of the one area that the repo's hive.yaml pins to mini. */
+const OLDER: [of: "areas" | "a pinned area", when: string, older: Record<string, string>, knows: string[], says: string, asks: string[]][] = [
+  ["areas", "takes a run", {}, [], TOO_OLD, ["POST /runs", "DELETE /runs/7"]],
+  ["areas", "is there after a newer one that took a run", {}, ["POST"], `${WAITS}${LOST}${TOO_OLD}`, ["POST /runs", "GET /runs/7", "DELETE /runs/7"]],
+  ["a pinned area", "takes a run", { "x-areas": "yes" }, [], `${pinsTo("mini")}${TOO_OLD_TO_PIN}`, ["POST /runs", "DELETE /runs/7"]],
+  ["a pinned area", "is there after a newer one that took a run", { "x-areas": "yes" }, ["POST"], `${pinsTo("mini")}${WAITS}${LOST}${TOO_OLD_TO_PIN}`, ["POST /runs", "GET /runs/7", "DELETE /runs/7"]],
 ];
 
-for (const [when, knows, says, asks] of OLDER) {
-  test(`hive test with areas cancels its run and says why when a dispatcher of an older hive ${when}`, async (t) => {
+for (const [of, when, older, knows, says, asks] of OLDER) {
+  test(`hive test with ${of} cancels its run and says why when a dispatcher of an older hive ${when}`, async (t) => {
     const asked: string[] = [];
     const sent = new Set<string | undefined>();
     const answers = (answer: ServerResponse, { method, url, headers }: IncomingMessage) => {
@@ -201,11 +205,33 @@ for (const [when, knows, says, asks] of OLDER) {
       sent.add(headers.authorization);
       answer.end();
     };
-    await standIn(t, asText({ waiting: true }), answers, ({ method }) => ({ "x-run": "7", ...(knows.includes(method!) ? { "x-areas": "yes" } : {}) }));
-    const { said, ended } = startTest(t, undefined, "tests", "step");
+    await standIn(t, asText({ waiting: true }), answers, ({ method }) => ({ "x-run": "7", ...older, ...(knows.includes(method!) ? { "x-areas": "yes", "x-pinned": "yes" } : {}) }));
+    const { said, ended } = of === "areas" ? startTest(t, undefined, "tests", "step") : startTest(t, pinnedRepo(t, "mini").checkout, PINNED_AREA);
     assert.equal(await ended, 1);
     assert.deepEqual([said(), asked], [says, asks]);
     assert.deepEqual([...sent], ["Bearer a token"], "the only token that an older dispatcher has");
+  });
+}
+
+/** Each row is what a dispatcher of an older hive knows, and the headers by which it says so. */
+const OLDER_THAN_WITHOUT: [knows: string, headers: Record<string, string>][] = [
+  ["neither pins nor TEST_WITHOUT", { "x-areas": "yes", "x-shards": "yes" }],
+  ["pins, but not TEST_WITHOUT", { "x-areas": "yes", "x-shards": "yes", "x-pinned": "yes" }],
+];
+
+for (const [knows, headers] of OLDER_THAN_WITHOUT) {
+  test(`hive test with the folder of a pinned area cancels all of its runs and says why when a dispatcher of an older hive takes them that knows ${knows}`, async (t) => {
+    const asked: string[] = [];
+    const answers = (answer: ServerResponse, { method, url }: IncomingMessage) => {
+      asked.push(`${method} ${url!.split("?")[0]}`);
+      answer.end();
+    };
+    let runs = 0;
+    await standIn(t, asText({ waiting: true }), answers, ({ method }) => ({ ...(method === "POST" ? { "x-run": String(++runs) } : {}), ...headers }));
+    const { said, ended } = startTest(t, pinnedRepo(t, "mini").checkout, "herdr");
+    assert.equal(await ended, 1);
+    assert.ok(said().startsWith(pinsTo("mini")) && said().endsWith(TOO_OLD_TO_PIN), said());
+    assert.deepEqual(asked.filter((one) => !one.startsWith("GET ")).sort(), ["DELETE /runs/1", "DELETE /runs/2", "POST /runs", "POST /runs"]);
   });
 }
 
@@ -248,23 +274,113 @@ test("a run of all the tests goes as the shards that test-shards says, and no mo
   assert.deepEqual(shards.sort(), ["1/2", "2/2"]);
 });
 
-/** Each row is why hive test can't split the tests into shards, the repo's hive.yaml, how the dispatcher's machines stand, and what hive test prints of the control characters in it. */
-const CANT_SPLIT: [why: string, file: string, state: typeof TWO_FREE, says: RegExp][] = [
-  ["a hive.yaml with a key that hive doesn't know", '"a\\e[2Kb": 1\n', TWO_FREE, /^The tests run as one, since hive can't tell whether to run them in shards: .*\n- hive doesn't know the key a␛\[2Kb$/m],
+/** Each row is why hive test can't split the tests into shards, or tell whether the one area that it runs is pinned, the repo's hive.yaml, how the dispatcher's machines stand, what hive test prints of the control characters in it, and that area. */
+const CANT_TELL: [why: string, file: string, state: typeof TWO_FREE, says: RegExp, ...area: string[]][] = [
+  ["a hive.yaml with a key that hive doesn't know, for a run of one area", '"a\\e[2Kb": 1\ntest-on: {tests: mini}\n', TWO_FREE, /^The tests run with no area pinned, since hive can't tell which are: .*\n- hive doesn't know the key a␛\[2Kb$/m, "tests"],
+  ["a hive.yaml with a key that hive doesn't know", '"a\\e[2Kb": 1\n', TWO_FREE, /^The tests run as one, since hive can't tell whether to run them in shards: .*\n- hive doesn't know the key a␛\[2Kb\n[^]*^The tests run with no area pinned, since hive can't tell which are: .*\n- hive doesn't know the key a␛\[2Kb$/m],
   ["a dispatcher whose answer isn't JSON", "test-shards: 2\n", (answer) => answer.writeHead(200).end("\u001b[2Kb"), /^The tests run as one, since the dispatcher can't say which machines are free: .*␛\[2Kb/m],
 ];
 
-for (const [why, file, state, says] of CANT_SPLIT) {
-  test(`why the tests run as one can't act on the terminal, with ${why}`, async (t) => {
-    await standIn(t, `${asText({ running: true })}${asText({ code: 0 })}`, (answer) => answer.end(), () => ({ "x-run": "7" }), state);
+for (const [why, file, state, says, ...area] of CANT_TELL) {
+  test(`why the tests run as one and with nothing pinned can't act on the terminal, with ${why}`, async (t) => {
+    const asked: URLSearchParams[] = [];
+    const answers = (answer: ServerResponse, { method, url }: IncomingMessage) => {
+      if (method === "POST") asked.push(new URL(url!, "http://dispatcher").searchParams);
+      answer.end();
+    };
+    await standIn(t, `${asText({ running: true })}${asText({ code: 0 })}`, answers, () => ({ "x-run": "7", "x-areas": "yes" }), state);
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("justfile");
     commitToOrigin("hive.yaml", file);
     git(checkout, "pull", "--quiet");
-    const { said, ended } = startTest(t, checkout);
+    const { said, ended } = startTest(t, checkout, ...area);
     assert.equal(await ended, 0, said());
     assert.match(said(), says);
+    assert.deepEqual(asked.map((query) => [query.get("shard"), query.get("pinned")]), [[null, null]]);
     assert.doesNotMatch(said(), /[^\P{Cc}\n\t]/u, "no control character is left but line breaks and tabs");
+  });
+}
+
+/** Each row is what a run is of that isn't pinned, in a repo whose hive.yaml pins PINNED_AREA, and the areas that hive test is given for it. */
+const NOT_PINNED: [of: string, ...areas: string[]][] = [
+  ["an area inside the pinned one", `${PINNED_AREA}/deep`],
+  ["an area with the name of something that every object has", "constructor"],
+];
+
+for (const [of, ...areas] of NOT_PINNED) {
+  test(`a run of ${of} is handed in with no pin, and hive test says nothing of one`, async (t) => {
+    const asked: (string | null)[] = [];
+    const answers = (answer: ServerResponse, { method, url }: IncomingMessage) => {
+      if (method === "POST") asked.push(new URL(url!, "http://dispatcher").searchParams.get("pinned"));
+      answer.end();
+    };
+    await standIn(t, `${asText({ running: true })}${asText({ code: 0 })}`, answers, () => ({ "x-run": "7", "x-areas": "yes", "x-pinned": "yes" }));
+    const { said, ended } = startTest(t, pinnedRepo(t, "mini").checkout, ...areas);
+    assert.equal(await ended, 0, said());
+    assert.deepEqual([asked, said()], [[null], HERE]);
+  });
+}
+
+const PINS_ONE = `test-on:\n  ${PINNED_AREA}: mini\n`;
+
+/** A just whose test recipe takes no areas. */
+const NO_AREAS = `[ "$1" != --dump ] || echo '{"recipes":{"test":{"parameters":[]}}}'`;
+
+/** A just that can't read the justfile. */
+const BROKEN = '[ "$1" != --dump ] || { echo "error: the justfile is broken" >&2; exit 1; }';
+
+/** Says that this many runs wait, and that only the dispatcher's own worker is free. */
+const ONE_FREE = (waiting: number) => (answer: ServerResponse) => answer.writeHead(200).end(JSON.stringify({ workers: [], waiting: Array.from({ length: waiting }, () => "/tmp") }));
+
+/** The runs that hive test hands in for all the tests of a repo that pins PINNED_AREA, when the rest isn't split. */
+const REST_AS_ONE = [`${PINNED_AREA} on mini`, `all without ${PINNED_AREA}`];
+
+/** What hive test says when it hands those in, and could have split the rest, but for this. */
+const restAsOne = (why: string) => `${pinsTo("mini")}The other tests run as one, since ${why}\nThe tests go as 2 runs, and what they print shows once all have ended.\n`;
+
+/** Each row is what a run is of, the repo's hive.yaml, the areas that hive test is given, each run that it hands in, in no order, and what it says first: the area and machine of each pin, or the whole of it. Then the just that it finds, when that isn't the usual one, and how the dispatcher's machines stand, when that isn't TWO_FREE. */
+const WIDER: [of: string, file: string, areas: string[], runs: string[], says: [area: string, machine: string][] | string, given?: { just?: string; state?: typeof TWO_FREE }][] = [
+  ["all the tests as one", PINS_ONE, [], [`${PINNED_AREA} on mini`, `all without ${PINNED_AREA}`], [[PINNED_AREA, "mini"]]],
+  ["all the tests in 2 shards", `test-shards: 2\n${PINS_ONE}`, [], [`${PINNED_AREA} on mini`, `all without ${PINNED_AREA} shard 1/2`, `all without ${PINNED_AREA} shard 2/2`], [[PINNED_AREA, "mini"]]],
+  ["the folder that holds the pinned area", PINS_ONE, ["herdr"], [`${PINNED_AREA} on mini`, `herdr without ${PINNED_AREA}`], [[PINNED_AREA, "mini"]]],
+  ["the pinned area and another", PINS_ONE, [PINNED_AREA, "runner"], [`${PINNED_AREA} on mini`, `runner without ${PINNED_AREA}`], [[PINNED_AREA, "mini"]]],
+  ["two pinned areas and nothing else", "test-on: {watch: mini, card: this Mac}\n", ["card", "watch"], ["card on this Mac", "watch on mini"], [["watch", "mini"], ["card", "this Mac"]]],
+  ["a pinned area that holds another, and a third area", `test-on: {herdr: mini, ${PINNED_AREA}: this Mac}\n`, ["herdr", "runner"], [`herdr on mini without ${PINNED_AREA}`, `${PINNED_AREA} on this Mac`, `runner without herdr ${PINNED_AREA}`], [["herdr", "mini"], [PINNED_AREA, "this Mac"]]],
+  ["a pinned area with a / at its end where it is asked for", PINS_ONE, [`${PINNED_AREA}/`], [`${PINNED_AREA} on mini`], [[PINNED_AREA, "mini"]]],
+  ["a pinned area with a / at its end where it is pinned", "test-on: {herdr/: mini}\n", ["herdr"], ["herdr on mini"], [["herdr", "mini"]]],
+  ["a pinned folder and an area inside it", "test-on: {herdr: mini}\n", ["herdr", "herdr/bar"], ["herdr on mini"], [["herdr", "mini"]]],
+  ["an area whose name only starts as the pinned one's folder does", PINS_ONE, ["herd", "herdr/mod"], ["herd herdr/mod"], []],
+  ["all the tests of a repo whose just test takes no areas", PINS_ONE, [], ["all"], "The tests run with no area pinned, since hive can't tell which are: this repo's just test takes no areas.\n", { just: NO_AREAS }],
+  ["all the tests of a repo where just can't say whether it takes areas", PINS_ONE, [], ["all"], "The tests run with no area pinned, since hive can't tell which are: just can't say whether this repo's just test takes areas: ", { just: BROKEN }],
+  ["all the tests with test-shards while 1 machine is free", `test-shards: 2\n${PINS_ONE}`, [], REST_AS_ONE, restAsOne("fewer than 2 machines are free."), { state: ONE_FREE(0) }],
+  ["all the tests with test-shards while a run waits", `test-shards: 2\n${PINS_ONE}`, [], REST_AS_ONE, restAsOne("1 run waits for a machine."), { state: ONE_FREE(1) }],
+  ["all the tests with test-shards while the dispatcher can't say how its machines stand", `test-shards: 2\n${PINS_ONE}`, [], REST_AS_ONE, restAsOne("the dispatcher can't say which machines are free: The dispatcher didn't say how its machines stand. It answered with 500."), { state: (answer) => answer.writeHead(500).end() }],
+];
+
+for (const [of, file, areas, runs, says, { just, state } = {}] of WIDER) {
+  test(`a run of ${of} is handed in as ${runs.join(", and ")}, and hive test says first which areas are pinned, or why none is, and why the rest isn't split`, async (t) => {
+    const asked: string[] = [];
+    const answers = (answer: ServerResponse, { method, url }: IncomingMessage) => {
+      if (method === "POST") {
+        const query = new URL(url!, "http://dispatcher").searchParams;
+        const parts = [["on", "pinned"], ["without", "without"], ["shard", "shard"]].map(([word, name]) => (query.has(name!) ? ` ${word} ${query.get(name!)}` : ""));
+        asked.push(`${query.get("areas") ?? "all"}${parts.join("")}`);
+      }
+      answer.end();
+    };
+    await standIn(t, `${asText({ running: true })}${asText({ code: 0 })}`, answers, () => ({ "x-run": "7", "x-areas": "yes", "x-shards": "yes", "x-pinned": "yes", "x-without": "yes" }), state);
+    if (just !== undefined) commands(t, { just });
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    commitToOrigin("justfile");
+    commitToOrigin("hive.yaml", file);
+    git(checkout, "pull", "--quiet");
+    const { said, ended } = startTest(t, checkout, ...areas);
+    assert.equal(await ended, 0, said());
+    assert.deepEqual(asked.sort(), [...runs].sort());
+    const first = typeof says === "string" ? says : says.map(([area, machine]) => pinsTo(machine).replace(PINNED_AREA, area)).join("");
+    assert.ok(said().startsWith(first), said());
+    const pins = (text: string) => text.match(/ pins it\.$/gm)?.length ?? 0;
+    assert.equal(pins(said()), pins(first), said());
   });
 }
 

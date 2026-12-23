@@ -37,16 +37,21 @@ export const PORT = 4483;
  * run in any way that an older one can't read. An older one sends the workers'
  * token, so those two take either. Nor has a dispatcher such a number
  * for hive test. So one that can run only some areas of the tests says so in each
- * answer about a run, in the header AREAS, and one that can run a shard of them
- * in the header SHARDS, and hive test goes by those.
+ * answer about a run, in the header AREAS, one that can run a shard of them in
+ * the header SHARDS, one that can keep a run for one machine in the header
+ * PINNED, and one that can have the tests of a run leave some areas out in the
+ * header WITHOUT, and hive test goes by those.
  */
-export const PROTOCOL = 7; // 7 is the first whose worker says in `tools` what it runs the tests with.
+export const PROTOCOL = 8; // 8 is the first whose worker takes in WITHOUT the areas that the tests are to leave out.
 
 /** The header that is `yes` in the dispatcher's answer to a worker whose PROTOCOL is another, and in no other answer. */
 export const OTHER_HIVE = "x-other-hive";
 
 /** The header that is `yes` in what a dispatcher that knows areas answers to hive test, and that has the areas of a run that goes to a worker, as a part of a URL. */
 export const AREAS = "x-areas";
+
+/** What the name of an area can be. It reaches a shell through the repo's justfile, so it has nothing in it that means something there, and can't be taken for an option. */
+export const AREA = /^[\w./][\w./-]*$/;
 
 /** The areas in a text that has them with a space between, as they are sent and kept. None stands for all the tests. */
 export function areasIn(text: string | null | undefined): string[] {
@@ -55,6 +60,12 @@ export function areasIn(text: string | null | undefined): string[] {
 
 /** The header that is `yes` in what a dispatcher that knows shards answers to hive test. */
 export const SHARDS = "x-shards";
+
+/** The header that is `yes` in what a dispatcher that knows runs that are pinned to one machine answers to hive test. */
+export const PINNED = "x-pinned";
+
+/** The header that is `yes` in what a dispatcher that knows TEST_WITHOUT answers to hive test, and that has the areas that the tests of a run are to leave out when it goes to a worker, as AREAS has those that it is of. */
+export const WITHOUT = "x-without";
 
 /** The header that has the shard of a run that goes to a worker, such as 2/4, or nothing for all the tests. */
 export const SHARD = "x-shard";
@@ -83,8 +94,8 @@ export const NOT_RUN = 255;
 /** What is so while the dispatcher's lock is held. */
 export const DISPATCHING = "a dispatcher is running on this computer";
 
-/** One of the dispatcher's files, which are in a folder of their own, where `runs` is a folder too. A worker's computer has only `token`, which is the workers'. `off` names the machines that are switched off for test runs, `held` those that get none since runs failed there before any test, `tiers` gives the tier of each machine that isn't in tier 1, `shown` names those that have shown that they can run tests, each with what it ran them with, `prices` gives what each rented machine costs for an hour, `up` since when each worker is up, `load.jsonl` how many machines and runs there were in each minute, and `scaler.jsonl` which machines the dispatcher rented and gave back by itself, which rents were refused and when the level changed, each with why. `renting` is the lock of the hive that rents machines at AWS, and `rent-level` the level at which the dispatcher does so by itself. */
-export function dispatcherFile(name: "lock" | "renting" | "rent-level" | "token" | "own-token" | "port" | "runs.db" | "runs" | "did.jsonl" | "off" | "held" | "tiers" | "shown" | "prices" | "up" | "load.jsonl" | "scaler.jsonl"): string {
+/** One of the dispatcher's files, which are in a folder of their own, where `runs` is a folder too. A worker's computer has only `token`, which is the workers'. `off` names the machines that are switched off for test runs, `held` those that get none since runs failed there before any test, `tiers` gives the tier of each machine that isn't in tier 1, `shown` names those that have shown that they can run tests, each with what it ran them with, `prices` gives what each rented machine costs for an hour, `up` since when each worker is up, `load.jsonl` how many machines and runs there were in each minute, and `scaler.jsonl` which machines the dispatcher rented and gave back by itself, which rents were refused and when the level changed, each with why. `renting` is the lock of the hive that rents machines at AWS, `rent-level` the level at which the dispatcher does so by itself, and `aws-profile` the AWS profile that hive asks AWS with. */
+export function dispatcherFile(name: "lock" | "renting" | "rent-level" | "aws-profile" | "token" | "own-token" | "port" | "runs.db" | "runs" | "did.jsonl" | "off" | "held" | "tiers" | "shown" | "prices" | "up" | "load.jsonl" | "scaler.jsonl"): string {
   return path.join(homedir(), ".hive", "dispatcher", name);
 }
 
@@ -296,6 +307,8 @@ export interface State {
   workers: WorkerState[];
   /** The checkout of each run that waits, in the order in which they would go out now. */
   waiting: string[];
+  /** How many of those wait for the one machine that they are pinned to, and so hold up no run that isn't. It is left out when none does, and by a dispatcher of an older hive. */
+  pinned?: number | undefined;
   /** What all rented machines cost, also those that have left or have no price any more. A dispatcher of an older hive leaves it out. */
   rentedCost?: RentedCost | undefined;
   /** How it rents machines at AWS by itself. A dispatcher of an older hive leaves it out. */

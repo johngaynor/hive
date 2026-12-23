@@ -2,8 +2,9 @@
 // run, beside those that hive always allows, its settings for Claude Code,
 // whether their pull requests merge by themselves, which paths keep one from
 // that, where a routine's card is made an issue, the designs on claude.ai
-// that are its cards' to read, the local services that its cards need, and
-// into how many shards a run of all its tests is split.
+// that are its cards' to read, the local services that its cards need, into
+// how many shards a run of all its tests is split, and which test areas run on
+// one machine only.
 // Only the files on origin's default branch count. A card's agent can change
 // those in its own worktree, and could otherwise allow itself anything before a
 // human saw it.
@@ -14,11 +15,12 @@ import type { Designs } from "./design.ts";
 import { HiveError, saidBy } from "../error.ts";
 import { hasOrigin, latestOf, readAt } from "../git/origin.ts";
 import type { Latest } from "../git/origin.ts";
+import { AREA, OWN, isName } from "../runner/reach.ts";
 import { parseServices } from "../services/services.ts";
 import type { Services } from "../services/services.ts";
 import { TRACKERS } from "../trackers/index.ts";
 
-/** The file with the commands, automerge, automerge-except, issues, design, services and test-shards, at the root of the repo. */
+/** The file with the commands, automerge, automerge-except, issues, design, services, test-shards and test-on, at the root of the repo. */
 export const COMMANDS_FILE = "hive.yaml";
 
 /** The file with the settings, by its path from there. */
@@ -38,8 +40,10 @@ interface Rules {
   design: Designs;
   /** The local services that its cards need, by their names, from hive's catalog, or none when it names none. */
   services: Services;
-  /** Into how many shards a run of all its tests through the dispatcher is split, or null when it names none, and they run as one. */
+  /** Into how many shards a run of all its tests through the dispatcher is split, or null when it names none, and it isn't split. */
   shards: number | null;
+  /** The machine that a run of that test area goes to through the dispatcher, also as part of a wider run, by the area, each as it names them, or none when it pins none. */
+  testOn: Record<string, string>;
 }
 
 export interface Automerge {
@@ -51,18 +55,19 @@ export interface Automerge {
 
 /** What the repo `checkout` is of says in the newest commit on origin's default branch, which is asked for unless it is given. */
 export function readRepo(checkout: string, latest?: Latest): Rules {
-  if (!hasOrigin(checkout)) return { commands: [], settings: {}, issues: null, design: {}, services: {}, shards: null }; // No run starts in a repo like that.
+  if (!hasOrigin(checkout)) return { commands: [], settings: {}, issues: null, design: {}, services: {}, shards: null, testOn: {} }; // No run starts in a repo like that.
   const from = latest ?? latestOf(checkout);
   const [file, settings] = [read(checkout, from, COMMANDS_FILE), read(checkout, from, SETTINGS_FILE)];
-  const { commands, issues, design, services, shards } = file === null ? { commands: [], issues: null, design: {}, services: {}, shards: null } : parseHiveFile(file);
-  return { commands, settings: settings === null ? {} : parseSettings(settings), issues, design, services, shards };
+  const { commands, issues, design, services, shards, testOn } = file === null ? { commands: [], issues: null, design: {}, services: {}, shards: null, testOn: {} } : parseHiveFile(file);
+  return { commands, settings: settings === null ? {} : parseSettings(settings), issues, design, services, shards, testOn };
 }
 
-/** Into how many shards a run of all the tests of the repo `checkout` is of is split, by its hive.yaml in the newest commit on origin's default branch, or null when they run as one. It reads no other file. */
-export function readTestShards(checkout: string): number | null {
-  if (!hasOrigin(checkout)) return null;
-  const file = read(checkout, latestOf(checkout), COMMANDS_FILE);
-  return file === null ? null : parseHiveFile(file).shards;
+/** How the tests of the repo `checkout` is of run through the dispatcher, by its hive.yaml in the newest commit on origin's default branch: into how many shards a run of them all is split, and which areas are pinned to a machine. It reads no other file. */
+export function readTestRules(checkout: string): Pick<Rules, "shards" | "testOn"> {
+  const file = hasOrigin(checkout) ? read(checkout, latestOf(checkout), COMMANDS_FILE) : null;
+  if (file === null) return { shards: null, testOn: {} };
+  const { shards, testOn } = parseHiveFile(file);
+  return { shards, testOn };
 }
 
 /** What the repo `checkout` is of says in `latest`, the newest commit on origin's default branch, of which of its cards' pull requests merge by themselves. */
@@ -115,16 +120,22 @@ function pathOf(entry: unknown): string | null {
   return name.split("/").some((part) => ["", ".", ".."].includes(part)) ? null : name;
 }
 
+/** Whether that is a map from test areas to the names of machines, each as hive test and hive machine off take it. */
+function isTestOn(value: unknown): value is Record<string, string> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  return Object.entries(value).every(([area, machine]) => AREA.test(area) && typeof machine === "string" && (machine === OWN || isName(machine)));
+}
+
 /** What hive.yaml says, by its text, or a HiveError that lists everything wrong with it. */
-export function parseHiveFile(text: string): Automerge & Pick<Rules, "commands" | "issues" | "design" | "services" | "shards"> {
+export function parseHiveFile(text: string): Automerge & Pick<Rules, "commands" | "issues" | "design" | "services" | "shards" | "testOn"> {
   let data: unknown;
   try {
     data = parse(text);
   } catch (error) {
     throw unusable(COMMANDS_FILE, [`it isn't YAML: ${(error as Error).message.split("\n")[0]}`]);
   }
-  const { automerge, "automerge-except": listed, issues, design: named, services: wanted, "test-shards": split, ...rest } = Object(data) as Record<string, unknown>;
-  const { commands = [automerge, listed, issues, named, wanted, split].every((value) => value === undefined) ? undefined : [], ...others } = rest;
+  const { automerge, "automerge-except": listed, issues, design: named, services: wanted, "test-shards": split, "test-on": pins, ...rest } = Object(data) as Record<string, unknown>;
+  const { commands = [automerge, listed, issues, named, wanted, split, pins].every((value) => value === undefined) ? undefined : [], ...others } = rest;
   const problems = Array.isArray(data) ? [] : Object.keys(others).map((key) => `hive doesn't know the key ${key}`);
   if (automerge !== undefined && typeof automerge !== "boolean") problems.push(`automerge has to be true or false, not ${JSON.stringify(automerge)}`);
   if (listed !== undefined && !Array.isArray(listed)) problems.push(`automerge-except has to be a list, not ${JSON.stringify(listed)}`);
@@ -140,12 +151,14 @@ export function parseHiveFile(text: string): Automerge & Pick<Rules, "commands" 
   const services = parseServices(wanted, problems);
   const shards = typeof split === "number" && Number.isInteger(split) && split >= 2 ? split : null;
   if (split !== undefined && shards === null) problems.push(`test-shards has to be a whole number of 2 or more, not ${JSON.stringify(split)}`);
+  const testOn = isTestOn(pins) ? pins : {};
+  if (pins !== undefined && !isTestOn(pins)) problems.push(`test-on has to be a map from a test area to a machine's name, such as herdr/mod-check: this Mac, not ${JSON.stringify(pins)}`);
   if (!Array.isArray(commands)) throw unusable(COMMANDS_FILE, [...problems, "it needs a list called commands"]);
   for (const entry of commands as unknown[]) {
     if (typeof entry !== "string" || !PLAIN.test(entry)) problems.push(`${JSON.stringify(entry)} has to be one exact command, in plain words with one space between them`);
   }
   if (problems.length > 0) throw unusable(COMMANDS_FILE, problems);
-  return { commands: commands as string[], automerge: automerge === true, except, issues: place, design, services, shards };
+  return { commands: commands as string[], automerge: automerge === true, except, issues: place, design, services, shards, testOn };
 }
 
 /** The settings in the file's text. Going on without those that can't be read would leave out what they refuse. */

@@ -1,10 +1,14 @@
-// Asks AWS with the aws command, by the sign-in that this computer has. hive
-// names no profile, key or region, so aws goes by its own settings and by the
-// environment that hive runs in.
+// Asks AWS with the aws command, with the profile that ~/.hive/dispatcher/aws-profile
+// names, which hive rent profile writes, or else by the sign-in that this computer
+// has. hive names no key or region, and with no such file no profile either, so aws
+// goes by its own settings and by the environment that hive runs in.
 
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { HiveError, saidBy } from "../error.ts";
+import { read } from "../files.ts";
+import { asArgument } from "./off.ts";
+import { dispatcherFile } from "./reach.ts";
 
 /** How long aws has to answer when no other limit is given, in milliseconds. */
 export const LIMIT = 30_000;
@@ -18,8 +22,13 @@ export class AwsError extends HiveError {
   /** Whether aws was stopped, at the limit or before, so that AWS may have done what it was asked. */
   readonly isUnanswered: boolean;
 
-  constructor(said: string, isUnanswered: boolean) {
-    super(`hive can't reach AWS with this computer's sign-in: ${said}. Sign in, such as with aws sso login or aws configure, and run this again.`);
+  /** `profile` is the one that aws was given, or null when hive named none. */
+  constructor(said: string, isUnanswered: boolean, profile: string | null) {
+    super(
+      profile === null
+        ? `hive can't reach AWS with this computer's sign-in: ${said}. Sign in, such as with aws sso login or aws configure, and run this again.`
+        : `hive can't reach AWS with the profile ${profile}: ${said}. Check it with aws configure list --profile ${asArgument(profile)}, and run this again.`,
+    );
     this.said = said;
     this.code = /An error occurred \(([^\s)]+)\)/.exec(said)?.[1] ?? null;
     this.isUnanswered = isUnanswered;
@@ -33,22 +42,54 @@ export class NoAws extends HiveError {
   }
 }
 
+/** That the file with the profile that the user set can't be read, so that aws wasn't run. */
+export class UnreadableProfile extends HiveError {
+  constructor(file: string, why: string) {
+    super(`The AWS profile that hive rents with can't be read from ${file}: ${why}.`);
+  }
+}
+
 /** That aws did what it was asked, but its answer isn't JSON. */
 export class UnreadableAnswer extends HiveError {}
 
-/** Runs aws with these arguments, without blocking this process, and gives back the JSON that it answers with. It throws a NoAws when there is no aws, an AwsError when aws fails, gives no answer within `limit` or is ended by `stop`, and an UnreadableAnswer when its answer isn't JSON. */
-export async function aws(args: string[], limit = LIMIT, stop?: AbortSignal): Promise<unknown> {
+/** Whether an AWS profile can have that name, as hive takes one: it isn't empty, and has no space and no control character. */
+export const isProfileName = (name: string) => /^[^\s\p{Cc}]+$/u.test(name);
+
+/** The profile that the user set, as the file has it now, or null when there is no file or what it has can't be the name of one. It throws an UnreadableProfile when the file can't be read, since the other sign-in isn't the one that the user chose. */
+function profileSet(): string | null {
+  const file = dispatcherFile("aws-profile");
+  let text: string | null;
+  try {
+    text = read(file);
+  } catch (error) {
+    throw new UnreadableProfile(file, (error as Error).message);
+  }
+  const name = text?.replace(/\n$/, "") ?? "";
+  return isProfileName(name) ? name : null;
+}
+
+/** What tells whether the profile is still the same: its name, null when none is set, or why the file can't be read, which no profile can be called, since it has spaces. */
+export function profileMark(): string | null {
+  try {
+    return profileSet();
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
+/** Runs aws with these arguments and that `profile`, which is the one that the user set unless another is given, without blocking this process, and gives back the JSON that it answers with. It throws a NoAws when there is no aws, an AwsError when aws fails, gives no answer within `limit` or is ended by `stop`, an UnreadableAnswer when its answer isn't JSON, and an UnreadableProfile when the profile that was set can't be read. */
+export async function aws(args: string[], limit = LIMIT, stop?: AbortSignal, profile = profileSet()): Promise<unknown> {
   let said: string;
   try {
     // An empty AWS_PAGER is no pager. Version 1 of aws refuses --no-cli-pager.
-    const env = { ...process.env, AWS_PAGER: "" };
+    const env = { ...process.env, AWS_PAGER: "", ...(profile === null ? {} : { AWS_PROFILE: profile }) };
     said = (await promisify(execFile)("aws", [...args, "--output", "json"], { env, timeout: limit, killSignal: "SIGKILL", maxBuffer: Infinity, ...(stop === undefined ? {} : { signal: stop }) })).stdout;
   } catch (error) {
     const { code, killed } = error as { code?: unknown; killed?: boolean };
-    if (code === "ABORT_ERR") throw new AwsError("aws was stopped before it answered", true);
+    if (code === "ABORT_ERR") throw new AwsError("aws was stopped before it answered", true, profile);
     if (code === "ENOENT") throw new NoAws();
-    if (killed === true) throw new AwsError(`aws gave no answer in ${limit / 1000} seconds`, true);
-    throw new AwsError(saidBy(error).replace(/\s+/g, " ").replace(/\.$/, ""), false);
+    if (killed === true) throw new AwsError(`aws gave no answer in ${limit / 1000} seconds`, true, profile);
+    throw new AwsError(saidBy(error).replace(/\s+/g, " ").replace(/\.$/, ""), false, profile);
   }
   try {
     return JSON.parse(said);
