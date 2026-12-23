@@ -616,9 +616,14 @@ const MACHINE_READS: [what: string, name: string, work: boolean, kept: object, v
   ["in hive-v2 with the bar off", "hive-v2", false, { "hive-bar": false }, true, []],
   ["in hive-v2 with the Machines widget off", "hive-v2", false, { "hive-bar-off": ["machines", "usage", "wifi"] }, true, []],
   ["in hive-v2 while the window can't be seen", "hive-v2", false, {}, false, []],
+  ["in hive-v3 with Vibe kept, where nothing else reads how the machines stand", "hive-v3", false, {}, true, ["tests.ts", "reading.ts", "macs.ts"]],
+  ["in hive-v3 with Work kept, which has no Work block", "hive-v3", true, {}, true, ["tests.ts", "reading.ts", "macs.ts"]],
+  ["in hive-v3 with the bar off", "hive-v3", false, { "hive-bar": false }, true, []],
+  ["in hive-v3 with the Machines widget off", "hive-v3", false, { "hive-bar-off": ["machines", "usage", "wifi"] }, true, []],
+  ["in hive-v3 while the window can't be seen", "hive-v3", false, {}, false, []],
 ];
 for (const [what, name, work, kept, visible, runs] of MACHINE_READS) {
-  test(`${what}, the bar ${runs.length === 0 ? "reads nothing itself" : `runs ${runs.join(" and ")} itself`}, and never tests.ts`, async () => {
+  test(`${what}, the bar ${runs.length === 0 ? "reads nothing itself" : `runs ${runs.join(" and ")} itself`}${runs.includes("tests.ts") ? "" : ", and not tests.ts"}`, async () => {
     // Wi-Fi is off, so that the bar starts no read of wifi.ts among the scripts that are counted here.
     newWorld({ kept: { "hive-bar": true, "hive-bar-off": ["usage", "wifi"], ...(work ? { "hive-layout": "work" } : {}), ...kept }, layout: layoutOf(name), visible });
     fakeHerdr();
@@ -629,13 +634,16 @@ for (const [what, name, work, kept, visible, runs] of MACHINE_READS) {
     assert.deepEqual(cx.timers.map(({ ms }: { ms: number }) => ms), [120_000, 2000, 5000, 5000], "the limits', this computer's, the other machines' and the Wi-Fi's");
     for (const { tick } of cx.timers) tick(context());
     assert.deepEqual(scripts(), runs, "the next ticks start no second read while one runs");
-    for (const script of runs) answer(script, script === "reading.ts" ? reading(9, 57) : [{ name: "mini-1", reading: reading(20, 30) }]);
+    const says: Record<string, unknown> = { "tests.ts": { name: null, dispatcher: false, waiting: 2, rows: [row("this Mac")] }, "reading.ts": reading(9, 57), "macs.ts": [{ name: "mini-1", reading: reading(20, 30) }] };
+    for (const script of runs) answer(script, says[script]);
     await new Promise(setImmediate);
+    assert.deepEqual([world.kept["hive-machines"]?.[0]?.name, world.kept["hive-waiting"]], runs.includes("tests.ts") ? ["this Mac", 2] : [undefined, undefined], "it shares how the machines stand where it reads that");
     tickAll(cx);
     assert.deepEqual(scripts(), [...runs, ...runs], "each reads again at the next tick once its read has ended");
     if (!runs.includes("reading.ts")) return;
     assert.deepEqual(world.kept["hive-here-readings"], { history: [reading(9, 57)], now: reading(9, 57), problem: null }, "it shares what it read, for the widget");
-    assert.deepEqual(drawn(bar.draw(THEME)).texts.slice(-4).map(({ text }) => text), ["Mac", "9%", " / ", "57%"]);
+    const said = drawn(drawn(bar.draw(THEME)).ids.get("bar-machine-0")).texts.map(({ text }) => text);
+    assert.deepEqual(said, ["Mac", "9%", " / ", "57%"]);
   });
 }
 
@@ -843,6 +851,7 @@ const USAGE_READS: [what: string, bar: object, layout: object | null, visible: b
   ["in Work, with the window hidden", {}, WORK, false, false, [1, 1]],
   ["in Vibe, where the Usage section reads", {}, VIBE, true, false, [0, 0]],
   ["in hive-v2 with Work kept, whose sidebar's Usage section reads", { "hive-layout": "work" }, layoutOf("hive-v2"), true, false, [0, 0]],
+  ["in hive-v3 with Work kept, which has no Usage section", { "hive-layout": "work" }, layoutOf("hive-v3"), true, true, [1, 2]],
   ["in Work, with the bar off", { "hive-bar": false }, WORK, true, false, [0, 0]],
   ["in a layout with no Usage section, with Usage switched off", { "hive-bar-off": ["usage", "machines", "wifi"] }, NO_USAGE, true, true, [0, 0]],
 ];

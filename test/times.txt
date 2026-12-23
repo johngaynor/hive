@@ -59,6 +59,7 @@
 39.3 test/herdr/herdr-space.test.ts
 41.2 test/herdr/herdr.test.ts
 0.2 test/herdr/hive-v2.test.ts
+0.2 test/herdr/hive-v3.test.ts
 0.3 test/herdr/issues.test.ts
 3.3 test/herdr/limits.test.ts
 0.2 test/herdr/load.test.ts

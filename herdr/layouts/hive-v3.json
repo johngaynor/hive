@@ -1,0 +1,483 @@
+{
+  "id": "root",
+  "type": "column",
+  "titlebar": "none",
+  "traffic_lights": [
+    12,
+    16
+  ],
+  "theme": "graphite",
+  "colors": {
+    "background": "#0f0d0c",
+    "canvas": "#15110a",
+    "chrome": "#1b1610",
+    "surface": "#0f0d0c",
+    "popover": "#2b2419",
+    "raised": "#2b2419",
+    "hover": "#ffffff0f",
+    "selected": "#ffffff1f",
+    "border": "#ffffff14",
+    "input": "#70664f",
+    "foreground": "#f3e8d2",
+    "muted": "#b8a888",
+    "dim": "#8a8a8a",
+    "accent": "#ffaf00",
+    "accent_foreground": "#15110a",
+    "solid": "#ffaf00",
+    "solid_foreground": "#15110a",
+    "ring": "#f3e8d2",
+    "working": "#ffaf00",
+    "blocked": "#ff8700",
+    "done": "#00d700",
+    "idle": "#8a8a8a",
+    "unknown": "#8a8a8a",
+    "terminal_foreground": "#e9e4dc",
+    "cursor": "#e9e4dc",
+    "selection": "#70664f",
+    "ansi1": "#ff5f5f",
+    "ansi2": "#00d700",
+    "ansi3": "#ffaf00",
+    "ansi8": "#8a8a8a"
+  },
+  "background": "chrome",
+  "terminal_padding": [
+    6,
+    18
+  ],
+  "children": [
+    {
+      "id": "window",
+      "type": "column",
+      "resizable": false,
+      "children": [
+        {
+          "id": "v3-head",
+          "type": "row",
+          "size": {
+            "px": 40
+          },
+          "resizable": false,
+          "children": [
+            {
+              "id": "hive-reader",
+              "type": "block",
+              "size": {
+                "px": 80
+              },
+              "window_drag": true,
+              "content": {
+                "mod": "hive",
+                "props": {
+                  "part": "reader"
+                }
+              }
+            },
+            {
+              "id": "right-head",
+              "type": "block",
+              "size": {
+                "weight": 1
+              },
+              "window_drag": true,
+              "content": {
+                "mod": "hive",
+                "props": {
+                  "part": "views"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "v3-body-top",
+          "type": "row",
+          "size": {
+            "px": 6
+          },
+          "children": []
+        },
+        {
+          "id": "v3-body",
+          "type": "row",
+          "resizable": false,
+          "children": [
+            {
+              "id": "v3-body-left",
+              "type": "row",
+              "size": {
+                "px": 6
+              },
+              "children": []
+            },
+            {
+              "id": "v3-columns",
+              "type": "row",
+              "size": {
+                "weight": 1
+              },
+              "resizable": false,
+              "divider": {
+                "width": 6,
+                "color": "chrome"
+              },
+              "children": [
+                {
+                  "id": "v3-left",
+                  "type": "column",
+                  "size": {
+                    "weight": 2
+                  },
+                  "resizable": false,
+                  "divider": {
+                    "width": 6,
+                    "color": "chrome"
+                  },
+                  "children": [
+                    {
+                      "id": "v3-needs",
+                      "type": "column",
+                      "size": {
+                        "px": 240
+                      },
+                      "resizable": false,
+                      "background": "background",
+                      "corners": {
+                        "radii": [
+                          11,
+                          11,
+                          11,
+                          11
+                        ],
+                        "outside": "chrome"
+                      },
+                      "children": [
+                        {
+                          "id": "v3-needs-tile",
+                          "type": "block",
+                          "content": {
+                            "mod": "hive",
+                            "props": {
+                              "part": "tile",
+                              "title": "Needs you"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "id": "chat",
+                      "type": "column",
+                      "min": 120,
+                      "resizable": false,
+                      "background": "background",
+                      "corners": {
+                        "radii": [
+                          11,
+                          11,
+                          11,
+                          11
+                        ],
+                        "outside": "chrome"
+                      },
+                      "children": [
+                        {
+                          "id": "chat-head",
+                          "type": "block",
+                          "size": {
+                            "px": 40
+                          },
+                          "content": {
+                            "mod": "hive",
+                            "props": {
+                              "part": "chat"
+                            }
+                          }
+                        },
+                        {
+                          "id": "chat-body",
+                          "type": "stack",
+                          "active": "chat-none",
+                          "children": [
+                            {
+                              "id": "chat-none",
+                              "type": "block",
+                              "content": {
+                                "mod": "hive",
+                                "props": {
+                                  "part": "no-chat"
+                                }
+                              }
+                            },
+                            {
+                              "id": "chat-pane",
+                              "type": "block",
+                              "content": {
+                                "agent": "focused"
+                              }
+                            }
+                          ]
+                        }
+                      ],
+                      "size": {
+                        "weight": 1
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": "v3-right",
+                  "type": "column",
+                  "size": {
+                    "weight": 3
+                  },
+                  "resizable": false,
+                  "divider": {
+                    "width": 6,
+                    "color": "chrome"
+                  },
+                  "children": [
+                    {
+                      "id": "v3-top",
+                      "type": "row",
+                      "size": {
+                        "px": 220
+                      },
+                      "resizable": false,
+                      "divider": {
+                        "width": 6,
+                        "color": "chrome"
+                      },
+                      "children": [
+                        {
+                          "id": "v3-runs",
+                          "type": "column",
+                          "size": {
+                            "weight": 1
+                          },
+                          "resizable": false,
+                          "background": "background",
+                          "corners": {
+                            "radii": [
+                              11,
+                              11,
+                              11,
+                              11
+                            ],
+                            "outside": "chrome"
+                          },
+                          "children": [
+                            {
+                              "id": "v3-runs-tile",
+                              "type": "block",
+                              "content": {
+                                "mod": "hive",
+                                "props": {
+                                  "part": "tile",
+                                  "title": "Test runs"
+                                }
+                              }
+                            }
+                          ]
+                        },
+                        {
+                          "id": "v3-balance",
+                          "type": "column",
+                          "size": {
+                            "px": 480
+                          },
+                          "resizable": false,
+                          "background": "background",
+                          "corners": {
+                            "radii": [
+                              11,
+                              11,
+                              11,
+                              11
+                            ],
+                            "outside": "chrome"
+                          },
+                          "children": [
+                            {
+                              "id": "v3-balance-tile",
+                              "type": "block",
+                              "content": {
+                                "mod": "hive",
+                                "props": {
+                                  "part": "tile",
+                                  "title": "Test balance"
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "id": "v3-lower",
+                      "type": "row",
+                      "size": {
+                        "weight": 1
+                      },
+                      "resizable": false,
+                      "divider": {
+                        "width": 6,
+                        "color": "chrome"
+                      },
+                      "children": [
+                        {
+                          "id": "issues",
+                          "type": "column",
+                          "min": 120,
+                          "background": "background",
+                          "corners": {
+                            "radii": [
+                              11,
+                              11,
+                              11,
+                              11
+                            ],
+                            "outside": "chrome"
+                          },
+                          "children": [
+                            {
+                              "id": "issues-list",
+                              "type": "block",
+                              "content": {
+                                "mod": "hive",
+                                "props": {
+                                  "part": "issues"
+                                }
+                              }
+                            }
+                          ],
+                          "size": {
+                            "weight": 1
+                          }
+                        },
+                        {
+                          "id": "v3-side",
+                          "type": "column",
+                          "size": {
+                            "px": 420
+                          },
+                          "resizable": false,
+                          "divider": {
+                            "width": 6,
+                            "color": "chrome"
+                          },
+                          "children": [
+                            {
+                              "id": "v3-mac",
+                              "type": "column",
+                              "size": {
+                                "px": 158
+                              },
+                              "resizable": false,
+                              "background": "background",
+                              "corners": {
+                                "radii": [
+                                  11,
+                                  11,
+                                  11,
+                                  11
+                                ],
+                                "outside": "chrome"
+                              },
+                              "children": [
+                                {
+                                  "id": "v3-mac-tile",
+                                  "type": "block",
+                                  "content": {
+                                    "mod": "hive",
+                                    "props": {
+                                      "part": "tile",
+                                      "title": "This Mac"
+                                    }
+                                  }
+                                }
+                              ]
+                            },
+                            {
+                              "id": "v3-services",
+                              "type": "column",
+                              "size": {
+                                "weight": 1
+                              },
+                              "resizable": false,
+                              "background": "background",
+                              "corners": {
+                                "radii": [
+                                  11,
+                                  11,
+                                  11,
+                                  11
+                                ],
+                                "outside": "chrome"
+                              },
+                              "children": [
+                                {
+                                  "id": "v3-services-tile",
+                                  "type": "block",
+                                  "content": {
+                                    "mod": "hive",
+                                    "props": {
+                                      "part": "tile",
+                                      "title": "Services"
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "v3-body-right",
+              "type": "row",
+              "size": {
+                "px": 6
+              },
+              "children": []
+            }
+          ]
+        },
+        {
+          "id": "v3-body-bottom",
+          "type": "row",
+          "size": {
+            "px": 6
+          },
+          "children": []
+        },
+        {
+          "id": "hive-v3",
+          "type": "row",
+          "size": {
+            "px": 0
+          },
+          "hidden": true,
+          "children": []
+        }
+      ]
+    },
+    {
+      "id": "hive-bar",
+      "type": "block",
+      "size": {
+        "px": 30
+      },
+      "hidden": true,
+      "content": {
+        "mod": "hive",
+        "props": {
+          "part": "bar"
+        }
+      }
+    }
+  ]
+}
