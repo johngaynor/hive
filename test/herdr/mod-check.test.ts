@@ -36,7 +36,7 @@ function onPath(name: string): boolean {
  * gives what it printed, both streams together. Throws with that when it fails,
  * or when it hasn't ended within `ms`, once all of its group is killed.
  */
-async function check(command: string, args: string[], ms: number): Promise<{ pid: number; said: string }> {
+async function check(command: string, args: string[], ms: number): Promise<{ said: string }> {
   const child = spawn(command, args, { cwd: ROOT, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   let said = "";
   for (const output of [child.stdout, child.stderr]) output.on("data", (chunk: Buffer) => (said += chunk));
@@ -56,7 +56,7 @@ async function check(command: string, args: string[], ms: number): Promise<{ pid
   const shown = `${command} ${args.join(" ")}`;
   if (late) throw new Error(`${shown} didn't end within ${ms / 1000} seconds, so it was stopped. It printed:\n${said}`);
   if (code !== 0) throw new Error(`${shown} failed, with ${code ?? signal}. It printed:\n${said}`);
-  return { pid: child.pid!, said };
+  return { said };
 }
 
 /** The processes of the group `pgid` that run, with their states. A zombie, which only waits to be reaped, isn't one. */

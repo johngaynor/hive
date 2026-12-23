@@ -118,13 +118,13 @@ for (const [what, json, speed] of TESTS) {
   });
 }
 
-/** What `ping -c 3 1.1.1.1` prints, with these replies, after this many were sent, and its summary, or none. */
-const ping = (replies: number[], summary: string | null, sent = 3) => [
+/** What `ping -c 3 1.1.1.1` prints, with these replies to the 3 that were sent, and its summary, or none. */
+const ping = (replies: number[], summary: string | null) => [
   "PING 1.1.1.1 (1.1.1.1): 56 data bytes",
   ...replies.map((ms, i) => `64 bytes from 1.1.1.1: icmp_seq=${i} ttl=51 time=${ms} ms`),
   "",
   "--- 1.1.1.1 ping statistics ---",
-  `${sent} packets transmitted, ${replies.length} packets received, ${(((sent - replies.length) / sent) * 100).toFixed(1)}% packet loss`,
+  `3 packets transmitted, ${replies.length} packets received, ${(((3 - replies.length) / 3) * 100).toFixed(1)}% packet loss`,
   ...(summary === null ? [] : [summary]),
   "",
 ].join("\n");
