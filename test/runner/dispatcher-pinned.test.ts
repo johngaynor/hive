@@ -3,14 +3,16 @@
 // to that one, and fail when it can't take them.
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { standsHere } from "../../src/runner/stands.ts";
-import { AGAIN, LOST, NAMED, PINNED_AREA, WAITS, cardAt, dispatchHere, dispatcherIn, hasBegun, hiveTest, letEnd, otherComputer, ownHome, pinnedRepo, pinsTo, portOf, runsOn, startTest, startWorker, statuses, test, tokenOf, until } from "../dispatching.ts";
+import { AGAIN, LOST, NAMED, PINNED_AREA, WAITS, cardAt, dispatchHere, dispatcherIn, hasBegun, hiveTest, isGoing, letEnd, otherComputer, ownHome, pinnedRepo, pinsTo, portOf, runsOn, startTest, startWorker, startedBy, statuses, test, tokenOf, until } from "../dispatching.ts";
 import type { Computer, Dispatching } from "../dispatching.ts";
-import { BACK, FAILS, REASON, put, ranOn, stop, untilAsked } from "./dispatcher-shared.ts";
+import { remember } from "../leftovers.ts";
+import { BACK, FAILS, REASON, nameThisMac, put, ranOn, stop, untilAsked } from "./dispatcher-shared.ts";
 
 /** Starts a dispatcher whose files `off`, `held` and `tiers` have what `files` says from the start. */
 async function dispatcherWith(t: TestContext, just: string, files: Record<string, string> = {}): Promise<Dispatching> {
@@ -59,19 +61,29 @@ test("a run of an area that is pinned to this Mac goes only there, though a mach
   assert.deepEqual(["a", "b"].map((name) => hasBegun(mini.home, name)), [false, false]);
 });
 
-test("a run of an area that is pinned to mini goes to the worker you@mini.local, though this Mac is free and in a lower tier", async (t) => {
-  const dispatcher = await dispatcherWith(t, "true", { tiers: "2 you@mini.local\n" });
-  await until("this Mac takes runs", () => dispatcher.said().includes("this Mac: takes runs.\n"));
-  await joins(t, dispatcher, "you@mini.local");
-  const { status, stderr } = hiveTest(pinnedRepo(t, "mini").checkout, PINNED_AREA);
-  assert.deepEqual([status, stderr.replace(WAITS, "")], [0, `${pinsTo("mini")}${runsOn("you@mini.local")}`]);
-});
+/** Each row is the machine that the area is pinned to, by another name than the dispatcher's own for it, what that one is, the machine in the higher tier, which is that one, and what hive test says once the run starts there. */
+const BY_NAME: [pin: string, what: string, higher: string, says: string][] = [
+  ["mini", "the worker you@mini.local, though the dispatcher's own computer", "you@mini.local", runsOn("you@mini.local")],
+  ["Studio.local", "the dispatcher's own computer, which is called studio, though a worker", "this Mac", runsOn("studio")],
+];
+
+for (const [pin, what, higher, says] of BY_NAME) {
+  test(`a run of an area that is pinned to ${pin} goes to ${what} is free and in a lower tier`, async (t) => {
+    const dispatcher = await dispatcherWith(t, "true", { tiers: `2 ${higher}\n` });
+    nameThisMac("studio");
+    await until("this Mac takes runs", () => /^(this Mac|studio): takes runs\.$/m.test(dispatcher.said()));
+    await joins(t, dispatcher, "you@mini.local");
+    const { status, stderr } = hiveTest(pinnedRepo(t, pin).checkout, PINNED_AREA);
+    assert.deepEqual([status, stderr.replace(WAITS, "")], [0, `${pinsTo(pin)}${says}`]);
+  });
+}
 
 /** Each row is why mini can't take the run that is pinned to it, the dispatcher's files that make it so, what makes it so on mini, or null when its worker isn't there, what the dispatcher says of mini before the run comes, and what hive test says of it last, or before that when mini couldn't start the run. */
 const CANT: [why: string, files: Record<string, string>, set: ((mini: Computer) => void) | null, before: string, says: RegExp][] = [
   ["is switched off", { off: "mini\n" }, () => {}, "mini: takes runs.\n", /^The tests couldn't be run\.\nmini: it is switched off\. hive machine on mini switches it on\.\n$/],
   ["is switched off, and isn't connected", { off: "mini\n" }, null, "", /^The tests couldn't be run\.\nmini: it is switched off\. hive machine on mini switches it on\.\n$/],
   ["is held", { held: "mini\n" }, () => {}, "mini: can't run the tests: ", new RegExp(`^The tests couldn't be run\\.\\nmini: ${REASON}\\. Once it is put right, run hive machine on mini\\.\\n$`)],
+  ["is held by its whole name, and isn't connected", { held: "you@mini.local\n" }, null, "", new RegExp(`^The tests couldn't be run\\.\\nyou@mini\\.local: ${REASON}\\. Once it is put right, run hive machine on you@mini\\.local\\.\\n$`)],
   ["can't run tests", {}, ({ env, home, put }) => (put("no-just", "exit 1"), (env.SHELL = path.join(home, "bin/no-just"))), "mini: can't run the tests: just isn't installed", /^The tests couldn't be run\.\nmini: just isn't installed.*\n$/],
   ["couldn't start it", {}, ({ home }) => put(home, "hive-tests"), "mini: takes runs.\n", /^Running the tests on mini\.\nmkdir: .*\nmini: couldn't make a folder in .*\nThe tests couldn't be run\.\n$/], // A file where its folder goes.
 ];
@@ -110,10 +122,13 @@ test("a pinned run that fails before any test starts, on a machine that hasn't s
 /** How long a machine has to come back in these tests, in milliseconds. */
 const LEASE = 8000;
 
-/** Runs the dispatcher in this process with that lease, whose own worker never asks for work, since it looks for just in a shell that doesn't end before the test does. */
+/** Has a worker that starts on the dispatcher's own computer from now on never ask for work, since it looks for just in a shell that doesn't end before the test does. */
+const neverAsks = (home: string) => writeFileSync(process.env.SHELL!, `#!/bin/sh\nwhile [ -d "${home}" ]; do sleep 0.05; done\nexit 1\n`);
+
+/** Runs the dispatcher in this process with that lease, whose own worker never asks for work. */
 async function withoutOwn(t: TestContext): Promise<{ home: string; said: () => string }> {
   const home = ownHome(t, NAMED);
-  writeFileSync(process.env.SHELL!, `#!/bin/sh\nwhile [ -d "${home}" ]; do sleep 0.05; done\nexit 1\n`);
+  neverAsks(home);
   const { said } = await dispatchHere(t, { lease: LEASE });
   return { home, said };
 }
@@ -133,6 +148,34 @@ for (const machine of ["mini-1", "this Mac"]) {
     assert.equal(second.said(), `${pinsTo(machine)}${fails}`);
   });
 }
+
+test("a run that is pinned to this Mac, whose worker dies long after the dispatcher started, starts again with the next worker, and fails when none asks for work within the lease", async (t) => {
+  const home = ownHome(t, NAMED);
+  const { said } = await dispatchHere(t, { lease: LEASE });
+  const ready = Date.now();
+  await until("this Mac takes runs", () => said().includes("this Mac: takes runs.\n"));
+  const killWorker = () => {
+    const worker = Number(spawnSync("pgrep", ["-P", String(process.pid), "-f", "own-worker"], { encoding: "utf8" }).stdout.trim());
+    assert.ok(worker > 0, "the dispatcher's own worker is there");
+    remember();
+    process.kill(worker, "SIGKILL");
+  };
+  await setTimeout(Math.max(0, ready + LEASE - Date.now())); // So that only the worker's death can have the run wait.
+  const a = startPinned(t, "this Mac", "a");
+  await until("a runs on this Mac", () => hasBegun(home, "a"));
+  const first = startedBy(home, "a");
+  killWorker();
+  await until("a runs again", () => startedBy(home, "a") !== first);
+  const second = startedBy(home, "a");
+
+  neverAsks(home);
+  const died = Date.now();
+  killWorker();
+  assert.equal(await a.ended, 1);
+  assert.ok(Date.now() - died >= LEASE, "not before the lease is over");
+  assert.ok(a.said().endsWith(`The tests couldn't be run.\nthis Mac: no machine by that name is connected, and the repo's hive.yaml pins ${PINNED_AREA} to it.\n`), a.said());
+  await until("its tests have stopped", () => ![first, second].some(isGoing));
+});
 
 test("a run that waits for the machine that it is pinned to fails once that is switched off, also while the dispatcher's own worker isn't there", async (t) => {
   const { home, said } = await withoutOwn(t);

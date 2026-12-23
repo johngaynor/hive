@@ -279,6 +279,29 @@ for (const [why, file, state, says, ...area] of CANT_TELL) {
   });
 }
 
+/** Each row is what a run is of that isn't pinned, in a repo whose hive.yaml pins PINNED_AREA, and the areas that hive test is given for it. */
+const NOT_PINNED: [of: string, ...areas: string[]][] = [
+  ["all the tests"],
+  ["the pinned area and another", PINNED_AREA, "runner"],
+  ["the folder that holds the pinned area", "herdr"],
+  ["an area inside the pinned one", `${PINNED_AREA}/deep`],
+  ["an area with the name of something that every object has", "constructor"],
+];
+
+for (const [of, ...areas] of NOT_PINNED) {
+  test(`a run of ${of} is handed in with no pin, and hive test says nothing of one`, async (t) => {
+    const asked: (string | null)[] = [];
+    const answers = (answer: ServerResponse, { method, url }: IncomingMessage) => {
+      if (method === "POST") asked.push(new URL(url!, "http://dispatcher").searchParams.get("pinned"));
+      answer.end();
+    };
+    await standIn(t, `${asText({ running: true })}${asText({ code: 0 })}`, answers, () => ({ "x-run": "7", "x-areas": "yes", "x-pinned": "yes" }));
+    const { said, ended } = startTest(t, pinnedRepo(t, "mini").checkout, ...areas);
+    assert.equal(await ended, 0, said());
+    assert.deepEqual([asked, said()], [[null], HERE]);
+  });
+}
+
 test("a worker that is stopped while it is still being sent a run ends with no error", async (t) => {
   let sending = false;
   await standIn(t, "half of the files", () => (sending = true));
