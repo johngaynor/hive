@@ -1805,7 +1805,26 @@ const GUARDED: [command: string, says: string][] = [
   ),
   ["echo \"${X:-$(date) $(git push origin main)}\"", "refused"],
   ["echo ${X:-\"'$(git push origin main)'\"}", "refused"],
-  ["echo ${X:-$'\\''$(git push origin main)$'\\''}", "refused"],
+  ["echo ${X:-$'\\''$(git push origin main)\\'}", "refused"],
+  ["echo ${X:-\"${Y:-'$(git push origin main)'}\"}", "refused"],
+  ["echo \"${X:-\"'$(git push origin main)'\"}\"", "refused"],
+  // In a pattern, bash takes a `'` for a quote also inside double quotes, and not every shell does, so a command that runs either way is refused.
+  ...["#", "%", "/", "//", "^"].map((operator): [string, string] => [`echo "\${PWD${operator}'\`echo '$(git push origin main)'\`'}"`, "refused"]),
+  ["echo \"${PWD#'$(echo '$(git push origin main)')'}\"", "refused"],
+  ["echo \"${X#'$(git push origin main)'}\"", "refused"],
+  // In an offset, a length or an index, a `'` is plain text also outside double quotes.
+  ...["X:'%'", "X:0:'%'", "A['%']", "A['%']:-a", "X:$'%'", "X:$(('%'))"].map((inside): [string, string] => [`X=abc; echo \${${inside.replace("%", () => "$(git push origin main)")}}`, "refused"]),
+  // A sum with a `${…}` in it is no command, but what a substitution in it runs is one.
+  ["echo \"${X:0:$((${#X}-$(git push origin main)))}\"", "refused"],
+  ["echo \"${X:0:$((${#X}-${Y:-`git push origin main`}))}\"", "refused"],
+  ["echo \"${X:-$((git ${Y} origin main))}\"", "refused"],
+  ...["X:0:$((${#X}-1))", "a[$((${#a[@]}-1))]", "X:$((${N}+1))", "X:$((a[${N}]+1))", "X:$((\"${N}\"+1))", "X:-$(($n<<2))"].map((inside): [string, string] => [`echo "\${${inside}}"`, "nothing"]),
+  // Quotes that hide a sign of a substitution, or that have no end.
+  ["echo \"${X//'`'/}\"", "nothing"],
+  ["echo \"${X#'$('}\"", "nothing"],
+  ["echo \"${X:-\"${Y#it's}\" git}\"", "nothing"],
+  ["echo ${X#'$(git push origin main)'}", "nothing"],
+  ["echo ${X:-\"${Y:-a}\" '$(git push origin main)'}", "nothing"],
   ["echo \"${X:-a b}\"", "nothing"],
   ["echo \"${X:-$(date)}\"", "nothing"],
   ["echo '${X:-$(git push origin main)}'", "nothing"],
