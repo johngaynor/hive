@@ -1,6 +1,6 @@
 // The frame of the tiles of the layout hive-v3, which those of needs.js, runs-tile.js,
 // balance.js, services-tile.js, pipeline-tile.js, card-timeline-tile.js, flow-tile.js, fleet-tile.js, autoscaler-tile.js, scaling-tile.js,
-// settings-space-tile.js and settings.js have. It is the design's: a thin border with
+// settings-space-tile.js, factory-tile.js and settings.js have. It is the design's: a thin border with
 // corners of 8, where Chat and Issues beside them have Vibe's, of 11.
 import { v_flex } from "gpui-base";
 
