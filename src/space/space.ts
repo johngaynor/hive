@@ -185,7 +185,7 @@ export function spaceOfRepos(folder: string): SpaceOfRepos | null {
 }
 
 /** A repo of a space, by the first of its links and its main folder, with why it can't be opened, as `closed`, or null when it can. */
-export interface RepoOrClosed {
+interface RepoOrClosed {
   name: string;
   main: string;
   closed: string | null;
@@ -455,7 +455,7 @@ export function spaceGuidance(checkout: string): SpaceGuidance | null {
 }
 
 /** The text of the CLAUDE.md in the space's `folder`, trimmed, as each step of its cards is given it, or null when it isn't there, isn't a file, can't be read or is blank. */
-export function spaceClaudeMd(folder: string): string | null {
+function spaceClaudeMd(folder: string): string | null {
   let text: string;
   try {
     const file = path.join(folder, "CLAUDE.md");
@@ -526,7 +526,7 @@ export function issueLabels(checkout: string): string[] {
 }
 
 /** Which repo an issue is for: this one, `other` with which, one that its `Repo/` label names and the space doesn't have, or no one can tell, since it has no `Repo/` label and the space has several repos. `label` is that label as the issue has it, which may name the repo by another link than the first. When it is that of a link to where hive refuses to run git, `why` says why. */
-export type IssueRepo = { is: "own" } | { is: "other"; repo: LinkedRepo; label: string } | { is: "unknown"; label: string; why: string | null } | { is: "unlabelled" };
+type IssueRepo = { is: "own" } | { is: "other"; repo: LinkedRepo; label: string } | { is: "unknown"; label: string; why: string | null } | { is: "unlabelled" };
 
 /** Which repo of the space of `repo` an issue with `labels`, each as `Group/name`, is for, by its `Repo/` label, as repoNamedBy has it. */
 export function repoOfIssue(labels: string[], { own, others, refused }: RepoInSpace): IssueRepo {
@@ -615,7 +615,7 @@ interface NamedFactory {
 }
 
 /** A name under `repo-factories` of a space's hive.yaml. One that is no link to a repo's main folder, as isMisnamed tells, or to a repo that git can't open has only a problem. One that leads to where hive refuses to run git has no problem for that, though no card starts there. */
-export interface RepoListing extends NamedFactory {
+interface RepoListing extends NamedFactory {
   name: string;
 }
 
@@ -860,7 +860,7 @@ function namedLink(space: string, byRepo: WrittenFactories["byRepo"], main: stri
 }
 
 /** A factory that a space's hive.yaml names, as resolveFactory finds it. */
-export interface ResolvedFactory {
+interface ResolvedFactory {
   written: string;
   name: string;
   folder: string;

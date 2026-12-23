@@ -78,7 +78,7 @@ interface Stand {
 }
 
 /** A way to go on with a stuck card, or to stop one that is running. */
-export interface Way {
+interface Way {
   /**
    * Of a stuck card, it tells this stop from any other, of this card or another. A resume that crashes again leaves the same hand-offs, so it has the card's `since` too. All the ways from one stop have the same key, since only one of them can be taken.
    *
@@ -141,7 +141,7 @@ export interface UnreadRepo {
 }
 
 /** What a space with several repos has to list the issues of all of them, to start a routine on one, and to start their watches. */
-export interface Across {
+interface Across {
   /** The space's folder, which tells whose issues were read, where `hive do --repo` starts a routine, and where `hive watch` starts the watch of each repo. */
   folder: string;
   /** The command that starts a watch for every repo of the space, in that folder. It is of the hive that the panel is linked from. */
@@ -164,19 +164,19 @@ export interface RepoWatch {
 }
 
 /** One thing that a watch of a repo of a space did, with the name of the repo's link in the space's repos/. */
-export interface RepoDid extends Did {
+interface RepoDid extends Did {
   repo: string;
 }
 
 /** All that a step said as it ended, or why its session gave no answer. */
-export interface Said {
+interface Said {
   step: string;
   text: string;
   /** The Claude Code session that ran it, or null when it ended before it had one. */
   session: string | null;
 }
 
-export interface Asks {
+interface Asks {
   /** Tells this question from any other, of this card or another. */
   key: string;
   /** All that the step said, and after it what the gate asks, when it waits at one of the spec's. */
@@ -189,7 +189,7 @@ export interface Asks {
   command: string[];
 }
 
-export interface Watch {
+interface Watch {
   /** The process that watches the repo, and since when, in milliseconds since 1970, or null when none does. */
   running: { pid: number; since: number } | null;
   /** When it last looked, in milliseconds since 1970, or null when it has yet to. With none running, it is when the last one did, or null when that isn't known. */
@@ -203,7 +203,7 @@ export interface Watch {
 }
 
 /** A routine that runs, however it was started. */
-export interface RunningRoutine {
+interface RunningRoutine {
   name: string;
   /** The process of the hive that does it, and since when, in milliseconds since 1970. */
   pid: number;
@@ -216,7 +216,7 @@ export interface RunningRoutine {
   repo?: string;
 }
 
-export interface Routines {
+interface Routines {
   running: RunningRoutine[];
   /** Those that ended, with a report or without one, the newest first, each with its repo's name as a running one has it. */
   ended: (EndedRoutine & { repo?: string })[];

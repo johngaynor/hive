@@ -27,13 +27,13 @@ import { leadsAstray } from "../git/place.ts";
 import type { GitPlace } from "../git/place.ts";
 
 /** Where a session works, with its git folders as the session began, and what it may push. */
-export interface Place extends GitPlace {
+interface Place extends GitPlace {
   /** The card's branch, the one branch that the session may push. */
   push?: string | undefined;
 }
 
 /** What the guard says of a command: refuse it with why, run a gh command in its place with these words and the body in a file, or nothing. */
-export type Verdict = { deny: string } | { gh: string[]; body: string } | null;
+type Verdict = { deny: string } | { gh: string[]; body: string } | null;
 
 const TEST_FORM = "`hive test`, with only `--changed`, names of areas or nothing after it";
 const FETCH_FORM = "`git fetch origin`, exactly";
@@ -1380,7 +1380,7 @@ function guards(command: string, piece: boolean): boolean {
 }
 
 /** The word, quoted for the shell where it needs to be. */
-export function quote(text: string): string {
+function quote(text: string): string {
   return /^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`;
 }
 
@@ -1498,7 +1498,7 @@ function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
  * sandbox only on their own, in the forms that it knows. Where shells read the
  * command in different ways, it is refused when any of those readings is.
  */
-export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: unknown }, place: Place, cwd: string): Verdict {
+function judge(input: { command?: unknown; dangerouslyDisableSandbox?: unknown }, place: Place, cwd: string): Verdict {
   if (input.dangerouslyDisableSandbox === true) return { deny: "Every command runs in the sandbox. Run it without dangerouslyDisableSandbox." };
   const { command } = input;
   if (typeof command !== "string") return null;

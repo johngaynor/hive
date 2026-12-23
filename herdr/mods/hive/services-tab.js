@@ -20,8 +20,6 @@
 // Dispatcher's. It is Both each time Herdr starts, and stays as chosen while you
 // go to other tabs and spaces. With nothing from either, there is no list and no
 // toggle.
-//
-// statusRow and didList know of no watch, so that another page can have them.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, spaces, window } from "herdr";
@@ -244,7 +242,7 @@ function toggle(t, chosen, choose) {
 }
 
 /** Whether something of hive's runs, as `line` says it in the form that watchLine gives, with the button that starts or stops it. `words` has its `title`, and the `tips` of the buttons by their labels. */
-export function statusRow(t, id, { title, tips }, { color, words, button, can, below, fault }, click) {
+function statusRow(t, id, { title, tips }, { color, words, button, can, below, fault }, click) {
   return v_flex().id(`${id}-status`).flex_none().w_full().gap(4)
     .child(h_flex().gap(8).items_center()
       .child(div().flex_none().size(8).rounded_full().bg(t[color]))
@@ -255,7 +253,7 @@ export function statusRow(t, id, { title, tips }, { color, words, button, can, b
 }
 
 /** What things of hive's `did`, a line for each thing, in the form that log.ts has them, with the `icon` of the one that did it, and dimmed unless that `runs` now. One with a `repo` has its name as a Tag. */
-export function didList(t, id, did, now) {
+function didList(t, id, did, now) {
   const whens = did.map(({ time }) => whenOf(time, now));
   const width = whens.some((when) => when.includes(" ")) ? 92 : 60; // With a day in front of some, all need more room.
   return panel(t, id).p(6).gap(0)

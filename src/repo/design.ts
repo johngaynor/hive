@@ -111,7 +111,7 @@ export function isSaved(folder: string): boolean {
 }
 
 /** When a chat saved a design's files, and the link that it saved them from. */
-export interface Saved {
+interface Saved {
   link: string;
   /** In UTC, as an ISO time. */
   at: string;
@@ -269,7 +269,7 @@ export function splitDesignLinks(links: string[], designs: Designs): { prototype
 }
 
 /** An artboard of the repo's prototypes doc that a card links, and its file in the worktree. */
-export interface Artboard {
+interface Artboard {
   link: string;
   file: string;
 }
@@ -317,7 +317,7 @@ export function designPrompt(links: string[], issue?: string): string {
 }
 
 /** What is kept of a card that was broken down, for its sub-issues: the issue it came from, the designs that it linked, other than the repo's prototypes doc, and when it was kept. */
-export interface Kept {
+interface Kept {
   parent: { name: string; link: string };
   links: string[];
   /** In UTC, as an ISO time. */

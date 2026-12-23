@@ -115,7 +115,7 @@ export async function beginAgain(card: string): Promise<string | null> {
 }
 
 /** How long a question may be in one comment on an issue, in characters. A longer one is cut, and said where it is whole. */
-export const MOST_IN_COMMENT = 20_000;
+const MOST_IN_COMMENT = 20_000;
 
 /**
  * Posts what the run's last step asked, or what the gate `gate` after it asks,
@@ -312,7 +312,7 @@ export async function breakDown(link: string, slices: Slice[], before: Slice[], 
 }
 
 /** The issue that a routine's card went to: a new one, or the open one that an earlier run made. */
-export type Put = NewIssue | { issue: IssueName; isNew: false };
+type Put = NewIssue | { issue: IssueName; isNew: false };
 
 /** An issue that hive made of a routine's card. */
 export interface NewIssue {

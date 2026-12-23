@@ -112,7 +112,7 @@ const ISSUES = [
   { id: "i2", identifier: "LAB-130", title: "A title that is so long that it can't fit on one row of the panel, however wide that is", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, labels: ["Space/api"], blockers: [], subIssues: [{ type: "completed", trashed: false }, { type: "started", trashed: false }, { type: "backlog", trashed: false }, { type: "canceled", trashed: false }, { type: "backlog", trashed: true }] },
 ].map((issue) => ({ url: `https://linear.app/acme/issue/${issue.identifier}`, subIssues: [], ...issue }));
 /** A team's issues as they were read, in the space api, and the same when a later read failed. */
-export const READ = { teams: ["LAB"], list: ownIssues(ISSUES, "Space/api"), all: ISSUES, label: "Space/api", repos: null, problem: null };
+const READ = { teams: ["LAB"], list: ownIssues(ISSUES, "Space/api"), all: ISSUES, label: "Space/api", repos: null, problem: null };
 const STALE = { ...READ, problem: "Couldn't reach Linear. Check your connection, and try again." };
 /**
  * What `herdr-app check` draws, so that a mistake in any of the states fails it: the list, the issues, and the search.

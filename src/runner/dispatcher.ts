@@ -110,7 +110,7 @@ const LOOK = 1000;
 export class AlreadyRuns extends HiveError {}
 
 /** What is told of a dispatcher while it runs. */
-export interface Told {
+interface Told {
   /** It can take runs, from other computers only on `address`, or from none when that is null, since it listens on HOST alone then. */
   listening?: (port: number, address: string | null) => void;
   /** How a worker stands now, or what became of it. A worker may have written some of it. */

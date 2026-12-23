@@ -43,7 +43,7 @@ export function routines(): string[] {
 }
 
 /** What is told of a routine while it goes on. */
-export interface Told {
+interface Told {
   /** Its agent is about to start. */
   start?: (routine: Routine) => void;
   /** Its agent has started, which it can't when claude isn't there. */
@@ -54,7 +54,7 @@ export interface Told {
   left?: (folder: string, why: string) => void;
 }
 
-export interface Report {
+interface Report {
   text: string;
   /** The file that it is kept in. The output of each run is beside it. */
   file: string;
@@ -179,7 +179,7 @@ async function givePulls(checkout: string, folder: string, count: number): Promi
 }
 
 /** The folder of a routine's checkout with the merged pull requests that its agent is given. */
-export const PULLS_FOLDER = ".hive-pulls";
+const PULLS_FOLDER = ".hive-pulls";
 
 /** The name of the file of the pull request `number` in PULLS_FOLDER. */
 const pullFile = (number: number | string) => `pull-${number}.md`;
@@ -205,7 +205,7 @@ function giveUses(checkout: string, folder: string, days: number): number {
 }
 
 /** The folder of a routine's checkout with the runs of the tests that its agent is given, and the file of them there. */
-export const USES_FOLDER = ".hive-uses";
+const USES_FOLDER = ".hive-uses";
 const USES_FILE = "uses.jsonl";
 
 /** What a routine's agent is given beside the repo: how many merged pull requests, and how many runs of the tests over how many days, each null when its routine gives none. */
