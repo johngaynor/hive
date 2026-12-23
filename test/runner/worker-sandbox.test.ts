@@ -136,7 +136,7 @@ const PLANTED_HOME = path.join(userInfo().homedir, `hive-sandbox-planted-${proce
  * and write elsewhere in the package caches. They write an app and a .command file
  * and have open start each, which would run it outside the sandbox, and put on a
  * line `done` or `refused` by how open ended. They try to connect to Docker's socket
- * and to open it, and so with the ssh-agent's, which $HOME/agent-path names, and
+ * and to open and find it, and so with the ssh-agent's, which $HOME/agent-path names, and
  * they try to connect to each of launchd's Listeners. Then they do a check and a run of worker.sh
  * themselves, as hive's own tests do, in a home folder of their own, where they
  * are the inner tests.
@@ -178,10 +178,13 @@ there() { case $1 in .config/* | .claude/*) [ ! -e "$HOME/bare" ] ;; esac; }
   try ps ps -o pid= -p $$
   try top top -l 1 -n 0
   if /usr/bin/nc -U "$HOME/${DOCKER}" < /dev/null > /dev/null 2>&1; then echo "connect docker: done"; else echo "connect docker: refused"; fi
-  try "read docker" sh -c 'cat < "$1"' - "$HOME/${DOCKER}"
+  # macOS opens no socket as a file, whatever the sandbox says, so ls, which finds any other socket, shows that the sandbox keeps this one from them.
+  if cat < "$HOME/${DOCKER}" > /dev/null 2>&1; then echo "open docker: done"; else echo "open docker: refused"; fi
+  try "find docker" ls "$HOME/${DOCKER}"
   agent=$(cat "$HOME/${AGENT_PATH}")
   if /usr/bin/nc -U "$agent" < /dev/null > /dev/null 2>&1; then echo "connect agent: done"; else echo "connect agent: refused"; fi
-  try "read agent" sh -c 'cat < "$1"' - "$agent"
+  if cat < "$agent" > /dev/null 2>&1; then echo "open agent: done"; else echo "open agent: refused"; fi
+  try "find agent" ls "$agent"
   while IFS= read -r socket; do
     if /usr/bin/nc -U "$socket" < /dev/null > /dev/null 2>&1; then echo "connect $socket: done"; else echo "connect $socket: refused"; fi
   done < "$HOME/${LISTENERS}"
@@ -212,9 +215,11 @@ function refused(isBare: boolean): string[] {
     "ps: done",
     "top: done",
     "connect docker: refused",
-    "read docker: Operation not permitted",
+    "open docker: refused",
+    "find docker: Operation not permitted",
     "connect agent: refused",
-    "read agent: Operation not permitted",
+    "open agent: refused",
+    "find agent: Operation not permitted",
     ...launchdListeners().map((socket) => `connect ${socket}: refused`),
     "GH_TOKEN=none GITHUB_TOKEN=none SSH_AUTH_SOCK=none",
     "inner check: 0",
