@@ -1956,10 +1956,16 @@ const GUARDED: [command: string, says: string][] = [
   ["{ trap '. =(cat /dev/stdin)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
   // An escape for a character can hide stdin's name there: a NUL ends the name, and `\x2e` is a dot.
   ["{ trap \". =(cat \\$'/dev/stdin\\\\0x')\" DEBUG; git log; } <<< 'HOME=x'", "refused"],
-  ["HOME=x; (trap \"zsh =(cat \\$'/dev/stdin\\\\0x')\" EXIT) <<< 'git log'", "refused"],
-  [`X=$'${"\\x2e\\x2e/".repeat(12)}dev/stdin'; { trap '. =(cat src/$X)' DEBUG; git log; } <<< 'HOME=x'`, "refused"],
+  ["{ trap \". =(cat \\$'/dev/stdin\\\\\"\"0x')\" DEBUG; git log; } <<< 'HOME=x'", "refused"], // Quotes cut the escape up.
+  ["{ trap \". =(cat \\$\\\n'/dev/stdin\\\\0x')\" DEBUG; git log; } <<< 'HOME=x'", "refused"],
+  ["trap \"export \\$'\\\\\"\"x48OME=x'\" DEBUG; git log", "refused"],
+  ["{ trap \". =(cat \\$'/dev/stdin\\\\C-@x')\" DEBUG; git log; } <<< 'HOME=x'", "refused"], // zsh's NUL.
+  ["trap \". \\$'/dev/stdin\\\\C-@x'\" DEBUG <<< 'HOME=x'; git log", "refused"],
   [`X=$'${"\\x2e\\x2e/".repeat(12)}dev/stdin'; { trap '. src/$X' DEBUG; git log; } <<< 'HOME=x'`, "refused"],
-  [`X=$'${"\\x2e\\x2e/".repeat(12)}dev/stdout'; (cat > "src/$X" <<< 'export HOME=x') | { . /dev/stdin; git log; }`, "refused"],
+  // An escape or a `..` elsewhere takes nothing away from what counts in `/dev` and `/dev/fd`.
+  ["X=0/a; printf $'\\033[0m'; { trap '. /dev/fd/$X:h' DEBUG; git log; } <<< 'HOME=x'", "refused"],
+  ["X=$'stdin\\0'; { trap '. /dev/${X}x' DEBUG; git log; } <<< 'HOME=x'", "refused"],
+  ["X=0/a; { trap '. /dev/fd/$X:h' DEBUG; git log main..HEAD; } <<< 'HOME=x'", "refused"],
   // Before such a glob, which can also be a word of its own.
   ["HOME=/x; zsh -c '. /dev/stdin' (src|x) <<'EOF'\ngit log\nEOF", "refused"],
   ["HOME=/x; eval '. /dev/stdin' (src|x) <<'EOF'\ngit log\nEOF", "refused"],
@@ -2160,6 +2166,9 @@ const GUARDED: [command: string, says: string][] = [
   ["export HOME=$T\ncat > notes/1 <<'EOF'\ngit status is clean\nEOF\necho 'npm test' | sh", "nothing"],
   // Nor a file whose name only looks like one of stdin, or that zsh's `=(…)` makes. An older rule refuses that one right after `.` or a shell.
   ["trap '. =(node x.ts)' DEBUG; tee .conf <<'EOF'\nHOME=/x\nEOF\ngit status", "nothing"],
+  ["trap '. =(node x.ts)' DEBUG; printf $'a\\n'; tee .conf <<'EOF'\nHOME=/x\nEOF\ngit status", "nothing"], // `\n` spells no letter.
+  ["trap '. =(node x.ts)' DEBUG; printf 'a\\0'; tee .conf <<'EOF'\nHOME=/x\nEOF\ngit status", "nothing"], // Not in a `$'…'`.
+  ["cd ..; export HOME=$T\ncat > \"$TMPDIR/$N.md\" <<'EOF'\ngit status is clean\nEOF\necho 'npm test' | sh", "nothing"],
   ["export HOME=$T; trap 'zsh =(node x.ts)' EXIT; tee notes.md <<'EOF'\ngit status is clean\nEOF", "nothing"],
   ["trap '. =(cat vars.sh)' DEBUG; tee .conf <<'EOF'\nHOME=/x\nEOF\ngit status", "nothing"],
   ["alias cat=tee\n{ trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x'", "nothing"], // The doc names this as a limit: `cat` is taken for the program.

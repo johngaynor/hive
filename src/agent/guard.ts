@@ -2588,9 +2588,9 @@ const NAMES_STEERING = new RegExp(`(^|\\W)${STEERING}`);
 /** The letters after a backslash that stand for a character in `$'…'`. */
 const ESCAPED: Record<string, string> = { n: "\n", t: "\t", r: "\r", a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", v: "\v" };
 
-/** What stands between the quotes of a `$'…'`, as the shell reads it, with a `\x48` or bash's `\x{48}` as the character that it is. bash ends the text at a NUL, as at `\0`, and zsh doesn't: with `whole`, it is given as zsh has it. */
+/** What stands between the quotes of a `$'…'`, as the shell reads it, with a `\x48` or bash's `\x{48}` as the character that it is. bash ends the text at a NUL, as at `\0`, and zsh doesn't: with `whole`, it is given as zsh has it. zsh's `\C-@` counts as one too. */
 function ansi(text: string, whole = false): string {
-  const read = text.replace(/\\(?:x\{([\da-fA-F]+)\}?|x([\da-fA-F]{1,2})|u([\da-fA-F]{1,4})|U([\da-fA-F]{1,8})|([0-7]{1,3})|(c@)|([\s\S]))/g, (all, braced, x, u, U, octal, nul, char) => {
+  const read = text.replace(/\\(?:x\{([\da-fA-F]+)\}?|x([\da-fA-F]{1,2})|u([\da-fA-F]{1,4})|U([\da-fA-F]{1,8})|([0-7]{1,3})|(c@|C-?[@ `])|([\s\S]))/g, (all, braced, x, u, U, octal, nul, char) => {
     if (char !== undefined) return ESCAPED[char] ?? (/[\\'"?]/.test(char) ? char : all);
     const code = nul !== undefined ? 0 : octal !== undefined ? parseInt(octal, 8) & 255 : parseInt(braced?.slice(-2) ?? x ?? u ?? U, 16);
     return code > 0x10ffff ? all : String.fromCodePoint(code);
@@ -2626,8 +2626,8 @@ function hasNul(token: Token): boolean {
   return raw.includes("$'") && withAnsi(raw, true).includes("\0");
 }
 
-/** Whether a command could spell any word by an escape for a character, as `$'\x61'`, also in a text in it. */
-const couldSpell = (command: string) => /\$[\\'"]*'/.test(command) && /\\[xuU0-7c]/.test(command);
+/** Whether a command could spell any word by an escape for a character, as `$'\x61'`, also in a text in it, where quotes and lines that a backslash joins can cut the escape up. */
+const couldSpell = (command: string) => /\$[\\'"\n]*'/.test(command) && /\\[\\'"\n]*[xuU0-7cC]/.test(command);
 
 /** Whether a command could set such a variable at all. One without any of the names in it, whatever quotes cut them up, and without an escape for a character, sets none, so that nothing more is read for it. */
 const mentionsSteering = (command: string) => /HOME|GIT_/.test(bare(command).replaceAll("\n", "")) || couldSpell(command);
@@ -2889,8 +2889,11 @@ function splitsFolders(text: string): boolean {
  * out of a folder in its value, as in `/$X/../stdout`, so then any folder could be
  * one of these. A variable in the name itself can have folders in its value too:
  * right below the root, as in `/$X`, any, and elsewhere only one with a `..`, so
- * that `notes/$X` counts only when the command `climbs` somewhere. A link to one
- * isn't known, as `l/0` after `ln -s /dev/fd l`, or `l/stdout` after `ln -s /dev l`.
+ * that `notes/$X` counts only when the command `climbs` somewhere, or could spell
+ * a `..` by `escapes`. That reading only adds to what counts in `/dev` and
+ * `/dev/fd`, where any name with a variable does, as `/dev/fd/$X:h`. A link to one
+ * isn't known, as `l/0` after `ln -s /dev/fd l`, or `l/stdout` after `ln -s /dev l`,
+ * nor a `..` that variables make of single dots, as `$X$X` after `X=.`.
  */
 function couldBeDescriptor(file: string): boolean {
   budget -= file.length;
@@ -2903,14 +2906,21 @@ function couldBeDescriptor(file: string): boolean {
     return (from >= 0 && to > from ? `${part.slice(0, from)}*${part.slice(to + 1)}` : part).replace(/<\d*-\d*>/g, "*").replace(/\*+/g, "*");
   };
   const folder = above === undefined ? undefined : globbed(above);
-  const hasFolders = end.includes("`") || (end.includes("$") && (folder === "" || (folder !== undefined && climbs))); // Then its name starts anywhere after that.
-  const last = globbed(hasFolders ? end.replace(/\$(\0|[=~^+#]*(\w+|[@*#?$!-])?)/g, "`") : end);
-  const name = hasFolders ? `*${last.slice(Math.max(last.lastIndexOf("`"), last.lastIndexOf("*")) + 1)}` : last;
-  if (`${folder}${name}`.replace(/[^*?]/g, "").length > 8) return true; // It would take long to tell.
   const mark = plain.search(/[$`]/);
-  const anywhere = hasFolders || (mark >= 0 && /\/\.\.(\/|$)/.test(plain.slice(mark)));
-  const isIn = (one: string) => anywhere || folder === undefined || folder === ".." || folder.startsWith("~") || couldBe(folder, [one]);
-  return (couldBe(name, ["stdin", "stdout", "stderr"]) && isIn("dev")) || (/^[\d*?]+$|[$`]/.test(name) && isIn("fd"));
+  // With `hasFolders`, a variable in the name has folders in its value, so that the name starts anywhere after that.
+  const isOne = (hasFolders: boolean) => {
+    const last = globbed(hasFolders ? end.replace(/\$(\0|[=~^+#]*(\w+|[@*#?$!-])?)/g, "`") : end);
+    const name = hasFolders ? `*${last.slice(Math.max(last.lastIndexOf("`"), last.lastIndexOf("*")) + 1)}` : last;
+    if (`${folder}${name}`.replace(/[^*?]/g, "").length > 8) return true; // It would take long to tell.
+    const anywhere = hasFolders || (mark >= 0 && /\/\.\.(\/|$)/.test(plain.slice(mark)));
+    const isIn = (one: string) => anywhere || folder === undefined || folder === ".." || folder.startsWith("~") || couldBe(folder, [one]);
+    return (couldBe(name, ["stdin", "stdout", "stderr"]) && isIn("dev")) || (/^[\d*?]+$|[$`]/.test(name) && isIn("fd"));
+  };
+  if (end.includes("`") || (end.includes("$") && folder === "")) return isOne(true);
+  if (!end.includes("$") || folder === undefined) return isOne(false);
+  if ((climbs || escapes) && isOne(true)) return true;
+  // With a `..` in the command, a name such as `../$X.md` or `$D/$X.md` is judged by its end alone, as above, and not taken for any name.
+  return (!climbs || (!/[$`]/.test(folder) && couldBe(folder, ["dev", "fd"]))) && isOne(false);
 }
 
 /** Whether `.`, `source` or a shell, with these words after it, could read its stdin or another descriptor. A glob of zsh's that a bracket cuts, as `/dev/std(in|x)`, can be any file. A lone `=` is what withFiles left, or bash's reading of a `=(…)`, which bash doesn't run. */
@@ -3114,7 +3124,7 @@ function keepsText(part: Token[], after: Token | undefined): boolean {
 /** What couldSpell says of the command that `judge()` is given, which sets this. */
 let escapes = false;
 
-/** Whether that command has a `..` anywhere, which a variable could hold, or could spell one by escapes, as `$'\x2e\x2e'`. */
+/** Whether that command has a `..` anywhere, which a variable could hold. One that `escapes` could spell, as `$'\x2e\x2e'`, isn't in it. */
 let climbs = false;
 
 /** What the programs do that the words run in a shell or a process of their own, whose variables end with it. The words after the text of a shell's `-c`, which that text can use as `$1`, aren't followed, but one that is only `git` counts. */
@@ -3378,7 +3388,7 @@ function judge(input: { command?: unknown; dangerouslyDisableSandbox?: unknown }
   outsideSaid.clear();
   steeringSaid.clear();
   escapes = couldSpell(command);
-  climbs = escapes || bare(command).includes("..");
+  climbs = bare(command).includes("..");
   budget = budgetFor(command.length);
   let verdicts: Verdict[];
   try {
