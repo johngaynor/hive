@@ -26,7 +26,7 @@ hive reads no older version beside it. A factory of 0.1 needs only that first li
 
 ## What hive refuses of 0.2.0
 
-The spec 0.2.0 has hooks, a `networkPolicy`, shared settings, blueprints and workers that a factory takes in with `extends`, and `harness.auth`, which says where a harness gets its credentials. Of these, hive carries out only a blueprint and workers, of a factory or of [a routine](routines.md#a-routine-that-extends-an-import), that [extend what it imports](#what-a-factory-can-extend). A hook that went unread could be one that was meant to refuse something, and an `auth` that went unread would have you think that a run is paid for as the factory says. So hive doesn't pass over the rest: each is a problem of the factory, listed with all its other problems, and the factory, or routine, can't be used.
+The spec 0.2.0 has hooks, a `networkPolicy`, shared settings, blueprints and workers that a factory takes in with `extends`, and `harness.auth`, which says where a harness gets its credentials. Of these, hive carries out only a blueprint and workers, of a factory or of [a routine](routines.md#a-routine-that-extends-an-import), that [extend what it imports](#what-a-factory-can-extend). A hook that went unread could be one that was meant to refuse something, and an `auth` that went unread would have you think that a run is paid for as the factory says. So hive doesn't pass over the rest: each is a problem of the factory, and the factory, or routine, can't be used. Such a problem ends the read before hive checks the steps, the prompts and the parameters that these declare, and so does one of the schema or its version, or [a file that can't be read](#files-that-cant-be-read). What is wrong with those is listed only once that is put right.
 
 hive refuses a `runner` in the same way. The spec's runners are cloud sandboxes of its own, which hive doesn't have, so an agent that was meant to run in one would run on your own computer. `runner: null` names none, and passes.
 
@@ -78,7 +78,7 @@ Every other key of the spec that hive doesn't read, such as `integrations` or `r
 
 ## Files that can't be read
 
-When hive reads a factory, or a routine, a file of it that is there and can't be read is a problem of it, listed with its others, and isn't taken for one that is missing. That is so for a file that is closed or in a closed folder, a folder in the place of a file, a file in the place of `workers`, and a link that leads nowhere. After each comes why:
+When hive reads a factory, or a routine, a file of it that is there and can't be read is a problem of it, and isn't taken for one that is missing. With `factory.yaml`, `workers` or a `worker.md`, that ends the read before the steps, the prompts and their parameters are checked, so what is wrong with those is listed only once the file can be read. The prompt file of a step is read with the steps, so its problem is listed with theirs. That is so for a file that is closed or in a closed folder, a folder in the place of a file, a file in the place of `workers`, and a link that leads nowhere. After each comes why:
 
 | What can't be read | Problem |
 | -- | -- |
@@ -130,7 +130,7 @@ A factory that extends a shared blueprint can fill the parameters of its steps' 
 - **A `<default>` or a `<when>` can be empty,** also as `<default/>` or `<when value="none"/>`. Nothing can be nested in one.
 - **A tag in a code block is a tag there too.** Nothing public says how Warp reads one, so this is hive's own choice. To show a tag as text, put something before it on its line.
 
-A wrong declaration is a problem of the factory, listed with those of its steps and workers, so no card starts with it. Before each comes where it is: the prompt's file, such as `stages/pr.md`, `workers/<name>/worker.md`, or `factory.yaml <step>` for a prompt written there. A file that two steps share has each problem once.
+A wrong declaration is a problem of the factory, so no card starts with it. It is listed with those of the steps, and only once `factory.yaml` and each `worker.md` can be read, pass the schema and have nothing that [hive refuses](#what-hive-refuses-of-020). Before each comes where it is: the prompt's file, such as `stages/pr.md`, `workers/<name>/worker.md`, or `factory.yaml <step>` for a prompt written there. A file that two steps share has each problem once.
 
 | When | Problem |
 | -- | -- |
