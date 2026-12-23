@@ -152,6 +152,7 @@ for (const [what, status, step, given, kept] of BRIEFS) {
     const schema = JSON.parse(args.find((arg) => arg.startsWith("--json-schema="))!.slice("--json-schema=".length));
     assert.deepEqual(schema.properties.brief, { type: "string" });
     assert.ok(!schema.required.includes("brief"), "a step may leave it out");
+    assert.match(message, /\n- \*\*handoff:\*\* .*with the answer you recommend first/, "the step is told to recommend an answer");
     const told = /\n- \*\*brief:\*\* (.*)/.exec(message);
     assert.ok(told, "the step is told of the brief");
     assert.ok(message.indexOf("\n- **handoff:** ") < told.index, "after the hand-off");
