@@ -14,8 +14,9 @@
 import { div } from "gpui-kit";
 import { Input, InputState, TextView, h_flex, v_flex } from "gpui-base";
 import { checking, closeOverlay, openOverlay, props } from "herdr";
-import { AGE_MS, COLORS, stepBars, stepsTip } from "./agents.js";
+import { AGE_MS } from "./agents.js";
 import { whyNot } from "./answers.js";
+import { button, buttonsRow, dialogOf, fact, issueButton, onStep } from "./dialog.js";
 import { modelName } from "./find.js";
 import { stoodFor } from "./needs.js";
 import { seen, sent, tellToSend, toSend, unsent } from "./seen.js";
@@ -131,20 +132,7 @@ export function samples(t) {
 
 /** `card` is the one to show, or null when it was gone before the dialog could read it, `asks` what it asks, or last did, `note` why it takes no answer, or null, `sent` the answer that is on its way, `box` the one to type in, `whole` whether all that it asks shows, and `failures` its answers that hive didn't get. */
 function page(t, { card, asks, note, sent, box, whole, failures }, on) {
-  const color = card === null ? t.muted : t[COLORS[card.status]];
-  const close = div().id("ask-close").flex_none().px(4).text_size(16).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground)).tooltip("Close").on_click(on.close).child("×");
-  return v_flex().id("ask").size_full().px(16).py(14).gap(9).bg(t.chrome).text_size(12).text_color(t.foreground)
-    .child(h_flex().flex_none().w_full().gap(9).items_center()
-      .children(card === null ? [div().flex_1()] : [
-        div().id("ask-light").flex_none().size(7).rounded_full().bg(color),
-        div().flex_none().text_size(11).font_semibold().text_color(color).child(card.status),
-        div().id("ask-name").flex_none().max_w(160).truncate().text_size(14).font_semibold().tooltip(card.id ?? card.name).child(card.id ?? card.name),
-        div().id("ask-title").flex_1().min_w(0).truncate().text_size(14).tooltip(card.title).child(card.title),
-      ])
-      .child(close))
-    .when(card !== null && card.steps.length > 0, (el) => el.child(h_flex().flex_none().w_full().gap(10).items_center().text_size(11)
-      .child(h_flex().id("ask-steps").flex_none().gap(3).items_center().tooltip(stepsTip(card.steps, card.at)).children(stepBars(t, card.steps, card.at, color)))
-      .child(div().flex_1().min_w(0).text_color(t.muted).child(card.steps.join(" · ")))))
+  return dialogOf(t, "ask", card, on.close)
     .children(asks === null ? [] : [question(t, card, asks, note, whole, on)])
     .children(card === null || note !== null ? [] : facts(t, card))
     // What you typed can be long, and the buttons have to stay in sight.
@@ -172,12 +160,11 @@ function question(t, card, { text, brief }, note, whole, on) {
 }
 
 /** The step that the card is on, and the model of it when the factory names one. */
-function facts(t, { steps, at, model }) {
-  const fact = (name, text) => h_flex().flex_none().h(19).gap(8).items_center().text_size(11)
-    .child(div().flex_none().w(74).text_color(t.muted).child(name)).child(div().flex_1().min_w(0).truncate().child(text));
+function facts(t, card) {
+  const { steps, at, model } = card;
   return [
-    ...(at < steps.length ? [fact("On step", `${steps[at]}, ${at + 1} of ${steps.length}`)] : []),
-    ...(model ? [fact("Agent", `${modelName(model)} · stopped until you answer`)] : []),
+    ...(at < steps.length ? [onStep(t, card)] : []),
+    ...(model ? [fact(t, "Agent", `${modelName(model)} · stopped until you answer`)] : []),
   ];
 }
 
@@ -191,22 +178,9 @@ function foot(t, card, asks, takes, box, on) {
       : [button(t, "ask-yes", "Yes", "Say yes to what it recommends", answer("yes"), true), button(t, "ask-no", "No", "Say no to what it recommends", answer("no"))]),
     button(t, "ask-send", "Send", ...(typed.trim() === "" ? [] : ["Send what you typed", answer(typed)])),
   ];
-  const issue = card?.issue ?? "";
-  // It comes from the card's run, and anything but a web page could open an app.
-  const opens = !/^https?:\/\//.test(issue) ? [] : [button(t, "ask-issue", /^https:\/\/linear\.app\//.test(issue) ? "Open in Linear" : "Open issue", "Open its issue in the browser", (_event, cx) => cx.open_url(issue))];
   return [
     ...(takes ? [h_flex().id("ask-box").flex_none().w_full().h(32).items_center().rounded(6).border_1().border_color(t.input).bg(t.background)
       .when(box !== null, (el) => el.child(Input.new(box).flex_1().min_w(0).h(30).px(8).text_size(12).text_color(t.foreground)))] : []),
-    ...(answers.length + opens.length > 0 ? [h_flex().flex_none().w_full().gap(8).pt(9).items_center().border_t(1).border_color(t.border)
-      .children(answers).child(div().flex_1()).children(opens)] : []),
+    ...buttonsRow(t, answers, issueButton(t, "ask-issue", "Open in Linear", card?.issue)),
   ];
-}
-
-/** The design system's large Button, for an answer to a question. The one that is `first` of its group stands out, and one with no `click` waits. `hover` is see-through, so the fill is under the button, which it then lightens. */
-function button(t, id, label, tip, click, first = false) {
-  const box = h_flex().id(id).flex_none().h(32).px(12).items_center().rounded(6).border_1().text_size(13).font_medium()
-    .border_color(first ? t.solid : t.input).text_color(first ? t.solid_foreground : t.foreground).child(label);
-  return div().flex_none().rounded(6).bg(first ? t.solid : t.raised).child(click === undefined
-    ? box.opacity(0.6)
-    : box.cursor_pointer().tooltip(tip).hover((s) => s.bg(t.hover)).on_click(click));
 }
