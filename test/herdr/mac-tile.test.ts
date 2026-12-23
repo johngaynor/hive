@@ -57,8 +57,8 @@ async function start(t: TestContext, more: object = {}) {
       if (world.asked.length > before) await answer(data);
     }
   };
-  /** How often a read has had Herdr draw the tile again. */
-  const redrawn = (): number => calls.reduce((sum, { later }) => sum + later.notified, 0);
+  /** How often a round, or a read that ended, has had Herdr draw the tile again. */
+  const redrawn = (): number => calls.reduce((sum, { notified, later }) => sum + notified + later.notified, 0);
   return { cx, answer, round, rounds, redrawn, asked: (): number => world.asked.length, draw: () => drawn(tile.draw(THEME, false, 420, 158, call())) };
 }
 
@@ -75,19 +75,19 @@ const places = (found: Drawn, cell: string) => found.ids.get(`mac-tile-${cell}-c
 test("the tile has the head row, and under it CPU, Memory and Disk in one row, in the design's frame", async (t) => {
   const { answer, rounds, draw } = await start(t);
   await answer(mac({ cpu: ok(50), mem: memory(40) }));
-  await rounds(6, mac());
+  await rounds(1, mac());
   const found = draw();
   assert.deepEqual([found.ids.get("mac-tile").edge, found.ids.get("mac-tile").corner], ["border", 8]);
   assert.deepEqual(words(found, "mac-tile-head"), ["This Mac", "Mac mini · M4 Pro · 12 cores", "all fine"]);
   assert.equal(found.ids.get("mac-tile-spec").cut, true, "what it is is cut short to fit");
   assert.deepEqual(found.ids.get("mac-tile-cells").kids.map(({ elementId }: any) => elementId), ["mac-tile-cpu", "mac-tile-memory", "mac-tile-disk"]);
-  assert.deepEqual(words(found, "mac-tile-cpu"), ["CPU", "4 of 12 cores", "34%", "10 min ago", "now"]);
+  assert.deepEqual(words(found, "mac-tile-cpu"), ["CPU", "4 of 12 cores", "34%", "2 min ago", "now"]);
   assert.deepEqual(words(found, "mac-tile-memory"), ["MEMORY", "21/48 GB", "44%", "pressure normal", "now"]);
   assert.deepEqual(words(found, "mac-tile-disk"), ["DISK", "582 GB free", "41%", "412 GB used"]);
 
   assert.deepEqual(bars(found, "cpu"), [["50%", "muted", 0.7], ["34%", "foreground", 1]], "the newest is the last, and brighter");
   assert.deepEqual(bars(found, "memory"), [["40%", "muted", 0.7], ["44%", "foreground", 1]]);
-  assert.equal(places(found, "cpu").length, 20);
+  assert.equal(places(found, "cpu").length, 24);
   assert.deepEqual(places(found, "cpu").slice(-2), ["50%", "34%"], "at the right");
   const [used, free] = found.ids.get("mac-tile-disk-bar").kids;
   assert.deepEqual([Math.round(parseFloat(used.wide)), used.fill, used.alpha, free.fill], [41, "muted", 0.7, "selected"]);
@@ -127,7 +127,7 @@ for (const [cores, use, said] of [[12, 37, "4 of 12 cores"], [12, 38, "5 of 12 c
     const { answer, draw } = await start(t);
     await answer(mac({ cores, cpu: ok(use) }));
     const found = draw();
-    assert.deepEqual(words(found, "mac-tile-cpu"), ["CPU", ...(said === null ? [] : [said]), `${use}%`, "10 min ago", "now"]);
+    assert.deepEqual(words(found, "mac-tile-cpu"), ["CPU", ...(said === null ? [] : [said]), `${use}%`, "2 min ago", "now"]);
   });
 }
 
@@ -144,7 +144,7 @@ for (const [share, ink, faint] of [[74, "foreground", "muted"], [75, "blocked", 
     assert.equal(found.ids.get("mac-tile-disk-bar").kids[0].fill, faint);
     assert.ok(words(found, "mac-tile-memory").includes("pressure warning"));
 
-    await rounds(6, mac());
+    await rounds(1, mac());
     const later = draw();
     for (const cell of ["cpu", "memory"]) assert.deepEqual(bars(later, cell)[0], [`${share}%`, faint, 0.7], `${cell}: a bar keeps the colour of its own share once it isn't the newest`);
   });
@@ -172,8 +172,8 @@ for (const [what, data, text, color, light] of VERDICTS) {
   });
 }
 
-const FULL = { cpu: ["CPU", "4 of 12 cores", "34%", "10 min ago", "now"], memory: ["MEMORY", "21/48 GB", "44%", "pressure normal", "now"], disk: ["DISK", "582 GB free", "41%", "412 GB used"] };
-const NONE = { cpu: ["CPU", "–", "10 min ago", "now"], memory: ["MEMORY", "–", "now"], disk: ["DISK", "–"] };
+const FULL = { cpu: ["CPU", "4 of 12 cores", "34%", "2 min ago", "now"], memory: ["MEMORY", "21/48 GB", "44%", "pressure normal", "now"], disk: ["DISK", "582 GB free", "41%", "412 GB used"] };
+const NONE = { cpu: ["CPU", "–", "2 min ago", "now"], memory: ["MEMORY", "–", "now"], disk: ["DISK", "–"] };
 // Each row is what couldn't be read, and the cells that then have no figure.
 for (const [what, data, gone] of [
   ["the processors", mac({ cpu: NO }), ["cpu"]],
@@ -184,7 +184,7 @@ for (const [what, data, gone] of [
   test(`when ${what} can't be read, the cell has no figure and says why when you hover it, and any other is as ever`, async (t) => {
     const { answer, rounds, draw } = await start(t);
     await answer(mac());
-    await rounds(6, data);
+    await rounds(1, data);
     const found = draw();
     for (const cell of ["cpu", "memory", "disk"] as const) {
       const isGone = gone.includes(cell);
@@ -197,30 +197,40 @@ for (const [what, data, gone] of [
   });
 }
 
-test("a chart gets a bar at the first read and one each 30 seconds after it, and keeps the newest 20", async (t) => {
+test("a chart gets a bar at the first read and one for each 5-second round after it, and keeps the newest 24", async (t) => {
   const { cx, answer, rounds, draw } = await start(t);
   assert.deepEqual(cx.timers.map(({ ms }: { ms: number }) => ms), [5000], "as often as the Machines tab reads this Mac");
   const heights = () => bars(draw(), "cpu").map(([high]: string[]) => high);
   await answer(mac({ cpu: ok(1) }));
   assert.deepEqual(heights(), ["1%"]);
-  await rounds(5, mac({ cpu: ok(70) }));
-  assert.deepEqual(heights(), ["1%"]);
-  assert.equal(words(draw(), "mac-tile-cpu-share")[0], "70%", "though the figure is that of the last read");
-  await rounds(1, mac({ cpu: ok(2) }));
-  assert.deepEqual(heights(), ["1%", "2%"]);
-  for (let i = 3; i <= 21; i++) await rounds(6, mac({ cpu: ok(i) }));
-  assert.deepEqual(heights(), Array.from({ length: 20 }, (_, i) => `${i + 2}%`), "the oldest is gone");
+  for (let i = 2; i <= 24; i++) {
+    await rounds(1, mac({ cpu: ok(i) }));
+    assert.equal(heights().length, i);
+  }
+  await rounds(1, mac({ cpu: ok(25) }));
+  assert.deepEqual(heights(), Array.from({ length: 24 }, (_, i) => `${i + 2}%`), "the oldest is gone");
 });
 
-test("a read that still runs when a bar is due gives that bar, and one that runs past two leaves the first empty", async (t) => {
-  const { answer, round, rounds, asked, draw } = await start(t);
-  await answer(mac({ cpu: ok(1) }));
-  await rounds(5, mac());
+test("a round whose read failed, or that started none since one still ran, leaves an empty place, and the bars keep their order", async (t) => {
+  const { answer, round, rounds, redrawn, asked, draw } = await start(t);
+  const newest = (count: number) => ["cpu", "memory"].map((cell) => places(draw(), cell).slice(-count));
+  const both = (...shares: (string | null)[]) => [shares, shares];
+  const share = (percent: number) => mac({ cpu: ok(percent), mem: memory(percent) });
+  await answer(share(1));
+  await rounds(1, NO);
+  await rounds(1, share(3));
   round();
-  for (let i = 0; i < 6; i++) round();
-  assert.equal(asked(), 7, "no second read starts while one runs");
-  await answer(mac({ cpu: ok(9) }));
-  assert.deepEqual(places(draw(), "cpu").slice(-3), ["1%", null, "9%"]);
+  assert.deepEqual(newest(4), both(null, "1%", null, "3%"), "a read has no place before it ends or the next round comes");
+  const before = redrawn();
+  round();
+  round();
+  assert.equal(asked(), 4, "no second read starts while one runs");
+  assert.deepEqual(newest(6), both("1%", null, "3%", null, null, null));
+  assert.equal(redrawn(), before + 2, "the charts move on while it runs");
+  await answer(share(9));
+  assert.deepEqual(newest(6), both("1%", null, "3%", "9%", null, null), "its bar is in the place of the round that started it");
+  await rounds(1, share(4));
+  assert.deepEqual(newest(7), both("1%", null, "3%", "9%", null, null, "4%"));
 });
 
 for (const bar of [false, true]) {
@@ -273,15 +283,20 @@ test("after more than a minute with no round, as when the Mac slept, the charts 
   assert.deepEqual(bars(draw(), "cpu"), [["34%", "foreground", 1]]);
 });
 
-test("while the window can't be seen, only the reads for a bar go on", async (t) => {
-  const { answer, rounds, asked, draw } = await start(t);
-  await answer(mac());
-  world.visible = false;
-  await rounds(5, mac());
+test("while the window can't be seen, only the first read is taken and each round leaves an empty place, until it can be seen again", async (t) => {
+  const { answer, rounds, redrawn, asked, draw } = await start(t, { visible: false });
   assert.equal(asked(), 1);
-  await rounds(7, mac());
-  assert.deepEqual([asked(), bars(draw(), "cpu").length], [3, 3]);
+  await answer(mac({ cpu: ok(1) }));
+  const before = redrawn();
+  await rounds(3, mac());
+  assert.deepEqual([asked(), redrawn()], [1, before], "nor is the tile drawn again");
+  assert.deepEqual(places(draw(), "cpu").slice(-5), [null, "1%", null, null, null]);
   world.visible = true;
-  await rounds(1, mac());
-  assert.equal(asked(), 4);
+  await rounds(2, mac({ cpu: ok(2) }));
+  assert.equal(asked(), 3);
+  assert.deepEqual(places(draw(), "cpu").slice(-6), ["1%", null, null, null, "2%", "2%"]);
+  world.visible = false;
+  await rounds(24, mac());
+  assert.equal(asked(), 3);
+  for (const cell of ["cpu", "memory"]) assert.deepEqual(places(draw(), cell), Array(24).fill(null), cell);
 });

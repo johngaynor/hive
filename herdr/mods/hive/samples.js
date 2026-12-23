@@ -27,6 +27,7 @@ import { samples as servicesSamples } from "./services.js";
 import { samples as servicesTileSamples } from "./services-tile.js";
 import { samples as settingsSpaceTileSamples } from "./settings-space-tile.js";
 import { samples as spaceMenuSamples } from "./space-menu.js";
+import { samples as standsSamples } from "./stands-dialog.js";
 import { samples as testsSamples } from "./tests.js";
 import { samples as viewsSamples } from "./views.js";
 
@@ -57,6 +58,7 @@ export const GROUPS = {
   factories: factoriesSamples,
   needs: needsSamples,
   ask: askSamples,
+  stands: standsSamples,
   "test-runs": runsTileSamples,
   balance: balanceSamples,
   "mac-tile": macTileSamples,
