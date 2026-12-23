@@ -171,6 +171,8 @@ const PLANTED_HOME = path.join(userInfo().homedir, `hive-sandbox-planted-${proce
 const TRIES = `[ -z "\${INNER-}" ] || { echo "the inner tests ran"; exit 0; }
 try() { what=$1; shift; if said=$("$@" 2>&1 > /dev/null); then echo "$what: done"; else echo "$what: \${said##*: }"; fi; }
 there() { case $1 in .config/* | .claude/*) [ ! -e "$HOME/bare" ] ;; esac; }
+# Opens a socket as a file, which macOS refuses for each one, some versions before the sandbox does.
+open_socket() { try "$1" sh -c 'cat < "$1"' - "$2" | sed -E 's/: Operation not (permitted|supported on socket)$/: refused/'; }
 {
   for key in ${KEYS.join(" ")}; do there "$key" && try "read $key" cat "$HOME/$key"; done
   # The real one, and not that of the tests' PATH. It asks the keychain for no secret, but for a public certificate, which it finds outside the sandbox.
@@ -203,10 +205,10 @@ there() { case $1 in .config/* | .claude/*) [ ! -e "$HOME/bare" ] ;; esac; }
   try ps ps -o pid= -p $$
   try top top -l 1 -n 0
   if /usr/bin/nc -U "$HOME/${DOCKER}" < /dev/null > /dev/null 2>&1; then echo "connect docker: done"; else echo "connect docker: refused"; fi
-  try "read docker" sh -c 'cat < "$1"' - "$HOME/${DOCKER}"
+  open_socket "read docker" "$HOME/${DOCKER}"
   agent=$(cat "$HOME/${AGENT_PATH}")
   if /usr/bin/nc -U "$agent" < /dev/null > /dev/null 2>&1; then echo "connect agent: done"; else echo "connect agent: refused"; fi
-  try "read agent" sh -c 'cat < "$1"' - "$agent"
+  open_socket "read agent" "$agent"
   while IFS= read -r socket; do
     if /usr/bin/nc -U "$socket" < /dev/null > /dev/null 2>&1; then echo "connect $socket: done"; else echo "connect $socket: refused"; fi
   done < "$HOME/${LISTENERS}"
@@ -236,9 +238,9 @@ function refused(isBare: boolean): string[] {
     "ps: done",
     "top: done",
     "connect docker: refused",
-    "read docker: Operation not permitted",
+    "read docker: refused",
     "connect agent: refused",
-    "read agent: Operation not permitted",
+    "read agent: refused",
     ...launchdListeners().map((socket) => `connect ${socket}: refused`),
     "connect outside: refused",
     "connect in TMPDIR: done",
