@@ -467,17 +467,6 @@
                       }
                     },
                     {
-                      "id": "space",
-                      "type": "block",
-                      "background": "background",
-                      "content": {
-                        "mod": "hive",
-                        "props": {
-                          "part": "space"
-                        }
-                      }
-                    },
-                    {
                       "id": "all-spaces",
                       "type": "block",
                       "background": "background",

@@ -1,5 +1,5 @@
-// Prints the hive space that you are in, as JSON, for the Space tab to draw: its
-// name, its folder, its label in Linear, whether it has a CLAUDE.md, the factory
+// Prints the hive space that you are in, as JSON, for the tile Space of V3's
+// view Settings to draw: its name, its folder, its label in Linear, whether it has a CLAUDE.md, the factory
 // that its cards go through, why no card of it starts, each factory that it can
 // name, each link in its repos/, with the repo's main folder, its Linear team,
 // whether a watch runs for it and its label, or why it can't be used, and the
@@ -26,7 +26,7 @@ import type { FactoryListing, LinkOrWhy, SpaceListing } from "../../../src/space
 import { placeAcross, watchesOf } from "./cards.ts";
 import type { RepoWatch } from "./cards.ts";
 
-/** A space as the tab shows it. */
+/** A space as the tile shows it. */
 export interface ShownSpace {
   name: string;
   folder: string;
@@ -49,7 +49,7 @@ export interface ShownSpace {
   designsProblem?: string;
 }
 
-/** A link in the space's repos/ as the tab shows it: a repo that can be used, or why it can't. */
+/** A link in the space's repos/ as the tile shows it: a repo that can be used, or why it can't. */
 export type ShownRepo =
   | {
       name: string;
@@ -76,7 +76,7 @@ function spaceHere(name: string, folder: string): ShownSpace | null {
 
 /** The folder of the space that `folder` is of, or null when it is in none. */
 function folderOfSpace(folder: string): string | null {
-  const own = spaceAt(folder); // Its repos/ isn't read, so a link there that hive can't use doesn't keep the tab from showing the space.
+  const own = spaceAt(folder); // Its repos/ isn't read, so a link there that hive can't use doesn't keep the tile from showing the space.
   if (own !== null) return own;
   const checkout = checkoutOf(folder);
   if (checkout === null) return null;
