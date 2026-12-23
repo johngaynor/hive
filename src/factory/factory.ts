@@ -2,11 +2,11 @@
 // its own. Does the same for a routine, whose spec has the same format. Nothing
 // here knows what any one factory's steps, or any one routine, are for.
 
-import { readdirSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { HiveError } from "../error.ts";
 import { filledWith, readParameters } from "./parameters.ts";
-import { isMissing, readFile } from "./read.ts";
+import { isMissing, namesIn, readFile } from "./read.ts";
 import type { Reader } from "./read.ts";
 import { SCHEMA_VERSION, mapping, readYaml } from "./schema.ts";
 
@@ -549,7 +549,7 @@ function readWork(folder: string, spec: OfsFactory, problems: string[]): Pick<Ro
   const stages = stagesIn(spec.blueprint);
   const outer = stages.filter(({ stage }) => Object.hasOwn(stage, "stages"));
   problems.push(...outer.map(({ name }) => `${SPEC} ${name}: it has steps inside it, and hive runs only one step, with none inside it, in a routine`));
-  // Before readFactory, whose problem with such a key's value would alone have its author mend a key that does nothing. That is still so for a routine that imports something, or whose own folder has a skill, an automation that is on or breaks its schema, or one of either that can't be read, since `expanded` refuses it with what readFactory finds, or with the skill or the automation, before this reads it. The blueprint has passed only its schema here, so one that extends another has no start and no stages.
+  // Before readFactory, whose problem with such a key's value would alone have its author mend a key that does nothing. That is still so for a routine that imports something, or whose own folder has a skill, an automation that is on or breaks its schema, an override in place of an automation, a runner, a scorer or a router, or one of these that can't be read, since `expanded` refuses it with what readFactory finds, or with the skill, the automation or the override, before this reads it. The blueprint has passed only its schema here, so one that extends another has no start and no stages.
   const { start }: Partial<NonNullable<OfsFactory["blueprint"]>> = spec.blueprint ?? {};
   for (const { name, stage } of stages) {
     for (const key of CARD_KEYS) if (Object.hasOwn(stage, key)) problems.push(`${SPEC} ${name}: it has ${key}, which does nothing in a routine`);
@@ -630,7 +630,7 @@ export interface Worker {
   problems: string[];
 }
 
-/** Each agent is a folder in workers/, whose worker.md, read once, with `reader`, has OFS's settings at the top and its prompt below them. `workers` is null when workers/ itself can't be read. `problems` says why, or has those of every worker. */
+/** Each agent is a folder in workers/, whose worker.md, read once, with `reader`, has OFS's settings at the top and its prompt below them. `workers` is null when workers/ itself can't be read. `problems` says why, or has those of every worker, and then one for each folder in a workers/@<alias>, where OFS has a factory override a worker of an import. */
 export function readWorkers(folder: string, reader: Reader = readFile): { workers: Worker[] | null; problems: string[] } {
   const all = path.join(folder, "workers");
   let names: string[];
@@ -648,7 +648,39 @@ export function readWorkers(folder: string, reader: Reader = readFile): { worker
     const { data, problems } = readYaml(top, file, "worker.schema.json");
     return [{ name, settings: data, prompt: prompt.trim(), problems }];
   });
-  return { workers, problems: workers.flatMap(({ problems }) => problems) };
+  const overrides = names.filter(isAlias).sort().flatMap((name) => {
+    const at = `workers/${name}`;
+    const problems = workers.find((worker) => worker.name === name)?.problems ?? [];
+    return workerOverrides(folder, at, problems.some((problem) => problem.startsWith(`${at}/worker.md: it can't be read:`)));
+  });
+  return { workers, problems: [...workers.flatMap(({ problems }) => problems), ...overrides] };
+}
+
+/** A problem for each folder in `at`, such as `workers/@base`, and for what can't be read there. With `isTold`, its worker.md has the problem that it can't be read, most likely for the same reason, so what can't be read has none here. */
+function workerOverrides(folder: string, at: string, isTold: boolean): string[] {
+  const unread = (file: string, why: string) => (isTold ? [] : [`${file}: it can't be read: ${why}`]);
+  const names = namesIn(path.join(folder, at));
+  if ("why" in names) return unread(at, names.why);
+  return names.flatMap((name) => {
+    const file = `${at}/${name}`;
+    if (isTold && name === "worker.md") return [];
+    try {
+      if (!statSync(path.join(folder, file)).isDirectory()) return [];
+    } catch (error) {
+      return unread(file, (error as Error).message);
+    }
+    return [`${overridesInPlace(file, "worker")}. Write workers/${name}/worker.md with extends: ${path.basename(at).slice(1)}/${name}`];
+  });
+}
+
+/** Whether `name`, in a folder such as workers/, is that of the folder that OFS has for overrides of what an import file brings, which is `@` and the import's alias. */
+export function isAlias(name: string): boolean {
+  return name.startsWith("@");
+}
+
+/** The problem of `file`, which overrides a part of an import, of `kind`, at its path in OFS, as in workers/@<alias>/<name>. */
+export function overridesInPlace(file: string, kind: string): string {
+  return `${file}: it overrides an imported ${kind} in place, which hive can't read yet`;
 }
 
 /** Splits `text`, of a file such as a worker.md, into the settings at its top, as YAML, and the prompt below them. With no settings, `top` is empty and all of it is the prompt. */

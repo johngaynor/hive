@@ -11,9 +11,10 @@
 // own. All of this goes for a routine too, which is written as a factory is. What
 // only a routine may not have, readRoutine refuses in what it expands to, and
 // what only a factory that cards go through may not have, readForCards does. An
-// automation that is on or breaks its schema, or a skill, in the own folder of a
-// factory or a routine is refused here, since readFactory reads imports too, whose
-// automations and skills are let be.
+// automation that is on or breaks its schema, a skill, or an override in place of
+// an import's automation, runner, scorer or router, in the own folder of a factory
+// or a routine is refused here, since readFactory reads imports too, where these
+// are let be. An override of a worker readWorkers refuses, in an import too.
 
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -21,13 +22,13 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { stringify } from "yaml";
 import { hiveFolder, writeOwn } from "../files.ts";
-import { FactoryError, LABEL, LEADS, ROUTINE_KEYS, SPEC, notYet, readFactory, readSpec, readWorkers, splitTop, stagesIn } from "./factory.ts";
+import { FactoryError, LABEL, LEADS, ROUTINE_KEYS, SPEC, isAlias, notYet, overridesInPlace, readFactory, readSpec, readWorkers, splitTop, stagesIn } from "./factory.ts";
 import type { Factory, Worker } from "./factory.ts";
 import { fetchImport, folderOf, importLinks, leadTo, linkProblems, linkTo, loopsOf, readImports, unreadable, whereOf } from "./imports.ts";
 import type { Import } from "./imports.ts";
 import { filledWith, readParameters, tagIn } from "./parameters.ts";
 import type { Given, Piece } from "./parameters.ts";
-import { isMissing, isThere, readFile } from "./read.ts";
+import { isMissing, isThere, namesIn, readFile } from "./read.ts";
 import type { Reader } from "./read.ts";
 import { mapping, readYaml } from "./schema.ts";
 
@@ -35,7 +36,7 @@ import { mapping, readYaml } from "./schema.ts";
 const EXPANDED = "expanded";
 
 /** What the records go by. It has to change with what hive makes of the same files, or refuses in them, so that no record of an older hive is taken for this one's. */
-const RECORDS = "23";
+const RECORDS = "24";
 
 /** The folder of an expanded factory for the prompts of the steps that extend, unless one of its own prompts is in a folder of that name. */
 const STEP_PROMPTS = "extended";
@@ -103,10 +104,11 @@ type Extended = { from: Import; name: string } | { problem: string } | null;
  * imports or extends something itself first, in the same way. It throws a
  * FactoryError for `folder` that lists every problem. For one that imports and
  * extends nothing, it does so only when something is wrong with its automations
- * or its skills, with what readFactory finds beside that, and otherwise leaves
- * any problem to readFactory, or to readRoutine for a routine. `ofRoutine` is as
- * for readFactory, for what is told beside those automations and skills, and of
- * what `folder` expands to. What it imports is read as a factory all the same.
+ * or its skills, or overrideProblems finds something, with what readFactory finds
+ * beside that, and otherwise leaves any problem to readFactory, or to readRoutine
+ * for a routine. `ofRoutine` is as for readFactory, for what is told beside those
+ * problems, and of what `folder` expands to. What it imports is read as a factory
+ * all the same.
  */
 export function expanded(folder: string, { fetch = true, ofRoutine = false }: { fetch?: boolean; ofRoutine?: boolean } = {}): string {
   return expandedAfter(folder, [], fetch, ofRoutine);
@@ -141,8 +143,8 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, ofRoutin
   const stepsThatExtend = stagesIn(blueprint).filter(({ stage }) => Object.hasOwn(stage, "extends"));
   const extendsWorker = ({ settings }: Worker) => Object.hasOwn(mapping(settings) ?? {}, "extends");
   const read = readImports(folder, reader);
-  // The automations and skills of an import are let be, since only the blueprint and the workers come from it. An expanded factory has none, and what is in their place there is a prompt.
-  const unused = chain.length === 0 && !isExpanded(folder) ? [...automationProblems(folder), ...skillProblems(folder, ofWorkers)] : [];
+  // The automations and skills of an import are let be, and so is what it overrides in place but for a worker, since only the blueprint and the workers come from it. An expanded factory has none, and what is in their place there is a prompt.
+  const unused = chain.length === 0 && !isExpanded(folder) ? [...automationProblems(folder), ...overrideProblems(folder), ...skillProblems(folder, ofWorkers)] : [];
   if (read.imports.length === 0 && read.problems.length === 0 && !extendsBlueprint && stepsThatExtend.length === 0 && !workers.some(extendsWorker)) {
     if (unused.length > 0) throw new FactoryError(folder, [...problemsOf(folder, ofRoutine), ...unused]);
     return folder;
@@ -232,7 +234,7 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, ofRoutin
  * on, since hive starts nothing from one. The spec has one on unless its `enabled`
  * is false. One that can't be read, or whose settings aren't YAML, has only that
  * problem. It reads them with no Reader that keeps them, or they would go into the
- * expanded factory.
+ * expanded factory. It leaves an `@<alias>` there to overrideProblems.
  */
 function automationProblems(folder: string): string[] {
   const all = path.join(folder, "automations");
@@ -242,7 +244,7 @@ function automationProblems(folder: string): string[] {
   } catch (error) {
     return isMissing(all, error) ? [] : [`automations: it can't be read: ${(error as Error).message}`];
   }
-  return names.flatMap((name) => {
+  return names.filter((name) => !isAlias(name)).flatMap((name) => {
     const file = `automations/${name}/automation.md`;
     const bytes = readFile(path.join(folder, file));
     if (bytes === null) return [];
@@ -250,6 +252,26 @@ function automationProblems(folder: string): string[] {
     const { data, problems } = readYaml(splitTop(bytes.toString()).top, file, "automation.schema.json");
     if (data === undefined || mapping(data)?.enabled === false) return problems; // It is undefined when it isn't YAML.
     return [...problems, `automations/${name}: it has triggers, which hive can't carry out yet`];
+  });
+}
+
+/** The folders that OFS has for overrides of an import's parts beside workers/, which readWorkers checks, with what each holds. */
+const OVERRIDDEN = { automations: "automation", runners: "runner", scorers: "scorer", routers: "router" };
+
+/** A problem for each thing in a folder called `@<alias>` in one of OVERRIDDEN of the factory or routine in `folder`, and for each of these folders that can't be read, but for `automations`, of which automationProblems tells that. */
+function overrideProblems(folder: string): string[] {
+  return Object.entries(OVERRIDDEN).flatMap(([all, kind]) => {
+    let names: string[];
+    try {
+      names = readdirSync(path.join(folder, all)).sort();
+    } catch (error) {
+      return all === "automations" || isMissing(path.join(folder, all), error) ? [] : [`${all}: it can't be read: ${(error as Error).message}`];
+    }
+    return names.filter(isAlias).flatMap((alias) => {
+      const at = `${all}/${alias}`;
+      const parts = namesIn(path.join(folder, at));
+      return "why" in parts ? [`${at}: it can't be read: ${parts.why}`] : parts.map((name) => overridesInPlace(`${at}/${name}`, kind));
+    });
   });
 }
 
@@ -520,8 +542,9 @@ function readShared(one: Import, chain: Import[], fetch: boolean): Shared | { pr
     if (workersLink !== null) links.add(workersLink);
     else {
       const there = isFolder(path.join(root, "workers")) ? readdirSync(path.join(root, "workers")) : [];
-      // A link to something with no worker.md in it is nothing that is read, unless it is in the place of a worker that the import selects.
-      for (const name of new Set([...there.filter((name) => isThere(path.join(root, "workers", name, "worker.md"))), ...one.workers])) {
+      // A link to something with no worker.md in it is nothing that is read, unless it is in the place of a worker that the import selects, or of a folder of overrides, which readWorkers lists.
+      const isRead = (name: string) => isThere(path.join(root, "workers", name, "worker.md")) || (isAlias(name) && isFolder(path.join(root, "workers", name)));
+      for (const name of new Set([...there.filter(isRead), ...one.workers])) {
         const link = linkTo(root, `workers/${name}/worker.md`);
         if (link !== null) links.add(link);
       }
