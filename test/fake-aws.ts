@@ -72,8 +72,8 @@ export interface Cloud {
   hangsLaunches: () => void;
   /** Has each launch wait until what this gives back is called. */
   holdsLaunches: () => () => void;
-  /** Has AWS list no machine, as it may for some time after a launch, or list them again for false. */
-  hides: (doesHide: boolean) => void;
+  /** Has AWS list no machine, as it may for some time after a launch. */
+  hides: () => void;
   /** Has each list of the machines but the next one wait until what this gives back is called. */
   holdsLists: () => () => void;
   /** How many calls there were in all, or that did `what`. */
@@ -167,7 +167,7 @@ export function cloudAws(t: TestContext, now: number): Cloud {
       writeFileSync(of("holds-launches"), "");
       return () => rmSync(of("holds-launches"));
     },
-    hides: (doesHide) => (doesHide ? writeFileSync(of("hides"), "") : rmSync(of("hides"))),
+    hides: () => writeFileSync(of("hides"), ""),
     holdsLists: () => {
       writeFileSync(of("holds"), String(calls("describe-instances") + 1));
       return () => writeFileSync(of("holds"), "Infinity"); // An aws may be reading it just then.
@@ -197,7 +197,7 @@ export interface Launching {
 }
 
 /** A try to launch a machine: the arguments of aws, and the dispatcher's tiers, its prices and the machines that are switched off and held as they were then. */
-export interface Launch {
+interface Launch {
   args: string;
   tiers: string;
   prices: string;

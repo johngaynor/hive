@@ -223,7 +223,7 @@ const READ_OUTSIDE = ["- A read outside this folder:", "- A read outside this fo
 function otherReposPrompt(others: OtherRepo[]): string {
   if (others.length === 0) return "";
   const list = others.map(({ name, folder }) => `- \`${name}\`: \`${folder}\``).join("\n");
-  return `The card's space has other repos too. You may read their files, with the Read, Grep and Glob tools and with commands that only read, and change none of them:
+  return `The card's space has other repos too. You may read their files, with the Read tool and with commands that only read, and change none of them:
 
 ${list}
 

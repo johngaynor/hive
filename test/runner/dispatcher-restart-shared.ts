@@ -11,12 +11,12 @@ import type { Computer, Named, Working } from "../dispatching.ts";
 import { clonedHive, until as untilIn } from "../fake-claude.ts";
 
 /** Each test here starts many processes, which takes long on a busy machine. */
-export const until = (what: string, isSo: () => boolean, seconds = 30) => untilIn(what, isSo, seconds);
+export const until = (what: string, isSo: () => boolean) => untilIn(what, isSo, 30);
 
 /** A test that fails when it isn't done in time, as in dispatcher.test.ts. */
 export const test = (name: string, work: (t: TestContext) => Promise<void>) => anyTest(name, { timeout: 2 * LIMIT }, work);
 
-export interface Busy {
+interface Busy {
   /** Runs here. */
   a: Named;
   /** Runs on mini. */
