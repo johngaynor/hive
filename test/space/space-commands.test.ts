@@ -68,6 +68,18 @@ test("hive space new --json gives what it wrote, or with --dry-run what it would
   }
 });
 
+test("hive space new makes the space again when a half-made and a half-removed one still link to the repo, and leaves those as they were", (t) => {
+  const { checkout, name } = newRepo(t);
+  const left = [`.${name}.new-123`, `.${name}.removing-123`];
+  for (const one of left) inSpace(t, checkout, { name: one });
+  const before = spacesAndRepos();
+  assert.deepEqual(left.filter((one) => one in before), left);
+  const { status, stderr } = hive(checkout, "space", "new", name, "--repo", checkout);
+  assert.equal(stderr, "");
+  assert.equal(status, 0);
+  assert.deepEqual(spacesAndRepos(), { ...before, [name]: { yaml: "factory: hive:default\n", repos: { repo: checkout } } });
+});
+
 /** The main folder of another repo in no space, whose folder is called `called`. */
 function repoCalled(t: TestContext, called: string): string {
   const { checkout } = clonedRepo(t, { space: false });

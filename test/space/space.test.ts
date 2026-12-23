@@ -9,7 +9,7 @@ import type { TestContext } from "node:test";
 import { expanded } from "../../src/factory/expand.ts";
 import { graphOf, readFactory } from "../../src/factory/factory.ts";
 import { readImports } from "../../src/factory/imports.ts";
-import { allReposOfSpace, factoryOf, hasSeveralRepos, otherReposOf, pickRepo, repoInSpace, repoOfIssue, repoOfSpace, reposOfSpaces, spaceGuidance, whyNotHere } from "../../src/space/space.ts";
+import { allReposOfSpace, factoryOf, hasSeveralRepos, otherReposOf, pickRepo, repoInSpace, repoOfIssue, repoOfSpace, reposOfSpaces, spaceGuidance, spaceOf, whyNotHere } from "../../src/space/space.ts";
 import { startCard } from "../../src/card/start.ts";
 import { HiveError } from "../../src/error.ts";
 import { git } from "../../src/git/git.ts";
@@ -47,6 +47,8 @@ const acme = (file: string, factories: string[]) => (t: TestContext, checkout: s
 const UNUSABLE: [what: string, make: (t: TestContext, checkout: string) => void, says: (checkout: string) => string[], givenToo?: true][] = [
   ["there are no spaces", () => {}, noSpace, true],
   ["the only space is another repo's", (t) => void clonedRepo(t), noSpace, true],
+  ["only a half-made space links to the repo", (t, checkout) => void inSpace(t, checkout, { name: ".acme.new-123" }), noSpace, true],
+  ["only a half-removed space links to the repo", (t, checkout) => void inSpace(t, checkout, { name: ".acme.removing-123" }), noSpace, true],
   [
     "the repo is in two spaces",
     (t, checkout) => ["acme", "other"].forEach((name) => inSpace(t, checkout, { name })),
@@ -813,6 +815,8 @@ test("a space's other keys, a second link to the repo, and what else is among th
   t.after(() => [empty, stray].forEach((one) => rmSync(one, { recursive: true, force: true })));
   mkdirSync(empty);
   writeFileSync(stray, "");
+  for (const name of [".acme.new-123", ".acme.removing-123"]) inSpace(t, checkout, { name, file: "factory: docs\n" }); // As a hive that was killed partway leaves them.
+  assert.equal(spaceOf(checkout), space);
   assert.equal(factoryOf(checkout), DEFAULT);
 });
 
