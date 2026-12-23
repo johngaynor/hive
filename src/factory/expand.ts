@@ -37,7 +37,7 @@ import { mapping, readYaml } from "./schema.ts";
 const EXPANDED = "expanded";
 
 /** What the records go by. It has to change with what hive makes of the same files, or refuses in them, so that no record of an older hive is taken for this one's. */
-const RECORDS = "25";
+const RECORDS = "26";
 
 /** The folder of an expanded factory for the prompts of the steps that extend, unless one of its own prompts is in a folder of that name. */
 const STEP_PROMPTS = "extended";
@@ -328,7 +328,7 @@ function readSettings(folder: string, file: string, schema: string): { data: unk
   if (bytes === null) return { data: undefined, problems: [] };
   if ("why" in bytes) return { data: undefined, problems: [`${file}: it can't be read: ${bytes.why}`] };
   const text = bytes.toString();
-  return readYaml(file.endsWith(".md") ? splitTop(text).top : text, file, schema);
+  return readYaml(file.endsWith(".md") ? (splitTop(text)?.top ?? "") : text, file, schema); // With no settings, the schema says what is missing.
 }
 
 /** Whether `folder` is one that hive expanded a factory into, as a card is saved with and its sub-issues start with. */
