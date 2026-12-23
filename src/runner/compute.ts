@@ -3,7 +3,7 @@
 // it up too, with what as much would cost on rented machines.
 
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import path from "node:path";
 import { appendLine, linesIn, readLines } from "../card/log.ts";
 import { OWN, bare, isOwnName, ownName } from "./reach.ts";
@@ -104,14 +104,12 @@ export function usesOf(repo: string, days: number): Omit<Use, "card">[] {
     .map(({ card: _card, ...use }) => ({ ...use, on: otherThan(name, use.on) }));
 }
 
-/** The last runs of the tests that ended on the machine called `machine`, `most` at most, the newest first. This computer is OWN or the name that the user gave it. As with usesOf, a line that isn't a run is left out, and it throws when they can't be read. */
+/** The last runs of the tests that ended on the machine called `machine`, `most` at most, the newest first. This computer is OWN, the name that the user gave it, or its hostname, which a worker that was started on it with hive worker has, and which is no other machine, as standsIn has it. As with usesOf, a line that isn't a run is left out, and it throws when they can't be read. */
 export function usesOn(machine: string, most: number): Use[] {
   const own = ownName();
-  const isHere = machine === OWN || isOwnName(machine, own);
-  const isIts = ({ on }: Use) => {
-    const other = otherThan(own, on);
-    return other === undefined ? isHere : !isHere && bare(other) === bare(machine);
-  };
+  const host = bare(hostname());
+  const isHere = (name = OWN) => name === OWN || isOwnName(name, own) || bare(name) === host;
+  const isIts = isHere(machine) ? ({ on }: Use) => isHere(on) : ({ on }: Use) => on !== undefined && !isHere(on) && bare(on) === bare(machine);
   return readUses()
     .filter(isIts)
     .sort((a, b) => Date.parse(b.time) - Date.parse(a.time))

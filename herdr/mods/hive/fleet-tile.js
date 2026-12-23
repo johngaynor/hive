@@ -54,9 +54,9 @@ const BAR = 8;
 const PANE = 330;
 const PANE_GAP = 16;
 const LABEL = 66;
-/** The height of a run's row in the pane, as the design has it, and the width of how long it took, which has 44 there: 10m 05s needs more. */
+/** The height of a run's row in the pane, and the least width of how long it took, as the design has them. A time such as 10m 05s takes more. */
 const RUN = 21;
-const TOOK = 48;
+const TOOK = 44;
 /** The filters at the left of their row, and those at its right. */
 const LEFT = ["all", "running", "idle", "trouble"];
 const RIGHT = ["yours", "rented"];
@@ -70,7 +70,7 @@ let pickedMachine = null;
 function pickMachine(name, cx) {
   pickedMachine = name;
   const row = pickedRow();
-  if (row !== undefined) readRuns(row, cx); // It can have gone since the row was drawn.
+  if (row !== undefined) readRuns(row, cx); // It can have gone since the row was drawn. Then a look reads them once it is back.
   cx.notify();
 }
 
@@ -217,7 +217,7 @@ function ran(t, id, run) {
     .child(run.passed === undefined ? lamp.border_1().border_color(color) : lamp.bg(color))
     .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(text))
     .child(div().flex_none().text_color(color).child(word))
-    .child(atRight(TOOK).font_family(MONO).text_color(t.dim).child(ranFor(0, run.seconds * 1000)));
+    .child(h_flex().flex_none().min_w(TOOK).justify_end().font_family(MONO).text_color(t.dim).child(ranFor(0, run.seconds * 1000)));
 }
 
 /** A machine's row, as fleetOf gives it, marked when it is the picked one, and under it why it couldn't be given back, if it couldn't. All of one that is off is greyed, but for the price of a rented one, which it still costs. */

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -31,14 +31,14 @@ const used = (minutesAgo: number, more: object = {}) => ({ time: new Date(NOW - 
 const textOf = (lines: object[]) => lines.map((line) => `${JSON.stringify(line)}\n`).join("");
 const secondsOf = ({ runs }: { runs: { seconds: number }[] }) => runs.map(({ seconds }) => seconds);
 
-/** One run on this Mac, two under a name that it may have, two on mini-1 and one on a machine whose name starts with that. */
-const LINES = [used(1), used(2, { on: "john-ms-m5m" }), used(3, { on: "you@John-MS-M5M.local" }), used(4, { on: "mini-1" }), used(5, { on: "you@Mini-1.local" }), used(6, { on: "mini-10" })];
+/** One run on this Mac, two under a name that it may have, two on mini-1, one on a machine whose name starts with that, and one of a worker that was started on this Mac with hive worker, which has its hostname. */
+const LINES = [used(1), used(2, { on: "given-name" }), used(3, { on: "you@Given-Name.local" }), used(4, { on: "mini-1" }), used(5, { on: "you@Mini-1.local" }), used(6, { on: "mini-10" }), used(7, { on: hostname() })];
 /** Each row is the machine that is asked for, the name that the user gave this Mac, or null, and the runs that are printed. */
 const MACHINES: [machine: string, own: string | null, runs: number[]][] = [
-  ["this Mac", null, [1]],
-  ["john-ms-m5m", "john-ms-m5m", [1, 2, 3]],
-  ["this Mac", "john-ms-m5m", [1, 2, 3]],
-  ["mini-1", "john-ms-m5m", [4, 5]],
+  ["this Mac", null, [1, 7]],
+  ["given-name", "given-name", [1, 2, 3, 7]],
+  ["this Mac", "given-name", [1, 2, 3, 7]],
+  ["mini-1", "given-name", [4, 5]],
   ["me@MINI-1.local", null, [4, 5]],
   ["mini-2", null, []],
 ];

@@ -334,6 +334,8 @@ test("the pane of the Fleet tile lists the runs of the picked machine under Its 
     const run = ids.get(`fleet-picked-run-${i}`);
     const [lamp, what] = run.kids;
     assert.deepEqual([words(run), "fill" in lamp ? lamp.fill : lamp.edge, run.tip, what.cut, run.fixed, run.high], [says, light, tip, true, true, 21]);
+    const took = run.kids.at(-1);
+    assert.deepEqual([took.leastWide, "wide" in took], [44, false], "the design's width, or more for a time that needs it");
   });
   const list = ids.get("fleet-picked-runs");
   assert.deepEqual([list.scrollsY, list.grows, list.leastHigh, list.kids.length], [true, true, 0, RUNS.length], "it is as high as the room that is left");
@@ -398,12 +400,38 @@ test("the runs of a machine are read once as it is picked, and twice once it sta
   assert.equal(await reads(3), 0, "it is gone");
 });
 
-test("what a read says of a machine that was picked before is dropped, and so is what an older read of the picked one says after a newer one", async (t) => {
+/** Each row is why a machine isn't listed as its row is clicked, just before the tile is drawn without it, and what tests.ts then says, given what it says without the machine. */
+const GONE: [what: string, said: (without: object) => object][] = [
+  ["the dispatcher no longer has it", (without) => without],
+  ["the dispatcher can't say", () => ends({ name: null, problem: "The dispatcher gave no answer." })],
+];
+for (const [i, [what, said]] of GONE.entries()) {
+  test(`the runs of a machine that is picked just as ${what} are read once it is listed again`, async (t) => {
+    const [first, late] = [row(`before-${i}`, "idle"), row(`late-${i}`, "idle")];
+    const it = await picking(t, [first, late]);
+    it.click(1);
+    await it.end(ends({ runs: [] }));
+    const old = it.draw().ids.get("fleet-yours-2");
+    await it.readAgain(said(says([row("this Mac", "idle"), first])));
+    old.click({}, context());
+    it.tick();
+    assert.deepEqual(it.asked(), [first.name], "there is nothing to read of it yet");
+    await it.stand(first, late);
+    assert.deepEqual(it.list(), ["Looking…:muted"]);
+    it.tick();
+    await it.end(ends({ runs: [] }));
+    assert.deepEqual(it.list(), ["No runs yet.:muted"]);
+    it.tick();
+    assert.deepEqual(it.asked(), [first.name, late.name], "once");
+  });
+}
+
+test("what a read says of a machine that was picked before is dropped, and so is what an older read of the picked one says after a newer one, and neither that nor a read that says nothing new has the window drawn again", async (t) => {
   const it = await picking(t, [row("runs-4", "idle"), row("runs-5", "idle")]);
   const says = (repo: string) => ends({ runs: [{ repo, passed: true, seconds: 1 }] });
   it.click(1);
   await it.end(says("first"));
-  it.click(1);
+  const before = it.click(1);
   const click = it.click(2);
   assert.deepEqual(it.list(), ["Looking…:muted"], "not those of the machine before");
   await it.end(says("late"), 1);
@@ -411,12 +439,14 @@ test("what a read says of a machine that was picked before is dropped, and so is
   await it.end(says("second"));
   assert.equal(click.later.notified, 1);
   assert.equal(it.list()[0], "second:foreground");
-  it.click(1);
-  it.click(2);
+  const older = [it.click(1), it.click(2)];
   it.click(2);
   await it.end(says("newest"), 5);
   for (const old of [3, 4]) await it.end(says("late"), old);
   assert.equal(it.list()[0], "newest:foreground");
+  const same = it.click(2);
+  await it.end(says("newest"));
+  assert.deepEqual([before, ...older, same].map(({ later }) => later.notified), [0, 0, 0, 0]);
 });
 
 test("a Fleet tile that is made anew while the runs of the picked machine are read shows them once that has ended", async (t) => {
@@ -434,6 +464,7 @@ test("a Fleet tile that is made anew while the runs of the picked machine are re
 /** Each row is how machine-runs.ts ended, and why the runs couldn't be read. */
 const UNREAD: [what: string, ended: () => object, why: string][] = [
   ["can't read the file", () => ends({ problem: "EACCES: permission denied" }), "EACCES: permission denied"],
+  ["gives a reason of two lines", () => ends({ problem: "It broke.\nNo one knows why." }), "It broke.\nNo one knows why."],
   ["fails", () => ({ code: 1, stdout: "", stderr: "file:///x\nError: it broke\n" }), "it broke"],
   ["can't be started", () => Promise.reject(new Error("No such program: node")), "No such program: node"],
 ];
@@ -445,7 +476,7 @@ for (const [what, ended, why] of UNREAD) {
     it.click(1);
     await it.end(ended());
     const said = `Couldn't read its runs: ${why}`;
-    assert.deepEqual(it.list(), [`${said}:ansi1`]);
+    assert.deepEqual(it.list(), [`${said.replace("\n", " ")}:ansi1`]);
     const { tip, cut } = it.draw().ids.get("fleet-picked-problem");
     assert.deepEqual([tip, cut], [said, true]);
     it.click(1);

@@ -27,9 +27,10 @@ export function readRuns(row, cx) {
   read(cx);
 }
 
-/** Reads the runs of the picked machine again when it is time to, given its row, or undefined while it isn't there. The tile calls it at each of its looks. */
+/** Reads the runs of the picked machine again when it is time to, given its row, or undefined while it isn't there. One that wasn't there as it was picked has its first read here. The tile calls it at each of its looks. */
 export function lookAtRuns(row, cx) {
-  if (row === undefined || row.name !== kept.of) return;
+  if (row === undefined) return;
+  if (row.name !== kept.of) return readRuns(row, cx);
   const changed = standOf(row) !== kept.stood;
   if (!changed && !kept.again) return;
   kept = { ...kept, stood: standOf(row), again: changed };
