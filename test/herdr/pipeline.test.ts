@@ -138,21 +138,22 @@ for (const [what, cards, used, kept, sure, shows] of SHOWN) {
   test(`the factory that shows is ${what}`, () => assert.equal(factoryToShow(cards, used, kept, sure), shows));
 }
 
-test("a space uses its factory and those of its repos, and these aren't all when one can't be told, nor for a space that isn't there or isn't known, nor before the spaces are read", () => {
-  const acme = { name: "acme", uses: { folder: FOLDER }, repos: [{ name: "docs", uses: { folder: OTHER } }] };
-  const spaces: { name: string; uses?: { folder: string }; repos?: { name: string; uses?: { folder: string }; problem?: string }[]; problem?: string }[] = [
-    acme,
-    { name: "alone", uses: { folder: FOLDER }, problem: "Its factory can't be used" },
-    { ...acme, name: "partly", repos: [...acme.repos, { name: "gone", problem: "It isn't there" }] },
-    { name: "broken", problem: "Its hive.yaml can't be read" },
-  ];
-  assert.deepEqual(["acme", "alone", "partly", "broken", "gone", null].map((name) => usedIn(spaces, name)), [
-    { folders: [FOLDER, OTHER], all: true },
-    { folders: [FOLDER], all: true },
-    { folders: [FOLDER, OTHER], all: false },
-    { folders: [], all: false },
-    { folders: [], all: false },
-    { folders: [], all: false },
-  ]);
-  assert.deepEqual(usedIn(null, "acme"), { folders: [], all: false });
+type Named = { uses?: { folder: string }; problem?: string; unsure?: true };
+const DOCS = { name: "docs", uses: { folder: OTHER } };
+/** Each row is the space acme as factories.ts lists it, the folders of the factories that it uses, and whether these are surely all. */
+const USED: [what: string, space: Named & { repos?: (Named & { name: string })[] }, folders: string[], all: boolean][] = [
+  ["with a factory and one for a repo uses both", { uses: { folder: FOLDER }, repos: [DOCS] }, [FOLDER, OTHER], true],
+  ["whose factory can't be used still uses it", { uses: { folder: FOLDER }, problem: "It can't be used" }, [FOLDER], true],
+  ["with a factory only for a repo surely uses no other", { problem: "It names no factory", repos: [DOCS] }, [OTHER], true],
+  ["that names a factory for no repo of its own surely uses no other", { uses: { folder: FOLDER }, repos: [DOCS, { name: "dosc", problem: "It has no such repo" }] }, [FOLDER, OTHER], true],
+  ["with a repo that git can't open may use another", { uses: { folder: FOLDER }, repos: [DOCS, { name: "web", problem: "hive can't open it", unsure: true }] }, [FOLDER, OTHER], false],
+  ["whose hive.yaml can't be used may use any", { problem: "It isn't YAML", unsure: true }, [], false],
+];
+for (const [what, space, folders, all] of USED) {
+  test(`a space ${what}`, () => assert.deepEqual(usedIn([{ name: "acme", ...space }], "acme"), { folders, all }));
+}
+
+test("a space that isn't listed or isn't known, and any before the spaces are read, may use any factory", () => {
+  const spaces = [{ name: "acme", uses: { folder: FOLDER } }];
+  for (const [listed, name] of [[spaces, "gone"], [spaces, null], [null, "acme"]] as const) assert.deepEqual(usedIn(listed && [...listed], name), { folders: [], all: false });
 });

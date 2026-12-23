@@ -10,7 +10,8 @@ const PILE = 3;
 /**
  * @typedef {{ id: string | null, name: string, status: string, since: number, steps: string[], at: number, factory: string | null }} Card
  * @typedef {{ steps: { name: string }[], starts: { step: string, label?: string }[], edges: { from: string, to: string, label?: string }[] }} Graph
- * @typedef {{ name: string, uses?: { folder: string }, repos?: { name: string, uses?: { folder: string } }[] }} Space
+ * @typedef {{ uses?: { folder: string }, unsure?: true }} Named
+ * @typedef {Named & { name: string, repos?: (Named & { name: string })[] }} Space
  */
 
 /** @param {{ status: string }} card */
@@ -24,14 +25,15 @@ export const needsYou = ({ status }) => NEEDS.includes(status);
 /**
  * The folders of the factories that the space called `name` uses, for all of its repos and for one, from the
  * `spaces` that factories.ts lists, or null before it has. `all` is false when there may be others: while the spaces
- * or which one it is aren't known, and when hive can't tell the factory of the space or of a repo.
+ * or which one it is aren't known, and when hive can't tell the factory of the space or of a repo, which is `unsure`
+ * then. One with neither that nor `uses` surely has none that cards go through, as a space that names one only for its repos.
  * @param {Space[] | null} spaces
  * @param {string | null} name
  */
 export function usedIn(spaces, name) {
   const space = spaces?.find((one) => one.name === name);
   const named = space === undefined ? [] : [space, ...(space.repos ?? [])];
-  return { folders: named.flatMap(({ uses }) => (uses === undefined ? [] : [uses.folder])), all: space !== undefined && named.every(({ uses }) => uses !== undefined) };
+  return { folders: named.flatMap(({ uses }) => (uses === undefined ? [] : [uses.folder])), all: space !== undefined && !named.some(({ unsure }) => unsure) };
 }
 
 /**
