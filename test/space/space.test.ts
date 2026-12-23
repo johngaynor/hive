@@ -9,7 +9,7 @@ import type { TestContext } from "node:test";
 import { expanded } from "../../src/factory/expand.ts";
 import { graphOf, readFactory } from "../../src/factory/factory.ts";
 import { readImports } from "../../src/factory/imports.ts";
-import { allReposOfSpace, factoryOf, hasSeveralRepos, otherReposOf, pickRepo, repoInSpace, repoOfIssue, repoOfSpace, reposOfSpaces, spaceGuidance, spaceOf, whyNotHere } from "../../src/space/space.ts";
+import { allReposOfSpace, factoryOf, hasSeveralRepos, otherReposOf, pickRepo, repoInSpace, repoOfIssue, repoOfSpace, reposOfSpaces, reposToWatch, spaceGuidance, spaceOf, whoseFactory, whyNotHere } from "../../src/space/space.ts";
 import { startCard } from "../../src/card/start.ts";
 import { HiveError } from "../../src/error.ts";
 import { git } from "../../src/git/git.ts";
@@ -47,8 +47,8 @@ const acme = (file: string, factories: string[]) => (t: TestContext, checkout: s
 const UNUSABLE: [what: string, make: (t: TestContext, checkout: string) => void, says: (checkout: string) => string[], givenToo?: true][] = [
   ["there are no spaces", () => {}, noSpace, true],
   ["the only space is another repo's", (t) => void clonedRepo(t), noSpace, true],
-  ["only a half-made space links to the repo", (t, checkout) => void inSpace(t, checkout, { name: ".acme.new-123" }), noSpace, true],
-  ["only a half-removed space links to the repo", (t, checkout) => void inSpace(t, checkout, { name: ".acme.removing-123" }), noSpace, true],
+  ["the only space is one that a killed hive space new left half-made", (t, checkout) => void inSpace(t, checkout, { name: ".acme.new-123" }), noSpace, true],
+  ["the only space is one that a killed hive space remove left half-removed", (t, checkout) => void inSpace(t, checkout, { name: ".acme.removing-123" }), noSpace, true],
   [
     "the repo is in two spaces",
     (t, checkout) => ["acme", "other"].forEach((name) => inSpace(t, checkout, { name })),
@@ -386,6 +386,30 @@ for (const [what, make, says, run, watches] of NO_ONE_REPO) {
     assert.equal(git(checkout, "branch", "--format=%(refname:short)"), "main");
     assert.ok(!existsSync(`${checkout}-worktrees`));
     assert.deepEqual(claude.calls(), []);
+  });
+}
+
+/** Each row is a folder that a killed hive left among the spaces, and how many repos it links to, since hive says something else from the folder of a space with one, with several and with none. */
+const LEFT: [name: string, count: 0 | 1 | 2][] = [
+  [".acme.new-123", 1],
+  [".acme.new-123", 2],
+  [".acme.removing-123", 0],
+];
+
+for (const [name, count] of LEFT) {
+  test(`the folder ${name} among the spaces, with ${count} repos, is no space's: hive says there that it is in no checkout, and its factory isn't called a space's`, async (t) => {
+    const { checkout } = clonedRepo(t, { space: false });
+    const left = inSpace(t, checkout, { name, factories: ["small"] });
+    if (count === 0) rmSync(path.join(left, "repos"), { recursive: true });
+    if (count === 2) linkSecondRepo(t, left, checkout);
+    for (const args of [["run", "A card"], ["watching"], ["log"]]) {
+      const { status, stdout, stderr } = hive(left, ...args);
+      assert.deepEqual([status, stdout, stderr], [1, "", "Run this from a checkout of the card's repo. This folder isn't in one.\n"], args.join(" "));
+    }
+    assert.equal(reposToWatch(left), null);
+    assert.equal(allReposOfSpace(left), null);
+    const factory = path.join(left, "factories/small");
+    assert.equal(whoseFactory(factory), `the factory in ${factory}`);
   });
 }
 
@@ -811,12 +835,12 @@ test("a space's other keys, a second link to the repo, and what else is among th
   symlinkSync(checkout, path.join(space, "repos/again"));
   symlinkSync(path.join(checkout, "gone"), path.join(space, "repos/gone"));
   symlinkSync(path.join(checkout, "gone"), path.join(inSpace(t, clonedRepo(t).checkout, { name: "another", file: null }), "repos/gone"));
-  const [empty, ...strays] = ["empty", ".DS_Store", "notes.txt"].map((name) => path.join(SPACES, name)) as [string, ...string[]];
+  for (const left of [".acme.new-123", ".acme.removing-123"]) inSpace(t, checkout, { name: left, file: "factory: docs\n" });
+  symlinkSync("loop", path.join(inSpace(t, clonedRepo(t).checkout, { name: ".another.new-123" }), "repos/loop")); // It leads to itself, so hive would say that it can't read the spaces if it followed it.
+  const [empty, ...strays] = ["empty", ".DS_Store", "notes.txt"].map((name) => path.join(SPACES, name)) as [string, string, string]; // The search for a repo's space tries to read only the last as a folder.
   t.after(() => [empty, ...strays].forEach((one) => rmSync(one, { recursive: true, force: true })));
   mkdirSync(empty);
   for (const stray of strays) writeFileSync(stray, "");
-  for (const name of [".acme.new-123", ".acme.removing-123"]) inSpace(t, checkout, { name, file: "factory: docs\n" }); // As a hive that was killed partway leaves them.
-  symlinkSync("loop", path.join(inSpace(t, clonedRepo(t).checkout, { name: ".another.new-123" }), "repos/loop")); // It leads to itself, so hive would say that it can't read the spaces if it followed it.
   assert.equal(spaceOf(checkout), space);
   assert.equal(factoryOf(checkout), DEFAULT);
 });
