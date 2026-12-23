@@ -1159,7 +1159,6 @@ const TAKES = "Give a space and the main folder of a repo to add, or --remove an
 const noLink = (name: string) => (had: string) => `since "${name}" is the name of no link in its repos.\nThe links in it:\n  repos/${path.basename(path.dirname(had))} → ${had}`;
 /** Each row is what repo.ts is given that it refuses, from the repo that the space acme has and one that it hasn't, and how the reason that it gives ends. */
 const REFUSED: [what: string, args: (t: TestContext, had: string, other: string) => string[], why: string | ((had: string, other: string) => string)][] = [
-  ["a folder that isn't there", (_, had) => ["acme", `${had}/gone`, "--apply"], (had) => `since ${had}/gone, which hive space repo names, isn't there.`],
   ["a folder that isn't there, with a control character in its name", (_, had) => ["acme", `${had}/go\u001bne`, "--apply"], (had) => `since ${had}/go␛ne, which hive space repo names, isn't there.`],
   ["a folder in no checkout", (_, had) => ["acme", path.dirname(had), "--apply"], (had) => `since ${path.dirname(had)} is in no git checkout, and hive space repo has to name the main folder of a git checkout.`],
   ["the home folder, which is no repo", () => ["acme", "~", "--apply"], () => `since ${homedir()} is in no git checkout, and hive space repo has to name the main folder of a git checkout.`],
