@@ -6,7 +6,7 @@ import { readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
-import { shownAccount, signIn, whoPays } from "./billing.ts";
+import { inAccount, shownAccount, signIn, whoPays } from "./billing.ts";
 import type { Payer } from "./billing.ts";
 import type { Settings } from "../repo/commands.ts";
 import { HiveError, saidBy } from "../error.ts";
@@ -343,7 +343,7 @@ function short(text: string): string {
   return line.length <= 100 ? line : `${line.slice(0, 99)}…`;
 }
 
-/** `own`, which gitEnv gives, with this hive as its `hive`. Of Anthropic's it has only `key`, or none when that is null, so that a key which the shell happens to set doesn't pay. With a `folder`, Claude Code goes by the sign-in there. Claude Code's retry watchdog is always on. Claude Code hands this on to each command, also outside the sandbox, but with a `key` it keeps that, other credentials and CLAUDE_CONFIG_DIR from them. */
+/** `own`, which gitEnv gives, with this hive as its `hive`. Of Anthropic's it has only `key`, or none when that is null, so that a key which the shell happens to set doesn't pay. With a `folder`, Claude Code goes by the sign-in there, and the user's own CLAUDE_CONFIG_DIR, if any, is handed on beside it, so that a `hive test` of the agent hides what is there. With none, it goes by the user's own, and never by an account's folder that a chat handed down to this hive, since the choice may have changed since the chat started. Claude Code's retry watchdog is always on. Claude Code hands this on to each command, also outside the sandbox, but with a `key` it keeps that, other credentials and CLAUDE_CONFIG_DIR from them. */
 function sessionEnv({ key, folder }: Payer, own: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const bin = path.join(import.meta.dirname, "../../bin");
   const env: NodeJS.ProcessEnv = {
@@ -361,12 +361,9 @@ function sessionEnv({ key, folder }: Payer, own: NodeJS.ProcessEnv): NodeJS.Proc
     // Claude Code then keeps the key from what it runs, so that a misled agent can't put it in a commit or a pull request.
     env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB = "1";
   }
-  if (folder !== null) {
-    env.CLAUDE_CONFIG_DIR = folder;
-    // Claude Code would put either before the folder's sign-in, and so run on another account.
-    for (const name of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"]) delete env[name];
-  }
-  return env;
+  // Claude Code would put either before the folder's sign-in, and so run on another account.
+  if (folder !== null) for (const name of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"]) delete env[name];
+  return inAccount(env, folder);
 }
 
 /**
@@ -433,13 +430,13 @@ export const TESTS = "hive test";
  * keys. Not all of `~/.hive`, since an account's folder there is where Claude
  * Code reads back its own output and memory. `node test/real-claude.ts` shows
  * that they hold. Where hive's environment has moved gh's folder or Claude
- * Code's, by `GH_CONFIG_DIR`, `XDG_CONFIG_HOME` or the user's own
- * `CLAUDE_CONFIG_DIR`, they keep it from those there too. An absolute path
- * starts with `//` in a rule.
+ * Code's, by `GH_CONFIG_DIR`, `XDG_CONFIG_HOME` or `CLAUDE_CONFIG_DIR`, also
+ * the user's own that a chat on an account hands on, they keep it from those
+ * there too. An absolute path starts with `//` in a rule.
  */
 function secrets(): string[] {
   const { gh, claude } = movedIn(process.env);
-  return [...SECRETS, ...(gh === undefined ? [] : [`Read(/${gh}/**)`]), ...(claude === undefined ? [] : [`Read(/${path.join(claude, ".credentials.json*")})`])];
+  return [...SECRETS, ...(gh === undefined ? [] : [`Read(/${gh}/**)`]), ...claude.map((folder) => `Read(/${path.join(folder, ".credentials.json*")})`)];
 }
 
 /** Those of secrets at their default places. */

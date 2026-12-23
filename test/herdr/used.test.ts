@@ -538,14 +538,16 @@ for (const [what, herdr, id, tip, said, folder, first] of CHANGES) {
     button.click({}, press);
     press.open = false;
     see().get(id).click({}, context());
-    assert.deepEqual(world.asked, [read, ["node", ["/home/herdr/mods/hive/cards.ts", folder], { timeout: 10_000 }]], "a second click while it starts reads nothing more");
+    assert.deepEqual(world.asked, [read, ["node", ["/home/herdr/mods/hive/cards.ts", folder], { timeout: 10_000 }], ["node", ["/home/herdr/mods/hive/chat-account.ts"], { timeout: 10_000 }]], "a second click while it starts reads nothing more");
     world.reads.shift()({ code: 0, stdout: JSON.stringify({ repo: null, label: null, cards: [], watch: null, start: null, space: folder, noRepo: null }), stderr: "" });
+    world.reads.shift()({ code: 0, stdout: '"/home/.hive/accounts/second"\n', stderr: "" });
     await Promise.all(press.spawned);
 
     assert.equal(world.hcs.length, 1);
     const [args] = world.hcs[0];
     assert.deepEqual(args.slice(0, 8), ["run", "--bg", "--json", "--no-parent", "--cwd", folder, "--label", `hive.chat=${HERDR_FOLDER}`]);
-    assert.equal(args.at(-1), first, "Fix in chat's first message is the reason, just as the group shows it, New space…'s says that a space is wanted, and Change… gives none");
+    assert.equal(args.at(-2), first, "Fix in chat's first message is the reason, just as the group shows it, New space…'s says that a space is wanted, and Change… gives none");
+    assert.equal(args.at(-1), "/home/.hive/accounts/second", "it runs on the chosen account");
     assert.deepEqual(world.kept["hive-chats"], { [HERDR_FOLDER]: "t1" });
     assert.deepEqual(world.written, [], "the tab writes nothing");
     assert.ok(!drawn(view.draw(THEME, false, 800, 600, context())).texts.some(({ text }) => text.startsWith("Couldn't start a chat")));
@@ -566,11 +568,12 @@ test("a chat that Change… can't start says why in red below the groups, and th
   see().ids.get("factories-other-change").click({}, press);
   press.open = false;
   world.reads.shift()({ code: 1, stdout: "", stderr: "" });
+  world.reads.shift()({ code: 0, stdout: "null\n", stderr: "" });
   await Promise.all(press.spawned);
 
   const { texts } = see();
   assert.deepEqual(texts.at(-1), { text: "Couldn't start a chat: no room", color: "ansi1" }, "it is in red below the groups and the chart");
   assert.equal(world.kept["hive-chats"], undefined);
   see().ids.get("factories-other-change").click({}, context());
-  assert.equal(world.asked.length, 3, "the next click tries again");
+  assert.equal(world.asked.length, 5, "the next click tries again, with the two reads of a chat that starts");
 });
