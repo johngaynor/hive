@@ -1799,6 +1799,19 @@ const GUARDED: [command: string, says: string][] = [
   ["timeout 5 grep \"/api $x\" README.md", "refused"],
   [`nice $GIT push origin main "don't"`, "refused"],
   [`nice "$GIT" push origin main "don't"`, "refused"],
+  // A substitution inside a `${…}`, which the shell runs also where single quotes stand within double ones.
+  ...["git push origin main", "gh pr merge 1", "git log --output=x", "git diff --no-index ../outside.txt /dev/null"].flatMap((command) =>
+    [`"\${X:-$(${command})}"`, `\${X:-$(${command})}`, `"\${X:-\`${command}\`}"`, `"\${X:-\${Y:-$(${command})}}"`, `"\${X:-'$(${command})'}"`].map((word): [string, string] => [`echo ${word}`, "refused"]),
+  ),
+  ["echo \"${X:-$(date) $(git push origin main)}\"", "refused"],
+  ["echo ${X:-\"'$(git push origin main)'\"}", "refused"],
+  ["echo ${X:-$'\\''$(git push origin main)$'\\''}", "refused"],
+  ["echo \"${X:-a b}\"", "nothing"],
+  ["echo \"${X:-$(date)}\"", "nothing"],
+  ["echo '${X:-$(git push origin main)}'", "nothing"],
+  ["echo \"${X:-\\$(git push origin main)}\"", "nothing"],
+  ["echo ${X:-'$(git push origin main)'}", "nothing"],
+  ["echo \"${X:-$((1 + 2))}\"", "nothing"],
   // Everyday commands with a variable, and those that only name git.
   ["git log --since=\"$day\" -n\"$count\"", "nothing"],
   ["git log --since=$day HEAD~$count", "nothing"],

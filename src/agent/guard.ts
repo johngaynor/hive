@@ -304,6 +304,58 @@ function isSum(inside: string): boolean {
   return closing(inside, 1, "(", ")") === inside.length - 1;
 }
 
+/** Where the `$(…)` or the backticks that start at `at` end, and the command that they run, or none for a sum. */
+function substitutionAt(text: string, at: number): { to: number; inner: string[] } {
+  if (text[at] === "`") {
+    let end = at + 1;
+    while (end < text.length && text[end] !== "`") end += text[end] === "\\" ? 2 : 1;
+    if (end >= text.length) throw new Unreadable();
+    return { to: end + 1, inner: [text.slice(at + 1, end)] };
+  }
+  const end = closing(text, at + 2, "(", ")");
+  const inside = text.slice(at + 2, end);
+  if (isSum(inside)) return { to: end + 1, inner: [] };
+  return { to: end + 1, inner: [inside.startsWith("(") && inside.endsWith(")") ? inside.slice(1, -1) : inside] };
+}
+
+/** Where the `'` is that closes the `$'` at `at`, or -1. */
+function closingAnsi(text: string, at: number): number {
+  let end = at + 2;
+  while (end < text.length && text[end] !== "'") end += text[end] === "\\" ? 2 : 1;
+  return end < text.length ? end : -1;
+}
+
+/**
+ * The commands that the substitutions run in what is between the braces of a
+ * `${…}`, also in a `${…}` within it. `inQuotes` is whether the `${…}` is in
+ * double quotes, where a `'` is plain text and hides none. An inner `"` ends no
+ * such quotes, as bash has it.
+ */
+function substitutionsIn(text: string, inQuotes: boolean): string[] {
+  const found: string[] = [];
+  const levels = [{ within: inQuotes, open: false }]; // Each `${…}` open here, with whether double quotes are around it, and whether some are open in it.
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]!;
+    const level = levels.at(-1)!;
+    const quoted = level.within || level.open;
+    if (char === "\\") i++;
+    else if (char === '"') level.open = !level.open;
+    else if (char === "`" || text.startsWith("$(", i)) {
+      const { to, inner } = substitutionAt(text, i);
+      found.push(...inner);
+      i = to - 1;
+    } else if (text.startsWith("${", i)) {
+      levels.push({ within: quoted, open: false });
+      i++;
+    } else if (char === "}" && !level.open && levels.length > 1) levels.pop();
+    else if (!quoted && (char === "'" || text.startsWith("$'", i))) {
+      const end = char === "'" ? text.indexOf("'", i + 1) : closingAnsi(text, i);
+      if (end > 0) i = end; // One with no end hides nothing.
+    }
+  }
+  return found;
+}
+
 /** A `$…` that the shell can make several words of inside double quotes too: `$@`, `$X[@]` of zsh, `$=X`, `$^X` and `$~X` of zsh, and a `${…}` with an `@`, with one of zsh's flags or with `!`, which names another variable, maybe a list. */
 const LISTS = /^(?:@|\w+\[\s*[@(]|[=^~]+[\w@*{]|\{[=^~(!])/;
 
@@ -362,11 +414,11 @@ function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; 
     return at;
   };
   /** Adds the text from `i` to `to` to the word as it is, as something that the shell changes. */
-  const expansion = (w: Word, to: number, inner?: string) => {
+  const expansion = (w: Word, to: number, inner: string[] = []) => {
     w.text += command.slice(i, to);
     w.raw += command.slice(i, to);
     w.expands = true;
-    if (inner !== undefined) w.inner.push(inner);
+    w.inner.push(...inner);
     i = to;
   };
   /** Reads a `$…` at `i` into the word, inside double quotes or outside any. */
@@ -377,21 +429,18 @@ function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; 
     const lists = LISTS.test(after);
     if (lists || (!inQuotes && next !== undefined && /[\w@*#?$!({-]/.test(next))) w.splits = true;
     if (next === "(") {
-      const at = closing(command, i + 2, "(", ")");
-      const inside = command.slice(i + 2, at);
-      if (isSum(inside)) return expansion(w, at + 1);
-      return expansion(w, at + 1, inside.startsWith("(") && inside.endsWith(")") ? inside.slice(1, -1) : inside);
+      const { to, inner } = substitutionAt(command, i);
+      return expansion(w, to, inner);
     }
     if (next === "{") {
       const at = closing(command, i + 2, "{", "}");
       if (BROKEN.test(command.slice(i + 2, at))) throw new BrokenLine(); // `closing` could have taken a `{` after it for one that opens.
       if (/@|\$[=^~]|\$\{[=^~(!]/.test(command.slice(i + 1, at).replaceAll("\\\n", ""))) w.splits = true;
-      return expansion(w, at + 1);
+      return expansion(w, at + 1, substitutionsIn(command.slice(i + 2, at), inQuotes));
     }
     if (next === "'" && !inQuotes) {
-      let at = i + 2;
-      while (at < command.length && command[at] !== "'") at += command[at] === "\\" ? 2 : 1;
-      if (at >= command.length) throw new Unreadable();
+      const at = closingAnsi(command, i);
+      if (at < 0) throw new Unreadable();
       return expansion(w, at + 1);
     }
     // Bash drops the `$` of `$"…"`, so the word isn't what its text says.
@@ -402,10 +451,8 @@ function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; 
   };
   /** Reads a backtick substitution at `i` into the word. */
   const backtick = (w: Word) => {
-    let at = i + 1;
-    while (at < command.length && command[at] !== "`") at += command[at] === "\\" ? 2 : 1;
-    if (at >= command.length) throw new Unreadable();
-    expansion(w, at + 1, command.slice(i + 1, at));
+    const { to, inner } = substitutionAt(command, i);
+    expansion(w, to, inner);
   };
   while (i < command.length) {
     const char = command[i]!;
@@ -449,7 +496,7 @@ function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; 
       i += text.length;
     } else if (substitution > 0) {
       const at = closing(command, substitution, "(", ")");
-      expansion(current(), at + 1, command.slice(substitution, at));
+      expansion(current(), at + 1, [command.slice(substitution, at)]);
     } else if (range !== null) {
       const w = current();
       expansion(w, i + range[0].length);
@@ -1477,8 +1524,9 @@ function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
 /**
  * What the guard says of a Bash command, in the session at `place`, run from
  * `cwd`. First, wherever git sits in the command, after `&&`, `;` or `|`, or in
- * `sh -c`, `env` or a substitution, it refuses a git that could read a file
- * outside the card's folder: by `--pathspec-from-file`, `-F`/`--file`,
+ * `sh -c`, `env` or a substitution, also a `$(…)` or backticks inside a `${…}`,
+ * it refuses a git that could read a file outside the card's folder: by
+ * `--pathspec-from-file`, `-F`/`--file`,
  * `-t`/`--template` or `--no-index`, in any spelling but with `-` for stdin; by
  * a `git diff`, `git blame --contents` or `git grep -f` of a path outside the
  * folder, or of any path after a `cd`; by the `-O` of `git log`, `git show` or
