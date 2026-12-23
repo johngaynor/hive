@@ -102,7 +102,7 @@ test("the issue that hive makes of the pr step's card for a failed check has its
 /** Puts a gate on the pr step of the factory in `folder`. */
 const gatePr = (folder: string) => swap(folder, "factory.yaml", "for the reviewer to check.\n", "for the reviewer to check.\n      gates: { ok: { prompt: Approve it., outputs: An approval. } }\n");
 
-/** Each row is what the steps answer once the watch has sent a card back to pr, and what the Watch tab is told of how they ended. */
+/** Each row is what the steps answer once the watch has sent a card back to pr, and what the Services tile is told of how they ended. */
 const ENDED: [what: string, claude: string[], did: string[], change?: (folder: string) => void][] = [
   ["go on until the last is done", REVIEWED, ["pr is done, on to review", "review is done, on to pr", "pr is done"]],
   ["ask", [answered("main", { status: "needs-human", handoff: "Which side?\nMore." })], ["pr asks you"]],
@@ -112,7 +112,7 @@ const ENDED: [what: string, claude: string[], did: string[], change?: (folder: s
 ];
 
 for (const [what, claude, did, change = () => {}] of ENDED) {
-  test(`the Watch tab is told how the steps that the watch runs end when they ${what}`, async (t) => {
+  test(`the Services tile is told how the steps that the watch runs end when they ${what}`, async (t) => {
     const { checkout, folder, gh, watch } = watched(t, [{ ...opened, answers: ["approve"] }], claude); // Or it would wait at the gate.
     linearWith(t, [FIRST]);
     const factory = copyOfFactory(t);

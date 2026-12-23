@@ -373,7 +373,7 @@ function leaveIssue(watch: Watch, { name, link }: IssueName, { after, once }: Ca
   tell(watch, name, `Not started ${after}, since ${reason}`, `hive didn't start ${name} ${after}, since ${reason}: ${link}`, once);
 }
 
-/** Says what became of the issue called `name`: `line` in the terminal, and `did` in Herdr's Watch tab. With `once`, it says nothing when that is what it said last of `name`. */
+/** Says what became of the issue called `name`: `line` in the terminal, and `did` in the Services tile of hive-v3 in Herdr. With `once`, it says nothing when that is what it said last of `name`. */
 function tell(watch: Watch, name: string, did: string, line: string, once?: true): void {
   if (once) {
     if (watch.todoSaid.get(name) === line) return;

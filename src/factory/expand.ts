@@ -34,7 +34,7 @@ import { mapping, parseYaml } from "./schema.ts";
 const EXPANDED = "expanded";
 
 /** What the records go by. It has to change with what hive makes of the same files, or refuses in them, so that no record of an older hive is taken for this one's. */
-const RECORDS = "17";
+const RECORDS = "20";
 
 /** The parameter of a shared worker that the own text of a worker that extends it fills. */
 const OWN_TEXT = "additional_instructions";

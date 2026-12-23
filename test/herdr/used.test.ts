@@ -13,16 +13,16 @@ const stack = (active: string) => ({ id: "right-body", active, children: [] });
 
 const asksFor = (view: string) => ["layout.select", { stack: "right-body", child: view }];
 
-test("the row has the tabs Dashboard with its count, Space, Services and Rented, and none for All spaces, then the icons of the routines, with no count while routines run and have ended, the machines with their count, the factories, the terminals, the pixel hive and the settings, and each part of the layout but All spaces has one that asks for it", async () => {
+test("the row has the tabs Dashboard with its count, Space and Rented, and none for All spaces, then the icons of the routines, with no count while routines run and have ended, the machines with their count, the factories, the terminals, the pixel hive and the settings, and each part of the layout but All spaces has one that asks for it", async () => {
   fakeHerdr();
   const routines = { running: [{ name: "flaky-tests", pid: 7, since: 1, ended: 4, waiting: 2 }], ended: [{ id: "flaky-tests-1", name: "flaky-tests", how: "stopped", runs: 4 }] };
   newWorld({ layout: stack("dashboard"), kept: { "hive-seen": { cards: [{ asks: { key: "q1" } }, { asks: { key: "q2" } }], routines }, "hive-all-machines": { count: 3, level: "critical" } } });
   const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
   const draw = () => drawn(new ViewsHead().draw(THEME));
   const { texts, ids } = draw();
-  assert.deepEqual(texts.map(({ text }) => text), ["Dashboard", "2", "Space", "Services", "Rented", "Vibe", "V3", "3"]);
+  assert.deepEqual(texts.map(({ text }) => text), ["Dashboard", "2", "Space", "Rented", "Vibe", "V3", "3"]);
   const icons = ["view-routines", "view-machines", "view-factories", "view-work", "view-pixel", "view-settings"];
-  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["view-tabs", "view-dashboard", "view-space", "view-services-tab", "view-rented", "view-layout-vibe", "view-layout-v3", ...icons]);
+  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["view-tabs", "view-dashboard", "view-space", "view-rented", "view-layout-vibe", "view-layout-v3", ...icons]);
   assert.deepEqual(icons.map((id) => ids.get(id).tip), ["Routines", "Machines", "Factories", "Terminals", "Hive", "Settings"]);
   for (const [id, file] of [["view-routines", "cycle"], ["view-machines", "machine"], ["view-factories", "factory"]]) {
     const [picture] = ids.get(id!).kids;
@@ -41,8 +41,8 @@ test("the row has the tabs Dashboard with its count, Space, Services and Rented,
   const { active, children } = find(layout, "right-body");
   const parts = children.map(({ id }: { id: string }) => id);
   assert.equal(active, "dashboard", "Herdr opens on it");
-  assert.deepEqual(parts, ["work", "dashboard", "space", "all-spaces", "routines", "services-tab", "pixel", "machines", "rented", "factories"]);
-  for (const part of ["space", "all-spaces", "routines", "services-tab", "rented", "factories"]) assert.deepEqual(find(layout, part).content, { mod: "hive", props: { part } });
+  assert.deepEqual(parts, ["work", "dashboard", "space", "all-spaces", "routines", "pixel", "machines", "rented", "factories"]);
+  for (const part of ["space", "all-spaces", "routines", "rented", "factories"]) assert.deepEqual(find(layout, part).content, { mod: "hive", props: { part } });
   assert.equal(ids.get("view-all-spaces"), undefined, "the All spaces view is still in the layout, with no tab");
   for (const part of parts.filter((part: string) => part !== active && part !== "all-spaces")) {
     world.runs = [];
@@ -61,7 +61,7 @@ test("the row has the tabs Dashboard with its count, Space, Services and Rented,
       return isLit;
     });
   };
-  assert.deepEqual(parts.map(lit), [["view-work"], [], [], [], ["view-routines"], [], ["view-pixel"], ["view-machines"], [], ["view-factories"]]);
+  assert.deepEqual(parts.map(lit), [["view-work"], [], [], [], ["view-routines"], ["view-pixel"], ["view-machines"], [], ["view-factories"]]);
 });
 
 test("Herdr's first draws, before it knows its spaces and tabs, leave the Dashboard, and going to another tab then shows the terminals", async () => {
