@@ -105,7 +105,10 @@ export class Sending {
   go({ card, of = "asks", text, place, space }, cx) {
     const { key, command } = card[of];
     cx.spawn(async (cx) => {
-      const read = await look(card.folder);
+      const found = await look(card.folder);
+      // When hive read no cards and says why, as for a worktree whose .git was replaced, the card may still be there. Only here:
+      // once it is sent, a worktree that hive is clearing away reads so too, and then hive has taken it.
+      const read = found.noRepo ? { ...found, problem: found.noRepo } : found;
       let why = of === "asks" ? whyNot(read, card) : whyNotResumed(read, card, of);
       try {
         if (why === null) await openAnswer(card, text === null ? command : [...command, text], key, space);
@@ -155,13 +158,12 @@ export class Sending {
   }
 }
 
-/** Reads the cards of the repo that `folder` is in afresh, as main.js does. Of those, only the one in `folder` counts here. When hive read none and says why, as for a worktree whose .git was replaced, that is the `problem`, since the card may still be there. */
+/** Reads the cards of the repo that `folder` is in afresh, as main.js does. Of those, only the one in `folder` counts here. */
 async function look(folder) {
   try {
     const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/cards.ts`, folder]);
     if (code !== 0) throw new Error(stderr.trim().split("\n").find((line) => line.includes("Error")) ?? `node ended with ${code}`);
-    const read = JSON.parse(stdout);
-    return read.noRepo ? { ...read, problem: read.noRepo } : read;
+    return JSON.parse(stdout);
   } catch (error) {
     return { cards: [], problem: error.message };
   }

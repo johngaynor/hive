@@ -383,6 +383,29 @@ test("the layout has one block for the services, as high as the row, which asks 
 
 const FAILS = { code: 1, stdout: "", stderr: "Error: broken\n" };
 const FOUND = { code: 0, stdout: JSON.stringify({ repo: null, cards: [], watch: null, dispatcher: dispatcher(RUNNING), notifier: notifier(NOTIFYING), version: "1.2.3" }), stderr: "" };
+
+test("the panel says which of hive's spaces it read the cards for, apart from Herdr's, also after a look that fails", async () => {
+  newWorld({ spaces: [{ ...HERE, folder: "/s" }] });
+  fakeHerdr();
+  const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+  const hive = new Hive() as any;
+  const looks = async (look: (cx: any) => void, ends: object[]) => {
+    const cx = context();
+    look(cx);
+    cx.open = false;
+    for (const end of ends) {
+      await setImmediate();
+      world.reads.shift()(end);
+    }
+    await Promise.all(cx.spawned);
+    const { space, hiveSpace, problem } = world.kept["hive-seen"];
+    return [space, hiveSpace, problem];
+  };
+  const read = { ...FOUND, stdout: JSON.stringify({ ...JSON.parse(FOUND.stdout), space: "/s" }) };
+  assert.deepEqual(await looks((cx) => hive.init({}, cx), [read]), [HERE.id, "/s", undefined]);
+  assert.deepEqual(await looks((cx) => hive.look(cx), [FAILS, FOUND]), [HERE.id, "/s", "Error: broken"]);
+});
+
 /** Each row is the space you are in, how each read of it ends, the folders that each is given, what the panel then says of the cards, and the dispatcher, and the notifier. */
 const READS: [what: string, space: object, ends: object[], folders: string[][], problem: string | undefined, found: object, notifies: object][] = [
   ["in a space with no repo", { ...HERE, folder: "/home" }, [FOUND], [["/home"]], undefined, dispatcher(RUNNING), notifier(NOTIFYING)],

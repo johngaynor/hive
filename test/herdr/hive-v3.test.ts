@@ -500,7 +500,7 @@ test("in hive-v3, the block at the left of the head row reads the cards of the s
   world.reads.shift()({ code: 0, stdout: JSON.stringify(found), stderr: "" });
   world.reads.shift()({ code: 0, stdout: JSON.stringify({ accounts: [] }), stderr: "" });
   await Promise.all(cx.spawned);
-  assert.deepEqual(world.kept["hive-seen"], { ...found, space: "read" });
+  assert.deepEqual(world.kept["hive-seen"], { ...found, hiveSpace: null, space: "read" });
   const { texts, ids } = drawn(reader.render(cx));
   assert.deepEqual([texts, ids.has("word"), ids.has("version")], [[], false, false]);
 });

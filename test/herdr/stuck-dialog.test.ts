@@ -23,8 +23,10 @@ const again = () => stuck({ text: "build failed: No disk.", resume: resumes("r2"
 /** The same card once it runs. */
 const working = () => stuck({ status: "Working", text: "build", resume: null, answer: null });
 
-/** What the panel last read, in the repo at /code/api, for the Herdr space s1. `more` is what differs. */
-const reads = (cards: object[], more: object = {}) => (world.kept["hive-seen"] = { repo: "/code/api", cards, watch: null, space: "s1", ...more });
+/** What the panel last read, in the repo at /code/api of hive's space s, for the Herdr space s1. `more` is what differs. */
+const reads = (cards: object[], more: object = {}) => (world.kept["hive-seen"] = { repo: "/code/api", label: "Space/s", hiveSpace: "/s", cards, watch: null, space: "s1", ...more });
+/** What differs with no repo to read. */
+const NONE = { repo: null, label: null };
 /** What differs in the folder of a space with several repos. */
 const SEVERAL = { repo: null, repos: ["api", "web"].map((name) => ({ name, folder: `/code/${name}` })), noRepo: "The space /s has more than one repo." };
 const CLOSED = "fatal: detected dubious ownership in repository";
@@ -133,7 +135,7 @@ for (const [what, card, says, buttons, withBox] of DIALOGS) {
     assert.equal(ids.get("stuck-worktree").tip, FOLDER);
     const facts = ids.get("stuck-facts");
     assert.ok(facts.kids.length > 0 && facts.kids.every(({ high }: { high: number }) => high === 19));
-    assert.ok(!("apart" in facts), "the lines of the facts have no gap between them, as in the design");
+    assert.ok(facts.stacked === "down" && !("apart" in facts), "the lines of the facts are under each other with no gap, as in the design");
     assert.deepEqual([ids.get("stuck-why").scrollsY, ids.get("stuck-why").mostHigh], [true, 90], "a long reason scrolls, so that the buttons stay in sight");
     if (ids.has("stuck-more")) assert.equal(ids.get("stuck-more").scrollsY, true, "and so does what else is long");
     for (const id of ["stuck-said", "stuck-clear"]) if (ids.has(id)) assert.equal(ids.get(id).selects, true, `${id} can be copied`);
@@ -249,16 +251,48 @@ for (const [what, before, noTab, after, ...whys] of FAILURES) {
   }
 }
 
+for (const id of ["stuck-resume", "stuck-send"]) {
+  test(`when hive takes the worktree of a card away after a click on ${id}, V3 doesn't say that it wasn't sent, though the look 20 seconds later says why it read no cards`, async () => {
+    const { inTile, has, box, click, starts, looks, checks, done } = await v3([stuck()]);
+    box().set_value("Sort by date");
+    click(id);
+    starts();
+    await looks([stuck()]);
+    await looks([], 1); // Which tabs are idle can't be told.
+    checks();
+    await looks([], 0, "", REPLACED);
+    await done();
+    assert.equal(tabs().length, 1);
+    assert.ok(!has("stuck-failure-r1") && !inTile().ids.has("needs-unsent-r1"));
+    assert.deepEqual(world.kept["hive-answers"], {});
+  });
+}
+
 const ELSEWHERE = "The panel has the cards of another place now, so this one can't be got going here.";
 /** Each row is what becomes of a card that was stuck, what differs in where the panel read it, as `reads` takes it, the cards that it reads after that, what differs then, and what the dialog says. */
 const STOPS: [what: string, first: object, cards: object[], then: object, says: string][] = [
   ["runs", {}, [working()], {}, "The card is no longer stuck. It is Working: build"],
   ["is gone", {}, [], {}, "The card is gone."],
   ["is of another repo than the panel's", {}, [], { repo: "/code/web" }, ELSEWHERE],
-  ["is of another space than the panel's, which can't be used", {}, [], { repo: null, noRepo: NO_LINK, space: "s2" }, ELSEWHERE],
+  ["is of another repo than the panel's, whose next look fails", {}, [], { repo: "/code/web", problem: "node ended with 1" }, ELSEWHERE],
+  ["is of another Herdr space than the panel's, whose folder can't be used", {}, [], { ...NONE, noRepo: NO_LINK, space: "s2" }, ELSEWHERE],
+  ["is of another space of hive's than the panel's, which can't be used", {}, [], { ...NONE, noRepo: NO_LINK, hiveSpace: "/t" }, ELSEWHERE],
+  ["is of another space of hive's than the panel's, with a repo of the same name that can't be read", SEVERAL, [], { ...NONE, noRepo: "none", hiveSpace: "/t", unread: [{ name: "web", why: CLOSED }] }, ELSEWHERE],
+  ["is of another space of hive's than the panel's, each repo of which is in several", { label: null }, [], { ...NONE, noRepo: NO_LINK, hiveSpace: "/t" }, ELSEWHERE],
   ["is gone from the panel, whose next look fails", {}, [], { problem: "node ended with 1" }, "Couldn't read the cards: node ended with 1"],
-  ["is of a space that can't be used now", {}, [], { repo: null, noRepo: NO_LINK }, NO_LINK],
-  ["is of a space with several repos that can't be used now", SEVERAL, [], { repo: null, noRepo: NO_LINK }, NO_LINK],
+  ["is gone from the panel of several repos, whose next look fails", SEVERAL, [], { repo: null, problem: "node ended with 1" }, "Couldn't read the cards: node ended with 1"],
+  ["is of a space that can't be used now", {}, [], { ...NONE, noRepo: NO_LINK }, NO_LINK],
+  ["is of a space that can't be used now, and was read from a terminal in its repo, with one in another space", { hiveSpace: "/t" }, [], { ...NONE, noRepo: NO_LINK }, NO_LINK],
+  ["is of a repo in several spaces, whose folder can't be used now", { label: null }, [], { ...NONE, noRepo: NO_LINK }, NO_LINK],
+  ["is of a space with several repos that can't be used now", SEVERAL, [], { ...NONE, noRepo: NO_LINK }, NO_LINK],
+  ["is of the one repo of a space, which git can't open now", {}, [], { ...NONE, noRepo: "The space /s has no repo.", unread: [{ name: "api", why: CLOSED }] }, `Couldn't read the cards of api: ${CLOSED}\nThe space /s has no repo.`],
+  ["is of the one repo of a space, beside one that git can't open, and is gone", { unread: [{ name: "web", why: CLOSED }] }, [], { unread: [{ name: "web", why: CLOSED }] }, "The card is gone."],
+  ["is of the one repo of a space, which has another now, and can't be read", {}, [], { ...SEVERAL, unread: [{ name: "api", why: CLOSED }] }, `Couldn't read the cards of api: ${CLOSED}`],
+  ["is of a repo that is no longer in the space", SEVERAL, [], { ...SEVERAL, repos: ["api", "docs"].map((name) => ({ name, folder: `/code/${name}` })) }, ELSEWHERE],
+  ["is in a worktree that hive runs no git in now", {}, [], { ...NONE, hiveSpace: null, noRepo: REPLACED }, REPLACED],
+  ["is read no more, since the only terminal is in another worktree, which hive runs no git in", {}, [], { ...NONE, hiveSpace: null, noRepo: REPLACED.replace("/code/sort", "/code/sort-2") }, ELSEWHERE],
+  ["is read no more, since no terminal is in a repo", {}, [], { ...NONE, hiveSpace: null, noRepo: null }, "Open a terminal in a repo to see its cards."],
+  ["runs, and is of the one repo that git still opens", SEVERAL, [working()], { unread: [{ name: "api", why: CLOSED }], repo: "/code/web" }, "The card is no longer stuck. It is Working: build"],
   ["is of one of several repos, which can't be read now", SEVERAL, [], { ...SEVERAL, unread: [{ name: "web", why: CLOSED }] }, `Couldn't read the cards of web: ${CLOSED}`],
   ["is of one of two repos, which git can't open now", SEVERAL, [], { unread: [{ name: "web", why: CLOSED }] }, `Couldn't read the cards of web: ${CLOSED}`],
   ["is gone from one of several repos, another of which can't be read", SEVERAL, [], { ...SEVERAL, unread: [{ name: "api", why: CLOSED }] }, "The card is gone."],
@@ -282,7 +316,14 @@ for (const [what, first, cards, then, note] of STOPS) {
   });
 }
 
-for (const [what, at, note] of [["went", {}, "The card is gone."], ["couldn't be read any more", { ...SEVERAL, unread: [{ name: "web", why: CLOSED }] }, `Couldn't read the cards of web: ${CLOSED}`]] as const) {
+/** Each row is what became of a card just before its dialog opened, what differs in what the panel had read, and what the dialog says. */
+const BEFORE: [what: string, at: object, says: string][] = [
+  ["went", {}, "The card is gone."],
+  ["went from one of several repos", SEVERAL, "The card is gone."],
+  ["couldn't be read any more", { ...SEVERAL, unread: [{ name: "web", why: CLOSED }] }, `Couldn't read the cards of web: ${CLOSED}`],
+  ["may be in a repo that git can't open, beside the only one that it opens,", { unread: [{ name: "web", why: CLOSED }] }, `Couldn't read the cards of web: ${CLOSED}`],
+];
+for (const [what, at, note] of BEFORE) {
   test(`the dialog of a stuck card that ${what} before the dialog could read it says so`, async () => {
     const { says } = await v3([], at);
     assert.deepEqual(says(), ["×", note]);
