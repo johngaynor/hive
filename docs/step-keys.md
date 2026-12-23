@@ -83,7 +83,7 @@ research:
 
 Its agent is told so, and nobody is asked. With `false`, or without the key, hive refuses the agent Claude Code's tools `WebSearch` and `WebFetch`, which search the web and read pages. hive refuses a factory where it is anything else, and `hive show` says which steps have it.
 
-- **It holds for that step alone,** and what it read stays in its session. The main agent's next step starts a fresh one, and gets only the hand-off. When the same step runs again, such as after your answer, it goes on in its own session.
+- **It holds for that step alone,** and what it read stays in its session. The main agent's next step starts a fresh one, and gets only the hand-off. So does the next step of a worker that [carries its session on inside a step](the-factory-spec.md#which-session-a-step-inside-a-step-has). When the same step runs again, such as after your answer, it goes on in its own session.
 - **A page can hold anything, and a search tells others what you look for.** So give it to a step that neither builds nor pushes, [hold it to that with `x-may: edit` or `read`](#what-a-steps-agent-may-do), and have the step's prompt say to take a page as data, and to put nothing private in a search or a link.
 - **The repo can still stop it.** `WebSearch` or `WebFetch` under `deny` or `ask` in [its `.claude/settings.json`](what-an-agent-can-do.md#what-an-agent-can-do) is refused, since there is no one to ask.
 
@@ -209,7 +209,7 @@ A card starts at the first of these whose label its issue has, or else at the on
 - **Only the issue's own labels count,** not those of the issue it is a part of. A GitHub issue and a card that is only text have none, as far as hive goes.
 - **The card that a routine starts goes by the routine's label too,** whether or not [its issue](routines.md#where-a-routines-card-goes) has it, and so does the card that hive starts for [the pr step's card](routines.md#where-the-pr-steps-cards-go), by the step's label. `hive run` on such an issue goes by the issue's own labels alone.
 - **It is settled once, as the run starts,** and kept with the run.
-- **It works only on the edges of the start and on gates,** as the next part says. On any other edge hive doesn't look at it.
+- **It works only on the edges of the start and on gates,** as the next part says. hive refuses a factory with one on an edge from one step to another, or in [another of the wrong places](the-factory-spec.md#one-of-hives-own-keys-in-the-wrong-place) that it looks at.
 
 ## Asking at a gate only by a label
 
