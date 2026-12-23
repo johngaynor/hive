@@ -199,7 +199,7 @@ for (const [what, data, gone] of [
 
 test("a chart gets a bar at the first read and one for each 5-second round after it, and keeps the newest 24", async (t) => {
   const { cx, answer, rounds, draw } = await start(t);
-  assert.deepEqual(cx.timers.map(({ ms }: { ms: number }) => ms), [5000], "as often as the Machines tab reads this Mac");
+  assert.deepEqual(cx.timers.map(({ ms }: { ms: number }) => ms), [5000], "it reads this Mac every 5 seconds");
   const heights = () => bars(draw(), "cpu").map(([high]: string[]) => high);
   await answer(mac({ cpu: ok(1) }));
   assert.deepEqual(heights(), ["1%"]);
