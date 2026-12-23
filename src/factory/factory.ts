@@ -370,7 +370,7 @@ export function readRoutine(folder: string): Routine {
 
 /** The one step of the routine in `folder` and its agent, or null when its spec can't be read as a factory's. Why hive can't run it is added to `problems`. */
 function readWork(folder: string, spec: OfsFactory, problems: string[]): Pick<Routine, "step" | "agent"> | null {
-  // Before readFactory, whose problem with such a key's value would have its author mend a key that does nothing. The blueprint has passed only its schema here, so one that extends another has no start and no stages.
+  // Before readFactory, whose problem with such a key's value would alone have its author mend a key that does nothing. That is still so for a routine that imports something, since `expanded` has readFactory read it before this does. The blueprint has passed only its schema here, so one that extends another has no start and no stages.
   const { start, stages = {} }: Partial<NonNullable<OfsFactory["blueprint"]>> = spec.blueprint ?? {};
   for (const [name, stage] of Object.entries(stages)) {
     for (const key of CARD_KEYS) if (Object.hasOwn(stage, key)) problems.push(`${SPEC} ${name}: it has ${key}, which does nothing in a routine`);

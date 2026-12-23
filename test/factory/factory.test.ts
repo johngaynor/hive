@@ -464,6 +464,11 @@ const NO_ROUTINE: [what: string, end: string, problem: string][] = [
   ["x-tests: false", blueprint("to: end, x-tests: false"), "factory.yaml look: it has x-tests, which does nothing in a routine\nfactory.yaml look: its x-tests can only be first, not false"],
   ["x-label on one of two edges of its start", startingAt("{ stage: look, when: Labelled., x-label: Flow/look }, { stage: look, when: Any other. }"), "factory.yaml start: its edge to look has x-label, which does nothing in a routine"],
   [
+    "x-label: null on one of two edges of its start",
+    startingAt("{ stage: look, when: Labelled., x-label: null }, { stage: look, when: Any other. }"),
+    "factory.yaml start: its edge to look has x-label, which does nothing in a routine\nfactory.yaml start: the x-label of its edge to look must be the name of a label",
+  ],
+  [
     "x-label on the only edge of its start",
     startingAt("{ stage: look, when: Labelled., x-label: Flow/look }"),
     "factory.yaml start: its edge to look has x-label, which does nothing in a routine\nfactory.yaml start: it needs exactly one edge without an x-label, for a card with none of the labels, and has 0",
