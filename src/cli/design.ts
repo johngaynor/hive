@@ -2,7 +2,7 @@
 // repo or of its space names, through src/repo/design.ts, and says what it
 // found or recorded.
 
-import { mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { HiveError } from "../error.ts";
 import { worktreesOf } from "../git/worktree.ts";
@@ -77,13 +77,14 @@ export function designSaved(kind: string): string {
   return `Recorded that the ${kind} design, ${one.link}, was saved in ${one.folder} on ${whenSaved(at)}. Each card's worktree that hive makes from now on gets a copy of it.`;
 }
 
-/** Makes the folder, shared by the worktrees of the repo this is in, or from its space's folder of the one called `repoName`, that a chat saves the files of the design that `issue` links itself into, and says where it is and which files are saved there already. */
+/** Makes the folder, shared by the worktrees of the repo this is in, or from its space's folder of the one called `repoName`, that a chat saves the files of the design that `issue` links itself into, and says where it is and which files are saved there already. Only the user can open it from then on, also when others could before. */
 export async function designCard(issue: string, repoName?: string): Promise<string> {
   const name = issue.replace(/[^A-Za-z0-9-]/g, "");
   if (name === "") throw new HiveError(`hive design card takes the name of an issue, such as LAB-123, with letters, digits or -, not ${issue}.`);
   const { repo } = worktreesOf(await pickedRepo({ called: `${name}'s card`, naming: `hive design card --repo <name> ${name}` }, repoName));
   const folder = ownDesignFolder(repo, name);
-  mkdirSync(folder, { recursive: true });
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  chmodSync(folder, 0o700); // Or one that was there before would keep the mode it has.
   const files = ownDesignFiles(repo, name);
   const saved = files.length === 0 ? "Nothing is saved there yet." : `Saved there already:\n${files.map((file) => `  ${file.split(path.sep).join("/")}`).join("\n")}`;
   return `Save the files of ${name}'s own design in ${folder}, each under the path that it has in the design, such as project/Name.dc.html, with the stylesheets that it links beside it. The card's worktree gets a copy of them in .hive-design/ as hive makes it, and again as each of its steps starts.\n${saved}`;

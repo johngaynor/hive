@@ -1,7 +1,7 @@
 // Starts hive: show, run, answer, resume, stop, design, services
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -13,7 +13,7 @@ import { readRun, saveRun } from "../src/card/run-file.ts";
 import { readFactory } from "../src/factory/factory.ts";
 import { readImports } from "../src/factory/imports.ts";
 import { worktreesOf } from "../src/git/worktree.ts";
-import { DEFAULT, DOCS, KEY, answered, clonedRepo, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, ghIssue, inSpace, linearIssue, linkSecondRepo, setEnv, standInForLinear, swap } from "./fake-claude.ts";
+import { DEFAULT, DOCS, KEY, answered, clonedRepo, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, ghIssue, inSpace, linearIssue, linkSecondRepo, modeOf, setEnv, standInForLinear, swap } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import { sharedDefault, strict } from "./factory/imports-shared.ts";
 import { unfetchShipped } from "./factory/shipped-shared.ts";
@@ -901,11 +901,15 @@ for (const [what, issue, saved, name, fromSpace] of CARD_DESIGNS) {
     for (const file of saved) {
       mkdirSync(path.dirname(path.join(folder, file)), { recursive: true });
       writeFileSync(path.join(folder, file), "<html>");
+      chmodSync(path.join(folder, file), 0o644);
     }
+    if (saved.length > 0) chmodSync(folder, 0o755); // As a hive that didn't close it made it.
     const { status, stdout, stderr } = hive(space ?? checkout, "design", "card", issue);
     assert.equal(status, 0, stderr);
     assert.ok(stdout.includes(` in ${folder}, `), `it prints the folder: ${stdout}`);
     assert.ok(existsSync(folder), "the folder is made");
+    assert.equal(modeOf(folder).toString(8), "700", "only the user can open it");
+    for (const file of saved) assert.deepEqual([readFileSync(path.join(folder, file), "utf8"), modeOf(path.join(folder, file))], ["<html>", 0o644], `${file} stays as it is`);
     if (saved.length === 0) assert.match(stdout, /\nNothing is saved there yet\.\n$/);
     else assert.ok(stdout.endsWith(`\nSaved there already:\n${saved.map((file) => `  ${file}\n`).join("")}`), stdout);
   });
