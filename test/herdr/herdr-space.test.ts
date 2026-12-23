@@ -3,7 +3,7 @@
 // Starts hive: none
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -286,6 +286,25 @@ const LINKS: [what: string, make: (t: TestContext, repos: string, checkout: stri
     git(checkout, "init", "--quiet", "--bare", "vendored");
     symlinkSync(path.join(checkout, "vendored"), path.join(repos, "web"));
   }, false],
+  ["a link to a folder in another repo that is in the repo's folder, and that git refuses to open", (t, repos, checkout) => {
+    git(checkout, "init", "--quiet", "vendored");
+    mkdirSync(path.join(checkout, "vendored/docs"));
+    symlinkSync(path.join(checkout, "vendored/docs"), path.join(repos, "web"));
+    failGit(t, path.join(checkout, "vendored/docs"), "", "fatal: detected dubious ownership");
+  }, false],
+  ["a link to the git folder of another repo that is in the repo's folder", (_, repos, checkout) => {
+    git(checkout, "init", "--quiet", "vendored");
+    symlinkSync(path.join(checkout, "vendored/.git"), path.join(repos, "web"));
+  }, false],
+  ["a link to the repo's own git folder", (_, repos, checkout) => symlinkSync(path.join(checkout, ".git"), path.join(repos, "web")), true],
+  ["a link to a folder in the repo's own git folder", (_, repos, checkout) => symlinkSync(path.join(checkout, ".git/worktrees"), path.join(repos, "web")), true],
+  ["a link to a folder in the repo that hive may not open", (_, repos, checkout) => {
+    const docs = path.join(checkout, "docs");
+    mkdirSync(docs);
+    symlinkSync(docs, path.join(repos, "web"));
+    chmodSync(docs, 0o000);
+    return () => chmodSync(docs, 0o755);
+  }, true],
   ["a link to a folder in the repo that git refuses to open", (t, repos, checkout) => {
     mkdirSync(path.join(checkout, "docs"));
     symlinkSync(path.join(checkout, "docs"), path.join(repos, "web"));
@@ -314,6 +333,7 @@ const LINKS: [what: string, make: (t: TestContext, repos: string, checkout: stri
     chmodSync(shut, 0o000);
     return () => chmodSync(shut, 0o755);
   }, false],
+  ["a link to another repo, while the folder of a worktree of the repo that git still lists is gone,", (_, _repos, checkout) => rmSync(makeWorktree(checkout, "A lost card").folder, { recursive: true }), false],
   ["links that hive may not list", (_, repos) => {
     chmodSync(repos, 0o000);
     return () => chmodSync(repos, 0o755);
@@ -354,18 +374,20 @@ test("while hive can't list its spaces, the panel has the labels of those whose 
   }
 });
 
-for (const linked of [false, true]) {
-  test(`in the folder of a space${linked ? " that is a link" : ""}, given in other capitals than the disk has, the panel has the space by its name on the disk`, (t) => {
+/** Each row is whether the folder of the space acme is a link, and the name that it is given by. One in other capitals is only there where the disk takes them for the same name, as most Macs' do. */
+const GIVEN: [linked: boolean, name: string][] = [[true, "acme"], ...(existsSync(homedir().toUpperCase()) ? ([[false, "ACME"], [true, "ACME"]] satisfies [boolean, string][]) : [])];
+for (const [linked, name] of GIVEN) {
+  test(`in the folder of the space acme${linked ? ", which is a link," : ""} given as ${name}, the panel has the space by its name on the disk`, (t) => {
     const { checkout } = clonedRepo(t, { space: false });
     const acme = inSpace(t, checkout);
+    inSpace(t, clonedRepo(t, { space: false }).checkout, { name: "aaa" }); // It comes first in the list.
     if (linked) {
       const elsewhere = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
       t.after(() => rmSync(elsewhere, { recursive: true }));
       renameSync(acme, path.join(elsewhere, "real"));
       symlinkSync(path.join(elsewhere, "real"), acme);
     }
-    const capitals = path.join(path.dirname(acme), "ACME");
-    const given = existsSync(capitals) ? capitals : acme; // Where capitals tell folders apart, as on Linux, there is only the one name.
+    const given = path.join(path.dirname(acme), name);
     const has = (...folders: string[]) => [cardsOf(folders)].map(({ space, label, labels }) => [space, label, labels])[0];
     assert.deepEqual(has(given), [acme, "Space/acme", ["Space/acme"]]);
     assert.deepEqual(has(checkout, given), [acme, "Space/acme", ["Space/acme"]]);
@@ -379,7 +401,8 @@ for (const linked of [false, true]) {
     const { mode } = statSync(spaces);
     chmodSync(spaces, 0o311);
     try {
-      if (!linked) assert.deepEqual(has(given)!.slice(2), [["Space/acme"]], "and while hive can't list its spaces");
+      // The name of a link is only in the list, so it is as given then.
+      assert.deepEqual(has(given), linked ? [given, null, [`Space/${name}`]] : [acme, null, ["Space/acme"]], "and while hive can't list its spaces");
     } finally {
       chmodSync(spaces, mode);
     }

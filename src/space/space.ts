@@ -509,14 +509,15 @@ export function asOnDisk(space: string): string {
   }
 }
 
-/** Whether the folder `at`, which is in one of the checkouts `own` of a repo, is of that repo, and not of another one that is in there. When git can't tell, it goes by the nearest folder upwards that is a checkout of the repo, or has a git folder that isn't the repo's. It throws a SpacesUnread when it can't look there. */
+/** Whether the folder `at`, which is in one of the checkouts `own` of a repo, is of that repo, and not of another one that is in there. When git can't tell, it goes by the nearest folder upwards that is a checkout of the repo or its git folder, or that is of another repo, since it has a `.git` or is a git folder itself. It throws a SpacesUnread when it can't look there. */
 function ownsFolder(own: string[], at: string): boolean {
   try {
     const checkout = checkoutOf(at);
     if (checkout !== null) return own.includes(realpathSync.native(checkout));
   } catch {} // hive runs no git there, or the folder has just gone.
   const has = (folder: string, name: string) => ifThere(() => lstatSync(path.join(folder, name))) !== null;
-  for (let folder = at; !own.includes(folder); folder = path.dirname(folder)) {
+  const roots = [...own, ...own.map((root) => path.join(root, ".git"))];
+  for (let folder = at; !roots.includes(folder); folder = path.dirname(folder)) {
     if (has(folder, ".git") || (has(folder, "HEAD") && has(folder, "objects"))) return false; // The second is a bare repo.
   }
   return true;
