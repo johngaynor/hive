@@ -21,6 +21,7 @@ import { countUse } from "./compute.ts";
 import type { Use } from "./compute.ts";
 import { HiveError, saidBy } from "../error.ts";
 import { factoryFor } from "../card/run-factory.ts";
+import { escapeReader } from "./escapes.ts";
 import { failedPart, forAgent } from "./failed.ts";
 import { noteInUse } from "./in-use.ts";
 import { hidden } from "../agent/hidden.ts";
@@ -479,6 +480,13 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
     return written;
   };
   let printed = shown();
+  /** What the tests write to stderr comes by itself, with no marks in it. Gives back false when whoever reads it is slower than the tests. */
+  const errors = escapeReader();
+  const printError = (text: string) => {
+    if (output.file === undefined) return process.stderr.write(text, "latin1");
+    writeSync(output.file, text, null, "latin1");
+    return true;
+  };
   let began = since;
   let code = null as number | null; // Or TypeScript takes it for null for good, as it doesn't see that follow sets it.
   const tested = (code: number) => ({ code, stopped: signal.aborted, on, waited: Math.floor((began - since) / 1000), seconds: Math.round((Date.now() - began) / 1000), cpu, tests, report, failed: counts.failed, overdue }); // Not counted in the checkout's own report, which other runs of a routine share.
@@ -509,6 +517,7 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
     } else if ("back" in line) {
       printed.end();
       await finished(printed, { signal });
+      printError(errors.rest());
       output.startAnew();
       printed = shown();
       [cpu, tests, report, loaded, timed] = [undefined, 0, "", undefined, undefined]; // Of the run that was lost.
@@ -521,9 +530,8 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
     } else if ("out" in line) {
       if (!printed.write(Buffer.from(line.out, "base64"))) await once(printed, "drain", { signal });
     } else if ("err" in line) {
-      const said = Buffer.from(line.err, "base64");
-      if (output.file !== undefined) writeSync(output.file, said);
-      else if (!process.stderr.write(said)) await once(process.stderr, "drain", { signal });
+      const said = errors.read(Buffer.from(line.err, "base64").toString("latin1"));
+      if (!printError(said)) await once(process.stderr, "drain", { signal });
     } else if ("failed" in line) throw new HiveError(out !== undefined && shard === undefined && line.why ? line.why.join("\n") : line.failed); // The file of a routine's run that has no result isn't kept, so no one sees there what its workers said.
     else if ("code" in line) [code, overdue] = [line.code, line.overdue === true];
   };
@@ -586,6 +594,7 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
     for (const name of STOPS) process.off(name, onStop);
     shard?.joint.stop.removeEventListener("abort", onStop);
     printed.end();
+    printError(errors.rest());
     if (!signal.aborted || output.file !== undefined) await finished(printed); // A file holds nothing up, as whoever reads the output may, and is closed after this.
   }
   if (code === NOT_RUN) throw new HiveError("The tests couldn't be run."); // Why is printed already.
@@ -983,7 +992,7 @@ function inLine(ahead: number): string {
   return `waiting to run the tests, ${ahead === 0 ? "next" : nth(ahead + 1)} in line`;
 }
 
-/** Shows what tests print elsewhere, as it comes, or puts it in the file of `to`, and takes out the marks. */
+/** Shows what tests print elsewhere, as it comes, or puts it in the file of `to`, and takes out the marks, and then each sequence that starts with an escape character, but for colours. */
 function show(output: Readable, marks: Marks, to: Output): void {
   const print = (text: string) => {
     if (to.file === undefined) return process.stdout.write(text, "latin1");
@@ -998,12 +1007,13 @@ function show(output: Readable, marks: Marks, to: Output): void {
     }
   };
   const { read, rest } = markReader({ ...marks, count });
+  const escapes = escapeReader();
   output.on("data", (chunk: Buffer) => {
-    if (print(read(chunk))) return;
+    if (print(escapes.read(read(chunk)))) return;
     output.pause(); // Whoever reads this is slower than the tests.
     process.stdout.once("drain", () => output.resume());
   });
-  output.on("end", () => print(rest())); // It was the tests' own after all.
+  output.on("end", () => print(escapes.read(rest()) + escapes.rest())); // It was the tests' own after all.
   output.resume();
 }
 
