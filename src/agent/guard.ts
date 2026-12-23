@@ -2669,6 +2669,26 @@ function setAmong(run: Word[]): Word[] | null {
 /** The builtins after which a shell can keep a variable that was set before them, as in `HOME=x export HOME`: those that POSIX calls special, which `sh` keeps it after, and those that give a variable to the commands after them. */
 const KEEPS = new Set([":", ".", "source", "eval", "exec", "export", "readonly", "declare", "typeset", "local", "set", "unset", "shift", "times", "trap", "break", "continue", "return"]);
 
+/** The file with a `$_` for each `${…}` in it, or a backtick for one that has a `/` in it, and so could be a folder and a name, as `${X:-/dev/stdin}`. */
+function withoutDefaults(file: string): string {
+  let out = "";
+  let open = 0;
+  let folders = false;
+  for (let i = 0; i < file.length; i++) {
+    const char = file[i]!;
+    if (open === 0) {
+      if (file.startsWith("${", i)) {
+        open = 1;
+        folders = false;
+        i++;
+      } else out += char;
+    } else if (char === "{") open++;
+    else if (char === "/") folders = true;
+    else if (char === "}" && --open === 0) out += folders ? "`" : "$_";
+  }
+  return open > 0 ? `${out}\`` : out;
+}
+
 /** Whether the text has a `/` between braces, so that a brace expansion can change its folders too. */
 function splitsFolders(text: string): boolean {
   let depth = 0;
@@ -2687,25 +2707,31 @@ function splitsFolders(text: string): boolean {
  * the first bracket or brace of a name to the last one counts as any text, since
  * these can hold others, as in `[[:digit:]]`. A file in a folder that can't be
  * `/dev` or `/dev/fd`, as `steps/1`, is none. A link to one isn't known, as `l/0`
- * after `ln -s /dev/fd l`.
+ * after `ln -s /dev/fd l`, or `l/stdout` after `ln -s /dev l`.
  */
 function couldBeDescriptor(file: string): boolean {
-  if (splitsFolders(file)) return true;
-  const [name = "", folder] = path.posix
-    .normalize(file)
+  const plain = withoutDefaults(file);
+  if (splitsFolders(plain)) return true;
+  const [last = "", folder] = path.posix
+    .normalize(plain)
     .split("/")
     .reverse()
     .map((part) => part.replace(/[[{].*[\]}]|<\d*-\d*>/gs, "*").replace(/\*+/g, "*"));
+  const name = last.replace(/`+/g, "*");
   if (`${folder}${name}`.replace(/[^*?]/g, "").length > 8) return true; // It would take long to tell.
-  const isIn = (one: string) => folder === undefined || folder === ".." || folder.startsWith("~") || couldBe(folder, [one]);
+  const isIn = (one: string) => folder === undefined || last.includes("`") || folder === ".." || folder.startsWith("~") || couldBe(folder, [one]);
   return (couldBe(name, ["stdin", "stdout", "stderr"]) && isIn("dev")) || (/^[\d*?]+$|[$`]/.test(name) && isIn("fd"));
 }
 
-/** Whether `.`, `source` or a shell, with these words after it, could read its stdin or another descriptor. */
+/** Whether `.`, `source` or a shell, with these words after it, could read its stdin or another descriptor. A glob of zsh's that a bracket cuts, as `/dev/std(in|x)`, can be any file. */
 function sourcesStdin(rest: Word[]): boolean {
   const file = rest.find(({ text }) => !text.startsWith("-"));
-  return file === undefined || couldBeDescriptor(file.text);
+  return file === undefined || (file.cut && file.raw !== "=") || couldBeDescriptor(file.text);
 }
+
+/** The words of a part, with a plain `=` for each `=(…)` of zsh's, which is a new file with what a command prints, and none that the part or what is around it is given. One stays as it is when that command passes on its stdin, as `=(cat)`, or when the part has a text of its own, which the command could read. */
+const withFiles = (part: Token[], words: Word[]) =>
+  textsOf(part).length > 0 ? words : words.map((word) => (word.raw.startsWith("=(") && !word.inner.some((command) => GIVES_STDIN.test(command)) ? { ...word, raw: "=", text: "=" } : word));
 
 /** Whether a command, by its words, could read a text that it is given on another descriptor than stdin, as in `exec 3<<< x; . /dev/fd/3`. */
 function readsOther(run: Word[]): boolean {
@@ -2831,15 +2857,15 @@ function steeringBy(read: Token[], steered: boolean, given: string[], decode: (w
       const last = words.length - 1;
       const runFrom = (args: Word[], start: number) => withSplit([unbraced(args[start]!), ...args.slice(start + 1)]);
       const run = runFrom(words, first);
-      const readings = [words];
-      // A glob of zsh's, as in `/dev/std(in|x)`, whose bracket ends the word here, can be any file. The bracket can also start a word of its own.
-      if (first < last && part.at(-1) === words[last] && isOp(after(part), "(")) readings.push([...words.slice(0, -1), { ...words[last]!, raw: "$_", text: "$_", quoted: false, expands: true }]);
+      const readings = [withFiles(part, words)];
+      // A glob of zsh's, as in `/dev/std(in|x)`, whose bracket ends the word here, can be any file. The bracket can also start a word of its own. That of zsh's `=(…)`, as bash reads it, starts none.
+      if (first < last && part.at(-1) === words[last] && words[last]!.raw !== "=" && isOp(after(part), "(")) readings.push([...words.slice(0, -1), { ...words[last]!, raw: "$_", text: "$_", quoted: false, expands: true }]);
       for (const args of readings) {
         const each = runFrom(args, first);
         const stdin = hasOwnStdin(part) && !readsOther(each) ? textsOf(part) : [...new Set([...textsOf(part), ...texts])];
         add(one, steeringBehind(each, isSet, stdin), false);
         if (from < first) add(one, steeringBehind(runFrom(args, from), isSet, stdin), false);
-        add(one, changeOf(each, part, tokens, isSet, stdin), true);
+        add(one, changeOf(each, part, isSet, stdin), true);
       }
       if (sets && KEEPS.has(run[0]!.text)) {
         const to = run[0]!.text === "exec" && run.length > 1 ? endOfShell(read, layout, place) : Infinity;
@@ -2869,44 +2895,96 @@ function keepsText(part: Token[], after: Token | undefined): boolean {
   return out.length > 0 && out.every(toFile) && !["|", "|&", "("].some((op) => isOp(after, op));
 }
 
-/** The programs and builtins that run or keep a text among their words, or set a variable that one names. */
-const USES_TEXT = new Set([...READS_AGAIN, ".", "source", "trap", "alias", "emulate", "export", "readonly", "declare", "typeset", "local"]);
+/** The builtins that run a text among their words in the shell itself, then or later. */
+const KEEPS_TEXT = new Set(["eval", "trap", "alias", "emulate"]);
 
-/** Those of USES_TEXT that only set a variable, so that a text after its name and `=`, as in `export X="$1"`, is only its value. */
+/** The builtins that set a variable, so that a text after its name and `=`, as in `export X="$1"`, is only its value. */
 const ONLY_SETS = new Set(["export", "readonly", "declare", "typeset", "local"]);
 
-/** Whether a command in the text that a shell is given by `-c` could run the words after that text, or set a variable that one of them names, as `eval "$1"` and `export "$1"` do. One that only passes them on, as `echo "$1"` and `git commit -m "$1"` do, can't. */
+/** The programs and builtins that take each of their words as text or as a file's name, and run none. */
+const ONLY_TEXT = new Set([":", "true", "echo", "cat", "tee", "grep", "head", "tail", "wc", "ls", "mkdir", "touch", "rm", "cp", "mv", "basename", "dirname", "jq", "curl", "cd", "case"]);
+
+/** The commands of git and gh that do so. One such as `git rebase --exec` runs a word. */
+const ONLY_TEXT_OF: Record<string, Set<string>> = {
+  git: new Set(["add", "blame", "branch", "checkout", "commit", "diff", "log", "ls-files", "merge", "restore", "rev-parse", "rm", "mv", "show", "status", "switch", "tag"]),
+  gh: new Set(["pr", "issue", "run"]),
+};
+
+/** An expansion that can run what is in a variable: any but that of a plain name, a default for it, or a part of it, as in `${1@P}`, zsh's `${(e)1}`, a sum or a subscript. So can a `((…))`. */
+const RUNS_VALUE = /\$\{(?!#?(?:\w+|[@*#?$!-])(?:\[(?:[@*]|\d+)\])?(?:\}|:?[-+=?]|[%#/,^]|::?\d+(?::\d+)?\}))|\$\w+\[(?!(?:[@*]|\d+)\])|\$[=~^]|\(\(/;
+
+/** A variable whose value a shell or another program runs or expands again, with the `=` that sets it. */
+const VALUE_IS_RUN = /^(PS\d|PROMPT\w*|BASH_ENV|ENV|SHELL|\w*(PAGER|EDITOR|VISUAL|BROWSER|COMMAND)|GIT_\w*)\+?=/;
+
+/** A sum in a test: an option that compares numbers, or `-v`, which reads a subscript. */
+const SUMS = /^-(eq|ne|lt|le|gt|ge|v)$/;
+
+/** Whether a text, as it is written, has a variable or a substitution in it that the shell puts text in the place of. What is in single quotes stays as it is, and `$?`, `$#`, `$$` and `$!` are only numbers. */
+const isMade = (raw: string) => /[$`]/.test(raw.replace(/\\[\s\S]|'[^']*'|"(?:[^"\\]|\\[\s\S])*"/g, (all) => (all[0] === '"' ? all : "")).replace(/\$[?#$!](?!\w)/g, ""));
+
+/** Whether the word gives a variable a value that the shell makes no more words of, and that nothing runs. */
+const isValue = (word: Word) => isAssignment(word) && !word.splits && !VALUE_IS_RUN.test(word.text);
+
+/** Whether the program, with the words after it, only passes on or prints what a variable among them has, and neither runs it, sets a variable that it names, nor works out a sum with it. A program that isn't known here doesn't count as one. What a script of node's does with it isn't known either, but the guard reads no script. */
+function passesOn(name: string, rest: Word[]): boolean {
+  const first = rest[0];
+  if (ONLY_TEXT.has(name)) return true;
+  if (Object.hasOwn(ONLY_TEXT_OF, name)) return first !== undefined && ONLY_TEXT_OF[name]!.has(first.text);
+  if (ONLY_SETS.has(name)) return rest.every((word) => !isMade(word.raw) || isValue(word));
+  if (name === "printf") return first !== undefined && !isMade(first.raw) && !/^-|%(?![sqb%])/.test(first.text); // zsh works out a sum for a `%d`.
+  if (name === "[" || name === "test") {
+    const args = rest.filter(({ text }) => text !== "]");
+    return !args.some((word) => word.splits) && !(args.length === 2 && isMade(args[0]!.raw)); // `[ $1 ]` and `[ "$1" "$2" ]` could be `[ -v … ]`.
+  }
+  return name === "node" && first !== undefined && !first.expands && !first.text.startsWith("-"); // Not `node -e "$1"`.
+}
+
+/** Whether a command in the text that a shell is given by `-c` could run the words after that text, or set a variable that one of them names, as `eval "$1"` and `export "$1"` do. One that only passes them on, as `echo "$1"` and `git commit -m "$1"` do, can't. A use that isn't known counts as one that could, and so does any variable in it, since each could have a word in it. */
 function usesWords(command: string): boolean {
-  budget -= command.length;
-  if (budget < 0) return true;
+  budget -= command.length * shellsFor(command).length;
+  if (budget < 0 || RUNS_VALUE.test(command)) return true;
   let readings: (Token[] | null)[] = [null];
   try {
     readings = readingsOf(command);
   } catch (error) {
     if (!(error instanceof BrokenLine)) throw error;
   }
-  const isMade = (text: string) => /^[^=]*[$`]/.test(text); // Whether a variable or a substitution is in it, but for the value of a variable.
-  return readings.some(
-    (tokens) =>
-      tokens === null ||
-      commandsIn(tokens).some((part) => {
-        if (innerOf(part).some(usesWords)) return true;
-        const words = wordsOf(part).map((word) => decoded(word, true));
-        const { at, from } = leadOf(words);
-        if (at === words.length) return false;
-        const run = withSplit([unbraced(words[from]!), ...words.slice(from + 1)]);
-        if (readerOfStdin(run) !== null) return true;
-        const found = programsIn(run, (name) => isMade(name) || USES_TEXT.has(name))[0];
-        if (found === undefined) return false;
-        const name = nameOf(run[found]!);
-        const rest = run.slice(found + 1);
-        if (isMade(name)) return true;
-        if (name === "." || name === "source") return sourcesStdin(rest);
-        if (ONLY_SETS.has(name)) return rest.some(({ raw }) => isMade(raw));
-        if (SHELLS.has(name)) return /[$`]/.test(shellAt(run, found).command?.raw ?? "") || (shellAt(run, found).command === undefined && sourcesStdin(rest));
-        return part.some((token) => token.kind !== "op" && /[$`]/.test(token.kind === "word" ? token.raw : (token.target?.raw ?? token.heredoc?.seen ?? "")));
-      }),
-  );
+  return readings.some((tokens) => tokens === null || commandsIn(tokens).some((part) => innerOf(part).some(usesWords) || partUses(part)));
+}
+
+/** What usesWords says of one command of the text, without its substitutions. */
+function partUses(part: Token[]): boolean {
+  const words = withFiles(part, wordsOf(part).map((word) => decoded(word, true)));
+  if (words.some((word) => VALUE_IS_RUN.test(word.text) && isMade(word.raw))) return true;
+  const { at, from } = leadOf(words);
+  const name = at < words.length ? nameOf(unbraced(words[at]!)) : "";
+  const tests = name === "test" || words.some(({ raw }) => /^\{*\[\[?$|^\]\]$/.test(raw));
+  if (tests && words.some(({ text }) => SUMS.test(text)) && words.some(({ text }) => !/^(-?\d+|\$[?#$!]|-\w+|\{*\[\[?|\]\]?|!|test)$/.test(text))) return true;
+  if (words.slice(0, at).some(({ raw }, i) => raw === "repeat" && !/^\d+$/.test(words[i + 1]?.text ?? ""))) return true; // Its number is a sum.
+  if (name === "" || (/^-[a-zA-Z]$/.test(name) && words.some(({ raw }) => raw === "]]"))) return false; // Or the end of a test that commandsIn cut, as in `[[ -n a && -n b ]]`. It gives what follows the `]]` as a command too.
+  // What works out a sum, also with no `$`, as `let x` does, or gives a variable a type that does, as `declare -i x`.
+  if (["let", "integer", "float"].includes(name) || name.includes("[", 1)) return true;
+  if (ONLY_SETS.has(name) && words.slice(at + 1).some(({ text }) => text.startsWith("-") && !/^-[xrgaA]+$/.test(text))) return true;
+  const run = withSplit([unbraced(words[from]!), ...words.slice(from + 1)]);
+  // What reads a stdin runs what any command of the text could give it.
+  if (readerOfStdin(run) !== null) return true;
+  for (const one of programsIn(run, (name) => SHELLS.has(name) || KEEPS_TEXT.has(name) || name === "." || name === "source")) {
+    budget -= run.length - one;
+    if (budget < 0) return true;
+    const rest = run.slice(one + 1);
+    const own = SHELLS.has(nameOf(run[one]!)) ? shellAt(run, one).command : undefined;
+    if (own !== undefined) {
+      if (usesWords(own.text)) return true;
+    } else if (KEEPS_TEXT.has(nameOf(run[one]!))) {
+      const texts = rest.map(({ text }) => (nameOf(run[one]!) === "alias" ? text.replace(/^[^=\s]*=/, "") : text));
+      if ([...texts, texts.join(" ")].some(usesWords)) return true;
+    } else if (sourcesStdin(rest)) return true;
+  }
+  const rawOf = (token: Token) => (token.kind === "op" ? "" : token.kind === "word" ? token.raw : (token.target?.raw ?? token.heredoc?.seen ?? ""));
+  if (programsIn(run, (name) => ["script", "watch", "parallel", "osascript"].includes(name)).length > 0) return part.some((token) => /[$`]/.test(rawOf(token)));
+  // In the text of a heredoc, single quotes keep nothing from the shell.
+  if (!part.some((token) => (token.kind === "redir" && token.heredoc !== undefined ? !token.heredoc.quoted && /[$`]/.test(token.heredoc.seen) : isMade(rawOf(token))))) return false;
+  return words.slice(from, at).some((word) => isMade(word.raw) && !isValue(word)) || !passesOn(name, words.slice(at + 1));
 }
 
 /** What the programs do that the words run in a shell or a process of their own, whose variables end with it. */
@@ -2925,6 +3003,8 @@ function steeringBehind(run: Word[], steered: boolean, stdin: string[]): Steerin
     // The words after its text count only when that can use them, or is itself filled in, as the `{}` of `xargs`.
     if (own === undefined || !(/^[^\w\s/:]+$/.test(own.text) || usesWords(own.text))) continue;
     const others = run.slice(at + 1).filter((word) => word !== own);
+    for (const { text } of others) budget -= text.length; // Each shell among the words has them all read.
+    if (budget < 0) break;
     const sets = others.some(({ text }) => couldSteer(text));
     if (sets) add(said, { ...steeringIn(own.text, true, stdin), sets }, false);
     for (const { text } of others) {
@@ -2947,7 +3027,7 @@ function steeringBehind(run: Word[], steered: boolean, stdin: string[]): Steerin
 }
 
 /** What a builtin does in the shell that runs it, by its words in `run`: `export`, or one that has that shell run a text, then or later. */
-function changeOf(run: Word[], part: Token[], tokens: Token[], steered: boolean, stdin: string[]): Steering {
+function changeOf(run: Word[], part: Token[], steered: boolean, stdin: string[]): Steering {
   const said: Steering = { git: false, refuses: false, sets: false, later: false, defines: false };
   const { raw, text: name } = run[0]!;
   const rest = run.slice(1);
@@ -2959,8 +3039,7 @@ function changeOf(run: Word[], part: Token[], tokens: Token[], steered: boolean,
     if (text.trimStart().startsWith(OUTPUT)) said.later ||= innerOf(rest).some(couldSteer);
   } else if (name === "." || name === "source") {
     if (sourcesStdin(rest)) for (const text of stdin) add(said, steeringIn(text, steered, []), true);
-    // What `. <(…)` reads is only known once it runs. The words of zsh's `. =(…)` are a part of their own.
-    said.later ||= [...innerOf(part), ...(rest[0]?.raw === "=" ? wordsOf(tokens).map(wholeText) : [])].some(couldSteer);
+    said.later ||= innerOf(part).some(couldSteer); // What `. <(…)` reads is only known once it runs.
   } else if (name === "trap" || name === "alias" || name === "emulate") {
     for (const text of texts) {
       const kept = steeringIn(name === "alias" ? text.replace(/^[^=\s]*=/, "") : text, steered, stdin);
