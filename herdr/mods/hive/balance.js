@@ -15,7 +15,6 @@ import { balanceChart } from "./balance-chart.js";
 import { isV3 } from "./layout.js";
 
 const MINUTE = 60_000;
-const LABEL = "Machines up minus runs wanted: idle machines above zero, runs waiting below";
 const NONE_RAN = "No dispatcher ran in the last 8 hours.";
 const MONO = "JetBrains Mono";
 /** How round the corners are, as the layout cuts them. */
@@ -111,12 +110,12 @@ function head(t, { rented, mean, waited }) {
     .child(figure("runs spent waiting", number(`${waited} min`, t.blocked)));
 }
 
-/** The bars over their lines, with the marks at the left and the times below. */
+/** The bars over their lines, with the marks at the left and the times below. It has no label for screen readers, as the design has, since Herdr's elements take none. */
 function plot(t, id, { bars, marks, times }) {
   const at = (i) => `${(100 * i) / (marks.length - 1)}%`;
   /** One half of the chart, with a part of each bar for each key and its colour, in the order from the middle. */
   const half = (name, top, parts) => div().id(`${id}-${name}`).absolute().left(0).top(top).w_full().h("50%").flex().children(bars.map((bar) => column(t, bar, name === "up", parts)));
-  return h_flex().id(`${id}-chart`).aria_label(LABEL).flex_none().w_full().gap(MARKS_GAP).items_start().font_family(MONO).text_size(11).text_color(t.dim)
+  return h_flex().id(`${id}-chart`).flex_none().w_full().gap(MARKS_GAP).items_start().font_family(MONO).text_size(11).text_color(t.dim)
     .child(div().id(`${id}-marks`).relative().flex_none().w(MARKS).h(PLOT)
       .children(marks.map((mark, i) => h_flex().absolute().right(0).top(at(i)).mt(-TEXT / 2).h(TEXT).items_center().child(mark))))
     .child(v_flex().flex_1().min_w(0).gap(4)
