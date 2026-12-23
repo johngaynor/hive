@@ -38,7 +38,7 @@ import { WORD } from "./wordmark.js";
 
 const STACK = "right-body";
 /** How wide the word hive is in the row of hive-v3. */
-const LOGO = 54;
+const LOGO = 72;
 /** The part of the stack of each view whose tab is a word, and that word. The All spaces view, `all-spaces`, has neither a word nor an icon. The others have an icon each: `routines`, `machines`, `factories`, the terminals, which are `work`, and the pixel hive, which is `pixel`. */
 const VIEWS = { dashboard: "Dashboard", space: "Space", rented: "Rented" };
 
