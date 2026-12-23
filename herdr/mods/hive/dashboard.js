@@ -22,11 +22,10 @@
 //
 // An answer is `hive answer`, and a resume `hive resume`, each run in a tab of
 // its own in the card's folder, in place of an idle tab of the card's, which it
-// closes first. tabs.js closes that tab once the step has ended and the card
-// doesn't stay stuck. The panel can't read what that prints, so it looks at the
-// card afresh just before, and again a while after. answers.js says what those
-// looks mean. The Dashboard's tab counts the questions and all of Also needs
-// you, less the cards whose answer or resume is on its way.
+// closes first. sending.js sends them, and says how the panel finds out whether
+// hive has taken one. tabs.js closes that tab once the step has ended and the card
+// doesn't stay stuck. The Dashboard's tab counts the questions and all of Also
+// needs you, less the cards whose answer or resume is on its way.
 //
 // Herdr opens on this, and views.js switches to it. A click on a card that asks
 // you something or is stuck, in the Agents section, does too, and puts that card
@@ -34,18 +33,17 @@
 // Another space has its own questions here.
 import { div } from "gpui-kit";
 import { Input, InputState, TextView, h_flex, v_flex } from "gpui-base";
-import { appHome, checking, exec, spaces } from "herdr";
+import { checking, spaces } from "herdr";
 import { COLORS, noCardsNote, unreadRepos } from "./agents.js";
-import { maySend, mayResume, mayTell, needing, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken, withFirst } from "./answers.js";
+import { needing, withFirst } from "./answers.js";
 import { lineOf } from "./find.js";
-import { seen, sent, tellSent } from "./seen.js";
+import { seen, sent } from "./seen.js";
+import { Sending, placeOf, unsentLine } from "./sending.js";
 import { small, tag } from "./switch.js";
-import { age, closedHere, goTo, openAnswer, openShell } from "./tabs.js";
+import { age, closedHere, goTo, openShell } from "./tabs.js";
 import { asked, show, shown } from "./views.js";
 import { NO_REPO } from "./watching.js";
 
-/** How long hive has to take an answer, before the card can be answered again. */
-const TAKES_MS = 20_000;
 /** How often it looks for new questions, which each need a box. One can't be made while drawing. */
 const BOXES_MS = 300;
 
@@ -138,7 +136,7 @@ export class Dashboard {
   over = {};
 
   constructor(cx) {
-    this.cx = cx;
+    this.sending = new Sending(cx, this.failures);
     if (checking()) return;
     this.makeBoxes();
     cx.timer.every(BOXES_MS, (cx) => {
@@ -156,87 +154,12 @@ export class Dashboard {
       box.on("change", (_event, cx) => cx.notify());
       box.on("submit", (_event, cx) => {
         const card = seen().cards?.find((card) => card.folder === folder && keyOf(card) === key);
-        if (card?.asks) this.send(card, box.value(), cx);
-        else if (card !== undefined) this.carryOn(card, box.value(), cx);
+        if (card?.asks) this.sending.send(card, box.value(), cx);
+        else if (card !== undefined) this.sending.carryOn(card, box.value(), cx);
       });
       this.boxes.set(key, box);
     }
     return missing.length > 0;
-  }
-
-  /** Answers the card, once a fresh look has shown that it still asks the same. */
-  send(card, text, cx) {
-    if (!maySend(card, new Set(Object.keys(sent())), text)) return;
-    const { key, command } = card.asks;
-    const place = placeOf(seen());
-    const space = spaces().find((space) => space.active)?.id; // The tab opens there, whichever space you are in by then.
-    tellSent({ ...sent(), [key]: text });
-    this.failures.delete(key);
-    cx.notify();
-    cx.spawn(async (cx) => {
-      let why = whyNot(await look(card.folder), card);
-      try {
-        if (why === null) await openAnswer(card, [...command, text], key, space);
-      } catch (error) {
-        why = `Couldn't open a tab: ${error.message}`;
-      }
-      if (why !== null) this.fail(card, card.asks.key, { place, text, why }, cx);
-      else this.cx.timer.after(TAKES_MS, (cx) => this.check(card, { place, text }, cx));
-    });
-  }
-
-  /** Sees whether hive has taken the answer. */
-  check(card, answer, cx) {
-    cx.spawn(async (cx) => {
-      const why = whyNotTaken(await look(card.folder), card);
-      if (why !== null) this.fail(card, card.asks.key, { ...answer, why }, cx);
-    });
-  }
-
-  /** Resumes the stuck card, or with a `text` tells it that, as what to do differently, once a fresh look has shown that it is stuck the same. */
-  carryOn(card, text, cx) {
-    const keys = new Set(Object.keys(sent()));
-    if (text === null ? !mayResume(card, keys) : !mayTell(card, keys, text)) return;
-    const of = text === null ? "resume" : "answer";
-    const { key, command } = card[of];
-    const place = placeOf(seen());
-    const space = spaces().find((space) => space.active)?.id; // The tab opens there, whichever space you are in by then.
-    tellSent({ ...sent(), [key]: text });
-    this.failures.delete(key);
-    cx.notify();
-    cx.spawn(async (cx) => {
-      let why = whyNotResumed(await look(card.folder), card, of);
-      try {
-        if (why === null) await openAnswer(card, text === null ? command : [...command, text], key, space);
-      } catch (error) {
-        why = `Couldn't open a tab: ${error.message}`;
-      }
-      if (why !== null) this.fail(card, key, { place, text, why }, cx);
-      else this.cx.timer.after(TAKES_MS, (cx) => this.checkCarriedOn(card, of, { place, text }, cx));
-    });
-  }
-
-  /** Sees whether hive has gone on with the card. The key is let go whatever it finds, or a card that is stuck again could never be resumed. */
-  checkCarriedOn(card, of, how, cx) {
-    const { key } = card[of];
-    cx.spawn(async (cx) => {
-      const why = whyNotResumedYet(await look(card.folder), card, of);
-      if (why !== null) this.fail(card, key, { ...how, why }, cx);
-      else this.letGo(key, cx);
-    });
-  }
-
-  /** Lets the key be used again. */
-  letGo(key, cx) {
-    const { [key]: _sent, ...others } = sent();
-    tellSent(others);
-    cx.notify();
-  }
-
-  /** Lets the question be answered, or the card resumed, again, and says why it has to be. The box still has what you typed. */
-  fail(card, key, failure, cx) {
-    this.failures.set(key, { title: card.title, ...failure });
-    this.letGo(key, cx);
   }
 
   /** Opens the question with this key as far as `stage` says, "brief" or "all", or closes it with null. */
@@ -259,23 +182,9 @@ export class Dashboard {
     // Herdr opens on this, and can know the space before the tab. The first tab after none isn't you going to another.
     const wentOn = over.tab !== undefined && over.tab !== now.tab && !closedHere(over.tab);
     if (shown() === "dashboard" && over.asked === asked && over.space === now.space && wentOn) show("work");
-    return page(t, seen(), { boxes: this.boxes, sent: sent(), failures: this.failures, opened: this.opened, first, now: Date.now(), open: this.open.bind(this), send: this.send.bind(this), carryOn: this.carryOn.bind(this), dismiss: this.dismiss.bind(this) });
+    return page(t, seen(), { boxes: this.boxes, sent: sent(), failures: this.failures, opened: this.opened, first, now: Date.now(), open: this.open.bind(this), send: (card, text, cx) => this.sending.send(card, text, cx), carryOn: (card, text, cx) => this.sending.carryOn(card, text, cx), dismiss: this.dismiss.bind(this) });
   }
 }
-
-/** Reads the cards of the repo that `folder` is in afresh, as main.js does. Of those, only the one in `folder` counts here. */
-async function look(folder) {
-  try {
-    const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/cards.ts`, folder]);
-    if (code !== 0) throw new Error(stderr.trim().split("\n").find((line) => line.includes("Error")) ?? `node ended with ${code}`);
-    return JSON.parse(stdout);
-  } catch (error) {
-    return { cards: [], problem: error.message };
-  }
-}
-
-/** Whose cards were read as `at`: the repo, or with no one repo, as in the folder of a space with several, the id of the Herdr space. An answer that wasn't sent shows only there. */
-const placeOf = ({ repo, space }) => repo ?? space;
 
 /** `on` has how answering stands, the folder of the card that shows first, the time, and what a click does. */
 function page(t, at, on) {
@@ -312,10 +221,11 @@ function notACard(t, { kind, name, text }) {
 export const panel = (t, id) => v_flex().id(id).flex_none().w_full().p(14).gap(10).rounded(8).border_1().border_color(t.border).bg(t.chrome);
 
 /** An answer that hive didn't get, with what it said, so that you can use it elsewhere. */
-function unsent(t, [key, { title, text, why }], on) {
+function unsent(t, [key, failure], on) {
+  const { text } = failure;
   return panel(t, `unsent-${key}`)
     .child(h_flex().gap(8).items_start()
-      .child(div().flex_1().min_w(0).text_color(t.ansi1).child(`Your ${text === null ? "resume of" : "answer to"} ${title} wasn't sent. ${why}`))
+      .child(div().flex_1().min_w(0).text_color(t.ansi1).child(unsentLine(failure)))
       .child(div().id(`unsent-close-${key}`).flex_none().px(5).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
         .tooltip("Clear this").on_click((_event, cx) => on.dismiss(key, cx)).child("×")))
     .when(text !== null, (el) => el.child(div().text_color(t.muted).child(`You answered: ${text}`)));
