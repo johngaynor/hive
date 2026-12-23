@@ -2588,25 +2588,48 @@ const NAMES_STEERING = new RegExp(`(^|\\W)${STEERING}`);
 /** The letters after a backslash that stand for a character in `$'…'`. */
 const ESCAPED: Record<string, string> = { n: "\n", t: "\t", r: "\r", a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", v: "\v" };
 
-/** What stands between the quotes of a `$'…'`, as the shell reads it, with a `\x48` or bash's `\x{48}` as the character that it is. bash ends the text at a NUL, as at `\0`, and zsh doesn't: with `whole`, it is given as zsh has it. zsh's `\C-@` counts as one too. */
-function ansi(text: string, whole = false): string {
-  const read = text.replace(/\\(?:x\{([\da-fA-F]+)\}?|x([\da-fA-F]{1,2})|u([\da-fA-F]{1,4})|U([\da-fA-F]{1,8})|([0-7]{1,3})|(c@|C-?[@ `])|([\s\S]))/g, (all, braced, x, u, U, octal, nul, char) => {
-    if (char !== undefined) return ESCAPED[char] ?? (/[\\'"?]/.test(char) ? char : all);
-    const code = nul !== undefined ? 0 : octal !== undefined ? parseInt(octal, 8) & 255 : parseInt(braced?.slice(-2) ?? x ?? u ?? U, 16);
+/** The ways to read a `$'…'`: as bash does, as zsh does, and as a shell that doesn't know the escapes for a character, such as dash, or the bash 3.2 of a Mac for `\u`. */
+type Quoting = "bash" | "zsh" | "plain";
+
+/** The escapes that each of these knows in a `$'…'`. bash has `\x{48}` and `\cx`. zsh has `\C-x` in place of that, also before another escape, as in `\C-\x40`, and takes an `\x` with no digits for a NUL. */
+const ESCAPES: Record<Quoting, RegExp> = {
+  bash: /\\(?:c(?:\\\\|[\s\S])|x\{[\da-fA-F]+\}?|x[\da-fA-F]{1,2}|u[\da-fA-F]{1,4}|U[\da-fA-F]{1,8}|[0-7]{1,3}|[\s\S])/g,
+  zsh: /(?:\\C-?)+(?:\\(?:x[\da-fA-F]{0,2}|u[\da-fA-F]{1,4}|U[\da-fA-F]{1,8}|[0-7]{1,3}|[\s\S])|[^\\])|\\(?:x[\da-fA-F]{0,2}|u[\da-fA-F]{1,4}|U[\da-fA-F]{1,8}|[0-7]{1,3}|[\s\S])/g,
+  plain: /\\[\s\S]/g,
+};
+
+/** The control character of this one, as a NUL for `@`, a space or a backtick, and a line break for `J`. */
+const control = (char: string) => (char === "?" ? "\x7f" : String.fromCharCode(char.charCodeAt(0) & 0x1f));
+
+/** What stands between the quotes of a `$'…'`, as a shell reads it, with a `\x48` as the character that it is. An escape that the shell doesn't know stays as it is written. bash ends the text at a NUL, as at `\0`, and zsh doesn't. */
+function ansi(text: string, quoting: Quoting): string {
+  const read = text.replace(ESCAPES[quoting], (all) => {
+    const kind = all[1]!;
+    if (quoting === "plain" && /[0-7]/.test(kind)) return all;
+    if (quoting === "zsh" && kind === "C" && all.length > 2) {
+      const rest = all.replace(/^(?:\\C-?)+(?=[\s\S])/, "");
+      const of = rest.startsWith("\\") ? ansi(rest, quoting) : rest;
+      return control(of) + of.slice(1);
+    }
+    if (quoting === "bash" && kind === "c" && all.length > 2) return control(all.at(-1)!);
+    if (/[0-7]/.test(kind)) return String.fromCharCode(parseInt(all.slice(1), 8) & 255);
+    if (all.length === 2 && !(quoting === "zsh" && kind === "x")) return ESCAPED[kind] ?? (/[\\'"?]/.test(kind) ? kind : all);
+    const digits = all.slice(2).replace(/[{}]/g, "");
+    const code = parseInt((kind === "x" ? digits.slice(-2) : digits) || "0", 16);
     return code > 0x10ffff ? all : String.fromCodePoint(code);
   });
-  return whole ? read : read.split("\0", 1)[0]!;
+  return quoting === "bash" ? read.split("\0", 1)[0]! : read;
 }
 
 /** The text with each `$'…'` in it as `ansi` reads it. */
-const withAnsi = (text: string, whole = false) => text.replace(/\$'((?:[^'\\]|\\[\s\S])*)'/g, (_, inside) => ansi(inside, whole));
+const withAnsi = (text: string, quoting: Quoting) => text.replace(/\$'((?:[^'\\]|\\[\s\S])*)'/g, (_, inside) => ansi(inside, quoting));
 
-/** The word with its text as a program gets it, also where it has quotes that start with a `$`, as `$'HOME=x'`, which `lex` leaves as they are written. `whole` is as `ansi` has it. */
-function asGiven(word: Word, whole: boolean): Word {
+/** The word with its text as a program gets it, also where it has quotes that start with a `$`, as `$'HOME=x'`, which `lex` leaves as they are written. */
+function asGiven(word: Word, quoting: Quoting): Word {
   if (!/\$['"]/.test(word.raw)) return word;
-  if (word.inner.length > 0) return { ...word, text: withAnsi(word.text, whole) }; // Its quotes can hold a substitution with quotes of its own.
+  if (word.inner.length > 0) return { ...word, text: withAnsi(word.text, quoting) }; // Its quotes can hold a substitution with quotes of its own.
   const text = word.raw.replace(/\$'((?:[^'\\]|\\[\s\S])*)'|'([^']*)'|\$?"((?:[^"\\]|\\[\s\S])*)"|\\([\s\S])/g, (_, dollar, single, double, char) =>
-    dollar !== undefined ? ansi(dollar, whole) : (single ?? double?.replace(/\\([$`"\\\n])/g, (_all: string, one: string) => (one === "\n" ? "" : one)) ?? char),
+    dollar !== undefined ? ansi(dollar, quoting) : (single ?? double?.replace(/\\([$`"\\\n])/g, (_all: string, one: string) => (one === "\n" ? "" : one)) ?? char),
   );
   return { ...word, text };
 }
@@ -2614,20 +2637,21 @@ function asGiven(word: Word, whole: boolean): Word {
 /** The text without its quotes and backslashes, a `$` before one of these and the lines that a backslash joins, so that `HO$''ME` is `HOME`. */
 const bare = (text: string) => text.replace(/\\\n|\$(?=[\\'"])|['"\\]/g, "");
 
-/** The text as it is, and as a shell could have it that reads it again: with each `$'…'` in it read as bash does and as zsh does, and with and without its quotes. */
-const readAgain = (text: string) => [text, ...[withAnsi(text), withAnsi(text, true)].flatMap((one) => [one, bare(one)])];
+/** The text as it is, and as a shell could have it that reads it again: with each `$'…'` in it read in each way, and with and without its quotes. */
+const readAgain = (text: string) => [...new Set([text, ...(["bash", "zsh", "plain"] as const).flatMap((quoting) => [withAnsi(text, quoting), bare(withAnsi(text, quoting))])])];
 
 /** Whether a text has a word in it that looks as if it set such a variable, for what the guard can't read more closely, also with quotes or escapes in its name. */
 const couldSteer = (text: string) => readAgain(text).some((one) => NAMES_STEERING.test(one));
 
-/** Whether bash and zsh have different texts for the word, or the one after the redirection, since a `$'…'` in it has a NUL. */
-function hasNul(token: Token): boolean {
+/** Whether this way to read a `$'…'` gives another text than bash's for the word, or the one after the redirection, as by a NUL in it, or an escape that only one of them knows. */
+function differs(token: Token, quoting: Quoting): boolean {
   const raw = token.kind === "word" ? token.raw : token.kind === "redir" ? (token.target?.raw ?? "") : "";
-  return raw.includes("$'") && withAnsi(raw, true).includes("\0");
+  return raw.includes("$'") && withAnsi(raw, quoting) !== withAnsi(raw, "bash");
 }
 
-/** Whether a command could spell any word by an escape for a character, as `$'\x61'`, also in a text in it, where quotes and lines that a backslash joins can cut the escape up. */
-const couldSpell = (command: string) => /\$[\\'"\n]*'/.test(command) && /\\[\\'"\n]*[xuU0-7cC]/.test(command);
+/** Whether a command could spell any word by an escape for a character, as `$'\x61'`, also in a text in it, where quotes, also ones that start with a `$`, and lines that a backslash joins can cut the escape up. Each run of these is made one backslash first, or nothing when it has none, so that a long run takes no longer. */
+const couldSpell = (command: string) =>
+  /\$[\\'"\n]*'/.test(command) && /\\[xuU0-7cC]/.test(command.replace(/(?:[\\'"\n]|\$(?=[\\'"\n]))+/g, (run) => (run.includes("\\") ? "\\" : "")));
 
 /** Whether a command could set such a variable at all. One without any of the names in it, whatever quotes cut them up, and without an escape for a character, sets none, so that nothing more is read for it. */
 const mentionsSteering = (command: string) => /HOME|GIT_/.test(bare(command).replaceAll("\n", "")) || couldSpell(command);
@@ -2893,10 +2917,15 @@ function splitsFolders(text: string): boolean {
  * a `..` by `escapes`. That reading only adds to what counts in `/dev` and
  * `/dev/fd`, where any name with a variable does, as `/dev/fd/$X:h`. A link to one
  * isn't known, as `l/0` after `ln -s /dev/fd l`, or `l/stdout` after `ln -s /dev l`,
- * nor a `..` that variables make of single dots, as `$X$X` after `X=.`.
+ * nor a value whose `..` other variables make of single dots, as `Y=$X$X/…` after
+ * `X=.`, nor one with the name of stdin that a NUL in it, or a modifier of zsh's,
+ * ends, as `/${X}x` after `X=$'dev/stdin\0'`, but in `/dev` and `/dev/fd`. A NUL in
+ * the file as it is written ends its name.
  */
 function couldBeDescriptor(file: string): boolean {
   budget -= file.length;
+  const nul = file.indexOf("\0");
+  if (nul >= 0 && couldBeDescriptor(file.slice(0, nul))) return true;
   const plain = withoutDefaults(file);
   if (splitsFolders(plain)) return true;
   const [end = "", above] = path.posix.normalize(plain).split("/").reverse();
@@ -2945,7 +2974,7 @@ function leavesStdin(text: string): boolean {
 /** What leavesStdin says of one command of the text, without its substitutions. */
 function partLeavesStdin(part: Token[]): boolean {
   if (redirsOf(part).some(({ text }) => text.startsWith("<"))) return false;
-  const words = wordsOf(part).map((word) => asGiven(word, true));
+  const words = wordsOf(part).map((word) => asGiven(word, "zsh"));
   const at = words.findIndex((word) => !isAssignment(word));
   if (at < 0) return true;
   const name = nameOf(words[at]!);
@@ -3028,12 +3057,15 @@ function add(to: Steering, one: Steering, same: boolean): void {
  * and so does what `alias` and `trap` keep, so in a command that has such a one,
  * every git is refused once a variable is set anywhere in it. commandsIn gives
  * the end of a part as one too, so whether a variable is set before a part goes
- * by where both stand. The words of a list set nothing. Where bash and zsh have
- * different texts for a word, by a NUL in it, what either does counts.
+ * by where both stand. The words of a list set nothing. Where shells have
+ * different texts for a word, by an escape in a `$'…'`, what any of them does
+ * counts.
  */
 function steeringOf(read: Token[], steered: boolean, given: string[]): Steering {
-  const said = steeringBy(read, steered, given, (word) => asGiven(word, false));
-  if (read.some(hasNul)) add(said, steeringBy(read, steered, given, (word) => asGiven(word, true)), true);
+  const said = steeringBy(read, steered, given, (word) => asGiven(word, "bash"));
+  for (const quoting of ["zsh", "plain"] as const) {
+    if (read.some((token) => differs(token, quoting))) add(said, steeringBy(read, steered, given, (word) => asGiven(word, quoting)), true);
+  }
   return said;
 }
 

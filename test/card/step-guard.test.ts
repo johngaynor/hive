@@ -1958,14 +1958,32 @@ const GUARDED: [command: string, says: string][] = [
   ["{ trap \". =(cat \\$'/dev/stdin\\\\0x')\" DEBUG; git log; } <<< 'HOME=x'", "refused"],
   ["{ trap \". =(cat \\$'/dev/stdin\\\\\"\"0x')\" DEBUG; git log; } <<< 'HOME=x'", "refused"], // Quotes cut the escape up.
   ["{ trap \". =(cat \\$\\\n'/dev/stdin\\\\0x')\" DEBUG; git log; } <<< 'HOME=x'", "refused"],
-  ["trap \"export \\$'\\\\\"\"x48OME=x'\" DEBUG; git log", "refused"],
+  ["{ trap \". =(cat \\$'/dev/stdin\\\\\"$''\"0x')\" DEBUG; git log; } <<< 'HOME=x'", "refused"],
+  ["{ trap \". =(cat \\$'/dev/stdin\\\\\\\n0x')\" DEBUG; git log; } <<< 'HOME=x'", "refused"],
   ["{ trap \". =(cat \\$'/dev/stdin\\\\C-@x')\" DEBUG; git log; } <<< 'HOME=x'", "refused"], // zsh's NUL.
   ["trap \". \\$'/dev/stdin\\\\C-@x'\" DEBUG <<< 'HOME=x'; git log", "refused"],
+  ["trap \". \\$'/dev/stdin\\\\C@x'\" DEBUG <<< 'HOME=x'; git log", "refused"],
+  ["trap \". \\$'/dev/stdin\\\\C- x'\" DEBUG <<< 'HOME=x'; git log", "refused"],
+  ["trap \". \\$'/dev/stdin\\\\C-\\\\x40x'\" DEBUG <<< 'HOME=x'; git log", "refused"],
+  ["trap \". \\$'/dev/stdin\\\\C-\\\\100x'\" DEBUG <<< 'HOME=x'; git log", "refused"],
+  ["trap \". \\$'/dev/stdin\\\\c x'\" DEBUG <<< 'HOME=x'; git log", "refused"], // bash's NUL.
+  // An escape that only one shell knows stays as it is written in the others, where it hides nothing after it.
+  ["trap $'X=\\C- HOME=x' DEBUG; git log", "refused"],
+  ["trap $'X=\\c HOME=x' DEBUG; git log", "refused"],
+  ["eval Y=$'\\C HOME=/x'; git log", "refused"],
+  ["HOME=x; trap $'X=\\C- git log' EXIT", "refused"],
+  ["trap $': \\u0023; HOME=x' DEBUG; git log", "refused"], // A `#` where it is known.
+  ["trap $'ls\\cJHOME=x' DEBUG; git log", "refused"], // A line break, in bash.
+  ["trap $'ls\\C-JHOME=x' DEBUG; git log", "refused"], // And in zsh.
   [`X=$'${"\\x2e\\x2e/".repeat(12)}dev/stdin'; { trap '. src/$X' DEBUG; git log; } <<< 'HOME=x'`, "refused"],
   // An escape or a `..` elsewhere takes nothing away from what counts in `/dev` and `/dev/fd`.
   ["X=0/a; printf $'\\033[0m'; { trap '. /dev/fd/$X:h' DEBUG; git log; } <<< 'HOME=x'", "refused"],
   ["X=$'stdin\\0'; { trap '. /dev/${X}x' DEBUG; git log; } <<< 'HOME=x'", "refused"],
+  ["D=/dev; X=stdin/a; printf $'\\033[0m'; { trap '. $D/$X:h' DEBUG; git log; } <<< 'HOME=x'", "refused"],
   ["X=0/a; { trap '. /dev/fd/$X:h' DEBUG; git log main..HEAD; } <<< 'HOME=x'", "refused"],
+  ["X=stdin/a; { trap '. /dev/$X:h' DEBUG; git log main..HEAD; } <<< 'HOME=x'", "refused"],
+  ["X=/dev/stdin/a; { trap '. $X:h' DEBUG; git log main..HEAD; } <<< 'HOME=x'", "refused"],
+  ["X=.; { trap '. src/$X$X/$X$X/dev/stdin' DEBUG; git log; } <<< 'HOME=x'", "refused"],
   // Before such a glob, which can also be a word of its own.
   ["HOME=/x; zsh -c '. /dev/stdin' (src|x) <<'EOF'\ngit log\nEOF", "refused"],
   ["HOME=/x; eval '. /dev/stdin' (src|x) <<'EOF'\ngit log\nEOF", "refused"],
@@ -2169,6 +2187,10 @@ const GUARDED: [command: string, says: string][] = [
   ["trap '. =(node x.ts)' DEBUG; printf $'a\\n'; tee .conf <<'EOF'\nHOME=/x\nEOF\ngit status", "nothing"], // `\n` spells no letter.
   ["trap '. =(node x.ts)' DEBUG; printf 'a\\0'; tee .conf <<'EOF'\nHOME=/x\nEOF\ngit status", "nothing"], // Not in a `$'…'`.
   ["cd ..; export HOME=$T\ncat > \"$TMPDIR/$N.md\" <<'EOF'\ngit status is clean\nEOF\necho 'npm test' | sh", "nothing"],
+  ["cd ..; export HOME=$T\ncat > \"../$N.md\" <<'EOF'\ngit status is clean\nEOF\necho 'npm test' | sh", "nothing"],
+  // The doc names these two as limits: a variable whose `..` others make, and one that a NUL in its value ends.
+  ["X=.; Y=$X$X/$X$X/dev/stdin; { trap '. src/$Y' DEBUG; git log; } <<< 'HOME=x'", "nothing"],
+  ["X=$'dev/stdin\\0'; { trap '. /${X}x' DEBUG; git log; } <<< 'HOME=x'", "nothing"],
   ["export HOME=$T; trap 'zsh =(node x.ts)' EXIT; tee notes.md <<'EOF'\ngit status is clean\nEOF", "nothing"],
   ["trap '. =(cat vars.sh)' DEBUG; tee .conf <<'EOF'\nHOME=/x\nEOF\ngit status", "nothing"],
   ["alias cat=tee\n{ trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x'", "nothing"], // The doc names this as a limit: `cat` is taken for the program.
