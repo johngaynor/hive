@@ -1,16 +1,17 @@
 // The tile Needs you of the layout hive-v3, over Chat: how many cards are under
 // way, how many of them need you and why, and a row for each that does, with its
 // steps and how long it has stood so. A click on the row of a card that asks
-// something opens the dialog that ask-dialog.js draws, where you answer it. A click
-// on any other row does nothing yet.
+// something opens the dialog that ask-dialog.js draws, where you answer it, and one
+// on that of a stuck card the one that stuck-dialog.js draws, where you get it going
+// again. A click on any other row does nothing yet.
 //
 // main.js reads the cards. This draws them, and says why there are none in the
 // words of the Agents section. A card whose answer or resume is on its way counts
 // as Working, as it does there.
 //
-// This also sends the answers that the dialog took, as sending.js says, since the
-// dialog can be closed by then. Why one wasn't sent is over the rows, until you
-// clear it or answer again. A tile made anew, as when Herdr restarts or you come
+// This also sends the answers and resumes that the dialogs took, as sending.js says,
+// since a dialog can be closed by then. Why one wasn't sent is over the rows, until
+// you clear it or try again. A tile made anew, as when Herdr restarts or you come
 // from Vibe, looks at what became of the answers and resumes still under way then.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
@@ -21,6 +22,7 @@ import { openAsk } from "./ask-dialog.js";
 import { MONO } from "./issues.js";
 import { seen, sent, tellToSend, tellUnsent, toSend, unsent } from "./seen.js";
 import { Sending, letGo, placeOf, sharedFailures, unsentLine } from "./sending.js";
+import { openStuck } from "./stuck-dialog.js";
 import { frame } from "./tile.js";
 import { NO_REPO } from "./watching.js";
 
@@ -34,7 +36,7 @@ const STATUS = 54;
 const NAME = 110;
 /** What stands for a figure that isn't known. */
 const UNKNOWN = "–";
-/** How often it looks for an answer to send. */
+/** How often it looks for an answer or a resume to send. */
 const SEND_MS = 300;
 
 export class NeedsSection {
@@ -59,12 +61,12 @@ export class NeedsSection {
   }
 }
 
-/** Drops what an earlier tile left, which Herdr may have kept over a restart: an answer that it never started to send, which would come late now, and why others weren't sent. */
+/** Drops what an earlier tile left, which Herdr may have kept over a restart: an answer or a resume that it never started to send, which would come late now, and why others weren't sent. */
 function forget() {
   const left = toSend();
   if (left.length > 0) {
     tellToSend([]);
-    letGo(...left.map(({ card }) => card.asks.key));
+    letGo(...left.map(({ card, of }) => card[of].key));
   }
   if (Object.keys(unsent()).length > 0) tellUnsent({});
 }
@@ -185,8 +187,9 @@ function textWidth(text) {
 function row(t, card, width) {
   const { id, name, title, folder, status, since, steps, at, asks } = card;
   const color = t[COLORS[status]];
+  const open = asks ? openAsk : status === "Stuck" ? openStuck : null;
   return h_flex().id(`needs-card-${folder}`).flex_none().w_full().h(26).gap(8).items_center().border_t(1).border_color(t.border)
-    .when(Boolean(asks), (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click(() => openAsk(card)))
+    .when(open !== null, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click(() => open(card)))
     .child(div().id(`needs-light-${folder}`).flex_none().size(7).rounded_full().bg(color))
     .child(div().flex_none().w(STATUS).truncate().text_size(11).font_semibold().text_color(color).child(status))
     .child(div().id(`needs-name-${folder}`).flex_none().w(width).truncate().text_color(t.dim).tooltip(id ?? name).child(id ?? name))

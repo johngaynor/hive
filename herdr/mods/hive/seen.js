@@ -3,7 +3,7 @@
 import { panes, setShared, shared, terminals } from "herdr";
 
 const KEY = "hive-seen";
-/** What was answered in the Dashboard, or in the dialog of hive-v3, by the key of its question or of the stuck card, for the other sections to show too. A resume has null in place of a text. */
+/** What was answered in the Dashboard, or in a dialog of hive-v3, by the key of its question or of the stuck card, for the other sections to show too. A resume has null in place of a text. */
 const SENT = "hive-answers";
 /** The tabs that those answers run in, for tabs.js to close once they have done. */
 const TABS = "hive-answer-tabs";
@@ -39,7 +39,7 @@ export function tellUnderWay(answers) {
 const TO_SEND = "hive-v3-to-send";
 const UNSENT = "hive-v3-unsent";
 
-/** The answers that the dialog of hive-v3 took, as `take` in sending.js gives them, for the tile Needs you to send. */
+/** The answers and resumes that the dialogs of hive-v3 took, as `take` and `takeOn` in sending.js give them, for the tile Needs you to send. */
 export function toSend() {
   return shared(TO_SEND) ?? [];
 }
@@ -48,7 +48,7 @@ export function tellToSend(answers) {
   setShared(TO_SEND, answers);
 }
 
-/** The answers from that dialog that hive didn't get, by the key of their question: the card's `title` and `folder`, the `place` that they were sent from, the `text`, and `why`. */
+/** The answers and resumes from those dialogs that hive didn't get, by the key of their question or stuck card: the card's `title` and `folder`, the `place` that they were sent from, the `text`, which is null for a resume, and `why`. */
 export function unsent() {
   return shared(UNSENT) ?? {};
 }

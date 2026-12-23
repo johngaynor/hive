@@ -1,0 +1,293 @@
+// Starts hive: none
+// The dialog of the layout hive-v3 that a click on a Stuck row opens, and how its
+// resumes, and what it says to do differently, go out through the tile Needs you,
+// which outlasts it.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { THEME, context, fakeHerdr, newWorld, read, world } from "../fake-herdr.ts";
+
+const MINUTE = 60_000;
+const FOLDER = "/code/sort";
+const LINEAR = "https://linear.app/acme/issue/LAB-131/sort";
+const SAID = "There is no orders table.\n\n- The migration isn't on main.";
+
+const resumes = (key = "r1", step: string | null = "build") => ({ key, step, command: ["node", "cli.ts", "resume"] });
+const tells = (key = "r1") => ({ key, command: ["node", "cli.ts", "answer"] });
+/** A stuck card in /code/sort, as cards.ts gives it, which can be resumed and told what to do differently. */
+const stuck = (more: object = {}) => ({
+  id: "LAB-131", title: "Sort the orders", name: "sort", folder: FOLDER, status: "Stuck", text: "build failed: There is no orders table.", steps: ["plan", "build", "review", "pr"], at: 1,
+  since: Date.now() - 41 * MINUTE, model: "", issue: null, cost: null, pid: null, asks: null, link: null, resume: resumes(), answer: tells(), stop: null, said: null, clear: null, ...more,
+});
+/** The same card, stuck once more after it ran. */
+const again = () => stuck({ text: "build failed: No disk.", resume: resumes("r2"), answer: tells("r2") });
+/** The same card once it runs. */
+const working = () => stuck({ status: "Working", text: "build", resume: null, answer: null });
+
+/** What the panel last read, in the repo at `repo`. */
+const reads = (cards: object[], repo = "/code/api") => (world.kept["hive-seen"] = { repo, cards, watch: null });
+
+/** V3 with these cards, whose tile Needs you is drawn, and the dialog of the card in /code/sort over it. */
+async function v3(cards: object[]) {
+  newWorld({ props: { part: "stuck", folder: FOLDER, overlay: "o1" } });
+  reads(cards);
+  fakeHerdr();
+  await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it, since it and dashboard.js import each other.
+  const { NeedsSection }: any = await import("../../herdr/mods/hive/needs.js");
+  const { StuckDialog }: any = await import("../../herdr/mods/hive/stuck-dialog.js");
+  const [ofTile, ofDialog] = [context(), context()];
+  let shown = { tile: new NeedsSection(ofTile), cx: ofTile };
+  let dialog = new StuckDialog(ofDialog);
+  ofTile.open = ofDialog.open = false;
+  const spawned: Promise<unknown>[] = [];
+  /** Has the view of `cx` do what it put off for `ms`, the last time that it did. */
+  const tick = (cx: any, ms: number) => {
+    const now = context();
+    cx.timers.findLast((timer: { ms: number }) => timer.ms === ms).tick(now);
+    now.open = false;
+    spawned.push(...now.spawned);
+    return now;
+  };
+  const inDialog = () => read(dialog.draw(THEME));
+  const inTile = () => read(shown.tile.draw(THEME));
+  return {
+    inDialog,
+    inTile,
+    says: () => inDialog().texts.map(({ text }) => text),
+    has: (id: string) => inDialog().ids.has(id),
+    hasRow: () => inTile().ids.has(`needs-card-${FOLDER}`),
+    box: () => dialog.box,
+    click: (id: string) => {
+      const cx = context();
+      inDialog().ids.get(id).click({}, cx);
+      return cx;
+    },
+    close: () => (dialog = null),
+    /** Herdr restarts, or V3 is switched to: the tile is made anew. */
+    restarts: () => {
+      const cx = context();
+      shown = { tile: new NeedsSection(cx), cx };
+      cx.open = false;
+    },
+    makesBox: () => tick(ofDialog, 300),
+    /** The tile starts what waits for it. */
+    starts: () => tick(shown.cx, 300),
+    /** The 20 seconds are over. */
+    checks: () => tick(shown.cx, 20_000),
+    /** The one command that is under way ends, a look at the cards with these, or one that fails and prints `stderr`. */
+    looks: async (cards: object[], code = 0, stderr = "") => {
+      await new Promise(setImmediate);
+      assert.equal(world.reads.length, 1, "one command is under way");
+      world.reads.shift()({ code, stdout: JSON.stringify({ cards }), stderr });
+      await new Promise(setImmediate);
+    },
+    done: () => Promise.all(spawned),
+  };
+}
+const tabs = () => world.runs.filter(([what]: [string]) => what === "tab.new").map(([, asked]: [string, object]) => asked);
+
+const STEPS = "plan · build · review · pr";
+const WHY = "build failed: There is no orders table.";
+const CUT_OFF = "its start was cut off, and it has no run. Clear it away to start the card again";
+const CLEAR = ['cd "/code/api"', 'git worktree remove --force --force "/code/sort"', "git branch -D card/sort"];
+const NEITHER = { resume: null, answer: null };
+/** Each row is a stuck card, what its dialog says after its status, name and title and the ×, and the buttons at its end, and whether it has the box. */
+const DIALOGS: [what: string, card: any, says: string[], buttons: string[], box: boolean][] = [
+  [
+    "of which hive knows everything",
+    stuck({ model: "sonnet", cost: 0.4, issue: LINEAR, said: { step: "build", text: SAID, session: "s" } }),
+    [STEPS, "Stuck for 41m", WHY, "How build ended:", SAID, "On step", "build, 2 of 4", "Agent", "Sonnet", "Cost", "$0.40 so far, at API prices", "Worktree", "sort"],
+    ["Run build again", "Send", "Linear"],
+    true,
+  ],
+  ["whose reason has all that its step said", stuck({ said: { step: "build", text: "There is no orders table.", session: null } }), [STEPS, "Stuck for 41m", WHY, "On step", "build, 2 of 4", "Worktree", "sort"], ["Run build again", "Send"], true],
+  ["with an issue of GitHub, stopped before review", stuck({ id: "#12", at: 2, resume: resumes("r1", "review"), issue: "https://github.com/acme/api/issues/12" }), [STEPS, "Stuck for 41m", WHY, "On step", "review, 3 of 4", "Worktree", "sort"], ["Run review again", "Send", "Open issue"], true],
+  ["whose issue is no web page", stuck({ issue: "file:///Applications/Calculator.app" }), [STEPS, "Stuck for 41m", WHY, "On step", "build, 2 of 4", "Worktree", "sort"], ["Run build again", "Send"], true],
+  ["whose breakdown isn't finished", stuck({ at: 0, resume: resumes("r1", null) }), [STEPS, "Stuck for 41m", WHY, "On step", "plan, 1 of 4", "Worktree", "sort"], ["Resume", "Send"], true],
+  ["that was broken down", stuck({ at: 0, resume: resumes("r1", null), answer: null }), [STEPS, "Stuck for 41m", WHY, "On step", "plan, 1 of 4", "Worktree", "sort"], ["Resume"], false],
+  ["that an older panel read, with no step", stuck({ resume: { key: "r1", command: [] } }), [STEPS, "Stuck for 41m", WHY, "On step", "build, 2 of 4", "Worktree", "sort"], ["Resume", "Send"], true],
+  ["whose run can't be read", stuck({ id: null, steps: [], at: 0, text: "It is broken.", ...NEITHER }), ["Stuck for 41m", "It is broken.", "Worktree", "sort"], [], false],
+  ["that is past its steps", stuck({ at: 4, text: "its worktree is on no branch", ...NEITHER }), [STEPS, "Stuck for 41m", "its worktree is on no branch", "Worktree", "sort"], [], false],
+  ["whose start was cut off", stuck({ id: null, steps: [], at: 0, text: CUT_OFF, clear: CLEAR, ...NEITHER }), ["Stuck for 41m", CUT_OFF, `\`\`\`sh\n${CLEAR.join("\n")}\n\`\`\``, "Worktree", "sort"], [], false],
+];
+for (const [what, card, says, buttons, withBox] of DIALOGS) {
+  test(`the dialog of a stuck card ${what} has the card, why it is stuck, what hive knows of it, and what gets it going`, async () => {
+    const { inDialog, click, box } = await v3([card]);
+    box()?.set_value("Sort by date"); // So that Send can be pressed too.
+    const { texts, ids } = inDialog();
+    assert.deepEqual(texts.map(({ text }) => text), ["Stuck", card.id ?? "sort", "Sort the orders", "×", ...says, ...buttons]);
+    assert.equal(texts[0]!.color, "ansi1");
+    const light = ids.get("stuck-light");
+    assert.deepEqual([light.side, light.round, light.fill], [7, true, "ansi1"]);
+    assert.equal(texts.find(({ text }) => text === card.text)!.color, "ansi1", "why is in red");
+    if (card.steps.length > 0) {
+      assert.equal(ids.get("stuck-steps").tip, card.at < 4 ? `On ${card.steps[card.at]}, step ${card.at + 1} of 4` : "Past all 4 steps");
+      assert.deepEqual(ids.get("stuck-steps").kids.map(({ fill }: { fill: string }) => fill), card.steps.map((_: string, i: number) => (i < card.at ? "dim" : i === card.at ? "ansi1" : "border")));
+    }
+    assert.equal(ids.get("stuck-worktree").tip, FOLDER);
+    if (ids.has("stuck-more")) assert.equal(ids.get("stuck-more").scrollsY, true, "what is long scrolls, so that the buttons stay in sight");
+    assert.equal(ids.has("stuck-box"), withBox);
+    if (withBox) {
+      const typing = context();
+      box().handlers.change({}, typing);
+      assert.equal(typing.notified, 1, "Send lights up as you type");
+    }
+    if (ids.has("stuck-issue")) assert.deepEqual(click("stuck-issue").opened, [card.issue]);
+    if (card.resume?.step === null) assert.match(ids.get("stuck-resume").tip, /breaking it down/);
+    click("stuck-close");
+    assert.deepEqual(world.closed, ["o1"]);
+  });
+}
+
+/** Each row is how you get the card going, what is typed, what does it, the command's end, and what the dialog then says. */
+const WAYS: [how: string, typed: string, id: string | null, argv: string[], says: string][] = [
+  ["Run build again", "", "stuck-resume", ["resume"], "hive resume is on its way"],
+  ["Run build again, with something typed,", "Sort by date", "stuck-resume", ["resume"], "hive resume is on its way"],
+  ["Send", "Sort by date", "stuck-send", ["answer", "Sort by date"], "Your answer is on its way: Sort by date"],
+  ["Enter in the box", "Sort by date", null, ["answer", "Sort by date"], "Your answer is on its way: Sort by date"],
+];
+for (const [how, typed, id, argv, line] of WAYS) {
+  test(`${how} runs hive ${argv[0]} once, after a fresh look, in a background tab, and the dialog says that it is on its way`, async () => {
+    const { inDialog, says, has, hasRow, box, starts, looks, checks, done } = await v3([stuck()]);
+    box().set_value(typed);
+    assert.ok(hasRow());
+    const { ids } = inDialog();
+    const enter = () => box().handlers.submit({}, context());
+    if (id === null) enter();
+    else ids.get(id).click({}, context());
+    assert.deepEqual(read(inDialog().ids.get("stuck-sent")).texts, [{ text: line, color: "muted" }]);
+    for (const gone of ["stuck-resume", "stuck-send", "stuck-box"]) assert.ok(!has(gone), `${gone} is gone`);
+    assert.ok(!hasRow(), "the row leaves the tile");
+    // Clicks on what was drawn before, on either way.
+    ids.get("stuck-resume").click({}, context());
+    ids.get("stuck-send").click?.({}, context());
+    enter();
+    starts();
+    starts();
+    assert.deepEqual(world.asked, [["node", ["/home/herdr/mods/hive/cards.ts", FOLDER]]], "it looks first, once");
+    assert.deepEqual(world.runs, []);
+    await looks([stuck()]);
+    await looks([], 1); // Which tabs are idle can't be told.
+    await done();
+    assert.deepEqual(tabs(), [{ name: "hive: sort", space: "s1", folder: FOLDER, argv: ["node", "cli.ts", ...argv], focus: false }]);
+    reads([working()]);
+    checks();
+    await looks([working()]);
+    await done();
+    assert.ok(says().includes("The card is no longer stuck. It is Working: build"), says().join("\n"));
+    assert.ok(!has("stuck-failure-r1"));
+    assert.equal(tabs().length, 1);
+    assert.deepEqual(world.kept["hive-answers"], {}, "so that it can be resumed when it is stuck again");
+  });
+}
+
+test("Send and Enter in the dialog of a stuck card do nothing while the box is blank", async () => {
+  const { inDialog, box, starts } = await v3([stuck()]);
+  for (const typed of ["", " \n"]) {
+    box().set_value(typed);
+    assert.ok(!("click" in inDialog().ids.get("stuck-send")));
+    box().handlers.submit({}, context());
+  }
+  starts();
+  assert.deepEqual([world.asked, world.kept["hive-answers"]], [[], undefined]);
+});
+
+const BROKEN = "file:///x\nError: no git\n";
+/** Each row is why a card isn't got going, what the look just before finds, whether Herdr opens no tab, what the look 20 seconds later finds, or null when there is none, and what V3 says of a resume and of an answer. A look that fails has what it prints in place of the cards. */
+const FAILURES: [what: string, before: object[] | string, noTab: boolean, after: object[] | string | null, resume: string, answer: string][] = [
+  ["the card is gone", [], false, null, "The card is gone.", "The card is gone."],
+  ["the card is stuck anew", [again()], false, null, "The card has run since, and is stuck again. Read how it stands first.", "The card has run since, and is stuck again. Read how it stands first."],
+  ["the card can't be read", BROKEN, false, null, "Couldn't read the card: Error: no git", "Couldn't read the card: Error: no git"],
+  ["Herdr opens no tab", [stuck()], true, null, "Couldn't open a tab: no room", "Couldn't open a tab: no room"],
+  ["hive hasn't taken it after 20 seconds", [stuck()], false, [stuck()], "hive hasn't resumed the card. Its tab, hive: sort, says why.", "hive hasn't taken the answer. Its tab, hive: sort, says why."],
+];
+for (const closed of [false, true]) {
+  for (const [what, before, noTab, after, ...whys] of FAILURES) {
+    for (const [i, id] of ["stuck-resume", "stuck-send"].entries()) {
+      test(`when ${what}, V3 says why ${i === 0 ? "a resume" : "what to do differently"} wasn't sent, ${closed ? "in the tile, though the dialog was closed right after the click" : "in the open dialog too, where you can try again"}`, async () => {
+        const { inDialog, inTile, has, hasRow, box, click, close, starts, looks, checks, done } = await v3([stuck()]);
+        if (noTab) world.answer = (asked: string) => {
+          if (asked === "tab.new") throw new Error("no room");
+        };
+        const finds = (found: object[] | string) => (typeof found === "string" ? looks([], 1, found) : looks(found));
+        box().set_value("Sort by date");
+        click(id);
+        if (closed) close();
+        starts();
+        await finds(before);
+        if (noTab || after !== null) await looks([], 1); // Which tabs are idle can't be told.
+        if (after !== null) {
+          assert.ok(!inTile().ids.has("needs-unsent-r1"), "nothing is said before the 20 seconds are over");
+          checks();
+          await finds(after);
+        }
+        await done();
+        const said = i === 0
+          ? [{ text: `Your resume of Sort the orders wasn't sent. ${whys[0]}`, color: "ansi1" }]
+          : [{ text: `Your answer to Sort the orders wasn't sent. ${whys[1]}`, color: "ansi1" }, { text: "You answered: Sort by date", color: "muted" }];
+        assert.deepEqual(read(inTile().ids.get("needs-unsent-r1")).texts, [...said, { text: "×", color: "muted" }]);
+        assert.ok(hasRow(), "its row is back");
+        if (closed) return;
+        assert.deepEqual(read(inDialog().ids.get("stuck-failure-r1")).texts, said);
+        assert.equal(box().value(), "Sort by date", "what you typed stays");
+        click("stuck-resume");
+        assert.ok(!has("stuck-failure-r1") && has("stuck-sent"), "a new try clears it");
+      });
+    }
+  }
+}
+
+/** Each row is how a card stops being stuck, what the panel then reads, and what the dialog says. */
+const STOPS: [what: string, now: () => void, says: string][] = [
+  ["runs", () => reads([working()]), "The card is no longer stuck. It is Working: build"],
+  ["is gone", () => reads([]), "The card is gone."],
+  ["is of another repo than the panel's", () => reads([], "/code/web"), "The panel has the cards of another place now, so this one can't be got going here."],
+];
+for (const [what, now, note] of STOPS) {
+  test(`when a stuck card ${what} while its dialog is open, the dialog says so and does nothing more`, async () => {
+    const { inDialog, says, has, box, starts } = await v3([stuck()]);
+    box().set_value("Sort by date");
+    const { ids } = inDialog();
+    now();
+    assert.ok(says().includes(note), says().join("\n"));
+    assert.ok(says().includes("Sort the orders") && !says().includes(WHY), "the card is still there, and why it was stuck isn't");
+    for (const id of ["stuck-resume", "stuck-send", "stuck-box"]) assert.ok(!has(id), `${id} is gone`);
+    ids.get("stuck-resume").click({}, context()); // What was drawn just before.
+    box().handlers.submit({}, context());
+    starts();
+    assert.deepEqual(world.asked, []);
+  });
+}
+
+test("the dialog of a stuck card that went before it could read it says so", async () => {
+  const { says } = await v3([]);
+  assert.deepEqual(says(), ["×", "The card is gone."]);
+});
+
+test("a card that is stuck again shows why in the open dialog, with a box of its own, and what was drawn for the stop before doesn't act on it", async () => {
+  const { inDialog, says, box, makesBox, starts } = await v3([stuck()]);
+  box().set_value("Sort by date");
+  const [first, ofFirst] = [inDialog().ids, box()];
+  reads([again()]);
+  first.get("stuck-resume").click({}, context());
+  first.get("stuck-send").click({}, context());
+  ofFirst.handlers.submit({}, context());
+  starts();
+  assert.deepEqual([world.asked, world.kept["hive-answers"]], [[], undefined]);
+  assert.ok(says().includes("build failed: No disk.") && says().includes("Run build again"));
+  assert.ok(!("click" in inDialog().ids.get("stuck-send")), "what was typed for the first isn't sent for the second");
+  assert.equal(makesBox().notified, 1);
+  assert.equal(box().value(), "");
+  assert.equal(makesBox().notified, 0, "one box for each stop");
+});
+
+for (const id of ["stuck-resume", "stuck-send"]) {
+  test(`a tile that is made anew drops what a click on ${id} left and an earlier tile never started, and the card can be got going again`, async () => {
+    const { has, hasRow, box, click, starts, restarts } = await v3([stuck()]);
+    box().set_value("Sort by date");
+    click(id);
+    restarts();
+    starts();
+    assert.deepEqual([world.asked, world.kept["hive-answers"]], [[], {}]);
+    assert.ok(hasRow() && has(id));
+  });
+}

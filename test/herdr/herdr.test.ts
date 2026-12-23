@@ -51,17 +51,17 @@ const waiting = handoff("pr", null, { needsHuman: true, cards: [{ title: FLAKY.t
 /** What a card asks before review sends it back to build a 4th time. */
 const ASKS_FIRST = "review has sent this card back to build 3 times with no word from you in between, and sends it back again. Approve to have build go on with it, or say what to do instead.";
 
-/** Each row ends with which of `hive resume` and `hive answer` go on with the card, when it is stuck, and the step that spoke last. The one whose factory can't be read is stuck with none. */
-const STANDS: [handoffs: Handoff[], status: string, text: string, goesOn: ("resume" | "answer")[], said: string | null][] = [
-  [[], "Stuck", "stopped before plan was done", ["resume", "answer"], null],
+/** Each row ends with which of `hive resume` and `hive answer` go on with the card, when it is stuck, the step that spoke last, and the step that a resume runs, or null when it runs none. The one whose factory can't be read is stuck with none. */
+const STANDS: [handoffs: Handoff[], status: string, text: string, goesOn: ("resume" | "answer")[], said: string | null, runs?: string | null][] = [
+  [[], "Stuck", "stopped before plan was done", ["resume", "answer"], null, "plan"],
   [[handoff("plan", null, { needsHuman: true })], "Asking", "plan asks: What plan said.", [], null],
-  [[handoff("plan", null, { needsHuman: true, answers: ["yes"] })], "Stuck", "stopped before plan was done", ["resume", "answer"], "plan"],
-  [[handoff("build", "review")], "Stuck", "stopped before review was done", ["resume", "answer"], "build"],
-  [[handoff("build", null)], "Stuck", "build failed: What build said.", ["resume", "answer"], "build"],
-  [Array.from({ length: MOST_TIMES }, () => handoff("build", "build")), "Stuck", `stopped, since build has run ${MOST_TIMES} times with no word from you in between`, ["resume", "answer"], "build"],
+  [[handoff("plan", null, { needsHuman: true, answers: ["yes"] })], "Stuck", "stopped before plan was done", ["resume", "answer"], "plan", "plan"],
+  [[handoff("build", "review")], "Stuck", "stopped before review was done", ["resume", "answer"], "build", "review"],
+  [[handoff("build", null)], "Stuck", "build failed: What build said.", ["resume", "answer"], "build", "build"],
+  [Array.from({ length: MOST_TIMES }, () => handoff("build", "build")), "Stuck", `stopped, since build has run ${MOST_TIMES} times with no word from you in between`, ["resume", "answer"], "build", "build"],
   [[handoff("gone", "plan")], "Stuck", "Default has no step gone any more, so this run can't go on. Start it again.", [], null],
-  [[handoff("plan", END, { slices: [SLICE] })], "Stuck", "its breakdown into sub-issues isn't finished", ["resume", "answer"], "plan"],
-  [[handoff("plan", END, { slices: [{ ...SLICE, linked: true }] })], "Stuck", "broken down, but its worktree is still there", ["resume"], "plan"],
+  [[handoff("plan", END, { slices: [SLICE] })], "Stuck", "its breakdown into sub-issues isn't finished", ["resume", "answer"], "plan", null],
+  [[handoff("plan", END, { slices: [{ ...SLICE, linked: true }] })], "Stuck", "broken down, but its worktree is still there", ["resume"], "plan", null],
   [[handoff("pr", END)], "On PR", "ended after pr. Only hive watch can say how its pull request stands.", [], null],
   [[waiting], "On PR", `waits for #21 ${FLAKY.title}, ${FLAKY.link}, before its failed check is seen to. Only hive watch can say whether it is closed, and see to the card once it is.`, [], null],
   [Array.from({ length: 4 }, () => [handoff("build", "review"), handoff("review", "build")]).flat(), "Approve?", `after review: ${ASKS_FIRST}`, [], null],
@@ -71,7 +71,7 @@ const ASKED: Record<string, [text: string, quick: string]> = {
   Asking: ["What plan said.\nMore.", "yes"],
   "Approve?": [`What review said.\nMore.\n\n${ASKS_FIRST}`, "approve"],
 };
-for (const [handoffs, status, text, goesOn, saidBy] of STANDS) {
+for (const [handoffs, status, text, goesOn, saidBy, runs] of STANDS) {
   test(`the panel says of a card that ${text}`, (t) => {
     const { checkout } = clonedRepo(t);
     cardAt(checkout, "A card", handoffs);
@@ -79,6 +79,7 @@ for (const [handoffs, status, text, goesOn, saidBy] of STANDS) {
     const { asks, resume, answer, said, link } = cardsOf([checkout]).cards[0]!;
     assert.deepEqual(asks && [asks.text, asks.quick], ASKED[status] ?? null);
     assert.deepEqual([resume && "resume", answer && "answer"].filter((way) => way !== null), goesOn);
+    assert.equal(resume?.step, runs);
     if (answer !== null) assert.equal(answer.key, resume!.key, "so that sending one keeps the other from being sent");
     assert.deepEqual(said, saidBy && { step: saidBy, text: `What ${saidBy} said.\nMore.`, session: "main" });
     assert.equal(link, null);

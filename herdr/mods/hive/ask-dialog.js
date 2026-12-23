@@ -10,24 +10,22 @@
 // one wasn't sent too, for when the dialog is closed.
 //
 // Herdr shows the dialog above everything, as this mod once more, and closes it
-// on Esc or a click beside it.
+// on Esc or a click beside it. What it shares with the dialog of a stuck card is in
+// card-dialog.js.
 import { div } from "gpui-kit";
-import { Input, InputState, TextView, h_flex, v_flex } from "gpui-base";
-import { checking, closeOverlay, openOverlay, props } from "herdr";
-import { AGE_MS, COLORS, stepBars, stepsTip } from "./agents.js";
+import { InputState, TextView, h_flex, v_flex } from "gpui-base";
+import { checking, props } from "herdr";
+import { AGE_MS } from "./agents.js";
 import { whyNot } from "./answers.js";
+import { BOX_MS, SIZE, boxRow, button, buttonRow, close, fact, failureLines, failuresOf, frame, handOver, head, openDialog, sendButton, sentLine, stepFact } from "./card-dialog.js";
 import { modelName } from "./find.js";
 import { stoodFor } from "./needs.js";
-import { seen, sent, tellToSend, toSend, unsent } from "./seen.js";
-import { placeOf, sharedFailures, take, unsentLine } from "./sending.js";
+import { seen, sent } from "./seen.js";
+import { placeOf, sharedFailures, take } from "./sending.js";
 import { small } from "./switch.js";
 
-const SIZE = { width: 540, height: 480 };
-/** How often it looks for a new question, which needs a box. One can't be made while drawing. */
-const BOX_MS = 300;
-
 export function openAsk({ folder }) {
-  openOverlay({ mod: "hive", props: { part: "ask", folder }, kind: "dialog", ...SIZE });
+  openDialog("ask", folder);
 }
 
 export class AskDialog {
@@ -76,8 +74,7 @@ export class AskDialog {
     if (card?.asks?.key !== key) return;
     const answer = take(card, text, sharedFailures);
     if (answer === null) return;
-    for (const [old, { folder }] of Object.entries(unsent())) if (folder === this.folder) sharedFailures.delete(old);
-    tellToSend([...toSend(), answer]);
+    handOver(answer, this.folder);
     cx.notify();
   }
 
@@ -91,10 +88,10 @@ export class AskDialog {
       sent: card?.asks ? sent()[card.asks.key] : undefined,
       box: card?.asks?.key === this.boxOf ? this.box : null,
       whole: last !== null && this.whole === last.asks.key,
-      failures: Object.entries(unsent()).filter(([, { folder }]) => folder === this.folder),
+      failures: failuresOf(this.folder),
     };
     return page(t, state, {
-      close: () => closeOverlay(props().overlay),
+      close,
       send: (text, cx) => this.send(last.asks.key, text, cx),
       show: (whole, cx) => {
         this.whole = whole ? last.asks.key : null;
@@ -131,28 +128,13 @@ export function samples(t) {
 
 /** `card` is the one to show, or null when it was gone before the dialog could read it, `asks` what it asks, or last did, `note` why it takes no answer, or null, `sent` the answer that is on its way, `box` the one to type in, `whole` whether all that it asks shows, and `failures` its answers that hive didn't get. */
 function page(t, { card, asks, note, sent, box, whole, failures }, on) {
-  const color = card === null ? t.muted : t[COLORS[card.status]];
-  const close = div().id("ask-close").flex_none().px(4).text_size(16).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground)).tooltip("Close").on_click(on.close).child("×");
-  return v_flex().id("ask").size_full().px(16).py(14).gap(9).bg(t.chrome).text_size(12).text_color(t.foreground)
-    .child(h_flex().flex_none().w_full().gap(9).items_center()
-      .children(card === null ? [div().flex_1()] : [
-        div().id("ask-light").flex_none().size(7).rounded_full().bg(color),
-        div().flex_none().text_size(11).font_semibold().text_color(color).child(card.status),
-        div().id("ask-name").flex_none().max_w(160).truncate().text_size(14).font_semibold().tooltip(card.id ?? card.name).child(card.id ?? card.name),
-        div().id("ask-title").flex_1().min_w(0).truncate().text_size(14).tooltip(card.title).child(card.title),
-      ])
-      .child(close))
-    .when(card !== null && card.steps.length > 0, (el) => el.child(h_flex().flex_none().w_full().gap(10).items_center().text_size(11)
-      .child(h_flex().id("ask-steps").flex_none().gap(3).items_center().tooltip(stepsTip(card.steps, card.at)).children(stepBars(t, card.steps, card.at, color)))
-      .child(div().flex_1().min_w(0).text_color(t.muted).child(card.steps.join(" · ")))))
+  return frame(t, "ask")
+    .children(head(t, "ask", card, on.close))
     .children(asks === null ? [] : [question(t, card, asks, note, whole, on)])
     .children(card === null || note !== null ? [] : facts(t, card))
-    // What you typed can be long, and the buttons have to stay in sight.
-    .children(failures.map(([key, failure]) => v_flex().id(`ask-failure-${key}`).flex_none().w_full().max_h(90).gap(2).overflow_y_scrollbar()
-      .child(div().text_color(t.ansi1).child(unsentLine(failure)))
-      .when(failure.text !== null, (el) => el.child(div().text_color(t.muted).child(`You answered: ${failure.text}`)))))
+    .children(failureLines(t, "ask", failures))
     .when(note !== null, (el) => el.child(div().flex_none().text_color(t.muted).child(note)))
-    .when(sent !== undefined, (el) => el.child(div().id("ask-sent").flex_none().w_full().truncate().text_color(t.muted).tooltip(sent).child(`Your answer is on its way: ${sent}`)))
+    .when(sent !== undefined, (el) => el.child(sentLine(t, "ask", `Your answer is on its way: ${sent}`, sent)))
     .children(foot(t, card, asks, note === null && sent === undefined, box, on));
 }
 
@@ -172,41 +154,18 @@ function question(t, card, { text, brief }, note, whole, on) {
 }
 
 /** The step that the card is on, and the model of it when the factory names one. */
-function facts(t, { steps, at, model }) {
-  const fact = (name, text) => h_flex().flex_none().h(19).gap(8).items_center().text_size(11)
-    .child(div().flex_none().w(74).text_color(t.muted).child(name)).child(div().flex_1().min_w(0).truncate().child(text));
-  return [
-    ...(at < steps.length ? [fact("On step", `${steps[at]}, ${at + 1} of ${steps.length}`)] : []),
-    ...(model ? [fact("Agent", `${modelName(model)} · stopped until you answer`)] : []),
-  ];
+function facts(t, card) {
+  return [...stepFact(t, card), ...(card.model ? [fact(t, "Agent", `${modelName(card.model)} · stopped until you answer`)] : [])];
 }
 
 /** The box and the buttons for the answer, when it `takes` one, and the button that opens the card's issue. */
 function foot(t, card, asks, takes, box, on) {
-  const typed = box?.value() ?? "";
   const answer = (text) => (_event, cx) => on.send(text, cx);
   const answers = !takes ? [] : [
     ...(asks.quick === "approve"
       ? [button(t, "ask-approve", "Approve", "Approve it, and the card goes on", answer("approve"), true)]
       : [button(t, "ask-yes", "Yes", "Say yes to what it recommends", answer("yes"), true), button(t, "ask-no", "No", "Say no to what it recommends", answer("no"))]),
-    button(t, "ask-send", "Send", ...(typed.trim() === "" ? [] : ["Send what you typed", answer(typed)])),
+    sendButton(t, "ask", box, on.send),
   ];
-  const issue = card?.issue ?? "";
-  // It comes from the card's run, and anything but a web page could open an app.
-  const opens = !/^https?:\/\//.test(issue) ? [] : [button(t, "ask-issue", /^https:\/\/linear\.app\//.test(issue) ? "Open in Linear" : "Open issue", "Open its issue in the browser", (_event, cx) => cx.open_url(issue))];
-  return [
-    ...(takes ? [h_flex().id("ask-box").flex_none().w_full().h(32).items_center().rounded(6).border_1().border_color(t.input).bg(t.background)
-      .when(box !== null, (el) => el.child(Input.new(box).flex_1().min_w(0).h(30).px(8).text_size(12).text_color(t.foreground)))] : []),
-    ...(answers.length + opens.length > 0 ? [h_flex().flex_none().w_full().gap(8).pt(9).items_center().border_t(1).border_color(t.border)
-      .children(answers).child(div().flex_1()).children(opens)] : []),
-  ];
-}
-
-/** The design system's large Button, for an answer to a question. The one that is `first` of its group stands out, and one with no `click` waits. `hover` is see-through, so the fill is under the button, which it then lightens. */
-function button(t, id, label, tip, click, first = false) {
-  const box = h_flex().id(id).flex_none().h(32).px(12).items_center().rounded(6).border_1().text_size(13).font_medium()
-    .border_color(first ? t.solid : t.input).text_color(first ? t.solid_foreground : t.foreground).child(label);
-  return div().flex_none().rounded(6).bg(first ? t.solid : t.raised).child(click === undefined
-    ? box.opacity(0.6)
-    : box.cursor_pointer().tooltip(tip).hover((s) => s.bg(t.hover)).on_click(click));
+  return [...(takes ? [boxRow(t, "ask", box)] : []), ...buttonRow(t, "ask", answers, card, "Open in Linear")];
 }

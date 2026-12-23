@@ -266,6 +266,7 @@ export function openCard(card) {
   else goTo(card);
 }
 
-function money(dollars) {
+/** An amount in dollars, with cents under $100. */
+export function money(dollars) {
   return `$${dollars.toFixed(dollars < 100 ? 2 : 0)}`;
 }

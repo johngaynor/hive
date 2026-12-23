@@ -69,7 +69,7 @@ interface Stand {
   /** The link of its pull request, when the watch that runs now saw it. */
   link?: string | null;
   /** How `hive resume` goes on with it, when it does. */
-  resume?: Way | null;
+  resume?: Resume | null;
   /** How `hive answer` does, with what to do differently, when it does. */
   answer?: Way | null;
   /** How `hive stop` stops it, when it is running. */
@@ -88,6 +88,12 @@ interface Way {
   key: string;
   /** The command that does it, in the card's folder. `hive answer` takes the answer at its end. */
   command: string[];
+}
+
+/** What resumes a stuck card. */
+interface Resume extends Way {
+  /** The step that `hive resume` runs, or null when it runs none, since the card was broken down and it only finishes that. */
+  step: string | null;
 }
 
 export interface Card extends Stand {
@@ -118,7 +124,7 @@ export interface Card extends Stand {
   /** The link of the issue it came from, as its text gives it, or null when the human wrote it. */
   issue: string | null;
   /** What resumes it, or null when `hive resume` doesn't go on with it. */
-  resume: Way | null;
+  resume: Resume | null;
   /** What tells it what to do differently, or null when it isn't stuck, or `hive answer` doesn't take that. */
   answer: Way | null;
   /** What stops it, or null when it isn't running. */
@@ -701,7 +707,7 @@ function ended(run: Run, watch: Watch["running"]): Stand {
 function whyStopped(run: Run, entry: Entry | undefined, { next, gate, slices }: ReturnType<typeof position>, watch: Watch["running"], since: number): Stand {
   const last = run.handoffs.at(-1);
   const key = [run.folder, run.started, run.handoffs.length, since].join(" ");
-  const resume = { key, command: [...HIVE, "resume"] };
+  const resume = { key, command: [...HIVE, "resume"], step: slices === undefined ? next : null };
   const answer = { key, command: [...HIVE, "answer"] };
   const said = last === undefined ? null : { step: last.step, text: last.text, session: last.session };
   const stuck = (text: string): Stand => ({ status: "Stuck", text, resume, answer, said });

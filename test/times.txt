@@ -87,6 +87,7 @@
 5.3 test/herdr/space-tab.test.ts
 3.4 test/herdr/spend.test.ts
 1.2 test/herdr/stop.test.ts
+0.1 test/herdr/stuck-dialog.test.ts
 0.2 test/herdr/switches.test.ts
 0.2 test/herdr/tabs.test.ts
 0.1 test/herdr/teams.test.ts

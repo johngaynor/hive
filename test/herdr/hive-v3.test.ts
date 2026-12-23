@@ -176,9 +176,13 @@ test("the tile Needs you draws the cards that the panel read, in the design's fr
   assert.deepEqual([world.asked, world.runs], [[], []]);
 });
 
-test("the dialog of a card that asks is drawn by the part that a click on its row names", async () => {
-  const asks = { key: "q1", quick: "yes", text: "Should it?", brief: null, command: [] };
-  const card = { id: "LAB-1", title: "Export orders", name: "export", folder: "/code/export", status: "Asking", since: Date.now(), steps: ["plan", "build"], at: 0, model: "", issue: null, asks };
+/** Each row is a card whose row in the tile Needs you opens a dialog, how the card stands, and what only that dialog has. */
+const OPENED: [what: string, stands: object, has: string[]][] = [
+  ["a card that asks", { status: "Asking", asks: { key: "q1", quick: "yes", text: "Should it?", brief: null, command: [] } }, ["ask-yes", "ask-question"]],
+  ["a stuck card", { status: "Stuck", text: "plan failed: No.", asks: null, resume: { key: "r1", step: "plan", command: [] } }, ["stuck-resume", "stuck-why"]],
+];
+for (const [what, stands, has] of OPENED) test(`the dialog of ${what} is drawn by the part that a click on its row names`, async () => {
+  const card = { id: "LAB-1", title: "Export orders", name: "export", folder: "/code/export", since: Date.now(), steps: ["plan", "build"], at: 0, model: "", issue: null, ...stands };
   start("hive-v3", "vibe");
   world.kept["hive-seen"] = { repo: "/code/api", cards: [card] };
   const Hive = (await import("../../herdr/mods/hive/main.js")).default;
@@ -192,7 +196,7 @@ test("the dialog of a card that asks is drawn by the part that a click on its ro
   };
   part(byId(world.layout, "v3-needs-tile").content.props).get("needs-card-/code/export").click({}, context());
   const ids = part({ ...world.overlays[0].props, overlay: "o1" });
-  assert.ok(ids.has("ask-yes") && ids.has("ask-question"));
+  for (const id of has) assert.ok(ids.has(id), `${id} is there`);
 });
 
 /** An account as limits.ts prints it, with this much of its week used. */
