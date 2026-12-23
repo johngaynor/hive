@@ -49,6 +49,12 @@ const long = Array.from({ length: 250 }, (_, line) => `${String(line).padStart(3
 /** Each row is a gate that a Linear card stops at: its factory, what claude hands off, and what the comment says before its mark, in the run's folder. */
 const POSTED: [what: string, factory: Factory, output: string, body: (folder: string) => string][] = [
   ["a step that asks", factory, asks, () => "Text or a number?"],
+  [
+    "a step that asks and gives a brief too",
+    factory,
+    answered("main", { status: "needs-human", handoff: "Is the size text or a number?", ...{ brief: "The filters are kept.\nIt needs a type from you." } }),
+    () => "Is the size text or a number?",
+  ],
   ["a gate in the factory", gated, answered("main", { status: "done", handoff: "The plan." }), () => `The plan.\n\n${gate.prompt}`],
   [
     "a step that asks more than a comment may hold",
