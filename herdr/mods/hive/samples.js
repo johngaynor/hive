@@ -18,6 +18,7 @@ import { samples as factoryTileSamples } from "./factory-tile.js";
 import { samples as fleetTileSamples } from "./fleet-tile.js";
 import { samples as flowTileSamples } from "./flow-tile.js";
 import { cloudSamples as sceneCloudSamples, moreCloudSamples as sceneMoreCloudSamples, movingCloudSamples as sceneMovingCloudSamples, movingSamples as sceneMovingSamples, samples as sceneSamples } from "./hive-scene.js";
+import { samples as levelMenuSamples } from "./level-menu.js";
 import { samples as limitsSamples } from "./limits.js";
 import { samples as macTileSamples } from "./mac-tile.js";
 import { samples as needsSamples } from "./needs.js";
@@ -89,6 +90,7 @@ export const GROUPS = {
   "scaling-trends-month": scalingMonthSamples,
   views: viewsSamples,
   "space-menu": spaceMenuSamples,
+  "level-menu": levelMenuSamples,
   bar: barSamples,
   settings: (t, { settings }) => settings.samples(t),
   "settings-space": settingsSpaceTileSamples,
