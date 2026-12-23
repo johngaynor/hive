@@ -302,6 +302,19 @@ test("a press and a reply from a chat that isn't paired do nothing, and only tha
   assert.equal(await notifier.stop(), 130);
 });
 
+test("a reply to the message that the dispatcher can't rent does nothing: the message isn't edited, and nothing more is sent", async (t) => {
+  const { telegram, saved } = fresh(t);
+  const notifier = await startNotifier(t, telegram);
+  const before = saved("events");
+  noteEvent("cant-rent", () => ({ summary: "hive can't reach AWS. 1 run waits." }));
+  await until("the message is sent, and the event is seen to", () => sentOf(telegram).length === 1 && saved("events") !== before);
+  telegram.reply(PAIRED, 1, "yes");
+  await until("the reply is seen to", () => saved("offset") !== null);
+  await wait(500);
+  assert.deepEqual(telegram.asked().map(({ method }) => method).filter((method) => method !== "getMe"), ["sendMessage"]);
+  assert.equal(await notifier.stop(), 130);
+});
+
 /** A group, whose ids Telegram makes negative, and a member of it who didn't pair it. */
 const GROUP = -1001234567890;
 const MEMBER = 333;

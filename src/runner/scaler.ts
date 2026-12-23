@@ -10,8 +10,11 @@
 //
 // Nothing here holds up the dispatcher or ends it: what fails is said once, and
 // tried again later. Neither is so for a launch at max that fails once the level
-// has ended, or for what fails as the dispatcher stops.
+// has ended, or for what fails as the dispatcher stops. That AWS can't be reached
+// while a run waits goes to the events file too, for the human's phone.
 
+import { noteEvent } from "../card/events.ts";
+import { AwsError, NoAws } from "./aws.ts";
 import { LEVELS, NEVER_SET, levelAt, readLevels } from "./level.ts";
 import type { Level } from "./level.ts";
 import { StillKept, SwitchedOn, forgetGone, giveBack, keptByName, keptFor, mayBeRented, mayBeRenting, mayHaveRented, rentUpTo, rentedInstances, rentedNamesOf, workerOn } from "./instances.ts";
@@ -264,6 +267,18 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
   };
   const isPaused = (what: string) => Date.now() < (failed.get(what)?.until ?? 0);
 
+  /** Why AWS can't be reached, and whether the events file has it, or null once AWS has answered a look. At off, where AWS may not be asked, it stays as it was. */
+  let outage: { why: string; isTold: boolean } | null = null;
+  /** Writes to the events file that no machine can be rented, once for each outage, at the first look at which a run waits and the level isn't off. */
+  const tellOutage = () => {
+    if (outage === null || outage.isTold || signal.aborted || levelAt(levels, Date.now()) === "off") return;
+    const waiting = waitingIn(facts()?.runs ?? []).length;
+    if (waiting === 0) return;
+    outage.isTold = true;
+    const summary = `${outage.why} ${waiting === 1 ? "1 run waits." : `${waiting} runs wait.`}`;
+    noteEvent("cant-rent", () => ({ summary }));
+  };
+
   const readAgain = () => {
     try {
       levels = readLevels();
@@ -410,16 +425,19 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       for (const name of [...stuck.keys()]) isDone(name);
       return;
     }
-    if (isPaused("list")) return;
+    if (isPaused("list")) return tellOutage();
     const wasRenting = mayBeRenting();
     let instances: Instance[];
     try {
       instances = await rentedInstances(undefined, signal);
       failed.delete("list");
+      outage = null;
     } catch (error) {
       isListed = false;
       missing.clear(); // Whether a machine by one of the names was there meanwhile can't be told.
-      return fails("list", error);
+      fails("list", error);
+      outage = error instanceof AwsError || error instanceof NoAws ? { why: error.message, isTold: outage?.isTold ?? false } : null; // Any other error is of what AWS answered.
+      return tellOutage();
     }
     const now = facts();
     if (now === null || signal.aborted) return;

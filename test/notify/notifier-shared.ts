@@ -33,7 +33,7 @@ export async function kept(message: number): Promise<void> {
 export const PAIRED = 111;
 
 /** Every event, as `~/.hive/notify` names them. */
-export const ALL = ["started", "needs-human", "failed", "pr-opened", "waiting-on-you", "limit-wait", "merged", "routine-ended"] satisfies EventName[];
+export const ALL = ["started", "needs-human", "failed", "pr-opened", "waiting-on-you", "limit-wait", "cant-rent", "merged", "routine-ended"] satisfies EventName[];
 
 /** Where the notifier is told which events to send. */
 export const NOTIFY = path.join(homedir(), ".hive/notify");

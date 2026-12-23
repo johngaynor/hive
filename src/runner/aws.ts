@@ -26,10 +26,17 @@ export class AwsError extends HiveError {
   }
 }
 
+/** That this computer has no aws command. */
+export class NoAws extends HiveError {
+  constructor() {
+    super("hive rents machines with the aws command, and there is none here. Install the AWS CLI and sign in.");
+  }
+}
+
 /** That aws did what it was asked, but its answer isn't JSON. */
 export class UnreadableAnswer extends HiveError {}
 
-/** Runs aws with these arguments, without blocking this process, and gives back the JSON that it answers with. It throws a HiveError when there is no aws, an AwsError when aws fails, gives no answer within `limit` or is ended by `stop`, and an UnreadableAnswer when its answer isn't JSON. */
+/** Runs aws with these arguments, without blocking this process, and gives back the JSON that it answers with. It throws a NoAws when there is no aws, an AwsError when aws fails, gives no answer within `limit` or is ended by `stop`, and an UnreadableAnswer when its answer isn't JSON. */
 export async function aws(args: string[], limit = LIMIT, stop?: AbortSignal): Promise<unknown> {
   let said: string;
   try {
@@ -39,7 +46,7 @@ export async function aws(args: string[], limit = LIMIT, stop?: AbortSignal): Pr
   } catch (error) {
     const { code, killed } = error as { code?: unknown; killed?: boolean };
     if (code === "ABORT_ERR") throw new AwsError("aws was stopped before it answered", true);
-    if (code === "ENOENT") throw new HiveError("hive rents machines with the aws command, and there is none here. Install the AWS CLI and sign in.");
+    if (code === "ENOENT") throw new NoAws();
     if (killed === true) throw new AwsError(`aws gave no answer in ${limit / 1000} seconds`, true);
     throw new AwsError(saidBy(error).replace(/\s+/g, " ").replace(/\.$/, ""), false);
   }
