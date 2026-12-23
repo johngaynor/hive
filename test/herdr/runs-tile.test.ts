@@ -62,6 +62,7 @@ test("the Test runs tile has the figures of the machines that can run tests, a r
   ];
   const found = (await tile(t, says({ waiting: 9, rows }))).draw(WIDE);
   assert.deepEqual(said(drawn(found.ids.get("runs-head"))), HEAD(3, 5, 9, 2));
+  assert.deepEqual(found.ids.get("runs-head").kids.flatMap(({ kids: [figure] }: any) => figure?.textSize ?? []), [18, 18, 18], "the size of its figures");
   assert.deepEqual(rowsOf(found.ids).map((each) => drawn(each).texts[0]!.text), ["b-card · build", "a-card · review", "c-card · pr"]);
   const texts = found.texts.map(({ text }) => text);
   assert.equal(texts.at(-1), "9 waiting", "under the rows");
