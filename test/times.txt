@@ -161,7 +161,7 @@
 1.4 test/runner/rent-usage.test.ts
 63.3 test/runner/rented.test.ts
 0.9 test/runner/sandbox.test.ts
-17.7 test/runner/scaler-log.test.ts
+97.6 test/runner/scaler-log.test.ts
 0.4 test/runner/shown.test.ts
 3.0 test/runner/stands.test.ts
 19.1 test/runner/tests-count-dispatcher.test.ts
