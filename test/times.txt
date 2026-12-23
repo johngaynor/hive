@@ -122,7 +122,7 @@
 56.4 test/runner/dispatcher-refuses.test.ts
 17.3 test/runner/dispatcher-restart-itself.test.ts
 42.6 test/runner/dispatcher-restart-off.test.ts
-16.0 test/runner/dispatcher-restart-queue.test.ts
+35.4 test/runner/dispatcher-restart-queue.test.ts
 32.3 test/runner/dispatcher-restart-stopped.test.ts
 20.8 test/runner/dispatcher-restart-waits.test.ts
 46.2 test/runner/dispatcher-shards.test.ts
