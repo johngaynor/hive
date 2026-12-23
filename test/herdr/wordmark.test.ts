@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { GAP, HEIGHT, ROWS, TOP, WORD, lineOf, pixelsOf, rectanglesOf } from "../../herdr/mods/hive/wordmark.js";
+import { GAP, HEIGHT, ROWS, TOP, WORD, lineOf, pixelsOf, rectanglesOf, versionBeside } from "../../herdr/mods/hive/wordmark.js";
 
 /** What the runs of pixels look like, a line of text for each row. */
 function painted(version: string): string[] {
@@ -124,6 +124,26 @@ for (const width of [WORD.width, 200]) {
     near(Math.max(...rectangles.map(({ left, width }) => left + width)), width, "the shadow's right edge");
     near(Math.max(...rectangles.map(({ top, height }) => top + height)), 18 * scale, "the shadow's bottom edge");
     assert.ok(TOP + WORD.height * scale + GAP + 18 * scale <= HEIGHT, "it fits in the header");
+  });
+}
+
+/** Each row is how high the word is, and where the top of the version beside it then is. */
+const BESIDE: [height: number, top: number][] = [[21, 11], [28, 18]];
+for (const [height, top] of BESIDE) {
+  test(`beside a word ${height} high, the version is in pixels of 2 from ${top} down to the word's bottom, in the colour of each row, with no shadow`, () => {
+    const { width, rectangles } = versionBeside(pixelsOf("1.2.3")!, height);
+    assert.equal(width, 38);
+    const box = Array.from({ length: height }, () => Array<string>(38).fill(""));
+    for (const r of rectangles) {
+      assert.ok(r.left >= 0 && r.top >= top && r.left + r.width <= 38 && r.top + r.height <= height, "it is inside the version's box");
+      for (const row of box.slice(r.top, r.top + r.height)) row.fill(r.color, r.left, r.left + r.width);
+    }
+    const colors = ["#ffd787", "#ffd75f", "#ffaf00", "#ffaf00", "#d78700"];
+    const digits = painted("1.2.3").flatMap((row, y) => {
+      const line = [...row].flatMap((pixel) => Array<string>(2).fill(pixel === "#" ? colors[y]! : ""));
+      return [line, line];
+    });
+    assert.deepEqual(box, [...Array.from({ length: top }, () => Array<string>(38).fill("")), ...digits]);
   });
 }
 

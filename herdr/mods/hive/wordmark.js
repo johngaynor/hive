@@ -1,7 +1,8 @@
 // The top of the sidebar: its sizes, the version of hive under the word, as
 // pixels, since Herdr has no font like the word's, and the line beside it with a
-// bee for each test run. It imports nothing of Herdr's, so that the tests can run
-// it. main.js draws it.
+// bee for each test run, which main.js draws. Also the version beside the word in
+// the top row of hive-v3, which views.js draws. It imports nothing of Herdr's, so
+// that the tests can run it.
 
 /** The size of hive.svg, which fills the sidebar's own width of 320, with SIDE free on each side. */
 export const WORD = { width: 288, height: 112 };
@@ -109,6 +110,21 @@ export function rectanglesOf(pixels, width) {
   const shadows = pixels.shadows.map((line) => scaled(line, SHADE));
   const digits = pixels.runs.map((run) => scaled({ left: run.left * PIXEL, top: run.top * PIXEL, width: run.width * PIXEL, height: PIXEL }, COLORS[run.top]));
   return { rectangles: [...shadows, ...digits] };
+}
+
+/** How big each pixel of the version is in the top row of hive-v3. */
+const SMALL = 2;
+
+/**
+ * What to draw of `pixels`, as `pixelsOf` gives them, beside a word of this height
+ * in the top row of hive-v3, each with its colour, and how wide all of it is. It has
+ * no shadow. The tops are from the top of the word, and the lowest row ends where the
+ * word does.
+ */
+export function versionBeside(pixels, height) {
+  const top = height - ROWS * SMALL;
+  const rectangles = pixels.runs.map((run) => ({ left: run.left * SMALL, top: top + run.top * SMALL, width: run.width * SMALL, height: SMALL, color: COLORS[run.top] }));
+  return { width: pixels.width * SMALL, rectangles };
 }
 
 /** How high the line is, at the bottom of the row. */

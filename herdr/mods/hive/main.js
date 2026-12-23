@@ -38,7 +38,8 @@
 // for the window's own buttons. It reads and applies all that it does in the
 // sidebar, and draws only the row's background. It also reads the limits of the
 // Claude accounts every 2 minutes, as the Usage section does elsewhere, for the
-// settings and the bar. The part `needs` is the tile
+// settings, the bar and the head row's counts, which views.js draws. As it starts, it
+// clears the cards and the limits that Herdr kept from its last run. The part `needs` is the tile
 // Needs you there, which needs.js draws, and `ask`, `stuck` and `stands` are the dialogs that a click on one of its
 // rows opens, which ask-dialog.js, stuck-dialog.js and stands-dialog.js draw and Herdr shows as it does the settings. The part `test-runs` is the
 // tile Test runs, which runs-tile.js draws, `balance` is the tile Test balance, which
@@ -184,10 +185,14 @@ export default class Hive extends View {
     }
     applyLayout(); // Only for what an older hive hid.
     applyBar(); // As the settings chose it, which Herdr kept over a restart.
+    if (this.wordless) {
+      // Herdr keeps both from its last run, when they would pass for the cards and the figures now, as in the head row's counts.
+      tell({});
+      tellUsage(null);
+    }
     cx.timer.every(READ_MS, (cx) => this.look(cx));
     this.look(cx);
     if (!this.wordless) return;
-    tellUsage(null); // Herdr keeps it from its last run, when it would pass for the figures now.
     this.limits = new UsageReads();
     cx.timer.every(LIMITS_MS, (cx) => this.limits.look(cx, isV3(), true));
     this.limits.look(cx, isV3(), true);
