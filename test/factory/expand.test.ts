@@ -418,7 +418,7 @@ test("an import file that is deleted just before hive reads it is a problem of t
 const SAVED: [file: string, text: (sha: string) => string, has: (folder: string) => unknown, gives: unknown][] = [
   ["factory.yaml", () => extending().replace("Strict", "Stricter"), (folder) => readFactory(folder).name, "Stricter"],
   ["imports/base.yaml", (sha) => importing(sha), (folder) => readFactory(folder).steps.plan!.prompt, "Plan it."],
-  ["workers/auditor/worker.md", () => "Audit it twice.", (folder) => readFactory(folder).agents.auditor!.prompt, "Audit it twice."],
+  ["workers/auditor/worker.md", () => "---\n---\nAudit it twice.", (folder) => readFactory(folder).agents.auditor!.prompt, "Audit it twice."],
 ];
 for (const [file, text, has, gives] of SAVED) {
   test(`a factory whose ${file} is saved while hive expands it is expanded with that the next time`, (t) => {

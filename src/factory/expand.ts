@@ -35,7 +35,7 @@ import { mapping, readYaml } from "./schema.ts";
 const EXPANDED = "expanded";
 
 /** What the records go by. It has to change with what hive makes of the same files, or refuses in them, so that no record of an older hive is taken for this one's. */
-const RECORDS = "23";
+const RECORDS = "24";
 
 /** The folder of an expanded factory for the prompts of the steps that extend, unless one of its own prompts is in a folder of that name. */
 const STEP_PROMPTS = "extended";
@@ -247,7 +247,7 @@ function automationProblems(folder: string): string[] {
     const bytes = readFile(path.join(folder, file));
     if (bytes === null) return [];
     if ("why" in bytes) return [`${file}: it can't be read: ${bytes.why}`];
-    const { data, problems } = readYaml(splitTop(bytes.toString()).top, file, "automation.schema.json");
+    const { data, problems } = readYaml(splitTop(bytes.toString())?.top ?? "", file, "automation.schema.json"); // With no settings, the schema says what is missing.
     if (data === undefined || mapping(data)?.enabled === false) return problems; // It is undefined when it isn't YAML.
     return [...problems, `automations/${name}: it has triggers, which hive can't carry out yet`];
   });
