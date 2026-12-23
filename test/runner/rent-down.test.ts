@@ -1,6 +1,6 @@
-// Starts hive: rent, dispatcher, worker, test
+// Starts hive: rent, dispatcher, worker, test, machine price
 // hive rent down gives a rented machine back: it waits until the machine has no
-// run, terminates its instance at AWS, and leaves its name free for another one.
+// run, terminates its instance at AWS, and takes away what hive kept for its name.
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -26,9 +26,12 @@ interface Down {
   ended: Promise<{ status: number | null; stdout: string; stderr: string }>;
 }
 
-/** Starts hive rent down, in a process group of its own, as in a terminal. It doesn't block this process, in which fakeDispatcher answers. */
-function startDown(t: TestContext, what: string): Down {
-  const running = spawn(process.execPath, [CLI, "rent", "down", what], { stdio: ["ignore", "pipe", "pipe"], detached: true });
+/** Starts hive rent down. */
+const startDown = (t: TestContext, what: string) => startHive(t, "rent", "down", what);
+
+/** Starts hive in a process group of its own, as in a terminal. It doesn't block this process, in which fakeDispatcher answers. */
+function startHive(t: TestContext, ...args: string[]): Down {
+  const running = spawn(process.execPath, [CLI, ...args], { stdio: ["ignore", "pipe", "pipe"], detached: true });
   t.after(() => running.kill("SIGKILL"));
   let [stdout, stderr] = ["", ""];
   running.stdout.on("data", (chunk: Buffer) => (stdout += chunk));
@@ -57,16 +60,17 @@ const TWO = { Reservations: [{ Instances: [instance("i-01", "rent-1"), instance(
 /** The IDs of each call that terminates instances. */
 const terminated = (calls: AwsCall[]) => calls.flatMap(({ args }) => /^ec2 terminate-instances --instance-ids (.+) --output json$/.exec(args)?.[1] ?? []);
 
-/** The names of the machines that are switched off or held, in the home folder of the test. */
-function namesNow(file: "off" | "held"): string[] {
+/** The lines of a file of the dispatcher, in the home folder of the test, such as the names of the machines that are switched off or held. */
+function namesNow(file: "off" | "held" | "tiers" | "prices"): string[] {
   return existsSync(dispatcherFile(file)) ? readFileSync(dispatcherFile(file), "utf8").split("\n").filter(Boolean) : [];
 }
 const offNow = () => namesNow("off");
 
-function writeNames(file: "off" | "held", ...names: string[]): void {
+function writeLines(file: "off" | "held" | "tiers" | "prices" | "up", ...lines: string[]): void {
   mkdirSync(path.dirname(dispatcherFile(file)), { recursive: true });
-  writeFileSync(dispatcherFile(file), names.map((name) => `${name}\n`).join(""));
+  writeFileSync(dispatcherFile(file), lines.map((line) => `${line}\n`).join(""));
 }
+const writeNames = (file: "off" | "held", ...names: string[]) => writeLines(file, ...names);
 
 /** How a worker stands, as the dispatcher says it. */
 const worker = (name: string, state: string, isConnected = true, isOff = offNow().includes(name)) => ({ name, state, why: null, isOff, tier: 4, isConnected, since: 5, checkout: null });
@@ -128,6 +132,25 @@ test("hive rent down waits until the machine's run has ended, terminates its ins
   }
 });
 
+test("once hive rent down has given a machine back, hive machine price has no line for it, and the same totals", async (t) => {
+  ownHome(t, "exit 0");
+  const [since, heard] = [Date.now() - 180_000, Date.now() - 60_000]; // As a dispatcher left it that stopped a minute ago.
+  const up = { name: "ubuntu@rent-1", since, heard, price: 60, from: since, before: 0 };
+  writeLines("up", JSON.stringify([up]));
+  writeLines("prices", "60 ubuntu@rent-1");
+  fakeAws(t, { prints: SOME });
+  const totals = /\n\nToday +\$\d+\.\d\d\n7 days +\$2\.00\n$/;
+  const price = async () => {
+    const { status, stdout, stderr } = await startHive(t, "machine", "price").ended;
+    assert.deepEqual([status, stderr], [0, ""]);
+    return { list: stdout.replace(totals, ""), totals: totals.exec(stdout)?.[0] ?? assert.fail(stdout) };
+  };
+  const before = await price();
+  assert.match(before.list, /^ubuntu@rent-1 +\$60 an hour +not connected +\$2\.00$/);
+  assert.deepEqual(await startDown(t, "rent-1").ended, { status: 0, stdout: "Gave rent-1 back.\n", stderr: "" });
+  assert.deepEqual(await price(), { list: "No machine has a price, so none counts as rented. Set one with hive machine price <name> <dollars>.", totals: before.totals });
+});
+
 /** Each row is how the worker of rent-1 stands, or null when no dispatcher runs, and the file that names the machine from before. */
 const AT_ONCE: [what: string, workers: (() => object[]) | null, file: "off" | "held"][] = [
   ["switched off, with no dispatcher", null, "off"],
@@ -138,10 +161,12 @@ const AT_ONCE: [what: string, workers: (() => object[]) | null, file: "off" | "h
 ];
 
 for (const [what, workers, file] of AT_ONCE) {
-  test(`hive rent down terminates a machine at once that is ${what}, and ends that, but not for another`, async (t) => {
+  test(`hive rent down terminates a machine at once that is ${what}, and ends that and takes its tier and its price away, but not for another`, async (t) => {
     if (workers === null) ownHome(t, "exit 0");
     else await answering(t, workers);
     writeNames(file, "ubuntu@rent-1", "ubuntu@rent-10", "this Mac");
+    writeLines("tiers", "4 ubuntu@rent-1", "4 ubuntu@rent-10", "2 this Mac");
+    writeLines("prices", "0.16 ubuntu@rent-1", "0.16 ubuntu@rent-10");
     if (workers === null) { // What a dispatcher left that stopped long ago.
       writeFileSync(dispatcherFile("did.jsonl"), "");
       utimesSync(dispatcherFile("did.jsonl"), 1, 1);
@@ -152,6 +177,7 @@ for (const [what, workers, file] of AT_ONCE) {
     assert.ok(Date.now() - began < 9000, "it waits for no dispatcher");
     assert.deepEqual(terminated(calls()), ["i-01"]);
     assert.deepEqual(namesNow(file), ["ubuntu@rent-10", "this Mac"]);
+    assert.deepEqual([namesNow("tiers"), namesNow("prices")], [["4 ubuntu@rent-10", "2 this Mac"], ["0.16 ubuntu@rent-10"]]);
   });
 }
 
@@ -241,14 +267,15 @@ for (const [what, workers, why, ids] of UNSWITCHED) {
 
 /** Each row is the file that is a folder instead, so that it can't be read or written, what is given back, the workers, whether AWS refuses, what is printed, what is said on stderr for the path of that file, the IDs that aws was to terminate, and those that are off after it. */
 const UNREADABLE: [what: string, file: string, which: string, workers: () => object[], refuses: boolean, stdout: string[], stderr: (file: string) => string, ids: string[], off: string[] | null][] = [
-  ["held can't be read, and no worker is connected", "held", "--all", () => [], false, ["Gave rent-1 back.", "Gave rent-2 back."], (file) => ["rent-1", "rent-2"].map((name) => `${name} was given back. ${unheld(file)}\n`).join(""), ["i-01", "i-02"], []],
+  ["held can't be read, and no worker is connected", "held", "--all", () => [], false, ["Gave rent-1 back.", "Gave rent-2 back."], (file) => ["rent-1", "rent-2"].map((name) => `${name} was given back. ${MAY_BE_THERE} ${unheld(file, name)}\n`).join(""), ["i-01", "i-02"], []],
   ["held can't be read, and AWS refuses", "held", "rent-1", () => [free()], true, [], (file) => `${REFUSED}rent-1 wasn't given back. It is switched on again. ${unheld(file)}\n`, ["i-01"], []],
   ["off can't be read", "off", "rent-1", () => [worker("ubuntu@rent-1", "idle", true, false)], false, [], (file) => `Which machines are switched off can't be told, since ${file} can't be read: EISDIR: illegal operation on a directory, read\nrent-1 wasn't given back.\n`, [], null],
   ["off can't be written", "off.new", "rent-1", () => [worker("ubuntu@rent-1", "idle")], false, [], (file) => `EISDIR: illegal operation on a directory, open '${file}'\nrent-1 wasn't given back.\n`, [], []],
   ["the dispatcher's token can't be read", "own-token", "rent-1", () => [worker("ubuntu@rent-1", "busy")], false, [], (file) => `${unreached(file)}\nrent-1 wasn't given back.\n`, [], []],
 ];
 const unreached = (file: string) => `The dispatcher can't be reached, since one of its files in ${path.dirname(file)} can't be read: EISDIR: illegal operation on a directory, read`;
-const unheld = (file: string) => `Whether it is held can't be told, since ${file} can't be read: EISDIR: illegal operation on a directory, read`;
+const MAY_BE_THERE = "What hive kept for its name may still be there.";
+const unheld = (file: string, which = "it") => `Whether ${which} is held can't be told, since ${file} can't be read: EISDIR: illegal operation on a directory, read`;
 
 for (const [what, file, which, workers, refuses, stdout, stderr, ids, off] of UNREADABLE) {
   test(`hive rent down says so with exit 1 when ${what}, and what came of each machine`, async (t) => {
@@ -576,15 +603,15 @@ test("a machine isn't terminated once hive is stopped, also when its worker isn'
   assert.deepEqual(terminated(calls()), []);
 });
 
-/** Each row is what the dispatcher says once the instance is terminated, or null for an error, where the last is said from then on, whether the machine was held, how often it is asked then at least, and why the command fails, or null when it doesn't. */
-const AFTER: [what: string, answers: ((() => object[]) | null)[], isHeld: boolean, looks: number, failure: string | null][] = [
-  ["has its name free once its worker has gone, also when it was held", [FREE, FREE, () => []], true, 3, null],
-  ["stays off until its worker has gone, also when the dispatcher fails to answer for a moment", [null, null, FREE, FREE, () => []], false, 5, null],
-  ["is switched on again after the limit when its worker never goes", [FREE], false, 2, null],
-  ["is said to be off still when the dispatcher goes on failing to answer", [null], false, 2, `rent-1 was given back. ${STILL_OFF}`],
+/** Each row is what the dispatcher says once the instance is terminated, or null for an error, where the last is said from then on, whether the machine was held, and how often it is asked then at least. */
+const AFTER: [what: string, answers: ((() => object[]) | null)[], isHeld: boolean, looks: number][] = [
+  ["has its name free once its worker has gone, also when it was held", [FREE, FREE, () => []], true, 3],
+  ["stays off until its worker has gone, also when the dispatcher fails to answer for a moment", [null, null, FREE, FREE, () => []], false, 5],
+  ["has its name free after the limit when its worker never goes", [FREE], false, 2],
+  ["has its name free after the limit when the dispatcher goes on failing to answer", [null], false, 2],
 ];
 
-for (const [what, answers, isHeld, looks, failure] of AFTER) {
+for (const [what, answers, isHeld, looks] of AFTER) {
   test(`a machine that is terminated ${what}`, async (t) => {
     let calls = (): AwsCall[] => [];
     const offs: string[][] = [];
@@ -598,24 +625,29 @@ for (const [what, answers, isHeld, looks, failure] of AFTER) {
     calls = fakeAws(t, { prints: SOME });
     const said: string[] = [];
     const isLong = answers.length > 1; // Then the last answer ends the wait, and otherwise the limit does.
-    const giving = giveBackHere({ limit: isLong ? 60_000 : 1000 }, said);
-    if (failure === null) await giving;
-    else await failsWith(giving, failure);
+    await giveBackHere({ limit: isLong ? 60_000 : 1000 }, said);
     assert.deepEqual([said, terminated(calls())], [[GAVE], ["i-01"]]);
     assert.ok(offs.length >= looks, `it was asked ${offs.length} times`);
     assert.ok(offs.every((names) => names.includes("ubuntu@rent-1")), "it is off for as long as hive waits");
-    assert.deepEqual([offNow(), namesNow("held")], [failure === null ? [] : ["ubuntu@rent-1"], isHeld ? ["ubuntu@rent-10"] : []]);
+    assert.deepEqual([offNow(), namesNow("held")], [[], isHeld ? ["ubuntu@rent-10"] : []]);
   });
 }
 
 const CANT_SWITCH = (why: string) => `It still gets no test runs, and can't be switched on: EISDIR: illegal operation on a directory, ${why}. hive machine on ubuntu@rent-1 does that later.`;
 
+/** Why a file can't be saved, or read when `does` says so, by the path that is a folder. */
+const isFolder = (folder: string, does = `open '${folder}'`) => `${folder.replace(/\.new$/, "")} can't be ${does === "read" ? "read" : "saved"}: EISDIR: illegal operation on a directory, ${does}`;
+
 /** Each row is the file that is a folder from the moment that aws is to terminate the instance, so that it can't be read or written, whether the machine was held, whether AWS refuses, and what is said then of the machine, for the path of that file. */
 const BREAKS: [what: string, file: string, isHeld: boolean, refuses: boolean, how: (file: string) => string][] = [
-  ["given back, and off can't be read", "off", false, false, (file) => `Which machines are switched off can't be told, since ${file} can't be read: EISDIR: illegal operation on a directory, read. It may still get no test runs, and hive machine on ubuntu@rent-1 switches it on then.`],
-  ["given back, and off can't be written", "off.new", false, false, (file) => CANT_SWITCH(`open '${file}'`)],
-  ["given back, and held can't be read", "held", false, false, (file) => unheld(file)],
-  ["given back, and held can't be written", "held.new", true, false, (file) => CANT_SWITCH(`open '${file}'`)],
+  ["given back, and off can't be read", "off", false, false, (file) => `Which machines are switched off can't be told, since ${isFolder(file, "read")}`],
+  ["given back, and off can't be written", "off.new", false, false, (file) => `rent-1 is still switched off, since ${isFolder(file)}`],
+  ["given back, and held can't be read", "held", false, false, (file) => unheld(file, "rent-1")],
+  ["given back, and held can't be written", "held.new", true, false, (file) => `rent-1 is still held, since ${isFolder(file)}`],
+  ["given back, and the tiers can't be read", "tiers", false, false, (file) => `The tiers of the machines can't be read from ${file}: EISDIR: illegal operation on a directory, read`],
+  ["given back, and the tiers can't be written", "tiers.new", false, false, (file) => `The tiers of the machines can't be saved to ${file.replace(/\.new$/, "")}: EISDIR: illegal operation on a directory, open '${file}'`],
+  ["given back, and the prices can't be read", "prices", false, false, (file) => `The prices of the rented machines can't be read from ${file}: EISDIR: illegal operation on a directory, read`],
+  ["given back, and the prices can't be written", "prices.new", false, false, (file) => `The prices of the rented machines can't be saved to ${file.replace(/\.new$/, "")}: EISDIR: illegal operation on a directory, open '${file}'`],
   ["kept, and off can't be read", "off", false, true, () => CANT_SWITCH("read")],
   ["kept, and off can't be written", "off.new", false, true, (file) => CANT_SWITCH(`open '${file}'`)],
 ];
@@ -634,12 +666,14 @@ for (const [what, file, isHeld, refuses, how] of BREAKS) {
       return [];
     });
     if (isHeld) writeNames("held", "ubuntu@rent-1");
+    writeLines("tiers", "4 ubuntu@rent-1");
+    writeLines("prices", "0.16 ubuntu@rent-1");
     calls = fakeAws(t, { prints: SOME }, refuses ? REFUSES : undefined);
     const said: string[] = [];
     const failure = await giveBackHere({}, said).then(() => null, (error: Error) => error);
     assert.ok(failure instanceof HiveError, String(failure));
-    assert.equal(failure.message, refuses ? `${REFUSED}rent-1 wasn't given back. ${how(folder)}` : `rent-1 was given back. ${how(folder)}`);
+    assert.equal(failure.message, refuses ? `${REFUSED}rent-1 wasn't given back. ${how(folder)}` : `rent-1 was given back. ${MAY_BE_THERE} ${how(folder)}`);
     assert.deepEqual([said, terminated(calls())], [refuses ? [] : [GAVE], ["i-01"]]);
-    if (file === "held") assert.deepEqual(offNow(), []);
+    if (file !== "prices") assert.deepEqual(namesNow("prices"), ["0.16 ubuntu@rent-1"], "its price stays, so that the dispatcher tries again");
   });
 }
