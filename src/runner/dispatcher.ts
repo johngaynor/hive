@@ -47,7 +47,7 @@ import { noteDispatched } from "../card/log.ts";
 import { plain } from "../plain.ts";
 import { openQueue } from "./queue.ts";
 import type { End, Queue } from "./queue.ts";
-import { AREAS, DISPATCHING, HOST, IS_SHARD, LIMIT, LONGEST_LINE, MOST_WAITING, OTHER_HIVE, OWN, PORT, PROTOCOL, SHARD, SHARDS, addressFile, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, ownAddress, ownName, shownName, textsFrom, tokenHere, workerKey, workerLine } from "./reach.ts";
+import { AREAS, DISPATCHING, HOST, IS_SHARD, LIMIT, LONGEST_LINE, MOST_WAITING, OTHER_HIVE, OWN, PINNED, PORT, PROTOCOL, SHARD, SHARDS, addressFile, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, ownAddress, ownName, shownName, textsFrom, tokenHere, workerKey, workerLine } from "./reach.ts";
 import type { Line, Purged, State, WorkerState } from "./reach.ts";
 import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";
@@ -137,6 +137,8 @@ interface Run {
   areas: string[];
   /** The shard of all the tests that it is, such as 2/4, or "" when it is no shard. */
   shard: string;
+  /** The only machine that it is to go to, as the repo's hive.yaml names it, or "" when it may go to any. */
+  pinned: string;
   kept: Kept;
   /** The hive test that waits for it, or null while none is connected. */
   to: ServerResponse | null;
@@ -572,7 +574,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     noteShown(shown, worker, workers.get(worker)!.tools, says);
   };
 
-  const newRun = (agent: string, checkout: string, areas: string[], shard: string, kept: Kept, backFrom: string | null = null): Run => ({ agent, checkout, areas, shard, kept, to: null, sent: 0, alone: Date.now(), news: new EventEmitter(), notBy: new Map(), backFrom, place: null });
+  const newRun = (agent: string, checkout: string, areas: string[], shard: string, pinned: string, kept: Kept, backFrom: string | null = null): Run => ({ agent, checkout, areas, shard, pinned, kept, to: null, sent: 0, alone: Date.now(), news: new EventEmitter(), notBy: new Map(), backFrom, place: null });
 
   /** Ends the run. Its hive test is told the last line, when there is one, and is gone otherwise. */
   const end = (id: number, how: End, last?: Line) => {
@@ -637,17 +639,20 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   const isOneWorker = (one: string, other: string) => workerKey(one) === workerKey(other);
   /** Whether the worker has said that it couldn't start the run, or sent a line of it that isn't valid. */
   const couldNotStart = ({ notBy }: Run, worker: string) => [...notBy.keys()].some((name) => isOneWorker(name, worker));
-  /** Whether a machine that could take the run may only not be back yet: any soon after a start, and the dispatcher's own worker for a lease after it has gone, since it starts again when it has died. One that dies at each start, or hangs, isn't waited for longer. */
+  /** Whether the run may go to that machine, by the dispatcher's name for its worker, or another one for it: a pinned run only to the one that it is pinned to, where this computer's name counts as it is now, as in hive machine off. */
+  const mayGoTo = ({ pinned }: Run, name: string) => pinned === "" || isOf(pinned === OWN || isOwnName(pinned) ? OWN : pinned, name);
+  /** Whether a machine that could take the run may only not be back yet: any soon after a start, and the dispatcher's own worker for a lease after it has gone, since it starts again when it has died. One that dies at each start, or hangs, isn't waited for longer. A pinned run waits after each start, since the others can't take it meanwhile. */
   const mayComeBack = (run: Run) => {
-    if (Date.now() < patientUntil) return true;
+    if (Date.now() < (run.pinned === "" ? patientUntil : began + lease)) return true;
+    if (!mayGoTo(run, OWN)) return false;
     const own = workers.get(OWN);
     const goneSince = own === undefined ? began : own.isGone ? own.since : null;
     return goneSince !== null && Date.now() - goneSince < lease && !isOff(OWN) && !isHeld(OWN) && !couldNotStart(run, OWN);
   };
   /** Whether a machine other than `worker` is there that could take the run, also one that is busy now. One that has gone has a `why` too. */
-  const couldGoElsewhere = (run: Run, worker: string) => [...workers].some(([name, { why }]) => !isOneWorker(name, worker) && whyOf(name, why) === null && !isOff(name) && !couldNotStart(run, name));
+  const couldGoElsewhere = (run: Run, worker: string) => [...workers].some(([name, { why }]) => !isOneWorker(name, worker) && mayGoTo(run, name) && whyOf(name, why) === null && !isOff(name) && !couldNotStart(run, name));
   /** Whether the worker isn't to get the run now. */
-  const isRuledOut = (run: Run, worker: string) => couldNotStart(run, worker) || (run.backFrom !== null && isOneWorker(run.backFrom, worker) && (mayComeBack(run) || couldGoElsewhere(run, worker)));
+  const isRuledOut = (run: Run, worker: string) => !mayGoTo(run, worker) || couldNotStart(run, worker) || (run.backFrom !== null && isOneWorker(run.backFrom, worker) && (mayComeBack(run) || couldGoElsewhere(run, worker)));
 
   /** Gives out runs for as long as one waits that a free worker can have, to those of the lowest tier first, and within a tier to the one that asked first. One whose hive test isn't connected keeps its place. A worker that is switched off or held gets none. */
   const giveOut = () => {
@@ -683,22 +688,50 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     }
   };
 
-  /** Ends the runs that wait and that no worker can do, since whoever waits for one would wait for good. A worker that is switched off or held can't do any. */
+  /** Why the worker gets no runs, for whoever waits for one, or null when it can, where `why` is what its Standing has. */
+  const cantTake = (name: string, why: string | null) => {
+    const on = `hive machine on ${asArgument(shownName(name))}`;
+    if (isOff(name)) return `it is switched off. ${on} switches it on.`;
+    return isHeld(name) ? `${HELD}. Once it is put right, run ${on}.` : why;
+  };
+  /** Why the machine that the pinned run waits for can't take it, a line for each of its workers that hasn't said so in the run's output, or null while it can or may only not be back yet. */
+  const whyPinnedCant = (run: Run): string[] | null => {
+    const known = [...new Set([...workers.keys(), ...run.notBy.keys()])].filter((name) => mayGoTo(run, name));
+    const pin = mayGoTo(run, OWN) ? OWN : run.pinned;
+    const names = known.length > 0 ? known : [held.find((name) => mayGoTo(run, name)) ?? pin]; // One that is switched off or held needn't be connected.
+    const unable: string[] = [];
+    let isAway = false;
+    for (const name of names) {
+      if (couldNotStart(run, name)) continue;
+      const standing = workers.get(name);
+      const isHere = standing !== undefined && !standing.isGone;
+      const why = cantTake(name, isHere ? standing.why : null);
+      if (why !== null) unable.push(`${shownName(name)}: ${why}`);
+      else if (isHere) return null;
+      else isAway = true;
+    }
+    if (isAway && mayComeBack(run)) return null;
+    return isAway && unable.length === 0 ? [`${run.pinned}: no machine by that name is connected, and the repo's hive.yaml pins ${run.areas.join(" ")} to it.`] : unable;
+  };
+
+  /** Ends the runs that wait and that no worker can do, since whoever waits for one would wait for good. A worker that is switched off or held can't do any. A pinned run goes by its own machine alone. */
   const giveUp = () => {
+    const waiting = [...runs].filter(([id, run]) => run.to !== null && isWaiting(id));
+    const fail = (id: number, run: Run, unable: string[]) => {
+      const tried = [...run.notBy].map(([name, why]) => `${shownName(name)}: ${why}`); // They have said so in the run's output already.
+      end(id, "failed", { failed: ["The tests couldn't be run.", ...unable].join("\n"), why: [...tried, ...unable] });
+    };
+    for (const [id, run] of waiting) {
+      const unable = run.pinned === "" ? null : whyPinnedCant(run);
+      if (unable !== null) fail(id, run, unable);
+    }
     const own = workers.get(OWN);
     if (own === undefined || own.isGone) return; // It is about to start.
     if (Date.now() < patientUntil) return;
-    const cant = (name: string, why: string | null) => {
-      const on = `hive machine on ${asArgument(shownName(name))}`;
-      if (isOff(name)) return `it is switched off. ${on} switches it on.`;
-      return isHeld(name) ? `${HELD}. Once it is put right, run ${on}.` : why;
-    };
-    const there = [...workers].filter(([, { isGone }]) => !isGone).map(([name, { why }]): [string, string | null] => [name, cant(name, why)]);
-    for (const [id, run] of [...runs]) {
-      if (run.to === null || !isWaiting(id) || !there.every(([name, why]) => why !== null || couldNotStart(run, name))) continue;
-      const unable = there.flatMap(([name, why]) => (why === null || couldNotStart(run, name) ? [] : [`${shownName(name)}: ${why}`]));
-      const tried = [...run.notBy].map(([name, why]) => `${shownName(name)}: ${why}`); // They have said so in the run's output already.
-      end(id, "failed", { failed: ["The tests couldn't be run.", ...unable].join("\n"), why: [...tried, ...unable] });
+    const there = [...workers].filter(([, { isGone }]) => !isGone).map(([name, { why }]): [string, string | null] => [name, cantTake(name, why)]);
+    for (const [id, run] of waiting) {
+      if (run.pinned !== "" || !there.every(([name, why]) => why !== null || couldNotStart(run, name))) continue;
+      fail(id, run, there.flatMap(([name, why]) => (why === null || couldNotStart(run, name) ? [] : [`${shownName(name)}: ${why}`])));
     }
   };
 
@@ -852,14 +885,14 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
 
   // What an earlier dispatcher left.
   const isOther = queue.protocol() !== PROTOCOL;
-  for (const { id, agent, checkout, areas, shard, backFrom, by } of queue.left()) {
+  for (const { id, agent, checkout, areas, shard, pinned, backFrom, by } of queue.left()) {
     const { kept, why = howEnded("cancelled") } = keptOrDropped(id, checkout);
     if (kept === null || checkout === null) {
       queue.end(id, "cancelled");
       if (checkout !== null) record(nameOf(checkout), why);
       continue;
     }
-    const run = newRun(agent, checkout, areas, shard, kept, backFrom);
+    const run = newRun(agent, checkout, areas, shard, pinned, kept, backFrom);
     runs.set(id, run);
     const last = kept.ended();
     if (last !== null) { // It was killed before it could note that in the queue.
@@ -887,7 +920,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     if (runs.has(id) || over.has(id)) continue;
     const { kept } = keptOrDropped(id, null);
     if (kept === null || kept.ended() === null) forget(id);
-    else over.set(id, newRun("", "", [], "", kept));
+    else over.set(id, newRun("", "", [], "", "", kept));
   }
   /** Until then, a worker that could do the runs may only not be back. */
   const patientUntil = runs.size > 0 ? Date.now() + lease : 0;
@@ -952,7 +985,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       return asking.includes(name) ? "free" : "starting";
     };
     return {
-      runs: [...runs].map(([id, run]) => ({
+      runs: [...runs].filter(([id, run]) => run.pinned === "" || taken.has(id)).map(([id, run]) => ({ // One that waits for the machine that it is pinned to could go to no other that is rented.
         of: wholeOf(id, run),
         isTaken: taken.has(id),
         isWanted: run.to !== null,
@@ -975,12 +1008,12 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
 
   return {
     handIn: async (request, to, query) => {
-      const [agent, checkout, shard = ""] = [query.get("queue"), query.get("checkout"), query.get("shard") ?? undefined];
-      if (agent === null || checkout === null || (shard !== "" && !IS_SHARD.test(shard))) return refuse(to, 400);
+      const [agent, checkout, shard = "", pinned = ""] = [query.get("queue"), query.get("checkout"), query.get("shard") ?? undefined, query.get("pinned") ?? undefined];
+      if (agent === null || checkout === null || (shard !== "" && !IS_SHARD.test(shard)) || (pinned !== "" && pinned !== OWN && !isName(pinned))) return refuse(to, 400);
       const files = Buffer.concat((await request.toArray()) as Buffer[]);
       if (to.destroyed || closed) return void to.destroy();
       const areas = areasIn(query.get("areas"));
-      const id = queue.add(agent, checkout, areas, shard, query.get("first") === "yes"); // A hive test of an older hive marks none.
+      const id = queue.add(agent, checkout, areas, shard, query.get("first") === "yes", pinned); // A hive test of an older hive marks none.
       let kept: Kept;
       try {
         kept = keep(id, files);
@@ -990,9 +1023,9 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
         record(nameOf(checkout), howEnded("failed", undefined, { failed }));
         return refuse(to, 507, failed);
       }
-      const run = newRun(agent, checkout, areas, shard, kept);
+      const run = newRun(agent, checkout, areas, shard, pinned, kept);
       runs.set(id, run);
-      to.writeHead(200, { "x-run": id, [AREAS]: "yes", [SHARDS]: "yes" });
+      to.writeHead(200, { "x-run": id, [AREAS]: "yes", [SHARDS]: "yes", [PINNED]: "yes" });
       startFollowing(id, run, to, 0);
       settle();
       if (runs.has(id) && isWaiting(id)) tell(id, { waiting: true });
@@ -1003,7 +1036,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       if (run === undefined) return refuse(to, 404);
       const from = Number(query.get("from"));
       if (!Number.isInteger(from) || from < 0 || from > run.kept.size()) return refuse(to, 400);
-      to.writeHead(200, { [AREAS]: "yes", [SHARDS]: "yes" }).flushHeaders(); // Nothing more may come of it for long.
+      to.writeHead(200, { [AREAS]: "yes", [SHARDS]: "yes", [PINNED]: "yes" }).flushHeaders(); // Nothing more may come of it for long.
       startFollowing(id, run, to, from);
       missing.delete(id);
       settle();
@@ -1148,7 +1181,9 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     tellState: (to) => {
       dropNamesakes();
       lookPrices(); // So that it has a price or a level that was just set.
-      const state: State = { workers: [...workers].map(([name, standing]) => stateOf(name, standing)), waiting: queue.order().flatMap((id) => runs.get(id)?.checkout ?? []), rentedCost: times.cost(Date.now()), renting: scaler.state(), level: levelAt(levels, Date.now()) };
+      const waiting = queue.order().flatMap((id) => runs.get(id) ?? []);
+      const pinned = waiting.filter((run) => run.pinned !== "").length;
+      const state: State = { workers: [...workers].map(([name, standing]) => stateOf(name, standing)), waiting: waiting.map(({ checkout }) => checkout), ...(pinned === 0 ? {} : { pinned }), rentedCost: times.cost(Date.now()), renting: scaler.state(), level: levelAt(levels, Date.now()) };
       to.writeHead(200, { "content-type": "application/json", connection: "close" }).end(JSON.stringify(state));
     },
     purge: (to, query) => {

@@ -323,7 +323,7 @@ keep() {
 # times says how much processor time this shell has taken, and then, in a line of
 # its own, how much all that it has waited for has.
 # The areas are in the text of the command, since shells such as fish have no $@.
-# hive lets through only names that mean nothing to a shell (see AREA in tests.ts),
+# hive lets through only names that mean nothing to a shell (see AREA in reach.ts),
 # and only a shard such as 2/4 (see IS_SHARD in reach.ts), which this checks again.
 # env takes out hive's keys, which the shell's profile may have set. The worker
 # says which in keyless, but for one from before an update. unset isn't in fish.
