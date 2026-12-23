@@ -360,92 +360,111 @@ function partAt(text: string, at: number): Part {
   return "#%/^,".includes(char) ? "pattern" : "sum";
 }
 
-/** What `scan` found: where it ended, the commands that the substitutions run, and the text with a `1` in place of each substitution and `${…}`. */
-interface Scan {
-  end: number;
-  found: string[];
-  left: string;
+/** A `${…}` that `scan` is in: the part it is at, whether double quotes are `around` the `${…}` and whether some are `open` in it, how many brackets of an index are open, and whether it is between two `'` of an index, where a bracket counts for none also when the `'` is plain text. */
+interface Level {
+  part: Part;
+  around: boolean;
+  open: boolean;
+  depth: number;
+  single: boolean;
 }
 
 /**
- * Reads the text from `from`, which is in the `part` of a `${…}`, up to its end,
- * or for a `nested` `${…}` past the `}` that closes it. `around` is whether
- * double quotes are around the `${…}`. An inner `"` ends no such quotes, as bash
- * has it.
+ * What a substitution could run that `closing` or the like finds no end of, by
+ * the `rest` of the command after its `$(` or backtick, which is its `opener`.
+ * A shell can still find the end, since the guard takes a quote in a comment for
+ * one, and that end can be after the `}` that the guard sees. So it is all up to
+ * the last sign that closes a substitution. With none that closes this one, as
+ * in `"${X#'$('}"`, no shell can run it.
  */
-function scan(text: string, from: number, part: Part, around: boolean, reading: Reading, nested = false): Scan {
+function unended(opener: string, rest: string): string[] {
+  if (!rest.includes(opener === "`" ? "`" : ")")) return [];
+  return [rest.slice(0, Math.max(rest.lastIndexOf("`"), rest.lastIndexOf(")")))];
+}
+
+/** Where the name ends of the `${…}` whose text starts at `from`. */
+function afterName(text: string, from: number): number {
+  HEAD.lastIndex = from;
+  return from + (HEAD.exec(text)?.[0].length ?? 0);
+}
+
+/**
+ * Reads what is between the braces of a `${…}`, or a sum in it, by the `part`
+ * that it starts with. `around` is whether double quotes are around it. An inner
+ * `"` ends no such quotes, as bash has it. It gives the commands that the
+ * substitutions run, and what is `left` with a `1` in place of each substitution
+ * and each `${…}`. `after` is what the whole command has after the text. It stops
+ * at a substitution that it finds no end of, and `unended` says what that runs.
+ */
+function scan(text: string, part: "name" | "sum", around: boolean, reading: Reading, after: string): { found: string[]; left: string } {
   const found: string[] = [];
   let left = "";
-  let open = false; // Whether double quotes are open in it.
-  let depth = 0; // How many brackets of an index are open.
-  let i = from;
-  if (part === "name") {
-    HEAD.lastIndex = from;
-    i += HEAD.exec(text)?.[0].length ?? 0;
-  }
+  const levels: Level[] = [{ part, around, open: false, depth: 0, single: false }]; // Each `${…}` open here, as a loop, since a command can have more of them in each other than the stack has room for.
+  let i = part === "name" ? afterName(text, 0) : 0;
   while (i < text.length) {
-    if (part === "name" && !open) part = partAt(text, i);
+    const level = levels.at(-1)!;
+    if (level.part === "name" && !level.open) level.part = partAt(text, i);
     const char = text[i]!;
-    const quoted = open || (part === "index" || part === "sum" ? reading.sum : around && (part !== "pattern" || reading.pattern));
-    if (char === "\\") {
-      left += text.slice(i, i + 2);
-      i += 2;
-    } else if (char === "`" || text.startsWith("$(", i)) {
-      const { to, inner } = substitutionAt(text, i);
+    const start = i;
+    const quoted = level.open || (level.part === "index" || level.part === "sum" ? reading.sum : level.around && (level.part !== "pattern" || reading.pattern));
+    if (char === "\\") i += 2;
+    else if (char === "`" || text.startsWith("$(", i)) {
+      let substitution: { to: number; inner: string[] };
+      try {
+        substitution = substitutionAt(text, i);
+      } catch (error) {
+        if (!(error instanceof Unreadable)) throw error;
+        found.push(...unended(char, text.slice(i + (char === "`" ? 1 : 2)) + after));
+        break;
+      }
+      const { to, inner } = substitution;
       const inside = text.slice(i + 2, to - 1);
       let isCommand = true;
       if (char === "$" && inner.length > 0 && inside.startsWith("(") && closing(inside, 1, "(", ")") === inside.length - 1) {
         budget -= inside.length; // It is read again at each level that it is in. Past the budget, the command is refused.
         if (budget >= 0) {
-          const sum = scan(inside, 0, "sum", false, reading);
+          const sum = scan(inside, "sum", false, reading, text.slice(to - 1) + after);
           found.push(...sum.found);
           isCommand = !isSum(sum.left.replace(/"([^"()]*)"/g, "$1"), /^\([\w\s$+*/%<>&|^~!=?:,()[\]#.-]*\)$/);
         }
       }
       if (isCommand) found.push(...inner);
-      left += "1";
+      if (levels.length === 1) left += "1";
       i = to;
+      continue;
     } else if (text.startsWith("${", i)) {
-      const within = scan(text, i + 2, "name", quoted, reading, true);
-      found.push(...within.found);
-      left += "1";
-      i = within.end;
-    } else if (char === "}" && nested && !open) return { end: i + 1, found, left };
-    else {
+      if (levels.length === 1) left += "1";
+      levels.push({ part: "name", around: quoted, open: false, depth: 0, single: false });
+      i = afterName(text, i + 2);
+      continue;
+    } else if (char === "}" && levels.length > 1 && !level.open) {
+      levels.pop();
+      i++;
+      continue;
+    } else {
       const end = quoted ? -1 : char === "'" ? text.indexOf("'", i + 1) : text.startsWith("$'", i) ? closingAnsi(text, i) : -1; // One with no end hides nothing.
-      if (char === '"') open = !open;
-      else if (part === "index" && !open && end < 0) {
-        if (char === "[") depth++;
-        else if (char === "]" && --depth === 0) part = "name";
+      if (char === '"') level.open = !level.open;
+      else if (level.part === "index" && !level.open && end < 0) {
+        if (char === "'") level.single = !level.single;
+        else if (char === "[" && !level.single) level.depth++;
+        else if (char === "]" && !level.single && --level.depth === 0) level.part = "name";
       }
-      const to = end < 0 ? i + 1 : end + 1;
-      left += text.slice(i, to);
-      i = to;
+      i = end < 0 ? i + 1 : end + 1;
     }
+    if (levels.length === 1) left += text.slice(start, i);
   }
-  return { end: i, found, left };
+  return { found, left };
 }
 
 /**
  * The commands that the substitutions run in what is between the braces of a
  * `${…}`, also in a `${…}` within it, in each of the READINGS. `inQuotes` is
- * whether the `${…}` is in double quotes. A reading that finds a substitution
- * with no end counts for nothing, as in `"${X#'$('}"`, since a shell that reads
- * it so runs none of it. It throws Unreadable when no reading is left, or when
- * the text names a program that the guard has a word on.
+ * whether the `${…}` is in double quotes, and `after` what the command has after
+ * the text.
  */
-function substitutionsIn(text: string, inQuotes: boolean): string[] {
-  const found = new Set<string>();
+function substitutionsIn(text: string, inQuotes: boolean, after: string): string[] {
   const readings = text.includes("'") ? READINGS : READINGS.slice(0, 1);
-  let unread = 0;
-  for (const reading of readings) {
-    try {
-      for (const command of scan(text, 0, "name", inQuotes, reading).found) found.add(command);
-    } catch (error) {
-      if (!(error instanceof Unreadable) || mentions(text, GUARDED) || ++unread === readings.length) throw error;
-    }
-  }
-  return [...found];
+  return [...new Set(readings.flatMap((reading) => scan(text, "name", inQuotes, reading, after).found))];
 }
 
 /** A `$…` that the shell can make several words of inside double quotes too: `$@`, `$X[@]` of zsh, `$=X`, `$^X` and `$~X` of zsh, and a `${…}` with an `@`, with one of zsh's flags or with `!`, which names another variable, maybe a list. */
@@ -528,7 +547,7 @@ function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; 
       const at = closing(command, i + 2, "{", "}");
       if (BROKEN.test(command.slice(i + 2, at))) throw new BrokenLine(); // `closing` could have taken a `{` after it for one that opens.
       if (/@|\$[=^~]|\$\{[=^~(!]/.test(command.slice(i + 1, at).replaceAll("\\\n", ""))) w.splits = true;
-      return expansion(w, at + 1, substitutionsIn(command.slice(i + 2, at), inQuotes));
+      return expansion(w, at + 1, substitutionsIn(command.slice(i + 2, at), inQuotes, command.slice(at)));
     }
     if (next === "'" && !inQuotes) {
       const at = closingAnsi(command, i);

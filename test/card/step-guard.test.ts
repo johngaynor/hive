@@ -1809,21 +1809,37 @@ const GUARDED: [command: string, says: string][] = [
   ["echo ${X:-\"${Y:-'$(git push origin main)'}\"}", "refused"],
   ["echo \"${X:-\"'$(git push origin main)'\"}\"", "refused"],
   // In a pattern, bash takes a `'` for a quote also inside double quotes, and not every shell does, so a command that runs either way is refused.
-  ...["#", "%", "/", "//", "^"].map((operator): [string, string] => [`echo "\${PWD${operator}'\`echo '$(git push origin main)'\`'}"`, "refused"]),
-  ["echo \"${PWD#'$(echo '$(git push origin main)')'}\"", "refused"],
+  ...["#", "%", "/", "^", ","].flatMap((operator): [string, string][] => [
+    [`echo "\${PWD${operator}'\`echo '$(git push origin main)'\`'}"`, "refused"],
+    [`echo \${PWD${operator}'$(git push origin main)'}`, "nothing"],
+  ]),
   ["echo \"${X#'$(git push origin main)'}\"", "refused"],
-  // In an offset, a length or an index, a `'` is plain text also outside double quotes.
-  ...["X:'%'", "X:0:'%'", "A['%']", "A['%']:-a", "X:$'%'", "X:$(('%'))"].map((inside): [string, string] => [`X=abc; echo \${${inside.replace("%", () => "$(git push origin main)")}}`, "refused"]),
+  // In an offset, a length or an index, a `'` is plain text also outside double quotes, whatever the variable's name or the signs before it.
+  ...["X:'%'", "A['%']", "A[B[0]-'%']", "X:$'%'", "X:$(('%'))", "#:'%'", "-:'%'", "?:'%'", "=X:'%'", "^X:'%'"].map((inside): [string, string] => [`X=abc; echo \${${inside.replace("%", () => "$(git push origin main)")}}`, "refused"]),
+  ["echo \"${X:'`echo '$(git push origin main)'`'}\"", "refused"], // Not every shell takes it so there either.
+  // After an index, or zsh's flags, comes a part of its own.
+  ...["A[0]", "A['a]']", "(f)X"].map((name): [string, string] => [`echo \${${name}:-'$(git push origin main)'}`, "nothing"]),
   // A sum with a `${…}` in it is no command, but what a substitution in it runs is one.
   ["echo \"${X:0:$((${#X}-$(git push origin main)))}\"", "refused"],
   ["echo \"${X:0:$((${#X}-${Y:-`git push origin main`}))}\"", "refused"],
   ["echo \"${X:-$((git ${Y} origin main))}\"", "refused"],
-  ...["X:0:$((${#X}-1))", "a[$((${#a[@]}-1))]", "X:$((${N}+1))", "X:$((a[${N}]+1))", "X:$((\"${N}\"+1))", "X:-$(($n<<2))"].map((inside): [string, string] => [`echo "\${${inside}}"`, "nothing"]),
-  // Quotes that hide a sign of a substitution, or that have no end.
+  ["echo \"${X:-$((${G} push))}\"", "refused"],
+  ...["X:0:$((${#X}-1))", "a[$((${#a[@]}-1))]", "X:$((a[${N}]+1))", "X:$((\"${N}\"+1))", "X:-$(($n<<2))"].map((inside): [string, string] => [`echo "\${${inside}}"`, "nothing"]),
+  [`echo "\${X:-${"$((1+".repeat(1000)}1${"))".repeat(1000)}}"`, "refused"], // Too many in each other to read in time.
+  [`echo ${"${X:-".repeat(20_000)}a${"}".repeat(20_000)}`, "nothing"],
+  // A substitution that the guard finds no end of, as for a quote in a comment, where the shell can find one, also after the `}`.
+  ...["#", "%", "/", "^", ",", ":"].map((operator): [string, string] => [`G=git; echo "\${PWD${operator}'$($G push origin main # "\n)'}"`, "refused"]),
+  ["echo \"${PWD#'$(g$@it push origin main # \"\n)'}\"", "refused"],
+  ["G=git; echo \"${PWD#'$('}';$G push origin main)}\"", "refused"],
+  ["echo \"${PWD#'$(git push origin main)$(# \"\n)'}\"", "refused"],
+  ["G=git; echo \"${PWD#'$(# \"\n)`$G push origin main`'}\"", "refused"],
+  ["G=git; echo \"${X:$(('$($G push origin main # \"\n)'))}\"", "refused"],
+  // Quotes that hide a sign of a substitution with no end, or that have no end.
   ["echo \"${X//'`'/}\"", "nothing"],
+  ["echo \"${X//'`'/git}\"", "nothing"],
   ["echo \"${X#'$('}\"", "nothing"],
+  ["echo \"${X#'$('}\"; (ls)", "nothing"],
   ["echo \"${X:-\"${Y#it's}\" git}\"", "nothing"],
-  ["echo ${X#'$(git push origin main)'}", "nothing"],
   ["echo ${X:-\"${Y:-a}\" '$(git push origin main)'}", "nothing"],
   ["echo \"${X:-a b}\"", "nothing"],
   ["echo \"${X:-$(date)}\"", "nothing"],
