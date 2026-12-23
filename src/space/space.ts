@@ -185,7 +185,7 @@ export function spaceOfRepos(folder: string): SpaceOfRepos | null {
 }
 
 /** A repo of a space, by the first of its links and its main folder, with why it can't be opened, as `closed`, or null when it can. */
-export interface RepoOrClosed {
+interface RepoOrClosed {
   name: string;
   main: string;
   closed: string | null;
@@ -331,11 +331,13 @@ export function allReposOfSpace(folder: string): { space: string; repos: string[
   return { space, repos };
 }
 
-/** The folder of the space whose folder is `folder`, as it is in ~/.hive/spaces, or null when `folder` is no space's folder. Nothing in it is read. */
+/** The folder of the space whose folder is `folder`, as it is in ~/.hive/spaces, or null when `folder` is no space's folder, as one there whose name starts with a dot is none. Nothing in it is read. */
 export function spaceAt(folder: string): string | null {
+  const name = path.basename(path.resolve(folder));
+  if (name.startsWith(".")) return null;
   const all = ifThere(() => realpathSync.native(path.join(homedir(), ".hive/spaces")));
   if (all === null || ifThere(() => realpathSync.native(path.dirname(path.resolve(folder)))) !== all) return null;
-  return path.join(all, path.basename(path.resolve(folder)));
+  return path.join(all, name);
 }
 
 /** The main folder of every repo that a space in ~/.hive/spaces links to, once each, in order. Links that lead to no git checkout are left out. None when there is no ~/.hive/spaces. It throws a HiveError that says so when the spaces can't be read, for the brief of the paired chat. */
@@ -455,7 +457,7 @@ export function spaceGuidance(checkout: string): SpaceGuidance | null {
 }
 
 /** The text of the CLAUDE.md in the space's `folder`, trimmed, as each step of its cards is given it, or null when it isn't there, isn't a file, can't be read or is blank. */
-export function spaceClaudeMd(folder: string): string | null {
+function spaceClaudeMd(folder: string): string | null {
   let text: string;
   try {
     const file = path.join(folder, "CLAUDE.md");
@@ -526,7 +528,7 @@ export function issueLabels(checkout: string): string[] {
 }
 
 /** Which repo an issue is for: this one, `other` with which, one that its `Repo/` label names and the space doesn't have, or no one can tell, since it has no `Repo/` label and the space has several repos. `label` is that label as the issue has it, which may name the repo by another link than the first. When it is that of a link to where hive refuses to run git, `why` says why. */
-export type IssueRepo = { is: "own" } | { is: "other"; repo: LinkedRepo; label: string } | { is: "unknown"; label: string; why: string | null } | { is: "unlabelled" };
+type IssueRepo = { is: "own" } | { is: "other"; repo: LinkedRepo; label: string } | { is: "unknown"; label: string; why: string | null } | { is: "unlabelled" };
 
 /** Which repo of the space of `repo` an issue with `labels`, each as `Group/name`, is for, by its `Repo/` label, as repoNamedBy has it. */
 export function repoOfIssue(labels: string[], { own, others, refused }: RepoInSpace): IssueRepo {
@@ -602,7 +604,7 @@ export function whoseFactory(folder: string): string {
   const [parent, name] = [path.dirname(full), path.basename(full)];
   if (parent === path.resolve(FACTORIES)) return `hive's factory ${name}`;
   const space = path.dirname(parent);
-  if (path.basename(parent) === "factories" && path.dirname(space) === path.join(homedir(), ".hive/spaces")) return `the space ${path.basename(space)}'s factory ${name}`;
+  if (path.basename(parent) === "factories" && path.dirname(space) === path.join(homedir(), ".hive/spaces") && !path.basename(space).startsWith(".")) return `the space ${path.basename(space)}'s factory ${name}`;
   return `the factory in ${full}`;
 }
 
@@ -615,7 +617,7 @@ interface NamedFactory {
 }
 
 /** A name under `repo-factories` of a space's hive.yaml. One that is no link to a repo's main folder, as isMisnamed tells, or to a repo that git can't open has only a problem. One that leads to where hive refuses to run git has no problem for that, though no card starts there. */
-export interface RepoListing extends NamedFactory {
+interface RepoListing extends NamedFactory {
   name: string;
 }
 
@@ -761,16 +763,17 @@ export function listed(space?: string): string {
   return `The space's own factories, in ${path.join(space, "factories")}: ${own.length > 0 ? own.join(", ") : "none"}\n${shipped}`;
 }
 
-/** The folder of each space in `all` that has a link to the repo whose main folder is `repo`. The space whose folder is `but`, when it is given, is left out, and nothing in it is read. */
+/** The folder of each space in `all` that has a link to the repo whose main folder is `repo`. The space whose folder is `but`, when it is given, is left out, and nothing in it is read. So is each folder whose name starts with a dot, which is no space, such as one that a killed hive left half-made or half-removed. */
 export function spacesWith(repo: string, all: string, but?: string): string[] {
   const main = realpathSync.native(repo); // The native one gives a folder's name in its own capitals, however a link has them.
   return (ifThere(() => readdirSync(all)) ?? [])
+    .filter((name) => !name.startsWith("."))
     .sort()
     .map((name) => path.join(all, name))
     .filter((space) => {
       if (space === but) return false;
       const repos = path.join(space, "repos");
-      const links = ifThere(() => readdirSync(repos)) ?? []; // It may be a stray file, such as .DS_Store.
+      const links = ifThere(() => readdirSync(repos)) ?? []; // It may be a stray file.
       return links.some((link) => ifThere(() => realpathSync.native(path.join(repos, link))) === main);
     });
 }
@@ -860,7 +863,7 @@ function namedLink(space: string, byRepo: WrittenFactories["byRepo"], main: stri
 }
 
 /** A factory that a space's hive.yaml names, as resolveFactory finds it. */
-export interface ResolvedFactory {
+interface ResolvedFactory {
   written: string;
   name: string;
   folder: string;

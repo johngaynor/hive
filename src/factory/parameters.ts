@@ -13,14 +13,14 @@ interface Place {
 }
 
 /** A place for text of any kind. */
-export interface Slot extends Place {
+interface Slot extends Place {
   kind: "slot";
   /** What its `<default>` holds, whole lines with their ends, or empty with none. */
   text: string;
 }
 
 /** A place for one of the texts that the prompt itself has. */
-export interface Choice extends Place {
+interface Choice extends Place {
   kind: "choice";
   /** The value whose text it gives when nothing says otherwise. */
   value: string;
