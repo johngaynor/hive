@@ -81,7 +81,7 @@ async function workHere(t: TestContext, checkout: string | null, npm = "", lease
     const file = path.join(home, "npm-ran");
     return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n") : [];
   };
-  return { home, dispatcher, said: () => said, /** The process of each npm that ran. */ ran, /** Whether it is to start again, or null while it works. */ again: () => again, stop: () => (stop.abort(), working) };
+  return { dispatcher, said: () => said, /** The process of each npm that ran. */ ran, /** Whether it is to start again, or null while it works. */ again: () => again, stop: () => (stop.abort(), working) };
 }
 
 type Repo = ReturnType<typeof behindHive>;
