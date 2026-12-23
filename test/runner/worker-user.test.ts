@@ -86,6 +86,7 @@ function machine(t: TestContext, just: string, { mark = "tester\n", shard = "", 
   setEnv(t, "GH_TOKEN", "from-the-worker");
   commands(t, {
     sudo: `BOX='${box}'\n${SUDO}`,
+    caffeinate: "exit 0", // No rented machine has one. A Mac's could go on, and hold the output open, when the script ends before it has begun to watch it.
     id: '[ "$2" != tester ] || set -- "$1"; exec /usr/bin/id "$@"',
     pgrep: `BOX='${box}'\n[ "$*" = "-U tester" ] || exit 2\nleft=$(${RUNNING})\n[ -n "$left" ] && echo "$left"`,
   });
@@ -176,6 +177,9 @@ for (const [how, first, then, leaves, code, isStopped] of ENDS) {
     if (isStopped) run.stop();
     assert.equal(await run.ended, code, run.said());
     await until("all has stopped", () => !left.some(isGoing), 5);
+    // Here, this user's own KILL reaches all of it too, so what root's has done is only seen by these.
+    assert.doesNotMatch(run.said(), /can't be stopped/);
+    assert.equal(calls().includes("-n pkill -KILL -U tester"), leaves > 1);
     for (const folder of [at("runs"), path.join(home, ".hive/test-runs")]) assert.deepEqual(readdirSync(folder), []);
     assert.match(calls().at(-1)!, new RegExp(`^-n rm -rf -- ${at("runs")}/\\d+-\\d+$`)); // Here, this user could remove it too.
   });
