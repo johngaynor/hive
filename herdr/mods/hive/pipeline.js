@@ -22,7 +22,7 @@ const KEPT_MS = 7 * 24 * 60 * 60 * 1000;
  */
 
 /** @param {{ status: string }} card */
-const isUnderWay = ({ status }) => status !== "Finished";
+export const isUnderWay = ({ status }) => status !== "Finished";
 /**
  * Whether a card, as `shownAs` of answers.js gives it, needs you.
  * @param {{ status: string }} card

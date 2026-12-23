@@ -172,11 +172,12 @@ function spaceRemovalText({ space, folder, removed, links, factories, untouched 
 }
 
 /** What a hive space command changed, or would change, for a person, under `header`. */
-function spaceChangeText(header: string, { hiveYaml, links, untouched }: SpaceChange): string {
+function spaceChangeText(header: string, { hiveYaml, links, notFor, untouched }: SpaceChange): string {
   const lines = [header];
   if (hiveYaml.removed.length + hiveYaml.added.length > 0) lines.push("  hive.yaml:", ...hiveYaml.removed.map((line) => `    - ${line}`), ...hiveYaml.added.map((line) => `    + ${line}`));
   for (const { link, to } of links.made) lines.push(`  ${link} → ${to}`);
   for (const { link, to } of links.removed) lines.push(`  ${link} → ${to}, removed`);
+  if (notFor !== undefined) lines.push("No card starts through the factory in a repo that it isn't for:", ...notFor.map((why) => `  ${why}`));
   if (untouched.length > 0) lines.push("Left as it is:", ...untouched.map((note) => `  ${note}`));
   return lines.join("\n");
 }
