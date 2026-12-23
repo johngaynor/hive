@@ -1,8 +1,9 @@
 // Paints the hive scene: the hive on its honeycomb floor, with a comb for each 6 cards
-// under way, a bubble over each cell whose card needs you, and the bees. combs.js says
-// which combs and cells show, moving.js how high they are and where the bees fly, and
-// hive-art.js has their shapes. The tile Needs you of the layout hive-v3, in needs.js,
-// has it as the design's long strip, and draws it again many times a second.
+// under way and one on a cloud for each rented machine that is connected, a bubble over
+// each cell whose card needs you, and the bees. combs.js says which combs and cells
+// show, moving.js how high they are and where the bees fly, and hive-art.js has their
+// shapes. The tile Needs you of the layout hive-v3, in needs.js, has it as the design's
+// long strip, and draws it again many times a second.
 //
 // Herdr has no canvas for a script. So what never moves, the floor and the cloud banks,
 // is a picture that herdr/bees.ts makes, and the rest is painted over it as paths.
@@ -10,12 +11,16 @@
 //
 // Building a path is slow in Herdr, which stops a drawing after about 50 ms. So paths
 // are kept once they are built, and there are few: those of the hive, of a cell in each
-// state and at each height that it had, which all such cells share, and of each door,
+// state and at each height that it had, which all such cells share, of a whole comb on a
+// cloud, with a run and with none, of a cloud at each size and drift, and of each door,
 // blink, bubble and bee. A drawing only places them anew.
 import { PathBuilder, div, image } from "gpui-kit";
-import { LAYOUTS, combsOf } from "./combs.js";
-import { BEE_BOX, BLINK_BOX, BUBBLE_BOX, CELL_BOX, DARK, HIVE_BOX, beeShapes, blinkShapes, bubbleAt, bubbleShapes, cellShapes, doorShapes, floorAt, hasBubble, hiveAt, hiveShapes, layersOf, outlineOf } from "./hive-art.js";
-import { Moving, beesOf, blinkOf, bobAt, doorAt, flyingAt, risen } from "./moving.js";
+import { LAYOUTS, cloudsOf, combsOf } from "./combs.js";
+import {
+  BEE_BOX, BLINK_BOX, BUBBLE_BOX, CELL_BOX, CLOUD_BOX, COMB_BOX, DARK, HIVE_BOX, beeShapes, blinkShapes, bubbleAt, bubbleShapes, cellShapes, cloudScale, cloudShapes, combShapes, doorShapes, floorAt, hasBubble, hiveAt, hiveShapes,
+  layersOf, outlineOf,
+} from "./hive-art.js";
+import { CLOUDS, Moving, beesOf, blinkOf, bobAt, doorAt, driftAt, flyingAt, risen } from "./moving.js";
 
 /** The paths that were built, each with its colour, by what they are of. */
 const built = new Map();
@@ -32,7 +37,7 @@ function pathsOf(key, box, shapes) {
   return built.get(key);
 }
 
-/** The strip with these `combs`, as `at` of Moving gives them, at the time `now` in seconds, each of its pixels `size` big. What is in it goes by its corner, so whoever draws it makes it `absolute` or `relative`. */
+/** The strip with these `combs`, on the floor and on clouds, as `at` of Moving gives them, at the time `now` in seconds, each of its pixels `size` big. What is in it goes by its corner, so whoever draws it makes it `absolute` or `relative`. */
 export function strip(combs, now, size) {
   const layout = LAYOUTS.strip;
   /** What has these shapes, in its `box` round the pixel `x`, `y`. They are built once for each `key`. */
@@ -49,6 +54,22 @@ export function strip(combs, now, size) {
       ...(blink === null ? [] : [paint(x, y - high, BLINK_BOX, `blink ${blink}`, () => blinkShapes(blink))]),
     ];
   };
+  /** A comb on a cloud, between the two halves of that, with the light of its core. One that stands is painted as a whole, and one that rises or sinks cell by cell, since its cells then have many heights. */
+  const cloudAt = ({ at: [x, y], cloud, cells }) => {
+    const { s } = layout;
+    const share = Math.round(cloud * 20) / 20; // In steps, so that there are few sizes to build.
+    if (share < 0.08) return [];
+    const scale = cloudScale(share, s);
+    const drift = driftAt(x, scale, now);
+    const half = (which) => paint(x, y, CLOUD_BOX, `cloud ${which} ${scale} ${drift}`, () => cloudShapes(which, scale, drift));
+    const there = cells.map((cell) => ({ ...cell, whole: Number.isInteger(cell.high), high: Math.round(cell.high) })).filter(({ high }) => high >= 1);
+    const stands = there.length === cells.length && there.every(({ whole }) => whole);
+    const comb = stands
+      ? [paint(x, y, COMB_BOX, `comb ${s} ${there.map(({ kind, high }) => `${kind} ${high}`)}`, () => combShapes(there.map((cell) => ({ ...cell, x: cell.x - x, y: cell.y - y })), s))]
+      : there.map(({ kind, x, y, high }) => paint(x, y, CELL_BOX, `${kind} ${high} ${s}`, () => cellShapes(kind, high, s)));
+    const light = there.filter(({ kind }) => kind === "core").map((core) => paint(core.x, core.y - core.high, BLINK_BOX, `blink small ${blinkOf(core, now)}`, () => blinkShapes(`small ${blinkOf(core, now)}`)));
+    return [half("behind"), ...comb, ...light, half("before")];
+  };
   // Each is as big as the scene, so that what is in it has its place in that.
   const whole = (id, kids) => div().id(id).absolute().left(0).top(0).size_full().children(kids);
 
@@ -56,7 +77,9 @@ export function strip(combs, now, size) {
   const door = doorAt(now);
   const standing = [
     { depth: hive.depth, el: () => whole("scene-hive", [paint(hive.x, hive.y, HIVE_BOX, "hive", hiveShapes), paint(hive.x, hive.y, HIVE_BOX, `door ${door}`, () => doorShapes(door))]) },
-    ...combs.map(({ at, cells }) => ({ depth: floorAt(layout, at)[1], el: () => whole(`scene-comb-${at}`, cells.flatMap(cellAt)) })),
+    ...combs.map((comb) => (comb.cloud === null
+      ? { depth: floorAt(layout, comb.at)[1], el: () => whole(`scene-comb-${comb.at}`, comb.cells.flatMap(cellAt)) }
+      : { depth: comb.at[1], el: () => whole(`scene-cloud-${comb.index}`, cloudAt(comb)) })),
   ].sort((a, b) => a.depth - b.depth); // What stands further back is painted first.
   const bees = beesOf(combs).flatMap((bee) => {
     const flying = flyingAt(bee, now, layout);
@@ -89,4 +112,24 @@ export function movingSamples() {
   moving.look(cards(6, all), 0);
   moving.look(cards(8, all), SAMPLED - 0.8);
   return [sample("rising", moving.at(SAMPLED))];
+}
+
+/** This many rented machines on their clouds, of which every other one runs tests. */
+const clouds = (count) => cloudsOf(Array.from({ length: count }, (_, i) => ({ name: `rent-${i + 1}`, state: i % 2 ? "idle" : "busy", isRented: true }))).combs;
+
+const crowd = (carded, rented) => [sample(`clouds-${rented}`, [...risen(cards(carded, all)), ...risen(clouds(rented), CLOUDS)])];
+
+/** The same with rented machines: as many cards and machines as there is room for, and more of both, each a check of its own. */
+export const cloudSamples = () => crowd(48, 24);
+export const moreCloudSamples = () => crowd(60, 30);
+
+/** The same for a machine whose comb is rising beside one that stands, and for one whose cloud still swells. */
+export function movingCloudSamples() {
+  const at = [0.2, 2].map((ago) => {
+    const moving = new Moving(CLOUDS);
+    moving.look(clouds(1), SAMPLED - 5);
+    moving.look(clouds(2), SAMPLED - ago);
+    return moving.at(SAMPLED);
+  });
+  return at.map((combs, i) => sample(`clouds-rising-${i}`, combs));
 }
