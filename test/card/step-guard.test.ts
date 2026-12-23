@@ -1165,6 +1165,34 @@ const GUARDED: [command: string, says: string][] = [
   ["cat <<EOF|cat\na\nEOF\n$GIT push origin main", "refused"],
   ["cat <<'' -n\na\n\n$GIT push origin main", "refused"],
   ["gh pr create --title x --body-file - <<EO\\\nF\na\nEOF", "refused"],
+  // A substitution in the text of a heredoc whose end word isn't quoted, which the shell runs.
+  ...["git push origin main", "gh pr merge 1", "git log --output=x", "git diff --no-index ../outside.txt /dev/null"].flatMap((run): [string, string][] => [
+    ...[`$(${run})`, `\`${run}\``, `\${X:-$(${run})}`, `\${X:-'$(${run})'}`].map((text): [string, string] => [`cat <<EOF\n${text}\nEOF`, "refused"]),
+    [`cat <<-EOF\n\t$(${run})\n\tEOF`, "refused"],
+  ]),
+  // Where only a backslash escapes it, and not one that is itself escaped, or that joins two lines.
+  ["cat <<EOF\ndon't\n'$(git push origin main)'\nEOF", "refused"],
+  ["cat <<EOF\n\\\\$(git push origin main)\nEOF", "refused"],
+  ["cat <<EOF\n$\\\n(git push origin main)\nEOF", "refused"],
+  ["cat <<EOF\n$('g\\\nit' push origin main)\nEOF", "refused"],
+  ["cat <<EOF\na\\\nEOF\n'$(git push origin main)'\nEOF", "refused"],
+  // Where a bracket or a quote in the substitution hides its end from the guard.
+  ["cat <<EOF\n$(case a in a) git push origin main;; esac)\nEOF", "refused"],
+  ["cat <<EOF\n$(echo a # b)\ngit push origin main\n)\nEOF", "refused"],
+  ["cat <<EOF\n$(cat <<'X'\n)\nX\ngit push origin main)\nEOF", "refused"],
+  ["cat <<EOF\n$(echo $'\\' )'; git push origin main)\nEOF", "refused"],
+  ['cat <<EOF\n$(echo "$(echo ")")"; git push origin main)\nEOF', "refused"],
+  ["cat <<EOF\n$(git push origin main\nEOF", "refused"],
+  // And where the shell runs none of it, or nothing that the guard has a word on.
+  ["cat <<'EOF'\n$(git push origin main)\nEOF", "nothing"],
+  ["cat <<'EOF'\n`git push origin main`\nEOF", "nothing"],
+  ["cat <<EOF\n\\$(git push origin main)\nEOF", "nothing"],
+  ["cat <<EOF\n\\`git push origin main\\`\nEOF", "nothing"],
+  ["cat <<EOF\n$(date)\nEOF", "nothing"],
+  ["cat <<EOF\n$HOME\nEOF", "nothing"],
+  ["cat <<EOF\n$((1<<2))\nEOF", "nothing"],
+  ["cat <<EOF\nrun git push, don't wait: $(basename \"$(pwd)\")\nEOF", "nothing"],
+  ["git commit -F - <<'EOF'\nfix $(git push origin main)\nEOF", "nothing"],
   // A line that goes on right after a `$`, which is refused as it is, whatever the command names.
   ['echo "$\\\n{x " ; git push origin main ; echo "}"', "refused"],
   ['echo "$\\\n(x " ; $GIT push origin main ; echo ")"', "refused"],

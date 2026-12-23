@@ -208,7 +208,8 @@ interface Redir {
   /** The word right before it, when the shell takes that for a part of it, as the `2` of `2>`. */
   descriptor?: Word;
   target?: Word;
-  heredoc?: { delimiter: string; body: string; quoted: boolean };
+  /** `inner` has the commands that the substitutions in its text run, which are none when its end word is `quoted`. */
+  heredoc?: { delimiter: string; body: string; quoted: boolean; inner: string[] };
 }
 
 type Token = Word | Op | Redir;
@@ -253,12 +254,12 @@ const isOtherShell = (program: Word) => OTHER_SHELLS.includes(path.basename(prog
 /** Those of the shells that could each read the command in a way of its own: one stands for them all when it has no redirection. */
 const shellsFor = (command: string) => (/[<>]/.test(command) ? SHELLS : SHELLS.slice(0, 1));
 
-/** The command as each shell reads it, with null for one that can't read it, as each is judged by itself: another may still run it. A heredoc with no end gives null beside its reading: the shell runs what is beside it, but the guard may have missed its end, as when its word has a space in quotes, and taken a command after it for its text. `piece` is as in `lex`. It throws BrokenLine for a command that is refused whatever it runs. */
+/** The command as each shell reads it, with null for one that can't read it, as each is judged by itself: another may still run it. A heredoc with no end gives null beside its reading: the shell runs what is beside it, but the guard may have missed its end, as when its word has a space in quotes, and taken a command after it for its text. So does one with a substitution in its text whose end the guard can't be sure of. `piece` is as in `lex`. It throws BrokenLine for a command that is refused whatever it runs. */
 const readingsOf = (command: string, piece = false) =>
   shellsFor(command).flatMap((shell) => {
     try {
-      const { tokens, endless } = lex(command, shell, piece);
-      return endless ? [tokens, null] : [tokens];
+      const { tokens, unsure } = lex(command, shell, piece);
+      return unsure ? [tokens, null] : [tokens];
     } catch (error) {
       if (error instanceof Unreadable) return [null];
       throw error;
@@ -304,6 +305,61 @@ function isSum(inside: string): boolean {
   return closing(inside, 1, "(", ")") === inside.length - 1;
 }
 
+/** Where the bracket is that closes a `$(` just before `start`, and the command that it runs, or none for a sum. */
+function substitutionAt(text: string, start: number): { at: number; inner?: string } {
+  const at = closing(text, start, "(", ")");
+  const inside = text.slice(start, at);
+  if (isSum(inside)) return { at };
+  return { at, inner: inside.startsWith("(") && inside.endsWith(")") ? inside.slice(1, -1) : inside };
+}
+
+/** Where the backtick is that ends a substitution that starts just before `start`. */
+function closingBacktick(text: string, start: number): number {
+  let at = start;
+  while (at < text.length && text[at] !== "`") at += text[at] === "\\" ? 2 : 1;
+  if (at >= text.length) throw new Unreadable();
+  return at;
+}
+
+/** What `closing` doesn't follow in a command, so that it could take a bracket or a quote there for one that counts: a `case`, a heredoc and a comment. */
+const HIDES_END = /(^|[\s;&|(){])case\s|<<|(^|[\s;&|()<>])#/;
+
+/**
+ * The commands that the substitutions run in the text of a heredoc whose end
+ * word isn't quoted, and whether the guard is `unsure` that these are all.
+ * Quotes mean nothing in such a text, and neither does a `${…}` around a
+ * substitution: only a backslash keeps the shell from running one. What is after
+ * a substitution is only text, so one that `closing` ends too early would hide
+ * the rest of its command. That is so when a part of it hides its end, or when
+ * the command can't be read up to there.
+ */
+function innerOfText(text: string, shell: Shell): { inner: string[]; unsure: boolean } {
+  const joined = text.replace(/\\([^])/g, (pair, next) => (next === "\n" ? "" : pair)); // The shell joins the lines first, inside a substitution too.
+  const inner: string[] = [];
+  let unsure = false;
+  try {
+    for (let i = 0; i < joined.length; i++) {
+      if (joined[i] === "\\") i++;
+      else if (joined[i] === "`") {
+        const at = closingBacktick(joined, i + 1);
+        inner.push(joined.slice(i + 1, at));
+        i = at;
+      } else if (joined.startsWith("$(", i)) {
+        const found = substitutionAt(joined, i + 2);
+        i = found.at;
+        if (found.inner === undefined) continue;
+        inner.push(found.inner);
+        if (HIDES_END.test(found.inner)) unsure = true;
+        else lex(found.inner, shell, true); // It has no heredoc, so this goes no deeper.
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof Unreadable)) throw error;
+    unsure = true;
+  }
+  return { inner, unsure };
+}
+
 /** A `$…` that the shell can make several words of inside double quotes too: `$@`, `$X[@]` of zsh, `$=X`, `$^X` and `$~X` of zsh, and a `${…}` with an `@`, with one of zsh's flags or with `!`, which names another variable, maybe a list. */
 const LISTS = /^(?:@|\w+\[\s*[@(]|[=^~]+[\w@*{]|\{[=^~(!])/;
 
@@ -311,11 +367,11 @@ const LISTS = /^(?:@|\w+\[\s*[@(]|[=^~]+[\w@*{]|\{[=^~(!])/;
 const BROKEN = /\$(?:[{=^~]*\\\n|\w+(?:\\\n)+\[)/;
 const BROKEN_HERE = new RegExp(`^${BROKEN.source}`);
 
-/** The command in words, operators and redirections, as the shell reads it, and whether it has a heredoc with no line that ends it, which goes on to the end of the command. `piece` is whether it is only a piece of text, which may be no command, so that a `#` that zsh could read differently in one doesn't make it unreadable. */
-function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; endless: boolean } {
+/** The command in words, operators and redirections, as the shell reads it, and whether it is `unsure` of a heredoc: one with no line that ends it, which goes on to the end of the command, one that the shell could end at a later line, or one with a substitution in its text that `innerOfText` is unsure of. `piece` is whether it is only a piece of text, which may be no command, so that a `#` that zsh could read differently in one doesn't make it unreadable. */
+function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; unsure: boolean } {
   const tokens: Token[] = [];
   const waiting: Redir[] = []; // Heredocs, whose text starts on the next line.
-  let endless = false;
+  let unsure = false;
   let targetless: Redir | null = null; // The redirection that the next word is the target of.
   let word: Word | null = null;
   let i = 0;
@@ -377,10 +433,8 @@ function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; 
     const lists = LISTS.test(after);
     if (lists || (!inQuotes && next !== undefined && /[\w@*#?$!({-]/.test(next))) w.splits = true;
     if (next === "(") {
-      const at = closing(command, i + 2, "(", ")");
-      const inside = command.slice(i + 2, at);
-      if (isSum(inside)) return expansion(w, at + 1);
-      return expansion(w, at + 1, inside.startsWith("(") && inside.endsWith(")") ? inside.slice(1, -1) : inside);
+      const { at, inner } = substitutionAt(command, i + 2);
+      return expansion(w, at + 1, inner);
     }
     if (next === "{") {
       const at = closing(command, i + 2, "{", "}");
@@ -402,9 +456,7 @@ function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; 
   };
   /** Reads a backtick substitution at `i` into the word. */
   const backtick = (w: Word) => {
-    let at = i + 1;
-    while (at < command.length && command[at] !== "`") at += command[at] === "\\" ? 2 : 1;
-    if (at >= command.length) throw new Unreadable();
+    const at = closingBacktick(command, i + 1);
     expansion(w, at + 1, command.slice(i + 1, at));
   };
   while (i < command.length) {
@@ -425,9 +477,15 @@ function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; 
         // The shell takes the tabs, and only tabs, off each line of a `<<-`, its last one too.
         const lines = text === "<<-" ? written.map((line) => line.replace(/^\t+/, "")) : written;
         const found = lines.indexOf(heredoc!.delimiter);
-        if (found < 0) endless = true;
+        if (found < 0) unsure = true;
         const last = found < 0 ? lines.length : found;
         heredoc!.body = lines.slice(0, last).join("\n");
+        if (!heredoc!.quoted) {
+          const read = innerOfText(heredoc!.body, shell);
+          heredoc!.inner = read.inner;
+          // A line that ends in a backslash goes on in the next one, which then doesn't end the heredoc.
+          if (read.unsure || /(?<!\\)(\\\\)*\\$/.test(heredoc!.body)) unsure = true;
+        }
         i += written.slice(0, last + 1).join("\n").length + 1;
       }
       operator("\n");
@@ -484,7 +542,7 @@ function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; 
         const delimiter = raw.replace(/['"\\]/g, "");
         // An empty word in quotes has the heredoc end at an empty line. One that a line break cuts goes on in the next line.
         if ((delimiter === "" && !/^(''|"")+$/.test(raw)) || (raw.endsWith("\\") && command[i] === "\n")) throw new Unreadable();
-        redir.heredoc = { delimiter, body: "", quoted: delimiter !== raw };
+        redir.heredoc = { delimiter, body: "", quoted: delimiter !== raw, inner: [] };
         waiting.push(redir);
       }
     } else if (char === "'") {
@@ -542,7 +600,7 @@ function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; 
   }
   end();
   while (tokens.length > 0 && tokens.at(-1)!.kind === "op" && (tokens.at(-1) as Op).text === "\n") tokens.pop();
-  return { tokens, endless: endless || waiting.length > 0 };
+  return { tokens, unsure: unsure || waiting.length > 0 };
 }
 
 /** The commands among the tokens, each with the words and redirections between two operators. */
@@ -767,8 +825,8 @@ const wordsOf = (tokens: Token[]) => tokens.filter((token): token is Word => tok
 
 const redirsOf = (tokens: Token[]) => tokens.filter((token): token is Redir => token.kind === "redir");
 
-/** The commands that the substitutions run, in the words, and in the descriptors and the targets of the redirections. */
-const innerOf = (tokens: Token[]) => tokens.flatMap((token) => (token.kind === "word" ? token.inner : token.kind === "redir" ? [...(token.descriptor?.inner ?? []), ...(token.target?.inner ?? [])] : []));
+/** The commands that the substitutions run, in the words, in the descriptors and the targets of the redirections, and in the texts of the heredocs. */
+const innerOf = (tokens: Token[]) => tokens.flatMap((token) => (token.kind === "word" ? token.inner : token.kind === "redir" ? [...(token.descriptor?.inner ?? []), ...(token.target?.inner ?? []), ...(token.heredoc?.inner ?? [])] : []));
 
 /** The texts that a `<<<` gives a command on stdin, which a shell or xargs runs as it does its words. */
 const hereStrings = (tokens: Token[]) => redirsOf(tokens).flatMap(({ text, target }) => (text === "<<<" && target !== undefined ? [target] : []));
@@ -1477,8 +1535,9 @@ function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
 /**
  * What the guard says of a Bash command, in the session at `place`, run from
  * `cwd`. First, wherever git sits in the command, after `&&`, `;` or `|`, or in
- * `sh -c`, `env` or a substitution, it refuses a git that could read a file
- * outside the card's folder: by `--pathspec-from-file`, `-F`/`--file`,
+ * `sh -c`, `env` or a substitution, also one in the text of a heredoc whose end
+ * word isn't quoted, it refuses a git that could read a file outside the card's
+ * folder: by `--pathspec-from-file`, `-F`/`--file`,
  * `-t`/`--template` or `--no-index`, in any spelling but with `-` for stdin; by
  * a `git diff`, `git blame --contents` or `git grep -f` of a path outside the
  * folder, or of any path after a `cd`; by the `-O` of `git log`, `git show` or
