@@ -34,7 +34,7 @@ hive refuses a `runner` in the same way. The spec's runners are cloud sandboxes 
 
 The spec also lets a factory say where its repos are hosted. hive works with GitHub alone, so it refuses any other forge in the same way, rather than let a card find that out only partway. `github` passes, and so does an empty `codeForges`.
 
-In the spec, a model can also be a shared model router, as `router:<alias>/<name>`. hive reads no routers, and Claude Code has no model of that name, so the step would fail partway through a card. So hive refuses any model that starts with `router:`, also as [a step's `x-model`](step-keys.md#setting-a-steps-model).
+In the spec, a model can also be a shared model router, as `router:<alias>/<name>`. hive reads no routers, and Claude Code has no model of that name, so the step would fail partway through a card. So hive refuses a model that starts with `router:` in `workerDefaults`, in a worker and as [a step's `x-model`](step-keys.md#setting-a-steps-model).
 
 | In | Key | Problem |
 | -- | -- | -- |
@@ -79,7 +79,7 @@ Until then, a rule for an agent goes in one of these, and no real need has turne
 
 **Of a `harness`, hive reads `type`, `model` and `reasoningLevel`,** in `workerDefaults` and in a worker. The `type` can only be `claude-code`, and the `reasoningLevel` is [the worker's effort](step-keys.md#setting-a-workers-effort). A level that hive can't give is a problem of the factory: `workers/<name>: its reasoningLevel is "ultra", and hive can only give low, medium, high, xhigh or max`, or the same after `factory.yaml workerDefaults`.
 
-Every other key of the spec that hive doesn't read, such as `integrations` or `requiredRepos`, is let through by the schema and left alone, and so are the spec's other kinds of file, such as `settings/` and `skills/`. Its import files hive does read, as [Imports](#imports) says. `scorerDefaults` is left alone too, also with a `runner`, an `mcpServers` or a `secrets` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
+Every other key of the spec that hive doesn't read, such as `integrations` or `requiredRepos`, is let through by the schema and left alone, and so are the spec's other kinds of file, such as `settings/` and `skills/`. Its import files hive does read, as [Imports](#imports) says. `scorerDefaults` is left alone too, also with a `runner`, an `mcpServers`, a `secrets` or a model that starts with `router:` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
 
 ## What another runtime does with hive's keys
 

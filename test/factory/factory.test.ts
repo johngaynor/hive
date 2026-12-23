@@ -610,6 +610,7 @@ const TAKEN: [what: string, head: string, worker?: string][] = [
   ["runner: null in workerDefaults", `${SPEC_HEAD}workerDefaults: { model: opus, runner: null }\n`],
   ["runner: null in a worker", `${SPEC_HEAD}${DEFAULTS}`, "runner: null\n"],
   ["a runner in scorerDefaults", `${SPEC_HEAD}${DEFAULTS}scorerDefaults: { runner: big }\n`],
+  ["a router as model in scorerDefaults", `${SPEC_HEAD}${DEFAULTS}scorerDefaults: { model: router:base/cheap }\n`],
   ["harness.auth: null in workerDefaults", headWithAuth("null")],
   ["harness.auth: null in a worker", `${SPEC_HEAD}${DEFAULTS}`, workerWithAuth("null")],
   ["networkPolicy: null", `${SPEC_HEAD}networkPolicy: null\n${DEFAULTS}`],
