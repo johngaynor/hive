@@ -8,7 +8,7 @@
 // have others run tests. It asks no other machine, so a bar keeps moving while
 // one gives no answer. This only draws what it prints. While the sidebar is in
 // Work, which hides the section, it doesn't read it: the Work block does then.
-// The layout hive-v3 has neither, so there the bar along the bottom reads it.
+// The layout hive-v3 has neither, so there its tile Test runs, of runs-tile.js, reads it.
 //
 // This also keeps and shares what other parts of the panel show of the machines:
 // how each stands, from tests.ts, and how busy each is, which the section
@@ -19,7 +19,7 @@ import { PathBuilder, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, window } from "herdr";
 import { keepReadings } from "./cells.js";
-import { isWork } from "./layout.js";
+import { isV3, isWork } from "./layout.js";
 import { age, short } from "./readings.js";
 
 const STANDS = "hive-machines";
@@ -159,7 +159,7 @@ export class TestsSection {
 
   read(cx) {
     const hidden = this.drawn !== "" && window()?.visible === false; // The first look is never put off.
-    if (this.busy || hidden || isWork()) return; // The Work block reads tests.ts then.
+    if (this.busy || hidden || isWork() || isV3()) return; // The Work block reads tests.ts then, or the tile Test runs.
     this.busy = true;
     cx.spawn(async (cx) => {
       this.at = await readTests();
@@ -188,7 +188,7 @@ export function samples(t) {
  * how many runs wait, for the line under the word. It
  * gives what tests.ts said, with `problem` when the dispatcher couldn't say or
  * the read failed. The Tests section reads it, the Work block while that is on, and
- * in hive-v3 the bar.
+ * in hive-v3 the tile Test runs.
  */
 export async function readTests() {
   let at;
@@ -259,12 +259,13 @@ export function light(t, { state }) {
   return state === "busy" ? div().flex_none().size(6).bg(t.accent) : div().flex_none().size(6).border_1().border_color(t.dim);
 }
 
-function bar(t, state, tests) {
+/** How far a run is, as a bar, striped while no one knows how many tests there are. The tile Test runs draws it too. */
+export function bar(t, state, tests) {
   const track = h_flex().flex_1().h(4).rounded(2).overflow_hidden();
   if (state === "unreachable") return track.bg(t.dim).opacity(0.17);
   if (state === "idle") return track.bg(t.surface);
   if (tests === null || tests.all === null) return track.bg(t.surface).child(div().size_full().opacity(0.5).child(paint(STRIPES, t.accent)));
-  return track.bg(t.surface).child(div().h_full().w(`${(100 * tests.ended) / tests.all}%`).rounded(2).bg(t.accent));
+  return track.bg(t.surface).child(div().h_full().w(`${tests.all === 0 ? 0 : (100 * tests.ended) / tests.all}%`).rounded(2).bg(t.accent));
 }
 
 /** Herdr's own window takes the name here, so the kit's goes by this one. */
