@@ -286,7 +286,15 @@ test("the Dependencies tab joins each blocker to what it blocks with a line in t
   const links = ["link-LAB-4-LAB-5", "link-LAB-3-LAB-5", "link-LAB-2-LAB-4"];
   assert.deepEqual(order.filter((id) => id.startsWith("link-")), links);
   // Where graph.js puts them, which graph.test.ts checks.
-  const graph = graphOf(issues, issues, "Space/api", 600) as unknown as { width: number; height: number; links: { from: string; to: string; points: number[][]; chevron: number[][] }[] };
+  const graph = graphOf(issues, issues, "Space/api", 600) as unknown as { width: number; height: number; cards: { issue: { id: string }; left: number; top: number; width: number; height: number }[]; links: { from: string; to: string; points: number[][]; chevron: number[][] }[] };
+  // The lines are worked out to the edges of these cards, so they join them only when what is painted is there too.
+  const chart = ids.get("deps").kids[0];
+  assert.deepEqual(["holds" in chart, chart.wide, chart.high], [true, graph.width, graph.height], "what the cards and lines are placed in is as big as the graph");
+  assert.deepEqual(graph.cards.map(({ issue }) => issue.id), ["LAB-5", "LAB-4", "LAB-3", "LAB-2"]);
+  for (const { issue, left, top, width, height } of graph.cards) {
+    const card = ids.get(`dep-${issue.id}`);
+    assert.deepEqual(["apartFromFlow" in card, card.atLeft, card.atTop, card.wide, card.high], [true, left, top, width, height], `${issue.id} is where its lines meet it`);
+  }
   assert.deepEqual(graph.links.map(({ from, to, points }) => [`link-${from}-${to}`, points.length]), [[links[0], 2], [links[1], 26], [links[2], 13]], "one is straight, one has a curve on each side of a column that it skips, and one is a curve");
   for (const { from, to, points, chevron } of graph.links) {
     const id = `link-${from}-${to}`;
