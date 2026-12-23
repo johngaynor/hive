@@ -29,7 +29,7 @@ const NOTIFY_SCRIPT = "/home/herdr/mods/hive/notify.ts";
 /** What notify.ts answers when the events `on` are switched on, and why the file can't be followed, if it can't. */
 const SWITCHED = (on: string[], problem: string | null = null) => ({ code: 0, stdout: `${JSON.stringify({ on, problem })}\n`, stderr: "" });
 /** The events that are on when ~/.hive/notify isn't there. */
-const DEFAULT_ON = ["needs-human", "failed", "waiting-on-you", "limit-wait"];
+const DEFAULT_ON = ["needs-human", "failed", "waiting-on-you", "limit-wait", "cant-rent"];
 
 /** Opens the dialog, which then waits for the billing to be read. `opened` is the `cx` it was made with. What keys.ts, account.ts, api-key.ts and notify.ts are asked is kept out of `world`. They have answered `keys`, `account`, `apiKey` and `switches`, or wait for `answerKeys`, `answerAccount`, `answerApiKey` and `answerSwitches` when that is null. */
 async function open(more: object = {}, keys: object | null = KEYS(), account: object | null = ON(null), apiKey: object | null = PAYS("default"), switches: object | null = SWITCHED(DEFAULT_ON)) {
@@ -808,7 +808,7 @@ function telegramPart(settings: any) {
 }
 
 /** The events, in the order of their switches in the Notifications section. */
-const EVENTS = ["needs-human", "failed", "waiting-on-you", "limit-wait", "started", "pr-opened", "merged", "routine-ended"];
+const EVENTS = ["needs-human", "failed", "waiting-on-you", "limit-wait", "cant-rent", "started", "pr-opened", "merged", "routine-ended"];
 
 /** The switches of the Notifications section: those that are lit, whether each is dimmed, and what is said in red there before the bot's part. */
 function switches(settings: any) {
@@ -830,7 +830,7 @@ function switches(settings: any) {
   };
 }
 
-const BROKEN = "/home/.hive/notify has a line that names no event: \"sarted\", so the notifier sends the defaults: needs-human, failed, waiting-on-you, limit-wait. Put there the events to send, one on each line, from: started, needs-human, failed, pr-opened, waiting-on-you, limit-wait, merged, routine-ended.";
+const BROKEN = "/home/.hive/notify has a line that names no event: \"sarted\", so the notifier sends the defaults: needs-human, failed, waiting-on-you, limit-wait, cant-rent. Put there the events to send, one on each line, from: started, needs-human, failed, pr-opened, waiting-on-you, limit-wait, cant-rent, merged, routine-ended.";
 const NOT_SWITCHED = "Which events the notifier sends can't be saved in /home/.hive/notify: EACCES: permission denied, open '/home/.hive/notify.new'";
 /** Each row is what notify.ts answers as the dialog opens, and what is then said in red, the switch that is clicked, what notify.ts is then given, what it answers, and the switches then lit, and what is then said in red. */
 const SWITCHES: [what: string, first: object, red: string[], click: string, given: string[], answer: object, lit: string[], after: string[]][] = [
@@ -874,12 +874,38 @@ const SINCE = Date.now() - 1000;
 /** Each row is what the panel shares of the notifier, the colour of the dot of its line, and what the line says, each with its colour. */
 const NOTIFIERS: [what: string, seen: object, dot: string, said: string[][]][] = [
   ["runs", { notifier: { running: { pid: 7, since: SINCE } } }, "ansi2", [[`running since ${new Date(SINCE).toTimeString().slice(0, 5)}`, "dim"]]],
-  ["is off", { notifier: { running: null } }, "dim", [["off, so nothing reads what is sent to the bot", "dim"], ["Start it from Services", "muted"]]],
+  ["is off", { notifier: { running: null } }, "dim", [["off, so nothing reads what is sent to the bot", "dim"], ["Start it with hive notifier in a terminal", "muted"]]],
   ["hasn't been read yet", {}, "dim", [["Looking…", "dim"]]],
 ];
 for (const [what, seen, dot, said] of NOTIFIERS) {
-  test(`when the notifier ${what}, the Notifications section ends with a line that says so, as the Services tab does`, async () => {
+  test(`when the notifier ${what}, the Notifications section ends with a line that says so`, async () => {
     const { settings } = await open({ kept: { "hive-seen": seen } });
+    const { texts, ids } = read(settings.draw(THEME));
+    assert.deepEqual(texts.slice(texts.findIndex(({ text }) => text === "Notifier") + 1).map(({ text, color }) => [text, color]), said);
+    assert.equal(ids.get("settings-notifier-status").fill, dot);
+  });
+}
+
+const EVENING = new Date(2026, 0, 5, 18, 0).getTime();
+const NOTIFYING = { pid: 9, since: new Date(2026, 0, 5, 14, 2).getTime() };
+const NOT_STOPPED = "Couldn't stop it: no";
+/** Each row is the notifier that runs as the button of Services is pressed, if any, how the script that interrupts it ends, how many milliseconds later the dialog is drawn, the colour of the dot of the notifier's line, and what the line then says. */
+const NOTIFIER_PRESSES: [what: string, running: object | null, ends: object | null, later: number, dot: string, said: string[][]][] = [
+  ["Start is pressed", null, null, 9_000, "ansi3", [["starting…", "dim"]]],
+  ["Stop is pressed", NOTIFYING, DONE, 19_000, "ansi2", [["stopping…", "dim"]]],
+  ["Stop is pressed, and the notifier still runs 20 seconds later", NOTIFYING, DONE, 20_000, "ansi2", [["running since 14:02", "dim"], ["It hasn't stopped yet.", "muted"]]],
+  ["Stop is pressed, and fails", NOTIFYING, { code: 1, stdout: "", stderr: NOT_STOPPED }, 1_000, "ansi2", [["running since 14:02", "dim"], [NOT_STOPPED, "ansi1"]]],
+];
+for (const [what, running, ends, later, dot, said] of NOTIFIER_PRESSES) {
+  test(`the settings' line on the notifier goes by the button of Services, when ${what}`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: EVENING });
+    const { settings } = await open({ kept: { "hive-seen": { notifier: { running, start: ["node", "cli.ts", "notifier"], folder: "/home" } } } });
+    const { ServicesSwitch }: any = await import("../../herdr/mods/hive/services.js");
+    const cx = context();
+    new ServicesSwitch().button().click(cx);
+    if (ends !== null) world.reads.pop()(ends);
+    await Promise.all(cx.spawned);
+    t.mock.timers.setTime(EVENING + later);
     const { texts, ids } = read(settings.draw(THEME));
     assert.deepEqual(texts.slice(texts.findIndex(({ text }) => text === "Notifier") + 1).map(({ text, color }) => [text, color]), said);
     assert.equal(ids.get("settings-notifier-status").fill, dot);
@@ -1836,11 +1862,12 @@ const NOTIFY_FILE = path.join(HIVE, "notify");
 /** Each row is what ~/.hive/notify has before, or null when it isn't there, what the panel's script is given, what it answers, and what the file then has. */
 const NOTIFY_RUNS: [what: string, file: string | null, args: string[], answer: object, after: string | null][] = [
   ["reads the defaults when there is no file", null, [], SWITCHED(DEFAULT_ON), null],
-  ["switches Started on from the defaults", null, ["on", "started"], SWITCHED(["started", ...DEFAULT_ON]), "started\nneeds-human\nfailed\nwaiting-on-you\nlimit-wait\n"],
-  ["switches Failed off", "failed\nstarted\n", ["off", "failed"], SWITCHED(["started"]), "started\n"],
-  ["says why a broken file can't be followed", "sarted\n", [], SWITCHED(DEFAULT_ON, `${NOTIFY_FILE} has a line that names no event: "sarted", so the notifier sends the defaults: needs-human, failed, waiting-on-you, limit-wait. Put there the events to send, one on each line, from: started, needs-human, failed, pr-opened, waiting-on-you, limit-wait, merged, routine-ended.`), "sarted\n"],
-  ["saves a broken file as the defaults with the switch", "sarted\n", ["on", "started"], SWITCHED(["started", ...DEFAULT_ON]), "started\nneeds-human\nfailed\nwaiting-on-you\nlimit-wait\n"],
-  ["refuses what is no event, without repeating it", "failed\n", ["on", API_KEY], { code: 1, stdout: "", stderr: "Only an event can be switched: started, needs-human, failed, pr-opened, waiting-on-you, limit-wait, merged, routine-ended.\n" }, "failed\n"],
+  ["switches Started on from the defaults", null, ["on", "started"], SWITCHED(["started", ...DEFAULT_ON]), "started\nneeds-human\nfailed\nwaiting-on-you\nlimit-wait\ncant-rent\n"],
+  ["switches Can't rent off from the defaults", null, ["off", "cant-rent"], SWITCHED(["needs-human", "failed", "waiting-on-you", "limit-wait"]), "needs-human\nfailed\nwaiting-on-you\nlimit-wait\n"],
+  ["switches Failed off", "failed\nstarted\n",["off", "failed"], SWITCHED(["started"]), "started\n"],
+  ["says why a broken file can't be followed", "sarted\n", [], SWITCHED(DEFAULT_ON, `${NOTIFY_FILE} has a line that names no event: "sarted", so the notifier sends the defaults: needs-human, failed, waiting-on-you, limit-wait, cant-rent. Put there the events to send, one on each line, from: started, needs-human, failed, pr-opened, waiting-on-you, limit-wait, cant-rent, merged, routine-ended.`), "sarted\n"],
+  ["saves a broken file as the defaults with the switch", "sarted\n", ["on", "started"], SWITCHED(["started", ...DEFAULT_ON]), "started\nneeds-human\nfailed\nwaiting-on-you\nlimit-wait\ncant-rent\n"],
+  ["refuses what is no event, without repeating it", "failed\n", ["on", API_KEY], { code: 1, stdout: "", stderr: "Only an event can be switched: started, needs-human, failed, pr-opened, waiting-on-you, limit-wait, cant-rent, merged, routine-ended.\n" }, "failed\n"],
   ["refuses what is neither on nor off", "failed\n", [API_KEY, "started"], { code: 1, stdout: "", stderr: "An event can only be switched on or off.\n" }, "failed\n"],
 ];
 for (const [what, file, args, answer, after] of NOTIFY_RUNS) {

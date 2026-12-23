@@ -392,11 +392,33 @@ The cap counts every machine with the tag `hive-rent=yes` that is pending or run
 
 **When AWS can't be reached,** such as with no `aws` command, with no sign-in or with one that has ended, the dispatcher rents nothing and gives nothing back. It says why once, in [the words that `hive rent` has for it](#rent-and-give-back-with-hive), and asks AWS again every 5 minutes. Runs go to the machines that are there, as ever.
 
+- **It also writes the event `cant-rent`** to [the events file](the-events-file.md#the-events-file), which [the notifier](telegram-notifications.md#telegram-notifications) sends to your phone. It does so at the first look at which a run waits and the level isn't `off`, and then no more until AWS has answered a look and can't be reached again. The event counts the runs that wait by the list above, also those for which a rented machine is free or on its way, and at `low` and `moderate` those that haven't waited as long as the level says yet.
+- **The event can come after you have signed in again.** Between two times that it asks AWS, which are 5 minutes apart, the dispatcher goes by how the last one ended. So when no event was written yet, you sign in, and a run then starts to wait before AWS is asked again, the event still says that AWS can't be reached.
 - **When AWS refuses a launch,** such as when no template has room, the dispatcher says why once too, and tries to rent again after 5 minutes, or at `max` after one. It goes on giving machines back meanwhile.
 - **When AWS refuses to terminate a machine,** the dispatcher says so, and tries that machine again after 5 minutes.
 - **When you switch a machine on with `hive machine on`** while the dispatcher waits for its run to end, the machine stays, and the dispatcher says so. It is given back later by the rules above.
 
 **A dispatcher that [starts by itself](tests.md#a-dispatcher-that-starts-by-itself) has the `PATH` of your login shell,** so `aws` has to be on that.
+
+## See what the dispatcher rented, and why
+
+The file `~/.hive/dispatcher/scaler.jsonl` has which machines the dispatcher [rented by itself](#let-hive-rent-by-itself), when and why. Only you can read it. The dispatcher adds a line for each look that rents, once that look's launches are over and AWS lists the machines, or a minute later when it doesn't:
+
+```
+{"time":"2026-12-22T14:21:02.000Z","did":"rented","machines":["rent-48213","rent-90412"],"why":"2 runs waited, with 6 of 8 rented"}
+{"time":"2026-12-22T15:02:17.000Z","did":"rented","machines":["rent-31877"],"why":"a spare, with 9 of 32 rented"}
+{"time":"2026-12-22T16:40:32.000Z","did":"rented","machines":["rent-77120","rent-15038"],"why":"the level max holds 32"}
+```
+
+- **`time`** is when the last machine of the line was launched, in UTC.
+- **`machines`** has every machine that the look rented for that reason.
+- **`why`** says what the level rented them for: runs that waited, the spare of `aggressive`, or `max`, which holds its machines whether runs wait or not. For the first two, it also says how many machines were rented before that look, and the most that the level rents. The runs are those that the look was to rent a machine for, by [the rules of the level](#let-hive-rent-by-itself): no machine was free or on its way for them, and at `low` and `moderate`, a run that still had to wait for the level's time isn't one of them. There can be more of them than machines in the line, as when the cap lets no more be rented or AWS refuses one.
+
+A look at `aggressive` that rents for runs and for the spare adds a line for each. The first machines that it launched count for the runs.
+
+**A machine that you rent with `hive rent up` has no line,** since that doesn't go through the dispatcher. Neither has one that AWS refused, or one for which hive can't tell whether it was launched.
+
+**The file has the last 30 days.** The dispatcher drops the lines that are older as it starts, and once a day while it runs. When it can't, it goes on, leaves the file as it was, and says why once. When a line can't be written, it leaves that line out, goes on renting, and says why once.
 
 ## What hive keeps for a name
 

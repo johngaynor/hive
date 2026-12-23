@@ -23,13 +23,14 @@ const EVENTS: [event: EventName, fields: EventFields, head: string, silent: bool
   ["failed", { ...CARD, summary: "build failed: No.", issue: GITHUB }, "lab-12-a-card: A card", false, [["Open issue", GITHUB]]],
   ["waiting-on-you", { ...CARD, summary: "Needs you: held back", pull: PULL, issue: LINEAR }, "lab-12-a-card: A card", false, [["Open PR", PULL], ["Open in Linear", LINEAR]]],
   ["limit-wait", { ...CARD, summary: "build waits for the weekly limit, until Mon 6am", issue: LINEAR }, "lab-12-a-card: A card", true, [["Open in Linear", LINEAR]]],
+  ["cant-rent", { summary: "hive can't reach AWS with this computer's sign-in: Unable to locate credentials. Sign in, such as with aws sso login or aws configure, and run this again. 10 runs wait." }, "The dispatcher can't rent", false, []],
   ["started", { ...CARD, summary: "Started, at plan" }, "lab-12-a-card: A card", true, []],
   ["pr-opened", { ...CARD, summary: `pr opened its pull request, ${PULL}`, pull: PULL }, "lab-12-a-card: A card", true, [["Open PR", PULL]]],
   ["merged", { ...CARD, summary: `Merged, ${PULL}`, pull: PULL }, "lab-12-a-card: A card", true, [["Open PR", PULL]]],
   ["routine-ended", { repo: "/repo", routine: "flaky-tests", summary: "flaky-tests ended: none flaky" }, "Routine flaky-tests", true, []],
 ];
 for (const [event, fields, head, silent, links] of EVENTS) {
-  test(`a ${event} event is sent to the paired chat once, ${silent ? "with no sound" : "with sound"}, with its card, why, and links`, async (t) => {
+  test(`a ${event} event is sent to the paired chat once, ${silent ? "with no sound" : "with sound"}, with what it is about, why, and links`, async (t) => {
     const { telegram } = fresh(t);
     const notifier = await startNotifier(t, telegram);
     noteEvent(event, () => fields);
@@ -53,7 +54,7 @@ async function seenToLast(saved: (name: string) => string | null) {
   await wait(1200); // Several passes, so that nothing more is sent, and nothing is said again.
 }
 
-const DEFAULTS = ["needs-human", "failed", "waiting-on-you", "limit-wait"];
+const DEFAULTS = ["needs-human", "failed", "waiting-on-you", "limit-wait", "cant-rent"];
 
 /** Each row is how `~/.hive/notify` is, the events that are then sent, and what the notifier's output says once of it, if anything. */
 const SWITCHES: [name: string, notify: string | null | { folder: true }, sent: string[], says: RegExp | null][] = [
@@ -76,7 +77,7 @@ for (const [name, notify, sent, says] of SWITCHES) {
     else {
       assert.equal(problems.length, 1, notifier.said());
       assert.match(problems[0]!, says);
-      assert.match(problems[0]!, /so the notifier sends the defaults: needs-human, failed, waiting-on-you, limit-wait\./);
+      assert.match(problems[0]!, /so the notifier sends the defaults: needs-human, failed, waiting-on-you, limit-wait, cant-rent\./);
       for (const event of ALL) assert.ok(problems[0]!.includes(event), `${event} isn't in ${problems[0]}`);
     }
     assert.equal(await notifier.stop(), 130);
@@ -168,16 +169,23 @@ test("when Telegram can't be reached, the notifier tries the event again until i
   assert.equal(await notifier.stop(), 130);
 });
 
-test("a message that Telegram refuses is passed over, and the next event is sent", async (t) => {
-  const { telegram } = fresh(t);
-  const notifier = await startNotifier(t, telegram);
-  telegram.fail("rejects");
-  noteEvent("failed", () => ({ ...CARD, summary: "Refused" }));
-  await until("the notifier says why", () => notifier.said().includes("Telegram couldn't do sendMessage: Bad Request: chat not found\nThe failed event of lab-12-a-card isn't sent."));
-  telegram.fail(null);
-  noteEvent("failed", () => ({ ...CARD, summary: "Sent" }));
-  await until("the next is sent", () => sentOf(telegram).length === 1);
-  await wait(1200);
-  assert.deepEqual(sentOf(telegram).map((sent) => textOf(sent).split("\n")[1]), ["Sent"]);
-  assert.equal(await notifier.stop(), 130);
-});
+/** Each row is an event whose message Telegram refuses, what it is about, and what the notifier calls it. */
+const REFUSED: [event: EventName, about: Omit<EventFields, "summary">, called: string][] = [
+  ["failed", CARD, "The failed event of lab-12-a-card"],
+  ["cant-rent", {}, "The cant-rent event"],
+];
+for (const [event, about, called] of REFUSED) {
+  test(`a message of a ${event} event that Telegram refuses is passed over, and the next event is sent`, async (t) => {
+    const { telegram } = fresh(t);
+    const notifier = await startNotifier(t, telegram);
+    telegram.fail("rejects");
+    noteEvent(event, () => ({ ...about, summary: "Refused" }));
+    await until("the notifier says why", () => notifier.said().includes(`Telegram couldn't do sendMessage: Bad Request: chat not found\n${called} isn't sent.`));
+    telegram.fail(null);
+    noteEvent("failed", () => ({ ...CARD, summary: "Sent" }));
+    await until("the next is sent", () => sentOf(telegram).length === 1);
+    await wait(1200);
+    assert.deepEqual(sentOf(telegram).map((sent) => textOf(sent).split("\n")[1]), ["Sent"]);
+    assert.equal(await notifier.stop(), 130);
+  });
+}

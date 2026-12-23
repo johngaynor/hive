@@ -29,7 +29,7 @@ export function keeps(run: Run, options?: { fetch?: boolean }): boolean {
 /**
  * Brings down, with its volumes, the kept stack among those of `up`, the
  * worktrees whose stacks are up, whose run ended longest ago, so that the card
- * of `run` can have its slot, and notes so for the Services tab. A kept stack is
+ * of `run` can have its slot, and notes so for the Services tile of hive-v3. A kept stack is
  * one of a card that no hive runs, whose run ended after a step that keeps its
  * services. A stack that can't be told to be one, as when ps can't say, is left
  * alone. It fetches nothing, since a card that waits for a slot asks this every

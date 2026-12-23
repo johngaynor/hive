@@ -112,7 +112,7 @@ test("when a sub-issue can't be started, the watch says why, starts the others, 
 
 const OTHERS = "someone other than the owner of hive's Linear key moved it to Todo or made it there";
 const NO_START = "after LAB-13 was broken down, since it is in no status that the watch starts an issue in, so start it with hive run";
-/** Each row is what Linear says of a sub-issue when it is asked who put it in its status, and what the watch then says of it in the terminal, before the link, and in Herdr's Watch tab. */
+/** Each row is what Linear says of a sub-issue when it is asked who put it in its status, and what the watch then says of it in the terminal, before the link, and in Herdr's Services tile. */
 const UNSTARTED: [what: string, differs: object, line: string, did: string][] = [
   ["someone other than the owner of hive's key made", { history: all([]), creator: { id: SOMEONE } }, `hive didn't start LAB-14, since ${OTHERS}. Only that owner starts it: move it to Todo with that account, or start it with hive run`, `Not started, since ${OTHERS}`],
   ["is in the backlog, as in a team with no status of the type unstarted,", { state: { name: "Backlog", type: "backlog" } }, `hive didn't start LAB-14 ${NO_START}`, `Not started ${NO_START}`],

@@ -379,7 +379,7 @@ test("while the repo is in no space, the watch says why it starts neither what a
   assert.deepEqual(worktreesOf(checkout).worktrees, []);
 });
 
-/** Each row is what Linear has, whether its list of issues in Todo can't be read, and what the watch says of that, by its name in the Watch tab. */
+/** Each row is what Linear has, whether its list of issues in Todo can't be read, and what the watch says of that, by its name in the Services tile. */
 const ONCE: [what: string, todo: InTodo[], fails: boolean, name: string, line: RegExp][] = [
   ["the team's issues in Todo can't be read", [{ told: FREE }], true, "LAB", /^hive couldn't read the issues in Todo of the team LAB, so it started none of them:\nLinear couldn't list the issues in Todo of the team LAB: It is down\./],
   [

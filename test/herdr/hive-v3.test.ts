@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
@@ -13,7 +13,7 @@ function nodes(node: any): any[] {
 
 const byId = (layout: any, id: string) => nodes(layout).find((node) => node.id === id);
 
-test("hive-v3 has the root of hive, no sidebar, a head row, and under it Chat and the tiles in two columns, each at its size", () => {
+test("hive-v3 has the root of hive, no sidebar, a head row, and under it a stack of Overview, with Chat and the tiles in two columns, and Compute, with its three tiles, each at its size", () => {
   const v3 = layoutOf("hive-v3");
   const hive = layoutOf("hive");
   const { children: [window, bar, ...more], ...root } = v3;
@@ -53,62 +53,234 @@ test("hive-v3 has the root of hive, no sidebar, a head row, and under it Chat an
           { id: "right-head", type: "block", size: { weight: 1 }, window_drag: true, content: { mod: "hive", props: { part: "views" } } },
         ],
       },
-      gap("v3-body-top"),
       {
-        id: "v3-body",
-        type: "row",
-        resizable: false,
+        id: "v3-views",
+        type: "stack",
+        active: "v3-overview",
         children: [
-          gap("v3-body-left"),
-          box("v3-columns", "row", { weight: 1 }, [
-            box("v3-left", "column", { weight: 2 }, [tile("v3-needs", { px: 240 }, { part: "needs" }), byId(hive, "chat")]),
-            box("v3-right", "column", { weight: 3 }, [
-              box("v3-top", "row", { px: 220 }, [tile("v3-runs", { weight: 1 }, { part: "test-runs" }), tile("v3-balance", { px: 480 }, { part: "balance" })]),
-              box("v3-lower", "row", { weight: 1 }, [
-                byId(hive, "issues"),
-                box("v3-side", "column", { px: 420 }, [tile("v3-mac", { px: 158 }, { part: "mac" }), tile("v3-services", { weight: 1 }, { part: "services-tile" })]),
-              ]),
-            ]),
-          ]),
-          gap("v3-body-right"),
+          {
+            id: "v3-overview",
+            type: "column",
+            resizable: false,
+            children: [
+              gap("v3-body-top"),
+              {
+                id: "v3-body",
+                type: "row",
+                resizable: false,
+                children: [
+                  gap("v3-body-left"),
+                  box("v3-columns", "row", { weight: 1 }, [
+                    box("v3-left", "column", { weight: 2 }, [tile("v3-needs", { px: 240 }, { part: "needs" }), byId(hive, "chat")]),
+                    box("v3-right", "column", { weight: 3 }, [
+                      box("v3-top", "row", { px: 220 }, [tile("v3-runs", { weight: 1 }, { part: "test-runs" }), tile("v3-balance", { px: 480 }, { part: "balance" })]),
+                      box("v3-lower", "row", { weight: 1 }, [
+                        byId(hive, "issues"),
+                        box("v3-side", "column", { px: 420 }, [tile("v3-mac", { px: 158 }, { part: "mac" }), tile("v3-services", { weight: 1 }, { part: "services-tile" })]),
+                      ]),
+                    ]),
+                  ]),
+                  gap("v3-body-right"),
+                ],
+              },
+              gap("v3-body-bottom"),
+            ],
+          },
+          {
+            id: "v3-compute",
+            type: "column",
+            resizable: false,
+            children: [
+              gap("v3-compute-top"),
+              {
+                id: "v3-compute-body",
+                type: "row",
+                resizable: false,
+                children: [
+                  gap("v3-compute-left"),
+                  box("v3-compute-tiles", "column", { weight: 1 }, [
+                    box("v3-compute-upper", "row", { weight: 1 }, [tile("v3-fleet", { weight: 1 }, { part: "fleet" }), tile("v3-autoscaler", { px: 600 }, { part: "autoscaler" })]),
+                    tile("v3-scaling", { px: 320 }, { part: "scaling-trends" }),
+                  ]),
+                  gap("v3-compute-right"),
+                ],
+              },
+              gap("v3-compute-bottom"),
+            ],
+          },
         ],
       },
-      gap("v3-body-bottom"),
       { id: "hive-v3", type: "row", size: { px: 0 }, hidden: true, children: [] },
     ],
   });
 });
 
-/** A fresh world with the layout of `name` on, in which `kept` is the choice that an older hive kept, vibe or work. Herdr switches the layout as it is asked to. */
+/** A fresh world with the layout of `name` on, in which `kept` is the choice that an older hive kept, vibe or work. Herdr switches the layout and the part of a stack that shows as it is asked to. */
 function start(name: string, kept: string, more: object = {}) {
   fakeHerdr();
   newWorld({ layout: layoutOf(name), kept: { "hive-layout": kept }, ...more });
-  world.answer = (what: string, asked: { name: string }) => {
+  world.answer = (what: string, asked: { name: string; stack: string; child: string }) => {
     if (what === "layout.switch") world.layout = layoutOf(asked.name);
+    if (what === "layout.select") byId(world.layout, asked.stack).active = asked.child;
   };
 }
 
 const BUTTONS = ["view-layout-vibe", "view-layout-v3"];
+const SWITCH = ["v3-view-overview", "v3-view-compute"];
 
 for (const kept of ["vibe", "work"]) {
-  test(`in hive-v3, with ${kept} kept, the head row has only the space selector, the two layout buttons, with V3 lit, and the gear, and nothing opens a view`, async () => {
+  test(`in hive-v3, with ${kept} kept, the head row has the logo, the space selector and the switch, with Overview lit, at the left, and the two layout buttons, with V3 lit, and the gear at the right, and nothing opens a view of Vibe`, async () => {
     start("hive-v3", kept);
     const { ViewsHead, show }: any = await import("../../herdr/mods/hive/views.js");
     const { openSettings }: any = await import("../../herdr/mods/hive/settings.js");
     const { togglePixel }: any = await import("../../herdr/mods/hive/pixel.js");
     const { applyLayout }: any = await import("../../herdr/mods/hive/layout.js");
-    const { texts, ids } = drawn(new ViewsHead().draw(THEME));
-    assert.deepEqual(texts.map(({ text }) => text), ["Space", "api", "Vibe", "V3"]);
-    assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["space-selector", "space-selector-face", ...BUTTONS, "view-settings"]);
-    assert.deepEqual(BUTTONS.filter((id) => ids.get(id).fill === "selected"), ["view-layout-v3"]);
+    const row = new ViewsHead().draw(THEME);
+    const { texts, ids } = drawn(row);
+    assert.deepEqual(texts.map(({ text }) => text), ["Space", "api", "Overview", "Compute", "Vibe", "V3"]);
+    assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["v3-logo", "space-selector", "space-selector-face", "v3-switch", ...SWITCH, ...BUTTONS, "view-settings"]);
+    assert.deepEqual([...SWITCH, ...BUTTONS].filter((id) => ids.get(id).fill === "selected"), ["v3-view-overview", "view-layout-v3"]);
     assert.equal(ids.get("view-settings").click, openSettings);
+    const [logo, selector, toggle, , end] = row.kids;
+    assert.deepEqual([row.kids.length, logo.elementId, selector.elementId, toggle.elementId], [5, "v3-logo", "space-selector", "v3-switch"], "the free room is between the switch and the buttons at the end");
+    assert.deepEqual([logo, selector, toggle, end].map(({ fixed }) => fixed), [true, true, true, true], "which all stay whole");
+    const [picture] = logo.kids;
+    assert.deepEqual([picture.file, picture.wide, picture.high], ["mods/hive/hive.svg", 54, 21]);
+    assert.ok(existsSync(path.join(import.meta.dirname, "../../herdr", picture.file)));
+    assert.deepEqual([toggle.high, toggle.edge, toggle.fill], [32, "border", "chrome"], "one frame, which fits in the row");
+    for (const id of SWITCH) {
+      const cx = context();
+      const { press, pressButton } = ids.get(id);
+      press({}, cx);
+      assert.deepEqual([pressButton, cx.stopped], ["left", true], `a press on ${id} doesn't drag the window`);
+    }
     await ids.get("view-layout-v3").click({}, context());
-    for (const view of ["dashboard", "routines", "machines", "factories", "runs", "work", "pixel"]) show(view);
+    for (const view of ["dashboard", "routines", "machines", "factories", "work", "pixel"]) show(view);
     togglePixel();
     applyLayout();
     assert.deepEqual(world.runs, [], "nor does Herdr get asked to show or hide what V3 hasn't");
   });
 }
+
+/** The head row of V3 or Vibe, drawn as the layout now is: its elements by id. */
+async function headRow(): Promise<Map<string, any>> {
+  const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
+  return drawn(new ViewsHead().draw(THEME)).ids;
+}
+
+/** Has V3 show `view`, by a click on its button. */
+const goTo = async (view: string) => (await headRow()).get(`v3-view-${view}`).click({}, context());
+
+/** Has V3 on Overview again once the test has ended, since the mod keeps the choice for as long as it runs, so for the next test too. */
+const backAfter = (t: { after: (end: () => Promise<void>) => void }) => t.after(async () => {
+  start("hive-v3", "vibe");
+  await goTo("overview");
+});
+
+const selects = (view: string) => ["layout.select", { stack: "v3-views", child: `v3-${view}` }];
+/** Each row is the view that shows, the button that is clicked, and what Herdr is asked. */
+const CLICKS: [from: string, to: string, runs: unknown[]][] = [
+  ["overview", "compute", [selects("compute")]],
+  ["compute", "overview", [selects("overview")]],
+  ["overview", "overview", []],
+  ["compute", "compute", []],
+];
+for (const [from, to, runs] of CLICKS) {
+  test(`in hive-v3, with ${from} showing, a click on ${to} ${runs.length === 0 ? "does nothing" : "shows that one, and lights its button"}`, async (t) => {
+    backAfter(t);
+    start("hive-v3", "vibe");
+    await goTo(from);
+    world.runs = [];
+    await goTo(to);
+    const ids = await headRow();
+    assert.deepEqual(world.runs, runs);
+    assert.equal(byId(world.layout, "v3-views").active, `v3-${to}`);
+    assert.deepEqual(SWITCH.map((id) => ids.get(id)).map((side) => [side.color, "fill" in side && side.fill]), SWITCH.map((id) => (id === `v3-view-${to}` ? ["foreground", "selected"] : ["muted", false])));
+    assert.deepEqual([world.sets, world.posted], [[], []], "Herdr isn't given the choice to keep, since it would keep it over a restart");
+  });
+}
+
+/** The time in the tests that go by how long ago Herdr was asked. */
+const NOW = 1_000_000_000_000;
+
+test("Compute shows again after a visit to Vibe, though Herdr loads the layout with Overview active, and is asked for again only when Herdr hasn't shown it in 200 ms", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  backAfter(t);
+  start("hive-v3", "vibe");
+  await goTo("compute");
+  await headRow();
+  await (await headRow()).get("view-layout-vibe").click({}, context());
+  await headRow();
+  const { answer } = world;
+  world.answer = (what: string, asked: object) => (what === "layout.select" ? undefined : answer(what, asked));
+  await (await headRow()).get("view-layout-v3").click({}, context());
+  assert.equal(byId(world.layout, "v3-views").active, "v3-overview");
+  world.runs = [];
+  const ids = await headRow();
+  assert.equal(ids.get("v3-view-overview").fill, "selected", "the one that shows is lit until then");
+  t.mock.timers.setTime(NOW + 199);
+  await headRow();
+  assert.deepEqual(world.runs, [selects("compute")]);
+  world.answer = answer;
+  t.mock.timers.setTime(NOW + 200);
+  await headRow();
+  assert.deepEqual(world.runs, [selects("compute"), selects("compute")]);
+  assert.equal((await headRow()).get("v3-view-compute").fill, "selected");
+  assert.deepEqual(world.sets, []);
+});
+
+for (const [id, title] of [["v3-fleet", "Fleet"], ["v3-autoscaler", "Autoscaler"], ["v3-scaling", "Scaling trends"]] as const) {
+  test(`the tile ${title} of Compute has only its title, in the design's frame, and reads nothing`, async () => {
+    start("hive-v3", "vibe");
+    world.props = byId(world.layout, `${id}-tile`).content.props;
+    const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+    const cx = context();
+    const tile: any = new Hive();
+    tile.init({}, cx);
+    const { texts, ids } = drawn(tile.render(cx));
+    assert.deepEqual(texts, [{ text: title, color: "foreground" }]);
+    const { edge, corner, kids: [head] } = ids.get("tile");
+    assert.deepEqual([edge, corner, head.textSize, head.bold], ["border", 8, 13, true]);
+    assert.deepEqual([world.asked, world.runs, cx.timers], [[], [], []]);
+  });
+}
+
+test("the Chat section asks Herdr to show and focus the chat while Overview shows, and in Vibe whichever view was chosen, and for nothing while Compute shows or has yet to show again after a visit to Vibe", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW }); // Chat asks for the same again after 200 ms.
+  backAfter(t);
+  const folder = "/code/api";
+  start("hive-v3", "vibe", {
+    spaces: [{ id: "s1", name: "api", folder, active: true, tabs: [] }],
+    terminals: [{ address: "t1", state: "live", labels: { "hive.chat": folder }, title: "Export orders", created_ms: 1 }],
+  });
+  const { ChatHead }: any = await import("../../herdr/mods/hive/chat.js");
+  /** What Herdr is asked by a Chat section that is drawn, and then looks again by its timers. */
+  const asks = () => {
+    world.runs = [];
+    const cx = context();
+    new ChatHead(cx).draw(THEME);
+    for (const { tick } of cx.timers) tick(context());
+    return world.runs;
+  };
+  const shown = [["layout.select", { stack: "chat-body", child: "chat-pane" }], ["agent.focus", { terminal: "t1" }]];
+  assert.deepEqual(asks(), shown);
+  await goTo("compute");
+  assert.deepEqual(asks(), []);
+  world.layout = layoutOf("hive");
+  assert.deepEqual(asks(), shown, "in Vibe, with Compute chosen");
+  world.layout = layoutOf("hive-v3");
+  assert.deepEqual(asks(), [], "with Overview active for a moment");
+
+  byId(world.layout, "v3-views").active = "v3-compute";
+  const { answer } = world;
+  world.answer = null;
+  await goTo("overview");
+  assert.equal(byId(world.layout, "v3-views").active, "v3-compute");
+  assert.deepEqual(asks(), [], "with Overview chosen, which Herdr has yet to show");
+  world.answer = answer;
+  byId(world.layout, "v3-views").active = "v3-overview";
+  assert.deepEqual(asks(), shown);
+});
 
 /** `count` spaces of Herdr, s1 and on, of which the one called `active` is, if any. */
 const spacesOf = (count: number, active: string | null) => Array.from({ length: count }, (_, i) => ({ id: `s${i + 1}`, name: `space ${i + 1}`, active: `s${i + 1}` === active, tabs: [] }));
