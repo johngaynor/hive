@@ -111,7 +111,7 @@ audit:
 
 ## What hive refuses of 0.2.0
 
-The spec 0.2.0 has hooks, a `networkPolicy`, shared settings, blueprints and workers that a factory takes in with `extends`, and `harness.auth`, which says where a harness gets its credentials. Of these, hive carries out only a blueprint and workers, of a factory or of [a routine](routines.md#a-routine-that-extends-an-import), that [extend what it imports](#what-a-factory-can-extend), and in a factory also [a step that extends](#a-step-that-extends) a blueprint. A hook that went unread could be one that was meant to refuse something, and an `auth` that went unread would have you think that a run is paid for as the factory says. So hive doesn't pass over the rest: each is a problem of the factory, and the factory, or routine, can't be used. A key in the table below, a problem of the schema or its version, or a `factory.yaml`, `workers` or `worker.md` that [can't be read](#files-that-cant-be-read) ends the read before hive checks the factory's own steps, its prompts and the parameters that these declare. What those checks find is listed only once that is put right. An automation holds them back too in a factory or a routine that imports or extends something. In any other, its problem is listed with what they find. In every routine, it holds back [the rules that only a routine has](routines.md#a-routine-that-extends-an-import), such as that it has one step and no gate. In a factory that imports or extends something, the list can still have what is wrong with an import, or with how the factory extends it, and that holds back the same checks.
+The spec 0.2.0 has hooks, a `networkPolicy`, shared settings, blueprints and workers that a factory takes in with `extends`, and `harness.auth`, which says where a harness gets its credentials. Of these, hive carries out only a blueprint and workers, of a factory or of [a routine](routines.md#a-routine-that-extends-an-import), that [extend what it imports](#what-a-factory-can-extend), and in a factory also [a step that extends](#a-step-that-extends) a blueprint. A hook that went unread could be one that was meant to refuse something, and an `auth` that went unread would have you think that a run is paid for as the factory says. So hive doesn't pass over the rest: each is a problem of the factory, and the factory, or routine, can't be used. A key in the table below, a problem of the schema or its version, or a `factory.yaml`, `workers` or `worker.md` that [can't be read](#files-that-cant-be-read) ends the read before hive checks the factory's own steps, its prompts and the parameters that these declare. What those checks find is listed only once that is put right. An automation holds them back too in a factory or a routine that imports or extends something. In any other, its problem is listed with what they find. In a routine, only an automation that is refused for its triggers, or that can't be read, holds anything back. It then also holds back [the rules that only a routine has](routines.md#a-routine-that-extends-an-import), such as that it has one step and no gate. In a factory that imports or extends something, the list can still have what is wrong with an import, or with how the factory extends it, and that holds back the same checks.
 
 hive refuses a `runner` in the same way. The spec's runners are cloud sandboxes of its own, which hive doesn't have, so an agent that was meant to run in one would run on your own computer. `runner: null` names none, and passes.
 
@@ -146,11 +146,31 @@ In the spec, a model can also be a shared model router, as `router:<alias>/<name
 | `factory.yaml` | `agentDefaults` | `factory.yaml: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults` |
 | `factory.yaml` | An entry of `codeForges` other than `github` | `factory.yaml: its codeForges has gitlab, and hive can only work with github`, one for each |
 | `factory.yaml`, in an entry of `repositories` | A `codeForge` other than `github` | `factory.yaml: its repository acme/api is on gitlab, and hive can only work with github`, one for each |
-| `automations/<name>/automation.md`, in the factory's own folder | Any, unless it has `enabled: false` | `automations/<name>: it has triggers, which hive can't carry out yet`, one for each |
+| `automations/<name>/automation.md`, in the own folder of a factory that cards go through | Any, unless it has `enabled: false` | `automations/<name>: it has triggers, which hive can't carry out yet`, one for each |
+| `automations/<name>/automation.md`, in a routine's own folder, unless it has `enabled: false` | An entry of `triggers` other than `provider: hive` with `event: do` | `automations/<name>: it has a trigger with provider schedule and event cron_fired, and hive starts only a routine from an automation, with provider hive and event do`, one for each. One that lacks a key has `no provider` or `no event` there |
+| The same | No `triggers`, or an empty one | `automations/<name>: it has no trigger, and hive starts only a routine from an automation, with provider hive and event do` |
+| The same | No `stage` | `automations/<name>: it has no stage, and it must be judge, the routine's one step` |
+| The same | A `stage` that isn't the routine's one step | `automations/<name>: its stage is look, and it must be judge, the routine's one step` |
 
-**An automation that is on is refused, since hive would never start it.** In the spec, an automation starts work on a schedule, an event or a webhook. hive starts nothing from one, so you would wait for a nightly run that never comes. That goes for a factory and for a routine, which runs only when you [start it](routines.md):
+**An automation that is on is refused when it promises a start that hive can't give.** In the spec, an automation starts work on a schedule, an event or a webhook. hive starts nothing on any of these, so you would wait for a nightly run that never comes. In a factory that cards go through, that is every automation that is on. [A routine](routines.md) runs when you start it, so it can have this one, as `flaky-tests` would in `automations/flaky-tests/automation.md`:
 
-- **`enabled: false` at the top of the `automation.md` passes,** since such an automation promises nothing. The spec has an automation on when it doesn't say, so one with no `enabled` is refused, and so is any other value, such as the text `"false"`. hive reads nothing else of the file, so it doesn't check it against the spec's schema.
+```
+---
+displayName: Flaky tests
+stage: judge
+triggers:
+  - provider: hive
+    event: do
+---
+Find the flaky tests of this repo.
+```
+
+- **`provider: hive` with `event: do` is hive's own trigger.** The spec has none for a start by hand, though an automation must have a trigger, and it leaves the names of providers and events to the runtime. This one stands for `hive do` and for Start in [Herdr's Routines tab](your-cards-in-herdr.md#your-cards-in-herdr). Any other trigger is refused, also beside this one.
+- **The `stage` has to be the routine's one step,** also when that [comes from an import](routines.md#a-routine-that-extends-an-import). hive says so only once the triggers and the rest of the routine are right.
+- **hive only checks the automation, and doesn't go by it.** `hive do` still finds a routine by its folder, `enabled: false` doesn't keep the routine from running, and the automation's text isn't given to the agent.
+- **hive reads only `enabled`, `stage` and `triggers` of the file,** and of a trigger only its `provider` and `event`. It doesn't check the file against the spec's schema yet, so it says nothing of any other key, such as `worker`, `extends` or a trigger's filter, and does nothing with it.
+- **`hive show` and `hive expand` take hive's own trigger in a card's factory too,** since they take a routine's folder and can't tell which it is. They use the words for a routine for any other trigger, and don't check the `stage`. No card starts through such a factory all the same, and `hive factories` lists the problem.
+- **`enabled: false` at the top of the `automation.md` passes,** since such an automation promises nothing, and hive then checks nothing else of the file. The spec has an automation on when it doesn't say, so one with no `enabled` is on, and so is one with any other value, such as the text `"false"`.
 - **An import's own automations are let be,** on or off, at any depth of imports. A factory takes only the blueprint and the workers that it selects from an import, so none of those automations come with them. An import file that selects `automations` [is refused](#imports).
 
 A skill has no key, so its problem names its folder:
@@ -193,10 +213,10 @@ Every other key of the spec that hive doesn't read, such as `integrations` or `r
 | `settings/` | Shared settings take effect only through `extends` at the top of `factory.yaml`, which hive refuses |
 | `runners/` | A runner takes effect only where a `runner` names it, which hive refuses in `workerDefaults` and in a worker |
 | `routers/` | A router takes effect only through a model that starts with `router:`, which hive refuses in `workerDefaults`, in a worker and as a step's `x-model` |
-| `webhooks/` | A webhook takes effect only through an automation, which hive refuses unless it has `enabled: false`, and one that is off starts nothing |
+| `webhooks/` | A webhook takes effect only through a trigger of an automation. hive refuses each that is on with such a trigger, and one that is off starts nothing |
 | `warp-factory-component-exports.yaml` | This export manifest names bundles, each only a list of parts by name. A bundle takes effect only through the `bundles` of an import file, which [hive refuses](#imports) |
 
-The automations and skills in that folder aren't among these: hive refuses each skill, and each automation unless it has `enabled: false`, as told above. Import files hive does read, and it refuses one that selects `settings`, `runners`, `scorers` or `routers`, as [Imports](#imports) says.
+The automations and skills in that folder aren't among these: hive refuses each skill, and each automation unless it has `enabled: false` or is the one that a routine can have, as told above. Import files hive does read, and it refuses one that selects `settings`, `runners`, `scorers` or `routers`, as [Imports](#imports) says.
 
 ### An `x-` key that hive doesn't know
 

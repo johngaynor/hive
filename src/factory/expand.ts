@@ -10,10 +10,11 @@
 // one is expanded first, in the same way, into a folder and with a record of its
 // own. All of this goes for a routine too, which is written as a factory is. What
 // only a routine may not have, readRoutine refuses in what it expands to, and
-// what only a factory that cards go through may not have, readForCards does. An
-// automation that is on, or a skill, in the own folder of a factory or a routine
+// what only a factory that cards go through may not have, readForCards does. A
+// skill, or an automation that is on, in the own folder of a factory or a routine
 // is refused here, since readFactory reads imports too, whose automations and
-// skills are let be.
+// skills are let be. Only a routine may have one that is on, with hive's own
+// trigger, which stands for a start by hand. Nothing in hive starts by reading it.
 
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -48,6 +49,9 @@ const FOREMAN = "foreman";
 
 /** The `extends` of a step, and the keys beside it that change what that brings. */
 const EXTENDS_KEYS = ["extends", "staffing", "workers", "gateOverrides", "params"];
+
+/** The one trigger that a routine's automation can have. The spec has none for a start by hand and leaves the names to the runtime, so it is hive's own, for hive do and for Start in Herdr's Routines tab. */
+const OWN_TRIGGER = { provider: "hive", event: "do" };
 
 /** The files of a factory, by their paths from its folder. */
 type Files = Map<string, Buffer>;
@@ -107,9 +111,13 @@ type Extended = { from: Import; name: string } | { problem: string } | null;
  * any problem to readFactory, or to readRoutine for a routine. `ofRoutine` is as
  * for readFactory, for what is told beside those automations and skills, and of
  * what `folder` expands to. What it imports is read as a factory all the same.
+ * With `ownTrigger`, an automation that is on passes when hive's own trigger is
+ * its only one, as a routine may have it. It is for what reads a routine, or a
+ * folder that may be one, and never for cards. Whether the automation names the
+ * routine's step, stageProblems tells.
  */
-export function expanded(folder: string, { fetch = true, ofRoutine = false }: { fetch?: boolean; ofRoutine?: boolean } = {}): string {
-  return expandedAfter(folder, [], fetch, ofRoutine);
+export function expanded(folder: string, { fetch = true, ofRoutine = false, ownTrigger = false }: { fetch?: boolean; ofRoutine?: boolean; ownTrigger?: boolean } = {}): string {
+  return expandedAfter(folder, [], { fetch, ofRoutine, ownTrigger });
 }
 
 /**
@@ -128,7 +136,7 @@ export function readForCards(folder: string): { plain: string; factory: Factory 
 }
 
 /** Does what `expanded` says for the factory in `folder`, which the imports of `chain` led to, from the outermost on. */
-function expandedAfter(folder: string, chain: Import[], fetch: boolean, ofRoutine = false): string {
+function expandedAfter(folder: string, chain: Import[], { fetch, ofRoutine = false, ownTrigger = false }: { fetch: boolean; ofRoutine?: boolean; ownTrigger?: boolean }): string {
   // Each file is read once, and the record goes by what that gave. With a second read for the record, a file that is saved in between would have what the old one expanded to on record as the new one's.
   const files: Files = new Map();
   const reader = keeping(folder, files);
@@ -142,7 +150,7 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, ofRoutin
   const extendsWorker = ({ settings }: Worker) => Object.hasOwn(mapping(settings) ?? {}, "extends");
   const read = readImports(folder, reader);
   // The automations and skills of an import are let be, since only the blueprint and the workers come from it. An expanded factory has none, and what is in their place there is a prompt.
-  const unused = chain.length === 0 && !isExpanded(folder) ? [...automationProblems(folder), ...skillProblems(folder, ofWorkers)] : [];
+  const unused = chain.length === 0 && !isExpanded(folder) ? [...automationProblems(folder, ownTrigger), ...skillProblems(folder, ofWorkers)] : [];
   if (read.imports.length === 0 && read.problems.length === 0 && !extendsBlueprint && stepsThatExtend.length === 0 && !workers.some(extendsWorker)) {
     if (unused.length > 0) throw new FactoryError(folder, [...problemsOf(folder, ofRoutine), ...unused]);
     return folder;
@@ -227,13 +235,13 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, ofRoutin
 }
 
 /**
- * What is wrong with the automations of the factory or routine in `folder`: each
- * that is on, since hive starts nothing from one, and each that hive can't tell
- * that of. The spec has one on unless its `enabled` is false, and hive checks
- * nothing else of it. It reads them with no Reader that keeps them, or they would
- * go into the expanded factory.
+ * What is wrong with the automations of the factory or routine in `folder`: what
+ * `wrongWith` gives for each that is on, by its settings, after the automation's
+ * name, and why hive can't tell whether one is on. The spec has one on unless its
+ * `enabled` is false, and of one that is off, hive checks nothing else. It reads
+ * them with no Reader that keeps them, or they would go into the expanded factory.
  */
-function automationProblems(folder: string): string[] {
+function problemsOfThoseOn(folder: string, wrongWith: (settings: Record<string, unknown>) => string[]): string[] {
   const all = path.join(folder, "automations");
   let names: string[];
   try {
@@ -248,8 +256,39 @@ function automationProblems(folder: string): string[] {
     if ("why" in bytes) return [`${file}: it can't be read: ${bytes.why}`];
     const { data, problems } = parseYaml(splitTop(bytes.toString()).top, file);
     if (problems.length > 0) return problems;
-    return mapping(data)?.enabled === false ? [] : [`automations/${name}: it has triggers, which hive can't carry out yet`];
+    const settings = mapping(data) ?? {};
+    return settings.enabled === false ? [] : wrongWith(settings).map((problem) => `automations/${name}: ${problem}`);
   });
+}
+
+/**
+ * What is wrong with the automations of the factory or routine in `folder`, but
+ * for the stage that one names. Each that is on is refused, since hive starts no
+ * work by itself from one. With `ownTrigger`, only each trigger but hive's own is,
+ * and an automation with none. The words are true of a factory too, since hive
+ * show and hive expand can't tell which `folder` has.
+ */
+function automationProblems(folder: string, ownTrigger: boolean): string[] {
+  if (!ownTrigger) return problemsOfThoseOn(folder, () => ["it has triggers, which hive can't carry out yet"]);
+  const refused = (what: string) => `it has ${what}, and hive starts only a routine from an automation, with provider ${OWN_TRIGGER.provider} and event ${OWN_TRIGGER.event}`;
+  const named = (key: string, value: unknown) => (value == null ? `no ${key}` : `${key} ${shown(value)}`);
+  return problemsOfThoseOn(folder, ({ triggers }) => {
+    if (!Array.isArray(triggers) || triggers.length === 0) return [refused("no trigger")];
+    return triggers
+      .map((trigger) => mapping(trigger) ?? {})
+      .filter(({ provider, event }) => provider !== OWN_TRIGGER.provider || event !== OWN_TRIGGER.event)
+      .map(({ provider, event }) => refused(`a trigger with ${named("provider", provider)} and ${named("event", event)}`));
+  });
+}
+
+/** What is wrong with the stages that the automations of the routine in `folder` name, whose one step is `step`: each that is on has to name that one. `folder` is the routine's own, since an expanded one has no automations. */
+export function stageProblems(folder: string, step: string): string[] {
+  return problemsOfThoseOn(folder, ({ stage }) => (stage === step ? [] : [`${stage == null ? "it has no stage" : `its stage is ${shown(stage)}`}, and it must be ${step}, the routine's one step`]));
+}
+
+/** A value of an automation in a problem: a text as it is, and anything else, or a blank text, as JSON. */
+function shown(value: unknown): string {
+  return typeof value === "string" && value.trim() !== "" ? value : JSON.stringify(value);
 }
 
 /** Whether `folder` is one that hive expanded a factory into, as a card is saved with and its sub-issues start with. */
@@ -537,7 +576,7 @@ function readShared(one: Import, chain: Import[], fetch: boolean): Shared | { pr
     let from = root;
     let itsProblems: string[] = [];
     try {
-      if (!isPlain) from = expandedAfter(root, [...chain, one], fetch);
+      if (!isPlain) from = expandedAfter(root, [...chain, one], { fetch });
       readFactory(from); // Also for one that isn't plain, since one that only extends settings comes back as it is.
     } catch (error) {
       if (!(error instanceof FactoryError)) throw error;
