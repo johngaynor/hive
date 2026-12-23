@@ -1,7 +1,7 @@
 // What the parts of the panel share that start, stop or show something of
 // hive's: the notes of what was pressed, the interrupt that Stop sends, the icon
 // of the watch, the dispatcher and the notifier, which services.js has in the sidebar, and
-// the small button, and the choice in its form that the Machines tab has.
+// the small button.
 // Also the Tag, for the repo of a card, an issue or a routine and the watch of a space.
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
@@ -88,7 +88,7 @@ export function statusIcon(t, words, at) {
 
 /** With nothing to do on a click, it is dimmed. `tip` can say why. */
 export function small(t, id, label, tip, click) {
-  const button = pill(t, id, label).bg(t.raised).when(tip !== undefined, (el) => el.tooltip(tip));
+  const button = frame(t, id).child(label).bg(t.raised).when(tip !== undefined, (el) => el.tooltip(tip));
   if (click === undefined) return button.text_color(t.muted).opacity(0.6);
   return button.text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover)).on_click(click);
 }
@@ -96,13 +96,6 @@ export function small(t, id, label, tip, click) {
 /** The small button at work, which takes no click: its label says what is happening, after a square that is `faint` for half of each blink. */
 export function smallAtWork(t, id, label, faint) {
   return frame(t, id).gap(6).bg(t.raised).text_color(t.muted).child(mark(t, true).opacity(faint ? BLINKED : 1)).child(label);
-}
-
-/** One of a few choices, in the form of the small button, drawn lit when it is the chosen one. */
-export function choice(t, id, label, lit, click) {
-  const button = pill(t, id, label).cursor_pointer().on_click(click);
-  if (lit) return button.bg(t.selected).text_color(t.foreground);
-  return button.bg(t.raised).text_color(t.muted).hover((s) => s.text_color(t.foreground).bg(t.hover));
 }
 
 /** A Tag, as the design system has it: one fact, `ui-xs` in `fg-2` on `surface`, 18px high, with a `border` hairline and square corners. It is no control. `color` is for one whose fact is a warning. */
@@ -118,8 +111,5 @@ export function repoTag(t, id, repo) {
   return tag(t, id, repo).max_w(REPO_WIDTH).truncate().tooltip(repo);
 }
 
-/** What the small button and a choice share. */
-const pill = (t, id, label) => frame(t, id).child(label);
-
-/** The same with nothing in it yet. */
+/** The box of the small button, also of one at work, with nothing in it yet. */
 const frame = (t, id) => h_flex().id(id).h(18).px(8).items_center().rounded(5).border_1().border_color(t.input);

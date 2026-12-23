@@ -4,9 +4,8 @@
 // for an hour, and what all rented machines cost today and in the last 7 days.
 // Below it is a table with a row for each one that is up, with what it is doing,
 // its price, since when it is up and what it has cost since then. A narrow tab
-// leaves out the price and since when. The light, the name and what it is doing
-// are drawn as on the Machines tab's cards, by machines.js, and readings.js has
-// the words for what a machine is doing. Under the table is a chart of how many
+// leaves out the price and since when. The light is that of the Tests section, and
+// readings.js has the words for what a machine is doing. Under the table is a chart of how many
 // machines there were in the last 24 hours, the human's own and the rented ones,
 // with a line over them for how many runs there were, which rented-chart.js works
 // out. Pointing at a bar says its figures, and how many runs there were.
@@ -24,10 +23,10 @@ import { PathBuilder, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces, window } from "herdr";
 import { BLINK_MS, button, dropdown } from "./dropdown.js";
-import { about, head } from "./machines.js";
 import { otherMac, short } from "./readings.js";
 import { machinesChart } from "./rented-chart.js";
 import { closedHere } from "./tabs.js";
+import { light } from "./tests.js";
 import { asked, show, shown } from "./views.js";
 
 const READ_MS = 15_000;
@@ -328,10 +327,22 @@ function table(t, id, machines, width, now) {
       })));
 }
 
-/** The cells of a rented machine, as rented.ts has it, by the keys of their columns: its light and its name, and what it is doing, as the Machines tab has them, its price, since when it is up and its cost since then, which is the least it could be. */
+/** A machine's light and its name, which is whole in the tooltip, since it can be cut off or lack the user in front. */
+function head(t, id, { name, full, state }) {
+  return h_flex().gap(8).items_center()
+    .child(light(t, { state }))
+    .child(div().id(`${id}-name`).flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground).tooltip(full).child(name));
+}
+
+/** The line of what a machine is doing, in red for one that is unreachable. */
+function about(t, id, { state, about, tip }) {
+  return div().id(`${id}-about`).truncate().when(state === "unreachable", (el) => el.text_color(t.ansi1)).when(tip !== "", (el) => el.tooltip(tip)).child(about);
+}
+
+/** The cells of a rented machine, as rented.ts has it, by the keys of their columns: its light and its name, what it is doing, its price, since when it is up and its cost since then, which is the least it could be. */
 function cellsOf(t, id, machine, now) {
   const { price, since, cost } = machine.rented;
-  const stands = otherMac(machine, undefined, now); // The tab asks no machine for its readings.
+  const stands = otherMac(machine, now);
   // The line can be cut off here, so its tooltip starts with all of it.
   const tip = stands.tip === stands.about ? stands.about : `${stands.about}. ${stands.tip}`;
   const figure = (key, text) => div().id(`${id}-${key}`).truncate().font_family(MONO).text_color(t.foreground)

@@ -1,4 +1,4 @@
-// Prints what a Mac is and how it stands, as JSON, for the Machines tab and the
+// Prints what a Mac is and how it stands, as JSON, for the
 // tile This Mac of the layout hive-v3 to draw: its model, chip and cores, and its use of processors, GPU, memory, swap and disk,
 // the version of macOS it runs and the update that is ready for it. That is this
 // Mac, or the machine that it is given the name of, which it asks over SSH.

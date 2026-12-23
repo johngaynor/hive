@@ -528,7 +528,7 @@ const textsOf = (element: object) => drawn(element).texts.map(({ text }) => text
 /** An element's tooltip, or undefined for none, since any name that isn't there reads as a method of the kit's. */
 const tipOf = (element: any) => ("tip" in element ? element.tip : undefined);
 
-/** Each light is as the Machines tab has it: a square in the accent colour, a hollow one, and a red diamond. */
+/** Each light is as the Tests section has it: a square in the accent colour, a hollow one, and a red diamond. */
 const LIGHTS = {
   filled: (light: any) => assert.deepEqual([light.fill, light.kids.length], ["accent", 0]),
   hollow: (light: any) => assert.deepEqual(["fill" in light, light.edge, light.kids.length], [false, "dim", 0]),
