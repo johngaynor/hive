@@ -11,7 +11,9 @@
 // every 5 seconds, and the newest 24 of them, so that a chart is the last 2 minutes.
 // A reading that couldn't be taken leaves its place in the chart empty, and so does
 // a round that starts no read, since the last one still runs or the window can't be
-// seen.
+// seen. The charts start anew when hive-v3 comes on, and after more than a minute
+// with no round, as when the Mac slept. It then always reads, whether or not the
+// window can be seen.
 //
 // It follows its own design, whose text is smaller than elsewhere in the panel and
 // whose bars are grey until they are past a limit. The charts depart from it on
@@ -39,7 +41,7 @@ const PAST = 0.7;
 export class MacTile {
   /** What machine.ts last said, and null before it has. */
   data = null;
-  /** The bars of both charts, the newest last, each as the shares in percent, or null for one that couldn't be read. */
+  /** The bars of both charts, the newest last, each as the shares in percent, or null for one that couldn't be read, or wasn't. */
   bars = [];
   busy = false;
   /** The bar of the read that runs, until it is in the charts, and null otherwise. */
