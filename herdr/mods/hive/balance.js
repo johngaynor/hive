@@ -21,24 +21,31 @@
 // here, as v3-view.js keeps its own, so it lasts while Herdr runs, and 2 h shows when
 // it starts.
 //
-// At the right of the chart is the Scaler column, with the level at which hive rents
-// machines marked, and how many it rents at most or until when it holds. A click on
-// another choice sets that level from now on, or Max for 10 minutes, through level.ts,
-// as hive rent level does. The tile then reads again at once. Why it was refused shows
-// in red under the choices, until the next set or a later read of the level.
+// At the right of the chart is the Scaler column: a dropdown that says the level at
+// which hive rents machines, over how many it rents at most or until when it holds. A
+// click on it opens the menu of level-menu.js, which hands a pick over through seen.js.
+// This tile, which stays, looks for one and sets that level from now on, or Max for 10
+// minutes, through level.ts, as hive rent level does. The tile then reads again at
+// once. Why it was refused shows in red under the dropdown, until the next set or a
+// later read of the level.
 //
 // balance.ts reads that from the lines that the dispatcher keeps, a line a minute,
 // and from its file of the level, and balance-chart.js works out the charts. The tile
 // reads once a minute, only while hive-v3 is on, and after each set. Its frame is that
 // of the other tiles, from tile.js.
-import { div } from "gpui-kit";
+import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec } from "herdr";
 import { VIEWS, balanceChart } from "./balance-chart.js";
 import { timeOf } from "./chart.js";
+import { WAITING, control, face } from "./dropdown.js";
 import { isV3 } from "./layout.js";
+import { CHOICES, openLevelMenu } from "./level-menu.js";
+import { pickedLevel, tellPickedLevel } from "./seen.js";
 
 const MINUTE = 60_000;
+/** How often it looks for a level that was picked in the menu. */
+const PICK_MS = 300;
 const MONO = "JetBrains Mono";
 /** How round the corners are, as the layout cuts them. */
 const CORNER = 8;
@@ -52,15 +59,11 @@ const TEXT = 14;
 /** The colours of your own machines with a run and of the idle rented ones, which the theme has no key for. */
 const OWN_BUSY = "#5a5342";
 const RENTED_IDLE = "#ffd787";
-/** The width of the Scaler column, and the gap between the chart and it. */
-const SCALER = 82;
+/** The width of the Scaler column, in which "Aggressive" fits beside the chevron, and the gap between the chart and it. */
+const SCALER = 110;
 const SCALER_GAP = 12;
 /** The room over the words where there is no chart, so that they are level with those of the switch. */
 const WORDS_TOP = 4;
-/** The levels that the Scaler column has a choice for, each with its word, and Max with the time that a click sets it for, since it needs one. level.ts has to take that time. */
-const CHOICES = [["off", "Off"], ["low", "Low"], ["moderate", "Moderate"], ["aggressive", "Aggressive"], ["max", "Max", "10m"]];
-/** How faint the choices are while a level is set, as the design's opacity-waiting has it. */
-const WAITING = 0.45;
 /** How setting a level stands at first: level.ts doesn't run, and there is no reason why it failed. */
 const AT_REST = { busy: false, why: null };
 
@@ -108,8 +111,21 @@ export class BalanceTile {
 
   constructor(cx) {
     if (checking()) return;
+    if (pickedLevel() !== null) tellPickedLevel(null); // Herdr keeps it over a restart, when it would set a level that was picked long ago.
     cx.timer.every(MINUTE, (cx) => this.look(cx, true));
+    cx.timer.every(PICK_MS, (cx) => this.takePick(cx));
     this.look(cx, false);
+  }
+
+  /** Sets the level that was picked in the menu since it last looked, if one was. */
+  takePick(cx) {
+    const picked = pickedLevel();
+    if (picked === null) return;
+    tellPickedLevel(null);
+    const choice = CHOICES.find(([level]) => level === picked);
+    if (choice === undefined) return;
+    const [level, , ...time] = choice;
+    this.apply(cx, level, ...time);
   }
 
   /** Reads while hive-v3 is on: on the timer, or else at once when it has just come on. */
@@ -136,7 +152,7 @@ export class BalanceTile {
     });
   }
 
-  /** Sets that level, for that time or with none from now on, once at a time, and then reads again at once. It looks here too whether it may, since a click can come before the choices are drawn anew. */
+  /** Sets that level, for that time or with none from now on, once at a time, and then reads again at once. It looks here too whether it may, since a pick can come from a menu that was opened before the level changed or a set began. */
   apply(cx, level, ...time) {
     if (this.set.busy || level === this.data?.level?.level) return;
     this.set = { busy: true, why: null };
@@ -151,9 +167,14 @@ export class BalanceTile {
     });
   }
 
+  /** Opens the menu of the levels, but not while one is being set. It looks here too, since a click can come before the dropdown is drawn as dimmed. */
+  openMenu() {
+    if (!this.set.busy) openLevelMenu(this.data?.level?.level ?? null);
+  }
+
   draw(t, _narrow, _width, _height, cx) {
     this.look(cx, false);
-    return tile(t, "balance", chosen, this.data, this.set, (cx, level, ...time) => this.apply(cx, level, ...time));
+    return tile(t, "balance", chosen, this.data, this.set, () => this.openMenu());
   }
 }
 
@@ -191,8 +212,8 @@ export function shortSamples(t) {
   return ["30m", "1h"].map((view) => sample(t, view, view, sampleOf(view, () => true, { level: "moderate", most: 8, ends: null })));
 }
 
-/** `view` is the one that shows, and `data` what `take` gives, or undefined before the first read. `set` is how setting a level stands, and `pick` what a click on a choice of the Scaler column does with its level, and its time if it has one. */
-function tile(t, id, view, data, set, pick) {
+/** `view` is the one that shows, and `data` what `take` gives, or undefined before the first read. `set` is how setting a level stands, and `open` what a click on the dropdown of the Scaler column does. */
+function tile(t, id, view, data, set, open) {
   const { span } = VIEWS[view];
   const chart = data?.[view];
   const top = (left) => h_flex().id(`${id}-head`).flex_none().w_full().gap(SCALER_GAP).items_start().child(left.flex_1().min_w(0)).child(viewSwitch(t, `${id}-view`, view));
@@ -202,7 +223,7 @@ function tile(t, id, view, data, set, pick) {
   if (data?.problem !== undefined) return box.child(words(`Couldn't read the last ${span}: ${data.problem}`, t.ansi1));
   if (!chart) return box.child(words(`No dispatcher ran in the last ${span}.`, t.muted));
   return box.child(top(figures(t, view, chart)))
-    .child(h_flex().id(`${id}-body`).flex_none().w_full().gap(SCALER_GAP).items_start().child(plot(t, id, chart)).child(scaler(t, `${id}-scaler`, data.level, set, pick)));
+    .child(h_flex().id(`${id}-body`).flex_none().w_full().gap(SCALER_GAP).items_start().child(plot(t, id, chart)).child(scaler(t, `${id}-scaler`, data.level, set, open)));
 }
 
 /** The switch between the views, with the one that shows marked. Only the others take a click. */
@@ -250,22 +271,23 @@ function plot(t, id, { bars, marks, times }) {
       }))));
 }
 
-/** The Scaler column: the choices, with the one for the level that holds marked, over what that level does, or why the last set failed. `holds` is that level as balance.ts has it, or null when it can't be read. A click on a choice that isn't marked runs `pick` with its level, and its time if it has one. While level.ts runs, all are dimmed and take none. */
-function scaler(t, id, holds, { busy, why }, pick) {
-  const choice = ([level, word, ...time]) => h_flex().id(`${id}-${level}`).h(21).px(8).items_center().rounded(4).text_size(11)
-    .when(level === holds?.level, (el) => el.bg(t.foreground).text_color(t.background).font_semibold())
-    .when(level !== holds?.level, (el) => el.text_color(t.muted))
-    .when(level !== holds?.level && !busy, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_event, cx) => pick(cx, level, ...time)))
+/** The Scaler column: the dropdown with the level that holds, or a dash, over what that level does, or why the last set failed. `holds` is that level as balance.ts has it, or null when it can't be read. A click on the dropdown runs `open`. While level.ts runs, it is dimmed and takes none. */
+function scaler(t, id, holds, { busy, why }, open) {
+  const word = CHOICES.find(([level]) => level === holds?.level)?.[1] ?? "–";
+  const dropdown = control(t, `${id}-level`).w_full().text_size(11)
     .when(busy, (el) => el.opacity(WAITING))
-    .child(word);
+    .when(!busy, (el) => el.cursor_pointer().on_click(() => open()))
+    .child(face(`${id}-level`).w_full().when(!busy, (el) => el.hover((s) => s.bg(t.hover)))
+      .child(div().flex_1().min_w(0).font_medium().child(word))
+      .child(svg("mods/hive/chevron.svg").flex_none().size(10).text_color(t.muted)));
   const caption = div().id(`${id}-caption`).text_size(10);
   return v_flex().id(id).flex_none().w(SCALER).gap(4)
     .child(div().text_size(11).text_color(t.muted).child("Scaler"))
-    .child(v_flex().w_full().p(2).gap(1).rounded(6).border_1().border_color(t.input).children(CHOICES.map(choice)))
+    .child(dropdown)
     .child(why === null ? caption.text_color(t.dim).child(captionOf(holds)) : caption.w_full().truncate().text_color(t.ansi1).tooltip(why).child(why));
 }
 
-/** What is under the choices, but for why a set failed. */
+/** What is under the dropdown, but for why a set failed. */
 function captionOf(holds) {
   if (holds === null) return "No level set";
   return holds.ends === null ? `up to ${holds.most} rented` : `until ${timeOf(holds.ends)}`;
