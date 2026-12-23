@@ -39,8 +39,8 @@ const OVER = 5;
 /** The dark that the floor is on. */
 export const DARK = "#0f0e0d";
 
-/** The room that a comb, the hive and a bubble take round the point that they stand on or, for a bubble, point at. */
-export const COMB_BOX = { left: -33, top: -36, width: 66, height: 54 };
+/** The room that a cell, the hive and a bubble take round the point that they stand on or, for a bubble, point at. */
+export const CELL_BOX = { left: -11, top: -28, width: 22, height: 35 };
 export const HIVE_BOX = { left: -60, top: -77, width: 108, height: 110 };
 export const BUBBLE_BOX = { left: -5, top: -11, width: 11, height: 11 };
 
@@ -54,19 +54,22 @@ function mix(under, over, share) {
 /** The shape with these corners, filled as the design's `poly` does: each row whose middle is in it. */
 function poly(corners, color) {
   const ys = corners.map(([, y]) => y);
+  const last = Math.round(Math.max(...ys));
   const spans = [];
   let top = null;
-  for (let y = Math.round(Math.min(...ys)); y < Math.round(Math.max(...ys)); y++) {
+  // Plain loops, since Herdr runs this far slower than node does, and stops a drawing after about 50 ms.
+  for (let y = Math.round(Math.min(...ys)); y < last; y++) {
     const middle = y + 0.5;
-    let [from, to] = [Infinity, -Infinity];
-    corners.forEach(([x, y], i) => {
-      const [nextX, nextY] = corners[(i + 1) % corners.length];
-      if ((y <= middle && nextY > middle) || (nextY <= middle && y > middle)) {
-        const cross = x + ((middle - y) / (nextY - y)) * (nextX - x);
-        from = Math.min(from, cross);
-        to = Math.max(to, cross);
-      }
-    });
+    let from = Infinity;
+    let to = -Infinity;
+    for (let i = 0; i < corners.length; i++) {
+      const a = corners[i];
+      const b = corners[(i + 1) % corners.length];
+      if (a[1] <= middle === b[1] <= middle) continue; // The edge doesn't cross the row.
+      const cross = a[0] + ((middle - a[1]) / (b[1] - a[1])) * (b[0] - a[0]);
+      if (cross < from) from = cross;
+      if (cross > to) to = cross;
+    }
     if (to <= from) continue;
     top ??= y;
     spans.push([Math.round(from), Math.max(Math.round(from) + 1, Math.round(to))]);
@@ -120,6 +123,7 @@ const MARKS = {
   stuck: (x, y) => [hex(x, y, 0.42, "#ff8a7a")],
   merge: (x, y) => [rect(x - 4, y - 2, 4, 1, "#ffffff")],
   nopr: (x, y) => [hex(x, y, 0.45, "#1d150c")],
+  empty: () => [],
 };
 
 /** Where the cell of the floor in the column `q` and the row `r` is in the picture of `layout`. */
@@ -132,27 +136,29 @@ export function hiveAt({ width, cy }) {
   return { x: Math.round(width / 2), y: cy + 2, depth: cy + 4 };
 }
 
-/** Where the bubble over the cell in the place `i` points at, for a comb that stands on `x` and `y`. */
-export function bubbleAt(x, y, i) {
-  return [Math.round(x + AROUND[i][0] * ACROSS), Math.round(y + AROUND[i][1] * DOWN - HIGH.card - OVER)];
+/** What a comb that stands on `x` and `y` is made of, from back to front: for each place of AROUND, the cell there, by its state in `cells`, `empty` or `core`, and the pixel that it stands on. The design has cells between two rows of pixels too. Here each is on a whole one, so that all cells in one state are the same shapes. */
+export function cellsOf(cells, x, y) {
+  return AROUND.map(([across, down], i) => ({ kind: i === CORE ? "core" : cells[i] ?? "empty", x: x + across * ACROSS, y: Math.floor(y + down * DOWN) }));
 }
 
-/** A comb with `cells`, the state of each place of AROUND or null, whose middle stands on 0 across and `y` down. Where its rows of pixels are goes by the part of `y` after the point. */
-export function combShapes(cells, y) {
-  return AROUND.flatMap(([across, down], i) => {
-    const [cx, cy] = [across * ACROSS, y + down * DOWN];
-    if (i === CORE) {
-      const top = cy - HIGH.core;
-      return [...walls(cx, cy, HIGH.core, "#5c5b60", "#3b3a3f"), hex(cx, top, 1, "#b5b4b9"), hex(cx, top, 0.8, "#828185"), hex(cx, top, 0.3, "#66656a"), rect(cx - 5, top + 2, 2, 1, "#3ae02c")];
-    }
-    const state = cells[i];
-    const { top, edge, left, right } = STATES[state ?? "empty"];
-    const h = state === null ? HIGH.empty : HIGH.card;
-    return [
-      ...walls(cx, cy, h, left, right), ...grooves(cx, cy, h, left, right),
-      hex(cx, cy - h, 1, edge), hex(cx, cy - h, state === null ? 0.78 : 0.8, top), ...(state === null ? [] : MARKS[state](cx, cy - h)),
-    ];
-  });
+/** Where the bubble over a cell with a card, which stands on `x` and `y`, points at. */
+export function bubbleAt(x, y) {
+  return [x, y - HIGH.card - OVER];
+}
+
+/** A cell of this kind, as cellsOf has it, which stands on the pixel 0, 0. It is in the middle of that pixel's row, where its corners are the sharpest. */
+export function cellShapes(kind) {
+  const y = 0.5;
+  if (kind === "core") {
+    const top = y - HIGH.core;
+    return [...walls(0, y, HIGH.core, "#5c5b60", "#3b3a3f"), hex(0, top, 1, "#b5b4b9"), hex(0, top, 0.8, "#828185"), hex(0, top, 0.3, "#66656a"), rect(-5, top + 2, 2, 1, "#3ae02c")];
+  }
+  const { top, edge, left, right } = STATES[kind];
+  const h = kind === "empty" ? HIGH.empty : HIGH.card;
+  return [
+    ...walls(0, y, h, left, right), ...grooves(0, y, h, left, right),
+    hex(0, y - h, 1, edge), hex(0, y - h, kind === "empty" ? 0.78 : 0.8, top), ...MARKS[kind](0, y - h),
+  ];
 }
 
 /** Whether a cell in this state has a bubble. */
@@ -229,9 +235,11 @@ export function backgroundShapes(layout) {
 
 /** Whether two shapes have a pixel in common. */
 function overlap(a, b) {
-  for (let y = Math.max(a.top, b.top); y < Math.min(a.top + a.spans.length, b.top + b.spans.length); y++) {
-    const [[from, to], [start, end]] = [a.spans[y - a.top], b.spans[y - b.top]];
-    if (from < end && start < to) return true;
+  const last = Math.min(a.top + a.spans.length, b.top + b.spans.length);
+  for (let y = Math.max(a.top, b.top); y < last; y++) {
+    const one = a.spans[y - a.top];
+    const other = b.spans[y - b.top];
+    if (one[0] < other[1] && other[0] < one[1]) return true;
   }
   return false;
 }

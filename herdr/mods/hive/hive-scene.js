@@ -5,13 +5,16 @@
 //
 // Herdr has no canvas for a script. So what never moves, the floor and the cloud banks,
 // is a picture that herdr/bees.ts makes, and the rest is painted over it as paths.
-// Their points are in percent of a box, so that one path fits any size, and paths are
-// kept once they are built: combs with the same cells share theirs.
+// Their points are in percent of a box, so that one path fits any size.
+//
+// Building a path is slow in Herdr, which stops a drawing after about 50 ms. So paths
+// are kept once they are built, and there are few: those of the hive, and of a cell
+// and a bubble in each state, which all the cells in that state share.
 import { PathBuilder, div, image } from "gpui-kit";
 import { LAYOUTS, combsOf } from "./combs.js";
-import { BUBBLE_BOX, COMB_BOX, DARK, HIVE_BOX, bubbleAt, bubbleShapes, combShapes, floorAt, hasBubble, hiveAt, hiveShapes, layersOf, outlineOf } from "./hive-art.js";
+import { BUBBLE_BOX, CELL_BOX, DARK, HIVE_BOX, bubbleAt, bubbleShapes, cellShapes, cellsOf, floorAt, hasBubble, hiveAt, hiveShapes, layersOf, outlineOf } from "./hive-art.js";
 
-/** The paths that were built, each with its colour, by what they are of. A comb's go by its cells and by where it is between two rows of pixels. */
+/** The paths that were built, each with its colour, by what they are of. */
 const built = new Map();
 
 /** The paths of `shapes()`, one for each layer, in the room `box`. */
@@ -36,12 +39,12 @@ export function strip(combs, size) {
   const bubbles = [];
   for (const { at, cells } of combs) {
     const [x, y] = floorAt(layout, at);
-    const row = Math.floor(y);
-    const part = Math.round(10 * (y - row)) / 10; // The rows are a multiple of 0.1 apart.
-    standing.push({ depth: y, el: () => paint(boxAt(x, row, COMB_BOX).id(`scene-comb-${at}`), pathsOf(`comb ${part} ${cells}`, COMB_BOX, () => combShapes(cells, part))) });
-    cells.forEach((state, i) => {
-      if (state !== null && hasBubble(state)) bubbles.push(paint(boxAt(...bubbleAt(x, y, i), BUBBLE_BOX), pathsOf(`bubble ${state}`, BUBBLE_BOX, () => bubbleShapes(state))));
-    });
+    const all = cellsOf(cells, x, y);
+    // As big as the scene, so that its cells have their places in that.
+    standing.push({ depth: y, el: () => div().id(`scene-comb-${at}`).absolute().left(0).top(0).size_full().children(all.map((cell) => paint(boxAt(cell.x, cell.y, CELL_BOX), pathsOf(cell.kind, CELL_BOX, () => cellShapes(cell.kind))))) });
+    for (const { kind, x, y } of all) {
+      if (hasBubble(kind)) bubbles.push(paint(boxAt(...bubbleAt(x, y), BUBBLE_BOX), pathsOf(`bubble ${kind}`, BUBBLE_BOX, () => bubbleShapes(kind))));
+    }
   }
   standing.sort((a, b) => a.depth - b.depth); // What stands further back is painted first.
   // The picture has a clear pixel round it, which is cut off, since Herdr blends the edge of an image with whatever it keeps beside that.

@@ -19,7 +19,7 @@ const WIDE = 760;
 const WALLS: Record<string, string> = { "#cd801d": "work", "#4a86b5": "ask", "#96241f": "stuck", "#e0b04a": "merge", "#7a541c": "nopr" };
 /** The states of the cells of each comb of the scene, by the comb's place on the floor, each state once. */
 const combsIn = (ids: Map<string, any>) => Object.fromEntries([...ids].filter(([id]) => typeof id === "string" && id.startsWith("scene-comb-"))
-  .map(([id, comb]) => [id.slice("scene-comb-".length), comb.kids.flatMap(({ kids: [{ painted }] }: any) => WALLS[painted] ?? []).filter((state: string, i: number, all: string[]) => all.indexOf(state) === i).sort()]));
+  .map(([id, comb]) => [id.slice("scene-comb-".length), comb.kids.flatMap((cell: any) => cell.kids.flatMap(({ kids: [{ painted }] }: any) => WALLS[painted] ?? [])).filter((state: string, i: number, all: string[]) => all.indexOf(state) === i).sort()]));
 
 /** The tile, this wide, with this read of the cards and what was answered, by its key. */
 async function tile(seen: object | undefined, answers: object = {}, width: number = WIDE) {

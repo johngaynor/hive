@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SLOT, combsOf, stripOf } from "../../herdr/mods/hive/combs.js";
-import { bubbleShapes, combShapes, hiveShapes, layersOf, outlineOf } from "../../herdr/mods/hive/hive-art.js";
+import { bubbleShapes, cellShapes, hiveShapes, layersOf, outlineOf } from "../../herdr/mods/hive/hive-art.js";
 
 /** A card in the folder of its name. */
 const card = (name: string, status = "Working", more: object = {}) => ({ folder: `/code/${name}`, status, asks: null, resume: null, ...more });
@@ -90,8 +90,7 @@ const sorted = (pixels: Map<string, string>) => [...pixels].sort(([a], [b]) => (
 
 /** Each row is a part of the scene, and its shapes. */
 const ARTS: [what: string, shapes: Shape[]][] = [
-  ["a comb with a cell of each state", combShapes(["work", "ask", "stuck", null, "merge", "nopr", null], 0.6) as Shape[]],
-  ["a comb with one working cell", combShapes([null, null, null, null, null, "work", null], 0.2) as Shape[]],
+  ...["work", "stuck", "ask", "merge", "nopr"].map((state): [string, Shape[]] => [`a cell that is ${state}`, cellShapes(state) as Shape[]]),
   ["the hive", hiveShapes() as Shape[]],
   ["the bubble of a card that asks", bubbleShapes("ask") as Shape[]],
 ];
