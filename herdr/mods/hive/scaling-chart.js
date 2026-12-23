@@ -5,8 +5,9 @@
 // time. Beside it is the grid of when runs wait, a cell for each hour of the day on
 // each of 7 days, or of each day of the week. And what the rented machines did then: how
 // much of their time had a run, what the rest of it cost, and what they cost on each
-// day. It imports nothing of Herdr's, so that the tests can run it. scaling.ts reads the
-// lines that the dispatcher keeps, and scaling-tile.js draws.
+// day. Also how long runs usually waited, how many machines were rented and how many
+// rents were refused. It imports nothing of Herdr's, so that the tests can run it.
+// scaling.ts reads the lines that hive keeps, and scaling-tile.js draws.
 import { timeOf } from "./chart.js";
 
 /** What stands for a figure with nothing to count from. */
@@ -92,6 +93,69 @@ export function scalingChart(lines, now, range) {
     down: [0, down / 2, down],
     ticks,
   };
+}
+
+/**
+ * How long the runs of the `range` up to `now` usually waited for their machine, as the
+ * median, such as 48s, or null when none of them says how long it waited. `uses` is the
+ * runs as src/runner/compute.ts reads them.
+ *
+ * @param {{ time: string, waited?: number | undefined }[]} uses
+ * @param {number} now
+ * @param {Range} range
+ * @returns {string | null}
+ */
+export function medianWait(uses, now, range) {
+  const waits = uses.flatMap(({ time, waited }) => (waited !== undefined && isIn(range, now, time) ? [waited] : [])).sort((a, b) => a - b);
+  if (waits.length === 0) return null;
+  // Of an even number, there are two in the middle.
+  const middle = waits.slice(Math.ceil(waits.length / 2) - 1, Math.floor(waits.length / 2) + 1);
+  return lengthOf(Math.round(middle.reduce((sum, waited) => sum + waited, 0) / middle.length));
+}
+
+/**
+ * How many machines were rented in the `range` up to `now`, and how many rents were
+ * refused, or null when nothing at all was kept. `lines` is what the scaler did, as
+ * src/runner/scaler-log.ts reads it, which checks no `machines`.
+ *
+ * @param {{ time: string, did: string, machines?: unknown }[]} lines
+ * @param {number} now
+ * @param {Range} range
+ * @returns {{ rents: number, refused: number } | null}
+ */
+export function rentsOf(lines, now, range) {
+  if (lines.length === 0) return null;
+  const figures = { rents: 0, refused: 0 };
+  for (const { time, did, machines } of lines) {
+    if (!isIn(range, now, time)) continue;
+    if (did === "rented" && Array.isArray(machines)) figures.rents += machines.length;
+    if (did === "refused") figures.refused++;
+  }
+  return figures;
+}
+
+/**
+ * Whether that time is in the range up to `now`, by its exact length, where the first bar of the chart starts by the clock.
+ *
+ * @param {Range} range
+ * @param {number} now
+ * @param {string} time
+ */
+function isIn(range, now, time) {
+  const at = Date.parse(time);
+  return at > now - RANGES[range].length && at <= now;
+}
+
+/**
+ * 48s, 2m 05s or 1h 05m.
+ *
+ * @param {number} seconds
+ */
+function lengthOf(seconds) {
+  const two = (/** @type {number} */ figure) => String(figure).padStart(2, "0");
+  const minutes = Math.floor(seconds / 60);
+  if (minutes === 0) return `${seconds}s`;
+  return minutes < 60 ? `${minutes}m ${two(seconds % 60)}s` : `${Math.floor(minutes / 60)}h ${two(minutes % 60)}m`;
 }
 
 /**
