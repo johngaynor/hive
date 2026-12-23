@@ -95,7 +95,7 @@ export function nested(folder: string, blueprint = NESTED): string {
   rmSync(folder, { recursive: true, force: true });
   for (const worker of ["lead", "shipper", "checker", "tester", "auditor"]) {
     mkdirSync(path.join(folder, "workers", worker), { recursive: true });
-    writeFileSync(path.join(folder, "workers", worker, "worker.md"), `${worker === "lead" ? "---\nworkerRole: foreman\n---\n" : ""}You are the ${worker}.\n`);
+    writeFileSync(path.join(folder, "workers", worker, "worker.md"), `---\n${worker === "lead" ? "workerRole: foreman\n" : ""}---\nYou are the ${worker}.\n`);
   }
   writeFileSync(path.join(folder, "factory.yaml"), `schemaVersion: "0.2.0"\nname: Nested\nrepositories: []\nworkerDefaults: { model: opus }\n${blueprint}`);
   return folder;

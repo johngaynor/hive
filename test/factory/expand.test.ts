@@ -419,6 +419,7 @@ const LET_THROUGH: [what: string, records: string, change: (factory: string) => 
   ["has x-may in workerDefaults", "14",harnessEnd('model: "" }\n  x-may: read'), "factory.yaml workerDefaults: it has x-may, which does nothing there. hive reads it only on a step, and not in a routine"],
   ["names a router as the model in workerDefaults", "17", harnessEnd("model: router:base/cheap }"), "factory.yaml workerDefaults: its model is a router, which hive can't read yet"],
   ["has a worker that isn't selected and requires a repo that the import doesn't have", "23",(factory) => writeWorker(factory, "other", "requiredRepos: [{ owner: acme, name: web }]", "Theirs."), "workers/other: its requiredRepos has acme/web, which the factory's repositories doesn't have"],
+  ["has a worker that isn't selected and whose worker.md has no ---", "25", (factory) => { writeWorker(factory, "other", "", ""); writeFileSync(path.join(factory, "workers/other/worker.md"), "Theirs.\n"); }, "workers/other/worker.md: it must start with a line of --- and have a second one that ends its settings"],
 ];
 
 for (const [what, records, change, problem] of LET_THROUGH) {
@@ -488,7 +489,7 @@ test("an import file that is deleted just before hive reads it is a problem of t
 const SAVED: [file: string, text: (sha: string) => string, has: (folder: string) => unknown, gives: unknown][] = [
   ["factory.yaml", () => extending().replace("Strict", "Stricter"), (folder) => readFactory(folder).name, "Stricter"],
   ["imports/base.yaml", (sha) => importing(sha), (folder) => readFactory(folder).steps.plan!.prompt, "Plan it."],
-  ["workers/auditor/worker.md", () => "Audit it twice.", (folder) => readFactory(folder).agents.auditor!.prompt, "Audit it twice."],
+  ["workers/auditor/worker.md", () => "---\n---\nAudit it twice.", (folder) => readFactory(folder).agents.auditor!.prompt, "Audit it twice."],
 ];
 for (const [file, text, has, gives] of SAVED) {
   test(`a factory whose ${file} is saved while hive expands it is expanded with that the next time`, (t) => {
