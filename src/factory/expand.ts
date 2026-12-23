@@ -7,7 +7,9 @@
 // commit by its SHA, the same files always give the same folder, so what was
 // expanded once needs neither the repo nor the fetched copy again. An import can
 // be of a factory that imports and extends itself. That one is expanded first, in
-// the same way, into a folder and with a record of its own.
+// the same way, into a folder and with a record of its own. All of this goes for
+// a routine too, which is written as a factory is. What only a routine may not
+// have, readRoutine refuses in what it expands to.
 
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -69,7 +71,7 @@ interface Prompted {
 type Extended = { from: Import; name: string } | { problem: string } | null;
 
 /**
- * The folder to read the factory in `folder` from: `folder` itself for one that
+ * The folder to read the factory or routine in `folder` from: `folder` itself for one that
  * imports and extends nothing, or else the one that it was expanded into, once
  * readFactory has read that with no problem. It fetches each import that isn't
  * fetched yet, or with `fetch` false, has that as a problem, and expands each that
