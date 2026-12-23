@@ -1,15 +1,20 @@
 // Prints the level at which the dispatcher rents machines by itself, with until
-// when it holds, and whether this computer's dispatcher runs, with what the rented
-// machines cost together for an hour, and what each level does, as JSON.
-// autoscaler-tile.js draws it. It goes by the level's file, the dispatcher and
-// LEVELS alone, and never asks AWS.
+// when it holds, whether this computer's dispatcher runs, with what the rented
+// machines cost together for an hour, what each level does, and what the scaler
+// did, with why, as JSON. autoscaler-tile.js draws it. It goes by the level's file,
+// the dispatcher, scaler.jsonl and LEVELS alone, and never asks AWS.
 
-import { HiveError } from "../../../src/error.ts";
+import { HiveError, saidBy } from "../../../src/error.ts";
 import { plain } from "../../../src/plain.ts";
 import { LEVELS, holdsAt, readLevels } from "../../../src/runner/level.ts";
 import type { Level } from "../../../src/runner/level.ts";
 import { momentOf } from "../../../src/runner/prices.ts";
+import { readScaled } from "../../../src/runner/scaler-log.ts";
+import type { GaveBack, LevelChange, Refused, Rented, ScalerLine } from "../../../src/runner/scaler-log.ts";
 import { standsHere } from "../../../src/runner/stands.ts";
+
+/** How many lines of what the scaler did are given at most. */
+const MOST = 200;
 
 /** The level that holds, with the moment at which it ends, such as 22 Dec 16:02, or null for no end. */
 interface Holds {
@@ -28,11 +33,22 @@ interface LevelRow {
   idle: string;
 }
 
-/** What the Autoscaler tile draws: what each level does, the level that holds, or why it can't be read, and the dispatcher, or why it can't answer. */
+type Known = Rented | GaveBack | Refused | LevelChange;
+
+/** One thing that the scaler did. `what` is the machines, such as rent-15, rent-16, or none for a refusal that names none, or the change of the level, such as low → moderate. */
+interface Did {
+  time: string;
+  did: Known["did"];
+  what: string;
+  why: string;
+}
+
+/** What the Autoscaler tile draws: what each level does, the level that holds, or why it can't be read, the dispatcher, or why it can't answer, and the newest lines of what the scaler did, the newest first, with why when they can't be read. */
 export interface Autoscaler {
   levels: LevelRow[];
   level: Holds | { level: null; problem: string };
   dispatcher: Dispatcher | { state: "unknown"; problem: string };
+  did: { lines: Did[]; problem?: string };
 }
 
 /** What each level does, in words, with off first and the others in the order that they are given in. */
@@ -65,6 +81,18 @@ async function dispatcherHere(): Promise<Dispatcher> {
   return { state: "running", hour: stands.rentedCost === undefined ? null : stands.machines.reduce((sum, { rented }) => sum + (rented?.price ?? 0), 0) };
 }
 
+const isKnown = (line: ScalerLine): line is Known => ["rented", "gave-back", "refused", "level"].includes(line.did);
+
+/** What the scaler did. The file isn't always in the order of its times, and of two lines with the same time, the later one in the file is the newer. */
+function didHere(): Autoscaler["did"] {
+  try {
+    const newest = readScaled().filter(isKnown).reverse().sort((a, b) => Date.parse(b.time) - Date.parse(a.time)).slice(0, MOST);
+    return { lines: newest.map((line) => ({ time: line.time, did: line.did, what: line.did === "level" ? `${line.from} → ${line.to}` : line.machines.join(", "), why: line.why })) };
+  } catch (error) {
+    return { lines: [], problem: saidBy(error) }; // Any error, as one from reading the file, which isn't a HiveError.
+  }
+}
+
 /** What `asked` gives, or what `orElse` makes of why hive can't say it. */
 async function unless<Said, Else>(asked: Promise<Said>, orElse: (problem: string) => Else): Promise<Said | Else> {
   try {
@@ -75,13 +103,13 @@ async function unless<Said, Else>(asked: Promise<Said>, orElse: (problem: string
   }
 }
 
-/** The level and the dispatcher, each read by itself, so that one that can't be read doesn't hide the other. */
+/** The level, the dispatcher and what the scaler did, each read by itself, so that one that can't be read doesn't hide the others. */
 async function autoscaler(): Promise<Autoscaler> {
   const [level, dispatcher] = await Promise.all([
     unless(levelHere(), (problem) => ({ level: null, problem })),
     unless(dispatcherHere(), (problem) => ({ state: "unknown" as const, problem })),
   ]);
-  return { levels: levelRows(LEVELS), level, dispatcher };
+  return { levels: levelRows(LEVELS), level, dispatcher, did: didHere() };
 }
 
 // Each text shows control characters as signs, as all that hive prints in a terminal does.

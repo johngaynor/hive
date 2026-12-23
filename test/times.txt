@@ -56,6 +56,8 @@
 2.5 test/herdr/closing.test.ts
 0.2 test/herdr/ended.test.ts
 0.1 test/herdr/find.test.ts
+0.2 test/herdr/fleet-tile.test.ts
+0.1 test/herdr/fleet.test.ts
 0.3 test/herdr/flow.test.ts
 0.2 test/herdr/graph.test.ts
 0.2 test/herdr/groups.test.ts
@@ -81,6 +83,8 @@
 0.2 test/herdr/routines.test.ts
 0.2 test/herdr/runs-tile.test.ts
 0.2 test/herdr/samples-size.test.ts
+0.3 test/herdr/scaling-chart.test.ts
+0.5 test/herdr/scaling-tile.test.ts
 0.2 test/herdr/services-tile.test.ts
 12.9 test/herdr/settings.test.ts
 2.9 test/herdr/space-set.test.ts
@@ -126,6 +130,7 @@
 25.3 test/runner/dispatcher-bad-line.test.ts
 63.0 test/runner/dispatcher-ends.test.ts
 72.5 test/runner/dispatcher-goes-back.test.ts
+75.6 test/runner/dispatcher-pinned.test.ts
 25.7 test/runner/dispatcher-purge.test.ts
 33.9 test/runner/dispatcher-queues.test.ts
 35.8 test/runner/dispatcher-refuses-partly.test.ts
@@ -159,6 +164,7 @@
 43.8 test/runner/rent-level-spare.test.ts
 33.8 test/runner/rent-level.test.ts
 3.6 test/runner/rent-list.test.ts
+4.8 test/runner/rent-profile.test.ts
 16.9 test/runner/rent-up.test.ts
 1.4 test/runner/rent-usage.test.ts
 63.3 test/runner/rented.test.ts

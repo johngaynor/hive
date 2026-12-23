@@ -2,12 +2,13 @@
 // Its head row has the level at which the dispatcher rents machines by itself, with
 // until when it holds, whether a dispatcher runs, and what the rented machines cost
 // together for an hour. Under it, the section Level has a row for each level with
-// what it does, and that of the level that holds is marked.
+// what it does, and that of the level that holds is marked. At the bottom is a list
+// of what the scaler did, and why.
 //
-// autoscaler.ts reads that from the level's file and from the dispatcher, and never
-// asks AWS. It also puts what each level does in words. The tile reads as Compute
-// comes on and then every 15 seconds, only while Compute shows and the window can be
-// seen.
+// autoscaler.ts reads that from the level's file, the dispatcher and scaler.jsonl,
+// and never asks AWS. It also puts what each level does in words. The tile reads as
+// Compute comes on and then every 15 seconds, only while Compute shows and the
+// window can be seen.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, window } from "herdr";
@@ -18,6 +19,10 @@ import { frame } from "./tile.js";
 import { v3View } from "./v3-view.js";
 
 const READ_MS = 15_000;
+/** How high a line of the list is. */
+const ROW = 23;
+/** The least height of the list with its title, which leaves room for four lines. */
+const LEAST = 20 + 4 * ROW;
 
 /** What autoscaler.ts says, or `{ problem }` when it couldn't be run. Old figures would pass for those now. */
 async function take() {
@@ -73,7 +78,7 @@ function tile(t, data) {
   const why = (problem) => div().flex_none().w_full().text_color(t.ansi1).child(problem);
   if (data === null) return box.child(title).child("Looking…");
   if (data.problem !== undefined) return box.child(title).child(why(data.problem));
-  const { levels, level, dispatcher } = data;
+  const { levels, level, dispatcher, did } = data;
   return box
     .child(h_flex().id("autoscaler-head").flex_none().w_full().gap(12).items_center()
       .child(title)
@@ -83,10 +88,34 @@ function tile(t, data) {
       .child(h_flex().flex_none().gap(5).items_baseline()
         .child(figure(16, t.foreground, typeof dispatcher.hour === "number" ? `$${dispatcher.hour.toFixed(2)}` : "–"))
         .child(words(t, "an hour now"))))
-    .when(level.level === null, (el) => el.child(why(level.problem)))
-    .child(heading(t, "Level"))
-    .child(columns("Level", "Rents a machine for", "Most", "Idle for").h(16).text_size(10).text_color(t.dim))
-    .child(v_flex().flex_none().w_full().gap(1).children(levels.map((row) => levelRow(t, row, row.level === level.level))));
+    // In a low window this scrolls, since the list keeps its least height.
+    .child(v_flex().id("autoscaler-body").flex_1().min_h(0).w_full().gap(8).overflow_y_scrollbar()
+      .when(level.level === null, (el) => el.child(why(level.problem)))
+      .child(heading(t, "Level"))
+      .child(columns("Level", "Rents a machine for", "Most", "Idle for").h(16).text_size(10).text_color(t.dim))
+      .child(v_flex().flex_none().w_full().gap(1).children(levels.map((row) => levelRow(t, row, row.level === level.level))))
+      .child(v_flex().id("autoscaler-did").flex_1().min_h(LEAST).w_full().gap(4)
+        .child(h_flex().flex_none().w_full().gap(8).items_center()
+          .child(div().flex_none().text_size(10).text_color(t.dim).child("What it did, and why"))
+          .child(div().flex_1().h(1).bg(t.border)))
+        .child(did.problem !== undefined ? why(did.problem)
+          : did.lines.length === 0 ? div().flex_none().text_color(t.dim).child("Nothing yet.")
+          : v_flex().id("autoscaler-did-rows").flex_1().min_h(0).w_full().pr(8).overflow_y_scrollbar().children(did.lines.map((line, i) => row(t, line, i))))));
+}
+
+/** What the scaler did, by its name in scaler.jsonl: the word for it, and its colour of the theme. */
+const DID = { rented: ["Rented", "accent"], "gave-back": ["Gave back", "foreground"], refused: ["Refused", "ansi1"], level: ["Level", "accent"] };
+
+/** One thing that the scaler did, with only its time, also from an earlier day. A refusal can name no machine. */
+function row(t, { time, did, what, why }, i) {
+  const [word, color] = DID[did];
+  return h_flex().id(`autoscaler-did-${i}`).flex_none().w_full().h(ROW).gap(9).items_center().border_t(1).border_color(t.border)
+    // The time is in an element that doesn't shrink, or it could break in two, as in services-tile.js.
+    .child(h_flex().flex_none().w(56).font_family(MONO).text_size(11).text_color(t.dim).child(div().flex_none().child(new Date(time).toTimeString().slice(0, 8))))
+    .child(div().flex_none().w(62).text_size(11).font_semibold().text_color(t[color]).child(word))
+    .when(what !== "", (el) => el.child(div().id(`autoscaler-did-what-${i}`).flex_none().max_w(170).truncate().font_semibold().text_color(t.foreground).tooltip(what).child(what)))
+    // What AWS says can have several lines, for which a row has no room.
+    .child(div().id(`autoscaler-did-why-${i}`).flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).tooltip(why).child(why.replace(/\s+/g, " ")));
 }
 
 /** The name of a section, with a thin line after it to the tile's edge. */
@@ -147,19 +176,28 @@ const ROWS = [
   { level: "aggressive", rents: "each waiting run, plus 1 spare", most: "32", idle: "10 min" },
   { level: "max", rents: "nothing: all at once, for a set time", most: "32", idle: "never" },
 ];
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, a level with no end and one for a while, no dispatcher, one that can't answer, a level that can't be read, and a script that failed. */
-const MODERATE ={ level: "moderate", until: null };
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, a level with no end and one for a while, no dispatcher, one that can't answer, a level that can't be read, and a script that failed. The list has a line of each kind, none, 200, or why it can't be read. */
+const MODERATE = { level: "moderate", until: null };
 const RUNNING = { state: "running", hour: 1.36 };
+const NOW = new Date(2026, 0, 5, 14, 21, 2).getTime();
+const done = (i, did, what, why) => ({ time: new Date(NOW - i * 97_000).toISOString(), did, what, why });
+const KINDS = [
+  done(0, "rented", "rent-15, rent-16", "2 runs waited, with 6 of 8 rented"),
+  done(1, "gave-back", "rent-2", "idle for 10 min, with no run waiting"),
+  done(2, "refused", "", "hive can't reach AWS with this computer's sign-in:\n  Unable to locate credentials."),
+  done(3, "level", "low → moderate", "you set it, for 2h"),
+];
+const NONE = { lines: [] };
 const SAMPLES = [
   null,
-  { level: MODERATE, dispatcher: RUNNING },
-  { level: { level: "aggressive", until: "22 Dec 16:02" }, dispatcher: { state: "running", hour: 13.44 } },
-  { level: MODERATE, dispatcher: { state: "off" } },
-  { level: MODERATE, dispatcher: { state: "unknown", problem: "The dispatcher gave no answer in 5 seconds." } },
-  { level: { level: null, problem: "/Users/you/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate, aggressive, max and off. Set one with hive rent level <level>." }, dispatcher: RUNNING },
+  { level: MODERATE, dispatcher: RUNNING, did: { lines: KINDS } },
+  { level: { level: "aggressive", until: "22 Dec 16:02" }, dispatcher: { state: "running", hour: 13.44 }, did: { lines: Array.from({ length: 200 }, (_, i) => done(i, "rented", "rent-12, rent-13, rent-14, rent-15", "9 runs waited, with 3 of 32 rented")) } },
+  { level: MODERATE, dispatcher: { state: "off" }, did: NONE },
+  { level: MODERATE, dispatcher: { state: "unknown", problem: "The dispatcher gave no answer in 5 seconds." }, did: { lines: [], problem: "EISDIR: illegal operation on a directory, read" } },
+  { level: { level: null, problem: "/Users/you/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate, aggressive, max and off. Set one with hive rent level <level>." }, dispatcher: RUNNING, did: NONE },
   { problem: "node ended with 1" },
 ];
 
 export function samples(t) {
-  return SAMPLES.map((data, i) => div().id(`autoscaler-tile-sample-${i}`).w(600).h(300).flex_none().child(tile(t, data && { levels: ROWS, ...data })));
+  return SAMPLES.map((data, i) => div().id(`autoscaler-tile-sample-${i}`).w(600).h(480).flex_none().child(tile(t, data && { levels: ROWS, ...data })));
 }
