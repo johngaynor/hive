@@ -30,19 +30,29 @@ export function handOver(taken, folder) {
   tellToSend([...toSend(), taken]);
 }
 
-/** The card in `folder` that a dialog is of, and where it was last read, which tells what a look without it means. */
+/** The card in `folder` that a dialog is of, and everywhere that it was read, which tells what a look without it means. What is known of that only grows, since a later look can say less of the same card. */
 export class Followed {
   /** Whether it was read at all since the dialog opened. */
   wasRead = false;
-  /** The name of its repo in a space with several, or null while it was only read as of one repo. */
-  name = null;
+  /** The ids of the Herdr spaces that it was read in, and of the one that the dialog opened in. */
+  spaces = new Set();
+  /** The labels of the hive spaces that it was read in, and of the one that the dialog opened in, each with the name of its repo there, or null while it was only read as of one repo. */
+  names = new Map();
 
   constructor(folder) {
     this.folder = folder;
-    /** What `seen` gave as the card was last read, or as the dialog opened. */
-    this.from = seen();
+    const at = seen();
     /** The main folder of its repo, or null when that can't be told. Of a card that was never read, it is the one repo that the panel had, if any. */
-    this.home = this.from.repo ?? null;
+    this.home = at.repo ?? null;
+    this.note(at, null);
+  }
+
+  /** Notes the places of what the panel has read `at` a look, where the card's repo has this `name`. */
+  note(at, name) {
+    this.spaces.add(at.space);
+    // A repo's label names its space, wherever the terminals are, but it has none in several spaces. Only then does the space of a folder stand for it, while no label is known.
+    const label = at.label ?? (this.names.size === 0 ? labelOf(at) : null);
+    if (label !== null) this.names.set(label, name ?? this.names.get(label) ?? null);
   }
 
   /** The card as it was last read, or undefined when it wasn't among those. */
@@ -51,9 +61,8 @@ export class Followed {
     const card = at.cards?.find(({ folder }) => folder === this.folder);
     if (card === undefined) return undefined;
     this.wasRead = true;
-    this.from = at;
     // Once a repo is the only one of its space that git opens, its cards don't have its name any more, and after a look that failed, no folder is known.
-    this.name = card.repo ?? this.name;
+    this.note(at, card.repo ?? null);
     this.home = at.repo ?? at.repos?.find(({ name }) => name === card.repo)?.folder ?? this.home;
     return card;
   }
@@ -64,13 +73,13 @@ export class Followed {
    * another repo or space can't be read says nothing of this card.
    */
   whyMissing(done) {
-    const { folder, from, home, wasRead } = this;
+    const { folder, spaces, names, home, wasRead } = this;
     const at = seen();
     const elsewhere = `The panel has the cards of another place now, so this one can't be ${done} here.`;
-    if (at.space !== from.space) return elsewhere;
-    const here = inSpaceOf(from, at);
+    if (!spaces.has(at.space)) return elsewhere;
+    const here = names.has(labelOf(at));
     const listed = at.repos?.find((repo) => repo.folder === home);
-    const name = listed?.name ?? (here ? this.name : null);
+    const name = listed?.name ?? names.get(labelOf(at)) ?? null;
     const unread = (at.unread ?? []).filter((repo) => (name === null ? here && (!wasRead || at.repo !== home) : repo.name === name));
     const whys = unreadRepos({ unread });
     const note = noCardsNote(at);
@@ -85,11 +94,8 @@ export class Followed {
   }
 }
 
-/** Whether what the panel has read `at` a later look is of the hive space that what it had read `from` is of. A repo's label names its space, wherever the terminals are, but it has none in several spaces. */
-function inSpaceOf(from, at) {
-  if (!at.hiveSpace) return false;
-  return from.label ? from.label === `Space/${at.hiveSpace.split("/").filter(Boolean).at(-1)}` : from.hiveSpace === at.hiveSpace;
-}
+/** The label of the hive space in whose folder a look was, or null when it was in none. */
+const labelOf = ({ hiveSpace }) => (hiveSpace ? `Space/${hiveSpace.split("/").filter(Boolean).at(-1)}` : null);
 
 /** The whole of a dialog, for its pieces to go in. */
 export const frame = (t, id) => v_flex().id(id).size_full().px(16).py(14).gap(9).bg(t.chrome).text_size(12).text_color(t.foreground);

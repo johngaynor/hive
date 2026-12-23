@@ -228,7 +228,7 @@ const FAILURES: [what: string, before: object[] | string | { noRepo: string }, n
 ];
 for (const [what, before, noTab, after, ...whys] of FAILURES) {
   for (const [i, id] of ["stuck-resume", "stuck-send"].entries()) {
-    test(`when ${what}, V3 says why ${i === 0 ? "a resume" : "what to do differently"} wasn't sent, in the tile and in the dialog, where you can try again`, async () => {
+    test(`when ${what}, V3 says why ${i === 0 ? "a resume" : "what to do differently"} has to be sent again, in the tile and in the dialog, where you can try again`, async () => {
       const { inDialog, inTile, has, hasRow, box, click, starts, looks, checks, done } = await v3([stuck()]);
       if (noTab) world.answer = (asked: string) => {
         if (asked === "tab.new") throw new Error("no room");
@@ -245,9 +245,10 @@ for (const [what, before, noTab, after, ...whys] of FAILURES) {
         await finds(after);
       }
       await done();
+      const became = after === null || Array.isArray(after) ? "wasn't sent" : "may not have arrived"; // It was sent when only the look after that can't tell.
       const said = i === 0
-        ? [{ text: `Your resume of Sort the orders wasn't sent. ${whys[0]}`, color: "ansi1" }]
-        : [{ text: `Your answer to Sort the orders wasn't sent. ${whys[1]}`, color: "ansi1" }, { text: "You answered: Sort by date", color: "muted" }];
+        ? [{ text: `Your resume of Sort the orders ${became}. ${whys[0]}`, color: "ansi1" }]
+        : [{ text: `Your answer to Sort the orders ${became}. ${whys[1]}`, color: "ansi1" }, { text: "You answered: Sort by date", color: "muted" }];
       assert.deepEqual(read(inTile().ids.get("needs-unsent-r1")).texts, [...said, { text: "×", color: "muted" }]);
       assert.ok(hasRow(), "its row is back");
       const failure = inDialog().ids.get("stuck-failure-r1");
@@ -291,6 +292,7 @@ const STOPS: [what: string, first: object, cards: object[], then: object, says: 
   ["is gone from the panel, whose next look fails", {}, [], { problem: "node ended with 1" }, "Couldn't read the cards: node ended with 1"],
   ["is gone from the panel of several repos, whose next look fails", SEVERAL, [], { repo: null, problem: "node ended with 1" }, "Couldn't read the cards: node ended with 1"],
   ["is of a space that can't be used now", {}, [], { ...NONE, noRepo: NO_LINK }, NO_LINK],
+  ["is of a space that can't be used now, with a slash after its folder", {}, [], { ...NONE, noRepo: NO_LINK, hiveSpace: `${spaceAt("s")}/` }, NO_LINK],
   ["is of a space that can't be used now, and was read from a terminal in its repo, with one in another space", { hiveSpace: spaceAt("t") }, [], { ...NONE, noRepo: NO_LINK }, NO_LINK],
   ["is of a repo in several spaces, whose folder can't be used now", { label: null }, [], { ...NONE, noRepo: NO_LINK }, NO_LINK],
   ["is of a space with several repos that can't be used now", SEVERAL, [], { ...NONE, noRepo: NO_LINK }, NO_LINK],
@@ -329,30 +331,41 @@ for (const [what, first, cards, then, note] of STOPS) {
   });
 }
 
-/** Each row is what the panel reads once the card ran and was read as of the one repo that git still opened, and what the dialog then says. */
-const AFTER: [what: string, then: object, says: string][] = [
-  ["the card goes", {}, "The card is gone."],
-  ["a look fails", { problem: "node ended with 1" }, "Couldn't read the cards: node ended with 1"],
-  ["git opens both repos again, but the card's can't be read", { ...SEVERAL, unread: [{ name: "web", why: CLOSED }] }, `Couldn't read the cards of web: ${CLOSED}`],
+const FAILED = { problem: "node ended with 1" };
+const NOT_READ = "Couldn't read the cards: node ended with 1";
+/** What differs when git opens only web of the two repos, or neither. */
+const ONLY_WEB = { repo: "/code/web", unread: [{ name: "api", why: CLOSED }] };
+const NO_REPO = { ...NONE, noRepo: "The space /s has no repo.", unread: ["api", "web"].map((name) => ({ name, why: CLOSED })) };
+const NO_WEB = { ...SEVERAL, unread: [{ name: "web", why: CLOSED }] };
+/** What differs in a terminal in web, which is in two of hive's spaces, with none in the folder of either. */
+const IN_WEB = { repo: "/code/web", label: null, hiveSpace: null };
+const IN_T = { label: "Space/t", hiveSpace: spaceAt("t") };
+/** Each row is where a card was read since its dialog opened, what the panel then reads without the card, what the dialog says, where it was read first, each as what differs, and the name of its repo in each of these. The name is null as of one repo. */
+const AFTER: [what: string, first: object, name: string | null, later: [more: object, name: string | null][], then: object, says: string][] = [
+  ["as of the only repo that git opened, and goes", SEVERAL, "web", [[ONLY_WEB, null]], ONLY_WEB, "The card is gone."],
+  ["as of the only repo that git opened, and the next look fails", SEVERAL, "web", [[ONLY_WEB, null]], { ...ONLY_WEB, ...FAILED }, NOT_READ],
+  ["as of the only repo that git opened, which can't be read once it opens both", SEVERAL, "web", [[ONLY_WEB, null]], NO_WEB, `Couldn't read the cards of web: ${CLOSED}`],
+  ["as of the only repo that git opened, which then opens neither", SEVERAL, "web", [[ONLY_WEB, null]], NO_REPO, `Couldn't read the cards of web: ${CLOSED}`],
+  ["by a look that failed, and goes when git opens only its repo", SEVERAL, "web", [[{ repo: null, ...FAILED }, "web"]], ONLY_WEB, "The card is gone."],
+  ["in another Herdr space, where the next look fails", {}, null, [[{ space: "s2" }, null]], { space: "s2", ...FAILED }, NOT_READ],
+  ["in another Herdr space, and is gone back in the first", {}, null, [[{ space: "s2" }, null]], {}, "The card is gone."],
+  ["in another Herdr space, and the look back in the first fails", {}, null, [[{ space: "s2" }, null]], FAILED, NOT_READ],
+  ["in two other Herdr spaces, and is gone back in the second", {}, null, [[{ space: "s2" }, null], [{ space: "s3" }, null]], { space: "s2" }, "The card is gone."],
+  ["in another Herdr space, and the panel is in a third", {}, null, [[{ space: "s2" }, null]], { space: "s3" }, ELSEWHERE],
+  ["from a terminal in its repo, which can't be read back in the space's folder", SEVERAL, "web", [[IN_WEB, null]], { repo: "/code/api", unread: [{ name: "web", why: CLOSED }] }, `Couldn't read the cards of web: ${CLOSED}`],
+  ["in another of hive's spaces under another name, and can't be read back in the first", SEVERAL, "web", [[{ ...SEVERAL, ...IN_T, repos: ["docs", "site"].map((name) => ({ name, folder: name === "site" ? "/code/web" : "/code/docs" })) }, "site"]], NO_REPO, `Couldn't read the cards of web: ${CLOSED}`],
 ];
-for (const [what, then, note] of AFTER) {
-  test(`the open dialog of a card of a space with two repos, read later as of the only one that git opens, still knows its repo when ${what}`, async () => {
-    const { says } = await v3([stuck({ repo: "web" })], SEVERAL);
-    const left = { repo: "/code/web", unread: [{ name: "api", why: CLOSED }] };
-    reads([working()], left);
-    assert.ok(says().includes("The card is no longer stuck. It is Working: build"));
-    reads([], { ...left, ...then });
+for (const [what, first, name, later, then, note] of AFTER) {
+  test(`when a card was read since its dialog opened ${what}, the dialog says so`, async () => {
+    const { says } = await v3([stuck({ repo: name })], first);
+    for (const [more, name] of later) {
+      reads([{ ...working(), repo: name }], more);
+      assert.ok(says().includes("The card is no longer stuck. It is Working: build"));
+    }
+    reads([], then);
     assert.ok(says().includes(note), says().join("\n"));
   });
 }
-
-test("once the card was read in another Herdr space, its open dialog says why a look fails there", async () => {
-  const { says } = await v3([stuck()]);
-  reads([working()], { space: "s2" });
-  assert.ok(says().includes("The card is no longer stuck. It is Working: build"));
-  reads([], { space: "s2", problem: "node ended with 1" });
-  assert.ok(says().includes("Couldn't read the cards: node ended with 1"), says().join("\n"));
-});
 
 /** Each row is what became of a card just before its dialog opened, what differs in what the panel had read, and what the dialog says. */
 const BEFORE: [what: string, at: object, says: string][] = [

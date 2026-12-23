@@ -274,6 +274,8 @@ test("when hive can't open the folder of its spaces, the panel says why, and tha
     const { repo, noRepo, noGitIn, space: decides, spaceUnsure } = cardsOf([nowhere, space]);
     assert.deepEqual([repo, noGitIn, decides, spaceUnsure], [null, null, nowhere, true]);
     assert.match(noRepo!, /^hive can't read your spaces, .*EACCES/);
+    const inRepo = cardsOf([checkout, space]);
+    assert.deepEqual([inRepo.repo, inRepo.space, inRepo.spaceUnsure], [checkout, checkout, true], "with a terminal in a repo, that repo decides, and is no space's folder");
   } finally {
     chmodSync(hive, mode);
   }

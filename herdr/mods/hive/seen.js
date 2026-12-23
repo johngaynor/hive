@@ -48,7 +48,7 @@ export function tellToSend(answers) {
   setShared(TO_SEND, answers);
 }
 
-/** The answers and resumes from those dialogs that hive didn't get, by the key of their question or stuck card: the card's `title` and `folder`, the `place` that they were sent from, the `text`, which is null for a resume, and `why`. */
+/** The answers and resumes from those dialogs that hive didn't get, by the key of their question or stuck card: the card's `title` and `folder`, the `place` that they were sent from, the `text`, which is null for a resume, `why`, and whether it was sent and may have arrived all the same, as `unsure`. */
 export function unsent() {
   return shared(UNSENT) ?? {};
 }

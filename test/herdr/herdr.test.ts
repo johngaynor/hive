@@ -807,6 +807,7 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
 const REPLACED: [what: string, replace: (dotGit: string) => void, text: RegExp | null, gone: boolean][] = [
   ["was replaced", (dotGit) => writeFileSync(dotGit, "gitdir: /elsewhere\n"), /^hive runs no git in the worktree .*\/a-card, since its \.git leads to "\/elsewhere", /, false],
   ["names no folder", (dotGit) => writeFileSync(dotGit, ""), /^hive runs no git in the worktree .*\/a-card, since its \.git leads to no git folder, /, false],
+  ["is a link that leads nowhere", (dotGit) => (rmSync(dotGit), symlinkSync("/nowhere/at/all", dotGit)), null, false],
   ["is gone", (dotGit) => rmSync(dotGit), null, true],
 ];
 
@@ -819,7 +820,9 @@ for (const [what, replace, text, gone] of REPLACED) {
     const read = printed<ReturnType<typeof cardsOf>>(folder, checkout);
     assert.deepEqual([read.repo, read.noRepo, read.noGitIn, read.cards.map(({ name }) => name).sort()], [checkout, null, null, text === null ? ["another-card"] : ["a-card", "another-card"]]);
     if (text !== null) assert.match(read.cards.find(({ name }) => name === "a-card")!.text, text);
-    for (const folders of [[folder], [folder, ""]]) {
+    const below = path.join(folder, "below");
+    mkdirSync(below);
+    for (const folders of [[folder], [folder, ""], [below]]) {
       const alone = printed<ReturnType<typeof cardsOf>>(...folders);
       assert.deepEqual([alone.repo, alone.cards, alone.noGitIn], [null, [], { folder, gone }]);
       assert.match(alone.noRepo!, /^hive runs no git in the worktree .*\/a-card, since its \.git leads to /);

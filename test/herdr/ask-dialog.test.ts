@@ -236,7 +236,8 @@ for (const closed of [false, true]) {
         await finds(after);
       }
       await done();
-      const line = { text: `Your answer to Export the orders wasn't sent. ${why}`, color: "ansi1" };
+      const became = after === null || Array.isArray(after) ? "wasn't sent" : "may not have arrived"; // It was sent when only the look after that can't tell.
+      const line = { text: `Your answer to Export the orders ${became}. ${why}`, color: "ansi1" };
       const typed = { text: "You answered: Name the columns", color: "muted" };
       const inIt = read(inTile().ids.get("needs-unsent-q1")).texts;
       assert.deepEqual(inIt, [line, typed, { text: "×", color: "muted" }]);
@@ -358,6 +359,14 @@ test("the open dialog of a card of a space with two repos, read later as of the 
   assert.ok(says().includes("The card is gone."), says().join("\n"));
   tells([], "/code/web", "s1", { problem: "node ended with 1" });
   assert.ok(says().includes("Couldn't read the cards: node ended with 1"), says().join("\n"));
+});
+
+test("the open dialog of a card that was read in another Herdr space too says that it is gone once you are back, and not that you are elsewhere", async () => {
+  const { says } = await v3([asking()]);
+  tells([working()], "/code/api", "s2");
+  assert.ok(says().includes("The card is running already."));
+  tells([]);
+  assert.ok(says().includes("The card is gone."), says().join("\n"));
 });
 
 /** Each row is what became of a card just before its dialog opened, what differs in what the panel had read, and what the dialog says. */

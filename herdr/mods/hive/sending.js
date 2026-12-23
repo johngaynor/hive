@@ -125,8 +125,9 @@ export class Sending {
   /** Sees whether hive has taken the answer. */
   check(card, answer, cx) {
     cx.spawn(async (cx) => {
-      const why = whyNotTaken(await look(card.folder, true), card);
-      if (why !== null) this.fail(card, card.asks.key, { ...answer, why }, cx);
+      const read = await look(card.folder, true);
+      const why = whyNotTaken(read, card);
+      if (why !== null) this.fail(card, card.asks.key, { ...answer, why, unsure: Boolean(read.problem) }, cx);
       else looked(card.asks.key);
     });
   }
@@ -140,8 +141,9 @@ export class Sending {
   checkCarriedOn(card, of, how, cx) {
     const { key } = card[of];
     cx.spawn(async (cx) => {
-      const why = whyNotResumedYet(await look(card.folder, true), card, of);
-      if (why !== null) return this.fail(card, key, { ...how, why }, cx);
+      const read = await look(card.folder, true);
+      const why = whyNotResumedYet(read, card, of);
+      if (why !== null) return this.fail(card, key, { ...how, why, unsure: Boolean(read.problem) }, cx);
       letGo(key);
       cx.notify();
     });
@@ -170,5 +172,5 @@ async function look(folder, sent = false) {
   }
 }
 
-/** What is said of an answer that hive didn't get, or of a resume, whose text is null. */
-export const unsentLine = ({ title, text, why }) => `Your ${text === null ? "resume of" : "answer to"} ${title} wasn't sent. ${why}`;
+/** What is said of an answer that hive didn't get, or of a resume, whose text is null. One that was sent, but of which it couldn't be seen whether hive took it, is `unsure`. */
+export const unsentLine = ({ title, text, why, unsure }) => `Your ${text === null ? "resume of" : "answer to"} ${title} ${unsure ? "may not have arrived" : "wasn't sent"}. ${why}`;
