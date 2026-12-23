@@ -26,11 +26,13 @@ const READINGS = "hive-readings";
 const HERE = "hive-here";
 const NAME = "hive-name";
 const WAITING = "hive-waiting";
+const STANDING = "hive-standing";
 const HERE_READINGS = "hive-here-readings";
 const READ_MS = 2000;
 const DIAMOND = PathBuilder.fill().move_to("50%", "0%").line_to("100%", "50%").line_to("50%", "100%").line_to("0%", "50%").close().build();
 const STRIPES = PathBuilder.stroke(4).move_to("0%", "50%").line_to("100%", "50%").dash_array([6, 6]).build();
-const ALONE = "Run hive dispatcher here and hive worker on other machines, and they show here.";
+/** How to have other machines run tests, for when no dispatcher runs. The tile Fleet says it too. */
+export const ALONE = "Run hive dispatcher here and hive worker on other machines, and they show here.";
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
 const row = (name, state, text, more = {}) => ({ name, state, text, more: null, since: 0, tests: null, ...more });
@@ -59,7 +61,7 @@ function keep(said) {
   if (JSON.stringify(now) !== JSON.stringify(shared(READINGS))) setShared(READINGS, now); // It has every part of Herdr drawn again.
 }
 
-/** The machines and how each stands, this computer first, for the pixel hive, the bar's Machines widget, the Machines tab and the head row of hive-v3. None until that is known, or when the dispatcher can't say. */
+/** The machines and how each stands, this computer first, for the pixel hive, the bar's Machines widget, the Machines tab, and the head row and the tile Fleet of hive-v3. None until that is known, or when the dispatcher can't say. */
 export function machines() {
   return shared(STANDS) ?? [];
 }
@@ -105,8 +107,11 @@ export function otherNames() {
   return machines().slice(1).map(({ name }) => name);
 }
 
-/** How a machine stands, as the pixel hive, the bar and the tab have it, with how far its run is for the bar's Machines widget. One that is switched off and has no run is `off`, which each shows as idle with the word off. While a dispatcher runs, each has `isOff`, also while it has a run, for the Machines tab's switch, and `tier`, for its tag. */
-const stands = ({ name, state, text, more, since, id = null, tests = null, isOff, tier }) => ({ name, state, text, more, since, id, tests, ...(typeof isOff === "boolean" ? { isOff } : {}), ...(typeof tier === "number" ? { tier } : {}) });
+/** How a machine stands, as the pixel hive, the bar and the tab have it, with how far its run is for the bar's Machines widget. One that is switched off and has no run is `off`, which each shows as idle with the word off. While a dispatcher runs, each has `isOff`, also while it has a run, for the Machines tab's switch, and `tier`, for its tag. For the tile Fleet, a run of a shard has `shard`, and a rented machine `rented`, as tests.ts has them. */
+const stands = ({ name, state, text, more, since, id = null, tests = null, isOff, tier, shard, rented }) => ({
+  name, state, text, more, since, id, tests,
+  ...(typeof isOff === "boolean" ? { isOff } : {}), ...(typeof tier === "number" ? { tier } : {}), ...(shard ? { shard } : {}), ...(rented ? { rented } : {}),
+});
 
 function tell(rows = []) {
   const now = rows.map(stands);
@@ -145,10 +150,21 @@ function tellWaiting(count = 0) {
   if (count !== waiting()) setShared(WAITING, count);
 }
 
-/** Has no machine and no waiting run known, as before the first read. Herdr keeps them from its last run, when they would pass for the ones now. The tile Test runs does this as it starts in hive-v3. How this computer last stood stays, as `here` says. */
+/** Whether a dispatcher runs, as `{ dispatcher }`, or why it can't say how its machines stand or why the read failed, as `{ problem }`, for the tile Fleet. Null before the first read. */
+export function standing() {
+  return shared(STANDING) ?? null;
+}
+
+function tellStanding(at = null) {
+  const now = at === null ? null : at.problem === undefined ? { dispatcher: at.dispatcher } : { problem: at.problem };
+  if (JSON.stringify(now) !== JSON.stringify(standing())) setShared(STANDING, now);
+}
+
+/** Has no machine, no waiting run and nothing of the dispatcher known, as before the first read. Herdr keeps them from its last run, when they would pass for the ones now. The tile Test runs does this as it starts in hive-v3. How this computer last stood stays, as `here` says. */
 export function forgetMachines() {
   tell();
   tellWaiting();
+  tellStanding();
 }
 
 export class TestsSection {
@@ -190,9 +206,9 @@ export function samples(t) {
 /**
  * Reads tests.ts, and shares how the machines stand, this computer and its
  * name, for the pixel hive, the bar and the Machines tab, and
- * how many runs wait, for the line under the word. It
- * gives what tests.ts said, with `problem` when the dispatcher couldn't say or
- * the read failed. The Tests section reads it, and
+ * how many runs wait, for the line under the word, and
+ * whether a dispatcher runs or why it can't say, for the tile Fleet. It gives
+ * what tests.ts said, with `problem` when the dispatcher couldn't say or the read failed. The Tests section reads it, and
  * in hive-v3 the tile Test runs.
  */
 export async function readTests() {
@@ -206,6 +222,7 @@ export async function readTests() {
   }
   tell(at?.rows);
   tellWaiting(at?.waiting);
+  tellStanding(at);
   return at;
 }
 
