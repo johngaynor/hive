@@ -1231,8 +1231,14 @@ const GUARDED: [command: string, says: string][] = [
   ["cat <<EOF\n$(echo \"$$('$(git push origin main)')\")\nEOF", "refused"],
   ["cat <<EOF\n$(( '$(git push origin main)' ))\nEOF", "refused"],
   ["cat <<EOF\n$$(git push origin main)\nEOF", "nothing"],
-  // With an end that isn't sure, only what is in the text from there on counts: a program's name, or anything that the shell could make one of, wherever it is.
-  ...["$GIT push origin main", "2>/dev/null $GIT push origin main", "g{i..i}t push origin main", "/usr/bin/gi? push origin main", "echo `$GIT push origin main`", "x=`$GIT push origin main`", 'X="a b" $GIT push origin main'].map((run): [string, string] => [`cat <<EOF\nat $(date # )\n${run}\n)\nEOF`, "refused"]),
+  ["cat <<EOF\n$$$(git push origin main)\nEOF", "refused"],
+  ["cat <<EOF\n$(basename 'a b') in $HOME\nEOF", "nothing"],
+  // The same for a brace after it, and for the older form of a sum.
+  ["cat <<EOF\n$(echo $${ ; git push origin main; echo })\nEOF", "refused"],
+  ["cat <<EOF\n$(echo $[ '$(git push origin main)' ])\nEOF", "refused"],
+  ["cat <<EOF\n$(echo $[1 + 2]) in $HOME\nEOF", "nothing"],
+  // With an end that isn't sure, what is in the text from there on counts: a program's name, or anything that the shell could make one of, wherever it is.
+  ...["$GIT push origin main", "2>/dev/null $GIT push origin main", "g{i..i}t push origin main", "/usr/bin/gi? push origin main", "/usr/bin/gi* push origin main", "/usr/bin/gi[t] push origin main", "`echo gi``echo t` push origin main", "echo `$GIT push origin main`", "x=`$GIT push origin main`", 'X="a b" $GIT push origin main', "gh pr merge 1", "hive test", "security dump-keychain"].map((run): [string, string] => [`cat <<EOF\nat $(date # )\n${run}\n)\nEOF`, "refused"]),
   ["cat <<EOF\nat $(case a in a) g{i..i}t push origin main;; esac)\nEOF", "refused"],
   ["cat <<EOF\nat `date # now` and `$GIT push origin main`\nEOF", "refused"],
   ...["`$GIT push origin main`", "$(2>/dev/null $GIT push origin main)", "$(g{i..i}t push origin main)"].map((run): [string, string] => [`cat <<EOF\nat $(date # now) and ${run}\nEOF`, "refused"]),
@@ -1240,6 +1246,21 @@ const GUARDED: [command: string, says: string][] = [
   ["cat <<EOF\ngit at $(date # now)\nEOF", "nothing"],
   ["cat <<EOF\n$(date # now) git\nEOF", "refused"],
   ["cat <<EOF\n$(date # now) $HOME\nEOF", "refused"],
+  ["cat <<EOF\n`date # now`\nEOF", "nothing"],
+  ["cat <<EOF\n`date # now` git\nEOF", "refused"],
+  ["cat <<EOF\n$(git push origin main) at $(date # now)\nEOF", "refused"],
+  // Also a name that is cut up, on a line after one that ends in an escaped backslash, both inside the end that the guard finds and after it.
+  ...["g\\it push origin main", "g''it push origin main", "g\\h pr merge 1", "hi\\ve test", "secur\\ity dump-keychain"].flatMap((run): [string, string][] => [
+    [`cat <<EOF\n$(date # now\necho a\\\\\n${run})\nEOF`, "refused"],
+    [`cat <<EOF\n$(date # )\necho a\\\\\n${run}\n)\nEOF`, "refused"],
+  ]),
+  // And the command up to the end that the guard finds is judged as any other is.
+  ["cat <<EOF\n$(tcsh -c 'ls > x' # now)\nEOF", "refused"],
+  // In a word that may be no command, only a program's name counts, but what a shell is given there is one.
+  ["timeout 60 node -e 'const n = 1 << k;\nconsole.log(`n is ${n ? \"a\" : \"b\"}`)'", "nothing"],
+  ["timeout 60 node -e 'const n = 1 << k;\nconsole.log(`git is ${n ? \"a\" : \"b\"}`)'", "refused"],
+  ["timeout 60 node -e 'n = 1 << k\n\\\nk\nf = \"$HOME\"'", "nothing"],
+  ["timeout 60 bash -c 'cat <<EOF\nat $(date # )\n2>/dev/null $GIT push origin main\n)\nEOF'", "refused"],
   // With one that is sure, what follows is only text.
   ["cat <<EOF\n$(date) is when git ran in $HOME\nEOF", "nothing"],
   ["cat <<EOF\n$((1<<2)) git\nEOF", "nothing"],
