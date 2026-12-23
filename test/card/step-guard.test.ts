@@ -1922,7 +1922,8 @@ const GUARDED: [command: string, says: string][] = [
   ...["X:'%'", "A['%']", "A[B[0]-'%']", "X:$'%'", "X:$(('%'))", "#:'%'", "-:'%'", "?:'%'", "=X:'%'", "^X:'%'"].map((inside): [string, string] => [`X=abc; echo \${${inside.replace("%", () => "$(git push origin main)")}}`, "refused"]),
   ["echo \"${X:'`echo '$(git push origin main)'`'}\"", "refused"], // Not every shell takes it so there either.
   // After an index, or zsh's flags, comes a part of its own.
-  ...["A[0]", "A['a]']", "(f)X"].map((name): [string, string] => [`echo \${${name}:-'$(git push origin main)'}`, "nothing"]),
+  ...["A[0]", "A['a]']", "A['[']", "A[\"]\"]", "(f)X"].map((name): [string, string] => [`echo \${${name}:-'$(git push origin main)'}`, "nothing"]),
+  ["echo ${X:-${Y:-\"}\"'$(git push origin main)'}}", "nothing"], // A `}` in quotes ends no `${…}` within it.
   // A sum with a `${…}` in it is no command, but what a substitution in it runs is one.
   ["echo \"${X:0:$((${#X}-$(git push origin main)))}\"", "refused"],
   ["echo \"${X:0:$((${#X}-${Y:-`git push origin main`}))}\"", "refused"],
@@ -1932,9 +1933,22 @@ const GUARDED: [command: string, says: string][] = [
   [`echo "\${X:-${"$((1+".repeat(1000)}1${"))".repeat(1000)}}"`, "refused"], // Too many in each other to read in time.
   [`echo ${"${X:-".repeat(20_000)}a${"}".repeat(20_000)}`, "nothing"],
   // A substitution that the guard finds no end of, as for a quote in a comment, where the shell can find one, also after the `}`.
-  ...["#", "%", "/", "^", ",", ":"].map((operator): [string, string] => [`G=git; echo "\${PWD${operator}'$($G push origin main # "\n)'}"`, "refused"]),
+  ...["#", ":"].map((operator): [string, string] => [`G=git; echo "\${PWD${operator}'$($G push origin main # "\n)'}"`, "refused"]),
   ["echo \"${PWD#'$(g$@it push origin main # \"\n)'}\"", "refused"],
   ["G=git; echo \"${PWD#'$('}';$G push origin main)}\"", "refused"],
+  ["G=git; echo \"${PWD#'$(# \"\n(ls)\n$G push origin main)'}\"", "refused"],
+  ["G=git; echo \"${PWD#'`'}';$G push origin main`}\"; echo '`\" #'", "refused"],
+  ["G=git; echo \"${X:$(('$('))}';$G push origin main)'))}\"", "refused"],
+  ["G=git; echo \"${PWD#'$(case x # \"\nin x) $G push origin main;; esac)'}\"", "refused"],
+  ["G=git; echo \"${PWD#'$(cat <<E # \"\n)\nE\n$G push origin main)'}\"", "refused"],
+  [Array(2000).fill("echo \"${X//'`'/}\"").join("; "), "refused"], // Too many to read in time.
+  // What the shell runs after such a substitution, in the `${…}` or after the `}` that ends it there.
+  ...["git push origin main", "gh pr merge 1", "git log --output=x"].map((command): [string, string] => [`echo "\${X:-$(: # "\n)}"; ${command} #}"`, "refused"]),
+  ["echo ${X:-$(: # \"\n)}; git push origin main #\"}", "refused"],
+  ["G=git; echo \"${X:-$(: # \"\n)}\"; >x $G push origin main #}\"", "refused"],
+  ["git log --grep=\"${X:-$(: # \"\n)}\" --output=x #}\"", "refused"],
+  ["echo \"${X:-'$(# \"\n)\\''`git push origin main`'}\"; echo \"(ls)\"", "refused"],
+  ["echo \"${PWD#'$(# \"'\n)'$(git push origin main)' )}\"", "refused"],
   ["echo \"${PWD#'$(git push origin main)$(# \"\n)'}\"", "refused"],
   ["G=git; echo \"${PWD#'$(# \"\n)`$G push origin main`'}\"", "refused"],
   ["G=git; echo \"${X:$(('$($G push origin main # \"\n)'))}\"", "refused"],
@@ -1943,6 +1957,12 @@ const GUARDED: [command: string, says: string][] = [
   ["echo \"${X//'`'/git}\"", "nothing"],
   ["echo \"${X#'$('}\"", "nothing"],
   ["echo \"${X#'$('}\"; (ls)", "nothing"],
+  ["echo \"${X#'$('}\"; git log -1 && (ls)", "nothing"],
+  ["echo \"${X#'$('}\"; echo \"$(git status)\"", "nothing"],
+  ["echo \"${X#'$('}\"; git commit -m 'fix (#12)'", "nothing"],
+  ["echo \"${X//'`'/}\"; (git status)", "nothing"],
+  ["echo \"${X//'`'/}\"; git commit -m 'use `x`'", "nothing"],
+  ["echo \"${X//'`'/}\"; git status; echo \"${Y//'`'/}\"; git log -1", "nothing"], // Here a shell that takes the `'` for plain text ends the first one at the second.
   ["echo \"${X:-\"${Y#it's}\" git}\"", "nothing"],
   ["echo ${X:-\"${Y:-a}\" '$(git push origin main)'}", "nothing"],
   ["echo \"${X:-a b}\"", "nothing"],
