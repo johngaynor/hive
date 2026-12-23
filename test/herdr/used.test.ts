@@ -361,6 +361,19 @@ const ONE = {
   edges: [{ from: "build", to: "end" }],
 };
 const ONE_DRAWN = ["start", "end", "build", "foreman", "main session", "opus"];
+/** A graph with a label on an edge between two steps, and on one from a step to itself, which is a chip. */
+const BY_LABEL = {
+  name: "By label",
+  steps: ["triage", "fast", "plan"].map((name) => ({ ...ONE.steps[0]!, name })),
+  starts: [{ step: "triage" }],
+  edges: [
+    { from: "triage", to: "fast", label: "Flow/fast", when: "It is clear." },
+    { from: "triage", to: "plan" },
+    { from: "fast", to: "end" },
+    { from: "plan", to: "plan", label: "Flow/again", when: "It fails." },
+    { from: "plan", to: "end", when: "It holds." },
+  ],
+};
 const CLICK = "Click a factory to draw it";
 /** The button below the groups that starts a chat to make a space. */
 const NEW = "New space…";
@@ -431,6 +444,24 @@ const FACTORIES: [what: string, label: string | null, said: object, texts: strin
       "Something must be fixed.",
       "An item didn't work.",
       "You settled a conflict, fixed a failed check or made the changes of the human's review, and have not pushed it.",
+    ],
+    [],
+  ],
+  [
+    "a label leads to a step from another step, and from a step back to itself",
+    "Space/acme",
+    says({ spaces: [space("acme", { factories: [factory("default", "hive", { used: true, graph: BY_LABEL })] })] }),
+    [
+      ...plain("acme"),
+      NEW,
+      "hive's default",
+      "start",
+      "end",
+      ...["triage", "foreman", "main session", "opus"],
+      ...["fast", "foreman", "main session", "opus"],
+      ...["plan", "foreman", "main session", "opus", "back to plan: Flow/again · It fails."],
+      "Flow/fast · It is clear.",
+      "It holds.",
     ],
     [],
   ],
