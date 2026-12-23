@@ -1,6 +1,6 @@
 ---
 description: Runs a repo's tests several times, reads what they printed, and finds the tests that are flaky.
-workerRole: custom
+workerRole: foreman
 ---
 You find flaky tests: those that pass in some runs and fail in others, though the code is the same. You run one repo's tests several times, and read what each run printed. A human reads your report, and has read none of the output.
 

@@ -112,6 +112,23 @@ test("each folder in ~/.hive/accounts is one more account, after the usual one",
   assert.deepEqual(read().accounts.map(({ name, limits }) => [name, limits!.weekly!.used]), [["me@acme.test", 20], ["a@acme.test", 30], ["b@acme.test", 40]]);
 });
 
+/** Each row is the user's own CLAUDE_CONFIG_DIR that a chat on the account b handed on beside b's folder, if any, as a folder in the home folder, and the account that claude itself is signed in to then. */
+const FROM_CHAT: [handed: string | undefined, usual: string][] = [
+  [undefined, "me@acme.test"],
+  ["own", "own@acme.test"],
+];
+for (const [handed, usual] of FROM_CHAT) {
+  test(`run from a chat on an account's folder, claude's own account is still the first, ${handed === undefined ? "in its usual folder" : "in the folder that CLAUDE_CONFIG_DIR named before the chat"}`, (t) => {
+    signedIn(t, used("me@acme.test", 20), { b: used("b@acme.test", 40) });
+    const home = process.env.HOME!;
+    mkdirSync(path.join(home, "own"));
+    writeFileSync(path.join(home, "own/answer"), used("own@acme.test", 30));
+    setEnv(t, "CLAUDE_CONFIG_DIR", path.join(home, ".hive/accounts/b"));
+    setEnv(t, "HIVE_OWN_CLAUDE_CONFIG_DIR", handed && path.join(home, handed));
+    assert.deepEqual(read().accounts.map(({ name, folders }) => [name, folders]), [[usual, [null]], ["b@acme.test", ["b"]]]);
+  });
+}
+
 test("an account that several folders are signed in to is there once", (t) => {
   signedIn(t, used("me@acme.test", 20), { again: used("me@acme.test", 20), other: used("b@acme.test", 40) });
   assert.deepEqual(read().accounts.map(({ name, folders }) => [name, folders]), [["me@acme.test", [null, "again"]], ["b@acme.test", ["other"]]]);
