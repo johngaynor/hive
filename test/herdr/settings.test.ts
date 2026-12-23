@@ -32,8 +32,10 @@ const SWITCHED = (on: string[], problem: string | null = null) => ({ code: 0, st
 const DEFAULT_ON = ["needs-human", "failed", "waiting-on-you", "limit-wait", "cant-rent"];
 
 const layoutOf = (name: string) => JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", `herdr/layouts/${name}.json`), "utf8"));
+/** The node `id` in `node`, or undefined. */
+const find = (node: any, id: string): any => (node.id === id ? node : (node.children ?? []).map((kid: any) => find(kid, id)).find(Boolean));
 /** The stack of V3's views in the layout that is on. */
-const views = () => world.layout.children[0].children.find(({ id }: { id: string }) => id === "v3-views");
+const views = () => find(world.layout, "v3-views");
 /** Has V3 show `view`, as a click on it in the switch does, after which its head row is drawn again. */
 async function goTo(view: string): Promise<void> {
   const { applyV3View, pickV3View }: any = await import("../../herdr/mods/hive/v3-view.js");

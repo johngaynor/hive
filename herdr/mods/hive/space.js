@@ -43,8 +43,8 @@
 //
 // At the end of Space's head is Change…, or Fix in chat when no card of the space
 // starts, and with no space there is New space…: the Factories tab's buttons,
-// which factories.js draws, and which start the same chats. Chat shows only in the
-// view Overview, so a click on one here has V3 show that too.
+// which factories.js draws, and which start the same chats. Chat is at the
+// left of every view of V3, so Settings goes on showing.
 import { div } from "gpui-kit";
 import { Input, InputState, h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces, window } from "herdr";
@@ -54,7 +54,7 @@ import { BLINK_MS, button } from "./dropdown.js";
 import { ChatStarter, changeButton, current, fixButton, newSpaceButton } from "./factories.js";
 import { seen } from "./seen.js";
 import { tag } from "./switch.js";
-import { asks, pickV3View, v3Shows } from "./v3-view.js";
+import { asks, v3Shows } from "./v3-view.js";
 import { ONE_UNREAD, spaceWatch } from "./watching.js";
 
 /** The view that the tile is in, among those of v3-view.js. */
@@ -327,18 +327,6 @@ export class SpaceView {
     this.editOf = id;
   }
 
-  /** What the buttons that start a chat need, as ChatStarter has it, but a click also has V3 show Overview, where Chat is. */
-  chat() {
-    const here = this.chats.here();
-    return {
-      ...here,
-      change: (...asked) => {
-        here.change(...asked);
-        pickV3View("overview");
-      },
-    };
-  }
-
   /** Closes the look and drops the lines after a change, but not that a script runs that the buttons wait for. */
   rest() {
     this.giveUp();
@@ -474,7 +462,7 @@ export class SpaceView {
     const { id, ask, problem } = where();
     if (this.due || JSON.stringify([id, ask]) !== this.read) this.look(cx);
     const known = this.known.of === id ? this.known : {};
-    return page(t, ID, problem === undefined ? known : { ...known, problem }, this.chat(), this.editing(this.edit));
+    return page(t, ID, problem === undefined ? known : { ...known, problem }, this.chats.here(), this.editing(this.edit));
   }
 }
 

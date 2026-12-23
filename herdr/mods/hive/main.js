@@ -43,9 +43,10 @@
 // tile Test runs, which runs-tile.js draws, `balance` is the tile Test balance, which
 // balance.js draws and reads for, `mac` is the tile This Mac, which mac-tile.js
 // draws and reads for, and `services-tile` is the tile Services, which
-// services-tile.js draws. Those, Chat and the issues are its view Overview. The
+// services-tile.js draws. Needs you and Chat are at the left of every view, and the
+// others of those tiles and the issues are its view Overview. The
 // switch in its head row, which views.js draws as the rest of that row, shows the
-// view Cards in their place, with the parts `pipeline`, `card-timeline` and `flow`,
+// view Cards in the place of Overview, with the parts `pipeline`, `card-timeline` and `flow`,
 // which pipeline-tile.js, card-timeline-tile.js and flow-tile.js draw, the last of
 // which also reads for its own while Cards shows,
 // or the view Compute, with the parts `fleet`, `autoscaler` and

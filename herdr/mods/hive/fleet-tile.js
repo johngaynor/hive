@@ -374,7 +374,7 @@ const SAMPLES = [
   [{ dispatcher: true }, [row("this Mac", "idle"), rented[1]], "all", 190, { whys: { "you@rent-9": null }, faint: true }],
   ...[[mine, { runs: RUNS }], [rented[0], { runs: [] }], [rented[2], { problem: "EACCES: permission denied, open '/Users/you/.hive/compute.jsonl'" }], [rented[1], null]].map(([one, runs]) => [{ dispatcher: true }, one === mine ? [mine] : [mine, one], "all", 335, { name: one.name, runs }]),
   ...[REFUSED, REFUSED.repeat(5), null].map((why) => [{ dispatcher: true }, [mine, rented[1]], "all", 355, { name: "you@rent-9", runs: { runs: RUNS }, whys: { "you@rent-9": why } }]),
-  [{ dispatcher: true }, [mine, rented[1]], "all", 220, { width: 894 }], // As in a window 1512 wide.
+  [{ dispatcher: true }, [mine, rented[1]], "all", 220, { width: 894 }], // Too narrow for Up and Per hour.
 ];
 
 export function samples(t) {

@@ -234,5 +234,5 @@ const SAMPLES = [
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, with runs, with none, with a repo and a log that can't be read, a script that fails, no repo, and cards that can't be read. */
 export function samples(t) {
-  return SAMPLES.map(([place, data], i) => div().id(`flow-tile-sample-${i}`).w(560).h(400).flex_none().child(tile(t, `flow-sample-${i}`, place, data, "14d", () => {})));
+  return SAMPLES.map(([place, data], i) => div().id(`flow-tile-sample-${i}`).w(400).h(400).flex_none().child(tile(t, `flow-sample-${i}`, place, data, "14d", () => {})));
 }

@@ -338,9 +338,11 @@ const told = (space: string, label: string | null, more: object = {}) => ({ "hiv
 const layoutOf = (name: string) => JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", `herdr/layouts/${name}.json`), "utf8"));
 /** Has V3 show a view, as a click on it in the switch does. It is there once `tile` was called. */
 let showView: (view: string) => void;
+/** The node `id` in `node`, or undefined. */
+const find = (node: any, id: string): any => (node.id === id ? node : (node.children ?? []).map((kid: any) => find(kid, id)).find(Boolean));
 /** Does what Herdr is asked to do, which is to show another view of V3. */
 const herdrDoes = (what: string, asked: { child: string }) => {
-  if (what === "layout.select") world.layout.children[0].children.find(({ id }: { id: string }) => id === "v3-views").active = asked.child;
+  if (what === "layout.select") find(world.layout, "v3-views").active = asked.child;
 };
 
 /** The tile in V3's Settings, in Herdr's space s1, with what `more` changes of the world. What it says is without its title. */
@@ -1182,7 +1184,7 @@ const BUTTONS: [button: string, id: string, said: object, folder: string, first:
   ["New space…", "space-new-space", { space: null }, "/code/s1", FIRST_NEW],
 ];
 for (const [button, id, said, folder, first] of BUTTONS) {
-  test(`a click on ${button} in the Space tile starts a chat in ${folder} and has V3 show Overview, and one that can't start says why in red`, async () => {
+  test(`a click on ${button} in the Space tile starts a chat in ${folder} and leaves Settings showing, and one that can't start says why in red`, async () => {
     const { see, answer } = await tile({ hcEnds: { code: 1, stdout: "", stderr: "no room\n" } });
     see();
     await answer(says(said));
@@ -1192,7 +1194,7 @@ for (const [button, id, said, folder, first] of BUTTONS) {
       const { ids } = see();
       while (world.reads.length > 0) await answer(says(said)); // The read as Settings came to show again.
       ids.get(id).click({}, context());
-      assert.deepEqual(world.runs, [["layout.select", { stack: "v3-views", child: "v3-overview" }]], "where Chat is");
+      assert.deepEqual(world.runs, [], "Chat is beside it");
       ids.get(id).click({}, context()); // While the first one starts, so it starts no other.
       await answer({ code: 1, stdout: "", stderr: "" }); // What the chat is told of the space.
       await answer({ code: 0, stdout: "null\n", stderr: "" }); // The folder of the account that it runs on, which is claude's own.

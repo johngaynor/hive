@@ -41,7 +41,6 @@ import { openStands } from "./stands-dialog.js";
 import { openStuck } from "./stuck-dialog.js";
 import { machines } from "./tests.js";
 import { frame } from "./tile.js";
-import { overviewHidden } from "./v3-view.js";
 import { NO_REPO } from "./watching.js";
 
 /** The statuses of a card that needs you, in the order of the rows. */
@@ -91,7 +90,7 @@ export class NeedsSection {
       for (const answer of answers) this.sending.go(answer, cx);
     });
     cx.timer.every(SCENE_MS, (cx) => {
-      if (window()?.visible !== false && isV3() && !overviewHidden()) cx.notify();
+      if (window()?.visible !== false && isV3()) cx.notify();
     });
   }
 
