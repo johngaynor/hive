@@ -6,13 +6,15 @@
 // Under the title is how many cards merged, how long one took from its start, and how
 // many of them were sent back or needed you. Then a row for each step, with how long a
 // card is in it: a bar up to the median, and a thin line on to what 9 in 10 stay under.
-// The last row is how long cards waited for you.
+// The last row is how long cards waited after a step asked you something. A stop at a
+// gate is in none of these, since the log has no line for it.
 //
 // flow-log.ts reads that from the log of each repo and flow-figures.ts works it out, for
 // all the ranges at once, so that a click on one only draws. The repos and their cards
-// under way are those that main.js last read. The tile reads as Cards comes on, as the
-// repos change, and once a minute while Cards shows and the window can be seen. The
-// flowchart of the Factories tab is another thing, which flow.js works out.
+// under way are those that main.js last read. The tile reads as Cards can be seen again,
+// as the repos change, and once a minute while Cards shows and the window can be seen.
+// While main.js can't read the cards, it says why and reads nothing, and the figures from
+// before stay. The flowchart of the Factories tab is another thing, which flow.js works out.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
@@ -61,7 +63,7 @@ export class FlowTile {
     this.look(cx, false);
   }
 
-  /** Reads while Cards can be seen: on the timer, or else at once when it has just come on or the repos are others. */
+  /** Reads while Cards can be seen: on the timer, or else at once when it has just come on, or when `move` says so. */
   look(cx, timed) {
     const wasOn = this.on;
     this.on = v3View() === "cards" && window()?.visible !== false;
@@ -69,20 +71,18 @@ export class FlowTile {
     if (this.on && (timed || !wasOn || isMoved)) this.read(cx);
   }
 
-  /** Goes by what the panel last read, and says whether the repos are others than before. The figures of the old ones are dropped then. */
+  /** Goes by what the panel last read, and says whether to read at once: when the repos are others than before, whose figures are dropped then, or when their cards can be read again. */
   move() {
-    const at = seen();
-    // A read that failed doesn't say which repos of the space can't be read, so those of the last one stay.
     const before = this.place;
-    if (at.problem && before !== null && before.space === at.space && before.repos.length > 0) return false;
-    this.place = placeOf(at);
-    if (before !== null && keyOf(before) === keyOf(this.place)) return false;
-    this.data = undefined;
-    return true;
+    this.place = placeOf(seen(), before);
+    const isSame = before !== null && keyOf(before) === keyOf(this.place);
+    if (!isSame) this.data = undefined;
+    return !isSame || (before.problem !== null && this.place.problem === null);
   }
 
+  /** Has flow-log.ts read the logs, but not while the cards can't be read, since which are under way isn't known then, and one of those would pass for one that merged. */
   read(cx) {
-    if (this.busy || this.place.repos.length === 0) return;
+    if (this.busy || this.place.problem !== null || this.place.repos.length === 0) return;
     this.busy = true;
     const key = keyOf(this.place);
     cx.spawn(async (cx) => {
@@ -111,19 +111,23 @@ export class FlowTile {
  * What the tile goes by of `at`, what the panel last read: the Herdr space, the `repos`
  * to read, each with its name, its folder and the names of its cards under way, those
  * whose cards couldn't be read, as `unread`, each with why, and as `note` what to say
- * when there is no repo at all, with `bad` when that is since the read failed. A repo in
- * `unread` isn't read, since a card under way there would pass for one that merged.
+ * when there is no repo at all. A repo in `unread` isn't read, since a card under way
+ * there would pass for one that merged.
+ *
+ * When the panel couldn't read any cards, `problem` says why, and is null otherwise.
+ * What it then has is from before, without the repos that couldn't be read. So the rest
+ * is that of `before`, what the tile went by, when that is of the same space, or nothing.
  */
-function placeOf(at) {
+function placeOf(at, before) {
   const { space = null, repo = null, across = null, cards = [], unread = [] } = at;
+  if (at.problem) return { ...(before?.space === space ? before : { space, repos: [], unread: [] }), note: null, problem: at.problem };
   const all = across?.repos ?? (repo === null ? [] : [{ name: repo.split("/").at(-1), folder: repo }]);
   const repos = all.filter(({ name }) => !unread.some((one) => one.name === name)).map(({ name, folder }) => ({
     name,
     folder,
     underWay: cards.filter((card) => card.status !== "Finished" && (across === null || card.repo === name)).map((card) => card.name),
   }));
-  const note = all.length > 0 || unread.length > 0 ? null : { text: unreadNote(at), bad: Boolean(at.problem) };
-  return { space, repos, unread, note };
+  return { space, repos, unread, note: all.length > 0 || unread.length > 0 ? null : unreadNote(at), problem: null };
 }
 
 /** Tells those repos from others, whatever their cards. */
@@ -148,8 +152,9 @@ function tile(t, id, place, data, range, pick) {
 }
 
 /** Why some of the cards or logs can't be read, on one line, with all of it in its tooltip, or nothing when all can. */
-function problems(t, id, { unread }, data) {
+function problems(t, id, { unread, problem }, data) {
   const why = [
+    ...(problem === null ? [] : [`Couldn't read the cards: ${problem}`]),
     ...unread.map(({ name, why }) => `Couldn't read the cards of ${name}: ${why}`),
     ...(data?.unread ?? []).map(({ name, why }) => `Couldn't read the log of ${name}: ${why}`),
     ...(data?.problem === undefined ? [] : [`Couldn't read the logs: ${data.problem}`]),
@@ -159,9 +164,9 @@ function problems(t, id, { unread }, data) {
 }
 
 /** What is in the table's place while there are no figures. The line over it says why when a read failed. */
-function waiting(t, id, { repos, note }, data) {
-  if (note !== null) return [div().id(`${id}-note`).flex_none().w_full().text_color(note.bad ? t.ansi1 : t.muted).child(note.text)];
-  return data === undefined && repos.length > 0 ? [div().child("Looking…")] : [];
+function waiting(t, id, { repos, note, problem }, data) {
+  if (note !== null) return [div().id(`${id}-note`).flex_none().w_full().child(note)];
+  return data === undefined && problem === null && repos.length > 0 ? [div().child("Looking…")] : [];
 }
 
 /** How long a card is in each step, a row for each, which scroll when they don't all fit. */
@@ -197,9 +202,10 @@ function bar(t, id, { medianAt, mostAt }, color) {
     .child(part(FILLED).left(0).w(`${medianAt}%`).rounded(2).bg(color));
 }
 
-/** What placeOf gives for the samples: one repo, or none, or one whose cards can't be read. */
-const HERE = { space: "s1", repos: [{ name: "api", folder: "/code/api", underWay: [] }], unread: [], note: null };
-const NOWHERE = { ...HERE, repos: [], note: { text: "Open a terminal in a repo to see its cards.", bad: false } };
+/** What placeOf gives for the samples: one repo, or none, or one whose cards can't be read, or no cards that can be. */
+const HERE = { space: "s1", repos: [{ name: "api", folder: "/code/api", underWay: [] }], unread: [], note: null, problem: null };
+const NOWHERE = { ...HERE, repos: [], note: "Open a terminal in a repo to see its cards." };
+const FAILED = { ...HERE, problem: "node ended with 1" };
 const PARTLY = { ...HERE, unread: [{ name: "docs", why: "fatal: detected dubious ownership in repository at '/code/docs'" }] };
 const NO_TIMES = { median: null, most: null, medianAt: null, mostAt: null };
 /** What flow-log.ts gives with runs, with those of the design, and with none. */
@@ -223,9 +229,10 @@ const SAMPLES = [
   [PARTLY, { flows: { "14d": RUNS }, unread: [{ name: "web", why: "EISDIR: illegal operation on a directory, read" }] }],
   [HERE, { problem: "node ended with 1" }],
   [NOWHERE, undefined],
+  [FAILED, undefined],
 ];
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, with runs, with none, with a repo and a log that can't be read, a script that fails, and no repo. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, with runs, with none, with a repo and a log that can't be read, a script that fails, no repo, and cards that can't be read. */
 export function samples(t) {
   return SAMPLES.map(([place, data], i) => div().id(`flow-tile-sample-${i}`).w(560).h(400).flex_none().child(tile(t, `flow-sample-${i}`, place, data, "14d", () => {})));
 }

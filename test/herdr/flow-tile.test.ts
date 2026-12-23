@@ -127,13 +127,14 @@ const DRAWN: [what: string, seen: object, said: object | null, texts: Said[]][] 
   ["before the panel has read anything", {}, null, [...UNKNOWN, ["Looking for cards.", "muted"]]],
   ["in no repo", { repo: null, across: null, cards: [] }, null, [...UNKNOWN, ["Open a terminal in a repo to see its cards.", "muted"]]],
   ["in a space that can't be used", { repo: null, across: null, cards: [], noRepo: "The space acme has no repo." }, null, [...UNKNOWN, ["The space acme has no repo.", "muted"]]],
-  ["when the panel couldn't read the cards", { repo: null, across: null, cards: [], problem: "it broke" }, null, [...UNKNOWN, ["Couldn't read the cards: it broke", "ansi1"]]],
+  ["when the panel couldn't read the cards", { repo: null, across: null, cards: [], problem: "it broke" }, null, [["Couldn't read the cards: it broke", "ansi1"], ...UNKNOWN]],
 ];
 for (const [what, seen, said, texts] of DRAWN) {
   test(`the Flow tile ${what} says so, or only what is so, under its title and in the design's frame`, async () => {
     const { see, says, answer } = await tile({ seen });
     if (said !== null) await answer(said);
     assert.deepEqual(says(), [...headOf("14d"), ...texts]);
+    assert.equal(world.asked.length, seen === API || seen === ACROSS ? 1 : 0, "it reads only when there is a repo to read");
     const { edge, corner, whole, kids: [head] } = see().ids.get("flow");
     assert.deepEqual([edge, corner, whole, head.kids[0].textSize, head.kids[0].bold], ["border", 8, true, 13, true]);
   });
@@ -206,18 +207,48 @@ test("the Flow tile reads at once when the repos that the panel shows are others
   await answer(ALL);
   const shown = [...headOf("14d"), [UNREAD_CARDS, "ansi1"], ...RUNS_SAY(14)];
   assert.deepEqual(says(), shown);
-
-  // As main.js keeps it when a read fails.
-  const { unread: _, noRepo: __, ...failed } = { ...ACROSS, problem: "it broke" };
-  assert.deepEqual(see(failed), shown);
+  assert.deepEqual(see({ ...ACROSS, cards: ACROSS.cards.slice(1) }), shown);
+  assert.equal(world.asked.length, 2, "other cards alone wait for the timer");
   tick();
-  assert.deepEqual(world.asked.slice(2), [ACROSS_ASKS], "the repo whose cards couldn't be read stays left out");
+  assert.deepEqual(world.asked.slice(2), [asks([{ name: "api", folder: "/code/api", underWay: ["lab-3"] }, { name: "web", folder: "/code/web", underWay: [] }])], "which goes by the cards of now");
   await answer(ALL);
-  assert.deepEqual(see({ ...ACROSS, cards: [] }), shown);
-  assert.equal(world.asked.length, 3, "other cards alone wait for the timer");
   assert.deepEqual(see(API), [...headOf("14d"), ...UNKNOWN, ["Looking…", "muted"]]);
   assert.deepEqual(world.asked.slice(3), [API_ASKS]);
 });
+
+/** What the panel has read once a read of its cards failed after `at`, as main.js keeps it: without the repos whose cards couldn't be read. */
+const failedAfter = ({ space, repo, across, cards }: typeof API | typeof ACROSS) => ({ space, repo, across, cards, problem: "it broke" });
+/** The space with the cards of none of its repos read. */
+const ALL_UNREAD = { ...ACROSS, cards: [], unread: ["api", "docs", "web"].map((name) => ({ name, why: "it is closed" })) };
+const FAILED = "Couldn't read the cards: it broke";
+/** Each row is what the panel has read before its read of the cards fails, or null when Herdr makes the tile only then, what it has once that failed, what the tile says then under its head row, what the panel reads once that works again, and what the tile then has read. */
+const FAILS: [what: string, before: object | null, failed: object, texts: Said[], after: object, asked: unknown][] = [
+  ["of one repo", API, failedAfter(API), [[FAILED, "ansi1"], ...RUNS_SAY(14)], { ...API, cards: [{ name: "lab-9", status: "On PR", repo: null }] }, asks([{ name: "api", folder: "/code/api", underWay: ["lab-9"] }])],
+  ["of a space with a repo whose cards couldn't be read before either", ACROSS, failedAfter(ACROSS), [[`${FAILED} · ${UNREAD_CARDS}`, "ansi1"], ...RUNS_SAY(14)], ACROSS, ACROSS_ASKS],
+  ["of a space where those of no repo could be read before", ALL_UNREAD, failedAfter(ALL_UNREAD), [[[FAILED, ...["api", "docs", "web"].map((name) => `Couldn't read the cards of ${name}: it is closed`)].join(" · "), "ansi1"], ...UNKNOWN], ACROSS, ACROSS_ASKS],
+  ["of a space with several repos, as Herdr makes the tile", null, failedAfter(ACROSS), [[FAILED, "ansi1"], ...UNKNOWN], ACROSS, ACROSS_ASKS],
+  ["of one repo, as Herdr makes the tile", null, failedAfter(API), [[FAILED, "ansi1"], ...UNKNOWN], API, API_ASKS],
+  ["of another space than the one it has the figures of", API, { space: "s2", repo: null, across: null, cards: [], problem: "it broke" }, [[FAILED, "ansi1"], ...UNKNOWN], { ...API, space: "s2" }, API_ASKS],
+];
+for (const [what, before, failed, texts, after, asked] of FAILS) {
+  test(`while the panel can't read the cards ${what}, the Flow tile says why and reads no log, since a card under way could pass for a merged one, and reads at once when that works again`, async () => {
+    const { says, answer, tick } = await tile({ seen: before ?? failed });
+    if (world.reads.length > 0) await answer(ALL);
+    const reads = before === null || before === ALL_UNREAD ? 0 : 1;
+    assert.equal(world.asked.length, reads);
+    world.kept["hive-seen"] = failed;
+    assert.deepEqual(says(), [...headOf("14d"), ...texts]);
+    tick();
+    assert.deepEqual(says(), [...headOf("14d"), ...texts], "a minute later");
+    assert.equal(world.asked.length, reads);
+    world.kept["hive-seen"] = after;
+    says();
+    assert.deepEqual(world.asked.slice(reads), [asked]);
+    await answer(ALL);
+    assert.deepEqual(says().slice(-RUNS_SAY(14).length), RUNS_SAY(14));
+    assert.ok(!JSON.stringify(says()).includes(FAILED), "it no longer says so");
+  });
+}
 
 test("the Flow tile is drawn again only when what it read has changed", async () => {
   const { answer, start, tick } = await tile();

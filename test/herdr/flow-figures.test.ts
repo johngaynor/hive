@@ -35,7 +35,8 @@ const sentBack = (times: number): Did[] => [
   ...Array.from({ length: times }, (_, i): Did[] => [[10 * i + 5, "review", "done", 5, "build"], [10 * i + 10, "build", "done", 5, "review"]]).flat(),
   [10 * times + 5, "review", "done", 5, "end"],
 ];
-const ASKED: Did[] = [[0, "plan", "started"], [10, "plan", "needs-human", 10], [70, "plan", "started"], [80, "plan", "done", 10, "end"]];
+/** One that asks after 6 minutes of work, and goes on an hour later, where it crashes and starts again. */
+const ASKED: Did[] = [[0, "plan", "started"], [10, "plan", "needs-human", 6], [70, "plan", "started"], [75, "plan", "crashed", 5], [76, "plan", "started"], [80, "plan", "done", 10, "end"]];
 
 const NONE = { merged: 0, took: null, sentBack: null, neededYou: null, steps: [], waits: "–" };
 const STRAIGHTS = { merged: 1, took: "40m", sentBack: 0, neededYou: 0, steps: ["plan 10m 10m", "build 30m 30m"], waits: "–" };
@@ -56,8 +57,9 @@ const LOGS: [what: string, logs: RepoLog[], says: object][] = [
   ["a run that ended before the range, and one that ended just in it", [log([...run("a", 14, STRAIGHT), ...run("b", 13.99, STRAIGHT)])], STRAIGHTS],
   ["a run that was sent back once, and one that wasn't", [log([...run("a", 2, sentBack(1)), ...run("b", 1, sentBack(0))])], { merged: 2, took: "10m", sentBack: 50, neededYou: 0, steps: ["build 10m 10m", "review 5m 5m"], waits: "–" }],
   ["a run that was sent back twice, and two that weren't", [log([...run("a", 3, sentBack(2)), ...run("b", 2, sentBack(0)), ...run("c", 1, sentBack(0))])], { merged: 3, took: "5m", sentBack: 33, neededYou: 0, steps: ["build 10m 10m", "review 5m 5m"], waits: "–" }],
-  ["a question that was answered", [log(run("a", 1, ASKED))], { merged: 1, took: "1h 20m", sentBack: 0, neededYou: 100, steps: ["plan 10m 10m"], waits: "1h 0m 1h 0m" }],
-  ["a question with no step started after it", [log(run("a", 1, ASKED.toSpliced(2, 1)))], { merged: 1, took: "1h 20m", sentBack: 0, neededYou: 100, steps: ["plan 10m 10m"], waits: "–" }],
+  ["a question that was answered", [log(run("a", 1, ASKED))], { merged: 1, took: "1h 20m", sentBack: 0, neededYou: 100, steps: ["plan 8m 10m"], waits: "1h 0m 1h 0m" }],
+  ["a question with no step started after it", [log(run("a", 1, ASKED.toSpliced(2, 3)))], { merged: 1, took: "1h 20m", sentBack: 0, neededYou: 100, steps: ["plan 8m 10m"], waits: "–" }],
+  ["a step that never ended in a way that counts", [log(run("a", 1, [[0, "plan", "started"], [1, "plan", "crashed", 1], [2, "plan", "killed", 1], [40, "build", "done", 4, "end"]]))], { ...STRAIGHTS, steps: ["plan –", "build 4m 4m"] }],
   ["a step that ended in each way", [log(run("a", 1, [[0, "plan", "killed", 100], [1, "plan", "crashed", 200], [2, "plan", "failed", 2], [40, "plan", "done", 4, "end"]]))], { ...STRAIGHTS, steps: ["plan 3m 4m"] }],
   ["the tests of a step, also after it", [log(run("a", 1, [...STRAIGHT.toSpliced(3, 0, [20, "build/tests", "started"], [25, "build/tests", "passed", 5]), [40, "build/tests", "failed", 1]]))], STRAIGHTS],
   ["two repos, each with a card and a run of the same name", [log(run("a", 1, STRAIGHT)), log(run("a", 1, STRAIGHT))], { ...STRAIGHTS, merged: 2 }],
@@ -98,6 +100,6 @@ test("the bars of Flow are shares of the largest 90th percentile of all rows, al
     return [...steps, waits].map(({ medianAt, mostAt }) => [medianAt, mostAt]);
   };
   assert.deepEqual(bars(STRAIGHT.toSpliced(2, 0, [10, "plan", "done", 20, "build"])), [[50, (100 * 20) / 30], [100, 100], [null, null]]);
-  assert.deepEqual(bars(ASKED), [[(100 * 10) / 60, (100 * 10) / 60], [100, 100]]);
+  assert.deepEqual(bars(ASKED), [[(100 * 8) / 60, (100 * 10) / 60], [100, 100]]);
   assert.deepEqual(bars([[0, "plan", "done", 0, "end"]]), [[0, 0], [null, null]], "with no time at all");
 });
