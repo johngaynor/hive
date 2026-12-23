@@ -38,22 +38,23 @@ async function panel(width = 600) {
     texts: () => draw().texts.map(({ text }) => text),
     /** The head, which has the pills and the search box. */
     head: () => call((cx) => section.draw(THEME, false, width, 400, cx).kids[0]),
-    /** A click on what has the first of `ids`, as it was `drawn`, which goes on to those it is in, the others, until something stops it, as Herdr's does. Gives the URLs it opened. */
-    click: (ids: string[], drawn = draw()): string[] => call((cx) => {
+    /** A click on what has the first of `ids`, as it was `drawn`, which goes on to those it is in, the others, until something stops it, as Herdr's does. Gives the `cx` of the click, which has the URLs it opened and how often it asked for the section to be drawn again, and in `later` how often what it started has. */
+    click: (ids: string[], drawn = draw()) => call((cx) => {
       for (const id of ids) {
         const element = drawn.ids.get(id);
         assert.ok(element !== undefined, `there is a ${id}`);
         if (!cx.stopped && "click" in element) element.click({}, cx);
       }
-      return cx.opened;
+      return cx;
     }),
     /** Half a minute goes by: how often the section asks to be drawn again. */
     halfMinute: () => start.timers.filter(({ ms }: { ms: number }) => ms === 30_000).reduce((sum: number, { tick }: { tick: (cx: object) => void }) => sum + call((cx) => (tick(cx), cx)).notified, 0),
     /** What the Issues pill itself says: its name, and its count when it has one. */
     pill: () => read(draw().ids.get("tab-Issues")).texts.map(({ text }) => text),
-    pick: (tab: string) => {
+    /** A click on a pill. Gives how often it asked for the section to be drawn again. */
+    pick: (tab: string): number => {
       const pill = draw().ids.get(`tab-${tab}`);
-      call((cx) => pill.click({}, cx));
+      return call((cx) => (pill.click({}, cx), cx)).notified;
     },
     /** A minute goes by: each timer that is for one is called. */
     minute: () => start.timers.filter(({ ms }: { ms: number }) => ms === 60_000).forEach(({ tick }: { tick: (cx: object) => void }) => call(tick)),
@@ -63,8 +64,11 @@ async function panel(width = 600) {
       assert.ok(card !== undefined && "hover" in card, `dep-${name} takes the pointer`);
       call((cx) => card.hover(hovered, cx));
     },
-    /** Types the words in the search box, in place of any there. */
-    search: (words: string) => section.search.set_value(words),
+    /** Types the words in the search box, in place of any there. Gives how often that asked for the section to be drawn again. */
+    search: (words: string): number => {
+      section.search.set_value(words);
+      return call((cx) => (section.search.handlers.change({}, cx), cx)).notified;
+    },
     /** Linear answers the one read that is under way. It ends once all is done that can be before another answer. */
     answer: async (said: object) => {
       assert.equal(world.reads.length, 1, "one read is under way");
@@ -853,23 +857,25 @@ test("in V3 the section has a third pill, Agents, with the count of all the card
   assert.deepEqual([draw().ids.has("deps"), draw().ids.has("agents")], [true, false], "and its list is that of Dependencies");
 });
 
-/** Everything of an element that a person can tell, but for what a click or the pointer does, with a card's title in the colour `title`. */
-function looksOf(node: any, title: string): unknown {
+/** All that the stand-in kit keeps of an element and of those in it, but for what a click, a key or the pointer does, the pointer's cursor, and the colour of a card's title. */
+function looksOf(node: any): unknown {
   if (node === null || typeof node !== "object") return node;
-  const has = ["elementId", "color", "fill", "tip", "file", "wide", "high", "textSize", "font", "bold", "cut", "mostHigh", "apart"].filter((name) => name in node);
-  const own: Record<string, unknown> = Object.fromEntries(has.map((name) => [name, node[name]]));
-  if (String(own.elementId).startsWith("title-")) own.color = title;
-  return { ...own, kids: node.kids.map((kid: any) => looksOf(kid, title)) };
+  const title = String(node.elementId).startsWith("title-");
+  const own = Object.entries(node).filter(([name, value]) => typeof value !== "function" && name !== "pointer" && !(title && name === "color"));
+  return { ...Object.fromEntries(own), kids: node.kids.map(looksOf) };
 }
 
 for (const [width, steps] of [[400, true], [399, false]] as const) {
   test(`in V3, ${width} wide, Agents lists the cards as Vibe's Agents section does, ${steps ? "with" : "without"} their steps, and scrolls`, async () => {
     const cards = [
-      AGENT("LAB-9", "Stuck", { repo: "web", text: "build failed", cost: 0.4 }),
+      AGENT("LAB-9", "Stuck", { repo: "web", text: "build failed", cost: 0.4, resume: { key: "r9", command: [] } }),
       RUNS({ repo: "api", model: "fable", subagents: 2, cost: 12.345, app: { name: "web", url: "http://100.64.0.1:56009" } }),
       AGENT("LAB-12345", "On PR", { repo: "api", id: null }),
     ];
     const { pick, draw } = await panelIn("hive-v3", { ...SEEN, ...SPACE_OF_TWO, cards }, {}, width);
+    const { AgentsSection } = await import("../../herdr/mods/hive/agents.js");
+    const agents: any = new AgentsSection(context());
+    world.kept["hive-answers"] = { r9: null }; // The resume of LAB-9 is on its way. It comes after the section, which clears those as Herdr starts.
     pick("Agents");
     const { ids } = draw();
     const list = ids.get("agents");
@@ -879,18 +885,19 @@ for (const [width, steps] of [[400, true], [399, false]] as const) {
     assert.deepEqual([texts.slice(0, 7), texts.length, texts.at(-1)], [["LAB-7", "api", "About LAB-7", "Fable · build", "Working", "Stop", "Open app"], 9, "$12.35"], "the one between them is its time");
     assert.equal(ids.has(`steps-${FOLDER}`), steps);
 
-    const { AgentsSection } = await import("../../herdr/mods/hive/agents.js");
-    const vibe = read((new AgentsSection(context()) as any).draw(THEME, false, width, 400, context())).ids.get("agents");
-    assert.deepEqual(looksOf(list, "muted"), looksOf(vibe, "muted"));
+    const vibe = read(agents.draw(THEME, false, width, 400, context())).ids.get("agents");
+    assert.deepEqual(looksOf(list), looksOf(vibe));
+    const resumed = read(list.kids[0]).texts.map(({ text }) => text);
+    assert.deepEqual(["Working", "hive resume is on its way", "Stuck", "build failed"].filter((text) => resumed.includes(text)), ["Working", "hive resume is on its way"]);
   });
 }
 
-test("in V3 a click on Agents reads no issues, which are still read every minute, and its times are drawn again every 30 seconds while the window can be seen", async () => {
+test("in V3 a click on Agents draws the section again and reads no issues, which are still read every minute, and its times are drawn again every 30 seconds while the window can be seen", async () => {
   const { pick, answer, draw, minute, halfMinute } = await panelIn("hive-v3", { ...SEEN, cards: [RUNS()] }, TEAMS);
   draw();
   await answer(OK("LAB-1"));
   assert.equal(halfMinute(), 0, "Dependencies has no times");
-  pick("Agents");
+  assert.equal(pick("Agents"), 1);
   draw();
   assert.equal(world.reads.length, 0);
   minute();
@@ -917,10 +924,10 @@ test("in V3 the section's one search finds cards while Agents is picked, by thei
   assert.deepEqual(listed(), ["issue-LAB-2"]);
   pick("Agents");
   for (const words of ["working", "3 subagents"]) {
-    search(words);
+    assert.equal(search(words), 1, "what is typed draws the section again");
     assert.deepEqual(listed(), [`card-${FOLDER}`], words);
   }
-  click(["issues-clear"]);
+  assert.equal(click(["issues-clear"]).notified, 1);
   assert.equal(listed().length, 2, "× clears it");
 });
 
@@ -972,15 +979,17 @@ test("in V3, Stop runs hive stop in the card's folder once and says why under th
   const button = `stop-${FOLDER}`;
   const stop = [button, `stop-box-${FOLDER}`, `card-${FOLDER}`];
   const before = draw();
-  click(stop, before);
+  const pressed = click(stop, before);
+  assert.equal(pressed.notified, 1, "the click draws the button again");
   click(stop, before); // It can come before the button is drawn as dimmed.
   click(stop);
   assert.deepEqual(world.asked.map(([file, args, { cwd }]: any[]) => [file, args, cwd]), [["node", ["cli.ts", "stop"], FOLDER]]);
   assert.equal("click" in draw().ids.get(button), false, "it is dimmed");
   await answer({ code: 1, stdout: "", stderr: "Its agent is still at work.\n" });
+  assert.equal(pressed.later.notified, 1, "the end of hive stop draws the card again");
   const line = read(draw().ids.get(`card-${FOLDER}`)).texts;
   assert.deepEqual(line.slice(2, 4), [{ text: "build", color: "muted" }, { text: "Its agent is still at work.", color: "ansi1" }]);
   assert.equal("click" in draw().ids.get(button), true, "and it can be pressed again");
-  assert.deepEqual(click([`open-app-${FOLDER}`, `open-app-box-${FOLDER}`, `card-${FOLDER}`]), [url]);
+  assert.deepEqual(click([`open-app-${FOLDER}`, `open-app-box-${FOLDER}`, `card-${FOLDER}`]).opened, [url]);
   assert.deepEqual(world.runs, [], "no tab is opened");
 });
