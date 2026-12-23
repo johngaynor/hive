@@ -39,13 +39,15 @@
 // Claude accounts every 2 minutes, as the Usage section does elsewhere, for the
 // settings and the bar. The part `tile` is a tile there
 // that has only its title for now, which tile.js draws. The part `test-runs` is the
-// tile Test runs, which runs-tile.js draws, and `mac` is the tile This Mac, which
-// mac-tile.js draws and reads for.
+// tile Test runs, which runs-tile.js draws, `balance` is the tile Test balance, which
+// balance.js draws and reads for, and `mac` is the tile This Mac, which mac-tile.js
+// draws and reads for.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
 import { AgentsSection } from "./agents.js";
 import { AllSpacesView } from "./all-spaces.js";
+import { BalanceTile } from "./balance.js";
 import { BarSection, applyBar } from "./bar.js";
 import { beeIn } from "./bee.js";
 import { ChatHead, NoChat } from "./chat.js";
@@ -102,6 +104,7 @@ const SECTIONS = {
   bar: (cx) => new BarSection(cx),
   tile: () => new Tile(props().title),
   "test-runs": (cx) => new RunsTile(cx),
+  balance: (cx) => new BalanceTile(cx),
   mac: (cx) => new MacTile(cx),
 };
 
