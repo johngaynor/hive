@@ -67,7 +67,7 @@ export interface SessionSpec {
   stop?: AbortSignal | undefined;
 }
 
-export interface Session {
+interface Session {
   id: string;
   /** What it has cost so far, in US dollars, with every time it was carried on. */
   cost: number;
@@ -453,7 +453,7 @@ const SECRETS = [
 ];
 
 /** What no agent may read in another repo of the card's space, at any depth: where its keys and sign-ins may be, and its git folder, whose settings can hold a token in a remote's URL. */
-export const SHIELDED = [".env", ".env.*", "*.pem", "*.key", "*.p12", ".npmrc", ".claude/settings.local.json", ".git/**"];
+const SHIELDED = [".env", ".env.*", "*.pem", "*.key", "*.p12", ".npmrc", ".claude/settings.local.json", ".git/**"];
 
 /** The paths that SHIELDED gives in the folder of another repo, for the sandbox, at any depth. */
 const shieldedIn = (folder: string) => SHIELDED.map((pattern) => `${folder}/**/${pattern}`);

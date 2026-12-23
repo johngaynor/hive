@@ -148,7 +148,7 @@ export type CardPut =
 export type CardStart = { started: string; runs?: string | undefined } | { elsewhere: true } | { why: string; folder?: string };
 
 /** What a step asked, or a gate after it, as a comment on the card's issue. */
-export interface Question {
+interface Question {
   /** The comment's id, in the issue's tracker. */
   comment: string;
   /** How many answers the hand-off had when it was asked, so that a gate after one that was answered is a question of its own. */

@@ -99,7 +99,7 @@ could be, since you also pay for a VM while it starts and while its tests wait.`
 }
 
 /** What the tests used since the first run that was counted, for the Tests view in Herdr. */
-export interface Usage {
+interface Usage {
   /** When that run ended, in UTC, or null when none has been counted. */
   since: string | null;
   /** In vCPU-hours. */
@@ -119,7 +119,7 @@ export interface Usage {
   ran: Ran[];
 }
 
-export interface LastRun extends Omit<Use, "on" | "waited" | "passed" | "tests" | "card" | "areas" | "shard"> {
+interface LastRun extends Omit<Use, "on" | "waited" | "passed" | "tests" | "card" | "areas" | "shard"> {
   /** The machine's name, or null for this one. */
   on: string | null;
   /** Whether it is one of those that waited long. */
@@ -132,7 +132,7 @@ export interface LastRun extends Omit<Use, "on" | "waited" | "passed" | "tests" 
 }
 
 /** A run of the tests, for the charts of when each machine ran them. */
-export interface Ran {
+interface Ran {
   /** As in MachineUsage. */
   on: string | null;
   /** When it ended, in UTC. */
@@ -141,7 +141,7 @@ export interface Ran {
   seconds: number;
 }
 
-export interface MachineUsage {
+interface MachineUsage {
   /** Its name, or null for this one. */
   on: string | null;
   /** In vCPU-hours, and those of the last 24 hours. */
