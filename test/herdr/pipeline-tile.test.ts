@@ -1,0 +1,323 @@
+// Starts hive: none
+// The tile Pipeline of the layout hive-v3, drawn from the cards that the panel last read
+// and from its own reads of the factories. What its columns have is in pipeline.test.ts.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
+
+const layoutOf = (name: string) => JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", `herdr/layouts/${name}.json`), "utf8"));
+/** The node `id` of the layout. */
+const find = (node: any, id: string): any => (node.id === id ? node : (node.children ?? []).map((kid: any) => find(kid, id)).find(Boolean));
+
+const NOW = new Date(2026, 0, 5, 18, 0).getTime();
+const MINUTE = 60_000;
+const FOLDER = "/hive/factories/main";
+const OTHER = "/spaces/acme/factories/text";
+const STEPS = ["plan", "build", "review", "pr"];
+/** A card as cards.ts gives it, that has stood so for `minutes`. */
+const card = (name: string, status: string, at: number, minutes = 0, more: object = {}) => ({ id: null, title: `About ${name}`, name, folder: `/code/${name}`, status, text: "", since: NOW - minutes * MINUTE, steps: STEPS, at, factory: FOLDER, asks: null, resume: null, answer: null, stop: null, ...more });
+
+/** A factory of these steps, one after another, as factories.ts lists it. */
+const factory = (folder: string, steps: string[]) => ({ folder, graph: { steps: steps.map((name) => ({ name })), starts: [{ step: steps[0] }], edges: steps.map((from, i) => ({ from, to: steps[i + 1] ?? "end" })) } });
+const ends = (data: object) => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
+const LISTED = ends({ spaces: [{ name: "acme", uses: { folder: FOLDER }, factories: [factory(FOLDER, STEPS), factory(OTHER, ["write", "check"])] }] });
+const FAILS = { code: 1, stdout: "", stderr: "file:///x\nError: it broke\n" };
+
+/** Which space of Herdr the last test was in. The tile keeps the factory that shows in each for as long as it runs, so each test has its own. */
+let spaces = 0;
+
+/** The tile, as the layout has Herdr make it, with `view` showing and this read of the cards, once factories.ts has ended with `said`, or before that with null. */
+async function pipeline(t: TestContext, seen: object | undefined, said: object | null = LISTED, { view = "cards", visible = true, answers = {} } = {}) {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  fakeHerdr();
+  const layout = layoutOf("hive-v3");
+  const tell = (read: object | undefined, space = `pipeline-${spaces}`) => (world.kept["hive-seen"] = read && { label: "Space/acme", space, ...read });
+  spaces += 1;
+  newWorld({ layout, visible, kept: { "hive-answers": answers } });
+  tell(seen);
+  const show = (view: string) => (find(layout, "v3-views").active = `v3-${view}`);
+  show(view);
+  world.props = find(layout, "v3-pipeline-tile").content.props;
+  const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+  const cx = context();
+  const block: any = new Hive();
+  block.init({}, cx);
+  const calls: any[] = [cx];
+  const end = async (said: object) => {
+    world.reads.at(-1)(said);
+    await new Promise(setImmediate);
+  };
+  if (said !== null) await end(said);
+  return {
+    show,
+    tell,
+    end,
+    layout,
+    draw() {
+      const cx = context();
+      calls.push(cx);
+      return drawn(block.render(cx));
+    },
+    /** Has the timers of that many milliseconds go off, and gives how often they asked to have the tile drawn again. */
+    tick(every: number) {
+      const now = context();
+      calls.push(now);
+      for (const { ms, tick } of cx.timers) if (ms === every) tick(now);
+      return now.notified;
+    },
+    /** How often a read that ended has had the tile drawn again. */
+    redrawn: (): number => calls.reduce((sum, { later }) => sum + later.notified, 0),
+  };
+}
+type Drawn = ReturnType<typeof drawn>;
+const words = (tree: any): string[] => drawn(tree).texts.map(({ text }) => text);
+/** The steps that have a column, in order. */
+const steps = ({ ids }: Drawn): string[] => ids.get("pipeline-columns").kids.map(({ elementId }: any) => elementId.slice("pipeline-step-".length));
+/** The names of the cards in the column of `step`, in order. */
+const cardsOf = ({ ids }: Drawn, step: string): string[] => ids.get(`pipeline-step-${step}-cards`).kids.map(({ elementId }: any) => elementId.slice("pipeline-card-/code/".length));
+/** The colour of a card's light, and whether it is hollow. */
+const lightOf = (ids: Drawn["ids"], name: string): string => {
+  const light = ids.get(`pipeline-light-/code/${name}`);
+  return "fill" in light ? light.fill : `${light.edge}, hollow`;
+};
+const scripts = (): string[] => world.asked.map(([, [script]]: [string, [string]]) => path.basename(script));
+
+const LONG = "Sort the orders by the date on which the customer paid for the last of them, and not by the first";
+const EACH = [
+  card("stuck", "Stuck", 1, 65, { id: "LAB-131", title: LONG, text: "build failed: No." }),
+  card("working", "Working", 1, 22),
+  card("on-pr", "On PR", 4, 3 * 24 * 60, { text: "waits for the checks" }),
+  card("asking", "Asking", 1, 90, { text: "build asks: Which?" }),
+  card("elsewhere", "Asking", 0, 0, { factory: OTHER }),
+];
+
+test("the Pipeline tile has its head row, a column as wide as the others for each step of the factory, and the step where cards pile up", async (t) => {
+  const its = (await pipeline(t, { repo: "/code/api", cards: EACH })).draw();
+  const { ids } = its;
+  const { edge, corner, fill, kids } = ids.get("tile");
+  assert.deepEqual([edge, corner, fill, kids.map(({ elementId }: any) => elementId)], ["border", 8, "background", ["pipeline-head", "pipeline-columns", "pipeline-pile"]]);
+  assert.deepEqual(drawn(ids.get("pipeline-head")).texts, [
+    { text: "Pipeline", color: "foreground" },
+    { text: "4", color: "foreground" }, { text: "cards under way", color: "muted" },
+    { text: "2", color: "blocked" }, { text: "need you", color: "muted" },
+  ]);
+  assert.ok(!("tip" in ids.get("pipeline-under")));
+  assert.deepEqual(steps(its), STEPS);
+  for (const step of STEPS) {
+    const { grows, leastWide } = ids.get(`pipeline-step-${step}`);
+    assert.deepEqual([grows, leastWide], [true, 0], `${step} shares the width evenly`);
+  }
+  assert.deepEqual(STEPS.map((step) => words(ids.get(`pipeline-step-${step}`).kids[0])), [["plan", "0"], ["build", "3", "2 need you"], ["review", "0"], ["pr", "1"]]);
+  assert.deepEqual(cardsOf(its, "build"), ["asking", "stuck", "working"]);
+  assert.deepEqual(cardsOf(its, "pr"), ["on-pr"]);
+  assert.deepEqual([words(ids.get("pipeline-pile")), ids.get("pipeline-pile").kids[0].fill], [["build is where cards pile up", "3 cards"], "ansi1"]);
+});
+
+test("a card in the Pipeline tile has a light in its status's colour, which is hollow only while it works, its title on two lines at most, its name, its time and its text, and a frame in that colour only when it needs you", async (t) => {
+  const { ids } = (await pipeline(t, { repo: "/code/api", cards: EACH })).draw();
+  /** Each row is a card, the colour of its light, of its frame and of its text, and what it says. */
+  const CARDS: [name: string, light: string, frame: string, text: string | null, says: string[]][] = [
+    ["stuck", "ansi1", "ansi1", "ansi1", [LONG, "LAB-131", "1h 05m", "build failed: No."]],
+    ["asking", "blocked", "blocked", "blocked", ["About asking", "asking", "1h 30m", "build asks: Which?"]],
+    ["working", "working", "border", null, ["About working", "working", "22m"]],
+    ["on-pr", "muted", "border", "muted", ["About on-pr", "on-pr", "3d", "waits for the checks"]],
+  ];
+  for (const [name, light, frame, text, says] of CARDS) {
+    const box = ids.get(`pipeline-card-/code/${name}`);
+    assert.deepEqual([lightOf(ids, name), box.edge, box.fill, words(box)], [name === "working" ? `${light}, hollow` : light, frame, "chrome", says], name);
+    const line = ids.get(`pipeline-text-/code/${name}`);
+    assert.deepEqual([line?.color ?? null, line?.tip ?? null], [text, text === null ? null : says.at(-1)], name);
+    assert.ok(!("click" in box), "a click does nothing yet");
+  }
+  assert.equal(ids.get("pipeline-light-/code/stuck").tip, "Stuck", "the state isn't told by the colour alone");
+  const title = ids.get("pipeline-title-/code/stuck");
+  assert.deepEqual([title.mostHigh, title.clips, title.tip], [30, true, LONG]);
+});
+
+test("40 cards on one step of the Pipeline tile scroll by themselves under the name of the step", async (t) => {
+  const its = (await pipeline(t, { repo: "/code/api", cards: Array.from({ length: 40 }, (_, i) => card(`c${i}`, "Working", 1)) })).draw();
+  const [head, list, ...more] = its.ids.get("pipeline-step-build").kids;
+  assert.deepEqual([words(head), head.fixed, more], [["build", "40"], true, []]);
+  assert.deepEqual([list.scrollsY, list.grows, list.leastHigh, list.kids.length], [true, true, 0, 40]);
+  assert.ok(list.kids.every(({ fixed }: any) => fixed), "none is squeezed");
+  assert.deepEqual([its.ids.get("pipeline-columns").leastHigh, its.ids.get("pipeline-step-build").leastHigh], [0, 0], "nor is the tile made higher");
+});
+
+test("a card whose answer is on its way counts as Working in the Pipeline tile, and says so, and one whose step can't be told is counted, and is in the count's tooltip with why", async (t) => {
+  const lost = "main has no step qa any more, so this run can't go on. Start it again.";
+  const unread = "The factory in /hive/factories/main can't be read.";
+  const { ids } = (await pipeline(t, { repo: "/code/api", cards: [
+    card("asks", "Asking", 0, 0, { text: "plan asks: Which?", asks: { key: "q1" } }),
+    card("lost", "Stuck", 0, 0, { id: "LAB-7", steps: [], text: lost }),
+    card("gone", "Stuck", 0, 0, { steps: [], text: unread }),
+  ] }, LISTED, { answers: { q1: "Yes" } })).draw();
+  assert.deepEqual(words(ids.get("pipeline-head")), ["Pipeline", "3", "cards under way", "2", "need you"]);
+  assert.equal(ids.get("pipeline-under").tip, `In no column, since hive can't tell the step:\nLAB-7: ${lost}\ngone: ${unread}`);
+  assert.deepEqual([lightOf(ids, "asks"), ids.get("pipeline-card-/code/asks").edge], ["working, hollow", "border"]);
+  assert.deepEqual(words(ids.get("pipeline-text-/code/asks")), ["your answer is on its way"]);
+});
+
+const FAILED = { text: "Couldn't read the cards: node ended with 1", color: "ansi1" };
+const REPOS = ["api", "web"].map((name) => ({ name, folder: `/code/${name}` }));
+const ONE = [card("one", "Working", 1)];
+const COLUMNS = ["plan –", "build 1", "review –", "pr –"];
+/** Each row is what the panel read, how factories.ts ended, the two counts, what the tile says over the columns, and each column with its count. */
+const NOTES: [what: string, seen: object | undefined, said: object, counts: string, notes: object[], columns: string[]][] = [
+  ["nothing read yet", undefined, LISTED, "– –", [{ text: "Looking for cards.", color: "muted" }], []],
+  ["a first read that failed", { repo: null, label: null, cards: [], problem: "node ended with 1" }, LISTED, "– –", [FAILED], []],
+  ["a read that failed after one that worked", { repo: "/code/api", cards: ONE, problem: "node ended with 1" }, LISTED, "1 –", [FAILED], COLUMNS],
+  ["a repo of several that can't be read", { repo: null, repos: REPOS, cards: ONE, unread: [{ name: "web", why: "It is broken." }] }, LISTED, "1 –", [{ text: "Couldn't read the cards of web: It is broken.", color: "ansi1" }], COLUMNS],
+  ["no repo", { repo: null, label: null, cards: [], noRepo: null }, LISTED, "– –", [{ text: "Open a terminal in a repo to see its cards.", color: "muted" }], []],
+  ["no card", { repo: "/code/api", cards: [] }, LISTED, "0 0", [], STEPS.map((step) => `${step} 0`)],
+  ["factories that can't be read", { repo: "/code/api", cards: [card("short", "Working", 0, 0, { steps: ["plan", "pr"] })] }, FAILS, "1 0", [{ text: "Couldn't read the factories: it broke", color: "ansi1" }], ["plan 1", "pr 0"]],
+];
+for (const [what, seen, said, counts, notes, columns] of NOTES) {
+  test(`the Pipeline tile, with ${what}, says ${notes.length > 0 ? "so" : "nothing"} over ${columns.length > 0 ? "its columns" : "no columns"}, and has no 0 for what it doesn't know`, async (t) => {
+    const its = (await pipeline(t, seen, said)).draw();
+    const { ids } = its;
+    const [, under, cards, need] = words(ids.get("pipeline-head"));
+    assert.deepEqual([`${under} ${need}`, cards], [counts, under === "1" ? "card under way" : "cards under way"]);
+    const between = ids.get("tile").kids.slice(1, -1);
+    assert.deepEqual(between.flatMap((note: any) => drawn(note).texts), notes);
+    assert.equal(ids.get("tile").kids.at(-1).elementId, "pipeline-columns");
+    assert.deepEqual(steps(its).map((step) => words(ids.get(`pipeline-step-${step}`).kids[0]).join(" ")), columns);
+  });
+}
+
+test("the Pipeline tile reads the factories as Cards comes on, every 60 seconds and on going to another space, but not in another view, in Vibe or while the window is hidden, nor while a read goes on", async (t) => {
+  const its = await pipeline(t, { repo: "/code/api", cards: [] }, null, { view: "overview" });
+  const reads = () => scripts().length;
+  const tick = () => [2000, 60_000].forEach((ms) => its.tick(ms));
+  tick();
+  its.draw();
+  assert.equal(reads(), 0, "Overview shows");
+
+  its.show("cards");
+  its.tick(2000);
+  assert.deepEqual(scripts(), ["factories.ts"], "its look sees Cards come on without a drawing");
+  tick();
+  its.draw();
+  assert.equal(reads(), 1, "that read goes on");
+  await its.end(LISTED);
+  its.tick(2000);
+  its.draw();
+  assert.equal(reads(), 1);
+  its.tick(60_000);
+  assert.equal(reads(), 2);
+  await its.end(LISTED);
+
+  its.tell({ repo: "/code/web", cards: [] }, "pipeline-elsewhere");
+  its.draw();
+  assert.equal(reads(), 3, "in another space");
+  await its.end(LISTED);
+
+  world.visible = false;
+  tick();
+  its.draw();
+  its.tell({ repo: "/code/api", cards: [] });
+  tick();
+  assert.equal(reads(), 3, "the window is hidden");
+  world.visible = true;
+  its.draw();
+  assert.equal(reads(), 4, "it can be seen again");
+  await its.end(LISTED);
+
+  for (const view of ["overview", "compute", "settings"]) {
+    its.show(view);
+    tick();
+    its.draw();
+  }
+  world.layout = layoutOf("hive");
+  tick();
+  assert.equal(reads(), 4, "another view or Vibe shows");
+});
+
+test("the Pipeline tile made while the window is hidden reads nothing until it can be seen", async (t) => {
+  const its = await pipeline(t, { repo: "/code/api", cards: [] }, null, { visible: false });
+  its.draw();
+  assert.deepEqual(scripts(), []);
+  world.visible = true;
+  its.tick(2000);
+  assert.deepEqual(scripts(), ["factories.ts"]);
+});
+
+test("the Pipeline tile is drawn again after a read that says something new, as Cards comes on, and every 30 seconds for its times, only while it can be seen", async (t) => {
+  const its = await pipeline(t, { repo: "/code/api", cards: ONE });
+  assert.equal(its.redrawn(), 1);
+  its.tick(60_000);
+  await its.end(LISTED);
+  assert.equal(its.redrawn(), 1, "the read said nothing new");
+
+  assert.equal(its.tick(2000), 0, "a look alone draws nothing");
+  assert.equal(its.tick(30_000), 1);
+  t.mock.timers.setTime(NOW + 5 * MINUTE);
+  assert.deepEqual(words(its.draw().ids.get("pipeline-time-/code/one")), ["5m"]);
+  its.show("overview");
+  assert.equal(its.tick(30_000), 0);
+  its.tick(2000);
+  its.show("cards");
+  assert.equal(its.tick(2000), 1, "the times may be old");
+  world.visible = false;
+  assert.equal(its.tick(30_000), 0);
+});
+
+const others = (count: number) => Array.from({ length: count }, (_, i) => card(`o${i}`, "Working", 0, 0, { factory: OTHER, steps: ["write", "check"] }));
+
+test("the Pipeline tile stays with its factory while the space uses it, with no card on it, and while the space, a repo's cards or the factories can't be told, and goes to another once it is surely gone", async (t) => {
+  const its = await pipeline(t, { repo: "/code/api", cards: [] });
+  assert.deepEqual(steps(its.draw()), STEPS);
+  /** Each row is what is read next, while only another factory has cards, or none has. */
+  const READS: [what: string, seen: object][] = [
+    ["the space uses it", { repo: "/code/api", cards: others(2) }],
+    ["hive can't tell the space", { repo: "/code/api", label: null, cards: others(2) }],
+    ["nor is there a card", { repo: "/code/api", label: null, cards: [] }],
+    ["the cards can't be read", { repo: null, label: null, cards: [], problem: "node ended with 1" }],
+  ];
+  for (const [what, seen] of READS) {
+    its.tell(seen);
+    assert.deepEqual(steps(its.draw()), STEPS, what);
+  }
+
+  its.tick(60_000);
+  await its.end(FAILS);
+  its.tell({ repo: "/code/api", cards: [...ONE, ...others(2)] });
+  assert.deepEqual(steps(its.draw()), STEPS, "the factories can't be read");
+  its.tick(60_000);
+  await its.end(ends({ spaces: [{ name: "acme", uses: { folder: OTHER }, factories: [factory(FOLDER, STEPS), factory(OTHER, ["write", "check"])] }] }));
+  its.tell({ repo: null, repos: REPOS, cards: others(2), unread: [{ name: "web", why: "It is broken." }] });
+  assert.deepEqual(steps(its.draw()), STEPS, "the repo that can't be read may have its cards");
+  its.tell({ repo: null, repos: REPOS, cards: others(2) });
+  assert.deepEqual(steps(its.draw()), ["write", "check"], "neither the space nor a card has it");
+});
+
+test("the Pipeline tile doesn't stay with a factory that it showed while the cards couldn't be read", async (t) => {
+  // As after a read that worked and found no card, before the factories were read. main.js keeps the repo and the label of that one.
+  const its = await pipeline(t, { repo: "/code/api", cards: [], problem: "node ended with 1" });
+  assert.deepEqual(steps(its.draw()), STEPS, "the space uses it");
+  its.tell({ repo: "/code/api", cards: others(1) });
+  assert.deepEqual(steps(its.draw()), ["write", "check"], "it has the most cards");
+});
+
+test("the Pipeline tile shows the factory with the most cards at first and stays with it, also in a tile made anew, until the last card on it has ended, when the space doesn't use it", async (t) => {
+  const mine = "/spaces/acme/factories/mine";
+  const its = await pipeline(t, { repo: "/code/api", cards: [card("a", "Working", 0, 0, { factory: mine }), card("b", "Working", 0, 0, { factory: mine }), ...others(1)] }, null);
+  assert.deepEqual(cardsOf(its.draw(), "plan"), ["a", "b"], "before the factories are read");
+  await its.end(LISTED);
+  assert.deepEqual(cardsOf(its.draw(), "plan"), ["a", "b"], "a factory that isn't listed has the steps of its cards");
+
+  const later = { repo: "/code/api", cards: [card("a", "Working", 0, 0, { factory: mine }), ...others(3)] };
+  its.tell(later);
+  assert.deepEqual(cardsOf(its.draw(), "plan"), ["a"], "though another has more cards by now");
+  const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+  const again: any = new Hive();
+  again.init({}, context());
+  assert.deepEqual(cardsOf(drawn(again.render(context())), "plan"), ["a"]);
+
+  its.tell(later, "pipeline-new");
+  assert.deepEqual(steps(its.draw()), ["write", "check"], "another space has a factory of its own");
+  its.tell({ repo: "/code/api", cards: others(3) });
+  assert.deepEqual(steps(its.draw()), ["write", "check"], "the last card of that factory has ended");
+});

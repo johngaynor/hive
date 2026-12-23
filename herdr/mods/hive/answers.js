@@ -7,6 +7,8 @@
 // it is read. Resuming a stuck card and telling it something share one key, so
 // that only one of them is sent.
 
+/** The statuses of a card that needs you, in the order of the rows of the tile Needs you. The tile Pipeline goes by them too. */
+export const NEEDS = ["Asking", "Approve?", "Stuck", "See PR", "No PR"];
 /** The statuses of a card that needs you with no question to answer. */
 const ALSO = ["See PR", "No PR", "Stuck"];
 
