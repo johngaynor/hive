@@ -80,7 +80,7 @@ test("the runs of a repo leave out each damaged line, also one that is JSON, and
   const used = (hoursAgo: number, more: object = {}) => ({ time: at(hoursAgo), repo: "api", seconds: 60, cpu: HOUR, ...more });
   const ended = { on: "you@mini-1", waited: 3, passed: false, tests: 12, areas: ["step"], shard: "1/2" };
   const card = { id: "LAB-1", title: "A title" };
-  const damaged = [{ time: "yesterday" }, { repo: undefined }, { seconds: undefined }, { cpu: "60" }, { on: 1 }, { areas: "step" }, { areas: ["step", 1] }, { shard: 2 }, { waited: "3" }, { waited: null }, { passed: "yes" }, { tests: "12" }, { card: null }, { card: { id: 1, title: "A title" } }, { card: { id: null } }];
+  const damaged = [{ time: "yesterday" }, { repo: undefined }, { seconds: undefined }, { cpu: "60" }, { on: 1 }, { areas: "step" }, { areas: ["step", 1] }, { shard: 2 }, { without: "step" }, { without: ["step", 1] }, { waited: "3" }, { waited: null }, { passed: "yes" }, { tests: "12" }, { card: null }, { card: { id: 1, title: "A title" } }, { card: { id: null } }];
   mkdirSync(path.dirname(FILE), { recursive: true });
   writeFileSync(FILE, [
     JSON.stringify(used(1, { ...ended, card })),

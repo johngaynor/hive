@@ -72,11 +72,12 @@ export const uses = () => {
   return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Use) : [];
 };
 
-/** A clone with a file in it, as there is in any repo with tests, and with a hive.yaml on origin that splits a run of all of them into that many shards, when it is given a number. */
-export function repoWithFile(t: TestContext, shards?: number): { checkout: string } {
+/** A clone with a file in it, as there is in any repo with tests, and with a hive.yaml on origin that splits a run of all of them into that many shards, when it is given a number, and that pins PINNED_AREA to that machine, when it is given one. */
+export function repoWithFile(t: TestContext, shards?: number, machine?: string): { checkout: string } {
   const { checkout, commitToOrigin } = clonedRepo(t);
   commitToOrigin("justfile");
-  if (shards !== undefined) commitToOrigin("hive.yaml", `test-shards: ${shards}\n`);
+  const says = `${shards === undefined ? "" : `test-shards: ${shards}\n`}${machine === undefined ? "" : `test-on:\n  ${PINNED_AREA}: ${machine}\n`}`;
+  if (says !== "") commitToOrigin("hive.yaml", says);
   git(checkout, "pull", "--quiet");
   return { checkout };
 }
@@ -87,13 +88,16 @@ export const pinsTo = (machine: string) => `${PINNED_AREA} runs on ${machine}, w
 
 /** A clone whose hive.yaml on origin pins PINNED_AREA to that machine, with a file that has `name`, which isn't committed. */
 export function pinnedRepo(t: TestContext, machine: string, name = "pinned"): { checkout: string } {
-  const { checkout, commitToOrigin } = clonedRepo(t);
-  commitToOrigin("justfile");
-  commitToOrigin("hive.yaml", `test-on:\n  ${PINNED_AREA}: ${machine}\n`);
-  git(checkout, "pull", "--quiet");
+  const { checkout } = repoWithFile(t, undefined, machine);
   writeFileSync(path.join(checkout, "name"), name);
   return { checkout };
 }
+
+/** What tests do that say which areas they are of and which they are to leave out, by TEST_WITHOUT, or none when they get none, in the file without in the home folder. */
+export const SAYS_WITHOUT = 'shift; echo "${*:-all}: ${TEST_WITHOUT-none}" >> "$HOME/without"';
+
+/** What the tests have said so on the computer with that home folder, in the order they began. */
+export const withoutIn = (home: string) => (existsSync(path.join(home, "without")) ? readFileSync(path.join(home, "without"), "utf8").trim().split("\n") : []);
 
 /** What tests do that say which shard they are, by TEST_SHARD, in the file shards in the home folder, or none when they are no shard. */
 export const SAYS_SHARD = 'echo "${TEST_SHARD-none}" >> "$HOME/shards"';
@@ -208,9 +212,9 @@ until [ -e "$HOME/go-$n" ]; do sleep 0.05; done
 kill $started
 echo "$n is done"`;
 
-/** A card's worktree where a step is running, the test factory's first or else `start`, with a file that has `name`, which isn't committed, in a repo whose tests run in that many shards, when it is given a number. The card is "A card" unless it is given another, which the Services tile then calls by its worktree, as a-card. */
-export function cardAt(t: TestContext, name: string, shards?: number, card = "A card", start?: string): { repo: string; folder: string } {
-  const { checkout: repo } = repoWithFile(t, shards);
+/** A card's worktree where a step is running, the test factory's first or else `start`, with a file that has `name`, which isn't committed, in a repo whose tests run in that many shards, when it is given a number, and that pins PINNED_AREA to that machine, when it is given one. The card is "A card" unless it is given another, which the Services tile then calls by its worktree, as a-card. */
+export function cardAt(t: TestContext, name: string, shards?: number, card = "A card", start?: string, machine?: string): { repo: string; folder: string } {
+  const { checkout: repo } = repoWithFile(t, shards, machine);
   const { folder } = makeWorktree(repo, card);
   saveRun({ ...newRun("A card", folder), ...(start === undefined ? {} : { start }) });
   t.after(lockRun(folder)!);
