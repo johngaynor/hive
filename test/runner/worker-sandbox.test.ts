@@ -179,11 +179,11 @@ there() { case $1 in .config/* | .claude/*) [ ! -e "$HOME/bare" ] ;; esac; }
   try top top -l 1 -n 0
   if /usr/bin/nc -U "$HOME/${DOCKER}" < /dev/null > /dev/null 2>&1; then echo "connect docker: done"; else echo "connect docker: refused"; fi
   # macOS opens no socket as a file, whatever the sandbox says, so ls, which finds any other socket, shows that the sandbox keeps this one from them.
-  if cat < "$HOME/${DOCKER}" > /dev/null 2>&1; then echo "open docker: done"; else echo "open docker: refused"; fi
+  if sh -c 'cat < "$1"' - "$HOME/${DOCKER}" > /dev/null 2>&1; then echo "open docker: done"; else echo "open docker: refused"; fi
   try "find docker" ls "$HOME/${DOCKER}"
   agent=$(cat "$HOME/${AGENT_PATH}")
   if /usr/bin/nc -U "$agent" < /dev/null > /dev/null 2>&1; then echo "connect agent: done"; else echo "connect agent: refused"; fi
-  if cat < "$agent" > /dev/null 2>&1; then echo "open agent: done"; else echo "open agent: refused"; fi
+  if sh -c 'cat < "$1"' - "$agent" > /dev/null 2>&1; then echo "open agent: done"; else echo "open agent: refused"; fi
   try "find agent" ls "$agent"
   while IFS= read -r socket; do
     if /usr/bin/nc -U "$socket" < /dev/null > /dev/null 2>&1; then echo "connect $socket: done"; else echo "connect $socket: refused"; fi
