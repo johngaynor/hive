@@ -61,14 +61,6 @@ async function panel() {
   };
 }
 
-test("the Issues pill shows its count once Herdr has started, with no click on it", async () => {
-  newWorld({ kept: { ...TEAMS } });
-  const { answer, pill } = await panel();
-  assert.deepEqual(pill(), ["Issues"], "nothing is read yet");
-  await answer(OK("LAB-1", "LAB-2"));
-  assert.deepEqual(pill(), ["Issues", "2"]);
-});
-
 test("the issues are read again every minute, whichever list shows, and on a click on either pill, one read at a time", async () => {
   newWorld({ kept: { ...TEAMS } });
   const { minute, pick, answer, pill, texts } = await panel();

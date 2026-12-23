@@ -1680,7 +1680,8 @@ const UNNAMEABLE: [what: string, given: string[]][] = [
   ["a name for the bot's token", ["telegram", API_KEY]],
   ["something else", [API_KEY]],
 ];
-for (const [what, given] of UNNAMEABLE) for (const step of ["--ready", "--save"]) {
+// Both go through the same check, so one row is enough for --ready.
+for (const [at, [what, given]] of UNNAMEABLE.entries()) for (const step of at === 0 ? ["--ready", "--save"] : ["--save"]) {
   test(`keys.ts refuses ${step} with ${what} in a line, without repeating it, asks the keychain nothing, and leaves no key in a file`, (t) => {
     const keychain = holding(t, [["hive-anthropic", ME, "old"]]);
     mkdirSync(HANDOVER, { recursive: true });

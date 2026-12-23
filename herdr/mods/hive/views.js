@@ -3,7 +3,7 @@
 // Services tab and the Rented tab, which
 // rented.js draws. Those four are words. Space and Rented have no count, since nothing in them waits for you. The All spaces view, which
 // all-spaces.js draws, is a part of the stack too, but has no tab or icon here. The row looks like the row of
-// chats, which chat.js draws. Near its end are the buttons Vibe, Work, V2 and V3,
+// chats, which chat.js draws. Near its end are the buttons Vibe and V3,
 // which switch the layout, as layout.js does it, the one that is on lit. They are in the row of every layout, so that you can always get back.
 // At its end are seven icons, in this order: the two arrows show the Routines tab, the computer
 // the Machines tab, the factory the Factories tab, which factories.js draws, the report the Tests view,
@@ -21,18 +21,14 @@
 // them. It reads which one shows from the layout each time it is drawn, since a
 // click elsewhere can change that too.
 //
-// In the Work layout, the row has one tab, Terminal, the layout buttons, and the gear, and the
-// terminals are the only view: nothing shows another while Work is on. The layout
-// hive-v2, whose body is Work's, has the row as Work does, with V2 lit, whichever
-// of Vibe or Work is kept, and the terminals are the only view there too. The layout
-// hive-v3 has none of the views, so its row, which is over the whole window, has only
+// The layout hive-v3 has none of the views, so its row, which is over the whole window, has only
 // the layout buttons, with V3 lit, and the gear, and nothing shows a view there.
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { layout, run } from "herdr";
 import { needing } from "./answers.js";
 import { find, tabBox } from "./chat.js";
-import { CHOICES, isV3, isWorkBody, layoutOn, switchLayout } from "./layout.js";
+import { CHOICES, isV3, layoutOn, switchLayout } from "./layout.js";
 import { seen, sent, verdict } from "./seen.js";
 import { openSettings } from "./settings.js";
 
@@ -46,10 +42,9 @@ export const shown = () => find(layout(), STACK)?.active;
 /** How often a view was asked for, so that one can tell that it was opened again. */
 export let asked = 0;
 
-/** Has the stack show `view`. In Work and in V2, only the terminals show, so it asks for no other view. V3 has no stack, so it asks for none there. */
+/** Has the stack show `view`. V3 has no stack, so it asks for none there. */
 export function show(view) {
   if (isV3()) return;
-  if (view !== "work" && isWorkBody()) return;
   asked += 1;
   if (shown() !== view) run("layout.select", { stack: STACK, child: view });
 }
@@ -58,29 +53,22 @@ export class ViewsHead {
   draw(t) {
     const on = layoutOn();
     if (on === "v3") return bareHead(t, on);
-    if (isWorkBody()) return workHead(t, on);
     const answered = new Set(Object.keys(sent()));
     const { cards = [], watch } = seen();
     return head(t, shown(), needing(cards, answered, watch?.needs).count, verdict(), on);
   }
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: each view shown, the Machines count at each level, also while its icon is lit, and the row of Work, of hive-v2 and of hive-v3, with each lit. They are few, since the check stops a drawing that takes too long. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: each view shown, the Machines count at each level, also while its icon is lit, and the row of hive-v3. They are few, since the check stops a drawing that takes too long. */
 export function samples(t) {
   const none = { count: 0, level: "pending" };
   const states = [...Object.keys(VIEWS).map((view, i) => [view, i, none]), ["routines", 0, none], ["machines", 0, { count: 2, level: "warning" }], ["factories", 0, none], ["runs", 0, none], ["work", 0, { count: 1, level: "warning" }], ["pixel", 0, { count: 3, level: "critical" }]];
-  return [...states.map(([view, waiting, machines]) => div().id(`views-sample-${view}`).h(40).flex_none().child(head(t, view, waiting, machines, "vibe"))), ...[["work", workHead], ["v2", workHead], ["v3", bareHead]].map(([on, draw]) => div().id(`views-sample-${on}-layout`).h(40).flex_none().child(draw(t, on)))];
+  return [...states.map(([view, waiting, machines]) => div().id(`views-sample-${view}`).h(40).flex_none().child(head(t, view, waiting, machines, "vibe"))), div().id("views-sample-v3-layout").h(40).flex_none().child(bareHead(t, "v3"))];
 }
 
-/** The row in the Work layout and in hive-v2: one tab, Terminal, which always shows, the layout buttons, with `on` lit, and the gear. */
-function workHead(t, on) {
-  return bareHead(t, on, tabBox(t, "view-terminal", true).on_mouse_down("left", (_event, cx) => cx.stop_propagation()).on_click(() => show("work")).child("Terminal"));
-}
-
-/** The row with only the layout buttons, with `on` lit, and the gear, at its end, as in hive-v3, and with `tab` at its start, if any. */
-function bareHead(t, on, tab = null) {
+/** The row with only the layout buttons, with `on` lit, and the gear, at its end, as in hive-v3. */
+function bareHead(t, on) {
   return h_flex().size_full().px(12).gap(16).items_center().bg(t.chrome).border_b(1).border_color(t.border).text_size(12)
-    .when(tab !== null, (el) => el.child(tab))
     .child(div().flex_1())
     .child(h_flex().flex_none().gap(4).child(layoutButtons(t, on)).child(icon(t, "view-settings", "cog", "Settings", false, openSettings)));
 }
@@ -102,7 +90,7 @@ function head(t, view, waiting, machines, on) {
       .child(icon(t, "view-settings", "cog", "Settings", false, openSettings)));
 }
 
-/** The buttons Vibe, Work, V2 and V3, one for each layout, before the icons at the end of the row. The one that is `on` is lit, as an icon is while its view shows, and a click on another switches to it at once. A click on the lit one does nothing. */
+/** The buttons Vibe and V3, one for each layout, before the icons at the end of the row. The one that is `on` is lit, as an icon is while its view shows, and a click on another switches to it at once. A click on the lit one does nothing. */
 function layoutButtons(t, on) {
   return h_flex().flex_none().gap(4).children(Object.entries(CHOICES).map(([name, label]) => {
     const lit = name === on;

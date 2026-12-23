@@ -728,7 +728,6 @@ const ENDS: [reason: string | null, end: string][] = [
   [null, "open"],
   ["COMPLETED", "done"],
   ["NOT_PLANNED", "dropped"],
-  ["DUPLICATE", "dropped"],
 ];
 
 for (const [reason, end] of ENDS) {

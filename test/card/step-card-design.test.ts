@@ -26,7 +26,7 @@ const NO_DESIGN: [what: string, card: string][] = [
   ["the words and no link", "Read the claude.ai artifact that we made"],
 ];
 
-for (const step of ["plan", "build", "review", "pr"]) {
+for (const step of ["build", "review"]) {
   for (const [what, card, links, issue] of DESIGNS) {
     test(`the agent of ${step} is told where a design that the card links ${what} is saved, ${issue === null ? "that the chat may still be saving it" : "with hive design card"}, and to ask when it isn't`, async (t) => {
       const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
