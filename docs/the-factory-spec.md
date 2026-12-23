@@ -249,7 +249,7 @@ In the spec, `repositories` in `factory.yaml` is the list of repos that a factor
 factory.yaml: it has repositories, and a routine works in the repo that it is started in
 ```
 
-A routine with an entry on another forge than GitHub is told only [that hive can't work with that forge](#what-hive-refuses-of-020), until that is put right. For a routine that extends an import, only its own `repositories` counts, since the import's [doesn't come with the blueprint](#what-a-factory-can-extend). `hive show` and `hive expand` don't tell this problem, since they read a routine's folder as a factory's.
+A routine with an entry on another forge than GitHub is first told [that hive can't work with that forge](#what-hive-refuses-of-020), and of this problem only once that is put right. An import's `repositories` [doesn't come with its blueprint](#what-a-factory-can-extend), so an entry on GitHub there is no problem for a routine that extends it. But an import with an entry on another forge can't be used, by a routine or a factory, and the problem comes after the name of the import file, as in `imports/base.yaml: its repository acme/api is on gitlab, and hive can only work with github`. `hive show` and `hive expand` don't tell this problem, since they read a routine's folder as a factory's.
 
 ## What another runtime does with hive's keys
 
