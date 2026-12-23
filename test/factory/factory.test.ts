@@ -823,8 +823,9 @@ function workerWithAuth(auth: string): string {
  * factory.yaml and the top of its worker one's worker.md, and the problems that
  * hive gives for it, one on each line, since it reads only that version, carries
  * out none of what the version adds, has no runners or model routers, works with
- * no forge but GitHub, and refuses an `x-` key that it doesn't know where it
- * reads its own, and one of its own where it doesn't read that one.
+ * no forge but GitHub, holds each `requiredRepos` to the factory's
+ * `repositories`, and refuses an `x-` key that it doesn't know where it reads its
+ * own, and one of its own where it doesn't read that one.
  */
 const NOT_YET: [what: string, spec: string, worker: string, problem: string][] = [
   ['schemaVersion "0.1"', `${SPEC_HEAD.replace('"0.2.0"', '"0.1"')}${DEFAULTS}${blueprint("to: end")}`, "", 'factory.yaml: its schemaVersion is "0.1", and hive reads only "0.2.0", so change it to "0.2.0"'],
@@ -873,6 +874,24 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string][] =
     `${SPEC_HEAD}codeForges: [github, gitlab, bitbucket]\n${DEFAULTS}${blueprint("to: end")}`,
     "",
     "factory.yaml: its codeForges has gitlab, and hive can only work with github\nfactory.yaml: its codeForges has bitbucket, and hive can only work with github",
+  ],
+  [
+    "two requiredRepos that its repositories doesn't have, around one that it has",
+    `${withRepos("{ owner: acme, name: api }")}${DEFAULTS}${blueprint("to: end")}`,
+    "requiredRepos: [{ owner: acme, name: web }, { owner: acme, name: api }, { owner: other, name: api }]\n",
+    "workers/one: its requiredRepos has acme/web, which the factory's repositories doesn't have\nworkers/one: its requiredRepos has other/api, which the factory's repositories doesn't have",
+  ],
+  ...[["Acme", "api"], ["acme", "API"]].map(([owner, name]): [string, string, string, string] => [
+    `${owner}/${name} in requiredRepos and acme/api in its repositories`,
+    `${withRepos("{ owner: acme, name: api }")}${DEFAULTS}${blueprint("to: end")}`,
+    `requiredRepos: [{ owner: ${owner}, name: ${name} }]\n`,
+    `workers/one: its requiredRepos has ${owner}/${name}, which the factory's repositories doesn't have`,
+  ]),
+  [
+    "a requiredRepos entry that parts its owner and name elsewhere than its repositories does",
+    `${withRepos("{ owner: acme/web, name: api }")}${DEFAULTS}${blueprint("to: end")}`,
+    "requiredRepos: [{ owner: acme, name: web/api }]\n",
+    "workers/one: its requiredRepos has acme/web/api, which the factory's repositories doesn't have",
   ],
   ...["edit", "[edit]", "null"].map((value): [string, string, string, string] => [
     `x-mya: ${value} on a step`,
@@ -995,6 +1014,7 @@ test("a factory or a routine with a router as the x-model of a step inside a ste
 /** Each row is a factory.yaml down to its blueprint, and the top of worker one's worker.md where it has one, with something that hive lets pass, and runs on opus. */
 const TAKEN: [what: string, head: string, worker?: string][] = [
   ["a repo on github", `${withRepos("{ owner: acme, name: api, codeForge: github }")}${DEFAULTS}`],
+  ["requiredRepos that its repositories has", `${withRepos("{ owner: acme, name: api }, { owner: acme, name: web }, { owner: acme, name: app }")}${DEFAULTS}`, "requiredRepos: [{ owner: acme, name: web }, { owner: acme, name: api }]\n"],
   ["codeForges: [github]", `${SPEC_HEAD}codeForges: [github]\n${DEFAULTS}`],
   ["codeForges: []", `${SPEC_HEAD}codeForges: []\n${DEFAULTS}`],
   ["runner: null in workerDefaults", `${SPEC_HEAD}workerDefaults: { model: opus, runner: null }\n`],

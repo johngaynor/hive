@@ -19,7 +19,6 @@ import { samples as flowTileSamples } from "./flow-tile.js";
 import { movingSamples as sceneMovingSamples, samples as sceneSamples } from "./hive-scene.js";
 import { samples as limitsSamples } from "./limits.js";
 import { samples as macTileSamples } from "./mac-tile.js";
-import { samples as machinesSamples } from "./machines.js";
 import { samples as needsSamples } from "./needs.js";
 import { samples as pipelineTileSamples } from "./pipeline-tile.js";
 import { samples as pixelSamples } from "./pixel.js";
@@ -59,7 +58,6 @@ export const GROUPS = {
   routines: routinesSamples,
   "routines-across": routinesAcrossSamples,
   "services-tile": servicesTileSamples,
-  machines: machinesSamples,
   factories: factoriesSamples,
   needs: needsSamples,
   ask: askSamples,
