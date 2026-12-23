@@ -113,7 +113,7 @@ Under that, **Now** says how things stand, with how long ago the tile last read 
 
 A machine that isn't rented counts in neither of the last two, nor does a rented one that can't be reached or is switched off with no run. Each cell is a dash when no dispatcher runs and when it can't answer. When it is of an older hive, which doesn't say which machines are rented, the last two are.
 
-While the dispatcher has a reason why it couldn't rent a machine, or why AWS can't be reached, a red row under the cells says `Rent refused` and the reason, cut short. Pointing at the reason shows the whole of it.
+While the dispatcher has a reason why it couldn't rent a machine, or why AWS can't be reached, a red row under the cells says `Rent refused` and the whole reason, on as many lines as it needs.
 
 Under that is the list **What it did, and why**, which has [what the dispatcher keeps in `scaler.jsonl`](rented-machines.md#see-what-the-dispatcher-rented-and-gave-back-and-why), also while no dispatcher runs. It has the newest 200 lines, the newest first, and scrolls. In a low window it keeps room for a few lines, and the tile scrolls. Each line has these:
 
