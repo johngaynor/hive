@@ -315,16 +315,52 @@ export interface Tally {
   total: number | null;
 }
 
+/** Each field that some kind of line has. */
+type Field<Kind = Line> = Kind extends Line ? keyof Kind : never;
+
+const isTrue = (value: unknown) => value === true;
+const isNumber = (value: unknown) => typeof value === "number";
+const isString = (value: unknown) => typeof value === "string";
+
+/** What each field of a line has to be, first the one that each kind of line is known by. */
+const KINDS: Record<Exclude<Field, "on" | "overdue" | "why">, (value: unknown) => boolean> = { waiting: isTrue, place: isNumber, running: isTrue, back: isString, out: isString, err: isString, code: isNumber, failed: isString, unstarted: isString };
+const FIELDS: Record<Field, (value: unknown) => boolean> = { ...KINDS, on: isString, overdue: isTrue, why: (value) => Array.isArray(value) && value.every(isString) };
+
+/** Whether what was read as JSON is a line of a run. It may have fields besides that no line has. */
+export function isLine(value: unknown): value is Line {
+  if (typeof value !== "object" || value === null) return false;
+  return Object.keys(KINDS).some((kind) => Object.hasOwn(value, kind)) && Object.entries(FIELDS).every(([field, isRight]) => !Object.hasOwn(value, field) || isRight((value as Record<string, unknown>)[field]));
+}
+
 export function asText(line: Line): string {
   return `${JSON.stringify(line)}\n`;
 }
 
-/** The lines in what `from` sends, as they come, each with how many bytes it took. It throws when the connection breaks. */
-export async function* linesFrom(from: AsyncIterable<Buffer>): AsyncGenerator<{ line: Line; size: number }> {
+/** The line that `text` is, or null when it isn't one that a worker sends. Each has its own parts and no others, since the log of a run is read by which parts a line has. */
+export function workerLine(text: string): Line | null {
+  let said: unknown;
+  try {
+    said = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (typeof said !== "object" || said === null) return null;
+  const [[part, value] = [], ...more] = Object.entries(said);
+  if (part === "code") return Number.isInteger(value) && more.every(([name, is]) => name === "overdue" && is === true) ? (said as Line) : null;
+  return ["out", "err", "failed", "unstarted"].includes(part!) && typeof value === "string" && more.length === 0 ? (said as Line) : null;
+}
+
+/** The lines in what `from` sends, as they come, each as its text and with how many bytes it took. It throws when the connection breaks. */
+export async function* textsFrom(from: AsyncIterable<Buffer>): AsyncGenerator<{ text: string; size: number }> {
   let part = "";
   for await (const chunk of from) {
     const lines = (part + chunk.toString("latin1")).split("\n"); // Each byte is a character of its own, so that none is cut in two.
     part = lines.pop()!;
-    for (const line of lines) yield { line: JSON.parse(Buffer.from(line, "latin1").toString()) as Line, size: line.length + 1 };
+    for (const line of lines) yield { text: Buffer.from(line, "latin1").toString(), size: line.length + 1 };
   }
+}
+
+/** Those lines as the dispatcher sends them. It throws for one that isn't JSON too, so it isn't for what a worker sends. */
+export async function* linesFrom(from: AsyncIterable<Buffer>): AsyncGenerator<{ line: Line; size: number }> {
+  for await (const { text, size } of textsFrom(from)) yield { line: JSON.parse(text) as Line, size };
 }
