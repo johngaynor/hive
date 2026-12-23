@@ -11,7 +11,7 @@ import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { cardName, worktreesOf } from "../../src/git/worktree.ts";
 import { lockWatch, watchOf } from "../../src/watch/file.ts";
-import { KEY, ME, STATES, all, clonedRepo, commands, fakeClaude, fakeGh, inSpace, linearIssue, linkLost, setEnv, until, whyRefused } from "../fake-claude.ts";
+import { KEY, ME, STATES, clonedRepo, commands, fakeClaude, fakeGh, inSpace, linearIssue, linkLost, setEnv, until, whyRefused } from "../fake-claude.ts";
 import type { Told } from "../fake-claude.ts";
 import { CLI, asks, hive } from "../fake-cli.ts";
 import { folderOf } from "../fake-watch.ts";

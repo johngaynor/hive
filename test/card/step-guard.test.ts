@@ -565,8 +565,8 @@ test("git reads the hooks folder that hive sets beside what `git -c` gave, whate
   assert.equal(withoutHooksEntry(env).GIT_CONFIG_PARAMETERS, given.GIT_CONFIG_PARAMETERS);
 });
 
-/** Links the repo whose main folder is `other` into the space of the clonedRepo in `checkout`, as `name`. */
-const linkInto = (checkout: string, other: string, name = "web") => symlinkSync(other, path.join(ownSpaceFolder(checkout), "repos", name));
+/** Links the repo whose main folder is `other` into the space of the clonedRepo in `checkout`, as web. */
+const linkInto = (checkout: string, other: string) => symlinkSync(other, path.join(ownSpaceFolder(checkout), "repos/web"));
 
 /** What can't be read in another repo of the card's space, whose main folder is `folder`, at any depth. */
 const SHIELDED_IN = (folder: string) => [".env", ".env.*", "*.pem", "*.key", "*.p12", ".npmrc", ".claude/settings.local.json", ".git/**"].map((pattern) => `${folder}/**/${pattern}`);
