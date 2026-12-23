@@ -336,7 +336,8 @@ const PLAIN_BRACES = /\$(?:\{[^'"`\\(){}$]*\}|\[(?![^\]\n]*\w[ \t]+\$?\w)(?:\$\w
  * isn't plain, or where `closing` finds another end for this bracket or for one
  * inside it, since `lex` goes by that. It also does where `lex` could take for
  * quoted what the shell runs: at a single quote in what could be a sum, where it
- * quotes nothing, and at a `$$(` or a `$${`, whose bracket is only text.
+ * quotes nothing, and at a `$$(` or a `$${`, whose bracket is only text, or a
+ * `$$[`, which is text in bash and a sum in zsh, unless what follows is plain.
  */
 function sureEnd(text: string, start: number, depth: number): number {
   if (depth > DEEPEST) throw new Unreadable();
@@ -375,6 +376,7 @@ function sureEndOfPart(text: string, at: number, depth: number): number {
   if (text.startsWith("$$", at)) {
     const next = text[at + 2];
     if (next === "(" || next === "{") throw new Unreadable();
+    if (next === "[") return sureEndOfPart(text, at + 1, depth); // bash takes the `[` for text, and zsh the `$[` for a sum, so only one that is the same to both is sure.
     return next === "'" ? at : at + 1; // `lex` takes a `$'` there for a `$'…'`, which `sureEnd` looks for from the second `$`.
   }
   if (text.startsWith("$(", at)) return sureEnd(text, at + 2, depth + 1);
@@ -1395,8 +1397,12 @@ const MOVES = new Set(["cd", "pushd", "popd"]);
 /** Whether a text that a shell could read as commands has one of MOVES in it. */
 const couldMove = ({ text }: Word) => /\b(cd|pushd|popd)\b/.test(text);
 
-/** Whether the word is a program in TAKES_C, also in capitals, or could become one by what the shell changes in it. */
-const couldBeShell = (word: Word) => (word.expands ? couldBe(word.raw, [...TAKES_C]) : TAKES_C.has(path.basename(word.text).toLowerCase()));
+/** Whether the word is a program in TAKES_C, also in capitals, or could become one by what the shell changes in it. One that sets a variable, as those after `env` do, can't, unless the shell can make several words of it. */
+function couldBeShell(written: Word): boolean {
+  const word = unbraced(written);
+  if (/^[A-Za-z_]\w*\+?=/.test(word.text) && !word.splits) return false;
+  return word.expands ? couldBe(word.raw, [...TAKES_C]) : TAKES_C.has(path.basename(word.text).toLowerCase());
+}
 
 /**
  * What gitReads says of words of which each could start a command that a word
@@ -1428,7 +1434,7 @@ function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place,
     for (const [at, word] of words.slice(0, all ? words.length : git).entries()) {
       const why = at === 0 ? null : gitReadsOf(word.text, place, cwd, moved, false, toShell ? "shell" : true);
       if (why !== null) return { why, moved };
-      toShell ||= couldBeShell(unbraced(word));
+      toShell ||= couldBeShell(word);
     }
   }
   let isRead = false; // Whether each word from here on was read as a piece of text for a shell before it.
@@ -1455,11 +1461,12 @@ function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place,
       }
       if (TAKES_C.has(program) && !isRead) {
         const fed = stdin && given === undefined && /^[-+]/.test(rest[0]?.text ?? ""); // Else its text was read above, or its first word is a script, and the others are only arguments.
+        const isShell = couldBeShell(word); // Not so for `SHELL=/bin/bash`, which only ends as a shell's path does.
         for (const { text } of rest) {
-          const why = gitReadsOf(text, place, cwd, moved, fed, "shell");
+          const why = gitReadsOf(text, place, cwd, moved, fed, isShell ? "shell" : true);
           if (why !== null) return { why, moved };
         }
-        isRead = true;
+        isRead = isShell;
       }
       if (program === "eval" && rest.some(couldMove)) moved = true;
     }
@@ -1516,7 +1523,7 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, fed
         const texts = isRun || pieces ? here : [];
         if (bracesBehind([...words.slice(from), ...texts])) return `${NO_BRACES}.`;
         for (const word of texts) {
-          const why = gitReadsOf(word.text, place, cwd, moved, isRun && part.some(isFromFile), !isRun && (words.some(couldBeShell) ? "shell" : true)); // zsh gives a program both, the text and the file.
+          const why = gitReadsOf(word.text, place, cwd, moved, isRun && part.some(isFromFile), !isRun && (words.slice(first).some(couldBeShell) ? "shell" : true)); // zsh gives a program both, the text and the file.
           if (why !== null) return why;
         }
         const behind = readsBehind(words.slice(from), here, pieces, place, cwd, moved, stdin);

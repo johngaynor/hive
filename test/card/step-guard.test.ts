@@ -1266,7 +1266,12 @@ const GUARDED: [command: string, says: string][] = [
   ["cat <<EOF\n$(echo $$$[ '$(git push origin main)' ])\nEOF", "refused"],
   ["cat <<EOF\n$(echo $[1 + 2]) in $HOME\nEOF", "nothing"],
   ["cat <<EOF\n$(echo $[$n + 1]) in $HOME\nEOF", "nothing"],
-  // But a `$[` is only text after the shell's process ID, and in dash, so a `case` on the next line is one.
+  ["cat <<EOF\n$(echo $[1 2]) git\nEOF", "refused"], // Two words side by side could be a command.
+  // After the shell's process ID a `$[` starts a sum in zsh, where a single quote quotes nothing.
+  ["cat <<EOF\n$(echo $$[ '$(git push origin main)' ])\nEOF", "refused"],
+  ["cat <<EOF\n$(true || echo $$[ ' ]; git push origin main; echo \\')\nEOF", "refused"],
+  // In bash it is only text there, as a `$[` is in dash, so a `case` on the next line is one. A `$'` there is a plain quote in bash.
+  ["cat <<EOF\n$(echo $$'\\' ; git push origin main; echo \"'\" '\"' \\')\nEOF", "refused"],
   ["cat <<EOF\n$(x=$$[\ncase x in ]) ;; x) git push origin main;; esac)\nEOF", "refused"],
   ["dash -c 'cat <<EOF\n$(x=$[\ncase x in ]) ;; x) git push origin main;; esac)\nEOF'", "refused"],
   ["cat <<EOF\n$(echo $$[1]) in $HOME\nEOF", "nothing"],
@@ -1294,7 +1299,10 @@ const GUARDED: [command: string, says: string][] = [
   ["timeout 60 node -e 'const n = 1 << k;\nconsole.log(`${n ? \"a\" : \"b\"} items`)'", "refused"], // Here that command starts with a variable.
   // But not in one given to a shell, also where the guard can't tell the shell's `-c`, or its name.
   ["timeout 60 bash -c 'cat <<EOF\nat $(date # )\n2>/dev/null $GIT push origin main\n)\nEOF'", "refused"],
-  ...["bash -{c,e}", "timeout 60 bash -{c,e}", "timeout 60 /bin/ba?h -c", 'timeout 60 bash "$FLAG"'].map((shell): [string, string] => [`${shell} 'cat <<EOF\n$(date # )\n/usr/bin/gi? push origin main\n)\nEOF'`, "refused"]),
+  ...["bash -{c,e}", "repeat 1 bash -{c,e}", "timeout 60 /bin/ba?h -c", "timeout 60 BASH -c", "timeout 60 /bin/ba?h <<<", "{bash ../../dev/stdin <<<", "env X=$FLAG", "env SHELL=/bin/bash repeat 1 bash -{c,e}"].map((shell): [string, string] => [`${shell} 'cat <<EOF\n$(date # )\n/usr/bin/gi? push origin main\n)\nEOF'${shell.startsWith("{") ? "; }" : ""}`, "refused"]),
+  [["echo", "/bin/ba?h -c"].map((program) => `timeout 60 ${program} 'cat <<EOF\n$(date # )\n/usr/bin/gi? push origin main\n)\nEOF'`).join("; "), "refused"], // The same text, first given to no shell.
+  // A name that can become no shell's isn't one, nor is a word that sets a variable, unless the shell can split it.
+  ...["timeout 60 nod? -e", 'env NODE_ENV="$MODE" node -e', "env SHELL=/bin/bash node -e", 'env NODE_ENV="$MODE" node <<<', "NODE_ENV=$MODE timeout 60 node <<<"].map((program): [string, string] => [`${program} 'const n = 1 << k;\nconsole.log(\`n is \${n ? "a" : "b"}\`)'`, "nothing"]),
   // With one that is sure, what follows is only text.
   ["cat <<EOF\n$(date) is when git ran in $HOME\nEOF", "nothing"],
   ["cat <<EOF\n$((1<<2)) git\nEOF", "nothing"],
@@ -2188,7 +2196,7 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   for (const command of ["git blame --contents ../outside.txt README.md", "git blame --ignore-revs-file=../outside.txt README.md", "git blame -S ../outside.txt README.md", "git grep -f ../outside.txt", "git hash-object ../outside.txt"]) assert.match(await guardWhy(args, folder, { command }), /only a file in the card's folder/, `${command} is refused with which files git may read`);
   for (const command of ["! git fetch origin", "! hive test", "! gh pr view 1", 'until git grep -q -e "$X"; do git status; done']) assert.match(await guardWhy(args, folder, { command }), /^Run this on its own/, `${command} is refused as a command to run on its own`);
   for (const command of ['git grep -n"$X"', "git blame -L $A,$B README.md", 'git blame -L "$A,$B" README.md', 'git grep "$X"']) assert.match(await guardWhy(args, folder, { command }), /Write each option of git out.*`git blame -L"\$FROM,\$TO"`/, `${command} is refused with how to write it`);
-  for (const command of ['cat <<EOF\n$(echo "${A:-$B}") git\nEOF', "sh -c 'cat <<EOF\n$(git log # x)\nEOF'"]) assert.match(await guardWhy(args, folder, { command }), /in the text of a heredoc ends.*`<<'EOF'`.*a `\$\{…\}` with more than plain text/, `${command} is refused with how to write its heredoc`);
+  for (const command of ['cat <<EOF\n$(echo "${A:-$B}") git\nEOF', "sh -c 'cat <<EOF\n$(git log # x)\nEOF'", "timeout 60 bash \"$FLAG\" 'cat <<EOF\n$(date # )\n/usr/bin/gi? push origin main\n)\nEOF'"]) assert.match(await guardWhy(args, folder, { command }), /in the text of a heredoc ends.*`<<'EOF'`.*a `\$\{…\}` with more than plain text/, `${command} is refused with how to write its heredoc`);
   for (const command of ['echo "$\\\nx"', `sh -c 'git log; echo "$\\\nx"'`]) assert.match(await guardWhy(args, folder, { command }), /Write what follows the `\$` on the same line/, `${command} is refused with how to write its lines`);
   assert.match(await guardWhy(args, folder, { command: "git log --output=x" }), /leave out `--output`, and read what git prints/, "and so does that of --output");
   for (const command of ["git log -O../outside.txt", "cd src && git log -O order.txt"]) assert.match(await guardWhy(args, folder, { command }), /as in `git diff -Oorder\.txt`, with no `cd` before it/, `and so does that of ${command}`);
