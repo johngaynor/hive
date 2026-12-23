@@ -224,7 +224,7 @@ for (const [what, at, presses, words, color, button, can, below = null, fault = 
   });
 }
 
-/** The Services tab as it shows at 18:00 on January 5, with `seen` as what the panel last read. `draw` gives what is on it, `words` all that the row of `part` says, `press` clicks the button of that row as it was `drawn`, and `timer` is the one that draws it again. */
+/** The Services tab as it shows at 18:00 on January 5, with `seen` as what the panel last read. `draw` gives what is on it, `words` all that the row of `part` says, `press` clicks the button of the Watch row as it was `drawn`, and `timer` is the one that draws it again. */
 async function tab(t: TestContext, seen: object) {
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
   fakeHerdr();
@@ -235,9 +235,9 @@ async function tab(t: TestContext, seen: object) {
   return {
     draw,
     words: (part: "watches" | "dispatchers" = "watches") => read(draw().ids.get(`${part}-status`)).texts.map(({ text }) => text),
-    press: (drawn = draw(), part: "watches" | "dispatchers" = "watches") => {
+    press: (drawn = draw()) => {
       const cx = context();
-      drawn.ids.get(`${part}-button`).click({}, cx);
+      drawn.ids.get("watches-button").click({}, cx);
       cx.open = false;
       return cx;
     },

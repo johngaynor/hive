@@ -12,7 +12,6 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { openLoads, readLoads } from "../../src/runner/load.ts";
-import type { Load } from "../../src/runner/load.ts";
 import { HOST, PROTOCOL, ask, dispatcherFile } from "../../src/runner/reach.ts";
 import { standsHere } from "../../src/runner/stands.ts";
 import { LIMIT, dispatchHere, ownHome, ownTokenOf, tokenOf, until } from "../dispatching.ts";

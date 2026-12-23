@@ -361,8 +361,8 @@ for (const [what, handoffs, step, crashes] of STUCK) {
 }
 
 /** The test factory with each step's x-services as `services` has it, and none where it doesn't. */
-function withServices(services: Record<string, StepServices>, from: Factory = factory): Factory {
-  return { ...from, steps: Object.fromEntries(Object.entries(from.steps).map(([name, step]) => [name, { ...step, services: services[name] ?? "none" }])) };
+function withServices(services: Record<string, StepServices>): Factory {
+  return { ...factory, steps: Object.fromEntries(Object.entries(factory.steps).map(([name, step]) => [name, { ...step, services: services[name] ?? "none" }])) };
 }
 
 /** What docker was asked to do, less where each service is: `up` with the names, or `down`. */
@@ -509,7 +509,6 @@ function trackerLinear(t: TestContext, open: Open[] = [], key: string | null = K
         return { data: { issueCreate: { issue: linearIssue({ number, title: variables.title! }) } } };
       }
       if (query.includes("commentCreate")) return { data: { commentCreate: { success: true, comment: { id: "comment-1" } } } };
-      if (query.includes("issueUpdate")) return { data: { issueUpdate: { success: true } } };
       if (/issues\(/.test(query)) return { data: { issues: { nodes: issues.map(({ number, text }) => ({ ...linearIssue({ number, title: TIMER.title, text }), createdAt: `2026-01-01T10:${number}:00.000Z` })) } } };
       if (/teams\(/.test(query)) return { data: { teams: { nodes: [{ id: "home", key: "LAB", name: "Lab" }] } } };
       if (/team\(/.test(query)) return { data: { team: { states: { nodes: STATES[variables.type!] ?? [] } } } };

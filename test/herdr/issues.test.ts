@@ -198,7 +198,7 @@ async function spacesPanel(seen: object, tab: string) {
 test("the Issues tab leaves out the issues of another space, and counts only those it lists", async () => {
   const { draw, pill } = await spacesPanel({ ...SEEN, label: "Space/api" }, "Issues");
   const listed = (id: string) => read(draw().ids.get(id)).texts.map(({ text }) => text);
-  const rows = (name: string, status = "Backlog") => [name, `About ${name}`, status];
+  const rows = (name: string) => [name, `About ${name}`, "Backlog"];
   /** The row of an issue with no Space label, which says so. */
   const bare = (name: string, status = "Backlog") => [name, `About ${name}`, "no space", status];
   assert.deepEqual(listed("issues"), ["Todo", ...bare("LAB-1", "Todo"), "Backlog", ...rows("LAB-4"), ...bare("LAB-2")]);
