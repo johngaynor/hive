@@ -12,6 +12,7 @@ import { test as plainTest } from "node:test";
 import type { TestContext } from "node:test";
 import { keepEnds, levelNow, setLevel } from "../../src/runner/level.ts";
 import { switchMachine } from "../../src/runner/off.ts";
+import { setProfile } from "../../src/runner/profile.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
 import { openScalerLog, readScaled } from "../../src/runner/scaler-log.ts";
 import type { GaveBack, Refused, Rented } from "../../src/runner/scaler-log.ts";
@@ -496,6 +497,24 @@ const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void
       assert.deepEqual(kept(), [first, refused(Date.now(), [], why)]);
     },
   ]),
+  [
+    "an AWS profile that is set between two looks is the one of the next look, and a refused line names it once AWS can't be reached with it",
+    "low",
+    async (scene) => {
+      const { cloud, look, handsIn } = scene;
+      await look();
+      const before = cloud.profiles();
+      assert.deepEqual([...new Set(before)], [process.env.AWS_PROFILE ?? ""]);
+      await setProfile("hive-rent");
+      await look();
+      assert.deepEqual(cloud.profiles().slice(before.length), ["hive-rent", "hive-rent"], "the check before it is saved, and the look");
+      await busyMini(scene);
+      await handsIn("a");
+      cloud.fails(NO_SIGN_IN);
+      await look(10 * MINUTE);
+      assert.deepEqual(kept(), [refused(Date.now(), [], `hive can't reach AWS with the profile hive-rent: ${NO_SIGN_IN}. Check it with aws configure list --profile hive-rent, and run this again.`)]);
+    },
+  ],
   ...([
     ["no run waits", async () => {}],
     ["the machine for the one run that waits is on its way", async (scene) => {
