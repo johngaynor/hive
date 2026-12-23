@@ -5,7 +5,7 @@ import { age, cellsOf, keepReadings, levelOf, memoryLevel } from "../../herdr/mo
 const NOW = 1_000_000_000_000;
 const MINUTE = 60_000;
 
-const reading = (cpu: number, memory = 40, pressure: string | null = null) => ({ cpu, memory, pressure });
+const reading = (cpu: number, memory = 40) => ({ cpu, memory, pressure: null });
 const gauge = (history: ReturnType<typeof reading>[], now: ReturnType<typeof reading> | null = history.at(-1) ?? null) => ({ history, now });
 const row = (name: string, state: string, more: object = {}) => ({ name, state, text: state === "busy" ? "running tests" : state, since: null, ...more });
 
