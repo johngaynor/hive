@@ -9,7 +9,7 @@
 //
 // balance.ts reads that from the lines that the dispatcher keeps, a line a minute,
 // and balance-chart.js works it out. The tile reads once a minute, only while
-// hive-v3 is on. Its frame is that of the tiles that tile.js draws.
+// hive-v3 is on. Its frame is that of the other tiles, from tile.js.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec } from "herdr";
