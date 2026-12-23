@@ -140,6 +140,8 @@ const AUTOMATIONS: [what: string, make: (folder: string) => string | void, ...st
   ["an automations that is a file", (folder) => writeFileSync(path.join(folder, "automations"), ""), "automations: it can't be read: ENOTDIR"],
   ["an automations that is a link to nothing", (folder) => symlinkSync("nowhere", path.join(folder, "automations")), "automations: it can't be read: ENOENT"],
   ["an automation.md that is a folder", (folder) => void mkdirSync(path.join(folder, NIGHTLY), { recursive: true }), `${NIGHTLY}: it can't be read: EISDIR`],
+  ["an automation.md that is a link to nothing", (folder) => { mkdirSync(path.join(folder, "automations/nightly"), { recursive: true }); symlinkSync("nowhere", path.join(folder, NIGHTLY)); }, `${NIGHTLY}: it can't be read: ENOENT`],
+  ["an automation whose folder is a link to nothing", (folder) => { mkdirSync(path.join(folder, "automations")); symlinkSync("nowhere", path.join(folder, "automations/nightly")); }, `${NIGHTLY}: it can't be read: ENOENT`],
   ["an automation.md that is closed", shutting(NIGHTLY), `${NIGHTLY}: it can't be read: EACCES`],
   ["an automation.md in a folder that is closed", shutting("automations/nightly"), `${NIGHTLY}: it can't be read: EACCES`],
 ];
@@ -165,6 +167,19 @@ for (const [what, make, ...starts] of AUTOMATIONS) {
       }
     });
   }
+}
+
+for (const file of [NIGHTLY, "automations"]) {
+  test(`an expanded factory with a prompt of its import's in ${file} is read as it is, as when a card's sub-issues start with it`, (t) => {
+    const { folder } = strictOf(t, (factory) => {
+      mkdirSync(path.dirname(path.join(factory, file)), { recursive: true });
+      writeFileSync(path.join(factory, file), "Plan it.\n");
+      swap(factory, "factory.yaml", "prompt: { file: stages/plan.md }", `prompt: { file: ${file} }`);
+    });
+    const plain = expanded(folder);
+    assert.equal(readFactory(plain).steps.plan!.prompt, "Plan it.");
+    assert.equal(expanded(plain), plain);
+  });
 }
 
 test("a factory that imports nothing is told of its automations beside what else is wrong with it", (t) => {

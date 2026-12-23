@@ -82,7 +82,7 @@ type Extended = { from: Import; name: string } | { problem: string } | null;
  * imports or extends something itself first, in the same way. It throws a
  * FactoryError for `folder` that lists every problem. For one that imports and
  * extends nothing, it does so only when something is wrong with its automations,
- * and leaves any other problem to readFactory.
+ * and leaves any other problem to readFactory, or to readRoutine for a routine.
  */
 export function expanded(folder: string, { fetch = true }: { fetch?: boolean } = {}): string {
   return expandedAfter(folder, [], fetch);
@@ -101,7 +101,8 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean): string 
   const extendsBlueprint = blueprint !== null && Object.hasOwn(blueprint, "extends");
   const extendsWorker = ({ settings }: Worker) => Object.hasOwn(mapping(settings) ?? {}, "extends");
   const read = readImports(folder, reader);
-  const ofAutomations = chain.length === 0 ? automationProblems(folder) : []; // An import's own are let be, since only the blueprint and the workers come from it.
+  // An import's own are let be, since only the blueprint and the workers come from it. An expanded factory has none, and what is in their place there is a prompt.
+  const ofAutomations = chain.length === 0 && !isExpanded(folder) ? automationProblems(folder) : [];
   if (read.imports.length === 0 && read.problems.length === 0 && !extendsBlueprint && !workers.some(extendsWorker)) {
     if (ofAutomations.length > 0) throw new FactoryError(folder, [...problemsOf(folder), ...ofAutomations]);
     return folder;
@@ -200,6 +201,11 @@ function automationProblems(folder: string): string[] {
     if (problems.length > 0) return problems;
     return mapping(data)?.enabled === false ? [] : [`automations/${name}: it has triggers, which hive can't carry out yet`];
   });
+}
+
+/** Whether `folder` is one that hive expanded a factory into, as a card is saved with and its sub-issues start with. */
+function isExpanded(folder: string): boolean {
+  return path.dirname(path.resolve(folder)) === path.join(homedir(), ".hive", EXPANDED);
 }
 
 /** What readFactory finds wrong with the factory in `folder`. */
