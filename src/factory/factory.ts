@@ -62,7 +62,7 @@ export interface Step {
   services: StepServices;
   /** Whether a run that ends after it leaves the card's services up while its pull request is open, for the human to try. */
   keepServices: boolean;
-  /** Whether the runs of the tests that `hive test` hands in to the dispatcher at it go out before every run that isn't so marked, which `x-tests: first` asks. */
+  /** Whether the runs of the tests that `hive test` hands in to the dispatcher at it go out before every run that isn't so marked, but for one that is pinned to a machine there, which `x-tests: first` asks. */
   testsFirst: boolean;
   /** Whether its agent gives the grade and class of each of its findings, which its end line in the log keeps. */
   findings: boolean;
@@ -727,7 +727,7 @@ interface OfsStage {
   "x-services"?: unknown;
   /** And this one: whether a run that ends after the stage leaves the card's services up while its pull request is open. It doesn't when the key isn't there. */
   "x-keep-services"?: unknown;
-  /** And this one: `first` when the runs of the tests that the stage hands in go out before the others that wait. They take their turn as any others when the key isn't there. */
+  /** And this one: `first` when the runs of the tests that the stage hands in go out before the others that wait, but for those that are pinned to a machine there. They take their turn as any others when the key isn't there. */
   "x-tests"?: unknown;
   /** And this one: whether the stage's agent gives the grade and class of each of its findings, for the log. It doesn't when the key isn't there. */
   "x-findings"?: unknown;
