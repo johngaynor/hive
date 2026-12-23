@@ -74,7 +74,21 @@ Until then, a rule for an agent goes in one of these, and no real need has turne
 
 **Of a `harness`, hive reads `type`, `model` and `reasoningLevel`,** in `workerDefaults` and in a worker. The `type` can only be `claude-code`, and the `reasoningLevel` is [the worker's effort](step-keys.md#setting-a-workers-effort). A level that hive can't give is a problem of the factory: `workers/<name>: its reasoningLevel is "ultra", and hive can only give low, medium, high, xhigh or max`, or the same after `factory.yaml workerDefaults`.
 
-Every other key of the spec that hive doesn't read, such as `integrations` or `requiredRepos`, is let through by the schema and left alone, and so are the spec's other kinds of file, such as `settings/` and `skills/`. Its import files hive does read, as the next part says. `scorerDefaults` is left alone too, also with a `runner`, an `mcpServers` or a `secrets` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
+Every other key of the spec that hive doesn't read, such as `integrations` or `requiredRepos`, is let through by the schema and left alone, and so are the spec's other kinds of file, such as `settings/` and `skills/`. Its import files hive does read, as [Imports](#imports) says. `scorerDefaults` is left alone too, also with a `runner`, an `mcpServers` or a `secrets` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
+
+## What another runtime does with hive's keys
+
+The limits of a hive factory are hive's own. They are in keys that start with `x-`, which the spec leaves to each tool, so another runtime of the spec takes the same `factory.yaml` and passes over them. The graph, the workers and the prompts still hold there. Each limit is then only asked for in the prompts, and nothing enforces it.
+
+With the default factory, three of these could do harm:
+
+- **A reviewer that can edit and push.** Without `x-may`, nothing holds the review step to reading, nor keeps research from pushing.
+- **The web open at every step.** Without `x-web`, and with no `networkPolicy`, which hive refuses, every step can reach the network. The session that read pages then goes on to write and push.
+- **An agent that picks the first step.** Without `x-label`, an agent judges the `when` of each edge of the start. A card that it wrongly sends to fast gets no review and no qa.
+
+[The table of every key](step-keys.md#every-key-that-hive-reads) has the rest, with the spec's nearest key to each.
+
+No key makes another runtime refuse such a factory. The spec has one device for that, since a runtime that can't enforce a factory's hooks has to reject the run, but [hive refuses hooks itself](#what-hive-refuses-of-020). So before you run a hive factory elsewhere, set these limits in that runtime's own way.
 
 ## Files that can't be read
 

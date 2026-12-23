@@ -1,7 +1,8 @@
 // Starts hive: none
 // Checks the links of README.md and of each doc in docs/: that each relative
 // one leads to a file that is there and, where it has a #, to a heading of that
-// file, and that README.md lists every doc.
+// file, and that README.md lists every doc. Also that the table of
+// docs/step-keys.md has the x- keys that src/factory/factory.ts reads.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -158,5 +159,63 @@ for (const [what, files, broken] of FIXTURES) {
       writeFileSync(path.join(root, file), text);
     }
     assert.deepEqual(brokenLinks(root, docsOf(root)), broken);
+  });
+}
+
+/** The heading in docs/step-keys.md of the part that has the table of the keys. */
+const KEYS_HEADING = "## Every key that hive reads";
+
+/** What is wrong with the table of the x- keys in `doc`, the text of docs/step-keys.md, beside `source`, that of the code that reads them, one line for each problem. */
+function keyProblems(source: string, doc: string): string[] {
+  const read = new Set([...source.matchAll(/"(x-[a-z0-9-]+)"/g)].map(([, key]) => key!));
+  const lines = doc.split("\n");
+  const start = lines.indexOf(KEYS_HEADING);
+  if (start === -1) return [`there is no heading ${KEYS_HEADING}`];
+  const length = lines.slice(start + 1).findIndex((line) => /^#{1,6} /.test(line));
+  const part = lines.slice(start + 1, length === -1 ? undefined : start + 1 + length);
+  const [header = [], , ...rows] = part.filter((line) => line.startsWith("|")).map((line) => line.split("|").slice(1, -1).map((cell) => cell.trim()));
+  const problems: string[] = [];
+  const places = new Map<string, string[]>();
+  for (const cells of rows) {
+    const key = /`(x-[a-z0-9-]+)`/.exec(cells[0] ?? "")?.[1];
+    if (key === undefined) {
+      problems.push(`a row starts with no key: ${cells[0]}`);
+      continue;
+    }
+    places.set(key, [...(places.get(key) ?? []), cells[1] ?? ""]);
+    if (cells.length !== header.length) problems.push(`a row of ${key} has ${cells.length} cells, and the header has ${header.length}`);
+    if (cells.includes("")) problems.push(`a row of ${key} has an empty cell`);
+  }
+  for (const key of read) if (!places.has(key)) problems.push(`${key} is read, and has no row`);
+  for (const [key, at] of places) {
+    if (!read.has(key)) problems.push(`${key} has a row, and isn't read`);
+    // The one key that means something else in each of two places.
+    const wanted = key === "x-label" ? ["start", "gate"] : [];
+    for (const place of wanted) if (!at.some((cell) => cell.includes(place))) problems.push(`${key} has no row for a ${place}`);
+    if (at.length > Math.max(wanted.length, 1)) problems.push(`${key} has ${at.length} rows`);
+  }
+  return problems;
+}
+
+test("the table of docs/step-keys.md has each x- key that src/factory/factory.ts reads, and no other", () => {
+  const problems = keyProblems(readFileSync(path.join(HIVE, "src/factory/factory.ts"), "utf8"), readFileSync(path.join(HIVE, "docs/step-keys.md"), "utf8"));
+  assert.deepEqual(problems, [], problems.join("\n"));
+});
+
+/** Each row is the rows of a table, and what keyProblems says of it beside code that reads x-web and x-label. */
+const TABLES: [what: string, rows: string[], problems: string[]][] = [
+  ["a table in order", ["| [`x-web`](#web) | A step |", "| `x-label` | An edge of the start |", "| `x-label` | A gate |"], []],
+  ["a key that is read and has no row", ["| `x-label` | An edge of the start |", "| `x-label` | A gate |"], ["x-web is read, and has no row"]],
+  ["a key that isn't read", ["| `x-web` | A step |", "| `x-gone` | A step |", "| `x-label` | An edge of the start |", "| `x-label` | A gate |"], ["x-gone has a row, and isn't read"]],
+  ["an empty cell", ["| `x-web` | |", "| `x-label` | An edge of the start |", "| `x-label` | A gate |"], ["a row of x-web has an empty cell"]],
+  ["a row that is a cell short", ["| `x-web` |", "| `x-label` | An edge of the start |", "| `x-label` | A gate |"], ["a row of x-web has 1 cells, and the header has 2"]],
+  ["an x-label with no row for a gate", ["| `x-web` | A step |", "| `x-label` | An edge of the start |"], ["x-label has no row for a gate"]],
+  ["a key with two rows", ["| `x-web` | A step |", "| `x-web` | A step |", "| `x-label` | An edge of the start |", "| `x-label` | A gate |"], ["x-web has 2 rows"]],
+];
+
+for (const [what, rows, problems] of TABLES) {
+  test(`keyProblems says what is wrong, for ${what}`, () => {
+    const doc = ["# Keys", "", KEYS_HEADING, "", "| Key | Where |", "| -- | -- |", ...rows, "", "## Another part", "", "| `x-other` | A table that isn't of the keys |"].join("\n");
+    assert.deepEqual(keyProblems('stage["x-web"]; const LABEL = "x-label"; // `x-said`', doc), problems);
   });
 }
