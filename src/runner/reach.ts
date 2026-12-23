@@ -37,8 +37,9 @@ export const PORT = 4483;
  * run in any way that an older one can't read. An older one sends the workers'
  * token, so those two take either. Nor has a dispatcher such a number
  * for hive test. So one that can run only some areas of the tests says so in each
- * answer about a run, in the header AREAS, and one that can run a shard of them
- * in the header SHARDS, and hive test goes by those.
+ * answer about a run, in the header AREAS, one that can run a shard of them in
+ * the header SHARDS, and one that can keep a run for one machine in the header
+ * PINNED, and hive test goes by those.
  */
 export const PROTOCOL = 7; // 7 is the first whose worker says in `tools` what it runs the tests with.
 
@@ -48,6 +49,9 @@ export const OTHER_HIVE = "x-other-hive";
 /** The header that is `yes` in what a dispatcher that knows areas answers to hive test, and that has the areas of a run that goes to a worker, as a part of a URL. */
 export const AREAS = "x-areas";
 
+/** What the name of an area can be. It reaches a shell through the repo's justfile, so it has nothing in it that means something there, and can't be taken for an option. */
+export const AREA = /^[\w./][\w./-]*$/;
+
 /** The areas in a text that has them with a space between, as they are sent and kept. None stands for all the tests. */
 export function areasIn(text: string | null | undefined): string[] {
   return text ? text.split(" ") : [];
@@ -55,6 +59,9 @@ export function areasIn(text: string | null | undefined): string[] {
 
 /** The header that is `yes` in what a dispatcher that knows shards answers to hive test. */
 export const SHARDS = "x-shards";
+
+/** The header that is `yes` in what a dispatcher that knows runs that are pinned to one machine answers to hive test. */
+export const PINNED = "x-pinned";
 
 /** The header that has the shard of a run that goes to a worker, such as 2/4, or nothing for all the tests. */
 export const SHARD = "x-shard";
@@ -296,6 +303,8 @@ export interface State {
   workers: WorkerState[];
   /** The checkout of each run that waits, in the order in which they would go out now. */
   waiting: string[];
+  /** How many of those wait for the one machine that they are pinned to, and so hold up no run that isn't. It is left out when none does, and by a dispatcher of an older hive. */
+  pinned?: number | undefined;
   /** What all rented machines cost, also those that have left or have no price any more. A dispatcher of an older hive leaves it out. */
   rentedCost?: RentedCost | undefined;
   /** How it rents machines at AWS by itself. A dispatcher of an older hive leaves it out. */

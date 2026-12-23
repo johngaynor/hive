@@ -378,6 +378,7 @@ The dispatcher looks every 15 seconds which runs wait and which machines AWS lis
 **A run counts as waiting** when no machine has it and its `hive test` is still there, but for these:
 
 - **A run that one of your own machines is free to take** doesn't count. A machine is your own when it has no price.
+- **A run that is [pinned to one machine](tests.md#a-test-area-that-runs-on-one-machine)** doesn't count, since no other machine could take it.
 - **A run in [shards](tests.md#taking-turns-with-the-tests) counts as one,** and only while no machine has any of its shards.
 - **A run for which a rented machine is free or on its way** has no other one rented. A machine is on its way from its launch until its worker has connected. A machine isn't free for a run that couldn't be started there, or that [went back from there](tests.md#running-the-tests-on-other-machines) and is to go to another machine.
 
