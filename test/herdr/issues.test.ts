@@ -767,9 +767,9 @@ test("when a later look at a space with several repos fails, its teams, repos an
   (new Hive() as any).init({}, cx);
   const settled = () => new Promise((resolve) => setImmediate(resolve));
   const { space: _space, ...read } = SHOP;
-  world.reads.shift()({ code: 0, stdout: JSON.stringify(read), stderr: "" });
+  world.reads.shift()({ code: 0, stdout: JSON.stringify({ ...read, space: "/s/shop" }), stderr: "" });
   await settled();
-  assert.deepEqual(world.kept["hive-seen"], { ...read, space: "s1" });
+  assert.deepEqual(world.kept["hive-seen"], { ...read, hiveSpace: "/s/shop", space: "s1" });
   cx.timers.find(({ ms }: { ms: number }) => ms === 5000).tick(context());
   world.reads.shift()({ code: 1, stdout: "", stderr: "Error: broken\n" });
   await settled();

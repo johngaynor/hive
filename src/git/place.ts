@@ -30,7 +30,18 @@ interface Astray {
 }
 
 /** That hive runs no git in a worktree, since it leads to other git folders than hive noted, or its note can't be read. */
-export class NoGitThere extends HiveError {}
+export class NoGitThere extends HiveError {
+  /** The worktree. */
+  folder: string;
+  /** Whether it has no .git at all, as while hive removes the worktree. */
+  gone: boolean;
+
+  constructor(message: string, folder: string) {
+    super(message);
+    this.folder = folder;
+    this.gone = tried(() => (lstatSync(path.join(folder, ".git")), folder)) === null;
+  }
+}
 
 /** That git can't go through the worktrees of a repo, since the commondir of one of them can't be read or names no folder. git fails at such a one, or waits for good when it is a named pipe, whichever worktree it is asked about. */
 export class NoListing extends HiveError {
@@ -78,7 +89,7 @@ export function checkPlace(folder: string): void {
     const place = notedIn(at);
     if (place !== null) {
       const astray = leadsAstray(place);
-      if (astray !== null) throw new NoGitThere(refusal(place, astray));
+      if (astray !== null) throw new NoGitThere(refusal(place, astray), at);
       return;
     }
     if (path.dirname(at) === at) return;
@@ -209,7 +220,7 @@ function notedIn(folder: string): GitPlace | null {
   } catch (error) {
     const isSeen = tried(() => (lstatSync(file), file)) !== null;
     if (!isSeen && !lstatSync(path.join(folder, ".git"), { throwIfNoEntry: false })?.isFile()) return null;
-    throw new NoGitThere(`hive runs no git in ${folder}, since its note of where the git folder is, ${file}, can't be read: ${saidBy(error)}.`);
+    throw new NoGitThere(`hive runs no git in ${folder}, since its note of where the git folder is, ${file}, can't be read: ${saidBy(error)}.`, folder);
   }
 }
 

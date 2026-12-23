@@ -474,6 +474,66 @@ export function spaceLabel(checkout: string): string {
   return `Space/${path.basename(spaceOf(checkout))}`;
 }
 
+/**
+ * The labels of all the spaces that a repo is in, or may be in, in order. `checkouts` are its main folder and all
+ * of its worktrees that git lists. A link to any of them, or to a folder in one, leads to the repo, and a space may have it when hive can't
+ * list the space's links or follow one of them. When hive can't list the spaces themselves, `all` is false, and the
+ * labels are only of those whose folder is among `folders`. `names` has, by label, the names of the links in that space
+ * that lead to the repo, or null when hive can't tell them all.
+ */
+export function spaceLabels(checkouts: string[], folders: string[]): { labels: string[]; all: boolean; names: Record<string, string[] | null> } {
+  const own = checkouts.flatMap((checkout) => orUnread(() => ifThere(() => realpathSync.native(checkout)), null) ?? []);
+  const isOwn = (at: string) => own.includes(at) || (own.some((root) => at.startsWith(`${root}/`)) && ownsFolder(own, at));
+  const namesIn = (space: string) => orUnread(() => linkNames(space).filter((link) => {
+    const at = ifThere(() => realpathSync.native(path.join(space, "repos", link)));
+    return at !== null && isOwn(at);
+  }), null);
+  const all = path.join(homedir(), ".hive/spaces");
+  const listed = orUnread(() => (ifThere(() => readdirSync(all)) ?? []).filter((name) => !name.startsWith(".")), null);
+  const spaces = listed?.map((name) => path.join(all, name)) ?? folders.flatMap((folder) => orUnread(() => spaceAt(folder), null) ?? []);
+  const names = Object.fromEntries(spaces.map((space) => [`Space/${path.basename(asOnDisk(space))}`, namesIn(space)] as const).filter(([, links]) => links === null || links.length > 0));
+  return { labels: Object.keys(names).sort(), all: listed !== null, names };
+}
+
+/** The folder `space` of a space, by the name that it has on the disk, since a Mac finds it by a name in other capitals too. It is as given when that can't be told. */
+export function asOnDisk(space: string): string {
+  const given = path.resolve(space);
+  const all = path.dirname(given);
+  try {
+    const entry = lstatSync(given);
+    if (!entry.isSymbolicLink()) return path.join(all, path.basename(realpathSync.native(given)));
+    // The real path of a link is where it leads, so its own name is only in the list.
+    const name = readdirSync(all).find((name) => lstatSync(path.join(all, name)).ino === entry.ino);
+    return name === undefined ? given : path.join(all, name);
+  } catch {
+    return given;
+  }
+}
+
+/** Whether the folder `at`, which is in one of the checkouts `own` of a repo, is of that repo, and not of another one that is in there. When git can't tell, it goes by the nearest folder upwards that is a checkout of the repo or its git folder, or that is of another repo, since it has a `.git` or is a git folder itself. It throws a SpacesUnread when it can't look there. */
+function ownsFolder(own: string[], at: string): boolean {
+  try {
+    const checkout = checkoutOf(at);
+    if (checkout !== null) return own.includes(realpathSync.native(checkout));
+  } catch {} // hive runs no git there, or the folder has just gone.
+  const has = (folder: string, name: string) => ifThere(() => lstatSync(path.join(folder, name))) !== null;
+  const roots = [...own, ...own.map((root) => path.join(root, ".git"))];
+  for (let folder = at; !roots.includes(folder); folder = path.dirname(folder)) {
+    if (has(folder, ".git") || (has(folder, "HEAD") && has(folder, "objects"))) return false; // The second is a bare repo.
+  }
+  return true;
+}
+
+/** What `read` gives, or `otherwise` when it throws a SpacesUnread. */
+function orUnread<T, U>(read: () => T, otherwise: U): T | U {
+  try {
+    return read();
+  } catch (error) {
+    if (error instanceof SpacesUnread) return otherwise;
+    throw error;
+  }
+}
+
 /** A repo of a space, by its main folder and the names of all the links in the space's repos/ that lead there, in order. The first of them is its `name`. */
 export interface LinkedRepo extends OtherRepo {
   links: string[];

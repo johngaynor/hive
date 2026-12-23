@@ -526,6 +526,7 @@ test("the tile Needs you draws the cards that the panel read, in the design's fr
 /** Each row is a card, by what it has that another hasn't, and what the dialog that a click on its row opens has. */
 const OPENED: [what: string, more: object, has: string[]][] = [
   ["a card that asks", { status: "Asking", at: 0, asks: { key: "q1", quick: "yes", text: "Should it?", brief: null, command: [] } }, ["ask-yes", "ask-question"]],
+  ["a stuck card", { status: "Stuck", at: 0, text: "plan failed: No.", asks: null, resume: { key: "r1", step: "plan", command: [] } }, ["stuck-resume", "stuck-why"]],
   ["a card whose pull request waits for you", { status: "See PR", at: 2, asks: null, text: "ready to merge", link: "https://github.com/acme/api/pull/31" }, ["stands-pr", "stands-text"]],
 ];
 for (const [what, more, has] of OPENED) test(`the dialog of ${what} is drawn by the part that a click on its row names`, async () => {
@@ -667,7 +668,7 @@ test("in hive-v3, the block at the left of the head row reads the cards of the s
   world.reads.shift()({ code: 0, stdout: JSON.stringify({ accounts: [] }), stderr: "" });
   world.reads.shift()({ code: 0, stdout: "null", stderr: "" });
   await Promise.all(cx.spawned);
-  assert.deepEqual(world.kept["hive-seen"], { ...found, space: "read" });
+  assert.deepEqual(world.kept["hive-seen"], { ...found, hiveSpace: null, space: "read" });
   const { texts, ids } = drawn(reader.render(cx));
   assert.deepEqual([texts, ids.has("word"), ids.has("version")], [[], false, false]);
 });
