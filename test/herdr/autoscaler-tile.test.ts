@@ -33,7 +33,7 @@ const MIXED = {
   waiting: ["/code/export", "/code/totals", "/code/login"],
   workers: [worker(OWN), worker("mini-1"), { ...worker("mini-2"), state: "busy" }, worker("rent-1", 0.5), { ...worker("rent-2", 0.5), state: "busy" }, { ...worker("rent-3", 0.5), state: "busy", isOff: true }, { ...worker("rent-4", 0.5), state: "unreachable", why: "It has gone." }, { ...worker("rent-5", 0.5), state: "off", isOff: true }],
 };
-const REFUSED = "No machine was rented as rent-5. AWS said:\n  hive-rent-arm64: You have requested more vCPU capacity than your current limit";
+const RENT_REFUSED = "No machine was rented as rent-5. AWS said:\n  hive-rent-arm64: You have requested more vCPU capacity than your current limit";
 /** What autoscaler.ts prints of a dispatcher that runs, with no run that waits and no rented machine but for what `more` has. */
 const running = (hour: number | null, more: object = {}) => ({ state: "running", hour, waiting: 0, busy: 0, idle: 0, why: null, ...more });
 const NO_LEVEL = "~/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate, aggressive, max and off. Set one with hive rent level <level>.";
@@ -112,7 +112,7 @@ const KINDS_SAID = [
 const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | null, prints: object, scaler?: string | null][] = [
   ["a level with no end, and the sum of the prices", "moderate\n", having(0.5, 0.25), { level: { level: "moderate", until: null }, dispatcher: running(0.75, { idle: 2 }) }],
   ["how many runs wait, and how many of the rented machines alone have a run and are idle", "low\n", MIXED, { level: { level: "low", until: null }, dispatcher: running(2.5, { waiting: 3, busy: 2, idle: 1 }) }],
-  ["why a rent was refused", "low\n", { ...having(0.5), renting: { rented: 1, why: REFUSED } }, { level: { level: "low", until: null }, dispatcher: running(0.5, { idle: 1, why: REFUSED }) }],
+  ["why a rent was refused", "low\n", { ...having(0.5), renting: { rented: 1, why: RENT_REFUSED } }, { level: { level: "low", until: null }, dispatcher: running(0.5, { idle: 1, why: RENT_REFUSED }) }],
   ["until when a level for a while holds", "low 2099-12-22T10:32:00.000Z\noff\n", having(), { level: { level: "low", until: "22 Dec 16:02" }, dispatcher: running(0) }],
   ["the last level once the one for a while is over", "low 2020-12-22T10:32:00.000Z\nmoderate\n", having(), { level: { level: "moderate", until: null }, dispatcher: running(0) }],
   ["off when no level was set", null, having(), { level: { level: "off", until: null }, dispatcher: running(0) }],
@@ -358,13 +358,13 @@ test("the Autoscaler tile says how long ago it last read, which goes on between 
 test("the Autoscaler tile says in red why a rent was refused, cut short, with the whole of it in the tooltip, only while there is a reason", async () => {
   const { see, answer, timers } = await tile(v3("compute"));
   see();
-  await answer(says({ level: MODERATE, dispatcher: running(0.5, { idle: 1, why: REFUSED }) }));
+  await answer(says({ level: MODERATE, dispatcher: running(0.5, { idle: 1, why: RENT_REFUSED }) }));
   const { texts, ids } = see();
-  assert.deepEqual(texts.slice(-5).map(({ text, color }) => [text, color]), [["idle", "muted"], ["Rent refused", "ansi1"], [REFUSED.replace("\n  ", " "), "foreground"], ...NOTHING], "between the cells and the list, on one line");
+  assert.deepEqual(texts.slice(-5).map(({ text, color }) => [text, color]), [["idle", "muted"], ["Rent refused", "ansi1"], [RENT_REFUSED.replace("\n  ", " "), "foreground"], ...NOTHING], "between the cells and the list, on one line");
   assert.equal(ids.get("autoscaler-refused-edge").edge, "ansi1");
   assert.deepEqual([ids.get("autoscaler-refused-tint")?.fill, ids.get("autoscaler-refused-tint")?.alpha], ["ansi1", 0.05]);
   const why = ids.get("autoscaler-refused-why");
-  assert.deepEqual([why.cut, why.tip], [true, REFUSED]);
+  assert.deepEqual([why.cut, why.tip], [true, RENT_REFUSED]);
   timers[0]!.tick(context());
   await answer(says({ level: MODERATE, dispatcher: running(0.5, { idle: 1 }) }));
   assert.equal(see().ids.has("autoscaler-refused"), false);
