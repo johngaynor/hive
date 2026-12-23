@@ -5,13 +5,14 @@
 // what it does, and that of the level that holds is marked until you click another.
 // Under the rows is Holds, with a choice of how long, and the button Set, which sets
 // what is picked through level.ts, as hive rent level does. The tile then reads again
-// at once. Why it was refused shows until the next pick or Set. At the bottom is a
-// list of what the scaler did, and why.
+// at once, and Set waits for that, since the old level shows until then. Why it was
+// refused shows until the next pick or Set. At the bottom is a list of what the
+// scaler did, and why.
 //
 // autoscaler.ts reads that from the level's file, the dispatcher and scaler.jsonl,
 // and never asks AWS. It also puts what each level does in words. The tile reads as
-// Compute comes on and then every 15 seconds, only while Compute shows and the
-// window can be seen.
+// Compute comes on, every 15 seconds and after each Set, only while Compute shows and
+// the window can be seen.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, window } from "herdr";
@@ -31,12 +32,13 @@ const LEAST = 20 + 4 * ROW;
 /** The time that stands for none, so that a level holds from now on, and the choices, each with its key and its word. The key of any other is what level.ts takes. */
 const NOW_ON = "now";
 const TIMES = [[NOW_ON, "now on"], ["30m", "30m"], ["1h", "1h"], ["2h", "2h"], ["4h", "4h"]];
-/** How setting a level stands at first: no level picked, so that the one that holds is marked, and none refused. While level.ts runs it is `busy`, and the square of Set is `faint` for half of each blink. */
-const AT_REST = { picked: null, time: NOW_ON, busy: false, faint: false, why: null };
+/** How setting a level stands at first: no level picked, so that the one that holds is marked, and none refused. While level.ts runs it is `busy`, and the square of Set is `faint` for half of each blink. Once a Set has worked, what was read is `stale` until the next read ends. */
+const AT_REST = { picked: null, time: NOW_ON, busy: false, faint: false, why: null, stale: false };
 
-/** The level that is marked, or null for none, whether it needs a time and has none, and whether Set has something to do, by what `take` gave and how setting stands. Any time differs from what holds, and so does none from a level that was set for a while. */
-function toSet({ levels, level }, { picked, time }) {
+/** The level that is marked, or null for none, whether it needs a time and has none, and whether Set has something to do, by what `take` gave and how setting stands. Any time differs from what holds, and so does none from a level that was set for a while. While that is stale, the marked level can be the one from before the last Set, so there is nothing to do and nothing to say of it. */
+function toSet({ levels, level }, { picked, time, stale }) {
   const chosen = picked ?? level.level;
+  if (stale) return { chosen, lacksTime: false, can: false };
   const lacksTime = time === NOW_ON && levels.some((row) => row.level === chosen && row.needsTime);
   const differs = chosen !== level.level || time !== NOW_ON || level.until !== null;
   return { chosen, lacksTime, can: chosen !== null && !lacksTime && differs };
@@ -91,10 +93,11 @@ export class AutoscalerTile {
     cx.spawn(async (cx) => {
       const data = await take();
       if (sets !== this.sets) return; // Another read goes on in its place, or the next one is to come.
-      const before = JSON.stringify(this.data);
+      const isNew = this.set.stale || JSON.stringify(data) !== JSON.stringify(this.data);
       this.data = data;
+      this.set = { ...this.set, stale: false };
       this.busy = false;
-      if (JSON.stringify(data) !== before) cx.notify(); // A redraw draws the whole window again.
+      if (isNew) cx.notify(); // A redraw draws the whole window again.
     });
   }
 
@@ -115,7 +118,7 @@ export class AutoscalerTile {
     cx.notify();
     cx.spawn(async (cx) => {
       const why = await setTo(chosen, ...(time === NOW_ON ? [] : [time]));
-      this.set = why === null ? AT_REST : { ...AT_REST, picked, time, why };
+      this.set = why === null ? { ...AT_REST, stale: true } : { ...AT_REST, picked, time, why };
       this.sets += 1;
       this.busy = false;
       this.look(cx, true);
