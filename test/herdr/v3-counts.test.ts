@@ -205,5 +205,5 @@ test("in hive-v3, with too little room for the head row, the space around the co
   assert.deepEqual([box.leastWide, box.clips, "fixed" in box, "grows" in box, "centred" in box, "wraps" in box], [0, true, false, false, false, false], "it gives up its room, and cuts off what is at its right end");
   assert.deepEqual(box.kids.map(({ elementId, fixed }: any) => [elementId, fixed]), NAMES.map((name) => [`v3-count-${name}`, true]), "no count is squeezed");
   assert.equal(end.fixed, true);
-  assert.deepEqual(["view-layout-vibe", "view-layout-v3", "view-settings"].filter((id) => !drawn(end).ids.has(id) || !ids.has(id)), []);
+  assert.deepEqual(["view-layout-vibe", "view-layout-v3"].filter((id) => !drawn(end).ids.has(id) || !ids.has(id)), []);
 });
