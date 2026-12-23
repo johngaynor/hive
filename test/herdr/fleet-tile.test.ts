@@ -40,18 +40,22 @@ async function fleet(t: TestContext, said: object | null, { view = "compute", ke
   };
   const runs = part("v3-runs-tile");
   const asked = world.asked.length;
-  const its = part("v3-fleet-tile");
+  let its = part("v3-fleet-tile");
   if (said !== null) world.reads[0](said);
   await new Promise(setImmediate);
+  /** Has the timers of Fleet of that many milliseconds go off, and gives how often it asked to be drawn again. */
+  const tick = (every = 2000) => {
+    const cx = context();
+    for (const { ms, tick } of its.cx.timers) if (ms === every) tick(cx);
+    return cx.notified;
+  };
   return {
     show,
     draw: () => drawn(its.view.render(context())),
-    /** Has the timers of Fleet go off, and gives how often it asked to be drawn again. */
-    tick() {
-      const cx = context();
-      for (const { tick } of its.cx.timers) tick(cx);
-      return cx.notified;
-    },
+    tick,
+    blink: () => tick(440),
+    /** Has Herdr make Fleet anew, as when you come back from Vibe. */
+    remake: () => void (its = part("v3-fleet-tile")),
     /** How many reads Fleet itself has started. */
     reads: () => world.asked.length - asked,
     /** Has Test runs read again, and that read end with `said`. */
@@ -195,3 +199,163 @@ for (const [what, rows, ms, view, visible, again] of LATER) {
     assert.equal(tick(), 0, "its times are now those that it shows");
   });
 }
+
+const STATES = ["busy", "idle", "unreachable", "off"];
+for (const state of STATES) {
+  test(`of a machine of yours and a rented one that are ${state}, ${state === "idle" ? "only the rented one" : "neither"} has Give back in the Fleet tile`, async (t) => {
+    const { draw } = await fleet(t, says([row("this Mac", state), row("mini-1", state), row("rent-1", state, rented(0.17))]));
+    const { ids } = draw();
+    assert.deepEqual(["yours-0", "yours-1", "rented-0"].map((id) => words(ids.get(`fleet-${id}`)).includes("Give back:foreground")), [false, false, state === "idle"]);
+    assert.deepEqual([...ids.keys()].filter((id) => /-back$/.test(id)), state === "idle" ? ["fleet-rented-0-back"] : []);
+  });
+}
+
+let used = 100;
+/** The Fleet tile with this Mac and a rented machine that no test before had, since the tile keeps what became of each, and what is there to give it back. The machine's row is found by its name. */
+async function giving(t: TestContext) {
+  const aws = `rent-${used++}`;
+  const name = `ubuntu@${aws}`;
+  const saying = (state: string, more: object = rented(0.17)) => says([row("this Mac", "idle"), row(name, state, more)]);
+  const it = await fleet(t, saying("idle"));
+  /** The elements of the machine's row, or of what is with it, by the end of their ids. */
+  const its = () => {
+    const { ids } = it.draw();
+    const [id] = [...ids].find(([, el]) => el.tip === name) ?? assert.fail("it has no row");
+    return (what: string) => ids.get(id.replace(/-name$/, `-${what}`));
+  };
+  /** Its button: what it says, and whether it takes a click. */
+  const button = () => {
+    const el = its()("back");
+    return el === undefined ? null : [words(el).join(" "), "click" in el, "pointer" in el];
+  };
+  /** Runs what a click on that button does, as it was drawn then. */
+  const run = (el: any) => {
+    const cx = context();
+    el.click({}, cx);
+    cx.open = false; // The call has returned, as it does before the command ends.
+    return cx;
+  };
+  /** Why it couldn't be given back: what shows, its colour, whether that is cut short, and its tooltip. */
+  const failure = () => {
+    const el = its()("failed");
+    return el === undefined ? null : [...words(el), el.cut, el.tip];
+  };
+  /** What give-back.ts was run with, each time. */
+  const given = () => world.asked.filter(([, [script]]: [string, string[]]) => script!.endsWith("/give-back.ts"));
+  /** Ends the give-back that was started last. */
+  const end = async (ended: object) => {
+    world.reads[world.asked.lastIndexOf(given().at(-1))](ended);
+    await new Promise(setImmediate);
+  };
+  return { ...it, aws, saying, its, button, run, click: () => run(its()("back")), failure, given, end };
+}
+const IDLE_BUTTON = ["Give back:foreground", true, true];
+const AT_WORK = ["Giving back…:muted", false, false];
+const DONE = { code: 0, stdout: "Gave it back.\n", stderr: "" };
+
+test("a click on Give back runs give-back.ts for that machine by the name that AWS has, once, with 2 hours to end, and doesn't count as one on its row", async (t) => {
+  const it = await giving(t);
+  assert.deepEqual(it.button(), IDLE_BUTTON);
+  const before = it.its()("back");
+  const click = it.click();
+  assert.equal(click.notified, 1);
+  it.run(before); // The second of a double click, before the button is drawn anew.
+  assert.deepEqual(it.given(), [["node", ["/home/herdr/mods/hive/give-back.ts", it.aws], { timeout: 7_200_000 }]]);
+  for (const what of ["at work", "idle"]) {
+    const cx = it.run(it.its()("back-box"));
+    assert.equal(cx.stopped, true, what);
+    if (what === "at work") await it.end(DONE);
+  }
+  assert.equal(click.later.notified, 1, "it is drawn again once the command has ended");
+  assert.deepEqual([it.button(), it.failure()], [IDLE_BUTTON, null], "while the dispatcher still has it as idle");
+});
+
+test("Giving back… stays and takes no click whatever state the machine has meanwhile, also in a tile that is made anew", async (t) => {
+  const it = await giving(t);
+  it.click();
+  assert.deepEqual(it.button(), AT_WORK);
+  for (const said of [...STATES.map((state) => it.saying(state)), it.saying("unreachable", {})]) {
+    await it.readAgain(said);
+    assert.deepEqual(it.button(), AT_WORK);
+  }
+  it.remake();
+  assert.deepEqual(it.button(), AT_WORK);
+  assert.equal(it.tick(), 0);
+  await it.end(DONE);
+  assert.equal(it.tick(), 1, "the new tile, which wasn't clicked, sees that it has ended");
+  assert.equal(it.button(), null);
+});
+
+test("a give-back that ends while the tile isn't there leaves no Giving back… for when it is made anew", async (t) => {
+  const it = await giving(t);
+  const el = it.its()("back");
+  const cx = context();
+  cx.spawn = () => {}; // Herdr may drop what the view runs once it goes.
+  el.click({}, cx);
+  assert.deepEqual(it.button(), AT_WORK);
+  await it.end(DONE);
+  it.remake();
+  assert.deepEqual(it.button(), IDLE_BUTTON);
+});
+
+test("the square before Giving back… blinks while a machine is on its way back and the tile can be seen, and nothing is drawn again for it else", async (t) => {
+  const it = await giving(t);
+  const square = () => it.its()("back").kids[0].alpha;
+  assert.equal(it.blink(), 0);
+  it.click();
+  const seen = [square()];
+  for (let i = 0; i < 2; i++) {
+    assert.equal(it.blink(), 1);
+    seen.push(square());
+  }
+  assert.deepEqual(seen, [1, 0.25, 1]);
+  world.visible = false;
+  assert.equal(it.blink(), 0);
+  world.visible = true;
+  it.show("overview");
+  assert.equal(it.blink(), 0);
+  it.show("compute");
+  await it.end(DONE);
+  assert.equal(it.blink(), 0);
+});
+
+const REFUSED = "You are not authorized.\nrent-1 wasn't given back. It gets test runs again.";
+/** Each row is how give-back.ts ended, and all that the tile then says of it. */
+const FAILED: [what: string, ended: () => object, why: string][] = [
+  ["refuses", () => ({ code: 1, stdout: "", stderr: `${REFUSED}\n` }), REFUSED],
+  ["can't be started", () => Promise.reject(new Error("No such program: node")), "Couldn't give it back: No such program: node"],
+  ["is ended for taking too long", () => Promise.reject(new Error("timed out")), "Couldn't give it back: timed out"],
+  ["ends without a word, as when it is killed", () => ({ code: 137, stdout: "", stderr: "" }), "Couldn't give it back: node ended with 137"],
+];
+for (const [what, ended, why] of FAILED) {
+  test(`when give-back.ts ${what}, the Fleet tile says why in red under the machine's row, and the machine can be given back again`, async (t) => {
+    const it = await giving(t);
+    const click = it.click();
+    assert.equal(it.failure(), null);
+    await it.end(ended());
+    assert.equal(click.later.notified, 1);
+    assert.deepEqual(it.failure(), [`${why.replace("\n", " ")}:ansi1`, true, why]);
+    await it.readAgain(it.saying("off"));
+    assert.deepEqual([it.button(), it.failure()?.at(-1)], [null, why], "until the dispatcher has it as idle again");
+    await it.readAgain(it.saying("idle"));
+    assert.deepEqual([it.button(), it.failure()?.at(-1)], [IDLE_BUTTON, why]);
+    it.click();
+    assert.deepEqual([it.given().length, it.button(), it.failure()], [2, AT_WORK, null], "the next click takes it away");
+  });
+}
+
+test("why a machine couldn't be given back goes once the dispatcher no longer has the machine, and not while it can't say", async (t) => {
+  const it = await giving(t);
+  it.click();
+  await it.end({ code: 1, stdout: "", stderr: REFUSED });
+  for (const said of [ends({ name: null, problem: "The dispatcher gave no answer." }), says([row("this Mac", "idle")], { dispatcher: false })]) {
+    await it.readAgain(said);
+    it.draw();
+    await it.readAgain(it.saying("idle"));
+    assert.equal(it.failure()?.at(-1), REFUSED);
+  }
+  await it.readAgain(says([row("this Mac", "idle")]));
+  it.draw();
+  await it.readAgain(it.saying("idle"));
+  assert.equal(it.failure(), null);
+});

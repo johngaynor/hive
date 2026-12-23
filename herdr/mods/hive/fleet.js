@@ -22,7 +22,7 @@ const priceOf = (price) => ((String(price).split(".")[1] ?? "").length > 2 ? `$$
  * is rented when its row has `rented`. One that is switched off counts among the
  * machines only. A section with no machine isn't there.
  *
- * @typedef {{ name: string, full: string, state: string, word: string, runs: string, shard: string, tip: string, up: string, price: string }} FleetRow
+ * @typedef {{ name: string, full: string, state: string, word: string, runs: string, shard: string, tip: string, up: string, price: string, canGiveBack: boolean }} FleetRow
  * @param {any[]} rows
  * @param {string | null} own
  * @param {number} now
@@ -43,7 +43,7 @@ export function fleetOf(rows, own, now) {
   };
 }
 
-/** A machine's row: its short name and that in full, its state and the word for it, what it runs, with the shard of that or "", more on that for a tooltip, and how long a rented one is up and its price for an hour, or a dash. */
+/** A machine's row: its short name and that in full, its state and the word for it, what it runs, with the shard of that or "", more on that for a tooltip, how long a rented one is up and its price for an hour, or a dash, and whether it can be given back, which is a rented one that is idle. */
 function rowOf({ name: full, state, text, more, since, shard = "", rented }, name, now) {
   const runs = { busy: text, idle: ["idle", age(since, now)].filter(Boolean).join(" "), unreachable: more ?? text, off: NONE }[state];
   return {
@@ -52,5 +52,6 @@ function rowOf({ name: full, state, text, more, since, shard = "", rented }, nam
     // No one knows since when one that isn't connected was up. One that is connected but can't run the tests is Lost too, and has it.
     up: typeof rented?.since === "number" ? upFor(Math.max(0, (now - rented.since) / 1000)) : NONE,
     price: rented === undefined ? NONE : priceOf(rented.price),
+    canGiveBack: rented !== undefined && state === "idle",
   };
 }
