@@ -6,11 +6,13 @@
 // A new samples function goes in here, as a group of its own or in one with room.
 import { CHECKED } from "./checked.js";
 import { samples as allSpacesSamples } from "./all-spaces.js";
+import { samples as autoscalerTileSamples } from "./autoscaler-tile.js";
 import { samples as balanceSamples } from "./balance.js";
 import { samples as barSamples } from "./bar.js";
 import { samples as chatSamples } from "./chat.js";
 import { samples as dashboardSamples } from "./dashboard.js";
 import { samples as factoriesSamples } from "./factories.js";
+import { samples as fleetTileSamples } from "./fleet-tile.js";
 import { samples as limitsSamples } from "./limits.js";
 import { samples as macTileSamples } from "./mac-tile.js";
 import { samples as machinesSamples } from "./machines.js";
@@ -20,6 +22,7 @@ import { samples as rentedSamples } from "./rented.js";
 import { acrossSamples as routinesAcrossSamples, samples as routinesSamples } from "./routineview.js";
 import { samples as runsSamples } from "./runs.js";
 import { samples as runsTileSamples } from "./runs-tile.js";
+import { samples as scalingTileSamples } from "./scaling-tile.js";
 import { samples as servicesSamples } from "./services.js";
 import { samples as servicesTabSamples } from "./services-tab.js";
 import { samples as servicesTileSamples } from "./services-tile.js";
@@ -57,6 +60,9 @@ export const GROUPS = {
   "test-runs": runsTileSamples,
   balance: balanceSamples,
   "mac-tile": macTileSamples,
+  fleet: fleetTileSamples,
+  autoscaler: autoscalerTileSamples,
+  "scaling-trends": scalingTileSamples,
   views: viewsSamples,
   bar: barSamples,
   settings: (t, { settings }) => settings.samples(t),

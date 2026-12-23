@@ -43,18 +43,23 @@
 // tile Test runs, which runs-tile.js draws, `balance` is the tile Test balance, which
 // balance.js draws and reads for, `mac` is the tile This Mac, which mac-tile.js
 // draws and reads for, and `services-tile` is the tile Services, which
-// services-tile.js draws.
+// services-tile.js draws. Those, Chat and the issues are its view Overview. The
+// switch in its head row, which views.js draws as the rest of that row, shows the
+// view Compute in their place, with the parts `fleet`, `autoscaler` and
+// `scaling-trends`, which fleet-tile.js, autoscaler-tile.js and scaling-tile.js draw.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
 import { AgentsSection } from "./agents.js";
 import { AllSpacesView } from "./all-spaces.js";
+import { AutoscalerTile } from "./autoscaler-tile.js";
 import { BalanceTile } from "./balance.js";
 import { BarSection, applyBar } from "./bar.js";
 import { beeIn } from "./bee.js";
 import { ChatHead, NoChat } from "./chat.js";
 import { Dashboard } from "./dashboard.js";
 import { FactoriesView } from "./factories.js";
+import { FleetTile } from "./fleet-tile.js";
 import { IssuesSection } from "./issues-section.js";
 import { LimitsSection } from "./limits.js";
 import { MacTile } from "./mac-tile.js";
@@ -65,6 +70,7 @@ import { RentedView } from "./rented.js";
 import { RoutinesView } from "./routineview.js";
 import { RunsView } from "./runs.js";
 import { RunsTile } from "./runs-tile.js";
+import { ScalingTile } from "./scaling-tile.js";
 import { tell } from "./seen.js";
 import { ServicesSection } from "./services.js";
 import { ServicesView } from "./services-tab.js";
@@ -110,6 +116,9 @@ const SECTIONS = {
   balance: (cx) => new BalanceTile(cx),
   mac: (cx) => new MacTile(cx),
   "services-tile": () => new ServicesTile(),
+  fleet: () => new FleetTile(),
+  autoscaler: () => new AutoscalerTile(),
+  "scaling-trends": () => new ScalingTile(),
 };
 
 /** The folders for cards.ts: those of the space's terminals, the nearest first, and then always the space's own, or "" when it has none, since cards.ts takes the last one for that. So the space's own can be there twice. */

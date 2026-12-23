@@ -21,9 +21,10 @@
 // them. It reads which one shows from the layout each time it is drawn, since a
 // click elsewhere can change that too.
 //
-// The layout hive-v3 has none of the views, so its row, which is over the whole window, has only
-// the layout buttons, with V3 lit, and the gear, and nothing shows a view there.
-import { div, svg } from "gpui-kit";
+// The layout hive-v3 has none of these views, but two of its own, Overview and Compute, as v3-view.js
+// has them. Its row, which is over the whole window, has the word hive and a switch between
+// those two at the left, and at the right the layout buttons, with V3 lit, and the gear.
+import { div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { layout, run } from "herdr";
 import { needing } from "./answers.js";
@@ -31,8 +32,12 @@ import { find, tabBox } from "./chat.js";
 import { CHOICES, isV3, layoutOn, switchLayout } from "./layout.js";
 import { seen, sent, verdict } from "./seen.js";
 import { openSettings } from "./settings.js";
+import { V3_VIEWS, applyV3View, pickV3View, v3View } from "./v3-view.js";
+import { WORD } from "./wordmark.js";
 
 const STACK = "right-body";
+/** How wide the word hive is in the row of hive-v3. */
+const LOGO = 54;
 /** The part of the stack of each view whose tab is a word, and that word. The Services tab is `services-tab`, since `services` is the sidebar's section. The All spaces view, `all-spaces`, has neither a word nor an icon. The others have an icon each: `routines`, `machines`, `factories`, the Tests view, which is `runs`, since `tests` is the sidebar's section too, the terminals, which are `work`, and the pixel hive, which is `pixel`. */
 const VIEWS = { dashboard: "Dashboard", space: "Space", "services-tab": "Services", rented: "Rented" };
 
@@ -42,7 +47,7 @@ export const shown = () => find(layout(), STACK)?.active;
 /** How often a view was asked for, so that one can tell that it was opened again. */
 export let asked = 0;
 
-/** Has the stack show `view`. V3 has no stack, so it asks for none there. */
+/** Has the stack show `view`. V3 has none of these views, so it asks for none there. */
 export function show(view) {
   if (isV3()) return;
   asked += 1;
@@ -52,25 +57,45 @@ export function show(view) {
 export class ViewsHead {
   draw(t) {
     const on = layoutOn();
-    if (on === "v3") return bareHead(t, on);
+    if (on === "v3") {
+      applyV3View();
+      return bareHead(t, on, v3View());
+    }
     const answered = new Set(Object.keys(sent()));
     const { cards = [], watch } = seen();
     return head(t, shown(), needing(cards, answered, watch?.needs).count, verdict(), on);
   }
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: each view shown, the Machines count at each level, also while its icon is lit, and the row of hive-v3. They are few, since the check stops a drawing that takes too long. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: each view shown, the Machines count at each level, also while its icon is lit, and the row of hive-v3 with each of its views shown. They are few, since the check stops a drawing that takes too long. */
 export function samples(t) {
   const none = { count: 0, level: "pending" };
   const states = [...Object.keys(VIEWS).map((view, i) => [view, i, none]), ["routines", 0, none], ["machines", 0, { count: 2, level: "warning" }], ["factories", 0, none], ["runs", 0, none], ["work", 0, { count: 1, level: "warning" }], ["pixel", 0, { count: 3, level: "critical" }]];
-  return [...states.map(([view, waiting, machines]) => div().id(`views-sample-${view}`).h(40).flex_none().child(head(t, view, waiting, machines, "vibe"))), div().id("views-sample-v3-layout").h(40).flex_none().child(bareHead(t, "v3"))];
+  return [
+    ...states.map(([view, waiting, machines]) => div().id(`views-sample-${view}`).h(40).flex_none().child(head(t, view, waiting, machines, "vibe"))),
+    ...Object.keys(V3_VIEWS).map((view) => div().id(`views-sample-v3-${view}`).h(40).flex_none().child(bareHead(t, "v3", view))),
+  ];
 }
 
-/** The row with only the layout buttons, with `on` lit, and the gear, at its end, as in hive-v3. */
-function bareHead(t, on) {
+/** The row of hive-v3: the word hive and the switch, with `view` lit, and at its end the layout buttons, with `on` lit, and the gear. */
+function bareHead(t, on, view) {
   return h_flex().size_full().px(12).gap(16).items_center().bg(t.chrome).border_b(1).border_color(t.border).text_size(12)
+    .child(div().id("v3-logo").flex_none().child(image("mods/hive/hive.svg").w(LOGO).h(LOGO * WORD.height / WORD.width)))
+    .child(viewSwitch(t, view))
     .child(div().flex_1())
     .child(h_flex().flex_none().gap(4).child(layoutButtons(t, on)).child(icon(t, "view-settings", "cog", "Settings", false, openSettings)));
+}
+
+/** The switch between the views of hive-v3, which looks like the design system's Toggle: a side for each in one frame, the one that shows lit. A click on the lit one does nothing. */
+function viewSwitch(t, view) {
+  return h_flex().id("v3-switch").flex_none().h(32).p(2).gap(2).items_center().rounded(6).border_1().border_color(t.border).bg(t.chrome)
+    .children(Object.entries(V3_VIEWS).map(([name, label]) => {
+      const lit = name === view;
+      return h_flex().id(`v3-view-${name}`).flex_none().h(26).px(12).items_center().rounded(4).font_semibold().text_color(lit ? t.foreground : t.muted)
+        .when(lit, (el) => el.bg(t.selected)).when(!lit, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
+        .on_mouse_down("left", (_event, cx) => cx.stop_propagation()).on_click(() => pickV3View(name))
+        .child(label);
+    }));
 }
 
 /** `waiting` is how many questions, other cards, machines and main folders need you, less the cards whose answer or resume is on its way, which the Dashboard's tab says. `machines` is how all the machines stand, whose count stands right after the Machines icon. `on` is the layout on, whose button is lit. */
