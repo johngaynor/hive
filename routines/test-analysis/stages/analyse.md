@@ -42,9 +42,13 @@ It is a finding when it is 10% or more of the run in at least 2 of the 3 runs. I
 
 ### Processors left idle
 
-For each run, the average use over the whole run, which is the processor seconds of the last line of `run-N-load.txt` over its seconds, against the machine's `processors`, from the first line of the same file. Give both, the machine that ran it, from `.hive-runs/runs.txt`, and the use as a share of the processors.
+For each run, the average use over the whole run, which is the processor seconds that its line in `.hive-runs/runs.txt` ends with over its seconds, against the machine's `processors`, from the first line of its `run-N-load.txt`. Give the use, the number of processors, the use as a share of them, and, from that line of `runs.txt`, the processor seconds and the machine that ran it.
 
-It is a finding when the use is under half the processors in at least 2 of the 3 runs. Its cost is the median, over those runs, of the seconds that the run would have saved with the same processor seconds and half the processors busy: its seconds less its processor seconds over half its processors.
+Never take the processor seconds from the samples in `run-N-load.txt`, for the use or for the cost. They miss each process that starts and ends between two looks, so they can make busy processors look idle.
+
+It is a finding when the use is under half the processors in at least 2 of the 3 runs. Its cost is the median, over those runs, of the seconds that the run would have saved with the same processor seconds and half the processors busy: its seconds less those same processor seconds over half its processors.
+
+A run whose line has no processor seconds, or that has no `run-N-load.txt` to give its number of processors, lacks the facts for this heading: say so, and which of the two it lacks.
 
 ### The slowest
 
@@ -70,7 +74,7 @@ It is a finding when that share is 10% or more. Its cost is the median of `waite
 
 ### When the facts are missing
 
-Where the facts of a heading are missing, such as no `run-N-files.txt` in any run, since the tests report no files, or no `run-N-load.txt`, since a run came from a machine with an older hive, say so under that heading, and which runs lack which file. Give the numbers of the runs that have them. With too few such runs, as above, it is no finding.
+Where the facts of a heading are missing, such as no `run-N-files.txt` in any run, since the tests report no files, no `run-N-load.txt`, since a run came from a machine with an older hive, or no processor seconds in a run's line of `runs.txt`, say so under that heading, and which runs lack what. Give the numbers of the runs that have them. With too few such runs, as above, it is no finding.
 
 So too for the history: where it has no line, or none that a heading can use, such as no full run that passed or no line with `waited`, say so under that heading, and it is no finding.
 

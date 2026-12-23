@@ -348,6 +348,21 @@ for (const [what, rule] of LINKS) {
   });
 }
 
+/** Each row is what the test-analysis routine is told under "Processors left idle", and the rule that says so. */
+const IDLE: [what: string, rule: RegExp][] = [
+  ["to take a run's use from the processor seconds that runs.txt gives it", /the average use over the whole run, which is the processor seconds that its line in `\.hive-runs\/runs\.txt` ends with over its seconds\b/],
+  ["to take the cost from the same processor seconds", /\bits seconds less those same processor seconds over half its processors\./],
+  ["never to take them from the samples", /\bNever take the processor seconds from the samples\b/],
+  ["that a run without them, or without its number of processors, lacks the facts, and to say so", /\bA run whose line has no processor seconds, or that has no `run-N-load\.txt` to give its number of processors, lacks the facts for this heading: say so\b/],
+];
+for (const [what, rule] of IDLE) {
+  test(`the test-analysis routine is told, of processors left idle, ${what}`, () => {
+    const { prompt } = readFactory(path.join(import.meta.dirname, "../../routines/test-analysis")).steps.analyse!;
+    const [, idle] = /\n### Processors left idle\n([^]*?)\n### /.exec(prompt) ?? assert.fail("the prompt has the heading");
+    assert.match(idle!, rule);
+  });
+}
+
 /** Each row ends the spec of a routine in a way that hive can't take, and has the problem that it gives. */
 const NO_ROUTINE: [what: string, end: string, problem: string][] = [
   ["x-test-runs", `x-test-runs: 2\n${blueprint("to: end")}`, "factory.yaml: x-test-runs is gone, and the prompt of its step says how many runs of the tests to make"],
