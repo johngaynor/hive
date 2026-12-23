@@ -40,9 +40,9 @@ interface Rules {
   design: Designs;
   /** The local services that its cards need, by their names, from hive's catalog, or none when it names none. */
   services: Services;
-  /** Into how many shards a run of all its tests through the dispatcher is split, or null when it names none, and they run as one. */
+  /** Into how many shards a run of all its tests through the dispatcher is split, or null when it names none, and it isn't split. */
   shards: number | null;
-  /** The machine that a run of only that test area goes to through the dispatcher, by the area, each as it names them, or none when it pins none. */
+  /** The machine that a run of that test area goes to through the dispatcher, also as part of a wider run, by the area, each as it names them, or none when it pins none. */
   testOn: Record<string, string>;
 }
 
@@ -62,20 +62,12 @@ export function readRepo(checkout: string, latest?: Latest): Rules {
   return { commands, settings: settings === null ? {} : parseSettings(settings), issues, design, services, shards, testOn };
 }
 
-/** Into how many shards a run of all the tests of the repo `checkout` is of is split, by its hive.yaml in the newest commit on origin's default branch, or null when they run as one. It reads no other file. */
-export function readTestShards(checkout: string): number | null {
-  if (!hasOrigin(checkout)) return null;
-  const file = read(checkout, latestOf(checkout), COMMANDS_FILE);
-  return file === null ? null : parseHiveFile(file).shards;
-}
-
-/** The machine that the repo `checkout` is of pins that test area to, as its hive.yaml in the newest commit on origin's default branch names it, or null when it pins it to none. It reads no other file. */
-export function readTestOn(checkout: string, area: string): string | null {
-  if (!hasOrigin(checkout)) return null;
-  const file = read(checkout, latestOf(checkout), COMMANDS_FILE);
-  if (file === null) return null;
-  const { testOn } = parseHiveFile(file);
-  return Object.hasOwn(testOn, area) ? testOn[area]! : null; // An area can be called constructor.
+/** How the tests of the repo `checkout` is of run through the dispatcher, by its hive.yaml in the newest commit on origin's default branch: into how many shards a run of them all is split, and which areas are pinned to a machine. It reads no other file. */
+export function readTestRules(checkout: string): Pick<Rules, "shards" | "testOn"> {
+  const file = hasOrigin(checkout) ? read(checkout, latestOf(checkout), COMMANDS_FILE) : null;
+  if (file === null) return { shards: null, testOn: {} };
+  const { shards, testOn } = parseHiveFile(file);
+  return { shards, testOn };
 }
 
 /** What the repo `checkout` is of says in `latest`, the newest commit on origin's default branch, of which of its cards' pull requests merge by themselves. */
