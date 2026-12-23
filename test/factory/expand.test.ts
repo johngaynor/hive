@@ -238,14 +238,30 @@ const withBlueprint = (yaml: string) => (folder: string) => {
   writeFileSync(file, readFileSync(file, "utf8").replace(/^blueprint:[^]*/m, () => yaml));
 };
 
-/** Each row is where the steps inside the step of a routine that imports are from, the blueprint of its import, and its own, with none when it extends that. */
-const INSIDE_IMPORTING: [what: string, shared: string | null, own: string | null][] = [
-  ["that come from its import", looking("other", "", "read"), null],
-  // Nor is it told to put the key on a step inside, as a factory is.
-  ["of its own, in a step with x-model, and imports only its worker", null, looking("other", ", x-model: opus", "read")],
+/** The problems of the factory or routine that `read` reads, with none when it can be used. */
+function problemsIn(read: () => unknown): string[] {
+  try {
+    read();
+    return [];
+  } catch (error) {
+    assert.ok(error instanceof FactoryError, String(error));
+    return error.problems;
+  }
+}
+
+const ONE_STEP = "factory.yaml look: it has steps inside it, and hive runs only one step, with none inside it, in a routine";
+const NOT_ON_OUTER = "factory.yaml look: it has steps inside it, so no agent runs at it: put its x-model on a step inside it";
+const ofImport = (sha: string) => [`imports/base.yaml: the factory in routines/dead-code of acme/parts at ${sha} can't be used:`, `imports/base.yaml: ${NOT_ON_OUTER}`];
+/** Each row is where the steps inside the step of a routine that imports are from, the blueprint of its import, and its own, with none when it extends that. Then come the problems of the routine, those of the same folder as a factory, and whether hive keeps what the routine expands to. */
+const INSIDE_IMPORTING: [what: string, shared: string | null, own: string | null, routine: (sha: string) => string[], factory: (sha: string) => string[], isKept: boolean][] = [
+  ["that come from its import", looking("other", "", "read"), null, () => [ONE_STEP], () => [], true],
+  // Only as a factory is it told to put the key on a step inside.
+  ["of its own, in a step with x-model, and imports only its worker", null, looking("other", ", x-model: opus", "read"), () => [ONE_STEP], () => [NOT_ON_OUTER], true],
+  // What a routine imports is read as a factory.
+  ["that come from its import, in a step with x-model", looking("other", ", x-model: opus", "read"), null, ofImport, ofImport, false],
 ];
-for (const [what, shared, own] of INSIDE_IMPORTING) {
-  test(`a routine that has steps inside its step ${what} is refused as one that imports nothing is`, (t) => {
+for (const [what, shared, own, routine, factory, isKept] of INSIDE_IMPORTING) {
+  test(`a routine that has steps inside its step ${what} has the same problems each time that it is read, and a factory of the same files has a factory's`, (t) => {
     const helper = (routine: string) => writeWorker(routine, "other", "description: Helps.", "You help.");
     const { folder, sha } = sharedRoutine(t, (routine) => {
       helper(routine);
@@ -256,11 +272,26 @@ for (const [what, shared, own] of INSIDE_IMPORTING) {
       withBlueprint(own)(folder);
       withImports(folder, { "base.yaml": `source: acme/parts@${sha}\npath: routines/dead-code\nworkers: { include: [finder] }\n` });
     }
-    assert.throws(() => readOwnRoutine(folder), (error) => {
-      assert.ok(error instanceof FactoryError, String(error));
-      assert.deepEqual(error.problems, ["factory.yaml look: it has steps inside it, and hive runs only one step, with none inside it, in a routine"]);
-      return true;
-    });
+    const all = path.join(homedir(), ".hive/expanded");
+    const records = () => (existsSync(all) ? readdirSync(all).filter((name) => name.endsWith(".json")) : []);
+    /** How many folders and records there are once `read` has read it, and its problems. */
+    const after = (read: () => unknown) => ({ problems: problemsIn(read), folders: kept().length, records: records().length });
+    const forget = () => { for (const name of records()) rmSync(path.join(all, name)); };
+    const asRoutine = () => readOwnRoutine(folder);
+    const asFactory = () => expanded(folder);
+    const [first, onRecord] = [after(asRoutine), after(asRoutine)];
+    forget();
+    const noRecord = after(asRoutine);
+    const factoryOnRecord = after(asFactory);
+    forget();
+    const factoryNoRecord = after(asFactory);
+    const there = isKept ? 1 : 0;
+    const refused = { problems: routine(sha), folders: there, records: there };
+    const ofFactory = { problems: factory(sha), folders: there, records: there };
+    assert.deepEqual(
+      { first, onRecord, noRecord, factoryOnRecord, factoryNoRecord },
+      { first: refused, onRecord: refused, noRecord: refused, factoryOnRecord: ofFactory, factoryNoRecord: { ...ofFactory, records: factory(sha).length > 0 ? 0 : there } }, // One that is refused gets no record.
+    );
   });
 }
 
