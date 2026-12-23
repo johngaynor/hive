@@ -202,20 +202,23 @@ test("the table of docs/step-keys.md has each x- key that src/factory/factory.ts
   assert.deepEqual(problems, [], problems.join("\n"));
 });
 
-/** Each row is the rows of a table, and what keyProblems says of it beside code that reads x-web and x-label. */
-const TABLES: [what: string, rows: string[], problems: string[]][] = [
+/** Each row is the rows of a table, what keyProblems says of it beside code that reads x-web and x-label, and the heading above it when that isn't KEYS_HEADING. */
+const TABLES: [what: string, rows: string[], problems: string[], heading?: string][] = [
   ["a table in order", ["| [`x-web`](#web) | A step |", "| `x-label` | An edge of the start |", "| `x-label` | A gate |"], []],
   ["a key that is read and has no row", ["| `x-label` | An edge of the start |", "| `x-label` | A gate |"], ["x-web is read, and has no row"]],
   ["a key that isn't read", ["| `x-web` | A step |", "| `x-gone` | A step |", "| `x-label` | An edge of the start |", "| `x-label` | A gate |"], ["x-gone has a row, and isn't read"]],
   ["an empty cell", ["| `x-web` | |", "| `x-label` | An edge of the start |", "| `x-label` | A gate |"], ["a row of x-web has an empty cell"]],
   ["a row that is a cell short", ["| `x-web` |", "| `x-label` | An edge of the start |", "| `x-label` | A gate |"], ["a row of x-web has 1 cells, and the header has 2"]],
   ["an x-label with no row for a gate", ["| `x-web` | A step |", "| `x-label` | An edge of the start |"], ["x-label has no row for a gate"]],
+  ["an x-label with no row for the start", ["| `x-web` | A step |", "| `x-label` | A gate |"], ["x-label has no row for a start"]],
   ["a key with two rows", ["| `x-web` | A step |", "| `x-web` | A step |", "| `x-label` | An edge of the start |", "| `x-label` | A gate |"], ["x-web has 2 rows"]],
+  ["a row that starts with no key", ["| `x-web` | A step |", "| A key | A step |", "| `x-label` | An edge of the start |", "| `x-label` | A gate |"], ["a row starts with no key: A key"]],
+  ["a table under another heading", ["| `x-web` | A step |", "| `x-label` | An edge of the start |", "| `x-label` | A gate |"], [`there is no heading ${KEYS_HEADING}`], "## Every key"],
 ];
 
-for (const [what, rows, problems] of TABLES) {
+for (const [what, rows, problems, heading = KEYS_HEADING] of TABLES) {
   test(`keyProblems says what is wrong, for ${what}`, () => {
-    const doc = ["# Keys", "", KEYS_HEADING, "", "| Key | Where |", "| -- | -- |", ...rows, "", "## Another part", "", "| `x-other` | A table that isn't of the keys |"].join("\n");
+    const doc = ["# Keys", "", heading, "", "| Key | Where |", "| -- | -- |", ...rows, "", "## Another part", "", "| `x-other` | A table that isn't of the keys |"].join("\n");
     assert.deepEqual(keyProblems('stage["x-web"]; const LABEL = "x-label"; // `x-said`', doc), problems);
   });
 }

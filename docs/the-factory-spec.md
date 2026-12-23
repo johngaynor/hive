@@ -78,17 +78,17 @@ Every other key of the spec that hive doesn't read, such as `integrations` or `r
 
 ## What another runtime does with hive's keys
 
-The limits of a hive factory are hive's own. They are in keys that start with `x-`, which the spec leaves to each tool, so another runtime of the spec takes the same `factory.yaml` and passes over them. The graph, the workers and the prompts still hold there. Each limit is then only asked for in the prompts, and nothing enforces it.
+The limits of a hive factory are hive's own. The ones that a factory sets are in keys that start with `x-`, which the spec leaves to each tool, so another runtime of the spec takes the same `factory.yaml` and passes over them. The graph, the workers and the prompts still hold there. Each of these limits is then at most asked for in the prompts, where they speak of it at all, and nothing enforces it.
 
-With the default factory, three of these could do harm:
+With [the default factory](the-default-factory.md#the-default-factory), the loss of three could do harm:
 
-- **A reviewer that can edit and push.** Without `x-may`, nothing holds the review step to reading, nor keeps research from pushing.
-- **The web open at every step.** Without `x-web`, and with no `networkPolicy`, which hive refuses, every step can reach the network. The session that read pages then goes on to write and push.
+- **A reviewer that can edit and push.** Without `x-may`, only the prompts ask the reviewer to change nothing, and research to push nothing.
+- **The web open at every step.** Without `x-web`, and with no `networkPolicy`, which hive refuses, every step can reach the network. No prompt asks a step to stay off the web. The session that read pages then goes on to write and push.
 - **An agent that picks the first step.** Without `x-label`, an agent judges the `when` of each edge of the start. A card that it wrongly sends to fast gets no review and no qa.
 
 [The table of every key](step-keys.md#every-key-that-hive-reads) has the rest, with the spec's nearest key to each.
 
-No key makes another runtime refuse such a factory. The spec has one device for that, since a runtime that can't enforce a factory's hooks has to reject the run, but [hive refuses hooks itself](#what-hive-refuses-of-020). So before you run a hive factory elsewhere, set these limits in that runtime's own way.
+No key makes another runtime refuse such a factory. The spec has one device for that, since a runtime that can't enforce a factory's hooks has to reject the run, but [hive refuses hooks itself](#what-hive-refuses-of-020). So before you run a hive factory elsewhere, set these limits in that runtime's own way. Set those that no key holds too: hive's sandbox and its guard limit every agent, such as to pushing only the card's branch and never by force, as [What an agent can do](what-an-agent-can-do.md#what-an-agent-can-do) says.
 
 ## Files that can't be read
 
