@@ -58,9 +58,9 @@
 0.2 test/herdr/groups.test.ts
 39.3 test/herdr/herdr-space.test.ts
 41.2 test/herdr/herdr.test.ts
-0.2 test/herdr/hive-v2.test.ts
 0.2 test/herdr/hive-v3.test.ts
 0.3 test/herdr/issues.test.ts
+0.1 test/herdr/layout.test.ts
 3.3 test/herdr/limits.test.ts
 0.2 test/herdr/load.test.ts
 1.7 test/herdr/machine.test.ts
@@ -90,7 +90,6 @@
 0.2 test/herdr/wifi-reads.test.ts
 0.2 test/herdr/wifi.test.ts
 0.2 test/herdr/wordmark.test.ts
-0.4 test/herdr/work.test.ts
 0.4 test/imports.test.ts
 77.2 test/install.test.ts
 7.0 test/leftovers.test.ts

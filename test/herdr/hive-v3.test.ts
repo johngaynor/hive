@@ -26,7 +26,7 @@ test("hive-v3 has the root of hive, no sidebar, a head row, and under it Chat an
 
   const ids = nodes(v3).map(({ id }) => id);
   assert.equal(new Set(ids).size, ids.length, "each id is there once");
-  for (const gone of ["sidebar", "spaces", "hive", "hive-tests", "hive-services", "hive-limits", "hive-work", "right-body"]) assert.ok(!ids.includes(gone), gone);
+  for (const gone of ["sidebar", "spaces", "hive", "hive-tests", "hive-services", "hive-limits", "right-body"]) assert.ok(!ids.includes(gone), gone);
 
   // The whole of each node is compared, so that one that is hidden, or has any other setting, fails.
   const gap = (id: string) => ({ id, type: "row", size: { px: 6 }, children: [] });
@@ -82,7 +82,7 @@ test("hive-v3 has the root of hive, no sidebar, a head row, and under it Chat an
   });
 });
 
-/** A fresh world with the layout of `name` on, in which `kept` is the choice of Vibe or Work. Herdr switches the layout as it is asked to. */
+/** A fresh world with the layout of `name` on, in which `kept` is the choice that an older hive kept, vibe or work. Herdr switches the layout as it is asked to. */
 function start(name: string, kept: string, more: object = {}) {
   fakeHerdr();
   newWorld({ layout: layoutOf(name), kept: { "hive-layout": kept }, ...more });
@@ -91,17 +91,17 @@ function start(name: string, kept: string, more: object = {}) {
   };
 }
 
-const BUTTONS = ["view-layout-vibe", "view-layout-work", "view-layout-v2", "view-layout-v3"];
+const BUTTONS = ["view-layout-vibe", "view-layout-v3"];
 
 for (const kept of ["vibe", "work"]) {
-  test(`in hive-v3, with ${kept} kept, the head row has only the four layout buttons, with V3 lit, and the gear, and nothing opens a view`, async () => {
+  test(`in hive-v3, with ${kept} kept, the head row has only the two layout buttons, with V3 lit, and the gear, and nothing opens a view`, async () => {
     start("hive-v3", kept);
     const { ViewsHead, show }: any = await import("../../herdr/mods/hive/views.js");
     const { openSettings }: any = await import("../../herdr/mods/hive/settings.js");
     const { togglePixel }: any = await import("../../herdr/mods/hive/pixel.js");
     const { applyLayout }: any = await import("../../herdr/mods/hive/layout.js");
     const { texts, ids } = drawn(new ViewsHead().draw(THEME));
-    assert.deepEqual(texts.map(({ text }) => text), ["Vibe", "Work", "V2", "V3"]);
+    assert.deepEqual(texts.map(({ text }) => text), ["Vibe", "V3"]);
     assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), [...BUTTONS, "view-settings"]);
     assert.deepEqual(BUTTONS.filter((id) => ids.get(id).fill === "selected"), ["view-layout-v3"]);
     assert.equal(ids.get("view-settings").click, openSettings);
@@ -113,47 +113,26 @@ for (const kept of ["vibe", "work"]) {
   });
 }
 
-const VIBES = ["hive-tests", "hive-services", "hive-limits"];
-const COLUMNS = ["middle", "side"];
-const each = (what: string, ids: string[]) => ids.map((id) => [what, { id }]);
-const TERMINALS = ["layout.select", { stack: "right-body", child: "work" }];
-/** What Herdr is asked to do once each layout is on. */
-const APPLIES: Record<string, unknown[]> = {
-  vibe: [...each("layout.show", [...VIBES, ...COLUMNS]), ...each("layout.hide", ["hive-work"])],
-  work: [...each("layout.hide", [...VIBES, ...COLUMNS]), ...each("layout.show", ["hive-work"]), TERMINALS],
-  v2: [...each("layout.show", VIBES), ...each("layout.hide", [...COLUMNS, "hive-work"]), TERMINALS],
-  v3: [],
-};
-/** Each row is the layout file that is on, the choice kept, the button that is clicked, the file that Herdr then switches to, and the choice kept after it. */
-const SWITCHES: [file: string, kept: string, click: string, to: string, after: string][] = [
-  ["hive", "vibe", "v3", "hive-v3", "vibe"],
-  ["hive", "work", "v3", "hive-v3", "work"],
-  ["hive-v2", "vibe", "v3", "hive-v3", "vibe"],
-  ["hive-v2", "work", "v3", "hive-v3", "work"],
-  ["hive-v3", "vibe", "vibe", "hive", "vibe"],
-  ["hive-v3", "work", "vibe", "hive", "vibe"],
-  ["hive-v3", "vibe", "work", "hive", "work"],
-  ["hive-v3", "work", "work", "hive", "work"],
-  ["hive-v3", "vibe", "v2", "hive-v2", "vibe"],
-  ["hive-v3", "work", "v2", "hive-v2", "work"],
+/** What has Herdr show the blocks of hive that the choice Work, which hive once had, hid. */
+const SHOWN_AGAIN = ["hive-tests", "hive-services", "hive-limits", "middle", "side"].map((id) => ["layout.show", { id }]);
+/** Each row is the layout file that is on, the choice kept, the button that is clicked, the file that Herdr then switches to, what else it is asked, and the choice kept after it. */
+const SWITCHES: [file: string, kept: string, click: string, to: string, runs: unknown[], after: string][] = [
+  ["hive", "vibe", "v3", "hive-v3", [], "vibe"],
+  ["hive-v3", "vibe", "vibe", "hive", [], "vibe"],
+  ["hive-v3", "work", "vibe", "hive", SHOWN_AGAIN, "vibe"],
 ];
-for (const [file, kept, click, to, after] of SWITCHES) {
-  test(`in ${file} with ${kept} kept, a click on ${click} has Herdr switch to ${to}, keeps ${after}${click === "v3" ? ", and opens no terminals" : ""}`, async () => {
-    // A space of its own, since each gets its terminals only once.
-    start(file, kept, { spaces: [{ id: `${file}-${kept}-${click}`, name: "api", folder: "/code/api", active: true, tabs: [] }] });
+for (const [file, kept, click, to, runs, after] of SWITCHES) {
+  test(`in ${file} with ${kept} kept, a click on ${click} has Herdr switch to ${to}${runs.length === 0 ? "" : " and show the blocks that were hidden"}, keeps ${after}, and opens no terminals`, async () => {
+    start(file, kept, { spaces: [{ id: "s1", name: "api", folder: "/code/api", active: true, tabs: [] }] });
     const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
-    const { openTerminals }: any = await import("../../herdr/mods/hive/terminals.js");
     const lit = () => {
       const { ids } = drawn(new ViewsHead().draw(THEME));
       return BUTTONS.filter((id) => ids.get(id).fill === "selected");
     };
     await drawn(new ViewsHead().draw(THEME)).ids.get(`view-layout-${click}`).click({}, context());
-    if (click === "v3") await openTerminals(); // As each look of the reader does.
-    assert.deepEqual(world.runs.filter(([what]: [string]) => what.startsWith("layout.")), [["layout.switch", { name: to }], ...APPLIES[click]!]);
+    assert.deepEqual(world.runs, [["layout.switch", { name: to }], ...runs], "and no tab or pane is opened");
     assert.equal(world.kept["hive-layout"], after);
     assert.deepEqual(lit(), [`view-layout-${click}`]);
-    const opened = world.runs.some(([what]: [string]) => what === "tab.new" || what === "pane.split");
-    assert.equal(opened, click === "work" || click === "v2");
     assert.deepEqual(world.posted, [], "and nothing is said of it");
   });
 }
@@ -161,21 +140,11 @@ for (const [file, kept, click, to, after] of SWITCHES) {
 /** Each row is the layout file that is on, the choice kept, the button that is clicked, and the file it needs, which Herdr doesn't have. */
 const MISSING: [file: string, kept: string, click: string, missing: string][] = [
   ["hive", "vibe", "v3", "hive-v3"],
-  ["hive-v2", "work", "v3", "hive-v3"],
-  ["hive", "work", "v2", "hive-v2"],
-  ["hive-v3", "vibe", "v2", "hive-v2"],
-  ["hive-v2", "vibe", "work", "hive"],
-  ["hive-v2", "work", "vibe", "hive"],
-  ["hive-v3", "vibe", "work", "hive"],
   ["hive-v3", "work", "vibe", "hive"],
 ];
 for (const [file, kept, click, missing] of MISSING) {
   test(`in ${file} with ${kept} kept, a click on ${click} when Herdr has no layout ${missing} says so once, and does nothing else`, async () => {
-    start(file, kept, {
-      layouts: ["hive", "hive-v2", "hive-v3"].filter((name) => name !== missing),
-      // A space of its own, since each gets its terminals only once.
-      spaces: [{ id: `missing-${file}-${kept}-${click}`, name: "api", folder: "/code/api", active: true, tabs: [] }],
-    });
+    start(file, kept, { layouts: ["hive", "hive-v3"].filter((name) => name !== missing) });
     const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
     await drawn(new ViewsHead().draw(THEME)).ids.get(`view-layout-${click}`).click({}, context());
     assert.deepEqual(world.posted, [{ title: `Herdr has no layout ${missing}`, body: "Run `just herdr` in hive's folder, then click again.", level: "warning" }]);
@@ -262,7 +231,7 @@ test("in hive-v3, the block at the left of the head row reads the cards of the s
   const cx = context();
   const reader: any = new Hive();
   reader.init({}, cx);
-  assert.deepEqual(world.runs, [["layout.show", { id: "hive-bar" }]], "and it opens no terminals, though Work is kept");
+  assert.deepEqual(world.runs, [["layout.show", { id: "hive-bar" }]], "and it asks for nothing else, though an older hive kept work");
   assert.deepEqual(world.asked.map(([, [file, ...folders]]: [string, string[]]) => [path.basename(file!), ...folders]), [["cards.ts", "/code/api"], ["limits.ts"]]);
   assert.deepEqual(cx.timers.map(({ ms }: { ms: number }) => ms), [5000, 120_000], "and again every 5 seconds, and the limits every 2 minutes");
   const found = { repo: "/code/api", label: "Space/api", cards: [], watch: null, version: "1.2.3" };

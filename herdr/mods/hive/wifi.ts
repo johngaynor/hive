@@ -1,5 +1,4 @@
-// How this Mac's link stands, for the Wi-Fi cell of the Work sidebar and the
-// bottom bar's widget. When the default route goes over an interface with an
+// How this Mac's link stands, for the bottom bar's Wi-Fi widget. When the default route goes over an interface with an
 // active wired link, that is Ethernet, with the rate of its link in Mbps.
 // Otherwise it is the Wi-Fi: the rate of its link with the router, in Mbps, and
 // the signal and the noise, in dBm. With either, it gives the byte counters in and out of the
@@ -15,11 +14,11 @@
 // in ms and the share of packets lost, or that no ping came back, with the
 // router null when there is no gateway. That sends a few hundred bytes over
 // the network each time, and is the one read that sends anything:
-// wifi-reads.js asks for it every 5 seconds while the widget or the cell shows.
+// wifi-reads.js asks for it every 5 seconds while the widget shows.
 //
 // Run with --test, and only then, it runs one measured test of download and
 // upload with macOS's networkQuality, which does use data, and prints what it
-// measured. Only a click on the Wi-Fi cell asks for that.
+// measured. Only a click on the widget asks for that.
 
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -234,7 +233,7 @@ if (import.meta.main) {
     const read = process.argv.includes("--test") ? testSpeed : process.argv.includes("--latency") ? readLatency : readWifi;
     console.log(JSON.stringify(await read()));
   } catch (error) {
-    // One line, which work.js shows as why.
+    // One line, which the widget shows as why.
     console.error(`Error: ${(error instanceof Error ? error.message : String(error)).split("\n")[0]}`);
     process.exitCode = 1;
   }
