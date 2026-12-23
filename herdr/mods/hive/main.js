@@ -40,8 +40,9 @@
 // settings and the bar. The part `tile` is a tile there
 // that has only its title for now, which tile.js draws. The part `test-runs` is the
 // tile Test runs, which runs-tile.js draws, `balance` is the tile Test balance, which
-// balance.js draws and reads for, and `mac` is the tile This Mac, which mac-tile.js
-// draws and reads for.
+// balance.js draws and reads for, `mac` is the tile This Mac, which mac-tile.js
+// draws and reads for, and `services-tile` is the tile Services, which
+// services-tile.js draws.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
@@ -65,6 +66,7 @@ import { RunsTile } from "./runs-tile.js";
 import { tell } from "./seen.js";
 import { ServicesSection } from "./services.js";
 import { ServicesView } from "./services-tab.js";
+import { ServicesTile } from "./services-tile.js";
 import { Settings } from "./settings.js";
 import { SpaceView } from "./space.js";
 import { closeIdle } from "./tabs.js";
@@ -106,6 +108,7 @@ const SECTIONS = {
   "test-runs": (cx) => new RunsTile(cx),
   balance: (cx) => new BalanceTile(cx),
   mac: (cx) => new MacTile(cx),
+  "services-tile": () => new ServicesTile(),
 };
 
 /** The folders for cards.ts: those of the space's terminals, the nearest first, and then always the space's own, or "" when it has none, since cards.ts takes the last one for that. So the space's own can be there twice. */
