@@ -99,8 +99,9 @@ for (const [waiting, bar, words] of WAITS) {
       const isPill = name === "rented";
       assert.deepEqual([figure.font, figure.textSize, figure.bold, said.color], ["JetBrains Mono", 15, true, isPill ? "accent" : "muted"], name);
       // Any name that isn't there reads as a method of the kit's.
-      assert.deepEqual(["edge", "corner", "high"].map((key) => (key in count ? count[key] : null)), isPill ? ["accent", 6, 22] : [null, null, null], `${name}: only the rented ones are in a pill`);
+      assert.deepEqual(["edge", "edgeWide", "edgeDashed", "corner", "high"].map((key) => (key in count ? count[key] : null)), isPill ? ["accent", 1, true, 6, 22] : [null, null, null, null, null], `${name}: only the rented ones are in a pill`);
     }
+    assert.equal(head.ids.get("v3-count-rented").kids[2].font, "JetBrains Mono", "the price");
   });
 }
 
@@ -192,6 +193,8 @@ const KNOWN: [what: string, kept: object, ends: Partial<Ends>, counts: string[]]
   ["a week that has started again since", {}, { ...ZERO, "limits.ts": [limitsOf(account("me@acme.test", 56, 1))] }, ["0 need you", "0 working", "0 rented $0.00/h", "0/1 tests", "– weekly", "$0.00 rented today"]],
   ["no dispatcher, or one that can't say, after a read of what is rented", {}, { ...ZERO, "rented-totals.ts": [RENTED, says(null)] }, ["0 need you", "0 working", "– rented –/h", "0/1 tests", "0% weekly", "– rented today"]],
   ["a read of what is rented that failed after one with figures", {}, { ...ZERO, "rented-totals.ts": [RENTED, FAILS] }, ["0 need you", "0 working", "– rented –/h", "0/1 tests", "0% weekly", "– rented today"]],
+  ["a read of what is rented whose output was cut off after one with figures", {}, { ...ZERO, "rented-totals.ts": [RENTED, { code: 0, stdout: '{"cou', stderr: "" }] }, ["0 need you", "0 working", "– rented –/h", "0/1 tests", "0% weekly", "– rented today"]],
+  ["a read of what is rented that worked after one whose output was cut off", {}, { ...ZERO, "rented-totals.ts": [{ code: 0, stdout: '{"cou', stderr: "" }, RENTED] }, ["0 need you", "0 working", "3 rented $0.68/h", "0/1 tests", "0% weekly", "$4.20 rented today"]],
   ["a dispatcher of an older hive, which doesn't say what all cost today", {}, { ...ZERO, "rented-totals.ts": [says({ count: 2, hour: 0.34, today: null })] }, ["0 need you", "0 working", "2 rented $0.34/h", "0/1 tests", "0% weekly", "– rented today"]],
 ];
 for (const [what, kept, ends, expected] of KNOWN) {

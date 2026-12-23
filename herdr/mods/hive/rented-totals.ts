@@ -9,7 +9,7 @@ import { standsHere } from "../../../src/runner/stands.ts";
 import type { Stands } from "../../../src/runner/stands.ts";
 import { pricesNow, rentedOf } from "./tests.ts";
 
-/** The sums are in dollars. A lost machine counts too when the file has a price for it, as in the Fleet tile. `today` is to the cent, since each change of it has all of Herdr drawn again, or null from a dispatcher of an older hive, which doesn't say it. */
+/** The sums are in dollars. A lost machine counts too when the file has a price for it, as in the Fleet tile, but not while the file can't be read. `today` is to the cent, since each change of it has all of Herdr drawn again, or null from a dispatcher of an older hive, which doesn't say it. */
 interface Totals {
   count: number;
   hour: number;
