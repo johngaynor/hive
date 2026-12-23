@@ -1,7 +1,7 @@
 // Starts hive: none
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { lstatSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -111,6 +111,32 @@ for (const [whose, folders] of WRITABLES) {
     assert.equal(said.status, 0, said.stderr);
     const fixed = [tmp, "/private/tmp", "/private/var/tmp", "/private/var/folders", "/dev", ...[".npm", ".cache", "Library/Caches"].map((cache) => path.join(home, cache))];
     assert.deepEqual(said.stdout.split("\n"), [...writable, ...fixed].flatMap(placesOf));
+  });
+}
+
+/** Each row is what the home folder has of the package caches, and whether its ~/.cache is a link to a folder elsewhere. */
+const CACHES: [which: string, isLink: boolean][] = [
+  ["no package caches", false],
+  ["a ~/.cache that is a link", true],
+];
+
+for (const [which, isLink] of CACHES) {
+  test(`in a home folder with ${which}, the folders that npx and corepack run code from are made and given to the sandbox as what the tests can't write, with a link above them, and the rest of the caches isn't`, (t) => {
+    const home = ownFolder(t, "hive-home-");
+    const elsewhere = ownFolder(t, "hive-cache-");
+    if (isLink) symlinkSync(elsewhere, path.join(home, ".cache"));
+    const settings = `sandbox_profile=profile\nhive_checkout=${quoted(path.join(home, "hive"))}\nsealed=${quoted(path.join(home, "sealed"))}\n${scriptText("sandbox.sh")}`;
+    const said = spawnSync("/bin/bash", ["-c", `${settings}\nsandbox_args\nfor arg in "\${args[@]}"; do case $arg in UNWRITABLE=*) printf '%s' "\${arg#UNWRITABLE=}" ;; esac; done`], {
+      encoding: "utf8",
+      env: { HOME: home, PATH: process.env.PATH },
+    });
+    assert.equal(said.status, 0, said.stderr);
+    const caches = [path.join(home, ".npm"), path.join(home, ".cache"), path.join(home, "Library/Caches"), elsewhere];
+    const given = said.stdout.split("\n").filter((place) => caches.some((cache) => place === cache || place.startsWith(`${cache}/`)));
+    const cache = isLink ? elsewhere : path.join(home, ".cache");
+    const expected = [path.join(home, ".npm/_npx"), path.join(cache, "node/corepack"), ...(isLink ? [path.join(home, ".cache")] : [])];
+    assert.deepEqual([...new Set(given)].sort(), expected.sort());
+    for (const folder of [".npm/_npx", ".cache/node/corepack", "Library/Caches"]) assert.ok(statSync(path.join(home, folder)).isDirectory(), folder);
   });
 }
 
