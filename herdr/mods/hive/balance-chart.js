@@ -29,6 +29,8 @@ const LEAST = 4;
  * first of them. That is mostly so where the rented ones are in a higher tier than
  * your own, and get only the runs that those have no room for. So your own are never
  * idle beside a rented one with a run, and the idle ones are together at the top.
+ * With a run are all that don't count as idle, which can be more than had one, or
+ * fewer: `balanceOf` has when.
  *
  * The scale is the same up and down. It goes to the most machines that were up in a
  * bar, or to the most runs beyond the machines when those are more, rounded up to an
@@ -88,10 +90,11 @@ export function balanceChart(lines, now) {
  * its machines. The tile calls the first idle and the second waiting, which isn't
  * always so, since the line doesn't say which machines can take a run. One that is
  * held or can't run the tests, or a rented one that is switched off, is in it and gets
- * no run, so it counts as idle, or makes up for a run that waits. And a run can be on
- * a machine that isn't in it, as when one of your own is switched off meanwhile, or
- * when the dispatcher has started again and hasn't heard from the machine yet. That
- * run then counts as one that waits.
+ * no run, so it counts as idle, or makes up for a run that waits, and then counts as
+ * one with a run. And a run can be on a machine that isn't in it, as when one of your
+ * own is switched off meanwhile, or when the dispatcher has started again and hasn't
+ * heard from the machine yet. That run then makes an idle machine count as one with a
+ * run, or counts as one that waits when none is idle.
  *
  * @param {{ own: number, rented: number, running: number, waiting: number }} line
  */

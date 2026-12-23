@@ -7,10 +7,10 @@
 // wait. There is no bar for 5 minutes with no line, or when no machine was up and no
 // run waited. The scale is the same up and down, and goes to the most machines up or
 // the most runs beyond the machines, whichever is more, rounded up to an even number,
-// and to 4 at least. The tile says idle and waiting, which is mostly so:
-// balance-chart.js has when it isn't. Over the chart is how many machines are rented,
-// by the newest line, and were on average, and for how long runs waited. Pointing at a
-// bar says its figures.
+// and to 4 at least. How many machines had a run, how many were idle and how many runs
+// waited is an estimate in a bar, which is mostly so: balance-chart.js has when it
+// isn't. Over the chart is how many machines are rented, by the newest line, and were
+// on average, and for how long runs waited. Pointing at a bar says its figures.
 //
 // balance.ts reads that from the lines that the dispatcher keeps, a line a minute,
 // and balance-chart.js works it out. The tile reads once a minute, only while

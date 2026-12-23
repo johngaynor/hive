@@ -13,8 +13,7 @@ const near = (figure: number) => Number(figure.toFixed(6));
 const BARS: [what: string, lines: Line[], bars: Record<number, [ownBusy: number, ownIdle: number, rentedBusy: number, rentedIdle: number, waiting: number]>][] = [
   ["only your own machines with none rented", [line(14, 1, 3, 0, 1)], { 0: [1, 2, 0, 0, 0] }],
   ["all of your own machines as idle with no run", [line(14, 1, 4, 0)], { 0: [0, 4, 0, 0, 0] }],
-  ["the rented machines as the first of the idle ones", [line(14, 1, 3, 2, 2)], { 0: [2, 1, 0, 2, 0] }],
-  ["the rented machines as the first of the idle ones, also with most of your own idle", [line(14, 1, 3, 2, 1)], { 0: [1, 2, 0, 2, 0] }],
+  ["the rented machines as the first of the idle ones", [line(14, 1, 3, 2, 1)], { 0: [1, 2, 0, 2, 0] }],
   ["no more idle rented machines than are idle at all", [line(14, 1, 3, 3, 5)], { 0: [3, 0, 2, 1, 0] }],
   ["shares of a scale above 4", [line(14, 1, 5, 2, 1)], { 0: [1, 4, 0, 2, 0] }],
   ["many rented machines, some with a run and most idle", [line(14, 1, 4, 32, 9)], { 0: [4, 0, 5, 27, 0] }],
