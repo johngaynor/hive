@@ -150,12 +150,19 @@ for (const [what, one, its, stands, getsNone, does, level = "low"] of DECIDES) {
 const BUSY = { hasBusy: true };
 
 /** Each row is the runs that wait, for how many seconds each has, how the worker of the one machine that is rented stands, or null when none is, the level, and how many machines are rented. None is given back. */
-const WAITS: [what: string, runs: RunFact[], seconds: number, worker: WorkerFact | null, level: "low" | "aggressive", rent: number][] = [
+const WAITS: [what: string, runs: RunFact[], seconds: number, worker: WorkerFact | null, level: "low" | "moderate" | "aggressive", rent: number][] = [
   ["rents none for a run that has waited 9 minutes 59 seconds and that a busy machine could take", [run(BUSY)], 599, null, "low", 0],
   ["rents for a run that has waited 10 minutes and that a busy machine could take", [run(BUSY)], 600, null, "low", 1],
   ["rents none for 5 runs that have just begun to wait and that a busy machine could take", ["a", "b", "c", "d", "e"].map((of) => run({ of, ...BUSY })), 0, null, "low", 0],
   ["rents at once for a run while no machine is connected", [run()], 0, null, "low", 1],
   ["rents at once for a run that may not go to the busy machine", [run(NOT_THERE)], 0, worker("busy", 1), "low", 1],
+  ["rents none for a run that has waited 4 minutes 59 seconds and that a busy machine could take", [run(BUSY)], 299, null, "moderate", 0],
+  ["rents for a run that has waited 5 minutes and that a busy machine could take", [run(BUSY)], 300, null, "moderate", 1],
+  ["rents at once for 5 runs that a busy machine could take", ["a", "b", "c", "d", "e"].map((of) => run({ of, ...BUSY })), 0, null, "moderate", 5],
+  ["rents none for 4 runs, one of them in 2 shards, that have just begun to wait and that a busy machine could take", ["a", "a", "b", "c", "d"].map((of) => run({ of, ...BUSY })), 0, null, "moderate", 0],
+  ["rents at once for the other 4 of 5 runs that a busy machine could take, beside a free one", ["a", "b", "c", "d", "e"].map((of) => run({ of, ...BUSY })), 0, worker("free", 1), "moderate", 4],
+  ["rents at once for a run while no machine is connected", [run()], 0, null, "moderate", 1],
+  ["rents at once for a run that may not go to the busy machine", [run(NOT_THERE)], 0, worker("busy", 1), "moderate", 1],
   ["rents none for a run in 2 shards that has just begun to wait while a busy machine could take one of them", [run(BUSY), run()], 0, null, "low", 0],
   ["keeps a machine that is free for 3 minutes, and rents no other, for a run that has just begun to wait and that it could take", [run(BUSY)], 0, worker("free", 3), "low", 0],
   ["rents at once for a run that a busy machine could take, beside a free one that is the spare", [run({ ...NOT_THERE, ...BUSY })], 0, worker("free", 1), "aggressive", 1],
@@ -198,7 +205,7 @@ for (const isFirst of [true, false]) {
 }
 
 const LOW = "The level is low: the dispatcher rents a machine for each run that has waited 10 minutes, 5 at most, and gives each back after 3 minutes with no run. A run that no busy machine could take doesn't wait.\n";
-const MODERATE = "The level is moderate: the dispatcher rents a machine for each run that waits, 8 at most, and gives each back after 10 minutes with no run.\n";
+const MODERATE = "The level is moderate: the dispatcher rents a machine for each run that has waited 5 minutes, or at once when 5 or more runs wait, 8 at most, and gives each back after 10 minutes with no run. A run that no busy machine could take doesn't wait.\n";
 const AGGRESSIVE = "The level is aggressive: the dispatcher rents a machine for each run that waits and 1 spare, 32 at most, and gives each back after 10 minutes with no run. The spare stays while a run waits or a rented machine has one.\n";
 const MAX = "The level is max: the dispatcher rents 32 machines at once, on spot only, and gives none back for being idle.\n";
 const OFF = "The level is off: the dispatcher rents no machines, and gives each one that is rented back once it has no run and no run waits for it.\n";

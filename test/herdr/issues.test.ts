@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { graphOf } from "../../herdr/mods/hive/graph.js";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "../fake-herdr.ts";
 
 const TEAMS = { "hive-teams": { s1: "LAB", s2: "OPS" } };
@@ -13,6 +14,8 @@ const NO_CONNECTION ={ code: 1, stdout: "", stderr: "Error: Couldn't reach Linea
 /** The section of Dependencies and Issues as it is when Herdr starts, with what a person and the clock do to it. */
 async function panel() {
   fakeHerdr();
+  // Herdr's own, for the lines of Dependencies. What it gives is as big as what it is in, `whole`, only once it was asked to be.
+  (globalThis as any).window = { paint_path: (path: object, color: string) => ({ kids: [], painted: color, path, whole: false, size_full() { return { ...this, whole: true }; } }) };
   await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it, since it and dashboard.js import each other.
   const { IssuesSection } = await import("../../herdr/mods/hive/issues-section.js");
   const start = context();
@@ -239,12 +242,33 @@ test("the Dependencies tab, before Issues, places what the one read found as car
   assert.deepEqual(listed(), []);
 });
 
-test("the Dependencies tab joins each blocker to what it blocks with a line in the dim colour, behind the cards, and none to a card that the search hides", async () => {
+/** The two paths of a relation's element, its line and its chevron, each solid, 1.5 thick and painted over the whole of it: the colours they have, each once, and the points of each, in the graph's own pixels. */
+function relation(link: any): { colors: string[]; line: number[][]; chevron: number[][] } {
+  const [line, chevron, ...more] = link.kids.map((box: any) => {
+    const { atLeft, atTop, kids: [{ painted, path, whole }] } = box;
+    // The box's own are looked for by name, since any name that isn't there reads as a method of the kit's.
+    assert.deepEqual(
+      { atLeft, atTop, apart: "apartFromFlow" in box, whole: "whole" in box, pathWhole: whole, thick: path.thick, dashed: "dashes" in path },
+      { atLeft: 0, atTop: 0, apart: true, whole: true, pathWhole: true, thick: 1.5, dashed: false },
+      `${link.elementId} is painted over the whole of its element, solid and 1.5 thick`,
+    );
+    const part = (at: string) => {
+      assert.match(at, /^[\d.]+%$/, "a place is a share of the element");
+      return Number(at.slice(0, -1)) / 100;
+    };
+    return { painted, points: path.through.map(([x, y]: [string, string]) => [part(x) * link.wide, part(y) * link.high]) };
+  });
+  assert.equal(more.length, 0, `${link.elementId} has only a line and a chevron`);
+  return { colors: [...new Set<string>([line.painted, chevron.painted])], line: line.points, chevron: chevron.points };
+}
+
+test("the Dependencies tab joins each blocker to what it blocks with a line in the dim colour that ends in a chevron, behind the cards, and none to a card that the search hides", async () => {
   newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api" } } });
   const { pick, answer, draw, search } = await panel();
   // LAB-5 waits for LAB-4 and for another space's LAB-3, and LAB-4 for LAB-2.
   pick("Dependencies");
-  await answer(LISTS(LABELLED(ISSUE("LAB-5", "LAB-4", "LAB-3"), "Space/api"), LABELLED(ISSUE("LAB-4", "LAB-2"), "Space/api"), LABELLED(ISSUE("LAB-3"), "Space/web"), LABELLED(ISSUE("LAB-2"), "Space/api")));
+  const issues = [LABELLED(ISSUE("LAB-5", "LAB-4", "LAB-3"), "Space/api"), LABELLED(ISSUE("LAB-4", "LAB-2"), "Space/api"), LABELLED(ISSUE("LAB-3"), "Space/web"), LABELLED(ISSUE("LAB-2"), "Space/api")];
+  await answer(LISTS(...issues));
   /** The ids of the graph's own elements, in the order they are drawn, and each element by its id. */
   const drawn = () => {
     const { ids } = draw();
@@ -253,9 +277,27 @@ test("the Dependencies tab joins each blocker to what it blocks with a line in t
   const { order, ids } = drawn();
   const links = ["link-LAB-4-LAB-5", "link-LAB-3-LAB-5", "link-LAB-2-LAB-4"];
   assert.deepEqual(order.filter((id) => id.startsWith("link-")), links);
-  for (const id of links) {
-    const { fills } = read(ids.get(id));
-    assert.ok(fills.length > 1 && fills.every((fill) => fill === "dim"), `${id} is drawn in the dim colour`);
+  // Where graph.js puts them, which graph.test.ts checks.
+  const graph = graphOf(issues, issues, "Space/api", 600) as unknown as { width: number; height: number; cards: { issue: { id: string }; left: number; top: number; width: number; height: number }[]; links: { from: string; to: string; points: number[][]; chevron: number[][] }[] };
+  // The lines are worked out to the edges of these cards, so they join them only when what is painted is there too.
+  const chart = ids.get("deps").kids[0];
+  assert.deepEqual(["holds" in chart, chart.wide, chart.high], [true, graph.width, graph.height], "what the cards and lines are placed in is as big as the graph");
+  assert.deepEqual(graph.cards.map(({ issue }) => issue.id), ["LAB-5", "LAB-4", "LAB-3", "LAB-2"]);
+  for (const { issue, left, top, width, height } of graph.cards) {
+    const card = ids.get(`dep-${issue.id}`);
+    assert.deepEqual(["apartFromFlow" in card, card.atLeft, card.atTop, card.wide, card.high], [true, left, top, width, height], `${issue.id} is where its lines meet it`);
+  }
+  assert.deepEqual(graph.links.map(({ from, to, points }) => [`link-${from}-${to}`, points.length]), [[links[0], 2], [links[1], 26], [links[2], 13]], "one is straight, one has a curve on each side of a column that it skips, and one is a curve");
+  for (const { from, to, points, chevron } of graph.links) {
+    const id = `link-${from}-${to}`;
+    const link = ids.get(id);
+    assert.deepEqual(["apartFromFlow" in link, link.atLeft, link.atTop, link.wide, link.high], [true, 0, 0, graph.width, graph.height], `${id} is as big as the graph, and moves no card`);
+    const painted = relation(link);
+    assert.deepEqual(painted.colors, ["dim"], `${id} is drawn in the dim colour`);
+    /** To a millionth of a pixel, since the shares of the element that are painted are rounded. */
+    const places = (some: number[][]) => some.map((point) => point.map((at) => at.toFixed(6)));
+    assert.deepEqual(places(painted.line), places(points), `${id} goes through each point of its line`);
+    assert.deepEqual(places(painted.chevron), places(chevron), `${id} ends in its chevron`);
   }
   assert.ok(order.indexOf(links.at(-1)!) < order.findIndex((id) => id.startsWith("dep-")), "the lines are behind the cards");
 
@@ -271,12 +313,12 @@ test("pointing at a card in Dependencies lights it, its lines and the cards at t
   await answer(LISTS(...[ISSUE("LAB-5", "LAB-4"), ISSUE("LAB-4", "LAB-3"), ISSUE("LAB-3"), ISSUE("LAB-2"), ISSUE("LAB-1", "LAB-2")].map((issue) => LABELLED(issue, "Space/api"))));
   const cards = ["LAB-5", "LAB-4", "LAB-3", "LAB-2", "LAB-1"];
   const links = ["link-LAB-4-LAB-5", "link-LAB-3-LAB-4", "link-LAB-2-LAB-1"];
-  /** The colours of each card, as its border and its identifier, and of each line, as all of its fills, by its id, with what lights in `lit`. */
+  /** The colours of each card, as its border and its identifier, and of each line with its chevron, by its id, with what lights in `lit`. */
   const colours = () => {
     const { ids } = draw();
     return Object.fromEntries([
       ...cards.map((name) => [`dep-${name}`, [ids.get(`dep-${name}`).edge, read(ids.get(`dep-${name}`)).texts[0]?.color]]),
-      ...links.map((id) => [id, [...new Set(read(ids.get(id)).fills)]]),
+      ...links.map((id) => [id, relation(ids.get(id)).colors]),
     ]);
   };
   const expected = (...lit: string[]) => Object.fromEntries([
@@ -314,9 +356,9 @@ test("pointing at a parent in Dependencies also lights the cards of its sub-issu
   const SUB = (issue: object) => ({ ...issue, parent: { id: "LAB-6" } });
   pick("Dependencies");
   await answer(LISTS(...[ISSUE("LAB-6"), ISSUE("LAB-5", "LAB-6"), SUB(ISSUE("LAB-4")), ISSUE("LAB-3", "LAB-4"), SUB(ISSUE("LAB-2")), ISSUE("LAB-1")].map((issue) => LABELLED(issue, "Space/api"))));
-  /** The colours of each card that shows, as its border and its identifier, and of each line, as all of its fills, by its id. */
+  /** The colours of each card that shows, as its border and its identifier, and of each line with its chevron, by its id. */
   const colours = () => Object.fromEntries([...draw().ids].filter(([id]) => /^(dep|link)-LAB-/.test(String(id)))
-    .map(([id, element]) => [id, String(id).startsWith("dep-") ? [element.edge, read(element).texts[0]?.color] : [...new Set(read(element).fills)]]));
+    .map(([id, element]) => [id, String(id).startsWith("dep-") ? [element.edge, read(element).texts[0]?.color] : relation(element).colors]));
   /** Those colours with all six cards and the only two lines there are, with what lights in `lit`. */
   const expected = (...lit: string[]) => Object.fromEntries([
     ...["LAB-6", "LAB-5", "LAB-4", "LAB-3", "LAB-2", "LAB-1"].map((name) => [`dep-${name}`, lit.includes(`dep-${name}`) ? ["accent", "accent"] : ["border", "foreground"]]),
