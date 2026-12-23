@@ -52,7 +52,7 @@ A card goes through triage, build, check and release.
 - **Where both edges have a `when`, the agent chooses among the joined ways.** When `check` goes to `end` with `It holds.`, and `ship` goes to `release` with `It is big.` and to `end` with `It is small.`, the agent of `check` has the ways `It holds. And: It is big.` to `release` and `It holds. And: It is small.` to the end. With a `when` on only one of the two edges, the way has that one.
 - **A step inside takes all that any other step does,** such as gates and [hive's own `x-` keys](step-keys.md#setting-a-steps-model). Only a step of the blueprint's worker may change files, inside a step too.
 - **The outer step's worker does nothing itself,** since hive moves the card. The spec has that worker run the steps inside, and those with the same worker share its session. In hive, a step of the blueprint's worker carries on the session of that worker's step before it, inside a step or not, unless [that one could use the web](step-keys.md#letting-a-step-use-the-web). Each step of any other worker starts a fresh one.
-- **`inputs` and `outputs` of an outer step pass,** but no agent is given them. So does another tool's `x-` key.
+- **`inputs` and `outputs` of an outer step pass,** but no agent is given them. So do another tool's settings, in an `x-` key that [holds a mapping](#an-x--key-that-hive-doesnt-know).
 
 A card under way when its factory comes to have steps inside a step goes on, as long as the factory still has each step that the card has been at or goes to. Otherwise it is left as it was, and `hive resume` and the watch's list say `<name> has no step <step> any more, so this run can't go on. Start it again.` That is so for a card at a step that now has others inside it.
 
@@ -70,6 +70,7 @@ Each of these is a problem of the factory, listed with the others of its steps:
 | An outer step has the worker of an outer step that it is in, at any depth | `factory.yaml make: its worker is shipper, which is that of ship around it too, and a step with steps inside it needs another worker than those around it` |
 | An outer step has `gates`, or one of hive's own `x-` keys, whatever its value | `factory.yaml ship: it has steps inside it, so no agent runs at it: put its x-model on a step inside it`, one for each |
 | An outer step has `x-push`, which no step can have any more | `factory.yaml ship: x-push is gone: write x-may: edit on a step inside it in place of x-push: false, and take out x-push: true` |
+| An outer step, or an edge of the `start` inside it, has [an `x-` key that hive doesn't know](#an-x--key-that-hive-doesnt-know) | `factory.yaml ship: it has x-mya, which hive doesn't know. On a step with steps inside it, hive reads no key of its own`, or for an edge `factory.yaml ship start: its edge to build has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads no key of its own` |
 | The `start` inside a step has an `x-label` | `factory.yaml ship start: it has an x-label, which hive can't read yet inside a step` |
 | The `start` inside a step has more than one edge | `factory.yaml ship start: it has 2 edges, and hive can follow only one yet inside a step` |
 

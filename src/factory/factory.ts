@@ -220,8 +220,10 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
     for (const key of LEAF_KEYS) if (Object.hasOwn(stage, key)) problems.push(`${where}: it has steps inside it, so no agent runs at it: put its ${key} on a step inside it`);
     // No step can have it, so what takes its place is what goes on a step inside.
     if (Object.hasOwn(stage, "x-push")) problems.push(`${where}: x-push is gone: write x-may: edit on a step inside it in place of x-push: false, and take out x-push: true`);
+    problems.push(...unknownKeys(stage, `${where}: it`, "On a step with steps inside it, hive reads no key of its own"));
     const { to } = stage.start;
     if (typeof to === "string") return;
+    for (const edge of to) problems.push(...unknownKeys(edge, `${where} start: its edge to ${edge.stage}`, "On an edge of a start inside a step, hive reads no key of its own"));
     if (to.some((edge) => LABEL in edge)) problems.push(`${where} start: it has an ${LABEL}, which hive can't read yet inside a step`);
     if (to.length > 1) problems.push(`${where} start: it has ${to.length} edges, and hive can follow only one yet inside a step`);
   };

@@ -628,7 +628,9 @@ const NESTED_WRONG: [what: string, blueprint: string, problems: string[]][] = [
   ]),
   ["an x-label on an inner start", root(`ship: ${outer(`build: ${leaf("end")}`, "[{ stage: build, when: Always., x-label: Bug }]", "end")}`), ["factory.yaml ship start: it has an x-label, which hive can't read yet inside a step"]],
   ["two edges on an inner start", root(`ship: ${outer(`build: ${leaf("end")}, check: ${leaf("end")}`, "[{ stage: build, when: Big. }, { stage: check, when: Small. }]", "end")}`), ["factory.yaml ship start: it has 2 edges, and hive can follow only one yet inside a step"]],
-  ["an inner step that extends", root(`ship: ${outer("build: { extends: shared/flow, to: end }", "build", "end")}`), ["factory.yaml build: it extends a shared blueprint, which hive can't read yet"]],
+  ["a key that hive doesn't know on the outer step", shipping(", x-mya: edit"), ["factory.yaml ship: it has x-mya, which hive doesn't know. On a step with steps inside it, hive reads no key of its own"]],
+  ["a key that hive doesn't know on an inner start", root(`ship: ${outer(`build: ${leaf("end")}`, "[{ stage: build, when: Always., x-lable: Bug }]", "end")}`), ["factory.yaml ship start: its edge to build has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads no key of its own"]],
+  ["an inner step that extends",root(`ship: ${outer("build: { extends: shared/flow, to: end }", "build", "end")}`), ["factory.yaml build: it extends a shared blueprint, which hive can't read yet"]],
   [
     "four problems",
     root(`ship: ${outer(`build: ${leaf("nowhere", ", x-web: maybe")}`, "build", "end", ", x-model: opus", "lead")}`),
@@ -660,8 +662,8 @@ test("a factory with no steps inside a step and no way to end is refused", (t) =
   });
 });
 
-test("another tool's own key, inputs and outputs on a step with steps inside it are let through", (t) => {
-  assert.deepEqual(Object.keys(readFactory(nested(copyOfFactory(t), shipping(", x-other: 1, inputs: What came, outputs: What went"))).steps), ["build", "check"]);
+test("another tool's settings, inputs and outputs on a step with steps inside it are let through", (t) => {
+  assert.deepEqual(Object.keys(readFactory(nested(copyOfFactory(t), shipping(", x-other: { team: ours }, inputs: What came, outputs: What went"))).steps), ["build", "check"]);
 });
 
 /** The end of a routine's spec with a step called look, which has one called read inside it. `more` is on look and `inner` on read. */
