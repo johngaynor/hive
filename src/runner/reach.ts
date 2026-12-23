@@ -315,6 +315,23 @@ export interface Tally {
   total: number | null;
 }
 
+/** Each field that some kind of line has. */
+type Field<Kind = Line> = Kind extends Line ? keyof Kind : never;
+
+const isTrue = (value: unknown) => value === true;
+const isNumber = (value: unknown) => typeof value === "number";
+const isString = (value: unknown) => typeof value === "string";
+
+/** What each field of a line has to be, first the one that each kind of line is known by. */
+const KINDS: Record<Exclude<Field, "on" | "overdue" | "why">, (value: unknown) => boolean> = { waiting: isTrue, place: isNumber, running: isTrue, back: isString, out: isString, err: isString, code: isNumber, failed: isString, unstarted: isString };
+const FIELDS: Record<Field, (value: unknown) => boolean> = { ...KINDS, on: isString, overdue: isTrue, why: (value) => Array.isArray(value) && value.every(isString) };
+
+/** Whether what was read as JSON is a line of a run. It may have fields besides that no line has. */
+export function isLine(value: unknown): value is Line {
+  if (typeof value !== "object" || value === null) return false;
+  return Object.keys(KINDS).some((kind) => Object.hasOwn(value, kind)) && Object.entries(FIELDS).every(([field, isRight]) => !Object.hasOwn(value, field) || isRight((value as Record<string, unknown>)[field]));
+}
+
 export function asText(line: Line): string {
   return `${JSON.stringify(line)}\n`;
 }

@@ -311,6 +311,26 @@ for (const [what, from, handoffs, step] of SENT_BACK) {
   });
 }
 
+const again = handoff("build", "review");
+const back = handoff("review", "build");
+/** Each row is what has the count of send-backs start again, and the hand-offs from the build after review's third send-back until it is review's turn again. */
+const COUNTS_AGAIN: [what: string, between: Handoff[]][] = [
+  ["the watch sent it back with a note", [again, handoff("review", "pr"), handoff("pr", END, NOTE), handoff("pr", "review")]],
+  ["the human had it go on after it stopped", [handoff("build", null, { resumed: true }), again]],
+];
+for (const [what, between] of COUNTS_AGAIN) {
+  test(`a card that review sent back 3 times can be sent back 3 more times before hive asks, once ${what}`, () => {
+    const handoffs = [again, back, again, back, again, back, ...between, back];
+    for (let times = 1; times <= 3; times++) {
+      const { next, gate } = position(factory, { ...newRun("A card", "."), handoffs });
+      assert.equal(gate, undefined, `hive doesn't ask at send-back ${times}`);
+      assert.equal(next, "build", `build goes on after send-back ${times}`);
+      handoffs.push(again, back);
+    }
+    assert.equal(position(factory, { ...newRun("A card", "."), handoffs }).gate?.prompt, ASKS_FIRST, "hive asks at send-back 4");
+  });
+}
+
 /** Each row is how a card got stuck, its hand-offs, the step it is stuck at, and whether that one crashes first. */
 const STUCK: [what: string, handoffs: Handoff[], step: string, crashes: boolean][] = [
   ["failed", [handoff("plan", "build"), handoff("build", null)], "build", false],

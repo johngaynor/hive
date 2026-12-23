@@ -433,8 +433,8 @@ export const TESTS = "hive test";
  * `CLAUDE_CONFIG_DIR`, they keep it from those there too. An absolute path
  * starts with `//` in a rule.
  */
-function secrets(env: NodeJS.ProcessEnv = process.env): string[] {
-  const { gh, claude } = movedIn(env);
+function secrets(): string[] {
+  const { gh, claude } = movedIn(process.env);
   return [...SECRETS, ...(gh === undefined ? [] : [`Read(/${gh}/**)`]), ...(claude === undefined ? [] : [`Read(/${path.join(claude, ".credentials.json*")})`])];
 }
 
