@@ -19,7 +19,7 @@ export function keeps(run: Run, options?: { fetch?: boolean }): boolean {
   if (!wentToEnd(run)) return false;
   const plain = plainOf(run, options);
   try {
-    return keepsServices(readFactory(plain), run);
+    return keepsServices(readFactory(plain, { anyForeman: true }), run); // As factoryFor reads it, so that a card that can go on keeps its services too.
   } catch (error) {
     if (error instanceof HiveError) return false;
     throw error;

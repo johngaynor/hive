@@ -774,7 +774,7 @@ for (const [what, end, problem] of NO_ROUTINE) {
     writeFileSync(path.join(folder, "factory.yaml"), `schemaVersion: "0.2.0"\nname: A routine\nrepositories: []\nworkerDefaults: { model: opus }\n${end}\n`);
     for (const worker of ["one", "other"]) {
       mkdirSync(path.join(folder, "workers", worker), { recursive: true });
-      writeFileSync(path.join(folder, "workers", worker, "worker.md"), "---\n---\nYou look.");
+      writeFileSync(path.join(folder, "workers", worker, "worker.md"), `---\n${worker === "one" ? "workerRole: foreman\n" : ""}---\nYou look.`);
     }
     assert.throws(() => readRoutine(folder), (error) => {
       assert.ok(error instanceof FactoryError, String(error));
@@ -958,14 +958,39 @@ function withRepos(repos: string): string {
   return SPEC_HEAD.replace("repositories: []", `repositories: [${repos}]`);
 }
 
-/** A folder with `spec` as its factory.yaml, and a worker one with `worker` as the top of its worker.md. */
+/** A folder with `spec` as its factory.yaml, and a worker one, its foreman, with `worker` as the rest of the top of its worker.md. */
 function oneStep(t: TestContext, spec: string, worker = ""): string {
   const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
   t.after(() => rmSync(folder, { recursive: true }));
   writeFileSync(path.join(folder, "factory.yaml"), `${spec}\n`);
   mkdirSync(path.join(folder, "workers/one"), { recursive: true });
-  writeFileSync(path.join(folder, "workers/one/worker.md"), `---\n${worker}---\nYou look.`);
+  writeFileSync(path.join(folder, "workers/one/worker.md"), `---\nworkerRole: foreman\n${worker}---\nYou look.`);
   return folder;
+}
+
+/** Each row is the settings of each worker of a one-step factory whose blueprint's worker is judge, by their names, and the one problem that it has. */
+const FOREMEN: [what: string, workers: Record<string, string>, problem: string][] = [
+  ["no foreman, with no workerRole on its worker", { judge: "description: Judges." }, "factory.yaml: no worker is the foreman, and one has to have workerRole: foreman"],
+  // Neither is the blueprint's worker, which isn't told as well.
+  ["two foremen", { lead: "workerRole: foreman", judge: "workerRole: custom", foreman: "workerRole: foreman" }, "factory.yaml: it has 2 foremen, foreman and lead, and can have only one"],
+  ["a foreman that isn't its blueprint's worker", { lead: "workerRole: foreman", judge: "workerRole: custom" }, "factory.yaml blueprint: its worker judge isn't the foreman, which is lead"],
+];
+for (const [what, workers, problem] of FOREMEN) {
+  for (const [kind, read] of [["factory", readFactory], ["routine", readRoutine]] as const) {
+    test(`a ${kind} with ${what} is refused`, (t) => {
+      const folder = oneStep(t, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end").replaceAll("one", "judge")}`);
+      rmSync(path.join(folder, "workers/one"), { recursive: true });
+      for (const [worker, settings] of Object.entries(workers)) {
+        mkdirSync(path.join(folder, "workers", worker));
+        writeFileSync(path.join(folder, "workers", worker, "worker.md"), `---\n${settings}\n---\nYou look.`);
+      }
+      assert.throws(() => read(folder), (error) => {
+        assert.ok(error instanceof FactoryError, String(error));
+        assert.deepEqual(error.problems, [problem]);
+        return true;
+      });
+    });
+  }
 }
 
 for (const [what, spec, worker, problem] of NOT_YET) {

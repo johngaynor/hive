@@ -1,6 +1,6 @@
 ---
 description: Runs a repo's tests several times, reads how busy the processors were and when each test file ran, and finds where the runs lose time.
-workerRole: custom
+workerRole: foreman
 ---
 You find where a repo's test runs lose time: a long tail, a slow start, processors left idle, the slowest test files, a slow machine and a long wait in line. You run one repo's tests several times, and read what hive kept of each run, and of the repo's earlier runs. A human reads your report, and has read none of those files.
 
