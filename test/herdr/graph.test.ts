@@ -155,9 +155,10 @@ const DESIGN = [
 /**
  * Each row is the team's whole list, the ids of those that the search finds, or null for no search, how wide and high
  * the graph is, and the relations that have a connector, each as blocker>blocked and how many points its line has: 2 when
- * it is straight, 13 for a curve, 26 for two with a column between them, and 30 for a loop.
+ * it is straight, 13 for a curve, 26 for two with a column between them, and 30 for a loop. The last is the ids of those
+ * whose card of the repo has steps, when any does, so that they have bars.
  */
-const LINKS: [what: string, all: object[], finds: string[] | null, size: [width: number, height: number], links: string[]][] = [
+const LINKS: [what: string, all: object[], finds: string[] | null, size: [width: number, height: number], links: string[], steps?: string[]][] = [
   ["one that blocks three has a line to each", [issue("4", "1"), issue("3", "1"), issue("2", "1"), issue("1")], null, [304, 220], ["1>4 2", "1>3 13", "1>2 13"]],
   ["one that four block has a line from each, and grows to fit them", [issue("5", "4", "3", "2", "1"), issue("4"), issue("3"), issue("2"), issue("1")], null, [304, 284], ["4>5 2", "3>5 13", "2>5 13", "1>5 13"]],
   ["one that six block has a line from each, over a wider gap", [issue("7", "6", "5", "4", "3", "2", "1"), issue("6"), issue("5"), issue("4"), issue("3"), issue("2"), issue("1")], null, [312, 412], ["6>7 2", "5>7 2", "4>7 13", "3>7 13", "2>7 13", "1>7 13"]],
@@ -168,13 +169,20 @@ const LINKS: [what: string, all: object[], finds: string[] | null, size: [width:
   ["another space's blocker has a line too", [issue("3", "2"), web("2")], null, [304, 92], ["2>3 2"]],
   ["the design's sample issues", DESIGN, null, [624, 328], ["13>19 2", "12>15 2", "12>16 13", "14>16 2", "15>17 13", "16>17 13", "16>18 13", "17>20 2", "18>20 13"]],
   ["a search that hides one end leaves that relation out", [issue("3", "2", "1"), issue("2", "1"), issue("1")], ["3", "2"], [304, 92], ["2>3 2"]],
+  ["columns where only some cards have bars, one of them with a line straight into its third port", [issue("T", "W", "V"), issue("Y", "V"), issue("W"), issue("V")], null, [304, 172], ["W>T 2", "V>T 13", "V>Y 2"], ["W", "Y"]],
+  ["a relation that skips a column crosses it under a card with bars", [issue("3", "2", "1"), issue("2", "1"), issue("1")], null, [464, 125], ["2>3 2", "1>3 26", "1>2 2"], ["2"]],
+  ["a loop goes round below a card with bars", [issue("2", "1"), issue("1", "2")], null, [368, 125], ["1>2 2", "2>1 30"], ["1"]],
 ];
-for (const [what, all, finds, size, expected] of LINKS) {
+for (const [what, all, finds, size, expected, steps = []] of LINKS) {
   test(`in the Dependencies tab, ${what}, each line on its own, from the blocker's right edge into the blocked card's left`, () => {
     const own = all.filter(({ labels }: any) => labels.includes("Space/api"));
     const found = finds === null ? own : own.filter(({ id }: any) => finds.includes(id));
-    const { columns, cards, free, links, width, height } = graphOf(found, all, "Space/api", WIDE) as unknown as { columns: Box[]; cards: (Box & Card)[]; free: (Box & Card)[]; links: Link[]; width: number; height: number };
+    const { columns, cards, free, links, width, height } = graphOf(found, all, "Space/api", WIDE, ({ id }: { id: string }) => steps.includes(id)) as unknown as { columns: Box[]; cards: (Box & Card)[]; free: (Box & Card)[]; links: Link[]; width: number; height: number };
     assert.deepEqual([width, height], size);
+    columns.forEach((_, at) => {
+      const column = cards.filter((one) => one.column === at).sort((a, b) => a.row - b.row);
+      for (const [i, one] of column.slice(1).entries()) assert.equal(one.top - (column[i]!.top + column[i]!.height), 16, `${one.issue.id} is 16 under the card above it`);
+    });
     assert.deepEqual(links.map(({ from, to, points }) => `${from}>${to} ${points?.length}`), expected);
     const boxes = [...cards, ...free];
     const right = (column: number) => columns[column]!.left + columns[column]!.width;
@@ -253,7 +261,51 @@ for (const [what, all, finds, size, expected] of LINKS) {
   });
 }
 
-test("the cards are 112 by 48, in columns 160 apart and rows 64 apart, under headings 28 above them, with No relations below the graph", () => {
+/** An issue with six sub-issues of the status type `type`, which are bars on its card unless they don't count. */
+const parent = (one: object, type: string) => ({ ...one, subIssues: Array.from({ length: 6 }, () => ({ type, trashed: false })) });
+
+/** Each row is what bars a card has, what makes its issue such a one, whether its card of the repo has steps, and how high it is with one line at most on each side. */
+const HEIGHTS: [what: string, made: (one: object) => object, steps: boolean, least: number][] = [
+  ["no bar", (one) => one, false, 48],
+  ["a step bar", (one) => one, true, 64],
+  ["sub-issue bars", (one) => parent(one, "backlog"), false, 64],
+  ["sub-issue bars in place of its steps", (one) => parent(one, "completed"), true, 64],
+  ["only sub-issues that don't count", (one) => parent(one, "canceled"), false, 48],
+  ["a step bar and only sub-issues that don't count", (one) => parent(one, "canceled"), true, 64],
+];
+for (const [what, made, steps, least] of HEIGHTS) {
+  test(`a Dependencies card with ${what} is ${least} high with few lines or none, and as high as its lines need with more than fit`, () => {
+    const names = ["1", "2", "3", "4", "5", "6"];
+    const heightOf = (lines: number, side: "in" | "out") => {
+      const others = names.slice(0, lines);
+      const all = [made(issue("X", ...(side === "in" ? others : []))), ...others.map((name) => (side === "in" ? issue(name) : issue(name, "X")))];
+      const { cards, free } = graphOf(all, all, "Space/api", WIDE, ({ id }: { id: string }) => steps && id === "X");
+      return [...cards, ...free].find(({ issue }) => issue.id === "X")!.height;
+    };
+    for (const side of ["in", "out"] as const) {
+      assert.deepEqual([0, 1, 2, 3, 4, 6].map((lines) => heightOf(lines, side)), [least, least, least, 64, 80, 112], side);
+    }
+  });
+}
+
+test("the cards with no relations are each 16 under the one above them, and none overlap, when some of a row have a bar and some don't", () => {
+  const all = [issue("1"), issue("2"), parent(issue("3"), "backlog"), issue("4"), issue("5"), issue("6"), issue("7"), issue("8")];
+  const { free, freeTop, height } = graphOf(all, all, "Space/api", WIDE, ({ id }: { id: string }) => ["1", "5", "7"].includes(id)) as unknown as { free: (Box & Card)[]; freeTop: number; height: number };
+  const first = freeTop + 28;
+  assert.deepEqual(free.map(({ issue: { id }, row, left, top, height }) => [id, row, left, top - first, height]), [
+    ["1", 0, 16, 0, 64], ["2", 0, 176, 0, 48], ["3", 0, 336, 0, 64],
+    ["4", 1, 16, 80, 48], ["5", 1, 176, 64, 64], ["6", 1, 336, 80, 48],
+    ["7", 2, 16, 144, 64], ["8", 2, 176, 144, 48],
+  ]);
+  free.forEach((one, at) => {
+    for (const other of free.slice(at + 1)) {
+      assert.ok(one.left !== other.left || one.top + one.height + 16 <= other.top || other.top + other.height + 16 <= one.top, `${one.issue.id} and ${other.issue.id} are apart`);
+    }
+  });
+  assert.equal(height, first + 144 + 64 + 8);
+});
+
+test("the cards with no bars are 112 by 48, in columns 160 apart and rows 64 apart, under headings 28 above them, with No relations below the graph", () => {
   const all = [issue("4"), issue("3", "1"), issue("2", "1"), issue("1")];
   const { columns, cards, free, freeTop, width, height } = graphOf(all, all, "Space/api", WIDE);
   const box = ({ issue: { id }, left, top, width: wide, height: high }: any) => [id, left, top, wide, high];
