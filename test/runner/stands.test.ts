@@ -123,24 +123,26 @@ for (const [what, pins, name, waitingFor] of PINNED_TO) {
 
 const CONNECTED = { ...idle("mini"), isConnected: true, rented: { price: 0.17, since: 7, cost: 0.12345 } };
 const LEFT = { ...gone("you@mini"), isConnected: false };
-/** Each row is a machine as the dispatcher has it, the prices in hive's file, or null when that can't be read, and what its row then says of what it costs, or undefined for a machine of your own. */
-const RENTED: [what: string, worker: WorkerState, prices: string | null, rented: Row["rented"]][] = [
-  ["a connected machine with a price", CONNECTED, "0.17 mini\n", { price: 0.17, since: 7, cost: 0.12 }],
-  ["a lost machine with a price", LEFT, "0.357 mini\n", { price: 0.357, since: null, cost: null }],
-  ["a machine with no price", idle("mini"), "0.17 mini-2\n", undefined],
-  ["a connected machine with a price, while the prices can't be read", CONNECTED, null, { price: 0.17, since: 7, cost: 0.12 }],
-  ["a lost machine, while the prices can't be read", LEFT, null, undefined],
+/** Each row is a machine as the dispatcher has it, the prices in hive's file, or null when that can't be read, what its row then says of what it costs, or undefined for a machine of your own, and whether it is rented and connected, or undefined when the dispatcher is of an older hive, which doesn't say what the rented ones cost. */
+const RENTED: [what: string, worker: WorkerState, prices: string | null, rented: Row["rented"], isRented: boolean | undefined][] = [
+  ["a connected machine with a price", CONNECTED, "0.17 mini\n", { price: 0.17, since: 7, cost: 0.12 }, true],
+  ["a lost machine with a price", LEFT, "0.357 mini\n", { price: 0.357, since: null, cost: null }, false],
+  ["a machine with no price", idle("mini"), "0.17 mini-2\n", undefined, false],
+  ["a connected machine with a price, while the prices can't be read", CONNECTED, null, { price: 0.17, since: 7, cost: 0.12 }, true],
+  ["a lost machine, while the prices can't be read", LEFT, null, undefined, false],
+  ["a machine with a price, by a dispatcher of an older hive,", idle("mini"), "0.17 mini\n", { price: 0.17, since: null, cost: null }, undefined],
 ];
 
-for (const [what, worker, prices, rented] of RENTED) {
+for (const [what, worker, prices, rented, isRented] of RENTED) {
   test(`the row of ${what} ${rented === undefined ? "doesn't have it as rented" : `has it as rented for $${rented.price} an hour`}${prices === null ? "" : ", and this computer's doesn't, though the file has a price for its name"}`, async (t) => {
-    await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [idle(OWN), worker], waiting: [] })));
+    await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [idle(OWN), worker], waiting: [], ...(isRented === undefined ? {} : { rentedCost: { today: 1, week: 2 } }) })));
     nameIt("john-ms-m5m");
     if (prices === null) mkdirSync(dispatcherFile("prices")); // Which no one can read as a file.
     else writeFileSync(dispatcherFile("prices"), `1 john-ms-m5m\n${prices}`);
     const [own, its] = (await lineNow()).rows;
     assert.deepEqual([its!.name, its!.rented, "rented" in its!], [worker.name, rented, rented !== undefined]);
     assert.deepEqual([own!.name, "rented" in own!], ["john-ms-m5m", false]);
+    assert.deepEqual([own!, its!].map((row) => ("isRented" in row ? row.isRented : "not said")), isRented === undefined ? ["not said", "not said"] : [false, isRented]);
   });
 }
 
