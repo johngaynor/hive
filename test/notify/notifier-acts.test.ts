@@ -89,7 +89,7 @@ interface Way {
   name: string;
   /** A letter of a button, or the text of a reply. */
   does: { button: string } | { reply: string };
-  setUp: (t: TestContext) => Promise<Card & { finish?: () => void }>;
+  setUp: (t: TestContext) => Promise<Card>;
   event: EventName;
   done: (card: Card) => boolean;
   says: string;
@@ -161,7 +161,7 @@ const WAYS: Way[] = [
     name: "Stop, on a working card",
     does: { button: "Stop" },
     setUp: async (t) => {
-      const { started, finish } = workingClaude(t);
+      const { started } = workingClaude(t);
       const { checkout } = clonedRepo(t);
       const folder = path.join(`${checkout}-worktrees`, "a-card");
       // It has a process group of its own, as in a terminal.
@@ -173,7 +173,7 @@ const WAYS: Way[] = [
       });
       await until("the card is working", () => existsSync(started));
       remember();
-      return { folder, state: () => [holdOf(folder).isOn(), cardsOf([folder]).cards[0]!.status], finish };
+      return { folder, state: () => [holdOf(folder).isOn(), cardsOf([folder]).cards[0]!.status] };
     },
     event: "started",
     done: ({ folder }) => holdOf(folder).isOn() && cardsOf([folder]).cards[0]!.status === "Stuck",
