@@ -32,8 +32,9 @@ for (const [what, machine, isRented, says] of MACHINES) {
   test(`in Fleet, ${what} has a row that says ${says.filter(Boolean).join(", ")}`, () => {
     const { sections } = fleetOf([MAC, machine], null, NOW);
     assert.deepEqual(sections.map(({ title, note, rows }) => [title, note, rows.length]), isRented ? [["Yours · 1", "no cost", 1], ["Rented · 1", "", 1]] : [["Yours · 2", "no cost", 2]]);
-    const { word, runs, shard, tip, up, price, state, full } = sections.at(-1)!.rows.at(-1)!;
+    const { word, runs, shard, tip, up, price, state, full, canGiveBack } = sections.at(-1)!.rows.at(-1)!;
     assert.deepEqual([word, runs, shard, tip, up, price], says);
+    assert.equal(canGiveBack, isRented && word === "Idle");
     assert.deepEqual([state, full], [machine.state, machine.name]);
   });
 }

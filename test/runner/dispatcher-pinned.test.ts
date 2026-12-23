@@ -1,6 +1,6 @@
 // Starts hive: dispatcher, worker, test
 // Runs of a test area that the repo's hive.yaml pins to one machine: they go only
-// to that one, and fail when it can't take them.
+// to that one, before the others that wait, and fail when it can't take them.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -10,9 +10,9 @@ import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { standsHere } from "../../src/runner/stands.ts";
 import { AGAIN, LOST, NAMED, PINNED_AREA, WAITS, cardAt, dispatchHere, dispatcherIn, hasBegun, hiveTest, isGoing, letEnd, otherComputer, ownHome, pinnedRepo, pinsTo, portOf, runsOn, startTest, startWorker, startedBy, statuses, test, tokenOf, until } from "../dispatching.ts";
-import type { Computer, Dispatching } from "../dispatching.ts";
+import type { Computer, Dispatching, Named } from "../dispatching.ts";
 import { remember } from "../leftovers.ts";
-import { BACK, FAILS, REASON, nameThisMac, put, ranOn, stop, untilAsked } from "./dispatcher-shared.ts";
+import { BACK, FAILS, REASON, nameThisMac, put, ranOn, startAll, stop, untilAsked } from "./dispatcher-shared.ts";
 
 /** Starts a dispatcher whose files `off`, `held` and `tiers` have what `files` says from the start. */
 async function dispatcherWith(t: TestContext, just: string, files: Record<string, string> = {}): Promise<Dispatching> {
@@ -59,6 +59,32 @@ test("a run of an area that is pinned to this Mac goes only there, though a mach
   for (const { name } of [a, b]) letEnd(home, name);
   for (const { ended, said } of [a, b]) assert.equal(await ended, 0, said());
   assert.deepEqual(["a", "b"].map((name) => hasBegun(mini.home, name)), [false, false]);
+});
+
+test("a pinned run stops none that is running on its machine, and is the next there, before one that waited already and one of the fast step", async (t) => {
+  const { home } = await dispatcherWith(t, NAMED);
+  const [a, b] = (await startAll(t, home, ["a", "b"])) as [Named, Named];
+  const began = startedBy(home, "a");
+  const urgent = { name: "urgent", ...startTest(t, cardAt(t, "urgent", undefined, undefined, "fast").folder) };
+  await until("the fast step's run waits", () => urgent.said() === WAITS);
+  const pinned = startPinned(t, "this Mac", "pinned");
+  await until("the pinned run waits", () => pinned.said() === `${pinsTo("this Mac")}${WAITS}`);
+  assert.deepEqual(statuses(home), ["running", "waiting", "waiting", "waiting"]);
+  assert.equal(startedBy(home, "a"), began);
+  assert.ok(isGoing(began), "the tests that were running go on");
+
+  const after = [["passed", "waiting", "waiting", "running"], ["passed", "waiting", "running", "passed"], ["passed", "running", "passed", "passed"]];
+  let last: { name: string; said: () => string; ended: Promise<number | null> } = a;
+  for (const [i, next] of [pinned, urgent, b].entries()) {
+    letEnd(home, last.name);
+    assert.equal(await last.ended, 0, last.said());
+    await until("the next run has begun", () => [pinned, urgent, b].filter(({ name }) => hasBegun(home, name)).length > i);
+    assert.deepEqual(statuses(home), after[i], `${next.name} is next`);
+    last = next;
+  }
+  letEnd(home, b.name);
+  assert.equal(await b.ended, 0, b.said());
+  assert.equal(startedBy(home, "a"), began, "its tests began only once");
 });
 
 /** Each row is the machine that the area is pinned to, by another name than the dispatcher's own for it, what that one is, the machine in the higher tier, which is that one, and what hive test says once the run starts there. */
