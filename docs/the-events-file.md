@@ -1,6 +1,6 @@
 # The events file
 
-hive writes a line to `~/.hive/events.jsonl` at each moment that you may care about, for something else to bring to your phone, such as [the notifier](telegram-notifications.md#telegram-notifications), which sends each line to your Telegram chat. Which events it sends is up to you, in `~/.hive/notify`, as [Telegram notifications](telegram-notifications.md#telegram-notifications) tells. There is one file for the whole computer, which only you can read. Every hive on the computer adds lines to it, each in one write, so that several can write at once. Writing an event never waits on the network, and it never stops a card: when the file can't be written, hive says why once on stderr, the event is lost, and the card goes on.
+hive writes a line to `~/.hive/events.jsonl` at each moment that you may care about, for something else to bring to your phone, such as [the notifier](telegram-notifications.md#telegram-notifications), which sends each line to your Telegram chat. Which events it sends is up to you, in `~/.hive/notify`, as [Telegram notifications](telegram-notifications.md#telegram-notifications) tells. There is one file for the whole computer, which only you can read. Every hive on the computer adds lines to it, each in one write, so that several can write at once. Writing an event never waits on the network, and it never stops a card or the dispatcher: when the file can't be written, hive says why once on stderr, the event is lost, and the card or the dispatcher goes on.
 
 | Event | When |
 |---|---|
@@ -10,6 +10,7 @@ hive writes a line to `~/.hive/events.jsonl` at each moment that you may care ab
 | `pr-opened` | A step hands off to the end with a link to a pull request that no earlier hand-off of the card gave, not counting one that asked you or failed |
 | `waiting-on-you` | The watch sees that the card's open pull request needs you, as when it is held back from auto-merge, and it didn't need you when the watch last looked. A card that you stopped, or that isn't at its end, has none |
 | `limit-wait` | A step's session starts to wait for a Claude usage limit to reset, as `build waits for the weekly limit, until Mon 6am`. It is written once for each wait, not for each retry within it, and once more for a later wait after the session went on. A routine's session writes none |
+| `cant-rent` | The dispatcher looks whether to rent a machine, and [AWS can't be reached](rented-machines.md#let-hive-rent-by-itself), such as with a sign-in that has ended, while at least one run waits and the rent level isn't `off`. It is written once until AWS has answered again, and once more by a dispatcher that starts again meanwhile. A launch or a termination that AWS refuses writes none |
 | `merged` | The watch sees the card's pull request merged |
 | `routine-ended` | A routine ends with its report, or fails |
 
@@ -20,9 +21,9 @@ Each line has:
 | `id` | Unique to the line |
 | `time` | When it was written, in UTC |
 | `event` | One of those above |
-| `repo` | The main folder of the repo |
-| `summary` | One line on what happened, of any length. Where it quotes a question, a hand-off or an error, it has the whole first line of that |
-| `card`, `title`, `worktree` | The card's name, its title and its worktree. A routine's event has none |
+| `repo` | The main folder of the repo. `cant-rent` has none, since it is about the dispatcher |
+| `summary` | One line on what happened, of any length. Where it quotes a question, a hand-off or an error, it has the whole first line of that. Of `cant-rent`, it is why AWS can't be reached, as the dispatcher says it, then how many runs wait, as `10 runs wait.` |
+| `card`, `title`, `worktree` | The card's name, its title and its worktree. A routine's event and `cant-rent` have none |
 | `issue`, `pull` | The links to the card's issue and pull request, where it has them |
 | `question` | Of `needs-human`: what you are asked, which is the step's brief, or its hand-off when it gave no brief, or the gate's own question |
 | `recommends` | Of `needs-human`: whether a plain yes takes the answer that the step recommends. At a gate it is `false`, since only approve goes on there |

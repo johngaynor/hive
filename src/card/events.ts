@@ -3,7 +3,7 @@
 // file for the whole computer, which every hive appends to in one write, as the
 // log is written, so that several can write at once. Nothing here asks the
 // network, and nothing here fails: an event that can't be written is lost, and
-// the card goes on.
+// the card goes on, or the dispatcher, which writes the one that is of no card.
 
 import { randomUUID } from "node:crypto";
 import { closeSync, openSync, readSync } from "node:fs";
@@ -19,7 +19,7 @@ import { readSeen } from "../watch/file.ts";
 import { worktreesOf, wrongWith } from "../git/worktree.ts";
 
 /** Each moment that an event is written at. */
-export type EventName = "started" | "needs-human" | "failed" | "pr-opened" | "waiting-on-you" | "limit-wait" | "merged" | "routine-ended";
+export type EventName = "started" | "needs-human" | "failed" | "pr-opened" | "waiting-on-you" | "limit-wait" | "cant-rent" | "merged" | "routine-ended";
 
 /** One line of the events file. */
 export interface Event {
@@ -28,8 +28,8 @@ export interface Event {
   /** When it was written, in UTC. */
   time: string;
   event: EventName;
-  /** The main folder of the repo that it is about. */
-  repo: string;
+  /** The main folder of the repo that it is about. Only cant-rent has none, since it is about the dispatcher. */
+  repo?: string;
   /** One short line on what happened. */
   summary: string;
   /** The card's name, which is its worktree's. */

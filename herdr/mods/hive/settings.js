@@ -128,7 +128,7 @@ const NOTIFIER_BUTTONS = { pair: "Pair", unpair: "Unpair", test: "Test message" 
 /** What is said while `hive notifier` does each of them. */
 const NOTIFIER_SAYS = { pair: "Making a code…", unpair: "Unpairing the chat…", test: "Sending the test message…" };
 /** The events that the notifier can send, by their names in ~/.hive/notify, in the order of their switches, with what the dialog calls each. */
-const EVENTS = { "needs-human": "Needs human", "failed": "Failed", "waiting-on-you": "Waiting on you", "limit-wait": "Limit wait", "started": "Started", "pr-opened": "PR opened", "merged": "Merged", "routine-ended": "Routine ended" };
+const EVENTS = { "needs-human": "Needs human", "failed": "Failed", "waiting-on-you": "Waiting on you", "limit-wait": "Limit wait", "cant-rent": "Can't rent","started": "Started", "pr-opened": "PR opened", "merged": "Merged", "routine-ended": "Routine ended" };
 /** The monthly credit and its day, each by its name here: what the dialog calls it, what spend.ts is given it with, the id of its box, and what is said above that. */
 const CREDITS = {
   credit: {
@@ -229,8 +229,8 @@ const SEVERAL = [
 const HIVE = ["node", "/Users/you/hive/src/cli.ts"];
 const PAIRING = "Send this code to the bot in Telegram, from the chat that is to be paired:\n  K7QX3M9P\nThe first chat that sends it is paired, and it works only once. A new node /Users/you/hive/src/cli.ts notifier pair replaces it.";
 /** The events that are on with no ~/.hive/notify, what notify.ts says of a broken one and of one it can't save, and when the notifier started, for STATES. */
-const DEFAULT_ON = ["needs-human", "failed", "waiting-on-you", "limit-wait"];
-const BROKEN = "/Users/you/.hive/notify has a line that names no event: \"sarted\", so the notifier sends the defaults: needs-human, failed, waiting-on-you, limit-wait. Put there the events to send, one on each line, from: started, needs-human, failed, pr-opened, waiting-on-you, limit-wait, merged, routine-ended.";
+const DEFAULT_ON = ["needs-human", "failed", "waiting-on-you", "limit-wait", "cant-rent"];
+const BROKEN = "/Users/you/.hive/notify has a line that names no event: \"sarted\", so the notifier sends the defaults: needs-human, failed, waiting-on-you, limit-wait, cant-rent. Put there the events to send, one on each line, from: started, needs-human, failed, pr-opened, waiting-on-you, limit-wait, cant-rent, merged, routine-ended.";
 const NOT_SWITCHED = "Which events the notifier sends can't be saved in /Users/you/.hive/notify: EACCES: permission denied, open '/Users/you/.hive/notify.new'";
 const NOTIFIER_SINCE = Date.now() - 3 * 3_600_000;
 const NO_TOKEN = "HIVE_TELEGRAM_TOKEN isn't set, and hive found no token in the macOS keychain either, in an item called hive-telegram. Make a bot with @BotFather in Telegram, then save its token in the keychain with this, which asks for it:\n  security add-generic-password -U -s hive-telegram -a \"$USER\" -w";
