@@ -22,6 +22,7 @@ import { readRun, saveRun } from "../../src/card/run-file.ts";
 import type { CardStart, CaseCard, Handoff, Run } from "../../src/card/run-types.ts";
 import type { Factory, StepServices } from "../../src/factory/factory.ts";
 import { FACTORY, KEY, SERVICES_YAML, STATES, answered, clonedRepo, copyOfFactory, fakeClaude, fakeDocker, fakeGhIssues, fakeLinear, ghLink, inSpace, linearIssue, linkSecondRepo, modeOf, newRun, swap } from "../fake-claude.ts";
+import { BY_LABEL, nested } from "../factory/nested-shared.ts";
 
 const factory = readFactory(FACTORY);
 
@@ -116,17 +117,39 @@ for (const [labels, start, outputs, answers, steps] of LABELLED) {
   });
 }
 
-/** Each row is the labels of a card as it starts, the step of the test factory that it starts at, and the labels that its run keeps: only those that a gate asks for. */
-const KEPT: [labels: string[], start: string, kept: string[] | undefined][] = [
+/** A blueprint whose start is the only way to the step that has a start by labels inside it. */
+const ONLY_FROM_START = BY_LABEL.replace("start: { to: triage }", "start: { to: ship }").replace("Triage it., to: ship", "Triage it., to: end");
+/** A blueprint where only a start two levels down goes by a label. */
+const ONLY_DEEPER = `blueprint:
+  worker: lead
+  start: { to: ship }
+  stages:
+    ship:
+      worker: shipper
+      start: { to: make }
+      stages:
+        make:
+          worker: checker
+          start: { to: [{ stage: rush, when: Fast., x-label: Flow/fast }, { stage: walk, when: Any other. }] }
+          stages: { rush: { worker: lead, prompt: Rush., to: end }, walk: { worker: lead, prompt: Walk., to: end } }
+          to: end
+      to: end
+`;
+/** Each row is the labels of a card as it starts, the step that it starts at, the labels that its run keeps, which are only those that a gate or a start inside a step asks for, and the blueprint of its factory when that isn't the test factory. */
+const KEPT: [labels: string[], start: string, kept: string[] | undefined, blueprint?: string][] = [
   [["Flow/approve-plan", "Bug", "Flow/research"], "research", ["Flow/approve-plan"]],
   [["Bug", "Flow/research"], "research", undefined],
   [["Bug", "Flow/fast"], "fast", undefined],
   [[], "plan", undefined],
+  [["Bug", "Flow/fast"], "triage", ["Flow/fast"], BY_LABEL],
+  [["Bug"], "triage", undefined, BY_LABEL],
+  [["Bug", "Flow/fast"], "fast", ["Flow/fast"], ONLY_FROM_START],
+  [["Bug", "Flow/fast"], "rush", ["Flow/fast"], ONLY_DEEPER],
 ];
-for (const [labels, start, kept] of KEPT) {
-  test(`a card that starts with ${labels.join(", ") || "no labels"} starts at ${start} and keeps ${kept?.join(", ") ?? "no labels"} with its run`, (t) => {
+for (const [labels, start, kept, blueprint] of KEPT) {
+  test(`a card that starts with ${labels.join(", ") || "no labels"} starts at ${start} and keeps ${kept?.join(", ") ?? "no labels"} with its run${blueprint === undefined ? "" : ", where a start inside a step goes by Flow/fast"}`, (t) => {
     const { checkout } = clonedRepo(t);
-    const { run, free } = startCard(checkout, FACTORY, { card: "A card", labels });
+    const { run, free } = startCard(checkout, blueprint === undefined ? FACTORY : nested(copyOfFactory(t), blueprint), { card: "A card", labels });
     free();
     assert.equal(run.start, start);
     assert.deepEqual(readRun(run.folder)!.labels, kept);

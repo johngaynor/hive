@@ -41,7 +41,7 @@ const MOST_LANES = 3;
  * @typedef {{ x: number, y: number, w: number, h: number }} Place
  * @typedef {{ name: string, column: number } & Place} Box
  * @typedef {{ from: string, to: string, when?: string, label?: string, kind: "straight" | "over" | "back", lane: number, points: Point[], head: Point[], labelAt: Place }} Edge
- * @typedef {{ to: string, when?: string }} Chip
+ * @typedef {{ to: string, label?: string, when?: string }} Chip
  */
 
 /**
@@ -52,7 +52,7 @@ const MOST_LANES = 3;
  * 3 lanes, they are `chips` on their steps, and not among `edges`. With
  * `cards`, each box has room for a row of cards, and all else is where it was.
  *
- * @param {{ steps: { name: string }[], starts: { step: string, label?: string }[], edges: { from: string, to: string, when?: string }[] }} graph
+ * @param {{ steps: { name: string }[], starts: { step: string, label?: string }[], edges: { from: string, to: string, label?: string, when?: string }[] }} graph
  * @param {{ cards?: boolean }} [options]
  * @returns {{ boxes: Box[], start: { column: number } & Place, end: { column: number } & Place, edges: Edge[], chips: Record<string, Chip[]> | null, width: number, height: number }}
  */
@@ -71,7 +71,7 @@ export function layoutOf({ steps, starts, edges }, { cards = false } = {}) {
   let chips = null;
   if (fallsBack) {
     chips = {};
-    for (const { from, to, when } of backs) (chips[from] ??= []).push({ to, ...(when === undefined ? {} : { when }) });
+    for (const { from, to, label, when } of backs) (chips[from] ??= []).push({ to, ...(label === undefined ? {} : { label }), ...(when === undefined ? {} : { when }) });
   }
 
   // Ways in, then each step's edges forwards, and what each is.
