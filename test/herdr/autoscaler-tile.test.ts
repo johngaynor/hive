@@ -1,7 +1,7 @@
 // Starts hive: none
-// The Autoscaler tile of hive-v3's Compute: what autoscaler.ts prints of the level
-// and of the dispatcher, with no question to AWS, what the tile draws of that, and
-// when it reads.
+// The Autoscaler tile of hive-v3's Compute: what autoscaler.ts prints of the level,
+// of the dispatcher and of what the scaler did, with no question to AWS, what the
+// tile draws of that, and when it reads.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -35,9 +35,40 @@ const REFUSED = "No machine was rented as rent-5. AWS said:\n  hive-rent-arm64: 
 const running = (hour: number | null, more: object = {}) => ({ state: "running", hour, waiting: 0, busy: 0, idle: 0, why: null, ...more });
 const NO_LEVEL = "~/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate, aggressive, max and off. Set one with hive rent level <level>.";
 const ANSWERED_500 = "The dispatcher didn't say how its machines stand. It answered with 500.";
+const FOLDER = "EISDIR: illegal operation on a directory, read";
 
-/** Each row is the file with the level, or null for none, what the dispatcher answers, or 500 for an error, or null when none runs, and what autoscaler.ts prints, with ~ for the test's home folder. */
-const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | null, prints: object][] = [
+/** A home folder of its own with a dispatcher's folder, in which no dispatcher runs. Its name has a control character, which is in why the level can't be read. */
+function homeAlone(t: TestContext): void {
+  const home = mkdtempSync(path.join(tmpdir(), "hive-\u001bhome-"));
+  t.after(() => rmSync(home, { recursive: true }));
+  setEnv(t, "HOME", home);
+  mkdirSync(path.dirname(dispatcherFile("rent-level")), { recursive: true });
+}
+
+/** What autoscaler.ts prints. Not by execFileSync, since a fake dispatcher answers from this process. */
+async function printed(): Promise<string> {
+  const { stdout } = await promisify(execFile)(process.execPath, [path.join(ROOT, "herdr/mods/hive/autoscaler.ts")], { timeout: 60_000, killSignal: "SIGKILL" });
+  return stdout;
+}
+
+const asFile = (lines: object[]) => lines.map((line) => `${JSON.stringify(line)}\n`).join("");
+/** What scaler.jsonl has of each kind, the oldest first, and one of a kind that the tile doesn't know. */
+const KINDS = asFile([
+  { time: "2026-12-22T14:05:41.000Z", did: "level", from: "low", to: "moderate", why: "you set it, from now on" },
+  { time: "2026-12-22T14:21:02.000Z", did: "rented", machines: ["rent-15", "rent-16"], why: "2 runs waited, with 6 of 8 rented" },
+  { time: "2026-12-22T14:22:00.000Z", did: "kept", machines: ["rent-4"], why: "a run waits" },
+  { time: "2026-12-22T15:02:17.000Z", did: "gave-back", machines: ["rent-15"], why: "idle for 10 min, with no run waiting" },
+  { time: "2026-12-22T17:05:47.000Z", did: "refused", machines: [], why: "AWS said:\n  \u001bno" },
+]);
+const KINDS_SAID = [
+  { time: "2026-12-22T17:05:47.000Z", did: "refused", what: "", why: "AWS said:\n  ␛no" },
+  { time: "2026-12-22T15:02:17.000Z", did: "gave-back", what: "rent-15", why: "idle for 10 min, with no run waiting" },
+  { time: "2026-12-22T14:21:02.000Z", did: "rented", what: "rent-15, rent-16", why: "2 runs waited, with 6 of 8 rented" },
+  { time: "2026-12-22T14:05:41.000Z", did: "level", what: "low → moderate", why: "you set it, from now on" },
+];
+
+/** Each row is the file with the level, or null for none, what the dispatcher answers, or 500 for an error, or null when none runs, and what autoscaler.ts prints, with ~ for the test's home folder. `scaler` is what scaler.jsonl has, or null for a folder in its place. With none there is no such file, and no line. */
+const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | null, prints: object, scaler?: string | null][] = [
   ["a level with no end, and the sum of the prices", "moderate\n", having(0.5, 0.25), { level: { level: "moderate", until: null }, dispatcher: running(0.75, { idle: 2 }) }],
   ["how many runs wait, and how many of the rented machines alone have a run and are idle", "low\n", MIXED, { level: { level: "low", until: null }, dispatcher: running(2.5, { waiting: 3, busy: 2, idle: 1 }) }],
   ["why a rent was refused", "low\n", { ...having(0.5), renting: { rented: 1, why: REFUSED } }, { level: { level: "low", until: null }, dispatcher: running(0.5, { idle: 1, why: REFUSED }) }],
@@ -49,22 +80,20 @@ const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | nul
   ["why the dispatcher can't answer, beside the level", "low\n", 500, { level: { level: "low", until: null }, dispatcher: { state: "unknown", problem: ANSWERED_500 } }],
   ["only how many runs wait from a dispatcher of an older hive, which doesn't say which machines are rented", "low\n", { ...OLDER, waiting: ["/code/export"] }, { level: { level: "low", until: null }, dispatcher: running(null, { waiting: 1, busy: null, idle: null }) }],
   ["a sign for each control character", "fast\n", null, { level: { level: null, problem: NO_LEVEL }, dispatcher: { state: "off" } }],
+  ["what the scaler did of the four kinds, the newest first, while no dispatcher runs", "low\n", null, { level: { level: "low", until: null }, dispatcher: { state: "off" }, did: { lines: KINDS_SAID } }, KINDS],
+  ["why what the scaler did can't be read, beside the level and the dispatcher", "low\n", having(0.5), { level: { level: "low", until: null }, dispatcher: running(0.5, { idle: 1 }), did: { lines: [], problem: FOLDER } }, null],
 ];
-for (const [what, file, dispatcher, prints] of PRINTS) {
+for (const [what, file, dispatcher, prints, scaler] of PRINTS) {
   test(`autoscaler.ts prints ${what}, and doesn't call aws`, async (t) => {
     if (dispatcher !== null) await fakeDispatcher(t, (to) => to.writeHead(dispatcher === 500 ? 500 : 200).end(JSON.stringify(dispatcher === 500 ? {} : dispatcher)));
-    else {
-      const home = mkdtempSync(path.join(tmpdir(), "hive-\u001bhome-")); // Which is in why the level can't be read.
-      t.after(() => rmSync(home, { recursive: true }));
-      setEnv(t, "HOME", home);
-      mkdirSync(path.dirname(dispatcherFile("rent-level")), { recursive: true });
-    }
+    else homeAlone(t);
     if (file !== null) writeFileSync(dispatcherFile("rent-level"), file);
+    if (scaler === null) mkdirSync(dispatcherFile("scaler.jsonl"));
+    else if (scaler !== undefined) writeFileSync(dispatcherFile("scaler.jsonl"), scaler);
     setEnv(t, "TZ", "Asia/Kolkata");
     const called = fakeAws(t, "never");
-    // Not execFileSync, since the dispatcher answers from this process.
-    const { stdout } = await promisify(execFile)(process.execPath, [path.join(ROOT, "herdr/mods/hive/autoscaler.ts")], { timeout: 60_000, killSignal: "SIGKILL" });
-    assert.deepEqual(JSON.parse(stdout.replaceAll(plain(process.env.HOME!), "~")), prints);
+    const stdout = await printed();
+    assert.deepEqual(JSON.parse(stdout.replaceAll(plain(process.env.HOME!), "~")), { did: { lines: [] }, ...prints });
     assert.equal(called().length, 0);
   });
 }
@@ -96,7 +125,8 @@ async function tile(layout: object) {
   return { see, answer, timers: start.timers };
 }
 
-const says = (data: object) => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
+/** How autoscaler.ts ends when it says `data`, in which the scaler did nothing unless it says so. */
+const says = (data: object) => ({ code: 0, stdout: JSON.stringify({ did: { lines: [] }, ...data }), stderr: "" });
 const MODERATE = { level: "moderate", until: null };
 type Text = [text: string, color: string];
 const TITLE: Text = ["Autoscaler", "foreground"];
@@ -106,20 +136,27 @@ const costs = (sum: string): Text[] => [[sum, "foreground"], ["an hour now", "mu
 /** The section Now, with the figures of its three cells, just after a read. */
 const now = (waiting: string, busy: string, idle: string): Text[] => [["Now", "dim"], ["looked 0s ago", "dim"], [waiting, "blocked"], ["runs wait", "muted"], [busy, "accent"], ["with a run", "muted"], [idle, "foreground"], ["idle", "muted"]];
 const START = 1_000_000_000_000;
+const DID: Text = ["What it did, and why", "dim"];
+const NOTHING: Text[] = [DID, ["Nothing yet.", "dim"]];
 /** How the light is drawn: its fill, the colour of its border, and that of the diamond in it, each null for none. */
 type Light = [fill: string | null, edge: string | null, diamond: string | null];
 const ON: Light = ["ansi2", null, null];
 const HOLLOW: Light = [null, "muted", null];
 const DIAMOND: Light = [null, null, "ansi1"];
+/** A time of January 5, on this computer's clock, as hive notes it. */
+const at = (hour: number, minute: number, second: number) => new Date(2026, 0, 5, hour, minute, second).toISOString();
+const SPARE = { time: at(14, 21, 2), did: "rented", what: "rent-15", why: "a spare, with 9 of 32 rented" };
+const SPARE_DRAWN: Text[] = [["14:21:02", "dim"], ["Rented", "accent"], ["rent-15", "foreground"], ["a spare, with 9 of 32 rented", "muted"]];
 
 /** Each row is how autoscaler.ts ended, all that the tile says then, with the colour of each, how the light is drawn, or null for none, and the tooltips of the end and of the light, or null. */
 const DRAWN: [what: string, said: object, texts: Text[], light: Light | null, tips: [until: string | null, state: string | null]][] = [
-  ["a level has no end, runs wait and machines are rented", says({ level: MODERATE, dispatcher: running(0.357 + 1, { waiting: 9, busy: 5, idle: 1 }) }), [TITLE, ...HOLDS, RUNNING, ...costs("$1.36"), ...now("9", "5", "1")], ON, [null, null]],
-  ["a level is set for a while, and none is rented", says({ level: { level: "low", until: "22 Dec 16:02" }, dispatcher: running(0) }), [TITLE, ["Low", "accent"], ["until 16:02", "muted"], RUNNING, ...costs("$0.00"), ...now("0", "0", "0")], ON, ["until 22 Dec 16:02", null]],
-  ["no dispatcher runs", says({ level: MODERATE, dispatcher: { state: "off" } }), [TITLE, ...HOLDS, ["Not running", "muted"], ...costs("–"), ...now("–", "–", "–")], HOLLOW, [null, null]],
-  ["the dispatcher is of an older hive, which doesn't say which machines are rented", says({ level: MODERATE, dispatcher: running(null, { waiting: 4, busy: null, idle: null }) }), [TITLE, ...HOLDS, RUNNING, ...costs("–"), ...now("4", "–", "–")], ON, [null, null]],
-  ["the dispatcher can't answer", says({ level: MODERATE, dispatcher: { state: "unknown", problem: ANSWERED_500 } }), [TITLE, ...HOLDS, ["Unknown", "ansi1"], ...costs("–"), ...now("–", "–", "–")], DIAMOND, [null, ANSWERED_500]],
-  ["the level can't be read", says({ level: { level: null, problem: NO_LEVEL }, dispatcher: running(0.5, { idle: 1 }) }), [TITLE, ["–", "accent"], RUNNING, ...costs("$0.50"), [NO_LEVEL, "ansi1"], ...now("0", "0", "1")], ON, [null, null]],
+  ["a level has no end, runs wait, machines are rented, and the scaler did nothing", says({ level: MODERATE, dispatcher: running(0.357 + 1, { waiting: 9, busy: 5, idle: 1 }) }), [TITLE, ...HOLDS, RUNNING, ...costs("$1.36"), ...now("9", "5", "1"), ...NOTHING], ON, [null, null]],
+  ["a level is set for a while, and none is rented", says({ level: { level: "low", until: "22 Dec 16:02" }, dispatcher: running(0) }), [TITLE, ["Low", "accent"], ["until 16:02", "muted"], RUNNING, ...costs("$0.00"), ...now("0", "0", "0"), ...NOTHING], ON, ["until 22 Dec 16:02", null]],
+  ["no dispatcher runs, and the scaler did something before", says({ level: MODERATE, dispatcher: { state: "off" }, did: { lines: [SPARE] } }), [TITLE, ...HOLDS, ["Not running", "muted"], ...costs("–"), ...now("–", "–", "–"), DID, ...SPARE_DRAWN], HOLLOW, [null, null]],
+  ["the dispatcher is of an older hive, which doesn't say which machines are rented", says({ level: MODERATE, dispatcher: running(null, { waiting: 4, busy: null, idle: null }) }), [TITLE, ...HOLDS, RUNNING, ...costs("–"), ...now("4", "–", "–"), ...NOTHING], ON, [null, null]],
+  ["the dispatcher can't answer", says({ level: MODERATE, dispatcher: { state: "unknown", problem: ANSWERED_500 } }), [TITLE, ...HOLDS, ["Unknown", "ansi1"], ...costs("–"), ...now("–", "–", "–"), ...NOTHING], DIAMOND, [null, ANSWERED_500]],
+  ["the level can't be read", says({ level: { level: null, problem: NO_LEVEL }, dispatcher: running(0.5, { idle: 1 }) }), [TITLE, ["–", "accent"], RUNNING, ...costs("$0.50"), [NO_LEVEL, "ansi1"], ...now("0", "0", "1"), ...NOTHING], ON, [null, null]],
+  ["what the scaler did can't be read", says({ level: MODERATE, dispatcher: running(0.5, { idle: 1 }), did: { lines: [], problem: FOLDER } }), [TITLE, ...HOLDS, RUNNING, ...costs("$0.50"), ...now("0", "0", "1"), DID, [FOLDER, "ansi1"]], ON, [null, null]],
   ["autoscaler.ts fails", { code: 1, stdout: "", stderr: "file:///level.ts:1\n\nError: it broke\n    at readLevels" }, [TITLE, ["it broke", "ansi1"]], null, [null, null]],
   ["autoscaler.ts ends without a word", { code: 137, stdout: "", stderr: "" }, [TITLE, ["node ended with 137", "ansi1"]], null, [null, null]],
 ];
@@ -146,6 +183,55 @@ for (const [what, said, texts, light, tips] of DRAWN) {
   });
 }
 
+test("each line of the Autoscaler tile's list has its time, what was done in its colour, the machines or the levels, and the reason on one line, cut to fit with the whole of it in its tooltip", async () => {
+  const { see, answer } = await tile(v3("compute"));
+  see();
+  const REFUSED = "hive can't reach AWS:\n  Unable to locate credentials.";
+  await answer(says({ level: MODERATE, dispatcher: running(0), did: { lines: [
+    { time: at(14, 21, 2), did: "rented", what: "rent-15, rent-16", why: "2 runs waited, with 6 of 8 rented" },
+    { time: at(14, 12, 11), did: "refused", what: "", why: REFUSED },
+    { time: at(9, 2, 48), did: "gave-back", what: "rent-2", why: "idle for 10 min, with no run waiting" },
+    { time: new Date(2025, 11, 30, 23, 58, 20).toISOString(), did: "level", what: "low → moderate", why: "you set it, for 2h" },
+  ] } }));
+  const { ids } = see();
+  const rows = [0, 1, 2, 3].map((i) => drawn(ids.get(`autoscaler-did-${i}`)).texts.map(({ text, color }) => [text, color]));
+  assert.deepEqual(rows, [
+    [["14:21:02", "dim"], ["Rented", "accent"], ["rent-15, rent-16", "foreground"], ["2 runs waited, with 6 of 8 rented", "muted"]],
+    [["14:12:11", "dim"], ["Refused", "ansi1"], ["hive can't reach AWS: Unable to locate credentials.", "muted"]],
+    [["09:02:48", "dim"], ["Gave back", "foreground"], ["rent-2", "foreground"], ["idle for 10 min, with no run waiting", "muted"]],
+    [["23:58:20", "dim"], ["Level", "accent"], ["low → moderate", "foreground"], ["you set it, for 2h", "muted"]],
+  ]);
+  const cutOf = (id: string) => [ids.get(id).cut, ids.get(id).tip];
+  assert.deepEqual([cutOf("autoscaler-did-what-0"), cutOf("autoscaler-did-why-1")], [[true, "rent-15, rent-16"], [true, REFUSED]]);
+});
+
+test("the Autoscaler tile lists the newest 200 of 250 lines, the newest first whatever their order in the file, in a list that scrolls in the height that is left", async (t) => {
+  homeAlone(t);
+  const line = (second: number, why: string) => ({ time: new Date(Date.UTC(2026, 11, 22, 14) + second * 1000).toISOString(), did: "rented", machines: ["rent-1"], why });
+  const lines = Array.from({ length: 248 }, (_, i) => line((i * 97) % 248, `second ${(i * 97) % 248}`)); // Each second once, since 97 and 248 share no factor.
+  lines.splice(40, 0, line(300, "the earlier in the file"));
+  lines.splice(200, 0, line(300, "the later in the file"));
+  writeFileSync(dispatcherFile("scaler.jsonl"), asFile(lines));
+  const stdout = await printed();
+  const { see, answer } = await tile(v3("compute"));
+  see();
+  await answer({ code: 0, stdout, stderr: "" });
+  const { ids } = see();
+  const rows = ids.get("autoscaler-did-rows").kids;
+  assert.deepEqual(rows.map((row: any) => drawn(row).texts.at(-1)!.text), ["the later in the file", "the earlier in the file", ...Array.from({ length: 198 }, (_, i) => `second ${247 - i}`)]);
+  // Any name that isn't there reads as a method of the kit's.
+  const has = (el: any, ...names: string[]) => Object.fromEntries(names.filter((name) => name in el).map((name) => [name, el[name]]));
+  const fits = (id: string) => has(ids.get(id), "grows", "leastHigh", "scrollsY");
+  const { leastHigh: least, ...list } = fits("autoscaler-did");
+  assert.deepEqual({ body: fits("autoscaler-body"), list, rows: fits("autoscaler-did-rows"), shrink: rows.filter((row: any) => !("fixed" in row)).length }, {
+    body: { grows: true, leastHigh: 0, scrollsY: true }, // As high as the tile has room for, and not as what it holds, so that it scrolls in a low window.
+    list: { grows: true }, // All the height that is left in a tall one.
+    rows: { grows: true, leastHigh: 0, scrollsY: true },
+    shrink: 0, // Or they would all be squeezed in, with nothing to scroll.
+  });
+  assert.ok(least >= 3 * rows[0].high, "in a low window the list keeps room for a few lines");
+});
+
 test("the Autoscaler tile is drawn again after the first read, and then only when what it read has changed", async () => {
   const { see, answer, timers } = await tile(v3("compute"));
   const first = context();
@@ -159,6 +245,9 @@ test("the Autoscaler tile is drawn again after the first read, and then only whe
   timers[0]!.tick(cx);
   await answer(says({ level: MODERATE, dispatcher: running(0.5) }));
   assert.equal(cx.later.notified, 1);
+  timers[0]!.tick(cx);
+  await answer(says({ level: MODERATE, dispatcher: running(0.5), did: { lines: [SPARE] } }));
+  assert.equal(cx.later.notified, 2);
 });
 
 test("the Autoscaler tile says how long ago it last read, which goes on between two reads, only while it can be seen", async (t) => {
@@ -211,7 +300,7 @@ test("the Autoscaler tile says in red why a rent was refused, cut short, with th
   see();
   await answer(says({ level: MODERATE, dispatcher: running(0.5, { idle: 1, why: REFUSED }) }));
   const { texts, ids } = see();
-  assert.deepEqual(texts.slice(-3).map(({ text, color }) => [text, color]), [["idle", "muted"], ["Rent refused", "ansi1"], [REFUSED.replace("\n  ", " "), "foreground"]], "under the cells, on one line");
+  assert.deepEqual(texts.slice(-5).map(({ text, color }) => [text, color]), [["idle", "muted"], ["Rent refused", "ansi1"], [REFUSED.replace("\n  ", " "), "foreground"], ...NOTHING], "between the cells and the list, on one line");
   assert.equal(ids.get("autoscaler-refused-edge").edge, "ansi1");
   assert.deepEqual([ids.get("autoscaler-refused-tint")?.fill, ids.get("autoscaler-refused-tint")?.alpha], ["ansi1", 0.05]);
   const why = ids.get("autoscaler-refused-why");
