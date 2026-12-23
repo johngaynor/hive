@@ -37,6 +37,7 @@ const SPOT = { InstanceLifecycle: "spot" };
 /** Two of them have no name, one with no Name tag and one with an empty one, and the name of another has a line break. */
 const SOME = {
   Reservations: [
+    { Instances: [instance("i-07", "rent-48213", "c8g.2xlarge", 23, "running", SPOT), instance("i-08", "rent-10001", "c8g.2xlarge", 24, "running", SPOT)] },
     { Instances: [instance("i-0a", "rent-10", "c7i.2xlarge", 22, "pending", SPOT), instance("i-0b", "rent-2", "c7i.2xlarge", 21, "running")] },
     { Instances: [instance("i-0c", "rent-1", "c8g.2xlarge", 20, "running", SPOT), instance("i-0d", null, "c8g.2xlarge", 19, "running", SPOT)] },
     { Instances: [instance("i-0e", "", "c8g.2xlarge", 18, "running", SPOT), instance("i-0f", "rent-3\nrent-4", "c8g.2xlarge", 17, "running", SPOT)] },
@@ -51,6 +52,8 @@ const lines = (first: string) => [
   "rent-2          c7i.2xlarge   on demand   since 21 Dec 19:32   not connected",
   "rent-3 rent-4   c8g.2xlarge   spot        since 17 Dec 19:32   not connected",
   "rent-10         c7i.2xlarge   spot        since 22 Dec 19:32   not connected",
+  "rent-10001      c8g.2xlarge   spot        since 24 Dec 19:32   not connected",
+  "rent-48213      c8g.2xlarge   spot        since 23 Dec 19:32   not connected",
   "",
 ].join("\n");
 
