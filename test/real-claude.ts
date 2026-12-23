@@ -19,8 +19,8 @@
 // without which a pass would show nothing. On a disk that tells capitals apart,
 // where such a file does no harm, it says that it skips these. It checks that a
 // session takes an effort, and another one when it is carried on. It also checks
-// that the guard refuses a command that a subagent runs, that a subagent of a step that may only
-// read can't write a file, that the session's cost has the subagent's in it, that
+// that the guard refuses a command that a subagent runs, that a subagent of a
+// step that may only read can't write a file, that the session's cost has the subagent's in it, that
 // a step without x-subagents can start none, and that a command is refused when
 // the guard crashes, which needs Claude Code v2.1.295 or later. Last, it checks
 // whether Claude Code itself, without the guard, keeps `git fetch origin` in the
