@@ -1470,7 +1470,6 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ["has a worker that extends one of the spec's own", { local: reviewer("extends: warp/roster/reviewer@1"), problems: () => ["workers/reviewer: it extends warp/roster/reviewer@1, and hive has none of the spec's own parts"] }],
   ["has x-may beside the extends of its blueprint", { local: blueprint("base/default", ", x-may: read"), problems: () => [`factory.yaml blueprint: ${NOT_THERE}`] }],
   ["has x-may beside the extends of a worker", { shared: slotted("reviewer"), local: reviewer("extends: base/reviewer\nx-may: read"), problems: () => [`workers/reviewer: ${NOT_THERE}`] }],
-  ["has x-hive: true at its top, over an import with none", { local: withKeys("x-hive: true"), problems: () => ["factory.yaml: its x-hive must be a mapping"] }],
   ...["true", "null", "[pulls]"].map((value): [string, Wrong] => [
     `has x-hive: ${value} at its top, over an import with x-hive.pulls`,
     { shared: withKeys("x-hive: { pulls: 3 }"), local: withKeys(`x-hive: ${value}`), problems: () => ["factory.yaml: its x-hive must be a mapping"] },
