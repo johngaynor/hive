@@ -21,7 +21,7 @@ import { StillKept, SwitchedOn, forgetGone, giveBack, keptByName, keptFor, mayBe
 import type { Instance } from "./instances.ts";
 import { bare } from "./reach.ts";
 import type { RentingState } from "./reach.ts";
-import type { GaveBack, Rented } from "./scaler-log.ts";
+import type { GaveBack, Refused, Rented } from "./scaler-log.ts";
 import { isOf } from "./tiers.ts";
 
 /** How often it looks, in milliseconds. docs/rented-machines.md names this time and the next three too. */
@@ -198,6 +198,11 @@ function rentedLines({ level, left, before }: RentedBy, launches: { name: string
 /** Why a machine that is idle is given back at the level. The most that a level rents makes one go only at off, where it is 0. */
 const idleReason = (level: Level) => (level === "off" ? "the level went to off, and it had no run" : `idle for ${LEVELS[level].idle / 60_000} min, with no run waiting`);
 
+const textOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** The line on a try to rent that has just failed, for the machine of that name, or for none that had one yet. */
+const refusedLine = (name: string | null, error: unknown): Refused => ({ time: new Date().toISOString(), did: "refused", machines: name === null ? [] : [name], why: textOf(error) });
+
 /** Why a machine couldn't be launched, without what differs from one launch to the next: its name, and the message that AWS encodes anew each time. */
 const reasonOf = (why: string) => why.replace(/\brent-[1-9][0-9]*\b/g, "").replace(/(Encoded authorization failure message: )\S+/g, "$1");
 
@@ -214,8 +219,8 @@ interface Scaler {
   stop: () => Promise<void>;
 }
 
-/** Rents and gives back by what `facts` says, which is null while the dispatcher can't tell yet which runs wait. `listed` is told at each look that AWS answers, and at no other, with the names of the machines that AWS lists, and gives back the names of those that the dispatcher lists no more since then. `keep` is told what a look rented and why, once its renting has ended, and of each machine that was given back and why, once it has gone. `looked` is told once each look is done, with the names of the machines that are being given back by then. */
-export function openScaler(facts: () => Facts | null, says: (text: string) => void, listed: (names: string[]) => string[], keep: (line: Rented | GaveBack) => void, looked: (leaving: string[]) => void = () => {}): Scaler {
+/** Rents and gives back by what `facts` says, which is null while the dispatcher can't tell yet which runs wait. `listed` is told at each look that AWS answers, and at no other, with the names of the machines that AWS lists, and gives back the names of those that the dispatcher lists no more since then. `keep` is told what a look rented and why, and each try to rent that failed, in the order of their times, once its renting has ended, and of each machine that was given back and why, once it has gone. `looked` is told once each look is done, with the names of the machines that are being given back by then. */
+export function openScaler(facts: () => Facts | null, says: (text: string) => void, listed: (names: string[]) => string[], keep: (line: Rented | Refused | GaveBack) => void, looked: (leaving: string[]) => void = () => {}): Scaler {
   /** Since when it has noted which workers are connected, with no sleep between. */
   let began = Date.now();
   const stopping = new AbortController();
@@ -262,7 +267,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
   /** Notes why it failed, and says so unless that was said and is still so. A launch that fails for the same `reason` as one under another name is the same. */
   const fails = (what: string, error: unknown, pause = AGAIN) => {
     if (signal.aborted) return;
-    const why = error instanceof Error ? error.message : String(error);
+    const why = textOf(error);
     const reason = what === "rent" || what === "hold" ? reasonOf(why) : why;
     const isSaid = [...failed.values()].some((one) => one.reason === reason);
     failed.set(what, { why, reason, until: Date.now() + pause });
@@ -307,19 +312,34 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       readAgain();
       return holdsNow();
     },
-    onRefused: (name: string, error: unknown) => {
-      if (signal.aborted || !holding.goesOn()) return; // The launch was held back, or what came of it isn't said, since no other is tried in its place.
-      const why = error instanceof Error ? error.message : String(error);
-      const reason = reasonOf(why);
-      takeOutOne();
-      again.set(name, { until: Date.now() + HOLD_AGAIN, refused: why });
-      if (!saidReasons.has(reason)) says(why);
-      saidReasons.add(reason);
-    },
     onMissing: (line: string) => {
       if (!skipped.has(line)) says(line);
       skipped.add(line);
     },
+  };
+
+  /** Notes that the machine of that name couldn't be launched at a level that holds its machines, and says why unless that was said. */
+  const failsToHold = (name: string, error: unknown) => {
+    const why = textOf(error);
+    const reason = reasonOf(why);
+    takeOutOne();
+    again.set(name, { until: Date.now() + HOLD_AGAIN, refused: why });
+    if (!saidReasons.has(reason)) says(why);
+    saidReasons.add(reason);
+  };
+
+  /** How many machines to rent now, of `all` that are to be rented beside `its`: without the ones that are to wait, at a level that `holds` its machines. */
+  const nowOf = (all: number, its: Machine[], holds: boolean) => (holds ? all - [...again.keys()].filter((name) => isLater(name) && !its.some((one) => one.name === name)).length : all);
+
+  /** Whether the level would rent a machine now, while AWS can't say which there are. Each that `known` names and that has no worker counts as on its way, however long it has had none, so one that has gone still does. */
+  const wouldRent = () => {
+    const now = facts();
+    if (now === null || signal.aborted) return false;
+    const level = levelAt(levels, Date.now());
+    const { holds } = LEVELS[level];
+    if (isPaused(holds ? "hold" : "rent")) return false;
+    const machines = known(now).map((name) => ({ name, since: Date.now(), isLeaving: leaving.has(name) }));
+    return nowOf(decide(level, now, machines, Date.now(), used, awaitedAt, waitsSince).rent, machines, holds) > 0;
   };
 
   const noteSeen = ({ workers }: Facts) => {
@@ -442,6 +462,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     } catch (error) {
       isListed = false;
       missing.clear(); // Whether a machine by one of the names was there meanwhile can't be told.
+      if (wouldRent()) keep(refusedLine(null, error));
       fails("list", error);
       outage = error instanceof AwsError || error instanceof NoAws ? { why: error.message, isTold: outage?.isTold ?? false } : null; // Any other error is of what AWS answered.
       return tellOutage();
@@ -463,11 +484,9 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     const { rent, idle, silent } = decide(level, now, machines, Date.now(), used, awaitedAt, waitsSince);
     for (const name of idle) startGivingBack(name, idleReason(level), false);
     for (const name of silent) startGivingBack(name, `no worker was connected for ${CONNECTS / 60_000} min`, true);
-    /** How many of those machines to rent now, without the ones that are to wait. */
-    const nowOf = (all: number, its: Machine[]) => (holds ? all - [...again.keys()].filter((name) => isLater(name) && !its.some((one) => one.name === name)).length : all);
     const what = holds ? "hold" : "rent";
     if (isPaused(what) && level !== "off") return;
-    if (nowOf(rent, machines) <= 0) {
+    if (nowOf(rent, machines, holds) <= 0) {
       failed.delete(what); // None is to be rented now.
       return;
     }
@@ -482,22 +501,34 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       const levelThen = levelAt(levels, Date.now());
       const { rent: all, left } = decide(levelThen, then, its, Date.now(), used, awaitedAt, waitsSince);
       by = { level: levelThen, left, before: its.length };
-      return Math.max(0, nowOf(all, its));
+      return Math.max(0, nowOf(all, its, holds));
+    };
+    const refusals: Refused[] = [];
+    /** Whether the launch of a machine was begun, so that a failure is that machine's, if any's. */
+    let hasBegun = false;
+    const onRefused = (name: string, error: unknown) => {
+      hasBegun = true;
+      if (signal.aborted || (holds && !holding.goesOn())) return; // The launch was held back, or what came of it isn't said, since no other is tried in its place.
+      refusals.push(refusedLine(name, error));
+      if (holds) failsToHold(name, error); // At another level, it is thrown.
     };
     const onLaunch = (name: string, isSure: boolean) => {
+      hasBegun = true;
       launched.set(name, Date.now());
       rented.push(name);
       if (!isSure) return;
       launches.push({ name, at: Date.now() });
-      takeOutOne(); // For one that may not be there, onRefused does.
+      takeOutOne(); // For one that may not be there, failsToHold does.
     };
     try {
-      await rentUpTo(many, { says, onLaunch, stop: signal, ...(holds ? { holds: holding } : {}) });
+      await rentUpTo(many, { says, onLaunch, onRefused, stop: signal, ...(holds ? { holds: holding } : {}) });
       failed.delete(what);
     } catch (error) {
+      if (!hasBegun && !signal.aborted) refusals.push(refusedLine(null, error));
       fails(what, error, holds ? HOLD_AGAIN : AGAIN);
     }
-    if (by !== null) for (const line of rentedLines(by, launches)) keep(line); // Also when a later launch failed.
+    const lines = [...(by === null ? [] : rentedLines(by, launches)), ...refusals]; // Those on what was rented too when a later launch failed.
+    for (const line of lines.sort((a, b) => Date.parse(a.time) - Date.parse(b.time))) keep(line);
   };
 
   return {

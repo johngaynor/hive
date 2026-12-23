@@ -17,7 +17,7 @@ import { readImports } from "../src/factory/imports.ts";
 import { worktreesOf } from "../src/git/worktree.ts";
 import { DEFAULT, DOCS, KEY, answered, clonedRepo, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, ghIssue, inSpace, linearIssue, linkSecondRepo, modeOf, setEnv, standInForLinear, swap } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
-import { sharedDefault, strict } from "./factory/imports-shared.ts";
+import { importing, sharedDefault, strict, withImports } from "./factory/imports-shared.ts";
 import { AUDITED, DEEP, BY_LABEL as INNER_BY_LABEL, nested } from "./factory/nested-shared.ts";
 import { unfetchShipped } from "./factory/shipped-shared.ts";
 import "./leftovers.ts";
@@ -466,6 +466,31 @@ test("a card whose factory has come to extend an import goes on at its next step
   const { folder, wentOn } = extendedSince(t);
   wentOn(hive(folder, "answer", "Try the other way."));
   assert.deepEqual(readRun(folder)!.told, [{ text: "Try the other way.", after: 2 }]);
+});
+
+test("a card at a step inside a step goes on there with resume when the step around it has come to extend a blueprint with the same steps", (t) => {
+  fakeClaude(t, [answered("lead", { status: "done", handoff: "Triaged." }), answered("auditor", { status: "failed", handoff: "It can't be read." }), asks]);
+  const audit = "worker: auditor, start: { to: first }, stages: { first: { worker: auditor, prompt: Audit it., to: end } }";
+  const { sha } = sharedDefault(t, (shared) => {
+    nested(shared, `blueprint: { ${audit} }\n`);
+    writeFileSync(path.join(shared, "made-for"), t.name); // As in extendedSince.
+  }, { ownHome: false });
+  const { checkout } = clonedRepo(t);
+  const outer = (step: string) => `blueprint: { worker: lead, start: { to: triage }, stages: { triage: { worker: lead, prompt: Triage it., to: audit }, audit: { ${step}, to: release }, release: { worker: lead, prompt: Release it., to: end } } }\n`;
+  const factory = nested(copyOfFactory(t), outer(audit));
+  assert.equal(hive(checkout, "run", factory, "A card").status, 1);
+  const folder = `${checkout}-worktrees/a-card`;
+  const before = readRun(folder)!;
+  assert.deepEqual([before.factory, before.from, before.handoffs.map(({ step }) => step)], [factory, undefined, ["triage", "first"]]);
+
+  withImports(nested(factory, outer("extends: base/default")), { "base.yaml": importing(sha).replace(/^workers.*\n/m, "") });
+  const { status, stdout, stderr } = hive(folder, "resume");
+  assert.equal(status, 0, stderr);
+  assert.match(stdout, /^Running first, with auditor\./);
+  const run = readRun(folder)!;
+  assert.match(run.factory, /\/\.hive\/expanded\/[0-9a-f]{64}$/);
+  assert.equal(run.from, factory);
+  assert.deepEqual(run.handoffs.map(({ step }) => step), ["triage", "first", "first"]);
 });
 
 test("resume says why a card's factory can't be expanded and leaves the run as it was, and goes on once it can be", (t) => {

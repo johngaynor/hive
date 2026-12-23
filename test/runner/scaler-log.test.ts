@@ -1,22 +1,23 @@
 // Starts hive: none
-// The line that the dispatcher keeps of each rent and of each machine that it gives
-// back, with why, and how it drops those older than 30 days: the module alone, by a
-// clock that the test sets, and then through the dispatcher that
+// The line that the dispatcher keeps of each rent, also of one that was refused,
+// and of each machine that it gives back, with why, the one of each change of the
+// rent level, and how the dispatcher drops those older than 30 days: the modules
+// alone, by a clock that the test sets, and then through the dispatcher that
 // rent-level-shared.ts has.
 
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test as plainTest } from "node:test";
 import type { TestContext } from "node:test";
-import { setLevel } from "../../src/runner/level.ts";
+import { keepEnds, levelNow, setLevel } from "../../src/runner/level.ts";
 import { switchMachine } from "../../src/runner/off.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
 import { openScalerLog, readScaled } from "../../src/runner/scaler-log.ts";
-import type { GaveBack, Rented } from "../../src/runner/scaler-log.ts";
+import type { GaveBack, Refused, Rented } from "../../src/runner/scaler-log.ts";
 import { ownHome, test, until } from "../dispatching.ts";
 import { MINUTE } from "./dispatcher-shared.ts";
-import { DAY, LOOK, SECOND, allEnded, busyMini, drawn, isFree, names, sceneOf, sorted } from "./rent-level-shared.ts";
+import { DAY, LOOK, SECOND, allEnded, busyMini, cantReach, drawn, isFree, names, sceneOf, sorted } from "./rent-level-shared.ts";
 import type { Scene, Working } from "./rent-level-shared.ts";
 
 const BEGAN = Date.parse("2026-12-22T14:15:20.000Z");
@@ -57,11 +58,13 @@ plainTest("a line of the scaler that can't be written is left out, and why is sa
   mkdirSync(file); // Which no one can write as a file.
   const [first = "", ...more] = says();
   assert.deepEqual(more, []);
-  const [before, after] = [`What the dispatcher rented can't be kept in ${file}: EISDIR`, ". Until it can, the file has gaps."];
+  const [before, after] = [`What the dispatcher did can't be kept in ${file}: EISDIR`, ". Until it can, the file has gaps."];
   assert.ok(first.startsWith(before) && first.endsWith(after), first);
   assert.deepEqual(says(), []);
+  log.tries((add) => keepEnds({ forAWhile: [{ level: "low", ends: BEGAN }], last: "low" }, BEGAN, add));
+  assert.deepEqual(says(), [], "an end after which the same level holds wrote nothing");
   renameSync(folder, `${folder}-gone`);
-  assert.match(says().join("\n"), /^What the dispatcher rented .*: ENOENT.* has gaps\.$/);
+  assert.match(says().join("\n"), /^What the dispatcher did .*: ENOENT.* has gaps\.$/);
   renameSync(`${folder}-gone`, folder);
   rmSync(file, { recursive: true });
   assert.deepEqual(says(), []);
@@ -119,11 +122,74 @@ plainTest("when the old lines of the scaler can't be dropped, the file stays as 
   assert.deepEqual(rest, []);
 });
 
-/** The lines of the file, each with its time as milliseconds, and with its machines sorted, since max launches some at the same time. */
-const kept = () => readScaled().map((line) => ({ ...line, time: Date.parse(line.time), machines: sorted((line as Rented | GaveBack).machines) }));
-const rented = (time: number, machines: string[], why: string) => ({ time, did: "rented", machines, why });
+/** A line of the level, as it is in the file. */
+const levelLine = (time: number, from: string, to: string, why: string) => `${JSON.stringify({ time: new Date(time).toISOString(), did: "level", from, to, why })}\n`;
 
-const gaveBack = (time: number, name: string, why: string) => ({ time, did: "gave-back", machines: [name], why });
+/** Each row is the file of the level, or null for none, the levels that are set with no dispatcher running, each with the minute at which it is and the time that it is set for, if any, and then the lines, each with its minute. */
+const SETS: [what: string, file: string | null, sets: [minute: number, level: string, time?: string][], lines: [minute: number, from: string, to: string, why: string][]][] = [
+  ["a level set without a time", "low\n", [[0, "moderate"]], [[0, "low", "moderate", "you set it, from now on"]]],
+  ["the first level that is set, for 1h", null, [[0, "low", "1h"]], [[0, "off", "low", "you set it, for 1h"]]],
+  ["a level set for 60m, which isn't said as 1h", "off\n", [[0, "low", "60m"]], [[0, "off", "low", "you set it, for 60m"]]],
+  ["the level that holds already", "low\n", [[0, "low"]], []],
+  ["the level that holds already for a while, and then the end of that", "low\n", [[0, "low", "1h"], [90, "low"]], []],
+  ["a level set over a file that can't be understood", "fast\n", [[0, "low"]], []],
+  [
+    "two levels for a while whose ends have passed when the next one is set",
+    "off\n",
+    [[0, "moderate", "2h"], [10, "low", "30m"], [200, "aggressive"]],
+    [
+      [0, "off", "moderate", "you set it, for 2h"],
+      [10, "moderate", "low", "you set it, for 30m"],
+      [40, "low", "moderate", "its time ended"],
+      [120, "moderate", "off", "its time ended"],
+      [200, "off", "aggressive", "you set it, from now on"],
+    ],
+  ],
+  ["a level whose time ended over 30 days ago, which has no line of its end", "off\n", [[0, "low", "1h"], [31 * 24 * 60, "moderate"]], [[0, "off", "low", "you set it, for 1h"], [31 * 24 * 60, "off", "moderate", "you set it, from now on"]]],
+];
+
+for (const [what, level, sets, lines] of SETS) {
+  plainTest(`${what}: ${lines.length === 0 ? "no line is kept" : `the lines say ${lines.map(([, from, to, why]) => `${from} to ${to}, ${why}`).join("; ")}`}`, async (t) => {
+    const { file, at } = begin(t);
+    if (level !== null) writeFileSync(dispatcherFile("rent-level"), level);
+    for (const [minute, word, time] of sets) {
+      at(minute * MINUTE);
+      await setLevel(word, time);
+      assert.equal(levelNow(), word);
+    }
+    const kept = existsSync(file) ? readFileSync(file, "utf8") : "";
+    assert.equal(kept, lines.map(([minute, from, to, why]) => levelLine(BEGAN + minute * MINUTE, from, to, why)).join(""));
+  });
+}
+
+plainTest("a level whose line can't be written is set all the same, and why is said in one sentence, also when the end before it can't be kept either", async (t) => {
+  const { file, at } = begin(t);
+  mkdirSync(file);
+  const says = async (word: string, time?: string) => {
+    const lines = (await setLevel(word, time)).split("\n");
+    assert.equal(levelNow(), word);
+    assert.equal(lines.length, 3, lines.join("\n"));
+    assert.ok(lines[1]!.startsWith(`When the level changed can't be kept in ${file}: EISDIR`) && lines[1]!.endsWith("."), lines[1]);
+  };
+  await says("low", "1h");
+  at(120 * MINUTE);
+  await says("moderate");
+});
+
+/** The lines of the level in the file, as it has them. */
+const levelLines = () => readFileSync(dispatcherFile("scaler.jsonl"), "utf8").split("\n").filter((line) => line.includes('"did":"level"')).map((line) => `${line}\n`);
+
+/** The lines of what was rented, refused and given back, each with its time as milliseconds, and with its machines sorted, since max launches some at the same time. */
+const kept = () => (readScaled().filter(({ did }) => did !== "level") as (Rented | Refused | GaveBack)[]).map((line) => ({ ...line, time: Date.parse(line.time), machines: sorted(line.machines) }));
+const rented = (time: number, machines: string[], why: string) => ({ time, did: "rented" as const, machines, why });
+const refused = (time: number, machines: string[], why: string) => ({ time, did: "refused" as const, machines, why });
+
+const NOT_ALLOWED = "An error occurred (UnauthorizedOperation) when calling the RunInstances operation: You are not authorized";
+/** What the dispatcher has of a launch of that machine to which AWS said that. */
+const notAllowed = (name: string) => `No machine was rented as ${name}. AWS said:\n  hive-rent-arm64: ${NOT_ALLOWED}`;
+const NO_SIGN_IN = "Unable to locate credentials";
+
+const gaveBack = (time: number, name: string, why: string) => ({ time, did: "gave-back" as const, machines: [name], why });
 const IDLE_AT_LOW = "idle for 3 min, with no run waiting";
 const SILENT = "no worker was connected for 10 min";
 
@@ -303,10 +369,10 @@ const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void
     },
   ],
   ...([
-    ["is refused", (cloud) => cloud.refuses("rent-10002", "An error occurred (UnauthorizedOperation) when calling the RunInstances operation: You are not authorized")],
-    ["may not have worked", (cloud) => cloud.garbles("rent-10002")],
-  ] as [string, (cloud: Scene["cloud"]) => void][]).map(([what, breaks]): (typeof SCENES)[number] => [
-    `a look whose second launch ${what} keeps a line with the first machine alone`,
+    ["is refused", (cloud) => cloud.refuses("rent-10002", NOT_ALLOWED), notAllowed("rent-10002")],
+    ["may not have worked", (cloud) => cloud.garbles("rent-10002"), "hive can't read what aws answered, since it isn't JSON. So hive can't tell whether rent-10002 was launched from hive-rent-arm64. See whether hive rent lists it before you rent again."],
+  ] as [string, (cloud: Scene["cloud"]) => void, string][]).map(([what, breaks, why]): (typeof SCENES)[number] => [
+    `a look whose second launch ${what} keeps a line with the first machine alone, and a refused one with the second`,
     "aggressive",
     async (scene) => {
       const { cloud, look, handsIn } = scene;
@@ -314,7 +380,132 @@ const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void
       await busyMini(scene);
       for (const name of ["a", "b"]) await handsIn(name);
       await look();
-      assert.deepEqual(kept(), [rented(Date.now(), ["rent-10001"], "2 runs waited, with 0 of 32 rented")]);
+      assert.deepEqual(kept(), [rented(Date.now(), ["rent-10001"], "2 runs waited, with 0 of 32 rented"), refused(Date.now(), ["rent-10002"], why)]);
+    },
+  ]),
+  [
+    "a rent that AWS refuses keeps a line for each try, also when the reason is said no more, and none for the looks in between",
+    "low",
+    async (scene) => {
+      const { cloud, here, look, handsIn } = scene;
+      cloud.refuses("hive-rent-arm64", NOT_ALLOWED);
+      await busyMini(scene);
+      await handsIn("a");
+      await look(10 * MINUTE);
+      const first = refused(Date.now(), ["rent-10001"], notAllowed("rent-10001"));
+      for (let looks = 0; looks < 3; looks++) await look();
+      assert.deepEqual(kept(), [first]);
+      await look(5 * MINUTE);
+      assert.deepEqual(kept(), [first, refused(Date.now(), ["rent-10002"], notAllowed("rent-10002"))]);
+      assert.equal(here.said().split(NOT_ALLOWED).length - 1, 1);
+    },
+  ],
+  [
+    "at max, each machine that AWS refuses has a line of its own, and so has each that is tried in its place a minute later",
+    "off",
+    async ({ cloud, look }) => {
+      const [first, second] = [["rent-10005", "rent-10007"], ["rent-10033", "rent-10034"]];
+      for (const name of [...first, ...second]) cloud.refuses(name, NOT_ALLOWED);
+      const refusals = (names: string[]) => names.map((name) => refused(Date.now(), [name], notAllowed(name)));
+      /** The lines, with those of machines that were launched at the same time by name. */
+      const lines = () => kept().sort((a, b) => a.time - b.time || (a.did === "refused" && b.did === "refused" ? a.machines[0]!.localeCompare(b.machines[0]!) : 0));
+      await setLevel("max", "2h");
+      await look();
+      const before = [rented(Date.now(), drawn(32).filter((name) => !first.includes(name)), "the level max holds 32"), ...refusals(first)];
+      for (let looks = 0; looks < 3; looks++) await look();
+      assert.deepEqual(lines(), before);
+      await look();
+      assert.deepEqual(lines(), [...before, ...refusals(second)]);
+    },
+  ],
+  [
+    "a rent that fails on this computer before a machine has a name keeps one line, with no machine",
+    "low",
+    async (scene) => {
+      const { look, handsIn } = scene;
+      const prices = dispatcherFile("prices");
+      mkdirSync(prices); // Which can't be read as a file.
+      await busyMini(scene);
+      await handsIn("a");
+      await look(10 * MINUTE);
+      const all = kept();
+      assert.deepEqual(all, [refused(Date.now(), [], all[0]?.why ?? "")]);
+      assert.ok(all[0]!.why.startsWith(`The prices of the rented machines can't be read from ${prices}: EISDIR`), all[0]!.why);
+    },
+  ],
+  [
+    "a launch that ends as the dispatcher stops keeps no line",
+    "low",
+    async (scene) => {
+      const { cloud, pass, handsIn, again } = scene;
+      await busyMini(scene);
+      await handsIn("a");
+      cloud.holdsLaunches();
+      pass(10 * MINUTE);
+      await until("a machine is being launched", () => cloud.launched().length > 0);
+      await again();
+      assert.deepEqual(kept(), []);
+    },
+  ],
+  [
+    "a launch at max that fails once the level has ended keeps no refused line",
+    "off",
+    async ({ cloud, look }) => {
+      cloud.garbles("rent-10001");
+      const goesOn = cloud.holdsLaunches();
+      await setLevel("max", "30m");
+      const looked = look();
+      await until("8 are being launched", () => cloud.launched().length >= 8);
+      await setLevel("off");
+      goesOn();
+      await looked;
+      assert.deepEqual(kept(), [rented(Date.now(), drawn(7, 1), "the level max holds 32")]);
+    },
+  ],
+  ...([
+    ["at low, while a run waits", async (scene) => {
+      await busyMini(scene);
+      await scene.handsIn("a");
+      await scene.look(10 * MINUTE);
+    }],
+    ["at max, with no run", async ({ look }) => {
+      await setLevel("max", "2h");
+      await look();
+    }],
+  ] as [string, (scene: Scene) => Promise<void>][]).map(([what, begins]): (typeof SCENES)[number] => [
+    `while AWS can't be reached ${what}, each try keeps a line with no machine, and the looks in between keep none`,
+    "low",
+    async (scene) => {
+      const { cloud, look } = scene;
+      cloud.fails(NO_SIGN_IN);
+      await begins(scene);
+      const why = cantReach(NO_SIGN_IN).trimEnd();
+      const first = refused(Date.now(), [], why);
+      for (let looks = 0; looks < 3; looks++) await look();
+      assert.deepEqual(kept(), [first]);
+      await look(5 * MINUTE);
+      assert.deepEqual(kept(), [first, refused(Date.now(), [], why)]);
+    },
+  ]),
+  ...([
+    ["no run waits", async () => {}],
+    ["the machine for the one run that waits is on its way", async (scene) => {
+      await busyMini(scene);
+      await scene.handsIn("a");
+      await scene.look(10 * MINUTE);
+      assert.equal(kept().length, 1);
+    }],
+  ] as [string, (scene: Scene) => Promise<void>][]).map(([what, arrange]): (typeof SCENES)[number] => [
+    `while AWS can't be reached and ${what}, no refused line is kept`,
+    "low",
+    async (scene) => {
+      const { cloud, here, look } = scene;
+      await arrange(scene);
+      const before = kept();
+      cloud.fails(NO_SIGN_IN);
+      for (const ms of [LOOK, 5 * MINUTE]) await look(ms);
+      assert.ok(here.said().includes(cantReach(NO_SIGN_IN)), here.said());
+      assert.deepEqual(kept(), before);
     },
   ]),
   [
@@ -351,9 +542,96 @@ const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void
       await handsIn("a");
       await look();
       assert.deepEqual(cloud.launched(), drawn(2));
-      const says = scene.here.said().match(/^What the dispatcher rented can't be kept in .*$/gm) ?? [];
-      assert.equal(says.length, 1, "one line of two is said");
-      assert.ok(says[0]!.includes(`${file}: EISDIR`), says[0]);
+      const says = () => scene.here.said().match(/^What the dispatcher did can't be kept in .*$/gm) ?? [];
+      assert.equal(says().length, 1, "one line of two is said");
+      assert.ok(says()[0]!.includes(`${file}: EISDIR`), says()[0]);
+      await setLevel("low", "1m");
+      await look(MINUTE);
+      await look();
+      assert.equal(says().length, 2, "that the end can't be kept is said once too, since the file can't be read, which is another reason");
+      assert.ok(says()[1]!.includes(`${file}: EISDIR`), says()[1]);
+    },
+  ],
+  [
+    "a level's time that ends has one line with the moment of the end, also when the dispatcher starts again, and when none ran at that moment",
+    "off",
+    async (scene) => {
+      const { look, pass, again } = scene;
+      const lines: string[] = [];
+      await setLevel("low", "30m");
+      lines.push(levelLine(Date.now(), "off", "low", "you set it, for 30m"));
+      await look();
+      assert.deepEqual(levelLines(), lines, "its time isn't over");
+      const ended = Date.now() - LOOK + 30 * MINUTE;
+      await look(30 * MINUTE);
+      lines.push(levelLine(ended, "low", "off", "its time ended"));
+      await until("the end has a line", () => levelLines().length >= lines.length);
+      assert.deepEqual(levelLines(), lines);
+      await again();
+      await look();
+      assert.deepEqual(levelLines(), lines, "it is written once");
+      await setLevel("moderate", "1h");
+      lines.push(levelLine(Date.now(), "off", "moderate", "you set it, for 1h"));
+      await scene.here.stop();
+      lines.push(levelLine(Date.now() + 60 * MINUTE, "moderate", "off", "its time ended"));
+      pass(3 * 60 * MINUTE);
+      assert.equal(levelLines().length, lines.length - 1, "no dispatcher runs");
+      await again();
+      assert.deepEqual(levelLines(), lines);
+      await again();
+      assert.deepEqual(levelLines(), lines, "it is still written once");
+    },
+  ],
+  [
+    "two levels for a while, one within the other, that end while the same dispatcher runs have a line each",
+    "off",
+    async ({ look }) => {
+      const began = Date.now();
+      await setLevel("moderate", "2h");
+      await look();
+      await setLevel("low", "30m");
+      const lines = [levelLine(began, "off", "moderate", "you set it, for 2h"), levelLine(began + LOOK, "moderate", "low", "you set it, for 30m")];
+      await look(30 * MINUTE);
+      lines.push(levelLine(began + LOOK + 30 * MINUTE, "low", "moderate", "its time ended"));
+      await until("the first end has a line", () => levelLines().length >= lines.length);
+      assert.deepEqual(levelLines(), lines);
+      await look(90 * MINUTE);
+      lines.push(levelLine(began + 120 * MINUTE, "moderate", "off", "its time ended"));
+      await until("the second end has a line", () => levelLines().length >= lines.length);
+      assert.deepEqual(levelLines(), lines);
+    },
+  ],
+  [
+    "a level's time that ends while the file of the level can't be understood has its line only once it can be again",
+    "off",
+    async ({ look }) => {
+      const ended = Date.now() + 30 * MINUTE;
+      await setLevel("low", "30m");
+      await look();
+      const [lines, file] = [levelLines(), dispatcherFile("rent-level")];
+      const text = readFileSync(file, "utf8");
+      writeFileSync(file, "fast\n");
+      await look(30 * MINUTE);
+      await look();
+      assert.deepEqual(levelLines(), lines, "the level may have been replaced");
+      writeFileSync(file, text);
+      lines.push(levelLine(ended, "low", "off", "its time ended"));
+      await until("the end has a line", () => levelLines().length >= lines.length);
+      assert.deepEqual(levelLines(), lines);
+    },
+  ],
+  [
+    "a level for a while that another one replaced before its end has no line of that end",
+    "off",
+    async ({ look }) => {
+      await setLevel("low", "30m");
+      await look();
+      const lines = levelLines();
+      await setLevel("moderate");
+      lines.push(levelLine(Date.now(), "low", "moderate", "you set it, from now on"));
+      await look(30 * MINUTE);
+      await look();
+      assert.deepEqual(levelLines(), lines);
     },
   ],
 ];
