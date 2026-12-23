@@ -2,8 +2,8 @@
 // the tabs and your terminals, or V3, the layout file hive-v3. The buttons of the
 // row of tabs switch between the two, and Herdr switches to a file by its name.
 //
-// hive-v3 has no sidebar, so the space can't be changed in it: a head row with only the
-// buttons and the gear, and under it Chat on the left, below the tile Needs you, and
+// hive-v3 has no sidebar: a head row with only the space selector, which space-menu.js
+// draws and which changes the space there, the buttons and the gear, and under it Chat on the left, below the tile Needs you, and
 // on the right the tiles Test runs and Test balance over Issues, This Mac and
 // Services. Chat and Issues are Vibe's, but that Issues has a third pill, Agents, with
 // the cards, as issues-section.js says. Test runs is what runs-tile.js draws, Test
