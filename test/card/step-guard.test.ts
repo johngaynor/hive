@@ -14,7 +14,7 @@ import { git } from "../../src/git/git.ts";
 import { KEY, answered, clonedRepo, commands, fakeClaude, inSpace, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";
 import { CARD, SECRETS, allows, factory, rulesIn, settingsIn, toldAsAllowed } from "./step-shared.ts";
 
-/** What no command in the sandbox may read: the keys and sign-ins of hive, ssh, gh, git, npm, Docker, Kubernetes, AWS, Google Cloud, Azure and Claude Code, and Claude Code's and the shell's history. */
+/** What no command in the sandbox may read: the keys and sign-ins of hive, ssh, gh, git, npm, Docker, Kubernetes, AWS, Google Cloud, Azure, Okta, Vault, Terraform, GnuPG, PostgreSQL, PyPI and Claude Code, and Claude Code's and the shell's history. */
 const HIDDEN = [
   "~/.hive",
   "~/.ssh",
@@ -28,7 +28,15 @@ const HIDDEN = [
   "~/.aws",
   "~/.config/gcloud",
   "~/.azure",
+  "~/.okta",
+  "~/.vault-token",
+  "~/.terraform.d",
+  "~/.terraformrc",
+  "~/.gnupg",
+  "~/.pgpass",
+  "~/.pypirc",
   "~/.claude.json",
+  "~/.claude/.credentials.json*",
   "~/.claude/history.jsonl",
   "~/.claude/projects",
   "~/.zsh_history",
