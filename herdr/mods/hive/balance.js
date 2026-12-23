@@ -1,0 +1,146 @@
+// The Test balance tile of the layout hive-v3: whether there were too many machines
+// for the test runs of the last 8 hours, or too few. Its bars go up from the middle
+// for idle machines, your own in grey and on them the rented ones, which cost more,
+// in the accent colour, and down for runs that waited. Over the chart is how many
+// machines are rented now and were on average, and for how long runs waited.
+// Pointing at a bar says its figures.
+//
+// balance.ts reads that from the lines that the dispatcher keeps, a line a minute,
+// and balance-chart.js works it out. The tile reads once a minute, only while
+// hive-v3 is on. Its frame is that of the tiles that tile.js draws.
+import { div } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { appHome, checking, exec } from "herdr";
+import { balanceChart } from "./balance-chart.js";
+import { isV3 } from "./layout.js";
+
+const MINUTE = 60_000;
+const LABEL = "Machines up minus runs wanted: idle machines above zero, runs waiting below";
+const NONE_RAN = "No dispatcher ran in the last 8 hours.";
+const MONO = "JetBrains Mono";
+/** How round the corners are, as the layout cuts them. */
+const CORNER = 8;
+/** The chart's height, the width of its marks and the gap after them, and the height of a mark and of a time. */
+const PLOT = 108;
+const MARKS = 26;
+const MARKS_GAP = 6;
+const TEXT = 14;
+
+/** What balance.ts says, or `{ problem }` when it couldn't be run. Old figures would pass for those now. */
+async function take() {
+  try {
+    const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/balance.ts`]);
+    if (code !== 0) throw new Error(stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`);
+    return JSON.parse(stdout);
+  } catch (error) {
+    return { problem: error.message };
+  }
+}
+
+export class BalanceTile {
+  /** What balance.ts last said, which is null when no dispatcher ran, and undefined before the first read. */
+  data = undefined;
+  busy = false;
+  /** Whether hive-v3 was on when last looked. */
+  on = false;
+
+  constructor(cx) {
+    if (checking()) return;
+    cx.timer.every(MINUTE, (cx) => this.look(cx, true));
+    this.look(cx, false);
+  }
+
+  /** Reads while hive-v3 is on: on the timer, or else at once when it has just come on. */
+  look(cx, timed) {
+    const wasOn = this.on;
+    this.on = isV3();
+    if (this.on && (timed || !wasOn)) this.read(cx);
+  }
+
+  read(cx) {
+    if (this.busy) return;
+    this.busy = true;
+    cx.spawn(async (cx) => {
+      const before = JSON.stringify(this.data);
+      this.data = await take();
+      this.busy = false;
+      if (JSON.stringify(this.data) !== before) cx.notify(); // A redraw draws the whole window again.
+    });
+  }
+
+  draw(t, _narrow, _width, _height, cx) {
+    this.look(cx, false);
+    return tile(t, "balance", this.data);
+  }
+}
+
+/** The moment at which the samples are drawn. */
+const SAMPLED = 1000 * MINUTE;
+/** The chart at SAMPLED with a line for each 5 minutes in which `isKept`, counted back from now: machines that come and go, idle at times, with rented ones among them, and too few at others. */
+const chartWhere = (isKept) => balanceChart(Array.from({ length: 96 }, (_, i) => i).filter(isKept).map((i) => ({ time: new Date(SAMPLED - i * 5 * MINUTE).toISOString(), own: 3, rented: i % 7, running: i % 5, waiting: i % 11 })), SAMPLED);
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, a full chart, one with gaps, no line at all, and lines that can't be read. */
+const SAMPLES = [
+  undefined,
+  chartWhere(() => true),
+  chartWhere((i) => i < 20 || i === 35 || i > 50),
+  null,
+  { problem: "EACCES: permission denied, open '/Users/you/.hive/dispatcher/load.jsonl'" },
+];
+
+export function samples(t) {
+  return SAMPLES.map((data, i) => div().id(`balance-sample-${i}`).w(480).h(220).flex_none().child(tile(t, `balance-sample-${i}-tile`, data)));
+}
+
+/** `data` is what `take` gives, or undefined before the first read. */
+function tile(t, id, data) {
+  const box = v_flex().id(id).size_full().overflow_hidden().rounded(CORNER).border_1().border_color(t.border).px(12).py(10).gap(10).bg(t.background).text_size(12).text_color(t.muted);
+  if (data === undefined) return box.child("Looking…");
+  if (data === null) return box.child(NONE_RAN);
+  if (data.problem !== undefined) return box.child(div().text_color(t.ansi1).child(`Couldn't read the last 8 hours: ${data.problem}`));
+  return box.child(head(t, data)).child(plot(t, id, data));
+}
+
+/** The two figures over the chart, each with its words under it. */
+function head(t, { rented, mean, waited }) {
+  const number = (text, color) => div().flex_none().text_color(color).child(text);
+  const figure = (words, ...numbers) => v_flex().flex_none().gap(1)
+    .child(h_flex().gap(5).font_family(MONO).font_semibold().text_size(18).line_height(1.1).children(numbers))
+    .child(div().text_size(11).child(words));
+  return h_flex().flex_none().gap(20).items_end()
+    .child(figure("rented · 8 h avg", number(String(rented), t.foreground), number(`/ ${mean}`, t.dim)))
+    .child(figure("runs spent waiting", number(`${waited} min`, t.blocked)));
+}
+
+/** The bars over their lines, with the marks at the left and the times below. */
+function plot(t, id, { bars, marks, times }) {
+  const at = (i) => `${(100 * i) / (marks.length - 1)}%`;
+  /** One half of the chart, with a part of each bar for each key and its colour, in the order from the middle. */
+  const half = (name, top, parts) => div().id(`${id}-${name}`).absolute().left(0).top(top).w_full().h("50%").flex().children(bars.map((bar) => column(t, bar, name === "up", parts)));
+  return h_flex().id(`${id}-chart`).aria_label(LABEL).flex_none().w_full().gap(MARKS_GAP).items_start().font_family(MONO).text_size(11).text_color(t.dim)
+    .child(div().id(`${id}-marks`).relative().flex_none().w(MARKS).h(PLOT)
+      .children(marks.map((mark, i) => h_flex().absolute().right(0).top(at(i)).mt(-TEXT / 2).h(TEXT).items_center().child(mark))))
+    .child(v_flex().flex_1().min_w(0).gap(4)
+      .child(div().relative().flex_none().w_full().h(PLOT)
+        .child(div().id(`${id}-lines`).absolute().left(0).top(0).size_full()
+          .children(marks.map((mark, i) => div().absolute().left(0).top(at(i)).w_full().h(1).bg(mark === "0" ? t.input : t.border))))
+        .child(half("up", 0, [["own", "dim"], ["rented", "accent"]]))
+        .child(half("down", "50%", [["waiting", "blocked"]]))
+        // It is the last, so that nothing keeps the pointer from it.
+        .child(div().id(`${id}-places`).absolute().left(0).top(0).size_full().flex().children(bars.map((bar, i) => place(t, `${id}-bar-${i}`, bar)))))
+      .child(h_flex().id(`${id}-times`).flex_none().w_full().h(TEXT).justify_between().children(times.map((time) => div().flex_none().child(time)))));
+}
+
+/** The part of a bar in one half of the chart, from the middle up or down. It is as wide as its share of the chart, and empty for one with no line, or with nothing on that side. */
+function column(t, bar, isUp, parts) {
+  const box = div().flex_1().min_w(0);
+  const its = bar === null ? [] : parts.filter(([key]) => bar[key] > 0);
+  if (its.length === 0) return box;
+  return box.h_full().pr(1).flex().when(isUp, (el) => el.flex_col_reverse()).when(!isUp, (el) => el.flex_col()).overflow_hidden()
+    .children(its.map(([key, color]) => div().flex_none().w_full().h(`${bar[key]}%`).bg(t[color])));
+}
+
+/** The place of a bar, which takes the pointer over the whole height of the chart, also at zero. One with no line says nothing. */
+function place(t, id, bar) {
+  const box = div().id(id).flex_1().min_w(0);
+  return bar === null ? box : box.h("100%").hover((s) => s.bg(t.hover)).tooltip(bar.tip);
+}
