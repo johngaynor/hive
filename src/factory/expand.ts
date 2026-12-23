@@ -11,9 +11,9 @@
 // own. All of this goes for a routine too, which is written as a factory is. What
 // only a routine may not have, readRoutine refuses in what it expands to, and
 // what only a factory that cards go through may not have, readForCards does. An
-// automation that is on, or a skill, in the own folder of a factory or a routine
-// is refused here, since readFactory reads imports too, whose automations and
-// skills are let be.
+// automation that is on or breaks its schema, or a skill, in the own folder of a
+// factory or a routine is refused here, since readFactory reads imports too, whose
+// automations and skills are let be.
 
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -29,7 +29,7 @@ import { filledWith, readParameters, tagIn } from "./parameters.ts";
 import type { Given, Piece } from "./parameters.ts";
 import { isMissing, isThere, readFile } from "./read.ts";
 import type { Reader } from "./read.ts";
-import { mapping, parseYaml } from "./schema.ts";
+import { mapping, readYaml } from "./schema.ts";
 
 /** The folder in ~/.hive that the expanded factories are in. */
 const EXPANDED = "expanded";
@@ -235,11 +235,12 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, ofRoutin
 }
 
 /**
- * What is wrong with the automations of the factory or routine in `folder`: each
- * that is on, since hive starts nothing from one, and each that hive can't tell
- * that of. The spec has one on unless its `enabled` is false, and hive checks
- * nothing else of it. It reads them with no Reader that keeps them, or they would
- * go into the expanded factory.
+ * What is wrong with the automations of the factory or routine in `folder`: what
+ * breaks the spec's schema in the settings of each, on or off, and then that it is
+ * on, since hive starts nothing from one. The spec has one on unless its `enabled`
+ * is false. One that can't be read, or whose settings aren't YAML, has only that
+ * problem. It reads them with no Reader that keeps them, or they would go into the
+ * expanded factory.
  */
 function automationProblems(folder: string): string[] {
   const all = path.join(folder, "automations");
@@ -254,9 +255,9 @@ function automationProblems(folder: string): string[] {
     const bytes = readFile(path.join(folder, file));
     if (bytes === null) return [];
     if ("why" in bytes) return [`${file}: it can't be read: ${bytes.why}`];
-    const { data, problems } = parseYaml(splitTop(bytes.toString()).top, file);
-    if (problems.length > 0) return problems;
-    return mapping(data)?.enabled === false ? [] : [`automations/${name}: it has triggers, which hive can't carry out yet`];
+    const { data, problems } = readYaml(splitTop(bytes.toString()).top, file, "automation.schema.json");
+    if (data === undefined || mapping(data)?.enabled === false) return problems; // It is undefined when it isn't YAML.
+    return [...problems, `automations/${name}: it has triggers, which hive can't carry out yet`];
   });
 }
 
