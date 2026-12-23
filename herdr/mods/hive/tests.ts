@@ -17,7 +17,7 @@ import { ownName, ownNameOrOwn } from "../../../src/runner/reach.ts";
 import type { Tally } from "../../../src/runner/reach.ts";
 import { position } from "../../../src/card/position.ts";
 import { standsHere } from "../../../src/runner/stands.ts";
-import type { Stand } from "../../../src/runner/stands.ts";
+import type { Stand, WaitingFor } from "../../../src/runner/stands.ts";
 import { routineIn } from "../../../src/routine/routine-note.ts";
 import { isLocked, readRun } from "../../../src/card/run-file.ts";
 
@@ -49,6 +49,8 @@ export interface Row {
 
 export interface Line {
   waiting: number;
+  /** How many of those wait for each machine that they are pinned to, by the name on its row, or the one in hive.yaml when it has none. Left out when none is pinned, and with a dispatcher of an older hive. */
+  waitingFor?: WaitingFor[];
   rows: Row[];
   /** Whether a dispatcher runs, so that the rows are its machines. */
   dispatcher: boolean;
@@ -63,7 +65,7 @@ export async function lineNow(): Promise<Line> {
     const rented = rentedOf(stand, priceOf);
     return { ...rowIn(stand), ...(rented === undefined ? {} : { rented }) };
   });
-  return { waiting: stands.waiting, rows, dispatcher: true };
+  return { waiting: stands.waiting, ...(stands.waitingFor === undefined ? {} : { waitingFor: stands.waitingFor }), rows, dispatcher: true };
 }
 
 /** The price of each machine in hive's file, by its name, or null for one with none. While the file can't be read, none has one, so that the machines still show. */
