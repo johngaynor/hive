@@ -390,6 +390,7 @@ const NO_JUST = "just isn't installed, or isn't on your PATH";
  * printed that says how it ended and where that is.
  */
 async function testForRoutine(checkout: string, { name, kept }: RoutineNote): Promise<number> {
+  if (dispatcherHere() === null) sandboxed(checkout).done(); // For why it can't run them, as in runTests, and before the lock, which needs ps: where the sandbox can't start, ps may not either.
   const done = noteTester(checkout);
   try {
     // Asked only now, so that no run begins that the routine doesn't know of as it stops them.

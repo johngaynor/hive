@@ -19,8 +19,9 @@ import { newWatch, pass } from "../../src/watch/watch.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { CLI, KEY_NAMES, RUNS_HERE, SAYS_KEYS, cardAt, hiveTest, logOf, uses } from "../dispatching.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
-import { FACTORY, answered, clonedRepo, commands, copyOfFactory, fakeGh, modeOf, newRun, setEnv, until } from "../fake-claude.ts";
+import { FACTORY, answered, breakPs, clonedRepo, commands, copyOfFactory, fakeGh, modeOf, newRun, setEnv, until } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
+import { HEADING } from "../last-part.ts";
 import { remember } from "../leftovers.ts";
 
 const factory = readFactory(FACTORY);
@@ -315,7 +316,7 @@ for (const [whose, make, isWorktree] of CHECKOUTS) {
     assert.deepEqual(planted.filter((file) => existsSync(file)), []);
     assert.equal(git(folder, "log", "-1", "--format=%s"), "A test commit");
     assert.deepEqual([countTests(folder).ended, countTests(folder).failed], [2, 1]);
-    if (whose !== "a routine's") assert.ok(stdout.endsWith("failed two\n  test/two.test.ts:3\n  no\n"), stdout);
+    if (whose !== "a routine's") assert.ok(stdout.endsWith(`${HEADING}  two\n    test/two.test.ts:3\n    no\n`), stdout);
   });
 }
 
@@ -329,9 +330,11 @@ if (HAS_SANDBOX) {
       const here = commands(t, { just: 'touch "$(dirname "$0")/ran"' });
       const folder = make(t, clonedRepo(t).checkout);
       const command = [process.execPath, CLI, "test"];
+      const sealed = isSealed();
+      if (sealed) breakPs(t); // As in the sandbox below, where ps can't start. hive's own lets it.
       const env = { ...process.env };
       // A sandbox can't start inside another. In hive's, a mark that isn't hive's changes nothing.
-      if (isSealed()) env.HIVE_SANDBOX = path.join(here, "just");
+      if (sealed) env.HIVE_SANDBOX = path.join(here, "just");
       else command.unshift(SANDBOX, "-p", '(version 1)(allow default)(deny file-read* (literal "/hive-sandbox-probe"))');
       const { status, stderr } = spawnSync(command[0]!, command.slice(1), { cwd: folder, env, encoding: "utf8", timeout: 60_000, killSignal: "SIGKILL" });
       assert.equal(status, 1, stderr);
