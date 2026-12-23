@@ -119,6 +119,8 @@ export const USAGE = `Usage:
                               and why when AWS can't be reached
   hive rent profile <name>    Have hive ask AWS with that profile of the aws command from now on, also the dispatcher that runs,
                               once AWS has answered with it. With one whose key doesn't expire, hive still rents when your sign-in ends
+  hive rent profile           Say with what hive asks AWS: the profile that you set, or this computer's own sign-in
+  hive rent profile --none    Have hive ask AWS with this computer's own sign-in again
   hive rent usage             Say for how many hours the rented machines were up and had a run, what they cost, and how much of that
                               was for the time with no run, today and in the last 7 and 30 days. Then say the same for each rent level,
                               in the last 30 days. A machine counts once it has left

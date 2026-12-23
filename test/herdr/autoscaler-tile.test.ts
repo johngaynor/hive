@@ -27,6 +27,15 @@ const worker = (name: string, price?: number): WorkerState => ({ name, state: "i
 /** What a dispatcher answers that has a machine of its own, one with no price, and one with each of `prices`. */
 const having = (...prices: number[]) => ({ workers: [worker(OWN), worker("mini-1"), ...prices.map((price, i) => worker(`rent-${i + 1}`, price))], waiting: [], rentedCost: { today: 4.2, week: 11.05 } });
 const { rentedCost: _, ...OLDER } = having(0.5);
+/** Of the five rented machines, two are busy, one of them switched off meanwhile, one is idle, one can't be reached and one is switched off. The other busy one isn't rented. */
+const MIXED = {
+  ...having(),
+  waiting: ["/code/export", "/code/totals", "/code/login"],
+  workers: [worker(OWN), worker("mini-1"), { ...worker("mini-2"), state: "busy" }, worker("rent-1", 0.5), { ...worker("rent-2", 0.5), state: "busy" }, { ...worker("rent-3", 0.5), state: "busy", isOff: true }, { ...worker("rent-4", 0.5), state: "unreachable", why: "It has gone." }, { ...worker("rent-5", 0.5), state: "off", isOff: true }],
+};
+const RENT_REFUSED = "No machine was rented as rent-5. AWS said:\n  hive-rent-arm64: You have requested more vCPU capacity than your current limit";
+/** What autoscaler.ts prints of a dispatcher that runs, with no run that waits and no rented machine but for what `more` has. */
+const running = (hour: number | null, more: object = {}) => ({ state: "running", hour, waiting: 0, busy: 0, idle: 0, why: null, ...more });
 const NO_LEVEL = "~/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate, aggressive, max and off. Set one with hive rent level <level>.";
 const ANSWERED_500 = "The dispatcher didn't say how its machines stand. It answered with 500.";
 const FOLDER = "EISDIR: illegal operation on a directory, read";
@@ -101,17 +110,19 @@ const KINDS_SAID = [
 
 /** Each row is the file with the level, or null for none, what the dispatcher answers, or 500 for an error, or null when none runs, and what autoscaler.ts prints beside what each level does, with ~ for the test's home folder. `scaler` is what scaler.jsonl has, or null for a folder in its place. With none there is no such file, and no line. */
 const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | null, prints: object, scaler?: string | null][] = [
-  ["a level with no end, and the sum of the prices", "moderate\n", having(0.5, 0.25), { level: { level: "moderate", until: null }, dispatcher: { state: "running", hour: 0.75 } }],
-  ["until when a level for a while holds", "low 2099-12-22T10:32:00.000Z\noff\n", having(), { level: { level: "low", until: "22 Dec 16:02" }, dispatcher: { state: "running", hour: 0 } }],
-  ["the last level once the one for a while is over", "low 2020-12-22T10:32:00.000Z\nmoderate\n", having(), { level: { level: "moderate", until: null }, dispatcher: { state: "running", hour: 0 } }],
-  ["off when no level was set", null, having(), { level: { level: "off", until: null }, dispatcher: { state: "running", hour: 0 } }],
+  ["a level with no end, and the sum of the prices", "moderate\n", having(0.5, 0.25), { level: { level: "moderate", until: null }, dispatcher: running(0.75, { idle: 2 }) }],
+  ["how many runs wait, and how many of the rented machines alone have a run and are idle", "low\n", MIXED, { level: { level: "low", until: null }, dispatcher: running(2.5, { waiting: 3, busy: 2, idle: 1 }) }],
+  ["why a rent was refused", "low\n", { ...having(0.5), renting: { rented: 1, why: RENT_REFUSED } }, { level: { level: "low", until: null }, dispatcher: running(0.5, { idle: 1, why: RENT_REFUSED }) }],
+  ["until when a level for a while holds", "low 2099-12-22T10:32:00.000Z\noff\n", having(), { level: { level: "low", until: "22 Dec 16:02" }, dispatcher: running(0) }],
+  ["the last level once the one for a while is over", "low 2020-12-22T10:32:00.000Z\nmoderate\n", having(), { level: { level: "moderate", until: null }, dispatcher: running(0) }],
+  ["off when no level was set", null, having(), { level: { level: "off", until: null }, dispatcher: running(0) }],
   ["the level while no dispatcher runs", "low\n", null, { level: { level: "low", until: null }, dispatcher: { state: "off" } }],
-  ["why the level can't be read, beside the dispatcher", "fast\n", having(0.5), { level: { level: null, problem: NO_LEVEL }, dispatcher: { state: "running", hour: 0.5 } }],
+  ["why the level can't be read, beside the dispatcher", "fast\n", having(0.5), { level: { level: null, problem: NO_LEVEL }, dispatcher: running(0.5, { idle: 1 }) }],
   ["why the dispatcher can't answer, beside the level", "low\n", 500, { level: { level: "low", until: null }, dispatcher: { state: "unknown", problem: ANSWERED_500 } }],
-  ["no sum from a dispatcher of an older hive, which doesn't say what machines cost", "low\n", OLDER, { level: { level: "low", until: null }, dispatcher: { state: "running", hour: null } }],
+  ["only how many runs wait from a dispatcher of an older hive, which doesn't say which machines are rented", "low\n", { ...OLDER, waiting: ["/code/export"] }, { level: { level: "low", until: null }, dispatcher: running(null, { waiting: 1, busy: null, idle: null }) }],
   ["a sign for each control character", "fast\n", null, { level: { level: null, problem: NO_LEVEL }, dispatcher: { state: "off" } }],
   ["what the scaler did of the four kinds, the newest first, while no dispatcher runs", "low\n", null, { level: { level: "low", until: null }, dispatcher: { state: "off" }, did: { lines: KINDS_SAID } }, KINDS],
-  ["why what the scaler did can't be read, beside the level and the dispatcher", "low\n", having(0.5), { level: { level: "low", until: null }, dispatcher: { state: "running", hour: 0.5 }, did: { lines: [], problem: FOLDER } }, null],
+  ["why what the scaler did can't be read, beside the level and the dispatcher", "low\n", having(0.5), { level: { level: "low", until: null }, dispatcher: running(0.5, { idle: 1 }), did: { lines: [], problem: FOLDER } }, null],
 ];
 for (const [what, file, dispatcher, prints, scaler] of PRINTS) {
   test(`autoscaler.ts prints ${what}, and doesn't call aws`, async (t) => {
@@ -163,12 +174,14 @@ async function tile(layout: object) {
 /** How autoscaler.ts ends when it prints `data` beside what each level does, in which the scaler did nothing unless it says so. */
 const says = (data: object) => ({ code: 0, stdout: JSON.stringify({ levels: ROWS, did: { lines: [] }, ...data }), stderr: "" });
 const MODERATE = { level: "moderate", until: null };
-const running = (hour: number | null) => ({ state: "running", hour });
 type Text = [text: string, color: string];
 const TITLE: Text = ["Autoscaler", "foreground"];
 const HOLDS: Text[] = [["Moderate", "accent"], ["from now on", "muted"]];
 const RUNNING: Text = ["Running", "ansi2"];
 const costs = (sum: string): Text[] => [[sum, "foreground"], ["an hour now", "muted"]];
+/** The section Now, with the figures of its three cells, just after a read. */
+const now = (waiting: string, busy: string, idle: string): Text[] => [["Now", "dim"], ["looked 0s ago", "dim"], [waiting, "blocked"], ["runs wait", "muted"], [busy, "accent"], ["with a run", "muted"], [idle, "foreground"], ["idle", "muted"]];
+const START = 1_000_000_000_000;
 const DID: Text = ["What it did, and why", "dim"];
 const NOTHING: Text[] = [DID, ["Nothing yet.", "dim"]];
 /** How the light is drawn: its fill, the colour of its border, and that of the diamond in it, each null for none. */
@@ -192,20 +205,21 @@ const section = (marked: string): Text[] => [
   ["Holds", "muted"], ["now on", "background"], ["30m", "muted"], ["1h", "muted"], ["2h", "muted"], ["4h", "muted"], ["Set", "foreground"],
 ];
 
-/** Each row is how autoscaler.ts ended, all that the tile says then but for the section Level, with the colour of each, how the light is drawn, or null for none, the tooltips of the end and of the light, or null, and the level whose row is marked, or "none", or null when there are no rows. The section comes before that of what the scaler did. */
+/** Each row is how autoscaler.ts ended, all that the tile says then but for the section Level, with the colour of each, how the light is drawn, or null for none, the tooltips of the end and of the light, or null, and the level whose row is marked, or "none", or null when there are no rows. The section comes before Now. */
 const DRAWN: [what: string, said: object, texts: Text[], light: Light | null, tips: [until: string | null, state: string | null], marked: string | null][] = [
-  ["a level has no end, two machines are rented, and the scaler did nothing", says({ level: MODERATE, dispatcher: running(0.357 + 1) }), [TITLE, ...HOLDS, RUNNING, ...costs("$1.36"), ...NOTHING], ON, [null, null], "moderate"],
-  ["a level is set for a while, and none is rented", says({ level: { level: "low", until: "22 Dec 16:02" }, dispatcher: running(0) }), [TITLE, ["Low", "accent"], ["until 16:02", "muted"], RUNNING, ...costs("$0.00"), ...NOTHING], ON, ["until 22 Dec 16:02", null], "low"],
-  ["no dispatcher runs, and the scaler did something before", says({ level: MODERATE, dispatcher: { state: "off" }, did: { lines: [SPARE] } }), [TITLE, ...HOLDS, ["Not running", "muted"], ...costs("–"), DID, ...SPARE_DRAWN], HOLLOW, [null, null], "moderate"],
-  ["the dispatcher is of an older hive, which doesn't say what machines cost", says({ level: MODERATE, dispatcher: running(null) }), [TITLE, ...HOLDS, RUNNING, ...costs("–"), ...NOTHING], ON, [null, null], "moderate"],
-  ["the dispatcher can't answer", says({ level: MODERATE, dispatcher: { state: "unknown", problem: ANSWERED_500 } }), [TITLE, ...HOLDS, ["Unknown", "ansi1"], ...costs("–"), ...NOTHING], DIAMOND, [null, ANSWERED_500], "moderate"],
-  ["the level can't be read", says({ level: { level: null, problem: NO_LEVEL }, dispatcher: running(0.5) }), [TITLE, ["–", "accent"], RUNNING, ...costs("$0.50"), [NO_LEVEL, "ansi1"], ...NOTHING], ON, [null, null], "none"],
-  ["what the scaler did can't be read", says({ level: MODERATE, dispatcher: running(0.5), did: { lines: [], problem: FOLDER } }), [TITLE, ...HOLDS, RUNNING, ...costs("$0.50"), DID, [FOLDER, "ansi1"]], ON, [null, null], "moderate"],
+  ["a level has no end, runs wait, machines are rented, and the scaler did nothing", says({ level: MODERATE, dispatcher: running(0.357 + 1, { waiting: 9, busy: 5, idle: 1 }) }), [TITLE, ...HOLDS, RUNNING, ...costs("$1.36"), ...now("9", "5", "1"), ...NOTHING], ON, [null, null], "moderate"],
+  ["a level is set for a while, and none is rented", says({ level: { level: "low", until: "22 Dec 16:02" }, dispatcher: running(0) }), [TITLE, ["Low", "accent"], ["until 16:02", "muted"], RUNNING, ...costs("$0.00"), ...now("0", "0", "0"), ...NOTHING], ON, ["until 22 Dec 16:02", null], "low"],
+  ["no dispatcher runs, and the scaler did something before", says({ level: MODERATE, dispatcher: { state: "off" }, did: { lines: [SPARE] } }), [TITLE, ...HOLDS, ["Not running", "muted"], ...costs("–"), ...now("–", "–", "–"), DID, ...SPARE_DRAWN], HOLLOW, [null, null], "moderate"],
+  ["the dispatcher is of an older hive, which doesn't say which machines are rented", says({ level: MODERATE, dispatcher: running(null, { waiting: 4, busy: null, idle: null }) }), [TITLE, ...HOLDS, RUNNING, ...costs("–"), ...now("4", "–", "–"), ...NOTHING], ON, [null, null], "moderate"],
+  ["the dispatcher can't answer", says({ level: MODERATE, dispatcher: { state: "unknown", problem: ANSWERED_500 } }), [TITLE, ...HOLDS, ["Unknown", "ansi1"], ...costs("–"), ...now("–", "–", "–"), ...NOTHING], DIAMOND, [null, ANSWERED_500], "moderate"],
+  ["the level can't be read", says({ level: { level: null, problem: NO_LEVEL }, dispatcher: running(0.5, { idle: 1 }) }), [TITLE, ["–", "accent"], RUNNING, ...costs("$0.50"), [NO_LEVEL, "ansi1"], ...now("0", "0", "1"), ...NOTHING], ON, [null, null], "none"],
+  ["what the scaler did can't be read", says({ level: MODERATE, dispatcher: running(0.5, { idle: 1 }), did: { lines: [], problem: FOLDER } }), [TITLE, ...HOLDS, RUNNING, ...costs("$0.50"), ...now("0", "0", "1"), DID, [FOLDER, "ansi1"]], ON, [null, null], "moderate"],
   ["autoscaler.ts fails", { code: 1, stdout: "", stderr: "file:///level.ts:1\n\nError: it broke\n    at readLevels" }, [TITLE, ["it broke", "ansi1"]], null, [null, null], null],
   ["autoscaler.ts ends without a word", { code: 137, stdout: "", stderr: "" }, [TITLE, ["node ended with 137", "ansi1"]], null, [null, null], null],
 ];
 for (const [what, said, texts, light, tips, marked] of DRAWN) {
-  test(`the Autoscaler tile says only what is so now, in the frame of the other tiles, when ${what}`, async () => {
+  test(`the Autoscaler tile says only what is so now, in the frame of the other tiles, when ${what}`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: START });
     const { see, answer, timers } = await tile(v3("compute"));
     const all = () => see().texts.map(({ text, color }) => [text, color]);
     assert.deepEqual(all(), [TITLE, ["Looking…", "muted"]]);
@@ -214,7 +228,7 @@ for (const [what, said, texts, light, tips, marked] of DRAWN) {
     timers[0]!.tick(cx);
     await answer(said);
     assert.equal(cx.later.notified, 1, "Herdr is asked to draw it again");
-    const before = texts.indexOf(DID);
+    const before = texts.findIndex(([text]) => text === "Now");
     assert.deepEqual(all(), marked === null ? texts : [...texts.slice(0, before), ...section(marked), ...texts.slice(before)]);
     const { ids } = see();
     // Any name that isn't there reads as a method of the kit's.
@@ -296,9 +310,69 @@ test("the Autoscaler tile is drawn again after the first read, and then only whe
   assert.equal(cx.later.notified, 2);
 });
 
+test("the Autoscaler tile says how long ago it last read, which goes on between two reads, only while it can be seen", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: START });
+  const { see, answer, timers } = await tile(v3("compute"));
+  const GOOD = says({ level: MODERATE, dispatcher: running(0) });
+  /** How often the timer that draws has Herdr draw the tile, `ms` after the start. */
+  const drawnAt = (ms: number) => {
+    t.mock.timers.setTime(START + ms);
+    const cx = context();
+    timers[2]!.tick(cx);
+    return cx.notified;
+  };
+  const looked = () => see().texts.map(({ text }) => text).filter((text) => text.startsWith("looked "));
+  see();
+  assert.equal(drawnAt(2000), 0, "nothing was read yet");
+  await answer(GOOD);
+  assert.deepEqual(looked(), ["looked 0s ago"], "since the read has ended, not since it began");
+  assert.equal(drawnAt(10_000), 1);
+  assert.deepEqual(looked(), ["looked 8s ago"]);
+  assert.equal(world.asked.length, 1, "without a read");
+  timers[0]!.tick(context());
+  assert.deepEqual(looked(), ["looked 8s ago"], "the read hasn't ended");
+  await answer(GOOD);
+  assert.equal(drawnAt(10_000), 1);
+  assert.deepEqual(looked(), ["looked 0s ago"], "also when it read the same");
+  world.visible = false;
+  assert.equal(drawnAt(12_000), 0, "the window is hidden");
+  world.visible = true;
+  for (const layout of [v3("overview"), layoutOf("hive")]) {
+    world.layout = layout;
+    assert.equal(drawnAt(14_000), 0, "another view shows");
+  }
+  world.layout = v3("compute");
+  assert.equal(drawnAt(16_000), 1);
+  for (const dispatcher of [{ state: "off" }, { state: "unknown", problem: ANSWERED_500 }]) {
+    timers[0]!.tick(context());
+    await answer(says({ level: MODERATE, dispatcher }));
+    assert.deepEqual(looked(), ["looked 0s ago"]);
+    assert.equal(drawnAt(Date.now() - START + 4000), 1, `it goes on too when the dispatcher is ${dispatcher.state}`);
+    assert.deepEqual(looked(), ["looked 4s ago"]);
+  }
+  timers[0]!.tick(context());
+  await answer({ code: 1, stdout: "", stderr: "" });
+  assert.equal(drawnAt(26_000), 0, "it couldn't read, so it says no time");
+});
+
+test("the Autoscaler tile says in red why a rent was refused, cut short, with the whole of it in the tooltip, only while there is a reason", async () => {
+  const { see, answer, timers } = await tile(v3("compute"));
+  see();
+  await answer(says({ level: MODERATE, dispatcher: running(0.5, { idle: 1, why: RENT_REFUSED }) }));
+  const { texts, ids } = see();
+  assert.deepEqual(texts.slice(-5).map(({ text, color }) => [text, color]), [["idle", "muted"], ["Rent refused", "ansi1"], [RENT_REFUSED.replace("\n  ", " "), "foreground"], ...NOTHING], "between the cells and the list, on one line");
+  assert.equal(ids.get("autoscaler-refused-edge").edge, "ansi1");
+  assert.deepEqual([ids.get("autoscaler-refused-tint")?.fill, ids.get("autoscaler-refused-tint")?.alpha], ["ansi1", 0.05]);
+  const why = ids.get("autoscaler-refused-why");
+  assert.deepEqual([why.cut, why.tip], [true, RENT_REFUSED]);
+  timers[0]!.tick(context());
+  await answer(says({ level: MODERATE, dispatcher: running(0.5, { idle: 1 }) }));
+  assert.equal(see().ids.has("autoscaler-refused"), false);
+});
+
 test("the Autoscaler tile reads as Compute comes on and then every 15 seconds, but not while Overview or Vibe shows or the window is hidden", async () => {
   const { see, answer, timers } = await tile(v3("overview"));
-  assert.deepEqual(timers.map(({ ms }: { ms: number }) => ms), [15_000, 440], "the second is for the square of Set, and reads nothing");
+  assert.deepEqual(timers.map(({ ms }: { ms: number }) => ms), [15_000, 440, 2000], "the second is for the square of Set and the third only draws it again, and neither reads");
   const tick = () => timers[0]!.tick(context());
   const GOOD = says({ level: MODERATE, dispatcher: running(0) });
   const asked = () => world.asked.length;
