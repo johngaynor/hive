@@ -129,7 +129,7 @@ function outputAfter(folder: string): string {
 }
 
 /** A hive that a watch has started for a card. */
-export interface Carrying {
+interface Carrying {
   pid: number;
   /** Aborts once it has ended. */
   ended: AbortSignal;

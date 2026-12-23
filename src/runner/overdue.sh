@@ -31,6 +31,11 @@ since=
 # has reported for 5 minutes.
 why=
 hung=
+# What a signal to the run's processes is sent with, and the id of the user whose
+# processes alone are then said to be stopped. worker.sh sets both when the tests
+# run as another user, through a sudo of hive's own, which is among ours.
+sends=
+only=
 # When the tests began, in seconds, once that is known. The processor time that
 # the shell and each of ours had taken when they were last seen, each in a line
 # as in ours with the seconds after it, those that have ended too. And the lines
@@ -140,11 +145,11 @@ stop_run() {
   while [ -n "$ours" ] && [ "$tries" -lt 25 ]; do
     new=$(printf '%s\n' "$ours" | grep -vxF "$told" | ids)
     if [ -n "$new" ]; then
-      ps -ww -o pid= -o args= -p "$(echo $new | tr ' ' ,)" | LC_ALL=C awk '{ pid = $1; sub(/^ *[0-9]+ +/, ""); print "  " pid " " substr($0, 1, 200) }' >&5
-      kill -TERM $new
+      ps -ww -o pid= -o ruid= -o args= -p "$(echo $new | tr ' ' ,)" | LC_ALL=C awk -v only="$only" 'only == "" || $2 == only { pid = $1; sub(/^ *[0-9]+ +[0-9]+ +/, ""); print "  " pid " " substr($0, 1, 200) }' >&5
+      $sends kill -TERM $new
     fi
     told=$ours
-    [ "$tries" -lt 20 ] || kill -KILL $(printf '%s\n' "$ours" | ids) # They have had 2 seconds.
+    [ "$tries" -lt 20 ] || $sends kill -KILL $(printf '%s\n' "$ours" | ids) # They have had 2 seconds.
     sleep 0.1
     tries=$((tries + 1))
     look

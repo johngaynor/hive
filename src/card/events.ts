@@ -117,7 +117,7 @@ function pullOf({ folder, handoffs }: Run): string | null {
 }
 
 /** The link to a pull request in `text`, the last when there are several, or null when it has none. */
-export function pullIn(text: string): string | null {
+function pullIn(text: string): string | null {
   return text.match(/https?:\/\/[^\s<>()[\]`'"]+\/pull\/\d+/g)?.at(-1) ?? null;
 }
 

@@ -135,7 +135,7 @@ export function hasOwnBranch(folder: string, checkout: string): boolean {
 }
 
 /** What to say of a card whose start was cut off, and the commands that clear it away. */
-export interface CutOff {
+interface CutOff {
   text: string;
   clear: string[];
 }

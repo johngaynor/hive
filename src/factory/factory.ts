@@ -26,7 +26,7 @@ export interface Factory {
 }
 
 /** A label, as a tracker gives it, and the step that a card with it starts at. */
-export interface Labelled {
+interface Labelled {
   label: string;
   step: string;
 }
@@ -74,7 +74,7 @@ export interface Step {
 }
 
 /** What a step's agent may do, as its `x-may` says. */
-export type May = "read" | "edit" | "change";
+type May = "read" | "edit" | "change";
 
 /** What `x-may` can be, in the order that a refusal names them. */
 const MAYS: May[] = ["read", "edit", "change"];
@@ -104,7 +104,7 @@ export interface Gate {
   label?: string;
 }
 
-export interface Next {
+interface Next {
   /** A step's name, or END. */
   step: string;
   /** When the card goes this way. It always does when this isn't there. */
@@ -266,7 +266,7 @@ export interface FactoryGraph {
   edges: { from: string; to: string; when?: string }[];
 }
 
-export interface GraphStep {
+interface GraphStep {
   name: string;
   agent: string;
   /** Whether its agent is the main one, which carries its session on. Otherwise it gets a fresh session. */
@@ -547,6 +547,9 @@ const MOST_PULLS = 1000;
 /** hive's own key of a routine's spec: over how many days its agent is given the repo's runs of the tests. */
 const USES = "x-uses";
 const MOST_USES = 365;
+
+/** The keys at the top of a routine's spec that go with its blueprint, so that one that extends the blueprint gets them too. TEST_RUNS is one so that readRoutine refuses it there as well. */
+export const ROUTINE_KEYS = [PULLS, USES, TEST_RUNS];
 
 /** hive's own key on an edge of the start, for the label of the cards that take it, and on a gate, for that of the cards that it asks. */
 export const LABEL = "x-label";
