@@ -1,7 +1,8 @@
 // Starts hive: carry-on
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -12,7 +13,7 @@ import { latestOf } from "../../src/git/origin.ts";
 import { lockRun, readRun, recordOf, runnerOf, saveRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
 import { dropWorktree, makeThrowaway, makeWorktree, pullDefaultBranch, worktreesOf } from "../../src/git/worktree.ts";
-import { breakPs, commands, copyOfFactory, ghPull, newRun, setEnv, until } from "../fake-claude.ts";
+import { breakPs, closeRecords, commands, copyOfFactory, ghPull, newRun, setEnv, spoilRecords, until } from "../fake-claude.ts";
 import { BRANCH, CONFLICT, FAILED, ON, SLICE, handoff, idle, opened, runFile, waitingClaude, watched, writeRun } from "../fake-watch.ts";
 
 test("a card whose worktree goes as the watch looks at it is no longer listed", async (t) => {
@@ -56,14 +57,17 @@ const NO_LIST: [what: string, spoil: (file: string) => void, leads: string][] = 
   ["is a named pipe", (file) => (rmSync(file), execFileSync("mkfifo", [file])), "can't be read as a path \\(it is no regular file\\)"],
 ];
 
+/** What hive says of a run whose record can't be read, whether the run is there or not: the run's file, the record's, the error, and what you can do. */
+const UNREAD_RECORD = /^hive can't tell whether the run in .*hive-run\.json is as it saved it, so this card can't go on, since its record .*\/\.hive\/saved-runs\/[0-9a-f]{64} can't be read\. EISDIR: .*\. Let hive read the record, and go on with the card if the run is as hive saved it\. If the run is there and right as it is, you can delete the record instead, and go on with the card\. Otherwise, start the card again once its worktree and branch, and then the record, are gone\.$/;
+
 /** Each row is something that goes wrong with one card, and how the card stands then, or null when it is no card any more. */
 const WRONG: [what: string, spoil: (folder: string, t: TestContext) => void, text: RegExp | null][] = [
   ["hive can't tell is running, since ps fails,", (folder, t) => (t.after(lockRun(folder)!), breakPs(t)), /^Couldn't tell whether this card is running, since ps failed: ps: no more processes$/],
   ["has a damaged run", (folder) => writeRun(folder, '{ "factory"'), /^The run in .*hive-run\.json can't be read/],
   ["has a run that hive trips over", (folder) => writeRun(folder, "{}"), /^hive itself went wrong: ./],
   ["has a run that something else changed", (folder) => writeFileSync(runFile(folder), JSON.stringify({ ...readRun(folder)!, card: "Another card" })), /^The run in .*hive-run\.json was changed by something other than hive, .* delete .* and go on with the card\. Otherwise, start it again once its worktree and branch are gone\.$/],
-  ["has a run whose record can't be read", (folder) => unreadRecord(folder), /^hive can't tell whether the run in .*hive-run\.json is as it saved it, .* EISDIR/],
-  ["has a run that is gone and whose record can't be read", (folder) => (unreadRecord(folder), rmSync(runFile(folder))), /^hive can't tell whether the run in .*hive-run\.json is as it saved it, .* EISDIR/],
+  ["has a run whose record can't be read", (folder) => unreadRecord(folder), UNREAD_RECORD],
+  ["has a run that is gone and whose record can't be read", (folder) => (unreadRecord(folder), rmSync(runFile(folder))), UNREAD_RECORD],
   ["has a worktree whose .git was replaced",(folder) => writeFileSync(path.join(folder, ".git"), `gitdir: ${path.join(folder, "theirs")}\n`), /^hive runs no git in the worktree .*\/a-card, since its \.git leads to ".*\/a-card\/theirs", and should lead to .*\/\.git\/worktrees\/a-card\. /],
   ["has a worktree whose .git is a link that leads nowhere", (folder) => (rmSync(path.join(folder, ".git")), symlinkSync("gone", path.join(folder, ".git"))), null],
   ["lost its worktree, but for a folder that something made again", (folder) => (rmSync(folder, { recursive: true }), mkdirSync(`${folder}/node_modules`, { recursive: true })), null],
@@ -88,6 +92,28 @@ for (const [what, spoil, text] of WRONG) {
     if (text === null) assert.equal(wrong, undefined);
     else assert.match(wrong!.text, text);
     assert.ok(wrong?.needsYou ?? true);
+  });
+}
+
+/** Each row is what is wrong with the folder of hive's records, so that no record in it can be read or deleted, or none deleted, how that comes about, and the error of the read. It holds for every card, so these are no rows of WRONG. */
+const BAD_RECORDS: [what: string, spoil: (folder: string, t: TestContext) => void, code: string][] = [
+  ["is a file", (_, t) => spoilRecords(t), "ENOTDIR"],
+  ["can't be opened", (_, t) => (closeRecords(t), chmodSync(path.join(homedir(), ".hive/saved-runs"), 0)), "EACCES"],
+  ["can't be written, and the card's record there can't be read", (folder, t) => (unreadRecord(folder), closeRecords(t)), "EISDIR"],
+];
+for (const [what, spoil, code] of BAD_RECORDS) {
+  test(`when the folder of hive's records ${what}, the watch says to put that right first, and not to delete the record or start the card again`, async (t) => {
+    const { folder, gh, watch } = watched(t, [opened]);
+    gh.set({ [BRANCH]: ghPull() });
+    const [run, records] = [fileOf(folder), path.join(homedir(), ".hive/saved-runs")];
+    const record = path.join(records, createHash("sha256").update(realpathSync.native(path.dirname(run))).digest("hex"));
+    spoil(folder, t);
+    const { text, needsYou } = (await pass(watch)).find(({ card }) => card === "a-card")!;
+    const start = `hive can't tell whether the run in ${run} is as it saved it, so this card can't go on, since its record ${record} can't be read. ${code}: `;
+    const advice = `. Put the folder ${records} right first, such as what is in its place, or who may open it and write in it, since hive needs that for every card. Then go on with the card, if the run is as hive saved it.`;
+    assert.ok(text.startsWith(start) && text.endsWith(advice), text);
+    assert.doesNotMatch(text, /delete|start the card again/);
+    assert.ok(needsYou);
   });
 }
 
