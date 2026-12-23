@@ -27,10 +27,10 @@ import { checkoutOf } from "../git/git.ts";
 import { worktreesOf, wrongWith } from "../git/worktree.ts";
 import { plain } from "../plain.ts";
 import { runToReport } from "../routine/report-card.ts";
-import { routines } from "../routine/routine.ts";
+import { readOwnRoutine, routines } from "../routine/routine.ts";
 import { readRepo } from "../repo/commands.ts";
 import { expanded } from "../factory/expand.ts";
-import { readFactory, readRoutine } from "../factory/factory.ts";
+import { readFactory } from "../factory/factory.ts";
 import { factoryOf, linkedRepos, repoInSpace, reposToWatch, severalOrClosed, spaceLabel, spaceOf, whoseFactory } from "../space/space.ts";
 import type { SpaceOfRepos } from "../space/space.ts";
 import { TRACKERS } from "../trackers/index.ts";
@@ -165,7 +165,7 @@ function showDoing(text: string): void {
 }
 
 function listRoutines(): string {
-  const all = routines().map(readRoutine);
+  const all = routines().map((folder) => readOwnRoutine(folder));
   const width = Math.max(...all.map(({ name }) => name.length));
   return [`The routines, each run with ${HIVE} do <routine>:`, ...all.map(({ name, description }) => `  ${name.padEnd(width)}   ${description}`.trimEnd())].join("\n");
 }
