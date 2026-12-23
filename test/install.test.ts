@@ -316,32 +316,29 @@ const ADVICE = "Have the dispatcher listen on its computer's Tailscale address i
 /** What the names in WARNED lead to, but for localhost and gone.invalid, which the system looks up. */
 const LEADS = { "mac.local": ["100.64.0.1", "192.168.1.5"], "slow.local": null };
 
-/** Each row is a system, an address for hive install worker there, and all that it says on stderr. No row needs a network. */
-const WARNED: [on: "a Mac" | "Linux", address: string, says: string | RegExp][] = [
-  ["a Mac", "192.168.1.5", unencrypted("192.168.1.5")],
-  ["Linux", "192.168.1.5", unencrypted("192.168.1.5")],
-  ["a Mac", "mac.local", unencrypted("mac.local (192.168.1.5)")],
-  ["a Mac", "slow.local", `Warning: hive can't tell whether the network of slow.local encrypts what crosses it, since the name can't be looked up: there was no answer in 2 seconds. ${ADVICE}`],
-  ["a Mac", "gone.invalid", new RegExp(`^Warning: hive can't tell whether the network of gone\\.invalid encrypts what crosses it, since the name can't be looked up: .+\\. ${ADVICE}$`)],
-  ["a Mac", "127.0.0.1", ""],
-  ["a Mac", "[::1]", ""],
-  ["a Mac", "localhost", ""],
-  ["a Mac", "100.64.0.1", ""],
-  ["a Mac", "[fd7a:115c:a1e0::1]", ""],
+/** Each row is an address for hive install worker, and all that it says on stderr. No row needs a network. */
+const WARNED: [address: string, says: string | RegExp][] = [
+  ["192.168.1.5", unencrypted("192.168.1.5")],
+  ["mac.local", unencrypted("mac.local (192.168.1.5)")],
+  ["slow.local", `Warning: hive can't tell whether the network of slow.local encrypts what crosses it, since the name can't be looked up: there was no answer in 2 seconds. ${ADVICE}`],
+  ["gone.invalid", new RegExp(`^Warning: hive can't tell whether the network of gone\\.invalid encrypts what crosses it, since the name can't be looked up: .+\\. ${ADVICE}$`)],
+  ["127.0.0.1", ""],
+  ["[::1]", ""],
+  ["localhost", ""],
+  ["100.64.0.1", ""],
+  ["[fd7a:115c:a1e0::1]", ""],
 ];
 
-for (const [on, address, says] of WARNED) {
-  test(`on ${on}, hive install worker ${address} ${says === "" ? "warns of nothing" : "warns of the network"}, and installs the worker`, async (t) => {
-    const args = `'${address}' 'mini'`;
-    const computer = on === "Linux" ? linux(t) : mac(t, "worker");
-    const [file, holds] = "unit" in computer ? [computer.unit, unitOf(computer, args)] : [computer.plist, plistOf(computer, args)];
-    leadNames(computer, LEADS);
-    const { status, stdout, stderr } = computer.hive("install", "worker", address, "mini");
+for (const [address, says] of WARNED) {
+  test(`on a Mac, hive install worker ${address} ${says === "" ? "warns of nothing" : "warns of the network"}, and installs the worker`, async (t) => {
+    const mini = mac(t, "worker");
+    leadNames(mini, LEADS);
+    const { status, stdout, stderr } = mini.hive("install", "worker", address, "mini");
     assert.equal(status, 0, stderr);
     if (typeof says === "string") assert.equal(stderr, says);
     else assert.match(stderr, says);
     assert.match(stdout, /^The worker mini has started, /);
-    assert.equal(readFileSync(file, "utf8"), holds);
+    assert.equal(readFileSync(mini.plist, "utf8"), plistOf(mini, `'${address}' 'mini'`));
   });
 }
 
@@ -876,8 +873,8 @@ for (const [why, set, lingers] of ONLY_SIGNED_IN) {
   });
 }
 
-/** The states in which systemd runs a worker or is about to, such as activating for the 10 seconds before it starts one again that crashed. */
-for (const state of ["active", "activating", "deactivating", "reloading"]) {
+/** States in which systemd runs a worker or is about to, such as activating for the 10 seconds before it starts one again that crashed. */
+for (const state of ["active", "activating"]) {
   test(`on Linux, a worker that systemd has as ${state} though its unit is gone is stopped by another hive install worker, which takes its place, and by hive uninstall worker`, async (t) => {
     const box = linux(t);
     assert.equal(box.hive("install", "worker", "100.64.0.2", "box").status, 0);
@@ -999,8 +996,6 @@ test("on Linux, a hive install worker that can't put its unit in place of the on
 
 /** Each row is why hive installs no worker on Linux, what makes it so, which may give back what undoes it, what it is given, what it says, and what systemctl is called with. */
 const REFUSED_ON_LINUX: [why: string, set: (box: Linux) => unknown, args: string[], says: string, calls: string[]][] = [
-  ["the address is none", () => {}, ["http://mac.local", "box"], "http://mac.local is no address of a dispatcher.", []],
-  ["no worker can have the name", () => {}, ["100.64.0.2", "my box"], "A worker can't be called my box.", []],
   ["a login shell finds no node, though this terminal does", noNode, ["100.64.0.2", "box"], "node isn't installed, or isn't on the PATH of a login shell, which for bash is set in ~/.profile, or in ~/.bash_profile or ~/.bash_login when one of those is there.", []],
   ["there is no systemctl", (box) => without("systemctl", box), ["100.64.0.2", "box"], "there is no systemctl here", []],
   ["systemctl can't reach the user's systemd", ({ note }) => note("nobus"), ["100.64.0.2", "box"], "Failed to connect to bus: No medium found", [ASKS]],

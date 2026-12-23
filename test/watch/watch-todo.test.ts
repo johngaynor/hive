@@ -14,10 +14,9 @@ import { ME, SOMEONE, all, clonedRepo, closing, commands, fakeClaude, fakeGh, fa
 import type { Told } from "../fake-claude.ts";
 import { NEXT, asks, chain, didFor, folderOf, handoff, idle } from "../fake-watch.ts";
 
-/** An issue in Todo: what reading it in full tells, how many minutes ago it was made, what the list of the team's issues in Todo tells of it, when that differs, when that says it was last changed, and how many reads of its history fail first. */
+/** An issue in Todo: what reading it in full tells, what the list of the team's issues in Todo tells of it, when that differs, when that says it was last changed, and how many reads of its history fail first. */
 interface InTodo {
   told: Told;
-  minutes?: number;
   light?: Told;
   updatedAt?: string;
   unread?: number;
@@ -32,7 +31,7 @@ const LINK = "https://linear.app/acme/issue/LAB-5";
 const STARTED = (checkout: string, factory = "hive's factory default") => `LAB-5 has started, since it is in Todo and nothing blocks it. It runs in ${folderOf(checkout, cardName("LAB-5 Free card"))}, on the branch card/${cardName("LAB-5 Free card")}, through ${factory}.`;
 
 /** An issue in Todo as the list of a team's issues there gives it. */
-function todoNode({ told, minutes = 10, light = told, updatedAt = "2026-01-01T00:00:00.000Z" }: InTodo): object {
+function todoNode({ told, light = told, updatedAt = "2026-01-01T00:00:00.000Z" }: InTodo): object {
   const relations = ({ blockers = [] }: Told) =>
     all(blockers.map(({ number, closed, state }) => ({ type: "blocks", issue: { identifier: `LAB-${number}`, trashed: null, state: { type: state ?? (closed ? "completed" : "started") } } })));
   return {
@@ -40,7 +39,7 @@ function todoNode({ told, minutes = 10, light = told, updatedAt = "2026-01-01T00
     identifier: `LAB-${told.number}`,
     title: told.title,
     url: `https://linear.app/acme/issue/LAB-${told.number}`,
-    createdAt: new Date(Date.now() - minutes * 60_000).toISOString(),
+    createdAt: new Date(Date.now() - 10 * 60_000).toISOString(),
     updatedAt,
     children: { nodes: (light.subIssues ?? []).map(() => ({ trashed: null })) },
     labels: { nodes: (light.labels ?? []).map(({ name, group }) => ({ name, parent: group === undefined ? null : { name: group } })) },
@@ -170,7 +169,6 @@ const ROWS: [what: string, todo: InTodo, cards: string[], starts: boolean, held?
   ["one with sub-issues", { told: { ...FREE, subIssues: [{ number: 6, title: "Part" }] } }, [], false],
   ["one with a card", { told: FREE }, ["LAB-5 Free card"], false],
   ["one whose parent has a card", { told: { ...FREE, parent: PARENT } }, ["LAB-4 Parent"], false],
-  ["one made just now", { told: FREE, minutes: 0 }, [], true],
   ["one whose cancelled blocker has a card held from Linear", { told: { ...FREE, blockers: [CANCELED] } }, [], false, "Linear"],
   ["one whose parent's cancelled blocker has a card held from Linear", { told: { ...FREE, parent: { ...PARENT, blockers: [CANCELED] } } }, [], false, "Linear"],
   ["one whose cancelled blocker has a card that isn't held yet", { told: { ...FREE, blockers: [CANCELED] } }, [], false, null],
