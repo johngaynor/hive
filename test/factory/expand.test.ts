@@ -195,6 +195,41 @@ test("a factory that imports nothing is told of its automations beside what else
   });
 });
 
+/** Each row is a routine's step with steps inside it, as its worker, its other keys and its start, and what is told of it beside an automation that is on. */
+const INSIDE_ROUTINE: [what: string, worker: string, keys: string, start: string, ...problems: string[]][] = [
+  ["nothing else wrong", "other", "", "read"],
+  ["an agent that isn't there", "two", "", "read", "factory.yaml look: there is no agent two in workers/"],
+  // It isn't told to put a key on a step inside, or to give a step another worker, since a routine can have no step there.
+  ...["gates: { ok: { prompt: OK?, outputs: A yes. } }", "x-model: opus", "x-tests: first", "x-push: false"].map((key): [string, string, string, string] => [key, "other", `, ${key}`, "read"]),
+  ["the blueprint's worker", "finder", "", "read"],
+  ["an x-label on its start", "other", "", "[{ stage: read, when: Always., x-label: Bug }]"],
+  ["two edges on its start", "other", "", "[{ stage: read, when: Now. }, { stage: read, when: Later. }]"],
+  // Such a key is wrong on any step, so it is told here too.
+  ["a key that hive doesn't know", "other", ", x-mya: edit", "read", "factory.yaml look: it has x-mya, which hive doesn't know. On a step with steps inside it, hive reads no key of its own"],
+  [
+    "a key that hive doesn't know on its start",
+    "other",
+    "",
+    "[{ stage: read, when: Always., x-lable: Bug }]",
+    "factory.yaml look start: its edge to read has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads no key of its own",
+  ],
+];
+for (const [what, worker, keys, start, ...problems] of INSIDE_ROUTINE) {
+  test(`a routine that imports nothing, with an automation that is on and steps inside its step, which has ${what}, gets no advice on those steps`, (t) => {
+    const folder = path.join(tempFolder(t), "own");
+    cpSync(DEAD_CODE, folder, { recursive: true });
+    writeWorker(folder, "other", "description: Helps.", "You help.");
+    const look = `{ worker: ${worker}, to: end${keys}, start: { to: ${start} }, stages: { read: { worker: finder, prompt: Read., to: end } } }`;
+    writeFileSync(path.join(folder, "factory.yaml"), `schemaVersion: "0.2.0"\nname: Own\nrepositories: []\nworkerDefaults: { model: opus }\nblueprint: { worker: finder, start: { to: look }, stages: { look: ${look} } }\n`);
+    automation("nightly", SCHEDULE)(folder);
+    assert.throws(() => readOwnRoutine(folder), (error) => {
+      assert.ok(error instanceof FactoryError, String(error));
+      assert.deepEqual(error.problems, [...problems, isOn("nightly")]);
+      return true;
+    });
+  });
+}
+
 /** Each row is what became of the record of what a factory expanded to. */
 const DAMAGED: [what: string, damage: (record: string) => void][] = [
   ["is cut short", (record) => writeFileSync(record, readFileSync(record, "utf8").slice(0, 20))],
@@ -236,7 +271,7 @@ const LET_THROUGH: [what: string, records: string, change: (factory: string) => 
   ["has a wrong declaration in a worker that isn't selected", "4", (factory) => writeWorker(factory, "other", "description: Theirs.", "<slot/>"), "workers/other/worker.md: its tag <slot/> has no name"],
   ["has secrets in workerDefaults", "5", harnessEnd('model: "" }\n  secrets: [NPM_TOKEN]'), "factory.yaml workerDefaults: it has secrets, which hive can't give an agent yet"],
   ["has an x- key at its top that hive doesn't know", "12", withKeys("x-other: 1"), "factory.yaml: it has x-other, which hive doesn't know. At the top, hive reads only x-pulls and x-uses, and only in a routine"],
-  ["has x-may in workerDefaults", "13", harnessEnd('model: "" }\n  x-may: read'), "factory.yaml workerDefaults: it has x-may, which does nothing there. hive reads it only on a step, and not in a routine"],
+  ["has x-may in workerDefaults", "14",harnessEnd('model: "" }\n  x-may: read'), "factory.yaml workerDefaults: it has x-may, which does nothing there. hive reads it only on a step, and not in a routine"],
 ];
 
 for (const [what, records, change, problem] of LET_THROUGH) {
@@ -720,6 +755,13 @@ const inPlace = (prompt: string) => [`factory.yaml plan: its prompt ${prompt} is
 const planIs = (prompt: string) => swapped("prompt: { file: stages/plan.md }", `prompt: { file: ${prompt} }`);
 const NOT_THERE = "it has x-may, which does nothing there. hive reads it only on a step, and not in a routine";
 
+/** Gives the factory a blueprint whose step wrap has plan inside it, with its prompt in stages/plan.md, and `more` beside plan. */
+const wrapped = (more = "") => (folder: string) =>
+  writeFileSync(path.join(folder, "factory.yaml"), `${extending().replace(/^blueprint.*\n/m, "")}blueprint: { worker: foreman, start: { to: wrap }, stages: { wrap: { worker: reviewer, start: { to: plan }, stages: { plan: { worker: foreman, prompt: { file: stages/plan.md }, to: end }${more} }, to: end } } }\n`);
+const NOT_INSIDE = "factory.yaml wrap: it has steps inside it, which hive can't read yet in a factory that imports or extends anything, or that is imported";
+/** The problems of a factory whose import of `sha` is of one with wrapped's blueprint, which imports and extends nothing. */
+const insideTheirs = (sha: string) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: ${NOT_INSIDE}`];
+
 const WRONG: [what: string, wrong: Wrong][] = [
   // What hive checks of the import, in the order of the card's table.
   ["selects a blueprint with no path", { local: (folder, sha) => void withImports(folder, { "base.yaml": importing(sha).replace(/^path.*\n/m, "") }), problems: () => [`${BASE}: it selects a blueprint and has no path, and hive takes a blueprint by the name of its folder`] }],
@@ -1024,6 +1066,26 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ["has a prompt of its own that is an import file", { local: ownBlueprint(planIs(BASE)), problems: () => inPlace(BASE) }],
   ["has a prompt of its own that is a folder", { local: ownBlueprint(asFolder("stages/plan.md")), problems: () => [`factory.yaml plan: its prompt stages/plan.md ${IS_FOLDER}`] }],
   ["has a prompt of its own that isn't there", { local: ownBlueprint((folder) => rmSync(path.join(folder, "stages/plan.md"))), problems: () => ["factory.yaml plan: its prompt stages/plan.md doesn't exist"] }],
+  // Steps inside a step, which only a factory that imports nothing, and that nothing imports, can have yet.
+  ["imports workers and has steps inside a step", { local: ownBlueprint(wrapped()), problems: () => [NOT_INSIDE] }],
+  ["imports a factory with steps inside a step", { shared: wrapped(), problems: (sha) => insideTheirs(sha) }],
+  ["imports only the workers of a factory with steps inside a step", { shared: wrapped(), local: ownBlueprint(() => {}), problems: (sha) => insideTheirs(sha) }],
+  [
+    "imports a factory with steps inside a step whose prompt is a link",
+    {
+      // To a folder, which would be a problem of its own if hive followed the link.
+      shared: (factory) => { wrapped()(factory); asFolder("stages/plan.md")(factory); linked(factory, "stages/plan.md"); },
+      problems: (sha) => insideTheirs(sha),
+    },
+  ],
+  ["imports a factory that imports workers and has steps inside a step", { shared: (factory) => { wrapped()(factory); withImports(factory, { "more.yaml": importing("0".repeat(40)) }); }, problems: (sha) => inner(sha, NOT_INSIDE) }],
+  [
+    "imports a factory with steps inside a step, one of which extends, whose prompt is a link",
+    {
+      shared: (factory) => { wrapped(", more: { extends: base/default, to: end }")(factory); linked(factory, "stages/plan.md"); },
+      problems: (sha) => inner(sha, NOT_INSIDE),
+    },
+  ],
   // Two of them at once, each listed.
   ["has hooks and selects a worker that isn't there", { local: (folder, sha) => { write("factory.yaml", `${extending()}hooks: []\n`)(folder); imports("default", "foreman, reviewer, auditor")(folder, sha); }, problems: () => ["factory.yaml: it has hooks, which hive can't run yet", `${BASE}: it selects the worker auditor, and ${IN} has no workers/auditor/worker.md`] }],
 ];
