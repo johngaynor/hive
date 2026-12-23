@@ -1,6 +1,6 @@
 // A tile of the layout hive-v3 that has nothing in it yet: only its title, at the
-// top left. The layout has it five times, each with a title of its own: Needs
-// you, Test runs, Test balance, This Mac and Services. Its frame is the design's: a
+// top left. The layout has it four times, each with a title of its own: Test
+// runs, Test balance, This Mac and Services. Its frame is the design's: a
 // thin border with corners of 8, where Chat and Issues beside it have Vibe's, of 11.
 import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";

@@ -42,7 +42,8 @@
 // for the window's own buttons. It reads and applies all that it does in the
 // sidebar, and draws only the row's background. It also reads the limits of the
 // Claude accounts every 2 minutes, as the Usage section does elsewhere, for the
-// settings and the bar. The part `tile` is a tile there
+// settings and the bar. The part `needs` is the tile Needs you there, which needs.js
+// draws. The part `tile` is a tile there
 // that has only its title for now, which tile.js draws.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -57,6 +58,7 @@ import { FactoriesView } from "./factories.js";
 import { IssuesSection } from "./issues-section.js";
 import { LimitsSection } from "./limits.js";
 import { MachinesView } from "./machines.js";
+import { NeedsSection } from "./needs.js";
 import { PixelHive, togglePixel } from "./pixel.js";
 import { RentedView } from "./rented.js";
 import { RoutinesView } from "./routineview.js";
@@ -104,6 +106,7 @@ const SECTIONS = {
   views: () => new ViewsHead(),
   settings: (cx) => new Settings(cx),
   bar: (cx) => new BarSection(cx),
+  needs: (cx) => new NeedsSection(cx),
   tile: () => new Tile(props().title),
 };
 

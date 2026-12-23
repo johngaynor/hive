@@ -12,6 +12,7 @@ import { samples as dashboardSamples } from "./dashboard.js";
 import { samples as factoriesSamples } from "./factories.js";
 import { samples as limitsSamples } from "./limits.js";
 import { samples as machinesSamples } from "./machines.js";
+import { samples as needsSamples } from "./needs.js";
 import { samples as pixelSamples } from "./pixel.js";
 import { samples as rentedSamples } from "./rented.js";
 import { acrossSamples as routinesAcrossSamples, samples as routinesSamples } from "./routineview.js";
@@ -49,6 +50,7 @@ export const GROUPS = {
   machines: machinesSamples,
   rented: rentedSamples,
   factories: factoriesSamples,
+  needs: needsSamples,
   tile: tileSamples,
   views: viewsSamples,
   bar: barSamples,
