@@ -6,7 +6,8 @@
 // have to import limits.js back. It also runs limits.ts, for the Usage section,
 // for the bar's Usage widget in a layout with no such section, and for the block at the
 // left of the head row in hive-v3, which has no Usage section.
-import { appHome, exec, setShared, shared, window } from "herdr";
+import { appHome, exec, setShared, shared } from "herdr";
+import { Reads } from "./reads.js";
 
 /** How often the limits are read, as the Usage section does. */
 export const LIMITS_MS = 2 * 60_000;
@@ -34,36 +35,18 @@ export function tellUsage(accounts) {
   if (JSON.stringify(accounts) !== JSON.stringify(usage())) setShared(USAGE, accounts); // It has every part of Herdr drawn again.
 }
 
-/** The reads of the limits by a part of the panel that isn't the Usage section, while no such section reads them. */
-export class UsageReads {
-  /** Whether a read of limits.ts is running, whether there has been one, and whether this part was the one to read the limits when it last looked. */
-  busy = false;
-  readOnce = false;
-  reading = false;
-
-  /** Reads the limits while `reads` says that this part is the one to: on the timer, or else at once when that has just become its job, as when a layout with no Usage section comes on, or the bar or its Usage is switched on. */
-  look(cx, reads, timed) {
-    const now = reads && (timed || !this.reading);
-    this.reading = reads;
-    if (now) this.read(cx);
-  }
-
-  /** Has limits.ts read the limits, and shares the accounts that it read, as the Usage section does. Not while the window can't be seen, but for the first read. */
-  read(cx) {
-    if (this.busy || (this.readOnce && window()?.visible === false)) return;
-    this.busy = true;
-    this.readOnce = true;
-    cx.spawn(async (cx) => {
-      let accounts;
-      try {
-        ({ accounts } = await readLimits());
-      } catch (error) {
-        accounts = [{ name: null, limits: null, problem: error.message }]; // Old figures would pass for the ones now.
-      }
-      this.busy = false;
-      tellUsage(accounts);
-      cx.notify();
-    });
+/** The reads of the limits by a part of the panel that isn't the Usage section, while no such section reads them, as when a layout with none comes on, or the bar or its Usage is switched on. */
+export class UsageReads extends Reads {
+  /** Has limits.ts read the limits, and shares the accounts that it read, as the Usage section does. */
+  async take(cx) {
+    let accounts;
+    try {
+      ({ accounts } = await readLimits());
+    } catch (error) {
+      accounts = [{ name: null, limits: null, problem: error.message }]; // Old figures would pass for the ones now.
+    }
+    tellUsage(accounts);
+    cx.notify();
   }
 }
 
