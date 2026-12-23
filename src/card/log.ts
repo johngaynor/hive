@@ -258,7 +258,7 @@ export function readDid(checkout: string): Did[] {
 
 /** The same, but it throws when the file is there and can't be read, which readDid takes for one with no lines. */
 export function readDidOrThrow(checkout: string): Did[] {
-  return linesIn<Did>(read(sharedFile(checkout, DID)) ?? "").filter(isDid);
+  return didInOrThrow(sharedFile(checkout, DID));
 }
 
 /** Notes what the dispatcher of this computer has just done, in `file`, which is its did.jsonl. Only that dispatcher may call it, and goes on without the line when it fails, as with noteDid. */
@@ -266,9 +266,9 @@ export function noteDispatched(file: string, did: Omit<Did, "time">): void {
   noteIn(() => file, did);
 }
 
-/** What the dispatchers of this computer did, as readDid gives what the watches did. */
+/** What the dispatchers of this computer did, as readDidOrThrow gives what the watches did. */
 export function readDispatched(): Did[] {
-  return didIn(dispatcherFile("did.jsonl"));
+  return didInOrThrow(dispatcherFile("did.jsonl"));
 }
 
 /** Adds a line to the file that `fileOf` finds, and drops the oldest ones. When that fails, it does nothing. */
@@ -282,6 +282,10 @@ function noteIn(fileOf: () => string, did: Omit<Did, "time">): void {
 
 function didIn(file: string): Did[] {
   return readLines<Did>(file).filter(isDid);
+}
+
+function didInOrThrow(file: string): Did[] {
+  return linesIn<Did>(read(file) ?? "").filter(isDid);
 }
 
 function isDid(line: Partial<Did> | null): boolean {
