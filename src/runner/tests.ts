@@ -675,7 +675,7 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
   };
 
   try {
-    if (signal.aborted) return tested(1); // Another part stopped this one before it was handed in.
+    if (signal.aborted) return tested(1); // Another part, or whoever stopped hive test, stopped this one before it was handed in.
     let answer: IncomingMessage;
     try {
       const request = askDispatcher(dispatcher, "POST", "/runs", { queue, checkout: folder, ...(areas.length > 0 ? { areas: areas.join(" ") } : {}), ...(shard === undefined ? {} : { shard }), ...(without.length > 0 ? { without: without.join(" ") } : {}), ...(first ? { first: "yes" } : {}), ...(pinned === undefined ? {} : { pinned }) }, signal);

@@ -102,7 +102,7 @@ async function handsIn(t: TestContext, pins: string[], isSplit: boolean, areas: 
     to.req.resume();
     if (method === "POST" && pathname === "/runs") handedIn.push({ part: searchParams.get("shard") ?? searchParams.get("areas") ?? "rest", to });
     else if (pathname === "/state") to.writeHead(200).end(JSON.stringify({ workers: [OWN, "mini"].map((name) => ({ name, state: "idle", why: null, since: 5, checkout: null })), waiting: [] }));
-    else to.writeHead(204).end(); // A run that is cancelled.
+    else to.writeHead(204).end(); // Any other request, such as one that cancels a run.
   });
   const { checkout, commitToOrigin } = clonedRepo(t);
   commitToOrigin("justfile");
