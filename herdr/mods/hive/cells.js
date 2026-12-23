@@ -27,6 +27,19 @@ export function memoryLevel({ memory, pressure }) {
 /** Without the account that you@mini.local starts with. */
 export const short = (name) => name.split("@").at(-1);
 
+/**
+ * A machine's name in the widget at Thin and in the tile Fleet: without its account, and without the first word of
+ * this computer's own name, as john- of john-ms-m5m, when it starts with that.
+ *
+ * @param {string} name
+ * @param {string | null} own
+ */
+export function shortName(name, own) {
+  const plain = short(name);
+  const prefix = own?.includes("-") ? `${own.split("-")[0]}-` : null;
+  return prefix !== null && plain.startsWith(prefix) && plain.length > prefix.length ? plain.slice(prefix.length) : plain;
+}
+
 /** How long ago, such as 30s, 4m, 2h or 3d, and nothing when no one knows since when. */
 export function age(since, now = Date.now()) {
   if (since === null || since === undefined) return "";
