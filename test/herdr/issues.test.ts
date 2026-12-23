@@ -334,6 +334,8 @@ const BLOCKERS: [what: string, card: string | null, type: string, stands: keyof 
   ["a card that is On PR, though Linear has it unstarted", "On PR", "unstarted", "worked"],
   ["no card and a started status", null, "started", "worked"],
   ["no card and an unstarted status", null, "unstarted", "waits"],
+  ["no card and a backlog status", null, "backlog", "waits"],
+  ["no card and a triage status", null, "triage", "waits"],
 ];
 for (const [what, status, type, stands] of BLOCKERS) {
   test(`a line in Dependencies from a blocker with ${what} has the colour, thickness and dashes of "${stands}"`, async () => {
@@ -342,8 +344,9 @@ for (const [what, status, type, stands] of BLOCKERS) {
     newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api", cards } } });
     const { pick, answer, draw } = await panel();
     pick("Dependencies");
-    await answer(LISTS(LABELLED(ISSUE("LAB-2", "LAB-1"), "Space/api"), LABELLED({ ...ISSUE("LAB-1"), state: { name: "Its status", type, position: 1 } }, "Space/api")));
-    assert.deepEqual(lookOf(draw().ids.get("link-LAB-1-LAB-2")), looks(stands));
+    // Relations go by Linear's own ids, and the repo's cards by the identifiers.
+    await answer(LISTS(LABELLED({ ...ISSUE("LAB-2", "id-1"), id: "id-2" }, "Space/api"), LABELLED({ ...ISSUE("LAB-1"), id: "id-1", state: { name: "Its status", type, position: 1 } }, "Space/api")));
+    assert.deepEqual(lookOf(draw().ids.get("link-id-1-id-2")), looks(stands));
   });
 }
 

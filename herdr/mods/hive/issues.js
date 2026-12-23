@@ -302,7 +302,7 @@ function standOf({ state }, card) {
   return card !== null || state.type === "started" ? "inProgress" : "notStarted";
 }
 
-/** The line from a blocker to what it blocks, in Dependencies, as graphOf works it out: the curve through its points, and the open chevron at its end, which is never dashed. `look` is one of LINES. A `lit` line is thicker, and its chevron isn't. A `faded` one is faint with its chevron. They are in one element as big as the `graph`, under the cards, so that the relation has one id. */
+/** The line from a blocker to what it blocks, in Dependencies, as graphOf works it out: the curve through its points, and the open chevron at its end, which is never dashed. Its `color`, how `thick` it is and its `dashes` are those of one of LINES. A `lit` line is thicker, and its chevron isn't. A `faded` one is faint with its chevron. They are in one element as big as the `graph`, under the cards, so that the relation has one id. */
 function connector(t, { from, to, points, chevron }, { width, height }, { color, thick, dashes }, lit, faded) {
   const place = ([x, y]) => [`${(100 * x) / width}%`, `${(100 * y) / height}%`];
   const painted = ([first, ...rest], thick, dashes) => {
