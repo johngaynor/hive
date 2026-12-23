@@ -12,6 +12,9 @@
 // issues-section.js says. Each has a search box of its own, and this one's finds
 // cards. The two share the form of their heads, `head` and `pill` here.
 //
+// V3 has no Agents section. There issues-section.js has the list of the cards as
+// a third pill, drawn by `cardsBody` here, with rows that a click opens nothing of.
+//
 // A card that is running has Stop, which runs `hive stop` in its folder. What
 // that says when it fails is under the card's line.
 //
@@ -36,8 +39,8 @@ import { small, tag } from "./switch.js";
 import { age, goTo, tabFor } from "./tabs.js";
 import { NO_REPO } from "./watching.js";
 
-/** How often a card's time is drawn again, which counts in minutes. */
-const AGE_MS = 30_000;
+/** How often a card's time is drawn again, which counts in minutes, here, in issues-section.js and in the tile Needs you. */
+export const AGE_MS = 30_000;
 /** How long `hive stop` gets. It gives up by itself after about 20 seconds, and says why, so this is well over that. */
 const STOP_MS = 60_000;
 /** Below this width there is no room for the steps. The line under a card's title names the one it is on. */
@@ -66,7 +69,7 @@ export function stepBars(t, steps, at, color) {
 /** What `herdr-app check` draws, so that a mistake in a row fails it. */
 const STEPS = ["plan", "build", "review", "pr"];
 const stops = (key) => ({ key, command: ["node", "cli.ts", "stop"] });
-const CARDS = [
+export const CARDS = [
   { id: "LAB-131", title: "Sort the orders by date", name: "sort-the-orders", status: "Stuck", text: "build failed: There is no orders table.", at: 1, cost: 0.4, resume: { key: "r1", command: ["node", "cli.ts", "resume"] } },
   { id: "LAB-123", title: "Export orders as CSV", name: "export-orders", status: "Asking", text: "plan asks: Should the file have a header line?", at: 0, cost: null, model: "fable" },
   { id: null, title: "Add a --json flag", name: "add-a-json-flag", status: "Working", text: "build, running the tests: 143 of about 185, 1 failed · 2 subagents", at: 1, cost: 12.345, model: "sonnet", subagents: 2, stop: stops("s1") },
@@ -83,7 +86,7 @@ const CARDS = [
   { id: null, title: "Compare the couriers", name: "compare-the-couriers", status: "Working", text: "plan, 5 subagents: Read the rates, Read the limits, Read the zones, Read the returns, Read the reviews", at: 0, cost: 1.8, subagents: 5, stop: stops("s5") },
 ].map((card) => ({ steps: STEPS, folder: `/code/api-worktrees/${card.name}`, since: 0, pid: null, model: "", link: null, resume: null, stop: null, app: null, subagents: 0, ...card }));
 /** One of them is being stopped, and one couldn't be. */
-const PRESSES = new Map([["s2", { pid: null }], ["s3", { pid: null, ended: 1, why: "The hive that ran this card was stopped, but its agent is still at work. Wait until it ends, or stop it with:\n  kill 41" }]]);
+export const PRESSES = new Map([["s2", { pid: null }], ["s3", { pid: null, ended: 1, why: "The hive that ran this card was stopped, but its agent is still at work. Wait until it ends, or stop it with:\n  kill 41" }]]);
 /** The repos of a space with two, as cards.ts gives them. */
 const REPOS = [{ name: "api", folder: "/code/api" }, { name: "web", folder: "/code/web" }];
 /** A repo of a space that git can't open, as cards.ts gives it. */
@@ -103,30 +106,10 @@ export class AgentsSection {
   }
 
   draw(t, _narrow, width) {
-    return section(t, this.search, seen(), this.search.value(), width >= NO_STEPS, (cx) => {
+    return section(t, this.search, seen(), this.search.value(), width, (cx) => {
       this.search.set_value("");
       cx.notify();
-    }, { presses: this.presses, stop: (card, cx) => this.stop(card, cx) });
-  }
-
-  /** Runs hive stop for the card, unless that was pressed already, since a click can come before the button is drawn as dimmed. */
-  stop(card, cx) {
-    if (!stopOf(card, this.presses).can) return;
-    const { key, command: [file, ...args] } = card.stop;
-    const press = { pid: card.pid };
-    this.presses.set(key, press);
-    cx.notify();
-    cx.spawn(async (cx) => {
-      let why = null;
-      try {
-        const { code, stderr } = await exec(file, args, { cwd: card.folder, timeout: STOP_MS });
-        if (code !== 0) why = stderr.trim() || `Couldn't stop it: hive stop ended with ${code}`;
-      } catch (error) {
-        why = `Couldn't stop it: ${error.message}`;
-      }
-      Object.assign(press, { ended: Date.now(), why }); // Another hive may run the card by now, with a press of its own in the map.
-      cx.notify();
-    });
+    }, { presses: this.presses, stop: (card, cx) => stopCard(card, this.presses, cx), opens: true });
   }
 
   /** All the cards are drawn only once: the check stops a drawing that takes too long. */
@@ -142,23 +125,55 @@ export class AgentsSection {
       [{ repo: null, repos: REPOS, cards: [], noRepo: NO_REPO }, ""],
       [{ repo: null, repos: REPOS, cards: [], noRepo: NO_REPO, unread: UNREAD }, ""],
       [{ repo: null, cards: [], noRepo: NO_REPO }, ""],
-    ].map(([at, search], i) => div().id(`agents-sample-${i}`).h(240).flex_none().child(section(t, this.search, at, search, true, none, { presses: PRESSES, stop: none })));
+    ].map(([at, search], i) => div().id(`agents-sample-${i}`).h(240).flex_none().child(section(t, this.search, at, search, 600, none, { presses: PRESSES, stop: none, opens: true })));
   }
 }
 
-function section(t, box, at, search, steps, clear, view) {
+/** Runs hive stop for the card, unless `presses`, those of Stop that the section keeps, says that it was pressed already, since a click can come before the button is drawn as dimmed. */
+export function stopCard(card, presses, cx) {
+  if (!stopOf(card, presses).can) return;
+  const { key, command: [file, ...args] } = card.stop;
+  const press = { pid: card.pid };
+  presses.set(key, press);
+  cx.notify();
+  cx.spawn(async (cx) => {
+    let why = null;
+    try {
+      const { code, stderr } = await exec(file, args, { cwd: card.folder, timeout: STOP_MS });
+      if (code !== 0) why = stderr.trim() || `Couldn't stop it: hive stop ended with ${code}`;
+    } catch (error) {
+      why = `Couldn't stop it: ${error.message}`;
+    }
+    Object.assign(press, { ended: Date.now(), why }); // Another hive may run the card by now, with a press of its own in the map.
+    cx.notify();
+  });
+}
+
+function section(t, box, at, search, width, clear, view) {
   const answered = new Map(Object.entries(sent()));
   const cards = (at.cards ?? []).map((card) => shownAs(card, answered));
+  return v_flex().size_full().bg(t.background)
+    .child(head(t, "agents", [pill(t, "Agents", true, cards.length)], box, search, clear))
+    .children(cardsBody(t, at, cards, search, width, view));
+}
+
+/**
+ * What is under the head: the notes, if any, and the rows of those of `cards` that
+ * `search` finds, which scroll, for a section `width` wide. `cards` are those of
+ * `at`, which is as `seen` gives it, as `shownAs` has them. `view` is what `row` takes.
+ */
+export function cardsBody(t, at, cards, search, width, view) {
   const shown = found(cards, search);
   const note = noteOf(at) ?? (shown.length === 0 && cards.length > 0 ? "No card matches the search." : null);
   // Of all the cards, and not only those the search finds, so that the column holds still as you type.
   const idWidth = numberWidth(cards.map(({ id }) => id));
-  return v_flex().size_full().bg(t.background)
-    .child(head(t, "agents", [pill(t, "Agents", true, cards.length)], box, search, clear))
-    .when(note !== null, (el) => el.child(div().flex_none().px(16).py(8).text_size(12).text_color(at.problem ? t.ansi1 : t.muted).child(note)))
-    .children(unreadRepos(at).map((line) => div().flex_none().px(16).py(8).text_size(12).text_color(t.ansi1).child(line)))
-    .child(v_flex().id("agents").flex_1().min_h(0).p(6).gap(2).overflow_y_scrollbar()
-      .children(shown.map((card) => row(t, card, idWidth, steps, view))));
+  const line = (color, text) => div().flex_none().px(16).py(8).text_size(12).text_color(color).child(text);
+  return [
+    ...(note === null ? [] : [line(at.problem ? t.ansi1 : t.muted, note)]),
+    ...unreadRepos(at).map((text) => line(t.ansi1, text)),
+    v_flex().id("agents").flex_1().min_h(0).p(6).gap(2).overflow_y_scrollbar()
+      .children(shown.map((card) => row(t, card, idWidth, width >= NO_STEPS, view))),
+  ];
 }
 
 /** What is in place of the cards, or above them when they are from an earlier look. With a repo whose cards couldn't be read, it can't say that there are none. */
@@ -209,22 +224,22 @@ export function head(t, id, pills, box, search, clear) {
         .tooltip("Clear the search").on_click((_event, cx) => clear(cx)).child("×"))));
 }
 
-/** `idWidth` is how wide the column of the cards' numbers is, as numberWidth gives it, so that each number shows whole and the titles line up, which give up room to it. It is 0, with no column, when no card has a number. `withSteps` whether there is room for the steps. `presses` has those of Stop, and `stop` is what a click on it does. */
-function row(t, card, idWidth, withSteps, { presses, stop }) {
+/** `idWidth` is how wide the column of the cards' numbers is, as numberWidth gives it, so that each number shows whole and the titles line up, which give up room to it. It is 0, with no column, when no card has a number. `withSteps` whether there is room for the steps. `presses` has those of Stop, and `stop` is what a click on it does. `opens` is whether a click on the row opens the card. A row that doesn't has its title in the muted colour, and nothing that says it takes a click. */
+function row(t, card, idWidth, withSteps, { presses, stop, opens }) {
   const { id, title, folder, status, since, steps, at, cost, app, repo } = card;
   const text = lineOf(card);
-  const tab = tabFor(card);
+  const lit = opens && tabFor(card)?.shows === true;
   const color = t[COLORS[status]];
   const { can, why } = stopOf(card, presses);
   const bees = status === "Working" ? Math.min(card.subagents ?? 0, MOST_SMALL) : 0; // Just after an update of the panel, a card can still have no number.
-  return h_flex().id(`card-${folder}`).flex_none().w_full().min_h(36).px(10).py(4).gap(10).items_center().rounded(8).cursor_pointer().text_size(12)
-    .when(tab?.shows === true, (el) => el.bg(t.selected)).when(tab?.shows !== true, (el) => el.hover((s) => s.bg(t.hover)))
-    .on_click(() => openCard(card))
+  return h_flex().id(`card-${folder}`).flex_none().w_full().min_h(36).px(10).py(4).gap(10).items_center().rounded(8).text_size(12)
+    .when(opens, (el) => el.cursor_pointer().on_click(() => openCard(card)))
+    .when(lit, (el) => el.bg(t.selected)).when(opens && !lit, (el) => el.hover((s) => s.bg(t.hover)))
     .when(idWidth > 0, (el) => el.child(div().id(`id-${folder}`).flex_none().w(idWidth).font_family(MONO).text_color(t.dim).child(id ?? "")))
     .child(v_flex().flex_1().min_w(0)
       .child(h_flex().w_full().gap(6).items_center()
         .when(Boolean(repo), (el) => el.child(tag(t, `repo-${folder}`, repo)))
-        .child(div().id(`title-${folder}`).flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).tooltip(title).child(title)))
+        .child(div().id(`title-${folder}`).flex_1().min_w(0).truncate().text_size(13).text_color(opens ? t.foreground : t.muted).tooltip(title).child(title)))
       .child(h_flex().w_full().gap(6).items_start()
         .when(bees > 0, (el) => el.child(h_flex().flex_none().gap(2).children(Array.from({ length: bees }, () => beeIn("bee-beat.gif", BEE).relative().flex_none()))))
         .child(div().id(`text-${folder}`).flex_1().min_w(0).max_h(30).overflow_hidden().text_size(11).line_height(1.35).text_color(t.muted).tooltip(text).child(text)))
