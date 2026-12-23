@@ -1,35 +1,48 @@
 // Starts hive: none
-// The chart of the Scaling trends tile of hive-v3: its bars, scales, day marks and
-// what pointing at a bar says.
+// The chart of the Scaling trends tile of hive-v3, for each of its ranges: its bars,
+// scales, marks of the time and what pointing at a bar says.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { scalingChart } from "../../herdr/mods/hive/scaling-chart.js";
 import { setEnv } from "../fake-claude.ts";
 
-/** A line of a day of December by the local time. */
+const [DAY, WEEK, MONTH] = ["24 hours", "7 days", "30 days"] as const;
+type Range = typeof DAY | typeof WEEK | typeof MONTH;
+/** How many bars each range has. */
+const COUNTS = { [DAY]: 144, [WEEK]: 168, [MONTH]: 180 };
+
+/** A line of a day of December by the local time. One of day 0 or before is of November. */
 const line = (day: number, hour: number, minute: number, own: number, rented: number, running = 0, waiting = 0, second = 0) => ({ time: new Date(2026, 11, day, hour, minute, second).toISOString(), own, rented, running, waiting });
 type Line = ReturnType<typeof line>;
-/** 3 minutes into the last bar, which is from 14:00 of Tue 22, so that the first is from 15:00 of Tue 15. */
+/** 3 minutes into Tue 22 14:00. The last bar is from 14:00 at 24 hours and 7 days, and from 12:00 at 30 days. So the first is from Mon 21 14:10, Tue 15 15:00 and Sun 22 November 16:00. */
 const NOW = new Date(2026, 11, 22, 14, 3).getTime();
 const near = (figure: number) => Number(figure.toFixed(6));
 
-/** Each row is the lines, and the bars that there are, by how many each is before the last, as the machines with a run, the idle ones and the runs that wait. */
-const BARS: [what: string, lines: Line[], bars: Record<number, [running: number, idle: number, waiting: number]>][] = [
-  ["the machines of your own and the rented ones together", [line(22, 14, 1, 3, 2, 1, 4)], { 0: [1, 4, 4] }],
-  ["the means of the lines of an hour, wherever they are in the list", [line(22, 14, 2, 4, 4, 6, 3), line(22, 13, 9, 1, 0), line(22, 14, 0, 4, 0, 3, 0)], { 0: [4.5, 1.5, 1.5], 1: [0, 1, 0] }],
-  ["no more machines with a run than are up", [line(22, 14, 1, 2, 1, 5, 1)], { 0: [3, 0, 1] }],
-  ["the mean of the runs held to the mean of the machines, and not line by line", [line(22, 14, 0, 0, 0, 2), line(22, 14, 1, 4, 0, 0)], { 0: [1, 1, 0] }],
-  ["nothing up or down with no machine and no run, which isn't a bar that is missing", [line(22, 14, 1, 0, 0)], { 0: [0, 0, 0] }],
-  ["no bar for an hour with no line", [line(22, 10, 5, 1, 0), line(22, 14, 1, 2, 0)], { 0: [0, 2, 0], 4: [0, 1, 0] }],
-  ["an hour from its first moment up to the next one's", [line(22, 13, 0, 1, 0), line(22, 13, 59, 3, 0, 0, 0, 59), line(22, 14, 0, 4, 0)], { 0: [0, 4, 0], 1: [0, 2, 0] }],
-  ["nothing from before the first bar, nor from after now", [line(15, 14, 59, 9, 0, 0, 0, 59), line(15, 15, 0, 1, 0), line(22, 14, 4, 9, 0)], { 167: [0, 1, 0] }],
+/** Each row is the range, the lines, and the bars that there are, by how many each is before the last, as the machines with a run, the idle ones and the runs that wait. */
+const BARS: [what: string, range: Range, lines: Line[], bars: Record<number, [running: number, idle: number, waiting: number]>][] = [
+  ["the machines of your own and the rented ones together", WEEK, [line(22, 14, 1, 3, 2, 1, 4)], { 0: [1, 4, 4] }],
+  ["the means of the lines of an hour, wherever they are in the list", WEEK, [line(22, 14, 2, 4, 4, 6, 3), line(22, 13, 9, 1, 0), line(22, 14, 0, 4, 0, 3, 0)], { 0: [4.5, 1.5, 1.5], 1: [0, 1, 0] }],
+  ["the means of the lines of 10 minutes", DAY, [line(22, 14, 2, 4, 4, 6, 3), line(22, 13, 59, 1, 0), line(22, 14, 0, 4, 0, 3, 0)], { 0: [4.5, 1.5, 1.5], 1: [0, 1, 0] }],
+  ["the means of the lines of 4 hours", MONTH, [line(22, 14, 2, 4, 4, 6, 3), line(22, 11, 9, 1, 0), line(22, 12, 0, 4, 0, 3, 0)], { 0: [4.5, 1.5, 1.5], 1: [0, 1, 0] }],
+  ["no more machines with a run than are up", WEEK, [line(22, 14, 1, 2, 1, 5, 1)], { 0: [3, 0, 1] }],
+  ["the mean of the runs held to the mean of the machines, and not line by line", WEEK, [line(22, 14, 0, 0, 0, 2), line(22, 14, 1, 4, 0, 0)], { 0: [1, 1, 0] }],
+  ["nothing up or down with no machine and no run, which isn't a bar that is missing", WEEK, [line(22, 14, 1, 0, 0)], { 0: [0, 0, 0] }],
+  ["no bar for an hour with no line", WEEK, [line(22, 10, 5, 1, 0), line(22, 14, 1, 2, 0)], { 0: [0, 2, 0], 4: [0, 1, 0] }],
+  ["no bar for 10 minutes with no line", DAY, [line(22, 13, 25, 1, 0), line(22, 14, 1, 2, 0)], { 0: [0, 2, 0], 4: [0, 1, 0] }],
+  ["no bar for 4 hours with no line", MONTH, [line(21, 21, 0, 1, 0), line(22, 14, 1, 2, 0)], { 0: [0, 2, 0], 4: [0, 1, 0] }],
+  ["an hour from its first moment up to the next one's", WEEK, [line(22, 13, 0, 1, 0), line(22, 13, 59, 3, 0, 0, 0, 59), line(22, 14, 0, 4, 0)], { 0: [0, 4, 0], 1: [0, 2, 0] }],
+  ["10 minutes from their first moment up to the next ones'", DAY, [line(22, 13, 50, 1, 0), line(22, 13, 59, 3, 0, 0, 0, 59), line(22, 14, 0, 4, 0)], { 0: [0, 4, 0], 1: [0, 2, 0] }],
+  ["4 hours from their first moment up to the next ones'", MONTH, [line(22, 8, 0, 1, 0), line(22, 11, 59, 3, 0, 0, 0, 59), line(22, 12, 0, 4, 0)], { 0: [0, 4, 0], 1: [0, 2, 0] }],
+  ["nothing from before the first bar, nor from after now", WEEK, [line(15, 14, 59, 9, 0, 0, 0, 59), line(15, 15, 0, 1, 0), line(22, 14, 4, 9, 0)], { 167: [0, 1, 0] }],
+  ["nothing from before the first bar, nor from after now", DAY, [line(21, 14, 9, 9, 0, 0, 0, 59), line(21, 14, 10, 1, 0), line(22, 14, 4, 9, 0)], { 143: [0, 1, 0] }],
+  ["nothing from before the first bar, nor from after now", MONTH, [line(-8, 15, 59, 9, 0, 0, 0, 59), line(-8, 16, 0, 1, 0), line(22, 14, 4, 9, 0)], { 179: [0, 1, 0] }],
 ];
-for (const [what, lines, has] of BARS) {
-  test(`the scaling chart has ${what}`, () => {
-    const { bars, up, down } = scalingChart(lines, NOW)!;
-    assert.equal(bars.length, 168);
+for (const [what, range, lines, has] of BARS) {
+  test(`the scaling chart of ${range} has ${what}`, () => {
+    const { bars, up, down } = scalingChart(lines, NOW, range)!;
+    assert.equal(bars.length, COUNTS[range]);
     const count = (percent: number, scale: number) => near((percent * scale) / 100);
-    assert.deepEqual(Object.fromEntries(bars.flatMap((bar, i) => (bar === null ? [] : [[167 - i, [count(bar.running, up[0]!), count(bar.idle, up[0]!), count(bar.waiting, down.at(-1)!)]]]))), has);
+    assert.deepEqual(Object.fromEntries(bars.flatMap((bar, i) => (bar === null ? [] : [[bars.length - 1 - i, [count(bar.running, up[0]!), count(bar.idle, up[0]!), count(bar.waiting, down.at(-1)!)]]]))), has);
   });
 }
 
@@ -37,49 +50,71 @@ for (const [what, lines, has] of BARS) {
 const SCALES: [what: string, lines: Line[], up: number[], down: number[]][] = [
   ["nothing at all", [line(22, 9, 5, 0, 0)], [2, 1, 0], [0, 1, 2]],
   ["2 machines and 2 runs that wait", [line(22, 9, 5, 2, 0, 2, 2)], [2, 1, 0], [0, 1, 2]],
-  ["an odd number on each side, which differ", [line(22, 9, 5, 4, 5), line(22, 8, 5, 1, 0, 1, 3)], [10, 5, 0], [0, 2, 4]],
+  ["an odd number on each side, which differ", [line(22, 9, 5, 4, 5), line(22, 7, 5, 1, 0, 1, 3)], [10, 5, 0], [0, 2, 4]],
   ["a mean just over an even number", [line(22, 9, 5, 4, 0, 0, 6), line(22, 9, 6, 5, 0, 0, 7)], [6, 3, 0], [0, 4, 8]],
   ["the largest mean and not the largest line", [line(22, 9, 5, 8, 0), line(22, 9, 6, 0, 0)], [4, 2, 0], [0, 1, 2]],
 ];
 for (const [what, lines, up, down] of SCALES) {
-  test(`the scaling chart's scales for ${what} go to ${up[0]} and ${down.at(-1)}`, () => {
-    const chart = scalingChart(lines, NOW)!;
-    assert.deepEqual([chart.up, chart.down], [up, down]);
+  test(`the scaling chart's scales for ${what} go to ${up[0]} and ${down.at(-1)}, at each range`, () => {
+    for (const range of [DAY, WEEK, MONTH]) {
+      const chart = scalingChart(lines, NOW, range)!;
+      assert.deepEqual([chart.up, chart.down], [up, down], range);
+    }
   });
 }
 
 const DAYS = ["Wed 16", "Thu 17", "Fri 18", "Sat 19", "Sun 20", "Mon 21", "Tue 22"];
-/** Each row is the hour that goes on, the bar at which the first day starts, and the days. */
-const MARKS: [what: string, hour: number, first: number, days: string[]][] = [
-  ["in the middle of a day", 14, 9, DAYS],
-  ["in the last hour of a day, when the first bar starts one", 23, 0, DAYS],
-  ["in the first hour of a day, when the last bar starts one", 0, 23, DAYS],
+const HOURS = ["18:00", "22:00", "02:00", "06:00", "10:00", "14:00"];
+const FIFTHS = ["Fri 27", "Wed 2", "Mon 7", "Sat 12", "Thu 17", "Tue 22"];
+/** Each row is the range, now, the bar at which the first mark is, how many bars the marks are apart, and the marks. */
+const MARKS: [what: string, range: Range, now: [hour: number, minute: number], first: number, apart: number, marks: string[]][] = [
+  ["where each day starts, in the middle of a day", WEEK, [14, 3], 9, 24, DAYS],
+  ["where each day starts, in the last hour of a day, when the first bar starts one", WEEK, [23, 3], 0, 24, DAYS],
+  ["where each day starts, in the first hour of a day, when the last bar starts one", WEEK, [0, 3], 23, 24, DAYS],
+  ["each 4 hours back from the last whole hour, just after that", DAY, [14, 3], 23, 24, HOURS],
+  ["each 4 hours back from the last whole hour, just before the next", DAY, [14, 59], 18, 24, HOURS],
+  ["where each fifth day back from today starts, in the middle of a day", MONTH, [14, 3], 26, 30, FIFTHS],
+  ["where each fifth day back from today starts, in the last bar of a day", MONTH, [23, 3], 24, 30, FIFTHS],
+  ["where each fifth day back from today starts, in the first bar of a day", MONTH, [0, 3], 29, 30, FIFTHS],
 ];
-for (const [what, hour, first, days] of MARKS) {
-  test(`the scaling chart has a mark where each day starts, ${what}`, () => {
-    const marks = scalingChart([line(22, hour, 1, 1, 0)], new Date(2026, 11, 22, hour, 3).getTime())!.days;
-    assert.deepEqual(marks.map(({ name, at }) => [name, near(at)]), days.map((day, i) => [day, near((100 * (first + 24 * i)) / 168)]));
+for (const [what, range, [hour, minute], first, apart, marks] of MARKS) {
+  test(`the scaling chart of ${range} has a mark ${what}`, () => {
+    const { ticks } = scalingChart([line(22, hour, 1, 1, 0)], new Date(2026, 11, 22, hour, minute).getTime(), range)!;
+    assert.deepEqual(ticks.map(({ name, at }) => [name, near(at)]), marks.map((mark, i) => [mark, near((100 * (first + apart * i)) / COUNTS[range])]));
   });
 }
 
-test("pointing at a bar of the scaling chart says its day, its hour and the means", () => {
-  const lines = [line(17, 10, 5, 4, 2, 4, 2), line(17, 10, 6, 4, 2, 5, 2), line(17, 10, 7, 4, 2, 4, 3), line(17, 10, 8, 4, 2, 5, 2)];
-  assert.deepEqual(scalingChart(lines, NOW)!.bars.filter((bar) => bar !== null).map(({ tip }) => tip), ["Thu 17 10:00 · 6.0 machines up, 4.5 with a run · 2.3 runs waiting"]);
-});
+/** Each row is the range, the hour of Tue 22 of which the lines are, 10 minutes past it, and when the bar starts, as pointing at it says. */
+const TIPS: [range: Range, hour: number, starts: string][] = [[DAY, 10, "10:10"], [WEEK, 10, "10:00"], [MONTH, 10, "08:00"]];
+for (const [range, hour, starts] of TIPS) {
+  test(`pointing at a bar of the scaling chart of ${range} says its day, when it starts and the means`, () => {
+    const lines = [line(22, hour, 10, 4, 2, 4, 2), line(22, hour, 11, 4, 2, 5, 2), line(22, hour, 12, 4, 2, 4, 3), line(22, hour, 13, 4, 2, 5, 2)];
+    assert.deepEqual(scalingChart(lines, NOW, range)!.bars.filter((bar) => bar !== null).map(({ tip }) => tip), [`Tue 22 ${starts} · 6.0 machines up, 4.5 with a run · 2.3 runs waiting`]);
+  });
+}
 
-/** Each row is a time zone, now, two moments, and what pointing at their bars says, the last bar's second. */
-const ZONES: [what: string, zone: string, now: string, times: [string, string], tips: [string, string]][] = [
-  ["are the clock's where that is half an hour off", "Asia/Kolkata", "2026-12-22T08:33:00Z", ["2026-12-22T08:29:00Z", "2026-12-22T08:31:00Z"], ["Tue 22 13:00", "Tue 22 14:00"]],
-  ["are two for an hour that the clock has twice", "America/New_York", "2026-11-01T06:33:00Z", ["2026-11-01T05:31:00Z", "2026-11-01T06:31:00Z"], ["Sun 1 01:00", "Sun 1 01:00"]],
+/** Each row is the range, a time zone, now, the moments that have a line, and how what pointing at the last two bars says starts, up to how many machines were up. */
+const ZONES: [what: string, range: Range, zone: string, now: string, times: string[], tips: [string, string]][] = [
+  ["are the clock's where that is half an hour off", WEEK, "Asia/Kolkata", "2026-12-22T08:33:00Z", ["2026-12-22T08:29:00Z", "2026-12-22T08:31:00Z"], ["Tue 22 13:00 · 1.0", "Tue 22 14:00 · 1.0"]],
+  ["are two for an hour that the clock has twice", WEEK, "America/New_York", "2026-11-01T06:33:00Z", ["2026-11-01T05:31:00Z", "2026-11-01T06:31:00Z"], ["Sun 1 01:00 · 1.0", "Sun 1 01:00 · 1.0"]],
+  ["start at the clock's midnight also on a day with an hour twice", MONTH, "America/New_York", "2026-11-01T10:00:00Z", ["2026-11-01T04:30:00Z", "2026-11-01T08:59:00Z", "2026-11-01T09:00:00Z"], ["Sun 1 00:00 · 1.5", "Sun 1 04:00 · 3.0"]],
 ];
-for (const [what, zone, now, times, tips] of ZONES) {
-  test(`the hours of the scaling chart ${what}`, (t) => {
+for (const [what, range, zone, now, times, tips] of ZONES) {
+  test(`the bars of the scaling chart of ${range} ${what}`, (t) => {
     setEnv(t, "TZ", zone);
-    const { bars } = scalingChart(times.map((time) => ({ time, own: 1, rented: 0, running: 0, waiting: 0 })), Date.parse(now))!;
-    assert.deepEqual(bars.slice(-2).map((bar) => bar?.tip.split(" · ")[0]), tips);
+    // Three lines have 1, 2 and 3 machines, so that the mean says which of them a bar has.
+    const { bars } = scalingChart(times.map((time, i) => ({ time, own: times.length === 3 ? i + 1 : 1, rented: 0, running: 0, waiting: 0 })), Date.parse(now), range)!;
+    assert.deepEqual(bars.slice(-2).map((bar) => bar?.tip.split(" machines")[0]), tips);
   });
 }
 
-for (const [what, lines] of [["no line", []], ["only lines of before and after the 7 days", [line(15, 14, 0, 1, 1), line(22, 15, 0, 1, 1)]]] as const) {
-  test(`there is no scaling chart with ${what}`, () => assert.equal(scalingChart([...lines], NOW), null));
+/** Each row is the range and lines that are all outside it. */
+const NONE: [what: string, range: Range, lines: Line[]][] = [
+  ["no line", WEEK, []],
+  ["only lines of before and after them", WEEK, [line(15, 14, 0, 1, 1), line(22, 15, 0, 1, 1)]],
+  ["only lines of before and after them", DAY, [line(21, 14, 0, 1, 1), line(22, 15, 0, 1, 1)]],
+  ["only lines of before and after them", MONTH, [line(-8, 14, 0, 1, 1), line(22, 15, 0, 1, 1)]],
+];
+for (const [what, range, lines] of NONE) {
+  test(`there is no scaling chart of ${range} with ${what}`, () => assert.equal(scalingChart(lines, NOW, range), null));
 }
