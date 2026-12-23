@@ -9,7 +9,7 @@ import type { TestContext } from "node:test";
 import { expanded } from "../../src/factory/expand.ts";
 import { graphOf, readFactory } from "../../src/factory/factory.ts";
 import { readImports } from "../../src/factory/imports.ts";
-import { allReposOfSpace, factoryOf, hasSeveralRepos, otherReposOf, pickRepo, repoInSpace, repoOfIssue, repoOfSpace, reposOfSpaces, reposToWatch, spaceGuidance, whoseFactory, whyNotHere } from "../../src/space/space.ts";
+import { allReposOfSpace, factoryOf, hasSeveralRepos, otherReposOf, pickRepo, repoInSpace, repoOfIssue, repoOfSpace, reposOfSpaces, reposToWatch, spaceGuidance, spaceOf, whoseFactory, whyNotHere } from "../../src/space/space.ts";
 import { startCard } from "../../src/card/start.ts";
 import { HiveError } from "../../src/error.ts";
 import { git } from "../../src/git/git.ts";
@@ -835,11 +835,13 @@ test("a space's other keys, a second link to the repo, and what else is among th
   symlinkSync(checkout, path.join(space, "repos/again"));
   symlinkSync(path.join(checkout, "gone"), path.join(space, "repos/gone"));
   symlinkSync(path.join(checkout, "gone"), path.join(inSpace(t, clonedRepo(t).checkout, { name: "another", file: null }), "repos/gone"));
-  for (const left of [".acme.new-123", ".acme.removing-123"]) inSpace(t, checkout, { name: left, file: null });
+  for (const left of [".acme.new-123", ".acme.removing-123"]) inSpace(t, checkout, { name: left, file: "factory: docs\n" });
+  symlinkSync("loop", path.join(inSpace(t, clonedRepo(t).checkout, { name: ".another.new-123" }), "repos/loop")); // It leads to itself, so hive would say that it can't read the spaces if it followed it.
   const [empty, ...strays] = ["empty", ".DS_Store", "notes.txt"].map((name) => path.join(SPACES, name)) as [string, string, string]; // The search for a repo's space tries to read only the last as a folder.
   t.after(() => [empty, ...strays].forEach((one) => rmSync(one, { recursive: true, force: true })));
   mkdirSync(empty);
   for (const stray of strays) writeFileSync(stray, "");
+  assert.equal(spaceOf(checkout), space);
   assert.equal(factoryOf(checkout), DEFAULT);
 });
 
