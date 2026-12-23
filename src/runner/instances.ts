@@ -48,9 +48,9 @@ interface Described {
   Reservations: { Instances: { InstanceId: string; InstanceType: string; LaunchTime: string; InstanceLifecycle?: string; Tags?: { Key: string; Value: string }[] }[] }[];
 }
 
-/** The machines that are rented now, by name, with rent-2 before rent-10. It throws a HiveError as aws does, which has `limit` milliseconds to answer and is ended by `stop`. */
-export async function rentedInstances(limit = LIMIT, stop?: AbortSignal): Promise<Instance[]> {
-  const { Reservations } = (await aws(["ec2", "describe-instances", "--filters", "Name=tag:hive-rent,Values=yes", "Name=instance-state-name,Values=pending,running"], limit, stop)) as Described;
+/** The machines that are rented now, by name, with rent-2 before rent-10. It throws a HiveError as aws does, which has `limit` milliseconds to answer and is ended by `stop`, and which gets that `profile` in place of the one that is set. */
+export async function rentedInstances(limit = LIMIT, stop?: AbortSignal, profile?: string): Promise<Instance[]> {
+  const { Reservations } = (await aws(["ec2", "describe-instances", "--filters", "Name=tag:hive-rent,Values=yes", "Name=instance-state-name,Values=pending,running"], limit, stop, profile)) as Described;
   return Reservations.flatMap(({ Instances }) => Instances)
     .map((one) => ({
       id: one.InstanceId,

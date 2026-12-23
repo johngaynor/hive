@@ -7,14 +7,19 @@
 // again when it changes, but not as time goes by, so the tile looks by itself whether
 // a time that it shows has changed. fleet.js works out what the rows say.
 //
+// A row of filters over the list picks which machines it has. The pick is kept only
+// here, so it lasts while Herdr runs, also over a switch to another view or layout
+// and back, and All is picked when it starts.
+//
 // The row of a rented machine that is idle has the button Give back, which returns it
 // to AWS. giving.js does that, and knows which are on their way, whatever state the
 // dispatcher has them in, and why one couldn't be given back, which is under its row.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
+import { pill } from "./agents.js";
 import { BLINK_MS } from "./dropdown.js";
-import { fleetOf } from "./fleet.js";
+import { FILTERS, fleetOf } from "./fleet.js";
 import { forgetGone, giveBack, givingNow, givingOf } from "./giving.js";
 import { figure } from "./runs-tile.js";
 import { small, smallAtWork } from "./switch.js";
@@ -38,6 +43,15 @@ const PRICE = 58;
 const GAP = 10;
 /** The room at the right of the list for its scrollbar, which the column heads keep free too. */
 const BAR = 8;
+/** The filters at the left of their row, and those at its right. */
+const LEFT = ["all", "running", "idle", "trouble"];
+const RIGHT = ["yours", "rented"];
+
+/** The filter that is picked, a key of FILTERS. */
+let picked = "all";
+
+/** What the tile shows now, with the filter that is picked. */
+const fleetNow = () => fleetOf(machines(), hereName(), Date.now(), picked);
 
 export class FleetTile {
   /** The times that were last drawn, and which machines were on their way back or couldn't be given back. */
@@ -53,21 +67,25 @@ export class FleetTile {
 
   look(cx) {
     if (!isSeen()) return;
-    if (changing(fleetOf(machines(), hereName(), Date.now())) !== this.drawn) cx.notify(); // A redraw draws the whole window again.
+    if (changing(fleetNow()) !== this.drawn) cx.notify(); // A redraw draws the whole window again.
   }
 
-  /** Turns the squares faint or back, only while a machine that is listed is on its way back and the tile can be seen, since that draws the whole window again too. */
+  /** Turns the squares faint or back, only while a machine in the list is on its way back and the tile can be seen, since that draws the whole window again too. */
   blink(cx) {
-    if (!isSeen() || !machines().some(({ name }) => givingOf(name).busy)) return;
+    if (!isSeen() || !fleetNow().sections.some(({ rows }) => rows.some(({ full }) => givingOf(full).busy))) return;
     this.faint = !this.faint;
     cx.notify();
   }
 
   draw(t) {
     forgetGone();
-    const fleet = fleetOf(machines(), hereName(), Date.now());
+    const fleet = fleetNow();
     this.drawn = changing(fleet);
-    return tile(t, standing(), fleet, { givingOf, giveBack, faint: this.faint });
+    const pick = (filter, cx) => {
+      picked = filter;
+      cx.notify();
+    };
+    return tile(t, standing(), fleet, picked, pick, { givingOf, giveBack, faint: this.faint });
   }
 }
 
@@ -76,8 +94,11 @@ const isSeen = () => v3View() === "compute" && window()?.visible !== false;
 /** All in the rows that changes with no change of the machines: as time goes by, and as one is given back, which a tile made anew meanwhile isn't told of. */
 const changing = ({ sections }) => JSON.stringify([sections.map(({ rows }) => rows.map(({ runs, up }) => [runs, up])), givingNow()]);
 
-/** The tile, for how the dispatcher stands, as `standing` of tests.js has it, and what fleetOf gives. `giving` has how it stands with giving a machine back, as `givingOf` of giving.js, what a click on Give back does, as `giveBack`, and whether the squares are `faint`. */
-function tile(t, stands, { counts, sections }, giving) {
+/** The tile, for how the dispatcher stands, as `standing` of tests.js has it, and what fleetOf gives for the filter `shows`. A click on a filter gives it to `pick`. `giving` has how it stands with giving a machine back, as `givingOf` of giving.js, what a click on Give back does, as `giveBack`, and whether the squares are `faint`. */
+function tile(t, stands, { counts, filters, sections }, shows, pick, giving) {
+  // In trouble has the light of a machine that is lost, while there is one.
+  const lightOf = (key) => (key === "trouble" && filters.trouble > 0 ? light(t, { state: "unreachable" }) : null);
+  const pills = (keys) => keys.map((key) => pill(t, FILTERS[key].word, key === shows, filters[key], (cx) => pick(key, cx), { zero: true, light: lightOf(key) }));
   const box = frame(t).gap(8);
   const title = div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child("Fleet");
   if (stands === null) return box.child(title).child("Looking…");
@@ -91,6 +112,10 @@ function tile(t, stands, { counts, sections }, giving) {
       .child(figure(t, COUNT, "in trouble", [counts.trouble, counts.trouble > 0 ? t.ansi1 : t.foreground]))
       .child(div().flex_1())
       .child(figure(t, SUM, `an hour for ${counts.rented} rented`, [counts.hour, t.accent])))
+    .child(h_flex().id("fleet-filters").flex_none().flex_wrap().gap(2).items_center()
+      .children(pills(LEFT))
+      .child(div().flex_1())
+      .children(pills(RIGHT)))
     .child(line().id("fleet-columns").h(18).pr(BAR).text_size(10).text_color(t.dim)
       .child(div().flex_none().w(ICON))
       .child(div().flex_none().w(NAME).child("Machine"))
@@ -140,7 +165,7 @@ function machine(t, id, isRented, { name, full, state, word, runs, shard, tip, u
   return [row, div().id(`${id}-failed`).flex_none().w_full().pl(ICON + GAP).pb(6).truncate().text_size(11).text_color(t.ansi1).tooltip(why).child(why.replaceAll("\n", " "))];
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: nothing read, a problem, no dispatcher, and a machine in each state, yours and rented, the idle one of which has Give back. Then, with its height and what `whys` of giving.js has: one that couldn't be given back and one on its way, and one on its way with its square faint. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: nothing read, a problem, no dispatcher, a machine in each state, yours and rented, the idle one of which has Give back, and those with a filter picked. Then one that couldn't be given back and one on its way, and one on its way with its square faint. */
 const NOW = 1_000_000_000;
 const row = (name, state, more = {}) => ({ name, state, text: state, more: null, since: NOW - 360_000, ...more });
 const EACH = [
@@ -150,18 +175,21 @@ const EACH = [
   row("off", "off", { more: "switched off for test runs" }),
 ];
 const rented = EACH.map((row, i) => ({ ...row, name: `you@rent-${i + 8}`, rented: { price: 0.17, since: row.state === "unreachable" ? null : NOW - 4_320_000, cost: null } }));
+const ALL = [row("this Mac", "busy", { text: "add-a-json-flag · build" }), ...EACH, ...rented];
+/** Each is how the dispatcher stands, the machines, the filter that is picked and how high the tile is. Then, where some are given back, what `whys` of giving.js has, and whether the squares are faint. */
 const SAMPLES = [
-  [null, []],
-  [{ problem: "The dispatcher gave no answer in 5 seconds." }, []],
-  [{ dispatcher: false }, [row("this Mac", "idle")]],
-  [{ dispatcher: true }, [row("this Mac", "busy", { text: "add-a-json-flag · build" }), ...EACH, ...rented], 400],
-  [{ dispatcher: true }, [row("this Mac", "idle"), ...rented], 260, { "you@rent-9": "hive can't reach AWS with this computer's sign-in: Unable to locate credentials. Sign in, such as with aws sso login or aws configure, and run this again.\nrent-9 wasn't given back. It gets test runs again.", "you@rent-11": null }],
-  [{ dispatcher: true }, [row("this Mac", "idle"), rented[1]], 160, { "you@rent-9": null }, true],
+  [null, [], "all", 160],
+  [{ problem: "The dispatcher gave no answer in 5 seconds." }, [], "all", 160],
+  [{ dispatcher: false }, [row("this Mac", "idle")], "all", 180],
+  [{ dispatcher: true }, ALL, "all", 430],
+  [{ dispatcher: true }, ALL, "trouble", 220],
+  [{ dispatcher: true }, [row("this Mac", "idle"), ...rented], "all", 290, { "you@rent-9": "hive can't reach AWS with this computer's sign-in: Unable to locate credentials. Sign in, such as with aws sso login or aws configure, and run this again.\nrent-9 wasn't given back. It gets test runs again.", "you@rent-11": null }],
+  [{ dispatcher: true }, [row("this Mac", "idle"), rented[1]], "all", 190, { "you@rent-9": null }, true],
 ];
 
 export function samples(t) {
-  return SAMPLES.map(([stands, rows, height = 160, whys = {}, faint = false], i) => {
+  return SAMPLES.map(([stands, rows, shows, height, whys = {}, faint = false], i) => {
     const giving = { givingOf: (name) => ({ busy: whys[name] === null, why: whys[name] ?? null }), giveBack: () => {}, faint };
-    return div().id(`fleet-tile-sample-${i}`).h(height).flex_none().child(tile(t, stands, fleetOf(rows, null, NOW), giving));
+    return div().id(`fleet-tile-sample-${i}`).h(height).flex_none().child(tile(t, stands, fleetOf(rows, null, NOW, shows), shows, () => {}, giving));
   });
 }
