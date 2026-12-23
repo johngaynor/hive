@@ -7,7 +7,7 @@ hive writes a line to `~/.hive/events.jsonl` at each moment that you may care ab
 | `started` | A card gets its worktree, whoever started it |
 | `needs-human` | A run stops to ask you, at a step's question, at a gate in the factory, or before a step sends the card back to the same earlier step a 4th time since your last word on it or the watch's last send-back. It is written once for each stop, also when the card is run again before you answer |
 | `failed` | A step says that it can't be done, or its session crashes, unless you had stopped it, or the card stops because it keeps going round |
-| `pr-opened` | A step hands off to the end with a link to a pull request that no earlier hand-off of the card gave |
+| `pr-opened` | A step hands off to the end with a link to a pull request that no earlier hand-off of the card gave, not counting one that asked you or failed |
 | `waiting-on-you` | The watch sees that the card's open pull request needs you, as when it is held back from auto-merge, and it didn't need you when the watch last looked. A card that you stopped, or that isn't at its end, has none |
 | `limit-wait` | A step's session starts to wait for a Claude usage limit to reset, as `build waits for the weekly limit, until Mon 6am`. It is written once for each wait, not for each retry within it, and once more for a later wait after the session went on. A routine's session writes none |
 | `merged` | The watch sees the card's pull request merged |
@@ -21,7 +21,7 @@ Each line has:
 | `time` | When it was written, in UTC |
 | `event` | One of those above |
 | `repo` | The main folder of the repo |
-| `summary` | One short line on what happened |
+| `summary` | One line on what happened, of any length. Where it quotes a question, a hand-off or an error, it has the whole first line of that |
 | `card`, `title`, `worktree` | The card's name, its title and its worktree. A routine's event has none |
 | `issue`, `pull` | The links to the card's issue and pull request, where it has them |
 | `question` | Of `needs-human`: what you are asked, which is the step's brief, or its hand-off when it gave no brief, or the gate's own question |
