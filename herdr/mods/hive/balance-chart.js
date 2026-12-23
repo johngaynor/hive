@@ -1,28 +1,29 @@
-// What the Test balance tile of the layout hive-v3 shows in each of its two views, the
-// last 2 hours with a bar for each minute, and the last 8 hours with one for each 5
-// minutes. A bar goes up for the machines that were up, with the idle ones at the
-// top, and down for the runs beyond the machines, with what pointing at it says. With
-// them are the marks of the scale, the times below, and the figures over the chart.
-// While runs wait, a bar can go up and down at once. It imports nothing of Herdr's, so
-// that the tests can run it. balance.ts reads the lines that the dispatcher keeps, and
-// balance.js draws.
+// What the Test balance tile of the layout hive-v3 shows in each of its views: the last
+// 30 minutes and the last 2 hours with a bar for each minute, and the last 8 hours with
+// one for each 5 minutes. A bar goes up for the machines that were up, with the idle
+// ones at the top, and down for the runs beyond the machines, with what pointing at it
+// says. With them are the marks of the scale, the times below, and the figures over the
+// chart. While runs wait, a bar can go up and down at once. It imports nothing of
+// Herdr's, so that the tests can run it. balance.ts reads the lines that the dispatcher
+// keeps, and balance.js draws.
 import { timeOf } from "./chart.js";
 
 const MINUTE = 60_000;
 /**
- * The views, in the order of the tile's switch: what that calls each, its hours in
- * words, how long a bar is, in milliseconds, how many bars there are, and how many of
- * them from one of the times below the chart to the next.
+ * The views, in the order of the tile's switch: what that calls each, its time in the
+ * words that go after "the last", how long a bar is, in milliseconds, how many bars
+ * there are, and how many of them from one of the times below the chart to the next.
  */
 export const VIEWS = {
-  "2h": { word: "2 h", hours: "2 hours", period: MINUTE, count: 120, apart: 30 },
-  "8h": { word: "8 h", hours: "8 hours", period: 5 * MINUTE, count: 96, apart: 24 },
+  "30m": { word: "30 m", span: "30 minutes", period: MINUTE, count: 30, apart: 10 },
+  "2h": { word: "2 h", span: "2 hours", period: MINUTE, count: 120, apart: 30 },
+  "8h": { word: "8 h", span: "8 hours", period: 5 * MINUTE, count: 96, apart: 24 },
 };
 /** The least that the scale goes to, above and below the middle. */
 const LEAST = 4;
 
 /**
- * The chart of the view's hours up to `now`, from the lines as src/runner/load.ts
+ * The chart of the view's time up to `now`, from the lines as src/runner/load.ts
  * reads them, or null when none of them is of that time. The bars go by the clock,
  * and the last one is of the minute, or the 5 minutes, that go on. Each goes by its
  * last line, and is null when it has none. Its parts are in percent of the scale,
@@ -42,12 +43,12 @@ const LEAST = 4;
  * bar, or to the most runs beyond the machines when those are more, rounded up to an
  * even number, and to LEAST at least.
  *
- * `marks` are those of the scale, from the top down, and `times` are 30 minutes apart
- * in the 2 hours and 2 hours apart in the 8, from the first bar's on. `rented` is how
- * many rented machines the newest line has, `mean` the mean of all the lines of the
- * view's hours, and `waited` for how many minutes runs waited in them, added up over
- * the runs, as each line counts for one minute. A run in shards is one there, and only
- * while no machine has any of its shards.
+ * `marks` are those of the scale, from the top down, and `times` go from the first bar's
+ * on, as far apart as the view's `apart` has it, and end with now. `rented` is how many
+ * rented machines the newest line has, `mean` the mean of all the lines of the view's
+ * time, and `waited` for how many minutes runs waited in it, added up over the runs, as
+ * each line counts for one minute. A run in shards is one there, and only while no
+ * machine has any of its shards.
  *
  * @param {{ time: string, own: number, rented: number, running: number, waiting: number }[]} lines
  * @param {number} now
