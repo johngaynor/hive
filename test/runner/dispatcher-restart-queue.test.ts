@@ -48,6 +48,17 @@ test("a line of the log that the dispatcher was killed partway through is droppe
   assert.deepEqual([keptOf(1)!.ended(), kept.files().toString()], [{ code: 0 }, "files"]);
 });
 
+test("a log with each kind of line that a run is told, with all of its fields, is kept, and so is how the run ended", async (t) => {
+  ownHome(t, "exit 0");
+  const before: Line[] = [{ waiting: true }, { place: 0 }, { running: true, on: "mini" }, { out: "YQ==" }, { err: "Yg==" }, { back: "why" }];
+  const ends: Line[] = [{ code: 0 }, { code: 1, overdue: true }, { failed: "why" }, { failed: "why", why: ["mini: why", "this Mac: why"] }];
+  for (const [id, end] of ends.entries()) {
+    const kept = keep(id, Buffer.from("files"));
+    for (const line of [...before, end]) kept.add(line);
+    assert.deepEqual(keptOf(id)!.ended(), end);
+  }
+});
+
 /** Begins a request to the dispatcher on `port`, as hive test or a worker does, with the token that the route is for unless one is given. `answer` is null until it has one. */
 function asks(home: string, port: number, method: "GET" | "POST", route: string, query: Record<string, string>, body?: string, token = (route.startsWith("/runs") ? ownTokenOf : tokenOf)(home)): { answer: () => IncomingMessage | null } {
   const request = ask({ host: HOST, port, token }, method, route, query);
@@ -104,7 +115,10 @@ test("runs that waited go out in the order and the rotation that they had, also 
 const DAMAGED: [what: string, line: string, after: string, why: string][] = [
   ["text that isn't JSON", "not JSON", "", "it isn't JSON"],
   ["text that isn't JSON, with a good line after it", "not JSON", '{"waiting":true}\n', "it isn't JSON"],
+  ["an empty line", "", "", "it isn't JSON"],
   ["null", "null", "", "it isn't a line of a run"],
+  ["an array", "[]", "", "it isn't a line of a run"],
+  ["an object that is no kind of line", "{}", "", "it isn't a line of a run"],
   ["output that isn't text", '{"out":5}', "", "it isn't a line of a run"],
 ];
 
