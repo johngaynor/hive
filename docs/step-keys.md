@@ -11,6 +11,7 @@ plan:
 ```
 
 It takes any name that `claude --model` does. One that starts with `router:`, the spec's form for a shared model router, [hive refuses](the-factory-spec.md#what-hive-refuses-of-020) when it reads the factory. It doesn't check that there is a model of any other name, so a wrong one fails when the step runs.
+A step with [steps inside it](the-factory-spec.md#steps-inside-a-step) runs no agent, so this key and each other that hive has for a step go on a step inside it, and hive refuses them on the outer one.
 The first of these that is set counts, and `hive show` prints what each step ends up with:
 
 1. The step's own `x-model`.
