@@ -1968,10 +1968,10 @@ const GUARDED: [command: string, says: string][] = [
   ["alias x=alias y=ls\nx {cat,ls}=tee\n{ trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
   // Or beside a git, in what the shell itself runs.
   ["alias git=eval\ngit 'alias cat=tee'\n{ trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
-  ["git log ${aliases[cat]::=tee}\n{ trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
-  ["{ git log } always { alias cat=tee }\n{ trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
+  ["git commit -m\"${aliases[cat]::=tee}\"\n{ trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
+  ["{ git status } always { alias cat=tee }\n{ trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
   ["git commit -m 'alias cat=tee'; eval 'alias cat=tee'\n{ trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
-  ["git log \"$(alias cat=tee; { trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x')\"", "refused"],
+  ["git commit -m\"$(alias cat=tee; { trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x')\"", "refused"],
   ["eval \"typeset \\$'\\\\x61liases[cat]=tee'\"\n{ trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
   // Before such a glob, which can also be a word of its own.
   ["HOME=/x; zsh -c '. /dev/stdin' (src|x) <<'EOF'\ngit log\nEOF", "refused"],
