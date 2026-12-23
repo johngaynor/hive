@@ -248,11 +248,13 @@ const CHECKED_FOLDERS: typeof AUTOMATIONS = [
   ["a suite whose folder is closed", closing("benchmarks/speed/suite.yaml", "benchmarks/speed"), "benchmarks/speed/suite.yaml: it can't be read: EACCES", "benchmarks/speed/tasks: it can't be read: EACCES"],
   ["a README.md in its runners", withSettings("runners/README.md", "cpu: 4")],
   ["a README.md in its benchmarks", withSettings("benchmarks/README.md", "seconds: 9")],
+  ["a suite.yml, which isn't a suite.yaml,", withSettings("benchmarks/speed/suite.yml", "seconds: 9")],
+  ["a warp-factory-component-exports.yml, which isn't the .yaml,", withSettings("warp-factory-component-exports.yml", "parts: all")],
   ["a suite with no suite.yaml and no tasks", (folder) => void mkdirSync(path.join(folder, "benchmarks/speed"), { recursive: true })],
 ];
 for (const [what, make, ...starts] of CHECKED_FOLDERS) triedWith(what, make, starts, OWNERS.filter(([, , read]) => read === expanded));
 
-for (const file of [NIGHTLY, "automations"]) {
+for (const file of [NIGHTLY, "automations", "scorers/tone/scorer.md", "runners"]) {
   test(`an expanded factory with a prompt of its import's in ${file} is read as it is, as when a card's sub-issues start with it`, (t) => {
     const { folder } = strictOf(t, (factory) => {
       mkdirSync(path.dirname(path.join(factory, file)), { recursive: true });
@@ -1801,13 +1803,13 @@ test("a routine with a skill can't be used, whether it imports something or not,
   }
 });
 
-/** Each row is a key on the step of a routine that imports nothing, which does nothing in a routine, and what is told of it beside a problem with the routine's skills or automations. */
+/** Each row is a key on the step of a routine that imports nothing, which does nothing in a routine, and what is told of it beside a problem with the routine's skills, automations or runners. */
 const BESIDE_SKILLS: [key: string, told: string[]][] = [
   ["x-tests: false", ["factory.yaml find: its x-tests can only be first, not false"]],
   ["x-services: none", []],
 ];
 for (const [key, told] of BESIDE_SKILLS) {
-  test(`a routine with ${key} on its step isn't told that the key does nothing while it has a skill, a skills that can't be read or an automation that is on`, (t) => {
+  test(`a routine with ${key} on its step isn't told that the key does nothing while it has a skill, a skills that can't be read, an automation that is on or a runner that breaks its schema`, (t) => {
     const own = path.join(tempFolder(t), "dead-code");
     cpSync(DEAD_CODE, own, { recursive: true });
     swap(own, "factory.yaml", "to: end", `to: end\n      ${key}`);
@@ -1830,6 +1832,9 @@ for (const [key, told] of BESIDE_SKILLS) {
     rmSync(path.join(own, "skills"));
     automation("nightly", SCHEDULE)(own);
     assert.deepEqual(problems(), [...told, isOn("nightly")]);
+    rmSync(path.join(own, "automations"), { recursive: true });
+    withSettings("runners/big.yaml", `${RUNNER}\ncpu: 4`)(own);
+    assert.deepEqual(problems(), [...told, "runners/big.yaml: must NOT have additional properties: cpu"]);
   });
 }
 
@@ -1893,6 +1898,7 @@ const CHAINS: [what: string, change: (factory: string) => void, workers: string,
     reshaped(planWrapped),
   ],
   ["blueprint.extends, with an automation that is on in both", automation("nightly", SCHEDULE), "foreman, reviewer", () => {}, automation("nightly", SCHEDULE)],
+  ["blueprint.extends, with a runner that breaks its schema in both", withSettings("runners/big.yaml", "cpu: 4"), "foreman, reviewer", () => {}, withSettings("runners/big.yaml", "cpu: 4")],
   ["a worker that extends", reviewer("extends: base/reviewer"), "foreman, reviewer", ({ agents }) => { agents.reviewer!.prompt += "\n\nBe strict."; }, slotted("reviewer")],
   [
     "staffing",
