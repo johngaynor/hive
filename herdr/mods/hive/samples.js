@@ -6,6 +6,7 @@
 // A new samples function goes in here, as a group of its own or in one with room.
 import { CHECKED } from "./checked.js";
 import { samples as allSpacesSamples } from "./all-spaces.js";
+import { samples as askSamples } from "./ask-dialog.js";
 import { samples as balanceSamples } from "./balance.js";
 import { samples as barSamples } from "./bar.js";
 import { samples as chatSamples } from "./chat.js";
@@ -53,6 +54,7 @@ export const GROUPS = {
   rented: rentedSamples,
   factories: factoriesSamples,
   needs: needsSamples,
+  ask: askSamples,
   "test-runs": runsTileSamples,
   balance: balanceSamples,
   "mac-tile": macTileSamples,

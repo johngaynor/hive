@@ -38,7 +38,8 @@
 // sidebar, and draws only the row's background. It also reads the limits of the
 // Claude accounts every 2 minutes, as the Usage section does elsewhere, for the
 // settings and the bar. The part `needs` is the tile
-// Needs you there, which needs.js draws. The part `test-runs` is the
+// Needs you there, which needs.js draws, and `ask` is the dialog that a click on one of its rows
+// opens, which ask-dialog.js draws and Herdr shows as it does the settings. The part `test-runs` is the
 // tile Test runs, which runs-tile.js draws, `balance` is the tile Test balance, which
 // balance.js draws and reads for, `mac` is the tile This Mac, which mac-tile.js
 // draws and reads for, and `services-tile` is the tile Services, which
@@ -48,6 +49,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
 import { AgentsSection } from "./agents.js";
 import { AllSpacesView } from "./all-spaces.js";
+import { AskDialog } from "./ask-dialog.js";
 import { BalanceTile } from "./balance.js";
 import { BarSection, applyBar } from "./bar.js";
 import { beeIn } from "./bee.js";
@@ -105,6 +107,7 @@ const SECTIONS = {
   settings: (cx) => new Settings(cx),
   bar: (cx) => new BarSection(cx),
   needs: (cx) => new NeedsSection(cx),
+  ask: (cx) => new AskDialog(cx),
   "test-runs": (cx) => new RunsTile(cx),
   balance: (cx) => new BalanceTile(cx),
   mac: (cx) => new MacTile(cx),
