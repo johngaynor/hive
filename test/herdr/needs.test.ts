@@ -10,6 +10,9 @@ const STEPS = ["plan", "build", "review", "pr"];
 /** A card in the folder of its name, as cards.ts gives it, that has stood so for `minutes`. */
 const card = (name: string, status: string, minutes = 0, more: object = {}) => ({ id: null, title: `About ${name}`, name, folder: `/code/${name}`, status, text: "", since: Date.now() - minutes * MINUTE, steps: STEPS, at: 1, asks: null, resume: null, answer: null, stop: null, ...more });
 
+/** Cards that don't need you, another number of each status, so that none can be taken for another: three are under way. */
+const IDLE = ["Working", "On PR", "On PR", "Finished", "Finished", "Finished"].map((status, i) => card(`idle-${i}`, status));
+
 /** The tile with this read of the cards, and what was answered, by its key. */
 async function tile(seen: object | undefined, answers: object = {}) {
   newWorld();
@@ -46,20 +49,18 @@ test("the tile Needs you has the cards under way and those that need you, each r
       card("no-pr-3", "No PR", 1),
       card("no-pr-1", "No PR", 3 * DAY),
       card("stuck-new", "Stuck", 41, { id: "LAB-131", title: "Sort the orders by date" }),
-      card("merged", "Finished"),
       card("see-pr", "See PR", 185, { id: "LAB-126", at: 4 }),
-      card("works", "Working"),
+      ...IDLE,
       card("approve-new", "Approve?", 2),
       card("approve-old", "Approve?", 9),
-      card("on-pr", "On PR"),
       card("no-pr-4", "No PR"),
       card("stuck-old", "Stuck", 90, { steps: [], at: 0 }),
       card("no-pr-2", "No PR", 2),
       card("asks", "Asking", 8, { id: "LAB-1234", at: 0 }),
     ],
   });
-  assert.deepEqual(figures, [{ text: "12", color: "dim" }, { text: "/", color: "dim" }, { text: "10", color: "blocked" }, { text: "need you", color: "muted" }]);
-  assert.equal(ids.get("needs-figures").tip, "12 cards under way, 10 of them need you");
+  assert.deepEqual(figures, [{ text: "13", color: "dim" }, { text: "/", color: "dim" }, { text: "10", color: "blocked" }, { text: "need you", color: "muted" }]);
+  assert.equal(ids.get("needs-figures").tip, "13 cards under way, 10 of them need you");
   assert.deepEqual(counts, [["3", "blocked"], ["2", "ansi1"], ["1", "foreground"], ["4", "foreground"]]);
   assert.deepEqual(rows, ["asks", "approve-old", "approve-new", "stuck-old", "stuck-new", "see-pr", "no-pr-1", "no-pr-2", "no-pr-3", "no-pr-4"]);
   assert.equal(ids.get("needs-rows").scrollsY, true);
@@ -104,6 +105,7 @@ const WIDTHS: [what: string, cards: [id: string | null, name: string][], wide: n
   ["an issue of wide letters", [["WWW-1", "issue"]], 55],
   ["only a long name", [[null, LONG]], 110],
   ["only a short name", [[null, "fix-it"]], 51],
+  ["only a short name of wide letters", [[null, "warm-swim"]], 91],
 ];
 for (const [what, cards, wide] of WIDTHS) {
   test(`the names in the tile Needs you, with ${what}, are in one column, in the panel's own font`, async () => {
@@ -148,11 +150,14 @@ type Head = [figures: string, tip: string];
 const NONE: Head = ["0 / 0, 0 0 0 0", "0 cards under way, 0 of them need you"];
 const ONE: Head = ["1 / 1, 0 1 0 0", "1 card under way, 1 of them need you"];
 const SOME: Head = ["1 / 1, – 1 – –", "Of the cards that were read: 1 card under way, 1 of them need you"];
+const SOME_IDLE: Head = ["3 / –, – – – –", "Of the cards that were read: 3 cards under way, 0 of them need you"];
 const UNKNOWN: Head = ["– / –, – – – –", "Not known, since no cards were read"];
 /** Each row is what was read, what the head row says, what the tile says above its rows, and whether the stuck card has its row under that. */
 const NOTES: [what: string, seen: object | undefined, head: Head, said: object[], row: boolean][] = [
   ["no cards", { repo: "/code/api", cards: [] }, NONE, [NOTHING], false],
-  ["only cards that don't need you", { repo: "/code/api", cards: ["Working", "On PR", "Finished"].map((status) => card(status, status)) }, ["2 / 0, 0 0 0 0", "2 cards under way, 0 of them need you"], [NOTHING], false],
+  ["only cards that don't need you", { repo: "/code/api", cards: IDLE }, ["3 / 0, 0 0 0 0", "3 cards under way, 0 of them need you"], [NOTHING], false],
+  ["a read that failed after one of only cards that don't need you", { repo: "/code/api", cards: IDLE, problem: "node ended with 1" }, SOME_IDLE, [FAILED], false],
+  ["a repo that can't be read beside one with only cards that don't need you", { repo: null, repos: REPOS, cards: IDLE, noRepo: NO_REPO, unread: UNREAD }, SOME_IDLE, [WEB], false],
   ["a card that needs you", { repo: "/code/api", cards: STUCK }, ONE, [], true],
   ["a read that failed after one that worked", { repo: "/code/api", cards: STUCK, problem: "node ended with 1" }, SOME, [FAILED], true],
   ["a first read that failed", { repo: null, cards: [], problem: "node ended with 1" }, UNKNOWN, [FAILED], false],
