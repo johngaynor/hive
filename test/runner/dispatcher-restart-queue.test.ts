@@ -1,15 +1,16 @@
 // Starts hive: worker, test
 // After the dispatcher is started again, its log and its queues are as they
-// were, and a run goes back in its queue when it can't go on.
+// were, a run goes back in its queue when it can't go on, and one whose log is
+// damaged is dropped.
 
 import assert from "node:assert/strict";
-import { appendFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import path from "node:path";
 import { keep, keptOf } from "../../src/runner/kept.ts";
 import { HOST, PROTOCOL, ask, dispatcherFile } from "../../src/runner/reach.ts";
 import type { Line } from "../../src/runner/reach.ts";
-import { AGAIN, LOST, NAMED, RESTARTED, didIn, dispatchHere, hasBegun, letEnd, ownHome, ownTokenOf, rowsIn, startNamed, statuses, tableIn, tokenOf } from "../dispatching.ts";
+import { AGAIN, LOST, NAMED, RESTARTED, WAITS, didIn, dispatchHere, hasBegun, letEnd, ownHome, ownTokenOf, rowsIn, startNamed, statuses, tableIn, tokenOf } from "../dispatching.ts";
 import type { Working } from "../dispatching.ts";
 import { remember } from "../leftovers.ts";
 import { finish, keepAllBusy, test, until } from "./dispatcher-restart-shared.ts";
@@ -98,6 +99,50 @@ test("runs that waited go out in the order and the rotation that they had, also 
   assert.deepEqual(got, ["three 1", a.checkout, "two 1", "one 2"], "three 1 is still first, and then a has its turn back, as its worker stopped");
   assert.equal(rowsIn(home)[1]![1], "running", "the one that was out stays out");
 });
+
+/** Each row is what the damaged line of a log is, the line, what comes after it, and why it can't be read. */
+const DAMAGED: [what: string, line: string, after: string, why: string][] = [
+  ["text that isn't JSON", "not JSON", "", "it isn't JSON"],
+  ["text that isn't JSON, with a good line after it", "not JSON", '{"waiting":true}\n', "it isn't JSON"],
+  ["null", "null", "", "it isn't a line of a run"],
+  ["output that isn't text", '{"out":5}', "", "it isn't a line of a run"],
+];
+
+for (const [what, line, after, why] of DAMAGED) {
+  test(`a dispatcher starts though the log of a run has a damaged line, which is ${what}, and drops that run alone`, async (t) => {
+    const home = ownHome(t, NAMED);
+    const first = await dispatchHere(t, {});
+    const a = startNamed(t, "a");
+    await until("a runs", () => hasBegun(home, "a"));
+    const b = startNamed(t, "b");
+    await until("b waits", () => b.said() === WAITS);
+    remember();
+    await first.stop();
+    const logOf = (id: number) => path.join(dispatcherFile("runs"), String(id), "log");
+    appendFileSync(logOf(1), '{"out":"cut o'); // As when the dispatcher was killed partway through it, which damages nothing.
+    keep(99, Buffer.from("files")).add({ code: 0 }); // One that has ended, which the queue has no more.
+    const [since, sinceOfEnded] = [2, 99].map((id) => {
+      const at = readFileSync(logOf(id), "utf8").split("\n").length;
+      appendFileSync(logOf(id), `${line}\n${after}`);
+      return `since line ${at} of its log can't be read: ${why}.`;
+    });
+
+    const { port, said } = await dispatchHere(t, {}, first.port);
+    assert.ok(said().includes(`a-card: run 2 was dropped, ${since}\n`), said());
+    assert.ok(said().includes(`Run 99 was dropped, ${sinceOfEnded}\n`), said());
+    assert.ok(didIn(home).includes(`a-card: Dropped, ${since}`), didIn(home).join("\n"));
+    assert.deepEqual(readdirSync(dispatcherFile("runs")), ["1"]);
+    const { answer } = asks(home, port, "GET", "/runs/99", { from: "0" });
+    await until("the dispatcher answers", () => answer() !== null);
+    assert.equal(answer()!.statusCode, 404);
+    assert.equal(await b.ended, 1, b.said());
+    assert.ok(b.said().endsWith("The dispatcher runs again, but doesn't have this run any more. Run the tests again.\n"), b.said());
+    await until("a starts from the beginning", () => a.said().includes(`${AGAIN}${RESTARTED}`));
+    await finish(a, 0, home);
+    assert.ok(!hasBegun(home, "b"));
+    assert.deepEqual(statuses(home), ["passed", "cancelled"]);
+  });
+}
 
 /** Each row is why the run of another computer goes back after a restart, what happens while the dispatcher is off, and what hive test says. */
 const GOES_BACK: [why: string, meanwhile: (home: string, worker: Working) => void, says: string][] = [

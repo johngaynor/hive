@@ -36,7 +36,7 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { headOf } from "../card/card.ts";
 import { HiveError } from "../error.ts";
-import { allKept, forget, keep, keptOf } from "./kept.ts";
+import { DamagedLog, allKept, forget, keep, keptOf } from "./kept.ts";
 import type { Kept } from "./kept.ts";
 import { FROM_LAUNCHD } from "../launchd.ts";
 import { everyTick } from "./lease.ts";
@@ -784,13 +784,26 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     over.delete(id);
   };
 
+  /** What an earlier dispatcher kept of the run, or null when it kept nothing. One whose log is damaged is dropped, or no dispatcher could start until someone removed it: what is kept of it goes, and `why` is for the notes on it. */
+  const keptOrDropped = (id: number, checkout: string | null): { kept: Kept | null; why?: string } => {
+    try {
+      return { kept: keptOf(id) };
+    } catch (error) {
+      if (!(error instanceof DamagedLog)) throw error;
+      forget(id);
+      const since = `since ${error.message}.`;
+      says(`${checkout === null ? "Run" : `${nameOf(checkout)}: run`} ${id} was dropped, ${since}`);
+      return { kept: null, why: `Dropped, ${since}` };
+    }
+  };
+
   // What an earlier dispatcher left.
   const isOther = queue.protocol() !== PROTOCOL;
   for (const { id, agent, checkout, areas, shard, backFrom, by } of queue.left()) {
-    const kept = keptOf(id);
+    const { kept, why = howEnded("cancelled") } = keptOrDropped(id, checkout);
     if (kept === null || checkout === null) {
       queue.end(id, "cancelled");
-      if (checkout !== null) record(nameOf(checkout), howEnded("cancelled"));
+      if (checkout !== null) record(nameOf(checkout), why);
       continue;
     }
     const run = newRun(agent, checkout, areas, shard, kept, backFrom);
@@ -819,7 +832,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   queue.setProtocol(PROTOCOL);
   for (const id of allKept()) {
     if (runs.has(id) || over.has(id)) continue;
-    const kept = keptOf(id);
+    const { kept } = keptOrDropped(id, null);
     if (kept === null || kept.ended() === null) forget(id);
     else over.set(id, newRun("", "", [], "", kept));
   }

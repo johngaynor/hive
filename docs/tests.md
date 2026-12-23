@@ -241,12 +241,13 @@ When nobody is signed in on the Mac's screen, as when you install it over SSH, i
 
 The dispatcher starts itself again when the checkout of hive that it runs from comes to a commit with other code, whoever pulled it, such as [a watch on hive's own repo](watching-the-cards.md#watching-the-cards). It sees that within a few seconds, says so, stops its tests and goes on in the same terminal with the new code. A commit that changes only other files, such as this README, or an edit that you haven't committed, doesn't do that. When the new code can't start, such as when it needs a package that isn't installed, the dispatcher ends with the reason, and is yours to start again. Ctrl-C ends it as ever, also while it starts again.
 
-You can also stop it whenever you like, and start it again. No run is lost in either case, also when it was killed. Each `hive test` that had handed in its run says that it waits for the dispatcher, and goes on by itself once one runs again:
+You can also stop it whenever you like, and start it again. No run is lost in either case, also when it was killed, unless what is kept of it on disk was damaged. Each `hive test` that had handed in its run says that it waits for the dispatcher, and goes on by itself once one runs again:
 
 - **A run that waited** is still in its queue, with the same turn.
 - **A run on [another machine](#running-the-tests-on-other-machines)** goes on there meanwhile. `hive test` then prints what it missed, with nothing lost or twice, and ends as the tests did. When that machine doesn't come back within 30 seconds of the start, the run goes back in its queue. It also does when the new dispatcher's hive doesn't match the machine's any more.
 - **A run on the dispatcher's own computer** stops with the dispatcher, and starts from the beginning. `hive test` says so.
 - **A run whose `hive test` is gone** is cancelled about 30 seconds after the start, and never begins if it hadn't. So a restart of the computer, which ends each `hive test`, leaves no runs.
+- **A run whose log has a damaged line** is dropped, and all others go on. The dispatcher says which run it dropped, and which line of the log couldn't be read, as in `a-card: run 2 was dropped, since line 4 of its log can't be read: it isn't JSON.` The run's `hive test` fails, and says to run the tests again. A last line that was cut off when the dispatcher was killed doesn't count as damaged: only that line goes, and the run goes on.
 
 The wait for the dispatcher has no limit. Ctrl-C in `hive test` ends it, and cancels the run.
 
