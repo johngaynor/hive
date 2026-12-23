@@ -99,17 +99,48 @@ const SCENES: [what: string, level: string, play: (scene: Scene, t: TestContext)
     },
   ],
   [
-    "none is written when AWS refuses a launch and a termination, though the second is said in the same words",
+    "none is written when aws answers with what isn't JSON, which also ends an outage, so that the next one is written",
+    "moderate",
+    async (scene, t) => {
+      const { cloud, here, look, handsIn } = scene;
+      await busyMini(scene);
+      await handsIn("a");
+      cloud.fails(ENDED);
+      /** A look at which another aws is first on the PATH, whose answer can't be read. */
+      const looksUnreadable = async () => {
+        const before = process.env.PATH;
+        commands(t, { aws: "echo '<html>'" });
+        await look(5 * MINUTE);
+        setEnv(t, "PATH", before);
+      };
+      const said = () => here.said().split("hive can't read what aws answered, since it isn't JSON.\n").length - 1;
+      const line = cantRent(`${NO_SIGN_IN} 1 run waits.`);
+      await looksUnreadable();
+      await look(); // One that doesn't ask AWS again.
+      assert.deepEqual([said(), events()], [1, []]);
+      await look(5 * MINUTE);
+      assert.deepEqual(events(), [line]);
+      await looksUnreadable();
+      assert.deepEqual([said(), events()], [2, [line]]);
+      await look(5 * MINUTE);
+      assert.deepEqual(events(), [line, line]);
+    },
+  ],
+  [
+    "none is written when AWS refuses a launch and a termination, though the termination is said in the same words",
     "moderate",
     async (scene) => {
       const { cloud, here, look, handsIn } = scene;
       await busyMini(scene);
       cloud.add("rent-1");
       for (const run of ["a", "b"]) await handsIn(run);
-      const why = "You are not authorized";
-      for (const what of ["run-instances", "terminate-instances"]) cloud.fails(why, what);
+      const noLaunch = "An error occurred (UnauthorizedOperation) when calling the RunInstances operation: No launch for you";
+      const noEnd = "No termination for you";
+      cloud.fails(noLaunch, "run-instances");
+      cloud.fails(noEnd, "terminate-instances");
       await look(10 * MINUTE);
-      await until("both are refused", () => here.said().includes(cantReach(why).trimEnd()) && cloud.calls("run-instances") > 0);
+      await until("the launch is refused", () => here.said().includes(`No machine was rented as rent-2. AWS said:\n  hive-rent-arm64: ${noLaunch}\n`));
+      await until("the termination is refused", () => here.said().includes(`${cantReach(noEnd)}rent-1 wasn't given back.`));
       await look();
       assert.deepEqual(events(), []);
     },
