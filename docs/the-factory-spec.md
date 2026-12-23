@@ -270,18 +270,18 @@ blueprint:
 - **All else in the step stays as the import has it,** its `x-` keys too, but for the gates that `gateOverrides`, below, changes. A step with no `x-may` goes by the worker that it then has: `change` for the blueprint's worker, and `read` for any other. A step whose `x-may` is `edit` or `change` can't go to any worker but the blueprint's.
 - **A new reviewer needs `workerRole: review`** at the top of its `worker.md`, since that is how hive tells a reviewer. One that extends a shared reviewer has it from there, unless it sets another `workerRole`.
 
-**`staffing.foreman` names the blueprint's own worker,** which is the main agent, and is no step. With this one, the factory's own `lead` is the main agent and does the build step:
+**`staffing.foreman` names the blueprint's own worker,** which is the main agent, and is no step. Take a shared blueprint `small`, of which only the build step changes files, so that each other step has `x-may: read` or no `x-may`. With this, the factory's own `lead` is the main agent and does the build step:
 
 ```yaml
 blueprint:
-  extends: base/default
+  extends: base/small
   staffing:
     foreman: lead
     build: lead
 ```
 
 - **Each step keeps the worker that it had,** unless `staffing` or `workers` changes that one too. So the steps of the shared blueprint's own worker stay with that one, which is then no longer the main agent.
-- **Such a step may then only read.** One with no `x-may` becomes `read`, and one whose `x-may` is `edit` or `change` is a problem of the factory. So `staffing` has to give each step that changes files to the new worker as well.
+- **Such a step may then only read.** One with no `x-may` becomes `read`, and one whose `x-may` is `edit` or `change` is a problem of the factory. So `staffing` has to give each step that changes files to the new worker as well. With `base/default` in place of `base/small`, hive refuses the example, since more steps than build have `edit` or `change` there.
 - **To change the worker in all of its places at once,** use `workers`, as follows.
 
 **A factory can put another worker in the place of a shared one,** in every step that has it, with `workers`. With this one, the factory's own `lead` does all that the shared `foreman` did:

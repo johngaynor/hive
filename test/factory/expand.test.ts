@@ -665,7 +665,7 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ],
   ["imports a factory whose blueprint extends what isn't there", { shared: blueprint("more/default"), problems: (sha) => inner(sha, "factory.yaml blueprint: it extends more/default, and there is no imports/more.yaml") }],
   [
-    "imports a factory with staffing.foreman in its blueprint",
+    "imports a factory that names one that is no worker as its blueprint's own, and whose blueprint extends what isn't there",
     {
       shared: blueprint("more/default", ", staffing: { foreman: strict }"),
       problems: (sha) => inner(sha, "factory.yaml blueprint: it extends more/default, and there is no imports/more.yaml", "factory.yaml blueprint: its staffing gives foreman to strict, and there is no worker strict"),
@@ -751,7 +751,7 @@ const WRONG: [what: string, wrong: Wrong][] = [
       problems: () => ["factory.yaml build: its x-may can only be read for a step of strict, since only foreman, the blueprint's worker, may change files"],
     },
   ],
-  ["makes no worker the blueprint's own", { local: staffing("foreman: strict"), problems: () => ["factory.yaml blueprint: its staffing gives foreman to strict, and there is no worker strict"] }],
+  ["names one that is no worker as the blueprint's own", { local: staffing("foreman: strict"), problems: () => ["factory.yaml blueprint: its staffing gives foreman to strict, and there is no worker strict"] }],
   ["makes a worker that the import doesn't select the blueprint's own", { local: staffing("foreman: base/strict"), problems: () => [`factory.yaml blueprint: its staffing gives foreman to base/strict, and ${BASE} doesn't select the worker strict`] }],
   [
     "makes another worker the blueprint's own, and leaves the steps that change files with the one before",
@@ -985,6 +985,18 @@ const CHAINS: [what: string, change: (factory: string) => void, workers: string,
       theirs.agents.auditor = { name: "auditor", description: "", prompt: "Audit it.", model: "", effort: "", role: "review" };
       theirs.steps.review!.agent = "auditor";
     },
+  ],
+  [
+    "staffing.foreman",
+    (factory) => { writeWorker(factory, "lead", "description: Leads.", "Lead."); staffing("foreman: lead, build: lead")(factory); },
+    "foreman, reviewer, lead",
+    (theirs) => {
+      theirs.agents.lead = { name: "lead", description: "Leads.", prompt: "Lead.", model: "", effort: "", role: "custom" };
+      theirs.mainAgent = "lead";
+      for (const step of Object.values(theirs.steps)) if (step.name !== "build") step.may = "read"; // As a step with no x-may is, unless it is of the blueprint's worker.
+      theirs.steps.build!.agent = "lead";
+    },
+    withoutMay("build"),
   ],
   [
     "workers",
