@@ -124,14 +124,15 @@ const rentedOnes = (...states: string[]) => states.map((state, i) => ({ name: `r
 /** What is in the hive scene, by the ids of its combs and its clouds. */
 const standing = (el: any) => [...drawn(el).ids.keys()].filter((id) => /^scene-(comb|cloud)-/.test(id)).sort();
 
-/** Each row is a room, the layout that fits it best, by its picture, how big that is in its own pixels, how big each of those is drawn, where its corner and the hive's middle are, and the ids of its first two combs. */
-const HIVES: [room: [number, number], name: string, own: [number, number], size: number, corner: [number, number], hive: [number, number], combs: string[]][] = [
-  [[1500, 500], "panel", [734, 210], 2, [16, 40], [367, 118], ["scene-comb--4,4", "scene-comb-4,-6"]],
-  [[1600, 300], "strip", [734, 136], 2, [66, 14], [367, 86], ["scene-comb--4,2", "scene-comb-4,-4"]],
-  [[480, 900], "square", [501, 460], 1, [-10, 220], [251, 238], ["scene-comb--4,8", "scene-comb-4,-8"]],
+/** Each row is a room, the layout that fits it best, by its picture, how big that is in its own pixels, how big each of those is drawn, where its corner and the hive's middle are, the ids of its first two combs, and where the first card's cell and the second cloud are. */
+const HIVES: [room: [number, number], name: string, own: [number, number], size: number, corner: [number, number], hive: [number, number], combs: [string, string], cell: [number, number], cloud: [number, number]][] = [
+  [[1500, 500], "panel", [734, 210], 2, [16, 40], [367, 118], ["scene-comb--4,4", "scene-comb-4,-6"], [268, 164], [707, 87]],
+  [[1600, 300], "strip", [734, 136], 2, [66, 14], [367, 86], ["scene-comb--4,2", "scene-comb-4,-4"], [268, 112], [710, 75]],
+  [[480, 900], "square", [501, 460], 1, [-10, 220], [251, 238], ["scene-comb--4,8", "scene-comb-4,-8"], [152, 322], [472, 198]],
 ];
-for (const [[width, height], name, [wide, high], size, corner, [hiveX, hiveY], combs] of HIVES) {
-  test(`the Hive view has the combs, the clouds and the bees of the hive scene in the layout ${name}, in the middle of a room of ${width} by ${height}, with no head row`, async () => {
+for (const [[width, height], name, [wide, high], size, corner, [hiveX, hiveY], combs, [cellX, cellY], [cloudX, cloudY]] of HIVES) {
+  test(`the Hive view has the combs, the clouds and the bees of the hive scene in the layout ${name}, in the middle of a room of ${width} by ${height}, with no head row`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: 1_000_000_000_000 }); // The scene is at its first moment.
     const { draw } = await hiveView(cardsOf("Working", "Asking", "Stuck", "See PR", "No PR", "On PR", "Working"), rentedOnes("busy", "idle"));
     const room = draw(width, height);
     const { ids, texts } = drawn(room);
@@ -145,8 +146,27 @@ for (const [[width, height], name, [wide, high], size, corner, [hiveX, hiveY], c
     assert.deepEqual(standing(room), [...combs, "scene-cloud-0", "scene-cloud-1"].sort());
     // The bee that circles the card that asks, the one that sits on the stuck one, and the two around the hive.
     for (const id of ["scene-bee-1", "scene-bee-2", "scene-bee-home-0", "scene-bee-home-1"]) assert.ok(ids.has(id), id);
+    // The box of a cell is 11 to the left of where it stands and 28 over it, that of a cloud 40 and 14, and that of a bee 3 and 2.
+    const cell = ids.get(combs[0]).kids.filter(({ wide }: { wide: number }) => wide === 22 * size)[5]; // From back to front, the first card's is the sixth.
+    const cloud = ids.get("scene-cloud-1").kids[0];
+    const bee = ids.get("scene-bee-home-0"); // It starts 54 to the right of the hive's middle and 46 over it.
+    const places = { cell: [cell.atLeft, cell.atTop], cloud: [cloud.atLeft, cloud.atTop], bee: [bee.atLeft, bee.atTop] };
+    const from = (x: number, y: number) => [x * size, y * size];
+    assert.deepEqual(places, { cell: from(cellX - 11, cellY - 28), cloud: from(cloudX - 40, cloudY - 14), bee: from(hiveX + 54 - 3, hiveY - 46 - 2) });
   });
 }
+
+test("in the Hive view, a card whose answer or resume is on its way has no bubble over its cell any more", async () => {
+  const [asks, stuck] = cardsOf("Asking", "Stuck");
+  const { draw } = await hiveView([{ ...asks, asks: { key: "q1" } }, { ...stuck, resume: { key: "r1" } }], []);
+  /** What is over the combs and the bees, which have an id each, and the floor, which has a file. */
+  const bubbles = () => draw(1500, 500).kids[0].kids.filter((kid: object) => !("elementId" in kid) && !("file" in kid)).length;
+  assert.equal(bubbles(), 2);
+  world.kept["hive-answers"] = { q1: "Yes" };
+  assert.equal(bubbles(), 1);
+  world.kept["hive-answers"] = { q1: "Yes", r1: null };
+  assert.equal(bubbles(), 0);
+});
 
 test("the Hive view has only the dark of the hive scene before Herdr has said how much room there is", async () => {
   const { draw } = await hiveView(cardsOf("Working"), []);

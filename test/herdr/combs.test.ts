@@ -284,14 +284,22 @@ const DOOR = [345, 86] as const;
 
 /** Two rented machines that run tests, which are at the left and the right of the scene. */
 const RUN = ["rent-1", "rent-2"].map((name) => machine(name, "busy"));
-/** Each row is what a bee flies to and on which side of the hive, its ways, the top of what it flies to, and whether it faces left on the way out. For a machine that is 10 over the middle of its comb. */
-const SIDES: [to: string, all: () => ReturnType<typeof waysIn>, top: readonly [number, number], left: boolean][] = [
-  ["a working cell at its left", () => ways("0", 1, "Working"), TOP, true],
-  ["a working cell at its right", () => ways("10", 7, "Working"), [444, 55 - 18], false],
-  ["a rented machine at its left", () => waysIn("cloud-0", risen(cloudsOf(RUN).combs, CLOUDS)), [24, 75 - 10], true],
-  ["a rented machine at its right", () => waysIn("cloud-1", risen(cloudsOf(RUN).combs, CLOUDS)), [710, 75 - 10], false],
+/** Checks that a bee on these ways is `arc` over the straight line from the door to 3 over `top` when it is midway, on average, since it also sways by up to 1.5. */
+function fliesOver(all: ReturnType<typeof waysIn>, [doorX, doorY]: readonly [number, number], [topX, topY]: readonly [number, number], arc: number) {
+  const midway = all.filter((way) => way !== null && Math.abs(way.x - (doorX + topX) / 2) <= 3);
+  assert.ok(midway.length > 0, "it gets midway");
+  const over = (doorY + topY - 3) / 2 - midway.reduce((sum, way) => sum + way!.y, 0) / midway.length;
+  assert.ok(Math.abs(over - arc) <= 1, `it is ${over.toFixed(1)} over the line midway, not ${arc}`);
+}
+
+/** Each row is what a bee flies to and on which side of the hive, its ways, the top of what it flies to, whether it faces left on the way out, and how high its arc is. For a machine the top is 10 over the middle of its comb. The arc is the strip's 14 for a machine and 0.7 of that for a cell, and more for some, by their number, so that they don't all fly the same way. */
+const SIDES: [to: string, all: () => ReturnType<typeof waysIn>, top: readonly [number, number], left: boolean, arc: number][] = [
+  ["a working cell at its left", () => ways("0", 1, "Working"), TOP, true, 9.8],
+  ["a working cell at its right", () => ways("10", 7, "Working"), [444, 55 - 18], false, 9.8 + 6],
+  ["a rented machine at its left", () => waysIn("cloud-0", risen(cloudsOf(RUN).combs, CLOUDS)), [24, 75 - 10], true, 14],
+  ["a rented machine at its right", () => waysIn("cloud-1", risen(cloudsOf(RUN).combs, CLOUDS)), [710, 75 - 10], false, 14 + 5],
 ];
-for (const [to, waysOf, [topX, topY], left] of SIDES) {
+for (const [to, waysOf, [topX, topY], left, arc] of SIDES) {
   test(`a bee flies between the hive's door and ${to} in the hive scene, and comes back with honey`, () => {
     const all = waysOf();
     const out = all.filter((way) => way !== null);
@@ -300,6 +308,7 @@ for (const [to, waysOf, [topX, topY], left] of SIDES) {
     assert.deepEqual([near(false, DOOR), near(false, [topX, topY - 3]), near(true, [topX, topY - 3]), near(true, DOOR)], [true, true, true, true]);
     assert.ok(out.every(({ x }) => x >= Math.min(topX, DOOR[0]) - 2 && x <= Math.max(topX, DOOR[0]) + 2), "and nowhere past either");
     assert.ok(out.every(({ flip, honey }) => flip === (honey ? !left : left)), "it faces the way that it flies");
+    fliesOver(all, DOOR, [topX, topY], arc);
   });
 }
 
@@ -324,21 +333,22 @@ test("the two bees around the hive fly round its top in the hive scene, each on 
 /**
  * Each row is one of the design's other two layouts, and where things are in it, in the
  * design's pixels and worked out from its numbers: the combs on the floor, by their column
- * and row, the clouds, the first cell of the first comb and of the first cloud, and the
- * middle of the way of the bees around the hive, whose door is 22 to its left and 46 down.
+ * and row, the clouds, the first cell of the first comb and of the first cloud, the
+ * middle of the way of the bees around the hive, whose door is 22 to its left and 46 down,
+ * and how high the arc of a bee to the first cloud is. To the first cell it is 0.7 of that.
  */
-const PLACED: [name: "panel" | "square", combs: string[], clouds: string[], cell: [number, number], small: [number, number], home: [number, number]][] = [
+const PLACED: [name: "panel" | "square", combs: string[], clouds: string[], cell: [number, number], small: [number, number], home: [number, number], arc: number][] = [
   ["panel", ["-4,4", "4,-6", "4,4", "-4,-6", "-8,-2", "8,-2", "-8,6", "8,6"], [
     "27,87", "707,87", "27,130", "707,130", "27,44", "707,44", "27,173", "707,173",
     "74,101", "660,101", "74,144", "660,144", "74,58", "660,58", "74,187", "660,187",
     "121,87", "613,87", "121,130", "613,130", "121,44", "613,44", "121,173", "613,173",
-  ], [268, 164], [20, 93], [367, 72]],
+  ], [268, 164], [20, 93], [367, 72], 30],
   ["square", ["-4,8", "4,-8", "4,8", "-4,-8", "0,14", "0,-12", "-4,0", "4,0"], [
     "30,198", "472,198", "30,254", "472,254", "30,142", "472,142", "30,310", "472,310", "30,86", "472,86", "30,366", "472,366",
     "77,220", "425,220", "77,276", "425,276", "77,164", "425,164", "77,332", "425,332", "77,108", "425,108", "77,388", "425,388",
-  ], [152, 322], [23, 203], [251, 192]],
+  ], [152, 322], [23, 203], [251, 192], 34],
 ];
-for (const [name, combs, clouds, cell, small, [homeX, homeY]] of PLACED) {
+for (const [name, combs, clouds, cell, small, [homeX, homeY], arc] of PLACED) {
   test(`in the ${name}, the combs, the clouds and the bees of the hive scene are where the design has them`, () => {
     const layout = LAYOUTS[name];
     const [floor, sky] = [new Moving(), new Moving(CLOUDS)];
@@ -350,8 +360,16 @@ for (const [name, combs, clouds, cell, small, [homeX, homeY]] of PLACED) {
 
     const home = waysIn("home-0", onFloor, layout);
     assert.deepEqual([spread(home, "x"), spread(home, "y")], [[homeX - 54, homeX + 54], [homeY - 18, homeY + 18]]);
-    const out = waysIn("0", onFloor, layout).filter((way) => way !== null);
-    for (const [x, y] of [[homeX - 22, homeY + 46], [cell[0], cell[1] - 18 - 3]] as const) assert.ok(out.some((way) => Math.hypot(way.x - x, way.y - y) <= 3), `a bee gets to ${x}, ${y}`);
+    const door = [homeX - 22, homeY + 46] as const;
+    const [cloudX, cloudY] = clouds[0]!.split(",").map(Number) as [number, number];
+    const flights = [
+      [waysIn("0", onFloor, layout), [cell[0], cell[1] - 18], arc * 0.7],
+      [waysIn("cloud-0", risen(cloudsOf(RUN).combs, CLOUDS, layout), layout), [cloudX, cloudY - 10], arc],
+    ] as const;
+    for (const [all, top, high] of flights) {
+      for (const [x, y] of [door, [top[0], top[1] - 3]] as const) assert.ok(all.some((way) => way !== null && Math.hypot(way.x - x, way.y - y) <= 3), `a bee gets to ${x}, ${y}`);
+      fliesOver(all, door, top, high);
+    }
   });
 }
 
@@ -380,6 +398,7 @@ for (const [width, size, left, height] of WIDTHS) {
 const ROOMS: [what: string, width: number, height: number, name: string, size: number, left: number, top: number][] = [
   ["one that the panel just fits at 2", 1468, 420, "panel", 2, 0, 0],
   ["one that is a pixel too narrow for that, where the strip fits as big", 1467, 420, "panel", 1.5, 183, 53],
+  ["one where the strip would be bigger only at a size that isn't whole or half", 1100, 300, "panel", 1, 183, 45],
   ["a low and wide one", 1600, 300, "strip", 2, 66, 14],
   ["a high one", 803, 900, "square", 1.5, 26, 105],
   ["one that the panel just fits at 1, and the strip as big", 734, 210, "panel", 1, 0, 0],

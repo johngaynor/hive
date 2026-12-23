@@ -139,7 +139,7 @@ export function stripOf(width) {
  * `name` of the layout that can be drawn biggest there, the `size` of each of its pixels,
  * a whole or half one, and at least 1, and where its corner is, as `left` and `top`, which
  * are less than 0 where the scene is cut off. In a room that none fits at 1, it is the one
- * that would fit biggest at any size, since that is cut off the least.
+ * that would fit biggest at its exact size, not rounded to a whole or half one.
  */
 export function roomOf(width, height) {
   const fits = Object.entries(LAYOUTS).map(([name, layout]) => ({ name, exact: Math.min(width / layout.width, height / layout.height) }));
