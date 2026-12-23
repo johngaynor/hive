@@ -1,9 +1,10 @@
 // Runs the test files that it is given after the limit of each test in them, in
 // milliseconds, by their names or a glob, for run.sh. With TEST_SHARD, it runs
 // only the files of that shard, which shards.ts deals out by how long each takes.
-// The longest go first, so that none of them runs by itself at the end. It prints
-// each test, and report.ts reports it. With TEST_TIMES=1, it prints at the very end
-// how long each file took, from its start to its end, as test/times.txt has it.
+// With TEST_WITHOUT, it leaves out those of the areas in it. The longest go first,
+// so that none of them runs by itself at the end. It prints each test, and
+// report.ts reports it. With TEST_TIMES=1, it prints at the very end how long each
+// file took, from its start to its end, as test/times.txt has it.
 //
 // It is here in place of node --test for ends.ts, which ends a file whose test has
 // left something open, such as a timer. Node can do that with --test-force-exit, or

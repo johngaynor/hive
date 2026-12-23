@@ -68,6 +68,15 @@ export function profileSet(): string | null {
   return isProfileName(name) ? name : null;
 }
 
+/** What tells whether the profile is still the same: its name, null when none is set, or why the file can't be read, which no profile can be called, since it has spaces. */
+export function profileMark(): string | null {
+  try {
+    return profileSet();
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
 /** Runs aws with these arguments and that `profile`, which is the one that the user set unless another is given, without blocking this process, and gives back the JSON that it answers with. It throws a NoAws when there is no aws, an AwsError when aws fails, gives no answer within `limit` or is ended by `stop`, an UnreadableAnswer when its answer isn't JSON, and an UnreadableProfile when the profile that was set can't be read. */
 export async function aws(args: string[], limit = LIMIT, stop?: AbortSignal, profile = profileSet()): Promise<unknown> {
   let said: string;
