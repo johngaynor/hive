@@ -151,8 +151,8 @@ export class FactoryError extends HiveError {
   }
 }
 
-/** Reads the factory in `folder`, or throws a FactoryError that lists every problem it has. It refuses every `extends`, and doesn't look at import files, so a factory that may import something is read from the folder that `expanded` gives for it. With `ofRoutine`, for the spec of a routine, it leaves out what is wrong with a step for having steps inside it, since readWork refuses each such step, and advice on what goes on a step inside would be wrong there. With `ofImport`, for a factory that another one imports, it leaves out what is wrong with its foreman, since OFS's rules on that hold for what the other one expands to, which can have a foreman of its own. */
-export function readFactory(folder: string, { ofRoutine = false, ofImport = false }: { ofRoutine?: boolean; ofImport?: boolean } = {}): Factory {
+/** Reads the factory in `folder`, or throws a FactoryError that lists every problem it has. It refuses every `extends`, and doesn't look at import files, so a factory that may import something is read from the folder that `expanded` gives for it. With `ofRoutine`, for the spec of a routine, it leaves out what is wrong with a step for having steps inside it, since readWork refuses each such step, and advice on what goes on a step inside would be wrong there. With `anyForeman`, it leaves out what is wrong with its foreman. That is for a factory that another one imports, since OFS's rules on that hold for what the other one expands to, which can have a foreman of its own, and for the factory of a card under way, which may have started before hive checked this and can't be given another. */
+export function readFactory(folder: string, { ofRoutine = false, anyForeman = false }: { ofRoutine?: boolean; anyForeman?: boolean } = {}): Factory {
   const spec = readSpec(folder);
   const { workers: read, problems: ofWorkers } = readWorkers(folder);
   const workers = read ?? [];
@@ -193,7 +193,7 @@ export function readFactory(folder: string, { ofRoutine = false, ofImport = fals
     if (!Object.hasOwn(agents, worker)) problems.push(`${where}: there is no agent ${worker} in workers/`);
   };
   checkAgent(blueprint.worker, `${SPEC} blueprint`);
-  if (!ofImport) problems.push(...foremanProblems(Object.values(agents), blueprint.worker));
+  if (!anyForeman) problems.push(...foremanProblems(Object.values(agents), blueprint.worker));
 
   const names = stagesIn(blueprint).map(({ name }) => name);
   const twice = new Set(names.filter((name, index) => names.indexOf(name) !== index));

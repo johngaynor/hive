@@ -35,7 +35,7 @@ import { mapping, readYaml } from "./schema.ts";
 const EXPANDED = "expanded";
 
 /** What the records go by. It has to change with what hive makes of the same files, or refuses in them, so that no record of an older hive is taken for this one's. */
-const RECORDS = "24";
+const RECORDS = "25";
 
 /** The folder of an expanded factory for the prompts of the steps that extend, unless one of its own prompts is in a folder of that name. */
 const STEP_PROMPTS = "extended";
@@ -55,7 +55,7 @@ type Files = Map<string, Buffer>;
 /** What readFactory is told of the factory that it reads. */
 interface Reading {
   ofRoutine: boolean;
-  ofImport: boolean;
+  anyForeman: boolean;
 }
 
 /** A factory as its own files have it. */
@@ -113,29 +113,32 @@ type Extended = { from: Import; name: string } | { problem: string } | null;
  * any problem to readFactory, or to readRoutine for a routine. `ofRoutine` is as
  * for readFactory, for what is told beside those automations and skills, and of
  * what `folder` expands to. What it imports is read as a factory all the same,
- * but for what is wrong with its foreman, which only `folder` itself is told.
+ * but for what is wrong with its foreman, which only `folder` itself is told, and
+ * with `anyForeman`, as for readFactory, not even that.
  */
-export function expanded(folder: string, { fetch = true, ofRoutine = false }: { fetch?: boolean; ofRoutine?: boolean } = {}): string {
-  return expandedAfter(folder, [], fetch, ofRoutine);
+export function expanded(folder: string, { fetch = true, ofRoutine = false, anyForeman = false }: { fetch?: boolean } & Partial<Reading> = {}): string {
+  return expandedAfter(folder, [], fetch, { ofRoutine, anyForeman });
 }
 
 /**
  * Reads the factory in `folder` for cards to go through, from `plain`, the
  * folder that `expanded` gives for it. It throws a FactoryError for `folder` as
  * `expanded` and readFactory do, and when one of ROUTINE_KEYS is at the top of
- * the factory.yaml, its own or from the import whose blueprint it extends.
+ * the factory.yaml, its own or from the import whose blueprint it extends. When
+ * `folder` is an expanded one already, it is that of a card under way, whose
+ * sub-issue starts through it, so what is wrong with its foreman is left out.
  */
 export function readForCards(folder: string): { plain: string; factory: Factory } {
   const plain = expanded(folder);
-  const factory = readFactory(plain);
+  const factory = readFactory(plain, { anyForeman: isExpanded(folder) });
   const spec = mapping(readSpec(plain).data) ?? {};
   const problems = ROUTINE_KEYS.filter((key) => Object.hasOwn(spec, key)).map((key) => `${SPEC}: it has ${key}, and only a routine has that key`);
   if (problems.length > 0) throw new FactoryError(folder, problems);
   return { plain, factory };
 }
 
-/** Does what `expanded` says for the factory in `folder`, which the imports of `chain` led to, from the outermost on. */
-function expandedAfter(folder: string, chain: Import[], fetch: boolean, ofRoutine = false): string {
+/** Does what `expanded` says for the factory in `folder`, which the imports of `chain` led to, from the outermost on. `reading` is what readFactory is told of it. */
+function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading: Reading): string {
   // Each file is read once, and the record goes by what that gave. With a second read for the record, a file that is saved in between would have what the old one expanded to on record as the new one's.
   const files: Files = new Map();
   const reader = keeping(folder, files);
@@ -151,7 +154,7 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, ofRoutin
   // The automations and skills of an import are let be, since only the blueprint and the workers come from it. An expanded factory has none, and what is in their place there is a prompt.
   const unused = chain.length === 0 && !isExpanded(folder) ? [...automationProblems(folder), ...skillProblems(folder, ofWorkers)] : [];
   if (read.imports.length === 0 && read.problems.length === 0 && !extendsBlueprint && stepsThatExtend.length === 0 && !workers.some(extendsWorker)) {
-    if (unused.length > 0) throw new FactoryError(folder, [...problemsOf(folder, ofRoutine), ...unused]);
+    if (unused.length > 0) throw new FactoryError(folder, [...problemsOf(folder, reading), ...unused]);
     return folder;
   }
 
@@ -182,7 +185,6 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, ofRoutin
   const own: Own = { folder, spec, workers, files };
   const record = problems.length > 0 ? null : recordOf(files);
   const known = record === null ? null : folderIn(record);
-  const reading: Reading = { ofRoutine, ofImport: chain.length > 0 };
   if (known !== null) return checked(known, folder, reading);
 
   const shared = new Map<Import, Shared>();
@@ -266,10 +268,10 @@ function isExpanded(folder: string): boolean {
   return path.dirname(path.resolve(folder)) === path.join(homedir(), ".hive", EXPANDED);
 }
 
-/** What readFactory finds wrong with the factory in `folder`, or with `ofRoutine`, with the routine in it. */
-function problemsOf(folder: string, ofRoutine: boolean): string[] {
+/** What readFactory finds wrong with the factory in `folder`, or with the routine in it, when it is told `reading`. */
+function problemsOf(folder: string, reading: Reading): string[] {
   try {
-    readFactory(folder, { ofRoutine });
+    readFactory(folder, reading);
     return [];
   } catch (error) {
     if (error instanceof FactoryError) return error.problems;
@@ -545,9 +547,10 @@ function readShared(one: Import, chain: Import[], fetch: boolean): Shared | { pr
     const isPlain = its.imports.length === 0 && its.problems.length === 0 && !parts.some((part) => Object.hasOwn(part, "extends"));
     let from = root;
     let itsProblems: string[] = [];
+    const reading: Reading = { ofRoutine: false, anyForeman: true };
     try {
-      if (!isPlain) from = expandedAfter(root, [...chain, one], fetch);
-      readFactory(from, { ofImport: true }); // Also for one that isn't plain, since one that only extends settings comes back as it is.
+      if (!isPlain) from = expandedAfter(root, [...chain, one], fetch, reading);
+      readFactory(from, reading); // Also for one that isn't plain, since one that only extends settings comes back as it is.
     } catch (error) {
       if (!(error instanceof FactoryError)) throw error;
       itsProblems = error.problems;
@@ -997,7 +1000,7 @@ function keep(files: Files, folder: string, record: string, reading: Reading): s
   }
 }
 
-/** Gives back `plain`, an expanded factory, once readFactory has read it. What is wrong with it is told of `folder`, the factory that it comes from. `reading` is what readFactory is told, so a plain one that was kept for a routine or an import is still checked in full when a card's own factory comes to the same one. */
+/** Gives back `plain`, an expanded factory, once readFactory has read it. What is wrong with it is told of `folder`, the factory that it comes from. `reading` is what readFactory is told, so a plain one that was kept for a routine, an import or a card under way is still checked in full when the factory of a new card comes to the same one. */
 function checked(plain: string, folder: string, reading: Reading): string {
   try {
     readFactory(plain, reading);

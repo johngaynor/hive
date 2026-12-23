@@ -1919,17 +1919,27 @@ for (const [what, change, workers, differs, innermost] of CHAINS) {
   });
 }
 
-test("a factory with two foremen can be imported, and is refused as a card's own, also once it was expanded as an import", (t) => {
+test("a factory with two foremen can be imported, also from its record, and is refused as a card's own, with the record of that import and without it", (t) => {
   const twoForemen = (factory: string) => { writeWorker(factory, "lead", "workerRole: foreman", "Lead."); replacing("foreman: lead")(factory); };
-  const { folder, first } = chainOf(t, twoForemen, "lead, reviewer");
-  expanded(folder);
+  const { folder, first, second } = chainOf(t, twoForemen, "lead, reviewer");
+  const plain = expanded(folder);
+  const another = over(path.join(tempFolder(t), "another"), second, "strict", "lead, reviewer");
+  swap(another, "factory.yaml", "name: Strict", "name: Another"); // So that it has no record itself, and its import is read from the one that it has.
+  assert.deepEqual(readFactory(expanded(another)), { ...readFactory(plain), name: "Another" });
+
   const own = strict(path.join(tempFolder(t), "strict"), first);
   twoForemen(own);
-  assert.throws(() => expanded(own), (error) => {
+  const refused = () => assert.throws(() => expanded(own), (error) => {
     assert.ok(error instanceof FactoryError, String(error));
     assert.deepEqual(error.problems, ["factory.yaml: it has 2 foremen, foreman and lead, and can have only one"]);
     return true;
   });
+  refused();
+  const all = path.dirname(plain);
+  const folders = kept();
+  for (const name of readdirSync(all).filter((name) => name.endsWith(".json"))) rmSync(path.join(all, name));
+  refused();
+  assert.deepEqual(kept(), folders, "it came to the folder that was kept for the import");
 });
 
 /** Each row is which of the values of a routine's keys count, the keys at the top of the imported factory and of the outer one, and those that the outer one expands to. The innermost has x-pulls: 3, x-uses: 2 and another tool's x-warp. */

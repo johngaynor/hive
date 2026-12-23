@@ -50,6 +50,7 @@ The spec has two rules on it, which its schemas don't check, in `SPEC.md` §5.2 
 - **Only one of the three is given at a time,** the first that holds.
 - **They hold for what a factory [expands to](#the-expanded-factory),** so the foreman can come from an import.
 - **An import isn't checked for them by itself,** since the factory that takes its workers can have a foreman of its own. So an import can have no foreman, or two. It is checked once it is a card's own factory, or a routine.
+- **A card under way goes on,** also when it started before hive checked this and its factory breaks one of the rules. It keeps its services up while its pull request waits, as before. When its factory was [expanded](#the-expanded-factory), its sub-issues and what its merge starts go through that folder too, and start as well. Any other new card is refused until the factory is put right.
 - **hive does nothing else by this role.** The main agent is the blueprint's `worker`, which is now always the foreman too.
 
 ## Steps inside a step
