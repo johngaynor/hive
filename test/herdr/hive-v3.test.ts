@@ -327,7 +327,7 @@ test("the tile Space of Settings has its title and under it the sections Space, 
   tile.init({}, cx);
   tile.render(cx);
   assert.deepEqual(world.asked, [["node", ["/home/herdr/mods/hive/space.ts", "acme", "/code/api"]]]);
-  const space = { name: "acme", folder: "/spaces/acme", label: "Space/acme", claudeMd: false, uses: "hive's factory default", factories: [{ name: "default", whose: "hive", used: true }], repos: [], designs: [{ kind: "system" }, { kind: "prototypes" }] };
+  const space = { name: "acme", folder: "/spaces/acme", label: "Space/acme", claudeMd: false, uses: "the space acme's factory small", factories: [{ name: "small", whose: "space", used: true }], repos: [], designs: [{ kind: "system" }, { kind: "prototypes" }] };
   world.reads.shift()({ code: 0, stdout: JSON.stringify({ space }), stderr: "" });
   await Promise.all(cx.spawned);
 
