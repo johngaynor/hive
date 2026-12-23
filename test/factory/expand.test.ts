@@ -193,6 +193,32 @@ test("a factory that imports nothing is told of its automations beside what else
   });
 });
 
+/** Each row is a routine's step with steps inside it, as its worker, its other keys and its start, and what is told of it beside an automation that is on. */
+const INSIDE_ROUTINE: [what: string, worker: string, keys: string, start: string, ...problems: string[]][] = [
+  ["nothing else wrong", "other", "", "read"],
+  ["an agent that isn't there", "two", "", "read", "factory.yaml look: there is no agent two in workers/"],
+  // It isn't told to put a key on a step inside, or to give a step another worker, since a routine can have no step there.
+  ...["gates: { ok: { prompt: OK?, outputs: A yes. } }", "x-model: opus", "x-tests: first", "x-push: false"].map((key): [string, string, string, string] => [key, "other", `, ${key}`, "read"]),
+  ["the blueprint's worker", "finder", "", "read"],
+  ["an x-label on its start", "other", "", "[{ stage: read, when: Always., x-label: Bug }]"],
+  ["two edges on its start", "other", "", "[{ stage: read, when: Now. }, { stage: read, when: Later. }]"],
+];
+for (const [what, worker, keys, start, ...problems] of INSIDE_ROUTINE) {
+  test(`a routine that imports nothing, with an automation that is on and steps inside its step, which has ${what}, gets no advice on those steps`, (t) => {
+    const folder = path.join(tempFolder(t), "own");
+    cpSync(DEAD_CODE, folder, { recursive: true });
+    writeWorker(folder, "other", "description: Helps.", "You help.");
+    const look = `{ worker: ${worker}, to: end${keys}, start: { to: ${start} }, stages: { read: { worker: finder, prompt: Read., to: end } } }`;
+    writeFileSync(path.join(folder, "factory.yaml"), `schemaVersion: "0.2.0"\nname: Own\nrepositories: []\nworkerDefaults: { model: opus }\nblueprint: { worker: finder, start: { to: look }, stages: { look: ${look} } }\n`);
+    automation("nightly", SCHEDULE)(folder);
+    assert.throws(() => readOwnRoutine(folder), (error) => {
+      assert.ok(error instanceof FactoryError, String(error));
+      assert.deepEqual(error.problems, [...problems, isOn("nightly")]);
+      return true;
+    });
+  });
+}
+
 /** Each row is what became of the record of what a factory expanded to. */
 const DAMAGED: [what: string, damage: (record: string) => void][] = [
   ["is cut short", (record) => writeFileSync(record, readFileSync(record, "utf8").slice(0, 20))],

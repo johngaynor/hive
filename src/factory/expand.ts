@@ -84,9 +84,10 @@ type Extended = { from: Import; name: string } | { problem: string } | null;
  * FactoryError for `folder` that lists every problem. For one that imports and
  * extends nothing, it does so only when something is wrong with its automations,
  * and leaves any other problem to readFactory, or to readRoutine for a routine.
+ * `ofRoutine` is as for readFactory, for what is told beside those automations.
  */
-export function expanded(folder: string, { fetch = true }: { fetch?: boolean } = {}): string {
-  return expandedAfter(folder, [], fetch);
+export function expanded(folder: string, { fetch = true, ofRoutine = false }: { fetch?: boolean; ofRoutine?: boolean } = {}): string {
+  return expandedAfter(folder, [], fetch, ofRoutine);
 }
 
 /**
@@ -105,7 +106,7 @@ export function readForCards(folder: string): { plain: string; factory: Factory 
 }
 
 /** Does what `expanded` says for the factory in `folder`, which the imports of `chain` led to, from the outermost on. */
-function expandedAfter(folder: string, chain: Import[], fetch: boolean): string {
+function expandedAfter(folder: string, chain: Import[], fetch: boolean, ofRoutine = false): string {
   // Each file is read once, and the record goes by what that gave. With a second read for the record, a file that is saved in between would have what the old one expanded to on record as the new one's.
   const files: Files = new Map();
   const reader = keeping(folder, files);
@@ -120,7 +121,7 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean): string 
   // An import's own are let be, since only the blueprint and the workers come from it. An expanded factory has none, and what is in their place there is a prompt.
   const ofAutomations = chain.length === 0 && !isExpanded(folder) ? automationProblems(folder) : [];
   if (read.imports.length === 0 && read.problems.length === 0 && !extendsBlueprint && !workers.some(extendsWorker)) {
-    if (ofAutomations.length > 0) throw new FactoryError(folder, [...problemsOf(folder), ...ofAutomations]);
+    if (ofAutomations.length > 0) throw new FactoryError(folder, [...problemsOf(folder, ofRoutine), ...ofAutomations]);
     return folder;
   }
 
@@ -225,10 +226,10 @@ function isExpanded(folder: string): boolean {
   return path.dirname(path.resolve(folder)) === path.join(homedir(), ".hive", EXPANDED);
 }
 
-/** What readFactory finds wrong with the factory in `folder`. */
-function problemsOf(folder: string): string[] {
+/** What readFactory finds wrong with the factory in `folder`, or with `ofRoutine`, with the routine in it. */
+function problemsOf(folder: string, ofRoutine: boolean): string[] {
   try {
-    readFactory(folder);
+    readFactory(folder, { ofRoutine });
     return [];
   } catch (error) {
     if (error instanceof FactoryError) return error.problems;
