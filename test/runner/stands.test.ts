@@ -1,7 +1,7 @@
 // Starts hive: none
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -78,6 +78,27 @@ test("the panel gets each machine's tier from the dispatcher, and tier 1 for one
   await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [{ ...idle(OWN), tier: 1 }, { ...busy("mini-1"), tier: 2 }, { ...off("mini-2"), tier: 3 }, idle("mini-3")], waiting: [] })));
   assert.deepEqual((await lineNow()).rows.map(({ name, tier }) => [name, tier]), [[OWN, 1], ["mini-1", 2], ["mini-2", 3], ["mini-3", 1]]);
 });
+
+const CONNECTED = { ...idle("mini"), isConnected: true, rented: { price: 0.17, since: 7, cost: 0.12345 } };
+const LEFT = { ...gone("you@mini"), isConnected: false };
+/** Each row is a machine as the dispatcher has it, the prices in hive's file, or null when that can't be read, and what its row then says of what it costs, or undefined for a machine of your own. */
+const RENTED: [what: string, worker: WorkerState, prices: string | null, rented: Row["rented"]][] = [
+  ["a connected machine with a price", CONNECTED, "0.17 mini\n", { price: 0.17, since: 7, cost: 0.12 }],
+  ["a lost machine with a price", LEFT, "0.357 mini\n", { price: 0.357, since: null, cost: null }],
+  ["a machine with no price", idle("mini"), "0.17 mini-2\n", undefined],
+  ["a connected machine with a price, while the prices can't be read", CONNECTED, null, { price: 0.17, since: 7, cost: 0.12 }],
+  ["a lost machine, while the prices can't be read", LEFT, null, undefined],
+];
+
+for (const [what, worker, prices, rented] of RENTED) {
+  test(`the row of ${what} ${rented === undefined ? "doesn't have it as rented" : `has it as rented for $${rented.price} an hour`}, and this computer's never does`, async (t) => {
+    await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [idle(OWN), worker], waiting: [] })));
+    if (prices === null) mkdirSync(dispatcherFile("prices")); // Which no one can read as a file.
+    else writeFileSync(dispatcherFile("prices"), `1 ${hostname()}\n${prices}`);
+    const [own, its] = (await lineNow()).rows;
+    assert.deepEqual([its!.name, its!.rented, "rented" in its!, "rented" in own!], [worker.name, rented, rented !== undefined, false]);
+  });
+}
 
 /** Each row is what the dispatcher says of the areas and the shard of a busy machine's run, which one of an older hive doesn't, and what hovering its row says then, with the areas and the shard that the row has. */
 const OF_RUN: [what: string, says: Pick<WorkerState, "areas" | "shard">, more: string, has: [areas?: string[], shard?: string]][] = [

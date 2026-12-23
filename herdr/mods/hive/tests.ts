@@ -10,6 +10,7 @@ import { headOf } from "../../../src/card/card.ts";
 import { HiveError } from "../../../src/error.ts";
 import { factoryFor } from "../../../src/card/run-factory.ts";
 import { useNow } from "../../../src/runner/in-use.ts";
+import { pricesIn, pricesText } from "../../../src/runner/prices.ts";
 import { countOf } from "../../../src/runner/progress.ts";
 import { ownName, ownNameOrOwn } from "../../../src/runner/reach.ts";
 import type { Tally } from "../../../src/runner/reach.ts";
@@ -41,6 +42,8 @@ export interface Row {
   isOff?: boolean;
   /** Its tier, from 1 up, which the Machines tab shows. Only a row of the dispatcher's has it, as with `isOff`. */
   tier?: number;
+  /** What a rented machine costs for an hour in dollars, since when it is up and what it has cost since then, to the cent. Those two are null for one that isn't connected. Left out for a machine of the user's own. */
+  rented?: { price: number; since: number | null; cost: number | null };
 }
 
 export interface Line {
@@ -54,7 +57,29 @@ export interface Line {
 export async function lineNow(): Promise<Line> {
   const stands = await standsHere();
   if (stands === null) return { waiting: 0, rows: [rowHere()], dispatcher: false };
-  return { waiting: stands.waiting, rows: stands.machines.map(rowIn), dispatcher: true };
+  const priceOf = pricesNow();
+  const rows = stands.machines.map((stand) => {
+    const rented = rentedOf(stand, priceOf);
+    return { ...rowIn(stand), ...(rented === undefined ? {} : { rented }) };
+  });
+  return { waiting: stands.waiting, rows, dispatcher: true };
+}
+
+/** The price of each machine in hive's file, by its name, or null for one with none. While the file can't be read, none has one, so that the machines still show. */
+function pricesNow(): (worker: string) => number | null {
+  try {
+    return pricesIn(pricesText());
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+    return () => null;
+  }
+}
+
+/** What a rented machine costs, or undefined for one of the user's own. The dispatcher says it of one that is connected. Any other is rented when it has a price by `priceOf`, and no one knows since when it was up. The cost is to the cent, since each change of it has all of Herdr drawn again. */
+export function rentedOf({ name, rented }: Stand, priceOf: (worker: string) => number | null): Row["rented"] {
+  if (rented !== undefined) return { ...rented, cost: Math.round(rented.cost * 100) / 100 };
+  const price = priceOf(name);
+  return price === null ? undefined : { price, since: null, cost: null };
 }
 
 /** The row of a machine that the dispatcher has, with whether it is switched off and its tier. A dispatcher of an older hive says neither, and has every machine in tier 1. */

@@ -1,0 +1,62 @@
+// Starts hive: none
+// What the tile Fleet of the layout hive-v3 shows, worked out from the rows of tests.ts.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { fleetOf } from "../../herdr/mods/hive/fleet.js";
+
+const NOW = 1_000_000_000_000;
+const MINUTE = 60_000;
+
+const row = (name: string, state: string, more: object = {}) => ({ name, state, text: state, more: null, since: null, ...more });
+const WHY = "can't run the tests: it has gone";
+const lost = (name: string, more: object = {}) => row(name, "unreachable", { more: WHY, ...more });
+const busy = (name: string, more: object = {}) => row(name, "busy", { text: "a-card · build", since: NOW - MINUTE, ...more });
+const rented = (price: number, minutes: number | null = 38) => ({ rented: { price, since: minutes === null ? null : NOW - minutes * MINUTE, cost: minutes === null ? null : 0.1 } });
+const MAC = row("this Mac", "idle");
+
+/** Each row is a machine, whether it is rented, and what its row says: its state, what it runs, with its shard, its tooltip, how long it is up and its price for an hour. */
+const MACHINES: [what: string, machine: ReturnType<typeof row>, isRented: boolean, says: [word: string, runs: string, shard: string, tip: string, up: string, price: string]][] = [
+  ["one of yours that runs", busy("mini"), false, ["Running", "a-card · build", "", "a-card · build", "–", "–"]],
+  ["one of yours that runs a shard", busy("mini", { shard: "1/3" }), false, ["Running", "a-card · build", "1/3", "a-card · build", "–", "–"]],
+  ["one of yours that is idle", row("mini", "idle", { since: NOW - 6 * MINUTE }), false, ["Idle", "idle 6m", "", "idle 6m", "–", "–"]],
+  ["one that is idle since an unknown time", row("mini", "idle"), false, ["Idle", "idle", "", "idle", "–", "–"]],
+  ["one of yours that is lost", lost("mini"), false, ["Lost", WHY, "", WHY, "–", "–"]],
+  ["one of yours that is off", row("mini", "off", { more: "switched off for test runs" }), false, ["Off", "–", "", "switched off for test runs", "–", "–"]],
+  ["a rented one that runs a shard", busy("rent-1", { shard: "2/3", ...rented(0.17) }), true, ["Running", "a-card · build", "2/3", "a-card · build", "38m", "$0.17"]],
+  ["a rented one that is idle, for over an hour", row("rent-1", "idle", { since: NOW - 30_000, ...rented(0.357, 72) }), true, ["Idle", "idle 30s", "", "idle 30s", "1h 12m", "$0.357"]],
+  ["a rented one that is lost", lost("rent-1", rented(0.2, null)), true, ["Lost", WHY, "", WHY, "–", "$0.20"]],
+  ["a rented one that is off", row("rent-1", "off", rented(2)), true, ["Off", "–", "", "off", "38m", "$2.00"]],
+  ["a rented one that is up since a moment to come, as after the clock was set back", row("rent-1", "idle", rented(0.0125, -5)), true, ["Idle", "idle", "", "idle", "0m", "$0.0125"]],
+];
+for (const [what, machine, isRented, says] of MACHINES) {
+  test(`in Fleet, ${what} has a row that says ${says.filter(Boolean).join(", ")}`, () => {
+    const { sections } = fleetOf([MAC, machine], null, NOW);
+    assert.deepEqual(sections.map(({ title, note, rows }) => [title, note, rows.length]), isRented ? [["Yours · 1", "no cost", 1], ["Rented · 1", "", 1]] : [["Yours · 2", "no cost", 2]]);
+    const { word, runs, shard, tip, up, price, state, full } = sections.at(-1)!.rows.at(-1)!;
+    assert.deepEqual([word, runs, shard, tip, up, price], says);
+    assert.deepEqual([state, full], [machine.state, machine.name]);
+  });
+}
+
+test("Fleet counts the machines by their state, one that is off among the machines only, and sums up the prices of the rented ones, also of one that is lost", () => {
+  const rows = [busy("this Mac"), busy("mini-1"), row("mini-2", "idle"), lost("mini-3"), row("mini-4", "off"), busy("rent-1", rented(0.17)), lost("rent-2", rented(0.357, null)), row("rent-3", "off", rented(0.17))];
+  assert.deepEqual(fleetOf(rows, null, NOW).counts, { machines: 8, running: 3, idle: 1, trouble: 2, rented: 3, hour: "$0.70" });
+});
+
+test("Fleet has no section and counts nothing with no machine at all", () => {
+  assert.deepEqual(fleetOf([], null, NOW), { counts: { machines: 0, running: 0, idle: 0, trouble: 0, rented: 0, hour: "$0.00" }, sections: [] });
+});
+
+/** Each row is the name that the user gave this Mac, or null for none, and the names in the two sections. */
+const NAMES: [own: string | null, yours: string[], rented: string[]][] = [
+  [null, ["Mac", "john-mini-2", "john-mini-10", "studio"], ["rent-2", "rent-11", "rent-100"]],
+  ["john-ms-m5m", ["john-ms-m5m", "mini-2", "mini-10", "studio"], ["rent-2", "rent-11", "rent-100"]],
+];
+for (const [own, yours, theirs] of NAMES) {
+  test(`Fleet has this Mac first, as ${yours[0]}, then your others in the order they come in, and the rented ones by their number, each by its short name`, () => {
+    const others = ["john-mini-2", "you@john-mini-10", "studio"].map((name) => row(name, "idle"));
+    const rent = ["b@rent-100", "z@rent-11", "rent-2"].map((name) => row(name, "idle", rented(1)));
+    const { sections } = fleetOf([row(own ?? "this Mac", "idle"), ...rent, ...others], own, NOW);
+    assert.deepEqual(sections.map(({ rows }) => rows.map(({ name }) => name)), [yours, theirs]);
+  });
+}
