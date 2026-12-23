@@ -28,16 +28,25 @@ function layoutOf(name: string, view?: string) {
   return layout;
 }
 
-/** What scaling.ts prints, and in how many milliseconds, in a home folder of the test's own, in which `fill` has put what the dispatcher keeps. */
+/** Has a node process write last, on stderr, how many milliseconds of processor time it took. */
+const SAYS_CPU = `--import=data:text/javascript,${encodeURIComponent(`process.on("exit", () => {
+  const { user, system } = process.cpuUsage();
+  process.stderr.write("\\n" + (user + system) / 1000);
+});`)}`;
+
+/**
+ * What scaling.ts prints, and in how many milliseconds of processor time, in a home folder of the test's own, in which
+ * `fill` has put what the dispatcher keeps. It isn't the time on the clock, which also has the wait for a processor
+ * while other test files keep them all busy.
+ */
 async function printed(t: TestContext, fill: (file: string, machines: { rented: string; up: string }) => void) {
   const home = mkdtempSync(path.join(tmpdir(), "hive-home-"));
   t.after(() => rmSync(home, { recursive: true }));
   setEnv(t, "HOME", home);
   mkdirSync(path.dirname(dispatcherFile("load.jsonl")), { recursive: true });
   fill(dispatcherFile("load.jsonl"), { rented: path.join(home, ".hive/rented.jsonl"), up: dispatcherFile("up") });
-  const start = performance.now();
-  const { stdout } = await promisify(execFile)(process.execPath, [path.join(ROOT, "herdr/mods/hive/scaling.ts")], { timeout: 60_000, killSignal: "SIGKILL" });
-  return { said: JSON.parse(stdout), took: performance.now() - start };
+  const { stdout, stderr } = await promisify(execFile)(process.execPath, [SAYS_CPU, path.join(ROOT, "herdr/mods/hive/scaling.ts")], { timeout: 60_000, killSignal: "SIGKILL" });
+  return { said: JSON.parse(stdout), took: Number(stderr.split("\n").at(-1)) };
 }
 
 /** The file's text for a line at each of these minutes before `now`. */
@@ -136,7 +145,7 @@ test("scaling.ts counts each rented machine once, also one that is still up, and
   }
 });
 
-test("scaling.ts prints the chart, the grid and the costs of each range from 30 days of lines, one for each minute and a machine that left every 10, within 2 seconds", async (t) => {
+test("scaling.ts prints the chart, the grid and the costs of each range from 30 days of lines, one for each minute and a machine that left every 10, within 2 seconds of processor time", async (t) => {
   const { said, took } = await printed(t, (file, { rented }) => {
     const now = Date.now();
     writeFileSync(file, textOf(linesOf(now, Array.from({ length: 30 * 24 * 60 }, (_, i) => 30 * 24 * 60 - 1 - i))));
@@ -152,8 +161,8 @@ test("scaling.ts prints the chart, the grid and the costs of each range from 30 
     // The hours of today that are still to come have none, nor one that the clock leaves out on its day.
     assert.ok(cells.slice(0, range === "30 days" ? undefined : 6 * 24).filter((cell: object | null) => cell === null).length <= 1, `${range} has a line in each cell`);
   }
-  t.diagnostic(`it took ${Math.round(took)} ms`);
-  assert.ok(took < 2000, `it took ${Math.round(took)} ms`);
+  t.diagnostic(`it took ${Math.round(took)} ms of processor time`);
+  assert.ok(took > 0 && took < 2000, `it took ${Math.round(took)} ms of processor time`);
 });
 
 const says = (data: unknown) => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });

@@ -91,25 +91,28 @@ export function withReading(history, reading, now) {
  * The machine whose full name is `picked`, as the pane beside the list has it, or
  * null when none is picked or it is gone: its name, state and kind, and its lines.
  * How far its run is shows only while it runs, and what it costs only when it is rented.
+ * `back` is what the button that gives it back says, or null for one that has none: a
+ * rented machine has it when it is idle, and also when it has a run, which ends first.
  *
  * @param {any[]} rows
  * @param {string | null} picked
  * @param {string | null} own
  * @param {number} now
- * @returns {{ name: string, full: string, state: string, word: string, isRented: boolean, lines: [label: string, text: string][] } | null}
+ * @returns {{ name: string, full: string, state: string, word: string, isRented: boolean, lines: [label: string, text: string][], back: string | null } | null}
  */
 export function pickedOf(rows, picked, own, now) {
   const its = namedOf(rows, own).find(({ row }) => row.name === picked);
   if (its === undefined) return null;
   const { row } = its;
-  const { name, full, state, word, runs, up, price } = rowOf(row, its.name, null, now);
+  const { name, full, state, word, runs, up, price, canGiveBack } = rowOf(row, its.name, null, now);
   const isRented = row.rented !== undefined;
   /** @type {[label: string, text: string][]} */
   const lines = [["Kind", isRented ? "rented" : "yours"]];
   if (state === "busy") lines.unshift(["Running", [runs, countOf(row.tests)].filter(Boolean).join(" · ")]);
   // No one knows the time and the cost of one that isn't connected, so it has its price alone.
   if (isRented) lines.push(["Up", up === NONE ? `${price} an hour` : `${up} · ${dollars(row.rented.cost)} so far at ${price} an hour`]);
-  return { name, full, state, word, isRented, lines };
+  const back = canGiveBack ? "Give back" : isRented && state === "busy" ? "Give back when done" : null;
+  return { name, full, state, word, isRented, lines, back };
 }
 
 /** How many of a run's tests have ended, and of how many when that is known, or "" when there is nothing to say of it. */

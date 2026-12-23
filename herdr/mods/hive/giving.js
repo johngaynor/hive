@@ -1,6 +1,6 @@
 // Gives rented machines back to AWS from hive-v3, through give-back.ts, as hive rent
 // down does, and keeps which are on their way and which couldn't be given back. The
-// tile Fleet shows that on their rows.
+// tile Fleet shows that on their rows, and in its pane for the picked machine.
 //
 // It is kept only here, by the name that the dispatcher has for the machine, so it
 // lasts while Herdr runs, also while the tile isn't there, as in Vibe. With setShared,

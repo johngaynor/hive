@@ -10,25 +10,23 @@
 // one wasn't sent too, for when the dialog is closed.
 //
 // Herdr shows the dialog above everything, as this mod once more, and closes it
-// on Esc or a click beside it.
+// on Esc or a click beside it. What it shares with the dialog of a stuck card is in
+// card-dialog.js, and what both share with that of a See PR card in dialog.js.
 import { div } from "gpui-kit";
-import { Input, InputState, TextView, h_flex, v_flex } from "gpui-base";
-import { checking, closeOverlay, openOverlay, props } from "herdr";
+import { InputState, TextView, h_flex, v_flex } from "gpui-base";
+import { checking, props } from "herdr";
 import { AGE_MS } from "./agents.js";
 import { whyNot } from "./answers.js";
+import { BOX_MS, Followed, SIZE, boxRow, close, factLines, failureLines, failuresOf, handOver, noteLine, openDialog, sendButton, sentLine } from "./card-dialog.js";
 import { button, buttonsRow, dialogOf, fact, issueButton, onStep } from "./dialog.js";
 import { modelName } from "./find.js";
 import { stoodFor } from "./needs.js";
-import { seen, sent, tellToSend, toSend, unsent } from "./seen.js";
-import { placeOf, sharedFailures, take, unsentLine } from "./sending.js";
+import { sent } from "./seen.js";
+import { sharedFailures, take } from "./sending.js";
 import { small } from "./switch.js";
 
-const SIZE = { width: 540, height: 480 };
-/** How often it looks for a new question, which needs a box. One can't be made while drawing. */
-const BOX_MS = 300;
-
 export function openAsk({ folder }) {
-  openOverlay({ mod: "hive", props: { part: "ask", folder }, kind: "dialog", ...SIZE });
+  openDialog("ask", folder);
 }
 
 export class AskDialog {
@@ -42,7 +40,7 @@ export class AskDialog {
 
   constructor(cx) {
     this.folder = props()?.folder;
-    this.place = placeOf(seen());
+    this.followed = new Followed(this.folder);
     if (checking()) return;
     this.makeBox();
     cx.timer.every(BOX_MS, (cx) => {
@@ -53,7 +51,7 @@ export class AskDialog {
 
   /** The card as it was last read, or undefined when it wasn't among those. */
   card() {
-    const card = seen().cards?.find(({ folder }) => folder === this.folder);
+    const card = this.followed.read();
     if (card?.asks) this.last = card;
     return card;
   }
@@ -77,8 +75,7 @@ export class AskDialog {
     if (card?.asks?.key !== key) return;
     const answer = take(card, text, sharedFailures);
     if (answer === null) return;
-    for (const [old, { folder }] of Object.entries(unsent())) if (folder === this.folder) sharedFailures.delete(old);
-    tellToSend([...toSend(), answer]);
+    handOver(answer, this.folder);
     cx.notify();
   }
 
@@ -92,10 +89,10 @@ export class AskDialog {
       sent: card?.asks ? sent()[card.asks.key] : undefined,
       box: card?.asks?.key === this.boxOf ? this.box : null,
       whole: last !== null && this.whole === last.asks.key,
-      failures: Object.entries(unsent()).filter(([, { folder }]) => folder === this.folder),
+      failures: failuresOf(this.folder),
     };
     return page(t, state, {
-      close: () => closeOverlay(props().overlay),
+      close,
       send: (text, cx) => this.send(last.asks.key, text, cx),
       show: (whole, cx) => {
         this.whole = whole ? last.asks.key : null;
@@ -106,10 +103,10 @@ export class AskDialog {
 
   /** Why the card takes no answer, as `card` is now, which asks nothing. */
   stopped(card) {
-    if (placeOf(seen()) !== this.place) return "The panel has the cards of another place now, so this one can't be answered here.";
+    if (card === undefined) return this.followed.whyMissing("answered");
     const answer = this.last === null ? undefined : sent()[this.last.asks.key];
-    if (card !== undefined && answer !== undefined) return `The card has your answer: ${answer}. It is ${card.status}.`;
-    return whyNot({ cards: card === undefined ? [] : [{ ...card, asks: null }] }, { folder: this.folder });
+    if (answer !== undefined) return `The card has your answer: ${answer}. It is ${card.status}.`;
+    return whyNot({ cards: [{ ...card, asks: null }] }, card);
   }
 }
 
@@ -134,13 +131,10 @@ export function samples(t) {
 function page(t, { card, asks, note, sent, box, whole, failures }, on) {
   return dialogOf(t, "ask", card, on.close)
     .children(asks === null ? [] : [question(t, card, asks, note, whole, on)])
-    .children(card === null || note !== null ? [] : facts(t, card))
-    // What you typed can be long, and the buttons have to stay in sight.
-    .children(failures.map(([key, failure]) => v_flex().id(`ask-failure-${key}`).flex_none().w_full().max_h(90).gap(2).overflow_y_scrollbar()
-      .child(div().text_color(t.ansi1).child(unsentLine(failure)))
-      .when(failure.text !== null, (el) => el.child(div().text_color(t.muted).child(`You answered: ${failure.text}`)))))
-    .when(note !== null, (el) => el.child(div().flex_none().text_color(t.muted).child(note)))
-    .when(sent !== undefined, (el) => el.child(div().id("ask-sent").flex_none().w_full().truncate().text_color(t.muted).tooltip(sent).child(`Your answer is on its way: ${sent}`)))
+    .children(card === null || note !== null ? [] : factLines("ask", facts(t, card)))
+    .children(failureLines(t, "ask", failures))
+    .when(note !== null, (el) => el.child(noteLine(t, "ask", note)))
+    .when(sent !== undefined, (el) => el.child(sentLine(t, "ask", `Your answer is on its way: ${sent}`, sent)))
     .children(foot(t, card, asks, note === null && sent === undefined, box, on));
 }
 
@@ -170,17 +164,12 @@ function facts(t, card) {
 
 /** The box and the buttons for the answer, when it `takes` one, and the button that opens the card's issue. */
 function foot(t, card, asks, takes, box, on) {
-  const typed = box?.value() ?? "";
   const answer = (text) => (_event, cx) => on.send(text, cx);
   const answers = !takes ? [] : [
     ...(asks.quick === "approve"
       ? [button(t, "ask-approve", "Approve", "Approve it, and the card goes on", answer("approve"), true)]
       : [button(t, "ask-yes", "Yes", "Say yes to what it recommends", answer("yes"), true), button(t, "ask-no", "No", "Say no to what it recommends", answer("no"))]),
-    button(t, "ask-send", "Send", ...(typed.trim() === "" ? [] : ["Send what you typed", answer(typed)])),
+    sendButton(t, "ask", box, on.send),
   ];
-  return [
-    ...(takes ? [h_flex().id("ask-box").flex_none().w_full().h(32).items_center().rounded(6).border_1().border_color(t.input).bg(t.background)
-      .when(box !== null, (el) => el.child(Input.new(box).flex_1().min_w(0).h(30).px(8).text_size(12).text_color(t.foreground)))] : []),
-    ...buttonsRow(t, answers, issueButton(t, "ask-issue", "Open in Linear", card?.issue)),
-  ];
+  return [...(takes ? [boxRow(t, "ask", box)] : []), ...buttonsRow(t, answers, issueButton(t, "ask-issue", "Open in Linear", card?.issue))];
 }

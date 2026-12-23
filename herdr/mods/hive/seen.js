@@ -3,12 +3,12 @@
 import { panes, setShared, shared, terminals } from "herdr";
 
 const KEY = "hive-seen";
-/** What was answered in the Dashboard, or in the dialog of hive-v3, by the key of its question or of the stuck card, for the other sections to show too. A resume has null in place of a text. */
+/** What was answered in the Dashboard, or in a dialog of hive-v3, by the key of its question or of the stuck card, for the other sections to show too. A resume has null in place of a text. */
 const SENT = "hive-answers";
 /** The tabs that those answers run in, for tabs.js to close once they have done. */
 const TABS = "hive-answer-tabs";
 
-/** The repo, the label in Linear of its space, or null when that can't be told, its cards, its watch and its running and ended routines, as cards.ts gives them, and why they couldn't be read, as `problem`, if so, with `away` true when that is only since the space is on another computer. `space` is the id of the space that they were read for, which stays the one before for a moment when you go to another. In the folder of a space with several repos, the repo is null, `repos` has them all, the cards are those of all of them, each with its repo's name, `across` has the space's folder, which a routine is started in, the command that starts a watch for every repo there, the teams of the repos and the names of their links, `watches` says of each repo whether a watch runs for it, and as which process, and `did` has what the watches of all of them did, each line with its repo's name, without those of the repos in `didUnread`, each with why. The routines are then those of all of the repos too, each with its repo's name, as are those that can be started. `unread` has the repos of the space whose cards are missing, each with why, and `routines.unread` those of which routines are. Also this computer's dispatcher and its notifier, which are the same in every repo, each or its own `problem`. The watch of a repo and the dispatcher each have what they did as `did`, or why that can't be read as `didProblem`. Nothing until the first look. */
+/** The repo, the label in Linear of its space, or null when that can't be told, as `labels` those of the spaces that its cards are or may be of, with `allLabels` true when these are all of them, as `namesIn`, by label, the names that it has in each of those spaces, or null when hive can't tell them all, its cards, its watch and its running and ended routines, as cards.ts gives them, and why they couldn't be read, as `problem`, if so, with `away` true when that is only since the space is on another computer. `space` is the id of the space that they were read for, which stays the one before for a moment when you go to another. That is Herdr's space: `hiveSpace` is the folder of hive's, the first that a terminal or the Herdr space is in the folder of, or null with none, or when hive can't tell. `noGitIn` is the worktree that hive runs no git in, when that is why there are no cards. In the folder of a space with several repos, the repo is null, `repos` has them all, the cards are those of all of them, each with its repo's name, `across` has the space's folder, which a routine is started in, the command that starts a watch for every repo there, the teams of the repos and the names of their links, `watches` says of each repo whether a watch runs for it, and as which process, and `did` has what the watches of all of them did, each line with its repo's name, without those of the repos in `didUnread`, each with why. The routines are then those of all of the repos too, each with its repo's name, as are those that can be started. `unread` has the repos of the space whose cards are missing, each with why, and `routines.unread` those of which routines are. Also this computer's dispatcher and its notifier, which are the same in every repo, each or its own `problem`. The watch of a repo and the dispatcher each have what they did as `did`, or why that can't be read as `didProblem`. Nothing until the first look. */
 export function seen() {
   return shared(KEY) ?? {};
 }
@@ -39,7 +39,7 @@ export function tellUnderWay(answers) {
 const TO_SEND = "hive-v3-to-send";
 const UNSENT = "hive-v3-unsent";
 
-/** The answers that the dialog of hive-v3 took, as `take` in sending.js gives them, for the tile Needs you to send. */
+/** The answers and resumes that the dialogs of hive-v3 took, as `take` and `takeOn` in sending.js give them, for the tile Needs you to send. */
 export function toSend() {
   return shared(TO_SEND) ?? [];
 }
@@ -48,7 +48,7 @@ export function tellToSend(answers) {
   setShared(TO_SEND, answers);
 }
 
-/** The answers from that dialog that hive didn't get, by the key of their question: the card's `title` and `folder`, the `place` that they were sent from, the `text`, and `why`. */
+/** The answers and resumes from those dialogs that hive didn't get, by the key of their question or stuck card: the card's `title` and `folder`, the `place` that they were sent from, the `text`, which is null for a resume, `why`, and whether it was sent and may have arrived all the same, as `unsure`. */
 export function unsent() {
   return shared(UNSENT) ?? {};
 }
