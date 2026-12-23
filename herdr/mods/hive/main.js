@@ -12,9 +12,7 @@
 // the version, and whether this computer's dispatcher and notifier run. Those
 // three are of no repo, so they are read also where the cards can't be.
 //
-// The layout hive has this mod eighteen times, and Herdr shows it once more as the settings dialog,
-// which settings.js draws, with the Linear team of each space, how hive's agents
-// are billed, and whether the keys for both are set: for the word, the Agents section, which agents.js draws, the section of
+// The layout hive has this mod eighteen times: for the word, the Agents section, which agents.js draws, the section of
 // Dependencies and Issues, which issues-section.js draws with the two lists of issues.js, the two parts of the Chat section, which chat.js draws, the Tests section,
 // which tests.js draws, the Services section, which services.js draws, the
 // Usage section, which limits.js draws, the Dashboard, which dashboard.js draws, the Space tab, which space.js draws, the All spaces
@@ -41,14 +39,16 @@
 // settings, the bar and the head row's counts, which views.js draws. As it starts, it
 // clears the cards and the limits that Herdr kept from its last run. The part `needs` is the tile
 // Needs you there, which needs.js draws, and `ask` and `stands` are the dialogs that a click on one of its rows
-// opens, which ask-dialog.js and stands-dialog.js draw and Herdr shows as it does the settings. The part `test-runs` is the
+// opens, which ask-dialog.js and stands-dialog.js draw and Herdr shows as this mod once more. The part `test-runs` is the
 // tile Test runs, which runs-tile.js draws, `balance` is the tile Test balance, which
 // balance.js draws and reads for, `mac` is the tile This Mac, which mac-tile.js
 // draws and reads for, and `services-tile` is the tile Services, which
 // services-tile.js draws. Those, Chat and the issues are its view Overview. The
 // switch in its head row, which views.js draws as the rest of that row, shows the
 // view Compute in their place, with the parts `fleet`, `autoscaler` and
-// `scaling-trends`, which fleet-tile.js, autoscaler-tile.js and scaling-tile.js draw.
+// `scaling-trends`, which fleet-tile.js, autoscaler-tile.js and scaling-tile.js draw,
+// or the view Settings, with the part `settings-space`, which settings-space-tile.js draws,
+// and `settings`, the tiles Linear, Bottom bar, Claude and Notifications, which settings.js draws.
 // The part `space-menu` is in no layout: Herdr shows it as a dialog too, the menu of
 // the space selector of the head row, which space-menu.js draws.
 import { View, div, image } from "gpui-kit";
@@ -79,6 +79,7 @@ import { tell } from "./seen.js";
 import { ServicesSection } from "./services.js";
 import { ServicesTile } from "./services-tile.js";
 import { Settings } from "./settings.js";
+import { SettingsSpaceTile } from "./settings-space-tile.js";
 import { SpaceView } from "./space.js";
 import { SpaceMenu } from "./space-menu.js";
 import { StandsDialog } from "./stands-dialog.js";
@@ -113,6 +114,7 @@ const SECTIONS = {
   factories: (cx) => new FactoriesView(cx),
   views: () => new ViewsHead(),
   settings: (cx) => new Settings(cx),
+  "settings-space": () => new SettingsSpaceTile(),
   bar: (cx) => new BarSection(cx),
   needs: (cx) => new NeedsSection(cx),
   ask: (cx) => new AskDialog(cx),
