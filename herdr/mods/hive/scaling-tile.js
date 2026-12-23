@@ -165,7 +165,7 @@ function tile(t, id, data, range, pick) {
       .child(div().flex_none().text_size(11).child(range))
       .child(div().flex_1())
       .child(figures(t, id, data, range))
-      .child(choices(t, id, range, pick)))
+      .child(choices(t, id, Object.keys(RANGES), range, pick)))
     .children(unread(t, id, data))
     // They take the height that is left, so that the lines between them go down to the tile's end.
     .child(h_flex().id(`${id}-parts`).flex_1().min_h(0).w_full().gap(PARTS_GAP).items_stretch()
@@ -181,15 +181,19 @@ function figures(t, id, data, range) {
   const { share = DASH, idle = DASH } = data?.cost?.[range] ?? {};
   const median = data?.median?.[range] ?? DASH;
   const { rents = DASH, refused = DASH } = data?.scaled?.[range] ?? {};
-  const figure = (value, color, words) => v_flex().flex_none().gap(1)
+  return h_flex().id(`${id}-figures`).flex_none().gap(PARTS_GAP).items_end()
+    .child(figure(t, share, t.accent, "rented time with a run"))
+    .child(figure(t, idle, t.dim, "idle cost"))
+    .child(figure(t, median, t.blocked, "median wait"))
+    .child(figure(t, rents, t.foreground, "rents"))
+    .child(figure(t, refused, refused > 0 ? t.ansi1 : t.foreground, "refused"));
+}
+
+/** A figure in that colour over its words, or a faint dash. */
+export function figure(t, value, color, words) {
+  return v_flex().flex_none().gap(1)
     .child(div().flex_none().font_family(MONO).text_size(16).line_height(1).font_semibold().text_color(value === DASH ? t.dim : color).child(String(value)))
     .child(div().flex_none().h(TEXT).text_size(11).line_height(LINE).child(words));
-  return h_flex().id(`${id}-figures`).flex_none().gap(PARTS_GAP).items_end()
-    .child(figure(share, t.accent, "rented time with a run"))
-    .child(figure(idle, t.dim, "idle cost"))
-    .child(figure(median, t.blocked, "median wait"))
-    .child(figure(rents, t.foreground, "rents"))
-    .child(figure(refused, refused > 0 ? t.ansi1 : t.foreground, "refused"));
 }
 
 /** Why figures can't be read, on one line as low as the tile has room for over the chart, or nothing when they can. When scaling.ts itself failed, the parts under it say so. */
@@ -199,9 +203,9 @@ function unread(t, id, data) {
   return [div().id(`${id}-unread`).flex_none().w_full().h(TEXT).truncate().text_size(11).line_height(LINE).text_color(t.ansi1).tooltip(why).child(why.replace(/\s+/g, " "))];
 }
 
-/** The choice of range, with the picked one filled, in a thin border as the design has it. Only the others take a click. */
-function choices(t, id, range, pick) {
-  return h_flex().id(`${id}-ranges`).flex_none().p(2).gap(2).rounded(7).border_1().border_color(t.input).children(Object.keys(RANGES).map((name) => {
+/** The choice of range, one of `names`, with the picked one filled, in a thin border as the design has it. Only the others take a click. flow-tile.js has it too, as it has `figure` and `heading`. */
+export function choices(t, id, names, range, pick) {
+  return h_flex().id(`${id}-ranges`).flex_none().p(2).gap(2).rounded(7).border_1().border_color(t.input).children(names.map((name) => {
     const choice = h_flex().id(`${id}-ranges-${name}`).flex_none().h(20).px(9).items_center().rounded(5).text_size(11).child(name);
     if (name === range) return choice.bg(t.foreground).text_color(t.background).font_semibold();
     return choice.text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_event, cx) => pick(name, cx));
@@ -244,7 +248,7 @@ function costPart(t, id, data, range) {
 }
 
 /** What a part of the tile is of, with a line after it, up to what is put in next, if anything. */
-function heading(t, words) {
+export function heading(t, words) {
   return h_flex().flex_none().w_full().gap(GAP).items_center().text_size(11)
     .child(div().flex_none().text_size(10).text_color(t.dim).child(words))
     .child(div().flex_1().h(1).bg(t.border));
