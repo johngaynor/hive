@@ -106,6 +106,8 @@ test("a pinned run stops none that is running on its machine, and is the next th
   const pinned = startPinned(t, "this Mac", "pinned");
   await until("the pinned run waits", () => pinned.said() === `${pinsTo("this Mac")}${WAITS}`);
   assert.deepEqual(statuses(home), ["running", "waiting", "waiting", "waiting"]);
+  const { waiting, waitingFor } = (await standsHere())!;
+  assert.deepEqual([waiting, waitingFor], [3, [{ name: "this Mac", runs: 1 }]], "only the pinned one waits for this Mac");
   assert.equal(startedBy(home, "a"), began);
   assert.ok(isGoing(began), "the tests that were running go on");
 
@@ -266,7 +268,8 @@ test("a run of all the tests goes in shards on the free machines while a pinned 
   await until("a runs on mini", () => hasBegun(mini.home, "a"));
   const b = startPinned(t, "mini", "b");
   await until("b waits", () => b.said().endsWith(WAITS));
-  assert.equal((await standsHere())!.waiting, 1);
+  const { waiting, waitingFor } = (await standsHere())!;
+  assert.deepEqual([waiting, waitingFor], [1, [{ name: "mini", runs: 1 }]]);
   const c = startTest(t, cardAt(t, "c", 3).folder);
   await until("both of the free machines have a shard", () => [home, studio.home].every((one) => hasBegun(one, "c")));
   assert.match(c.said(), /^The tests run as 2 shards, one for each machine that is free, /);
