@@ -400,7 +400,7 @@ The cap counts every machine with the tag `hive-rent=yes` that is pending or run
 
 ## See what the dispatcher rented, and why
 
-The file `~/.hive/dispatcher/scaler.jsonl` has which machines the dispatcher [rented by itself](#let-hive-rent-by-itself), when and why. Only you can read it. The dispatcher adds a line for each look that rents, once that look's launches are over and AWS lists the machines, or a minute later when it doesn't:
+The file `~/.hive/dispatcher/scaler.jsonl` has which machines the dispatcher [rented by itself](#let-hive-rent-by-itself), and which rents were refused, each with when and why. Only you can read it. The dispatcher adds a line for each look that rents, once that look's launches are over and AWS lists the machines, or a minute later when it doesn't:
 
 ```
 {"time":"2026-12-22T14:21:02.000Z","did":"rented","machines":["rent-48213","rent-90412"],"why":"2 runs waited, with 6 of 8 rented"}
@@ -414,7 +414,25 @@ The file `~/.hive/dispatcher/scaler.jsonl` has which machines the dispatcher [re
 
 A look at `aggressive` that rents for runs and for the spare adds a line for each. The first machines that it launched count for the runs.
 
-**A machine that you rent with `hive rent up` has no line,** since that doesn't go through the dispatcher. Neither has one that AWS refused, or one for which hive can't tell whether it was launched.
+**Each try to rent that failed has a line too,** so you can count how often AWS had no machine for you, and why:
+
+```
+{"time":"2026-12-22T17:05:47.000Z","did":"refused","machines":["rent-52960"],"why":"No machine was rented as rent-52960. AWS said:\n  hive-rent-arm64: An error occurred (UnauthorizedOperation) when calling the RunInstances operation: You are not authorized to perform this operation"}
+{"time":"2026-12-22T18:12:02.000Z","did":"refused","machines":[],"why":"hive can't reach AWS with this computer's sign-in: Unable to locate credentials. Sign in, such as with aws sso login or aws configure, and run this again."}
+```
+
+- **`time`** is when the try failed, in UTC.
+- **`machines`** has the name that the machine was to have. It is empty when the try failed before a machine had a name, as when AWS can't be reached.
+- **`why`** is the whole text that the dispatcher has for it. The dispatcher says the same reason only once, but each try has its line.
+
+Which tries have a line:
+
+- **Each try has one line,** and the looks while the dispatcher [waits to try again](#let-hive-rent-by-itself) have none. At `max`, each machine that is refused has a line of its own, so one look can add 32, and so can the next try a minute later.
+- **While AWS can't be reached,** the dispatcher asks again every 5 minutes, also at `max`. It adds a line each time that the level would rent a machine, and none when it wouldn't, as at `low` with no run waiting.
+- **A launch for which hive can't tell whether it worked** counts as refused, and `why` says so. So does a rent that fails for a reason on this computer, such as prices that can't be read or saved.
+- **A launch that fails as the dispatcher stops, or once `max` has ended,** has no line.
+
+**A machine that you rent with `hive rent up` has no line,** also when it is refused, since that doesn't go through the dispatcher.
 
 **The file has the last 30 days.** The dispatcher drops the lines that are older as it starts, and once a day while it runs. When it can't, it goes on, leaves the file as it was, and says why once. When a line can't be written, it leaves that line out, goes on renting, and says why once.
 

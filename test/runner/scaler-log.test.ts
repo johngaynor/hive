@@ -1,7 +1,7 @@
 // Starts hive: none
-// The line that the dispatcher keeps of each rent and why, and how it drops those
-// older than 30 days: the module alone, by a clock that the test sets, and then
-// through the dispatcher that rent-level-shared.ts has.
+// The line that the dispatcher keeps of each rent, also of one that was refused,
+// and why, and how it drops those older than 30 days: the module alone, by a clock
+// that the test sets, and then through the dispatcher that rent-level-shared.ts has.
 
 import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -11,10 +11,10 @@ import type { TestContext } from "node:test";
 import { setLevel } from "../../src/runner/level.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
 import { openScalerLog, readScaled } from "../../src/runner/scaler-log.ts";
-import type { Rented } from "../../src/runner/scaler-log.ts";
+import type { Refused, Rented } from "../../src/runner/scaler-log.ts";
 import { ownHome, test, until } from "../dispatching.ts";
 import { MINUTE } from "./dispatcher-shared.ts";
-import { DAY, LOOK, busyMini, drawn, names, sceneOf, sorted } from "./rent-level-shared.ts";
+import { DAY, LOOK, busyMini, cantReach, drawn, names, sceneOf, sorted } from "./rent-level-shared.ts";
 import type { Scene } from "./rent-level-shared.ts";
 
 const BEGAN = Date.parse("2026-12-22T14:15:20.000Z");
@@ -118,8 +118,14 @@ plainTest("when the old lines of the scaler can't be dropped, the file stays as 
 });
 
 /** The lines of the file, each with its time as milliseconds, and with its machines sorted, since max launches some at the same time. */
-const kept = () => readScaled().map((line) => ({ ...line, time: Date.parse(line.time), machines: sorted((line as Rented).machines) }));
-const rented = (time: number, machines: string[], why: string) => ({ time, did: "rented", machines, why });
+const kept = () => (readScaled() as (Rented | Refused)[]).map((line) => ({ ...line, time: Date.parse(line.time), machines: sorted(line.machines) }));
+const rented = (time: number, machines: string[], why: string) => ({ time, did: "rented" as const, machines, why });
+const refused = (time: number, machines: string[], why: string) => ({ time, did: "refused" as const, machines, why });
+
+const NOT_ALLOWED = "An error occurred (UnauthorizedOperation) when calling the RunInstances operation: You are not authorized";
+/** What the dispatcher has of a launch of that machine to which AWS said that. */
+const notAllowed = (name: string) => `No machine was rented as ${name}. AWS said:\n  hive-rent-arm64: ${NOT_ALLOWED}`;
+const NO_SIGN_IN = "Unable to locate credentials";
 
 /** Each row is how things stand, the level, and what happens then. */
 const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void>][] = [
@@ -193,10 +199,10 @@ const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void
     },
   ],
   ...([
-    ["is refused", (cloud) => cloud.refuses("rent-10002", "An error occurred (UnauthorizedOperation) when calling the RunInstances operation: You are not authorized")],
-    ["may not have worked", (cloud) => cloud.garbles("rent-10002")],
-  ] as [string, (cloud: Scene["cloud"]) => void][]).map(([what, breaks]): (typeof SCENES)[number] => [
-    `a look whose second launch ${what} keeps a line with the first machine alone`,
+    ["is refused", (cloud) => cloud.refuses("rent-10002", NOT_ALLOWED), notAllowed("rent-10002")],
+    ["may not have worked", (cloud) => cloud.garbles("rent-10002"), "hive can't read what aws answered, since it isn't JSON. So hive can't tell whether rent-10002 was launched from hive-rent-arm64. See whether hive rent lists it before you rent again."],
+  ] as [string, (cloud: Scene["cloud"]) => void, string][]).map(([what, breaks, why]): (typeof SCENES)[number] => [
+    `a look whose second launch ${what} keeps a line with the first machine alone, and a refused one with the second`,
     "aggressive",
     async (scene) => {
       const { cloud, look, handsIn } = scene;
@@ -204,7 +210,132 @@ const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void
       await busyMini(scene);
       for (const name of ["a", "b"]) await handsIn(name);
       await look();
-      assert.deepEqual(kept(), [rented(Date.now(), ["rent-10001"], "2 runs waited, with 0 of 32 rented")]);
+      assert.deepEqual(kept(), [rented(Date.now(), ["rent-10001"], "2 runs waited, with 0 of 32 rented"), refused(Date.now(), ["rent-10002"], why)]);
+    },
+  ]),
+  [
+    "a rent that AWS refuses keeps a line for each try, also when the reason is said no more, and none for the looks in between",
+    "low",
+    async (scene) => {
+      const { cloud, here, look, handsIn } = scene;
+      cloud.refuses("hive-rent-arm64", NOT_ALLOWED);
+      await busyMini(scene);
+      await handsIn("a");
+      await look(10 * MINUTE);
+      const first = refused(Date.now(), ["rent-10001"], notAllowed("rent-10001"));
+      for (let looks = 0; looks < 3; looks++) await look();
+      assert.deepEqual(kept(), [first]);
+      await look(5 * MINUTE);
+      assert.deepEqual(kept(), [first, refused(Date.now(), ["rent-10002"], notAllowed("rent-10002"))]);
+      assert.equal(here.said().split(NOT_ALLOWED).length - 1, 1);
+    },
+  ],
+  [
+    "at max, each machine that AWS refuses has a line of its own, and so has each that is tried in its place a minute later",
+    "off",
+    async ({ cloud, look }) => {
+      const [first, second] = [["rent-10005", "rent-10007"], ["rent-10033", "rent-10034"]];
+      for (const name of [...first, ...second]) cloud.refuses(name, NOT_ALLOWED);
+      const refusals = (names: string[]) => names.map((name) => refused(Date.now(), [name], notAllowed(name)));
+      /** The lines, with those of machines that were launched at the same time by name. */
+      const lines = () => kept().sort((a, b) => a.time - b.time || (a.did === "refused" && b.did === "refused" ? a.machines[0]!.localeCompare(b.machines[0]!) : 0));
+      await setLevel("max", "2h");
+      await look();
+      const before = [rented(Date.now(), drawn(32).filter((name) => !first.includes(name)), "the level max holds 32"), ...refusals(first)];
+      for (let looks = 0; looks < 3; looks++) await look();
+      assert.deepEqual(lines(), before);
+      await look();
+      assert.deepEqual(lines(), [...before, ...refusals(second)]);
+    },
+  ],
+  [
+    "a rent that fails on this computer before a machine has a name keeps one line, with no machine",
+    "low",
+    async (scene) => {
+      const { look, handsIn } = scene;
+      const prices = dispatcherFile("prices");
+      mkdirSync(prices); // Which can't be read as a file.
+      await busyMini(scene);
+      await handsIn("a");
+      await look(10 * MINUTE);
+      const all = kept();
+      assert.deepEqual(all, [refused(Date.now(), [], all[0]?.why ?? "")]);
+      assert.ok(all[0]!.why.startsWith(`The prices of the rented machines can't be read from ${prices}: EISDIR`), all[0]!.why);
+    },
+  ],
+  [
+    "a launch that ends as the dispatcher stops keeps no line",
+    "low",
+    async (scene) => {
+      const { cloud, pass, handsIn, again } = scene;
+      await busyMini(scene);
+      await handsIn("a");
+      cloud.holdsLaunches();
+      pass(10 * MINUTE);
+      await until("a machine is being launched", () => cloud.launched().length > 0);
+      await again();
+      assert.deepEqual(kept(), []);
+    },
+  ],
+  [
+    "a launch at max that fails once the level has ended keeps no refused line",
+    "off",
+    async ({ cloud, look }) => {
+      cloud.garbles("rent-10001");
+      const goesOn = cloud.holdsLaunches();
+      await setLevel("max", "30m");
+      const looked = look();
+      await until("8 are being launched", () => cloud.launched().length >= 8);
+      await setLevel("off");
+      goesOn();
+      await looked;
+      assert.deepEqual(kept(), [rented(Date.now(), drawn(7, 1), "the level max holds 32")]);
+    },
+  ],
+  ...([
+    ["at low, while a run waits", async (scene) => {
+      await busyMini(scene);
+      await scene.handsIn("a");
+      await scene.look(10 * MINUTE);
+    }],
+    ["at max, with no run", async ({ look }) => {
+      await setLevel("max", "2h");
+      await look();
+    }],
+  ] as [string, (scene: Scene) => Promise<void>][]).map(([what, begins]): (typeof SCENES)[number] => [
+    `while AWS can't be reached ${what}, each try keeps a line with no machine, and the looks in between keep none`,
+    "low",
+    async (scene) => {
+      const { cloud, look } = scene;
+      cloud.fails(NO_SIGN_IN);
+      await begins(scene);
+      const why = cantReach(NO_SIGN_IN).trimEnd();
+      const first = refused(Date.now(), [], why);
+      for (let looks = 0; looks < 3; looks++) await look();
+      assert.deepEqual(kept(), [first]);
+      await look(5 * MINUTE);
+      assert.deepEqual(kept(), [first, refused(Date.now(), [], why)]);
+    },
+  ]),
+  ...([
+    ["no run waits", async () => {}],
+    ["the machine for the one run that waits is on its way", async (scene) => {
+      await busyMini(scene);
+      await scene.handsIn("a");
+      await scene.look(10 * MINUTE);
+      assert.equal(kept().length, 1);
+    }],
+  ] as [string, (scene: Scene) => Promise<void>][]).map(([what, arrange]): (typeof SCENES)[number] => [
+    `while AWS can't be reached and ${what}, no refused line is kept`,
+    "low",
+    async (scene) => {
+      const { cloud, here, look } = scene;
+      await arrange(scene);
+      const before = kept();
+      cloud.fails(NO_SIGN_IN);
+      for (const ms of [LOOK, 5 * MINUTE]) await look(ms);
+      assert.ok(here.said().includes(cantReach(NO_SIGN_IN)), here.said());
+      assert.deepEqual(kept(), before);
     },
   ]),
   [
