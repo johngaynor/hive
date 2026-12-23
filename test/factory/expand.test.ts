@@ -9,13 +9,14 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { parse, stringify } from "yaml";
 import { expanded, readForCards } from "../../src/factory/expand.ts";
-import { FactoryError, readFactory } from "../../src/factory/factory.ts";
+import { FactoryError, readFactory, stagesIn } from "../../src/factory/factory.ts";
 import type { Factory } from "../../src/factory/factory.ts";
 import { fetchImport, readImports } from "../../src/factory/imports.ts";
 import { readOwnRoutine } from "../../src/routine/routine.ts";
 import { copyOfFactory, setEnv, swap } from "../fake-claude.ts";
 import { FACTORY, hive } from "../fake-cli.ts";
 import { DEAD_CODE, extending, importing, sharedDefault, sharedRoutine, strict, tempFolder, withImports, writeWorker } from "./imports-shared.ts";
+import { NESTED, nested } from "./nested-shared.ts";
 
 /** The folders in ~/.hive/expanded, those that a factory is being written into too. */
 function kept(): string[] {
@@ -88,6 +89,14 @@ test("a factory can take its blueprint and its workers from two imports", (t) =>
   assert.deepEqual([agents.foreman, agents.reviewer!.prompt], [theirs.agents.foreman, "Another."]);
 });
 
+/** Puts a skill in each of the folders `at` of a factory or a routine. */
+const withSkills = (...at: string[]) => (folder: string) => {
+  for (const each of at) {
+    mkdirSync(path.join(folder, each), { recursive: true });
+    writeFileSync(path.join(folder, each, "SKILL.md"), "---\nname: tidy\ndescription: Tidies.\n---\nTidy it.\n");
+  }
+};
+
 /** Writes the automation called `name` of a factory or a routine, with `settings` at its top, or none of them when that is null. */
 const automation = (name: string, settings: string | null) => (folder: string) => {
   mkdirSync(path.join(folder, "automations", name), { recursive: true });
@@ -97,6 +106,7 @@ const SCHEDULE = "triggers: [{ schedule: 0 3 * * * }]";
 
 /** Each row is something in the shared factory that hive doesn't read. */
 const UNUSED: [what: string, change: (factory: string) => void][] = [
+  ["a skill of the shared factory, or of a worker of it,", withSkills("skills/tidy", "workers/reviewer/skills/look")],
   ["an automation of the shared factory that is on", automation("nightly", SCHEDULE)],
   ["a link among the shared workers that leads to no worker", (factory) => symlinkSync("../stages", path.join(factory, "workers/notes"))],
   ["an imports of the shared factory with no import file in it", (factory) => void withImports(factory, { "notes.md": "" })],
@@ -145,8 +155,10 @@ const AUTOMATIONS: [what: string, make: (folder: string) => string | void, ...st
   ["an automation.md that is closed", shutting(NIGHTLY), `${NIGHTLY}: it can't be read: EACCES`],
   ["an automation.md in a folder that is closed", shutting("automations/nightly"), `${NIGHTLY}: it can't be read: EACCES`],
 ];
+/** The rows that a routine is tried with too, one that is refused and one that isn't, since it is read through what reads a factory. */
+const OF_ROUTINES = ["an automation with no enabled", "an automation with enabled: false"];
 for (const [what, make, ...starts] of AUTOMATIONS) {
-  for (const [owner, own, read] of OWNERS) {
+  for (const [owner, own, read] of OWNERS.filter(([, , reads]) => reads === expanded || OF_ROUTINES.includes(what))) {
     test(`${owner} and has ${what} in its own folder ${starts.length === 0 ? "can" : "can't"} be used`, (t) => {
       const folder = own(t);
       const plain = expanded(folder); // So that one that imports has a record of what it expanded to, which must not let it through.
@@ -193,6 +205,105 @@ test("a factory that imports nothing is told of its automations beside what else
   });
 });
 
+/** Each row is a routine's step with steps inside it, as its worker, its other keys and its start, and what is told of it beside an automation that is on. */
+const INSIDE_ROUTINE: [what: string, worker: string, keys: string, start: string, ...problems: string[]][] = [
+  ["nothing else wrong", "other", "", "read"],
+  ["an agent that isn't there", "two", "", "read", "factory.yaml look: there is no agent two in workers/"],
+  // It isn't told to put a key on a step inside, or to give a step another worker, since a routine can have no step there.
+  ...["gates: { ok: { prompt: OK?, outputs: A yes. } }", "x-model: opus", "x-tests: first", "x-push: false"].map((key): [string, string, string, string] => [key, "other", `, ${key}`, "read"]),
+  ["the blueprint's worker", "finder", "", "read"],
+  ["an x-label on its start", "other", "", "[{ stage: read, when: Always., x-label: Bug }]"],
+  ["two edges on its start", "other", "", "[{ stage: read, when: Now. }, { stage: read, when: Later. }]"],
+  // Such a key is wrong on any step, so it is told here too.
+  ["a key that hive doesn't know", "other", ", x-mya: edit", "read", "factory.yaml look: it has x-mya, which hive doesn't know. On a step with steps inside it, hive reads no key of its own"],
+  [
+    "a key that hive doesn't know on its start",
+    "other",
+    "",
+    "[{ stage: read, when: Always., x-lable: Bug }]",
+    "factory.yaml look start: its edge to read has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads only x-label",
+  ],
+];
+/** The blueprint of a routine whose step look has read inside it, with look's worker, its other keys and its start. */
+const looking = (worker: string, keys: string, start: string) => `blueprint: { worker: finder, start: { to: look }, stages: { look: { worker: ${worker}, to: end${keys}, start: { to: ${start} }, stages: { read: { worker: finder, prompt: Read., to: end } } } } }\n`;
+for (const [what, worker, keys, start, ...problems] of INSIDE_ROUTINE) {
+  test(`a routine that imports nothing, with an automation that is on and steps inside its step, which has ${what}, gets no advice on those steps`, (t) => {
+    const folder = path.join(tempFolder(t), "own");
+    cpSync(DEAD_CODE, folder, { recursive: true });
+    writeWorker(folder, "other", "description: Helps.", "You help.");
+    writeFileSync(path.join(folder, "factory.yaml"), `schemaVersion: "0.2.0"\nname: Own\nrepositories: []\nworkerDefaults: { model: opus }\n${looking(worker, keys, start)}`);
+    automation("nightly", SCHEDULE)(folder);
+    assert.throws(() => readOwnRoutine(folder), (error) => {
+      assert.ok(error instanceof FactoryError, String(error));
+      assert.deepEqual(error.problems, [...problems, isOn("nightly")]);
+      return true;
+    });
+  });
+}
+
+/** Gives a factory or a routine the blueprint that `yaml` is, in place of its own. */
+const withBlueprint = (yaml: string) => (folder: string) => {
+  const file = path.join(folder, "factory.yaml");
+  writeFileSync(file, readFileSync(file, "utf8").replace(/^blueprint:[^]*/m, () => yaml));
+};
+
+/** The problems of the factory or routine that `read` reads, with none when it can be used. */
+function problemsIn(read: () => unknown): string[] {
+  try {
+    read();
+    return [];
+  } catch (error) {
+    assert.ok(error instanceof FactoryError, String(error));
+    return error.problems;
+  }
+}
+
+const ONE_STEP = "factory.yaml look: it has steps inside it, and hive runs only one step, with none inside it, in a routine";
+const NOT_ON_OUTER = "factory.yaml look: it has steps inside it, so no agent runs at it: put its x-model on a step inside it";
+const ofImport = (sha: string) => [`imports/base.yaml: the factory in routines/dead-code of acme/parts at ${sha} can't be used:`, `imports/base.yaml: ${NOT_ON_OUTER}`];
+/** Each row is where the steps inside the step of a routine that imports are from, the blueprint of its import, and its own, with none when it extends that. Then come the problems of the routine, those of the same folder as a factory, and whether hive keeps what the routine expands to. */
+const INSIDE_IMPORTING: [what: string, shared: string | null, own: string | null, routine: (sha: string) => string[], factory: (sha: string) => string[], isKept: boolean][] = [
+  ["that come from its import", looking("other", "", "read"), null, () => [ONE_STEP], () => [], true],
+  // Only as a factory is it told to put the key on a step inside.
+  ["of its own, in a step with x-model, and imports only its worker", null, looking("other", ", x-model: opus", "read"), () => [ONE_STEP], () => [NOT_ON_OUTER], true],
+  // What a routine imports is read as a factory.
+  ["that come from its import, in a step with x-model", looking("other", ", x-model: opus", "read"), null, ofImport, ofImport, false],
+];
+for (const [what, shared, own, routine, factory, isKept] of INSIDE_IMPORTING) {
+  test(`a routine that has steps inside its step ${what} has the same problems each time that it is read, and a factory of the same files has a factory's`, (t) => {
+    const helper = (routine: string) => writeWorker(routine, "other", "description: Helps.", "You help.");
+    const { folder, sha } = sharedRoutine(t, (routine) => {
+      helper(routine);
+      if (shared !== null) withBlueprint(shared)(routine);
+    });
+    helper(folder);
+    if (own !== null) {
+      withBlueprint(own)(folder);
+      withImports(folder, { "base.yaml": `source: acme/parts@${sha}\npath: routines/dead-code\nworkers: { include: [finder] }\n` });
+    }
+    const all = path.join(homedir(), ".hive/expanded");
+    const records = () => (existsSync(all) ? readdirSync(all).filter((name) => name.endsWith(".json")) : []);
+    /** How many folders and records there are once `read` has read it, and its problems. */
+    const after = (read: () => unknown) => ({ problems: problemsIn(read), folders: kept().length, records: records().length });
+    const forget = () => { for (const name of records()) rmSync(path.join(all, name)); };
+    const asRoutine = () => readOwnRoutine(folder);
+    const asFactory = () => expanded(folder);
+    const [first, onRecord] = [after(asRoutine), after(asRoutine)];
+    forget();
+    const noRecord = after(asRoutine);
+    const factoryOnRecord = after(asFactory);
+    forget();
+    const factoryNoRecord = after(asFactory);
+    const there = isKept ? 1 : 0;
+    const refused = { problems: routine(sha), folders: there, records: there };
+    const ofFactory = { problems: factory(sha), folders: there, records: there };
+    assert.deepEqual(
+      { first, onRecord, noRecord, factoryOnRecord, factoryNoRecord },
+      { first: refused, onRecord: refused, noRecord: refused, factoryOnRecord: ofFactory, factoryNoRecord: { ...ofFactory, records: factory(sha).length > 0 ? 0 : there } }, // One that is refused gets no record.
+    );
+  });
+}
+
 /** Each row is what became of the record of what a factory expanded to. */
 const DAMAGED: [what: string, damage: (record: string) => void][] = [
   ["is cut short", (record) => writeFileSync(record, readFileSync(record, "utf8").slice(0, 20))],
@@ -233,6 +344,9 @@ const LET_THROUGH: [what: string, records: string, change: (factory: string) => 
   ["has harness.auth in workerDefaults", "3", harnessEnd('model: "", auth: { source: environment } }'), "factory.yaml workerDefaults: its harness has auth, which hive can't carry out yet"],
   ["has a wrong declaration in a worker that isn't selected", "4", (factory) => writeWorker(factory, "other", "description: Theirs.", "<slot/>"), "workers/other/worker.md: its tag <slot/> has no name"],
   ["has secrets in workerDefaults", "5", harnessEnd('model: "" }\n  secrets: [NPM_TOKEN]'), "factory.yaml workerDefaults: it has secrets, which hive can't give an agent yet"],
+  ["has an x- key at its top that hive doesn't know", "12", withKeys("x-other: 1"), "factory.yaml: it has x-other, which hive doesn't know. At the top, hive reads only x-pulls and x-uses, and only in a routine"],
+  ["has x-may in workerDefaults", "14",harnessEnd('model: "" }\n  x-may: read'), "factory.yaml workerDefaults: it has x-may, which does nothing there. hive reads it only on a step, and not in a routine"],
+  ["names a router as the model in workerDefaults", "17", harnessEnd("model: router:base/cheap }"), "factory.yaml workerDefaults: its model is a router, which hive can't read yet"],
 ];
 
 for (const [what, records, change, problem] of LET_THROUGH) {
@@ -468,7 +582,7 @@ for (const [what, changes, main, others, shared] of REPLACED) {
 }
 
 /** The gates of a blueprint's stages as factory.yaml has them, by the stage and then the gate, with no entry for a stage that has none. */
-type Gates = Record<string, Record<string, Record<string, string>>>;
+type Gates = Record<string, Record<string, Record<string, string | object>>>;
 
 /** The one gate of the test factory, approve-plan of plan. */
 const APPROVE = { prompt: "Approve the plan, or say what to change.", outputs: "Approved, or what to change.", when: "The card has the label approve-plan of the group Flow.", "x-label": "Flow/approve-plan" };
@@ -483,7 +597,7 @@ const GATES: [what: string, overrides: object, gates: Gates, shared?: (factory: 
   ["a prompt", { plan: { "approve-plan": { prompt: "Well?" } } }, { plan: { "approve-plan": { ...APPROVE, prompt: "Well?" } } }],
   ["an outputs", { plan: { "approve-plan": { outputs: "Yes or no." } } }, { plan: { "approve-plan": { ...APPROVE, outputs: "Yes or no." } } }],
   ["null for a stage's only gate", { plan: { "approve-plan": null } }, {}],
-  ["an empty when for a gate with another x- key", { plan: { "approve-plan": { when: "" } } }, { plan: { "approve-plan": { ...ASKS_ALL, "x-note": "Ours." } } }, (factory) => swap(factory, "factory.yaml", "x-label: Flow/approve-plan }", "x-label: Flow/approve-plan, x-note: Ours. }")],
+  ["an empty when for a gate with another tool's settings", { plan: { "approve-plan": { when: "" } } }, { plan: { "approve-plan": { ...ASKS_ALL, "x-warp": { team: "ours" } } } }, (factory) => swap(factory, "factory.yaml", "x-label: Flow/approve-plan }", "x-label: Flow/approve-plan, x-warp: { team: ours } }")],
   [
     "an empty when for one of two stages that share their gates by an anchor",
     { plan: { "approve-plan": { when: "" } } },
@@ -528,8 +642,8 @@ const planPrompt = (yaml: string) => (factory: string) => swap(factory, "factory
 const TAGGED = /^\s*<\/?(slot|choice|when|default)\b/m;
 /** The files of the expanded factory in `folder`, and each prompt in its factory.yaml, that still have a tag. */
 function tagged(folder: string): string[] {
-  const { stages } = parse(readFileSync(path.join(folder, "factory.yaml"), "utf8")).blueprint;
-  const inline = Object.entries<{ prompt?: unknown }>(stages).filter(([, { prompt }]) => typeof prompt === "string" && TAGGED.test(prompt)).map(([stage]) => stage);
+  const stages = stagesIn(parse(readFileSync(path.join(folder, "factory.yaml"), "utf8")).blueprint);
+  const inline = stages.filter(({ stage: { prompt } }) => typeof prompt === "string" && TAGGED.test(prompt)).map(({ name }) => name);
   return [...filesIn(folder).filter((file) => TAGGED.test(readFileSync(path.join(folder, file), "utf8"))), ...inline];
 }
 
@@ -598,6 +712,96 @@ test("a factory with a blueprint of its own that imports only workers expands to
   const { plan, pr, qa } = readFactory(plain).steps;
   assert.deepEqual([plan!.prompt, pr!.prompt, qa!.prompt], ["One.\nWrite it well.", "Two.\nPut nothing before it.", ""]);
 });
+
+/** A stage as a factory.yaml has it. */
+type Stage = Record<string, unknown> & { stages: Stages };
+type Stages = Record<string, Stage>;
+
+/** Has `change` change the blueprint in the factory.yaml of a factory. One object that it puts in two places is there once, with a YAML alias to it. */
+const reshaped = (change: (blueprint: Stage) => void) => (factory: string) => {
+  const file = path.join(factory, "factory.yaml");
+  const spec = parse(readFileSync(file, "utf8"));
+  change(spec.blueprint);
+  writeFileSync(file, stringify(spec));
+};
+
+/** Makes the factory of nested, whose ship has build and check inside it, with each prompt in a file. */
+function nestedInFiles(folder: string): void {
+  nested(folder, NESTED.replace(/prompt: (\w+) it\./g, (_, verb: string) => `prompt: { file: stages/${verb.toLowerCase()}.md }`));
+  mkdirSync(path.join(folder, "stages"));
+  prompted({ triage: "Triage it.", build: "Build it.", check: "Check it.", release: "Release it." })(folder);
+}
+
+/** A factory that extends the one of nestedInFiles, as `change` changes that, with all of its workers and a worker strict of its own. `theirs` is the shared one, once it is fetched. */
+function overNested(t: TestContext, change: (factory: string) => void = () => {}) {
+  const { folder, sha } = strictOf(t, (factory) => {
+    nestedInFiles(factory);
+    change(factory);
+  });
+  withImports(folder, { "base.yaml": importing(sha, "default", "lead, shipper, checker, tester") });
+  writeWorker(folder, "strict", "workerRole: review", "Be strict.");
+  return { folder, sha, theirs: importedAt(sha) };
+}
+
+/** Each row is what a factory has beside its `extends`, what then differs in the shared blueprint, the prompts of the steps that differ, and what is changed in the import first. */
+const INNER: [what: string, changes: object, differs: (stages: Stages) => void, prompts: Record<string, string>, shared?: (factory: string) => void][] = [
+  ["staffing of a step inside another", { staffing: { check: "strict" } }, ({ ship }) => { ship!.stages.check!.worker = "strict"; }, {}],
+  ["staffing of a step with steps inside it", { staffing: { ship: "strict" } }, ({ ship }) => { ship!.worker = "strict"; }, {}],
+  ["workers for both", { workers: { shipper: "strict", checker: "tester" } }, ({ ship }) => { ship!.worker = "strict"; ship!.stages.check!.worker = "tester"; }, {}],
+  ["staffing of both a step and one inside it", { staffing: { ship: "strict", check: "tester" } }, ({ ship }) => { ship!.worker = "strict"; ship!.stages.check!.worker = "tester"; }, {}],
+  ["gateOverrides", { gateOverrides: { check: { "sign-off": SIGN_OFF } } }, ({ ship }) => { ship!.stages.check!.gates = { "sign-off": SIGN_OFF }; }, {}],
+  ["params", { params: { check: { how: "Ours." } } }, () => {}, { check: "Ours." }, prompted({ check: HOW })],
+  [
+    "params, whose file a step outside has too",
+    { params: { check: { how: "Ours." } } },
+    ({ ship }) => { ship!.stages.check!.prompt = "Ours.\n"; },
+    { check: "Ours.", release: "Write it well." },
+    (factory) => { swap(factory, "factory.yaml", "stages/release.md", "stages/check.md"); prompted({ check: HOW })(factory); },
+  ],
+  [
+    "nothing, and an inner prompt that is only a slot with no default",
+    {},
+    ({ ship }) => { ship!.stages.check!.prompt = { file: "empty.md" }; },
+    { check: "" },
+    (factory) => swap(factory, "factory.yaml", "{ file: stages/check.md }", JSON.stringify(EXTRA)),
+  ],
+  [
+    "all but workers, for one of two inner steps that are one by an alias",
+    { staffing: { check: "strict" }, gateOverrides: { check: { "sign-off": SIGN_OFF } }, params: { check: { how: "Ours." } } },
+    ({ ship }) => { ship!.stages.check = { ...ship!.stages.check!, worker: "strict", gates: { "sign-off": SIGN_OFF }, prompt: "Ours.\n" }; },
+    { check: "Ours.", again: "Write it well." },
+    (factory) => { reshaped(({ stages: { ship } }) => { ship!.stages.again = ship!.stages.check!; })(factory); prompted({ check: HOW })(factory); },
+  ],
+  [
+    "all of them, for a step two levels down",
+    { staffing: { check: "tester" }, workers: { tester: "strict" }, gateOverrides: { check: { "sign-off": SIGN_OFF } }, params: { check: { how: "Ours." } } },
+    ({ ship }) => {
+      ship!.stages.verify!.worker = "strict";
+      Object.assign(ship!.stages.verify!.stages.check!, { worker: "strict", gates: { "sign-off": SIGN_OFF } });
+    },
+    { check: "Ours." },
+    (factory) => {
+      reshaped(({ stages: { ship } }) => {
+        const { build, check } = ship!.stages;
+        ship!.stages = { build: { ...build!, to: "verify" }, verify: { worker: "tester", start: { to: "check" }, stages: { check: { ...check!, to: "end" } }, to: "end" } as unknown as Stage };
+      })(factory);
+      prompted({ check: HOW })(factory);
+    },
+  ],
+];
+for (const [what, changes, differs, prompts, shared] of INNER) {
+  test(`a factory that extends one with steps inside a step reaches those by ${what}, and changes nothing else`, (t) => {
+    const { folder, theirs } = overNested(t, shared);
+    writeFileSync(path.join(folder, "factory.yaml"), stringify({ ...parse(extending()), blueprint: { extends: "base/default", ...changes } }));
+    const plain = expanded(folder);
+    const { blueprint } = parse(stringify(parse(readFileSync(path.join(theirs, "factory.yaml"), "utf8")), { aliasDuplicateObjects: false }));
+    differs(blueprint.stages);
+    assert.deepEqual(parse(readFileSync(path.join(plain, "factory.yaml"), "utf8")).blueprint, blueprint);
+    const promptsIn = (factory: string) => Object.fromEntries(Object.values(readFactory(factory).steps).map(({ name, prompt }) => [name, prompt]));
+    assert.deepEqual(promptsIn(plain), { ...promptsIn(theirs), ...prompts });
+    assert.deepEqual(tagged(plain), []);
+  });
+}
 
 /** Has the reviewer of a factory be one with `text`. */
 const reviewing = (text: string) => (factory: string) => writeWorker(factory, "reviewer", "workerRole: review", text);
@@ -714,6 +918,11 @@ const closedOnceFetched = (file: string) => (folder: string, sha: string) => {
 };
 const inPlace = (prompt: string) => [`factory.yaml plan: its prompt ${prompt} is where the expanded factory keeps a file of its own`];
 const planIs = (prompt: string) => swapped("prompt: { file: stages/plan.md }", `prompt: { file: ${prompt} }`);
+const NOT_THERE = "it has x-may, which does nothing there. hive reads it only on a step, and not in a routine";
+
+/** Gives the factory a blueprint whose step wrap has plan inside it, with its prompt in stages/plan.md, and `more` beside plan. */
+const wrapped = (more = "") => (folder: string) =>
+  writeFileSync(path.join(folder, "factory.yaml"), `${extending().replace(/^blueprint.*\n/m, "")}blueprint: { worker: foreman, start: { to: wrap }, stages: { wrap: { worker: reviewer, start: { to: plan }, stages: { plan: { worker: foreman, prompt: { file: stages/plan.md }, to: end }${more} }, to: end } } }\n`);
 
 const WRONG: [what: string, wrong: Wrong][] = [
   // What hive checks of the import, in the order of the card's table.
@@ -907,6 +1116,15 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ],
   ...["warp/default", "warp/default@1", "team/default"].map((from): [string, Wrong] => [`extends ${from}`, { local: blueprint(from), problems: () => [`factory.yaml blueprint: it extends ${from}, and hive has none of the spec's own parts`] }]),
   ["has a worker that extends one of the spec's own", { local: reviewer("extends: warp/roster/reviewer@1"), problems: () => ["workers/reviewer: it extends warp/roster/reviewer@1, and hive has none of the spec's own parts"] }],
+  ["has x-may beside the extends of its blueprint", { local: blueprint("base/default", ", x-may: read"), problems: () => [`factory.yaml blueprint: ${NOT_THERE}`] }],
+  ["has x-may beside the extends of a worker", { shared: slotted("reviewer"), local: reviewer("extends: base/reviewer\nx-may: read"), problems: () => [`workers/reviewer: ${NOT_THERE}`] }],
+  [
+    "imports a factory that has x-may beside the extends of its blueprint",
+    {
+      shared: blueprint("more/default", ", x-may: read"),
+      problems: (sha) => inner(sha, `factory.yaml blueprint: ${NOT_THERE}`, "factory.yaml blueprint: it extends more/default, and there is no imports/more.yaml"),
+    },
+  ],
   // What its params can't fill, in a shared factory whose plan declares `how`, whose pr has a prompt in factory.yaml that declares `link`, and whose build declares nothing.
   ...([
     ["name a stage that the import doesn't have", "{ deploy: { how: Ours. } }", ["blueprint: its params names the stage deploy, which base/default doesn't have"]],
@@ -1010,6 +1228,44 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ["has a prompt of its own that is an import file", { local: ownBlueprint(planIs(BASE)), problems: () => inPlace(BASE) }],
   ["has a prompt of its own that is a folder", { local: ownBlueprint(asFolder("stages/plan.md")), problems: () => [`factory.yaml plan: its prompt stages/plan.md ${IS_FOLDER}`] }],
   ["has a prompt of its own that isn't there", { local: ownBlueprint((folder) => rmSync(path.join(folder, "stages/plan.md"))), problems: () => ["factory.yaml plan: its prompt stages/plan.md doesn't exist"] }],
+  // Steps inside a step.
+  ...([
+    // To a folder, which would be a problem of its own if hive followed the link.
+    ["whose prompt is a link", (factory) => { wrapped()(factory); asFolder("stages/plan.md")(factory); linked(factory, "stages/plan.md"); }, "stages/plan.md"],
+    ["whose prompt is in a folder that is a link", (factory) => { wrapped()(factory); linked(factory, "stages"); }, "stages"],
+    ["at two levels, the lower with a prompt that is a link", (factory) => { wrapped(", more: { worker: other, start: { to: deep }, stages: { deep: { worker: foreman, prompt: { file: stages/pr.md }, to: end } }, to: end }")(factory); linked(factory, "stages/pr.md"); }, "stages/pr.md"],
+    ["one of which extends, whose prompt is a link", (factory) => { wrapped(", more: { extends: base/default, to: end }")(factory); linked(factory, "stages/plan.md"); }, "stages/plan.md"],
+  ] as [string, (factory: string) => void, string][]).map(([what, shared, link]): [string, Wrong] => [`imports a factory with steps inside a step ${what}`, { shared, problems: () => isLink(link) }]),
+  [
+    "imports only the workers of a factory with steps inside a step whose prompt is a link",
+    { shared: (factory) => { wrapped()(factory); linked(factory, "stages/plan.md"); }, local: ownBlueprint(() => {}), problems: () => isLink("stages/plan.md") },
+  ],
+  [
+    "imports a factory with a router as the x-model of a step inside a step",
+    {
+      shared: (factory) => { wrapped()(factory); swapped("prompt: { file: stages/plan.md }", "prompt: { file: stages/plan.md }, x-model: router:base/cheap")(factory); },
+      problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: factory.yaml plan: its x-model is a router, which hive can't read yet`],
+    },
+  ],
+  [
+    "has params for a step with steps inside it",
+    { shared: wrapped(), local: blueprint("base/default", ", params: { wrap: { how: Ours. } }"), problems: () => ["factory.yaml blueprint: its params names how of wrap, and wrap of base/default has no prompt"] },
+  ],
+  [
+    "has gateOverrides that add a gate to a step with steps inside it",
+    {
+      shared: wrapped(),
+      local: blueprint("base/default", ", gateOverrides: { wrap: { sign-off: { prompt: Sign it off., outputs: Signed off. } } }"),
+      problems: () => ["factory.yaml wrap: it has steps inside it, so no agent runs at it: put its gates on a step inside it"],
+    },
+  ],
+  [
+    "imports workers and has two steps of one name, each with a prompt file of its own, one of them inside a step",
+    {
+      local: ownBlueprint((folder) => { wrapped()(folder); swapped("stages: { wrap:", "stages: { plan: { worker: foreman, prompt: { file: stages/pr.md }, to: end }, wrap:")(folder); }),
+      problems: () => ["factory.yaml plan: more than one step has this name, and each needs one of its own, also inside a step"],
+    },
+  ],
   // Two of them at once, each listed.
   ["has hooks and selects a worker that isn't there", { local: (folder, sha) => { write("factory.yaml", `${extending()}hooks: []\n`)(folder); imports("default", "foreman, reviewer, auditor")(folder, sha); }, problems: () => ["factory.yaml: it has hooks, which hive can't run yet", `${BASE}: it selects the worker auditor, and ${IN} has no workers/auditor/worker.md`] }],
 ];
@@ -1034,6 +1290,150 @@ for (const [what, { shared, local, problems }] of WRONG) {
     assert.deepEqual(kept(), []);
   });
 }
+
+const noSkill = (...at: string[]) => at.map((each) => `${each}: hive gives no agent a skill yet`);
+
+/** Each row is what is put in the folder of a factory beside the files that hive reads, and the problems that this gives, none when it can still be used. `change` gives back a folder that it closed, for the test to open again. */
+const BESIDE: [what: string, change: (folder: string) => string | void, problems: (folder: string) => string[]][] = [
+  ["a skill", withSkills("skills/tidy"), () => noSkill("skills/tidy")],
+  ["a skill and an automation that is on", (folder) => { withSkills("skills/tidy")(folder); automation("nightly", SCHEDULE)(folder); }, () => [isOn("nightly"), ...noSkill("skills/tidy")]],
+  ["a skill of a worker", withSkills("workers/foreman/skills/tidy"), () => noSkill("workers/foreman/skills/tidy")],
+  ["a skill some folders down", withSkills("skills/code/web/tidy"), () => noSkill("skills/code/web/tidy")],
+  ["a SKILL.md right in its skills", withSkills("skills"), () => noSkill("skills")],
+  ["two skills and one of a worker", withSkills("workers/foreman/skills/look", "skills/tidy", "skills/look"), () => noSkill("skills/look", "skills/tidy", "workers/foreman/skills/look")],
+  [
+    "a skill that is a link to a folder elsewhere",
+    (folder) => { withSkills("more/tidy")(folder); mkdirSync(path.join(folder, "skills")); symlinkSync("../more/tidy", path.join(folder, "skills/tidy")); },
+    () => noSkill("skills/tidy"),
+  ],
+  ["a skill beside a link back to its skills", (folder) => { withSkills("skills/tidy")(folder); symlinkSync(".", path.join(folder, "skills/again")); }, () => noSkill("skills/tidy")],
+  [
+    "a skill and hooks",
+    (folder) => { withSkills("skills/tidy")(folder); appendFileSync(path.join(folder, "factory.yaml"), "\nhooks: []\n"); },
+    () => ["factory.yaml: it has hooks, which hive can't run yet", ...noSkill("skills/tidy")],
+  ],
+  ["an empty skills", (folder) => void mkdirSync(path.join(folder, "skills")), () => []],
+  ["a skills with no SKILL.md in it", (folder) => { mkdirSync(path.join(folder, "skills/tidy"), { recursive: true }); writeFileSync(path.join(folder, "skills/tidy/notes.md"), ""); }, () => []],
+  ["a file in the place of skills", write("skills", ""), (folder) => [`skills: it can't be read: ENOTDIR: not a directory, scandir '${folder}/skills'`]],
+  ["a skills that is a link to nothing", (folder) => symlinkSync("nowhere", path.join(folder, "skills")), (folder) => [`skills: it can't be read: ENOENT: no such file or directory, scandir '${folder}/skills'`]],
+  ["a link to nothing in its skills", (folder) => { mkdirSync(path.join(folder, "skills")); symlinkSync("nowhere", path.join(folder, "skills/tidy")); }, (folder) => [`skills/tidy: it can't be read: ENOENT: no such file or directory, stat '${folder}/skills/tidy'`]],
+  [
+    "a closed skills of a worker",
+    (folder) => { const shut = path.join(folder, "workers/foreman/skills"); mkdirSync(shut, { recursive: true }); chmodSync(shut, 0o000); return shut; },
+    (folder) => [`workers/foreman/skills: it can't be read: EACCES: permission denied, scandir '${folder}/workers/foreman/skills'`],
+  ],
+  [
+    "a closed folder in its skills",
+    (folder) => { const shut = path.join(folder, "skills/tidy"); mkdirSync(shut, { recursive: true }); chmodSync(shut, 0o000); return shut; },
+    (folder) => [`skills/tidy: it can't be read: EACCES: permission denied, scandir '${folder}/skills/tidy'`],
+  ],
+  ["a SKILL.md that is a link to nothing", (folder) => { mkdirSync(path.join(folder, "skills/tidy"), { recursive: true }); symlinkSync("nowhere", path.join(folder, "skills/tidy/SKILL.md")); }, () => noSkill("skills/tidy")],
+  ["a skill in a folder called SKILL.md, which is none itself", withSkills("skills/SKILL.md"), () => noSkill("skills/SKILL.md")],
+  [
+    "a skill of a worker whose worker.md can't be read",
+    (folder) => { withSkills("workers/other/skills/tidy")(folder); mkdirSync(path.join(folder, "workers/other/worker.md")); },
+    () => [`workers/other/worker.md: it ${IS_FOLDER}`, ...noSkill("workers/other/skills/tidy")],
+  ],
+];
+for (const [what, change, problems] of BESIDE) {
+  for (const [which, make] of [["imports nothing", copyOfFactory], ["imports", (t: TestContext) => strictOf(t).folder]] as const) {
+    test(`a factory that ${which} and has ${what} ${problems("").length > 0 ? "can't be used" : "can be used"}`, (t) => {
+      const folder = make(t);
+      const plain = expanded(folder); // So that a record of it is there, which must not hide what is put in it after that.
+      const shut = change(folder);
+      const wrong = problems(folder);
+      try {
+        if (wrong.length === 0) assert.equal(expanded(folder), plain);
+        else {
+          assert.throws(() => expanded(folder), (error) => {
+            assert.ok(error instanceof FactoryError, String(error));
+            assert.deepEqual(error.problems, wrong);
+            return true;
+          });
+        }
+      } finally {
+        if (typeof shut === "string") chmodSync(shut, 0o700); // So that it can be cleared away.
+      }
+    });
+  }
+}
+
+// Not a row of BESIDE, since a factory that extends a blueprint has no steps of its own.
+test("a factory that imports nothing and has a step's prompt in a SKILL.md of its own can't be used, and what is wrong with its steps is listed too", (t) => {
+  const folder = copyOfFactory(t);
+  withSkills("skills/tidy")(folder);
+  planIs("skills/tidy/SKILL.md")(folder);
+  rmSync(path.join(folder, "stages/pr.md"));
+  assert.throws(() => expanded(folder), (error) => {
+    assert.ok(error instanceof FactoryError, String(error));
+    assert.deepEqual(error.problems, ["factory.yaml pr: its prompt stages/pr.md doesn't exist", ...noSkill("skills/tidy")]);
+    return true;
+  });
+});
+
+test("a factory that imports nothing and has a skill is still told what is wrong with a step for having steps inside it, which a routine isn't", (t) => {
+  const folder = nested(path.join(tempFolder(t), "nested"), NESTED.replace("worker: shipper\n", "worker: shipper\n      x-model: opus\n"));
+  withSkills("skills/tidy")(folder);
+  assert.throws(() => expanded(folder), (error) => {
+    assert.ok(error instanceof FactoryError, String(error));
+    assert.deepEqual(error.problems, ["factory.yaml ship: it has steps inside it, so no agent runs at it: put its x-model on a step inside it", ...noSkill("skills/tidy")]);
+    return true;
+  });
+});
+
+test("a routine with a skill can't be used, whether it imports something or not, and one whose import has a skill can", (t) => {
+  const { folder } = sharedRoutine(t, withSkills("skills/tidy", "workers/finder/skills/look"));
+  assert.equal(readOwnRoutine(folder).name, "my-dead-code");
+  const own = path.join(tempFolder(t), "dead-code");
+  cpSync(DEAD_CODE, own, { recursive: true });
+  for (const each of [folder, own]) {
+    withSkills("skills/tidy", "workers/finder/skills/look")(each);
+    assert.throws(() => readOwnRoutine(each), (error) => {
+      assert.ok(error instanceof FactoryError, String(error));
+      assert.deepEqual(error.problems, noSkill("skills/tidy", "workers/finder/skills/look"));
+      return true;
+    });
+  }
+});
+
+/** Each row is a key on the step of a routine that imports nothing, which does nothing in a routine, and what is told of it beside a problem with the routine's skills or automations. */
+const BESIDE_SKILLS: [key: string, told: string[]][] = [
+  ["x-tests: false", ["factory.yaml find: its x-tests can only be first, not false"]],
+  ["x-services: none", []],
+];
+for (const [key, told] of BESIDE_SKILLS) {
+  test(`a routine with ${key} on its step isn't told that the key does nothing while it has a skill, a skills that can't be read or an automation that is on`, (t) => {
+    const own = path.join(tempFolder(t), "dead-code");
+    cpSync(DEAD_CODE, own, { recursive: true });
+    swap(own, "factory.yaml", "to: end", `to: end\n      ${key}`);
+    const problems = (): string[] => {
+      try {
+        readOwnRoutine(own);
+      } catch (error) {
+        assert.ok(error instanceof FactoryError, String(error));
+        return error.problems;
+      }
+      return [];
+    };
+    const doesNothing = `factory.yaml find: it has ${key.split(":")[0]}, which does nothing in a routine`;
+    assert.deepEqual(problems(), [doesNothing, ...told], "with no skill");
+    withSkills("skills/tidy")(own);
+    assert.deepEqual(problems(), [...told, ...noSkill("skills/tidy")]);
+    rmSync(path.join(own, "skills"), { recursive: true });
+    writeFileSync(path.join(own, "skills"), "");
+    assert.deepEqual(problems(), [...told, `skills: it can't be read: ENOTDIR: not a directory, scandir '${own}/skills'`]);
+    rmSync(path.join(own, "skills"));
+    automation("nightly", SCHEDULE)(own);
+    assert.deepEqual(problems(), [...told, isOn("nightly")]);
+  });
+}
+
+test("an expanded factory with a step's prompt of its import in a SKILL.md is read as it is, as for a sub-issue's card", (t) => {
+  const { folder } = strictOf(t, (factory) => { withSkills("skills/tidy")(factory); planIs("skills/tidy/SKILL.md")(factory); });
+  const plain = expanded(folder);
+  assert.ok(filesIn(plain).includes("skills/tidy/SKILL.md"));
+  assert.equal(expanded(plain), plain);
+});
 
 // Not a row of WRONG, since what git says at the end can differ from one fetch to the next.
 test("a commit that an imported factory imports and that can't be fetched is the one problem, after the chain that leads to it", (t) => {
@@ -1065,9 +1465,28 @@ function chainOf(t: TestContext, change: (factory: string) => void = () => {}, w
   return { ...shared, first, second, folder: over(path.join(tempFolder(t), "outer"), second, "strict", workers) };
 }
 
+/** Puts plan of the test factory's blueprint inside a step wrap, in its place, with each edge to plan leading to that. */
+function planWrapped(blueprint: Stage): void {
+  type Edges = { to: string | { stage: string }[] };
+  const { plan, ...others } = blueprint.stages;
+  for (const { to } of [blueprint.start, ...Object.values(others)] as Edges[]) {
+    if (typeof to !== "string") for (const edge of to) if (edge.stage === "plan") edge.stage = "wrap";
+  }
+  const wrap = { worker: "reviewer", start: { to: "plan" }, stages: { plan: { ...plan!, to: "end" } }, to: plan!.to } as unknown as Stage;
+  blueprint.stages = Object.fromEntries(Object.entries(blueprint.stages).map(([name, stage]) => (name === "plan" ? ["wrap", wrap] : [name, stage])));
+}
+
 /** Each row is what an imported factory uses to change the one that it extends itself, the workers that the outer factory selects, what then differs from the test factory, and what is changed in the innermost factory first. */
 const CHAINS: [what: string, change: (factory: string) => void, workers: string, differs: (theirs: Factory) => void, innermost?: (factory: string) => void][] = [
   ["blueprint.extends", () => {}, "foreman, reviewer", () => {}],
+  // A card goes from step to step as in the test factory, and only plan knows of the outer step, which steps doesn't have.
+  [
+    "the blueprint of one with a step inside a step",
+    () => {},
+    "foreman, reviewer",
+    ({ steps }) => { steps.plan!.within = [{ name: "wrap", worker: "reviewer" }]; steps.plan!.next = [{ step: "build", leaves: ["wrap"] }]; },
+    reshaped(planWrapped),
+  ],
   ["blueprint.extends, with an automation that is on in both", automation("nightly", SCHEDULE), "foreman, reviewer", () => {}, automation("nightly", SCHEDULE)],
   ["a worker that extends", reviewer("extends: base/reviewer"), "foreman, reviewer", ({ agents }) => { agents.reviewer!.prompt += "\n\nBe strict."; }, slotted("reviewer")],
   [
@@ -1110,6 +1529,7 @@ const CHAINS: [what: string, change: (factory: string) => void, workers: string,
     ({ steps }) => { steps.plan!.gates = [{ name: "approve-plan", prompt: ASKS_ALL.prompt, outputs: ASKS_ALL.outputs }]; },
   ],
   ["params", blueprint("base/default", ", params: { plan: { how: Ours. } }"), "foreman, reviewer", ({ steps }) => { steps.plan!.prompt = "Ours."; }, prompted({ plan: HOW })],
+  ["blueprint.extends, where both have skills", withSkills("skills/tidy", "workers/foreman/skills/look"), "foreman, reviewer", () => {}, withSkills("skills/tidy", "workers/reviewer/skills/look")],
 ];
 for (const [what, change, workers, differs, innermost] of CHAINS) {
   test(`a factory can extend an import that itself imports and uses ${what}`, (t) => {
@@ -1123,7 +1543,7 @@ for (const [what, change, workers, differs, innermost] of CHAINS) {
   });
 }
 
-/** Each row is which of the values of a routine's keys count, the keys at the top of the imported factory and of the outer one, and those that the outer one expands to. The innermost has x-pulls: 3, x-uses: 2 and x-other: 1. */
+/** Each row is which of the values of a routine's keys count, the keys at the top of the imported factory and of the outer one, and those that the outer one expands to. The innermost has x-pulls: 3, x-uses: 2 and another tool's x-warp. */
 const KEYS: [what: string, middle: string[], outer: string[], gives: object][] = [
   ["the innermost factory's", [], [], { "x-pulls": 3, "x-uses": 2 }],
   ["the imported factory's own before the innermost one's", ["x-uses: 5"], [], { "x-pulls": 3, "x-uses": 5 }],
@@ -1131,7 +1551,7 @@ const KEYS: [what: string, middle: string[], outer: string[], gives: object][] =
 ];
 for (const [what, middle, outer, gives] of KEYS) {
   test(`x-pulls and x-uses, and no other key at the top, come with a blueprint through a chain: ${what}`, (t) => {
-    const { folder } = chainOf(t, withKeys(...middle), undefined, withKeys("x-pulls: 3", "x-uses: 2", "x-other: 1"));
+    const { folder } = chainOf(t, withKeys(...middle), undefined, withKeys("x-pulls: 3", "x-uses: 2", "x-warp: { team: ours }"));
     withKeys(...outer)(folder);
     const { blueprint: _, ...top } = parse(readFileSync(path.join(expanded(folder), "factory.yaml"), "utf8"));
     assert.deepEqual(top, { schemaVersion: "0.2.0", name: "Strict", repositories: [], workerDefaults: { harness: { type: "claude-code", model: "" } }, ...gives });
@@ -1344,6 +1764,36 @@ for (const [key, name, settings, change, main, others, shared] of PRINTED) {
     assert.equal(worker, main);
     for (const [stage, { worker: its }] of Object.entries<{ worker: string }>(stages)) assert.equal(its, others[stage] ?? main, stage);
     assert.doesNotMatch(printed, /\b(extends|staffing|workers):/);
+  });
+}
+
+/** Each row is a factory with steps inside a step, how it is made in the folder of overNested, and the worker that check, an inner step, then has. */
+const PRINTED_INSIDE: [what: string, make: (folder: string, sha: string) => void, check: string][] = [
+  ["extends a blueprint with steps inside a step and gives one of those to its own worker", staffing("check: strict"), "strict"],
+  [
+    "has steps inside a step of its own and imports its workers",
+    (folder, sha) => {
+      nestedInFiles(folder);
+      rmSync(path.join(folder, "workers"), { recursive: true });
+      writeWorker(folder, "strict", "workerRole: review", "Be strict.");
+      withImports(folder, { "base.yaml": `source: acme/parts@${sha}\npath: ${IN}\nworkers: { include: [lead, shipper, checker, tester] }\n` });
+    },
+    "checker",
+  ],
+];
+for (const [what, make, check] of PRINTED_INSIDE) {
+  test(`hive expand prints a factory that ${what} with those steps in place, and the prompt file of each`, (t) => {
+    const { folder, sha } = overNested(t);
+    make(folder, sha);
+    const { status, stdout, stderr } = hive(folder, "expand", folder);
+    assert.deepEqual([status, stderr], [0, ""]);
+    const [files, printed] = [stdout.slice(0, stdout.indexOf("\n\n")), stdout.slice(stdout.indexOf("\n\n") + 2)];
+    const names = ["factory.yaml", ...["build", "check", "release", "triage"].map((name) => `stages/${name}.md`), ...["checker", "lead", "shipper", "strict", "tester"].map((name) => `workers/${name}/worker.md`)];
+    assert.deepEqual(files.split("\n").slice(1), names.map((name) => `  ${name}`));
+    const { blueprint } = parse(NESTED);
+    blueprint.stages.ship.stages.check.worker = check;
+    for (const [name, stage] of Object.entries<Stage>({ ...blueprint.stages, ...blueprint.stages.ship.stages })) if (name !== "ship") stage.prompt = { file: `stages/${name}.md` };
+    assert.deepEqual(parse(printed).blueprint, blueprint);
   });
 }
 

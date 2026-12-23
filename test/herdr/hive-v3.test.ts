@@ -13,9 +13,6 @@ function nodes(node: any): any[] {
 
 const byId = (layout: any, id: string) => nodes(layout).find((node) => node.id === id);
 
-/** The four tiles that are empty for now, and the title of each. */
-const TILES = { "v3-needs": "Needs you", "v3-balance": "Test balance", "v3-mac": "This Mac", "v3-services": "Services" };
-
 test("hive-v3 has the root of hive, no sidebar, a head row, and under it Chat and the tiles in two columns, each at its size", () => {
   const v3 = layoutOf("hive-v3");
   const hive = layoutOf("hive");
@@ -26,12 +23,12 @@ test("hive-v3 has the root of hive, no sidebar, a head row, and under it Chat an
 
   const ids = nodes(v3).map(({ id }) => id);
   assert.equal(new Set(ids).size, ids.length, "each id is there once");
-  for (const gone of ["sidebar", "spaces", "hive", "hive-tests", "hive-services", "hive-limits", "hive-work", "right-body"]) assert.ok(!ids.includes(gone), gone);
+  for (const gone of ["sidebar", "spaces", "hive", "hive-tests", "hive-services", "hive-limits", "right-body"]) assert.ok(!ids.includes(gone), gone);
 
   // The whole of each node is compared, so that one that is hidden, or has any other setting, fails.
   const gap = (id: string) => ({ id, type: "row", size: { px: 6 }, children: [] });
   const box = (id: string, type: string, size: object, children: object[]) => ({ id, type, size, resizable: false, divider: { width: 6, color: "chrome" }, children });
-  const tile = (id: string, size: object, props: object = { part: "tile", title: TILES[id as keyof typeof TILES] }) => ({
+  const tile = (id: string, size: object, props: object) => ({
     id,
     type: "column",
     size,
@@ -64,12 +61,12 @@ test("hive-v3 has the root of hive, no sidebar, a head row, and under it Chat an
         children: [
           gap("v3-body-left"),
           box("v3-columns", "row", { weight: 1 }, [
-            box("v3-left", "column", { weight: 2 }, [tile("v3-needs", { px: 240 }), byId(hive, "chat")]),
+            box("v3-left", "column", { weight: 2 }, [tile("v3-needs", { px: 240 }, { part: "needs" }), byId(hive, "chat")]),
             box("v3-right", "column", { weight: 3 }, [
-              box("v3-top", "row", { px: 220 }, [tile("v3-runs", { weight: 1 }, { part: "test-runs" }), tile("v3-balance", { px: 480 })]),
+              box("v3-top", "row", { px: 220 }, [tile("v3-runs", { weight: 1 }, { part: "test-runs" }), tile("v3-balance", { px: 480 }, { part: "balance" })]),
               box("v3-lower", "row", { weight: 1 }, [
                 byId(hive, "issues"),
-                box("v3-side", "column", { px: 420 }, [tile("v3-mac", { px: 158 }), tile("v3-services", { weight: 1 })]),
+                box("v3-side", "column", { px: 420 }, [tile("v3-mac", { px: 158 }, { part: "mac" }), tile("v3-services", { weight: 1 }, { part: "services-tile" })]),
               ]),
             ]),
           ]),
@@ -82,7 +79,7 @@ test("hive-v3 has the root of hive, no sidebar, a head row, and under it Chat an
   });
 });
 
-/** A fresh world with the layout of `name` on, in which `kept` is the choice of Vibe or Work. Herdr switches the layout as it is asked to. */
+/** A fresh world with the layout of `name` on, in which `kept` is the choice that an older hive kept, vibe or work. Herdr switches the layout as it is asked to. */
 function start(name: string, kept: string, more: object = {}) {
   fakeHerdr();
   newWorld({ layout: layoutOf(name), kept: { "hive-layout": kept }, ...more });
@@ -91,69 +88,108 @@ function start(name: string, kept: string, more: object = {}) {
   };
 }
 
-const BUTTONS = ["view-layout-vibe", "view-layout-work", "view-layout-v2", "view-layout-v3"];
+const BUTTONS = ["view-layout-vibe", "view-layout-v3"];
 
 for (const kept of ["vibe", "work"]) {
-  test(`in hive-v3, with ${kept} kept, the head row has only the four layout buttons, with V3 lit, and the gear, and nothing opens a view`, async () => {
+  test(`in hive-v3, with ${kept} kept, the head row has only the space selector, the two layout buttons, with V3 lit, and the gear, and nothing opens a view`, async () => {
     start("hive-v3", kept);
     const { ViewsHead, show }: any = await import("../../herdr/mods/hive/views.js");
     const { openSettings }: any = await import("../../herdr/mods/hive/settings.js");
     const { togglePixel }: any = await import("../../herdr/mods/hive/pixel.js");
     const { applyLayout }: any = await import("../../herdr/mods/hive/layout.js");
     const { texts, ids } = drawn(new ViewsHead().draw(THEME));
-    assert.deepEqual(texts.map(({ text }) => text), ["Vibe", "Work", "V2", "V3"]);
-    assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), [...BUTTONS, "view-settings"]);
+    assert.deepEqual(texts.map(({ text }) => text), ["Space", "api", "Vibe", "V3"]);
+    assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["space-selector", "space-selector-face", ...BUTTONS, "view-settings"]);
     assert.deepEqual(BUTTONS.filter((id) => ids.get(id).fill === "selected"), ["view-layout-v3"]);
     assert.equal(ids.get("view-settings").click, openSettings);
     await ids.get("view-layout-v3").click({}, context());
-    for (const view of ["dashboard", "routines", "machines", "factories", "runs", "work", "pixel"]) show(view);
+    for (const view of ["dashboard", "routines", "machines", "factories", "work", "pixel"]) show(view);
     togglePixel();
     applyLayout();
     assert.deepEqual(world.runs, [], "nor does Herdr get asked to show or hide what V3 hasn't");
   });
 }
 
-const VIBES = ["hive-tests", "hive-services", "hive-limits"];
-const COLUMNS = ["middle", "side"];
-const each = (what: string, ids: string[]) => ids.map((id) => [what, { id }]);
-const TERMINALS = ["layout.select", { stack: "right-body", child: "work" }];
-/** What Herdr is asked to do once each layout is on. */
-const APPLIES: Record<string, unknown[]> = {
-  vibe: [...each("layout.show", [...VIBES, ...COLUMNS]), ...each("layout.hide", ["hive-work"])],
-  work: [...each("layout.hide", [...VIBES, ...COLUMNS]), ...each("layout.show", ["hive-work"]), TERMINALS],
-  v2: [...each("layout.show", VIBES), ...each("layout.hide", [...COLUMNS, "hive-work"]), TERMINALS],
-  v3: [],
-};
-/** Each row is the layout file that is on, the choice kept, the button that is clicked, the file that Herdr then switches to, and the choice kept after it. */
-const SWITCHES: [file: string, kept: string, click: string, to: string, after: string][] = [
-  ["hive", "vibe", "v3", "hive-v3", "vibe"],
-  ["hive", "work", "v3", "hive-v3", "work"],
-  ["hive-v2", "vibe", "v3", "hive-v3", "vibe"],
-  ["hive-v2", "work", "v3", "hive-v3", "work"],
-  ["hive-v3", "vibe", "vibe", "hive", "vibe"],
-  ["hive-v3", "work", "vibe", "hive", "vibe"],
-  ["hive-v3", "vibe", "work", "hive", "work"],
-  ["hive-v3", "work", "work", "hive", "work"],
-  ["hive-v3", "vibe", "v2", "hive-v2", "vibe"],
-  ["hive-v3", "work", "v2", "hive-v2", "work"],
+/** `count` spaces of Herdr, s1 and on, of which the one called `active` is, if any. */
+const spacesOf = (count: number, active: string | null) => Array.from({ length: count }, (_, i) => ({ id: `s${i + 1}`, name: `space ${i + 1}`, active: `s${i + 1}` === active, tabs: [] }));
+
+/** Each row is Herdr's spaces, the name that the selector has, and its tooltip. */
+const SELECTED: [what: string, spaces: object[], name: string, tip: string][] = [
+  ["the second of three spaces active", spacesOf(3, "s2"), "space 2", "space 2"],
+  ["no space active", spacesOf(3, null), "–", "No space is active"],
 ];
-for (const [file, kept, click, to, after] of SWITCHES) {
-  test(`in ${file} with ${kept} kept, a click on ${click} has Herdr switch to ${to}, keeps ${after}${click === "v3" ? ", and opens no terminals" : ""}`, async () => {
-    // A space of its own, since each gets its terminals only once.
-    start(file, kept, { spaces: [{ id: `${file}-${kept}-${click}`, name: "api", folder: "/code/api", active: true, tabs: [] }] });
+for (const [what, spaces, name, tip] of SELECTED) {
+  test(`in hive-v3, with ${what}, the space selector has the word Space, a light and ${name}`, async () => {
+    start("hive-v3", "vibe", { spaces });
     const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
-    const { openTerminals }: any = await import("../../herdr/mods/hive/terminals.js");
+    const selector = drawn(new ViewsHead().draw(THEME)).ids.get("space-selector");
+    const { texts, fills } = drawn(selector);
+    assert.deepEqual(texts.map(({ text }) => text), ["Space", name]);
+    assert.deepEqual(fills, ["raised", "accent"], "the button's own, and the light");
+    assert.equal(selector.tip, tip);
+  });
+}
+
+/** Each row is how many spaces Herdr has, and how high the dialog is that a click on the selector opens. */
+const HEIGHTS: [count: number, height: number][] = [
+  [0, 30], // Room for one line.
+  [3, 80],
+  [12, 305], // The most that fit.
+  [13, 320],
+  [40, 320],
+];
+for (const [count, height] of HEIGHTS) {
+  test(`in hive-v3, a click on the space selector opens a dialog ${height} high with a line for each of ${count} spaces, in Herdr's order, that scrolls`, async () => {
+    start("hive-v3", "vibe", { spaces: spacesOf(count, "s2") });
+    const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
+    drawn(new ViewsHead().draw(THEME)).ids.get("space-selector").click({}, context());
+    assert.equal(world.overlays.length, 1);
+    const [{ props, ...asked }] = world.overlays;
+    assert.deepEqual(asked, { mod: "hive", kind: "dialog", width: 296, height });
+
+    world.props = { ...props, overlay: "o1" };
+    const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+    const cx = context();
+    const menu: any = new Hive();
+    menu.init({}, cx);
+    const { texts, ids } = drawn(menu.render(cx));
+    const lines = spacesOf(count, "s2").flatMap(({ name, active }) => (active ? ["✓", name] : [name]));
+    assert.deepEqual(texts.map(({ text }) => text), lines);
+    assert.equal(ids.get("space-menu-lines").scrollsY, true);
+    assert.deepEqual([world.asked, world.runs, world.closed], [[], [], []], "it reads nothing, and nothing is picked yet");
+  });
+}
+
+test("in hive-v3, a click on a line of the space menu has Herdr show that space, and closes the menu", async () => {
+  start("hive-v3", "vibe", { spaces: spacesOf(3, "s2"), props: { part: "space-menu", overlay: "o1" } });
+  const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+  const cx = context();
+  const menu: any = new Hive();
+  menu.init({}, cx);
+  drawn(menu.render(cx)).ids.get("space-menu-s3").click({}, context());
+  assert.deepEqual([world.runs, world.closed], [[["space.select", { id: "s3" }]], ["o1"]]);
+});
+
+/** What has Herdr show the blocks of hive that the choice Work, which hive once had, hid. */
+const SHOWN_AGAIN = ["hive-tests", "hive-services", "hive-limits", "middle", "side"].map((id) => ["layout.show", { id }]);
+/** Each row is the layout file that is on, the choice kept, the button that is clicked, the file that Herdr then switches to, what else it is asked, and the choice kept after it. */
+const SWITCHES: [file: string, kept: string, click: string, to: string, runs: unknown[], after: string][] = [
+  ["hive", "vibe", "v3", "hive-v3", [], "vibe"],
+  ["hive-v3", "vibe", "vibe", "hive", [], "vibe"],
+  ["hive-v3", "work", "vibe", "hive", SHOWN_AGAIN, "vibe"],
+];
+for (const [file, kept, click, to, runs, after] of SWITCHES) {
+  test(`in ${file} with ${kept} kept, a click on ${click} has Herdr switch to ${to}${runs.length === 0 ? "" : " and show the blocks that were hidden"}, keeps ${after}, and opens no terminals`, async () => {
+    start(file, kept, { spaces: [{ id: "s1", name: "api", folder: "/code/api", active: true, tabs: [] }] });
+    const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
     const lit = () => {
       const { ids } = drawn(new ViewsHead().draw(THEME));
       return BUTTONS.filter((id) => ids.get(id).fill === "selected");
     };
     await drawn(new ViewsHead().draw(THEME)).ids.get(`view-layout-${click}`).click({}, context());
-    if (click === "v3") await openTerminals(); // As each look of the reader does.
-    assert.deepEqual(world.runs.filter(([what]: [string]) => what.startsWith("layout.")), [["layout.switch", { name: to }], ...APPLIES[click]!]);
+    assert.deepEqual(world.runs, [["layout.switch", { name: to }], ...runs], "and no tab or pane is opened");
     assert.equal(world.kept["hive-layout"], after);
     assert.deepEqual(lit(), [`view-layout-${click}`]);
-    const opened = world.runs.some(([what]: [string]) => what === "tab.new" || what === "pane.split");
-    assert.equal(opened, click === "work" || click === "v2");
     assert.deepEqual(world.posted, [], "and nothing is said of it");
   });
 }
@@ -161,21 +197,11 @@ for (const [file, kept, click, to, after] of SWITCHES) {
 /** Each row is the layout file that is on, the choice kept, the button that is clicked, and the file it needs, which Herdr doesn't have. */
 const MISSING: [file: string, kept: string, click: string, missing: string][] = [
   ["hive", "vibe", "v3", "hive-v3"],
-  ["hive-v2", "work", "v3", "hive-v3"],
-  ["hive", "work", "v2", "hive-v2"],
-  ["hive-v3", "vibe", "v2", "hive-v2"],
-  ["hive-v2", "vibe", "work", "hive"],
-  ["hive-v2", "work", "vibe", "hive"],
-  ["hive-v3", "vibe", "work", "hive"],
   ["hive-v3", "work", "vibe", "hive"],
 ];
 for (const [file, kept, click, missing] of MISSING) {
   test(`in ${file} with ${kept} kept, a click on ${click} when Herdr has no layout ${missing} says so once, and does nothing else`, async () => {
-    start(file, kept, {
-      layouts: ["hive", "hive-v2", "hive-v3"].filter((name) => name !== missing),
-      // A space of its own, since each gets its terminals only once.
-      spaces: [{ id: `missing-${file}-${kept}-${click}`, name: "api", folder: "/code/api", active: true, tabs: [] }],
-    });
+    start(file, kept, { layouts: ["hive", "hive-v3"].filter((name) => name !== missing) });
     const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
     await drawn(new ViewsHead().draw(THEME)).ids.get(`view-layout-${click}`).click({}, context());
     assert.deepEqual(world.posted, [{ title: `Herdr has no layout ${missing}`, body: "Run `just herdr` in hive's folder, then click again.", level: "warning" }]);
@@ -184,20 +210,49 @@ for (const [file, kept, click, missing] of MISSING) {
   });
 }
 
-test("each empty tile draws only the title that the layout gives it, in the muted colour, in the design's frame", async () => {
+test("the This Mac tile is drawn by the part that the layout names, which reads this Mac", async () => {
   start("hive-v3", "vibe");
+  world.props = byId(world.layout, "v3-mac-tile").content.props;
   const Hive = (await import("../../herdr/mods/hive/main.js")).default;
-  for (const [id, title] of Object.entries(TILES)) {
-    world.props = byId(world.layout, `${id}-tile`).content.props;
+  const cx = context();
+  const tile: any = new Hive();
+  tile.init({}, cx);
+  assert.ok(drawn(tile.render(cx)).ids.has("mac-tile-cells"));
+  assert.deepEqual(world.asked.map(([, [file]]: [string, string[]]) => path.basename(file!)), ["machine.ts"]);
+});
+
+test("the tile Needs you draws the cards that the panel read, in the design's frame, and reads nothing itself", async () => {
+  start("hive-v3", "vibe");
+  world.kept["hive-seen"] = { repo: "/code/api", cards: [{ id: "LAB-1", title: "Export orders", name: "export", folder: "/code/export", status: "Stuck", since: Date.now(), steps: ["plan", "build"], at: 1 }] };
+  world.props = byId(world.layout, "v3-needs-tile").content.props;
+  const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+  const cx = context();
+  const tile: any = new Hive();
+  tile.init({}, cx);
+  const { texts, ids } = drawn(tile.render(cx));
+  assert.deepEqual([texts[0], ids.has("needs-card-/code/export")], [{ text: "Needs you", color: "foreground" }, true]);
+  const { edge, corner } = ids.get("tile");
+  assert.deepEqual([edge, corner], ["border", 8], "a border, as round as the layout cuts the tile's corners");
+  assert.deepEqual([world.asked, world.runs], [[], []]);
+});
+
+test("the dialog of a card that asks is drawn by the part that a click on its row names", async () => {
+  const asks = { key: "q1", quick: "yes", text: "Should it?", brief: null, command: [] };
+  const card = { id: "LAB-1", title: "Export orders", name: "export", folder: "/code/export", status: "Asking", since: Date.now(), steps: ["plan", "build"], at: 0, model: "", issue: null, asks };
+  start("hive-v3", "vibe");
+  world.kept["hive-seen"] = { repo: "/code/api", cards: [card] };
+  const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+  /** The part of the mod with these props. */
+  const part = (props: object) => {
+    world.props = props;
     const cx = context();
-    const tile: any = new Hive();
-    tile.init({}, cx);
-    const { texts, ids } = drawn(tile.render(cx));
-    assert.deepEqual(texts, [{ text: title, color: "muted" }]);
-    const { edge, corner } = ids.get("tile");
-    assert.deepEqual([edge, corner], ["border", 8], "a border, as round as the layout cuts the tile's corners");
-    assert.deepEqual([cx.timers, world.asked, world.runs], [[], [], []], "it reads nothing");
-  }
+    const view: any = new Hive();
+    view.init({}, cx);
+    return drawn(view.render(cx)).ids;
+  };
+  part(byId(world.layout, "v3-needs-tile").content.props).get("needs-card-/code/export").click({}, context());
+  const ids = part({ ...world.overlays[0].props, overlay: "o1" });
+  assert.ok(ids.has("ask-yes") && ids.has("ask-question"));
 });
 
 /** An account as limits.ts prints it, with this much of its week used. */
@@ -262,7 +317,7 @@ test("in hive-v3, the block at the left of the head row reads the cards of the s
   const cx = context();
   const reader: any = new Hive();
   reader.init({}, cx);
-  assert.deepEqual(world.runs, [["layout.show", { id: "hive-bar" }]], "and it opens no terminals, though Work is kept");
+  assert.deepEqual(world.runs, [["layout.show", { id: "hive-bar" }]], "and it asks for nothing else, though an older hive kept work");
   assert.deepEqual(world.asked.map(([, [file, ...folders]]: [string, string[]]) => [path.basename(file!), ...folders]), [["cards.ts", "/code/api"], ["limits.ts"]]);
   assert.deepEqual(cx.timers.map(({ ms }: { ms: number }) => ms), [5000, 120_000], "and again every 5 seconds, and the limits every 2 minutes");
   const found = { repo: "/code/api", label: "Space/api", cards: [], watch: null, version: "1.2.3" };

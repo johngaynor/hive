@@ -1,10 +1,10 @@
 // Rents machines at AWS while runs wait, for each run once it has waited as long as
-// the level says, or at once when no busy machine could take it. It gives each
-// machine back once it is idle, but none while a run waits that it could take. At
-// max, it rents them whether runs wait or not, and gives none back for being idle.
-// The dispatcher has it look every second, and says which runs wait and how the
-// workers stand. It goes by the machines that AWS
-// lists, so that a dispatcher that starts again knows those of the one before. It
+// the level says, or at once when no busy machine could take it or when as many
+// wait as the level says. It gives each machine back once it is idle, but none
+// while a run waits that it could take. At max, it rents them whether runs wait or
+// not, and gives none back for being idle. The dispatcher has it look every second,
+// and says which runs wait and how the workers stand. It goes by the machines that
+// AWS lists, so that a dispatcher that starts again knows those of the one before. It
 // tells the dispatcher which those are, which then lists the others no more. What
 // hive keeps for the name of a machine that has gone, such as its price, goes too.
 //
@@ -21,6 +21,7 @@ import { StillKept, SwitchedOn, forgetGone, giveBack, keptByName, keptFor, mayBe
 import type { Instance } from "./instances.ts";
 import { bare } from "./reach.ts";
 import type { RentingState } from "./reach.ts";
+import type { Rented } from "./scaler-log.ts";
 import { isOf } from "./tiers.ts";
 
 /** How often it looks, in milliseconds. docs/rented-machines.md names this time and the next three too. */
@@ -82,6 +83,8 @@ export interface Machine {
 /** How many machines to rent, and the names of those to give back: the ones that are idle, and the ones whose worker didn't connect in time. */
 export interface Decision {
   rent: number;
+  /** How many of the runs that a machine may be rented for by now have none free or on its way, also when the level's most lets fewer be rented. What is rented beyond them is spare, except at a level that holds its machines. */
+  left: number;
   idle: string[];
   silent: string[];
 }
@@ -140,10 +143,10 @@ function sparesOf(level: Level, workers: WorkerFact[], names: string[]): string[
 /** What to do at `now` by the level, where `used` is when the rented machines were last in use before that, as isInUse says. The idle time of a spare counts from then. `awaitedAt` has when a run last waited that a worker on each machine could take, by the machine's name as bare() has it. No machine is given back while one does, and its idle time counts anew from then. `waitsSince` has since when each run waits, by its `of`. One that isn't there has just begun to. */
 export function decide(level: Level, facts: Facts, machines: Machine[], now: number, used = 0, awaitedAt: ReadonlyMap<string, number> = new Map(), waitsSince: ReadonlyMap<string, number> = new Map()): Decision {
   const { runs, workers, getsNone } = facts;
-  const { most, spares, idle, wait, holds } = LEVELS[level];
+  const { most, spares, idle, wait, burst, holds } = LEVELS[level];
   const waiting = waitingIn(runs);
-  /** The runs that a machine may be rented for: those that have waited for the level's time, and those that no busy machine could take, since they gain nothing by it. */
-  const counting = waiting.filter((shards) => now - (waitsSince.get(shards[0]!.of) ?? now) >= wait || !shards.some(({ hasBusy }) => hasBusy));
+  /** The runs that a machine may be rented for: those that have waited for the level's time, and those that no busy machine could take, since they gain nothing by it. Once as many wait as the level's `burst`, it is all of them. Those that a rented machine is there for count towards that too, or renting would stop short once some are launched. */
+  const counting = waiting.filter((shards) => waiting.length >= burst || now - (waitsSince.get(shards[0]!.of) ?? now) >= wait || !shards.some(({ hasBusy }) => hasBusy));
   const wanted = awaited(facts);
   const isKept = (name: string) => wanted.some((one) => isOf(one.name, name)) || now - (awaitedAt.get(bare(name)) ?? 0) < idle;
   const inUse = isInUse(facts, machines.map(({ name }) => name));
@@ -169,7 +172,27 @@ export function decide(level: Level, facts: Facts, machines: Machine[], now: num
   const beyond = taking.length - (counting.length - left); // Those that get none of the runs that count.
   const many = holds ? most : left + (inUse ? Math.max(0, spares - beyond) : 0);
   const rent = Math.max(0, Math.min(many, most - machines.length));
-  return { rent, idle: [...idleOnes], silent: [...silent] };
+  return { rent, left, idle: [...idleOnes], silent: [...silent] };
+}
+
+/** What a look rents by: the level, how many runs are `left` as Decision has it, and how many machines were rented before. */
+interface RentedBy {
+  level: Level;
+  left: number;
+  before: number;
+}
+
+/** The lines on the machines that a look launched, in that order, each with when: one for each reason to rent. The first ones count for the runs that waited. */
+function rentedLines({ level, left, before }: RentedBy, launches: { name: string; at: number }[]): Rented[] {
+  const { most, holds } = LEVELS[level];
+  const rented = `with ${before} of ${most} rented`;
+  const reasons = holds
+    ? [{ its: launches, why: `the level ${level} holds ${most}` }]
+    : [
+        { its: launches.slice(0, left), why: `${left} ${left === 1 ? "run" : "runs"} waited, ${rented}` },
+        { its: launches.slice(left), why: `a spare, ${rented}` },
+      ];
+  return reasons.flatMap(({ its, why }) => (its.length === 0 ? [] : [{ time: new Date(its.at(-1)!.at).toISOString(), did: "rented", machines: its.map(({ name }) => name), why }]));
 }
 
 /** Why a machine couldn't be launched, without what differs from one launch to the next: its name, and the message that AWS encodes anew each time. */
@@ -188,8 +211,8 @@ interface Scaler {
   stop: () => Promise<void>;
 }
 
-/** Rents and gives back by what `facts` says, which is null while the dispatcher can't tell yet which runs wait. `listed` is told at each look that AWS answers, and at no other, with the names of the machines that AWS lists, and gives back the names of those that the dispatcher lists no more since then. `looked` is told once each look is done, with the names of the machines that are being given back by then. */
-export function openScaler(facts: () => Facts | null, says: (text: string) => void, listed: (names: string[]) => string[], looked: (leaving: string[]) => void = () => {}): Scaler {
+/** Rents and gives back by what `facts` says, which is null while the dispatcher can't tell yet which runs wait. `listed` is told at each look that AWS answers, and at no other, with the names of the machines that AWS lists, and gives back the names of those that the dispatcher lists no more since then. `keep` is told what a look rented and why, once its renting has ended. `looked` is told once each look is done, with the names of the machines that are being given back by then. */
+export function openScaler(facts: () => Facts | null, says: (text: string) => void, listed: (names: string[]) => string[], keep: (line: Rented) => void, looked: (leaving: string[]) => void = () => {}): Scaler {
   /** Since when it has noted which workers are connected, with no sleep between. */
   let began = Date.now();
   const stopping = new AbortController();
@@ -441,17 +464,25 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       failed.delete(what); // None is to be rented now.
       return;
     }
+    let by = null as RentedBy | null;
+    /** The machines that were launched for sure, each with when. */
+    const launches: { name: string; at: number }[] = [];
     /** Asked anew once no other hive rents, since one may have just then. A level that rents in the other way may hold by then, and the next look goes by that one. */
     const many = (there: Instance[]) => {
       const then = facts();
       if (then === null || holdsNow() !== holds) return 0;
       const its = machinesIn(there);
-      return Math.max(0, nowOf(decide(levelAt(levels, Date.now()), then, its, Date.now(), used, awaitedAt, waitsSince).rent, its));
+      const levelThen = levelAt(levels, Date.now());
+      const { rent: all, left } = decide(levelThen, then, its, Date.now(), used, awaitedAt, waitsSince);
+      by = { level: levelThen, left, before: its.length };
+      return Math.max(0, nowOf(all, its));
     };
     const onLaunch = (name: string, isSure: boolean) => {
       launched.set(name, Date.now());
       rented.push(name);
-      if (isSure) takeOutOne(); // For one that may not be there, onRefused does.
+      if (!isSure) return;
+      launches.push({ name, at: Date.now() });
+      takeOutOne(); // For one that may not be there, onRefused does.
     };
     try {
       await rentUpTo(many, { says, onLaunch, stop: signal, ...(holds ? { holds: holding } : {}) });
@@ -459,6 +490,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     } catch (error) {
       fails(what, error, holds ? HOLD_AGAIN : AGAIN);
     }
+    if (by !== null) for (const line of rentedLines(by, launches)) keep(line); // Also when a later launch failed.
   };
 
   return {

@@ -157,8 +157,7 @@
                           "content": {
                             "mod": "hive",
                             "props": {
-                              "part": "tile",
-                              "title": "Needs you"
+                              "part": "needs"
                             }
                           }
                         }
@@ -302,8 +301,7 @@
                               "content": {
                                 "mod": "hive",
                                 "props": {
-                                  "part": "tile",
-                                  "title": "Test balance"
+                                  "part": "balance"
                                 }
                               }
                             }
@@ -389,8 +387,7 @@
                                   "content": {
                                     "mod": "hive",
                                     "props": {
-                                      "part": "tile",
-                                      "title": "This Mac"
+                                      "part": "mac"
                                     }
                                   }
                                 }
@@ -420,8 +417,7 @@
                                   "content": {
                                     "mod": "hive",
                                     "props": {
-                                      "part": "tile",
-                                      "title": "Services"
+                                      "part": "services-tile"
                                     }
                                   }
                                 }

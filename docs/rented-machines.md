@@ -308,7 +308,7 @@ The sign-in needs these permissions, as a policy. The last lets it give the mach
 |---|---|---|---|---|
 | `max` | nothing: all 32 are rented at once | | 32 | never, while the level holds |
 | `aggressive` | each waiting run, plus 1 spare | no time | 32 | 10 minutes |
-| `moderate` | each waiting run | no time | 8 | 10 minutes |
+| `moderate` | each waiting run | 5 minutes, or none when 5 or more runs wait | 8 | 10 minutes |
 | `low` | each waiting run | 10 minutes | 5 | 3 minutes |
 | `off` | nothing | | 0 | none: it is given back at once |
 
@@ -364,10 +364,11 @@ The dispatcher looks every 15 seconds which runs wait and which machines AWS lis
 - **A run in [shards](tests.md#taking-turns-with-the-tests) counts as one,** and only while no machine has any of its shards.
 - **A run for which a rented machine is free or on its way** has no other one rented. A machine is on its way from its launch until its worker has connected. A machine isn't free for a run that couldn't be started there, or that [went back from there](tests.md#running-the-tests-on-other-machines) and is to go to another machine.
 
-**At `low`, a machine is rented for a run only once the run has waited 10 minutes,** since one of the busy machines is often free before that. As the dispatcher looks every 15 seconds, the machine is rented up to 15 seconds after that:
+**At `low`, a machine is rented for a run only once the run has waited 10 minutes, and at `moderate` 5 minutes,** since one of the busy machines is often free before that. As the dispatcher looks every 15 seconds, the machine is rented up to 15 seconds after that:
 
 - **The time is each run's own.** It counts from when the run last started to wait, by the rules above. A run in shards has one time, from when it started to wait as a whole. A run that a machine took and that then went back in its queue starts anew.
 - **Until then, the run still goes to any machine that asks for one,** your own or rented. When one takes it, nothing is rented for it.
+- **At `moderate`, 5 or more runs that wait at once don't have to wait that long,** however long each has waited, since more work is then coming. Runs for which a rented machine is free or on its way count towards the 5 too. With 4 or fewer, each goes by its own time again. `low` has no such rule.
 - **A run that no busy machine could take doesn't wait,** since it would gain nothing by it, so a machine is rented for it at the next look. A busy machine could take it when it is your own or rented, has a run, is switched on, isn't held and can run tests, and the run isn't one that couldn't be started there, or that [went back from there](tests.md#running-the-tests-on-other-machines) and is to go to another machine. A machine that has just ended a run still counts as busy until it asks for the next one, for a minute at most, since it looks at its tools first.
 - **The time only holds back renting.** In all else, a run that hasn't waited that long counts as waiting. So no machine that could take it is given back meanwhile, as said below.
 - **When the level changes,** each run is judged by the new level's time and by how long it has waited already. So after a change from `low` to `aggressive`, machines are rented for all the waiting runs at the next look, up to the cap.
@@ -391,13 +392,33 @@ The cap counts every machine with the tag `hive-rent=yes` that is pending or run
 
 **When AWS can't be reached,** such as with no `aws` command, with no sign-in or with one that has ended, the dispatcher rents nothing and gives nothing back. It says why once, in [the words that `hive rent` has for it](#rent-and-give-back-with-hive), and asks AWS again every 5 minutes. Runs go to the machines that are there, as ever.
 
-- **It also writes the event `cant-rent`** to [the events file](the-events-file.md#the-events-file), which [the notifier](telegram-notifications.md#telegram-notifications) sends to your phone. It does so at the first look at which a run waits and the level isn't `off`, and then no more until AWS has answered a look and can't be reached again. The event counts the runs that wait by the list above, also those for which a rented machine is free or on its way, and at `low` those that haven't waited 10 minutes yet.
+- **It also writes the event `cant-rent`** to [the events file](the-events-file.md#the-events-file), which [the notifier](telegram-notifications.md#telegram-notifications) sends to your phone. It does so at the first look at which a run waits and the level isn't `off`, and then no more until AWS has answered a look and can't be reached again. The event counts the runs that wait by the list above, also those for which a rented machine is free or on its way, and at `low` and `moderate` those that haven't waited as long as the level says yet.
 - **The event can come after you have signed in again.** Between two times that it asks AWS, which are 5 minutes apart, the dispatcher goes by how the last one ended. So when no event was written yet, you sign in, and a run then starts to wait before AWS is asked again, the event still says that AWS can't be reached.
 - **When AWS refuses a launch,** such as when no template has room, the dispatcher says why once too, and tries to rent again after 5 minutes, or at `max` after one. It goes on giving machines back meanwhile.
 - **When AWS refuses to terminate a machine,** the dispatcher says so, and tries that machine again after 5 minutes.
 - **When you switch a machine on with `hive machine on`** while the dispatcher waits for its run to end, the machine stays, and the dispatcher says so. It is given back later by the rules above.
 
 **A dispatcher that [starts by itself](tests.md#a-dispatcher-that-starts-by-itself) has the `PATH` of your login shell,** so `aws` has to be on that.
+
+## See what the dispatcher rented, and why
+
+The file `~/.hive/dispatcher/scaler.jsonl` has which machines the dispatcher [rented by itself](#let-hive-rent-by-itself), when and why. Only you can read it. The dispatcher adds a line for each look that rents, once that look's launches are over and AWS lists the machines, or a minute later when it doesn't:
+
+```
+{"time":"2026-12-22T14:21:02.000Z","did":"rented","machines":["rent-48213","rent-90412"],"why":"2 runs waited, with 6 of 8 rented"}
+{"time":"2026-12-22T15:02:17.000Z","did":"rented","machines":["rent-31877"],"why":"a spare, with 9 of 32 rented"}
+{"time":"2026-12-22T16:40:32.000Z","did":"rented","machines":["rent-77120","rent-15038"],"why":"the level max holds 32"}
+```
+
+- **`time`** is when the last machine of the line was launched, in UTC.
+- **`machines`** has every machine that the look rented for that reason.
+- **`why`** says what the level rented them for: runs that waited, the spare of `aggressive`, or `max`, which holds its machines whether runs wait or not. For the first two, it also says how many machines were rented before that look, and the most that the level rents. The runs are those that the look was to rent a machine for, by [the rules of the level](#let-hive-rent-by-itself): no machine was free or on its way for them, and at `low` and `moderate`, a run that still had to wait for the level's time isn't one of them. There can be more of them than machines in the line, as when the cap lets no more be rented or AWS refuses one.
+
+A look at `aggressive` that rents for runs and for the spare adds a line for each. The first machines that it launched count for the runs.
+
+**A machine that you rent with `hive rent up` has no line,** since that doesn't go through the dispatcher. Neither has one that AWS refused, or one for which hive can't tell whether it was launched.
+
+**The file has the last 30 days.** The dispatcher drops the lines that are older as it starts, and once a day while it runs. When it can't, it goes on, leaves the file as it was, and says why once. When a line can't be written, it leaves that line out, goes on renting, and says why once.
 
 ## What hive keeps for a name
 

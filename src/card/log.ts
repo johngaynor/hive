@@ -2,9 +2,9 @@
 // or a routine runs the tests, with a line as each one starts and as it ends.
 // It is one file for the whole repo, inside git's own folder, so it stays when
 // a card's worktree or a routine's checkout goes. A second file beside it has
-// what the repo's watches did, for the Watch tab in Herdr, which shows only the
-// newest of that. A third, among the dispatcher's own files, has the same of this
-// computer's dispatcher, for the Dispatcher tab. hive goes by the log only to say
+// what the repo's watches did, for the Services tile of hive-v3 in Herdr, which
+// shows only the newest of that. A third, among the dispatcher's own files, has the
+// same of this computer's dispatcher, for that tile too. hive goes by the log only to say
 // why a card has stopped, and leaves one whose hive was killed to the human. It
 // decides nothing by the other two files.
 
@@ -258,7 +258,7 @@ export function readDid(checkout: string): Did[] {
 
 /** The same, but it throws when the file is there and can't be read, which readDid takes for one with no lines. */
 export function readDidOrThrow(checkout: string): Did[] {
-  return linesIn<Did>(read(sharedFile(checkout, DID)) ?? "").filter(isDid);
+  return didInOrThrow(sharedFile(checkout, DID));
 }
 
 /** Notes what the dispatcher of this computer has just done, in `file`, which is its did.jsonl. Only that dispatcher may call it, and goes on without the line when it fails, as with noteDid. */
@@ -266,9 +266,9 @@ export function noteDispatched(file: string, did: Omit<Did, "time">): void {
   noteIn(() => file, did);
 }
 
-/** What the dispatchers of this computer did, as readDid gives what the watches did. */
+/** What the dispatchers of this computer did, as readDidOrThrow gives what the watches did. */
 export function readDispatched(): Did[] {
-  return didIn(dispatcherFile("did.jsonl"));
+  return didInOrThrow(dispatcherFile("did.jsonl"));
 }
 
 /** Adds a line to the file that `fileOf` finds, and drops the oldest ones. When that fails, it does nothing. */
@@ -282,6 +282,10 @@ function noteIn(fileOf: () => string, did: Omit<Did, "time">): void {
 
 function didIn(file: string): Did[] {
   return readLines<Did>(file).filter(isDid);
+}
+
+function didInOrThrow(file: string): Did[] {
+  return linesIn<Did>(read(file) ?? "").filter(isDid);
 }
 
 function isDid(line: Partial<Did> | null): boolean {

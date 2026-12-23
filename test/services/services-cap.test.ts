@@ -139,7 +139,7 @@ for (const [why, set, doing, end] of WAITS) {
   });
 }
 
-test("with every slot taken, kept stacks among them, a card that needs services doesn't wait: hive brings down the kept stack whose run ended longest ago, with its volumes, and the Services tab says for which card", async (t) => {
+test("with every slot taken, kept stacks among them, a card that needs services doesn't wait: hive brings down the kept stack whose run ended longest ago, with its volumes, and the Services tile says for which card", async (t) => {
   const docker = fakeDocker(t);
   setSlots(t, "2");
   const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Planned." })]);

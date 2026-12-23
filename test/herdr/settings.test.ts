@@ -874,12 +874,38 @@ const SINCE = Date.now() - 1000;
 /** Each row is what the panel shares of the notifier, the colour of the dot of its line, and what the line says, each with its colour. */
 const NOTIFIERS: [what: string, seen: object, dot: string, said: string[][]][] = [
   ["runs", { notifier: { running: { pid: 7, since: SINCE } } }, "ansi2", [[`running since ${new Date(SINCE).toTimeString().slice(0, 5)}`, "dim"]]],
-  ["is off", { notifier: { running: null } }, "dim", [["off, so nothing reads what is sent to the bot", "dim"], ["Start it from Services", "muted"]]],
+  ["is off", { notifier: { running: null } }, "dim", [["off, so nothing reads what is sent to the bot", "dim"], ["Start it with hive notifier in a terminal", "muted"]]],
   ["hasn't been read yet", {}, "dim", [["Looking…", "dim"]]],
 ];
 for (const [what, seen, dot, said] of NOTIFIERS) {
-  test(`when the notifier ${what}, the Notifications section ends with a line that says so, as the Services tab does`, async () => {
+  test(`when the notifier ${what}, the Notifications section ends with a line that says so`, async () => {
     const { settings } = await open({ kept: { "hive-seen": seen } });
+    const { texts, ids } = read(settings.draw(THEME));
+    assert.deepEqual(texts.slice(texts.findIndex(({ text }) => text === "Notifier") + 1).map(({ text, color }) => [text, color]), said);
+    assert.equal(ids.get("settings-notifier-status").fill, dot);
+  });
+}
+
+const EVENING = new Date(2026, 0, 5, 18, 0).getTime();
+const NOTIFYING = { pid: 9, since: new Date(2026, 0, 5, 14, 2).getTime() };
+const NOT_STOPPED = "Couldn't stop it: no";
+/** Each row is the notifier that runs as the button of Services is pressed, if any, how the script that interrupts it ends, how many milliseconds later the dialog is drawn, the colour of the dot of the notifier's line, and what the line then says. */
+const NOTIFIER_PRESSES: [what: string, running: object | null, ends: object | null, later: number, dot: string, said: string[][]][] = [
+  ["Start is pressed", null, null, 9_000, "ansi3", [["starting…", "dim"]]],
+  ["Stop is pressed", NOTIFYING, DONE, 19_000, "ansi2", [["stopping…", "dim"]]],
+  ["Stop is pressed, and the notifier still runs 20 seconds later", NOTIFYING, DONE, 20_000, "ansi2", [["running since 14:02", "dim"], ["It hasn't stopped yet.", "muted"]]],
+  ["Stop is pressed, and fails", NOTIFYING, { code: 1, stdout: "", stderr: NOT_STOPPED }, 1_000, "ansi2", [["running since 14:02", "dim"], [NOT_STOPPED, "ansi1"]]],
+];
+for (const [what, running, ends, later, dot, said] of NOTIFIER_PRESSES) {
+  test(`the settings' line on the notifier goes by the button of Services, when ${what}`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: EVENING });
+    const { settings } = await open({ kept: { "hive-seen": { notifier: { running, start: ["node", "cli.ts", "notifier"], folder: "/home" } } } });
+    const { ServicesSwitch }: any = await import("../../herdr/mods/hive/services.js");
+    const cx = context();
+    new ServicesSwitch().button().click(cx);
+    if (ends !== null) world.reads.pop()(ends);
+    await Promise.all(cx.spawned);
+    t.mock.timers.setTime(EVENING + later);
     const { texts, ids } = read(settings.draw(THEME));
     assert.deepEqual(texts.slice(texts.findIndex(({ text }) => text === "Notifier") + 1).map(({ text, color }) => [text, color]), said);
     assert.equal(ids.get("settings-notifier-status").fill, dot);
@@ -1680,7 +1706,8 @@ const UNNAMEABLE: [what: string, given: string[]][] = [
   ["a name for the bot's token", ["telegram", API_KEY]],
   ["something else", [API_KEY]],
 ];
-for (const [what, given] of UNNAMEABLE) for (const step of ["--ready", "--save"]) {
+// Both go through the same check, so one row is enough for --ready.
+for (const [at, [what, given]] of UNNAMEABLE.entries()) for (const step of at === 0 ? ["--ready", "--save"] : ["--save"]) {
   test(`keys.ts refuses ${step} with ${what} in a line, without repeating it, asks the keychain nothing, and leaves no key in a file`, (t) => {
     const keychain = holding(t, [["hive-anthropic", ME, "old"]]);
     mkdirSync(HANDOVER, { recursive: true });

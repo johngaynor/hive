@@ -34,6 +34,7 @@ import { lockWatch, saveSeen } from "../../src/watch/file.ts";
 import { underWayThrough } from "../../src/space/edit.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { sharedDefault, sharedRoutine, strict } from "../factory/imports-shared.ts";
+import { BY_LABEL, nested } from "../factory/nested-shared.ts";
 import { PLAN_GATE, all, clonedRepo, commands, copyOfFactory, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, setEnv, spoilRecords } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { BROKEN, CAN, DO, HUNDRED, cardAt, ends, handoff, holding, printed, record, routineAt, worker } from "./herdr-shared.ts";
@@ -445,6 +446,41 @@ for (const [what, handoffs, at, start] of PLACES) {
     if (start !== undefined) saveRun({ ...run, start });
     const [card] = cardsOf([checkout]).cards;
     assert.deepEqual([card!.steps, card!.at], [[...(start === "research" ? ["research"] : []), "plan", "build", "review", "qa", "pr"], at]);
+  });
+}
+
+test("the panel has the steps inside a step of a card's factory by their own names, and the card at the one that it stands on", (t) => {
+  const { checkout } = clonedRepo(t);
+  const { run } = cardAt(checkout, "A card", [handoff("triage", "build"), handoff("build", "check")]);
+  saveRun({ ...run, factory: nested(copyOfFactory(t)) });
+  const [card] = cardsOf([checkout]).cards;
+  assert.deepEqual([card!.steps, card!.at, card!.text], [["triage", "build", "check", "release"], 2, "stopped before check was done"]);
+});
+
+/** A blueprint whose start leads to fast by the label Flow/fast, and to plan for any other card. check, which comes only after fast, can go back to it. */
+const FAST_START = `blueprint:
+  worker: lead
+  start: { to: [{ stage: fast, when: Fast., x-label: Flow/fast }, { stage: plan, when: Any other. }] }
+  stages:
+    plan: { worker: lead, prompt: Plan it., to: end }
+    fast: { worker: lead, prompt: Do it fast., to: check }
+    check: { worker: lead, prompt: Check it., to: [{ stage: end, when: It holds. }, { stage: fast, when: It fails. }] }
+`;
+/** Each row is what the blueprint of a card's factory has, the labels that its run kept, the steps that the panel has for it at its first one, and the blueprint. */
+const AT_FIRST: [what: string, labels: string[] | undefined, steps: string[], blueprint: string][] = [
+  ["fast inside a step, by a label", ["Flow/fast"], ["triage", "fast", "plan", "release"], BY_LABEL],
+  ["fast inside a step, by a label", undefined, ["triage", "plan", "release"], BY_LABEL],
+  ["fast inside a step, by a label and from itself", undefined, ["triage", "plan", "release"], BY_LABEL.replace("Do it fast., to: end", "Do it fast., to: [{ stage: end, when: It holds. }, { stage: fast, when: It fails. }]")],
+  ["fast inside a step, by a label and from plan", undefined, ["triage", "fast", "plan", "release"], BY_LABEL.replace("Plan it., to: end", "Plan it., to: [{ stage: end, when: It is big. }, { stage: fast, when: It is small. }]")],
+  ["fast at the start, by a label and from a step after it", undefined, ["plan", "check"], FAST_START],
+];
+for (const [what, labels, steps, blueprint] of AT_FIRST) {
+  test(`with ${what}, the panel has a card with ${labels?.join() ?? "no labels"} ${steps.includes("fast") ? "with" : "without"} fast`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const { run } = cardAt(checkout, "A card", []);
+    saveRun({ ...run, factory: nested(copyOfFactory(t), blueprint), ...(labels === undefined ? {} : { labels }) });
+    const [card] = cardsOf([checkout]).cards;
+    assert.deepEqual([card!.steps, card!.at], [steps, 0]);
   });
 }
 
@@ -920,6 +956,7 @@ const DONE: [what: string, file: string | null, runs: boolean, did: object[]][] 
   ["when nothing is noted", null, true, []],
   ["without a line that was cut off", `${STARTED}${MERGED.slice(0, 30)}`, true, [DID[0]!]],
   ["without lines that have something else in them", `null\n"text"\n{"time":"soon","name":"repo","text":"a"}\n{"time":"2026-01-05T13:40:00.000Z","name":"repo"}\n${MERGED}`, true, [DID[1]!]],
+  ["with signs for the control characters", `${JSON.stringify({ ...DID[1], name: "LAB\u001b[31m-12", text: "Merged,\r #1\u0007.", pull: "#1\u0007" })}\n`, true, [{ ...DID[1], name: "LAB␛[31m-12", text: "Merged,␍ #1␇.", pull: "#1␇" }]],
 ];
 for (const [what, file, runs, did] of DONE) {
   test(`the panel has what the watches did, the newest first, ${what}`, (t) => {
@@ -938,6 +975,53 @@ for (const [what, file, runs, did] of DONE) {
     assert.deepEqual(printed().dispatcher.did, did);
   });
 }
+
+/** Each row is a service, and what makes the file of what it did a folder, which can't be read, and gives what the panel then has of the service. */
+const DID_UNREAD: [service: string, read: (t: TestContext) => { running: object | null; did: object[]; didProblem: string | null }][] = [
+  ["watch", (t) => {
+    const { checkout } = clonedRepo(t);
+    t.after(lockWatch(checkout)!);
+    assert.equal(cardsOf([checkout]).watch!.didProblem, null, "a file that isn't there is one with no lines");
+    mkdirSync(path.join(checkout, ".git/hive-watch.jsonl"));
+    return cardsOf([checkout]).watch!;
+  }],
+  ["dispatcher", (t) => {
+    const folder = path.dirname(dispatcherFile("lock"));
+    mkdirSync(folder, { recursive: true });
+    t.after(() => rmSync(folder, { recursive: true }));
+    t.after(lock(dispatcherFile("lock"), DISPATCHING)!);
+    assert.equal(printed().dispatcher.didProblem, null, "a file that isn't there is one with no lines");
+    mkdirSync(path.join(folder, "did.jsonl"));
+    return printed().dispatcher;
+  }],
+];
+for (const [service, read] of DID_UNREAD) {
+  test(`when what the ${service} did can't be read, the panel has why, and still that the ${service} runs`, (t) => {
+    const { running, did, didProblem } = read(t);
+    assert.notEqual(running, null);
+    assert.deepEqual(did, []);
+    assert.match(didProblem!, /^EISDIR: /);
+  });
+}
+
+test("why the repo, the dispatcher or the notifier can't be read has signs for its control characters", (t) => {
+  const { checkout } = clonedRepo(t);
+  for (const file of [dispatcherFile("lock"), notifierFile("lock")]) {
+    mkdirSync(path.dirname(file), { recursive: true });
+    t.after(() => rmSync(path.dirname(file), { recursive: true }));
+  }
+  t.after(lockWatch(checkout)!);
+  t.after(lock(dispatcherFile("lock"), DISPATCHING)!);
+  t.after(lock(notifierFile("lock"), NOTIFYING)!);
+  commands(t, { ps: "printf 'It is \\033[31mbroken.' >&2; exit 1" });
+  const { dispatcher, notifier } = printed<{ dispatcher: { problem: string }; notifier: { problem: string } }>();
+  const says = /^(Error: )?Couldn't tell whether .*, since ps failed: It is ␛\[31mbroken\.$/;
+  for (const { problem } of [dispatcher, notifier]) assert.match(problem, says);
+  // The panel takes the first line with an Error in it for why the repo can't be read.
+  const { status, stderr } = spawnSync(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/cards.ts"), checkout], { encoding: "utf8" });
+  assert.equal(status, 1);
+  assert.match(stderr.split("\n").find((line) => line.includes("Error"))!, says);
+});
 
 /** A line of the record of routines on what became of the card of one. */
 const becomes = (id: string, card: unknown) => `${JSON.stringify({ time: "2026-01-05T13:41:00.000Z", id, card })}\n`;

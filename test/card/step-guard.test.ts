@@ -941,6 +941,12 @@ const GUARDED: [command: string, says: string][] = [
   ["git grep -e --no-index", "nothing"],
   ["git blame --contents package.json README.md", "nothing"],
   ["git blame --contents - README.md <<'EOF'\nfoo\nEOF", "nothing"],
+  // After another command, which could put a link to a file outside in the file's place.
+  ["git checkout HEAD -- l && git blame --contents l README.md", "refused"],
+  ["git checkout HEAD -- l && git blame --contents=l README.md", "refused"],
+  ["git checkout HEAD -- l && git grep -f l", "refused"],
+  ["git status && git grep -f - <<'EOF'\nfoo\nEOF", "nothing"],
+  ["git status && git blame --contents - README.md <<'EOF'\nfoo\nEOF", "nothing"],
   // An option of git log that blame takes, whose value is the next word, whatever that is.
   ["git blame --since -L --contents=../outside.txt README.md", "refused"],
   ["git blame --since --contents --contents=../outside.txt README.md", "refused"],
@@ -957,6 +963,19 @@ const GUARDED: [command: string, says: string][] = [
   ["git blame -S outside-link README.md", "refused"],
   ["cd .. && git blame -S outside.txt card/README.md", "refused"],
   ["git blame -S package.json README.md", "nothing"],
+  ["git checkout HEAD -- l && git blame --ignore-revs-file l README.md", "refused"],
+  ["git checkout HEAD -- l && git blame --ignore-revs-file=l README.md", "refused"],
+  ["git checkout HEAD -- l && git blame -S l README.md", "refused"],
+  ["git checkout HEAD -- l && git blame -Sl README.md", "refused"],
+  // A shell's stdin is run after the commands before it, and alone it is run on its own.
+  ["mv a l; sh <<'EOF'\ngit log -Ol\nEOF", "refused"],
+  ["sh <<'EOF'\ngit log -Oorder.txt\nEOF", "nothing"],
+  // A program that zsh runs by its full path counts as it does by its name.
+  ["=parallel -j1 ::: 'git checkout HEAD -- l' 'git blame --contents l README.md'", "refused"],
+  // A substitution in the text of a heredoc runs before the command that gets it, and after the commands before that.
+  ["git log -Oorder.txt <<EOF\n$(mv a order.txt)\nEOF", "refused"],
+  ["mv a order.txt; cat <<EOF\n$(git log -Oorder.txt)\nEOF", "refused"],
+  ["cat <<EOF\n$(git log -Oorder.txt)\nEOF", "nothing"],
   ["git blame -Spackage.json README.md", "nothing"],
   // `-S` as the value of an option of git log, so that the word after it is an option.
   ["git blame --since -S --contents=../outside.txt README.md", "refused"],
@@ -1462,6 +1481,14 @@ const GUARDED: [command: string, says: string][] = [
   ["git config --get $X", "refused"],
   ["git hash-object src/*.ts", "refused"],
   ['git hash-object ./"$X"', "refused"],
+  // After another command, which could put a link in the file's place.
+  ["git checkout HEAD -- l && git ls-files --others -X l", "refused"],
+  ["git checkout HEAD -- l && git config -f l --list", "refused"],
+  ["git checkout HEAD -- l && git hash-object -w l", "refused"],
+  ["git status && git ls-files --others -x'*.log'", "nothing"],
+  ["git status && git config --get user.name", "nothing"],
+  ["git status && git config -f - --list <<'EOF'\n[a]\nb = c\nEOF", "nothing"],
+  ["git status && git hash-object --stdin <<'EOF'\nfoo\nEOF", "nothing"],
   ["git ls-files --others -X patterns.txt", "nothing"],
   ["git ls-files --others --exclude-from=patterns.txt", "nothing"],
   ["git ls-files --others --exclude-per-directory=.gitignore", "nothing"],
@@ -2449,6 +2476,85 @@ const GUARDED: [command: string, says: string][] = [
   ["timeout 5 git log -O../outside.txt", "refused"],
   ["git diff -Oorder.txt HEAD~1", "nothing"],
   ["git log -O order.txt", "nothing"],
+  ["git show -Oorder.txt", "nothing"],
+  ["timeout 5 git log -Oorder.txt", "nothing"],
+  ["sh -c 'git log -Oorder.txt'", "nothing"],
+  ["echo \"$(git log -Oorder.txt)\"", "nothing"],
+  // After another command, which could put a link to a file outside in the file's place.
+  ["git checkout HEAD -- l && git log -p -Ol", "refused"],
+  ["git checkout HEAD -- l && git show -Ol", "refused"],
+  ["git checkout HEAD -- l && git diff -Ol HEAD~1", "refused"],
+  ["mv a order.txt; git log -Oorder.txt", "refused"],
+  ["git checkout HEAD -- l && sh -c 'git log -Ol'", "refused"],
+  ["sh -c 'mv a order.txt; git log -Oorder.txt'", "refused"],
+  ["mv a order.txt; echo \"$(git log -Oorder.txt)\"", "refused"],
+  ["git log -Oorder.txt --since=\"$(mv a order.txt)\"", "refused"],
+  ["echo \"$(mv a order.txt)\" \"$(git log -Oorder.txt)\"", "refused"],
+  ["X=$(mv a order.txt); git log -Oorder.txt", "refused"],
+  ["{ mv a order.txt } always { git log -Oorder.txt }", "refused"],
+  ["function f { git log -Oorder.txt; }; mv a order.txt; f", "refused"],
+  ["eval mv a order.txt \\; git log -Oorder.txt", "refused"],
+  ["sh -c 'git log -Oorder.txt'; mv a order.txt; sh -c 'git log -Oorder.txt'", "refused"], // The same text twice, of which only the second comes after another command.
+  ["git status && git diff HEAD~1 -- src", "nothing"],
+  ["mv a order.txt; bash <<< 'git log -Oorder.txt'", "refused"],
+  ["git log -Oorder.txt | head", "nothing"],
+  // zsh's own ways to run a command for one of git's words, before that git.
+  ["git log -p -Ol -- =(mv a l)", "refused"],
+  ["git grep -f l -e =(mv a l) README.md", "refused"],
+  ["git grep -e =(mv a l) -f l README.md", "refused"],
+  ["git log -p -Ol -- README*(e:'mv a l':)", "refused"],
+  ["git grep -e README*(e:'mv a l':) -f l README.md", "refused"],
+  ["git log -p -Ol >/dev/null(e:'mv a l':)", "refused"],
+  // After an argument that is written like a word of the shell, zsh reads `((…))` as a glob too, and no sum.
+  ...["do", "then", "if", "}", "]]", "do >/dev/null"].map((word): [string, string] => [`git log -Ol --grep ${word} ((R|x))EADME.md(e:'mv a l':)`, "refused"]),
+  ["git hash-object --path do ((R|x))EADME.md ../outside.txt", "refused"],
+  ["for ((i=0;i<3;i++)) do git log --oneline -- src; done", "nothing"],
+  ["if ((1)) then git log --oneline -- src; fi", "nothing"],
+  ["sh -c 'git log -p -Ol' README*(e:'mv a l':)", "refused"],
+  ["{ echo \"see git log (all)\"; }", "nothing"],
+  // What zsh's `=(…)` runs, and the words after it, also where a `)` inside it isn't its end.
+  [": =(case x in x) git log --output=../x;; esac)", "refused"],
+  [": =(case x in x) git push origin main;; esac)", "refused"],
+  ["git commit --allow-empty =(true) -F ../outside.txt", "refused"],
+  ...["case x in x) true;; esac", 'echo "$(echo ")")"', "echo # )\n", "cat <<E\n)\nE\n", "echo ${x:-)}", "echo $'\\')' \\'"].map((inside): [string, string] => [`git commit --allow-empty =(${inside}) -F ../outside.txt`, "refused"]),
+  ["diff =(git status) =(git log --oneline)", "nothing"],
+  // A text whose substitution has words that stand before it too.
+  ["{ trap \"git diff --no-index a ../secret $(git diff)\" EXIT; }", "refused"],
+  ["{ trap \"git log --output=../x HEAD $( )\" EXIT; }", "refused"],
+  // A text with a `\` right before what the shell puts in it, which the shell that runs the text takes with it.
+  ["{ trap \"git blame \\\\`echo -s` --contents ../secret README.md\" EXIT; }", "refused"],
+  ["{ trap \"git log \\\\`echo -p` --output=../x HEAD\" EXIT; }", "refused"],
+  ["{ trap \"git blame \\\\$(echo -s) --contents ../secret README.md\" EXIT; }", "refused"],
+  ["{ trap \"git blame \\\\$X README.md\" EXIT; }", "refused"],
+  ["cd src; { trap \"git log \\\\`echo -p` --output=../x \\\\`echo HEAD`\" EXIT; }", "refused"],
+  ["{ true } always { sh -c \"git commit \\\\$(echo -a) -F ../outside.txt\" }", "refused"],
+  ["{ true } always { eval git commit \"\\\\$(echo -a) -F ../outside.txt\" }", "refused"],
+  ["{ true } always { sh <<< \"git commit \\\\$(echo -a) -F ../outside.txt\" }", "refused"],
+  ["{ echo \"C:\\\\$(git status)\"; }", "nothing"],
+  ["{ echo \"\\\\\\\\$(git log -Oorder.txt) git\"; }", "nothing"],
+  ["{ git commit -m \"git on C:\\\\$(whoami)\"; }", "nothing"],
+  // Several texts that one program runs, or one that it runs later.
+  ["parallel -j1 ::: 'git checkout HEAD -- l' 'git blame --contents l README.md'", "refused"],
+  ["osascript -e 'do shell script \"mv a l\"' -e 'do shell script \"git log -p -Ol\"'", "refused"],
+  ["find . -exec sh -c 'mv a l' \\; -exec sh -c 'git log -p -Ol' \\;", "refused"],
+  ["{ trap 'git log -p -Ol' EXIT; mv a l; }", "refused"],
+  ["sh <<< 'mv a l' <<< 'git log -p -Ol'", "refused"],
+  ["timeout 5 git log -Oorder.txt --grep function", "nothing"],
+  ["{ echo \"$(git log -Oorder.txt)\"; }", "nothing"],
+  // A substitution or a `<<<` text in the body of a function, or after a group that zsh ends among the words.
+  ["function f { X=$(git blame --contents l README.md); echo \"$X\"; }; git checkout HEAD -- l; f", "refused"],
+  ["function f { sh <<< 'git log -p -Ol'; }; mv a l; f", "refused"],
+  ["{ mv a l } always { echo \"$(git log -p -Ol)\" }", "refused"],
+  ["{ git mv a l } always { echo \"$(git log -p -Ol)\" }", "refused"],
+  // zsh ends a group at a `}` at the end of a word too.
+  ["{ mv a l} always { git log -p -Ol }", "refused"],
+  ["{ mv a l 2>x} always { git log -p -Ol }", "refused"],
+  ["{swap} always { git log -p -Ol }", "refused"],
+  ["{mv a l} always {git log -p -Ol }", "refused"],
+  ["{ true; mv a l } always { git log -p -Ol }", "refused"],
+  ["{ true; git mv a l } always { git log -p -Ol }", "refused"],
+  ["{ git log -Oorder.txt HEAD@{1}; }", "nothing"],
+  ["{ git log -Oorder.txt }", "nothing"],
   // What looks like an option can be the value of the one before it, so the word after it is still read.
   ["git log --author -S -O../outside.txt", "refused"],
   ["git log --author -O --output=x", "refused"],
@@ -2566,6 +2672,108 @@ const GUARDED: [command: string, says: string][] = [
   ["timeout 5 grep \"/api $x\" README.md", "refused"],
   [`nice $GIT push origin main "don't"`, "refused"],
   [`nice "$GIT" push origin main "don't"`, "refused"],
+  // A substitution inside a `${…}`, which the shell runs also where single quotes stand within double ones.
+  ...["git push origin main", "gh pr merge 1", "git log --output=x", "git diff --no-index ../outside.txt /dev/null"].flatMap((command) =>
+    [`"\${X:-$(${command})}"`, `\${X:-$(${command})}`, `"\${X:-\`${command}\`}"`, `"\${X:-\${Y:-$(${command})}}"`, `"\${X:-'$(${command})'}"`].map((word): [string, string] => [`echo ${word}`, "refused"]),
+  ),
+  ["echo \"${X:-$(date) $(git push origin main)}\"", "refused"],
+  ["echo ${X:-\"'$(git push origin main)'\"}", "refused"],
+  ["echo ${X:-$'\\''$(git push origin main)\\'}", "refused"],
+  ["echo ${X:-\"${Y:-'$(git push origin main)'}\"}", "refused"],
+  ["echo \"${X:-\"'$(git push origin main)'\"}\"", "refused"],
+  // In a pattern, bash takes a `'` for a quote also inside double quotes, and not every shell does, so a command that runs either way is refused.
+  ...["#", "%", "/", "^", ","].flatMap((operator): [string, string][] => [
+    [`echo "\${PWD${operator}'\`echo '$(git push origin main)'\`'}"`, "refused"],
+    [`echo \${PWD${operator}'$(git push origin main)'}`, "nothing"],
+  ]),
+  ["echo \"${X#'$(git push origin main)'}\"", "refused"],
+  // In an offset, a length or an index, a `'` is plain text also outside double quotes, whatever the variable's name or the signs before it.
+  ...["X:'%'", "A['%']", "A[B[0]-'%']", "X:$'%'", "X:$(('%'))", "#:'%'", "-:'%'", "?:'%'", "=X:'%'", "^X:'%'", "!#:'%'", "!?:'%'", "!-:'%'", "##:'%'", "X:${Y:-'%'}", "X:0:${Y:-'%'}", "A[${Y:-'%'}]", "X:'0'-'%'", "X:\"0\"-'%'", "X:\\0-'%'"].map((inside): [string, string] => [`X=abc; echo \${${inside.replace("%", () => "$(git push origin main)")}}`, "refused"]),
+  ["X=abc; echo ${X:'`git push origin main`'}", "refused"],
+  ["X=abc; echo ${X:'$\\\n(git push origin main)'}", "refused"],
+  ...[" ", "|", "\\\n "].map((start): [string, string] => [`X=abc; echo \${X:'\${${start}git push origin main; }'}`, "refused"]),
+  ["X=abc; echo ${X:${Y:-<(git push origin main)}}", "refused"],
+  // The shell drops a `"` in a word there, which can leave a substitution.
+  ...["X:${Y:-'$\"(%)\"'}", "X:${Y:-$'$\\x22(%)\\x22'}", "X:${Y:-\"$\"(%)}", "X:${Y:-$\"(%)\"}", "X:${Y:-$\"{ %; }\"}"].map((inside): [string, string] => [`X=abc; echo \${${inside.replace("%", () => "git push origin main")}}`, "refused"]),
+  ...["\"$\"(git push origin main)", "$\"(git push origin main)\""].map((word): [string, string] => [`echo "\${X:-${word}}"`, "refused"]),
+  [`echo "\${X:-"$"${'"'.repeat(16)}(git push origin main)}"`, "refused"],
+  ...["X:-\"$\" $\"a (b)\"", "X:-\"a\"(b)", "X:-\"$5\"(b)", "X//\"$\"(a)/", "X//$\"(a)\"/"].map((inside): [string, string] => [`echo "\${${inside}}"; git status`, "nothing"]),
+  // Whether such a `$` starts one turns on the signs before it, and on how often bash expands the text, which is twice for an index in an offset. So a `$` last in the quotes counts, also after a backslash or another `$`, even where it is harmless.
+  ...["\"$\"\"$$\"(%)", "$'\\x24'\"$$\"(%)", "$'\\x5c'\"$$\"(%)", "$'\\x24'$$$(echo '`%`')", "$'\\x5c'$$$(echo '`%`')"].map((word): [string, string] => [`echo "\${X:-${word.replace("%", () => "git push origin main")}}"`, "refused"]),
+  ...["${X:B[\"\\$\"(%)]}", "${X:B[$'\\\\$'(%)]}", "${A[B[\"\\$\"(%)]]}", "\"${X:B[${Y:-\"\\$\"(%)}]}\""].map((word): [string, string] => [`X=abc; echo ${word.replace("%", () => "git push origin main")}`, "refused"]),
+  ...["\"\\$\"(5)", "\"$$\"(5)", "$'\\\\\\\\'$(date)"].map((word): [string, string] => [`echo "\${X:-${word}}"`, "refused"]),
+  // Backticks between two such quotes may be in double quotes to a shell, which takes the escape off a `"` in them.
+  ["X=abc; echo ${X:'\"'`g\\\"\\\"it push origin main`'\"'}", "refused"],
+  // Quotes there that hide no substitution are harmless.
+  ...["A[${k//'\"'/}]", "A[${k%'}'}]", "A[${k//\"'\"/}]", "A[${k%\"}\"}]", "X:0:`echo \\\"a\\\" | wc -c`"].map((inside): [string, string] => [`echo \${${inside}}`, "nothing"]),
+  // There, bash first takes the escapes of a `$'…'` for what they stand for, which can be a `$` or a backtick.
+  ...["\\x24(%)", "\\x{24}(%)", "\\044(%)", "\\44(%)", "\\u0024(%)", "\\U00000024(%)", "$\\x28%)", "\\x60%\\x60", "\\140%\\140", "\\540%\\540", "\\x24'(%)$'", "\\x24''(%)", "\\x{124}(%)"].map((text): [string, string] => [`X=abc; echo \${X:$'${text.replace("%", () => "git push origin main")}'}`, "refused"]),
+  ...["A[%]", "X:${Y:-%}", "X:${Y#%}"].map((inside): [string, string] => [`X=abc; echo \${${inside.replace("%", () => "$'\\x24(git push origin main)'")}}`, "refused"]),
+  ["echo $((${Y#$'\\x24(git push origin main)'}))", "refused"],
+  ["echo ${X:$'\\UFFFFFFFF'}; git status", "nothing"],
+  // It does so in double quotes too, but for a pattern.
+  ...["X:%", "X:-%", "X:${Y:-%}"].map((inside): [string, string] => [`echo "\${${inside.replace("%", () => "$'\\x24(git push origin main)'")}}"`, "refused"]),
+  ["echo ${X:-$'\\x24(git push origin main)'}", "nothing"],
+  ...["X:-$'\\x24 5'", "X:-$'cost: $'$Y", "X:-$'cost: $'${Y}", "X:-$'\\\\\\x22'$(date)", "X//$'\\x60'/"].map((inside): [string, string] => [`echo "\${${inside}}"; git status`, "nothing"]),
+  // What it makes can also start a substitution with what comes after it, also past a `"` that the shell drops.
+  ...["X:$'\\x24\\x7b' %; }", "X:-$'\\x24\\x7b' %; }", "X:-$'\\x24\\x7b'|%; }", "X:-$'\\x24\\x7b'\" %; \"}", "X:-$'\\x24\\x7b'$\" %; \"}", "X:-$'\\x24\\x7b'$'\\x20%; '}", "X:-$'\\x24'$'(%)'", "X:-$'\\x24'\\\n(%)", "X:-$'\\x24\\\\\n'(%)", "X:-$'$\\x22'(%)$'\\x22'"].map((inside): [string, string] => [`X=abc; echo "\${${inside.replace("%", () => "git push origin main")}}"`, "refused"]),
+  // It can take the escape off that, or its sign, as a second `$` does, so that what is in it is only text in double quotes, where a `'` hides nothing.
+  ...["X:-$'\\\\'\\$(%)", "X:-$'\\x5c'$(echo '`%`')", "X:-$'\\x5c'`echo '$(%)'`", "X:-$'\\x5c'${Y:-\\`%\\`}", "X:-$'\\x24'$(echo '`%`')", "X:-$'\\x24'\"\"$(echo '`%`')", "X:$'\\x24'$(echo '`%`')", "X:-$'\\x24'${Y#$'\\x60%\\x60'}", "X:-\"$\"$(echo '`%`')"].map((inside): [string, string] => [`echo "\${${inside.replace("%", () => "git push origin main")}}"`, "refused"]),
+  ["echo ${A[$'\\x1b[A']}; git status", "nothing"],
+  // After the name, with its index, zsh's flags or a sign before it, comes a part of its own, where a `'` quotes.
+  ...["A[0]", "A[$i]", "A[${#A[@]}-1]", "A[B[0]]", "A[$((i-1))]", "A['a]']", "A['[']", "A[\"]\"]", "(f)X", "(s:[:)X", "(ps:\\n:)X", "!X", "!#", "@", "${X}", "X\\\n", ""].map((name): [string, string] => [`echo \${${name}:-'$(git push origin main)'}`, "nothing"]),
+  ...["-", "=", "+", "?", ":=", ":+", ":?"].map((operator): [string, string] => [`echo \${X${operator}'$(git push origin main)'}`, "nothing"]),
+  ["echo ${!#:+'$(git push origin main)'}", "nothing"],
+  ["echo ${A[${#A[@]}-1]//'`'/}; git status", "nothing"],
+  ["echo ${${X:-'$(git push origin main)'}#a}", "nothing"], // zsh's, with another in place of the name.
+  // With an `e` among its flags, zsh expands the text once more, so no quote or escape in it keeps a substitution from running.
+  ...["(e):-'%'", "(e)X:-'%'", "(e)${X:-'%'}", "(e)X:-\\%", "(e)X:-\"\\%\"", "(e)X:-$'\\x24(git push origin main)'", "(Qe)X:-'%'", "(es:$:)X:-\\%", "(s:$:e)X:-\\%", "(e)X:-$(date)'%'", "(e)${X}:-'%'"].map((inside): [string, string] => [`echo \${${inside.replace("%", () => "$(git push origin main)")}}`, "refused"]),
+  ["echo ${(e)X:-'`git push origin main`'}", "refused"],
+  ["echo ${(e)X:-'$'(git push origin main)}", "refused"],
+  ["echo ${(e)X:-\"$\"(git push origin main)}", "refused"],
+  ["echo ${(e)X:-$\\(git push origin main\\)}", "refused"],
+  ...["(e):-'$HOME/a'", "(e)X:-'${HOME}/a'", "(e)X:-'$?'", "(e)X:-$(echo ${Y:-'`a`'})", "(e)X:-\"\\$HOME\""].map((inside): [string, string] => [`echo \${${inside}}; git status`, "nothing"]),
+  ...["(e)X", "(e)X:-{}"].map((inside): [string, string] => [`echo \${${inside}} \${Y:-'$(git push origin main)'}`, "nothing"]),
+  // An `e` in the text that a flag takes is no flag.
+  ...["j: and then :", "s:(:", "l:5::e::e:", "r:5::e:", "g:e:", "I:e:", "Z:e:", "_:e:", "s(e)", "s[e]", "s<e>", "s:$:"].map((flags): [string, string] => [`echo \${(${flags})X//'\`'/}; git status`, "nothing"]),
+  // Flags that can't be told for sure count as an `e`, as with a line that goes on in them, which zsh joins first, and very long ones.
+  ["echo ${(X:-\\`git push origin main\\`}", "refused"],
+  ...["s%", "s\\\n:,:e", `s:${"a".repeat(200)}:`].map((flags): [string, string] => [`echo \${(${flags})X:-\\$(git push origin main)}`, "refused"]),
+  // zsh runs a substitution in the number that a flag takes.
+  ...["$(%)", "$\\\n(%)"].map((number): [string, string] => [`echo \${(l:${number.replace("%", () => "git push origin main")}:)X}`, "refused"]),
+  ["echo ${X:-${Y:-\"}\"'$(git push origin main)'}}", "nothing"], // A `}` in quotes ends no `${…}` within it.
+  // A sum with a `${…}` in it is no command, but what a substitution in it runs is one.
+  ["echo \"${X:0:$((${#X}-$(git push origin main)))}\"", "refused"],
+  ["echo \"${X:0:$((${#X}-${Y:-`git push origin main`}))}\"", "refused"],
+  ["echo \"${X:-$((git ${Y} origin main))}\"", "refused"],
+  ["echo \"${X:-$((${G} push))}\"", "refused"],
+  ...["X:0:$((${#X}-1))", "a[$((${#a[@]}-1))]", "X:$((a[${N}]+1))", "X:$((\"${N}\"+1))", "X:-$(($n<<2))"].map((inside): [string, string] => [`echo "\${${inside}}"`, "nothing"]),
+  // A quote in a comment in the substitution hides neither its end nor what comes after the `${…}`.
+  ...["git push origin main", "gh pr merge 1", "git log --output=x"].map((command): [string, string] => [`echo "\${X:-$(: # "\n)}"; ${command} #}"`, "refused"]),
+  ["echo ${X:-$(: # \"\n)}; git push origin main #\"}", "refused"],
+  ["G=git; echo \"${X:-$(: # \"\n)}\"; >x $G push origin main #}\"", "refused"],
+  ["git log --grep=\"${X:-$(: # \"\n)}\" --output=x #}\"", "refused"],
+  ["echo \"${X:-$(: # \"\n)}\"; git status #}\"", "nothing"],
+  ["echo \"${X:-$(cat <<< a # \"\n)}\"; git status #}\"", "nothing"],
+  // A command that the shell runs before it comes to an error on a later line.
+  ["echo \"${X:-$(git push origin main # \"\n)}\"\n}\"", "refused"],
+  // Nor does a `case`, a sum, a quote or a heredoc before that comment.
+  ...["case\\\n x # \"\nin x)", "ca\\\nse x # \"\nin x)", ": $((#a)) # \"\n", ": (#i) # \"\n", ": $$'\\' # \"\n", ": $'\\' # \"\n"].map((start): [string, string] => [`G=git; echo "\${X:-$(${start} $G push origin main)}" #}"`, "refused"]),
+  ["G=git; echo \"${X:-$(cat <\\\n<E # \"\n)\nE\n$G push origin main)}\" #}\"", "refused"],
+  ["echo \"${X:- $(cat <<E # \"\n)\nE\n>x g$@it push origin main)}\" #}\"", "refused"],
+  ["echo ${X:-$(: # \"\n)}#\"\n\"; git push origin main #\"')'(}", "refused"],
+  ["echo \"${X:-$(: # \"\n: \\\")}\"; git push origin main #}\"", "refused"],
+  ["echo \"${X:-$(: # \"\n: a#)}\"; git push origin main #}\"", "refused"],
+  // A sign of a substitution between two `'` in double quotes, which not every shell takes for a quote there, is refused whatever it is for.
+  ["echo \"${X//'`'/}\"", "refused"],
+  // What runs as before.
+  ["echo ${X:-\"${Y:-a}\" '$(git push origin main)'}", "nothing"],
+  ["echo \"${X:-a b}\"", "nothing"],
+  ["echo \"${X:-$(date)}\"", "nothing"],
+  ["echo '${X:-$(git push origin main)}'", "nothing"],
+  ["echo \"${X:-\\$(git push origin main)}\"", "nothing"],
+  ["echo ${X:-'$(git push origin main)'}", "nothing"],
+  ["echo \"${X:-$((1 + 2))}\"", "nothing"],
   // Everyday commands with a variable, and those that only name git.
   ["git log --since=\"$day\" -n\"$count\"", "nothing"],
   ["git log --since=$day HEAD~$count", "nothing"],
@@ -2715,15 +2923,16 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   for (const command of OTHER_REPO) assert.match(await guardWhy(args, folder, { command }), /could pick another repo/, `${command} is refused with why`);
   assert.match(await guardWhy(args, folder, { command: "git commit -F ../outside.txt" }), /`-m/, "a refusal says what to use instead");
   assert.match(await guardWhy(args, folder, { command: "git commit -nm x" }), /^Commit without `--no-verify` or `-n`.* fix what a hook names/, "a commit that skips the hooks is refused with what to do instead");
+  for (const command of ["git blame --contents ../outside.txt README.md", "git blame --ignore-revs-file=../outside.txt README.md", "git blame -S ../outside.txt README.md", "git grep -f ../outside.txt", "git checkout HEAD -- l && git grep -f l", "git hash-object ../outside.txt", "git checkout HEAD -- l && git ls-files -o -X l"]) assert.match(await guardWhy(args, folder, { command }), /only a file in the card's folder.* Run that git on its own, with no other command before it/, `${command} is refused with which files git may read`);
   assert.match(await guardWhy(args, folder, { command: "git grep --no-index -h . -- ../outside.txt" }), /plain `git grep`.*`grep -r`/, "git grep --no-index is refused with what to search with instead");
   assert.match(await guardWhy(args, folder, { command: "git hash-object --stdin-paths" }), /name them as words, as in `git hash-object src\/a\.ts`/, "and so does that of --stdin-paths");
-  for (const command of ["git blame --contents ../outside.txt README.md", "git blame --ignore-revs-file=../outside.txt README.md", "git blame -S ../outside.txt README.md", "git grep -f ../outside.txt", "git hash-object ../outside.txt"]) assert.match(await guardWhy(args, folder, { command }), /only a file in the card's folder/, `${command} is refused with which files git may read`);
   for (const command of ["! git fetch origin", "! hive test", "! gh pr view 1", 'until git grep -q -e "$X"; do git status; done']) assert.match(await guardWhy(args, folder, { command }), /^Run this on its own/, `${command} is refused as a command to run on its own`);
   for (const command of ['git grep -n"$X"', "git blame -L $A,$B README.md", 'git blame -L "$A,$B" README.md', 'git grep "$X"']) assert.match(await guardWhy(args, folder, { command }), /Write each option of git out.*`git blame -L"\$FROM,\$TO"`/, `${command} is refused with how to write it`);
   for (const command of ["cat <<EOF\n$(date # now)\nEOF", "sh -c 'cat <<EOF\n$(git log # x)\nEOF'"]) assert.match(await guardWhy(args, folder, { command }), /can't read this command.*`<<'EOF'`/, `${command} is refused with how to write its heredoc`);
   for (const command of ['echo "$\\\nx"', `sh -c 'git log; echo "$\\\nx"'`]) assert.match(await guardWhy(args, folder, { command }), /Write what follows the `\$` on the same line/, `${command} is refused with how to write its lines`);
+  assert.match(await guardWhy(args, folder, { command: "{ trap \"git blame \\\\`echo -s` --contents ../secret README.md\" EXIT; }" }), /Leave out that `\\`/, "a `\\` before a substitution in a text is refused with what to leave out");
   assert.match(await guardWhy(args, folder, { command: "git log --output=x" }), /leave out `--output`, and read what git prints/, "and so does that of --output");
-  for (const command of ["git log -O../outside.txt", "cd src && git log -O order.txt"]) assert.match(await guardWhy(args, folder, { command }), /as in `git diff -Oorder\.txt`, with no `cd` before it/, `and so does that of ${command}`);
+  for (const command of ["git log -O../outside.txt", "cd src && git log -O order.txt", "git checkout HEAD -- l && git log -p -Ol"]) assert.match(await guardWhy(args, folder, { command }), /as in `git diff -Oorder\.txt`\. Run that git on its own, with no other command before it/, `and so does that of ${command}`);
   for (const command of ["git show $sha", "git log --out{put,}=x"]) assert.match(await guardWhy(args, folder, { command }), /^Write each word out .* a commit by its name or hash, .* an option by its full name/,`and so does that of ${command}`);
   assert.match(await guardWhy(args, folder, { command: "git add src/{a,b}.ts" }), /^Write each word out/, "a brace expansion is refused with how to do without it");
   // A session that may change files but push nothing, as research's, is guarded the same.

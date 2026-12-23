@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
+import { graphOf } from "../../herdr/mods/hive/graph.js";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "../fake-herdr.ts";
 
 const TEAMS = { "hive-teams": { s1: "LAB", s2: "OPS" } };
@@ -10,9 +13,11 @@ const OK = (...names: string[]) => LISTS(...names.map((name) => ISSUE(name)));
 const numberWidthOf = async () => ((await import("../../herdr/mods/hive/issues.js")) as unknown as { numberWidth: (identifiers: (string | null)[]) => number }).numberWidth;
 const NO_CONNECTION ={ code: 1, stdout: "", stderr: "Error: Couldn't reach Linear. Check your connection, and try again.\n" };
 
-/** The section of Dependencies and Issues as it is when Herdr starts, with what a person and the clock do to it. */
-async function panel() {
+/** The section of Dependencies and Issues as it is when Herdr starts, `width` wide, with what a person and the clock do to it. */
+async function panel(width = 600) {
   fakeHerdr();
+  // Herdr's own, for the lines of Dependencies. What it gives is as big as what it is in, `whole`, only once it was asked to be.
+  (globalThis as any).window = { paint_path: (path: object, color: string) => ({ kids: [], painted: color, path, whole: false, size_full() { return { ...this, whole: true }; } }) };
   await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it, since it and dashboard.js import each other.
   const { IssuesSection } = await import("../../herdr/mods/hive/issues-section.js");
   const start = context();
@@ -27,17 +32,31 @@ async function panel() {
     spawned.push(...cx.spawned);
     return result;
   };
-  const draw = () => call((cx) => read(section.draw(THEME, false, 600, 400, cx)));
+  const draw = () => call((cx) => read(section.draw(THEME, false, width, 400, cx)));
   return {
     draw,
     texts: () => draw().texts.map(({ text }) => text),
     /** The head, which has the pills and the search box. */
-    head: () => call((cx) => section.draw(THEME, false, 600, 400, cx).kids[0]),
+    head: () => call((cx) => section.draw(THEME, false, width, 400, cx).kids[0]),
+    /** What is under the head: the body of the list that shows. */
+    body: () => call((cx) => section.draw(THEME, false, width, 400, cx).kids[1]),
+    /** A click on what has the first of `ids`, as it was `drawn`, which goes on to those it is in, the others, until something stops it, as Herdr's does. Gives the `cx` of the click, which has the URLs it opened and how often it asked for the section to be drawn again, and in `later` how often what it started has. */
+    click: (ids: string[], drawn = draw()) => call((cx) => {
+      for (const id of ids) {
+        const element = drawn.ids.get(id);
+        assert.ok(element !== undefined, `there is a ${id}`);
+        if (!cx.stopped && "click" in element) element.click({}, cx);
+      }
+      return cx;
+    }),
+    /** Half a minute goes by: how often the section asks to be drawn again. */
+    halfMinute: () => start.timers.filter(({ ms }: { ms: number }) => ms === 30_000).reduce((sum: number, { tick }: { tick: (cx: object) => void }) => sum + call((cx) => (tick(cx), cx)).notified, 0),
     /** What the Issues pill itself says: its name, and its count when it has one. */
     pill: () => read(draw().ids.get("tab-Issues")).texts.map(({ text }) => text),
-    pick: (tab: string) => {
+    /** A click on a pill. Gives how often it asked for the section to be drawn again. */
+    pick: (tab: string): number => {
       const pill = draw().ids.get(`tab-${tab}`);
-      call((cx) => pill.click({}, cx));
+      return call((cx) => (pill.click({}, cx), cx)).notified;
     },
     /** A minute goes by: each timer that is for one is called. */
     minute: () => start.timers.filter(({ ms }: { ms: number }) => ms === 60_000).forEach(({ tick }: { tick: (cx: object) => void }) => call(tick)),
@@ -47,8 +66,11 @@ async function panel() {
       assert.ok(card !== undefined && "hover" in card, `dep-${name} takes the pointer`);
       call((cx) => card.hover(hovered, cx));
     },
-    /** Types the words in the search box, in place of any there. */
-    search: (words: string) => section.search.set_value(words),
+    /** Types the words in the search box, in place of any there. Gives how often that asked for the section to be drawn again. */
+    search: (words: string): number => {
+      section.search.set_value(words);
+      return call((cx) => (section.search.handlers.change({}, cx), cx)).notified;
+    },
     /** Linear answers the one read that is under way. It ends once all is done that can be before another answer. */
     answer: async (said: object) => {
       assert.equal(world.reads.length, 1, "one read is under way");
@@ -57,14 +79,6 @@ async function panel() {
     },
   };
 }
-
-test("the Issues pill shows its count once Herdr has started, with no click on it", async () => {
-  newWorld({ kept: { ...TEAMS } });
-  const { answer, pill } = await panel();
-  assert.deepEqual(pill(), ["Issues"], "nothing is read yet");
-  await answer(OK("LAB-1", "LAB-2"));
-  assert.deepEqual(pill(), ["Issues", "2"]);
-});
 
 test("the issues are read again every minute, whichever list shows, and on a click on either pill, one read at a time", async () => {
   newWorld({ kept: { ...TEAMS } });
@@ -247,12 +261,56 @@ test("the Dependencies tab, before Issues, places what the one read found as car
   assert.deepEqual(listed(), []);
 });
 
-test("the Dependencies tab joins each blocker to what it blocks with a line in the dim colour, behind the cards, and none to a card that the search hides", async () => {
+/** How a path is painted: its colour, how thick it is, and its dashes, or null when it is solid. */
+type Stroke = [color: string, thick: number, dashes: number[] | null];
+/** The stroke of a line by how its blocker stands, with no pointer on a card. */
+const STROKES: Record<"stuck" | "worked" | "waits", Stroke> = { stuck: ["ansi1", 1.5, null], worked: ["accent", 2, null], waits: ["dim", 1.5, [4, 4]] };
+/** How a relation looks whose blocker stands as `stands`: as it is by itself, `lit` as the pointer is on a card at one of its ends, or `faded` as it is on another. */
+function looks(stands: keyof typeof STROKES, pointer: "none" | "lit" | "faded" = "none") {
+  const [color, thick, dashes] = STROKES[stands];
+  return { line: [color, pointer === "lit" ? thick + 0.5 : thick, dashes], chevron: [color, thick, null], opacity: pointer === "faded" ? 0.18 : 1 };
+}
+/** How the relation of the element `link` looks, as `looks` has it. */
+function lookOf(link: any) {
+  const { line, chevron, opacity } = relation(link);
+  return { line: line.stroke, chevron: chevron.stroke, opacity };
+}
+
+/** A path that is painted, by its stroke and its points, in the pixels of the element that it is in. */
+type Painted = { stroke: Stroke; points: number[][] };
+/** The paths of `element`, called `what`, each painted over the whole of it. */
+function paintedIn(element: any, what: string): Painted[] {
+  return element.kids.map((box: any) => {
+    const { atLeft, atTop, kids: [{ painted, path, whole }] } = box;
+    // The box's own are looked for by name, since any name that isn't there reads as a method of the kit's.
+    assert.deepEqual(
+      { atLeft, atTop, apart: "apartFromFlow" in box, whole: "whole" in box, pathWhole: whole },
+      { atLeft: 0, atTop: 0, apart: true, whole: true, pathWhole: true },
+      `${what} is painted over the whole of its element`,
+    );
+    const part = (at: string) => {
+      assert.match(at, /^[\d.]+%$/, "a place is a share of the element");
+      return Number(at.slice(0, -1)) / 100;
+    };
+    return { stroke: [painted, path.thick, "dashes" in path ? path.dashes : null], points: path.through.map(([x, y]: [string, string]) => [part(x) * element.wide, part(y) * element.high]) };
+  });
+}
+
+/** The two paths of a relation's element, its line and its chevron, and the element's opacity. */
+function relation(link: any): { line: Painted; chevron: Painted; opacity: number | undefined } {
+  const [line, chevron, ...more] = paintedIn(link, link.elementId);
+  assert.ok(line !== undefined && chevron !== undefined, `${link.elementId} has a line and a chevron`);
+  assert.equal(more.length, 0, `${link.elementId} has only a line and a chevron`);
+  return { line, chevron, opacity: "alpha" in link ? link.alpha : undefined };
+}
+
+test("the Dependencies tab joins each blocker to what it blocks with a line that ends in a chevron, behind the cards, and none to a card that the search hides", async () => {
   newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api" } } });
   const { pick, answer, draw, search } = await panel();
   // LAB-5 waits for LAB-4 and for another space's LAB-3, and LAB-4 for LAB-2.
   pick("Dependencies");
-  await answer(LISTS(LABELLED(ISSUE("LAB-5", "LAB-4", "LAB-3"), "Space/api"), LABELLED(ISSUE("LAB-4", "LAB-2"), "Space/api"), LABELLED(ISSUE("LAB-3"), "Space/web"), LABELLED(ISSUE("LAB-2"), "Space/api")));
+  const issues = [LABELLED(ISSUE("LAB-5", "LAB-4", "LAB-3"), "Space/api"), LABELLED(ISSUE("LAB-4", "LAB-2"), "Space/api"), LABELLED(ISSUE("LAB-3"), "Space/web"), LABELLED(ISSUE("LAB-2"), "Space/api")];
+  await answer(LISTS(...issues));
   /** The ids of the graph's own elements, in the order they are drawn, and each element by its id. */
   const drawn = () => {
     const { ids } = draw();
@@ -261,9 +319,26 @@ test("the Dependencies tab joins each blocker to what it blocks with a line in t
   const { order, ids } = drawn();
   const links = ["link-LAB-4-LAB-5", "link-LAB-3-LAB-5", "link-LAB-2-LAB-4"];
   assert.deepEqual(order.filter((id) => id.startsWith("link-")), links);
-  for (const id of links) {
-    const { fills } = read(ids.get(id));
-    assert.ok(fills.length > 1 && fills.every((fill) => fill === "dim"), `${id} is drawn in the dim colour`);
+  // Where graph.js puts them, which graph.test.ts checks.
+  const graph = graphOf(issues, issues, "Space/api", 600) as unknown as { width: number; height: number; cards: { issue: { id: string }; left: number; top: number; width: number; height: number }[]; links: { from: string; to: string; points: number[][]; chevron: number[][] }[] };
+  // The lines are worked out to the edges of these cards, so they join them only when what is painted is there too.
+  const chart = ids.get("deps").kids[0];
+  assert.deepEqual(["holds" in chart, chart.wide, chart.high], [true, graph.width, graph.height], "what the cards and lines are placed in is as big as the graph");
+  assert.deepEqual(graph.cards.map(({ issue }) => issue.id), ["LAB-5", "LAB-4", "LAB-3", "LAB-2"]);
+  for (const { issue, left, top, width, height } of graph.cards) {
+    const card = ids.get(`dep-${issue.id}`);
+    assert.deepEqual(["apartFromFlow" in card, card.atLeft, card.atTop, card.wide, card.high], [true, left, top, width, height], `${issue.id} is where its lines meet it`);
+  }
+  assert.deepEqual(graph.links.map(({ from, to, points }) => [`link-${from}-${to}`, points.length]), [[links[0], 2], [links[1], 26], [links[2], 13]], "one is straight, one has a curve on each side of a column that it skips, and one is a curve");
+  for (const { from, to, points, chevron } of graph.links) {
+    const id = `link-${from}-${to}`;
+    const link = ids.get(id);
+    assert.deepEqual(["apartFromFlow" in link, link.atLeft, link.atTop, link.wide, link.high], [true, 0, 0, graph.width, graph.height], `${id} is as big as the graph, and moves no card`);
+    const painted = relation(link);
+    /** To a millionth of a pixel, since the shares of the element that are painted are rounded. */
+    const places = (some: number[][]) => some.map((point) => point.map((at) => at.toFixed(6)));
+    assert.deepEqual(places(painted.line.points), places(points), `${id} goes through each point of its line`);
+    assert.deepEqual(places(painted.chevron.points), places(chevron), `${id} ends in its chevron`);
   }
   assert.ok(order.indexOf(links.at(-1)!) < order.findIndex((id) => id.startsWith("dep-")), "the lines are behind the cards");
 
@@ -271,31 +346,55 @@ test("the Dependencies tab joins each blocker to what it blocks with a line in t
   assert.deepEqual(drawn().order.filter((id) => id.startsWith("link-")), ["link-LAB-3-LAB-5"], "a card that the search hides has no line");
 });
 
-test("pointing at a card in Dependencies lights it, its lines and the cards at their other ends in the accent colour, and nothing else, until the pointer leaves it", async () => {
-  newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api" } } });
+/** Each row is a blocker: the status of its card, or null when it has none, the type of its Linear status, and how the line that starts at it says that it stands. */
+const BLOCKERS: [what: string, card: string | null, type: string, stands: keyof typeof STROKES][] = [
+  ["a card that is Stuck, though Linear has it started", "Stuck", "started", "stuck"],
+  ["a card that is Working, though Linear has it unstarted", "Working", "unstarted", "worked"],
+  ["a card that is On PR, though Linear has it unstarted", "On PR", "unstarted", "worked"],
+  ["no card and a started status", null, "started", "worked"],
+  ["no card and an unstarted status", null, "unstarted", "waits"],
+  ["no card and a backlog status", null, "backlog", "waits"],
+  ["no card and a triage status", null, "triage", "waits"],
+];
+for (const [what, status, type, stands] of BLOCKERS) {
+  test(`a line in Dependencies from a blocker with ${what} has the colour, thickness and dashes of "${stands}"`, async () => {
+    // What it blocks has a card of its own, which says nothing of the line.
+    const cards = [CARD("LAB-2", stands === "stuck" ? "Working" : "Stuck", 0), ...(status === null ? [] : [CARD("LAB-1", status, 0)])];
+    newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api", cards } } });
+    const { pick, answer, draw } = await panel();
+    pick("Dependencies");
+    // Relations go by Linear's own ids, and the repo's cards by the identifiers.
+    await answer(LISTS(LABELLED({ ...ISSUE("LAB-2", "id-1"), id: "id-2" }, "Space/api"), LABELLED({ ...ISSUE("LAB-1"), id: "id-1", state: { name: "Its status", type, position: 1 } }, "Space/api")));
+    assert.deepEqual(lookOf(draw().ids.get("link-id-1-id-2")), looks(stands));
+  });
+}
+
+test("pointing at a card in Dependencies lights it and the cards at the other ends of its lines in the accent colour, makes those lines thicker and fades the others, until the pointer leaves it", async () => {
+  newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api", cards: [CARD("LAB-4", "Working", 0, [])] } } });
   const { pick, answer, draw, point } = await panel();
-  // LAB-5 waits for LAB-4, which waits for LAB-3. Apart from them, LAB-1 waits for LAB-2.
+  // LAB-5 waits for LAB-4, which is being worked on and waits for LAB-3. Apart from them, LAB-1 waits for LAB-2.
   pick("Dependencies");
   await answer(LISTS(...[ISSUE("LAB-5", "LAB-4"), ISSUE("LAB-4", "LAB-3"), ISSUE("LAB-3"), ISSUE("LAB-2"), ISSUE("LAB-1", "LAB-2")].map((issue) => LABELLED(issue, "Space/api"))));
   const cards = ["LAB-5", "LAB-4", "LAB-3", "LAB-2", "LAB-1"];
-  const links = ["link-LAB-4-LAB-5", "link-LAB-3-LAB-4", "link-LAB-2-LAB-1"];
-  /** The colours of each card, as its border and its identifier, and of each line, as all of its fills, by its id, with what lights in `lit`. */
+  const links = [["link-LAB-4-LAB-5", "worked"], ["link-LAB-3-LAB-4", "waits"], ["link-LAB-2-LAB-1", "waits"]] as const;
+  /** The colours of each card, as its border and its identifier, and the look of each line with its chevron, by its id. */
   const colours = () => {
     const { ids } = draw();
     return Object.fromEntries([
       ...cards.map((name) => [`dep-${name}`, [ids.get(`dep-${name}`).edge, read(ids.get(`dep-${name}`)).texts[0]?.color]]),
-      ...links.map((id) => [id, [...new Set(read(ids.get(id)).fills)]]),
+      ...links.map(([id]) => [id, lookOf(ids.get(id))]),
     ]);
   };
+  /** Those with what lights in `lit`, which has nothing while the pointer is on no card. */
   const expected = (...lit: string[]) => Object.fromEntries([
     ...cards.map((name) => [`dep-${name}`, lit.includes(`dep-${name}`) ? ["accent", "accent"] : ["border", "foreground"]]),
-    ...links.map((id) => [id, [lit.includes(id) ? "accent" : "dim"]]),
+    ...links.map(([id, stands]) => [id, looks(stands, lit.length === 0 ? "none" : lit.includes(id) ? "lit" : "faded")]),
   ]);
-  assert.deepEqual(colours(), expected(), "nothing lights before the pointer is on a card");
+  assert.deepEqual(colours(), expected(), "nothing lights or fades before the pointer is on a card");
 
   point("LAB-4", true);
   const middle = expected("dep-LAB-5", "dep-LAB-4", "dep-LAB-3", "link-LAB-4-LAB-5", "link-LAB-3-LAB-4");
-  assert.deepEqual(colours(), middle, "the card, both of its lines and both cards at their ends light, and the pair apart doesn't");
+  assert.deepEqual(colours(), middle, "the card, both of its lines and both cards at their ends light, and the line of the pair apart fades");
   const { ids } = draw();
   assert.deepEqual(read(ids.get("dep-LAB-4")).texts[1], { text: "Todo", color: "muted" }, "the status stays muted");
   assert.equal(ids.get("dep-LAB-4").tip, "About LAB-4", "the tooltip is as it was");
@@ -318,24 +417,27 @@ test("pointing at a card in Dependencies lights it, its lines and the cards at t
 test("pointing at a parent in Dependencies also lights the cards of its sub-issues that show, but no line for them, and pointing at a sub-issue doesn't light its parent", async () => {
   newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api" } } });
   const { pick, answer, draw, point, search } = await panel();
-  // LAB-6 blocks LAB-5, and has the sub-issues LAB-4, which blocks LAB-3, and LAB-2, which has no relations, as LAB-1 has none.
+  // LAB-6 blocks LAB-5, and has the sub-issues LAB-4, which blocks LAB-3, and LAB-2, which has no relations, as LAB-1 has none. Only LAB-4 and LAB-3 are about invoices.
   const SUB = (issue: object) => ({ ...issue, parent: { id: "LAB-6" } });
+  const INVOICES = (issue: object) => ({ ...issue, title: "Send the invoices" });
   pick("Dependencies");
-  await answer(LISTS(...[ISSUE("LAB-6"), ISSUE("LAB-5", "LAB-6"), SUB(ISSUE("LAB-4")), ISSUE("LAB-3", "LAB-4"), SUB(ISSUE("LAB-2")), ISSUE("LAB-1")].map((issue) => LABELLED(issue, "Space/api"))));
-  /** The colours of each card that shows, as its border and its identifier, and of each line, as all of its fills, by its id. */
+  await answer(LISTS(...[ISSUE("LAB-6"), ISSUE("LAB-5", "LAB-6"), SUB(INVOICES(ISSUE("LAB-4"))), INVOICES(ISSUE("LAB-3", "LAB-4")), SUB(ISSUE("LAB-2")), ISSUE("LAB-1")].map((issue) => LABELLED(issue, "Space/api"))));
+  /** The colours of each card that shows, as its border and its identifier, and the look of each line with its chevron, by its id. */
   const colours = () => Object.fromEntries([...draw().ids].filter(([id]) => /^(dep|link)-LAB-/.test(String(id)))
-    .map(([id, element]) => [id, String(id).startsWith("dep-") ? [element.edge, read(element).texts[0]?.color] : [...new Set(read(element).fills)]]));
-  /** Those colours with all six cards and the only two lines there are, with what lights in `lit`. */
+    .map(([id, element]) => [id, String(id).startsWith("dep-") ? [element.edge, read(element).texts[0]?.color] : lookOf(element)]));
+  /** Those with all six cards and the only two lines there are, with what lights in `lit`, which has nothing while the pointer is on no card. */
   const expected = (...lit: string[]) => Object.fromEntries([
     ...["LAB-6", "LAB-5", "LAB-4", "LAB-3", "LAB-2", "LAB-1"].map((name) => [`dep-${name}`, lit.includes(`dep-${name}`) ? ["accent", "accent"] : ["border", "foreground"]]),
-    ...["link-LAB-6-LAB-5", "link-LAB-4-LAB-3"].map((id) => [id, [lit.includes(id) ? "accent" : "dim"]]),
+    ...["link-LAB-6-LAB-5", "link-LAB-4-LAB-3"].map((id) => [id, looks("waits", lit.length === 0 ? "none" : lit.includes(id) ? "lit" : "faded")]),
   ]);
-  assert.deepEqual(colours(), expected(), "nothing lights before the pointer is on a card");
+  assert.deepEqual(colours(), expected(), "nothing lights or fades before the pointer is on a card");
 
   point("LAB-6", true);
   assert.deepEqual(colours(), expected("dep-LAB-6", "dep-LAB-5", "link-LAB-6-LAB-5", "dep-LAB-4", "dep-LAB-2"), "both sub-issues light, and neither the line of one nor the card at its end does");
   search("lab-2");
   assert.deepEqual(colours(), { "dep-LAB-2": ["border", "foreground"] }, "a sub-issue isn't lit when the search hides its parent");
+  search("invoices");
+  assert.deepEqual(colours(), { "dep-LAB-4": ["border", "foreground"], "dep-LAB-3": ["border", "foreground"], "link-LAB-4-LAB-3": looks("waits") }, "no line fades when the search hides the card that the pointer is on");
   search("");
   point("LAB-6", false);
   assert.deepEqual(colours(), expected(), "all is as it was once the pointer leaves");
@@ -344,7 +446,52 @@ test("pointing at a parent in Dependencies also lights the cards of its sub-issu
   assert.deepEqual(colours(), expected("dep-LAB-4", "dep-LAB-3", "link-LAB-4-LAB-3"), "a sub-issue lights its own line and the card at its end, and not its parent");
   point("LAB-4", false);
   point("LAB-2", true);
-  assert.deepEqual(colours(), expected("dep-LAB-2"), "a sub-issue with no relations lights alone");
+  assert.deepEqual(colours(), expected("dep-LAB-2"), "a sub-issue with no relations lights alone, and every line fades");
+});
+
+test("a legend under the chart of Dependencies, which doesn't scroll with it, names the three kinds of line, each with a sample, and isn't there when no line is", async () => {
+  newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api" } } });
+  const { pick, answer, body, draw, minute, point, search } = await panel();
+  /** The ids of what is in the body, from the top down. */
+  const parts = () => body().kids.filter((kid: object) => "elementId" in kid).map(({ elementId }: { elementId: string }) => elementId);
+  /** Whether `element`, or anything in it, has an opacity of its own. */
+  const fades = (element: any): boolean => typeof element === "object" && ("alpha" in element || element.kids.some(fades));
+  /** Each entry of the legend: the gap in it, the size of its sample, the sample's one path, and its words with their colour and size. */
+  const entries = () => {
+    const row = draw().ids.get("deps-legend");
+    assert.ok(!fades(row), "nothing in it is faded");
+    return row.kids.map((entry: any) => {
+      const [sample, words, ...more] = entry.kids;
+      assert.equal(more.length, 0, "an entry has only a sample and its words");
+      return { apart: entry.apart, size: [sample.wide, sample.high], painted: paintedIn(sample, "a sample"), words: words.kids, color: words.color, textSize: words.textSize };
+    });
+  };
+  const entry = (stands: keyof typeof STROKES, words: string) => ({ apart: 8, size: [22, 6], painted: [{ stroke: STROKES[stands], points: [[0, 3], [22, 3]] }], words: [words], color: "muted", textSize: 11 });
+  const legend = [entry("worked", "blocker being worked on"), entry("stuck", "blocker stuck"), entry("waits", "blocker not started")];
+  pick("Dependencies");
+  // LAB-3 waits for LAB-2, and LAB-1 has no relations.
+  await answer(LISTS(...[ISSUE("LAB-3", "LAB-2"), ISSUE("LAB-2"), ISSUE("LAB-1")].map((issue) => LABELLED(issue, "Space/api"))));
+  assert.deepEqual(parts(), ["deps", "deps-legend"], "it is under the chart, not in it");
+  const whole = body();
+  const [chart, row] = whole.kids.filter((kid: object) => "elementId" in kid);
+  assert.deepEqual([whole, chart, row].map((element) => ["scrollsX" in element, "scrollsY" in element]), [[false, false], [true, true], [false, false]], "only the chart scrolls, both ways");
+  assert.ok("fixed" in row, "it doesn't shrink");
+  assert.ok("wraps" in row, "it wraps in a narrow panel");
+  assert.deepEqual(["apartAcross" in row && row.apartAcross, "apartDown" in row && row.apartDown], [22, 4], "its entries are as far apart as the design has them, and its lines closer");
+  assert.deepEqual(entries(), legend);
+  for (const name of ["LAB-2", "LAB-1"]) {
+    point(name, true);
+    assert.deepEqual(entries(), legend, `the pointer on ${name} changes nothing in it`);
+    point(name, false);
+  }
+
+  search("lab-3");
+  assert.deepEqual(parts(), ["deps"], "a search that leaves no line leaves no legend");
+  search("");
+  assert.deepEqual(parts(), ["deps", "deps-legend"]);
+  minute();
+  await answer(LISTS(LABELLED(ISSUE("LAB-2"), "Space/api"), LABELLED(ISSUE("LAB-1"), "Space/api")));
+  assert.deepEqual(parts(), ["deps"], "nor is it there with only issues that have no relations");
 });
 
 /** A card of the repo, for the issue `id`, on the step `at` of `steps`. */
@@ -379,7 +526,7 @@ test("a Dependencies card of an issue with a card shows a rectangle for each of 
   assert.deepEqual([...ids.keys()].filter((id) => String(id).startsWith("dep-steps-")), ["dep-steps-LAB-5", "dep-steps-LAB-4", "dep-steps-LAB-3"], "an issue with no card, or whose card has no steps, has none");
 });
 
-test("the Dependencies cards keep their places and sizes when they show their steps", async () => {
+test("the Dependencies cards are 64 high when they show their steps and 48 when they don't, as wide and in the same columns, and what is under them moves down", async () => {
   const places = async (cards: object[]) => {
     newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api", cards } } });
     const { pick, answer, draw } = await panel();
@@ -393,7 +540,9 @@ test("the Dependencies cards keep their places and sizes when they show their st
   };
   const without = await places([]);
   const withSteps = await places(["LAB-5", "LAB-4", "LAB-3", "LAB-2", "LAB-1"].map((name) => CARD(name, "Working", 1, ["plan", "build", "review", "pr", "one", "two", "three", "four", "five", "six"])));
-  assert.deepEqual(withSteps, without);
+  // LAB-2 and LAB-1 are under No relations, below the graph, which is as much higher as its cards are.
+  assert.deepEqual(withSteps, without.map((place) => ({ ...place, high: 64, atTop: place.atTop + (["LAB-2", "LAB-1"].includes(place.name) ? 16 : 0) })));
+  assert.deepEqual(await places([CARD("LAB-4", "Working", 0, []), CARD("LAB-2", "Working", 0, [])]), without, "a card of the repo with no steps makes none taller");
   assert.ok(without.every(({ atLeft, atTop, wide, high }) => typeof atLeft === "number" && typeof atTop === "number" && wide === 112 && high === 48), "each is 112 wide and 48 high, at a place of its own");
 });
 
@@ -423,15 +572,46 @@ test("a parent's card in Dependencies says how many of its sub-issues are done i
   assert.deepEqual(read(ids.get("dep-subs-LAB-1")).fills, ["dim", "dim"]);
 });
 
-test("sub-issues move and resize no card in Dependencies, and an issue whose sub-issues are all trashed, cancelled or duplicates is a card as before", async () => {
+/** Each row is what bars a card has, the id of their row, what makes its issue such a one, the repo's cards, how many issues block it, and how high that makes it. */
+const ROOM: [what: string, bars: string, made: (issue: object) => object, cards: object[], lines: number, high: number][] = [
+  ["steps and one line", "dep-steps-LAB-9", (issue) => issue, [CARD("LAB-9", "Working", 1)], 1, 64],
+  ["steps and more lines than fit", "dep-steps-LAB-9", (issue) => issue, [CARD("LAB-9", "Working", 1)], 6, 112],
+  ["sub-issues and one line", "dep-subs-LAB-9", (issue) => PARENT(issue, "started"), [], 1, 64],
+  ["sub-issues and more lines than fit", "dep-subs-LAB-9", (issue) => PARENT(issue, "started"), [], 6, 112],
+];
+for (const [what, bars, made, cards, lines, high] of ROOM) {
+  test(`a Dependencies card with ${what} has at least 8 pixels free between its bars and its bottom border`, async () => {
+    newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api", cards } } });
+    const { pick, answer, draw } = await panel();
+    pick("Dependencies");
+    const blockers = Array.from({ length: lines }, (_, at) => `LAB-${at + 1}`);
+    await answer(LISTS(...[made(ISSUE("LAB-9", ...blockers)), ...blockers.map((name) => ISSUE(name))].map((issue) => LABELLED(issue, "Space/api"))));
+    const { ids } = draw();
+    const card = ids.get("dep-LAB-9");
+    assert.equal(card.high, high);
+    const [identifier, status, row, ...more] = card.kids;
+    assert.deepEqual([row.elementId, more.length], [bars, 0], "the bars are the last in the card");
+    const heights = [identifier.high, status.high, row.padTop, row.kids[0].high];
+    assert.ok(heights.every((one) => typeof one === "number"), "all that is in the card has a height of its own");
+    // What else would take room up or down, or move the bars off the middle, by the names that the stand-in kit keeps it under.
+    const spacing = [...["apart", "apartDown", "padTop", "padBottom"].filter((name) => name in card).map((name) => `card ${name}`), ...["padBottom", "high"].filter((name) => name in row).map((name) => `bars ${name}`)];
+    assert.deepEqual(spacing, [], "nothing else in the card takes room up or down");
+    // Its border, a pixel at each edge, is part of its height, and what is in it is in the middle.
+    assert.equal("centred" in card, true);
+    const free = (card.high - 2 - heights.reduce((sum, one) => sum + one, 0)) / 2;
+    assert.ok(free >= 8, `${free} are free`);
+  });
+}
+
+test("a parent's card in Dependencies is 64 high, and what is under it moves down, and an issue whose sub-issues are all trashed, cancelled or duplicates is a card as before", async () => {
   const drawn = async (parent: (issue: object) => object, none: (issue: object) => object) => {
     newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api", cards: [CARD("LAB-3", "Working", 1)] } } });
     const { pick, answer, draw } = await panel();
     pick("Dependencies");
-    // LAB-4 waits for LAB-3, which waits for LAB-2. LAB-1, a sub-issue of LAB-2, has no relations.
-    await answer(LISTS(...[ISSUE("LAB-4", "LAB-3"), none(ISSUE("LAB-3", "LAB-2")), parent(ISSUE("LAB-2")), { ...ISSUE("LAB-1"), parent: { id: "LAB-2" } }].map((issue) => LABELLED(issue, "Space/api"))));
+    // LAB-4 waits for LAB-3, which waits for LAB-2 and for LAB-0, which is under LAB-2. LAB-1, a sub-issue of LAB-2, has no relations.
+    await answer(LISTS(...[ISSUE("LAB-4", "LAB-3"), none(ISSUE("LAB-3", "LAB-2", "LAB-0")), parent(ISSUE("LAB-2")), ISSUE("LAB-0"), { ...ISSUE("LAB-1"), parent: { id: "LAB-2" } }].map((issue) => LABELLED(issue, "Space/api"))));
     const { ids } = draw();
-    const places = ["LAB-4", "LAB-3", "LAB-2", "LAB-1"].map((name) => {
+    const places = ["LAB-4", "LAB-3", "LAB-2", "LAB-0", "LAB-1"].map((name) => {
       const { atLeft, atTop, wide, high } = ids.get(`dep-${name}`);
       return { name, atLeft, atTop, wide, high };
     });
@@ -443,7 +623,9 @@ test("sub-issues move and resize no card in Dependencies, and an issue whose sub
   // LAB-2 has more bars than fit in its card.
   const { rows, drawing: after } = await drawn((issue) => PARENT(issue, ...Array(12).fill("backlog")), (issue) => ({ ...issue, subIssues: [{ type: "started", trashed: true }, { type: "canceled", trashed: false }, { type: "duplicate", trashed: false }] }));
   assert.deepEqual([none, rows], [[], [["dep-subs-LAB-2", 12]]], "only the parent has bars");
-  assert.deepEqual(after, before);
+  assert.deepEqual(before.places.map(({ high }) => high), [48, 64, 48, 48, 48], "only LAB-3, which has steps, is taller without them");
+  const moved = before.places.map((place) => ({ ...place, high: place.name === "LAB-2" ? 64 : place.high, atTop: place.atTop + (["LAB-0", "LAB-1"].includes(place.name) ? 16 : 0) }));
+  assert.deepEqual(after, { ...before, places: moved });
   assert.deepEqual(after.card, { texts: [{ text: "LAB-3", color: "foreground" }, { text: "Todo", color: "muted" }], tip: "About LAB-3\nOn build, step 2 of 4", steps: ["dim", "working", "border", "border"] });
 });
 
@@ -722,3 +904,182 @@ for (const tab of ["Issues", "Dependencies"]) {
     assert.equal(world.reads.length, 1);
   });
 }
+
+const LAYOUT = (name: "hive" | "hive-v3") => JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", `herdr/layouts/${name}.json`), "utf8"));
+/** A card as cards.ts gives it, for the list of Agents. */
+const AGENT = (name: string, status: string, more: object = {}) => ({ ...CARD(name, status, 1), name, text: "build", pid: null, model: "", asks: null, link: null, resume: null, answer: null, stop: null, app: null, subagents: 0, ...more });
+const FOLDER = "/code/api-worktrees/LAB-7";
+/** A card that a hive runs, in FOLDER. */
+const RUNS = (more: object = {}) => AGENT("LAB-7", "Working", { pid: 7, stop: { key: "s7", command: ["node", "cli.ts", "stop"] }, ...more });
+
+/** The section in the layout `name`, with `seen` as what was last read of the repo, and `kept` besides that. */
+async function panelIn(name: "hive" | "hive-v3", seen: object, kept: object = {}, width?: number) {
+  newWorld({ layout: LAYOUT(name), kept: { "hive-seen": seen, ...kept } });
+  return panel(width);
+}
+
+test("in V3 the section has a third pill, Agents, with the count of all the cards whichever pill is picked, and in Vibe only two, and Dependencies when Agents was picked", async () => {
+  const cards = [RUNS(), AGENT("LAB-6", "On PR")];
+  const { pick, answer, draw, search } = await panelIn("hive-v3", { ...SEEN, cards }, TEAMS);
+  /** What each pill says, and which one is lit. */
+  const pills = () => {
+    const all = [...draw().ids].filter(([id]) => String(id).startsWith("tab-"));
+    return [all.map(([, pill]) => read(pill).texts.map(({ text }) => text).join(" ")), all.filter(([, pill]) => pill.fill === "foreground").map(([id]) => id)];
+  };
+  const three = ["Dependencies", "Issues 1", "Agents 2"];
+  draw();
+  await answer(OK("LAB-1"));
+  assert.deepEqual(pills(), [three, ["tab-Dependencies"]], "Dependencies shows at the start");
+  pick("Issues");
+  await answer(OK("LAB-1"));
+  assert.deepEqual(pills(), [three, ["tab-Issues"]]);
+  pick("Agents");
+  assert.deepEqual(pills(), [three, ["tab-Agents"]]);
+  search("no such card");
+  assert.deepEqual(pills(), [three, ["tab-Agents"]], "the count is of all of them, whatever the search finds");
+  search("");
+  world.kept["hive-seen"] = { ...SEEN, cards: [] };
+  assert.deepEqual(pills()[0], ["Dependencies", "Issues 1", "Agents"], "no card, no count");
+
+  world.kept["hive-seen"] = { ...SEEN, cards };
+  world.layout = LAYOUT("hive");
+  assert.deepEqual(pills(), [["Dependencies", "Issues 1"], ["tab-Dependencies"]]);
+  assert.deepEqual([draw().ids.has("deps"), draw().ids.has("agents")], [true, false], "and its list is that of Dependencies");
+});
+
+/** All that the stand-in kit keeps of an element and of those in it, but for what a click, a key or the pointer does, the pointer's cursor, and the colour of a card's title. */
+function looksOf(node: any): unknown {
+  if (node === null || typeof node !== "object") return node;
+  const title = String(node.elementId).startsWith("title-");
+  const own = Object.entries(node).filter(([name, value]) => typeof value !== "function" && name !== "pointer" && !(title && name === "color"));
+  return { ...Object.fromEntries(own), kids: node.kids.map(looksOf) };
+}
+
+for (const [width, steps] of [[400, true], [399, false]] as const) {
+  test(`in V3, ${width} wide, Agents lists the cards as Vibe's Agents section does, ${steps ? "with" : "without"} their steps, and scrolls`, async () => {
+    const cards = [
+      AGENT("LAB-9", "Stuck", { repo: "web", text: "build failed", cost: 0.4, resume: { key: "r9", command: [] } }),
+      RUNS({ repo: "api", model: "fable", subagents: 2, cost: 12.345, app: { name: "web", url: "http://100.64.0.1:56009" } }),
+      AGENT("LAB-12345", "On PR", { repo: "api", id: null }),
+    ];
+    const { pick, draw } = await panelIn("hive-v3", { ...SEEN, ...SPACE_OF_TWO, cards }, {}, width);
+    const { AgentsSection } = await import("../../herdr/mods/hive/agents.js");
+    const agents: any = new AgentsSection(context());
+    world.kept["hive-answers"] = { r9: null }; // The resume of LAB-9 is on its way. It comes after the section, which clears those as Herdr starts.
+    pick("Agents");
+    const { ids } = draw();
+    const list = ids.get("agents");
+    assert.equal("scrollsY" in list, true);
+    assert.deepEqual(list.kids.map(({ elementId }: { elementId: string }) => elementId), cards.map(({ folder }) => `card-${folder}`));
+    const texts = read(list.kids[1]).texts.map(({ text }) => text);
+    assert.deepEqual([texts.slice(0, 7), texts.length, texts.at(-1)], [["LAB-7", "api", "About LAB-7", "Fable · build", "Working", "Stop", "Open app"], 9, "$12.35"], "the one between them is its time");
+    assert.equal(ids.has(`steps-${FOLDER}`), steps);
+
+    const vibe = read(agents.draw(THEME, false, width, 400, context())).ids.get("agents");
+    assert.deepEqual(looksOf(list), looksOf(vibe));
+    const resumed = read(list.kids[0]).texts.map(({ text }) => text);
+    assert.deepEqual(["Working", "hive resume is on its way", "Stuck", "build failed"].filter((text) => resumed.includes(text)), ["Working", "hive resume is on its way"]);
+  });
+}
+
+test("in V3 a click on Agents draws the section again and reads no issues, which are still read every minute, and its times are drawn again every 30 seconds while the window can be seen", async () => {
+  const { pick, answer, draw, minute, halfMinute } = await panelIn("hive-v3", { ...SEEN, cards: [RUNS()] }, TEAMS);
+  draw();
+  await answer(OK("LAB-1"));
+  assert.equal(halfMinute(), 0, "Dependencies has no times");
+  assert.equal(pick("Agents"), 1);
+  draw();
+  assert.equal(world.reads.length, 0);
+  minute();
+  await answer(OK("LAB-1", "LAB-2"));
+  assert.deepEqual(read(draw().ids.get("tab-Issues")).texts.map(({ text }) => text), ["Issues", "2"]);
+  assert.equal(halfMinute(), 1);
+  world.visible = false;
+  assert.equal(halfMinute(), 0, "not in a hidden window");
+  world.visible = true;
+  world.layout = LAYOUT("hive");
+  assert.equal(halfMinute(), 0, "nor in Vibe, where the section has no cards");
+});
+
+test("in V3 the section's one search finds cards while Agents is picked, by their status and line too, and keeps its words across the pills", async () => {
+  const { pick, answer, draw, search, click } = await panelIn("hive-v3", { ...SEEN, cards: [RUNS({ text: "review, 3 subagents" }), AGENT("LAB-2", "On PR")] }, TEAMS);
+  draw();
+  await answer(OK("LAB-2", "LAB-1"));
+  const listed = () => [...draw().ids.keys()].filter((id) => /^(card-|dep-LAB|issue-LAB)/.test(String(id)));
+  search("lab-2");
+  assert.deepEqual(listed(), ["dep-LAB-2"]);
+  pick("Agents");
+  assert.deepEqual(listed(), ["card-/code/api-worktrees/LAB-2"]);
+  pick("Issues");
+  assert.deepEqual(listed(), ["issue-LAB-2"]);
+  pick("Agents");
+  for (const words of ["working", "3 subagents"]) {
+    assert.equal(search(words), 1, "what is typed draws the section again");
+    assert.deepEqual(listed(), [`card-${FOLDER}`], words);
+  }
+  assert.equal(click(["issues-clear"]).notified, 1);
+  assert.equal(listed().length, 2, "× clears it");
+});
+
+const SPACE_OF_TWO = { repo: null, repos: ["api", "web"].map((name) => ({ name, folder: `/code/${name}` })), noRepo: "The space /s has more than one repo." };
+/** Each row is what was read, the search, what Agents says over its rows, and how many rows it has. */
+const NOTES: [what: string, seen: object, search: string, says: { text: string; color: string }[], rows: number][] = [
+  ["there are no cards", { repo: "/code/api", cards: [] }, "", [{ text: "No cards yet. Start one with hive run.", color: "muted" }], 0],
+  ["the search finds none", { repo: "/code/api", cards: [RUNS()] }, "no such card", [{ text: "No card matches the search.", color: "muted" }], 0],
+  ["nothing is read yet", {}, "", [{ text: "Looking for cards.", color: "muted" }], 0],
+  ["a later look failed", { repo: "/code/api", cards: [RUNS()], problem: "node ended with 1" }, "", [{ text: "Couldn't read the cards: node ended with 1", color: "ansi1" }], 1],
+  ["the cards of some repos of the space couldn't be read", { ...SPACE_OF_TWO, cards: [RUNS()], unread: [{ name: "web", why: "EACCES" }, { name: "docs", why: "no git" }] }, "", [{ text: "Couldn't read the cards of web: EACCES", color: "ansi1" }, { text: "Couldn't read the cards of docs: no git", color: "ansi1" }], 1],
+  ["there is no repo", { repo: null, cards: [] }, "", [{ text: "Open a terminal in a repo to see its cards.", color: "muted" }], 0],
+  ["the space has no repo", { repo: null, cards: [], noRepo: "The space /s has no repo." }, "", [{ text: "The space /s has no repo.", color: "muted" }], 0],
+];
+for (const [what, seen, words, says, rows] of NOTES) {
+  test(`in V3, when ${what}, Agents says so in the words and colour of Vibe's section`, async () => {
+    const { pick, draw, head, search } = await panelIn("hive-v3", seen);
+    pick("Agents");
+    search(words);
+    const { texts, ids } = draw();
+    const list = ids.get("agents");
+    assert.deepEqual(texts.slice(read(head()).texts.length, texts.length - read(list).texts.length), says);
+    assert.equal(list.kids.length, rows);
+  });
+}
+
+test("in V3 a card's row opens nothing: it has no click, no pointer, no hover and no fill, also when its tab is in front, and its title is muted, where Vibe's row has them all", async () => {
+  const { pick, draw, click } = await panelIn("hive-v3", { ...SEEN, cards: [AGENT("LAB-7", "On PR")] });
+  const { AgentsSection } = await import("../../herdr/mods/hive/agents.js");
+  const agents: any = new AgentsSection(context());
+  pick("Agents");
+  /** What the row in V3 and that in Vibe each have of these, and the colour of its title. */
+  const rows = () => [draw(), read(agents.draw(THEME, false, 600, 400, context()))].map(({ ids }) => {
+    const row = ids.get(`card-${FOLDER}`);
+    return [["click", "pointer", "hovered", "fill"].filter((name) => name in row), ids.get(`title-${FOLDER}`).color];
+  });
+  assert.deepEqual(rows(), [[[], "muted"], [["click", "pointer", "hovered"], "foreground"]]);
+  world.tabs = [{ id: "t1", name: "hive: LAB-7", active: true }];
+  world.panes = [{ tab: "t1", terminal: "a", cwd: FOLDER }];
+  assert.deepEqual(rows(), [[[], "muted"], [["click", "pointer", "fill"], "foreground"]]);
+  click([`title-${FOLDER}`, `card-${FOLDER}`]);
+  assert.deepEqual([world.runs, world.asked], [[], []]);
+});
+
+test("in V3, Stop runs hive stop in the card's folder once and says why under the card's line when it fails, and Open app opens the app's URL", async () => {
+  const url = "http://100.64.0.1:56009";
+  const { pick, draw, click, answer } = await panelIn("hive-v3", { ...SEEN, cards: [RUNS({ app: { name: "web", url } })] });
+  pick("Agents");
+  const button = `stop-${FOLDER}`;
+  const stop = [button, `stop-box-${FOLDER}`, `card-${FOLDER}`];
+  const before = draw();
+  const pressed = click(stop, before);
+  assert.equal(pressed.notified, 1, "the click draws the button again");
+  click(stop, before); // It can come before the button is drawn as dimmed.
+  click(stop);
+  assert.deepEqual(world.asked.map(([file, args, { cwd }]: any[]) => [file, args, cwd]), [["node", ["cli.ts", "stop"], FOLDER]]);
+  assert.equal("click" in draw().ids.get(button), false, "it is dimmed");
+  await answer({ code: 1, stdout: "", stderr: "Its agent is still at work.\n" });
+  assert.equal(pressed.later.notified, 1, "the end of hive stop draws the card again");
+  const line = read(draw().ids.get(`card-${FOLDER}`)).texts;
+  assert.deepEqual(line.slice(2, 4), [{ text: "build", color: "muted" }, { text: "Its agent is still at work.", color: "ansi1" }]);
+  assert.equal("click" in draw().ids.get(button), true, "and it can be pressed again");
+  assert.deepEqual(click([`open-app-${FOLDER}`, `open-app-box-${FOLDER}`, `card-${FOLDER}`]).opened, [url]);
+  assert.deepEqual(world.runs, [], "no tab is opened");
+});

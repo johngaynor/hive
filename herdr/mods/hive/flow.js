@@ -41,7 +41,7 @@ const MOST_LANES = 3;
  * @typedef {{ x: number, y: number, w: number, h: number }} Place
  * @typedef {{ name: string, column: number } & Place} Box
  * @typedef {{ from: string, to: string, when?: string, label?: string, kind: "straight" | "over" | "back", lane: number, points: Point[], head: Point[], labelAt: Place }} Edge
- * @typedef {{ to: string, when?: string }} Chip
+ * @typedef {{ to: string, label?: string, when?: string }} Chip
  */
 
 /**
@@ -52,7 +52,7 @@ const MOST_LANES = 3;
  * 3 lanes, they are `chips` on their steps, and not among `edges`. With
  * `cards`, each box has room for a row of cards, and all else is where it was.
  *
- * @param {{ steps: { name: string }[], starts: { step: string, label?: string }[], edges: { from: string, to: string, when?: string }[] }} graph
+ * @param {{ steps: { name: string }[], starts: { step: string, label?: string }[], edges: { from: string, to: string, label?: string, when?: string }[] }} graph
  * @param {{ cards?: boolean }} [options]
  * @returns {{ boxes: Box[], start: { column: number } & Place, end: { column: number } & Place, edges: Edge[], chips: Record<string, Chip[]> | null, width: number, height: number }}
  */
@@ -71,7 +71,7 @@ export function layoutOf({ steps, starts, edges }, { cards = false } = {}) {
   let chips = null;
   if (fallsBack) {
     chips = {};
-    for (const { from, to, when } of backs) (chips[from] ??= []).push({ to, ...(when === undefined ? {} : { when }) });
+    for (const { from, to, label, when } of backs) (chips[from] ??= []).push({ to, ...(label === undefined ? {} : { label }), ...(when === undefined ? {} : { when }) });
   }
 
   // Ways in, then each step's edges forwards, and what each is.
@@ -227,11 +227,23 @@ function wordsOn(x1, x2, y) {
  * @returns {{ points: Point[], head: Point[] }}
  */
 function pathOf(corners) {
+  return { points: rounded(corners, BEND), head: headOf(corners[corners.length - 2], corners[corners.length - 1]) };
+}
+
+/**
+ * The points of the short lines through `corners`, from the first to the last, with each one between them rounded by
+ * `radius`, or by half of the shorter of the two runs that meet there when that is less. graph.js rounds its loops with
+ * it too.
+ * @param {Point[]} corners
+ * @param {number} radius
+ * @returns {Point[]}
+ */
+export function rounded(corners, radius) {
   /** @type {Point[]} */
   const points = [corners[0]];
   for (let i = 1; i < corners.length - 1; i++) {
     const [before, corner, after] = [corners[i - 1], corners[i], corners[i + 1]];
-    const r = Math.min(BEND, distance(before, corner) / 2, distance(corner, after) / 2);
+    const r = Math.min(radius, distance(before, corner) / 2, distance(corner, after) / 2);
     const a = toward(corner, before, r);
     const b = toward(corner, after, r);
     for (let s = 0; s <= BEND_STEPS; s++) {
@@ -240,9 +252,8 @@ function pathOf(corners) {
       points.push([(1 - u) ** 2 * a[0] + 2 * (1 - u) * u * corner[0] + u ** 2 * b[0], (1 - u) ** 2 * a[1] + 2 * (1 - u) * u * corner[1] + u ** 2 * b[1]]);
     }
   }
-  const last = corners[corners.length - 1];
-  points.push(last);
-  return { points, head: headOf(corners[corners.length - 2], last) };
+  points.push(corners[corners.length - 1]);
+  return points;
 }
 
 /** An arrowhead at `tip`, pointing from `from`. */

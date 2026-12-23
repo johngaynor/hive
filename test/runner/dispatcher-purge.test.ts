@@ -22,7 +22,7 @@ function purge(...args: string[]): { status: number | null; stdout: string; stde
   return { status, stdout, stderr };
 }
 
-/** What the Dispatcher tab says of a run that was purged. */
+/** What the Services tile says of a run that was purged. */
 const CANCELLED = "Cancelled, since the dispatcher's runs were purged";
 
 const TOTAL = "runs cancelled. Each hive test has ended as failed, and says to run the tests again.";
@@ -34,7 +34,7 @@ function stdoutOf({ process: running }: Started): () => string {
   return () => said;
 }
 
-/** A run of hive test in a card of its own, which the Dispatcher tab calls `<name>-card`. */
+/** A run of hive test in a card of its own, which the Services tile calls `<name>-card`. */
 function ofOwnCard(t: TestContext, name: string): Named {
   const { repo, folder } = cardAt(t, name, undefined, `${name.toUpperCase()} card`);
   return { name, repo, ...startTest(t, folder) };
@@ -107,7 +107,6 @@ test("a hive test that runs in shards says once that they were purged, and each 
 const ASKED: [args: string[], dispatcher: boolean, stdout: string, stderr: string, status: number][] = [
   [["purge"], true, "The dispatcher has no runs to cancel.\n", "", 0],
   [["purge"], false, "", `${NO_DISPATCHER}\n`, 1],
-  [["purge", "--all"], true, "", `${plain(USAGE)}\n`, 2],
   [["purge", "x"], false, "", `${plain(USAGE)}\n`, 2],
   [["purge", "--waiting", "x"], true, "", `${plain(USAGE)}\n`, 2],
 ];

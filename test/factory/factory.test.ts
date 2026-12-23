@@ -7,8 +7,10 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { FactoryError, firstStep, graphOf, mermaid, readFactory, readRoutine } from "../../src/factory/factory.ts";
+import type { Factory } from "../../src/factory/factory.ts";
 import { readImports } from "../../src/factory/imports.ts";
 import { DEFAULT, DOCS, FACTORY, copyOfFactory, copyOfFactoryWithNoModels, swap } from "../fake-claude.ts";
+import { nested } from "./nested-shared.ts";
 
 /** Each row is a factory that hive ships, the folder in hive-factories of the one that it extends, and what it selects there. */
 const SHIPPED: [folder: string, theirs: string, blueprints: string[], workers: string[]][] = [
@@ -445,6 +447,8 @@ for (const [what, rule] of MACHINES) {
   });
 }
 
+const INSIDE = "factory.yaml look: it has steps inside it, and hive runs only one step, with none inside it, in a routine";
+
 /** Each row ends the spec of a routine in a way that hive can't take, and has the problem that it gives. */
 const NO_ROUTINE: [what: string, end: string, problem: string][] = [
   ["x-test-runs", `x-test-runs: 2\n${blueprint("to: end")}`, "factory.yaml: x-test-runs is gone, and the prompt of its step says how many runs of the tests to make"],
@@ -452,6 +456,26 @@ const NO_ROUTINE: [what: string, end: string, problem: string][] = [
   ...["0", "many", "366", "2.5"].map((value): [string, string, string] => [`x-uses: ${value}`, `x-uses: ${value}\n${blueprint("to: end")}`, "factory.yaml: its x-uses must be a whole number from 1 to 365"]),
   ["no blueprint", "", "factory.yaml: it has no blueprint, so there are no steps to run"],
   ["two steps", blueprint("to: tell }, tell: { worker: one, prompt: Tell., to: end"), "factory.yaml: it has 2 steps, and hive runs only one in a routine"],
+  ["steps inside its step, and an agent that isn't there", withInside({ worker: "two" }), `${INSIDE}\nfactory.yaml look: there is no agent two in workers/`],
+  ["steps inside its step, and nothing else wrong", withInside({}), INSIDE],
+  // It isn't told to put a key on a step inside, since a routine can have none there.
+  ...["x-services: all", "x-keep-services: true", "x-tests: first", "x-findings: true"].flatMap((key): [string, string, string][] => [
+    [`steps inside its step, which has ${key}`, withInside({ more: `, ${key}` }), `${INSIDE}\nfactory.yaml look: it has ${key.split(":")[0]}, which does nothing in a routine`],
+    [`steps inside its step, one of which has ${key}`, withInside({ inner: `, ${key}` }), `${INSIDE}\nfactory.yaml read: it has ${key.split(":")[0]}, which does nothing in a routine`],
+  ]),
+  ...["gates: { ok: { prompt: OK?, outputs: A yes. } }", "x-model: opus", "x-web: true", "x-subagents: true", "x-may: edit", "x-card: Bug", "x-push: false"].map((key): [string, string, string] => [
+    `steps inside its step, which has ${key}`,
+    withInside({ more: `, ${key}` }),
+    INSIDE,
+  ]),
+  ["steps inside its step, which has the blueprint's worker", withInside({ worker: "one" }), INSIDE],
+  ["steps inside its step, whose start has an x-label", withInside({ start: "[{ stage: read, when: Always., x-label: Bug }]" }), INSIDE],
+  ["steps inside its step, which has a key that hive doesn't know", withInside({ more: ", x-mya: edit" }), `${INSIDE}\nfactory.yaml look: it has x-mya, which hive doesn't know. On a step with steps inside it, hive reads no key of its own`],
+  [
+    "steps inside its step, whose start has a key that hive doesn't know",
+    withInside({ start: "[{ stage: read, when: Always., x-lable: Bug }]" }),
+    `${INSIDE}\nfactory.yaml look start: its edge to read has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads only x-label`,
+  ],
   ["a gate", blueprint("to: end, gates: { ok: { prompt: OK?, outputs: A yes. } }"), "factory.yaml look: it has a gate, and no one is asked anything in a routine"],
   ["the web", blueprint("to: end, x-web: true"), "factory.yaml look: it has x-web, and a routine's agent can't use the web"],
   ...["read", "edit", "change"].map((value): [string, string, string] => [`x-may: ${value}`, blueprint(`to: end, x-may: ${value}`), "factory.yaml look: it has x-may, and what a routine's agent may do is fixed"]),
@@ -481,6 +505,257 @@ const NO_ROUTINE: [what: string, end: string, problem: string][] = [
   ["an agent that isn't there", blueprint("to: end").replaceAll("one", "two"), "factory.yaml blueprint: there is no agent two in workers/\nfactory.yaml look: there is no agent two in workers/"],
 ];
 
+/** A step in YAML that goes to `to`, with `more` beside that. */
+const leaf = (to: string, more = "", worker = "lead") => `{ worker: ${worker}, prompt: Do it., to: ${to}${more} }`;
+/** A step with `stages` inside it, which start at `start`. */
+const outer = (stages: string, start: string, to: string, more = "", worker = "shipper") => `{ worker: ${worker}, start: { to: ${start} }, stages: { ${stages} }, to: ${to}${more} }`;
+/** The blueprint of a factory with `stages`, which start at `start`. */
+const root = (stages: string, start = "ship") => `blueprint: { worker: lead, start: { to: ${start} }, stages: { ${stages} } }\n`;
+const EITHER = "[{ stage: tell, when: It is big. }, { stage: end, when: It is small. }]";
+const HOLDS = "[{ stage: end, when: It holds. }, { stage: build, when: It fails. }]";
+const TELL = `tell: ${leaf("end")}`;
+
+/** Each row is a blueprint with steps inside a step, the step that it starts at, and where a card can go from each of its steps, in their order. */
+const FLAT: [what: string, blueprint: string, first: string, next: Record<string, [step: string, when?: string][]>][] = [
+  ["with no when on either edge", root(`ship: ${outer(`build: ${leaf("check")}, check: ${leaf("end")}`, "build", "tell")}, ${TELL}`), "build", { build: [["check"]], check: [["tell"]], tell: [["end"]] }],
+  ["with a when on the inner edges alone", root(`ship: ${outer(`build: ${leaf(HOLDS)}`, "build", "tell")}, ${TELL}`), "build", { build: [["tell", "It holds."], ["build", "It fails."]], tell: [["end"]] }],
+  ["with a when on the outer edges alone", root(`ship: ${outer(`build: ${leaf("end")}`, "build", EITHER)}, ${TELL}`), "build", { build: [["tell", "It is big."], ["end", "It is small."]], tell: [["end"]] }],
+  [
+    "with a when on both edges",
+    root(`ship: ${outer(`build: ${leaf(HOLDS)}`, "build", EITHER)}, ${TELL}`),
+    "build",
+    { build: [["tell", "It holds. And: It is big."], ["end", "It holds. And: It is small."], ["build", "It fails."]], tell: [["end"]] },
+  ],
+  [
+    "whose inner when ends in no full stop",
+    root(`ship: ${outer(`build: ${leaf("[{ stage: end, when: it holds }]")}`, "build", EITHER)}, ${TELL}`),
+    "build",
+    { build: [["tell", "it holds. And: It is big."], ["end", "it holds. And: It is small."]], tell: [["end"]] },
+  ],
+  ...[["a question mark", "Does it hold?", "Does it hold?"], ["an exclamation mark", "It holds!", "It holds!"], ["a line break", "It holds.\\n", "It holds."], ["a line break and no full stop", "it holds\\n", "it holds."]].map(
+    ([end, when, first]): (typeof FLAT)[number] => [
+      `whose inner when ends in ${end}`,
+      root(`ship: ${outer(`build: ${leaf(`[{ stage: end, when: "${when}" }]`)}`, "build", EITHER)}, ${TELL}`),
+      "build",
+      { build: [["tell", `${first} And: It is big.`], ["end", `${first} And: It is small.`]], tell: [["end"]] },
+    ],
+  ),
+  [
+    "two levels deep, with a when at each",
+    root(`ship: ${outer(`make: ${outer(`build: ${leaf(HOLDS)}`, "build", "[{ stage: end, when: It is made. }, { stage: check, when: It is odd. }]", "", "checker")}, check: ${leaf("make")}`, "make", EITHER)}, ${TELL}`),
+    "build",
+    {
+      build: [["tell", "It holds. And: It is made. And: It is big."], ["end", "It holds. And: It is made. And: It is small."], ["check", "It holds. And: It is odd."], ["build", "It fails."]],
+      check: [["build"]],
+      tell: [["end"]],
+    },
+  ],
+  ["that goes back to itself", root(`ship: ${outer(`build: ${leaf("end")}`, "build", "[{ stage: ship, when: Again. }, { stage: end, when: Enough. }]")}`), "build", { build: [["build", "Again."], ["end", "Enough."]] }],
+  [
+    "that a step before it and one after it lead to",
+    root(`look: ${leaf("ship")}, ship: ${outer(`check: ${leaf("end")}, build: ${leaf("check")}`, "build", "tell")}, tell: ${leaf("[{ stage: ship, when: More. }, { stage: end, when: Done. }]")}`, "look"),
+    "look",
+    { look: [["build"]], check: [["tell"]], build: [["check"]], tell: [["build", "More."], ["end", "Done."]] },
+  ],
+];
+for (const [what, blueprint, first, next] of FLAT) {
+  test(`a card goes through the steps inside a step ${what}, and then by the outer step's to`, (t) => {
+    const factory = readFactory(nested(copyOfFactory(t), blueprint));
+    assert.equal(factory.first, first);
+    assert.deepEqual(Object.values(factory.steps).map(({ name, next }) => [name, next.map(({ step, when }) => (when === undefined ? [step] : [step, when]))]), Object.entries(next));
+  });
+}
+
+test("a step says which steps it is in, from the innermost out, each with its worker, and each way on which of them it leaves", (t) => {
+  const make = outer(`build: ${leaf(HOLDS)}`, "build", "[{ stage: make, when: Again. }, { stage: end, when: Made. }]", "", "checker");
+  const { steps } = readFactory(nested(copyOfFactory(t), root(`ship: ${outer(`make: ${make}, check: ${leaf("end", "", "shipper")}`, "make", "tell")}, ${TELL}`)));
+  const ship = { name: "ship", worker: "shipper" };
+  assert.deepEqual(Object.values(steps).map(({ name, within }) => [name, within]), [["build", [{ name: "make", worker: "checker" }, ship]], ["check", [ship]], ["tell", []]]);
+  assert.deepEqual(
+    Object.values(steps).map(({ next }) => next.map(({ step, leaves }) => [step, leaves])),
+    [[["build", ["make"]], ["tell", ["make", "ship"]], ["build", undefined]], [["tell", ["ship"]]], [["end", undefined]]],
+  );
+});
+
+test("a label can start a card at a step with steps inside it, which is at the first of those", (t) => {
+  const start = "[{ stage: ship, when: To ship., x-label: Flow/ship }, { stage: tell, when: Any other. }]";
+  const factory = readFactory(nested(copyOfFactory(t), root(`ship: ${outer(`build: ${leaf("end")}`, "build", "tell")}, ${TELL}`, start)));
+  assert.deepEqual([factory.first, factory.labelled], ["tell", [{ labels: ["Flow/ship"], step: "build" }]]);
+});
+
+const FAST_IN = "[{ stage: check, when: Any other. }, { stage: build, when: Fast., x-label: Flow/fast }]";
+/** Each row is the edges of the blueprint's start, where ship is a step whose own start leads to build by Flow/fast and else to check, the ways in by a label, and the step that a card with some labels starts at. */
+const WAYS_IN: [what: string, start: string, labelled: Factory["labelled"], firsts: [labels: string[], step: string][]][] = [
+  ["the only step", "ship", [{ labels: ["Flow/fast"], step: "build" }], [[[], "check"], [["Bug"], "check"], [["Bug", "Flow/fast"], "build"]]],
+  [
+    "a step by a label",
+    "[{ stage: ship, when: To ship., x-label: Flow/ship }, { stage: tell, when: Any other. }]",
+    [{ labels: ["Flow/ship", "Flow/fast"], step: "build" }, { labels: ["Flow/ship"], step: "check" }],
+    [[[], "tell"], [["Flow/fast"], "tell"], [["Flow/ship"], "check"], [["Flow/fast", "Flow/ship"], "build"]],
+  ],
+  [
+    "a step by the label that its own start has",
+    "[{ stage: ship, when: Fast., x-label: Flow/fast }, { stage: tell, when: Any other. }]",
+    [{ labels: ["Flow/fast"], step: "build" }],
+    [[[], "tell"], [["Flow/fast"], "build"]],
+  ],
+  [
+    "a step for any card without the label that its own start has",
+    "[{ stage: tell, when: Fast., x-label: Flow/fast }, { stage: ship, when: Any other. }]",
+    [{ labels: ["Flow/fast"], step: "tell" }],
+    [[[], "check"], [["Flow/fast"], "tell"]],
+  ],
+];
+for (const [what, start, labelled, firsts] of WAYS_IN) {
+  test(`a blueprint's start that leads to ${what} with a start by labels inside it has each way in that a card can take`, (t) => {
+    const factory = readFactory(nested(copyOfFactory(t), root(`ship: ${outer(`build: ${leaf("end")}, check: ${leaf("end")}`, FAST_IN, "tell")}, ${TELL}`, start)));
+    assert.deepEqual(factory.labelled, labelled);
+    assert.deepEqual(firsts.map(([labels]) => [labels, firstStep(factory, labels)]), firsts);
+  });
+}
+
+test("a step inside a step keeps hive's own keys, and may change files only as one of the blueprint's worker", (t) => {
+  const { build, check } = readFactory(nested(copyOfFactory(t))).steps;
+  assert.deepEqual([build!.model, build!.may, check!.model, check!.may], ["sonnet", "edit", "opus", "read"]);
+  const more = ", x-web: true, x-subagents: true, x-card: Bug, x-services: data, x-keep-services: true, x-tests: first, x-findings: true, gates: { ok: { prompt: OK?, outputs: A yes. } }";
+  const step = readFactory(nested(copyOfFactory(t), root(`ship: ${outer(`make: ${leaf("end", more)}`, "make", "end")}`))).steps.make!;
+  assert.deepEqual([step.may, step.web, step.subagents, step.card, step.services, step.keepServices, step.testsFirst, step.findings, step.gates.length], ["change", true, true, "Bug", "data", true, true, true, 1]);
+});
+
+/** A blueprint whose step ship has build and check inside it, with `more` on ship. */
+const shipping = (more = "", worker = "shipper") => root(`ship: ${outer(`build: ${leaf("check")}, check: ${leaf("end")}`, "build", "end", more, worker)}`);
+const ON_INSIDE = "it has steps inside it, so no agent runs at it";
+const TWICE = "more than one step has this name, and each needs one of its own, also inside a step";
+const ONE_WITHOUT = "it needs exactly one edge without an x-label, for a card with none of the labels, and has";
+
+/** Each row is a blueprint with steps inside a step that is wrong, and its problems. */
+const NESTED_WRONG: [what: string, blueprint: string, problems: string[]][] = [
+  ["a step of the name of one inside another", root(`ship: ${outer(`tell: ${leaf("end")}`, "tell", "tell")}, ${TELL}`), [`factory.yaml tell: ${TWICE}`]],
+  ["a step of the name of the one that it is in", root(`ship: ${outer(`ship: ${leaf("end")}`, "ship", "end")}`), [`factory.yaml ship: ${TWICE}`]],
+  [
+    "three steps of one name, at two depths",
+    root(`ship: ${outer(`make: ${outer(`build: ${leaf("end")}`, "build", "end", "", "checker")}`, "make", "send")}, send: ${outer(`build: ${leaf("end")}`, "build", "last")}, last: ${outer(`build: ${leaf("end")}`, "build", "end")}`),
+    [`factory.yaml build: ${TWICE}`],
+  ],
+  ["an inner step that goes to one beside the outer step", root(`ship: ${outer(`build: ${leaf("tell")}`, "build", "tell")}, ${TELL}`), ["factory.yaml build: it goes to tell, which isn't a step beside it"]],
+  ["an inner step that goes to the step that it is in", root(`ship: ${outer(`build: ${leaf("ship")}`, "build", "end")}`), ["factory.yaml build: it goes to ship, which isn't a step beside it"]],
+  ["a step that goes to one inside another", root(`look: ${leaf("build")}, ship: ${outer(`build: ${leaf("end")}`, "build", "end")}`, "look"), ["factory.yaml look: it goes to build, which isn't a step beside it"]],
+  ["an inner step that goes to one that isn't there", root(`ship: ${outer(`build: ${leaf("nowhere")}`, "build", "end")}`), ["factory.yaml build: it goes to nowhere, which isn't a step"]],
+  ["an outer step that goes to one that isn't there", root(`ship: ${outer(`build: ${leaf("end")}`, "build", "nowhere")}`), ["factory.yaml ship: it goes to nowhere, which isn't a step"]],
+  ["a start at a step inside another", root(`ship: ${outer(`build: ${leaf("end")}`, "build", "end")}`, "build"), ["factory.yaml start: it goes to build, which is a step inside another"]],
+  ["an inner start at a step that isn't inside", root(`ship: ${outer(`build: ${leaf("end")}`, "tell", "tell")}, ${TELL}`), ["factory.yaml ship start: it goes to tell, which isn't a step right inside ship"]],
+  ["an inner start at end", root(`ship: ${outer(`build: ${leaf("end")}`, "end", "end")}`), ["factory.yaml ship start: it goes to end, which isn't a step"]],
+  ["no way to end inside a step", root(`ship: ${outer(`build: ${leaf("check")}, check: ${leaf("build")}, out: ${leaf("end")}`, "build", "end")}`), ["factory.yaml ship: no way leads from its start to end inside it"]],
+  ["no way to end among its own steps", root(`ship: ${outer(`build: ${leaf("end")}`, "build", "look")}, look: ${leaf("ship")}`), ["factory.yaml blueprint: no way leads from its start to end"]],
+  ["the blueprint's worker on the outer step", shipping("", "lead"), ["factory.yaml ship: its worker is lead, the blueprint's own, which can't be the worker of a step with steps inside it"]],
+  [
+    "a worker that has such a step right inside one of its own",
+    root(`ship: ${outer(`make: ${outer(`build: ${leaf("end")}`, "build", "end")}`, "make", "end")}`),
+    ["factory.yaml make: its worker is shipper, which is that of ship around it too, and a step with steps inside it needs another worker than those around it"],
+  ],
+  [
+    "a worker that has such a step two levels down in one of its own",
+    root(`ship: ${outer(`make: ${outer(`more: ${outer(`build: ${leaf("end")}`, "build", "end")}`, "more", "end", "", "checker")}`, "make", "end")}`),
+    ["factory.yaml more: its worker is shipper, which is that of ship around it too, and a step with steps inside it needs another worker than those around it"],
+  ],
+  ["a worker of the outer step that isn't there", shipping("", "nobody"), ["factory.yaml ship: there is no agent nobody in workers/"]],
+  ["gates on the outer step", shipping(", gates: { ok: { prompt: OK?, outputs: A yes. } }"), [`factory.yaml ship: ${ON_INSIDE}: put its gates on a step inside it`]],
+  ...["x-model: opus", "x-model: null", "x-web: false", "x-subagents: true", "x-may: read", "x-card: Bug", "x-services: all", "x-keep-services: true", "x-tests: first", "x-findings: true"].map((key): [string, string, string[]] => [
+    `${key} on the outer step`,
+    shipping(`, ${key}`),
+    [`factory.yaml ship: ${ON_INSIDE}: put its ${key.split(":")[0]} on a step inside it`],
+  ]),
+  // No step can have it, so it isn't one to put on a step inside.
+  ...["x-push: true", "x-push: false"].map((key): [string, string, string[]] => [
+    `${key} on the outer step`,
+    shipping(`, ${key}`),
+    ["factory.yaml ship: x-push is gone: write x-may: edit on a step inside it in place of x-push: false, and take out x-push: true"],
+  ]),
+  ...["edit", "change"].map((may): [string, string, string[]] => [
+    `x-may: ${may} on an inner step of the outer step's worker`,
+    root(`ship: ${outer(`build: ${leaf("end", `, x-may: ${may}`, "shipper")}`, "build", "end")}`),
+    ["factory.yaml build: its x-may can only be read for a step of shipper, since only lead, the blueprint's worker, may change files"],
+  ]),
+  ["an x-label on the only edge of an inner start", root(`ship: ${outer(`build: ${leaf("end")}`, "[{ stage: build, when: Always., x-label: Bug }]", "end")}`), [`factory.yaml ship start: ${ONE_WITHOUT} 0`]],
+  ["two edges without an x-label on an inner start", root(`ship: ${outer(`build: ${leaf("end")}, check: ${leaf("end")}`, "[{ stage: build, when: Big. }, { stage: check, when: Small. }]", "end")}`), [`factory.yaml ship start: ${ONE_WITHOUT} 2`]],
+  ...['" "', "null", "[Bug]"].map((label): [string, string, string[]] => [
+    `x-label: ${label} on an inner start`,
+    root(`ship: ${outer(`build: ${leaf("end")}, check: ${leaf("end")}`, `[{ stage: build, when: Big., x-label: ${label} }, { stage: check, when: Small. }]`, "end")}`),
+    ["factory.yaml ship start: the x-label of its edge to build must be the name of a label"],
+  ]),
+  ["a key that hive doesn't know on the outer step", shipping(", x-mya: edit"), ["factory.yaml ship: it has x-mya, which hive doesn't know. On a step with steps inside it, hive reads no key of its own"]],
+  ["a key that hive doesn't know on an inner start", root(`ship: ${outer(`build: ${leaf("end")}`, "[{ stage: build, when: Always., x-lable: Bug }]", "end")}`), ["factory.yaml ship start: its edge to build has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads only x-label"]],
+  ...["x-label: Flow/ship", "x-pulls: null", "x-uses: []", "x-test-runs: 3"].map((key): [string, string, string[]] => {
+    const name = key.split(":")[0]!;
+    const place = {
+      "x-label": "hive reads it only on an edge of a start or on a gate, and not in a routine",
+      "x-test-runs": "It is gone, and the prompt of a routine's step says how many runs of the tests to make",
+    }[name] ?? "hive reads it only at the top of a routine";
+    return [`${key} on the outer step`, shipping(`, ${key}`), [`factory.yaml ship: it has ${name}, which does nothing there. ${place}`]];
+  }),
+  [
+    "a key of hive's on an inner start",
+    root(`ship: ${outer(`build: ${leaf("end")}`, "build, x-may: read", "end")}`),
+    ["factory.yaml ship start: it has x-may, which does nothing there. hive reads it only on a step, and not in a routine"],
+  ],
+  [
+    "a key of hive's on an edge of an inner start",
+    root(`ship: ${outer(`build: ${leaf("end")}`, "[{ stage: build, when: Always., x-may: read }]", "end")}`),
+    ["factory.yaml ship start: its edge to build has x-may, which does nothing there. hive reads it only on a step, and not in a routine"],
+  ],
+  [
+    "a key of hive's on an edge between inner steps",
+    root(`ship: ${outer(`build: ${leaf("check").replace("to: check", "to: [{ stage: check, when: Done., x-may: read }]")}, check: ${leaf("end")}`, "build", "end")}`),
+    ["factory.yaml build: its edge to check has x-may, which does nothing there. hive reads it only on a step, and not in a routine"],
+  ],
+  ["an inner step that extends",root(`ship: ${outer("build: { extends: shared/flow, to: end }", "build", "end")}`), ["factory.yaml build: it extends a shared blueprint, which hive can't read yet"]],
+  [
+    "four problems",
+    root(`ship: ${outer(`build: ${leaf("nowhere", ", x-web: maybe")}`, "build", "end", ", x-model: opus", "lead")}`),
+    [
+      "factory.yaml ship: its worker is lead, the blueprint's own, which can't be the worker of a step with steps inside it",
+      `factory.yaml ship: ${ON_INSIDE}: put its x-model on a step inside it`,
+      "factory.yaml build: it goes to nowhere, which isn't a step",
+      "factory.yaml build: its x-web must be true or false",
+    ],
+  ],
+];
+for (const [what, blueprint, problems] of NESTED_WRONG) {
+  test(`a factory with steps inside a step and ${what} is refused`, (t) => {
+    const folder = nested(copyOfFactory(t), blueprint);
+    assert.throws(() => readFactory(folder), (error) => {
+      assert.ok(error instanceof FactoryError, String(error));
+      assert.deepEqual(error.problems, problems);
+      return true;
+    });
+  });
+}
+
+test("a factory with no steps inside a step and no way to end is refused", (t) => {
+  const folder = nested(copyOfFactory(t), root(`build: ${leaf("check")}, check: ${leaf("build")}`, "build"));
+  assert.throws(() => readFactory(folder), (error) => {
+    assert.ok(error instanceof FactoryError, String(error));
+    assert.deepEqual(error.problems, ["factory.yaml blueprint: no way leads from its start to end"]);
+    return true;
+  });
+});
+
+/** Each row is a blueprint whose step ship has build inside it, with what hive reads nothing from. */
+const NESTED_PASSED: [what: string, blueprint: string][] = [
+  ["another tool's settings, inputs and outputs on the outer step", shipping(", x-other: { team: ours }, inputs: What came, outputs: What went")],
+  ["another tool's settings on an inner start", root(`ship: ${outer(`build: ${leaf("check")}, check: ${leaf("end")}`, "[{ stage: build, when: Always., x-other: { team: ours } }]", "end")}`)],
+];
+for (const [what, blueprint] of NESTED_PASSED) {
+  test(`a factory with steps inside a step and ${what} is let through`, (t) => {
+    assert.deepEqual(Object.keys(readFactory(nested(copyOfFactory(t), blueprint)).steps), ["build", "check"]);
+  });
+}
+
+/** The end of a routine's spec with a step called look, which has one called read inside it. `more` is on look and `inner` on read. */
+function withInside({ worker = "other", start = "read", more = "", inner = "" }: { worker?: string; start?: string; more?: string; inner?: string }): string {
+  return `blueprint: { worker: one, start: { to: look }, stages: { look: { worker: ${worker}, start: { to: ${start} }, stages: { read: { worker: one, prompt: Read., to: end${inner} } }, to: end${more} } } }`;
+}
+
 /** The end of a routine's spec with a step called look, which goes on as in `rest`. */
 function blueprint(rest: string): string {
   return `blueprint: { worker: one, start: { to: look }, stages: { look: { worker: one, prompt: Look., ${rest} } } }`;
@@ -496,10 +771,12 @@ for (const [what, end, problem] of NO_ROUTINE) {
     const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
     t.after(() => rmSync(folder, { recursive: true }));
     writeFileSync(path.join(folder, "factory.yaml"), `schemaVersion: "0.2.0"\nname: A routine\nrepositories: []\nworkerDefaults: { model: opus }\n${end}\n`);
-    mkdirSync(path.join(folder, "workers/one"), { recursive: true });
-    writeFileSync(path.join(folder, "workers/one/worker.md"), "You look.");
+    for (const worker of ["one", "other"]) {
+      mkdirSync(path.join(folder, "workers", worker), { recursive: true });
+      writeFileSync(path.join(folder, "workers", worker, "worker.md"), "You look.");
+    }
     assert.throws(() => readRoutine(folder), (error) => {
-      assert.ok(error instanceof FactoryError);
+      assert.ok(error instanceof FactoryError, String(error));
       assert.deepEqual(error.problems, problem.split("\n"));
       return true;
     });
@@ -526,6 +803,7 @@ const NOT_RUN = "it has hooks, which hive can't run yet";
 const NO_AUTH = "its harness has auth, which hive can't carry out yet";
 const NO_POLICY = "it has a networkPolicy, which hive can't carry out yet";
 const NOT_ELSEWHERE = "it names a runner, and hive runs every agent on this computer";
+const NO_ROUTER = "is a router, which hive can't read yet";
 const MCP_SERVERS = "{ tickets: { command: tickets-mcp } }";
 const SECRETS = "[NPM_TOKEN]";
 
@@ -543,8 +821,9 @@ function workerWithAuth(auth: string): string {
  * Each row is a one-step factory that the schemas of OFS 0.2.0 pass, by its
  * factory.yaml and the top of its worker one's worker.md, and the problems that
  * hive gives for it, one on each line, since it reads only that version, carries
- * out none of what the version adds, has no runners, and works with no forge but
- * GitHub.
+ * out none of what the version adds, has no runners or model routers, works with
+ * no forge but GitHub, and refuses an `x-` key that it doesn't know where it
+ * reads its own, and one of its own where it doesn't read that one.
  */
 const NOT_YET: [what: string, spec: string, worker: string, problem: string][] = [
   ['schemaVersion "0.1"', `${SPEC_HEAD.replace('"0.2.0"', '"0.1"')}${DEFAULTS}${blueprint("to: end")}`, "", 'factory.yaml: its schemaVersion is "0.1", and hive reads only "0.2.0", so change it to "0.2.0"'],
@@ -570,6 +849,11 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string][] =
   ]),
   ["a runner in workerDefaults", `${SPEC_HEAD}workerDefaults: { model: opus, runner: big }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: ${NOT_ELSEWHERE}`],
   ["a runner in a worker", `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, "runner: big\n", `workers/one: ${NOT_ELSEWHERE}`],
+  ...[["model", "model: router:base/cheap"], ["harness.model", "harness: { type: claude-code, model: router:base/cheap }"]].flatMap(([key, model]): [string, string, string, string][] => [
+    [`a router as ${key} in workerDefaults`, `${SPEC_HEAD}workerDefaults: { ${model} }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: its model ${NO_ROUTER}`],
+    [`a router as ${key} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `${model}\n`, `workers/one: its model ${NO_ROUTER}`],
+  ]),
+  ["a router as a step's x-model", `${SPEC_HEAD}${DEFAULTS}${blueprint("x-model: router:base/cheap, to: end")}`, "", `factory.yaml look: its x-model ${NO_ROUTER}`],
   ["extends and no workerDefaults", `${SPEC_HEAD}extends: shared/base\n${blueprint("to: end")}`, "", "factory.yaml: it extends shared settings, which hive can't read yet"],
   ["agentDefaults and no workerDefaults", `${SPEC_HEAD}agentDefaults: { model: opus }\n${blueprint("to: end")}`, "", "factory.yaml: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults"],
   ["a blueprint that extends, with no worker, start or stages", `${SPEC_HEAD}${DEFAULTS}blueprint: { extends: shared/flow }`, "", "factory.yaml blueprint: it extends a shared blueprint, which hive can't read yet"],
@@ -589,6 +873,57 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string][] =
     "",
     "factory.yaml: its codeForges has gitlab, and hive can only work with github\nfactory.yaml: its codeForges has bitbucket, and hive can only work with github",
   ],
+  ...["edit", "[edit]", "null"].map((value): [string, string, string, string] => [
+    `x-mya: ${value} on a step`,
+    `${SPEC_HEAD}${DEFAULTS}${blueprint(`to: end, x-mya: ${value}`)}`,
+    "",
+    "factory.yaml look: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-services, x-keep-services, x-tests and x-findings",
+  ]),
+  [
+    "x-lable on an edge of the start",
+    `${SPEC_HEAD}${DEFAULTS}${startingAt("{ stage: look, when: Any card., x-lable: Flow/look }")}`,
+    "",
+    "factory.yaml start: its edge to look has x-lable, which hive doesn't know. On an edge of the start, hive reads only x-label, and not in a routine",
+  ],
+  [
+    "x-lable on a gate",
+    `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end, gates: { ok: { prompt: OK?, outputs: A yes., x-lable: Flow/ok } }")}`,
+    "",
+    "factory.yaml look: its gate ok has x-lable, which hive doesn't know. On a gate, hive reads only x-label, and not in a routine",
+  ],
+  ["x-pull at its top", `${SPEC_HEAD}x-pull: 3\n${DEFAULTS}${blueprint("to: end")}`, "", "factory.yaml: it has x-pull, which hive doesn't know. At the top, hive reads only x-pulls and x-uses, and only in a routine"],
+  // One of hive's own keys in each place where it does nothing.
+  [
+    "x-label on an edge of a step",
+    `${SPEC_HEAD}${DEFAULTS}${blueprint("to: [{ stage: end, when: Done., x-label: Flow/done }]")}`,
+    "",
+    "factory.yaml look: its edge to end has x-label, which does nothing there. hive reads it only on an edge of a start or on a gate, and not in a routine",
+  ],
+  ["x-label on the start itself", `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end").replace("to: look", "to: look, x-label: Flow/look")}`, "", "factory.yaml start: it has x-label, which does nothing there. hive reads it only on an edge of a start or on a gate, and not in a routine"],
+  ["x-model in the blueprint", `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end").replace("worker: one", "worker: one, x-model: opus")}`, "", "factory.yaml blueprint: it has x-model, which does nothing there. hive reads it only on a step"],
+  ["x-web in workerDefaults", `${SPEC_HEAD}workerDefaults: { model: opus, x-web: false }\n${blueprint("to: end")}`, "", "factory.yaml workerDefaults: it has x-web, which does nothing there. hive reads it only on a step, and not in a routine"],
+  ...["read", "null", "{ team: ours }"].map((value): [string, string, string, string] => [
+    `x-may: ${value} in a worker`,
+    `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`,
+    `x-may: ${value}\n`,
+    "workers/one: it has x-may, which does nothing there. hive reads it only on a step, and not in a routine",
+  ]),
+  ["x-push in a worker", `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, "x-push: false\n", "workers/one: it has x-push, which does nothing there. It is gone, and x-may on a step took its place"],
+  ["x-pulls on a step", `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end, x-pulls: 3")}`, "", "factory.yaml look: it has x-pulls, which does nothing there. hive reads it only at the top of a routine"],
+  [
+    "x-test-runs on a step",
+    `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end, x-test-runs: 2")}`,
+    "",
+    "factory.yaml look: it has x-test-runs, which does nothing there. It is gone, and the prompt of a routine's step says how many runs of the tests to make",
+  ],
+  ["x-card on an edge of the start", `${SPEC_HEAD}${DEFAULTS}${startingAt("{ stage: look, when: Any card., x-card: Flow/fast }")}`, "", "factory.yaml start: its edge to look has x-card, which does nothing there. hive reads it only on a step"],
+  [
+    "x-tests on a gate",
+    `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end, gates: { ok: { prompt: OK?, outputs: A yes., x-tests: first } }")}`,
+    "",
+    "factory.yaml look: its gate ok has x-tests, which does nothing there. hive reads it only on a step, and not in a routine",
+  ],
+  ["x-may at its top", `${SPEC_HEAD}x-may: read\n${DEFAULTS}${blueprint("to: end")}`, "", "factory.yaml: it has x-may, which does nothing there. hive reads it only on a step, and not in a routine"],
 ];
 
 /** SPEC_HEAD with `repos`, in YAML, as its repositories. */
@@ -619,6 +954,18 @@ for (const [what, spec, worker, problem] of NOT_YET) {
   });
 }
 
+test("a factory or a routine with a router as the x-model of a step inside a step is refused, and the routine for that step too", (t) => {
+  const folder = oneStep(t, `${SPEC_HEAD}${DEFAULTS}${withInside({ inner: ", x-model: router:base/cheap" })}`);
+  const problem = `factory.yaml read: its x-model ${NO_ROUTER}`;
+  for (const [read, problems] of [[readFactory, [problem]], [readRoutine, [INSIDE, problem]]] as const) {
+    assert.throws(() => read(folder), (error) => {
+      assert.ok(error instanceof FactoryError, String(error));
+      assert.deepEqual(error.problems, problems);
+      return true;
+    });
+  }
+});
+
 /** Each row is a factory.yaml down to its blueprint, and the top of worker one's worker.md where it has one, with something that hive lets pass, and runs on opus. */
 const TAKEN: [what: string, head: string, worker?: string][] = [
   ["a repo on github", `${withRepos("{ owner: acme, name: api, codeForge: github }")}${DEFAULTS}`],
@@ -627,6 +974,7 @@ const TAKEN: [what: string, head: string, worker?: string][] = [
   ["runner: null in workerDefaults", `${SPEC_HEAD}workerDefaults: { model: opus, runner: null }\n`],
   ["runner: null in a worker", `${SPEC_HEAD}${DEFAULTS}`, "runner: null\n"],
   ["a runner in scorerDefaults", `${SPEC_HEAD}${DEFAULTS}scorerDefaults: { runner: big }\n`],
+  ["a router as model in scorerDefaults", `${SPEC_HEAD}${DEFAULTS}scorerDefaults: { model: router:base/cheap }\n`],
   ["harness.auth: null in workerDefaults", headWithAuth("null")],
   ["harness.auth: null in a worker", `${SPEC_HEAD}${DEFAULTS}`, workerWithAuth("null")],
   ["networkPolicy: null", `${SPEC_HEAD}networkPolicy: null\n${DEFAULTS}`],
@@ -639,6 +987,7 @@ const TAKEN: [what: string, head: string, worker?: string][] = [
   ["cloudProviders: {}", `${SPEC_HEAD}cloudProviders: {}\n${DEFAULTS}`],
   ["mcpServers in scorerDefaults", `${SPEC_HEAD}${DEFAULTS}scorerDefaults: { mcpServers: ${MCP_SERVERS} }\n`],
   ["secrets in scorerDefaults", `${SPEC_HEAD}${DEFAULTS}scorerDefaults: { secrets: ${SECRETS} }\n`],
+  ["another tool's settings at its top", `${SPEC_HEAD}x-warp: { team: ours }\n${DEFAULTS}`],
 ];
 
 for (const [what, head, worker] of TAKEN) {
@@ -646,6 +995,26 @@ for (const [what, head, worker] of TAKEN) {
     const folder = oneStep(t, `${head}${blueprint("to: end")}`, worker);
     assert.equal(readFactory(folder).agents.one!.model, "opus");
     assert.equal(readRoutine(folder).agent.model, "opus");
+  });
+}
+
+/** Each row puts an `x-` key that hive reads nothing from into a copy of the test factory: the file, and what to swap for what. */
+const PASSED_OVER: [what: string, file: string, from: string, to: string][] = [
+  ["another tool's settings on a step", "factory.yaml", "to: build\n", "to: build\n      x-warp: { team: ours }\n"],
+  ["another tool's settings on an edge of the start", "factory.yaml", "x-label: Flow/research }", "x-label: Flow/research, x-warp: { team: ours } }"],
+  ["another tool's settings on a gate", "factory.yaml", "x-label: Flow/approve-plan }", "x-label: Flow/approve-plan, x-warp: { team: ours } }"],
+  ["another tool's settings at its top", "factory.yaml", "repositories: []", "x-warp: { team: ours }\nrepositories: []"],
+  ["a key that hive doesn't know in its blueprint", "factory.yaml", "blueprint:\n", "blueprint:\n  x-mya: edit\n"],
+  ["a key that hive doesn't know on the start itself", "factory.yaml", "  start:\n", "  start:\n    x-lable: Flow/plan\n"],
+  ["a key that hive doesn't know in workerDefaults", "factory.yaml", "workerDefaults:\n", "workerDefaults:\n  x-mya: edit\n"],
+  ["a key that hive doesn't know on an edge of a step", "factory.yaml", "when: Nothing must be fixed. }", "when: Nothing must be fixed., x-lable: Flow/qa }"],
+  ["a key that hive doesn't know in a worker.md", "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nx-mya: edit"],
+];
+for (const [what, file, from, to] of PASSED_OVER) {
+  test(`a factory with ${what} reads as the one without it`, (t) => {
+    const folder = copyOfFactory(t);
+    swap(folder, file, from, to);
+    assert.deepEqual(readFactory(folder), readFactory(FACTORY));
   });
 }
 

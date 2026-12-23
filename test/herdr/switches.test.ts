@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import type { TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { heightOf } from "../../herdr/mods/hive/watching.js";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "../fake-herdr.ts";
@@ -26,7 +25,6 @@ const notifier = (running: object | null) => ({ running, start: NOTIFY, folder: 
 /** The same as `both`, with the notifier too. */
 const all = (watch: object | null, running: object | null, notifying: object | null) => ({ ...both(watch, running), notifier: notifier(notifying) });
 const notifierIn = (space: string | undefined) => ({ name: "hive notifier", space, folder: "/home", argv: NOTIFY, focus: false });
-const UNHEARD = "off, so nothing reads what is sent to the bot";
 
 /** The ids of what was drawn. An element with none has a key that is no string. */
 const named = ({ ids }: ReturnType<typeof read>) => [...ids.keys()].filter((id) => typeof id === "string");
@@ -80,106 +78,8 @@ async function services(seen: object, more: object = {}) {
 const asked = (name: string) => world.runs.filter(([asked]: string[]) => asked === name).map(([, args]: object[]) => args);
 
 const NOW = new Date(2026, 0, 5, 18, 0).getTime();
-const OFF = "off, so hive test runs the tests at once on this Mac";
-const RUNS = "running since 14:02";
 
-/** The Dispatcher row of the Services tab, or the row of `part`, as it shows at 18:00 on January 5, with `seen` as what the panel last read, and what a person does to it. `draw` gives the row. */
-async function page(t: TestContext, seen: object, more: object = {}, part: "dispatchers" | "notifiers" = "dispatchers") {
-  t.mock.timers.enable({ apis: ["Date"], now: NOW });
-  newWorld({ layout: { id: "right-body", active: "services-tab", children: [] }, ...more, kept: { "hive-seen": seen } });
-  fakeHerdr();
-  const view = new (await import("../../herdr/mods/hive/services-tab.js")).ServicesView(context());
-  const whole = () => read((view as any).draw(THEME));
-  const draw = () => read(whole().ids.get(`${part}-status`));
-  return {
-    draw,
-    /** All that the row says after its title, and whether its button can be pressed, or null when it has none. */
-    shows: () => {
-      const { texts, ids } = draw();
-      const button = ids.get(`${part}-button`);
-      return [texts.slice(1).map(({ text }) => text), button === undefined ? null : "click" in button];
-    },
-    /** A click on the button as it was `drawn`. */
-    click: (drawn = draw()) => {
-      const cx = context();
-      drawn.ids.get(`${part}-button`).click({}, cx);
-      cx.open = false;
-      return cx;
-    },
-  };
-}
-
-/** Each row is the spaces there are, and the one that a tab with the dispatcher opens in. */
-const STARTS: [where: string, spaces: object[], opensIn: string | undefined][] = [
-  ["in a space of this computer", [{ ...HERE, active: false, id: "s0" }, HERE], "s1"],
-  ["in a space on another computer, in one of this computer", [AWAY, { ...HERE, active: false }], "s1"],
-  ["with no space open", [], undefined],
-];
-/** Each row is a service of which this computer has one: its row in the Services tab, what that says while it is off, and the tab that its Start opens, given the space. */
-const ROWS: [title: string, service: string, part: "dispatchers" | "notifiers", off: string, opened: (space: string | undefined) => object][] = [
-  ["Dispatcher", "dispatcher", "dispatchers", OFF, tabIn],
-  ["Notifier", "notifier", "notifiers", UNHEARD, notifierIn],
-];
-for (const [title, service, part, off, opened] of ROWS) {
-  for (const [where, spaces, opensIn] of STARTS) {
-    test(`Start in the ${title} row of the Services tab runs the ${service}, and nothing else, in one new tab ${where}, and can be pressed again if none came to run`, async (t) => {
-      const { draw, shows, click } = await page(t, all(null, null, null), { spaces }, part);
-      assert.deepEqual(shows(), [[off, "Start"], true]);
-      const before = draw();
-      const { timers } = click(before);
-      click(before); // It can come before the button is drawn as dimmed.
-      assert.deepEqual(world.runs, [["tab.new", opened(opensIn)]]);
-      assert.deepEqual(shows(), [["starting…", "Start"], false]);
-
-      t.mock.timers.setTime(NOW + timers[0].ms);
-      const later = context();
-      timers[0].tick(later);
-      assert.equal(later.notified, 1);
-      assert.deepEqual(shows(), [[off, "Start"], true]);
-    });
-  }
-}
-
-const UNREAD = { repo: null, cards: [], watch: null, problem: "this space is on another computer" };
-/** Each row is what the panel read, the spaces there are, and then all that the Dispatcher row of the Services tab says, and whether its button can be pressed, or null when it has none. */
-const PAGES: [what: string, seen: object, spaces: object[], words: string[], can: boolean | null][] = [
-  ["in a repo", { repo: "/code/api", dispatcher: dispatcher(RUNNING) }, [HERE], [RUNS, "Stop"], true],
-  ["in a space with no repo", { repo: null, dispatcher: dispatcher(RUNNING) }, [HERE], [RUNS, "Stop"], true],
-  ["in a space on another computer", { ...UNREAD, dispatcher: dispatcher(RUNNING) }, [AWAY], [RUNS, "Stop"], true],
-  ["when every space is on another computer and none runs", { ...UNREAD, dispatcher: dispatcher(null) }, [AWAY], [OFF, "Start", "Open a space on this computer to start it in."], false],
-  ["when the dispatcher can't be read", { repo: null, dispatcher: { problem: "node ended with 1" } }, [HERE], ["unknown", "Couldn't read the dispatcher: node ended with 1"], null],
-  ["before the first look", {}, [HERE], ["Looking…"], null],
-];
-for (const [what, seen, spaces, words, can] of PAGES) {
-  test(`the Dispatcher row of the Services tab says "${words.join(" ")}" ${what}`, async (t) => {
-    const { draw, shows } = await page(t, seen, { spaces });
-    assert.equal(draw().texts[0]!.text, "Dispatcher");
-    assert.deepEqual(shows(), [words, can]);
-  });
-}
-
-test("the Dispatcher row of the Services tab says where the tests run while none runs, by the name that this computer has", async (t) => {
-  const { shows } = await page(t, { dispatcher: dispatcher(null) });
-  world.kept["hive-name"] = "john-ms-m5m";
-  assert.deepEqual(shows(), [["off, so hive test runs the tests at once on john-ms-m5m", "Start"], true]);
-});
-
-test("a Start and a Stop in the sidebar's Services row show in the Dispatcher row of the Services tab too", async (t) => {
-  const { shows } = await page(t, { dispatcher: dispatcher(null) });
-  const { ServicesSection } = await import("../../herdr/mods/hive/services.js");
-  const sidebar = new ServicesSection();
-  const click = (name: string) => read((sidebar as any).draw(THEME, false)).ids.get(`services-${name}`).click({}, context());
-  click("start");
-  assert.deepEqual(shows(), [["starting…", "Start"], false]);
-  world.kept["hive-seen"] = { dispatcher: dispatcher(RUNNING) };
-  assert.deepEqual(shows(), [[RUNS, "Stop"], true]);
-  click("stop");
-  assert.deepEqual(shows(), [["stopping…", "Stop"], false]);
-  world.kept["hive-seen"] = { dispatcher: dispatcher(null) };
-  assert.deepEqual(shows(), [[OFF, "Start"], true], "one that was started a moment ago and has ended since is off");
-});
-
-const THERE = { ...UNREAD, away: true };
+const THERE = { repo: null, cards: [], watch: null, problem: "this space is on another computer", away: true };
 const BROKEN = { problem: "Error: broken" };
 const UNREAD_WATCH = { repo: "/code/api", watch: null, ...BROKEN, away: false };
 /** The watches of a space's repos api and web. */
@@ -192,6 +92,28 @@ const several = (api: boolean, web: boolean | null) => ({
 /** The same, with the dispatcher and the notifier that run, if any. */
 const severalWith = (api: boolean, web: boolean | null, running: object | null, notifying: object | null) => ({ ...several(api, web), dispatcher: dispatcher(running), notifier: notifier(notifying) });
 const SPACE_TAB = { ...WATCH_TAB, folder: "/s" };
+
+/** Each row is what the sidebar's button starts and stops, and what the panel reads while that is off, and while it runs. */
+const RESTARTS: [what: string, off: object, on: object][] = [
+  ["a dispatcher", { repo: null, dispatcher: dispatcher(null) }, { repo: null, dispatcher: dispatcher(RUNNING) }],
+  ["the watches of a space with several repos, the dispatcher and the notifier", severalWith(false, false, null, null), severalWith(true, true, RUNNING, NOTIFYING)],
+];
+for (const [what, off, on] of RESTARTS) {
+  test(`after the sidebar's Start and then its Stop, all within 10 seconds, ${what} can be started again`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: NOW });
+    const { see, shows, colors, click } = await services(off);
+    const stands = () => [...shows(), colors()[1]];
+    click();
+    assert.deepEqual(stands(), ["Start", false, "ansi3"]);
+    see(on);
+    assert.deepEqual(stands(), ["Stop", true, "ansi2"]);
+    click();
+    assert.deepEqual(stands(), ["Stop", false, "ansi2"]);
+    see(off);
+    assert.deepEqual(stands(), ["Start", true, "dim"]);
+  });
+}
+
 /** Each row is what the panel read, the spaces there are, the button's word, its tip, which it has only when it can be pressed, and the tabs that a click opens or the processes that it interrupts. */
 const BUTTONS: [what: string, seen: object, spaces: object[], word: "Start" | "Stop", tip?: string, does?: unknown[]][] = [
   ["both are off", both(null, null), [HERE], "Start", "Run hive watch and hive dispatcher, each in a tab of its own", [WATCH_TAB, tabIn("s1")]],
@@ -219,10 +141,12 @@ const BUTTONS: [what: string, seen: object, spaces: object[], word: "Start" | "S
   ["neither has been looked at", {}, [HERE], "Start"],
   ["all three are off", all(null, null, null), [HERE], "Start", "Run hive watch, hive dispatcher and hive notifier, each in a tab of its own", [WATCH_TAB, tabIn("s1"), notifierIn("s1")]],
   ["all three run", all(WATCHING, RUNNING, NOTIFYING), [HERE], "Stop", "Interrupt hive watch, hive dispatcher and hive notifier, as Ctrl-C does", [8, 7, 9]],
-  // The notifier is for those who use Telegram, so one that is off doesn't keep the button from stopping the others. The Notifier row of the Services tab starts it.
+  // The notifier is for those who use Telegram, so one that is off doesn't keep the button from stopping the others.
   ["only the notifier is off", all(WATCHING, RUNNING, null), [HERE], "Stop", "Interrupt hive watch and hive dispatcher, as Ctrl-C does", [8, 7]],
   ["the watch and the notifier run, and the dispatcher is off", all(WATCHING, null, NOTIFYING), [HERE], "Start", "Run hive dispatcher in a tab of its own", [tabIn("s1")]],
   ["the notifier is off and neither other can be read", { ...UNREAD_WATCH, dispatcher: BROKEN, notifier: notifier(null) }, [HERE], "Start", "Run hive notifier in a tab of its own", [notifierIn("s1")]],
+  ["the notifier is off, neither other can be read, and only the space you are in is on another computer", { ...THERE, dispatcher: BROKEN, notifier: notifier(null) }, [AWAY, { ...HERE, active: false }], "Start", "Run hive notifier in a tab of its own", [notifierIn("s1")]],
+  ["the notifier is off, neither other can be read, and no space is open", { ...UNREAD_WATCH, dispatcher: BROKEN, notifier: notifier(null) }, [], "Start", "Run hive notifier in a tab of its own", [notifierIn(undefined)]],
   ["only the notifier runs", all(null, null, NOTIFYING), [HERE], "Start", "Run hive watch and hive dispatcher, each in a tab of its own", [WATCH_TAB, tabIn("s1")]],
   ["the notifier can't be read and the others run", { ...both(WATCHING, RUNNING), notifier: BROKEN }, [HERE], "Stop", "Interrupt hive watch and hive dispatcher, as Ctrl-C does", [8, 7]],
   ["the dispatcher runs, the notifier is off and every space is on another computer", { ...THERE, dispatcher: dispatcher(RUNNING), notifier: notifier(null) }, [AWAY], "Stop", "Interrupt hive dispatcher, as Ctrl-C does", [7]],
@@ -331,7 +255,7 @@ test("a double click on the sidebar's Stop interrupts the watch of each repo of 
   for (const end of world.reads.splice(0)) end(INTERRUPTED);
   await Promise.all(spawned);
   assert.deepEqual(shows(), ["Stop", false]);
-  t.mock.timers.setTime(NOW + 60_000); // The Services tab lets a Stop be pressed again after 20 seconds.
+  t.mock.timers.setTime(NOW + 60_000); // A Stop counts as pressed for only 20 seconds, but the button waits until all have ended.
   assert.deepEqual(shows(), ["Stop", false]);
   for (const [api, web, running, notifying] of [[false, true, RUNNING, NOTIFYING], [false, true, null, null], [false, false, RUNNING, null]] as const) {
     see(severalWith(api, web, running, notifying));
@@ -349,7 +273,7 @@ test("when the sidebar's Stop can't interrupt the watch of one repo of a space a
   watches({ code: 1, stdout: "", stderr: "12: Couldn't stop it: no\n" });
   dispatcher(REFUSED);
   await Promise.all(spawned);
-  t.mock.timers.setTime(NOW + 20_000); // Until then, the Services tab's row says stopping… for it.
+  t.mock.timers.setTime(NOW + 20_000); // The Stop counts as pressed until then.
   assert.deepEqual(shows(), ["Stop", false], "the watch of api is on its way out");
   see(severalWith(false, true, null, NOTIFYING));
   assert.deepEqual([...shows(), tip()], ["Start", true, "Run hive dispatcher in a tab of its own"], "hive would refuse a hive watch while web has one");
@@ -361,37 +285,40 @@ test("when the sidebar's Stop can't interrupt the watch of one repo of a space a
   assert.deepEqual(shows(), ["Stop", false]);
 });
 
-/** Each row is the button that is pressed in the Watch row, whether the watches of both repos run before that, and what the press does. */
-const TAB_PRESSES: [word: "Start" | "Stop", on: boolean, does: unknown[]][] = [
+/** Each row is the button that is pressed in the bar, whether the watches of both repos run before that, and what the press does. */
+const BAR_PRESSES: [word: "Start" | "Stop", on: boolean, does: unknown[]][] = [
   ["Start", false, [SPACE_TAB]],
-  ["Stop", true, [stopOf(11, 12)]],
+  ["Stop", true, [stopOf(11, 12), stopOf(7), stopOf(9)]],
 ];
-for (const [word, on, does] of TAB_PRESSES) {
-  test(`a ${word} in the Watch row of the Services tab dims the sidebar's button too in the folder of a space with several repos`, async () => {
+for (const [word, on, does] of BAR_PRESSES) {
+  test(`a ${word} on a button of its own, as the bar's Services widget has, dims the sidebar's button too in the folder of a space with several repos`, async () => {
     const { shows, opened } = await services(severalWith(on, on, RUNNING, NOTIFYING));
-    const tab = new (await import("../../herdr/mods/hive/services-tab.js")).ServicesView(context());
+    const { ServicesSwitch }: any = await import("../../herdr/mods/hive/services.js");
     assert.deepEqual(shows(), [word, true]);
-    read((tab as any).draw(THEME)).ids.get("watches-button").click({}, context());
+    new ServicesSwitch().button().click(context());
     assert.deepEqual([...opened(), ...world.asked], does);
     assert.deepEqual(shows(), [word, false]);
   });
 }
 
-for (const [title, service, part] of ROWS) {
-  for (const [where, more] of [["in a tab", IN_TAB], ["outside Herdr", ELSEWHERE]] as const) {
-    test(`Stop in the ${title} row of the Services tab interrupts a ${service} that runs ${where}, and nothing else, once, however often it is clicked, and says why when it couldn't`, async (t) => {
-      const { draw, shows, click } = await page(t, all(WATCHING, RUNNING, NOTIFYING), more, part);
-      const before = draw();
-      const { spawned } = click(before);
-      click(before); // A second Ctrl-C would end it without waiting for its work.
-      const pid = service === "dispatcher" ? RUNNING.pid : NOTIFYING.pid;
-      assert.deepEqual(world.asked, [["node", ["/home/herdr/mods/hive/stop.ts", String(pid)]]]);
-      assert.deepEqual(shows(), [["stopping…", "Stop"], false]);
-      world.reads.shift()({ code: 1, stdout: "", stderr: "Couldn't stop it: no" });
-      await Promise.all(spawned);
-      assert.deepEqual(shows(), [[RUNS, "Stop", "Couldn't stop it: no"], true]);
-    });
-  }
+/** Each row is how a Stop for the watches of api and web fails for both, their pids, and how stop.ts ends. */
+const BOTH_REFUSED: [what: string, pids: [number, number], ended: object][] = [
+  ["they are one, as when web is a worktree of api", [11, 11], REFUSED],
+  ["the script itself fails", [11, 12], { code: 3, stdout: "", stderr: "" }],
+];
+for (const [what, pids, ended] of BOTH_REFUSED) {
+  test(`the sidebar's Stop asks once for each process of a space's watches, and can be pressed again when neither could be interrupted, when ${what}`, async () => {
+    const at = several(true, true);
+    const { shows, click } = await services({ ...at, watches: at.watches.map((watch, i) => ({ ...watch, process: { pid: pids[i], since: SINCE } })) });
+    const { spawned } = click();
+    const once = stopOf(...new Set(pids));
+    assert.deepEqual([world.asked, shows()], [[once], ["Stop", false]]);
+    world.reads.shift()(ended);
+    await Promise.all(spawned);
+    assert.deepEqual(shows(), ["Stop", true]);
+    click();
+    assert.deepEqual(world.asked, [once, once]);
+  });
 }
 
 const ICONS = { watch: "mods/hive/eye.svg", dispatcher: "mods/hive/queue.svg", notifier: "mods/hive/bell.svg" };

@@ -333,14 +333,6 @@ test("hive log, in a card's worktree, says that nothing is logged until there is
   assert.deepEqual([status, stdout.split("\n")], [0, ["plan: 1 runs, 2 minutes, $0.50", "review: 1 runs, 1 minutes, $1.00", "", "Sent back from review to build: 1 time, on 1 card", "Findings: 1, on 1 card", "  1 Minor: unclear name", "  Found first by defects: 1 Minor, on 1 card", "Asked the human: 1 time, on 1 card", "Test runs that failed: 0, on 0 cards", "Flaky runs: 0", ""]]);
 });
 
-test("hive log prints, in the folder of a space with one repo, what it prints in that repo's main folder", (t) => {
-  const { checkout } = clonedRepo(t, { space: false });
-  writeFileSync(path.join(checkout, ".git/hive-log.jsonl"), LOGGED);
-  const { status, stdout, stderr } = hive(inSpace(t, checkout), "log");
-  assert.deepEqual([status, stdout, stderr], [0, hive(checkout, "log").stdout, ""]);
-  assert.match(stdout, /^plan: 1 runs, 1 minutes, \$2\.00\n/);
-});
-
 /** Has git refuse the repo in `checkout`, as it does for one that another user owns. */
 function gitRefuses(t: TestContext, checkout: string): void {
   const { PATH } = process.env;

@@ -1,5 +1,5 @@
 // How one machine is drawn from its cell, which cells.js works out: `square` is
-// the cell itself, which work.js draws for this computer in the Work sidebar. It
+// the cell itself, which no part of the panel draws now. It
 // has the machine's state light and name, how busy its processors are now, a
 // chart of that over time with the newest at the right, and a meter for its
 // memory. A figure or a bar turns orange, then red, as the machine runs high, and

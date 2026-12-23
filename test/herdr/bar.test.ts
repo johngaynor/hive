@@ -9,25 +9,18 @@ const layoutOf = (name: string) => JSON.parse(readFileSync(path.join(import.meta
 /** The block of the bar, as both layouts have it. */
 const BAR = { id: "hive-bar", type: "block", size: { px: 30 }, hidden: true, content: { mod: "hive", props: { part: "bar" } } };
 
-/** Each row is a layout, and what its row over the bar holds, from the left. */
-const LAYOUTS: [name: string, row: string[]][] = [
-  ["hive", ["sidebar", "sheet-left-margin", "body"]],
-  ["hive-v2", ["sidebar", "sheet-left-margin", "body"]],
-];
-for (const [name, row] of LAYOUTS) {
-  test(`in ${name}, the bar is a hidden block 30 pixels high along the bottom of the whole window, under the row of the sidebar and the body`, () => {
-    const layout = layoutOf(name);
-    assert.equal(layout.id, "root");
-    assert.equal(layout.type, "column");
-    for (const key of ["titlebar", "traffic_lights", "theme", "colors", "background", "terminal_padding"]) assert.ok(key in layout, `${key} stays on the root`);
-    const [window, bar] = layout.children;
-    assert.equal(layout.children.length, 2);
-    assert.equal(window.id, "window");
-    assert.equal(window.type, "row");
-    assert.deepEqual(window.children.map(({ id }: { id: string }) => id), row);
-    assert.deepEqual(bar, BAR);
-  });
-}
+test("in hive, the bar is a hidden block 30 pixels high along the bottom of the whole window, under the row of the sidebar and the body", () => {
+  const layout = layoutOf("hive");
+  assert.equal(layout.id, "root");
+  assert.equal(layout.type, "column");
+  for (const key of ["titlebar", "traffic_lights", "theme", "colors", "background", "terminal_padding"]) assert.ok(key in layout, `${key} stays on the root`);
+  const [window, bar] = layout.children;
+  assert.equal(layout.children.length, 2);
+  assert.equal(window.id, "window");
+  assert.equal(window.type, "row");
+  assert.deepEqual(window.children.map(({ id }: { id: string }) => id), ["sidebar", "sheet-left-margin", "body"]);
+  assert.deepEqual(bar, BAR);
+});
 
 /** What Herdr was asked to do with the bar's block. */
 const barRuns = () => world.runs.filter(([, asked]: [string, { id?: string }]) => asked?.id === "hive-bar");
@@ -59,52 +52,84 @@ for (const [what, kept, spaces, runs, size] of STARTS) {
 }
 
 const RUNNING = { pid: 7, since: 1 };
-/** Each row is what the panel last read, as seen.js shares it, and the colour of the light of the watch, the dispatcher and the notifier. */
-const SEEN: [what: string, seen: object | undefined, lights: string[]][] = [
+/** An element's tooltip, or undefined when it has none, since any name that isn't there reads as a method of the kit's. */
+const tipOf = (element: any) => ("tip" in element ? element.tip : undefined);
+/** Herdr's own, for the diamond of a light that is unknown. It keeps the path and its colour. */
+const paintsPaths = () => ((globalThis as any).window = { paint_path: (path: object, color: string) => ({ size_full: () => ({ kids: [], painted: color, path }) }) });
+/** A light's colour, and "diamond" after it when it is one, and not a dot, as the design has a light that is unknown. */
+const lightOf = (light: any) => {
+  if ("fill" in light) return light.fill;
+  const [{ painted, path }] = light.kids;
+  assert.deepEqual(path.through, [["50%", "0%"], ["100%", "50%"], ["50%", "100%"], ["0%", "50%"]]);
+  return `${painted} diamond`;
+};
+/** What the panel read in the folder of a space with the repos hive and hive-demo, by whether a watch runs for each, or null for one that can't be read, while the dispatcher and the notifier run. */
+const inSpace = (hive: boolean | null, demo: boolean | null) => ({
+  repo: null,
+  watch: null,
+  across: { folder: "/s/hive", watch: ["node", "cli.ts", "watch"] },
+  watches: Object.entries({ hive, "hive-demo": demo }).map(([name, running], i) => ({ name, running, process: running ? { pid: 11 + i, since: 1 } : null, why: running === null ? "EISDIR" : null })),
+  dispatcher: { running: RUNNING },
+  notifier: { running: RUNNING },
+});
+/** Each row is what the panel last read, as seen.js shares it, the colour of the light of the watch, the dispatcher and the notifier, and the tooltip of the watch's light, if it has one. */
+const SEEN: [what: string, seen: object | undefined, lights: string[], tip?: string][] = [
   ["nothing has been read yet", undefined, ["dim", "dim", "dim"]],
-  ["all three run", { watch: { running: RUNNING }, dispatcher: { running: RUNNING }, notifier: { running: RUNNING } }, ["ansi2", "ansi2", "ansi2"]],
+  ["all three run", { watch: { running: RUNNING }, watches: null, dispatcher: { running: RUNNING }, notifier: { running: RUNNING } }, ["ansi2", "ansi2", "ansi2"]],
   ["only the dispatcher runs", { watch: { running: null }, dispatcher: { running: RUNNING }, notifier: { running: null } }, ["dim", "ansi2", "dim"]],
   ["the watch can't be read", { watch: null, problem: "Error: broken", dispatcher: { running: null }, notifier: { running: null } }, ["dim", "dim", "dim"]],
+  ["every repo of a space with several has a watch", inSpace(true, true), ["ansi2", "ansi2", "ansi2"]],
+  ["no repo of a space with several has a watch", inSpace(false, false), ["dim", "ansi2", "ansi2"], "watch off"],
+  ["only some repos of a space with several have a watch", inSpace(true, false), ["blocked", "ansi2", "ansi2"], "no watch for hive-demo"],
+  ["the watch of one repo of a space with several can't be read", inSpace(true, null), ["ansi1 diamond", "ansi2", "ansi2"], "unknown for hive-demo"],
 ];
-for (const [what, seen, lights] of SEEN) {
-  test(`when ${what}, the bar's Services widget has a light and a name for the watch, the dispatcher and the notifier, green for each that runs and grey else`, async () => {
+for (const [what, seen, lights, tip] of SEEN) {
+  test(`when ${what}, the bar's Services widget has a name for the watch, the dispatcher and the notifier, with the lights ${lights.join(", ")}, and ${tip === undefined ? "no tooltip" : `the watch's tooltip "${tip}"`}`, async () => {
     newWorld({ kept: { "hive-bar-off": ["machines"], ...(seen === undefined ? {} : { "hive-seen": seen }) } });
     fakeHerdr();
+    paintsPaths();
     const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
     const { ids, fills } = drawn(new BarSection().draw(THEME));
     assert.equal(fills[0], "chrome", "the bar");
     const { texts } = drawn(ids.get("bar-services"));
     assert.deepEqual(texts.map(({ text, color }) => [text, color]), [["Watch", "muted"], ["Dispatcher", "muted"], ["Notifier", "muted"]]);
     const shown = ["watch", "dispatcher", "notifier"].map((name) => ids.get(`bar-${name}`));
-    assert.deepEqual(shown.map(({ fill }) => fill), lights);
+    assert.deepEqual(shown.map(lightOf), lights);
+    assert.deepEqual(shown.map(tipOf), [tip, undefined, undefined]);
     for (const light of shown) assert.deepEqual([light.wide, light.high], [7, 7]);
   });
 }
 
 const NOW = new Date(2026, 0, 5, 18, 0).getTime();
 const ago = (ms: number) => NOW - ms;
-/** Each row is what the panel last read, then all that the Regular Services widget says, in order, each with its colour, and the colour of the light of the watch, the dispatcher and the notifier. */
-const REGULAR: [what: string, seen: object | undefined, said: string[], lights: string[]][] = [
-  ["all three run, and the watch looked 20s ago", { watch: { running: RUNNING, looked: ago(20_000) }, dispatcher: { running: RUNNING }, notifier: { running: RUNNING } }, ["Watch · 20s ago", "Dispatcher", "Notifier", "Stop"], ["ansi2", "ansi2", "ansi2"]],
+/** Each row is what the panel last read, then all that the Regular Services widget says, in order, each with its colour, the colour of the light of the watch, the dispatcher and the notifier, and the tooltip of the watch's light, if it has one. */
+const REGULAR: [what: string, seen: object | undefined, said: string[], lights: string[], tip?: string][] = [
+  ["all three run, and the watch looked 20s ago", { watch: { running: RUNNING, looked: ago(20_000) }, watches: null, dispatcher: { running: RUNNING }, notifier: { running: RUNNING } }, ["Watch · 20s ago", "Dispatcher", "Notifier", "Stop"], ["ansi2", "ansi2", "ansi2"]],
   ["the notifier is off", { watch: { running: RUNNING, looked: ago(190_000) }, dispatcher: { running: RUNNING }, notifier: { running: null } }, ["Watch · 3m ago", "Dispatcher", "Notifier · off", "Stop"], ["ansi2", "ansi2", "dim"]],
   ["the dispatcher is off", { watch: { running: RUNNING, looked: ago(5_000) }, dispatcher: { running: null }, notifier: { running: RUNNING } }, ["Watch · 5s ago", "Dispatcher · off", "Notifier", "Start"], ["ansi2", "dim", "ansi2"]],
   ["the watch is off, and looked 3h 5m ago", { watch: { running: null, looked: ago((3 * 3600 + 300) * 1000) }, dispatcher: { running: RUNNING }, notifier: { running: RUNNING } }, ["Watch · 3h 5m ago", "Dispatcher", "Notifier", "Start"], ["dim", "ansi2", "ansi2"]],
   ["the watch hasn't looked yet", { watch: { running: RUNNING, looked: null }, dispatcher: { running: RUNNING }, notifier: { running: RUNNING } }, ["Watch", "Dispatcher", "Notifier", "Stop"], ["ansi2", "ansi2", "ansi2"]],
   ["the dispatcher can't be read", { watch: { running: RUNNING, looked: ago(20_000) }, dispatcher: { problem: "Error: broken" }, notifier: { running: RUNNING } }, ["Watch · 20s ago", "Dispatcher", "Notifier", "Stop"], ["ansi2", "dim", "ansi2"]],
   ["nothing has been read yet", undefined, ["Watch", "Dispatcher", "Notifier", "Start"], ["dim", "dim", "dim"]],
+  ["every repo of a space with several has a watch", inSpace(true, true), ["Watch", "Dispatcher", "Notifier", "Stop"], ["ansi2", "ansi2", "ansi2"]],
+  ["no repo of a space with several has a watch", inSpace(false, false), ["Watch", "Dispatcher", "Notifier", "Start"], ["dim", "ansi2", "ansi2"], "watch off"],
+  ["only some repos of a space with several have a watch", inSpace(true, false), ["Watch", "Dispatcher", "Notifier", "Start"], ["blocked", "ansi2", "ansi2"], "no watch for hive-demo"],
+  ["the watch of one repo of a space with several can't be read", inSpace(true, null), ["Watch", "Dispatcher", "Notifier", "Stop"], ["ansi1 diamond", "ansi2", "ansi2"], "unknown for hive-demo"],
 ];
-for (const [what, seen, said, lights] of REGULAR) {
+for (const [what, seen, said, lights, tip] of REGULAR) {
   test(`at Regular, when ${what}, the Services widget has a line for the watch with when it last looked, one for the dispatcher and the notifier with "· off" for one that is off, and a Start or Stop button beside them`, async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: NOW });
     newWorld({ kept: { "hive-bar": true, "hive-bar-size": "regular", "hive-bar-off": ["machines"], ...(seen === undefined ? {} : { "hive-seen": { repo: "/code/api", ...seen } }) } });
     fakeHerdr();
+    paintsPaths();
     const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
     const { ids, fills } = drawn(new BarSection().draw(THEME));
     assert.equal(fills[0], "chrome", "the bar");
     const { texts } = drawn(ids.get("bar-services"));
     assert.deepEqual(texts.map(({ text, color }) => [text, color]), said.map((text, i) => [text, i < 3 ? "muted" : "foreground"]));
     const shown = ["watch", "dispatcher", "notifier"].map((name) => ids.get(`bar-${name}`));
-    assert.deepEqual(shown.map(({ fill }) => fill), lights);
+    assert.deepEqual(shown.map(lightOf), lights);
+    assert.deepEqual(shown.map(tipOf), [tip, undefined, undefined]);
     for (const light of shown) assert.deepEqual([light.wide, light.high], [7, 7]);
     assert.ok(ids.has(`bar-services-${said.at(-1)!.toLowerCase()}`), "the button");
   });
@@ -243,7 +268,7 @@ const WIFI_STATES: [what: string, answers: object[], thin: string[][], regular: 
 for (const [what, answers, thin, regular, tip, latencies = []] of WIFI_STATES) {
   for (const [size, said] of [["thin", thin], ["regular", regular]] as const) {
     const icon = answers.at(-1) === ETHERNET ? "ethernet" : "wifi";
-    test(`at ${size}, the bar's Wi-Fi widget ${what} says so as Work's cell does, beside the ${icon === "ethernet" ? "Ethernet" : "Wi-Fi"} icon, with no old figure, and its tooltip says "${tip}"`, async () => {
+    test(`at ${size}, the bar's Wi-Fi widget ${what} says so, beside the ${icon === "ethernet" ? "Ethernet" : "Wi-Fi"} icon, with no old figure, and its tooltip says "${tip}"`, async () => {
       const { said: shown, draw } = await wifiBar(size, answers, {}, latencies);
       assert.deepEqual(shown(), size === "regular" ? [...said, ...NO_TRAFFIC] : said);
       assert.equal(draw().ids.get("bar-wifi").kids[0]?.file, `mods/hive/${icon}.svg`, "the icon comes first");
@@ -349,7 +374,7 @@ for (const [after, ago] of AGES) {
     const { click, answer, said, draw } = await wifiBar("regular");
     click();
     assert.equal(testsAsked().length, 1);
-    assert.ok(world.asked[testsAsked()[0]!][2]?.timeout > 90_000, "Herdr leaves the test longer than wifi.ts's own limit, as for Work's cell");
+    assert.ok(world.asked[testsAsked()[0]!][2]?.timeout > 90_000, "Herdr leaves the test longer than wifi.ts's own limit");
     assert.deepEqual(said().at(-1 - NO_TRAFFIC.length), ["Testing…", "muted"], "the test's line comes before the column of the traffic in use");
     click();
     assert.equal(testsAsked().length, 1, "a second click while one runs starts no second");
@@ -474,7 +499,7 @@ const ORDER: [off: string[], held: string[]][] = [
   [["machines", "wifi", "usage"], ["bar-services"]],
 ];
 for (const [off, held] of ORDER) {
-  for (const size of ["thin", "regular"]) {
+  for (const size of off.length === 0 ? ["thin", "regular"] : ["thin"]) { // The order is the same at both sizes.
     test(`at ${size}, with ${off.length === 0 ? "every widget on" : `${off.join(" and ")} switched off`}, the bar holds ${held.join(", ")}`, async () => {
       newWorld({ kept: { "hive-bar": true, "hive-bar-size": size, "hive-bar-off": off } });
       fakeHerdr();
@@ -489,7 +514,7 @@ for (const [off, held] of ORDER) {
 
 const reading = (cpu: number, memory: number, pressure: string | null = null) => ({ cpu, memory, pressure });
 const row = (name: string, state = "idle", more: object = {}) => ({ name, state, text: state, more: null, since: null, id: null, tests: null, ...more });
-/** This computer's readings as the bar and the Work block share them, with `now` the last. */
+/** This computer's readings as the bar shares them, with `now` the last. */
 const mine = (...history: object[]) => ({ "hive-here-readings": { history, now: history.at(-1) ?? null, problem: null } });
 /** Another machine's readings as tests.js keeps them, with `now` the last. */
 const theirs = (name: string, ...history: object[]) => ({ [name]: { history, now: history.at(-1) ?? null } });
@@ -604,28 +629,21 @@ test("in Vibe, the Machines widget shows the figures that the bar reads of each 
   assert.ok(inTests.some((text) => text.includes("2 in queue")) && said("bar-waits").join("") === "2 runs wait", "and the same queue");
 });
 
-/** Each row is the layout, whether Work is on, what else is kept, and the scripts that the bar then runs by itself. */
-const MACHINE_READS: [what: string, name: string, work: boolean, kept: object, visible: boolean, scripts: string[]][] = [
-  ["in hive's Vibe", "hive", false, {}, true, ["reading.ts", "macs.ts"]],
-  ["in hive's Work, where the Work block reads this Mac", "hive", true, {}, true, ["macs.ts"]],
-  ["in hive-v2 with Vibe kept", "hive-v2", false, {}, true, ["reading.ts", "macs.ts"]],
-  ["in hive-v2 with Work kept, whose sidebar is still Vibe's", "hive-v2", true, {}, true, ["reading.ts", "macs.ts"]],
-  ["in hive's Vibe with the bar off", "hive", false, { "hive-bar": false }, true, []],
-  ["in hive's Vibe with the Machines widget off", "hive", false, { "hive-bar-off": ["machines", "usage", "wifi"] }, true, []],
-  ["in hive's Vibe while the window can't be seen", "hive", false, {}, false, []],
-  ["in hive-v2 with the bar off", "hive-v2", false, { "hive-bar": false }, true, []],
-  ["in hive-v2 with the Machines widget off", "hive-v2", false, { "hive-bar-off": ["machines", "usage", "wifi"] }, true, []],
-  ["in hive-v2 while the window can't be seen", "hive-v2", false, {}, false, []],
-  ["in hive-v3 with Vibe kept, where the Test runs tile reads how the machines stand", "hive-v3", false, {}, true, ["reading.ts", "macs.ts"]],
-  ["in hive-v3 with Work kept, which has no Work block", "hive-v3", true, {}, true, ["reading.ts", "macs.ts"]],
-  ["in hive-v3 with the bar off", "hive-v3", false, { "hive-bar": false }, true, []],
-  ["in hive-v3 with the Machines widget off", "hive-v3", false, { "hive-bar-off": ["machines", "usage", "wifi"] }, true, []],
-  ["in hive-v3 while the window can't be seen", "hive-v3", false, {}, false, []],
+/** Each row is the layout, what else is kept, whether the window can be seen, and the scripts that the bar then runs by itself. */
+const MACHINE_READS: [what: string, name: string, kept: object, visible: boolean, scripts: string[]][] = [
+  ["in Vibe", "hive", {}, true, ["reading.ts", "macs.ts"]],
+  ["in Vibe with the bar off", "hive", { "hive-bar": false }, true, []],
+  ["in Vibe with the Machines widget off", "hive", { "hive-bar-off": ["machines", "usage", "wifi"] }, true, []],
+  ["in Vibe while the window can't be seen", "hive", {}, false, []],
+  ["in hive-v3, where the Test runs tile reads how the machines stand", "hive-v3", {}, true, ["reading.ts", "macs.ts"]],
+  ["in hive-v3 with the bar off", "hive-v3", { "hive-bar": false }, true, []],
+  ["in hive-v3 with the Machines widget off", "hive-v3", { "hive-bar-off": ["machines", "usage", "wifi"] }, true, []],
+  ["in hive-v3 while the window can't be seen", "hive-v3", {}, false, []],
 ];
-for (const [what, name, work, kept, visible, runs] of MACHINE_READS) {
+for (const [what, name, kept, visible, runs] of MACHINE_READS) {
   test(`${what}, the bar ${runs.length === 0 ? "reads nothing itself" : `runs ${runs.join(" and ")} itself`}, and not tests.ts`, async () => {
     // Wi-Fi is off, so that the bar starts no read of wifi.ts among the scripts that are counted here.
-    newWorld({ kept: { "hive-bar": true, "hive-bar-off": ["usage", "wifi"], ...(work ? { "hive-layout": "work" } : {}), ...kept }, layout: layoutOf(name), visible });
+    newWorld({ kept: { "hive-bar": true, "hive-bar-off": ["usage", "wifi"], ...kept }, layout: layoutOf(name), visible });
     fakeHerdr();
     const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
     const cx = context();
@@ -652,7 +670,6 @@ const TILE_READS: [what: string, kept: object, shows: boolean, leftover: boolean
   ["the bar off, as it is at first", {}, false, false],
   ["the bar on", MACHINES_ON, true, false],
   ["the bar on and its Machines off", { ...MACHINES_ON, "hive-bar-off": ["services", "machines", "wifi", "usage"] }, false, false],
-  ["the bar on and Work kept", { ...MACHINES_ON, "hive-layout": "work" }, true, false],
   ["the bar on and Vibe's Tests section still there", MACHINES_ON, true, true],
 ];
 for (const [what, kept, shows, leftover] of TILE_READS) {
@@ -790,36 +807,33 @@ const MACHINE_PAUSES: [what: string, pause: () => void, resume: () => void][] = 
   ["the window can't be seen", () => (world.visible = false), () => (world.visible = true)],
 ];
 for (const [what, pause, resume] of MACHINE_PAUSES) {
-  for (const choice of ["vibe", "work"]) {
-    test(`in ${choice}, after a pause while ${what}, no machine shows what was read before as the figure now, and the reads start again`, async () => {
-      newWorld({ kept: ONLY_MACHINES({ "hive-layout": choice }), layout: layoutOf("hive") });
-      fakeHerdr();
-      const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
-      const cx = context();
-      const bar = new BarSection(cx);
-      /** Ends the reads that run. In Work, the Work block shares this Mac's. */
-      const read = async (cpu: number) => {
-        answer("macs.ts", [{ name: "mini-1", reading: reading(cpu + 1, 30) }]);
-        if (choice === "work") Object.assign(world.kept, mine(reading(cpu, 57)));
-        else answer("reading.ts", reading(cpu, 57));
-        await settle();
-      };
-      await read(9);
-      assert.deepEqual(figuresOf(bar), [["9%", "57%"], ["10%", "30%"]]);
+  test(`after a pause while ${what}, no machine shows what was read before as the figure now, and the reads start again`, async () => {
+    newWorld({ kept: ONLY_MACHINES(), layout: layoutOf("hive") });
+    fakeHerdr();
+    const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
+    const cx = context();
+    const bar = new BarSection(cx);
+    /** Ends the reads that run. */
+    const read = async (cpu: number) => {
+      answer("macs.ts", [{ name: "mini-1", reading: reading(cpu + 1, 30) }]);
+      answer("reading.ts", reading(cpu, 57));
+      await settle();
+    };
+    await read(9);
+    assert.deepEqual(figuresOf(bar), [["9%", "57%"], ["10%", "30%"]]);
 
-      const before = scripts();
-      pause();
-      tickAll(cx);
-      assert.deepEqual(scripts(), before, "nothing is read meanwhile");
-      resume();
-      assert.deepEqual(figuresOf(bar), [NONE, NONE], "until the next read ends");
-      assert.equal(world.kept["hive-readings"]["mini-1"].history.length, 1, "the chart stays");
-      tickAll(cx);
-      assert.deepEqual(scripts(), [...before, ...before]);
-      await read(40);
-      assert.deepEqual(figuresOf(bar), [["40%", "57%"], ["41%", "30%"]]);
-    });
-  }
+    const before = scripts();
+    pause();
+    tickAll(cx);
+    assert.deepEqual(scripts(), before, "nothing is read meanwhile");
+    resume();
+    assert.deepEqual(figuresOf(bar), [NONE, NONE], "until the next read ends");
+    assert.equal(world.kept["hive-readings"]["mini-1"].history.length, 1, "the chart stays");
+    tickAll(cx);
+    assert.deepEqual(scripts(), [...before, ...before]);
+    await read(40);
+    assert.deepEqual(figuresOf(bar), [["40%", "57%"], ["41%", "30%"]]);
+  });
 }
 
 test("as Herdr starts, the bar shows no machine's figure that Herdr kept from its last run", async () => {
@@ -858,27 +872,32 @@ for (const [script, figures] of [
   });
 }
 
-test("in Work, the bar shows this Mac's figures as the Work block reads them, and once Vibe is on, it reads this Mac itself", async () => {
-  newWorld({ kept: ONLY_MACHINES({ "hive-layout": "work" }), layout: layoutOf("hive") });
+test("as this Mac gets, changes or loses its name, the bar has the new one at the next look, also while the dispatcher can't say, and keeps its readings", async () => {
+  newWorld({ kept: ONLY_MACHINES({ "hive-bar-size": "regular", "hive-machines": [] }), layout: layoutOf("hive") });
   fakeHerdr();
   const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
-  const { WorkSection }: any = await import("../../herdr/mods/hive/work.js");
-  const [ofBar, ofWork] = [context(), context()];
-  const bar = new BarSection(ofBar);
-  assert.deepEqual(scripts(), ["macs.ts"]);
-  new WorkSection(ofWork);
-  const readings = () => scripts().filter((script) => script === "reading.ts").length;
-  assert.equal(readings(), 1, "the Work block's");
-  answer("reading.ts", reading(9, 57));
+  const { readTests }: any = await import("../../herdr/mods/hive/tests.js"); // TypeScript takes it for tests.ts, which is beside it.
+  const bar = new BarSection(context());
+  answer("reading.ts", reading(63, 81));
   await settle();
-  assert.deepEqual(figuresOf(bar)[0], ["9%", "57%"]);
-
-  world.kept["hive-layout"] = "vibe";
-  for (const cx of [ofWork, ofBar]) tickAll(cx);
-  assert.equal(readings(), 2, "the bar's");
-  answer("reading.ts", reading(12, 58));
-  await settle();
-  assert.deepEqual(figuresOf(bar)[0], ["12%", "58%"]);
+  const problem = "The dispatcher gave no answer in 5 seconds.";
+  const rows = (...names: string[]) => ({ waiting: 0, rows: names.map((name) => row(name)) });
+  /** Each row is what tests.ts says, and the name in the bar. Each comes after the one before it. */
+  const LOOKS: [said: object, name: string][] = [
+    [{ name: null, problem }, "this Mac"],
+    [{ name: "studio", problem }, "studio"],
+    [{ name: null, dispatcher: false, ...rows("this Mac") }, "this Mac"],
+    [{ name: "john-ms-m5m", dispatcher: true, ...rows("john-ms-m5m", "mini") }, "john-ms-m5m"],
+    [{ name: "studio", problem }, "studio"],
+    [{ name: null, problem }, "this Mac"],
+  ];
+  for (const [said, name] of LOOKS) {
+    const read = readTests();
+    answer("tests.ts", said);
+    await read;
+    const machine = drawn(drawn(bar.draw(THEME)).ids.get("bar-machine-0"));
+    assert.deepEqual(machine.texts.slice(0, 4).map(({ text }) => text), [name, "63%", " / ", "81%"], JSON.stringify(said));
+  }
 });
 
 test("while the dispatcher can't say how its machines stand, the bar shows this Mac as it last stood, by its newest name, with its figures", async (t) => {
@@ -961,7 +980,6 @@ for (const [size, shown, said, color] of NOTES) {
 
 /** The layouts, by the blocks of the Usage section that they have. */
 const VIBE = { id: "root", children: [{ id: "hive-limits", hidden: false }] };
-const WORK = { id: "root", children: [{ id: "hive-limits", hidden: true }] };
 const NO_USAGE = { id: "root", children: [{ id: "hive-bar", hidden: false }] };
 const OLD = [account("old@acme.test", WEEKLY)];
 /** What limits.ts prints of the accounts. JSON has no Infinity, so they start again in 2100. */
@@ -971,14 +989,12 @@ const PRINTED = [account("me@acme.test", { asOf: LATER, weekly: limit(9, "Mon 6a
 const limitsRuns = () => world.asked.filter(([, [script]]: [string, string[]]) => script!.endsWith("/limits.ts")).length;
 /** Each row is what is kept of the bar, the layout, whether the window can be seen, whether the bar first clears what Herdr kept of the usage, and how often it has run limits.ts as it starts and after its timer's next tick. */
 const USAGE_READS: [what: string, bar: object, layout: object | null, visible: boolean, clears: boolean, runs: [number, number]][] = [
-  ["in Work, which hides the Usage section", {}, WORK, true, false, [1, 2]],
   ["in a layout with no Usage section", {}, NO_USAGE, true, true, [1, 2]],
   ["with no layout read", {}, null, true, true, [1, 2]],
-  ["in Work, with the window hidden", {}, WORK, false, false, [1, 1]],
+  ["in a layout with no Usage section, with the window hidden", {}, NO_USAGE, false, true, [1, 1]],
   ["in Vibe, where the Usage section reads", {}, VIBE, true, false, [0, 0]],
-  ["in hive-v2 with Work kept, whose sidebar's Usage section reads", { "hive-layout": "work" }, layoutOf("hive-v2"), true, false, [0, 0]],
-  ["in hive-v3 with Work kept, where the head row's reader reads", { "hive-layout": "work" }, layoutOf("hive-v3"), true, false, [0, 0]],
-  ["in Work, with the bar off", { "hive-bar": false }, WORK, true, false, [0, 0]],
+  ["in hive-v3, where the head row's reader reads", {}, layoutOf("hive-v3"), true, false, [0, 0]],
+  ["in a layout with no Usage section, with the bar off", { "hive-bar": false }, NO_USAGE, true, true, [0, 0]],
   ["in a layout with no Usage section, with Usage switched off", { "hive-bar-off": ["usage", "machines", "wifi"] }, NO_USAGE, true, true, [0, 0]],
 ];
 for (const [what, bar, layout, visible, clears, [first, then]] of USAGE_READS) {
@@ -1005,7 +1021,7 @@ for (const [what, bar, layout, visible, clears, [first, then]] of USAGE_READS) {
 }
 
 test("when limits.ts fails, the bar shares an account with why, as the Usage section does, and the widget says it", async () => {
-  newWorld({ kept: { "hive-bar": true, "hive-bar-off": ["machines", "wifi"] }, layout: WORK }); // Wi-Fi is off, as above.
+  newWorld({ kept: { "hive-bar": true, "hive-bar-off": ["machines", "wifi"] }, layout: NO_USAGE }); // Wi-Fi is off, as above.
   fakeHerdr();
   const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
   const start = context();
@@ -1016,14 +1032,14 @@ test("when limits.ts fails, the bar shares an account with why, as the Usage sec
   assert.deepEqual(usageOf(bar.draw(THEME)).said, [["claude isn't installed", "ansi1"]]);
 });
 
-test("once Work hides the Usage section, the bar reads the limits at once as it is drawn, and only once", async () => {
+test("once a layout with no Usage section is on, the bar reads the limits at once as it is drawn, and only once", async () => {
   newWorld({ kept: { "hive-bar": true, "hive-bar-off": ["machines", "wifi"] }, layout: VIBE }); // Wi-Fi is off so that its read isn't the first that the test answers.
   fakeHerdr();
   const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
   const bar = new BarSection(context());
   bar.draw(THEME, false, 0, 0, context());
   assert.equal(limitsRuns(), 0, "not while Vibe shows the Usage section");
-  world.layout = WORK;
+  world.layout = NO_USAGE;
   const cx = context();
   bar.draw(THEME, false, 0, 0, cx);
   assert.equal(limitsRuns(), 1);

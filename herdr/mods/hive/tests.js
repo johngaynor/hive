@@ -6,20 +6,19 @@
 // While a dispatcher runs on this computer, tests.ts has its machines and its
 // queue. Without one, it has this computer alone, and the section says how to
 // have others run tests. It asks no other machine, so a bar keeps moving while
-// one gives no answer. This only draws what it prints. While the sidebar is in
-// Work, which hides the section, it doesn't read it: the Work block does then.
-// The layout hive-v3 has neither, so there its tile Test runs, of runs-tile.js, reads it.
+// one gives no answer. This only draws what it prints.
+// The layout hive-v3 doesn't have the section, so there its tile Test runs, of runs-tile.js, reads it.
 //
 // This also keeps and shares what other parts of the panel show of the machines:
 // how each stands, from tests.ts, and how busy each is, which the section
 // neither reads nor shows. The bar along the bottom has askMacs here run macs.ts,
 // which reads the others over SSH and can take a while, only while it shows its
-// Machines widget. This computer's readings are the bar's own, or the Work block's.
+// Machines widget. This computer's readings are the bar's own.
 import { PathBuilder, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, window } from "herdr";
 import { keepReadings } from "./cells.js";
-import { isV3, isWork } from "./layout.js";
+import { isV3 } from "./layout.js";
 import { age, short } from "./readings.js";
 
 const STANDS = "hive-machines";
@@ -60,7 +59,7 @@ function keep(said) {
   if (JSON.stringify(now) !== JSON.stringify(shared(READINGS))) setShared(READINGS, now); // It has every part of Herdr drawn again.
 }
 
-/** The machines and how each stands, this computer first, for the pixel hive, the Work block, the bar's Machines widget and the Machines tab. None until that is known, or when the dispatcher can't say. */
+/** The machines and how each stands, this computer first, for the pixel hive, the bar's Machines widget and the Machines tab. None until that is known, or when the dispatcher can't say. */
 export function machines() {
   return shared(STANDS) ?? [];
 }
@@ -83,9 +82,9 @@ export function dropReadings() {
 }
 
 /**
- * This computer's readings, as the bar, or in Work the Work block, last read them, for the bar's Machines widget: the history, the reading now,
+ * This computer's readings, as the bar last read them for its Machines widget: the history, the reading now,
  * or null when it couldn't be read, and why, as `problem`. Null before that.
- * They share it only while the bar shows Machines, since each change has every
+ * It shares them only while the bar shows Machines, since each change has every
  * part of Herdr drawn again.
  */
 export function hereReadings() {
@@ -106,7 +105,7 @@ export function otherNames() {
   return machines().slice(1).map(({ name }) => name);
 }
 
-/** How a machine stands, as the pixel hive, the Work block, the bar and the tab have it, with how far its run is for the bar's Machines widget. One that is switched off and has no run is `off`, which each shows as idle with the word off. While a dispatcher runs, each has `isOff`, also while it has a run, for the Machines tab's switch, and `tier`, for its tag. */
+/** How a machine stands, as the pixel hive, the bar and the tab have it, with how far its run is for the bar's Machines widget. One that is switched off and has no run is `off`, which each shows as idle with the word off. While a dispatcher runs, each has `isOff`, also while it has a run, for the Machines tab's switch, and `tier`, for its tag. */
 const stands = ({ name, state, text, more, since, id = null, tests = null, isOff, tier }) => ({ name, state, text, more, since, id, tests, ...(typeof isOff === "boolean" ? { isOff } : {}), ...(typeof tier === "number" ? { tier } : {}) });
 
 function tell(rows = []) {
@@ -117,7 +116,7 @@ function tell(rows = []) {
 /**
  * How this computer stood when that was last known, or null before that. Unlike
  * `machines()`, it stays while the dispatcher can't say how its machines stand.
- * The Work block and the bar have its cell from this then.
+ * The bar has its cell from this then.
  */
 export function here() {
   return shared(HERE) ?? null;
@@ -159,7 +158,7 @@ export class TestsSection {
 
   read(cx) {
     const hidden = this.drawn !== "" && window()?.visible === false; // The first look is never put off.
-    if (this.busy || hidden || isWork() || isV3()) return; // The Work block reads tests.ts then, or the tile Test runs.
+    if (this.busy || hidden || isV3()) return; // The tile Test runs reads tests.ts in V3.
     this.busy = true;
     cx.spawn(async (cx) => {
       this.at = await readTests();
@@ -184,10 +183,10 @@ export function samples(t) {
 
 /**
  * Reads tests.ts, and shares how the machines stand, this computer and its
- * name, for the pixel hive, the Work block, the bar and the Machines tab, and
+ * name, for the pixel hive, the bar and the Machines tab, and
  * how many runs wait, for the line under the word. It
  * gives what tests.ts said, with `problem` when the dispatcher couldn't say or
- * the read failed. The Tests section reads it, the Work block while that is on, and
+ * the read failed. The Tests section reads it, and
  * in hive-v3 the tile Test runs.
  */
 export async function readTests() {
@@ -253,10 +252,15 @@ function tag(areas = [], shard = "") {
   return names.length > TAG_MOST ? `${names.slice(0, TAG_MOST - 1)}…` : names;
 }
 
-/** A shape for each state, so that it can be told without its colour. The Work sidebar's cell and the Machines and Rented tabs draw it too. */
+/** A shape for each state, so that it can be told without its colour. The Machines and Rented tabs draw it too. */
 export function light(t, { state }) {
-  if (state === "unreachable") return div().flex_none().size(8).mx(-1).child(paint(DIAMOND, t.ansi1));
+  if (state === "unreachable") return div().flex_none().size(8).mx(-1).child(diamond(t));
   return state === "busy" ? div().flex_none().size(6).bg(t.accent) : div().flex_none().size(6).border_1().border_color(t.dim);
+}
+
+/** The red diamond of a light that is unknown or out of reach, as big as what it is in. The bar's Watch light draws it too. */
+export function diamond(t) {
+  return paint(DIAMOND, t.ansi1);
 }
 
 /** How far a run is, as a bar, striped while no one knows how many tests there are. The tile Test runs draws it too. */
