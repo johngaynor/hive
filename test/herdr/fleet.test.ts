@@ -149,26 +149,28 @@ for (const [what, machine, word, lines, back = null] of PICKED) {
   });
 }
 
+/** A machine whose short name is another one, since its readings go by its full name. */
+const MINI = "you@john-mini";
 /** Each row is the machine that is picked, what was read of it, and what the head of the pane says is high, with its level. */
 const HIGH: [what: string, machine: ReturnType<typeof row>, read: ReturnType<typeof reading> | null, high: [text: string, level: string][]][] = [
-  ["with both at 74%", busy("mini"), reading(74, 74), []],
-  ["with the CPU at 75%", busy("mini"), reading(75, 74), [["CPU high", "warning"]]],
-  ["with the CPU at 90%", busy("mini"), reading(90, 74), [["CPU high", "critical"]]],
-  ["with the memory at 75%", busy("mini"), reading(74, 75), [["memory high", "warning"]]],
-  ["with the memory at 90%", busy("mini"), reading(74, 90), [["memory high", "critical"]]],
-  ["with both high", busy("mini"), reading(95, 83), [["CPU high", "critical"], ["memory high", "warning"]]],
-  ["with no reading", busy("mini"), null, []],
-  ["that is lost since it was read", lost("mini"), reading(95, 95), []],
+  ["with both at 74%", busy(MINI), reading(74, 74), []],
+  ["with the CPU at 75%", busy(MINI), reading(75, 74), [["CPU high", "warning"]]],
+  ["with the CPU at 90%", busy(MINI), reading(90, 74), [["CPU high", "critical"]]],
+  ["with the memory at 75%", busy(MINI), reading(74, 75), [["memory high", "warning"]]],
+  ["with the memory at 90%", busy(MINI), reading(74, 90), [["memory high", "critical"]]],
+  ["with both high", busy(MINI), reading(95, 83), [["CPU high", "critical"], ["memory high", "warning"]]],
+  ["with no reading", busy(MINI), null, []],
+  ["that is lost since it was read", lost(MINI), reading(95, 95), []],
   ["that is this Mac", MAC, reading(75, 74), [["CPU high", "warning"]]],
 ];
 for (const [what, machine, read, high] of HIGH) {
   test(`picked in Fleet, a machine ${what} has ${high.map(([text, level]) => `${text}, ${level},`).join(" and ") || "nothing high"} in its head, the figures of its row, and its own bars`, () => {
     const isMac = machine === MAC;
     const other = reading(1, 2);
-    const readings = isMac ? { here: read, others: { mini: other } } : { here: other, others: { mini: read } };
+    const readings = isMac ? { here: read, others: { [MINI]: other } } : { here: other, others: { [MINI]: read } };
     const [its, theirs] = [[{ time: NOW, cpu: 50, memory: 60 }], [{ time: NOW, cpu: 1, memory: 2 }]];
-    const rows = isMac ? [MAC, busy("mini")] : [MAC, machine];
-    const picked = pickedOf(rows, machine.name, null, NOW, readings, isMac ? { here: its, others: { mini: theirs } } : { here: theirs, others: { mini: its } })!;
+    const rows = isMac ? [MAC, busy(MINI)] : [MAC, machine];
+    const picked = pickedOf(rows, machine.name, null, NOW, readings, isMac ? { here: its, others: { [MINI]: theirs } } : { here: theirs, others: { [MINI]: its } })!;
     assert.deepEqual(picked.high.map(({ text, level }) => [text, level]), high);
     const inList = fleetOf(rows, null, NOW, "all", readings).sections[0]!.rows.find(({ full }) => full === machine.name)!;
     assert.deepEqual([picked.cpu, picked.memory], [inList.cpu, inList.memory]);
@@ -180,7 +182,7 @@ for (const [what, machine, read, high] of HIGH) {
 const BARS: [what: string, readings: [ago: number, cpu: number][], bars: [place: number, cpu: number][]][] = [
   ["with no readings", [], []],
   ["with some readings in 2 minutes, their mean", [[90_000, 10], [60_000, 20], [5000, 60]], [[14, 30]]],
-  ["whose mean isn't whole, that rounded", [[10_000, 74], [5000, 75], [0, 75]], [[14, 75]]],
+  ["with means of 74.33 and 74.67, those rounded down and up", [[130_000, 74], [125_000, 74], [121_000, 75], [10_000, 74], [5000, 75], [0, 75]], [[13, 74], [14, 75]]],
   ["with a gap, an empty place", [[7 * MINUTE, 40], [MINUTE, 50]], [[11, 40], [14, 50]]],
   ["with readings at the edges of 2 minutes, each in its own", [[2 * MINUTE, 30], [2 * MINUTE - 1, 50], [0, 70]], [[13, 30], [14, 60]]],
   ["with readings from 30 minutes ago and before, none for those", [[45 * MINUTE, 80], [30 * MINUTE, 90], [30 * MINUTE - 1, 20]], [[0, 20]]],

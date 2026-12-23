@@ -643,9 +643,10 @@ async function picking(t: TestContext, machines: object[]) {
     list: () => words(it.draw().ids.get("fleet-picked-runs")),
   };
 }
-test("the pane of the Fleet tile has a cell each for the picked machine's CPU and memory, with the figure now, in the colour of its row, over 15 places for the last 30 minutes, says in its head what is high, and is drawn again as a bar moves on", async (t) => {
-  const it = await picking(t, [row("cells-1", "idle")]);
-  const read = (reading: object | null) => end("macs.ts", ends([{ name: "cells-1", reading }]));
+test("the pane of the Fleet tile has a cell each for the picked machine's CPU and memory, with the figure now, in the colour of its row, also for one that is off, over 15 places for the last 30 minutes, says in its head what is high, and is drawn again as a bar moves on", async (t) => {
+  // Its readings go by its full name, and the pane says the short one.
+  const it = await picking(t, [row("you@cells-1", "idle"), row("cells-2", "off")]);
+  const read = (its: object | null) => end("macs.ts", ends([{ name: "you@cells-1", reading: its }, { name: "cells-2", reading: reading(12, 80) }]));
   /** The time in seconds after the start. */
   const at = (seconds: number) => t.mock.timers.setTime(NOW + seconds * 1000);
   it.click(1);
@@ -694,6 +695,11 @@ test("the pane of the Fleet tile has a cell each for the picked machine's CPU an
   it.round();
   await read(reading(50, 60));
   assert.deepEqual([pane().cells.map((cell: string[]) => cell[1]), pane().bars.map((bars) => bars.at(-1))], [["50%:muted", "60%:muted"], [[14, "50%", "foreground", 1], [14, "60%", "foreground", 1]]]);
+
+  it.click(2);
+  const off = pane();
+  assert.deepEqual([off.head, off.cells.map((cell: string[]) => cell[1])], [["cells-2:dim", "Off:dim", "memory high:blocked"], ["12%:dim", "80%:blocked"]], "one that is off is greyed below a limit");
+  assert.deepEqual(["cpu", "memory"].flatMap((key) => words(it.draw().ids.get(`fleet-yours-2-${key}`))), ["12%:dim", "80%:blocked"], "as in its row");
 });
 
 const CARD = { id: "LAB-7", title: "Cache the order list" };
