@@ -8,8 +8,8 @@
 import { plain } from "../../../src/plain.ts";
 import { LEVELS, MAX_NEEDS_A_TIME, isLevel, setLevel } from "../../../src/runner/level.ts";
 
-/** The times that the Autoscaler tile has to choose from. */
-const TIMES = ["30m", "1h", "2h", "4h"];
+/** The times that a level can be set for here: 10m, for which a click in the Scaler column sets max, and those that the Autoscaler tile has to choose from. */
+const TIMES = ["10m", "30m","1h", "2h", "4h"];
 
 const [level, time, ...rest] = process.argv.slice(2);
 try {
