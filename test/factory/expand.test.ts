@@ -221,7 +221,7 @@ const INSIDE_ROUTINE: [what: string, worker: string, keys: string, start: string
     "other",
     "",
     "[{ stage: read, when: Always., x-lable: Bug }]",
-    "factory.yaml look start: its edge to read has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads no key of its own",
+    "factory.yaml look start: its edge to read has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads only x-label",
   ],
 ];
 for (const [what, worker, keys, start, ...problems] of INSIDE_ROUTINE) {
@@ -282,7 +282,7 @@ const LET_THROUGH: [what: string, records: string, change: (factory: string) => 
   ["has secrets in workerDefaults", "5", harnessEnd('model: "" }\n  secrets: [NPM_TOKEN]'), "factory.yaml workerDefaults: it has secrets, which hive can't give an agent yet"],
   ["has an x- key at its top that hive doesn't know", "12", withKeys("x-other: 1"), "factory.yaml: it has x-other, which hive doesn't know. At the top, hive reads only x-pulls and x-uses, and only in a routine"],
   ["has x-may in workerDefaults", "14",harnessEnd('model: "" }\n  x-may: read'), "factory.yaml workerDefaults: it has x-may, which does nothing there. hive reads it only on a step, and not in a routine"],
-  ["names a router as the model in workerDefaults", "15", harnessEnd("model: router:base/cheap }"), "factory.yaml workerDefaults: its model is a router, which hive can't read yet"],
+  ["names a router as the model in workerDefaults", "16", harnessEnd("model: router:base/cheap }"), "factory.yaml workerDefaults: its model is a router, which hive can't read yet"],
 ];
 
 for (const [what, records, change, problem] of LET_THROUGH) {
