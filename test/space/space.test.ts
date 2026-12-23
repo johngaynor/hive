@@ -796,9 +796,13 @@ for (const [what, file, link, repos, says, starts] of WRONG_BY_REPO) {
   });
 }
 
-/** Each row is what the hive.yaml of the space acme says, the repo that its own factory small is for, what else is done to its repos/ given the main folder of web, what hive factories says of the space's factory and those of its repos, which links it says small isn't for, and, when small is for none of the repos that go by `factory`, how it says that no card starts and the repos that it gives the reasons for. The space has the repos api and web, which are acme/api and acme/web on GitHub. */
-const NOT_FOR: [what: string, file: string, isFor: string, make: (t: TestContext, repos: string, web: string) => void, uses: string, notFor: string[], none?: [starts: string, repos: string[]]][] = [
-  ["its factory is for one of its two repos", "factory: small\n", "api", () => {}, "  Uses the space acme's factory small\n", ["web"]],
+/** Has git fail in `checkout` when its arguments have `args` among them. */
+function gitFails(t: TestContext, checkout: string, args: string): void {
+  commands(t, { git: `case "$(pwd -P) $*" in "${checkout} "*"${args}"*) echo 'fatal: It is broken.' >&2; exit 128 ;; esac\nPATH="${process.env.PATH}" exec git "$@"` });
+}
+
+/** Each row is what the hive.yaml of the space acme says, the repo that its own factory small is for, what else is done to its repos/ given the main folders of web and api, which may give back what the reason then calls web in place of acme/web, what hive factories says of the space's factory and those of its repos, which links it says small isn't for, and, when the space has a problem, how it says that no card starts, and the repos that it gives the reasons for or, as text, how the problem goes on after the space's folder. The space has the repos api and web, which are acme/api and acme/web on GitHub. */
+const NOT_FOR: [what: string, file: string, isFor: string, make: (t: TestContext, repos: string, web: string, api: string) => string | void, uses: string, notFor: string[], none?: [starts: string, repos: string[] | string]][] = [
   ["the factory of one repo is for the other", "factory: default\nrepo-factories: { web: space:small }\n", "api", () => {}, "  Uses hive's factory default\n  Its repo web uses the space acme's factory small\n", ["web"]],
   ["its factory is for neither repo", "factory: small\n", "app", () => {}, "  Uses the space acme's factory small\n", [], ["No card of it starts:", ["api", "web"]]],
   ["its factory isn't for its repos, and one has a good one", "factory: small\nrepo-factories: { web: docs }\n", "app", () => {}, "  Uses the space acme's factory small\n  Its repo web uses hive's factory docs\n", [], ["No card of its other repos starts:", ["api"]]],
@@ -816,13 +820,51 @@ const NOT_FOR: [what: string, file: string, isFor: string, make: (t: TestContext
   ],
   ["the repo that its factory isn't for has a good one by its second link", "factory: small\nrepo-factories: { zz: docs }\n", "api", (_, repos, web) => symlinkSync(web, path.join(repos, "zz")), "  Uses the space acme's factory small\n  Its repo zz uses hive's factory docs\n", []],
   ["its factory isn't for a repo that is linked twice", "factory: small\n", "api", (_, repos, web) => symlinkSync(web, path.join(repos, "zz")), "  Uses the space acme's factory small\n", ["web", "zz"]],
+  ["its factory is for neither repo, and one is linked twice", "factory: small\n", "app", (_, repos, web) => symlinkSync(web, path.join(repos, "zz")), "  Uses the space acme's factory small\n", [], ["No card of it starts:", ["api", "web"]]],
   [
-    "the remotes of a repo can't be read",
+    "the repo that its factory isn't for has no remote on GitHub",
     "factory: small\n",
     "api",
-    (t, _, web) => commands(t, { git: `if [ "$(pwd -P)" = "${web}" ]; then case "$*" in *"remote --verbose"*) echo 'fatal: no remotes' >&2; exit 128;; esac; fi\nPATH="${process.env.PATH}" exec git "$@"` }),
+    (_, _repos, web) => {
+      git(web, "remote", "remove", "upstream");
+      return `the repo in ${web}, which has no remote on GitHub`;
+    },
     "  Uses the space acme's factory small\n",
+    ["web"],
+  ],
+  [
+    "its factory is one that nobody has, and that of one repo is for the other",
+    "factory: nosuch\nrepo-factories: { web: space:small }\n",
+    "api",
+    () => {},
+    "  Its repo web uses the space acme's factory small\n",
+    ["web"],
+    ["No card of it starts:", "/hive.yaml names the factory nosuch, which neither the space nor hive has."],
+  ],
+  ["the remotes of the repo that its factory isn't for can't be read", "factory: small\n", "api", (t, _, web) => gitFails(t, web, "remote --verbose"), "  Uses the space acme's factory small\n", []],
+  // The repo that its factory is for can't be told in these, so hive doesn't say that it is for none.
+  ["the remotes of the repo that its factory is for can't be read", "factory: small\n", "api", (t, _repos, _web, api) => gitFails(t, api, "remote --verbose"), "  Uses the space acme's factory small\n", ["web"]],
+  ["git can't list the worktrees of the repo that its factory is for", "factory: small\n", "api", (t, _repos, _web, api) => gitFails(t, api, "worktree list"), "  Uses the space acme's factory small\n", ["web"]],
+  ["git can't open the repo that its factory is for", "factory: small\n", "api", (_t, _repos, _web, api) => rmSync(path.join(api, ".git/HEAD")), "  Uses the space acme's factory small\n", ["web"]],
+  [
+    "the link to the repo that its factory is for leads nowhere",
+    "factory: small\n",
+    "api",
+    (_, repos, _web, api) => {
+      rmSync(path.join(repos, "api"));
+      symlinkSync(path.join(api, "gone"), path.join(repos, "api"));
+    },
+    "  Uses the space acme's factory small\n",
+    ["web"],
+  ],
+  [
+    "its factory is for neither repo, and git can't open one that has a factory of its own",
+    "factory: small\nrepo-factories: { web: docs }\n",
+    "app",
+    (t, _, web) => gitFails(t, web, "rev-parse --show-toplevel"),
+    "  Uses the space acme's factory small\n  No card of its repo web starts:\n    hive can't open this repo: fatal: It is broken.\n",
     [],
+    ["No card of it starts:", ["api"]],
   ],
   [
     "its factory is for some repo, and its repos/ can't be read",
@@ -845,21 +887,22 @@ for (const [what, file, isFor, make, uses, notFor, none] of NOT_FOR) {
     for (const [repo, checkout] of [["api", api], ["web", web]] as const) git(checkout, "remote", "add", "upstream", `https://github.com/acme/${repo}.git`);
     const small = path.join(space, "factories/small");
     swap(small, "factory.yaml", "repositories: []", `repositories: [{ owner: acme, name: ${isFor} }]`);
-    make(t, repos, web);
-    const why = (repo: string) => `${small} is for acme/${isFor}, not for acme/${repo}`;
-    const reasons = notFor.map((name) => ({ name, why: why("web") })); // Each of those links leads to web.
-    const problem = none?.[1].map(why).join("\n");
+    const called = make(t, repos, web, api) ?? "acme/web";
+    const why = (repo: string) => `${small} is for acme/${isFor}, not for ${repo}`;
+    const reasons = notFor.map((name) => ({ name, why: why(called) })); // Each of those links leads to web.
 
     const json = listed(t, "--json");
     assert.equal(json.status, 0, json.stderr);
     const [acme] = JSON.parse(json.stdout).spaces;
     assert.deepEqual(acme.notFor, reasons.length === 0 ? undefined : reasons);
-    assert.equal(acme.problem, problem);
+    const { problem } = acme;
+    if (typeof none?.[1] === "string") assert.ok(problem.startsWith(`${space}${none[1]}`), problem);
+    else assert.equal(problem, none?.[1].map((repo) => why(`acme/${repo}`)).join("\n"));
 
     const text = listed(t);
     assert.equal(text.status, 0, text.stderr);
     const lines = reasons.map(({ name, why }) => `  No card of its repo ${name} starts:\n${below(why)}\n`).join("");
-    const start = `acme, in ${space}\n${uses}${lines}  Has no CLAUDE.md\n${none === undefined ? "" : `  ${none[0]}\n${below(problem!)}\n`}  Its own factories:\n`;
+    const start = `acme, in ${space}\n${uses}${lines}  Has no CLAUDE.md\n${none === undefined ? "" : `  ${none[0]}\n${below(problem)}\n`}  Its own factories:\n`;
     assert.equal(text.stdout.slice(0, start.length), start);
   });
 }

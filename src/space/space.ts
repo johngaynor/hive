@@ -691,7 +691,7 @@ export function whoseFactory(folder: string): string {
 interface NamedFactory {
   /** The factory, when what is named resolves to one that the space or hive has. */
   uses?: { written: string; name: string; whose: "space" | "hive"; folder: string; called: string };
-  /** What is wrong with what is named, so that no card goes through it. When that is the factory, it is what factoryOf says. That the factory isn't for a repo is in `notFor` of the SpaceListing instead, but for a space's `factory` that is for none of the repos that go by it. */
+  /** What is wrong with what is named, so that no card goes through it. When that is the factory, it is what factoryOf says. That the factory isn't for a repo is in `notFor` of the SpaceListing instead, but for a space's `factory` that is for none of the repos that go by it, when each of those can be read. */
   problem?: string;
   /** Only with a problem that keeps hive from telling whether a factory is named, and which: the hive.yaml can't be read or used, or the repo can't be opened. With any other problem and no `uses`, there is surely none that cards go through. */
   unsure?: true;
@@ -716,7 +716,7 @@ export interface SpaceListing extends NamedFactory {
   claudeMd: boolean;
   /** Each name under `repo-factories` of its hive.yaml, when there is any and the file can be read. */
   repos?: RepoListing[];
-  /** Each repo, by its link in the space's repos/, that the factory its cards go by isn't for, whether `factory` or `repo-factories` names that, with why, as whyNotFor gives it. A repo with two links is in it by each. When `factory` is for none of the repos that go by it, those are left out, and the reasons are the space's `problem`. */
+  /** Each repo, by its link in the space's repos/, that the factory its cards go by isn't for, whether `factory` or `repo-factories` names that, with why, as whyNotFor gives it. A repo with two links is in it by each. One that can't be read is left out. When `factory` is for none of the repos that go by it, and each of them can be read, those are left out, and the reasons are the space's `problem`. */
   notFor?: { name: string; why: string }[];
   /** The space's own factories, then hive's. */
   factories: FactoryListing[];
@@ -795,33 +795,38 @@ function namedFactory(find: () => ResolvedFactory): FoundFactory {
  * The `notFor` of the SpaceListing of the space in `space`, and its `problem` when
  * its factory `own` is for none of the repos that go by it. `byRepo` is what
  * repoFactories gives. A repo whose factory can't be used has that as its problem
- * already. One that can't be opened or whose remotes can't be read is left out, and
- * none is told when the space's links can't be read, so that nothing here keeps
- * the spaces from being listed. The links are followed only when a factory is for
- * some repos alone.
+ * already. One that can't be read is left out, but `own` may be for it, so there is
+ * then no such `problem`. None is told when the space's links can't be read. So
+ * nothing here keeps the spaces from being listed. The links are followed only
+ * when a factory is for some repos alone.
  */
 function whichNotFor(space: string, own: FoundFactory, byRepo: (FoundFactory & { name: string })[]): { notFor: { name: string; why: string }[]; problem?: string } {
   if (![own, ...byRepo].some(({ found }) => found !== undefined && found.repos.length > 0)) return { notFor: [] };
   const mains = mainsOf(space);
-  const told = mains.flatMap(({ name, main }) => {
+  /** Each link whose repo goes by a factory that can be used, with why that isn't for the repo, or null when it is, or undefined when that can't be read. */
+  const told = mains.flatMap(({ name, main, opens }): { name: string; by: FoundFactory; why?: string | null }[] => {
     // As namedLink has it: the first link to the repo that `repo-factories` names, whichever link this is.
-    const link = mains.find((one) => one.main === main && byRepo.some((repo) => repo.name === one.name))?.name;
+    const link = mains.find((one) => (one.name === name || (main !== null && one.main === main)) && byRepo.some((repo) => repo.name === one.name))?.name;
     const by = byRepo.find((repo) => repo.name === link) ?? own;
     if (by.found === undefined) return [];
+    if (!opens) return [{ name, by }];
     try {
       return [{ name, by, why: whyNotFor(by.found.folder, by.found.repos, main) }];
     } catch {
-      return []; // git can't read its remotes.
+      return [{ name, by }]; // git can't read its remotes.
     }
   });
   const byOwn = told.filter(({ by }) => by === own);
-  const forNone = byOwn.length > 0 && byOwn.every(({ why }) => why !== null);
-  const notFor = told.flatMap(({ name, by, why }) => (why === null || (forNone && by === own) ? [] : [{ name, why }]));
+  const forNone = byOwn.length > 0 && byOwn.every(({ why }) => typeof why === "string");
+  const notFor = told.flatMap(({ name, by, why }) => (typeof why !== "string" || (forNone && by === own) ? [] : [{ name, why }]));
   return forNone ? { notFor, problem: [...new Set(byOwn.map(({ why }) => why))].join("\n") } : { notFor };
 }
 
-/** Each link in the repos/ of the space in `space` that leads to a repo's main folder, by which alone cards go, in order, with that folder. None when repos/ can't be read. */
-function mainsOf(space: string): { name: string; main: string }[] {
+/** A link in a space's repos/, by name, with the main folder of its repo. `opens` is false when hive can't read a repo there, with the folder that the link leads to, or null when it can't be followed. */
+type MainLink = { name: string; main: string; opens: true } | { name: string; main: string | null; opens: false };
+
+/** Each link in the repos/ of the space in `space`, in order. One to another folder of a repo is left out, since no card goes by it. None when repos/ can't be read. */
+function mainsOf(space: string): MainLink[] {
   let links: LinkOrWhy[];
   try {
     links = eachLink(space);
@@ -829,12 +834,12 @@ function mainsOf(space: string): { name: string; main: string }[] {
     if (error instanceof SpacesUnread) return [];
     throw error;
   }
-  return links.flatMap(({ name, main, why }) => {
-    if (why !== null) return [];
+  return links.flatMap(({ name, main, why }): MainLink[] => {
+    if (why !== null) return [{ name, main, opens: false }];
     try {
-      return realpathSync.native(worktreesOf(main).repo) === main ? [{ name, main }] : [];
+      return realpathSync.native(worktreesOf(main).repo) === main ? [{ name, main, opens: true }] : [];
     } catch {
-      return []; // git can't list its worktrees.
+      return [{ name, main, opens: false }]; // git can't list its worktrees.
     }
   });
 }

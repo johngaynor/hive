@@ -115,9 +115,10 @@ const API = {
   designs: [{ kind: "system", link: `${LINK}?with=${"a-long-end-".repeat(8)}`, saved: "2026-12-19 16:46 UTC" }, { kind: "prototypes", link: LINK }],
 };
 const UNNAMED = { ...API, designs: [{ kind: "system" }, { kind: "prototypes" }] };
-const UNREADABLE = { ...API, designs: [{ kind: "system", link: LINK, problem: "EACCES: permission denied, scandir '/Users/you/.hive/spaces/api/design/system'" }, { kind: "prototypes", link: LINK }] };
+const NOT_FOR = [{ name: "docs", why: "/Users/you/.hive/spaces/api/factories/small is for acme/api, not for acme/docs" }, { name: "web", why: "/Users/you/.hive/spaces/api/factories/small is for acme/api, not for the repo in /Users/you/code/web, which has no remote on GitHub" }];
+const UNREADABLE = { ...API, notFor: NOT_FOR, designs: [{ kind: "system", link: LINK, problem: "EACCES: permission denied, scandir '/Users/you/.hive/spaces/api/design/system'" }, { kind: "prototypes", link: LINK }] };
 const BROKEN = {
-  repos: BROKEN_LINKS,
+  repos: BROKEN_LINKS, notFor: NOT_FOR.slice(0, 1),
   name: "web", folder: "/Users/you/.hive/spaces/web", label: "Space/web", claudeMd: false,
   problem: "/Users/you/.hive/spaces/web/hive.yaml names the factory nosuch, which neither the space nor hive has",
   factories: [{ name: "small", whose: "space", used: false, problems: ["factory.yaml: name: isn't a string", "steps.build: names the agent nosuch, which isn't there"] }, ...HIVES.map((each) => ({ ...each, used: false }))],
