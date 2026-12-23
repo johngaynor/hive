@@ -2294,7 +2294,7 @@ function couldSteer(text: string): boolean {
 }
 
 /** Whether a command could set such a variable at all. One without any of the names in it, whatever quotes cut them up, and without an escape for a character, sets none, so that nothing more is read for it. */
-const mentionsSteering = (command: string) => /HOME|GIT_/.test(command.replace(/['"\\\n]/g, "")) || (command.includes("$") && /'[\s\S]*\\[xuU0-7]/.test(command));
+const mentionsSteering = (command: string) => /HOME|GIT_/.test(command.replace(/['"\\\n]/g, "")) || (/\$[\\'"]*'/.test(command) && /\\[xuU0-7]/.test(command));
 
 /** What comes before the command of a part: where the command starts, where the variables before it are that steer git, and whether the part starts a function by `function`. */
 interface Lead {
@@ -2438,6 +2438,8 @@ function steeringOf(read: Token[], steered: boolean, given: string[]): Steering 
   let start = steered; // Whether one is set before the part, or before the whole one that it is the end of, as commandsIn gives both.
   let last: Token | undefined;
   for (const part of parts) {
+    budget -= texts.length; // Each part could read them all.
+    if (budget < 0) break; // judge() refuses the command then.
     if (part.at(-1) !== last) start = steered || said.later;
     last = part.at(-1);
     const words = wordsOf(part);
@@ -2690,9 +2692,10 @@ function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
  * or anywhere at all in one that defines a function, as `steeringOf` finds it. It
  * misses one that is set but by an assignment or `export`, as by `read` or
  * `declare`, one that a script sets, and one that a loop sets after the git in
- * its body. It also
- * refuses a `git log`, `git show` or `git diff` that writes what it prints to a
- * file, by `--output` in any spelling, with `-` too, or by an option whose name
+ * its body.
+ *
+ * It also refuses a `git log`, `git show` or `git diff` that writes what it
+ * prints to a file, by `--output` in any spelling, with `-` too, or by an option whose name
  * the shell makes up, and a `git commit` that skips the repo's commit hooks, by
  * `--no-verify` or `-n` in any spelling. It doesn't see all that: not an option
  * that a variable, a substitution or an odd form of the shell hides, nor a git
