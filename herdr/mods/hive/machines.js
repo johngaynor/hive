@@ -76,8 +76,8 @@ async function turn(name, off) {
   }
 }
 
-/** What machine.ts says of the machine of this name, or of this Mac when it has none, or `{ problem }` when it couldn't run. An old figure would pass for the one now. */
-async function take(...name) {
+/** What machine.ts says of the machine of this name, or of this Mac when it has none, or `{ problem }` when it couldn't run. An old figure would pass for the one now. The tile This Mac of hive-v3 reads with it too. */
+export async function take(...name) {
   try {
     const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/machine.ts`, ...name]);
     if (code !== 0) throw new Error(stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`);
