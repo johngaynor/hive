@@ -426,20 +426,23 @@ export async function rentMachines(count: string, says: (line: string) => void, 
  * Rents for the dispatcher, as rentMachines does: as many machines as `count`
  * says for those that are rented by then. While another hive rents, it rents
  * none. `onLaunch` is told of each machine that is or may be launched, and `stop`
- * ends it with those that were launched by then. It throws as rentMachines does.
+ * ends it with those that were launched by then. It throws as rentMachines does,
+ * but when there would be more than MOST machines, it rents only up to that.
  * With `holds`, it launches on spot only, some at the same time, and one that
  * can't be launched keeps no other from being: `holds` is told of it, and it
  * isn't thrown.
  */
 export async function rentUpTo(count: (rented: Instance[]) => number, how: Pick<Renting, "says" | "onLaunch" | "stop" | "holds">): Promise<void> {
   const free = takeRenting();
-  if (free !== null) await rentLocked(free, count, { ...how, waits: WAITS });
+  if (free !== null) await rentLocked(free, count, { ...how, waits: WAITS, mayRentFewer: true });
 }
 
 /** How rentLocked rents. */
 interface Renting {
   says: (line: string) => void;
   waits: typeof WAITS;
+  /** Whether it rents up to MOST machines when it is to rent more than that leaves. Otherwise it rents none then, and throws. */
+  mayRentFewer?: boolean;
   /** Told of each machine that is launched, or for false may be. */
   onLaunch: (name: string, isSure: boolean) => void;
   stop?: AbortSignal;
@@ -522,15 +525,15 @@ export function mayBeRented(): string[] | null {
 /** Whether a rented machine may be there, by mayBeRented. One may when the prices can't be read. */
 export const mayHaveRented = () => mayBeRented()?.length !== 0;
 
-/** Names for new machines, drawn at random, as many as `counted` says for the machines that are rented now. None is that of a rented machine, of a worker that the dispatcher lists, also of one that has gone, or of a machine with a price, which one has that was launched and that AWS doesn't list yet. It throws a HiveError when there would be more than MOST machines, but with `holds` it gives only as many names as are left up to that. */
-async function freeNames(counted: (rented: Instance[]) => number, { stop, holds }: Renting): Promise<string[]> {
+/** Names for new machines, drawn at random, as many as `counted` says for the machines that are rented now. None is that of a rented machine, of a worker that the dispatcher lists, also of one that has gone, or of a machine with a price, which one has that was launched and that AWS doesn't list yet. It throws a HiveError when there would be more than MOST machines, but with `mayRentFewer` it gives only as many names as are left up to that. */
+async function freeNames(counted: (rented: Instance[]) => number, { stop, mayRentFewer = false }: Renting): Promise<string[]> {
   const instances = await rentedInstances(LIMIT, stop);
   const count = counted(instances);
   if (count === 0) return [];
   const known = connectedFirst(othersIn(await standsHere()));
   for (const { name } of known) if (rentedNameOf(name) !== null) isThere(known, name); // It throws for a dispatcher of an older hive, before anything is set.
   const priced = pricedNames(pricesText());
-  if (holds === undefined && instances.length + count > MOST) throw new HiveError(`hive rents ${MOST} machines at most, and ${instances.length} are rented now.`);
+  if (!mayRentFewer && instances.length + count > MOST) throw new HiveError(`hive rents ${MOST} machines at most, and ${instances.length} are rented now.`);
   const names = new Set<string>();
   while (names.size < Math.min(count, MOST - instances.length)) {
     const name = `rent-${randomInt(10_000, 100_000)}`;

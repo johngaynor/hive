@@ -26,11 +26,11 @@ export function fetchImports(folder: string): void {
   else say(lines.length === 0 ? `${folder} imports nothing.` : lines.join("\n"));
 }
 
-/** What hive expand says of the factory in `folder`: where it is expanded to, with which files, and its factory.yaml there, or that it extends nothing. It throws a FactoryError when a card couldn't go through it. */
+/** What hive expand says of the factory in `folder`: where it is expanded to, with which files, and its factory.yaml there, or that it extends nothing. It throws a FactoryError when `expanded` or readFactory does, and so not for a key that only a routine has, though no card goes through a factory with one. */
 export function expandedText(folder: string): string {
   const plain = expanded(folder);
   readFactory(plain); // One that extends nothing may be broken too, or not be there.
-  if (plain === folder) return `${folder} extends nothing, so a card goes through it as it is.`;
+  if (plain === folder) return `${folder} extends nothing, so hive reads it as it is.`;
   const files = filesIn(plain).map((file) => `  ${file}`);
   return [`${folder} expands to ${plain}, with these files:`, ...files, "", readFileSync(path.join(plain, SPEC), "utf8").trimEnd()].join("\n");
 }
