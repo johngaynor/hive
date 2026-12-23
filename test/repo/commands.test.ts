@@ -11,7 +11,7 @@ import { TAMPERED, clonedRepo, cutOffGit, tamperedRepo } from "../fake-claude.ts
 
 test("a repo's commands are those on origin's default branch, whatever the checkout's own file says", (t) => {
   const { checkout, commitToOrigin } = clonedRepo(t);
-  assert.deepEqual(readRepo(checkout), { commands: [], settings: {}, issues: null, design: {}, services: {}, shards: null }, "a repo with no files names none");
+  assert.deepEqual(readRepo(checkout), { commands: [], settings: {}, issues: null, design: {}, services: {}, shards: null, testOn: {} }, "a repo with no files names none");
   commitToOrigin("hive.yaml", "commands:\n  - just lint\n  - npm run check -- --all\n");
   writeFileSync(path.join(checkout, "hive.yaml"), "commands:\n  - just deploy\n");
   assert.deepEqual(readRepo(checkout).commands, ["just lint", "npm run check -- --all"], "with no git fetch");
@@ -27,8 +27,8 @@ const ALL_SERVICES = [
   "  web: {recipe: command, command: npm run dev, port: 3000, health: /health, env: {DEBUG: true}, setup: npm ci, depends_on: [db, cache]}",
 ].join("\n");
 
-/** Each row is a hive.yaml on origin's default branch, whether the repo's cards merge by themselves then, the paths that keep one from it, its commands, where it has issues made, if anywhere, the designs that it names, its services, and into how many shards a run of all its tests is split, if any. */
-const AUTOMERGE: [what: string, text: string | null, automerge: boolean, except: string[], commands: string[], issues?: string | null, design?: Record<string, string>, services?: Services, shards?: number | null][] = [
+/** Each row is a hive.yaml on origin's default branch, whether the repo's cards merge by themselves then, the paths that keep one from it, its commands, where it has issues made, if anywhere, the designs that it names, its services, into how many shards a run of all its tests is split, if any, and the machine of each test area that it pins to one. */
+const AUTOMERGE: [what: string, text: string | null, automerge: boolean, except: string[], commands: string[], issues?: string | null, design?: Record<string, string>, services?: Services, shards?: number | null, testOn?: Record<string, string>][] = [
   ["no hive.yaml", null, false, [], []],
   ["no automerge", "commands: [just lint]", false, [], ["just lint"]],
   ["automerge: false", "commands: [just lint]\nautomerge: false", false, [], ["just lint"]],
@@ -58,15 +58,17 @@ const AUTOMERGE: [what: string, text: string | null, automerge: boolean, except:
   ],
   ["only test-shards", "test-shards: 4", false, [], [], null, {}, {}, 4],
   ["test-shards beside commands", "commands: [just lint]\ntest-shards: 2", false, [], ["just lint"], null, {}, {}, 2],
+  ["only test-on", "test-on: {herdr/mod-check: this Mac}", false, [], [], null, {}, {}, null, { "herdr/mod-check": "this Mac" }],
+  ["test-on beside commands", "commands: [just lint]\ntest-on:\n  tests: you@mini-1\n  herdr: mini-2.local", false, [], ["just lint"], null, {}, {}, null, { tests: "you@mini-1", herdr: "mini-2.local" }],
 ];
 
-for (const [what, text, automerge, except, commands, issues = null, design = {}, services = {}, shards = null] of AUTOMERGE) {
-  test(`with ${what} on origin's default branch, automerge is ${automerge}, issues are made in ${issues ?? "no place"}, and ${Object.keys(design).join(" and ") || "no design"} is named, with ${Object.keys(services).join(" and ") || "no service"}, and the tests run in ${shards ?? "no"} shards, whatever the checkout's own file says`, (t) => {
+for (const [what, text, automerge, except, commands, issues = null, design = {}, services = {}, shards = null, testOn = {}] of AUTOMERGE) {
+  test(`with ${what} on origin's default branch, automerge is ${automerge}, issues are made in ${issues ?? "no place"}, and ${Object.keys(design).join(" and ") || "no design"} is named, with ${Object.keys(services).join(" and ") || "no service"}, the tests run in ${shards ?? "no"} shards, and ${Object.keys(testOn).join(" and ") || "no test area"} is pinned, whatever the checkout's own file says`, (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     if (text !== null) commitToOrigin("hive.yaml", text);
-    writeFileSync(path.join(checkout, "hive.yaml"), `automerge: ${!automerge}\nautomerge-except: [mine]\nissues: MINE\ndesign:\n  system: https://claude.ai/artifacts/mine\nservices:\n  mine: {recipe: redis}\ntest-shards: 9\n`);
+    writeFileSync(path.join(checkout, "hive.yaml"), `automerge: ${!automerge}\nautomerge-except: [mine]\nissues: MINE\ndesign:\n  system: https://claude.ai/artifacts/mine\nservices:\n  mine: {recipe: redis}\ntest-shards: 9\ntest-on: {mine: mine}\n`);
     assert.deepEqual(readAutomerge(checkout, latestOf(checkout)), { automerge, except });
-    assert.deepEqual(readRepo(checkout), { commands, settings: {}, issues, design, services, shards });
+    assert.deepEqual(readRepo(checkout), { commands, settings: {}, issues, design, services, shards, testOn });
   });
 }
 
@@ -112,8 +114,8 @@ function filesUnder(folder: string): string[] {
 /** Whether hive's own hive.yaml has its automerge-except commented out, as it has for now. Set it to false when the list is back. */
 const LIST_IS_OFF: boolean = true;
 
-test("hive's own repo lets its agents check the Herdr panel, keeps their settings, its workflows and all of its own code for a human to merge, and only those, has a routine's card made an issue of its Linear team, names no design of its own, and runs all its tests in 4 shards", () => {
-  const { commands, except, issues, design, shards } = parseHiveFile(readFileSync(path.join(import.meta.dirname, "../../hive.yaml"), "utf8"));
+test("hive's own repo lets its agents check the Herdr panel, keeps their settings, its workflows and all of its own code for a human to merge, and only those, has a routine's card made an issue of its Linear team, names no design of its own, runs all its tests in 4 shards, and pins the Herdr mod check to the dispatcher's own computer", () => {
+  const { commands, except, issues, design, shards, testOn } = parseHiveFile(readFileSync(path.join(import.meta.dirname, "../../hive.yaml"), "utf8"));
   assert.ok(commands.includes("herdr-app check herdr/mods/hive"));
   const CODE = ["src", "herdr", "schemas", "rent"];
   const KEPT = [".github/workflows", "justfile", "test/run.sh", "test/run.ts", "test/count.ts", "test/shards.ts", "test/report.ts", "test/changed.yaml", "package.json", "package-lock.json", ".npmrc", ".claude", ".mcp.json", "CLAUDE.md", "REVIEW.md", "factories", "routines", "bin"];
@@ -123,6 +125,7 @@ test("hive's own repo lets its agents check the Herdr panel, keeps their setting
     assert.equal(issues, "LAB");
     assert.deepEqual(design, {});
     assert.equal(shards, 4);
+    assert.deepEqual(testOn, { "herdr/mod-check": "this Mac" });
     return;
   }
   for (const entry of [...CODE, ...KEPT]) assert.ok(except.includes(entry), entry);
@@ -135,6 +138,7 @@ test("hive's own repo lets its agents check the Herdr panel, keeps their setting
   assert.equal(issues, "LAB");
   assert.deepEqual(design, {});
   assert.equal(shards, 4);
+  assert.deepEqual(testOn, { "herdr/mod-check": "this Mac" });
 });
 
 const NOT_PLAIN = "has to be one exact command, in plain words with one space between them";
@@ -145,6 +149,7 @@ const HOST_PORT = "sets a port on the host, which a repo never can. Write only t
 /** A command service with all that it needs, but for the closing brace, so that a row can add a key. */
 const WEB = "web: {recipe: command, command: npm start, port: 3000, health: /";
 const NO_SHARDS = "test-shards has to be a whole number of 2 or more, not";
+const NO_MAP = "test-on has to be a map from a test area to a machine's name, such as herdr/mod-check: this Mac, not";
 const NO_PLACE ="issues has to be github, or a team's key, in capitals and digits, such as LAB, not";
 
 /** Each row is a file that hive can't take, and what it says is wrong. */
@@ -219,6 +224,12 @@ const BAD: [what: string, text: string, problem: string][] = [
   ["test shards in quotes", 'test-shards: "4"', `${NO_SHARDS} "4"`],
   ["a part of a test shard", "test-shards: 2.5", `${NO_SHARDS} 2.5`],
   ["fewer than no test shards", "test-shards: -2", `${NO_SHARDS} -2`],
+  ["a test-on that is text", "test-on: this Mac", `${NO_MAP} "this Mac"`],
+  ["a test-on that is a list", "test-on: [herdr/mod-check]", `${NO_MAP} ["herdr/mod-check"]`],
+  ["a test-on with no value", "test-on:", `${NO_MAP} null`],
+  ["a machine that isn't text", "test-on: {tests: this Mac, herdr: 12}", `${NO_MAP} {"tests":"this Mac","herdr":12}`],
+  ["a machine that no worker can have the name of", "test-on: {herdr: that Mac}", `${NO_MAP} {"herdr":"that Mac"}`],
+  ["a test area that no area can have the name of", 'test-on: {"herdr/*": this Mac}', `${NO_MAP} {"herdr/*":"this Mac"}`],
 ];
 
 for (const [what, text, problem] of BAD) {

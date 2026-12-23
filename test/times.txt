@@ -81,6 +81,8 @@
 0.2 test/herdr/routines.test.ts
 0.2 test/herdr/runs-tile.test.ts
 0.2 test/herdr/samples-size.test.ts
+0.3 test/herdr/scaling-chart.test.ts
+0.5 test/herdr/scaling-tile.test.ts
 0.2 test/herdr/services-tile.test.ts
 12.9 test/herdr/settings.test.ts
 2.9 test/herdr/space-set.test.ts
@@ -126,6 +128,7 @@
 25.3 test/runner/dispatcher-bad-line.test.ts
 63.0 test/runner/dispatcher-ends.test.ts
 72.5 test/runner/dispatcher-goes-back.test.ts
+75.6 test/runner/dispatcher-pinned.test.ts
 25.7 test/runner/dispatcher-purge.test.ts
 33.9 test/runner/dispatcher-queues.test.ts
 35.8 test/runner/dispatcher-refuses-partly.test.ts
