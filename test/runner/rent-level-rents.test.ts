@@ -102,7 +102,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
   ],
   ...([["fails there before any test starts", { code: 7 }], ["can't be started there", { unstarted: "just isn't installed" }]] as [string, Line][]).map(([what, how]): (typeof SCENES)[number] => [
     `another machine is rented for a run that ${what}, though the first is free, and gets it`,
-    "moderate", // At low, the first is given back before the run's time is over.
+    "moderate",
     async (scene) => {
       const { cloud, look, works, handsIn } = scene;
       await busyMini(scene);
@@ -112,7 +112,12 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       await until("rent-10001 has the run", () => first.has() !== null);
       first.ends(how);
       await until("rent-10001 is free", async () => first.has() === null && (await isFree("ubuntu@rent-10001")()));
-      for (const ms of [5 * MINUTE, LOOK, LOOK]) await look(ms); // It waits anew from when it went back.
+      await handsIn("b"); // Or rent-10001 would be given back before the time of a is over, which waits anew from when it went back.
+      await until("rent-10001 has the other run", () => first.has() === "/b");
+      assert.deepEqual(await look(5 * MINUTE - LOOK), []);
+      first.ends({ code: 0 });
+      await until("rent-10001 is free again", async () => first.has() === null && (await isFree("ubuntu@rent-10001")()));
+      for (let looks = 0; looks < 3; looks++) assert.deepEqual(await look(), [], "rent-10001 stays");
       assert.deepEqual(cloud.launched(), ["rent-10001", "rent-10002"]);
       const second = await works("ubuntu@rent-10002");
       await until("rent-10002 has the run", () => second.has() === "/a");

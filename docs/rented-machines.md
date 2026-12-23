@@ -325,8 +325,8 @@ The sign-in, or the profile's user, needs these permissions, as a policy. The la
 | Level | A machine is rented for | A run waits before a machine is rented | Most machines | No run before it is given back |
 |---|---|---|---|---|
 | `max` | nothing: all 32 are rented at once | | 32 | never, while the level holds |
-| `aggressive` | each waiting run, plus 1 spare | no time | 32 | 10 minutes |
-| `moderate` | each waiting run | 5 minutes, or none when 5 or more runs wait | 8 | 10 minutes |
+| `aggressive` | each waiting run, plus 1 spare | no time | 32 | 3 minutes |
+| `moderate` | each waiting run | 5 minutes, or none when 5 or more runs wait | 8 | 3 minutes |
 | `low` | each waiting run | 10 minutes | 5 | 3 minutes |
 | `off` | nothing | | 0 | none: it is given back at once |
 
@@ -337,7 +337,7 @@ At every level, a machine stays while a run waits that it could take, as the rul
 **The spare of `aggressive` is one rented machine with no run, beyond those for the waiting runs,** so that the next run starts at once:
 
 - **It is there while a run waits or a rented machine has one,** and isn't given back for being idle meanwhile. When it takes a run, the dispatcher rents another one.
-- **It is given back 10 minutes after the last of those runs ended,** if no other run has come by then.
+- **It is given back 3 minutes after the last of those runs ended,** if no other run has come by then.
 - **The cap counts it.** With 32 machines that all have a run, there is no spare.
 - **It doesn't count as a free machine when a run is split into [shards](tests.md#taking-turns-with-the-tests).**
 
@@ -461,12 +461,12 @@ Which tries have a line:
 The dispatcher also adds a line for each machine that it gives back, once the machine has gone, but for the cases below:
 
 ```
-{"time":"2026-12-22T15:10:47.000Z","did":"gave-back","machines":["rent-48213"],"why":"idle for 10 min, with no run waiting"}
+{"time":"2026-12-22T15:10:47.000Z","did":"gave-back","machines":["rent-48213"],"why":"idle for 3 min, with no run waiting"}
 ```
 
 `time` is when the giving back was over, in UTC. That is once the machine's worker has gone too, for which the dispatcher waits 2 minutes at most after the instance is terminated. `why` is one of these, by the level that held when the dispatcher decided it:
 
-- **`idle for 10 min, with no run waiting`:** it had no run for the level's time, which is 3 minutes at `low`, and no run waited that it could take. After a change to any level but `off`, a machine goes by the new level's time, and the line has that one.
+- **`idle for 3 min, with no run waiting`:** it had no run for the level's time, which is 3 minutes at `low`, `moderate` and `aggressive`, and no run waited that it could take. After a change to any level but `off`, a machine goes by the new level's time, and the line has that one.
 - **`the level went to off, and it had no run`:** the level was `off`. A machine that you rented by hand while it was `off` already has this one too.
 - **`no worker was connected for 10 min`:** its worker never connected, or left. It is the same at every level, also at `off`.
 
