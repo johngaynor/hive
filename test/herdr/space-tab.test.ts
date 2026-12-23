@@ -1,12 +1,13 @@
 // Starts hive: none
-// Herdr's Space tab: what its script, herdr/mods/hive/space.ts, prints of the
-// hive space that you are in, how the tab, space.js, draws that, and how the tab
+// The Space tile of V3's Settings view: what its script, herdr/mods/hive/space.ts,
+// prints of the hive space that you are in, how settings-space-tile.js and space.js
+// draw that, when they read it, and how the tile
 // adds a repo to the space and takes one out through repo.ts, and sets its
 // factory and sets or takes out a design's link through space-set.ts, whose own tests are
 // in space-set.test.ts.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import type { TestContext } from "node:test";
 import path from "node:path";
@@ -321,7 +322,7 @@ const ONE_REPO = [{ name: "api", main: "/code/api", team: "LAB", watch: watchIs(
 const ACME = { space: { name: "acme", folder: "/spaces/acme", label: "Space/acme", claudeMd: true, uses: "hive's factory default", factories: FACTORIES, repos: ONE_REPO, designs: [{ kind: "system", link: LINK, saved: "2026-12-19 16:46 UTC" }, { kind: "prototypes", link: EARLIER }] } };
 const BROKEN = { space: { name: "acme", folder: "/spaces/acme", label: "Space/acme", claudeMd: false, problem: REASON, factories: [{ name: "default", whose: "hive", used: false }], repos: [], designs: UNNAMED } };
 const UNREADABLE = { space: { ...BROKEN.space, designs: [{ kind: "system", link: LINK, problem: "EACCES: permission denied, scandir '/spaces/acme/design/system'" }, { kind: "prototypes" }] } };
-/** What the tab says of ACME before its repos, then of its one repo, and then of its designs. */
+/** What the tile says of ACME before its repos, then of its one repo, and then of its designs. */
 const ABOVE = ["Space", "Change…", "acme", "Space/acme", "/spaces/acme", "Has a CLAUDE.md, which each step of its cards is given", "Factory", "hive's factory default", "small", "the space's", "can't be used", "- factory.yaml: isn't YAML", "- steps: has none", "●", "default", "hive's", "in use", "Repos"];
 const API_SAYS = ["api", "LAB", "watch on", "Remove", "/code/api"];
 const BELOW = ["Add", "Designs", "system", "Set", "Saved 2026-12-19 16:46 UTC", "Remove", "prototypes", "Set", "Not saved", "Remove"];
@@ -334,18 +335,26 @@ const herdrSpace = (id: string, more: object = {}) => ({ id, name: id, active: t
 /** What main.js tells of the Herdr space `space`, whose repo's space has `label`. */
 const told = (space: string, label: string | null, more: object = {}) => ({ "hive-seen": { space, label, cards: [], ...more } });
 
-/** The tab, in Herdr's space s1, with what `more` changes of the world. */
-async function tab(more: object = {}) {
+const layoutOf = (name: string) => JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", `herdr/layouts/${name}.json`), "utf8"));
+/** Has V3 show a view, as a click on it in the switch does. It is there once `tile` was called. */
+let showView: (view: string) => void;
+
+/** The tile in V3's Settings, in Herdr's space s1, with what `more` changes of the world. What it says is without its title. */
+async function tile(more: object = {}) {
   fakeHerdr();
-  newWorld({ layout: { id: "right-body", active: "space", children: [] }, spaces: [herdrSpace("s1")], kept: told("s1", "Space/acme"), ...more });
-  await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it, since it and dashboard.js import each other.
-  const { SpaceView }: any = await import("../../herdr/mods/hive/space.js"); // TypeScript takes it for space.ts, which is beside it.
-  const start = context();
-  const view = new SpaceView(start);
-  const see = () => {
-    const cx = context();
-    return drawn(view.draw(THEME, false, 800, 600, cx));
+  newWorld({ layout: layoutOf("hive-v3"), spaces: [herdrSpace("s1")], kept: told("s1", "Space/acme"), ...more });
+  world.answer = (what: string, asked: { child: string }) => {
+    if (what === "layout.select") world.layout.children[0].children.find(({ id }: { id: string }) => id === "v3-views").active = asked.child;
   };
+  await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it, since it and dashboard.js import each other.
+  const { SettingsSpaceTile }: any = await import("../../herdr/mods/hive/settings-space-tile.js");
+  ({ pickV3View: showView } = (await import("../../herdr/mods/hive/v3-view.js")) as any);
+  showView("settings");
+  world.runs = [];
+  const start = context();
+  const whole = new SettingsSpaceTile(start);
+  const { view } = whole;
+  const see = () => drawn(drawn(whole.draw(THEME, false, 300, 600, context())).ids.get("space"));
   const texts = () => see().texts.map(({ text }) => text);
   const settle = () => new Promise(setImmediate);
   /** Ends the read that waits with `said`. */
@@ -357,10 +366,10 @@ async function tab(more: object = {}) {
   return { see, texts, answer, tick, start, view };
 }
 
-/** What the boxes of the tab's designs hold, that of system first. */
+/** What the boxes of the tile's designs hold, that of system first. */
 const boxes = (view: any): string[] => [view.linkBoxes.system.value(), view.linkBoxes.prototypes.value()];
 
-/** Each row is what differs in the world, how the reads end one after the other, what the tab then says, and which of that is in red. */
+/** Each row is what differs in the world, how the reads end one after the other, what the tile then says, and which of that is in red. */
 const DRAWS: [what: string, more: object, reads: object[], texts: string[], red: string[]][] = [
   ["a space whose cards start", {}, [says(ACME)], ACME_SAYS, ACME_RED],
   ["a space that starts no card", {}, [says(BROKEN)], ["Space", "Fix in chat", "acme", "Space/acme", "/spaces/acme", "Has no CLAUDE.md", "Factory", REASON, "default", "hive's", "Use", "Repos", "No repos.", "Add", "Designs", "system", "Set", "None named", "prototypes", "Set", "None named"], [REASON]],
@@ -379,8 +388,8 @@ const DRAWS: [what: string, more: object, reads: object[], texts: string[], red:
   ["a repo in two spaces", { kept: told("s1", null) }, [says({ problem: "/code/s1 is in more than one space" })], ["Couldn't read the space: /code/s1 is in more than one space"], ["Couldn't read the space: /code/s1 is in more than one space"]],
 ];
 for (const [what, more, reads, texts, red] of DRAWS) {
-  test(`the Space tab draws ${what}`, async () => {
-    const { see, texts: now, answer, tick } = await tab(more);
+  test(`the Space tile draws ${what}`, async () => {
+    const { see, texts: now, answer, tick } = await tile(more);
     assert.deepEqual(now(), ["Looking…"]);
     for (const [i, said] of reads.entries()) {
       if (i > 0) tick();
@@ -394,7 +403,7 @@ for (const [what, more, reads, texts, red] of DRAWS) {
   });
 }
 
-/** Each row is how the system design stands in the space, what its hive.yaml says, what was saved, and what the design's row in the tab then says before its Remove, which it has when it has a link. */
+/** Each row is how the system design stands in the space, what its hive.yaml says, what was saved, and what the design's row in the tile then says before its Remove, which it has when it has a link. */
 const NOT_SAVED: [what: string, file: string, save: (space: string) => void, texts: string[]][] = [
   ["named and never saved", naming(LINK), () => {}, ["system", "Set", "Not saved"]],
   ["saved from an earlier link, with its files still there", naming(LINK), (space) => saveSystem(space, EARLIER), ["system", "Set", "Not saved"]],
@@ -408,16 +417,16 @@ const NOT_SAVED: [what: string, file: string, save: (space: string) => void, tex
   ["not named, while the other kind is", `factory: default\ndesign:\n  prototypes: ${LINK}\n`, () => {}, ["system", "Set", "None named"]],
 ];
 for (const [what, file, save, texts] of NOT_SAVED) {
-  test(`the Space tab says ${texts.at(-1)} of a design that is ${what}`, async (t) => {
+  test(`the Space tile says ${texts.at(-1)} of a design that is ${what}`, async (t) => {
     save(inSpace(t, clonedRepo(t, { space: false }).checkout, { file }));
-    const { see, answer } = await tab();
+    const { see, answer } = await tile();
     see();
     await answer(says(printed("acme", "/")));
     assert.deepEqual(drawn(see().ids.get("space-design-system")).texts.map(({ text }) => text), texts.includes("None named") ? texts : [...texts, "Remove"]);
   });
 }
 
-test("when the design of the space's hive.yaml can't be used, the Space tab says why in red under Designs, and the other sections still show", async (t) => {
+test("when the design of the space's hive.yaml can't be used, the Space tile says why in red under Designs, and the other sections still show", async (t) => {
   const { checkout } = clonedRepo(t, { space: false });
   const space = inSpace(t, checkout, { file: naming("https://example.com/design") });
   const said = printed("acme", "/") as { space: ShownSpace };
@@ -426,7 +435,7 @@ test("when the design of the space's hive.yaml can't be used, the Space tab says
   const { designs: _, ...others } = plain(space, [repoAt(checkout)]).space;
   assert.deepEqual(rest, others);
 
-  const { see, answer } = await tab();
+  const { see, answer } = await tile();
   see();
   await answer(says(said));
   const { texts } = see();
@@ -434,8 +443,8 @@ test("when the design of the space's hive.yaml can't be used, the Space tab says
   assert.deepEqual(texts.filter(({ color }) => color === "ansi1").map(({ text }) => text), [designsProblem]);
 });
 
-test("a design's link in the Space tab is in its box and whole when that is hovered, also once something else is typed, and a box with no link is empty and says nothing then", async () => {
-  const { see, answer, view } = await tab();
+test("a design's link in the Space tile is in its box and whole when that is hovered, also once something else is typed, and a box with no link is empty and says nothing then", async () => {
+  const { see, answer, view } = await tile();
   see();
   await answer(says({ space: { ...ACME.space, designs: [ACME.space.designs[0], { kind: "prototypes" }] } }));
   assert.deepEqual(boxes(view), [LINK, ""]);
@@ -472,8 +481,8 @@ const FILLS: [what: string, reads: object[], holds: [system: string, prototypes:
   ["another Herdr space, after a read there that failed", [FAILS, says(ACME)], [LINK, EARLIER], goTo("Space/acme")],
 ];
 for (const [what, reads, holds, go] of FILLS) {
-  test(`what a read does to the designs' boxes in the Space tab, one typed in and one not, for ${what}`, async () => {
-    const { see, answer, tick, view } = await tab();
+  test(`what a read does to the designs' boxes in the Space tile, one typed in and one not, for ${what}`, async () => {
+    const { see, answer, tick, view } = await tile();
     assert.deepEqual(Object.keys(view.linkBoxes), DESIGN_KINDS, "a box for each kind that hive knows");
     see();
     await answer(says(ACME));
@@ -488,8 +497,8 @@ for (const [what, reads, holds, go] of FILLS) {
   });
 }
 
-test("what is typed in a design's box draws the Space tab again, for whether Set takes a click", async () => {
-  const { see, answer, view } = await tab();
+test("what is typed in a design's box draws the Space tile again, for whether Set takes a click", async () => {
+  const { see, answer, view } = await tile();
   see();
   await answer(says(ACME));
   for (const [kind, box] of Object.entries<any>(view.linkBoxes)) {
@@ -520,7 +529,7 @@ test("Set takes the link in the box without the blanks around it, and nothing wh
   for (const [typed, link, to] of LINKS_TYPED) assert.equal(linkIn(typed, link), to, JSON.stringify([typed, link]));
 });
 
-/** Each row is what is known of the space before space.ts can be asked, and what the tab says, in red but for Looking…. */
+/** Each row is what is known of the space before space.ts can be asked, and what the tile says, in red but for Looking…. */
 const UNASKED: [what: string, more: object, text: string][] = [
   ["before the first look at the repo", { kept: {} }, "Looking…"],
   ["while the last look is of the Herdr space before", { kept: told("s0", "Space/other") }, "Looking…"],
@@ -528,8 +537,8 @@ const UNASKED: [what: string, more: object, text: string][] = [
   ["with a look that failed and no label", { kept: told("s1", null, { problem: "node ended with 1" }) }, "Couldn't read the space: node ended with 1"],
 ];
 for (const [what, more, text] of UNASKED) {
-  test(`the Space tab says ${text} ${what}, and doesn't ask for a space`, async () => {
-    const { see, tick } = await tab(more);
+  test(`the Space tile says ${text} ${what}, and doesn't ask for a space`, async () => {
+    const { see, tick } = await tile(more);
     see();
     tick();
     assert.deepEqual(see().texts, [{ text, color: text === "Looking…" ? "muted" : "ansi1" }]);
@@ -537,15 +546,15 @@ for (const [what, more, text] of UNASKED) {
   });
 }
 
-test("a look that failed keeps the label before it, so the Space tab still reads that space", async () => {
-  const { texts, answer } = await tab({ kept: told("s1", "Space/acme", { problem: "node ended with 1" }) });
+test("a look that failed keeps the label before it, so the Space tile still reads that space", async () => {
+  const { texts, answer } = await tile({ kept: told("s1", "Space/acme", { problem: "node ended with 1" }) });
   texts();
   await answer(says(ACME));
   assert.deepEqual(texts(), ACME_SAYS);
 });
 
-test("in another Herdr space, the Space tab says Looking… until the first read there, and then only why when that fails", async () => {
-  const { texts, answer } = await tab();
+test("in another Herdr space, the Space tile says Looking… until the first read there, and then only why when that fails", async () => {
+  const { texts, answer } = await tile();
   texts();
   await answer(says(ACME));
   assert.deepEqual(texts(), ACME_SAYS);
@@ -558,11 +567,11 @@ test("in another Herdr space, the Space tab says Looking… until the first read
   assert.deepEqual(world.asked.at(-1), ["node", [SCRIPT, "shop", "/code/s2"]], "it reads at once, with no wait for the timer");
   await answer(FAILS);
   assert.deepEqual(texts(), [FAILED]);
-  assert.deepEqual(world.runs, [], "and it stays on the tab");
+  assert.deepEqual(world.runs, [], "and it stays in Settings");
 });
 
 test("an answer that comes after you went to another Herdr space isn't shown there, and that space is read at once", async () => {
-  const { texts, answer } = await tab();
+  const { texts, answer } = await tile();
   texts();
   world.spaces = [herdrSpace("s2")];
   world.kept = told("s2", null);
@@ -575,8 +584,8 @@ test("an answer that comes after you went to another Herdr space isn't shown the
   assert.deepEqual(texts(), ["This folder is in no hive space.", "New space…"]);
 });
 
-test("the Space tab reads every 5 seconds, but not while another view shows or the window can't be seen", async () => {
-  const { texts, answer, tick, start } = await tab();
+test("the Space tile reads every 5 seconds, but not while another view of V3 or Vibe shows or the window can't be seen", async () => {
+  const { texts, answer, tick, start } = await tile();
   assert.deepEqual(start.timers.map(({ ms }: { ms: number }) => ms), [5000, 440], "the second is for the square of a button at work");
   texts();
   await answer(says(ACME));
@@ -588,16 +597,42 @@ test("the Space tab reads every 5 seconds, but not while another view shows or t
   world.visible = false;
   tick();
   world.visible = true;
-  world.layout = { id: "right-body", active: "dashboard", children: [] };
-  tick();
-  assert.equal(world.asked.length, 2);
+  for (const leave of [() => showView("overview"), () => showView("compute"), () => (world.layout = layoutOf("hive"))]) {
+    leave();
+    texts(); // Herdr may draw it while it doesn't show.
+    tick();
+    assert.equal(world.asked.length, 2);
+  }
+});
+
+test("the Space tile reads once at once each time Settings comes to show, also when you were away only between two looks at it, which closes an open look too", async () => {
+  const it = await choosing();
+  showView("compute");
+  it.see();
+  assert.equal(it.reads(), 1);
+  showView("settings");
+  it.see();
+  it.see();
+  assert.equal(it.reads(), 2);
+  await it.endLast(using("default"));
+
+  await it.lookAtDocs();
+  assert.ok(it.see().ids.has("space-look"));
+  showView("overview");
+  showView("settings");
+  assert.ok(!it.see().ids.has("space-look"));
+  it.see();
+  assert.equal(it.reads(), 3);
+  await it.endLast(using("default"));
+  it.see();
+  assert.equal(it.reads(), 3);
 });
 
 /** ACME with a second repo, whose link can't be used. */
 const WITH_BROKEN = having([...ONE_REPO, { name: "web", main: "/code/web", problem: "fatal: not a git repository" }]);
 
-test("a click on a factory or a repo in the Space tab does nothing, and its row doesn't look as if it did", async () => {
-  const { see, texts, answer } = await tab();
+test("a click on a factory or a repo in the Space tile does nothing, and its row doesn't look as if it did", async () => {
+  const { see, texts, answer } = await tile();
   see();
   await answer(WITH_BROKEN[0]!);
   const before = texts();
@@ -610,8 +645,8 @@ test("a click on a factory or a repo in the Space tab does nothing, and its row 
   assert.deepEqual(texts(), before);
 });
 
-test("a factory's and a repo's row in the Space tab have the type and the colours that the design system has for a row that doesn't open", async () => {
-  const { see, answer } = await tab();
+test("a factory's and a repo's row in the Space tile have the type and the colours that the design system has for a row that doesn't open", async () => {
+  const { see, answer } = await tile();
   see();
   await answer(WITH_BROKEN[0]!);
   const { ids } = see();
@@ -631,8 +666,8 @@ test("a factory's and a repo's row in the Space tab have the type and the colour
   assert.equal(ids.get("space-repo-0-main").tip, "/code/api", "the whole folder, which the row may cut");
 });
 
-test("only a factory that isn't in use and can be used has Use in the Space tab, also when the space names one that isn't there", async () => {
-  const { see, answer, tick } = await tab();
+test("only a factory that isn't in use and can be used has Use in the Space tile, also when the space names one that isn't there", async () => {
+  const { see, answer, tick } = await tile();
   see();
   const factories = [
     { name: "used", whose: "space", used: true },
@@ -662,16 +697,15 @@ const using = (used: string) => says({ space: { ...ACME.space, factories: [["def
 const change = (factory: string, written = false) => says({ space: "acme", folder: "/spaces/acme", written, hiveYaml: { removed: ["factory: default"], added: [`factory: ${factory}`] }, links: { made: [], removed: [] }, untouched: [] });
 const LINES = ["- factory: default", "+ factory: hive:docs"];
 const NO_DOCS = "The factory of the space acme can't be set, since hive:docs is no factory that it can name";
-const DASHBOARD = { id: "right-body", active: "dashboard", children: [] };
 
-/** The tab with those factories, in rows 0 to 2. */
+/** The tile with those factories, in rows 0 to 2. */
 async function choosing() {
-  const it = await tab();
+  const it = await tile();
   it.see();
   await it.answer(using("default"));
   const row = (i: number) => drawn(it.see().ids.get(`space-factory-${i}`)).texts.map(({ text }) => text);
   const red = (i: number) => drawn(it.see().ids.get(`space-factory-${i}`)).texts.filter(({ color }) => color === "ansi1").map(({ text }) => text);
-  /** A click on what has that id in the tab, as in factory-1-use. */
+  /** A click on what has that id in the tile, as in factory-1-use. */
   const click = (id: string) => {
     const cx = context();
     it.see().ids.get(`space-${id}`).click({}, cx);
@@ -694,7 +728,7 @@ async function choosing() {
   return { ...it, row, red, click, sets, reads, endLast, lookAtDocs };
 }
 
-test("Use in the Space tab shows the lines that would go and come under the row, Apply makes the change, and the tab then reads the space again at once", async () => {
+test("Use in the Space tile shows the lines that would go and come under the row, Apply makes the change, and the tile then reads the space again at once", async () => {
   const it = await choosing();
   assert.deepEqual([it.row(1), it.row(2)], [DOCS, SMALL]);
   it.click("factory-1-use");
@@ -720,7 +754,7 @@ test("one of the space's own factories is named as the space's to space-set.ts",
   assert.deepEqual(it.sets(), ["look factory acme space:small"]);
 });
 
-test("Cancel closes the look in the Space tab with nothing written, also before its lines are there, and a late answer doesn't open it again", async () => {
+test("Cancel closes the look in the Space tile with nothing written, also before its lines are there, and a late answer doesn't open it again", async () => {
   const it = await choosing();
   await it.lookAtDocs();
   it.click("look-close");
@@ -732,7 +766,7 @@ test("Cancel closes the look in the Space tab with nothing written, also before 
   assert.ok(it.sets().every((args: string) => args.startsWith("look ")), "nothing was applied");
 });
 
-test("opening another look in the Space tab closes the first, whose late answer is dropped", async () => {
+test("opening another look in the Space tile closes the first, whose late answer is dropped", async () => {
   const it = await choosing();
   await it.lookAtDocs();
   const stale = it.see().ids.get("space-look-apply");
@@ -747,7 +781,7 @@ test("opening another look in the Space tab closes the first, whose late answer 
   assert.deepEqual(it.row(1), [...DOCS, ...LINES, "Apply", "Cancel"]);
 });
 
-test("a look at a factory closes one at a repo in the Space tab and the other way round, also before it has its lines, but waits for one at a repo that is being read", async () => {
+test("a look at a factory closes one at a repo in the Space tile and the other way round, also before it has its lines, but waits for one at a repo that is being read", async () => {
   const it = await choosing();
   const under = (id: string) => it.see().ids.has(`space-${id}`);
   const removed = ["repos/web → /code/web, removed", ONLY_LINK, "Apply", "Cancel"];
@@ -797,10 +831,10 @@ const SYSTEM_ROW = ["system", "Set", "Saved 2026-12-19 16:46 UTC", "Remove"];
 const PROTOTYPES_ROW = ["prototypes", "Set", "Not saved", "Remove"];
 /** What space-set.ts prints of a design's `link` that goes. */
 const goes = (kind: string, link: string, written = false) => says({ space: "acme", folder: "/spaces/acme", written, hiveYaml: { removed: [`  ${kind}: ${link}`], added: [] }, links: { made: [], removed: [] }, untouched: [] });
-/** What the tab says in what has that id. */
+/** What the tile says in what has that id. */
 const textsOf = (it: { see: () => any }, id: string): string[] => drawn(it.see().ids.get(`space-${id}`)).texts.map(({ text }) => text);
 
-test("Remove on a design in the Space tab shows the line that would go under the row, Apply takes the link out and reads the space again at once, and the row then says that cards keep their copy until the tab is left", async () => {
+test("Remove on a design in the Space tile shows the line that would go under the row, Apply takes the link out and reads the space again at once, and the row then says that cards keep their copy until the tile is left", async () => {
   const it = await choosing();
   const rows = () => [textsOf(it, "design-system"), textsOf(it, "design-prototypes")];
   const repos = textsOf(it, "repos");
@@ -837,9 +871,9 @@ test("Remove on a design in the Space tab shows the line that would go under the
   await it.endLast(says({ space: { ...ACME.space, designs: UNNAMED } }));
   assert.deepEqual(rows(), [gone, ["prototypes", "Set", "None named", KEEP_COPY]]);
 
-  world.layout = DASHBOARD;
+  showView("overview");
   it.see();
-  world.layout = { ...DASHBOARD, active: "space" };
+  showView("settings");
   assert.deepEqual(rows(), [["system", "Set", "None named"], ["prototypes", "Set", "None named"]]);
 });
 
@@ -848,7 +882,7 @@ const moves = (from: string | null, to: string, written = false) => says({ space
 /** The space ACME with `link` as its system design, never saved, or with none. */
 const withSystem = (link?: string) => says({ space: { ...ACME.space, designs: [{ kind: "system", link }, ACME.space.designs[1]] } });
 
-test("Set on a design in the Space tab shows the lines that would go and come under the row, Apply sets the link that was looked at, and the row then says that the design has to be saved again until the tab is left", async () => {
+test("Set on a design in the Space tile shows the lines that would go and come under the row, Apply sets the link that was looked at, and the row then says that the design has to be saved again until the tile is left", async () => {
   const it = await choosing();
   const rows = () => [textsOf(it, "design-system"), textsOf(it, "design-prototypes")];
   const box = it.view.linkBoxes.system;
@@ -901,9 +935,9 @@ test("Set on a design in the Space tab shows the lines that would go and come un
   await it.endLast(withSystem(LINK));
   assert.equal(box.value(), LINK, "a later change elsewhere still gets there");
 
-  world.layout = DASHBOARD;
+  showView("overview");
   it.see();
-  world.layout = { ...DASHBOARD, active: "space" };
+  showView("settings");
   assert.deepEqual(rows()[0], ["system", "Set", "Not saved", "Remove"]);
 });
 
@@ -913,7 +947,7 @@ const NOT_SET: [what: string, ends: object, look: string[], apply: string[]][] =
   ["space-set.ts fails", { code: 137, stdout: "", stderr: "" }, ["node ended with 137", NOTHING, "Close"], ["node ended with 137", "Close"]],
 ];
 for (const [what, ends, look, apply] of NOT_SET) {
-  test(`when ${what}, the Space tab says why a design's link isn't set, and its box keeps what was typed, also over the read after Apply`, async () => {
+  test(`when ${what}, the Space tile says why a design's link isn't set, and its box keeps what was typed, also over the read after Apply`, async () => {
     const it = await choosing();
     it.view.linkBoxes.system.set_value(MOVED);
     it.click("design-system-set");
@@ -930,7 +964,7 @@ for (const [what, ends, look, apply] of NOT_SET) {
   });
 }
 
-test("a look at a design closes one at a factory in the Space tab and the other way round, also before it has its lines", async () => {
+test("a look at a design closes one at a factory in the Space tile and the other way round, also before it has its lines", async () => {
   const it = await choosing();
   await it.lookAtDocs();
   it.click("design-system-remove");
@@ -956,7 +990,7 @@ test("why a design's link can't be taken out shows in red under its row, and und
   assert.deepEqual(textsOf(it, "designs"), ["Designs", "hive.yaml can't be used"]);
 });
 
-test("while a change is applied in the Space tab, no button of the factories, the repos and the designs takes a click, also not as it was drawn before, and the square blinks", async () => {
+test("while a change is applied in the Space tile, no button of the factories, the repos and the designs takes a click, also not as it was drawn before, and the square blinks", async () => {
   const it = await choosing();
   it.view.linkBoxes.system.set_value(MOVED);
   await it.lookAtDocs();
@@ -994,7 +1028,7 @@ const FAILS_TO_SET: [what: string, ends: object, why: string, apply: string[]][]
 ];
 for (const [what, ends, why, apply] of FAILS_TO_SET) {
   if (ends instanceof Promise) ends.catch(() => {}); // It is only awaited once its test runs.
-  test(`when ${what}, the Space tab says why in red under the row, with Close, and that nothing was changed where that is known`, async () => {
+  test(`when ${what}, the Space tile says why in red under the row, with Close, and that nothing was changed where that is known`, async () => {
     const it = await choosing();
     it.click("factory-1-use");
     await it.endLast(ends);
@@ -1030,13 +1064,13 @@ test("a read of the space that began before the change was made is dropped", asy
   assert.deepEqual(it.row(1).at(-1), KEEP, "another look leaves the line");
 });
 
-/** Each row is how you leave the tab and come back to it. */
+/** Each row is how you leave the tile and come back to it. */
 const AWAY: [what: string, leave: () => void, back: () => void][] = [
-  ["the tab was left", () => (world.layout = DASHBOARD), () => (world.layout = { ...DASHBOARD, active: "space" })],
+  ["Settings was left", () => showView("overview"), () => showView("settings")],
   ["you went to another Herdr space", () => ((world.spaces = [herdrSpace("s2")]), (world.kept = told("s2", "Space/shop"))), () => ((world.spaces = [herdrSpace("s1")]), (world.kept = told("s1", "Space/acme")))],
 ];
 for (const [what, leave, back] of AWAY) {
-  test(`once ${what}, the Space tab has forgotten the look, its late answer and the line after a change`, async () => {
+  test(`once ${what}, the Space tile has forgotten the look, its late answer and the line after a change`, async () => {
     const it = await choosing();
     /** Leaves with what `during` ends meanwhile, and comes back, with each read of the space answered. */
     const away = async (during = async () => {}) => {
@@ -1082,13 +1116,18 @@ const BUTTONS: [button: string, id: string, said: object, folder: string, first:
   ["New space…", "space-new-space", { space: null }, "/code/s1", FIRST_NEW],
 ];
 for (const [button, id, said, folder, first] of BUTTONS) {
-  test(`a click on ${button} in the Space tab starts a chat in ${folder}, and one that can't start says why in red`, async () => {
-    const { see, answer } = await tab({ hcEnds: { code: 1, stdout: "", stderr: "no room\n" } });
+  test(`a click on ${button} in the Space tile starts a chat in ${folder} and has V3 show Overview, and one that can't start says why in red`, async () => {
+    const { see, answer } = await tile({ hcEnds: { code: 1, stdout: "", stderr: "no room\n" } });
     see();
     await answer(says(said));
     const press = async () => {
-      see().ids.get(id).click({}, context());
-      see().ids.get(id).click({}, context()); // While the first one starts, so it does nothing.
+      showView("settings");
+      world.runs = [];
+      const { ids } = see();
+      while (world.reads.length > 0) await answer(says(said)); // The read as Settings came to show again.
+      ids.get(id).click({}, context());
+      assert.deepEqual(world.runs, [["layout.select", { stack: "v3-views", child: "v3-overview" }]], "where Chat is");
+      ids.get(id).click({}, context()); // While the first one starts, so it starts no other.
       await answer({ code: 1, stdout: "", stderr: "" }); // What the chat is told of the space.
       await new Promise(setImmediate);
     };
@@ -1103,7 +1142,7 @@ for (const [button, id, said, folder, first] of BUTTONS) {
     assert.deepEqual(args.slice(4, 8), ["--cwd", folder, "--label", "hive.chat=/code/s1"], "in the Chat section of the Herdr space you are in");
     assert.equal(args.at(-1), first, "its first message");
     assert.ok(!see().texts.some(({ text }) => text.startsWith("Couldn't start a chat")));
-    assert.deepEqual(world.written, [], "the tab writes nothing");
+    assert.deepEqual(world.written, [], "the tile writes nothing");
   });
 }
 
@@ -1203,7 +1242,7 @@ for (const [what, args, why] of REFUSED) {
 }
 
 for (const flags of [[], ["--apply"]]) {
-  test(`repo.ts ${["acme", "<folder>", ...flags].join(" ")} fails on an error that isn't hive's own with its line for the tab, control characters as signs, and makes no link`, (t) => {
+  test(`repo.ts ${["acme", "<folder>", ...flags].join(" ")} fails on an error that isn't hive's own with its line for the tile, control characters as signs, and makes no link`, (t) => {
     const space = inSpace(t, clonedRepo(t, { space: false }).checkout);
     const { checkout } = clonedRepo(t, { space: false });
     const main = path.join(path.dirname(checkout), "go\u001bne");
@@ -1240,9 +1279,9 @@ const GOES = { ...WOULD, links: { made: [], removed: [{ link: "repos/web", to: "
 const ONLY_LINK = "Only the link goes, never the repo itself. Its cards under way go on.";
 const GOES_SAYS = ["repos/web → /code/web, removed", ONLY_LINK];
 
-/** The open tab once it has read the space, which is ACME unless `read` is another, with ~/code/web typed in its box. */
+/** The open tile once it has read the space, which is ACME unless `read` is another, with ~/code/web typed in its box. */
 async function adding(read: object = says(ACME)) {
-  const it = await tab();
+  const it = await tile();
   it.see();
   await it.answer(read);
   it.view.box.set_value("~/code/web");
@@ -1391,7 +1430,7 @@ const LOOKS: [what: string, change: object, lines: string[], goes?: true][] = [
   ["a link that goes and lines of hive.yaml", { links: { made: WOULD.links.made, removed: [{ link: "repos/old", to: "/code/old" }] }, hiveYaml: { removed: ["factory: a"], added: ["factory: b"] } }, ["repos/web → /code/web", "repos/old → /code/old, removed", "- factory: a", "+ factory: b", LABELS_SAY]],
 ];
 for (const [what, change, lines, goes = false] of LOOKS) {
-  test(`a look in the Space tab says what would change for ${what}`, async () => {
+  test(`a look in the Space tile says what would change for ${what}`, async () => {
     const it = await adding();
     it.click(goes ? "space-repo-0-remove" : "space-add");
     await it.answer(says({ ...WOULD, ...change }));
@@ -1409,7 +1448,7 @@ const FAILURES: [what: string, end: object, apply: boolean, why: string, after: 
   ["repo.ts fails at Apply, which leaves open whether the link was made", CRASHED, true, "EIO: i/o error", []],
 ];
 for (const [what, end, apply, why, after] of FAILURES) {
-  test(`the Space tab says why in red when ${what}, with Close`, async () => {
+  test(`the Space tile says why in red when ${what}, with Close`, async () => {
     const it = apply ? await opened() : await adding();
     it.click(apply ? "space-look-apply" : "space-add");
     await it.answer(end);
@@ -1437,9 +1476,9 @@ test("a read of the space that began before the change is dropped, and the one a
   assert.ok(it.texts().includes("/code/web"));
 });
 
-/** Each row is a way to leave the tab as it is, and the way back. */
+/** Each row is a way to leave the tile as it is, and the way back. */
 const LEAVES: [what: string, leave: () => void, back: () => void][] = [
-  ["the tab is left", () => (world.layout = { id: "right-body", active: "dashboard", children: [] }), () => (world.layout = { id: "right-body", active: "space", children: [] })],
+  ["Settings is left", () => showView("overview"), () => showView("settings")],
   ["you go to another Herdr space", () => Object.assign(world, { spaces: [herdrSpace("s2")], kept: told("s2", "Space/shop") }), () => Object.assign(world, { spaces: [herdrSpace("s1")], kept: told("s1", "Space/acme") })],
 ];
 for (const [what, leave, back] of LEAVES) {
@@ -1483,14 +1522,14 @@ for (const [what, leave, back] of LEAVES) {
   });
 }
 
-test("a look closes when the tab comes to show another hive space, since its change is of the one before", async () => {
+test("a look closes when the tile comes to show another hive space, since its change is of the one before", async () => {
   const it = await opened();
   it.tick();
   await it.answer(says({ space: { ...ACME.space, name: "shop" } }));
   assert.deepEqual(it.under(), ["Add"]);
 });
 
-test("the square of a button at work blinks only while repo.ts runs and the tab can be seen", async () => {
+test("the square of a button at work blinks only while repo.ts runs and the tile can be seen", async () => {
   const it = await adding();
   const blink = () => {
     const cx = context();

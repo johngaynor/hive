@@ -1,5 +1,5 @@
-// The Space tab, over the side that your terminals are on, right after the
-// Dashboard: the hive space that you are in, in four sections. Space has its name,
+// What the tile Space of V3's view Settings has under its title, which
+// settings-space-tile.js draws: the hive space that you are in, in four sections. Space has its name,
 // its label in Linear, its folder and whether it has a CLAUDE.md. Factory has the
 // factory that its cards go through, or in red why none starts, and then each
 // factory that the space can name, its own first and then hive's, with whose it
@@ -16,10 +16,11 @@
 // there, or in red why they, or the space's hive.yaml, can't be read or used. A
 // kind with a link has a button Remove.
 //
-// space.ts reads it with hive's own code, as the tab opens and every few seconds
-// while it shows. It is given the name of the space of the repo you are in, which
-// the Factories tab puts first, and the folder of the Herdr space, which it goes
-// by when there is no such name. This works out nothing about spaces. It only
+// space.ts reads it with hive's own code, each time Settings comes to show, every few
+// seconds while it shows, and at once in another space. Nothing is read while another
+// view of V3 or Vibe shows, though Herdr may draw the tile then. space.ts is given
+// the name of the space of the repo you are in, which the Factories tab puts first,
+// and the folder of the Herdr space, which it goes by when there is no such name. This works out nothing about spaces. It only
 // says which one to read, and draws what that says.
 //
 // Add has repo.ts say what adding the repo would change, and shows that under the
@@ -28,8 +29,8 @@
 // it for having the space's hive.yaml name its row's factory, Set for having it name
 // the link in its row's box, and Remove on a design for taking its link out of there,
 // all three with space-set.ts in place of repo.ts. Only one look is open at a time.
-// The tab then reads the space again at once. Why hive refuses shows in the look's
-// place. Leaving the tab, or going to another space, closes the look. To check a
+// The tile then reads the space again at once. Why hive refuses shows in the look's
+// place. Going to another view, or to another space, closes the look. To check a
 // factory can take a while, so a look of space-set.ts can be cancelled, or another
 // one opened, before it has its lines.
 //
@@ -37,12 +38,13 @@
 // links of another space go in the boxes whatever they hold.
 //
 // What main.js last read can still be of the Herdr space before, so until it has
-// looked at this one, the tab says Looking…. A read that fails says why in red,
-// over what the tab showed last, but only in the same Herdr space.
+// looked at this one, the tile says Looking…. A read that fails says why in red,
+// over what the tile showed last, but only in the same Herdr space.
 //
 // At the end of Space's head is Change…, or Fix in chat when no card of the space
 // starts, and with no space there is New space…: the Factories tab's buttons,
-// which factories.js draws, and which start the same chats.
+// which factories.js draws, and which start the same chats. Chat shows only in the
+// view Overview, so a click on one here has V3 show that too.
 import { div } from "gpui-kit";
 import { Input, InputState, h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces, window } from "herdr";
@@ -52,12 +54,13 @@ import { BLINK_MS, button } from "./dropdown.js";
 import { ChatStarter, changeButton, current, fixButton, newSpaceButton } from "./factories.js";
 import { seen } from "./seen.js";
 import { tag } from "./switch.js";
-import { closedHere } from "./tabs.js";
-import { asked, show, shown } from "./views.js";
+import { asks, pickV3View, v3Shows } from "./v3-view.js";
 import { ONE_UNREAD, spaceWatch } from "./watching.js";
 
-/** The part of the layout that it is. */
-const PART = "space";
+/** The view that the tile is in, among those of v3-view.js. */
+const VIEW = "settings";
+/** What the ids of all that it draws start with. */
+const ID = "space";
 const READ_MS = 5000;
 const HAS_CLAUDE_MD = "Has a CLAUDE.md, which each step of its cards is given";
 const NO_CLAUDE_MD = "Has no CLAUDE.md";
@@ -139,7 +142,7 @@ const NOT_NAMED = { space: "api", design: "system", why: "The space api names no
 const MOVED = "https://claude.ai/code/artifact/11111111-1111-4111-8111-111111111111";
 const NEW_LINK = { space: "api", design: "system", to: MOVED, change: { hiveYaml: { removed: [`  system: ${LINK} # the look`], added: [`  system: ${MOVED} # the look`] }, links: { made: [], removed: [] } } };
 const NOT_A_LINK = { space: "api", design: "system", to: "https://example.com/design", why: "The system design of the space api can't be set, since design system has to be one https://claude.ai/ link with artifact in its path, not \"https://example.com/design\"." };
-// Each is what the tab knows, the Herdr space's folder and whether that is on another computer, why the last chat couldn't start, if so, and how changing the space stands, where that isn't as at first.
+// Each is what the tile knows, the Herdr space's folder and whether that is on another computer, why the last chat couldn't start, if so, and how changing the space stands, where that isn't as at first.
 const SAMPLES = [
   [{}],
   [{ space: API }],
@@ -240,16 +243,17 @@ export class SpaceView {
   /** The Herdr space and what space.ts was given at the last read, to read again at once when that changes. */
   read = "";
   busy = false;
-  /** Whether the tab showed when last looked. */
+  /** Whether Settings showed when last looked, and how often a view of V3 had been asked for by then. */
   open = false;
-  /** The space and the tab that this was last drawn over, and how often a view had been asked for by then. */
-  over = {};
+  asks = 0;
+  /** Whether Settings came to show and the space wasn't read since. */
+  due = false;
   chats = new ChatStarter();
   /**
    * How changing the space stands: the `look` that is open, or null, how repo.ts or space-set.ts runs, as `busy`, "look" for
    * a dry run or "apply", or null, the name of the link that it was last run to take out, as `at`, or null for Add, the
    * `factory` that it runs for, such as hive:docs, or null, the kind of the `design` that it runs for, or null, whether the
-   * square of the button at work is `faint`, whether a repo was added or taken out since the tab was opened, as `changed`,
+   * square of the button at work is `faint`, whether a repo was added or taken out since the tile was opened, as `changed`,
    * the factory that was last set since then, as `used`, or null, and what was last done since then to the link of each kind
    * of design that was changed, "set" or "out", as `designs`. A look has the `space` and the `folder` to add, the name of
    * the `link` to take out, the `factory` to use or the kind of the `design` to set the link `to` for, or to take out when
@@ -265,7 +269,7 @@ export class SpaceView {
   runs = 0;
   /** How many changes have ended. A read that began before the last of them did may have the old repos, factory or designs. */
   changes = 0;
-  /** What the tab last put in each design's box, by its kind, which it puts a newly read link in place of, but not what was typed. */
+  /** What the tile last put in each design's box, by its kind, which it puts a newly read link in place of, but not what was typed. */
   linkFilled = Object.fromEntries(KINDS.map((kind) => [kind, ""]));
 
   constructor(cx) {
@@ -283,35 +287,56 @@ export class SpaceView {
     cx.timer.every(BLINK_MS, (cx) => this.blink(cx));
   }
 
-  /** What `herdr-app check` draws: the tab for each of SAMPLES. */
+  /** What `herdr-app check` draws: the tile for each of SAMPLES. */
   samples(t) {
     return this.drawnOf(t, "space-sample", SAMPLES);
   }
 
-  /** The same for each of REPO_SAMPLES. */
+  /** What settings-space-tile.js has under the title in its own sample. */
+  sample(t) {
+    return page(t, "settings-space-sample-view", { space: API }, { folder: "/code/api", away: false, problem: null, change: () => {} }, this.editing(AT_REST));
+  }
+
+  /** As `samples`, for each of REPO_SAMPLES. */
   repoSamples(t) {
     return this.drawnOf(t, "space-repo-sample", REPO_SAMPLES);
   }
 
-  /** The tab for each of `samples`, with ids that start with `id`. */
+  /** The tile without its title for each of `samples`, with ids that start with `id`. */
   drawnOf(t, id, samples) {
     return samples.map(([known, at = { folder: "/code/api", away: false }, problem = null, edit = {}], i) =>
-      div().id(`${id}-${i}`).w(720).h(known.space ? 800 : 120).flex_none().child(page(t, `${id}-${i}-view`, known, { ...at, problem, change: () => {} }, this.editing({ ...AT_REST, ...edit }))));
+      v_flex().id(`${id}-${i}`).w(720).h(known.space ? 800 : 120).flex_none().child(page(t, `${id}-${i}-view`, known, { ...at, problem, change: () => {} }, this.editing({ ...AT_REST, ...edit }))));
   }
 
-  /** Turns the square of a button at work faint or back, only while its script runs and the tab can be seen, since a redraw draws the whole window again. */
+  /** Turns the square of a button at work faint or back, only while its script runs and the tile can be seen, since a redraw draws the whole window again. */
   blink(cx) {
-    if (!waitsFor(this.edit) || shown() !== PART || window()?.visible === false) return;
+    if (!waitsFor(this.edit) || !v3Shows(VIEW) || window()?.visible === false) return;
     this.edit = { ...this.edit, faint: !this.edit.faint };
     cx.notify();
   }
 
-  /** Notes whether the tab shows. Once it is left, or shows another Herdr space, the look and the line after a change are gone. */
+  /** Notes whether Settings shows. Once it was left, also when that was only between two looks, or the tile shows another Herdr space, the look and the line after a change are gone. */
   note() {
-    this.open = shown() === PART;
+    const open = v3Shows(VIEW);
+    const came = open && (!this.open || this.asks !== asks);
+    this.open = open;
+    this.asks = asks;
+    if (came) this.due = true;
     const { id } = where();
-    if (!this.open || id !== this.editOf) this.rest();
+    if (!open || came || id !== this.editOf) this.rest();
     this.editOf = id;
+  }
+
+  /** What the buttons that start a chat need, as ChatStarter has it, but a click also has V3 show Overview, where Chat is. */
+  chat() {
+    const here = this.chats.here();
+    return {
+      ...here,
+      change: (...asked) => {
+        here.change(...asked);
+        pickV3View("overview");
+      },
+    };
   }
 
   /** Closes the look and drops the lines after a change, but not that a script runs that the buttons wait for. */
@@ -376,7 +401,7 @@ export class SpaceView {
     cx.notify();
   }
 
-  /** Has hive look at the change that `of` names, as saidOf takes it, or make it when `busy` is "apply", and shows what it says, unless the tab was left meanwhile, or the look closed or replaced. After "apply", it reads the space again at once. */
+  /** Has hive look at the change that `of` names, as saidOf takes it, or make it when `busy` is "apply", and shows what it says, unless the tile was left meanwhile, or the look closed or replaced. After "apply", it reads the space again at once. */
   run(busy, of, cx) {
     const { rests } = this;
     const { folder, link, factory, design, to } = of;
@@ -415,11 +440,12 @@ export class SpaceView {
     return { ...edit, waits: waitsFor(edit), box: this.box, linkBoxes: this.linkBoxes, lookAt: (cx) => this.lookAt(cx), setLink: (design, cx) => this.setLink(design, cx), use: (factory, cx) => this.openLook({ factory }, cx), remove: (link, cx) => this.openLook({ link }, cx), takeOut: (design, cx) => this.openLook({ design }, cx), apply: (cx) => this.apply(cx), close: (cx) => this.close(cx) };
   }
 
-  /** Reads the space while the tab shows, one read at a time, and draws it again when it has changed. */
+  /** Reads the space while the tile shows, one read at a time, and draws it again when it has changed. */
   look(cx) {
     const { id, ask } = where();
     if (this.busy || !this.open || ask === null || window()?.visible === false) return;
     this.busy = true;
+    this.due = false;
     const key = JSON.stringify([id, ask]);
     this.read = key;
     const { changes } = this;
@@ -443,23 +469,18 @@ export class SpaceView {
     });
   }
 
-  draw(t, _narrow, _width, _height, cx) {
-    const space = spaces().find((space) => space.active);
-    const now = { space: space?.id, tab: space?.tabs.find((tab) => tab.active)?.id, asked };
-    const { over, open } = this;
-    this.over = now;
+  draw(t, cx) {
     this.note(); // It is also drawn while it doesn't show.
     const { id, ask, problem } = where();
-    if (this.open && over.asked === asked && over.space === now.space && over.tab !== now.tab && !closedHere(over.tab)) show("work");
-    else if (!open || over.asked !== asked || JSON.stringify([id, ask]) !== this.read) this.look(cx);
+    if (this.due || JSON.stringify([id, ask]) !== this.read) this.look(cx);
     const known = this.known.of === id ? this.known : {};
-    return page(t, PART, problem === undefined ? known : { ...known, problem }, this.chats.here(), this.editing(this.edit));
+    return page(t, ID, problem === undefined ? known : { ...known, problem }, this.chat(), this.editing(this.edit));
   }
 }
 
-/** The whole tab. `space` is the space as space.ts prints it, null when you are in none, or undefined before it was read, `problem` why the last read failed, if it did, `chat` what the buttons that start one need, as factories.js has it, and `edit` what changing the space needs, as SpaceView's `editing` gives it. */
+/** All that is under the tile's title, as high as the tile has room for, which scrolls when the sections are higher. `space` is the space as space.ts prints it, null when you are in none, or undefined before it was read, `problem` why the last read failed, if it did, `chat` what the buttons that start one need, as factories.js has it, and `edit` what changing the space needs, as SpaceView's `editing` gives it. */
 function page(t, id, { space, problem }, chat, edit) {
-  return v_flex().id(id).size_full().overflow_y_scrollbar().bg(t.background).p(16).gap(12).text_size(12).text_color(t.muted)
+  return v_flex().id(id).w_full().flex_1().min_h(0).overflow_y_scrollbar().gap(12).text_size(12).text_color(t.muted)
     .when(problem !== undefined, (el) => el.child(div().id(`${id}-unread`).text_color(t.ansi1).child(`Couldn't read the space: ${problem}`)))
     .children(space === undefined ? (problem === undefined ? [div().child("Looking…")] : [])
       : space === null ? [div().child(NO_SPACE), h_flex().w_full().child(newSpaceButton(t, id, chat))]
