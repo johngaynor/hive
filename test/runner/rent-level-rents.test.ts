@@ -93,12 +93,12 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       const { cloud, look, works, handsIn } = scene;
       await busyMini(scene);
       await handsIn("a");
-      await look();
+      await look(5 * MINUTE);
       const first = await works("ubuntu@rent-10001");
       await until("rent-10001 has the run", () => first.has() !== null);
       first.ends(how);
       await until("rent-10001 is free", async () => first.has() === null && (await isFree("ubuntu@rent-10001")()));
-      for (let i = 0; i < 3; i++) await look();
+      for (const ms of [5 * MINUTE, LOOK, LOOK]) await look(ms); // It waits anew from when it went back.
       assert.deepEqual(cloud.launched(), ["rent-10001", "rent-10002"]);
       const second = await works("ubuntu@rent-10002");
       await until("rent-10002 has the run", () => second.has() === "/a");
