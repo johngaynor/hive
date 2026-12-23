@@ -5,8 +5,6 @@
 // main.js reads the cards. This only draws them, and says why there are none in the
 // words of the Agents section. A card whose answer or resume is on its way counts
 // as Working, as it does there.
-//
-// Its frame is that of tile.js: a thin border with corners of 8.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
@@ -14,14 +12,13 @@ import { AGE_MS, COLORS, noCardsNote, stepBars, stepsTip, unreadRepos } from "./
 import { shownAs } from "./answers.js";
 import { MONO, numberWidth } from "./issues.js";
 import { seen, sent } from "./seen.js";
+import { frame } from "./tile.js";
 import { NO_REPO } from "./watching.js";
 
 /** The statuses of a card that needs you, in the order of the rows. */
 const NEEDS = ["Asking", "Approve?", "Stuck", "See PR", "No PR"];
 /** The counts of the head row: the word of each, the statuses that it counts, and its colour when it isn't 0. */
 const COUNTS = [["asking", ["Asking", "Approve?"], "blocked"], ["stuck", ["Stuck"], "ansi1"], ["to merge", ["See PR"], "foreground"], ["no PR", ["No PR"], "foreground"]];
-/** How round the corners are, as the layout cuts them. */
-const CORNER = 8;
 /** How wide the column of the statuses is, which "Approve?" fits in. */
 const STATUS = 54;
 /** How wide the column of the names gets at most for a card with no issue, whose name can be long. An issue's name always shows whole. */
@@ -78,10 +75,10 @@ function tile(t, at) {
   const note = noCardsNote(at);
   const unread = unreadRepos(at);
   const none = note === null && unread.length === 0 && rows.length === 0;
-  return v_flex().id("needs").size_full().overflow_hidden().rounded(CORNER).border_1().border_color(t.border).px(12).py(10).gap(8).bg(t.background).text_size(12).text_color(t.muted)
+  return frame(t).gap(8)
     .child(head(t, cards.filter(({ status }) => status !== "Finished").length, rows))
     // The notes scroll with the rows, since why a space can't be used can be longer than the tile.
-    .child(v_flex().id("needs-rows").flex_1().min_h(0).overflow_y_scrollbar()
+    .child(v_flex().id("needs-rows").flex_1().min_h(0).pr(8).overflow_y_scrollbar()
       .when(note !== null, (el) => el.child(line(at.problem ? t.ansi1 : t.muted, note)))
       .children(unread.map((why) => line(t.ansi1, why)))
       .when(none, (el) => el.child(line(t.muted, "Nothing needs you.")))

@@ -279,7 +279,7 @@ export async function watch(): Promise<void> {
   } finally {
     free(); // Also before it starts again, since the new code would take the lock for that of another watch.
   }
-  if (again) startAgain();
+  if (again) await startAgain(stop.signal);
   process.exit(130);
 }
 

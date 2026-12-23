@@ -75,6 +75,7 @@
 0.1 test/herdr/rented-chart.test.ts
 0.6 test/herdr/rented-tab.test.ts
 0.2 test/herdr/routines.test.ts
+0.2 test/herdr/runs-tile.test.ts
 0.2 test/herdr/samples-size.test.ts
 12.9 test/herdr/settings.test.ts
 2.9 test/herdr/space-set.test.ts

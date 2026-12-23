@@ -17,6 +17,7 @@ import { samples as pixelSamples } from "./pixel.js";
 import { samples as rentedSamples } from "./rented.js";
 import { acrossSamples as routinesAcrossSamples, samples as routinesSamples } from "./routineview.js";
 import { samples as runsSamples } from "./runs.js";
+import { samples as runsTileSamples } from "./runs-tile.js";
 import { samples as servicesSamples } from "./services.js";
 import { samples as servicesTabSamples } from "./services-tab.js";
 import { samples as testsSamples } from "./tests.js";
@@ -52,6 +53,7 @@ export const GROUPS = {
   factories: factoriesSamples,
   needs: needsSamples,
   tile: tileSamples,
+  "test-runs": runsTileSamples,
   views: viewsSamples,
   bar: barSamples,
   settings: (t, { settings }) => settings.samples(t),
