@@ -39,9 +39,9 @@ export interface Row {
   shard?: string;
   /** The ID of the card whose tests it runs, such as LAB-718. Left out when there is none: the card didn't come from an issue, or it is a run by hand. */
   id?: string;
-  /** Whether it is switched off for test runs, also while it still has a run. Only a row of the dispatcher's has it, so the Machines tab has a switch only while one runs. */
+  /** Whether it is switched off for test runs, also while it still has a run. Only a row of the dispatcher's has it. */
   isOff?: boolean;
-  /** Its tier, from 1 up, which the Machines tab shows. Only a row of the dispatcher's has it, as with `isOff`. */
+  /** Its tier, from 1 up. Only a row of the dispatcher's has it, as with `isOff`. */
   tier?: number;
   /** What a rented machine costs for an hour in dollars, since when it is up and what it has cost since then, to the cent. Those two are null when the dispatcher doesn't say them, as for one that isn't connected. Left out for a machine of the user's own. */
   rented?: { price: number; since: number | null; cost: number | null };
