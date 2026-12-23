@@ -1530,12 +1530,14 @@ function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
  * It doesn't see all that: not an option that a variable, a substitution or an
  * odd form of the shell hides, nor a git that is run by a program that isn't
  * in RUNS_ANOTHER, such as `flock` or `trap`, nor one that a redirection hides
- * in what one of OTHER_SHELLS is given under another name, nor a change of folder but by one of MOVES before the git, nor a variable that is
- * set but by an assignment or `export`, as by `read` or `declare`. There, the
- * sandbox is what keeps hive's own files in git's folders, but it keeps few
- * other files from being read. Every other git runs in the sandbox as
- * it is. Then it takes the commands that run outside the sandbox only
- * on their own, in the forms that it knows. Where shells read the command in different ways, it is refused when any of those readings is.
+ * in what one of OTHER_SHELLS is given under another name, nor a change
+ * of folder but by one of MOVES before the git, nor a variable that is set but by
+ * an assignment or `export`, as by `read` or `declare`. There, the sandbox is
+ * what keeps hive's own files in git's folders, but it keeps few other files
+ * from being read. Every other git runs in the sandbox as it is. Then it takes
+ * the commands that run outside the sandbox only on their own, in the forms that
+ * it knows. Where shells read the command in different ways, it is refused when
+ * any of those readings is.
  */
 export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: unknown }, place: Place, cwd: string): Verdict {
   if (input.dangerouslyDisableSandbox === true) return { deny: "Every command runs in the sandbox. Run it without dangerouslyDisableSandbox." };
