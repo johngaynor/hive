@@ -193,7 +193,27 @@ test("each step's session has Claude Code's retry watchdog on, so that it waits 
   }
 });
 
-/** Each row is what a step starts with and the human changes meanwhile: what ~/.hive/billing has, the command that changes a file, the key and the account that both sessions get, and how often the keychain is asked. */
+/** Each row is a step that starts after the one above it: what ~/.hive/billing has then, the CLAUDE_CODE_SUBPROCESS_ENV_SCRUB of hive's own environment, and the one and the key that Claude Code gets, each null when it gets none. */
+const SCRUBBED: [billing: string, own: string | undefined, scrub: string | null, key: string | null][] = [
+  ["api", undefined, "1", API_KEY],
+  ["api", "0", "1", API_KEY],
+  ["subscription", undefined, null, null],
+  ["subscription", "0", "0", null],
+];
+
+test("in API mode, Claude Code gets the key and is told to keep it from what it runs, whatever hive's own environment says, and in Subscription mode hive doesn't tell it", async (t) => {
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "The plan." })]);
+  fakeKeychain(t, API_KEY);
+  for (const [i, [billing, own, scrub, key]] of SCRUBBED.entries()) {
+    setBilling(t, billing);
+    setEnv(t, "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", own);
+    await runStep(factory, factory.steps.plan!, newRun("A card", claude.folder));
+    const call = claude.calls()[i]!;
+    assert.deepEqual([call.scrub, call.billedTo], [scrub, key], `row ${i}`);
+  }
+});
+
+/** Each row is what a step starts with and the human changes meanwhile:what ~/.hive/billing has, the command that changes a file, the key and the account that both sessions get, and how often the keychain is asked. */
 const CHANGED: [what: string, billing: string, change: string, key: string, account: string, asked: number][] = [
   ["billing", "api", 'echo subscription > "$HOME/.hive/billing"', API_KEY, "", 1],
   ["account", "subscription", 'echo third > "$HOME/.hive/account"', "", "second", 0],
