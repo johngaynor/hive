@@ -2,7 +2,7 @@
 // herdr.test.ts has what it says of one repo.
 // Starts hive: none
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -262,6 +262,23 @@ for (const [what, watchesApi, watchesOwn, words] of WATCHED) {
   });
 }
 
+test("when hive can't open the folder of its spaces, the panel says why, and that the folder that decides may be no space's", (t) => {
+  const { checkout } = clonedRepo(t);
+  const space = ownSpaceFolder(checkout);
+  const nowhere = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+  t.after(() => rmSync(nowhere, { recursive: true }));
+  const hive = path.dirname(path.dirname(space));
+  const { mode } = statSync(hive);
+  chmodSync(hive, 0o000);
+  try {
+    const { repo, noRepo, noGitIn, space: decides, spaceUnsure } = cardsOf([nowhere, space]);
+    assert.deepEqual([repo, noGitIn, decides, spaceUnsure], [null, null, nowhere, true]);
+    assert.match(noRepo!, /^hive can't read your spaces, .*EACCES/);
+  } finally {
+    chmodSync(hive, mode);
+  }
+});
+
 /** Each row is a space that the panel can't use from its folder, how it comes to that, the parts of what the panel then says, given the space's folder and its repo's main folder, and the repos that it names as unread, if any. They are those of the same rows in space.test.ts, one with a repo that git can't open, and two with a folder that hive may not read, whose rights the function given back restores, so that the space can be cleared away. */
 const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout: string) => void | (() => void), says: (space: string, checkout: string) => string[], unread?: string[]][] = [
   [
@@ -329,7 +346,7 @@ for (const [what, make, says, unread = []] of NO_ONE_REPO) {
     const restore = make(t, space, checkout);
     try {
       const { noRepo, ...rest } = printed<ReturnType<typeof cardsOf>>(space);
-      assert.deepEqual([rest.repo, rest.repos, rest.unread.map(({ name }) => name), rest.label, rest.cards, rest.watch, rest.watches, rest.did, rest.didUnread, rest.space], [null, null, unread, null, [], null, null, null, null, space]);
+      assert.deepEqual([rest.repo, rest.repos, rest.unread.map(({ name }) => name), rest.label, rest.cards, rest.watch, rest.watches, rest.did, rest.didUnread, rest.space, rest.spaceUnsure, rest.noGitIn], [null, null, unread, null, [], null, null, null, null, space, false, null]);
       for (const part of says(space, checkout)) assert.ok(noRepo?.includes(part), `${part} is in ${noRepo}`);
       assert.deepEqual(cardsOf([other, space]), { ...cardsOf([other]), space }, "with a terminal in a repo, that repo decides");
     } finally {

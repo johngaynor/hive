@@ -23,7 +23,7 @@ const working = () => asking("q1", { status: "Working", text: "build", at: 1, as
 const stuck = () => asking("q1", { status: "Stuck", text: "build failed", asks: null, resume: { key: "r1", command: ["node", "cli.ts", "resume"] } });
 
 /** What the panel last read, in the repo at `repo` of hive's space s, for the Herdr space with the id `space`. `more` is what differs. */
-const tells = (cards: object[], repo: string | null = "/code/api", space = "s1", more: object = {}) => (world.kept["hive-seen"] = { repo, label: "Space/s", hiveSpace: "/s", cards, watch: null, space, ...more });
+const tells = (cards: object[], repo: string | null = "/code/api", space = "s1", more: object = {}) => (world.kept["hive-seen"] = { repo, label: "Space/s", hiveSpace: "/Users/me/.hive/spaces/s", cards, watch: null, space, ...more });
 
 /** V3 with these cards, whose tile Needs you is drawn, and the dialog of the card in /code/export over it. `first` is what differs in where the panel read them. */
 async function v3(cards: object[], kept: object = {}, first: object = {}) {
@@ -82,11 +82,11 @@ async function v3(cards: object[], kept: object = {}, first: object = {}) {
     checks: () => tick(shown.cx, 20_000),
     /** How many looks the tile has put off for 20 seconds. */
     putOff: () => shown.cx.timers.filter(({ ms }: { ms: number }) => ms === 20_000).length,
-    /** The one command that is under way ends, a look at the cards with these, or one that fails and prints `stderr`. With a `noRepo`, hive read none, and that is why. */
-    looks: async (cards: object[], code = 0, stderr = "", noRepo: string | null = null) => {
+    /** The one command that is under way ends, a look at the cards with these, or one that fails and prints `stderr`. `none` is why hive read none, if so. */
+    looks: async (cards: object[], code = 0, stderr = "", none: object = { noRepo: null, noGitIn: null }) => {
       await new Promise(setImmediate);
       assert.equal(world.reads.length, 1, "one command is under way");
-      world.reads.shift()({ code, stdout: JSON.stringify({ cards, noRepo }), stderr });
+      world.reads.shift()({ code, stdout: JSON.stringify({ cards, ...none }), stderr });
       await new Promise(setImmediate);
     },
     done: () => Promise.all(spawned),
@@ -198,13 +198,20 @@ test("Send and Enter do nothing while the box is empty or blank", async () => {
 });
 
 const BROKEN = "file:///x\nError: no git\n";
-const REPLACED = "hive runs no git in the worktree /code/export, since its .git leads to /x";
+/** What cards.ts gives when hive runs no git in the card's worktree, since its .git leads elsewhere, or is gone, as it is while hive clears the worktree away. */
+const REPLACED = { noRepo: `hive runs no git in the worktree ${FOLDER}, since its .git leads to "/x", and should lead to /y.`, noGitIn: { folder: FOLDER, gone: false } };
+const GONE = { noRepo: `hive runs no git in the worktree ${FOLDER}, since its .git leads to no git folder, and should lead to /y.`, noGitIn: { folder: FOLDER, gone: true } };
+/** What it gives when hive can't open the folder that has all of its spaces. */
+const NO_SPACES = { noRepo: "hive can't read your spaces, so it can't tell: EACCES", noGitIn: null };
 /** Each row is why an answer doesn't arrive, what the look just before finds, whether Herdr opens no tab, what the look 20 seconds later finds, or null when there is none, and what V3 says. A look that fails has what it prints in place of the cards, and one in which hive read none has why. */
-const FAILURES: [what: string, before: object[] | string | { noRepo: string }, noTab: boolean, after: object[] | string | null, why: string][] = [
+const FAILURES: [what: string, before: object[] | string | { noRepo: string }, noTab: boolean, after: object[] | string | { noRepo: string } | null, why: string][] = [
   ["the card is gone", [], false, null, "The card is gone."],
   ["the card asks something else", [asking("q2")], false, null, "The card asks something else now. Read that first."],
   ["the card can't be read", BROKEN, false, null, "Couldn't read the card: Error: no git"],
-  ["hive runs no git in the card's worktree", { noRepo: REPLACED }, false, null, `Couldn't read the card: ${REPLACED}`],
+  ["the .git of the card's worktree leads elsewhere", REPLACED, false, null, `Couldn't read the card: ${REPLACED.noRepo}`],
+  ["the .git of the card's worktree is gone before it is sent", GONE, false, null, `Couldn't read the card: ${GONE.noRepo}`],
+  ["the .git of the card's worktree leads elsewhere after 20 seconds", [asking()], false, REPLACED, `Couldn't see whether hive took the answer: ${REPLACED.noRepo}`],
+  ["hive can't read its spaces after 20 seconds", [asking()], false, NO_SPACES, `Couldn't see whether hive took the answer: ${NO_SPACES.noRepo}`],
   ["Herdr opens no tab", [asking()], true, null, "Couldn't open a tab: no room"],
   ["hive hasn't taken it after 20 seconds", [asking()], false, [asking()], "hive hasn't taken the answer. Its tab, hive: export, says why."],
   ["the card can't be read after 20 seconds", [asking()], false, BROKEN, "Couldn't see whether hive took the answer: Error: no git"],
@@ -216,7 +223,7 @@ for (const closed of [false, true]) {
       if (noTab) world.answer = (asked: string) => {
         if (asked === "tab.new") throw new Error("no room");
       };
-      const finds = (found: object[] | string | { noRepo: string }) => (typeof found === "string" ? looks([], 1, found) : "noRepo" in found ? looks([], 0, "", found.noRepo) : looks(found));
+      const finds = (found: object[] | string | { noRepo: string }) => (typeof found === "string" ? looks([], 1, found) : "noRepo" in found ? looks([], 0, "", found) : looks(found));
       box().set_value("Name the columns");
       click("ask-send");
       if (closed) close();
@@ -257,7 +264,7 @@ test("when hive takes the worktree of a card away after an answer, V3 doesn't sa
   await looks([asking()]);
   await looks([], 1); // Which tabs are idle can't be told.
   checks();
-  await looks([], 0, "", REPLACED);
+  await looks([], 0, "", GONE);
   await done();
   assert.equal(tabs().length, 1);
   assert.ok(!has("ask-failure-q1") && !inTile().ids.has("needs-unsent-q1"));
@@ -342,7 +349,25 @@ for (const [what, reads, note, first] of STOPS) {
   });
 }
 
-for (const [what, first, note] of [["went", {}, "The card is gone."], ["may be in a repo that git can't open", UNREAD, "Couldn't read the cards of web: fatal: not yours"]] as const) {
+test("the open dialog of a card of a space with two repos, read later as of the only one that git opens, still knows its repo when the card goes and when a look fails", async () => {
+  const { says } = await v3([asking("q1", { repo: "web" })], {}, SEVERAL);
+  const left = { unread: [{ name: "api", why: "fatal: not yours" }] };
+  tells([working()], "/code/web", "s1", left);
+  assert.ok(says().includes("The card is running already."));
+  tells([], "/code/web", "s1", left);
+  assert.ok(says().includes("The card is gone."), says().join("\n"));
+  tells([], "/code/web", "s1", { problem: "node ended with 1" });
+  assert.ok(says().includes("Couldn't read the cards: node ended with 1"), says().join("\n"));
+});
+
+/** Each row is what became of a card just before its dialog opened, what differs in what the panel had read, and what the dialog says. */
+const BEFORE: [what: string, first: object, says: string][] = [
+  ["went", {}, "The card is gone."],
+  ["may be in a repo that git can't open", UNREAD, "Couldn't read the cards of web: fatal: not yours"],
+  ["may be in either of two repos that git can't open", { unread: ["docs", "web"].map((name) => ({ name, why: "fatal: not yours" })) }, "Couldn't read the cards of docs: fatal: not yours\nCouldn't read the cards of web: fatal: not yours"],
+  ["is in a worktree that hive ran no git in any more", { repo: null, label: null, hiveSpace: null, ...REPLACED }, REPLACED.noRepo],
+];
+for (const [what, first, note] of BEFORE) {
   test(`the dialog of a card that ${what} before it could read it says so`, async () => {
     const { says } = await v3([], {}, first);
     assert.deepEqual(says(), ["×", note]);

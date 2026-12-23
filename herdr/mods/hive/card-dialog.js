@@ -30,40 +30,65 @@ export function handOver(taken, folder) {
   tellToSend([...toSend(), taken]);
 }
 
-/**
- * Why the card of a dialog isn't among those that were last read. `opened` is what `seen` gave as the dialog opened, `last`
- * the card as it was last read, or null when it never was, and `done` what can't be done with it here, as in "answered".
- * A card whose repo or space can't be read may still be there, so that is said, as the tile Needs you does. But why another
- * repo or space can't be read says nothing of this card.
- */
-export function whyMissing(opened, last, done) {
-  const at = seen();
-  const elsewhere = `The panel has the cards of another place now, so this one can't be ${done} here.`;
-  if (at.space !== opened.space) return elsewhere;
-  // The main folder of the card's repo, or null when it can't be told which of several it is in.
-  const home = opened.repo ?? opened.repos?.find(({ name }) => name === last?.repo)?.folder ?? null;
-  const here = inSpaceOf(opened, at);
-  const listed = at.repos?.find(({ folder }) => folder === home);
-  // The repo's name in its space. A card that was read in its one repo has none, and nor has one that was never read.
-  const name = listed?.name ?? (here && last?.repo ? last.repo : null);
-  const unread = (at.unread ?? []).filter((repo) => (name === null ? here && (last === null || at.repo !== home) : repo.name === name));
-  const whys = unreadRepos({ unread });
-  const note = noCardsNote(at);
-  if (at.repo && at.repo !== home) return whys.length > 0 ? whys.join("\n") : elsewhere;
-  if (at.repo || listed) return whys.length > 0 ? whys.join("\n") : (note ?? "The card is gone.");
-  // With no space, hive says why only of a worktree that it runs no git in, which may be the card's own.
-  const other = at.hiveSpace ? !here : Boolean(at.noRepo) && !at.noRepo.includes(` ${last?.folder},`);
-  if (other) return elsewhere;
-  // Of a card's own repo, git's reason says it all. Else why there is no repo is said too.
-  const all = name !== null && whys.length > 0 ? whys : [...whys, ...(note === null ? [] : [note])];
-  if (all.length > 0) return all.join("\n");
-  return home === null ? "The card is gone." : elsewhere; // Its repo is no longer in the space.
+/** The card in `folder` that a dialog is of, and where it was last read, which tells what a look without it means. */
+export class Followed {
+  /** Whether it was read at all since the dialog opened. */
+  wasRead = false;
+  /** The name of its repo in a space with several, or null while it was only read as of one repo. */
+  name = null;
+
+  constructor(folder) {
+    this.folder = folder;
+    /** What `seen` gave as the card was last read, or as the dialog opened. */
+    this.from = seen();
+    /** The main folder of its repo, or null when that can't be told. Of a card that was never read, it is the one repo that the panel had, if any. */
+    this.home = this.from.repo ?? null;
+  }
+
+  /** The card as it was last read, or undefined when it wasn't among those. */
+  read() {
+    const at = seen();
+    const card = at.cards?.find(({ folder }) => folder === this.folder);
+    if (card === undefined) return undefined;
+    this.wasRead = true;
+    this.from = at;
+    // Once a repo is the only one of its space that git opens, its cards don't have its name any more, and after a look that failed, no folder is known.
+    this.name = card.repo ?? this.name;
+    this.home = at.repo ?? at.repos?.find(({ name }) => name === card.repo)?.folder ?? this.home;
+    return card;
+  }
+
+  /**
+   * Why the card isn't among those that were last read, where `done` is what can't be done with it here, as in "answered".
+   * A card whose repo or space can't be read may still be there, so that is said, as the tile Needs you does. But why
+   * another repo or space can't be read says nothing of this card.
+   */
+  whyMissing(done) {
+    const { folder, from, home, wasRead } = this;
+    const at = seen();
+    const elsewhere = `The panel has the cards of another place now, so this one can't be ${done} here.`;
+    if (at.space !== from.space) return elsewhere;
+    const here = inSpaceOf(from, at);
+    const listed = at.repos?.find((repo) => repo.folder === home);
+    const name = listed?.name ?? (here ? this.name : null);
+    const unread = (at.unread ?? []).filter((repo) => (name === null ? here && (!wasRead || at.repo !== home) : repo.name === name));
+    const whys = unreadRepos({ unread });
+    const note = noCardsNote(at);
+    if (at.repo && at.repo !== home) return whys.length > 0 ? whys.join("\n") : elsewhere;
+    if (at.repo || listed) return whys.length > 0 ? whys.join("\n") : (note ?? "The card is gone.");
+    const other = at.hiveSpace ? !here : Boolean(at.noGitIn) && at.noGitIn.folder !== folder;
+    if (other) return elsewhere;
+    // Of a card's own repo, git's reason says it all. Else why there is no repo is said too.
+    const all = name !== null && whys.length > 0 ? whys : [...whys, ...(note === null ? [] : [note])];
+    if (all.length > 0) return all.join("\n");
+    return home === null ? "The card is gone." : elsewhere; // Its repo is no longer in the space.
+  }
 }
 
-/** Whether what the panel has read `at` a later look is of the hive space that the cards it had `opened` with are of. A repo's label names its space, wherever the terminals are, but it has none in several spaces. */
-function inSpaceOf(opened, at) {
+/** Whether what the panel has read `at` a later look is of the hive space that what it had read `from` is of. A repo's label names its space, wherever the terminals are, but it has none in several spaces. */
+function inSpaceOf(from, at) {
   if (!at.hiveSpace) return false;
-  return opened.label ? opened.label === `Space/${at.hiveSpace.split("/").at(-1)}` : opened.hiveSpace === at.hiveSpace;
+  return from.label ? from.label === `Space/${at.hiveSpace.split("/").filter(Boolean).at(-1)}` : from.hiveSpace === at.hiveSpace;
 }
 
 /** The whole of a dialog, for its pieces to go in. */

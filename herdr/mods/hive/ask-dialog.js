@@ -17,10 +17,10 @@ import { InputState, TextView, h_flex, v_flex } from "gpui-base";
 import { checking, props } from "herdr";
 import { AGE_MS } from "./agents.js";
 import { whyNot } from "./answers.js";
-import { BOX_MS, SIZE, boxRow, button, buttonRow, close, fact, factLines, failureLines, failuresOf, frame, handOver, head, noteLine, openDialog, sendButton, sentLine, stepFact, whyMissing } from "./card-dialog.js";
+import { BOX_MS, Followed, SIZE, boxRow, button, buttonRow, close, fact, factLines, failureLines, failuresOf, frame, handOver, head, noteLine, openDialog, sendButton, sentLine, stepFact } from "./card-dialog.js";
 import { modelName } from "./find.js";
 import { stoodFor } from "./needs.js";
-import { seen, sent } from "./seen.js";
+import { sent } from "./seen.js";
 import { sharedFailures, take } from "./sending.js";
 import { small } from "./switch.js";
 
@@ -39,7 +39,7 @@ export class AskDialog {
 
   constructor(cx) {
     this.folder = props()?.folder;
-    this.opened = seen();
+    this.followed = new Followed(this.folder);
     if (checking()) return;
     this.makeBox();
     cx.timer.every(BOX_MS, (cx) => {
@@ -50,7 +50,7 @@ export class AskDialog {
 
   /** The card as it was last read, or undefined when it wasn't among those. */
   card() {
-    const card = seen().cards?.find(({ folder }) => folder === this.folder);
+    const card = this.followed.read();
     if (card?.asks) this.last = card;
     return card;
   }
@@ -102,7 +102,7 @@ export class AskDialog {
 
   /** Why the card takes no answer, as `card` is now, which asks nothing. */
   stopped(card) {
-    if (card === undefined) return whyMissing(this.opened, this.last, "answered");
+    if (card === undefined) return this.followed.whyMissing("answered");
     const answer = this.last === null ? undefined : sent()[this.last.asks.key];
     if (answer !== undefined) return `The card has your answer: ${answer}. It is ${card.status}.`;
     return whyNot({ cards: [{ ...card, asks: null }] }, card);

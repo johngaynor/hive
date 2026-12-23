@@ -23,8 +23,10 @@ const again = () => stuck({ text: "build failed: No disk.", resume: resumes("r2"
 /** The same card once it runs. */
 const working = () => stuck({ status: "Working", text: "build", resume: null, answer: null });
 
+/** The folder of hive's space with this name. */
+const spaceAt = (name: string) => `/Users/me/.hive/spaces/${name}`;
 /** What the panel last read, in the repo at /code/api of hive's space s, for the Herdr space s1. `more` is what differs. */
-const reads = (cards: object[], more: object = {}) => (world.kept["hive-seen"] = { repo: "/code/api", label: "Space/s", hiveSpace: "/s", cards, watch: null, space: "s1", ...more });
+const reads = (cards: object[], more: object = {}) => (world.kept["hive-seen"] = { repo: "/code/api", label: "Space/s", hiveSpace: spaceAt("s"), cards, watch: null, space: "s1", ...more });
 /** What differs with no repo to read. */
 const NONE = { repo: null, label: null };
 /** What differs in the folder of a space with several repos. */
@@ -32,6 +34,11 @@ const SEVERAL = { repo: null, repos: ["api", "web"].map((name) => ({ name, folde
 const CLOSED = "fatal: detected dubious ownership in repository";
 /** Why hive can't use a space with a link that can't be followed, whose cards it then doesn't read. */
 const NO_LINK = "The space s can't be used, since hive can't follow its link web.";
+/** What cards.ts gives when hive can't open the folder that has all of its spaces. */
+const NO_SPACES = { noRepo: "hive can't read your spaces, so it can't tell: EACCES", noGitIn: null };
+/** What cards.ts gives when hive runs no git in the worktree in `folder`, since its .git leads elsewhere, or is gone, as it is while hive clears the worktree away. */
+const replaced = (folder = FOLDER) => ({ noRepo: `hive runs no git in the worktree ${folder}, since its .git leads to "/x", and should lead to /y.`, noGitIn: { folder, gone: false } });
+const GONE = { noRepo: `hive runs no git in the worktree ${FOLDER}, since its .git leads to no git folder, and should lead to /y.`, noGitIn: { folder: FOLDER, gone: true } };
 
 /** V3 with these cards, whose tile Needs you is drawn, and the dialog of the card in /code/sort over it. `more` is as `reads` takes it. */
 async function v3(cards: object[], more: object = {}) {
@@ -82,11 +89,11 @@ async function v3(cards: object[], more: object = {}) {
     starts: () => tick(shown.cx, 300),
     /** The 20 seconds are over. */
     checks: () => tick(shown.cx, 20_000),
-    /** The one command that is under way ends, a look at the cards with these, or one that fails and prints `stderr`. With a `noRepo`, hive read none, and that is why. */
-    looks: async (cards: object[], code = 0, stderr = "", noRepo: string | null = null) => {
+    /** The one command that is under way ends, a look at the cards with these, or one that fails and prints `stderr`. `none` is why hive read none, if so. */
+    looks: async (cards: object[], code = 0, stderr = "", none: object = { noRepo: null, noGitIn: null }) => {
       await new Promise(setImmediate);
       assert.equal(world.reads.length, 1, "one command is under way");
-      world.reads.shift()({ code, stdout: JSON.stringify({ cards, noRepo }), stderr });
+      world.reads.shift()({ code, stdout: JSON.stringify({ cards, ...none }), stderr });
       await new Promise(setImmediate);
     },
     done: () => Promise.all(spawned),
@@ -207,14 +214,16 @@ test("Send and Enter in the dialog of a stuck card do nothing while the box is b
 });
 
 const BROKEN = "file:///x\nError: no git\n";
-const REPLACED = "hive runs no git in the worktree /code/sort, since its .git leads to /x";
 /** Each row is why a card isn't got going, what the look just before finds, whether Herdr opens no tab, what the look 20 seconds later finds, or null when there is none, and what V3 says of a resume and of an answer. A look that fails has what it prints in place of the cards, and one in which hive read none has why. */
-const FAILURES: [what: string, before: object[] | string | { noRepo: string }, noTab: boolean, after: object[] | string | null, resume: string, answer: string][] = [
+const FAILURES: [what: string, before: object[] | string | { noRepo: string }, noTab: boolean, after: object[] | string | { noRepo: string } | null, resume: string, answer: string][] = [
   ["the card is gone", [], false, null, "The card is gone.", "The card is gone."],
   ["the card is stuck anew", [again()], false, null, "The card has run since, and is stuck again. Read how it stands first.", "The card has run since, and is stuck again. Read how it stands first."],
   ["the card can't be read", BROKEN, false, null, "Couldn't read the card: Error: no git", "Couldn't read the card: Error: no git"],
-  ["hive runs no git in the card's worktree", { noRepo: REPLACED }, false, null, `Couldn't read the card: ${REPLACED}`, `Couldn't read the card: ${REPLACED}`],
+  ["the .git of the card's worktree leads elsewhere", replaced(), false, null, `Couldn't read the card: ${replaced().noRepo}`, `Couldn't read the card: ${replaced().noRepo}`],
+  ["the .git of the card's worktree is gone before it is sent", GONE, false, null, `Couldn't read the card: ${GONE.noRepo}`, `Couldn't read the card: ${GONE.noRepo}`],
   ["Herdr opens no tab", [stuck()], true, null, "Couldn't open a tab: no room", "Couldn't open a tab: no room"],
+  ["the .git of the card's worktree leads elsewhere after 20 seconds", [stuck()], false, replaced(), `Couldn't see whether hive resumed the card: ${replaced().noRepo}`, `Couldn't see whether hive took the answer: ${replaced().noRepo}`],
+  ["hive can't read its spaces after 20 seconds", [stuck()], false, NO_SPACES, `Couldn't see whether hive resumed the card: ${NO_SPACES.noRepo}`, `Couldn't see whether hive took the answer: ${NO_SPACES.noRepo}`],
   ["hive hasn't taken it after 20 seconds", [stuck()], false, [stuck()], "hive hasn't resumed the card. Its tab, hive: sort, says why.", "hive hasn't taken the answer. Its tab, hive: sort, says why."],
 ];
 for (const [what, before, noTab, after, ...whys] of FAILURES) {
@@ -224,7 +233,7 @@ for (const [what, before, noTab, after, ...whys] of FAILURES) {
       if (noTab) world.answer = (asked: string) => {
         if (asked === "tab.new") throw new Error("no room");
       };
-      const finds = (found: object[] | string | { noRepo: string }) => (typeof found === "string" ? looks([], 1, found) : "noRepo" in found ? looks([], 0, "", found.noRepo) : looks(found));
+      const finds = (found: object[] | string | { noRepo: string }) => (typeof found === "string" ? looks([], 1, found) : "noRepo" in found ? looks([], 0, "", found) : looks(found));
       box().set_value("Sort by date");
       click(id);
       starts();
@@ -260,7 +269,7 @@ for (const id of ["stuck-resume", "stuck-send"]) {
     await looks([stuck()]);
     await looks([], 1); // Which tabs are idle can't be told.
     checks();
-    await looks([], 0, "", REPLACED);
+    await looks([], 0, "", GONE);
     await done();
     assert.equal(tabs().length, 1);
     assert.ok(!has("stuck-failure-r1") && !inTile().ids.has("needs-unsent-r1"));
@@ -276,21 +285,25 @@ const STOPS: [what: string, first: object, cards: object[], then: object, says: 
   ["is of another repo than the panel's", {}, [], { repo: "/code/web" }, ELSEWHERE],
   ["is of another repo than the panel's, whose next look fails", {}, [], { repo: "/code/web", problem: "node ended with 1" }, ELSEWHERE],
   ["is of another Herdr space than the panel's, whose folder can't be used", {}, [], { ...NONE, noRepo: NO_LINK, space: "s2" }, ELSEWHERE],
-  ["is of another space of hive's than the panel's, which can't be used", {}, [], { ...NONE, noRepo: NO_LINK, hiveSpace: "/t" }, ELSEWHERE],
-  ["is of another space of hive's than the panel's, with a repo of the same name that can't be read", SEVERAL, [], { ...NONE, noRepo: "none", hiveSpace: "/t", unread: [{ name: "web", why: CLOSED }] }, ELSEWHERE],
-  ["is of another space of hive's than the panel's, each repo of which is in several", { label: null }, [], { ...NONE, noRepo: NO_LINK, hiveSpace: "/t" }, ELSEWHERE],
+  ["is of another space of hive's than the panel's, which can't be used", {}, [], { ...NONE, noRepo: NO_LINK, hiveSpace: spaceAt("t") }, ELSEWHERE],
+  ["is of another space of hive's than the panel's, with a repo of the same name that can't be read", SEVERAL, [], { ...NONE, noRepo: "none", hiveSpace: spaceAt("t"), unread: [{ name: "web", why: CLOSED }] }, ELSEWHERE],
+  ["is of another space of hive's than the panel's, each repo of which is in several", { label: null }, [], { ...NONE, noRepo: NO_LINK, hiveSpace: spaceAt("t") }, ELSEWHERE],
   ["is gone from the panel, whose next look fails", {}, [], { problem: "node ended with 1" }, "Couldn't read the cards: node ended with 1"],
   ["is gone from the panel of several repos, whose next look fails", SEVERAL, [], { repo: null, problem: "node ended with 1" }, "Couldn't read the cards: node ended with 1"],
   ["is of a space that can't be used now", {}, [], { ...NONE, noRepo: NO_LINK }, NO_LINK],
-  ["is of a space that can't be used now, and was read from a terminal in its repo, with one in another space", { hiveSpace: "/t" }, [], { ...NONE, noRepo: NO_LINK }, NO_LINK],
+  ["is of a space that can't be used now, and was read from a terminal in its repo, with one in another space", { hiveSpace: spaceAt("t") }, [], { ...NONE, noRepo: NO_LINK }, NO_LINK],
   ["is of a repo in several spaces, whose folder can't be used now", { label: null }, [], { ...NONE, noRepo: NO_LINK }, NO_LINK],
   ["is of a space with several repos that can't be used now", SEVERAL, [], { ...NONE, noRepo: NO_LINK }, NO_LINK],
   ["is of the one repo of a space, which git can't open now", {}, [], { ...NONE, noRepo: "The space /s has no repo.", unread: [{ name: "api", why: CLOSED }] }, `Couldn't read the cards of api: ${CLOSED}\nThe space /s has no repo.`],
   ["is of the one repo of a space, beside one that git can't open, and is gone", { unread: [{ name: "web", why: CLOSED }] }, [], { unread: [{ name: "web", why: CLOSED }] }, "The card is gone."],
   ["is of the one repo of a space, which has another now, and can't be read", {}, [], { ...SEVERAL, unread: [{ name: "api", why: CLOSED }] }, `Couldn't read the cards of api: ${CLOSED}`],
   ["is of a repo that is no longer in the space", SEVERAL, [], { ...SEVERAL, repos: ["api", "docs"].map((name) => ({ name, folder: `/code/${name}` })) }, ELSEWHERE],
-  ["is in a worktree that hive runs no git in now", {}, [], { ...NONE, hiveSpace: null, noRepo: REPLACED }, REPLACED],
-  ["is read no more, since the only terminal is in another worktree, which hive runs no git in", {}, [], { ...NONE, hiveSpace: null, noRepo: REPLACED.replace("/code/sort", "/code/sort-2") }, ELSEWHERE],
+  ["is of the one repo of a space, which has another now that can't be read, and is gone", {}, [], { ...SEVERAL, unread: [{ name: "web", why: CLOSED }] }, "The card is gone."],
+  ["is of one of two repos, neither of which git can open now", SEVERAL, [], { ...NONE, noRepo: "The space /s has no repo.", unread: ["api", "web"].map((name) => ({ name, why: CLOSED })) }, `Couldn't read the cards of web: ${CLOSED}`],
+  ["is of another space of hive's than the panel's, with one repo, beside one of the same name that can't be read", SEVERAL, [], { repo: "/code/docs", label: "Space/t", hiveSpace: spaceAt("t"), unread: [{ name: "web", why: CLOSED }] }, ELSEWHERE],
+  ["is in a worktree that hive runs no git in now", {}, [], { ...NONE, hiveSpace: null, ...replaced() }, replaced().noRepo],
+  ["is read no more, since the only terminal is in another worktree, which hive runs no git in", {}, [], { ...NONE, hiveSpace: null, ...replaced("/code/sort-2") }, ELSEWHERE],
+  ["is read no more, since hive can't read its spaces", SEVERAL, [], { ...NONE, hiveSpace: null, ...NO_SPACES }, NO_SPACES.noRepo],
   ["is read no more, since no terminal is in a repo", {}, [], { ...NONE, hiveSpace: null, noRepo: null }, "Open a terminal in a repo to see its cards."],
   ["runs, and is of the one repo that git still opens", SEVERAL, [working()], { unread: [{ name: "api", why: CLOSED }], repo: "/code/web" }, "The card is no longer stuck. It is Working: build"],
   ["is of one of several repos, which can't be read now", SEVERAL, [], { ...SEVERAL, unread: [{ name: "web", why: CLOSED }] }, `Couldn't read the cards of web: ${CLOSED}`],
@@ -316,12 +329,39 @@ for (const [what, first, cards, then, note] of STOPS) {
   });
 }
 
+/** Each row is what the panel reads once the card ran and was read as of the one repo that git still opened, and what the dialog then says. */
+const AFTER: [what: string, then: object, says: string][] = [
+  ["the card goes", {}, "The card is gone."],
+  ["a look fails", { problem: "node ended with 1" }, "Couldn't read the cards: node ended with 1"],
+  ["git opens both repos again, but the card's can't be read", { ...SEVERAL, unread: [{ name: "web", why: CLOSED }] }, `Couldn't read the cards of web: ${CLOSED}`],
+];
+for (const [what, then, note] of AFTER) {
+  test(`the open dialog of a card of a space with two repos, read later as of the only one that git opens, still knows its repo when ${what}`, async () => {
+    const { says } = await v3([stuck({ repo: "web" })], SEVERAL);
+    const left = { repo: "/code/web", unread: [{ name: "api", why: CLOSED }] };
+    reads([working()], left);
+    assert.ok(says().includes("The card is no longer stuck. It is Working: build"));
+    reads([], { ...left, ...then });
+    assert.ok(says().includes(note), says().join("\n"));
+  });
+}
+
+test("once the card was read in another Herdr space, its open dialog says why a look fails there", async () => {
+  const { says } = await v3([stuck()]);
+  reads([working()], { space: "s2" });
+  assert.ok(says().includes("The card is no longer stuck. It is Working: build"));
+  reads([], { space: "s2", problem: "node ended with 1" });
+  assert.ok(says().includes("Couldn't read the cards: node ended with 1"), says().join("\n"));
+});
+
 /** Each row is what became of a card just before its dialog opened, what differs in what the panel had read, and what the dialog says. */
 const BEFORE: [what: string, at: object, says: string][] = [
   ["went", {}, "The card is gone."],
   ["went from one of several repos", SEVERAL, "The card is gone."],
   ["couldn't be read any more", { ...SEVERAL, unread: [{ name: "web", why: CLOSED }] }, `Couldn't read the cards of web: ${CLOSED}`],
   ["may be in a repo that git can't open, beside the only one that it opens,", { unread: [{ name: "web", why: CLOSED }] }, `Couldn't read the cards of web: ${CLOSED}`],
+  ["may be in either of two repos that git can't open", { unread: ["docs", "web"].map((name) => ({ name, why: CLOSED })) }, `Couldn't read the cards of docs: ${CLOSED}\nCouldn't read the cards of web: ${CLOSED}`],
+  ["is in a worktree that hive ran no git in any more", { ...NONE, hiveSpace: null, ...replaced() }, replaced().noRepo],
 ];
 for (const [what, at, note] of BEFORE) {
   test(`the dialog of a stuck card that ${what} before the dialog could read it says so`, async () => {

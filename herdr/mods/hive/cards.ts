@@ -27,6 +27,7 @@ import { factoryFor } from "../../../src/card/run-factory.ts";
 import { linesOf, readDidOrThrow, readDispatched, stepsLogged } from "../../../src/card/log.ts";
 import type { Did, Entry } from "../../../src/card/log.ts";
 import { hasOrigin, readAt } from "../../../src/git/origin.ts";
+import { NoGitThere } from "../../../src/git/place.ts";
 import { progressOf } from "../../../src/runner/progress.ts";
 import { dispatcherOf, notifierOf } from "../../../src/runner/reach.ts";
 import { MOST_TIMES, isFinished, issuesShown, nextOf, position, ranTooOften, sentFor, waitsFor } from "../../../src/card/position.ts";
@@ -35,7 +36,7 @@ import { readRuns } from "../../../src/runner/runs.ts";
 import { standsHere } from "../../../src/runner/stands.ts";
 import { HiveError, saidBy } from "../../../src/error.ts";
 import { plain } from "../../../src/plain.ts";
-import { SpacesUnread, linkedRepos, openedRepos, repoOfSpace, spaceLabel } from "../../../src/space/space.ts";
+import { SpacesUnread, linkedRepos, openedRepos, repoOfSpace, spaceAt, spaceLabel } from "../../../src/space/space.ts";
 import type { LinkedRepo, OtherRepo } from "../../../src/space/space.ts";
 import { checkoutOf, git, works } from "../../../src/git/git.ts";
 import { routineRunning } from "../../../src/routine/routine-note.ts";
@@ -263,38 +264,53 @@ export interface Dispatcher {
  * In a space's folder, `unread` has the space's repos that git can't open, and of several also those whose cards can't be read, each with why. Their cards are missing from `cards`. A link that can't be followed is in neither: hive then can't use the space, so there are no cards at all, and `noRepo` says why.
  * `watches` says whether a watch runs for each repo of a space with several, and as which process, by name, also for one that git can't open or whose cards can't be read. It is null wherever `repos` is.
  * `did` has what the watches of each repo of such a space did, by repo and then the newest first, whether or not one runs now, without those of a repo whose lines can't be read, or that git can't open, which `didUnread` has, each with why. Both are null wherever `repos` is.
- * The label is null when the repo is in no space or in several, so that the panel can't tell which issues are its own. `space` is the first of the folders that is a space's folder, or null when none is.
+ * The label is null when the repo is in no space or in several, so that the panel can't tell which issues are its own. `space` is the first of the folders that is a space's folder, or null when none is. When hive can't tell whether a folder is one, since it can't open ~/.hive, say, that counts as one too, and `spaceUnsure` is true.
+ * `noGitIn` is the worktree that `noRepo` says hive runs no git in, and whether that has no .git at all, as while hive clears it away. It is null when `noRepo` says anything else.
  */
-export function cardsOf(folders: string[]): { repo: string | null; label: string | null; cards: Card[]; watch: Watch | null; space: string | null; noRepo: string | null; repos: OtherRepo[] | null; across: Across | null; unread: UnreadRepo[]; watches: RepoWatch[] | null; did: RepoDid[] | null; didUnread: UnreadRepo[] | null } {
+export function cardsOf(folders: string[]): { repo: string | null; label: string | null; cards: Card[]; watch: Watch | null; space: string | null; spaceUnsure: boolean; noRepo: string | null; noGitIn: { folder: string; gone: boolean } | null; repos: OtherRepo[] | null; across: Across | null; unread: UnreadRepo[]; watches: RepoWatch[] | null; did: RepoDid[] | null; didUnread: UnreadRepo[] | null } {
   const own = folders.at(-1) ?? "";
   folders = folders.filter((folder) => folder !== "");
   const spaces = folders.map(oneRepoOf);
   const whole = own === "" ? null : spaces.at(-1)!;
-  const refused: string[] = [];
+  const refused: HiveError[] = [];
   const isInCheckout = (folder: string) => {
     try {
       return checkoutOf(folder) !== null;
     } catch (error) {
       if (!(error instanceof HiveError)) throw error;
-      refused.push(plain(error.message));
+      refused.push(error);
       return false;
     }
   };
   if (folders.length > 1 && whole !== null && whole.repo === null && whole.repos !== null && !isInCheckout(own)) return cardsOf([own]);
   const space = folders.find((_, i) => spaces[i] !== null) ?? null;
-  const none = { repo: null, label: null, cards: [], watch: null, space, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null };
+  const spaceUnsure = space !== null && !canTellSpace(space);
+  const none = { repo: null, label: null, cards: [], watch: null, space, spaceUnsure, noGitIn: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null };
   for (const [i, folder] of folders.entries()) {
-    if (isInCheckout(folder)) return { ...cardsIn(folder), space, noRepo: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null };
+    if (isInCheckout(folder)) return { ...cardsIn(folder), space, spaceUnsure, noRepo: null, noGitIn: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null };
     const found = spaces[i] ?? null;
     if (found === null) continue;
-    if (found.repo !== null) return { ...cardsIn(found.repo), space, noRepo: null, repos: null, across: null, unread: found.unread, watches: null, did: null, didUnread: null };
+    if (found.repo !== null) return { ...cardsIn(found.repo), space, spaceUnsure, noRepo: null, noGitIn: null, repos: null, across: null, unread: found.unread, watches: null, did: null, didUnread: null };
     if (found.repos === null) return { ...none, noRepo: found.noRepo, unread: found.unread };
     const { cards, unread } = cardsAcross(found.repos);
     // Not by spaceLabel, which can't tell the space of a repo that is in another one too.
     const label = `Space/${path.basename(path.resolve(folder))}`;
     return { ...none, label, cards, noRepo: found.noRepo, repos: found.repos, across: acrossOf(folder, found.unread), unread: [...found.unread, ...unread], watches: watchesOf(found.repos, found.unread), ...didAcross(found.repos, found.unread) };
   }
-  return { ...none, noRepo: refused[0] ?? null };
+  const [first] = refused;
+  if (first === undefined) return { ...none, noRepo: null };
+  return { ...none, noRepo: plain(first.message), noGitIn: first instanceof NoGitThere ? { folder: first.folder, gone: first.gone } : null };
+}
+
+/** Whether hive can tell if `folder` is a space's folder. */
+function canTellSpace(folder: string): boolean {
+  try {
+    spaceAt(folder);
+    return true;
+  } catch (error) {
+    if (error instanceof SpacesUnread) return false;
+    throw error;
+  }
 }
 
 /** What the space in `folder`, which has several repos, has for the issues and the watches of all of them. `closed` has those that git can't open, whose teams can't be told either. `github` is no team, and a repo that names no place adds none. */

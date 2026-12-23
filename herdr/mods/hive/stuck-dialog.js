@@ -13,10 +13,10 @@ import { div } from "gpui-kit";
 import { InputState, TextView, v_flex } from "gpui-base";
 import { checking, props } from "herdr";
 import { AGE_MS, money } from "./agents.js";
-import { BOX_MS, SIZE, boxRow, button, buttonRow, close, fact, factLines, failureLines, failuresOf, frame, handOver, head, noteLine, openDialog, sendButton, sentLine, stepFact, whyMissing } from "./card-dialog.js";
+import { BOX_MS, Followed, SIZE, boxRow, button, buttonRow, close, fact, factLines, failureLines, failuresOf, frame, handOver, head, noteLine, openDialog, sendButton, sentLine, stepFact } from "./card-dialog.js";
 import { modelName } from "./find.js";
 import { stoodFor } from "./needs.js";
-import { seen, sent } from "./seen.js";
+import { sent } from "./seen.js";
 import { sharedFailures, takeOn } from "./sending.js";
 
 export function openStuck({ folder }) {
@@ -35,7 +35,7 @@ export class StuckDialog {
 
   constructor(cx) {
     this.folder = props()?.folder;
-    this.opened = seen();
+    this.followed = new Followed(this.folder);
     if (checking()) return;
     this.makeBox();
     cx.timer.every(BOX_MS, (cx) => {
@@ -46,7 +46,7 @@ export class StuckDialog {
 
   /** The card as it was last read, or undefined when it wasn't among those. */
   card() {
-    const card = seen().cards?.find(({ folder }) => folder === this.folder);
+    const card = this.followed.read();
     if (card !== undefined) this.last = card;
     return card;
   }
@@ -87,7 +87,7 @@ export class StuckDialog {
 
   /** Why the card can't be got going here, as `card` is now, which isn't stuck. */
   stopped(card) {
-    return card === undefined ? whyMissing(this.opened, this.last, "got going") : `The card is no longer stuck. It is ${card.status}: ${card.text}`;
+    return card === undefined ? this.followed.whyMissing("got going") : `The card is no longer stuck. It is ${card.status}: ${card.text}`;
   }
 }
 

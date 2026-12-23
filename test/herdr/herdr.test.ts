@@ -800,27 +800,28 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   assert.equal(watch!.running, null);
   assert.equal(dispatcher.running, null);
   assert.deepEqual(notifier, { running: null, start: ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "notifier"], folder: dispatcher.folder });
-  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, space: null, noRepo: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null, routines: { running: [], ended: [], can: [], start: null, issues: null, unread: [] }, dispatcher, notifier, version: hive.version }, "the dispatcher and the notifier are the same with no repo");
+  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, space: null, spaceUnsure: false, noRepo: null, noGitIn: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null, routines: { running: [], ended: [], can: [], start: null, issues: null, unread: [] }, dispatcher, notifier, version: hive.version }, "the dispatcher and the notifier are the same with no repo");
 });
 
-/** Each row is what became of the .git of a card's worktree that a terminal is in, how, and how the panel has that card, or null when it has it no more. */
-const REPLACED: [what: string, replace: (dotGit: string) => void, text: RegExp | null][] = [
-  ["was replaced", (dotGit) => writeFileSync(dotGit, "gitdir: /elsewhere\n"), /^hive runs no git in the worktree .*\/a-card, since its \.git leads to "\/elsewhere", /],
-  ["is gone", (dotGit) => rmSync(dotGit), null],
+/** Each row is what became of the .git of a card's worktree that a terminal is in, how, how the panel has that card, or null when it has it no more, and whether the .git is gone, as it is while hive clears a worktree away. */
+const REPLACED: [what: string, replace: (dotGit: string) => void, text: RegExp | null, gone: boolean][] = [
+  ["was replaced", (dotGit) => writeFileSync(dotGit, "gitdir: /elsewhere\n"), /^hive runs no git in the worktree .*\/a-card, since its \.git leads to "\/elsewhere", /, false],
+  ["names no folder", (dotGit) => writeFileSync(dotGit, ""), /^hive runs no git in the worktree .*\/a-card, since its \.git leads to no git folder, /, false],
+  ["is gone", (dotGit) => rmSync(dotGit), null, true],
 ];
 
-for (const [what, replace, text] of REPLACED) {
+for (const [what, replace, text, gone] of REPLACED) {
   test(`with a terminal in a card's worktree whose .git ${what}, the panel goes on to the next folder, and with no other says why it has no cards`, (t) => {
     const { checkout } = clonedRepo(t);
     const { folder } = cardAt(checkout, "A card", []);
     cardAt(checkout, "Another card", []);
     replace(path.join(folder, ".git"));
     const read = printed<ReturnType<typeof cardsOf>>(folder, checkout);
-    assert.deepEqual([read.repo, read.noRepo, read.cards.map(({ name }) => name).sort()], [checkout, null, text === null ? ["another-card"] : ["a-card", "another-card"]]);
+    assert.deepEqual([read.repo, read.noRepo, read.noGitIn, read.cards.map(({ name }) => name).sort()], [checkout, null, null, text === null ? ["another-card"] : ["a-card", "another-card"]]);
     if (text !== null) assert.match(read.cards.find(({ name }) => name === "a-card")!.text, text);
     for (const folders of [[folder], [folder, ""]]) {
       const alone = printed<ReturnType<typeof cardsOf>>(...folders);
-      assert.deepEqual([alone.repo, alone.cards], [null, []]);
+      assert.deepEqual([alone.repo, alone.cards, alone.noGitIn], [null, [], { folder, gone }]);
       assert.match(alone.noRepo!, /^hive runs no git in the worktree .*\/a-card, since its \.git leads to /);
     }
   });

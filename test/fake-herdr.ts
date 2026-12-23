@@ -118,13 +118,20 @@ export function read(tree: any, color?: string, found: { texts: { text: string; 
   return found;
 }
 
+/** An element that stacks what is in it, as `flex_col` has it do, but made in one call, as the kit's is. */
+function column(): any {
+  const made = element();
+  made.stacked = "down";
+  return made;
+}
+
 const kit = () => ({
   View: class {},
   div: element,
   svg: drawing,
   image: drawing,
   h_flex: element,
-  v_flex: () => element().flex_col(),
+  v_flex: column,
   PathBuilder: { fill: element, stroke },
   TextView: { new: element, markdown: (id: string, text: string) => element().id(id).child(text) },
   Input: { new: element },
