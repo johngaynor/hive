@@ -214,7 +214,7 @@ Until then, a rule for an agent goes in one of these, and no real need has turne
 
 Every other key of the spec that hive doesn't read, such as `integrations`, is let through by the schema and left alone. `scorerDefaults` is left alone too, also with a `runner`, an `mcpServers`, a `secrets` or a model that starts with `router:` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
 
-**Of an entry of `repositories`, hive checks the forge,** as the table above says, and holds [each `requiredRepos` entry, and a routine,](#the-repos-that-a-factory-and-its-workers-name) to the list. `hive show` prints the repos after the factory's name, or `any repo` when there are none, and nothing keeps a card of another repo from going through the factory. hive never reads the `deferred` of one.
+**Of an entry of `repositories`, hive checks the forge,** as the table above says. It also [holds each `requiredRepos` entry of a worker to the list, and refuses a routine that has any entry in it](#the-repos-that-a-factory-and-its-workers-name). `hive show` prints the repos after the factory's name, or `any repo` when there are none, and nothing keeps a card of another repo from going through the factory. hive never reads the `deferred` of one.
 
 **Seven more kinds of file in the spec do nothing in hive.** In the own folder of a factory or a routine, hive leaves these alone, and each is safe to leave unread:
 
@@ -300,9 +300,9 @@ requiredRepos:
 factory.yaml: it has repositories, and a routine works in the repo that it is started in
 ```
 
-So in a routine, a `requiredRepos` entry can only be mended by taking it out of the worker.
+So a routine can't mend a problem with a `requiredRepos` entry by adding the repo to `repositories`. Take the entry out of the worker instead. When the worker is from an import, give the routine a worker of its own with the same name that extends it and has `requiredRepos: []`, which takes the place of the shared one's.
 
-A routine with an entry on another forge than GitHub is first told [that hive can't work with that forge](#what-hive-refuses-of-020), and of this problem only once that is put right. An import's `repositories` [doesn't come with its blueprint](#what-a-factory-can-extend), so an entry on GitHub there is no problem for a routine that extends it. But an import with an entry on another forge can't be used, by a routine or a factory, and the problem comes after the name of the import file, as in `imports/base.yaml: its repository acme/api is on gitlab, and hive can only work with github`. `hive show` and `hive expand` don't tell a routine that it has `repositories`, since they read a routine's folder as a factory's.
+A routine with an entry on another forge than GitHub is first told [that hive can't work with that forge](#what-hive-refuses-of-020), and of this problem only once that is put right. An import's `repositories` [doesn't come with its blueprint](#what-a-factory-can-extend), so an entry on GitHub there is no problem for a routine that extends it. But an import with an entry on another forge can't be used, by a routine or a factory, and the problem comes after the name of the import file, as in `imports/base.yaml: factory.yaml: its repository acme/api is on gitlab, and hive can only work with github`. `hive show` and `hive expand` don't tell a routine that it has `repositories`, since they read a routine's folder as a factory's.
 
 ## What another runtime does with hive's keys
 
