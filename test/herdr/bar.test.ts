@@ -52,15 +52,30 @@ for (const [what, kept, spaces, runs, size] of STARTS) {
 }
 
 const RUNNING = { pid: 7, since: 1 };
-/** Each row is what the panel last read, as seen.js shares it, and the colour of the light of the watch, the dispatcher and the notifier. */
-const SEEN: [what: string, seen: object | undefined, lights: string[]][] = [
+/** An element's tooltip, or undefined when it has none, since any name that isn't there reads as a method of the kit's. */
+const tipOf = (element: any) => ("tip" in element ? element.tip : undefined);
+/** What the panel read in the folder of a space with the repos hive and hive-demo, by whether a watch runs for each, or null for one that can't be read, while the dispatcher and the notifier run. */
+const inSpace = (hive: boolean | null, demo: boolean | null) => ({
+  repo: null,
+  watch: null,
+  across: { folder: "/s/hive", watch: ["node", "cli.ts", "watch"] },
+  watches: Object.entries({ hive, "hive-demo": demo }).map(([name, running], i) => ({ name, running, process: running ? { pid: 11 + i, since: 1 } : null, why: running === null ? "EISDIR" : null })),
+  dispatcher: { running: RUNNING },
+  notifier: { running: RUNNING },
+});
+/** Each row is what the panel last read, as seen.js shares it, the colour of the light of the watch, the dispatcher and the notifier, and the tooltip of the watch's light, if it has one. */
+const SEEN: [what: string, seen: object | undefined, lights: string[], tip?: string][] = [
   ["nothing has been read yet", undefined, ["dim", "dim", "dim"]],
   ["all three run", { watch: { running: RUNNING }, dispatcher: { running: RUNNING }, notifier: { running: RUNNING } }, ["ansi2", "ansi2", "ansi2"]],
   ["only the dispatcher runs", { watch: { running: null }, dispatcher: { running: RUNNING }, notifier: { running: null } }, ["dim", "ansi2", "dim"]],
   ["the watch can't be read", { watch: null, problem: "Error: broken", dispatcher: { running: null }, notifier: { running: null } }, ["dim", "dim", "dim"]],
+  ["every repo of a space with several has a watch", inSpace(true, true), ["ansi2", "ansi2", "ansi2"]],
+  ["no repo of a space with several has a watch", inSpace(false, false), ["dim", "ansi2", "ansi2"], "watch off"],
+  ["only some repos of a space with several have a watch", inSpace(true, false), ["blocked", "ansi2", "ansi2"], "no watch for hive-demo"],
+  ["the watch of one repo of a space with several can't be read", inSpace(true, null), ["ansi1", "ansi2", "ansi2"], "unknown for hive-demo"],
 ];
-for (const [what, seen, lights] of SEEN) {
-  test(`when ${what}, the bar's Services widget has a light and a name for the watch, the dispatcher and the notifier, green for each that runs and grey else`, async () => {
+for (const [what, seen, lights, tip] of SEEN) {
+  test(`when ${what}, the bar's Services widget has a name for the watch, the dispatcher and the notifier, with the lights ${lights.join(", ")}, and ${tip === undefined ? "no tooltip" : `the watch's tooltip "${tip}"`}`, async () => {
     newWorld({ kept: { "hive-bar-off": ["machines"], ...(seen === undefined ? {} : { "hive-seen": seen }) } });
     fakeHerdr();
     const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
@@ -70,14 +85,15 @@ for (const [what, seen, lights] of SEEN) {
     assert.deepEqual(texts.map(({ text, color }) => [text, color]), [["Watch", "muted"], ["Dispatcher", "muted"], ["Notifier", "muted"]]);
     const shown = ["watch", "dispatcher", "notifier"].map((name) => ids.get(`bar-${name}`));
     assert.deepEqual(shown.map(({ fill }) => fill), lights);
+    assert.deepEqual(shown.map(tipOf), [tip, undefined, undefined]);
     for (const light of shown) assert.deepEqual([light.wide, light.high], [7, 7]);
   });
 }
 
 const NOW = new Date(2026, 0, 5, 18, 0).getTime();
 const ago = (ms: number) => NOW - ms;
-/** Each row is what the panel last read, then all that the Regular Services widget says, in order, each with its colour, and the colour of the light of the watch, the dispatcher and the notifier. */
-const REGULAR: [what: string, seen: object | undefined, said: string[], lights: string[]][] = [
+/** Each row is what the panel last read, then all that the Regular Services widget says, in order, each with its colour, the colour of the light of the watch, the dispatcher and the notifier, and the tooltip of the watch's light, if it has one. */
+const REGULAR: [what: string, seen: object | undefined, said: string[], lights: string[], tip?: string][] = [
   ["all three run, and the watch looked 20s ago", { watch: { running: RUNNING, looked: ago(20_000) }, dispatcher: { running: RUNNING }, notifier: { running: RUNNING } }, ["Watch · 20s ago", "Dispatcher", "Notifier", "Stop"], ["ansi2", "ansi2", "ansi2"]],
   ["the notifier is off", { watch: { running: RUNNING, looked: ago(190_000) }, dispatcher: { running: RUNNING }, notifier: { running: null } }, ["Watch · 3m ago", "Dispatcher", "Notifier · off", "Stop"], ["ansi2", "ansi2", "dim"]],
   ["the dispatcher is off", { watch: { running: RUNNING, looked: ago(5_000) }, dispatcher: { running: null }, notifier: { running: RUNNING } }, ["Watch · 5s ago", "Dispatcher · off", "Notifier", "Start"], ["ansi2", "dim", "ansi2"]],
@@ -85,8 +101,12 @@ const REGULAR: [what: string, seen: object | undefined, said: string[], lights: 
   ["the watch hasn't looked yet", { watch: { running: RUNNING, looked: null }, dispatcher: { running: RUNNING }, notifier: { running: RUNNING } }, ["Watch", "Dispatcher", "Notifier", "Stop"], ["ansi2", "ansi2", "ansi2"]],
   ["the dispatcher can't be read", { watch: { running: RUNNING, looked: ago(20_000) }, dispatcher: { problem: "Error: broken" }, notifier: { running: RUNNING } }, ["Watch · 20s ago", "Dispatcher", "Notifier", "Stop"], ["ansi2", "dim", "ansi2"]],
   ["nothing has been read yet", undefined, ["Watch", "Dispatcher", "Notifier", "Start"], ["dim", "dim", "dim"]],
+  ["every repo of a space with several has a watch", inSpace(true, true), ["Watch", "Dispatcher", "Notifier", "Stop"], ["ansi2", "ansi2", "ansi2"]],
+  ["no repo of a space with several has a watch", inSpace(false, false), ["Watch", "Dispatcher", "Notifier", "Start"], ["dim", "ansi2", "ansi2"], "watch off"],
+  ["only some repos of a space with several have a watch", inSpace(true, false), ["Watch", "Dispatcher", "Notifier", "Start"], ["blocked", "ansi2", "ansi2"], "no watch for hive-demo"],
+  ["the watch of one repo of a space with several can't be read", inSpace(true, null), ["Watch", "Dispatcher", "Notifier", "Stop"], ["ansi1", "ansi2", "ansi2"], "unknown for hive-demo"],
 ];
-for (const [what, seen, said, lights] of REGULAR) {
+for (const [what, seen, said, lights, tip] of REGULAR) {
   test(`at Regular, when ${what}, the Services widget has a line for the watch with when it last looked, one for the dispatcher and the notifier with "· off" for one that is off, and a Start or Stop button beside them`, async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: NOW });
     newWorld({ kept: { "hive-bar": true, "hive-bar-size": "regular", "hive-bar-off": ["machines"], ...(seen === undefined ? {} : { "hive-seen": { repo: "/code/api", ...seen } }) } });
@@ -98,6 +118,7 @@ for (const [what, seen, said, lights] of REGULAR) {
     assert.deepEqual(texts.map(({ text, color }) => [text, color]), said.map((text, i) => [text, i < 3 ? "muted" : "foreground"]));
     const shown = ["watch", "dispatcher", "notifier"].map((name) => ids.get(`bar-${name}`));
     assert.deepEqual(shown.map(({ fill }) => fill), lights);
+    assert.deepEqual(shown.map(tipOf), [tip, undefined, undefined]);
     for (const light of shown) assert.deepEqual([light.wide, light.high], [7, 7]);
     assert.ok(ids.has(`bar-services-${said.at(-1)!.toLowerCase()}`), "the button");
   });
