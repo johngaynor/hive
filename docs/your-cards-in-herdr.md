@@ -41,7 +41,11 @@ Under the filters are two sections, **Yours**, with your Mac first, and **Rented
 
 When the tile is less than 1100 pixels wide, as in a window less than 1718 wide, the rows leave out **Up** and **Per hour**, and the bars of CPU and Memory are shorter, so that what a machine runs has room. Pick a rented machine to see both in the pane.
 
-Click a row to pick its machine. The row is then marked, and the pane at the right of the filters and the list has the machine's icon, name and state, over these lines:
+Click a row to pick its machine. The row is then marked, and the pane at the right of the filters and the list has the machine's icon, name and state. At the right of those it says `CPU high` or `memory high`, or both, in orange from 75% and in red from 90%.
+
+Under that are two cells, **CPU** and **Memory**, each with how much is in use now, in the same colour as in the row, over a chart of the last 30 minutes. So you can tell a machine that has been overloaded for a while from one with a short peak. A chart has room for 15 bars, one for each 2 minutes, counted back from now, with the newest at the right. Each bar is the mean of what Fleet read in its 2 minutes, orange from 75% and red from 90%. The others are grey, but for the newest, which is brighter. 2 minutes in which Fleet read nothing, such as while another view showed, have no bar, and their place stays empty. So the charts fill up while you stay in Compute, and start empty with Herdr. A machine that can't be read now has a dash in place of the figure, and keeps the bars from before.
+
+Under the cells are these lines:
 
 - **Running,** only while it runs tests: the card and its step, and how many of the tests have ended, such as `41 of 96 tests`. While no one knows how many there are, it has those that have ended, such as `87 tests so far`, or only the card before the first has.
 - **Kind,** `rented` or `yours`.
@@ -68,7 +72,7 @@ The runs come from [`~/.hive/compute.jsonl`](tests.md#what-the-tests-use), so on
 
 - **While it is on its way, its row and the pane both say `Giving back…`** and can't be clicked there, also once its run has ended and the machine shows as `Off`, and after a visit to Vibe. One that is `Off` isn't under the filter **Idle**, so pick **All** or **Rented** to see its row.
 - **Herdr has to stay open until the machine is gone.** If it closes while hive waits for the run to end, hive keeps the machine. It then stands as it did before your click, so it gets test runs again unless it was switched off or held.
-- **When it fails, why is in red under the machine's row,** cut short to fit, and whole under the pane's lines, over Its runs. While it shows there, the lines, the reason and Its runs scroll as one, so a long reason can be read to its end, and the button stays in place at the foot. Point at the one under the row for the whole of it. It goes with your next click on either button, and once the dispatcher no longer has the machine. The row has its button again once the machine is idle, and the pane also while it has a run.
+- **When it fails, why is in red under the machine's row,** cut short to fit, and whole under the pane's lines, over Its runs. While it shows there, the cells, the lines, the reason and Its runs scroll as one, so a long reason can be read to its end, and the button stays in place at the foot. Point at the one under the row for the whole of it. It goes with your next click on either button, and once the dispatcher no longer has the machine. The row has its button again once the machine is idle, and the pane also while it has a run.
 - **It has 2 hours.** After that Herdr ends it, and the tile says so. If the machine is still `Off` then, switch it on again in the Machines tab, and the button comes back.
 - **It can't give back a machine that `hive rent` doesn't list,** such as one of your own that you gave a price, or one launched at AWS without the tag `hive-rent=yes`. The button is there all the same, since any machine with a price counts as rented here. A click then changes nothing, and the tile says `No rented machine is called mini-1.`, or why AWS couldn't be asked.
 - **After a restart of Herdr, the tile no longer knows of one that was on its way.** Give the machine back again if it is still there. If it is still `Off`, switch it on again in the Machines tab first.
