@@ -23,7 +23,7 @@ export interface GitPlace {
 }
 
 /** The file that leads elsewhere than it is to, and where, or null when it leads nowhere. When it can't be read as a path, `unread` says why. */
-export interface Astray {
+interface Astray {
   file: ".git" | "commondir";
   to: string | null;
   unread?: string;

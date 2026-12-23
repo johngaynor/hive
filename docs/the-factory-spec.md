@@ -277,11 +277,13 @@ What a card gets comes from here:
 
 | From the import | From the factory itself |
 | -- | -- |
-| The whole blueprint but for what `staffing` and `workers` change, with hive's own `x-` keys, such as `x-may`, with its gates as `gateOverrides` changes them, and with its prompts as `params` fills them | `name`, `repositories`, `workerDefaults` and every other key of `factory.yaml` |
+| The whole blueprint but for what `staffing` and `workers` change, with hive's own `x-` keys, such as `x-may`, with its gates as `gateOverrides` changes them, and with its prompts as `params` fills them | `name`, `repositories`, `workerDefaults` and every other key of `factory.yaml`, but for a routine's `x-pulls` and `x-uses`, as below |
 | Each prompt file that the blueprint's steps name | The workers in its own `workers/` |
 | The workers that it selects | The worker of each step that its `staffing` names, and the one in the place of each worker that its `workers` names |
 
 The import's own `workerDefaults` don't come with it. So a shared worker with no model of its own runs on the one in the factory's `workerDefaults`.
+
+A routine's `x-pulls` and `x-uses`, at the top of its `factory.yaml`, come with its blueprint, also through an import that itself extends. A value of [the routine that extends it](routines.md#a-routine-that-extends-an-import) takes the place of the import's.
 
 **A factory can change the gates of the blueprint that it extends,** with `gateOverrides`, by the step and then the gate. With this one, hive asks at the plan step of every card, and not only of one with [the gate's label](step-keys.md#asking-at-a-gate-only-by-a-label):
 

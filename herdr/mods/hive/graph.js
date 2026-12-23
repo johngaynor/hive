@@ -28,7 +28,7 @@ const LINE = 2;
 const END = 6;
 
 /** The heading of the column of the issues that wait for `steps` steps. */
-export function headingOf(steps) {
+function headingOf(steps) {
   if (steps === 0) return "Nothing blocks it";
   return `Waits for ${steps} step${steps === 1 ? "" : "s"}`;
 }

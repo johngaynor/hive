@@ -53,7 +53,7 @@ export interface SpaceChange {
 }
 
 /** The factory that a new space names when it is given none. */
-export const NEW_FACTORY = "hive:default";
+const NEW_FACTORY = "hive:default";
 
 /** Makes the space `name` in ~/.hive/spaces, with a hive.yaml that names `factory` and a link in its repos to each repo whose main folder is in `repos`, named after its folder. It refuses a name that is taken or that is no folder's name, a folder that is no repo's main folder, a repo that is named twice, one that another space has, two whose folders have one name, and a factory that hive has none of or that can't be used. With several repos, it notes the label that an issue of each needs to start from Todo or by a merge. */
 export function newSpace({ name, repos, factory = NEW_FACTORY, dryRun = false }: { name: string; repos: string[]; factory?: string; dryRun?: boolean }): SpaceChange {
@@ -748,7 +748,7 @@ function isFolder(folder: string): boolean {
 }
 
 /** The lines of `before` that aren't in `after`, and those of `after` that aren't in `before`, each as often as it is more in the one than in the other, in the order of its file. */
-export function lineDiff(before: string, after: string): { removed: string[]; added: string[] } {
+function lineDiff(before: string, after: string): { removed: string[]; added: string[] } {
   const lines = (text: string) => (text === "" ? [] : text.replace(/\n$/, "").split("\n"));
   const minus = (from: string[], take: string[]) => {
     const left = [...take];

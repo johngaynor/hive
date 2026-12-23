@@ -36,6 +36,9 @@ const SLOT = '<slot name="additional_instructions"/>';
 /** Has the worker called `name` of a factory declare the slot that the text of one that extends it fills, after its own text. */
 const slotted = (name: string) => (factory: string) => appendFileSync(path.join(factory, "workers", name, "worker.md"), `\n${SLOT}\n`);
 
+/** Puts `keys`, a line for each, at the top of the factory.yaml of a factory or a routine. */
+const withKeys = (...keys: string[]) => (folder: string) => swap(folder, "factory.yaml", "repositories: []", ["repositories: []", ...keys].join("\n"));
+
 test("a factory that takes its blueprint and workers from an import expands to a plain one, which reads as the imported one does, with its own name", (t) => {
   const { folder } = strictOf(t);
   const plain = expanded(folder);
@@ -60,6 +63,19 @@ test("a factory keeps what is at the top of its own factory.yaml, and none of th
   assert.deepEqual(kept, top);
   assert.deepEqual(blueprint, parse(readFileSync(path.join(FACTORY, "factory.yaml"), "utf8")).blueprint);
   assert.deepEqual([readFactory(plain).repos, readFactory(plain).agents.reviewer!.model], [["acme/api"], "haiku"]);
+});
+
+test("x-pulls and x-uses don't come from an import that gives only workers, whether the blueprint is of another import or its own", (t) => {
+  const { folder, sha, commit } = strictOf(t);
+  const other = commit((work) => withKeys("x-pulls: 3", "x-uses: 2")(path.join(work, "factories/default")));
+  const onlyWorkers = `source: acme/parts@${other}\npath: factories/default\nworkers: { include: [reviewer] }\n`;
+  withImports(folder, { "base.yaml": importing(sha, "default", "foreman"), "other.yaml": onlyWorkers });
+  const own = copyOfFactory(t);
+  planPrompt(JSON.stringify(HOW))(own); // So that its factory.yaml is written anew, which no key may come into then.
+  rmSync(path.join(own, "workers/reviewer"), { recursive: true });
+  withImports(own, { "other.yaml": onlyWorkers });
+  assert.deepEqual(tagged(expanded(own)), [], "its factory.yaml is written anew");
+  for (const each of [folder, own]) assert.doesNotMatch(readFileSync(path.join(expanded(each), "factory.yaml"), "utf8"), /x-pulls|x-uses/);
 });
 
 test("a factory can take its blueprint and its workers from two imports", (t) => {
@@ -495,10 +511,11 @@ for (const [what, shared, params, text, prompt] of WORKER_FILLED) {
   });
 }
 
-/** Each row is something that an older hive made otherwise of the same files: what its records went by, the shared factory, the change to the one that extends it, the file that differs, and what that hive had in it. */
-const OLDER: [what: string, records: string, shared: (factory: string) => void, local: (folder: string) => void, file: string, old: string][] = [
-  ["the tags left in its prompts", "6", prompted({ plan: HOW }), () => {}, "stages/plan.md", HOW],
-  ["a worker's own text after the shared one's", "7", reviewing(`One.\n\n${SLOT}\n\nTwo.`), (folder) => writeWorker(folder, "reviewer", "extends: base/reviewer", "Be strict."), "workers/reviewer/worker.md", `---\nworkerRole: review\n---\nOne.\n\n${SLOT}\n\nTwo.\n\nBe strict.\n`],
+/** Each row is something that an older hive made otherwise of the same files: what its records went by, the shared factory, the change to the one that extends it, the file that differs, and what that hive had in it, given what it has now. */
+const OLDER: [what: string, records: string, shared: (factory: string) => void, local: (folder: string) => void, file: string, old: (now: string) => string][] = [
+  ["the tags left in its prompts", "6", prompted({ plan: HOW }), () => {}, "stages/plan.md", () => HOW],
+  ["a worker's own text after the shared one's", "7", reviewing(`One.\n\n${SLOT}\n\nTwo.`), (folder) => writeWorker(folder, "reviewer", "extends: base/reviewer", "Be strict."), "workers/reviewer/worker.md", () => `---\nworkerRole: review\n---\nOne.\n\n${SLOT}\n\nTwo.\n\nBe strict.\n`],
+  ["no x-pulls of its import's", "8", withKeys("x-pulls: 3"), () => {}, "factory.yaml", (now) => now.replace("x-pulls: 3\n", "")],
 ];
 for (const [what, records, shared, local, file, was] of OLDER) {
   test(`a factory that an older hive expanded with ${what} is expanded anew`, (t) => {
@@ -507,10 +524,11 @@ for (const [what, records, shared, local, file, was] of OLDER) {
     const plain = expanded(folder);
     const old = path.join(path.dirname(plain), "0".repeat(64));
     cpSync(plain, old, { recursive: true });
-    writeFileSync(path.join(old, file), was);
+    const now = readFileSync(path.join(plain, file), "utf8");
+    assert.notEqual(was(now), now);
+    writeFileSync(path.join(old, file), was(now));
     for (const name of readdirSync(path.dirname(plain))) if (name.endsWith(".json")) rmSync(path.join(path.dirname(plain), name));
     writeFileSync(olderRecord(folder, records, plain), JSON.stringify(path.basename(old)));
-    assert.deepEqual(tagged(old), [file]);
     assert.equal(expanded(folder), plain);
     assert.deepEqual(tagged(plain), []);
   });
@@ -970,6 +988,21 @@ for (const [what, change, workers, differs, innermost] of CHAINS) {
   });
 }
 
+/** Each row is which of the values of a routine's keys count, the keys at the top of the imported factory and of the outer one, and those that the outer one expands to. The innermost has x-pulls: 3, x-uses: 2 and x-other: 1. */
+const KEYS: [what: string, middle: string[], outer: string[], gives: object][] = [
+  ["the innermost factory's", [], [], { "x-pulls": 3, "x-uses": 2 }],
+  ["the imported factory's own before the innermost one's", ["x-uses: 5"], [], { "x-pulls": 3, "x-uses": 5 }],
+  ["its own before both", ["x-uses: 5"], ["x-uses: 7"], { "x-pulls": 3, "x-uses": 7 }],
+];
+for (const [what, middle, outer, gives] of KEYS) {
+  test(`x-pulls and x-uses, and no other key at the top, come with a blueprint through a chain: ${what}`, (t) => {
+    const { folder } = chainOf(t, withKeys(...middle), undefined, withKeys("x-pulls: 3", "x-uses: 2", "x-other: 1"));
+    withKeys(...outer)(folder);
+    const { blueprint: _, ...top } = parse(readFileSync(path.join(expanded(folder), "factory.yaml"), "utf8"));
+    assert.deepEqual(top, { schemaVersion: "0.2.0", name: "Strict", repositories: [], workerDefaults: { harness: { type: "claude-code", model: "" } }, ...gives });
+  });
+}
+
 /** Each row is how the plan of a factory with a blueprint of its own declares a parameter, and the name of that. */
 const OWN_DECLARED: [what: string, change: (factory: string) => void, name: string][] = [
   ["in a file", prompted({ plan: HOW }), "how"],
@@ -1182,9 +1215,10 @@ test("hive expand prints one plain factory for a chain, with the reviewer that t
   assert.doesNotMatch(printed, /\b(extends|staffing):/);
 });
 
-test("hive expand and hive imports print for a routine what they print for a factory, and the routine that hive reads has its own name, the step without the gate that it takes out, and its own worker on that", (t) => {
+test("hive expand and hive imports print for a routine what they print for a factory, and the routine that hive reads has its own name, its import's x-pulls, the step without the gate that it takes out, and its own worker on that", (t) => {
   const { folder, sha, fetched } = sharedRoutine(t, (routine) => {
     slotted("finder")(routine);
+    withKeys("x-pulls: 3")(routine);
     swap(routine, "factory.yaml", "to: end", "gates: { ok: { prompt: OK?, outputs: A yes. } }\n      to: end");
   });
   writeWorker(folder, "my-finder", "extends: base/finder\ndescription: Finds less.", "Leave out the tests.");
@@ -1197,13 +1231,14 @@ test("hive expand and hive imports print for a routine what they print for a fac
   const files = ["factory.yaml", "stages/find.md", ...["finder", "lead", "my-finder"].map((name) => `workers/${name}/worker.md`)];
   const printed = readFileSync(path.join(plain, "factory.yaml"), "utf8");
   assert.equal(stdout, `${folder} expands to ${plain}, with these files:\n${files.map((file) => `  ${file}\n`).join("")}\n${printed}`);
+  assert.match(printed, /^x-pulls: 3\nblueprint:$/m, "above the blueprint, which can be long");
   const { find } = parse(readFileSync(path.join(DEAD_CODE, "factory.yaml"), "utf8")).blueprint.stages;
   assert.deepEqual(parse(printed).blueprint, { worker: "lead", start: { to: "find" }, stages: { find: { ...find, worker: "my-finder" } } });
   const imports = hive(folder, "imports", folder);
   assert.deepEqual([imports.status, imports.stdout, imports.stderr], [0, `${BASE}: acme/parts at ${sha}, its folder routines/dead-code, in ${fetched}/${sha}\n`, ""]);
 
-  const { name, step, agent } = readOwnRoutine(folder);
-  assert.deepEqual([name, step.gates, step.model, step.card, step.subagents], ["my-dead-code", [], "opus", "Flow/research", true]);
+  const { name, step, agent, pulls } = readOwnRoutine(folder);
+  assert.deepEqual([name, pulls, step.gates, step.model, step.card, step.subagents], ["my-dead-code", 3, [], "opus", "Flow/research", true]);
   assert.deepEqual([agent.name, agent.description], ["my-finder", "Finds less."]);
   assert.ok(agent.prompt.startsWith("You find what a repo no longer uses") && agent.prompt.endsWith("\nLeave out the tests."), agent.prompt);
 });
