@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "../fake-herdr.ts";
 
 const MINUTE = 60_000;
+const DAY = 24 * 60;
 const STEPS = ["plan", "build", "review", "pr"];
 /** A card in the folder of its name, as cards.ts gives it, that has stood so for `minutes`. */
 const card = (name: string, status: string, minutes = 0, more: object = {}) => ({ id: null, title: `About ${name}`, name, folder: `/code/${name}`, status, text: "", since: Date.now() - minutes * MINUTE, steps: STEPS, at: 1, asks: null, resume: null, answer: null, stop: null, ...more });
@@ -38,32 +39,38 @@ async function tile(seen: object | undefined, answers: object = {}) {
 }
 
 test("the tile Needs you has the cards under way and those that need you, each reason's count, and a row for each, by status and then the longest first", async () => {
+  // Each reason has another count of cards, and none has 0, so that no two can be taken for each other.
   const { ids, words, counts, figures, rows, cx } = await tile({
     repo: "/code/api",
     cards: [
-      card("no-pr", "No PR", 3 * 24 * 60),
+      card("no-pr-3", "No PR", 1),
+      card("no-pr-1", "No PR", 3 * DAY),
       card("stuck-new", "Stuck", 41, { id: "LAB-131", title: "Sort the orders by date" }),
       card("merged", "Finished"),
       card("see-pr", "See PR", 185, { id: "LAB-126", at: 4 }),
       card("works", "Working"),
-      card("approve", "Approve?", 9),
+      card("approve-new", "Approve?", 2),
+      card("approve-old", "Approve?", 9),
       card("on-pr", "On PR"),
+      card("no-pr-4", "No PR"),
       card("stuck-old", "Stuck", 90, { steps: [], at: 0 }),
+      card("no-pr-2", "No PR", 2),
       card("asks", "Asking", 8, { id: "LAB-1234", at: 0 }),
     ],
   });
-  assert.deepEqual(figures, [{ text: "8", color: "dim" }, { text: "/", color: "dim" }, { text: "6", color: "blocked" }, { text: "need you", color: "muted" }]);
-  assert.equal(ids.get("needs-figures").tip, "8 cards under way, 6 of them need you");
-  assert.deepEqual(counts, [["2", "blocked"], ["2", "ansi1"], ["1", "foreground"], ["1", "foreground"]]);
-  assert.deepEqual(rows, ["asks", "approve", "stuck-old", "stuck-new", "see-pr", "no-pr"]);
+  assert.deepEqual(figures, [{ text: "12", color: "dim" }, { text: "/", color: "dim" }, { text: "10", color: "blocked" }, { text: "need you", color: "muted" }]);
+  assert.equal(ids.get("needs-figures").tip, "12 cards under way, 10 of them need you");
+  assert.deepEqual(counts, [["3", "blocked"], ["2", "ansi1"], ["1", "foreground"], ["4", "foreground"]]);
+  assert.deepEqual(rows, ["asks", "approve-old", "approve-new", "stuck-old", "stuck-new", "see-pr", "no-pr-1", "no-pr-2", "no-pr-3", "no-pr-4"]);
   assert.equal(ids.get("needs-rows").scrollsY, true);
+  assert.equal(ids.get("needs-head").wraps, true, "no count is cut off in a narrow tile");
 
   const said = (status: string, color: string, name: string, title: string, time: string) => [{ text: status, color }, { text: name, color: "dim" }, { text: title, color: "foreground" }, { text: time, color: "muted" }];
   assert.deepEqual(words("needs-card-/code/asks"), said("Asking", "blocked", "LAB-1234", "About asks", "8m"));
-  assert.deepEqual(words("needs-card-/code/approve"), said("Approve?", "blocked", "approve", "About approve", "9m"), "a card with no issue has its own name");
+  assert.deepEqual(words("needs-card-/code/approve-old"), said("Approve?", "blocked", "approve-old", "About approve-old", "9m"), "a card with no issue has its own name");
   assert.deepEqual(words("needs-card-/code/stuck-new"), said("Stuck", "ansi1", "LAB-131", "Sort the orders by date", "41m"));
   assert.deepEqual(words("needs-card-/code/see-pr"), said("See PR", "blocked", "LAB-126", "About see-pr", "3h"));
-  assert.deepEqual(words("needs-card-/code/no-pr"), said("No PR", "blocked", "no-pr", "About no-pr", "3d"));
+  assert.deepEqual(words("needs-card-/code/no-pr-1"), said("No PR", "blocked", "no-pr-1", "About no-pr-1", "3d"));
 
   const light = ids.get("needs-light-/code/stuck-new");
   assert.deepEqual([light.side, light.round, light.fill], [7, true, "ansi1"]);
@@ -89,32 +96,44 @@ test("the tile Needs you has the cards under way and those that need you, each r
   assert.equal(redraws(), 0, "but not while the window is hidden");
 });
 
-test("an issue's name shows whole in the tile Needs you, and a card's own long name is cut short, with the whole of it in its tooltip", async () => {
-  const long = "a-card-with-a-name-that-goes-on-and-on";
-  const { ids } = await tile({ repo: "/code/api", cards: [card("issue", "Stuck", 1, { id: "LONGTEAM-1234567" }), card(long, "Stuck")] });
-  const { numberWidth } = (await import("../../herdr/mods/hive/issues.js")) as unknown as { numberWidth: (names: string[]) => number };
-  const [issue, own] = [ids.get("needs-name-/code/issue"), ids.get(`needs-name-/code/${long}`)];
-  assert.deepEqual([issue.wide, own.wide], Array(2).fill(numberWidth(["LONGTEAM-1234567"])), "in one column");
-  assert.deepEqual([own.cut, own.tip], [true, long]);
-});
+const LONG = "a-card-with-a-name-that-goes-on-and-on";
+/** Each row is the cards of a tile, as the issue, or null, and the name of each, and how wide their column of names is: as wide as the longest issue can be in the panel's own font, and at most 110 for a card's own name. */
+const WIDTHS: [what: string, cards: [id: string | null, name: string][], wide: number][] = [
+  ["an issue and a long name", [["LAB-1234", "issue"], [null, LONG]], 110],
+  ["an issue longer than a card's own name may be", [["LONGTEAM-1234567", "issue"], [null, LONG]], 144],
+  ["an issue of wide letters", [["WWW-1", "issue"]], 55],
+  ["only a long name", [[null, LONG]], 110],
+  ["only a short name", [[null, "fix-it"]], 51],
+];
+for (const [what, cards, wide] of WIDTHS) {
+  test(`the names in the tile Needs you, with ${what}, are in one column, in the panel's own font`, async () => {
+    const { ids } = await tile({ repo: "/code/api", cards: cards.map(([id, name]) => card(name, "Stuck", 0, { id })) });
+    for (const [id, name] of cards) {
+      const drawn = ids.get(`needs-name-/code/${name}`);
+      assert.deepEqual([drawn.wide, drawn.cut, drawn.tip], [wide, true, id ?? name]);
+      assert.ok(!("font" in drawn), "the design has a card's name in Inter, as the rest of the row");
+    }
+  });
+}
 
 test("a card whose answer or resume is on its way is under way in the tile Needs you, but in no count and no row", async () => {
   const cards = [card("asks", "Asking", 1, { asks: { key: "q1" } }), card("stuck", "Stuck", 1, { resume: { key: "r1" } })];
   const { figures, counts, rows, texts } = await tile({ repo: "/code/api", cards }, { q1: "Yes", r1: null });
-  assert.deepEqual(figures.slice(0, 3).map(({ text }) => text), ["2", "/", "0"]);
+  assert.deepEqual(figures.slice(0, 3), [{ text: "2", color: "dim" }, { text: "/", color: "dim" }, { text: "0", color: "muted" }]);
   assert.deepEqual(counts, Array(4).fill(["0", "muted"]), "a count of 0 is there, muted");
   assert.deepEqual(rows, []);
   assert.ok(texts.some(({ text }) => text === "Nothing needs you."));
   assert.deepEqual(world.sets, [], "and what was answered is kept");
 });
 
-/** Each row is how many minutes a card has stood so, and how the tile says it. */
-const TIMES: [minutes: number, said: string][] = [[0, "0m"], [8, "8m"], [59, "59m"], [60, "1h"], [185, "3h"], [24 * 60 - 1, "23h"], [24 * 60, "1d"], [2 * 24 * 60, "2d"]];
+/** Each row is how many minutes a card has stood so, and how the tile says it. A card can have a `since` that is a little later than now. */
+const TIMES: [minutes: number, said: string][] = [[-5, "0m"], [0, "0m"], [0.9, "0m"], [8, "8m"], [59.9, "59m"], [60, "1h"], [119, "1h"], [185, "3h"], [DAY - 1, "23h"], [DAY, "1d"], [47 * 60, "1d"], [2 * DAY, "2d"]];
 test("the time in the tile Needs you is in minutes under an hour, in hours under a day, and else in days", async () => {
   fakeHerdr();
   await import("../../herdr/mods/hive/agents.js");
   const { stoodFor }: any = await import("../../herdr/mods/hive/needs.js");
-  assert.deepEqual(TIMES.map(([minutes]) => [minutes, stoodFor(1000, 1000 + minutes * MINUTE)]), TIMES);
+  const now = 10 * DAY * MINUTE;
+  assert.deepEqual(TIMES.map(([minutes]) => [minutes, stoodFor(now - minutes * MINUTE, now)]), TIMES);
 });
 
 const NO_REPO = "The space /s has more than one repo.";
@@ -124,27 +143,37 @@ const STUCK = [card("stuck", "Stuck")];
 const NOTHING = { text: "Nothing needs you.", color: "muted" };
 const FAILED = { text: "Couldn't read the cards: node ended with 1", color: "ansi1" };
 const WEB = { text: "Couldn't read the cards of web: It is broken.", color: "ansi1" };
-/** Each row is what was read, what the tile says above its rows, and whether the stuck card has its row under that. */
-const NOTES: [what: string, seen: object | undefined, said: object[], row: boolean][] = [
-  ["no cards", { repo: "/code/api", cards: [] }, [NOTHING], false],
-  ["only cards that don't need you", { repo: "/code/api", cards: ["Working", "On PR", "Finished"].map((status) => card(status, status)) }, [NOTHING], false],
-  ["a card that needs you", { repo: "/code/api", cards: STUCK }, [], true],
-  ["a read that failed after one that worked", { repo: "/code/api", cards: STUCK, problem: "node ended with 1" }, [FAILED], true],
-  ["a first read that failed", { repo: null, cards: [], problem: "node ended with 1" }, [FAILED], false],
-  ["nothing read yet", undefined, [{ text: "Looking for cards.", color: "muted" }], false],
-  ["a space that can't be used", { repo: null, cards: [], noRepo: NO_REPO }, [{ text: NO_REPO, color: "muted" }], false],
-  ["no repo", { repo: null, cards: [], noRepo: null }, [{ text: "Open a terminal in a repo to see its cards.", color: "muted" }], false],
-  ["a space with several repos", { repo: null, repos: REPOS, cards: [], noRepo: NO_REPO }, [NOTHING], false],
-  ["a repo that can't be read beside one with a card", { repo: null, repos: REPOS, cards: STUCK, noRepo: NO_REPO, unread: UNREAD }, [WEB], true],
-  ["a repo that can't be read beside one with no card", { repo: null, repos: REPOS, cards: [], noRepo: NO_REPO, unread: UNREAD }, [WEB], false],
+/** What the head row says: its two figures and its four counts, and the tooltip of the figures. */
+type Head = [figures: string, tip: string];
+const NONE: Head = ["0 / 0, 0 0 0 0", "0 cards under way, 0 of them need you"];
+const ONE: Head = ["1 / 1, 0 1 0 0", "1 card under way, 1 of them need you"];
+const SOME: Head = ["1 / 1, – 1 – –", "Of the cards that were read: 1 card under way, 1 of them need you"];
+const UNKNOWN: Head = ["– / –, – – – –", "Not known, since no cards were read"];
+/** Each row is what was read, what the head row says, what the tile says above its rows, and whether the stuck card has its row under that. */
+const NOTES: [what: string, seen: object | undefined, head: Head, said: object[], row: boolean][] = [
+  ["no cards", { repo: "/code/api", cards: [] }, NONE, [NOTHING], false],
+  ["only cards that don't need you", { repo: "/code/api", cards: ["Working", "On PR", "Finished"].map((status) => card(status, status)) }, ["2 / 0, 0 0 0 0", "2 cards under way, 0 of them need you"], [NOTHING], false],
+  ["a card that needs you", { repo: "/code/api", cards: STUCK }, ONE, [], true],
+  ["a read that failed after one that worked", { repo: "/code/api", cards: STUCK, problem: "node ended with 1" }, SOME, [FAILED], true],
+  ["a first read that failed", { repo: null, cards: [], problem: "node ended with 1" }, UNKNOWN, [FAILED], false],
+  ["nothing read yet", undefined, UNKNOWN, [{ text: "Looking for cards.", color: "muted" }], false],
+  ["a space that can't be used", { repo: null, cards: [], noRepo: NO_REPO }, UNKNOWN, [{ text: NO_REPO, color: "muted" }], false],
+  ["no repo", { repo: null, cards: [], noRepo: null }, UNKNOWN, [{ text: "Open a terminal in a repo to see its cards.", color: "muted" }], false],
+  ["a space with several repos", { repo: null, repos: REPOS, cards: [], noRepo: NO_REPO }, NONE, [NOTHING], false],
+  ["a repo that can't be read beside one with a card", { repo: null, repos: REPOS, cards: STUCK, noRepo: NO_REPO, unread: UNREAD }, SOME, [WEB], true],
+  ["a repo that can't be read beside one with no card", { repo: null, repos: REPOS, cards: [], noRepo: NO_REPO, unread: UNREAD }, UNKNOWN, [WEB], false],
 ];
-for (const [what, seen, said, row] of NOTES) {
-  test(`the tile Needs you, with ${what}, says ${said.length > 0 ? "so" : "nothing"} under the head row, ${row ? "over the card's row" : "with no row"}`, async () => {
-    const { ids, rows, words } = await tile(seen);
+for (const [what, seen, head, said, row] of NOTES) {
+  test(`the tile Needs you, with ${what}, says ${said.length > 0 ? "so" : "nothing"} under the head row, ${row ? "over the card's row" : "with no row"}, and has no 0 for what it doesn't know`, async () => {
+    const { ids, rows, words, figures, counts } = await tile(seen);
     assert.deepEqual(words("needs-rows").slice(0, said.length), said);
     assert.deepEqual(rows, row ? ["stuck"] : []);
     const all = words("needs-rows").length;
     assert.equal(all, said.length + (row ? words("needs-card-/code/stuck").length : 0), "and nothing else");
-    assert.ok(ids.has("needs-figures"), "the head row is always there");
+
+    const [under, slash, need] = figures.map(({ text }) => text);
+    assert.deepEqual([`${under} ${slash} ${need}, ${counts.map(([count]) => count).join(" ")}`, ids.get("needs-figures").tip], head);
+    assert.equal(figures[2]!.color, row ? "blocked" : "muted");
+    assert.deepEqual(counts.map(([, color]) => color), ["muted", row ? "ansi1" : "muted", "muted", "muted"]);
   });
 }

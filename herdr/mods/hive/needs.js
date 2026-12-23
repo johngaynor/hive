@@ -10,7 +10,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
 import { AGE_MS, COLORS, noCardsNote, stepBars, stepsTip, unreadRepos } from "./agents.js";
 import { shownAs } from "./answers.js";
-import { MONO, numberWidth } from "./issues.js";
+import { MONO } from "./issues.js";
 import { seen, sent } from "./seen.js";
 import { frame } from "./tile.js";
 import { NO_REPO } from "./watching.js";
@@ -23,6 +23,8 @@ const COUNTS = [["asking", ["Asking", "Approve?"], "blocked"], ["stuck", ["Stuck
 const STATUS = 54;
 /** How wide the column of the names gets at most for a card with no issue, whose name can be long. An issue's name always shows whole. */
 const NAME = 110;
+/** What stands for a figure that isn't known. */
+const UNKNOWN = "–";
 
 export class NeedsSection {
   constructor(cx) {
@@ -74,15 +76,17 @@ function tile(t, at) {
   const rows = NEEDS.flatMap((status) => cards.filter((card) => card.status === status).sort((a, b) => a.since - b.since));
   const note = noCardsNote(at);
   const unread = unreadRepos(at);
-  const none = note === null && unread.length === 0 && rows.length === 0;
+  const known = note === null && unread.length === 0;
+  const none = known && rows.length === 0;
+  const width = nameWidth(rows);
   return frame(t).gap(8)
-    .child(head(t, cards.filter(({ status }) => status !== "Finished").length, rows))
+    .child(head(t, cards, rows, known))
     // The notes scroll with the rows, since why a space can't be used can be longer than the tile.
     .child(v_flex().id("needs-rows").flex_1().min_h(0).pr(8).overflow_y_scrollbar()
       .when(note !== null, (el) => el.child(line(at.problem ? t.ansi1 : t.muted, note)))
       .children(unread.map((why) => line(t.ansi1, why)))
       .when(none, (el) => el.child(line(t.muted, "Nothing needs you.")))
-      .children(rows.map((card) => row(t, card, nameWidth(rows)))));
+      .children(rows.map((card) => row(t, card, width))));
 }
 
 /** A line in place of the rows, or above them. */
@@ -90,28 +94,45 @@ function line(color, text) {
   return div().flex_none().py(4).text_color(color).child(text);
 }
 
-/** The title, how many cards are `under` way and how many need you, and how many of those for each reason. It wraps where the tile is narrow, so that no count is cut off. */
-function head(t, under, rows) {
+/**
+ * The title, how many of the `cards` are under way and how many need you, which have the `rows`, and how many of those for each reason.
+ * When not all of the cards could be read, `known` is false. A 0 could then hide a card that waits for you, so a dash stands for it.
+ * It wraps where the tile is narrow, so that no count is cut off.
+ */
+function head(t, cards, rows, known) {
+  const under = cards.filter(({ status }) => status !== "Finished").length;
+  const said = (count) => (count > 0 || known ? String(count) : UNKNOWN);
+  const all = `${under} ${under === 1 ? "card" : "cards"} under way, ${rows.length} of them need you`;
+  const tip = known ? all : cards.length > 0 ? `Of the cards that were read: ${all}` : "Not known, since no cards were read";
   const figure = (color, text) => div().flex_none().font_family(MONO).font_semibold().text_size(18).line_height(1).text_color(color).child(text);
-  return h_flex().flex_none().w_full().flex_wrap().gap_x(12).gap_y(2).items_center()
+  return h_flex().id("needs-head").flex_none().w_full().flex_wrap().gap_x(12).gap_y(2).items_center()
     .child(div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child("Needs you"))
-    .child(h_flex().id("needs-figures").flex_none().gap(4).items_baseline().tooltip(`${under} ${under === 1 ? "card" : "cards"} under way, ${rows.length} of them need you`)
-      .child(figure(t.dim, String(under)))
+    .child(h_flex().id("needs-figures").flex_none().gap(4).items_baseline().tooltip(tip)
+      .child(figure(t.dim, said(under)))
       .child(figure(t.dim, "/"))
-      .child(figure(rows.length > 0 ? t.blocked : t.muted, String(rows.length)))
+      .child(figure(rows.length > 0 ? t.blocked : t.muted, said(rows.length)))
       .child(div().text_size(11).text_color(t.muted).child("need you")))
     .children(COUNTS.map(([word, statuses, color]) => {
       const count = rows.filter(({ status }) => statuses.includes(status)).length;
       return h_flex().id(`needs-count-${word}`).flex_none().gap(4).items_baseline().text_size(11)
-        .child(div().font_semibold().text_color(count > 0 ? t[color] : t.muted).child(String(count)))
+        .child(div().font_semibold().text_color(count > 0 ? t[color] : t.muted).child(said(count)))
         .child(div().text_color(t.muted).child(word));
     }));
 }
 
 /** How wide the column of names is, the same for each of `rows`, so that the titles line up. */
 function nameWidth(rows) {
-  const names = rows.filter(({ id }) => id === null).map(({ name }) => name);
-  return Math.max(numberWidth(rows.map(({ id }) => id)), Math.min(numberWidth(names), NAME));
+  return Math.max(0, ...rows.map(({ id, name }) => (id === null ? Math.min(textWidth(name), NAME) : textWidth(id))));
+}
+
+/**
+ * How wide `text` gets at most in the 12 pixels of a row's text. The names are in Inter, as in the design, whose letters
+ * differ in width, and the kit doesn't measure them. So each counts as the widest of its kind, as a share of the
+ * text's size: M and W, the other capitals, and the rest. The 2 pixels are slack for rounding.
+ */
+function textWidth(text) {
+  const shares = [...text].map((letter) => (/[MWmw]/.test(letter) ? 1 : /[A-Z]/.test(letter) ? 0.78 : 0.67));
+  return Math.ceil(12 * shares.reduce((sum, share) => sum + share, 0)) + 2;
 }
 
 function row(t, { id, name, title, folder, status, since, steps, at }, width) {
@@ -119,7 +140,7 @@ function row(t, { id, name, title, folder, status, since, steps, at }, width) {
   return h_flex().id(`needs-card-${folder}`).flex_none().w_full().h(26).gap(8).items_center().border_t(1).border_color(t.border)
     .child(div().id(`needs-light-${folder}`).flex_none().size(7).rounded_full().bg(color))
     .child(div().flex_none().w(STATUS).truncate().text_size(11).font_semibold().text_color(color).child(status))
-    .child(div().id(`needs-name-${folder}`).flex_none().w(width).truncate().font_family(MONO).text_color(t.dim).tooltip(id ?? name).child(id ?? name))
+    .child(div().id(`needs-name-${folder}`).flex_none().w(width).truncate().text_color(t.dim).tooltip(id ?? name).child(id ?? name))
     .child(div().id(`needs-title-${folder}`).flex_1().min_w(0).truncate().font_semibold().text_color(t.foreground).tooltip(title).child(title))
     .when(steps.length > 0, (el) => el.child(h_flex().id(`needs-steps-${folder}`).flex_none().gap(3).items_center().tooltip(stepsTip(steps, at))
       .children(stepBars(t, steps, at, color))))
