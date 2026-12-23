@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { openQueue } from "../../src/runner/queue.ts";
 import type { Left } from "../../src/runner/queue.ts";
 
-/** Each row is what happens, where a letter is a run of that queue that is handed in, and one with a ! after it a run that is marked first, "next" is the worker asking for one, "back" is the run that was given out last going back, and "reopen" is the dispatcher starting again, and the queues whose runs it gets, the oldest first in each. */
+/** Each row is what happens, where a letter is a run of that queue that is handed in, one with a @ after it a run that is pinned to the worker, and one with a ! last a run that is marked first, "next" is the worker asking for one, "back" is the run that was given out last going back, and "reopen" is the dispatcher starting again, and the queues whose runs it gets, the oldest first in each. */
 const TURNS: [what: string, happens: string[], gets: string[]][] = [
   ["two runs of A wait, and then one of B", ["A", "A", "B", "next", "next", "next"], ["A1", "B1", "A2"]],
   ["A was served before another run of it waits, and then one of B", ["A", "next", "A", "B", "next", "next"], ["A1", "B1", "A2"]],
@@ -22,6 +22,11 @@ const TURNS: [what: string, happens: string[], gets: string[]][] = [
   ["a queue has a first run after one that isn't", ["A", "B", "A!", "next", "next", "next"], ["A2", "B1", "A1"]],
   ["a first run goes back, and is still first", ["A", "F!", "next", "back", "next", "next"], ["F1", "F1", "A1"]],
   ["a first run comes while another runs, and the dispatcher starts again", ["A", "next", "F!", "B", "reopen", "next", "next", "next"], ["A1", "F1", "B1", "none"]],
+  ["a pinned run comes after one that isn't and one that is first", ["A", "B!", "P@", "next", "next", "next", "next"], ["P1", "B1", "A1", "none"]],
+  ["pinned runs of two queues wait, which go in the order they came, with no turns", ["P@", "P@", "Q@", "next", "next", "next"], ["P1", "P2", "Q1"]],
+  ["pinned runs of two queues wait, the later ones first, and the dispatcher starts again", ["P@", "P@!", "P@!", "Q@!", "reopen", "next", "next", "next", "next"], ["P2", "P3", "Q1", "P1"]],
+  ["a queue has a pinned run before one that isn't, which keeps its turn", ["A@", "A", "B", "next", "next", "next"], ["A1", "A2", "B1"]],
+  ["a queue had only a pinned run served, and the dispatcher starts again", ["A@", "next", "A", "B", "reopen", "next", "next"], ["A1", "A2", "B1"]],
 ];
 
 for (const [what, happens, gets] of TURNS) {
@@ -56,9 +61,9 @@ for (const [what, happens, gets] of TURNS) {
         got.push(id === null ? "none" : names.get(id)!);
         continue;
       }
-      const agent = one.replace("!", "");
+      const agent = one.replace(/[@!]/g, "");
       counts.set(agent, (counts.get(agent) ?? 0) + 1);
-      names.set(queue.add(agent, "", [], "", one.endsWith("!")), `${agent}${counts.get(agent)}`);
+      names.set(queue.add(agent, "", [], "", one.endsWith("!"), one.includes("@") ? "worker" : ""),`${agent}${counts.get(agent)}`);
     }
     assert.deepEqual(got, gets);
     for (const { at, order } of told) assert.deepEqual(order.length > 0 ? order : ["none"], got.slice(at, at + Math.max(1, order.length)));
