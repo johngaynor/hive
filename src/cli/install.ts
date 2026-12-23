@@ -318,7 +318,6 @@ async function untilStopped(work: (stop: AbortSignal) => Promise<boolean | void>
     if (stop.signal.aborted) process.exit(code);
     throw error;
   }
-  if (again) await hearInterrupt(); // Nothing may come between this and the new code, which wouldn't know of a stop.
-  if (again && !stop.signal.aborted) startAgain();
+  if (again) await startAgain(stop.signal);
   process.exit(code);
 }
