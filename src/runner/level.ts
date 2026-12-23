@@ -23,7 +23,7 @@ const MINUTE = 60_000;
 export const LEVELS = {
   low: { most: 5, spares: 0, idle: 3 * MINUTE, holds: false },
   moderate: { most: 8, spares: 0, idle: 10 * MINUTE, holds: false },
-  aggressive: { most: 10, spares: 1, idle: 10 * MINUTE, holds: false },
+  aggressive: { most: 32, spares: 1, idle: 10 * MINUTE, holds: false },
   max: { most: 32, spares: 0, idle: Infinity, holds: true },
   off: { most: 0, spares: 0, idle: 0, holds: false },
 };

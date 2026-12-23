@@ -206,7 +206,7 @@ async function givenBackAtOnce({ cloud, look }: Scene, name: string): Promise<vo
 const AT_LEVELS: [level: string | null, waiting: number, rents: number, idle: number][] = [
   ["low", 7, 5, 3 * MINUTE],
   ["moderate", 10, 8, 10 * MINUTE],
-  ["aggressive", 10, 10, 10 * MINUTE], // The cap counts the spare too.
+  ["aggressive", 32, 32, 10 * MINUTE], // The cap counts the spare too.
   ["off", 7, 0, 0],
   [null, 7, 0, 0],
 ];
@@ -285,6 +285,22 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       await until("both are terminated", () => cloud.terminated().length >= 2);
       assert.deepEqual(sorted(cloud.terminated()), ["rent-1", "rent-2"]);
       assert.deepEqual(cloud.launched(), ["rent-1", "rent-2"]);
+    },
+  ],
+  [
+    "31 machines are rented for 32 runs that wait while a connected worker that AWS doesn't list has the name rent-1",
+    "aggressive",
+    async (scene) => {
+      const { cloud, look, connects, handsIn } = scene;
+      await busyMini(scene);
+      cloud.add("rent-1", false);
+      await connects("ubuntu@rent-1", "just isn't installed"); // So it takes none of the runs.
+      for (let i = 0; i < 32; i++) await handsIn(`run-${i}`);
+      for (let i = 0; i < 3; i++) {
+        await look();
+        assert.deepEqual(cloud.launched(), names(32).slice(1));
+        assert.deepEqual((await standsHere())!.renting, { rented: 31, why: null });
+      }
     },
   ],
   ...([
@@ -1250,7 +1266,7 @@ for (const isFirst of [true, false]) {
 
 const LOW = "The level is low: the dispatcher rents a machine for each run that waits, 5 at most, and gives each back after 3 minutes with no run.\n";
 const MODERATE = "The level is moderate: the dispatcher rents a machine for each run that waits, 8 at most, and gives each back after 10 minutes with no run.\n";
-const AGGRESSIVE = "The level is aggressive: the dispatcher rents a machine for each run that waits and 1 spare, 10 at most, and gives each back after 10 minutes with no run. The spare stays while a run waits or a rented machine has one.\n";
+const AGGRESSIVE = "The level is aggressive: the dispatcher rents a machine for each run that waits and 1 spare, 32 at most, and gives each back after 10 minutes with no run. The spare stays while a run waits or a rented machine has one.\n";
 const MAX = "The level is max: the dispatcher rents 32 machines at once, on spot only, and gives none back for being idle.\n";
 const OFF = "The level is off: the dispatcher rents no machines, and gives each one that is rented back once it has no run and no run waits for it.\n";
 const NO_DISPATCHER = "No dispatcher is running, so this counts once one runs.\n";
