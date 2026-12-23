@@ -197,6 +197,7 @@ test("each step's session has Claude Code's retry watchdog on, so that it waits 
 const CHANGED: [what: string, billing: string, change: string, key: string, account: string, asked: number][] = [
   ["billing", "api", 'echo subscription > "$HOME/.hive/billing"', API_KEY, "", 1],
   ["account", "subscription", 'echo third > "$HOME/.hive/account"', "", "second", 0],
+  ["api-key", "api", 'echo work > "$HOME/.hive/api-key"', API_KEY, "", 1],
 ];
 
 for (const [what, billing, change, key, account, times] of CHANGED) {
@@ -212,10 +213,11 @@ case "$*" in *--resume=old*) ${change}; echo "No conversation found with session
 echo '${answered("new", { status: "done", handoff: "Done." })}'
 `,
     );
-    const asked = fakeKeychain(t, API_KEY);
+    const asked = fakeKeychain(t, KEYCHAIN);
     setEnv(t, "CLAUDE_CONFIG_DIR", undefined);
     const accounts = setAccount(t, "second", "second", "third");
     setBilling(t, billing);
+    setApiKey(t, null);
     const run = newRun("A card", claude.folder);
     run.handoffs.push({ step: "plan", text: "The plan.", next: "build", session: "old", answers: [] });
     await runStep(factory, factory.steps.build!, run);
@@ -326,6 +328,7 @@ function refused(error: string, text: string, more: object = {}): string {
 }
 
 const WEEKLY = "You've hit your weekly limit · resets Mon 12:00am";
+const FIVE_HOUR = "You've hit your session limit · resets 3:00pm";
 
 /** A session that answers, and then has one more turn, as when a wakeup fires, that ends with only prose and the session's total cost. */
 const ANSWERED_THEN_PROSE = `${answered("s1", { status: "done", handoff: "Built." }, 0.25)}\n${JSON.stringify({ type: "result", session_id: "s1", total_cost_usd: 0.5, result: "The wakeup fired." })}`;
@@ -351,6 +354,13 @@ const NO_ANSWER: [what: string, output: string, code: number, reason: RegExp, li
     1,
     new RegExp(`^the session stopped at the weekly limit, which resets ${RESET}\nthe session ended with no answer: ${WEEKLY}$`),
     { kind: "usage", resets: RESETS, name: "weekly" },
+  ],
+  [
+    "stops at the 5-hour limit, which its retries said resets when",
+    `${JSON.stringify({ type: "system", subtype: "api_retry", attempt: 1, error: "rate_limit", usage_limit: { resets_at: RESETS_AT, rate_limit_type: "five_hour" } })}\n${refused("rate_limit", FIVE_HOUR, { api_error_status: 429 })}`,
+    1,
+    new RegExp(`^the session stopped at the 5-hour limit, which resets ${RESET}\nthe session ended with no answer: ${FIVE_HOUR}$`),
+    { kind: "usage", resets: RESETS, name: "5-hour" },
   ],
   [
     "stops at a usage limit, which a refused request said resets when",
