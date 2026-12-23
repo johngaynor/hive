@@ -68,7 +68,7 @@ function forget() {
   const left = toSend();
   if (left.length > 0) {
     tellToSend([]);
-    letGo(...left.map(({ card, of }) => card[of].key));
+    letGo(...left.map(({ card, of = "asks" }) => card[of].key)); // One of the panel before dialogs could resume a card has no `of`, and is an answer.
   }
   if (Object.keys(unsent()).length > 0) tellUnsent({});
 }

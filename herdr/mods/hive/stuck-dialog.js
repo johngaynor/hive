@@ -13,11 +13,11 @@ import { div } from "gpui-kit";
 import { InputState, TextView, v_flex } from "gpui-base";
 import { checking, props } from "herdr";
 import { AGE_MS, money } from "./agents.js";
-import { BOX_MS, SIZE, boxRow, button, buttonRow, close, fact, failureLines, failuresOf, frame, handOver, head, openDialog, sendButton, sentLine, stepFact } from "./card-dialog.js";
+import { BOX_MS, SIZE, boxRow, button, buttonRow, close, fact, factLines, failureLines, failuresOf, frame, handOver, head, noteLine, openDialog, sendButton, sentLine, stepFact, whyMissing } from "./card-dialog.js";
 import { modelName } from "./find.js";
 import { stoodFor } from "./needs.js";
 import { seen, sent } from "./seen.js";
-import { placeOf, sharedFailures, takeOn } from "./sending.js";
+import { sharedFailures, takeOn } from "./sending.js";
 
 export function openStuck({ folder }) {
   openDialog("stuck", folder);
@@ -35,7 +35,7 @@ export class StuckDialog {
 
   constructor(cx) {
     this.folder = props()?.folder;
-    this.place = placeOf(seen());
+    this.opened = seen();
     if (checking()) return;
     this.makeBox();
     cx.timer.every(BOX_MS, (cx) => {
@@ -87,8 +87,7 @@ export class StuckDialog {
 
   /** Why the card can't be got going here, as `card` is now, which isn't stuck. */
   stopped(card) {
-    if (placeOf(seen()) !== this.place) return "The panel has the cards of another place now, so this one can't be got going here.";
-    return card === undefined ? "The card is gone." : `The card is no longer stuck. It is ${card.status}: ${card.text}`;
+    return card === undefined ? whyMissing(this.opened, this.last, "got going") : `The card is no longer stuck. It is ${card.status}: ${card.text}`;
   }
 }
 
@@ -126,11 +125,11 @@ function page(t, { card, note, sent, box, failures }, on) {
   return frame(t, "stuck")
     .children(head(t, "stuck", card, on.close))
     .children(stuck ? why(t, card) : [])
-    .children(stuck ? facts(t, card) : [])
+    .children(stuck ? factLines("stuck", facts(t, card)) : [])
     // The buttons stay at the bottom, also when nothing above them fills the dialog.
     .when(!stuck || !hasMore(card), (el) => el.child(div().flex_1().min_h(0)))
     .children(failureLines(t, "stuck", failures))
-    .when(note !== null, (el) => el.child(div().flex_none().text_color(t.muted).child(note)))
+    .when(note !== null, (el) => el.child(noteLine(t, "stuck", note)))
     .when(sent !== undefined, (el) => el.child(sentLine(t, "stuck", sent === null ? "hive resume is on its way" : `Your answer is on its way: ${sent}`)))
     .children(takes && card.answer ? [boxRow(t, "stuck", box)] : [])
     .children(buttonRow(t, "stuck", ways, card, "Linear"));

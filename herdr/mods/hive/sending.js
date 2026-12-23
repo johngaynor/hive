@@ -101,8 +101,8 @@ export class Sending {
     this.go(taken, cx);
   }
 
-  /** Sends an answer or a resume that `take` or `takeOn` gave. */
-  go({ card, of, text, place, space }, cx) {
+  /** Sends an answer or a resume that `take` or `takeOn` gave. Just after an update of the panel, it can be one of the version before, which had only answers and no `of`. */
+  go({ card, of = "asks", text, place, space }, cx) {
     const { key, command } = card[of];
     cx.spawn(async (cx) => {
       const read = await look(card.folder);
@@ -155,12 +155,13 @@ export class Sending {
   }
 }
 
-/** Reads the cards of the repo that `folder` is in afresh, as main.js does. Of those, only the one in `folder` counts here. */
+/** Reads the cards of the repo that `folder` is in afresh, as main.js does. Of those, only the one in `folder` counts here. When hive read none and says why, as for a worktree whose .git was replaced, that is the `problem`, since the card may still be there. */
 async function look(folder) {
   try {
     const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/cards.ts`, folder]);
     if (code !== 0) throw new Error(stderr.trim().split("\n").find((line) => line.includes("Error")) ?? `node ended with ${code}`);
-    return JSON.parse(stdout);
+    const read = JSON.parse(stdout);
+    return read.noRepo ? { ...read, problem: read.noRepo } : read;
   } catch (error) {
     return { cards: [], problem: error.message };
   }

@@ -17,11 +17,11 @@ import { InputState, TextView, h_flex, v_flex } from "gpui-base";
 import { checking, props } from "herdr";
 import { AGE_MS } from "./agents.js";
 import { whyNot } from "./answers.js";
-import { BOX_MS, SIZE, boxRow, button, buttonRow, close, fact, failureLines, failuresOf, frame, handOver, head, openDialog, sendButton, sentLine, stepFact } from "./card-dialog.js";
+import { BOX_MS, SIZE, boxRow, button, buttonRow, close, fact, factLines, failureLines, failuresOf, frame, handOver, head, noteLine, openDialog, sendButton, sentLine, stepFact, whyMissing } from "./card-dialog.js";
 import { modelName } from "./find.js";
 import { stoodFor } from "./needs.js";
 import { seen, sent } from "./seen.js";
-import { placeOf, sharedFailures, take } from "./sending.js";
+import { sharedFailures, take } from "./sending.js";
 import { small } from "./switch.js";
 
 export function openAsk({ folder }) {
@@ -39,7 +39,7 @@ export class AskDialog {
 
   constructor(cx) {
     this.folder = props()?.folder;
-    this.place = placeOf(seen());
+    this.opened = seen();
     if (checking()) return;
     this.makeBox();
     cx.timer.every(BOX_MS, (cx) => {
@@ -102,10 +102,10 @@ export class AskDialog {
 
   /** Why the card takes no answer, as `card` is now, which asks nothing. */
   stopped(card) {
-    if (placeOf(seen()) !== this.place) return "The panel has the cards of another place now, so this one can't be answered here.";
+    if (card === undefined) return whyMissing(this.opened, this.last, "answered");
     const answer = this.last === null ? undefined : sent()[this.last.asks.key];
-    if (card !== undefined && answer !== undefined) return `The card has your answer: ${answer}. It is ${card.status}.`;
-    return whyNot({ cards: card === undefined ? [] : [{ ...card, asks: null }] }, { folder: this.folder });
+    if (answer !== undefined) return `The card has your answer: ${answer}. It is ${card.status}.`;
+    return whyNot({ cards: [{ ...card, asks: null }] }, card);
   }
 }
 
@@ -131,9 +131,9 @@ function page(t, { card, asks, note, sent, box, whole, failures }, on) {
   return frame(t, "ask")
     .children(head(t, "ask", card, on.close))
     .children(asks === null ? [] : [question(t, card, asks, note, whole, on)])
-    .children(card === null || note !== null ? [] : facts(t, card))
+    .children(card === null || note !== null ? [] : factLines("ask", facts(t, card)))
     .children(failureLines(t, "ask", failures))
-    .when(note !== null, (el) => el.child(div().flex_none().text_color(t.muted).child(note)))
+    .when(note !== null, (el) => el.child(noteLine(t, "ask", note)))
     .when(sent !== undefined, (el) => el.child(sentLine(t, "ask", `Your answer is on its way: ${sent}`, sent)))
     .children(foot(t, card, asks, note === null && sent === undefined, box, on));
 }

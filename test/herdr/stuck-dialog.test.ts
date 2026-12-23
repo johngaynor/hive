@@ -23,20 +23,25 @@ const again = () => stuck({ text: "build failed: No disk.", resume: resumes("r2"
 /** The same card once it runs. */
 const working = () => stuck({ status: "Working", text: "build", resume: null, answer: null });
 
-/** What the panel last read, in the repo at `repo`, for the Herdr space s1. */
-const reads = (cards: object[], repo = "/code/api") => (world.kept["hive-seen"] = { repo, cards, watch: null, space: "s1" });
+/** What the panel last read, in the repo at /code/api, for the Herdr space s1. `more` is what differs. */
+const reads = (cards: object[], more: object = {}) => (world.kept["hive-seen"] = { repo: "/code/api", cards, watch: null, space: "s1", ...more });
+/** What differs in the folder of a space with several repos. */
+const SEVERAL = { repo: null, repos: ["api", "web"].map((name) => ({ name, folder: `/code/${name}` })), noRepo: "The space /s has more than one repo." };
+const CLOSED = "fatal: detected dubious ownership in repository";
+/** Why hive can't use a space with a link that can't be followed, whose cards it then doesn't read. */
+const NO_LINK = "The space s can't be used, since hive can't follow its link web.";
 
-/** V3 with these cards, whose tile Needs you is drawn, and the dialog of the card in /code/sort over it. */
-async function v3(cards: object[]) {
+/** V3 with these cards, whose tile Needs you is drawn, and the dialog of the card in /code/sort over it. `more` is as `reads` takes it. */
+async function v3(cards: object[], more: object = {}) {
   newWorld({ props: { part: "stuck", folder: FOLDER, overlay: "o1" } });
-  reads(cards);
+  reads(cards, more);
   fakeHerdr();
   await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it, since it and dashboard.js import each other.
   const { NeedsSection }: any = await import("../../herdr/mods/hive/needs.js");
   const { StuckDialog }: any = await import("../../herdr/mods/hive/stuck-dialog.js");
   const [ofTile, ofDialog] = [context(), context()];
   let shown = { tile: new NeedsSection(ofTile), cx: ofTile };
-  let dialog = new StuckDialog(ofDialog);
+  const dialog = new StuckDialog(ofDialog);
   ofTile.open = ofDialog.open = false;
   const spawned: Promise<unknown>[] = [];
   /** Has the view of `cx` do what it put off for `ms`, the last time that it did. */
@@ -59,9 +64,9 @@ async function v3(cards: object[]) {
     click: (id: string) => {
       const cx = context();
       inDialog().ids.get(id).click({}, cx);
+      cx.open = false; // The dialog may be closed from here on, so nothing can count on it.
       return cx;
     },
-    close: () => (dialog = null),
     /** Herdr restarts, or V3 is switched to: the tile is made anew. */
     restarts: () => {
       const cx = context();
@@ -69,15 +74,17 @@ async function v3(cards: object[]) {
       cx.open = false;
     },
     makesBox: () => tick(ofDialog, 300),
+    /** Another half minute that the card is stuck. */
+    ages: () => tick(ofDialog, 30_000),
     /** The tile starts what waits for it. */
     starts: () => tick(shown.cx, 300),
     /** The 20 seconds are over. */
     checks: () => tick(shown.cx, 20_000),
-    /** The one command that is under way ends, a look at the cards with these, or one that fails and prints `stderr`. */
-    looks: async (cards: object[], code = 0, stderr = "") => {
+    /** The one command that is under way ends, a look at the cards with these, or one that fails and prints `stderr`. With a `noRepo`, hive read none, and that is why. */
+    looks: async (cards: object[], code = 0, stderr = "", noRepo: string | null = null) => {
       await new Promise(setImmediate);
       assert.equal(world.reads.length, 1, "one command is under way");
-      world.reads.shift()({ code, stdout: JSON.stringify({ cards }), stderr });
+      world.reads.shift()({ code, stdout: JSON.stringify({ cards, noRepo }), stderr });
       await new Promise(setImmediate);
     },
     done: () => Promise.all(spawned),
@@ -111,7 +118,7 @@ const DIALOGS: [what: string, card: any, says: string[], buttons: string[], box:
 ];
 for (const [what, card, says, buttons, withBox] of DIALOGS) {
   test(`the dialog of a stuck card ${what} has the card, why it is stuck, what hive knows of it, and what gets it going`, async () => {
-    const { inDialog, click, box } = await v3([card]);
+    const { inDialog, click, box, ages } = await v3([card]);
     box()?.set_value("Sort by date"); // So that Send can be pressed too.
     const { texts, ids } = inDialog();
     assert.deepEqual(texts.map(({ text }) => text), ["Stuck", card.id ?? "sort", "Sort the orders", "×", ...says, ...buttons]);
@@ -124,7 +131,13 @@ for (const [what, card, says, buttons, withBox] of DIALOGS) {
       assert.deepEqual(ids.get("stuck-steps").kids.map(({ fill }: { fill: string }) => fill), card.steps.map((_: string, i: number) => (i < card.at ? "dim" : i === card.at ? "ansi1" : "border")));
     }
     assert.equal(ids.get("stuck-worktree").tip, FOLDER);
-    if (ids.has("stuck-more")) assert.equal(ids.get("stuck-more").scrollsY, true, "what is long scrolls, so that the buttons stay in sight");
+    const facts = ids.get("stuck-facts");
+    assert.ok(facts.kids.length > 0 && facts.kids.every(({ high }: { high: number }) => high === 19));
+    assert.ok(!("apart" in facts), "the lines of the facts have no gap between them, as in the design");
+    assert.deepEqual([ids.get("stuck-why").scrollsY, ids.get("stuck-why").mostHigh], [true, 90], "a long reason scrolls, so that the buttons stay in sight");
+    if (ids.has("stuck-more")) assert.equal(ids.get("stuck-more").scrollsY, true, "and so does what else is long");
+    for (const id of ["stuck-said", "stuck-clear"]) if (ids.has(id)) assert.equal(ids.get(id).selects, true, `${id} can be copied`);
+    assert.equal(ages().notified, 1, "how long it has been stuck goes on");
     assert.equal(ids.has("stuck-box"), withBox);
     if (withBox) {
       const typing = context();
@@ -192,64 +205,75 @@ test("Send and Enter in the dialog of a stuck card do nothing while the box is b
 });
 
 const BROKEN = "file:///x\nError: no git\n";
-/** Each row is why a card isn't got going, what the look just before finds, whether Herdr opens no tab, what the look 20 seconds later finds, or null when there is none, and what V3 says of a resume and of an answer. A look that fails has what it prints in place of the cards. */
-const FAILURES: [what: string, before: object[] | string, noTab: boolean, after: object[] | string | null, resume: string, answer: string][] = [
+const REPLACED = "hive runs no git in the worktree /code/sort, since its .git leads to /x";
+/** Each row is why a card isn't got going, what the look just before finds, whether Herdr opens no tab, what the look 20 seconds later finds, or null when there is none, and what V3 says of a resume and of an answer. A look that fails has what it prints in place of the cards, and one in which hive read none has why. */
+const FAILURES: [what: string, before: object[] | string | { noRepo: string }, noTab: boolean, after: object[] | string | null, resume: string, answer: string][] = [
   ["the card is gone", [], false, null, "The card is gone.", "The card is gone."],
   ["the card is stuck anew", [again()], false, null, "The card has run since, and is stuck again. Read how it stands first.", "The card has run since, and is stuck again. Read how it stands first."],
   ["the card can't be read", BROKEN, false, null, "Couldn't read the card: Error: no git", "Couldn't read the card: Error: no git"],
+  ["hive runs no git in the card's worktree", { noRepo: REPLACED }, false, null, `Couldn't read the card: ${REPLACED}`, `Couldn't read the card: ${REPLACED}`],
   ["Herdr opens no tab", [stuck()], true, null, "Couldn't open a tab: no room", "Couldn't open a tab: no room"],
   ["hive hasn't taken it after 20 seconds", [stuck()], false, [stuck()], "hive hasn't resumed the card. Its tab, hive: sort, says why.", "hive hasn't taken the answer. Its tab, hive: sort, says why."],
 ];
-for (const closed of [false, true]) {
-  for (const [what, before, noTab, after, ...whys] of FAILURES) {
-    for (const [i, id] of ["stuck-resume", "stuck-send"].entries()) {
-      test(`when ${what}, V3 says why ${i === 0 ? "a resume" : "what to do differently"} wasn't sent, ${closed ? "in the tile, though the dialog was closed right after the click" : "in the open dialog too, where you can try again"}`, async () => {
-        const { inDialog, inTile, has, hasRow, box, click, close, starts, looks, checks, done } = await v3([stuck()]);
-        if (noTab) world.answer = (asked: string) => {
-          if (asked === "tab.new") throw new Error("no room");
-        };
-        const finds = (found: object[] | string) => (typeof found === "string" ? looks([], 1, found) : looks(found));
-        box().set_value("Sort by date");
-        click(id);
-        if (closed) close();
-        starts();
-        await finds(before);
-        if (noTab || after !== null) await looks([], 1); // Which tabs are idle can't be told.
-        if (after !== null) {
-          assert.ok(!inTile().ids.has("needs-unsent-r1"), "nothing is said before the 20 seconds are over");
-          checks();
-          await finds(after);
-        }
-        await done();
-        const said = i === 0
-          ? [{ text: `Your resume of Sort the orders wasn't sent. ${whys[0]}`, color: "ansi1" }]
-          : [{ text: `Your answer to Sort the orders wasn't sent. ${whys[1]}`, color: "ansi1" }, { text: "You answered: Sort by date", color: "muted" }];
-        assert.deepEqual(read(inTile().ids.get("needs-unsent-r1")).texts, [...said, { text: "×", color: "muted" }]);
-        assert.ok(hasRow(), "its row is back");
-        if (closed) return;
-        assert.deepEqual(read(inDialog().ids.get("stuck-failure-r1")).texts, said);
-        assert.equal(box().value(), "Sort by date", "what you typed stays");
-        click("stuck-resume");
-        assert.ok(!has("stuck-failure-r1") && has("stuck-sent"), "a new try clears it");
-      });
-    }
+for (const [what, before, noTab, after, ...whys] of FAILURES) {
+  for (const [i, id] of ["stuck-resume", "stuck-send"].entries()) {
+    test(`when ${what}, V3 says why ${i === 0 ? "a resume" : "what to do differently"} wasn't sent, in the tile and in the dialog, where you can try again`, async () => {
+      const { inDialog, inTile, has, hasRow, box, click, starts, looks, checks, done } = await v3([stuck()]);
+      if (noTab) world.answer = (asked: string) => {
+        if (asked === "tab.new") throw new Error("no room");
+      };
+      const finds = (found: object[] | string | { noRepo: string }) => (typeof found === "string" ? looks([], 1, found) : "noRepo" in found ? looks([], 0, "", found.noRepo) : looks(found));
+      box().set_value("Sort by date");
+      click(id);
+      starts();
+      await finds(before);
+      if (noTab || after !== null) await looks([], 1); // Which tabs are idle can't be told.
+      if (after !== null) {
+        assert.ok(!inTile().ids.has("needs-unsent-r1"), "nothing is said before the 20 seconds are over");
+        checks();
+        await finds(after);
+      }
+      await done();
+      const said = i === 0
+        ? [{ text: `Your resume of Sort the orders wasn't sent. ${whys[0]}`, color: "ansi1" }]
+        : [{ text: `Your answer to Sort the orders wasn't sent. ${whys[1]}`, color: "ansi1" }, { text: "You answered: Sort by date", color: "muted" }];
+      assert.deepEqual(read(inTile().ids.get("needs-unsent-r1")).texts, [...said, { text: "×", color: "muted" }]);
+      assert.ok(hasRow(), "its row is back");
+      const failure = inDialog().ids.get("stuck-failure-r1");
+      assert.deepEqual(read(failure).texts, said);
+      assert.deepEqual([failure.scrollsY, failure.mostHigh], [true, 90], "a long one scrolls, so that the buttons stay in sight");
+      assert.equal(box().value(), "Sort by date", "what you typed stays");
+      click("stuck-resume");
+      assert.ok(!has("stuck-failure-r1") && has("stuck-sent"), "a new try clears it");
+    });
   }
 }
 
-/** Each row is how a card stops being stuck, what the panel then reads, and what the dialog says. */
-const STOPS: [what: string, now: () => void, says: string][] = [
-  ["runs", () => reads([working()]), "The card is no longer stuck. It is Working: build"],
-  ["is gone", () => reads([]), "The card is gone."],
-  ["is of another repo than the panel's", () => reads([], "/code/web"), "The panel has the cards of another place now, so this one can't be got going here."],
+const ELSEWHERE = "The panel has the cards of another place now, so this one can't be got going here.";
+/** Each row is what becomes of a card that was stuck, what differs in where the panel read it, as `reads` takes it, the cards that it reads after that, what differs then, and what the dialog says. */
+const STOPS: [what: string, first: object, cards: object[], then: object, says: string][] = [
+  ["runs", {}, [working()], {}, "The card is no longer stuck. It is Working: build"],
+  ["is gone", {}, [], {}, "The card is gone."],
+  ["is of another repo than the panel's", {}, [], { repo: "/code/web" }, ELSEWHERE],
+  ["is of another space than the panel's, which can't be used", {}, [], { repo: null, noRepo: NO_LINK, space: "s2" }, ELSEWHERE],
+  ["is gone from the panel, whose next look fails", {}, [], { problem: "node ended with 1" }, "Couldn't read the cards: node ended with 1"],
+  ["is of a space that can't be used now", {}, [], { repo: null, noRepo: NO_LINK }, NO_LINK],
+  ["is of a space with several repos that can't be used now", SEVERAL, [], { repo: null, noRepo: NO_LINK }, NO_LINK],
+  ["is of one of several repos, which can't be read now", SEVERAL, [], { ...SEVERAL, unread: [{ name: "web", why: CLOSED }] }, `Couldn't read the cards of web: ${CLOSED}`],
+  ["is of one of two repos, which git can't open now", SEVERAL, [], { unread: [{ name: "web", why: CLOSED }] }, `Couldn't read the cards of web: ${CLOSED}`],
+  ["is gone from one of several repos, another of which can't be read", SEVERAL, [], { ...SEVERAL, unread: [{ name: "api", why: CLOSED }] }, "The card is gone."],
 ];
-for (const [what, now, note] of STOPS) {
-  test(`when a stuck card ${what} while its dialog is open, the dialog says so and does nothing more`, async () => {
-    const { inDialog, says, has, box, starts } = await v3([stuck()]);
+for (const [what, first, cards, then, note] of STOPS) {
+  test(`when a card that was stuck ${what}, its open dialog says so and does nothing more`, async () => {
+    const { inDialog, says, has, box, starts } = await v3([stuck({ model: "sonnet", cost: 0.4, ...("repos" in first ? { repo: "web" } : {}) })], first);
     box().set_value("Sort by date");
     const { ids } = inDialog();
-    now();
+    reads(cards, then);
     assert.ok(says().includes(note), says().join("\n"));
-    assert.ok(says().includes("Sort the orders") && !says().includes(WHY), "the card is still there, and why it was stuck isn't");
+    const line = inDialog().ids.get("stuck-note");
+    assert.deepEqual([line.scrollsY, line.mostHigh], [true, 90], "a long one scrolls");
+    assert.ok(says().includes("Sort the orders"), "the card is still there");
+    for (const old of [WHY, "On step", "Agent", "Cost", "Worktree"]) assert.ok(!says().includes(old), `${old} is how it stood while it was stuck, and is gone`);
     for (const id of ["stuck-resume", "stuck-send", "stuck-box"]) assert.ok(!has(id), `${id} is gone`);
     ids.get("stuck-resume").click({}, context()); // What was drawn just before.
     box().handlers.submit({}, context());
@@ -258,10 +282,12 @@ for (const [what, now, note] of STOPS) {
   });
 }
 
-test("the dialog of a stuck card that went before it could read it says so", async () => {
-  const { says } = await v3([]);
-  assert.deepEqual(says(), ["×", "The card is gone."]);
-});
+for (const [what, at, note] of [["went", {}, "The card is gone."], ["couldn't be read any more", { ...SEVERAL, unread: [{ name: "web", why: CLOSED }] }, `Couldn't read the cards of web: ${CLOSED}`]] as const) {
+  test(`the dialog of a stuck card that ${what} before the dialog could read it says so`, async () => {
+    const { says } = await v3([], at);
+    assert.deepEqual(says(), ["×", note]);
+  });
+}
 
 test("a card that is stuck again shows why in the open dialog, with a box of its own, and what was drawn for the stop before doesn't act on it", async () => {
   const { inDialog, says, box, makesBox, starts } = await v3([stuck()]);

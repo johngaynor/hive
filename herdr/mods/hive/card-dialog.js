@@ -5,9 +5,9 @@
 import { div } from "gpui-kit";
 import { Input, h_flex, v_flex } from "gpui-base";
 import { closeOverlay, openOverlay, props } from "herdr";
-import { COLORS, stepBars, stepsTip } from "./agents.js";
-import { tellToSend, toSend, unsent } from "./seen.js";
-import { sharedFailures, unsentLine } from "./sending.js";
+import { COLORS, noCardsNote, stepBars, stepsTip, unreadRepos } from "./agents.js";
+import { seen, tellToSend, toSend, unsent } from "./seen.js";
+import { placeOf, sharedFailures, unsentLine } from "./sending.js";
 
 export const SIZE = { width: 540, height: 480 };
 /** How often a dialog looks whether its card needs a new box. One can't be made while drawing. */
@@ -28,6 +28,22 @@ export const failuresOf = (folder) => Object.entries(unsent()).filter(([, failur
 export function handOver(taken, folder) {
   for (const [key] of failuresOf(folder)) sharedFailures.delete(key);
   tellToSend([...toSend(), taken]);
+}
+
+/**
+ * Why the card of a dialog isn't among those that were last read. `opened` is what `seen` gave as the dialog opened, `last`
+ * the card as it was last read, or null when it never was, and `done` what can't be done with it here, as in "answered".
+ * In the same Herdr space, a card whose repo or space can't be read may still be there, so that is said, as the tile Needs you does.
+ */
+export function whyMissing(opened, last, done) {
+  const at = seen();
+  if (at.space === opened.space) {
+    // Of a card that was never read, it can't be told which of several repos it is in.
+    const unread = (at.unread ?? []).filter(({ name }) => (last === null ? at.repo === null : name === last.repo));
+    const [why = noCardsNote(at)] = unreadRepos({ unread });
+    if (why !== null) return why;
+  }
+  return placeOf(at) === placeOf(opened) ? "The card is gone." : `The panel has the cards of another place now, so this one can't be ${done} here.`;
 }
 
 /** The whole of a dialog, for its pieces to go in. */
@@ -55,6 +71,9 @@ export function head(t, id, card, close) {
   ];
 }
 
+/** The `lines` that `fact` gives, one right under the other, or nothing with none. */
+export const factLines = (id, lines) => (lines.length === 0 ? [] : [v_flex().id(`${id}-facts`).flex_none().w_full().children(lines)]);
+
 /** A line with the `name` of a fact and what it is, as a text or as an element. */
 export function fact(t, name, what) {
   return h_flex().flex_none().h(19).gap(8).items_center().text_size(11)
@@ -70,6 +89,9 @@ export function failureLines(t, id, failures) {
     .child(div().text_color(t.ansi1).child(unsentLine(failure)))
     .when(failure.text !== null, (el) => el.child(div().text_color(t.muted).child(`You answered: ${failure.text}`))));
 }
+
+/** The `note` on why nothing can be done with the card here. It scrolls as failures do, since why a space can't be used can be long. */
+export const noteLine = (t, id, note) => v_flex().id(`${id}-note`).flex_none().w_full().max_h(90).overflow_y_scrollbar().child(div().w_full().text_color(t.muted).child(note));
 
 /** The line that says that something is on its way. The whole of it is in its tooltip, with `tip` in place of that when it is given. */
 export function sentLine(t, id, line, tip = line) {
