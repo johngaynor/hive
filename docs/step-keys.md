@@ -27,8 +27,11 @@ When one of its steps has a model and the next has none, hive asks Claude Code f
 
 These are all the `x-` keys that hive reads in the `factory.yaml` of a factory or a routine. Each links to what describes it in full. The spec here is the Open Factory Spec 0.2.0, and the last column says what another runtime of it would do, since [it passes over all of these keys](the-factory-spec.md#what-another-runtime-does-with-hives-keys). Where that column names a step, such as review, it is one of [the default factory](the-default-factory.md#the-default-factory).
 
+Each key but the two retired ones can also be written [under `x-hive`](#the-same-keys-under-x-hive), without its `x-`, which is the form that the spec recommends. The flat keys below still work.
+
 | Key | Where it is set | Values | Without it | The spec's nearest key | Another runtime |
 | -- | -- | -- | -- | -- | -- |
+| [`x-hive`](#the-same-keys-under-x-hive) | A step, an edge of a start, a gate, or the top of a routine | A mapping of the keys below that hive reads in that place, each without its `x-` | Only the flat keys count | The form is the spec's own, for the settings of any runtime | What it loses is what each key in it says below |
 | [`x-may`](#what-a-steps-agent-may-do) | A step | `read`, `edit` or `change`. Only `read` for a step of any worker but the blueprint's | `change` for the blueprint's worker, `read` for any other | None. `hooks`, on a worker, `workerDefaults` or the factory, is nearest, and hive refuses it | **Harm:** the reviewer could edit, commit and push, and so could research, which reads the web |
 | [`x-web`](#letting-a-step-use-the-web) | A step | `true` or `false` | `false` | `networkPolicy`, in part: it names hosts and not tools, on a worker or the factory and not on a step. hive refuses it | **Harm:** with no policy, the network is open at every step, and the session that read pages goes on to write and push |
 | [`x-label`](#starting-at-another-step-by-a-label) on an edge | An edge of the start, the blueprint's or one inside a step | The name of a label | The edge is for any other card. Exactly one has to be without it | `when` on the edge, in part: prose that an agent judges. An edge has both, and hive goes by the label | **Harm:** an agent picks the first step, and a card wrongly sent to fast gets no review and no qa |
@@ -46,6 +49,29 @@ These are all the `x-` keys that hive reads in the `factory.yaml` of a factory o
 | [`x-test-runs`](routines.md#what-a-routine-does-and-keeps), retired | The top of a routine, once | None: hive refuses it, since the step's prompt says how many runs to make | Nothing changes | None | Nothing |
 
 A [routine's](routines.md#routines) step takes `x-model`, `x-subagents` and `x-card` as a factory's does. hive refuses `x-may`, `x-web: true` and any gate there. It also refuses `x-findings`, `x-services`, `x-keep-services` and `x-tests` there, and an `x-label` on an edge of a routine's start, whatever the value, since [they do nothing in a routine](routines.md#routines).
+
+### The same keys under x-hive
+
+The spec says that a runtime's own settings should go under one key with the runtime's name, as in `x-warp: { ... }`. So hive reads each of its keys from the mapping `x-hive` too, by its name without `x-`:
+
+| Where | Keys of `x-hive` | The flat keys they stand for |
+| -- | -- | -- |
+| A step, also one inside a step | `may`, `web`, `model`, `subagents`, `findings`, `services`, `keep-services`, `tests`, `card` | `x-may`, `x-web`, `x-model`, `x-subagents`, `x-findings`, `x-services`, `x-keep-services`, `x-tests`, `x-card` |
+| An edge of a start, and a gate | `label` | `x-label` |
+| The top of a routine's `factory.yaml` | `pulls`, `uses` | `x-pulls`, `x-uses` |
+
+This step reads exactly as one with `x-web: true`, `x-subagents: true` and `x-may: edit`:
+
+```yaml
+research:
+  worker: foreman
+  x-hive: { web: true, subagents: true, may: edit }
+```
+
+- **The flat keys still work,** and the docs show them, since hive's own factories have them. One step can have some keys flat and others under `x-hive`.
+- **All that the docs say of a flat key holds for the same key under `x-hive`:** its values, what goes without it, and where hive refuses it. A problem names the key as it is written, such as `factory.yaml plan: its x-hive.may must be read, edit or change`.
+- **The same key both ways in one place is refused,** as is a key under `x-hive` that hive doesn't know there, and an `x-hive` that is no mapping. [The factory spec](the-factory-spec.md#what-is-wrong-with-an-x-hive) has the problems.
+- **`hive expand` writes each key as the factory has it,** flat or under `x-hive`.
 
 ## Setting a worker's effort
 
