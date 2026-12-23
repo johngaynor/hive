@@ -4,14 +4,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SLOT, combsOf, stripOf } from "../../herdr/mods/hive/combs.js";
-import { bubbleShapes, cellShapes, hiveShapes, layersOf, outlineOf } from "../../herdr/mods/hive/hive-art.js";
+import { bubbleShapes, cellShapes, cellsOf, hiveShapes, layersOf, outlineOf } from "../../herdr/mods/hive/hive-art.js";
 
 /** A card in the folder of its name. */
 const card = (name: string, status = "Working", more: object = {}) => ({ folder: `/code/${name}`, status, asks: null, resume: null, ...more });
 /** This many cards, card-1 the first. */
 const cards = (count: number) => Array.from({ length: count }, (_, i) => card(`card-${i + 1}`));
-/** The states of each comb's cells in the order that they fill, with a dash for an empty one, by the comb's place on the floor. */
-const shown = (combs: { at: number[]; cells: (string | null)[] }[]) => Object.fromEntries(combs.map(({ at, cells }) => [at.join(), SLOT.map((place) => cells[place] ?? "-").join(" ")]));
+/** Each comb in its order: its place on the floor, and the states of its cells in the order that they fill, with a dash for an empty one. */
+const shown = (combs: { at: number[]; cells: (string | null)[] }[]) => combs.map(({ at, cells }) => `${at.join()}: ${SLOT.map((place) => cells[place] ?? "-").join(" ")}`);
 
 /** The places of the design's strip, in its order. */
 const PLACES = ["-4,2", "4,-4", "4,2", "-4,-4", "-8,-4", "8,2", "-8,2", "8,-4"];
@@ -31,21 +31,25 @@ const STATES: [what: string, card: object, sent: Record<string, string | null>, 
 ];
 for (const [what, one, sent, state] of STATES) {
   test(`a card that is ${what} has ${state === null ? "no cell" : `a cell that is ${state}`} in the hive scene`, () => {
-    assert.deepEqual(shown(combsOf([one], sent).combs), state === null ? {} : { [PLACES[0]!]: `${state} - - - - -` });
+    assert.deepEqual(shown(combsOf([one], sent).combs), state === null ? [] : [`${PLACES[0]}: ${state} - - - - -`]);
   });
 }
 
 /** Each row is how many cards there are, and how many cells of each comb have one. */
-const FILLS: [count: number, filled: number[]][] = [[0, []], [1, [1]], [6, [6]], [7, [6, 1]], [48, Array(8).fill(6)], [49, Array(8).fill(6)]];
+const FILLS: [count: number, filled: number[]][] = [[0, []], [1, [1]], [6, [6]], [7, [6, 1]], [20, [6, 6, 6, 2]], [33, [6, 6, 6, 6, 6, 3]], [47, [6, 6, 6, 6, 6, 6, 6, 5]], [48, Array(8).fill(6)], [49, Array(8).fill(6)]];
 for (const [count, filled] of FILLS) {
   test(`${count} cards under way have ${filled.length} combs in the hive scene, 6 to a comb, in the design's order`, () => {
-    assert.deepEqual(shown(combsOf(cards(count), {}).combs), Object.fromEntries(filled.map((full, i) => [PLACES[i], [...Array(full).fill("work"), ...Array(6 - full).fill("-")].join(" ")])));
+    assert.deepEqual(shown(combsOf(cards(count), {}).combs), filled.map((full, i) => `${PLACES[i]}: ${[...Array(full).fill("work"), ...Array(6 - full).fill("-")].join(" ")}`));
   });
 }
 
-test("the cells of a comb fill from the front, as in the design", () => assert.deepEqual(SLOT, [5, 6, 2, 4, 0, 1]));
+test("the cells of a comb fill from the front, as in the design", () => {
+  const drawn = cellsOf(Array(7).fill("work"), 0, 0);
+  // How far each is to the side of the comb's middle and in front of it, in pixels: the two in front, those beside the core, and the two behind.
+  assert.deepEqual(SLOT.map((place) => [drawn[place]!.x, drawn[place]!.y]), [[-11, 9], [11, 9], [-22, 0], [22, 0], [-11, -10], [11, -10]]);
+});
 
-test("a card keeps its cell in the hive scene while it is under way, and a new one takes the first that is free", () => {
+test("a card keeps its cell in the hive scene for as long as each look has it under way, and a new one takes the first that is free", () => {
   const all = cards(49);
   let seats = new Map<string, number>();
   const look = (now: object[]) => {
@@ -55,11 +59,11 @@ test("a card keeps its cell in the hive scene while it is under way, and a new o
   };
   look(all.slice(0, 8));
   const asks = card("card-8", "Asking", { asks: { key: "q1" } });
-  assert.deepEqual(look([asks, ...all.slice(0, 7).reverse()]), { "-4,2": "work work work work work work", "4,-4": "work ask - - - -" }, "in another order");
-  assert.deepEqual(look([asks, all[0]!, all[2]!]), { "-4,2": "work - work - - -", "4,-4": "- ask - - - -" }, "with cards gone");
-  assert.deepEqual(look([asks, card("new", "Stuck"), all[0]!, all[2]!]), { "-4,2": "work stuck work - - -", "4,-4": "- ask - - - -" }, "with a new one");
-  assert.deepEqual(look([asks]), { "4,-4": "- ask - - - -" }, "a comb with no card isn't there, and the one after it stays");
-  assert.deepEqual(look([]), {});
+  assert.deepEqual(look([asks, ...all.slice(0, 7).reverse()]), ["-4,2: work work work work work work", "4,-4: work ask - - - -"], "in another order");
+  assert.deepEqual(look([asks, all[0]!, all[2]!]), ["-4,2: work - work - - -", "4,-4: - ask - - - -"], "with cards gone");
+  assert.deepEqual(look([asks, card("new", "Stuck"), all[0]!, all[2]!]), ["-4,2: work stuck work - - -", "4,-4: - ask - - - -"], "with a new one");
+  assert.deepEqual(look([asks]), ["4,-4: - ask - - - -"], "a comb with no card isn't there, and the one after it stays");
+  assert.deepEqual(look([]), []);
 
   look(all);
   assert.equal(seats.has("/code/card-49"), false, "there is no cell for a 49th");

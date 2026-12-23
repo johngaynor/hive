@@ -35,8 +35,9 @@ const STATES = { Working: "work", "On PR": "work", Asking: "ask", "Approve?": "a
  * The combs that show for `cards`. `sent` is what seen.js's `sent` gives. `seats` has
  * the cell of each card that had one at the last look, by its folder, counted through
  * all the combs, and this gives the ones now. cards.ts sorts the cards by status, so
- * without them a card would go to another cell with each change. A card with no cell
- * takes the first that is free, and has none while all are taken.
+ * without them a card would go to another cell with each change. A card that isn't in
+ * `cards`, as when its repo couldn't be read, loses its cell. One with no cell takes
+ * the first that is free, and has none while all are taken.
  *
  * Each comb has the place on the floor that it rises from, as `at`, and `cells`, the
  * state of each place of AROUND, or null for one with no card.

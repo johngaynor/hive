@@ -49,7 +49,7 @@ export const UNKNOWN = "–";
 const SEND_MS = 300;
 
 export class NeedsSection {
-  /** The cell of each card in the scene, as combsOf gives them, so that a card keeps its own. */
+  /** The cell of each card in the scene, as combsOf gives them, so that a card keeps its own from one draw to the next. A tile made anew, and one that has shown another space, gives the cells out afresh. */
   seats = new Map();
   height = null; // What the layout was last asked for, so that the first draw at a known width always asks, since Herdr may have kept another.
 

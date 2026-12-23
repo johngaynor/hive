@@ -15,17 +15,64 @@ const IDLE = ["Working", "On PR", "On PR", "Finished", "Finished", "Finished"].m
 
 /** How wide the tile is where the scene just fits at its own size. */
 const WIDE = 760;
-/** The state of a cell by the colour of its left wall, which nothing else in a comb has. */
-const WALLS: Record<string, string> = { "#cd801d": "work", "#4a86b5": "ask", "#96241f": "stuck", "#e0b04a": "merge", "#7a541c": "nopr" };
-/** The states of the cells of each comb of the scene, by the comb's place on the floor, each state once. */
-const combsIn = (ids: Map<string, any>) => Object.fromEntries([...ids].filter(([id]) => typeof id === "string" && id.startsWith("scene-comb-"))
-  .map(([id, comb]) => [id.slice("scene-comb-".length), comb.kids.flatMap((cell: any) => cell.kids.flatMap(({ kids: [{ painted }] }: any) => WALLS[painted] ?? [])).filter((state: string, i: number, all: string[]) => all.indexOf(state) === i).sort()]));
+/** The state of a cell by the colour of its top. */
+const TOPS: Record<string, string> = { "#ffab24": "work", "#8fd0ff": "ask", "#d63b36": "stuck", "#fff0b8": "merge", "#4a3413": "nopr" };
+/** Where the cells of a comb stand, in the design's pixels from the comb's middle, in the order that they fill. */
+const CELLS = [[-11, 9.6], [11, 9.6], [-22, 0], [22, 0], [-11, -9.6], [11, -9.6]] as const;
+
+type Path = { painted: string; path: { polygons: [string, string][][] } };
+/** Every path of the scene, in the order that they are painted, with its box in the scene, which `size_full` makes as big as what it is in. */
+function pathsIn(ids: Map<string, any>): (Path & { left: number; top: number; wide: number; high: number })[] {
+  const within = (el: any, left: number, top: number, wide: number, high: number): any[] => el.kids.flatMap((kid: any) => {
+    if ("painted" in kid) return [{ ...kid, left, top, wide, high }];
+    if ("file" in kid) return [];
+    return within(kid, left + kid.atLeft, top + kid.atTop, "whole" in kid ? wide : kid.wide, "whole" in kid ? high : kid.high);
+  });
+  const [scene] = ids.get("needs-hive").kids;
+  return within(scene, 0, 0, scene.wide, scene.high);
+}
+
+/** Gives the colour that is painted last on a pixel of the design's strip, however big the scene is drawn, or undefined for one with only the floor. */
+function pixelsIn(ids: Map<string, any>): (x: number, y: number) => string | undefined {
+  const size = ids.get("needs-hive").high / 136;
+  const paths = pathsIn(ids).map(({ painted, path, left, top, wide, high }) => ({
+    painted,
+    polygons: path.polygons.map((points) => points.map(([x, y]) => [left + (parseFloat(x) / 100) * wide, top + (parseFloat(y) / 100) * high] as const)),
+  }));
+  return (x, y) => {
+    const [atX, atY] = [(x + 0.5) * size, (y + 0.5) * size];
+    // A path is filled where an odd number of its edges is to the right.
+    const fills = (polygons: (readonly [number, number])[][]) => polygons.flatMap((points) => points.filter(([ax, ay], i) => {
+      const [bx, by] = points[(i + 1) % points.length]!;
+      return ay <= atY !== by <= atY && ax + ((atY - ay) / (by - ay)) * (bx - ax) > atX;
+    })).length % 2 === 1;
+    return paths.findLast(({ polygons }) => fills(polygons))?.painted;
+  };
+}
+
+/** Where a cell of the comb at `at` on the floor stands in the design's strip. */
+function standsAt(at: string, cell: number): [x: number, y: number] {
+  const [q, r] = at.split(",").map(Number) as [number, number];
+  const [across, down] = CELLS[cell]!;
+  return [367 + 22 * q + across, Math.floor(84 + 9.6 * r + down)];
+}
+
+/** The states of the cells of each comb of the scene in the order that they fill, with a dash for an empty one, by the comb's place on the floor. Each is what is painted on the cell's top, beside its middle. */
+function combsIn(ids: Map<string, any>): Record<string, string> {
+  const places = [...ids.keys()].filter((id) => typeof id === "string" && id.startsWith("scene-comb-")).map((id) => id.slice("scene-comb-".length));
+  if (places.length === 0) return {};
+  const pixel = pixelsIn(ids);
+  return Object.fromEntries(places.map((at) => [at, CELLS.map((_, i) => {
+    const [x, y] = standsAt(at, i);
+    return TOPS[pixel(x + 5, y - 18) ?? ""] ?? "-";
+  }).join(" ")]));
+}
 
 /** The tile, this wide, with this read of the cards and what was answered, by its key. */
 async function tile(seen: object | undefined, answers: object = {}, width: number = WIDE) {
   newWorld();
   fakeHerdr();
-  (globalThis as any).window = { paint_path: (_path: object, color: string) => ({ size_full: () => ({ kids: [], painted: color }) }) }; // Herdr's own.
+  (globalThis as any).window = { paint_path: (path: object, color: string) => ({ size_full: () => ({ kids: [], painted: color, path }) }) }; // Herdr's own.
   await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it, since it and dashboard.js import each other.
   const { NeedsSection }: any = await import("../../herdr/mods/hive/needs.js");
   world.kept = { "hive-seen": seen, "hive-answers": answers };
@@ -143,7 +190,7 @@ test("a card whose answer or resume is on its way is under way in the tile Needs
   assert.deepEqual(figures.slice(0, 3), [{ text: "2", color: "dim" }, { text: "/", color: "dim" }, { text: "0", color: "muted" }]);
   assert.deepEqual(counts, Array(4).fill(["0", "muted"]), "a count of 0 is there, muted");
   assert.deepEqual(rows, []);
-  assert.deepEqual(combs, { "-4,2": ["work"] }, "and its cell in the scene is a working one");
+  assert.deepEqual(combs, { "-4,2": "work work - - - -" }, "and its cell in the scene is a working one");
   assert.deepEqual(world.sets, [], "and what was answered is kept");
 });
 
@@ -153,23 +200,63 @@ const partsOf = (ids: Map<string, any>) => [...ids.keys()].filter((id) => ["need
 test("the tile Needs you has the hive scene over the rows, with a cell for each card under way, and the scene alone when no card needs you", async () => {
   const works = card("works", "Working");
   const both = await tile({ repo: "/code/api", cards: [card("asks", "Asking", 1, { asks: { key: "q1" } }), works, card("done", "Finished")] });
-  assert.deepEqual([partsOf(both.ids), both.combs, both.rows], [["needs-head", "needs-hive", "needs-rows"], { "-4,2": ["ask", "work"] }, ["asks"]]);
+  assert.deepEqual([partsOf(both.ids), both.combs, both.rows], [["needs-head", "needs-hive", "needs-rows"], { "-4,2": "ask work - - - -" }, ["asks"]]);
   const alone = await tile({ repo: "/code/api", cards: [works] });
-  assert.deepEqual([partsOf(alone.ids), alone.combs], [["needs-head", "needs-hive"], { "-4,2": ["work"] }]);
+  assert.deepEqual([partsOf(alone.ids), alone.combs], [["needs-head", "needs-hive"], { "-4,2": "work - - - - -" }]);
   const none = await tile({ repo: "/code/api", cards: [] });
   assert.deepEqual([partsOf(none.ids), none.combs, none.ids.has("scene-hive")], [["needs-head", "needs-hive"], {}, true], "with no card, there is the hive with no comb");
 });
 
+/** This many cards that are working. */
+const working = (count: number) => Array.from({ length: count }, (_, i) => card(`works-${i}`, "Working"));
+
+/** Each row is the status of a card, the colour of its cell's top, and that of the bubble over it, with the bubble's sign, or null when it has none. */
+const CARDS: [status: string, top: string, bubble: { color: string; ink: string; sign: string[] } | null][] = [
+  ["Working", "#ffab24", null],
+  ["On PR", "#ffab24", null],
+  ["Asking", "#8fd0ff", { color: "#8fd0ff", ink: "#17100a", sign: [".###.", "...#.", "..##.", ".....", "..#.."] }],
+  ["Approve?", "#8fd0ff", { color: "#8fd0ff", ink: "#17100a", sign: [".###.", "...#.", "..##.", ".....", "..#.."] }],
+  ["Stuck", "#d63b36", { color: "#d63b36", ink: "#ffffff", sign: ["..#..", "..#..", "..#..", ".....", "..#.."] }],
+  ["See PR", "#fff0b8", { color: "#fff0b8", ink: "#17100a", sign: [".....", "....#", "#..#.", ".##..", "....."] }],
+  ["No PR", "#4a3413", { color: "#ffd166", ink: "#17100a", sign: [".....", ".###.", ".#.#.", ".###.", "....."] }],
+];
+for (const [status, top, bubble] of CARDS) {
+  test(`a card that is ${status} has a cell of its colour in the tile Needs you, ${bubble === null ? "with no bubble" : "and a bubble with its sign"} over it`, async () => {
+    const pixel = pixelsIn((await tile({ repo: "/code/api", cards: [card("one", status)] })).ids);
+    const [x, y] = standsAt("-4,2", 0);
+    assert.equal(pixel(x + 5, y - 18), top);
+    // The bubble is the 11 rows that end 23 over where the cell stands, and its sign is in the middle.
+    const inBubble = [0, 1, 2, 3, 4].map((row) => [-2, -1, 0, 1, 2].map((column) => pixel(x + column, y - 32 + row)));
+    if (bubble === null) return assert.ok(!inBubble.flat().some((color) => ["#8fd0ff", "#d63b36", "#fff0b8", "#ffd166"].includes(color!)), "no bubble's colour is there");
+    assert.deepEqual(inBubble, bubble.sign.map((row) => [...row].map((dot) => (dot === "#" ? bubble.ink : bubble.color))));
+  });
+}
+
 test("a card keeps its cell in the tile Needs you when the cards come in another order", async () => {
-  const works = Array.from({ length: 6 }, (_, i) => card(`works-${i}`, "Working"));
-  const { again, combs } = await tile({ repo: "/code/api", cards: [...works, card("last", "Working")] });
-  assert.deepEqual(combs, { "-4,2": ["work"], "4,-4": ["work"] });
-  world.kept["hive-seen"] = { repo: "/code/api", cards: [card("last", "Asking", 0, { asks: { key: "q1" } }), ...works] };
-  assert.deepEqual(combsIn(again()), { "-4,2": ["work"], "4,-4": ["ask"] });
+  const works = working(6);
+  const { again, combs } = await tile({ repo: "/code/api", cards: [...works, card("before", "Working"), card("last", "Working")] });
+  assert.deepEqual(combs, { "-4,2": "work work work work work work", "4,-4": "work work - - - -" });
+  world.kept["hive-seen"] = { repo: "/code/api", cards: [card("last", "Asking", 0, { asks: { key: "q1" } }), ...works, card("before", "Working")] };
+  assert.deepEqual(combsIn(again()), { "-4,2": "work work work work work work", "4,-4": "work ask - - - -" });
+});
+
+test("the hive scene paints what stands further back first, with the hive between the combs behind and before it", async () => {
+  const { ids } = await tile({ repo: "/code/api", cards: working(48) });
+  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string" && id.startsWith("scene-")).map((id) => id.replace("scene-", "")),
+    ["comb-4,-4", "comb--4,-4", "comb--8,-4", "comb-8,-4", "hive", "comb--4,2", "comb-4,2", "comb-8,2", "comb--8,2"]);
+});
+
+test("the hive scene builds the paths of a cell once, for all cells in its state and at every size", async () => {
+  const { ids, again } = await tile({ repo: "/code/api", cards: working(1) });
+  const before = new Set(pathsIn(ids).map(({ path }) => path));
+  world.kept["hive-seen"] = { repo: "/code/api", cards: working(12) };
+  const after = pathsIn(again(1494)).map(({ path }) => path);
+  assert.ok(after.length > pathsIn(ids).length, "more is painted");
+  assert.ok(after.every((path) => before.has(path)), "but nothing new is built");
 });
 
 test("the hive scene is in the middle of the tile Needs you, cut off where the tile is narrower, and the tile is asked to be higher for a bigger one, once for each change", async () => {
-  const { ids, again } = await tile({ repo: "/code/api", cards: [card("works", "Working")] }, {}, 300);
+  const { ids, again } = await tile({ repo: "/code/api", cards: [card("works", "Working"), card("stuck", "Stuck")] }, {}, 300);
   /** The room of the scene, and then the scene in it. */
   const placed = (ids: Map<string, any>) => {
     const room = ids.get("needs-hive");
@@ -179,6 +266,11 @@ test("the hive scene is in the middle of the tile Needs you, cut off where the t
     const [floor] = scene.kids; // With its clear edge of a pixel of the picture, which is cut off.
     const size = scene.high / 136;
     assert.deepEqual([floor.file, floor.atLeft, floor.atTop, floor.wide, floor.high, scene.clips], ["mods/hive/pixel/strip.gif", -size, -size, 736 * size, 138 * size, true]);
+    const pixel = pixelsIn(ids);
+    const [x, y] = standsAt("-4,2", 1);
+    // The hive's lid, in its middle and near its right corner, with none beside that, the cells, and the bubble's edge with the empty cell behind it beside that.
+    assert.deepEqual([pixel(367, 33), pixel(411, 38), pixel(414, 38), combsIn(ids), pixel(x + 5, y - 28), pixel(x + 6, y - 28)],
+      ["#fcd05a", "#d99c3a", undefined, { "-4,2": "work stuck - - - -" }, "#d63b36", "#1d150c"], `at ${size}`);
     return [room.high, scene.atLeft, scene.wide];
   };
   const asked = () => world.runs.map(([what, { id, px }]: [string, any]) => `${what} ${id} ${px}`);
