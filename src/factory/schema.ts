@@ -20,14 +20,19 @@ export function mapping(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }
 
-/** Parses YAML and checks it against one of OFS's schemas. */
-export function readYaml(text: string, file: string, schema: string): { data: unknown; problems: string[] } {
-  let data: unknown;
+/** Parses YAML, and checks it against no schema. `data` is undefined when it isn't YAML, and an empty mapping when it is empty. */
+export function parseYaml(text: string, file: string): { data: unknown; problems: string[] } {
   try {
-    data = parse(text) ?? {};
+    return { data: parse(text) ?? {}, problems: [] };
   } catch (error) {
     return { data: undefined, problems: [`${file}: ${(error as Error).message.split("\n")[0]}`] };
   }
+}
+
+/** Parses YAML and checks it against one of OFS's schemas. */
+export function readYaml(text: string, file: string, schema: string): { data: unknown; problems: string[] } {
+  const { data, problems: ofYaml } = parseYaml(text, file);
+  if (ofYaml.length > 0) return { data, problems: ofYaml };
   const check = ajv.getSchema(schema)!;
   if (check(data)) return { data, problems: [] };
   const problems = check.errors!.map(({ instancePath, message, params }) => {

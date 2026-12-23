@@ -23,7 +23,7 @@ import type { AwsAnswer } from "../fake-aws.ts";
 import { setEnv } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { MINUTE } from "./dispatcher-shared.ts";
-import { LOOK, allEnded, busyMini, cantReach, isFree, names, sceneOf, sorted } from "./rent-level-shared.ts";
+import { LOOK, allEnded, busyMini, cantReach, drawn, isFree, names, sceneOf, sorted } from "./rent-level-shared.ts";
 import type { HandedIn, Working } from "./rent-level-shared.ts";
 
 /** Each row is a level, or null when none was set, how many runs wait, how many machines are rented for them, how long each has no run before it is given back, and how long the runs wait before the machines are rented. */
@@ -48,24 +48,24 @@ for (const [level, waiting, rents, idle, wait] of AT_LEVELS) {
       return;
     }
     await look(wait);
-    assert.deepEqual(cloud.launched(), names(rents));
+    assert.deepEqual(cloud.launched(), drawn(rents));
     await look();
     await look();
-    assert.deepEqual(cloud.launched(), names(rents));
+    assert.deepEqual(cloud.launched(), drawn(rents));
     assert.deepEqual((await standsHere())!.renting, { rented: rents, why: null });
 
     const machines: Working[] = [];
-    for (const name of names(rents)) machines.push(await works(`ubuntu@${name}`));
+    for (const name of drawn(rents)) machines.push(await works(`ubuntu@${name}`));
     await until("each machine has a run", () => machines.every(({ has }) => has() !== null));
     for (const one of [mini, ...machines]) one.passAll();
     await allEnded(runs);
-    for (const name of names(rents)) await until(`${name} has no run`, isFree(`ubuntu@${name}`));
+    for (const name of drawn(rents)) await until(`${name} has no run`, isFree(`ubuntu@${name}`));
     assert.deepEqual(await look(idle - LOOK), []);
-    assert.deepEqual(sorted(await look()), sorted(names(rents)));
+    assert.deepEqual(sorted(await look()), sorted(drawn(rents)));
     await until("each machine is terminated", () => cloud.terminated().length >= rents);
-    assert.deepEqual(sorted(cloud.terminated()), sorted(names(rents)));
+    assert.deepEqual(sorted(cloud.terminated()), sorted(drawn(rents)));
     for (const one of machines) await one.leave();
-    await until("each machine is given back", () => names(rents).every((name) => here.said().includes(`Gave ${name} back.\n`)));
+    await until("each machine is given back", () => drawn(rents).every((name) => here.said().includes(`Gave ${name} back.\n`)));
     assert.deepEqual((await standsHere())!.renting, { rented: 0, why: null });
     assert.equal(cloud.launched().length, rents);
   });
@@ -171,7 +171,7 @@ for (const [what, runs, seconds, stands, level, rent] of WAITS) {
 
 test("the level aggressive counts the spare in its cap, so it wants 32 machines for 32 runs that wait, and not 33", async () => {
   const runs = names(32).map((name) => run({ of: `run for ${name}` }));
-  assert.equal(decide("aggressive", { runs, workers: [], getsNone: () => false }, [], NOW).rent, 32); // The names that are left would hold the dispatcher to 32 all the same.
+  assert.equal(decide("aggressive", { runs, workers: [], getsNone: () => false }, [], NOW).rent, 32); // Renting would hold the dispatcher to 32 all the same.
 });
 
 /** Each row is whether rent-2, which is idle longer than rent-1, is being given back, and which machines are given back then, while rent-3 has a run. */
