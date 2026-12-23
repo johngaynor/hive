@@ -68,6 +68,22 @@ test("GitHub is asked who wrote an issue, who edited it last and when, and which
   for (const field of [/\bviewer \{ login \}/, /\bviewerDidAuthor\b/, /\bauthor \{ login \}/, /\beditor \{ login \}/, /\blastEditedAt\b/]) assert.match(query!, field);
 });
 
+/** Each row is what hive asks of an issue by its link, and what it says when no tracker has that link. */
+const NO_TRACKER: [what: string, ask: (link: string) => Promise<unknown>, says: string][] = [
+  ["whose issue it is", async (link) => whoPutThere(link).put, "hive can't tell whose issue it is, since it knows no tracker that has https://example.com/issues/1"],
+  ["whether it is closed", (link) => endsOf([{ id: "id-1", name: "#1", title: "Export orders", link }]), "hive can't tell whether #1 is closed, since it knows no tracker that has https://example.com/issues/1"],
+];
+
+for (const [what, ask, message] of NO_TRACKER) {
+  test(`hive says that it can't tell ${what} for a link that no tracker has`, async () => {
+    await assert.rejects(ask("https://example.com/issues/1"), (error) => {
+      assert.ok(error instanceof HiveError);
+      assert.equal(error.message, message);
+      return true;
+    });
+  });
+}
+
 test("typed text is the card as it is, even with a link or a name in it", async (t) => {
   const gh = fakeGhIssue(t, "{}");
   const requests = fakeLinear(t, {}, 200, null);

@@ -7,7 +7,7 @@ import { git } from "../../src/git/git.ts";
 import { holdOf, readRun, saveRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
 import { cardName, makeWorktree } from "../../src/git/worktree.ts";
-import { ME, SOMEONE, didOf, ghPull, linkSecondRepo, newRun, ownSpaceFolder } from "../fake-claude.ts";
+import { ME, SOMEONE, commands, didOf, ghPull, linkSecondRepo, newRun, ownSpaceFolder } from "../fake-claude.ts";
 import type { Told } from "../fake-claude.ts";
 import { BRANCH, FIRST, GITHUB, LINEAR, LOGIN, NEXT, ORDERS, chain, didFor, folderOf, idle, mergedOf, opened } from "../fake-watch.ts";
 import type { Chained } from "../fake-watch.ts";
@@ -130,6 +130,35 @@ test("a merge leaves an issue that has a card already, and someone else moved si
   assert.deepEqual(said, ["hive didn't start LAB-13 after LAB-12 merged, since it has a card already: https://linear.app/acme/issue/LAB-13"]);
   assert.deepEqual(historiesOf13(requests), []);
 });
+
+for (const [called, tracker, differs] of [
+  ["a GitHub issue that someone else wrote", GITHUB, { creator: SOMEONE }],
+  ["a Linear issue that someone else moved to Todo", LINEAR, { moves: [["unstarted", SOMEONE]] }],
+] as [string, Chained, Partial<Told>][]) {
+  test(`a merge doesn't start ${called} when the card that it has goes just as the watch looks at it, and says why`, async (t) => {
+    const { checkout, watch, said, requests, calls, go } = chain(t, [{ ...NEXT, ...differs }], { tracker });
+    const { name, link } = tracker;
+    const { folder, branch } = makeWorktree(checkout, `${name(13)} Next card`);
+    const marker = path.join(path.dirname(checkout), "read-13");
+    commands(t, { gh: `case "$*" in *number=13*) touch "${marker}" ;; esac\nPATH="${process.env.PATH}" exec gh "$@"` });
+    const isRead = () => existsSync(marker) || JSON.stringify(requests).includes('\\"id\\":\\"LAB-13\\"');
+    // The watch asks this once it has read the issue and seen that it has a card, and before it looks for the card again.
+    const stop = Object.defineProperty(new AbortController().signal, "aborted", {
+      get() {
+        if (isRead() && existsSync(folder)) {
+          git(checkout, "worktree", "remove", "--force", folder);
+          git(checkout, "branch", "-D", branch);
+        }
+        return false;
+      },
+    });
+    await pass(watch, stop);
+    await go();
+    assert.equal(existsSync(folder), false, "its card has gone, and no other was made");
+    assert.deepEqual(said, [`hive didn't start ${name(13)} after ${name(12)} merged, since the card that it had went just now, so start it with hive run: ${link(13)}`]);
+    assert.equal(calls().length, 0);
+  });
+}
 
 /** In a space with two repos, or with one where `one` says so, each row is an issue that a merge in one frees, its `Repo/` label, where `own` stands for the merged card's own repo and `api` is the other, and why the watch leaves it, by the name of the own repo, or null when the merge starts it. */
 const REPOS: [what: string, differs: Partial<Told>, repo: string | null, why: ((own: string) => string) | null, more?: { one?: true; hasCard?: true; tracker?: Chained }][] = [

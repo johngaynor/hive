@@ -269,7 +269,8 @@ async function startIssue(watch: Watch, { factory, from }: Pick<Run, "factory" |
   const { since, after, free, once } = cause;
   try {
     const card = await readCard(issue.link, ({ name }) => stillBlocks(watch, name));
-    if (issue.readsLabels && !hasCard(watch.repo, issue.name)) {
+    const had = hasCard(watch.repo, issue.name); // One that had a card skips the checks below, so it isn't started, also when that card has gone by then.
+    if (issue.readsLabels && !had) {
       const repo = repoInSpace(watch.repo);
       const reason = whyNotHere(repoOfIssue(card.labels, repo), repo);
       if (reason !== null) {
@@ -278,9 +279,9 @@ async function startIssue(watch: Watch, { factory, from }: Pick<Run, "factory" |
         return "left";
       }
     }
-    let put: PutThere | null | "unchecked" = "unchecked"; // It stays so only for one that is parked or has a card, which isn't started below.
+    let put: PutThere | null = null; // With null, none starts, so one that isn't asked about doesn't.
     // The tracker is asked only once what needs no request leaves the issue to start, and after the card's text was read, so that an edit of that text by then counts.
-    if ((issue.parked ?? null) === null && !hasCard(watch.repo, issue.name)) {
+    if ((issue.parked ?? null) === null && !had) {
       const asked = whoPutThere(issue.link);
       try {
         put = await asked.put;
@@ -302,12 +303,16 @@ async function startIssue(watch: Watch, { factory, from }: Pick<Run, "factory" |
       if (!once) leaveIssue(watch, issue, cause, "it has a card already");
       return "started";
     }
+    if (had) {
+      if (!once) leaveIssue(watch, issue, cause, "the card that it had went just now, so start it with hive run"); // From Todo, the next pass looks at it anew.
+      return "left";
+    }
     if ((issue.parked ?? null) !== null) {
       leaveIssue(watch, issue, cause, `it is in ${issue.parked}: ${free}, and a move to Todo starts it`);
       return "left";
     }
     if (put === null) return "left"; // It has left its status meanwhile, and what it went to says what becomes of it.
-    if (put !== "unchecked" && put.by !== "owner") {
+    if (put.by !== "owner") {
       notOwners(watch, issue, put);
       return "left";
     }
