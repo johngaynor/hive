@@ -141,11 +141,15 @@ test("hive test gives the tests none of the variables that git sets to say which
   assert.deepEqual(stdout.trim().split("\n").sort(), Object.keys(settings));
 });
 
-test("with no dispatcher, hive test gives the tests none of hive's keys", (t) => {
-  for (const name of KEY_NAMES) setEnv(t, name, "made-up");
-  commands(t, { just: SAYS_KEYS });
+/** The variables with a token for GitHub or Claude, which a run in the checkout keeps from the tests. A worker keeps only GitHub's from them, so these aren't in KEY_NAMES. */
+const TOKEN_NAMES = ["GH_TOKEN", "GITHUB_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"];
+
+test("with no dispatcher, hive test gives the tests none of hive's keys, nor GitHub's or Claude's tokens, but the rest of its environment", (t) => {
+  const others = [...TOKEN_NAMES, "ANY_OTHER"];
+  for (const name of [...KEY_NAMES, ...others]) setEnv(t, name, "made-up");
+  commands(t, { just: `${SAYS_KEYS}; for name in ${others.join(" ")}; do if printenv "$name" > /dev/null; then echo "$name"; fi; done` });
   const { checkout } = clonedRepo(t);
-  assert.deepEqual(hiveTest(checkout), { status: 0, stdout: "keys:\n", stderr: RUNS_HERE });
+  assert.deepEqual(hiveTest(checkout), { status: 0, stdout: "keys:\nANY_OTHER\n", stderr: RUNS_HERE });
 });
 
 test("with no dispatcher, hive test gives the tests git's settings in the environment, without the hooks folder that hive set for the agent", (t) => {
