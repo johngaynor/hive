@@ -17,7 +17,7 @@ import { AlreadyRuns, dispatch, portIn } from "../runner/dispatcher.ts";
 import { switchMachine } from "../runner/off.ts";
 import { pricesNow, setPrice } from "../runner/prices.ts";
 import { purgeRuns } from "../runner/purge.ts";
-import { HOST, addressFile, addressIn, dispatcherOf, isName, mayNotEncrypt, notifierOf, tokenHere } from "../runner/reach.ts";
+import { HOST, addressFile, addressIn, dispatcherOf, isName, mayNotEncrypt, notifierOf, tokenHere, unsafeAddressOf } from "../runner/reach.ts";
 import { setTier } from "../runner/tiers.ts";
 import { keepAwake, sandboxNote, work } from "../runner/worker.ts";
 import { SpacesUnread, allReposOfSpace } from "../space/space.ts";
@@ -142,14 +142,28 @@ function othersAt(port: number, address: string | null): string {
 
 /** The warning that others may read what crosses the network of `address`, on which the dispatcher listens. */
 function unencrypted(address: string): string {
-  return `Warning: the workers' token and your code cross the network of ${address} unencrypted, unless something else encrypts it, such as a VPN. Others on that network may read them. Put this computer's Tailscale address in ${addressFile()} instead, and start the dispatcher again.`;
+  return `${crossing(address)} Others on that network may read them. Put this computer's Tailscale address in ${addressFile()} instead, and start the dispatcher again.`;
+}
+
+/** How the warning of the dispatcher and that of a worker begin. */
+function crossing(where: string): string {
+  return `Warning: the workers' token and your code cross the network of ${where} unencrypted, unless something else encrypts it, such as a VPN.`;
+}
+
+/** Warns whoever sets up a worker when the network of the dispatcher's `host` may not encrypt, or hive can't tell. */
+async function warnOfNetwork(host: string): Promise<void> {
+  const found = await unsafeAddressOf(host);
+  const advice = "Have the dispatcher listen on its computer's Tailscale address instead, and give this worker that one.";
+  if ("why" in found) complain(`Warning: hive can't tell whether the network of ${host} encrypts what crosses it, since the name can't be looked up: ${found.why}. ${advice}`);
+  else if (found.address !== null) complain(`${crossing(found.address === host ? host : `${host} (${found.address})`)} Others on that network may read them, or answer in the dispatcher's place and run commands on this computer. ${advice}`);
 }
 
 /** Takes runs from the dispatcher at `address` until it is stopped, and then until its tests have stopped. Once it has updated its hive, it starts again with that. */
 export async function worker(address: string, given?: string): Promise<void> {
   const { at, name } = workerIn(address, given);
   const hive = ownCode();
-  await untilStopped((stop) => {
+  await untilStopped(async (stop) => {
+    await warnOfNetwork(at.host); // Here and not in work, which asks for one run after another.
     keepAwake();
     return work({ name, reach: () => ({ ...at, token: tokenHere() }), say: complain, stop, hive });
   });
@@ -179,7 +193,8 @@ function onLinux(): boolean {
 
 /** Has the worker start by itself from now on. With no name given, it looks up its hostname at each start. */
 export async function addWorker(address: string, given?: string): Promise<void> {
-  const { name } = workerIn(address, given);
+  const { at, name } = workerIn(address, given);
+  await warnOfNetwork(at.host);
   const args = [address, ...(given === undefined ? [] : [given])];
   if (onLinux()) {
     endWhenRented(THIS_HIVE);

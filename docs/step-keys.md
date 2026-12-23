@@ -45,7 +45,7 @@ These are all the `x-` keys that hive reads in the `factory.yaml` of a factory o
 | [`x-push`](#what-a-steps-agent-may-do), retired | A step, once | None: hive refuses it, and says to write `x-may` | Nothing changes | None | Nothing |
 | [`x-test-runs`](routines.md#what-a-routine-does-and-keeps), retired | The top of a routine, once | None: hive refuses it, since the step's prompt says how many runs to make | Nothing changes | None | Nothing |
 
-A [routine's](routines.md#routines) step takes `x-model`, `x-subagents` and `x-card` as a factory's does. hive refuses `x-may`, `x-web: true` and any gate there. It checks the values of `x-findings`, `x-services`, `x-keep-services` and `x-tests` there too, but they do nothing in a routine.
+A [routine's](routines.md#routines) step takes `x-model`, `x-subagents` and `x-card` as a factory's does. hive refuses `x-may`, `x-web: true` and any gate there. It also refuses `x-findings`, `x-services`, `x-keep-services` and `x-tests` there, and an `x-label` on an edge of a routine's start, whatever the value, since [they do nothing in a routine](routines.md#routines).
 
 ## Setting a worker's effort
 
