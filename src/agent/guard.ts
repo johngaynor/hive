@@ -833,7 +833,7 @@ const MODIFIERS = new Set(["noglob", "nocorrect", "-"]);
 /** The words of the shell with a command right after them. */
 const SHELL_WORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "{"]);
 
-/** Words of the shell, and of zsh alone, that a command can come after and that RUNS_ANOTHER doesn't have. `kindOf` doesn't look behind them. */
+/** Words of the shell, and of zsh alone, that a command can come after and that RUNS_ANOTHER doesn't have. Of these, `kindOf` looks only behind a `repeat`. */
 const COMES_BEFORE = new Set([...CLOSERS, "esac", "end", "always", "for", "foreach", "repeat"]);
 
 /** The word as zsh reads it where a command can start: without a `{` that it starts with, which opens a group there also with no space after it, as in `{git log; }`. A `{` of its own stays. */
@@ -869,6 +869,21 @@ function commandAt(words: Word[]): number {
     else return at;
   }
   return words.length;
+}
+
+/** Where the command starts after zsh's `-` or `repeat` at `at`, past any more of them, the number of each `repeat`, variables, a `{` and what a `for` goes through. */
+function afterZshWords(words: Word[], at: number): number {
+  while (at < words.length) {
+    const { raw, text } = words[at]!;
+    const name = path.basename(text); // As kindOf reads it.
+    if (name === "repeat") at += 2;
+    else if (raw === "for" || raw === "foreach") {
+      at = bodyAt(words, at);
+      break; // At its `do` or `{`, which is judged with what follows it.
+    } else if (name === "-" || raw === "{" || isAssignment(words[at]!)) at++;
+    else break;
+  }
+  return at;
 }
 
 /** Whether the redirection gives stdin from a file, and not from a heredoc. */
@@ -1218,11 +1233,14 @@ function kindOf(part: Token[], from: "own" | "command" | "piece"): Kind | null {
     const given = textOf(name, run.slice(1));
     for (const text of runBy(run)) if (isGuarded(text, piece || !(JOINS_WORDS.has(name) || text === given))) return "hidden";
     if (hereStrings(part).some(({ text }) => isGuarded(text, piece || !runsStdin(words)))) return "hidden";
-    return gitsIn(run).some((at) => kindOf(run.slice(at), piece ? "piece" : "command") !== null) ? "hidden" : null;
+    if (gitsIn(run).some((at) => kindOf(run.slice(at), piece ? "piece" : "command") !== null)) return "hidden";
+    // What a shell behind the program is given to run is a command, and no piece, as in `nice zsh -c '- git push'`.
+    return !piece && givenIn(run).some(({ text }) => isGuarded(text)) ? "hidden" : null;
   }
-  if (ZSH_BEFORE.has(name) && from !== "piece") {
-    const run = words.slice(first);
-    return programsIn(run, (one) => GUARDED.includes(one) || RUNS_ANOTHER.has(one)).some((at) => kindOf(run.slice(at), "command") !== null) ? "hidden" : null;
+  if (name === "repeat" || (name === "-" && from !== "piece")) { // In a piece, a `-` can be only the start of a line of a message.
+    // With every redirection, which can sit before the command too.
+    const command = [...redirsOf(part), ...words.slice(afterZshWords(words, first))];
+    return kindOf(command, from === "piece" ? "piece" : "command") !== null ? "hidden" : null;
   }
   const rest = words.slice(first + 1);
   if (name === "security") return "security";
@@ -1713,7 +1731,7 @@ function shellAt(words: Word[], at: number): { command?: Word | undefined; stdin
       i++;
       break;
     }
-    if (!/^[-+]./.test(text)) break;
+    if (!/^[-+]./.test(text) || (command && /\s\S/.test(text))) break; // No option has a space in it, so after `-c` that is the command, as in `zsh -c '- git log'`.
     if (/^--(version|help)$/.test(text)) return { stdin }; // Unless it is the value of an option before it.
     const attached = fish ? /^(?:-[ilnP]*c|--command=)([\s\S]+)$/.exec(text)?.[1] : undefined;
     if (attached !== undefined) return { command: { ...word, text: attached }, stdin: commandReadsStdin(attached) };
