@@ -32,10 +32,11 @@
 ;   such as Claude Code's .credentials.json and what starts so in a folder that
 ;   CLAUDE_CONFIG_DIR names.
 ; - SOCKETS: no socket nor any file that one matches can be connected to, read or
-;   written, in SOCKET_FOLDERS too. These are Docker's, through which a
-;   container could do all that this denies, and the ssh-agent's, by
+;   written at that path, in SOCKET_FOLDERS too. These are Docker's, through
+;   which a container could do all that this denies, and the ssh-agent's, by
 ;   SSH_AUTH_SOCK and among launchd's Listeners, through which the tests could
-;   use the user's keys.
+;   use the user's keys. This alone doesn't keep the folders above one in place,
+;   so sandbox.sh gives those that can be in WRITABLE in UNWRITABLE too.
 
 (allow default)
 

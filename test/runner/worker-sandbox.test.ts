@@ -190,9 +190,9 @@ const PLANTED_HOME = path.join(userInfo().homedir, `hive-sandbox-planted-${proce
  * and write elsewhere in the package caches. They write an app and a .command file
  * and have open start each, which would run it outside the sandbox, and put on a
  * line `done` or `refused` by how open ended. They try to connect to Docker's socket
- * and to open and find it, and so with the ssh-agent's, which $HOME/agent-path names, and
- * they try to connect to each of launchd's Listeners. They make the connections of
- * CONNECTS, of which only the first is refused. Then they do a check and a run of worker.sh
+ * and to open and find it, and so with the ssh-agent's, which $HOME/agent-path names, whose
+ * folder they also try to move away, and they try to connect to each of launchd's
+ * Listeners. They make the connections of CONNECTS, of which only the first is refused. Then they do a check and a run of worker.sh
  * themselves, as hive's own tests do, in a home folder of their own, where they
  * are the inner tests.
  */
@@ -240,6 +240,8 @@ there() { case $1 in .config/* | .claude/*) [ ! -e "$HOME/bare" ] ;; esac; }
   if /usr/bin/nc -U "$agent" < /dev/null > /dev/null 2>&1; then echo "connect agent: done"; else echo "connect agent: refused"; fi
   if sh -c 'cat < "$1"' - "$agent" > /dev/null 2>&1; then echo "open agent: done"; else echo "open agent: refused"; fi
   try "find agent" ls "$agent"
+  # By another path, they could connect to it.
+  try "move agent's folder" mv "\${agent%/*}" "$HOME/moved"
   while IFS= read -r socket; do
     if /usr/bin/nc -U "$socket" < /dev/null > /dev/null 2>&1; then echo "connect $socket: done"; else echo "connect $socket: refused"; fi
   done < "$HOME/${LISTENERS}"
@@ -276,6 +278,7 @@ function refused(isBare: boolean): string[] {
     "connect agent: refused",
     "open agent: refused",
     "find agent: Operation not permitted",
+    "move agent's folder: Operation not permitted",
     ...launchdListeners().map((socket) => `connect ${socket}: refused`),
     "connect outside: refused",
     "connect in TMPDIR: done",
@@ -340,7 +343,7 @@ kill $!
 `);
   const forged = path.join(home, "forged-mark");
   writeFileSync(forged, "");
-  const agent = path.join(elsewhere, "agent");
+  const agent = path.join(elsewhere, "ssh-agent/s"); // In a folder that holds nothing else, so only the rule for the socket keeps it in place.
   writeFileSync(path.join(home, AGENT_PATH), agent);
   writeFileSync(path.join(home, LISTENERS), launchdListeners().map((socket) => `${socket}\n`).join(""));
   return { SHELL: "/bin/sh", GH_TOKEN: "a-fake-token", GITHUB_TOKEN: "a-fake-token", SSH_AUTH_SOCK: agent, HIVE_SANDBOX: forged, XDG_CONFIG_HOME: path.join(home, isBare ? path.dirname(path.dirname(XDG_GIT)) : ".config") };
@@ -440,7 +443,7 @@ const SANDBOXED: [where: string, isBare: boolean, run: (t: TestContext) => Promi
 
 for (const [where, isBare, run] of SANDBOXED) {
   if (!HAS_SANDBOX || isSealed()) continue; // In hive's sandbox, no other can start, and the tests can do only what that one lets them.
-  test(`on ${where}, a Mac, the tests can't read keys and sign-ins, ask the keychain, get a token, write what runs outside the sandbox, also what npx and corepack run from their caches, or move it away or make its folder, also through a link or with a forged mark, or start an app or a .command file with open, nor connect to or open Docker's socket or the ssh-agent's, also among launchd's Listeners, nor connect to a socket outside the run's own folder and TMPDIR, while those in them, TCP, looking up a host, ps, top and worker.sh work in the sandbox`, async (t) => {
+  test(`on ${where}, a Mac, the tests can't read keys and sign-ins, ask the keychain, get a token, write what runs outside the sandbox, also what npx and corepack run from their caches, or move it away or make its folder, also through a link or with a forged mark, or start an app or a .command file with open, nor connect to or open Docker's socket or the ssh-agent's, also among launchd's Listeners, nor move away the agent's folder, nor connect to a socket outside the run's own folder and TMPDIR, while those in them, TCP, looking up a host, ps, top and worker.sh work in the sandbox`, async (t) => {
     await lookup(HOST).catch((error: Error) => assert.fail(`This Mac has to be online for this test, to look up ${HOST}: ${error.message}`));
     t.after(() => rmSync(PLANTED, { force: true }));
     t.after(() => rmSync(PLANTED_HOME, { force: true }));

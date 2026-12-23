@@ -105,11 +105,13 @@ git_lines() {
   done <<< "${git_rules-}"
 }
 
-# The sockets that the tests can't connect to or open wherever they are, as sandbox.sb takes them in SOCKETS, each as a regular
-# expression of real paths. Docker's would let them start a container that has the home folder: one for each real
-# path of ~/.docker/run and of /var/run/docker.sock, which matches it and all in it. The ssh-agent's would let them
-# use the user's keys: each real path of $agent_socket, where that is a full path, and launchd's Listeners, where
-# a test could find the agent's socket itself.
+# The sockets that the tests can't connect to or open, also in a folder whose others they can, as sandbox.sb takes
+# them in SOCKETS, each as a regular expression of real paths. It goes by the paths alone, so sandbox_args has Docker's
+# and the ssh-agent's among what can't be written too, which keeps the folders above them in place.
+# Docker's would let them start a container that has the home folder: one for each real path of ~/.docker/run and of
+# /var/run/docker.sock, which matches it and all in it. The ssh-agent's would let them use the user's keys: each real
+# path of $agent_socket, where that is a full path, and launchd's Listeners, where a test could find the agent's
+# socket itself.
 socket_lines() {
   local place
   places "$HOME/.docker/run" /var/run/docker.sock | while IFS= read -r place; do
@@ -170,6 +172,12 @@ sandbox_args() {
   esac
   # The folders of the caches that npx and corepack run code from, without checking it.
   set -- "$@" "$HOME/.npm/_npx" "$HOME/.cache/node/corepack"
+  # The sockets of socket_lines that can be in a folder that the tests can write. Moved with a folder above it, one
+  # would be at a path that SOCKETS doesn't have.
+  set -- "$@" "$HOME/.docker/run" /var/run/docker.sock
+  case ${agent_socket-} in
+    /*) set -- "$@" "$agent_socket" ;;
+  esac
   args+=(-D "UNWRITABLE=$(places "$hive_checkout" "$HOME/Library/LaunchAgents" "$@"; links "$HOME/.npm" "$HOME/.cache" "$HOME/.cache/node")")
   args+=(-D "GIT=$(git_lines)")
   args+=(-D "SOCKETS=$(socket_lines)")

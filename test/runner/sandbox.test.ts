@@ -47,7 +47,7 @@ const AGENTS: [how: string, hasAgent: boolean][] = [
 ];
 
 for (const [how, hasAgent] of AGENTS) {
-  test(`with ${how}, the sandbox is given Docker's sockets, the ssh-agent's and launchd's by their real paths, those of the links and of where they lead, as what the tests can't connect to or open`, (t) => {
+  test(`with ${how}, the sandbox is given Docker's sockets, the ssh-agent's and launchd's by their real paths, those of the links and of where they lead, as what the tests can't connect to or open, and Docker's and the ssh-agent's also as what they can't write, so that they can't move away a folder above one`, (t) => {
     const home = ownFolder(t, "hive-home-");
     const elsewhere = ownFolder(t, "hive-docker-");
     mkdirSync(path.join(home, ".docker"));
@@ -59,27 +59,32 @@ for (const [how, hasAgent] of AGENTS) {
       symlinkSync(path.join(elsewhere, "agent"), agent);
     }
     const settings = `sandbox_profile=profile\nhive_checkout=${quoted(path.join(home, "hive"))}\nagent_socket=${quoted(hasAgent ? agent : "")}\nsealed=${quoted(path.join(home, "sealed"))}\nhidden_places=${quoted(hidden({}).join("\n"))}\n${scriptText("sandbox.sh")}`;
-    const said = spawnSync("/bin/bash", ["-c", `${settings}\nsandbox_args\nfor arg in "\${args[@]}"; do case $arg in SOCKETS=*) printf '%s' "\${arg#SOCKETS=}" ;; esac; done`], {
+    const said = spawnSync("/bin/bash", ["-c", `${settings}\nsandbox_args\nfor arg in "\${args[@]}"; do case $arg in SOCKETS=* | UNWRITABLE=*) printf '%s\\n--\\n' "\${arg#*=}" ;; esac; done`], {
       encoding: "utf8",
       env: { HOME: home, PATH: process.env.PATH },
     });
     assert.equal(said.status, 0, said.stderr);
     const dockerSock = path.join(realpathSync("/var/run"), "docker.sock");
     const places = [path.join(home, ".docker/run"), path.join(elsewhere, "run"), dockerSock, realOf("/var/run/docker.sock")];
-    const agents = hasAgent ? [agent, path.join(elsewhere, "agent")].map((place) => `^${plain(place)}$`) : [];
-    assert.deepEqual(said.stdout.split("\n"), [...places.map((place) => `^${plain(place)}(/|$)`), ...agents, LISTENERS]);
+    const agents = hasAgent ? [agent, path.join(elsewhere, "agent")] : [];
+    const [unwritable, sockets] = said.stdout.split("\n--\n").map((given) => given.split("\n"));
+    assert.deepEqual(sockets, [...places.map((place) => `^${plain(place)}(/|$)`), ...agents.map((place) => `^${plain(place)}$`), LISTENERS]);
+    assert.deepEqual([...places, ...agents].filter((place) => !unwritable!.includes(place)), [], "each is among what the tests can't write");
+    assert.ok(!unwritable!.includes("/"), "the root isn't");
   });
 }
 
 /** What sandbox.sh's places gives for `place`: the real path of its folder with its own name, and its own real path, which differ where it is a link. */
 const placesOf = (place: string) => [path.join(realOf(path.dirname(place)), path.basename(place)), realOf(place)];
 
-/** Each row is whose run it is, whether TMPDIR is a link to a folder elsewhere, and the folders that it makes writable for the tests, under `base`, each a link to a folder elsewhere or a folder itself, by name. */
-const WRITABLES: [whose: string, isTmpLink: boolean, folders: [name: string, isLink: boolean][]][] = [
-  ["a worker's run, whose own folder and TMPDIR are links", true, [["hive-tests/1000000000-1", true]]],
+/** Each row is whose run it is, what TMPDIR is: a folder, a link to one elsewhere, empty or not set, and the folders that it makes writable for the tests, under `base`, each a link to a folder elsewhere or a folder itself, by name. */
+const WRITABLES: [whose: string, tmpdirIs: "a folder" | "a link" | "empty" | "not set", folders: [name: string, isLink: boolean][]][] = [
+  ["a worker's run, whose own folder and TMPDIR are links", "a link", [["hive-tests/1000000000-1", true]]],
+  ["a worker's run with no TMPDIR", "not set", [["hive-tests/1000000000-1", false]]],
+  ["a worker's run with an empty TMPDIR", "empty", [["hive-tests/1000000000-1", false]]],
   [
     "a run in the checkout, whose shared git folder is a link",
-    false,
+    "a folder",
     [
       ["checkout", false],
       ["checkout/.git/worktrees/card", false],
@@ -88,7 +93,7 @@ const WRITABLES: [whose: string, isTmpLink: boolean, folders: [name: string, isL
   ],
 ];
 
-for (const [whose, isTmpLink, folders] of WRITABLES) {
+for (const [whose, tmpdirIs, folders] of WRITABLES) {
   test(`for ${whose}, the sandbox is given what the tests can write, by real paths, those of the links and of where they lead: the run's own folders, the temporary ones, /dev and the package caches in the home folder, and of these only the run's own and TMPDIR as the folders whose sockets they can connect to`, (t) => {
     const home = ownFolder(t, "hive-home-");
     const base = ownFolder(t, "hive-run-");
@@ -105,16 +110,18 @@ for (const [whose, isTmpLink, folders] of WRITABLES) {
     });
     const settings = `sandbox_profile=profile\nhive_checkout=${quoted(path.join(home, "hive"))}\nsealed=${quoted(path.join(home, "sealed"))}\nwritable=${quoted(writable.join("\n"))}\n${scriptText("sandbox.sh")}`;
     const tmp = path.join(home, "tmp");
-    if (isTmpLink) {
+    const hasTmp = tmpdirIs === "a folder" || tmpdirIs === "a link";
+    const given = hasTmp ? { TMPDIR: `${tmp}/` } : tmpdirIs === "empty" ? { TMPDIR: "" } : {};
+    if (tmpdirIs === "a link") {
       mkdirSync(path.join(elsewhere, "tmp"));
       symlinkSync(path.join(elsewhere, "tmp"), tmp);
     }
     const said = spawnSync("/bin/bash", ["-c", `${settings}\nsandbox_args\nfor arg in "\${args[@]}"; do case $arg in WRITABLE=* | SOCKET_FOLDERS=*) printf '%s\\n--\\n' "$arg" ;; esac; done`], {
       encoding: "utf8",
-      env: { HOME: home, PATH: process.env.PATH, TMPDIR: `${tmp}/` },
+      env: { HOME: home, PATH: process.env.PATH, ...given },
     });
     assert.equal(said.status, 0, said.stderr);
-    const own = [...writable, tmp];
+    const own = [...writable, ...(hasTmp ? [tmp] : [])];
     const fixed = ["/private/tmp", "/private/var/tmp", "/private/var/folders", "/dev", ...[".npm", ".cache", "Library/Caches"].map((cache) => path.join(home, cache))];
     assert.deepEqual(said.stdout.split("\n--\n"), [`SOCKET_FOLDERS=${own.flatMap(placesOf).join("\n")}`, `WRITABLE=${[...own, ...fixed].flatMap(placesOf).join("\n")}`, ""]);
   });
