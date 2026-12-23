@@ -11,7 +11,7 @@
 // each card of its repo, in the Dashboard's order, or `No cards.`, or in red why
 // they can't be read, which leaves the other spaces as they are. A space with
 // several repos has the cards of all of them, each with its repo's name as a Tag
-// before its title, and its watch in the Services tab's words. The repos whose
+// before its title, and its watch in the words of the sidebar's Services. The repos whose
 // watch or cards can't be read are named in red over the cards of the others,
 // with why. A row has the name of the card's issue, or its own, its title, its
 // status in the colour that the Agents section gives it, the step it stands on
@@ -20,7 +20,7 @@
 // and its status, and that Tag.
 //
 // all-spaces.ts reads it all with hive's own code, every 10 seconds while the view
-// shows, as often as the Services tab is drawn again. This works out nothing
+// shows, and has it drawn again as often. This works out nothing
 // about spaces or cards. It only draws what that says.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";

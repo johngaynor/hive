@@ -425,14 +425,14 @@ export async function rentMachines(count: string, says: (line: string) => void, 
 /**
  * Rents for the dispatcher, as rentMachines does: as many machines as `count`
  * says for those that are rented by then. While another hive rents, it rents
- * none. `onLaunch` is told of each machine that is or may be launched, and `stop`
+ * none. `onLaunch` is told of each machine that is or may be launched,
+ * `onRefused` of each that can't be or of which that can't be told, and `stop`
  * ends it with those that were launched by then. It throws as rentMachines does,
  * but when there would be more than MOST machines, it rents only up to that.
  * With `holds`, it launches on spot only, some at the same time, and one that
- * can't be launched keeps no other from being: `holds` is told of it, and it
- * isn't thrown.
+ * can't be launched keeps no other from being, and isn't thrown.
  */
-export async function rentUpTo(count: (rented: Instance[]) => number, how: Pick<Renting, "says" | "onLaunch" | "stop" | "holds">): Promise<void> {
+export async function rentUpTo(count: (rented: Instance[]) => number, how: Pick<Renting, "says" | "onLaunch" | "onRefused" | "stop" | "holds">): Promise<void> {
   const free = takeRenting();
   if (free !== null) await rentLocked(free, count, { ...how, waits: WAITS, mayRentFewer: true });
 }
@@ -445,6 +445,8 @@ interface Renting {
   mayRentFewer?: boolean;
   /** Told of each machine that is launched, or for false may be. */
   onLaunch: (name: string, isSure: boolean) => void;
+  /** Told of each machine whose launch was begun and failed, was held back since `stop` or `goesOn` of `holds` ended it, or can't be told to have worked, and why. The names whose turn hadn't come by then aren't told. */
+  onRefused?: (name: string, error: unknown) => void;
   stop?: AbortSignal;
   /** That a level has it rent which holds its machines. */
   holds?: Holding;
@@ -454,8 +456,6 @@ interface Renting {
 interface Holding {
   /** Whether the level still holds. It is asked before each launch. */
   goesOn: () => boolean;
-  /** Told of each machine whose launch was begun and failed, was held back since `stop` or `goesOn` ended it, or can't be told to have worked, and why. The names whose turn hadn't come by then aren't told. */
-  onRefused: (name: string, error: unknown) => void;
   /** Told that a launch template isn't there, each time that this is found. */
   onMissing: (line: string) => void;
 }
@@ -478,8 +478,8 @@ async function rentLocked(free: () => void, count: (rented: Instance[]) => numbe
         try {
           await rentAs(name, missing, { ...how, onLaunch });
         } catch (error) {
+          how.onRefused?.(name, error);
           if (holds === undefined) throw error;
-          holds.onRefused(name, error);
         }
       }
     };

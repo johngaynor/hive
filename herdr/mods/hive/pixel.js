@@ -11,8 +11,9 @@
 // in the sidebar, which also puts it away. Going to another tab of Herdr closes
 // this, so that it is never over something that you went to look at.
 //
-// The layout hive-v3 has neither. There the tile Needs you, of needs.js, has the
-// picture at half its size while no card needs you.
+// The layout hive-v3 doesn't have this view, and its word hive takes no click. There
+// the tile Needs you, of needs.js, has the picture at half its size while no card
+// needs you.
 import { div, image } from "gpui-kit";
 import { spaces } from "herdr";
 import { PICTURE, PIECES, moodCounts, piecesOf, scaleFor } from "./pieces.js";

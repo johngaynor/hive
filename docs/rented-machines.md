@@ -392,11 +392,95 @@ The cap counts every machine with the tag `hive-rent=yes` that is pending or run
 
 **When AWS can't be reached,** such as with no `aws` command, with no sign-in or with one that has ended, the dispatcher rents nothing and gives nothing back. It says why once, in [the words that `hive rent` has for it](#rent-and-give-back-with-hive), and asks AWS again every 5 minutes. Runs go to the machines that are there, as ever.
 
+- **It also writes the event `cant-rent`** to [the events file](the-events-file.md#the-events-file), which [the notifier](telegram-notifications.md#telegram-notifications) sends to your phone. It does so at the first look at which a run waits and the level isn't `off`, and then no more until AWS has answered a look and can't be reached again. The event counts the runs that wait by the list above, also those for which a rented machine is free or on its way, and at `low` and `moderate` those that haven't waited as long as the level says yet.
+- **The event can come after you have signed in again.** Between two times that it asks AWS, which are 5 minutes apart, the dispatcher goes by how the last one ended. So when no event was written yet, you sign in, and a run then starts to wait before AWS is asked again, the event still says that AWS can't be reached.
 - **When AWS refuses a launch,** such as when no template has room, the dispatcher says why once too, and tries to rent again after 5 minutes, or at `max` after one. It goes on giving machines back meanwhile.
 - **When AWS refuses to terminate a machine,** the dispatcher says so, and tries that machine again after 5 minutes.
 - **When you switch a machine on with `hive machine on`** while the dispatcher waits for its run to end, the machine stays, and the dispatcher says so. It is given back later by the rules above.
 
 **A dispatcher that [starts by itself](tests.md#a-dispatcher-that-starts-by-itself) has the `PATH` of your login shell,** so `aws` has to be on that.
+
+## See what the dispatcher rented and gave back, and why
+
+The file `~/.hive/dispatcher/scaler.jsonl` has which machines the dispatcher [rented and gave back by itself](#let-hive-rent-by-itself) and which rents were refused, each with when and why, and [when the level changed](#when-the-level-changed). Only you can read it. The dispatcher adds a line for each look that rents, once that look's launches are over and AWS lists the machines, or a minute later when it doesn't:
+
+```
+{"time":"2026-12-22T14:21:02.000Z","did":"rented","machines":["rent-48213","rent-90412"],"why":"2 runs waited, with 6 of 8 rented"}
+{"time":"2026-12-22T15:02:17.000Z","did":"rented","machines":["rent-31877"],"why":"a spare, with 9 of 32 rented"}
+{"time":"2026-12-22T16:40:32.000Z","did":"rented","machines":["rent-77120","rent-15038"],"why":"the level max holds 32"}
+```
+
+- **`time`** is when the last machine of the line was launched, in UTC.
+- **`machines`** has every machine that the look rented for that reason.
+- **`why`** says what the level rented them for: runs that waited, the spare of `aggressive`, or `max`, which holds its machines whether runs wait or not. For the first two, it also says how many machines were rented before that look, and the most that the level rents. The runs are those that the look was to rent a machine for, by [the rules of the level](#let-hive-rent-by-itself): no machine was free or on its way for them, and at `low` and `moderate`, a run that still had to wait for the level's time isn't one of them. There can be more of them than machines in the line, as when the cap lets no more be rented or AWS refuses one.
+
+A look at `aggressive` that rents for runs and for the spare adds a line for each. The first machines that it launched count for the runs.
+
+**Each try to rent that failed has a line too,** so you can count how often AWS had no machine for you, and why:
+
+```
+{"time":"2026-12-22T17:05:47.000Z","did":"refused","machines":["rent-52960"],"why":"No machine was rented as rent-52960. AWS said:\n  hive-rent-arm64: An error occurred (UnauthorizedOperation) when calling the RunInstances operation: You are not authorized to perform this operation"}
+{"time":"2026-12-22T18:12:02.000Z","did":"refused","machines":[],"why":"hive can't reach AWS with this computer's sign-in: Unable to locate credentials. Sign in, such as with aws sso login or aws configure, and run this again."}
+```
+
+- **`time`** is when the try failed, in UTC.
+- **`machines`** has the name that the machine was to have. It is empty when the try failed before a machine had a name, as when AWS can't be reached.
+- **`why`** is the whole text that the dispatcher has for it. The dispatcher says the same reason only once, but each try has its line.
+
+Which tries have a line:
+
+- **Each try has one line,** and the looks while the dispatcher [waits to try again](#let-hive-rent-by-itself) have none. At `max`, each machine that is refused has a line of its own, so one look can add 32, and so can the next try a minute later.
+- **While AWS can't be reached,** the dispatcher asks again every 5 minutes, also at `max`. It adds a line each time that the level would rent a machine, and none when it wouldn't, as at `low` with no run waiting.
+- **A machine that has gone while AWS can't be reached** still counts as on its way, since the dispatcher can't tell. That holds for each machine with no worker connected that was rented when AWS last answered, or that has [a price](tests.md#what-rented-machines-cost), also after 10 minutes. So a run that it could take adds no line, however long it waits, and the machine still counts towards the most that the level rents, such as the 32 of `max`.
+- **A launch for which hive can't tell whether it worked** counts as refused, and `why` says so. So does a rent that fails for a reason on this computer, such as prices that can't be read or saved.
+- **A launch that fails as the dispatcher stops, or once `max` has ended,** has no line.
+
+**A machine that you rent with `hive rent up` has no line,** also when it is refused, since that doesn't go through the dispatcher.
+
+The dispatcher also adds a line for each machine that it gives back, once the machine has gone, but for the cases below:
+
+```
+{"time":"2026-12-22T15:10:47.000Z","did":"gave-back","machines":["rent-48213"],"why":"idle for 10 min, with no run waiting"}
+```
+
+`time` is when the giving back was over, in UTC. That is once the machine's worker has gone too, for which the dispatcher waits 2 minutes at most after the instance is terminated. `why` is one of these, by the level that held when the dispatcher decided it:
+
+- **`idle for 10 min, with no run waiting`:** it had no run for the level's time, which is 3 minutes at `low`, and no run waited that it could take. After a change to any level but `off`, a machine goes by the new level's time, and the line has that one.
+- **`the level went to off, and it had no run`:** the level was `off`. A machine that you rented by hand while it was `off` already has this one too.
+- **`no worker was connected for 10 min`:** its worker never connected, or left. It is the same at every level, also at `off`.
+
+**A machine that you give back with `hive rent down` has no line,** since that doesn't go through the dispatcher. It has one only if the dispatcher was giving it back at the same moment. A machine that stays has none either, such as one that you switched on meanwhile or that AWS refused to terminate, nor has one that AWS took back or that ended itself.
+
+**The line can be missing though the dispatcher gave the machine back,** when it can't tell that AWS terminated it:
+
+- **When `aws` gives no answer to the termination in 30 seconds, or one that hive can't read,** the dispatcher says `rent-48213 wasn't given back.` and adds no line, but AWS may have terminated the machine all the same. When AWS still lists it, the dispatcher tries again after 5 minutes, and that try can add the line.
+- **When the dispatcher stops just as AWS terminates the machine,** no line is added either.
+
+**The file has the last 30 days.** The dispatcher drops the lines that are older as it starts, and once a day while it runs. When it can't, it goes on, leaves the file as it was, and says why once. When a line can't be written, it leaves that line out, goes on renting and giving back, and says why once.
+
+### When the level changed
+
+The same file has a line for each change of [the level](#let-hive-rent-by-itself), whether you set it or its time ended:
+
+```
+{"time":"2026-12-22T14:05:41.000Z","did":"level","from":"low","to":"moderate","why":"you set it, from now on"}
+{"time":"2026-12-22T16:38:10.000Z","did":"level","from":"moderate","to":"max","why":"you set it, for 1h"}
+{"time":"2026-12-22T17:38:10.000Z","did":"level","from":"max","to":"moderate","why":"its time ended"}
+```
+
+- **`time`** is when you set the level, or the moment at which its time ended, in UTC.
+- **`from`** is the level that held until then, and **`to`** the one that holds from then on.
+- **`why`** says whether you set it, with the time as you gave it to `--for`, or its time ended.
+
+`hive rent level` and the Rented tab in Herdr add the line as they set the level, also while no dispatcher runs. The dispatcher adds the one of a time that ended. When none ran at that moment, the next one adds it as it starts, or hive does when you set another level before that.
+
+The lines aren't always in the order of their times. A line of rented machines has the time of a launch, and one of a refused launch the time at which it failed, but either can be added a minute or more later, so it can come after a level that changed in between.
+
+**A change to the same level has no line,** such as when you set the level that holds already. Neither has a time that ended over 30 days ago.
+
+**While the file `rent-level` can't be read or has no level that hive knows,** hive can't tell which level held. A time that ends then has its line only once the file can be read again. When you set a level without `--for` instead, which replaces the file, neither that level nor a time that ended before it has a line.
+
+**When the line can't be written,** the level is set all the same, and `hive rent level` says why. When the dispatcher can't write the one of a time that ended, it says why once. That line is tried again when another level's time ends, when the dispatcher starts again or when you set another level, and no more after that last one.
 
 ## What hive keeps for a name
 

@@ -29,7 +29,7 @@
 // the new code, since the old may not be able to read what has come in. The
 // cards' own hives run on meanwhile, and the next watch follows them. Only when
 // the human stops the watch does it stop them too. It also notes what it did in
-// a file for the Watch tab in Herdr to list. Nothing here goes by that.
+// a file for the Services tile of hive-v3 in Herdr to list. Nothing here goes by that.
 
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
