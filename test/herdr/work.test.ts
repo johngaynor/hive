@@ -40,16 +40,16 @@ test("in Work, the row of tabs has one tab, Terminal, which looks as a selected 
   const draw = () => drawn(new ViewsHead().draw(THEME));
   const named = (ids: Map<string, any>) => [...ids.keys()].filter((id) => typeof id === "string");
   const vibe = draw().ids;
-  assert.deepEqual(named(vibe), ["view-tabs", "view-dashboard", "view-space", "view-services-tab", "view-rented", "view-layout-vibe", "view-layout-work", "view-layout-v2", "view-routines", "view-machines", "view-factories", "view-runs", "view-work", "view-pixel", "view-settings"]);
+  assert.deepEqual(named(vibe), ["view-tabs", "view-dashboard", "view-space", "view-services-tab", "view-rented", "view-layout-vibe", "view-layout-work", "view-layout-v2", "view-layout-v3", "view-routines", "view-machines", "view-factories", "view-runs", "view-work", "view-pixel", "view-settings"]);
   assert.deepEqual(lit(vibe), ["view-layout-vibe"]);
 
   world.kept["hive-layout"] = "work";
   world.layout = stack("work");
   const { ids, texts } = draw();
-  assert.deepEqual(named(ids), ["view-terminal", "view-layout-vibe", "view-layout-work", "view-layout-v2", "view-settings"]);
-  assert.deepEqual(texts.map(({ text }) => text), ["Terminal", "Vibe", "Work", "V2"]);
+  assert.deepEqual(named(ids), ["view-terminal", "view-layout-vibe", "view-layout-work", "view-layout-v2", "view-layout-v3", "view-settings"]);
+  assert.deepEqual(texts.map(({ text }) => text), ["Terminal", "Vibe", "Work", "V2", "V3"]);
   assert.deepEqual(lit(ids), ["view-layout-work"]);
-  assert.deepEqual(BUTTONS.map((id) => ids.get(id).tip), ["Vibe", "Work", "V2"]);
+  assert.deepEqual(BUTTONS.map((id) => ids.get(id).tip), ["Vibe", "Work", "V2", "V3"]);
   const look = (tab: any) => [tab.color, tab.edge];
   assert.deepEqual(look(ids.get("view-terminal")), look(vibe.get("view-dashboard")), "as the Dashboard's tab while it shows");
   assert.deepEqual(look(ids.get("view-terminal")), ["foreground", "foreground"]);
@@ -76,7 +76,7 @@ test("in Vibe, with too little room for the row of tabs, the tabs that are words
 });
 
 /** The layout buttons of a row, one for each layout. */
-const BUTTONS = ["view-layout-vibe", "view-layout-work", "view-layout-v2"];
+const BUTTONS = ["view-layout-vibe", "view-layout-work", "view-layout-v2", "view-layout-v3"];
 
 /** The layout buttons of a row that are lit, each checked to look as a lit icon does, or as one that isn't. */
 function lit(ids: Map<string, any>) {
