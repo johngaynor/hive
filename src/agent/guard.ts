@@ -599,6 +599,11 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
       else if (!takesArguments(first)) throw new Unreadable();
     }
   };
+  /** Marks the word before a `(` that isn't read yet, as one that the bracket cuts from the words after it. Not in a piece, which can be plain text, as in `see git log (all)`. */
+  const cut = () => {
+    const last = tokens.findLast((token) => token.kind !== "redir");
+    if (!piece && last?.kind === "word") last.cut = true;
+  };
   /** Marks the word when what the shell puts in it next comes after a `\` that no other `\` escapes. */
   const slash = (w: Word) => {
     let from = w.text.length;
@@ -675,6 +680,7 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
       tokens.push({ kind: "op", text: "#" });
       i = at;
     } else if (command.startsWith("((", i) && word === null && open.at(-1) !== "pattern" && (begins || isWord(tokens.findLast((token) => token.kind !== "redir"), /^(for|if|while|until|then|do|else|elif|\{|\}|\]\])$/))) {
+      cut(); // The word before can be an argument, as in `git log --grep do ((R|x))*`, where zsh reads a glob.
       const w = plainWord(":"); // Arithmetic runs nothing but its substitutions.
       i = arithmeticEnd(command, i + 2, true, w.inner);
       tokens.push(w, { kind: "op", text: ";" }); // A command can follow it with nothing between them, as in `for ((…)) do`.
@@ -687,11 +693,7 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
       const attached = word as Word | null; // The functions above change it, which TypeScript doesn't see.
       end();
       const text = [";;&", "&&", "||", ";;", ";&", ";|", "|&"].find((op) => command.startsWith(op, i)) ?? char;
-      if (text === "(" && !piece) {
-        // Not in a piece, which can be plain text, as in `see git log (all)`.
-        const word = tokens.findLast((token) => token.kind !== "redir");
-        if (word?.kind === "word") word.cut = true;
-      }
+      if (text === "(") cut();
       if (inSubstitution) {
         const top = open.at(-1);
         if (char === "(") {

@@ -2391,6 +2391,11 @@ const GUARDED: [command: string, says: string][] = [
   ["git log -p -Ol -- README*(e:'mv a l':)", "refused"],
   ["git grep -e README*(e:'mv a l':) -f l README.md", "refused"],
   ["git log -p -Ol >/dev/null(e:'mv a l':)", "refused"],
+  // After an argument that is written like a word of the shell, zsh reads `((…))` as a glob too, and no sum.
+  ...["do", "then", "if", "}", "]]", "do >/dev/null"].map((word): [string, string] => [`git log -Ol --grep ${word} ((R|x))EADME.md(e:'mv a l':)`, "refused"]),
+  ["git hash-object --path do ((R|x))EADME.md ../outside.txt", "refused"],
+  ["for ((i=0;i<3;i++)) do git log --oneline -- src; done", "nothing"],
+  ["if ((1)) then git log --oneline -- src; fi", "nothing"],
   ["sh -c 'git log -p -Ol' README*(e:'mv a l':)", "refused"],
   ["{ echo \"see git log (all)\"; }", "nothing"],
   // What zsh's `=(…)` runs, and the words after it, also where a `)` inside it isn't its end.
