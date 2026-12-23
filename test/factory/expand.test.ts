@@ -1350,6 +1350,10 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ["imports a factory with a link to nothing in its workers", { shared: (factory) => symlinkSync("nowhere", path.join(factory, "workers/other")), problems: () => isLink("workers/other") }],
   ["imports a factory with a worker in a workers/@more", { shared: overriding("workers/@more/reviewer"), problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, ...noOverride("reviewer", "more").map((problem) => `${BASE}: ${problem}`)] }],
   ["imports a factory whose workers/@more is a link to a folder", { shared: (factory) => { overriding("workers/@more/reviewer")(factory); linked(factory, "workers/@more"); }, problems: () => isLink("workers/@more") }],
+  ["imports a factory whose workers/@more is a link to a file", { shared: (factory) => { write("workers/@more", "")(factory); linked(factory, "workers/@more"); }, problems: () => isLink("workers/@more") }],
+  ["imports a factory with a link to a folder in a workers/@more", { shared: (factory) => { overriding("workers/@more/reviewer")(factory); linked(factory, "workers/@more/reviewer"); }, problems: () => isLink("workers/@more/reviewer") }],
+  ["imports a factory with a link to a file in a workers/@more", { shared: (factory) => { overriding("workers/@more")(factory); linked(factory, "workers/@more/notes.md"); }, problems: () => isLink("workers/@more/notes.md") }],
+  ["imports a factory with a link to nothing in a workers/@more", { shared: (factory) => { overriding("workers/@more")(factory); symlinkSync("nowhere", path.join(factory, "workers/@more/reviewer")); }, problems: () => isLink("workers/@more/reviewer") }],
   // Its own files, none of which is passed over for the shared one.
   ["has a file in the place of workers", { local: workersIsFile, problems: (_, folder) => [`${NOT_A_FOLDER} '${folder}/workers'`] }],
   ["has a worker in a folder that is closed", { local: ownReviewer((worker) => { chmodSync(worker, 0o000); return worker; }), problems: (_, folder) => [`${UNREAD} EACCES: permission denied, open '${folder}/workers/reviewer/worker.md'`] }],
@@ -1775,6 +1779,11 @@ const closingMade = (at: string, mode: number) => (folder: string) => {
   chmodSync(path.join(folder, at), mode);
   return path.join(folder, at);
 };
+/** Puts a link to nothing at `at`, in a folder that is made for it. */
+const leadingNowhere = (at: string) => (folder: string) => {
+  mkdirSync(path.dirname(path.join(folder, at)), { recursive: true });
+  symlinkSync("nowhere", path.join(folder, at));
+};
 
 /** Each row is what is put in the folder of a factory beside the files that hive reads, and the problems that this gives, none when it can still be used. `change` gives back a folder that it closed, for the test to open again. */
 const BESIDE: [what: string, change: (folder: string) => string | void, problems: (folder: string) => string[]][] = [
@@ -1822,11 +1831,15 @@ const BESIDE: [what: string, change: (folder: string) => string | void, problems
   ["a file called @notes in its workers", (folder) => { mkdirSync(path.join(folder, "workers"), { recursive: true }); write("workers/@notes", "")(folder); }, () => []],
   ["a closed workers/@base", closingMade("workers/@base", 0o000), (folder) => [`workers/@base/worker.md: it can't be read: EACCES: permission denied, open '${folder}/workers/@base/worker.md'`]],
   ["a workers/@base that can't be listed", closingMade("workers/@base", 0o300), (folder) => [`workers/@base: it can't be read: EACCES: permission denied, scandir '${folder}/workers/@base'`]],
-  [
-    "a link to nothing in a workers/@base",
-    (folder) => { mkdirSync(path.join(folder, "workers/@base"), { recursive: true }); symlinkSync("nowhere", path.join(folder, "workers/@base/reviewer")); },
-    (folder) => [`workers/@base/reviewer: it can't be read: ENOENT: no such file or directory, stat '${folder}/workers/@base/reviewer'`],
-  ],
+  ["a workers/@base that can only be listed", closingMade("workers/@base", 0o400), (folder) => [`workers/@base/worker.md: it can't be read: EACCES: permission denied, open '${folder}/workers/@base/worker.md'`]],
+  ["a workers/@base that is a link to nothing", leadingNowhere("workers/@base"), (folder) => [`workers/@base/worker.md: it can't be read: ENOENT: no such file or directory, open '${folder}/workers/@base/worker.md'`]],
+  // A workers/@base/skills is where the skills of a worker called @base would be too.
+  ...["reviewer", "skills"].map((name): (typeof BESIDE)[number] => [
+    `a link to nothing called ${name} in a workers/@base`,
+    leadingNowhere(`workers/@base/${name}`),
+    (folder) => [`workers/@base/${name}: it can't be read: ENOENT: no such file or directory, stat '${folder}/workers/@base/${name}'`],
+  ]),
+  ["a closed workers/@base/skills", closingMade("workers/@base/skills", 0o000), () => noOverride("skills")],
   ["an automation that is off in an automations/@base", automation("@base/nightly", `enabled: false\n${SCHEDULE}`), () => [`automations/@base/nightly: ${overrides("automation")}`]],
   ...["runner", "scorer", "router"].map((kind): (typeof BESIDE)[number] => [
     `a folder and a file in a ${kind}s/@base`,
@@ -1834,6 +1847,13 @@ const BESIDE: [what: string, change: (folder: string) => string | void, problems
     () => [`${kind}s/@base/another.yaml: ${overrides(kind)}`, `${kind}s/@base/other: ${overrides(kind)}`],
   ]),
   ["a runner of its own and a file called @notes in its runners", (folder) => { overriding("runners/own")(folder); write("runners/@notes", "")(folder); }, () => []],
+  // The second name of each pair is that of a runner's file too.
+  ...["runners/@base", "runners/@base.yaml"].flatMap((at): typeof BESIDE => [
+    [`a ${at} that is a link to nothing`, leadingNowhere(at), (folder) => [`${at}: it can't be read: ENOENT: no such file or directory, stat '${folder}/${at}'`]],
+    [`a closed ${at}`, closingMade(at, 0o000), (folder) => [`${at}: it can't be read: EACCES: permission denied, scandir '${folder}/${at}'`]],
+  ]),
+  ["a folder in a runners/@base.yaml", overriding("runners/@base.yaml/big"), () => [`runners/@base.yaml/big: ${overrides("runner")}`]],
+  ["a file called @big.yaml in its runners that breaks the schema", withSettings("runners/@big.yaml", `${RUNNER}\ncpu: 4`), () => ["runners/@big.yaml: must NOT have additional properties: cpu"]],
   ["a closed scorers/@base", closingMade("scorers/@base", 0o000), (folder) => [`scorers/@base: it can't be read: EACCES: permission denied, scandir '${folder}/scorers/@base'`]],
   ["a closed automations/@base", closingMade("automations/@base", 0o000), (folder) => [`automations/@base: it can't be read: EACCES: permission denied, scandir '${folder}/automations/@base'`]],
   ...["runners", "routers"].map((all): (typeof BESIDE)[number] => [`a file in the place of ${all}`, write(all, ""), (folder) => [`${all}: it can't be read: ENOTDIR: not a directory, scandir '${folder}/${all}'`]]),
@@ -1846,9 +1866,12 @@ for (const [what, change, problems] of BESIDE) {
       const shut = change(folder);
       const wrong = problems(folder);
       try {
-        if (wrong.length === 0) assert.equal(expanded(folder), plain);
-        else {
-          assert.throws(() => readFactory(expanded(folder)), (error) => { // As hive show reads it, since one that imports nothing is told of its workers only by readFactory.
+        const read = () => readFactory(expanded(folder)); // As hive show reads it, since one that imports nothing is told of its workers only by readFactory.
+        if (wrong.length === 0) {
+          read();
+          assert.equal(expanded(folder), plain);
+        } else {
+          assert.throws(read, (error) => {
             assert.ok(error instanceof FactoryError, String(error));
             assert.deepEqual(error.problems, wrong);
             return true;

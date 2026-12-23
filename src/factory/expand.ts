@@ -275,7 +275,8 @@ function checkedProblems(folder: string): string[] {
  * for each folder on the way that is there and can't be listed. In `at`, `*` is any
  * name, and `*.yaml` any that ends in .yaml or .yml. `check` is given the file's path
  * from `folder`, also of one that may not be there, as in a folder with another file.
- * It looks into no `@<alias>` of OVERRIDDEN, which overrideProblems does.
+ * It leaves an `@<alias>` of OVERRIDDEN to overrideProblems, whose own `at` ends in
+ * `*`, unless that is a file, such as a runner's called `@big.yaml`.
  */
 function problemsAt(folder: string, at: string, check: (file: string) => string[]): string[] {
   const from = (above: string[], [part, ...rest]: string[]): string[] => {
@@ -288,8 +289,8 @@ function problemsAt(folder: string, at: string, check: (file: string) => string[
     } catch (error) {
       return isMissing(all, error) ? [] : [`${above.join("/")}: it can't be read: ${(error as Error).message}`];
     }
-    const isLeft = (name: string) => rest.length > 0 && isAlias(name) && Object.hasOwn(OVERRIDDEN, above.join("/"));
-    return names.filter((name) => (part === "*" ? !isLeft(name) : /.\.ya?ml$/s.test(name))).flatMap((name) => from([...above, name], rest));
+    const isLeft = (name: string) => !at.endsWith("/*") && isAlias(name) && Object.hasOwn(OVERRIDDEN, above.join("/")) && !isFile(path.join(all, name));
+    return names.filter((name) => (part === "*" || /.\.ya?ml$/s.test(name)) && !isLeft(name)).flatMap((name) => from([...above, name], rest));
   };
   return from([], at.split("/"));
 }
@@ -347,12 +348,14 @@ function problemsOf(folder: string, reading: Reading): string[] {
  * A problem for each skill in the factory's own folder, since in the spec a skill
  * reaches a worker just by being there, and hive gives no agent one. There is one
  * too for what skillsIn can't read, but for the `skills` of a worker whose
- * worker.md can't be read either. `ofWorkers` is what readWorkers finds wrong.
+ * worker.md can't be read either. `ofWorkers` is what readWorkers finds wrong. A
+ * workers/@<alias> has none, since a `skills` there is in the place of an override of
+ * a worker of that name, which readWorkers tells.
  */
 function skillProblems(folder: string, ofWorkers: string[]): string[] {
   let workers: string[] = [];
   try {
-    workers = readdirSync(path.join(folder, "workers")).sort();
+    workers = readdirSync(path.join(folder, "workers")).filter((name) => !isAlias(name)).sort();
   } catch {
     // There are none, or readWorkers tells why they can't be read.
   }
@@ -594,10 +597,16 @@ function readShared(one: Import, chain: Import[], fetch: boolean): Shared | { pr
     if (workersLink !== null) links.add(workersLink);
     else {
       const there = isFolder(path.join(root, "workers")) ? readdirSync(path.join(root, "workers")) : [];
-      // A link to something with no worker.md in it is nothing that is read, unless it is in the place of a worker that the import selects, or of a folder of overrides, which readWorkers lists.
-      const isRead = (name: string) => isThere(path.join(root, "workers", name, "worker.md")) || (isAlias(name) && isFolder(path.join(root, "workers", name)));
-      for (const name of new Set([...there.filter(isRead), ...one.workers])) {
-        const link = linkTo(root, `workers/${name}/worker.md`);
+      // A link to something with no worker.md in it is nothing that is read, unless it is in the place of a worker that the import selects, or of a folder of overrides. readWorkers looks at each thing in such a folder, so a link there or in its place is refused whatever it leads to, which can differ from one computer to the next.
+      const read = there.flatMap((name): string[] => {
+        const at = `workers/${name}`;
+        if (!isAlias(name)) return isThere(path.join(root, at, "worker.md")) ? [`${at}/worker.md`] : [];
+        if (linkTo(root, at) !== null) return [at];
+        const inside = namesIn(path.join(root, at));
+        return "why" in inside ? [] : inside.map((each) => `${at}/${each}`); // readWorkers tells why.
+      });
+      for (const each of [...read, ...one.workers.map((name) => `workers/${name}/worker.md`)]) {
+        const link = linkTo(root, each);
         if (link !== null) links.add(link);
       }
     }
@@ -1093,6 +1102,15 @@ function checked(plain: string, folder: string, reading: Reading): string {
 
 function isFolder(file: string): boolean {
   return statSync(file, { throwIfNoEntry: false })?.isDirectory() === true;
+}
+
+/** Whether `file` is a file, or a link to one. It isn't when it can't be looked at. */
+function isFile(file: string): boolean {
+  try {
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
 }
 
 /** Whether `error` is of a file that couldn't be read or written. */

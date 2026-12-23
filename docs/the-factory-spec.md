@@ -222,7 +222,8 @@ A worker's `spawnableBy` lists the workers that may spawn it. The spec doesn't a
 
 - **For a worker, write one that extends the import's.** The problem says which: `workers/reviewer/worker.md` with `extends: base/reviewer`, as [What a factory can extend](#what-a-factory-can-extend) says.
 - **In an import, only an override of a worker is refused,** at any depth of imports, after [the chain that leads to it](#extending-a-factory-that-extends). A folder such as `automations/@more` or `runners/@more` there is let be, since nothing in it comes with what a factory takes from the import.
-- **A file called `@<something>` beside the workers, automations, runners, scorers or routers is no override.** So hive has nothing against its name. Nor is a file right in `workers/@<alias>/` one, where each worker is a folder.
+- **A file called `@<something>` beside the workers, automations, runners, scorers or routers is no override.** So hive has nothing against its name, and checks a `runners/@<something>.yaml` as any runner. Nor is a file right in `workers/@<alias>/` one, where each worker is a folder. But in an import, a link called `workers/@<something>`, or one right in such a folder, [is refused as a link](#the-expanded-factory), also when it leads to a file.
+- **A folder `workers/@<alias>/skills` is an override of a worker called `skills`,** so hive tells it as one, and not the skills in it.
 
 A skill has no key, so its problem names its folder:
 
@@ -820,7 +821,7 @@ These are problems of the factory, beside those of its import files above. `<rep
 | An import leads back to a factory that the chain has already been through | `<file>: it comes back to a factory that it has already been through: acme/one at <sha>, its folder factories/a, then acme/two at <sha>, its folder factories/b, then acme/one at <sha>, its folder factories/a`, after the `<file>: <repo>: ` of each factory on the way, as above |
 | The import selects a blueprint of another name than its folder's | `<file>: it selects the blueprint strict, and <path> gives only default` |
 | It selects a worker that isn't there | `<file>: it selects the worker auditor, and <path> has no workers/auditor/worker.md` |
-| A file that hive would read there, or a folder on the way to it, is a link, also an import file, or the `worker.md` of a worker that isn't selected | `<file>: stages/plan.md in <path> is a link, and hive takes only files` |
+| A file that hive would read there, or a folder on the way to it, is a link, also an import file, or the `worker.md` of a worker that isn't selected. So is a `workers/@<alias>`, or something right in it, whatever the link leads to | `<file>: stages/plan.md in <path> is a link, and hive takes only files` |
 | One import selects two workers whose names are the same on a Mac, such as in other capitals | `<file>: it selects the workers reviewer and Reviewer, which are one on a Mac` |
 | Two imports select a worker of the same name, also in other capitals | `imports/other.yaml: it selects the worker reviewer, which imports/base.yaml selects too` |
 | A worker of the factory's own has the name of one that an import selects, also in other capitals, and doesn't extend the one of exactly that name | `workers/reviewer: imports/base.yaml selects a worker of that name too` |
