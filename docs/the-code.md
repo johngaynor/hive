@@ -1,7 +1,10 @@
 # The code
 
 It needs Node 24.3 or newer, and there is nothing to build.
-`src/` holds the engine, and `factories/` and `routines/` hold the specs, so nothing in `src/` is about any one factory or routine.
+`src/` holds the engine, and `factories/` and `routines/` hold the specs, so nothing in `src/` is about any one factory or routine, but for hive's factory `default`, which a new space names when it is given none, as `src/space/edit.ts` has it and hive's own messages say.
 Each tracker that a card can come from is a file in `src/trackers/`. To add one, write its file and put it in the list in `index.ts` there.
 `src/cli.ts` parses a command and dispatches it. Each group of commands has its own file in `src/cli/`, as the `hive space` commands have `src/cli/space.ts`, and `src/cli/out.ts` holds what they share. To add a command, put its code in its group's file, or in a new file in `src/cli/` for a new group, its dispatch line in `src/cli.ts` and its usage in `src/cli/usage.ts`. Then give it its group's file and the modules that it calls in the `commands:` of `test/changed.yaml`, as [Test areas](tests.md#test-areas) says.
-What decides what a card or a routine does next goes in `src/card/` or `src/routine/`, not in `src/cli/`, which only reads the command, calls the engine and prints what it gives back.
+What decides what a card or a routine does next goes in `src/card/` or `src/routine/`, not in `src/cli/`, which only reads the command, calls the engine and prints what it gives back. That is the rule for new code. Some of what is there differs from it, such as:
+
+- **`src/watch/`** has much of what decides what a card does next once the watch looks at it, such as sending it back for a conflict or a failed check, in `src/watch/back.ts`.
+- **`src/cli/install.ts`** handles the signals that stop the dispatcher, a worker and the notifier, and starts each again with new code.
