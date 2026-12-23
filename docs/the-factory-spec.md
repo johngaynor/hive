@@ -121,6 +121,8 @@ hive refuses a skill in the factory's own folder for the same reason. In the spe
 
 The spec also lets a factory say where its repos are hosted. hive works with GitHub alone, so it refuses any other forge in the same way, rather than let a card find that out only partway. `github` passes, and so does an empty `codeForges`.
 
+In the spec, a model can also be a shared model router, as `router:<alias>/<name>`. hive reads no routers, and Claude Code has no model of that name, so the step would fail partway through a card. So hive refuses a model that starts with `router:` in `workerDefaults`, in a worker and as [a step's `x-model`](step-keys.md#setting-a-steps-model).
+
 | In | Key | Problem |
 | -- | -- | -- |
 | `factory.yaml` | `hooks`, also an empty list | `factory.yaml: it has hooks, which hive can't run yet` |
@@ -135,6 +137,9 @@ The spec also lets a factory say where its repos are hosted. hive works with Git
 | `workers/<name>/worker.md` | `networkPolicy`, also an empty `{}`, but not `null` | `workers/<name>: it has a networkPolicy, which hive can't carry out yet` |
 | `factory.yaml`, in `workerDefaults` | `runner`, unless it is `null` | `factory.yaml workerDefaults: it names a runner, and hive runs every agent on this computer` |
 | `workers/<name>/worker.md` | `runner`, unless it is `null` | `workers/<name>: it names a runner, and hive runs every agent on this computer` |
+| `factory.yaml`, in `workerDefaults` | A `model` or `harness.model` that starts with `router:` | `factory.yaml workerDefaults: its model is a router, which hive can't read yet` |
+| `workers/<name>/worker.md` | A `model` or `harness.model` that starts with `router:` | `workers/<name>: its model is a router, which hive can't read yet` |
+| `factory.yaml`, in a step, also one inside another | An `x-model` that starts with `router:` | `factory.yaml <step>: its x-model is a router, which hive can't read yet` |
 | `factory.yaml` | `extends` | `factory.yaml: it extends shared settings, which hive can't read yet` |
 | `factory.yaml`, in a step, also one inside another | `extends` | `factory.yaml <step>: it extends a shared blueprint, which hive can't read yet` |
 | `factory.yaml` | `agentDefaults` | `factory.yaml: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults` |
@@ -177,7 +182,7 @@ Until then, a rule for an agent goes in one of these, and no real need has turne
 
 **Of a `harness`, hive reads `type`, `model` and `reasoningLevel`,** in `workerDefaults` and in a worker. The `type` can only be `claude-code`, and the `reasoningLevel` is [the worker's effort](step-keys.md#setting-a-workers-effort). A level that hive can't give is a problem of the factory: `workers/<name>: its reasoningLevel is "ultra", and hive can only give low, medium, high, xhigh or max`, or the same after `factory.yaml workerDefaults`.
 
-Every other key of the spec that hive doesn't read, such as `integrations` or `requiredRepos`, is let through by the schema and left alone, and so are the spec's other kinds of file, such as `settings/`, but for the automations and skills above. Its import files hive does read, as [Imports](#imports) says. `scorerDefaults` is left alone too, also with a `runner`, an `mcpServers` or a `secrets` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
+Every other key of the spec that hive doesn't read, such as `integrations` or `requiredRepos`, is let through by the schema and left alone, and so are the spec's other kinds of file, such as `settings/`, but for the automations and skills above. Its import files hive does read, as [Imports](#imports) says. `scorerDefaults` is left alone too, also with a `runner`, an `mcpServers`, a `secrets` or a model that starts with `router:` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
 
 ### An `x-` key that hive doesn't know
 
