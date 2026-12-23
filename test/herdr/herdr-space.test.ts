@@ -2,8 +2,8 @@
 // herdr.test.ts has what it says of one repo.
 // Starts hive: none
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -262,6 +262,197 @@ for (const [what, watchesApi, watchesOwn, words] of WATCHED) {
   });
 }
 
+/** Each row is what is in the folder repos of the space beta, how it comes to that, given that folder and the main folder and a worktree of the repo that the panel is for, whether that repo is in beta, by its link web, or null when hive can't tell, and what puts right again what would keep the space from being cleared away. */
+const LINKS: [what: string, make: (t: TestContext, repos: string, checkout: string, worktree: string) => void | (() => void), isIn: boolean | null][] = [
+  ["a link to another repo", () => {}, false],
+  ["a link to the repo's main folder", (_, repos, checkout) => symlinkSync(checkout, path.join(repos, "web")), true],
+  ["only one more link, which leads to itself, and may have been the repo's", (_, repos) => symlinkSync("loop", path.join(repos, "loop")), null],
+  ["a link to the repo's main folder, beside one that leads to itself,", (_, repos, checkout) => {
+    symlinkSync(checkout, path.join(repos, "web"));
+    symlinkSync("loop", path.join(repos, "loop"));
+  }, null],
+  ["a link that leads nowhere", (_, repos) => symlinkSync("gone", path.join(repos, "lost")), false],
+  ["a link to a worktree of the repo", (_, repos, _checkout, worktree) => symlinkSync(worktree, path.join(repos, "web")), true],
+  ["a link to a folder in the repo", (_, repos, checkout) => {
+    mkdirSync(path.join(checkout, "docs"));
+    symlinkSync(path.join(checkout, "docs"), path.join(repos, "web"));
+  }, true],
+  ["a link to another repo that is in the repo's folder", (_, repos, checkout) => {
+    git(checkout, "init", "--quiet", "vendored");
+    symlinkSync(path.join(checkout, "vendored"), path.join(repos, "web"));
+  }, false],
+  ["a link to another repo that is in the repo's folder, and that git refuses to open", (t, repos, checkout) => {
+    git(checkout, "init", "--quiet", "vendored");
+    symlinkSync(path.join(checkout, "vendored"), path.join(repos, "web"));
+    failGit(t, path.join(checkout, "vendored"), "", "fatal: detected dubious ownership");
+  }, false],
+  ["a link to another repo that is in the repo's folder, and that has no checkout", (_, repos, checkout) => {
+    git(checkout, "init", "--quiet", "--bare", "vendored");
+    symlinkSync(path.join(checkout, "vendored"), path.join(repos, "web"));
+  }, false],
+  ["a link to a folder in another repo that is in the repo's folder, and that git refuses to open", (t, repos, checkout) => {
+    git(checkout, "init", "--quiet", "vendored");
+    mkdirSync(path.join(checkout, "vendored/docs"));
+    symlinkSync(path.join(checkout, "vendored/docs"), path.join(repos, "web"));
+    failGit(t, path.join(checkout, "vendored/docs"), "", "fatal: detected dubious ownership");
+  }, false],
+  ["a link to the git folder of another repo that is in the repo's folder", (_, repos, checkout) => {
+    git(checkout, "init", "--quiet", "vendored");
+    symlinkSync(path.join(checkout, "vendored/.git"), path.join(repos, "web"));
+  }, false],
+  ["a link to the repo's own git folder", (_, repos, checkout) => symlinkSync(path.join(checkout, ".git"), path.join(repos, "web")), true],
+  ["a link to what the repo's own git folder has of a worktree", (_, repos, checkout, worktree) => symlinkSync(path.join(checkout, ".git/worktrees", path.basename(worktree)), path.join(repos, "web")), true],
+  ["a link to the git folder of another repo that is in the repo's own, as a submodule's is", (_, repos, checkout) => {
+    const lib = path.join(checkout, ".git/modules/lib");
+    mkdirSync(path.dirname(lib));
+    git(checkout, "init", "--quiet", `--separate-git-dir=${lib}`, "lib");
+    symlinkSync(lib, path.join(repos, "web"));
+  }, false],
+  ["a link to a folder in the repo that hive may not open", (_, repos, checkout) => {
+    const docs = path.join(checkout, "docs");
+    mkdirSync(docs);
+    symlinkSync(docs, path.join(repos, "web"));
+    chmodSync(docs, 0o000);
+    return () => chmodSync(docs, 0o755);
+  }, null],
+  ["a link to a folder in the repo that git refuses to open", (t, repos, checkout) => {
+    mkdirSync(path.join(checkout, "docs"));
+    symlinkSync(path.join(checkout, "docs"), path.join(repos, "web"));
+    failGit(t, path.join(checkout, "docs"), "", "fatal: detected dubious ownership");
+  }, true],
+  ["a link to a worktree of the repo whose .git is gone", (_, repos, checkout) => {
+    const { folder } = makeWorktree(checkout, "A lost card");
+    rmSync(path.join(folder, ".git"));
+    symlinkSync(folder, path.join(repos, "web"));
+  }, true],
+  ["a link to a folder in a worktree of the repo whose .git was replaced", (_, repos, checkout) => {
+    const { folder } = makeWorktree(checkout, "A lost card");
+    writeFileSync(path.join(folder, ".git"), "gitdir: /x\n");
+    mkdirSync(path.join(folder, "docs"));
+    symlinkSync(path.join(folder, "docs"), path.join(repos, "web"));
+  }, true],
+  ["a link to a worktree of the repo that hive may not open", (_, repos, checkout) => {
+    const { folder } = makeWorktree(checkout, "A shut card");
+    symlinkSync(folder, path.join(repos, "web"));
+    chmodSync(folder, 0o000);
+    return () => chmodSync(folder, 0o755);
+  }, true],
+  ["a link to another repo, while a worktree of the repo is in a folder that hive may not open,", (_, _repos, checkout) => {
+    const shut = path.join(path.dirname(checkout), "shut");
+    git(checkout, "worktree", "add", "--quiet", "-b", "shut", path.join(shut, "worktree"));
+    chmodSync(shut, 0o000);
+    return () => chmodSync(shut, 0o755);
+  }, false],
+  ["a link to another repo, while the folder of a worktree of the repo that git still lists is gone,", (_, _repos, checkout) => rmSync(makeWorktree(checkout, "A lost card").folder, { recursive: true }), false],
+  ["links that hive may not list", (_, repos) => {
+    chmodSync(repos, 0o000);
+    return () => chmodSync(repos, 0o755);
+  }, null],
+];
+for (const [what, make, isIn] of LINKS) {
+  test(`with ${what} in another space, the panel ${isIn === false ? "doesn't have" : "has"} that space's label among those that the cards of a repo may be of`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const { folder: worktree } = cardAt(checkout, "A card", []);
+    const own = ownSpaceFolder(checkout);
+    const beta = inSpace(t, clonedRepo(t, { space: false }).checkout, { name: "beta" });
+    const restore = make(t, path.join(beta, "repos"), checkout, worktree);
+    try {
+      const namesIn = { [`Space/${path.basename(own)}`]: readdirSync(path.join(own, "repos")), ...(isIn === false ? {} : { "Space/beta": isIn ? ["web"] : null }) };
+      for (const folders of [[checkout], [worktree], [checkout, beta, ""], [own]]) {
+        const read = cardsOf(folders);
+        assert.deepEqual([read.repo, read.labels, read.allLabels, read.namesIn], [checkout, Object.keys(namesIn).sort(), true, namesIn], folders.join(" and "));
+      }
+    } finally {
+      restore?.();
+    }
+  });
+}
+
+test("while hive can't list its spaces, the panel has the labels of those whose folders you are in, and says that there may be more", (t) => {
+  const { checkout } = clonedRepo(t);
+  const own = ownSpaceFolder(checkout);
+  const beta = inSpace(t, clonedRepo(t, { space: false }).checkout, { name: "beta" });
+  const spaces = path.dirname(own);
+  const { mode } = statSync(spaces);
+  chmodSync(spaces, 0o311); // A folder in it can still be opened by its name.
+  try {
+    const labels = (...folders: string[]) => [cardsOf(folders)].map(({ repo, labels, allLabels }) => [repo, labels, allLabels])[0];
+    for (const folders of [[checkout, own], [own]]) assert.deepEqual(labels(...folders), [checkout, [`Space/${path.basename(own)}`], false], folders.join(" and "));
+    assert.deepEqual(labels(checkout, beta), [checkout, [], false], "not that of a space that has only another repo");
+  } finally {
+    chmodSync(spaces, mode);
+  }
+});
+
+/** Each row is whether the folder of the space acme is a link, and the name that it is given by. One in other capitals is only there where the disk takes them for the same name, as most Macs' do. */
+const GIVEN: [linked: boolean, name: string][] = [[true, "acme"], ...(existsSync(homedir().toUpperCase()) ? ([[false, "ACME"], [true, "ACME"]] satisfies [boolean, string][]) : [])];
+for (const [linked, name] of GIVEN) {
+  test(`in the folder of the space acme${linked ? ", which is a link," : ""} given as ${name}, the panel has the space by its name on the disk`, (t) => {
+    const { checkout } = clonedRepo(t, { space: false });
+    const acme = inSpace(t, checkout);
+    inSpace(t, clonedRepo(t, { space: false }).checkout, { name: "aaa" }); // It comes first in the list.
+    if (linked) {
+      const elsewhere = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+      t.after(() => rmSync(elsewhere, { recursive: true }));
+      renameSync(acme, path.join(elsewhere, "real"));
+      symlinkSync(path.join(elsewhere, "real"), acme);
+    }
+    const given = path.join(path.dirname(acme), name);
+    const has = (...folders: string[]) => [cardsOf(folders)].map(({ space, label, labels }) => [space, label, labels])[0];
+    assert.deepEqual(has(given), [acme, "Space/acme", ["Space/acme"]]);
+    assert.deepEqual(has(checkout, given), [acme, "Space/acme", ["Space/acme"]]);
+    linkSecondRepo(t, acme, checkout);
+    assert.deepEqual(has(given), [acme, "Space/acme", ["Space/acme"]], "with several repos too");
+    rmSync(path.join(acme, "repos/api"));
+    symlinkSync("loop", path.join(acme, "repos/loop"));
+    assert.deepEqual(has(given), [acme, null, []], "and when it can't be used");
+    rmSync(path.join(acme, "repos/loop"));
+    const spaces = path.dirname(acme);
+    const { mode } = statSync(spaces);
+    chmodSync(spaces, 0o311);
+    try {
+      // The name of a link is only in the list, so it is as given then.
+      assert.deepEqual(has(given), linked ? [given, null, [`Space/${name}`]] : [acme, null, ["Space/acme"]], "and while hive can't list its spaces");
+    } finally {
+      chmodSync(spaces, mode);
+    }
+  });
+}
+
+test("in the folder of a space with several repos, the panel has the label of that space alone, and says that there may be more", (t) => {
+  const { checkout } = clonedRepo(t);
+  const acme = inSpace(t, checkout);
+  linkSecondRepo(t, acme, checkout);
+  const { labels, allLabels, namesIn } = cardsOf([acme]);
+  assert.deepEqual([labels, allLabels, namesIn], [["Space/acme"], false, {}], "and each card has its repo's name itself");
+});
+
+test("in a repo that a space links to twice, the panel has the names of both links", (t) => {
+  const { checkout } = clonedRepo(t, { space: false });
+  const acme = inSpace(t, checkout);
+  symlinkSync(checkout, path.join(acme, "repos/api"));
+  assert.deepEqual(cardsOf([checkout]).namesIn, { "Space/acme": ["api", path.basename(path.dirname(checkout))] });
+});
+
+test("when hive can't open the folder of its spaces, the panel says why, and that the folder that decides may be no space's", (t) => {
+  const { checkout } = clonedRepo(t);
+  const space = ownSpaceFolder(checkout);
+  const nowhere = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+  t.after(() => rmSync(nowhere, { recursive: true }));
+  const hive = path.dirname(path.dirname(space));
+  const { mode } = statSync(hive);
+  chmodSync(hive, 0o000);
+  try {
+    const { repo, noRepo, noGitIn, space: decides, spaceUnsure } = cardsOf([nowhere, space]);
+    assert.deepEqual([repo, noGitIn, decides, spaceUnsure], [null, null, nowhere, true]);
+    assert.match(noRepo!, /^hive can't read your spaces, .*EACCES/);
+    const inRepo = cardsOf([checkout, space]);
+    assert.deepEqual([inRepo.repo, inRepo.space, inRepo.spaceUnsure], [checkout, checkout, true], "with a terminal in a repo, that repo decides, and is no space's folder");
+  } finally {
+    chmodSync(hive, mode);
+  }
+});
+
 /** Each row is a space that the panel can't use from its folder, how it comes to that, the parts of what the panel then says, given the space's folder and its repo's main folder, and the repos that it names as unread, if any. They are those of the same rows in space.test.ts, one with a repo that git can't open, and two with a folder that hive may not read, whose rights the function given back restores, so that the space can be cleared away. */
 const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout: string) => void | (() => void), says: (space: string, checkout: string) => string[], unread?: string[]][] = [
   [
@@ -329,7 +520,7 @@ for (const [what, make, says, unread = []] of NO_ONE_REPO) {
     const restore = make(t, space, checkout);
     try {
       const { noRepo, ...rest } = printed<ReturnType<typeof cardsOf>>(space);
-      assert.deepEqual([rest.repo, rest.repos, rest.unread.map(({ name }) => name), rest.label, rest.cards, rest.watch, rest.watches, rest.did, rest.didUnread, rest.space], [null, null, unread, null, [], null, null, null, null, space]);
+      assert.deepEqual([rest.repo, rest.repos, rest.unread.map(({ name }) => name), rest.label, rest.cards, rest.watch, rest.watches, rest.did, rest.didUnread, rest.space, rest.spaceUnsure, rest.noGitIn], [null, null, unread, null, [], null, null, null, null, space, false, null]);
       for (const part of says(space, checkout)) assert.ok(noRepo?.includes(part), `${part} is in ${noRepo}`);
       assert.deepEqual(cardsOf([other, space]), { ...cardsOf([other]), space }, "with a terminal in a repo, that repo decides");
     } finally {

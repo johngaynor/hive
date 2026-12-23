@@ -7,8 +7,9 @@
 // row from there starts and ends. Its outline, along the edges of those pixels, is a
 // polygon that can be painted at any size and keeps the look of pixels.
 //
-// The scene stands still: every comb is risen, the working and stuck cells have their
-// bright middles, and the bubbles don't bob.
+// What moves is shapes of their own, placed anew each time: what blinks on a cell, the
+// hive's door, the bubbles and the bees. A cell that rises or sinks is another shape at
+// each height, in whole pixels. moving.js says where each is, and how high.
 
 /** The colours of a cell in each state: its top, the edge of that, and its walls. */
 const STATES = {
@@ -28,21 +29,26 @@ const BUBBLES = {
 };
 /** Where the places of a comb are, in the widths and rows of its cells, from back to front. The one in the middle is its core. */
 const AROUND = [[-0.5, -1], [0.5, -1], [-1, 0], [0, 0], [1, 0], [-0.5, 1], [0.5, 1]];
-const CORE = 3;
+export const CORE = 3;
 /** How far apart the cells of a comb and of the floor are, to the sides and from row to row. */
 const ACROSS = 22;
 const DOWN = 9.6;
-/** How high the core of a comb is, a cell with a card, and one with none. */
-const HIGH = { core: 21, card: 18, empty: 6 };
+/** A bee, a letter for each pixel, and the colour of each. It faces right. */
+const BEE = ["..ww...", ".www...", "ykyky..", "kykykyd", ".kyky.."];
+const BEE_COLORS = { w: "#f4efe2", y: "#ffb52e", k: "#1c1206", d: "#fff3d0" };
+/** How high the core of a comb is once it is up, a cell with a card, and one with none. */
+export const HIGH = { core: 21, card: 18, empty: 6 };
 /** How far over the top of its cell a bubble is. */
 const OVER = 5;
 /** The dark that the floor is on. */
 export const DARK = "#0f0e0d";
 
-/** The room that a cell, the hive and a bubble take round the point that they stand on or, for a bubble, point at. */
+/** The room that a cell, the hive and a bubble take round the point that they stand on or, for a bubble, point at. What blinks has it round the middle of its cell's top, and a bee, with the honey under it, round its own middle. */
 export const CELL_BOX = { left: -11, top: -28, width: 22, height: 35 };
 export const HIVE_BOX = { left: -60, top: -77, width: 108, height: 110 };
 export const BUBBLE_BOX = { left: -5, top: -11, width: 11, height: 11 };
+export const BLINK_BOX = { left: -5, top: -3, width: 10, height: 7 };
+export const BEE_BOX = { left: -3, top: -2, width: 7, height: 7 };
 
 /** `over`, of which `share` covers what is under it, on the colour `under`, as one colour. */
 function mix(under, over, share) {
@@ -116,15 +122,22 @@ function grooves(x, y, h, left, right) {
   return lines;
 }
 
-/** What is on the top of a cell in each state, but its edge and its colour. */
+/** What is on the top of a cell in each state that has something there, but its edge, its colour and what blinks. */
 const MARKS = {
-  work: (x, y) => [hex(x, y, 0.42, "#ffd166")],
-  ask: () => [],
-  stuck: (x, y) => [hex(x, y, 0.42, "#ff8a7a")],
   merge: (x, y) => [rect(x - 4, y - 2, 4, 1, "#ffffff")],
   nopr: (x, y) => [hex(x, y, 0.45, "#1d150c")],
-  empty: () => [],
 };
+
+/** What blinks on the top of a cell: the middle of a working one, that of a stuck one, bright or dim, and the light of a core, on or off. */
+const BLINKS = {
+  pulse: () => hex(0, 0.5, 0.42, "#ffd166"),
+  bright: () => hex(0, 0.5, 0.42, "#ff8a7a"),
+  dim: () => hex(0, 0.5, 0.42, "#96241f"),
+  on: () => rect(-5, 2.5, 2, 1, "#3ae02c"),
+  off: () => rect(-5, 2.5, 2, 1, "#1c5a18"),
+};
+/** What blinks, by its name, on a cell whose top has its middle on the pixel 0, 0. */
+export const blinkShapes = (name) => [BLINKS[name]()];
 
 /** Where the cell of the floor in the column `q` and the row `r` is in the picture of `layout`. */
 export function floorAt({ width, cy }, [q, r]) {
@@ -141,24 +154,27 @@ export function cellsOf(cells, x, y) {
   return AROUND.map(([across, down], i) => ({ kind: i === CORE ? "core" : cells[i] ?? "empty", x: x + across * ACROSS, y: Math.floor(y + down * DOWN) }));
 }
 
-/** Where the bubble over a cell with a card, which stands on `x` and `y`, points at. */
-export function bubbleAt(x, y) {
-  return [x, y - HIGH.card - OVER];
+/** Where the bubble over a cell that is `h` high, and stands on `x` and `y`, points at. */
+export function bubbleAt(x, y, h) {
+  return [x, y - h - OVER];
 }
 
-/** A cell of this kind, as cellsOf has it, which stands on the pixel 0, 0. It is in the middle of that pixel's row, where its corners are the sharpest. */
-export function cellShapes(kind) {
+/** A cell of this kind, as cellsOf has it, which is `h` high, in whole pixels, and stands on the pixel 0, 0. It is in the middle of that pixel's row, where its corners are the sharpest. */
+export function cellShapes(kind, h) {
   const y = 0.5;
-  if (kind === "core") {
-    const top = y - HIGH.core;
-    return [...walls(0, y, HIGH.core, "#5c5b60", "#3b3a3f"), hex(0, top, 1, "#b5b4b9"), hex(0, top, 0.8, "#828185"), hex(0, top, 0.3, "#66656a"), rect(-5, top + 2, 2, 1, "#3ae02c")];
-  }
-  const { top, edge, left, right } = STATES[kind];
-  const h = kind === "empty" ? HIGH.empty : HIGH.card;
+  const top = y - h;
+  if (kind === "core") return [...walls(0, y, h, "#5c5b60", "#3b3a3f"), hex(0, top, 1, "#b5b4b9"), hex(0, top, 0.8, "#828185"), hex(0, top, 0.3, "#66656a")];
+  const { top: color, edge, left, right } = STATES[kind];
   return [
     ...walls(0, y, h, left, right), ...grooves(0, y, h, left, right),
-    hex(0, y - h, 1, edge), hex(0, y - h, kind === "empty" ? 0.78 : 0.8, top), ...MARKS[kind](0, y - h),
+    hex(0, top, 1, edge), hex(0, top, kind === "empty" ? 0.78 : 0.8, color), ...(MARKS[kind]?.(0, top) ?? []),
   ];
+}
+
+/** A bee with its middle on 0, 0, which faces left with `flip`, and has a drop of honey under it with `honey`. */
+export function beeShapes(flip, honey) {
+  const pixels = BEE.flatMap((row, y) => [...row].flatMap((letter, i) => (letter === "." ? [] : [rect((flip ? 6 - i : i) - 3, y - 2, 1, 1, BEE_COLORS[letter])])));
+  return honey ? [...pixels, rect(-1, 3, 2, 2, "#ffd166")] : pixels;
 }
 
 /** Whether a cell in this state has a bubble. */
@@ -175,11 +191,17 @@ export function bubbleShapes(state) {
   ];
 }
 
-/** The hive, which stands on 0, 0. */
+/** How far each side of the hive goes across, and down. */
+const SIDE = { across: 42, down: 21 };
+/** A point on the left side of the hive, and one on its right, `u` along and `v` up. */
+const L = (u, v) => [-SIDE.across + SIDE.across * u, SIDE.down * u - v];
+const R = (u, v) => [SIDE.across * u, SIDE.down - SIDE.down * u - v];
+
+/** The hive's door, whose corner is `up` higher than usual. The hive stands on 0, 0. */
+export const doorShapes = (up) => [poly([L(0.38, 1), L(0.68, 1), L(0.68, 6 + up), L(0.38, 9)], "#7a4210")];
+
+/** The hive but for its door, which stands on 0, 0. */
 export function hiveShapes() {
-  const [a, b] = [42, 21];
-  const L = (u, v) => [-a + a * u, b * u - v]; // A point on its left side, `u` along and `v` up.
-  const R = (u, v) => [a * u, b - b * u - v];
   const on = (side, u0, u1, v0, v1, color) => poly([side(u0, v0), side(u1, v0), side(u1, v1), side(u0, v1)], color);
   const dot = ([x, y], up, color) => rect(x, y - up, 2, 4, color);
   const line = ([u0, u1, v, left, right]) => [on(L, u0, u1, v, v + 1, mix(left, "#5a3208", 0.35)), on(R, u0, u1, v, v + 1, mix(right, "#321c04", 0.4))];
@@ -193,7 +215,6 @@ export function hiveShapes() {
     on(L, 0, 1, 26, 27, "#8a5312"), on(R, 0, 1, 26, 27, "#6b410e"),
     ...[[0.45, 0.95, 20, "#cd801d", "#955c15"], [0.05, 0.3, 14, "#cd801d", "#955c15"], [0.7, 0.95, 9, "#cd801d", "#955c15"], [0.4, 0.9, 32, "#fbab26", "#c07d1d"]].flatMap(line),
     on(L, 0.32, 0.68, 1, 20, "#1c1206"),
-    poly([L(0.38, 1), L(0.68, 1), L(0.68, 6), L(0.38, 9)], "#7a4210"),
     on(R, 0.35, 0.7, 15, 17, "#2b1907"),
     dot(L(0.12, 38), 1, "#1c1206"), dot(L(0.24, 38), 1, "#1c1206"),
     on(L, 0.36, 0.56, 34, 36, "#1c1206"),
@@ -207,7 +228,7 @@ export function hiveShapes() {
 }
 
 /** A number from 0 to 1 that is always the same for `a` and `b`. */
-function hash(a, b) {
+export function hash(a, b) {
   const n = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
   return n - Math.floor(n);
 }

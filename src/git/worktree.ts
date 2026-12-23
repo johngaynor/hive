@@ -193,12 +193,14 @@ function heldBy(folder: string): string | null {
   return existsSync(fileOf(folder, "locked")) ? "it is locked, as by git worktree lock" : submoduleIn(folder);
 }
 
-/** The main folder of the repo that `checkout` is of, and each worktree made from it that is still there. One that can't be opened, so that it can't be told, is left out, and `closed` is told of it and why. */
-export function worktreesOf(checkout: string, closed: (worktree: Worktree | OffBranch, error: unknown) => void = () => {}): { repo: string; worktrees: (Worktree | OffBranch)[] } {
+/** The main folder of the repo that `checkout` is of, and each worktree made from it that is still there. One that can't be opened, so that it can't be told, is left out, and `closed` is told of it and why. `gone` is told the folder of each that git still lists and that has no .git any more. */
+export function worktreesOf(checkout: string, closed: (worktree: Worktree | OffBranch, error: unknown) => void = () => {}, gone: (folder: string) => void = () => {}): { repo: string; worktrees: (Worktree | OffBranch)[] } {
   const { repo, all } = listed(checkout);
   const worktrees = all.flatMap(({ folder, branch }) => {
     try {
-      return isThere(folder) ? [{ folder, branch }] : [];
+      if (isThere(folder)) return [{ folder, branch }];
+      gone(folder);
+      return [];
     } catch (error) {
       closed({ folder, branch }, error);
       return [];

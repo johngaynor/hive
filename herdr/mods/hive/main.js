@@ -39,8 +39,8 @@
 // settings, the bar and the head row's counts, which views.js draws, and every 15
 // seconds what is rented, for two of those counts, as head-rented.js says. As it starts, it
 // clears the cards, the limits and what was rented that Herdr kept from its last run. The part `needs` is the tile
-// Needs you there, which needs.js draws, and `ask` and `stands` are the dialogs that a click on one of its rows
-// opens, which ask-dialog.js and stands-dialog.js draw and Herdr shows as this mod once more. The part `test-runs` is the
+// Needs you there, which needs.js draws, and `ask`, `stuck` and `stands` are the dialogs that a click on one of its
+// rows opens, which ask-dialog.js, stuck-dialog.js and stands-dialog.js draw and Herdr shows as this mod once more. The part `test-runs` is the
 // tile Test runs, which runs-tile.js draws, `balance` is the tile Test balance, which
 // balance.js draws and reads for, `mac` is the tile This Mac, which mac-tile.js
 // draws and reads for, and `services-tile` is the tile Services, which
@@ -86,6 +86,7 @@ import { SettingsSpaceTile } from "./settings-space-tile.js";
 import { SpaceView } from "./space.js";
 import { SpaceMenu } from "./space-menu.js";
 import { StandsDialog } from "./stands-dialog.js";
+import { StuckDialog } from "./stuck-dialog.js";
 import { closeIdle } from "./tabs.js";
 import { TestsSection, machines, waiting } from "./tests.js";
 import { LIMITS_MS, UsageReads, tellUsage } from "./usage.js";
@@ -120,6 +121,7 @@ const SECTIONS = {
   bar: (cx) => new BarSection(cx),
   needs: (cx) => new NeedsSection(cx),
   ask: (cx) => new AskDialog(cx),
+  stuck: (cx) => new StuckDialog(cx),
   stands: (cx) => new StandsDialog(cx),
   "test-runs": (cx) => new RunsTile(cx),
   balance: (cx) => new BalanceTile(cx),
@@ -210,7 +212,7 @@ export default class Hive extends View {
     if (this.busy || hidden) return;
     this.busy = true;
     const space = activeSpace();
-    const { repo = null, label = null, across = null, cards = [], routines } = space?.id === this.space?.id ? this.read : {};
+    const { repo = null, label = null, labels = [], allLabels = false, namesIn = {}, across = null, cards = [], routines, hiveSpace = null } = space?.id === this.space?.id ? this.read : {};
     this.space = space;
     cx.spawn(async (cx) => {
       let read;
@@ -218,11 +220,11 @@ export default class Hive extends View {
         read = await readCards(space);
       } catch (error) {
         // What the last look at this space found still shows.
-        read = { repo, label, across, cards, routines, watch: null, problem: error.message, away: Boolean(space?.machine), ...(await readRest()) };
+        read = { repo, label, labels, allLabels, namesIn, across, cards, routines, space: hiveSpace, watch: null, problem: error.message, away: Boolean(space?.machine), ...(await readRest()) };
       }
       this.busy = false;
       if (activeSpace()?.id !== space?.id) return this.look(cx); // You have gone to another space meanwhile.
-      this.read = { ...read, space: space?.id };
+      this.read = { ...read, hiveSpace: read.spaceUnsure ? null : (read.space ?? null), space: space?.id };
       this.version = read.version ?? this.version;
       // Only for cards that were read, since a failed read says nothing of what has ended.
       if (!read.problem && space && !space.machine) closeIdle(space.id, read.cards).catch(() => {});
