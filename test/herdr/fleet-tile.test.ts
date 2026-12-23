@@ -688,6 +688,10 @@ for (const [state, label] of Object.entries(OFFERS)) {
     await it.readAgain(it.saying(state));
     it.press("name");
     assert.deepEqual(it.buttons(), [state === "idle" ? IDLE_BUTTON : null, [`${label}:foreground`, true, true]]);
+    const { ids } = it.draw();
+    const [list, foot] = ids.get("fleet-picked").kids.slice(-2);
+    assert.deepEqual([list.elementId, list.scrollsY, list.grows], ["fleet-picked-runs", true, true]);
+    assert.deepEqual([drawn(foot).ids.has("fleet-picked-back"), foot.fixed], [true, true], "the button stays in place under its runs");
     const before = it.paneBack();
     assert.equal(before.tip, state === "busy" ? "Give it back to AWS once its run has ended. Herdr has to stay open until then" : "Give it back to AWS, as hive rent down does");
     const click = it.run(before);
@@ -826,6 +830,8 @@ for (const [what, ended, why] of FAILED) {
   test(`when give-back.ts ${what}, the Fleet tile says why in red under the machine's row and in the pane, and the machine can be given back again`, async (t) => {
     const it = await giving(t);
     it.press("name");
+    world.reads.at(-1)(ends({ runs: RUNS.map(([run]) => run) }));
+    await new Promise(setImmediate);
     const click = it.click();
     assert.deepEqual([it.failure(), it.paneFailure()], [null, null]);
     await it.end(ended());
@@ -843,7 +849,11 @@ for (const [what, ended, why] of FAILED) {
     const parts = ids.get("fleet-picked").kids;
     const body = ids.get("fleet-picked-body");
     assert.deepEqual([body.scrollsY, body.grows, body.leastHigh], [true, true, 0], "the body takes the room that is left, and scrolls");
-    assert.ok(drawn(body).ids.has("fleet-picked-failed"));
+    const list = ids.get("fleet-picked-runs");
+    const [lines, failed, heading, last, ...more] = body.kids;
+    assert.ok(drawn(lines).ids.has("fleet-picked-line-0"));
+    assert.deepEqual([failed.elementId, words(heading), last === list, more.length], ["fleet-picked-failed", ["Its runs:dim"], true, 0], "the reason is under the lines and over its runs");
+    assert.deepEqual([list.kids.length, list.scrollsY === true, list.fixed], [RUNS.length, false, true], "its runs scroll with the body, not by themselves");
     const foot = parts.at(-1);
     assert.deepEqual([parts.indexOf(body), drawn(foot).ids.has("fleet-picked-back"), foot.fixed], [parts.length - 2, true, true], "the button is under the body, not in it");
     it.run(it.paneBack());
