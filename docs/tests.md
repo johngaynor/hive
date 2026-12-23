@@ -242,12 +242,13 @@ When nobody is signed in on the Mac's screen, as when you install it over SSH, i
 
 The dispatcher starts itself again when the checkout of hive that it runs from comes to a commit with other code, whoever pulled it, such as [a watch on hive's own repo](watching-the-cards.md#watching-the-cards). It sees that within a few seconds, says so, stops its tests and goes on in the same terminal with the new code. A commit that changes only other files, such as this README, or an edit that you haven't committed, doesn't do that. When the new code can't start, such as when it needs a package that isn't installed, the dispatcher ends with the reason, and is yours to start again. Ctrl-C ends it as ever, also while it starts again.
 
-You can also stop it whenever you like, and start it again. No run is lost in either case, also when it was killed. Each `hive test` that had handed in its run says that it waits for the dispatcher, and goes on by itself once one runs again:
+You can also stop it whenever you like, and start it again. No run is lost in either case, also when it was killed, unless what is kept of it on disk was damaged. Each `hive test` that had handed in its run says that it waits for the dispatcher, and goes on by itself once one runs again:
 
 - **A run that waited** is still in its queue, with the same turn.
 - **A run on [another machine](#running-the-tests-on-other-machines)** goes on there meanwhile. `hive test` then prints what it missed, with nothing lost or twice, and ends as the tests did. When that machine doesn't come back within 30 seconds of the start, the run goes back in its queue. It also does when the new dispatcher's hive doesn't match the machine's any more.
 - **A run on the dispatcher's own computer** stops with the dispatcher, and starts from the beginning. `hive test` says so.
 - **A run whose `hive test` is gone** is cancelled about 30 seconds after the start, and never begins if it hadn't. So a restart of the computer, which ends each `hive test`, leaves no runs.
+- **A run whose log has a damaged line** is dropped, and all others go on. The dispatcher says which run it dropped, and which line of the log couldn't be read, as in `a-card: run 2 was dropped, since line 4 of its log can't be read: it isn't JSON.` The run's `hive test` fails, and says to run the tests again. A last line that was cut off when the dispatcher was killed doesn't count as damaged: only that line goes, and the run goes on.
 
 The wait for the dispatcher has no limit. Ctrl-C in `hive test` ends it, and cancels the run.
 
@@ -386,7 +387,7 @@ echo 100.101.102.103 > ~/.hive/address
 Until you do, it listens on `127.0.0.1` alone, so no other machine can reach it, and it says so at its start, with how to name an address. Other machines then reach it only by that address, and it refuses a connection to any other one of the computer. It says at its start which address that is. Name an address of a network that encrypts what crosses it, as Tailscale does. An address on a network that you don't trust doesn't help, since the token and your code would still cross that as plain HTTP.
 
 - **Start each worker with that address,** as in `hive worker 100.101.102.103`. A name such as `mac.local` may lead to another address of the computer, which refuses it.
-- **Nothing changes on the computer itself.** The dispatcher also listens on `127.0.0.1`, which no other machine can reach, for `hive test`, its own worker, the watch and the Herdr panel there.
+- **Nothing changes on the computer itself.** The dispatcher also listens on `127.0.0.1`, which no other machine can reach, for `hive test`, its own worker, the watch and the Herdr panel there. It takes the name of its own worker, `this Mac`, from this computer alone, also when another one has the right token.
 - **The dispatcher doesn't start without the address.** When the computer doesn't have it just then, such as while Tailscale is off, or when the file has something that isn't an IP address, such as a name, it says so and ends. It never listens on every network instead.
 
 Remove the file, or empty it, and start the dispatcher again, to have it listen on `127.0.0.1` alone, where no other machine reaches it.
