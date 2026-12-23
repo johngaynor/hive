@@ -7,6 +7,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { HiveError, saidBy } from "../error.ts";
 import { read } from "../files.ts";
+import { asArgument } from "./off.ts";
 import { dispatcherFile } from "./reach.ts";
 
 /** How long aws has to answer when no other limit is given, in milliseconds. */
@@ -26,7 +27,7 @@ export class AwsError extends HiveError {
     super(
       profile === null
         ? `hive can't reach AWS with this computer's sign-in: ${said}. Sign in, such as with aws sso login or aws configure, and run this again.`
-        : `hive can't reach AWS with the profile ${profile}: ${said}. Check it with aws configure list --profile ${profile}, and run this again.`,
+        : `hive can't reach AWS with the profile ${profile}: ${said}. Check it with aws configure list --profile ${asArgument(profile)}, and run this again.`,
     );
     this.said = said;
     this.code = /An error occurred \(([^\s)]+)\)/.exec(said)?.[1] ?? null;
@@ -41,26 +42,33 @@ export class NoAws extends HiveError {
   }
 }
 
+/** That the file with the profile that the user set can't be read, so that aws wasn't run. */
+export class UnreadableProfile extends HiveError {
+  constructor(file: string, why: string) {
+    super(`The AWS profile that hive rents with can't be read from ${file}: ${why}.`);
+  }
+}
+
 /** That aws did what it was asked, but its answer isn't JSON. */
 export class UnreadableAnswer extends HiveError {}
 
 /** Whether an AWS profile can have that name, as hive takes one: it isn't empty, and has no space and no control character. */
 export const isProfileName = (name: string) => /^[^\s\p{Cc}]+$/u.test(name);
 
-/** The profile that the user set, as the file has it now, or null when there is no file or what it has can't be the name of one. It throws a HiveError when the file can't be read, since the other sign-in isn't the one that the user chose. */
+/** The profile that the user set, as the file has it now, or null when there is no file or what it has can't be the name of one. It throws an UnreadableProfile when the file can't be read, since the other sign-in isn't the one that the user chose. */
 function profileSet(): string | null {
   const file = dispatcherFile("aws-profile");
   let text: string | null;
   try {
     text = read(file);
   } catch (error) {
-    throw new HiveError(`The AWS profile that hive rents with can't be read from ${file}: ${(error as Error).message}`);
+    throw new UnreadableProfile(file, (error as Error).message);
   }
   const name = text?.replace(/\n$/, "") ?? "";
   return isProfileName(name) ? name : null;
 }
 
-/** Runs aws with these arguments and that `profile`, which is the one that the user set unless another is given, without blocking this process, and gives back the JSON that it answers with. It throws a NoAws when there is no aws, an AwsError when aws fails, gives no answer within `limit` or is ended by `stop`, an UnreadableAnswer when its answer isn't JSON, and a HiveError when the profile that was set can't be read. */
+/** Runs aws with these arguments and that `profile`, which is the one that the user set unless another is given, without blocking this process, and gives back the JSON that it answers with. It throws a NoAws when there is no aws, an AwsError when aws fails, gives no answer within `limit` or is ended by `stop`, an UnreadableAnswer when its answer isn't JSON, and an UnreadableProfile when the profile that was set can't be read. */
 export async function aws(args: string[], limit = LIMIT, stop?: AbortSignal, profile = profileSet()): Promise<unknown> {
   let said: string;
   try {

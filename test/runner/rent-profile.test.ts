@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { USAGE } from "../../src/cli/usage.ts";
+import { AwsError, aws } from "../../src/runner/aws.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
 import { CLI, LIMIT, ownHome, test } from "../dispatching.ts";
 import { fakeAws, launchingAws } from "../fake-aws.ts";
@@ -59,41 +60,64 @@ for (const before of [null, "older\n"]) {
   });
 }
 
-/** Each row is what aws answers, or null when there is none, and what the command says. */
-const FAILURES: [what: string, answer: AwsAnswer | null, stderr: string][] = [
+/** Each row is what aws answers, or null when there is none, what the command says, and the name that it is given when that isn't hive-rent. */
+const FAILURES: [what: string, answer: AwsAnswer | null, stderr: string, name?: string][] = [
   ["aws fails", { says: "\nThe config profile (hive-rent)\n  could not be found.\n" }, cantReach("hive-rent", "The config profile (hive-rent) could not be found")],
+  ["aws fails with a name that a shell would split", { says: "No such profile" }, "hive can't reach AWS with the profile r&d: No such profile. Check it with aws configure list --profile 'r&d', and run this again.\n", "r&d"],
   ["there is no aws", null, "hive rents machines with the aws command, and there is none here. Install the AWS CLI and sign in.\n"],
   ["aws answers with something else than JSON", { prints: "Hello" }, "hive can't read what aws answered, since it isn't JSON.\n"],
 ];
 
-for (const [what, answer, stderr] of FAILURES) {
+for (const [what, answer, stderr, name = "hive-rent"] of FAILURES) {
   for (const before of [null, "older\n"]) {
     test(`when ${what}, hive rent profile says so with exit 1, and ${before === null ? "saves no name" : "the one from before stays"}`, async (t) => {
       begin(t, before);
       if (answer === null) setEnv(t, "PATH", commands(t, {}));
       else fakeAws(t, answer);
-      assert.deepEqual(await rent("profile", "hive-rent"), { status: 1, stdout: "", stderr });
+      assert.deepEqual(await rent("profile", name), { status: 1, stdout: "", stderr });
       assert.equal(saved(), before);
     });
   }
 }
 
-/** Each row is a command that needs the file, and how what it says starts. */
-const UNUSABLE: [args: string[], says: string][] = [
-  [["profile", "hive-rent"], "The AWS profile can't be saved to"],
-  [[], "The AWS profile that hive rents with can't be read from"],
+/** Each row is how aws ends with no answer, how long it has and what stops it, and what it then says. */
+const UNANSWERED: [what: string, limit: number, stop: AbortSignal | undefined, said: string][] = [
+  ["reaches its limit", 500, undefined, "aws gave no answer in 0.5 seconds"],
+  ["is stopped", LIMIT, AbortSignal.abort(), "aws was stopped before it answered"],
 ];
 
-for (const [args, says] of UNUSABLE) {
-  test(`with a folder in place of the file, ${["hive rent", ...args].join(" ")} names it and says why, with exit 1`, async (t) => {
+for (const [what, limit, stop, said] of UNANSWERED) {
+  test(`an aws with the profile that is set names it when it ${what}`, async (t) => {
+    begin(t, "hive-rent\n");
+    fakeAws(t, "never");
+    await assert.rejects(aws(["ec2", "describe-instances"], limit, stop), (error) => {
+      assert.ok(error instanceof AwsError);
+      assert.equal(`${error.message}\n`, cantReach("hive-rent", said));
+      return true;
+    });
+  });
+}
+
+const UNREAD = "The AWS profile that hive rents with can't be read from ~/.hive/dispatcher/aws-profile: EISDIR: illegal operation on a directory, read.\n";
+
+/** Each row is a command that needs the file, its exit code, what it says of the file, with ~ for the test's home folder, and the profile of each aws that it runs. */
+const UNUSABLE: [args: string[], status: number, says: string, profiles: string[]][] = [
+  [["profile", "hive-rent"], 1, "The AWS profile can't be saved to ~/.hive/dispatcher/aws-profile: EISDIR", ["hive-rent"]],
+  [[], 1, UNREAD, []],
+  [["level"], 0, `How many machines are rented can't be told.\n${UNREAD}`, []],
+];
+
+for (const [args, status, says, profiles] of UNUSABLE) {
+  test(`with a folder in place of the file, ${["hive rent", ...args].join(" ")} names it and says why, with exit ${status}`, async (t) => {
     begin(t, null);
-    const file = dispatcherFile("aws-profile");
-    mkdirSync(file, { recursive: true });
+    mkdirSync(dispatcherFile("aws-profile"), { recursive: true });
+    writeFileSync(dispatcherFile("rent-level"), "low\n"); // At off, hive rent level may ask AWS nothing.
     const calls = fakeAws(t, ONE);
-    const { status, stdout, stderr } = await rent(...args);
-    assert.deepEqual([status, stdout], [1, ""]);
-    assert.ok(stderr.startsWith(`${says} ${file}: EISDIR`), stderr);
-    assert.deepEqual(calls().map(({ profile }) => profile), args.length === 0 ? [] : ["hive-rent"], "it never asks with the other sign-in");
+    const ended = await rent(...args);
+    const [stdout, stderr] = [ended.stdout, ended.stderr].map((text) => text.replaceAll(process.env.HOME!, "~")) as [string, string];
+    assert.deepEqual([ended.status, status === 0 ? stderr : stdout], [status, ""]);
+    assert.ok((status === 0 ? stdout : stderr).includes(says), stdout + stderr);
+    assert.deepEqual(calls().map(({ profile }) => profile), profiles, "it never asks with the other sign-in");
   });
 }
 
@@ -121,19 +145,19 @@ const listing = (t: TestContext) => {
   return () => calls().map(({ profile }) => profile);
 };
 
-/** Each row is a command, the aws that it needs, and how often it calls that. */
-const COMMANDS: [args: string[], aws: (t: TestContext) => () => string[], calls: number][] = [
-  [[], listing, 1],
+/** Each row is a command, the aws that it needs, how often it calls that, and the text of the file when that isn't the one that hive writes. */
+const COMMANDS: [args: string[], awsOf: (t: TestContext) => () => string[], calls: number, text?: string][] = [
+  [[], listing, 1, "hive-rent"], // With no line break, as a file that someone wrote by hand may have it.
   [["up"], (t) => launchingAws(t, {}).profiles, 3], // It lists the machines before the launch and after it.
   [["down", "rent-1"], listing, 2],
   [["level"], listing, 1],
 ];
 
-for (const [args, aws, calls] of COMMANDS) {
-  test(`${["hive rent", ...args].join(" ")} gives each aws the profile that is set, in place of the environment's`, async (t) => {
-    begin(t, "hive-rent\n");
+for (const [args, awsOf, calls, text = "hive-rent\n"] of COMMANDS) {
+  test(`${["hive rent", ...args].join(" ")} gives each aws the profile that is set, in place of the environment's, when the file has ${JSON.stringify(text)}`, async (t) => {
+    begin(t, text);
     writeFileSync(dispatcherFile("rent-level"), "low\n"); // At off, hive rent level may ask AWS nothing.
-    const profiles = aws(t);
+    const profiles = awsOf(t);
     const { status, stderr } = await rent(...args);
     assert.deepEqual([status, stderr], [0, ""]);
     assert.deepEqual(profiles(), Array.from({ length: calls }, () => "hive-rent"));
