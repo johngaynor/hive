@@ -1,4 +1,4 @@
-// Prints how busy this Mac is, as JSON, for the panel to draw: its processors
+// Reads how busy this Mac is, for reading.ts and machine.ts: its processors
 // over the last second, and its memory as Activity Monitor counts it.
 
 import { execFile } from "node:child_process";
@@ -16,35 +16,19 @@ export interface Ticks {
 }
 
 /** The share of the processors in use, in percent. */
-export interface Cpu {
+interface Cpu {
   user: number;
   sys: number;
 }
 
 /** In bytes, but for the pressure. */
-export interface Memory {
+interface Memory {
   total: number;
   used: number;
   pressure: "normal" | "warning" | "critical";
-  swap: number;
-  /** What every process called claude holds: hive's agents, and any session of your own. */
-  claude: number;
 }
 
 const PRESSURE: Record<string, Memory["pressure"]> = { 1: "normal", 2: "warning", 4: "critical" };
-
-// A process's footprint is what Activity Monitor's Memory column shows. Only
-// the kernel's proc_info call (336) gives it at once for all of them: top takes
-// half a second of processor time. It fills in 96 bytes, with it at the 72nd.
-const FOOTPRINTS = String.raw`
-  my $sum = 0;
-  for (qx{/bin/ps -axco pid=,comm=}) {
-    next unless /^\s*(\d+) claude$/;
-    my $usage = "\0" x 96;
-    $sum += unpack("Q", substr($usage, 72, 8)) if syscall(336, 9, $1 + 0, 0, 0, $usage, 0) == 0;
-  }
-  print $sum;
-`;
 
 function ticks(): Ticks {
   const sum: Ticks = { user: 0, sys: 0, idle: 0 };
@@ -75,36 +59,23 @@ export function usedOf(vmStat: string): number {
   return page * (pages("Anonymous pages") - pages("Pages purgeable") + pages("Pages wired down") + pages("Pages occupied by compressor"));
 }
 
-/** Reads what vm_stat and `sysctl kern.memorystatus_vm_pressure_level vm.swapusage` print. */
-export function memoryOf(total: number, vmStat: string, sysctl: string, claude: string): Memory {
+/** Reads what vm_stat and `sysctl kern.memorystatus_vm_pressure_level` print. */
+export function memoryOf(total: number, vmStat: string, sysctl: string): Memory {
   const used = usedOf(vmStat);
   const level = found(sysctl, /pressure_level: ([124])$/m, "its memory pressure");
-  return {
-    total,
-    used,
-    pressure: PRESSURE[level]!,
-    swap: 1024 ** 2 * Number(found(sysctl, /used = ([\d.]+)M/, "how much swap is in use")),
-    claude: Number(claude),
-  };
+  return { total, used, pressure: PRESSURE[level]! };
 }
 
 export async function memory(): Promise<Memory> {
-  const [vmStat, sysctl, claude] = await Promise.all([
+  const [vmStat, sysctl] = await Promise.all([
     run("/usr/bin/vm_stat"),
-    run("/usr/sbin/sysctl", ["kern.memorystatus_vm_pressure_level", "vm.swapusage"]),
-    run("/usr/bin/perl", ["-e", FOOTPRINTS]),
+    run("/usr/sbin/sysctl", ["kern.memorystatus_vm_pressure_level"]),
   ]);
-  return memoryOf(totalmem(), vmStat.stdout, sysctl.stdout, claude.stdout);
+  return memoryOf(totalmem(), vmStat.stdout, sysctl.stdout);
 }
 
 export async function cpu(): Promise<Cpu> {
   const before = ticks();
   await sleep(1000);
   return cpuBetween(before, ticks());
-}
-
-if (import.meta.main) {
-  // One after the other, so that the CPU's second has none of what reading the memory takes.
-  const read = await memory();
-  console.log(JSON.stringify({ memory: read, cpu: await cpu() }));
 }

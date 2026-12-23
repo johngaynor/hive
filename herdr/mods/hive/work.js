@@ -261,5 +261,5 @@ function block(t, narrow, cell, width, wifi, speed) {
       .child(div().text_color(ink(t, cell.cpuLevel)).child(cell.cpu)));
   }
   const side = cellSide(width);
-  return box.px(SIDE).py(PAD).child(h_flex().flex_none().gap(GAP).child(square(t, cell, 0, side)).child(wifiCell(t, wifi, side, speed)));
+  return box.px(SIDE).py(PAD).child(h_flex().flex_none().gap(GAP).child(square(t, cell, side)).child(wifiCell(t, wifi, side, speed)));
 }
