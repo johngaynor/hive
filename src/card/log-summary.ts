@@ -173,7 +173,7 @@ function flaky(entries: Entry[]): Entry[] {
 }
 
 /** A flaky run: a passed line, and the failed lines of the runs before it that it makes flaky, as flaky finds them. */
-export interface FlakyPair {
+interface FlakyPair {
   passed: Entry;
   failed: Entry[];
 }

@@ -6,7 +6,7 @@
 // its prompt, as idle.ts says. What can't be told counts as running, and stays.
 
 /** The tabs that hive's panel opens start with this, so that nothing else that goes by the names of tabs takes one for its own. */
-export const PREFIX = "hive: ";
+const PREFIX = "hive: ";
 /** How long an answer's tab has to show up in Herdr, before it is given up. */
 const SHOWS_MS = 60_000;
 
@@ -54,7 +54,7 @@ function inOtherRepo(folder, { name, folder: own }) {
 }
 
 /** Whether nothing runs in the tab: it has a pane, and each pane's foreground process is an idle shell. */
-export function isIdle({ pids }, idle) {
+function isIdle({ pids }, idle) {
   return pids.length > 0 && pids.every((pid) => pid !== null && idle.has(pid));
 }
 

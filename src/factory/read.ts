@@ -5,7 +5,7 @@ import { existsSync, lstatSync,readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
 /** What reading a file gave: its bytes, why it can't be read, or null when there is no such file. */
-export type Read = Buffer | { why: string } | null;
+type Read = Buffer | { why: string } | null;
 
 /** Reads a file as readFile does, for a caller that also needs to know what was read. */
 export type Reader = (file: string) => Read;
