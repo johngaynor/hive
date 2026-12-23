@@ -13,7 +13,7 @@
 
 import { LEVELS, NEVER_SET, levelAt, readLevels } from "./level.ts";
 import type { Level } from "./level.ts";
-import { StillKept, SwitchedOn, forgetGone, giveBack, keptByName, mayBeRented, mayBeRenting, mayHaveRented, rentUpTo, rentedInstances, rentedNamesOf, workerOn } from "./instances.ts";
+import { StillKept, SwitchedOn, forgetGone, giveBack, keptByName, keptFor, mayBeRented, mayBeRenting, mayHaveRented, rentUpTo, rentedInstances, rentedNamesOf, workerOn } from "./instances.ts";
 import type { Instance } from "./instances.ts";
 import { bare } from "./reach.ts";
 import type { RentingState } from "./reach.ts";
@@ -207,8 +207,8 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
   const leaving = new Map<string, Promise<void>>();
   /** What hive keeps for each name with neither a machine nor a worker by it, as keptByName has it, and since when it has been so at each look. */
   const missing = new Map<string, { kept: string; since: number }>();
-  /** The names of machines that have gone for which taking away what hive keeps failed, so that it is tried again without waiting for CONNECTS. */
-  const stuck = new Set<string>();
+  /** The names of machines that have gone for which taking away what hive keeps failed, so that it is tried again without waiting for CONNECTS, each with what was kept for it right after that, as keptFor has it. */
+  const stuck = new Map<string, string>();
   /** What failed last, by what was tried, with when it may be tried again. */
   const failed = new Map<string, { why: string; until: number }>();
   /** The names whose machine couldn't be launched, or for which that can't be told, or whose machine is no longer there, while the level holds its machines, with when each may be rented again. `refused` is null for one that is no longer there. Otherwise it has why the machine couldn't be launched, or why that can't be told, and the same as `reason` without what differs from one launch to the next, such as the name. */
@@ -283,16 +283,17 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
   const forgetMissing = (instances: Instance[], { workers }: Facts, dropped: string[], wasRenting: boolean) => {
     const now = Date.now();
     const isThere = (name: string) => instances.some((one) => one.name === name) || workers.some((one) => isOf(one.name, name)) || launched.has(name) || leaving.has(name);
+    noteChanged(); // It may have changed while AWS answered.
     const keptNow = keptByName();
     for (const name of [...missing.keys()]) if (!keptNow.has(name) || isThere(name)) missing.delete(name);
     for (const [name, kept] of keptNow) if (!isThere(name) && missing.get(name)?.kept !== kept) missing.set(name, { kept, since: now });
-    for (const name of [...stuck]) if (isThere(name)) isDone(name);
+    for (const name of [...stuck.keys()]) if (isThere(name)) isDone(name);
     const old = [...missing].filter(([name, { since }]) => now - Math.max(since, began, seen.get(bare(name)) ?? 0) >= CONNECTS).map(([name]) => name);
-    const due = [...new Set([...stuck, ...dropped.filter((name) => !isThere(name)), ...old])].filter((name) => !isPaused(`forget ${name}`)); // The first two count also when the file that has the name can't be read.
+    const due = [...new Set([...stuck.keys(), ...dropped.filter((name) => !isThere(name)), ...old])].filter((name) => !isPaused(`forget ${name}`)); // The first two count also when the file that has the name can't be read.
     if (due.length === 0 || wasRenting) return;
     const onDone = (name: string, error: unknown) => {
       if (error === null) return isDone(name);
-      stuck.add(name);
+      isStuck(name);
       fails(`forget ${name}`, error);
     };
     try {
@@ -301,10 +302,20 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       for (const name of due) onDone(name, error);
     }
   };
-  /** Notes that nothing is to be taken away for the name any more. */
+  /** Notes that what is kept for the name now couldn't be taken away. */
+  const isStuck = (name: string) => void stuck.set(name, keptFor(name));
+  /** Notes that nothing is to be tried again for the name any more. */
   const isDone = (name: string) => {
     stuck.delete(name);
     failed.delete(`forget ${name}`);
+  };
+  /** Ends that a name is stuck, so that one of the form that rented machines have waits for CONNECTS anew and any other keeps what it has, once something else is kept for it, or nothing, since what is set for it from then on is for a machine that is still to be launched. That a file with its name can be read again counts too, since whether its line is an old one can't be told. It is looked at each second, also while AWS can't be reached, so that the same price that is taken away and set again is seen to be a new one. */
+  const noteChanged = () => {
+    for (const [name, kept] of [...stuck]) {
+      if (keptFor(name) === kept) continue;
+      isDone(name);
+      missing.delete(name);
+    }
   };
 
   const startGivingBack = (name: string, isSilent: boolean) => {
@@ -320,7 +331,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
         if (error instanceof SwitchedOn) says(error.message); // The next look goes by how the machine stands then.
         else {
           if (error instanceof StillKept) {
-            stuck.add(name);
+            isStuck(name);
             failed.set(`forget ${name}`, { why: error.why, until: Date.now() + AGAIN }); // It is said with the rest of the error.
           }
           fails(what, error);
@@ -345,7 +356,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       failed.delete("rent");
       [rented, isListed] = [[], true];
       missing.clear(); // Or a price that is set later would go by when the last machine of its name went.
-      for (const name of [...stuck]) isDone(name);
+      for (const name of [...stuck.keys()]) isDone(name);
       return;
     }
     if (isPaused("list")) return;
@@ -410,6 +421,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       if (now === null) return;
       noteSeen(now);
       noteAwaited(now);
+      noteChanged();
       if (isInUse(now, known(now))) used = Date.now();
       if (looking !== null || Date.now() - last < EVERY) return;
       last = Date.now();

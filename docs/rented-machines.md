@@ -383,7 +383,7 @@ What the machine cost stays in [the file of what they cost](tests.md#the-file-of
 - **The last two go only by names that are `rent-` and a number from 1.** For a machine with any other name, all of it stays until you take it away, unless `hive rent down` or the dispatcher gives it back.
 - **They take nothing away while another hive rents machines,** since that one may be renting under the same name. A later look does.
 - **They need an answer from AWS.** While the dispatcher can't reach it, everything stays. At `off` with no price left it isn't asked, so a tier or a mark that you set yourself for such a name stays until it is asked again.
-- **When one of the files can't be read or saved,** the dispatcher says why once, and tries again every 5 minutes while it asks AWS. When `hive rent down` can't, it says why too, and the dispatcher takes away what is left by the last two rules. The price goes last, so `hive machine price` lists the machine until then.
+- **When one of the files can't be read or saved,** the dispatcher says why once, and tries again every 5 minutes while it asks AWS. Once something else is kept for the name than when it failed, such as a new price, or a file that has the name can be read again, the 10 minutes count anew instead, and for a machine with any other name, it stays. When `hive rent down` can't, it says why too, and the dispatcher takes away what is left by the last two rules. The price goes last, so `hive machine price` lists the machine until then.
 
 ## See how much of their time had a run
 

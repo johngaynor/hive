@@ -207,6 +207,38 @@ function keepFor(name: string): void {
 /** Which of those files have a line for the worker of that name. */
 const keptFor = (name: string, files = FILES) => files.filter((file) => existsSync(dispatcherFile(file)) && readFileSync(dispatcherFile(file), "utf8").split("\n").some((line) => line.split(" ").at(-1) === name));
 
+/** What the dispatcher says when it can't read the file as it takes away what is kept for rent-1. */
+const CANT_READ = { held: "Whether rent-1 is held can't be told", prices: "The prices of the rented machines can't be read" };
+
+/** Has the machine called `name`, which has a price, go in that way while the file is a folder, so that what is kept for its name can't be taken away, and waits until the dispatcher has said so. */
+async function cantForget({ cloud, here, look, works }: Scene, how: "the dispatcher gave back" | "is listed no more" | "went 10 minutes ago", file: keyof typeof CANT_READ, name = "rent-1"): Promise<void> {
+  const breaks = () => {
+    rmSync(dispatcherFile(file), { force: true });
+    mkdirSync(dispatcherFile(file));
+  };
+  writeFileSync(dispatcherFile("prices"), `6 ubuntu@${name}\n`);
+  if (how === "went 10 minutes ago") {
+    breaks();
+    await look();
+    await look(10 * MINUTE);
+  } else {
+    cloud.add(name);
+    const machine = await works(`ubuntu@${name}`);
+    if (how === "is listed no more") {
+      breaks();
+      cloud.takesBack(name);
+      await machine.vanish();
+      await look();
+    } else {
+      assert.deepEqual(await look(3 * MINUTE), [name]);
+      await until("it is terminated", () => cloud.terminated().length > 0);
+      breaks();
+      await machine.leave();
+    }
+  }
+  await until("it says why", () => here.said().includes(CANT_READ[file]));
+}
+
 const isFree = (name: string) => async () => (await standsHere())!.machines.some((one) => one.name === name && one.state === "idle");
 
 /** Waits until the machine, which has no run any more, is given back by the rules of off: within a minute by the test's clock, where low takes 3. The first look can come before its worker has asked for another run. */
@@ -1263,37 +1295,72 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       assert.deepEqual(keptFor("ubuntu@rent-1"), []);
     },
   ],
-  ...([
-    ["the dispatcher gave back", async ({ cloud, here, look }, machine) => {
-      assert.deepEqual(await look(3 * MINUTE), ["rent-1"]);
-      await until("it is terminated", () => cloud.terminated().length > 0);
-      await machine.leave();
-      await until("it says why", () => here.said().includes("rent-1 was given back. What hive kept for its name may still be there."));
-      await look(5 * MINUTE); // It is tried again, and fails again.
-    }],
-    ["is listed no more", async ({ cloud, look }, machine) => {
-      cloud.takesBack("rent-1");
-      await machine.vanish();
-      await look();
-    }],
-  ] as [string, (scene: Scene, machine: Working) => Promise<void>][]).map(([what, goes]): (typeof SCENES)[number] => [
-    `what is kept for a machine that ${what} and that can't be taken away is tried again every 5 minutes, and why is said once`,
+  ...(["the dispatcher gave back", "is listed no more"] as const).flatMap((what) => [1, 2].map((times): (typeof SCENES)[number] => [
+    `what is kept for a machine that ${what} goes 5 minutes after it couldn't be taken away ${times === 1 ? "once" : "twice"}, and why is said once`,
     "low",
     async (scene) => {
-      const { cloud, here, look, works } = scene;
-      cloud.add("rent-1");
-      writeFileSync(dispatcherFile("prices"), "6 ubuntu@rent-1\n");
-      const machine = await works("ubuntu@rent-1");
-      mkdirSync(dispatcherFile("held"));
-      await goes(scene, machine);
-      assert.equal(here.said().split("Whether rent-1 is held can't be told").length - 1, 1, here.said());
+      const { here, look } = scene;
+      await cantForget(scene, what, "held");
+      if (times === 2) await look(5 * MINUTE);
+      assert.equal(here.said().split(CANT_READ.held).length - 1, 1, here.said());
       rmSync(dispatcherFile("held"), { recursive: true });
       await look(5 * MINUTE - SECOND);
       assert.ok(keptFor("ubuntu@rent-1").includes("prices"), "it isn't 5 minutes yet");
       await look();
       assert.deepEqual(keptFor("ubuntu@rent-1"), []);
     },
+  ])),
+  ...([
+    ["the dispatcher gave back", "prices", "once the file is gone", async () => {
+      writeFileSync(dispatcherFile("tiers"), "4 ubuntu@rent-1\n");
+    }],
+    ["is listed no more", "prices", "once the file is gone", async () => {}],
+    ["is listed no more", "held", "in place of the old one", async ({ look }) => {
+      writeFileSync(dispatcherFile("prices"), "");
+      await look();
+    }],
+    ["went 10 minutes ago", "held", "in place of the old one", async ({ look }) => {
+      writeFileSync(dispatcherFile("prices"), "");
+      await look();
+    }],
+    ["the dispatcher gave back", "held", "in place of the old one while AWS can't be reached", async ({ cloud, look }) => {
+      cloud.fails("Unable to locate credentials");
+      await look();
+      writeFileSync(dispatcherFile("prices"), "");
+      await look();
+      cloud.fails(null);
+    }],
+  ] as [Parameters<typeof cantForget>[1], keyof typeof CANT_READ, string, (scene: Scene) => Promise<void>][]).map(([what, file, when, clears]): (typeof SCENES)[number] => [
+    `a price that is set ${when} for the name of a machine that ${what} stays for 10 minutes, though what was kept before couldn't be taken away as ${file} couldn't be read`,
+    "low",
+    async (scene) => {
+      const { look } = scene;
+      await cantForget(scene, what, file);
+      rmSync(dispatcherFile(file), { recursive: true });
+      await clears(scene);
+      writeFileSync(dispatcherFile("prices"), "6 ubuntu@rent-1\n");
+      const kept = keptFor("ubuntu@rent-1");
+      await look(5 * MINUTE);
+      assert.deepEqual(keptFor("ubuntu@rent-1"), kept, "it stays when the old one would be tried again");
+      await look(10 * MINUTE - SECOND);
+      assert.deepEqual(keptFor("ubuntu@rent-1"), kept, "it isn't 10 minutes yet");
+      await look();
+      assert.deepEqual(keptFor("ubuntu@rent-1"), []);
+    },
   ]),
+  [
+    "a price that is set for a machine called my-box stays, though the dispatcher gave back one by that name and couldn't take away what was kept for it",
+    "low",
+    async (scene) => {
+      await cantForget(scene, "the dispatcher gave back", "prices", "my-box");
+      rmSync(dispatcherFile("prices"), { recursive: true });
+      writeFileSync(dispatcherFile("prices"), "6 ubuntu@my-box\n");
+      for (const ms of [5 * MINUTE, 11 * MINUTE]) {
+        await scene.look(ms);
+        assert.ok(keptFor("ubuntu@my-box").includes("prices"));
+      }
+    },
+  ],
   ...([
     ["a price is set for its name", async ({ look }) => {
       appendFileSync(dispatcherFile("prices"), "6 ubuntu@rent-1\n");

@@ -186,27 +186,35 @@ export function mayBeRenting(): boolean {
   }
 }
 
-/** What hive keeps for each name of the form that rented machines have, as a text that is another one once any of it changes: a tier, a price, and that it is switched off or held. A name for which it keeps nothing isn't there. A file that can't be read gives none. */
-export function keptByName(): Map<string, string> {
-  const files: (() => [name: string, what: string][])[] = [
+/** What hive keeps for machines, each by the name that the file has: a tier, a price, and that it is switched off or held. A file that can't be read gives none. */
+function keptLines(): [worker: string, what: string][] {
+  const files: (() => [worker: string, what: string][])[] = [
     () => offNames().map((name) => [name, "off"]),
     () => heldNames().map((name) => [name, "held"]),
     () => tierLines(tiersText()).map(({ name, tier }) => [name, `tier ${tier}`]),
     () => pricedIn(pricesText()).map(({ name, price }) => [name, `$${price}`]),
   ];
-  const kept = new Map<string, string>();
-  for (const linesOf of files) {
+  return files.flatMap((linesOf) => {
     try {
-      for (const [worker, what] of linesOf()) {
-        const name = rentedNameOf(worker);
-        if (name !== null) kept.set(name, `${kept.get(name) ?? ""}${what}\n`);
-      }
+      return linesOf();
     } catch {
-      // It gives none.
+      return [];
     }
+  });
+}
+
+/** What hive keeps for each name of the form that rented machines have, as a text that is another one once any of it changes. A name for which it keeps nothing isn't there. */
+export function keptByName(): Map<string, string> {
+  const kept = new Map<string, string>();
+  for (const [worker, what] of keptLines()) {
+    const name = rentedNameOf(worker);
+    if (name !== null) kept.set(name, `${kept.get(name) ?? ""}${what}\n`);
   }
   return kept;
 }
+
+/** What hive keeps for the machine of that name, which can have any form, as such a text, or an empty one for nothing. */
+export const keptFor = (name: string) => keptLines().flatMap(([worker, what]) => (isOf(worker, name) ? [`${what}\n`] : [])).join("");
 
 /** Whether what went wrong is for the person who runs hive: a HiveError, or a file or a command that the system refused. Anything else is a bug. */
 const isSaid = (error: unknown): error is Error => error instanceof HiveError || (error as NodeJS.ErrnoException).syscall !== undefined;
