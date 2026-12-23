@@ -195,7 +195,7 @@ Every other key of the spec that hive doesn't read, such as `integrations` or `r
 | `webhooks/` | A webhook takes effect only through an automation, which hive refuses unless it has `enabled: false`, and one that is off starts nothing |
 | `warp-factory-component-exports.yaml` | This export manifest names bundles, each only a list of parts by name. A bundle takes effect only through the `bundles` of an import file, which [hive refuses](#imports) |
 
-The automations and skills in that folder aren't among these, since hive refuses them, as told above. Import files hive does read, and it refuses one that selects `settings`, `runners`, `scorers` or `routers`, as [Imports](#imports) says.
+The automations and skills in that folder aren't among these: hive refuses each skill, and each automation unless it has `enabled: false`, as told above. Import files hive does read, and it refuses one that selects `settings`, `runners`, `scorers` or `routers`, as [Imports](#imports) says.
 
 ### An `x-` key that hive doesn't know
 
