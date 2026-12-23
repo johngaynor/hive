@@ -13,7 +13,8 @@
 // how each stands, from tests.ts, and how busy each is, which the section
 // neither reads nor shows. The bar along the bottom has askMacs here run macs.ts,
 // which reads the others over SSH and can take a while, only while it shows its
-// Machines widget. This computer's readings are the bar's own.
+// Machines widget. The tile Fleet of hive-v3 has it run too, by askOthers, and keeps
+// what it gives itself, in fleet-reads.js. This computer's readings are the bar's own.
 import { PathBuilder, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, window } from "herdr";
@@ -71,11 +72,31 @@ export function readings() {
   return shared(READINGS) ?? {};
 }
 
-/** Asks macs.ts how busy the other machines are, and keeps what they gave, or that none has a reading now when it fails. Only the bar asks, while it shows its Machines widget. */
+/** The run of macs.ts that goes on, or null. */
+let asking = null;
+
+/** What macs.ts says of how busy each of the other machines is, or null when it fails. Who asks while it runs gets what that run gives, so that the bar and the tile Fleet don't each start SSH. */
+export function askOthers() {
+  asking ??= runMacs().finally(() => {
+    asking = null;
+  });
+  return asking;
+}
+
+async function runMacs() {
+  try {
+    const { code, stdout } = await exec("node", [`${appHome()}/mods/hive/macs.ts`]);
+    return code === 0 ? JSON.parse(stdout) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Asks how busy the other machines are, and shares what they gave, or that none has a reading now when that fails. Only the bar does, while it shows its Machines widget. The tile Fleet keeps its own. */
 export async function askMacs() {
-  const { code, stdout } = await exec("node", [`${appHome()}/mods/hive/macs.ts`]).catch(() => ({ code: 1 }));
-  if (code === 0) keep(JSON.parse(stdout));
-  else dropReadings();
+  const said = await askOthers();
+  if (said === null) dropReadings();
+  else keep(said);
 }
 
 /** Has none of the other machines have a reading now, as once nothing asks them: an old figure would pass for the one now. Their charts stay. */

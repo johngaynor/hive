@@ -1,5 +1,5 @@
 // How busy a machine is, for the bar's Machines
-// widget: the share of its processors and of its memory in use, in percent, and what macOS says of
+// widget and the tile Fleet of hive-v3: the share of its processors and of its memory in use, in percent, and what macOS says of
 // the pressure on its memory. Run as a script, it prints that for this Mac, as JSON.
 // For another machine it reads what read-load.sh prints over SSH, which is a
 // Mac's or one that has /proc. load.ts has the tools for this Mac's own readings.

@@ -213,13 +213,13 @@ for (const [of, when, older, knows, says, asks] of OLDER) {
   });
 }
 
-/** Each row is what a dispatcher of an older hive knows, and the headers by which it says so. */
-const OLDER_THAN_WITHOUT: [knows: string, headers: Record<string, string>][] = [
-  ["neither pins nor TEST_WITHOUT", { "x-areas": "yes", "x-shards": "yes" }],
-  ["pins, but not TEST_WITHOUT", { "x-areas": "yes", "x-shards": "yes", "x-pinned": "yes" }],
+/** Each row is what a dispatcher of an older hive knows, the headers by which it says so, and what it is asked for: the rest is handed in only when it takes the pinned area as one. */
+const OLDER_THAN_WITHOUT: [knows: string, headers: Record<string, string>, asks: string[]][] = [
+  ["neither pins nor TEST_WITHOUT", { "x-areas": "yes", "x-shards": "yes" }, ["DELETE /runs/1", "POST /runs"]],
+  ["pins, but not TEST_WITHOUT", { "x-areas": "yes", "x-shards": "yes", "x-pinned": "yes" }, ["DELETE /runs/1", "DELETE /runs/2", "POST /runs", "POST /runs"]],
 ];
 
-for (const [knows, headers] of OLDER_THAN_WITHOUT) {
+for (const [knows, headers, asks] of OLDER_THAN_WITHOUT) {
   test(`hive test with the folder of a pinned area cancels all of its runs and says why when a dispatcher of an older hive takes them that knows ${knows}`, async (t) => {
     const asked: string[] = [];
     const answers = (answer: ServerResponse, { method, url }: IncomingMessage) => {
@@ -231,7 +231,7 @@ for (const [knows, headers] of OLDER_THAN_WITHOUT) {
     const { said, ended } = startTest(t, pinnedRepo(t, "mini").checkout, "herdr");
     assert.equal(await ended, 1);
     assert.ok(said().startsWith(pinsTo("mini")) && said().endsWith(TOO_OLD_TO_PIN), said());
-    assert.deepEqual(asked.filter((one) => !one.startsWith("GET ")).sort(), ["DELETE /runs/1", "DELETE /runs/2", "POST /runs", "POST /runs"]);
+    assert.deepEqual(asked.filter((one) => !one.startsWith("GET ")).sort(), asks);
   });
 }
 

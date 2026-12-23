@@ -1,10 +1,10 @@
 // The Test balance tile of the layout hive-v3: whether there were too many machines
-// for the test runs, or too few, in the last 30 minutes or 2 hours with a bar for each
-// minute, or in the last 8 hours with one for each 5 minutes. Its bars go up from the
-// middle for the machines that were up: your own, in brown with a run and in grey when
-// idle, and on them the rented ones, which cost more, in the accent colour with a run
-// and in a pale yellow when idle. So the light top of a bar is the idle ones. They go
-// down for the runs beyond the machines, so one can go up and down at once while runs
+// for the test runs, or too few, in the last 30 minutes, hour or 2 hours with a bar for
+// each minute, or in the last 8 hours with one for each 5 minutes. Its bars go up from
+// the middle for the machines that were up: your own, in brown with a run and in grey
+// when idle, and on them the rented ones, which cost more, in the accent colour with a
+// run and in a pale yellow when idle. So the light top of a bar is the idle ones. They
+// go down for the runs beyond the machines, so one can go up and down at once while runs
 // wait. There is no bar for a minute, or 5 minutes, with no line, or when no machine
 // was up and no run waited. The scale is the same up and down, and goes to the most
 // machines up or the most runs beyond the machines, whichever is more, rounded up to an
@@ -15,11 +15,11 @@
 // figures.
 //
 // At the right end of the top row, in every state of the tile, is the switch between
-// the views, 30 m, 2 h and 8 h. The average, the time that runs waited and the words
-// where there is no chart are of the time of the view that shows. A click on another
-// shows it at once, since each read gives them all. The choice is kept only here, as
-// v3-view.js keeps its own, so it lasts while Herdr runs, and 2 h shows when it
-// starts.
+// the views, 30 m, 1 h, 2 h and 8 h. The average, the time that runs waited and the
+// words where there is no chart are of the time of the view that shows. A click on
+// another shows it at once, since each read gives them all. The choice is kept only
+// here, as v3-view.js keeps its own, so it lasts while Herdr runs, and 2 h shows when
+// it starts.
 //
 // At the right of the chart is the Scaler column, with the level at which hive rents
 // machines marked, and how many it rents at most or until when it holds. A click on
@@ -186,9 +186,9 @@ export function samples(t) {
   return SAMPLES.map(([view, data, set], i) => sample(t, i, view, data, set));
 }
 
-/** A full chart of the 30 minutes. It is apart from the other samples, since one more chart would go over what a check may draw. */
-export function halfHourSamples(t) {
-  return [sample(t, "30m", "30m", sampleOf("30m", () => true, { level: "moderate", most: 8, ends: null }))];
+/** A full chart of each of the views shorter than the 2 hours. They are apart from the other samples, since one more chart there would go over what a check may draw. */
+export function shortSamples(t) {
+  return ["30m", "1h"].map((view) => sample(t, view, view, sampleOf(view, () => true, { level: "moderate", most: 8, ends: null })));
 }
 
 /** `view` is the one that shows, and `data` what `take` gives, or undefined before the first read. `set` is how setting a level stands, and `pick` what a click on a choice of the Scaler column does with its level. */

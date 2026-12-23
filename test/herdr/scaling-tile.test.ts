@@ -1,6 +1,6 @@
 // Starts hive: none
 // The Scaling trends tile of hive-v3's Compute: what scaling.ts prints of the lines
-// that the dispatcher keeps, what the tile draws of that, and when it reads.
+// that hive keeps, what the tile draws of that, and when it reads.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -28,6 +28,9 @@ function layoutOf(name: string, view?: string) {
   return layout;
 }
 
+/** The files that scaling.ts reads, besides the dispatcher's counts. */
+type Others = Record<"rented" | "up" | "compute" | "scaler", string>;
+
 /** Has a node process write last, on stderr, how many milliseconds of processor time it took. */
 const SAYS_CPU = `--import=data:text/javascript,${encodeURIComponent(`process.on("exit", () => {
   const { user, system } = process.cpuUsage();
@@ -36,15 +39,15 @@ const SAYS_CPU = `--import=data:text/javascript,${encodeURIComponent(`process.on
 
 /**
  * What scaling.ts prints, and in how many milliseconds of processor time, in a home folder of the test's own, in which
- * `fill` has put what the dispatcher keeps. It isn't the time on the clock, which also has the wait for a processor
- * while other test files keep them all busy.
+ * `fill` has put what hive keeps. It isn't the time on the clock, which also has the wait for a processor while other
+ * test files keep them all busy.
  */
-async function printed(t: TestContext, fill: (file: string, machines: { rented: string; up: string }) => void) {
+async function printed(t: TestContext, fill: (file: string, others: Others) => void) {
   const home = mkdtempSync(path.join(tmpdir(), "hive-home-"));
   t.after(() => rmSync(home, { recursive: true }));
   setEnv(t, "HOME", home);
   mkdirSync(path.dirname(dispatcherFile("load.jsonl")), { recursive: true });
-  fill(dispatcherFile("load.jsonl"), { rented: path.join(home, ".hive/rented.jsonl"), up: dispatcherFile("up") });
+  fill(dispatcherFile("load.jsonl"), { rented: path.join(home, ".hive/rented.jsonl"), up: dispatcherFile("up"), compute: path.join(home, ".hive/compute.jsonl"), scaler: dispatcherFile("scaler.jsonl") });
   const { stdout, stderr } = await promisify(execFile)(process.execPath, [SAYS_CPU, path.join(ROOT, "herdr/mods/hive/scaling.ts")], { timeout: 60_000, killSignal: "SIGKILL" });
   return { said: JSON.parse(stdout), took: Number(stderr.split("\n").at(-1)) };
 }
@@ -53,12 +56,29 @@ async function printed(t: TestContext, fill: (file: string, machines: { rented: 
 const linesOf = (now: number, minutes: number[]) => minutes.map((ago) => ({ time: new Date(now - ago * MINUTE).toISOString(), own: 4, rented: ago % 7, running: ago % 5, waiting: ago % 3 }));
 const textOf = (lines: object[]) => lines.map((line) => `${JSON.stringify(line)}\n`).join("");
 
-test("scaling.ts prints the chart and the grid of the lines that are kept, without a damaged one", async (t) => {
+/** A run of a repo's tests at each of these minutes before `now`, with how many seconds it waited. */
+const usesOf = (now: number, runs: [ago: number, waited: number, repo?: string][]) => runs.map(([ago, waited, repo = "hive"]) => ({ time: new Date(now - ago * MINUTE).toISOString(), repo, seconds: 60, cpu: 90, waited }));
+/** What the scaler did at each of these minutes before `now`. */
+const didOf = (now: number, all: [ago: number, did: string, machines: string[]][]) => all.map(([ago, did, machines]) => ({ time: new Date(now - ago * MINUTE).toISOString(), did, machines, why: "2 runs waited" }));
+
+/** What is in compute.jsonl and scaler.jsonl at `now`, each with a damaged line at its end, and what scaling.ts prints of them. */
+const keptOf = (now: number) => ({
+  compute: `${textOf(usesOf(now, [[20_000, 600], [9000, 125], [20, 48], [1, 50, "api"]]))}{"time":"20`,
+  scaler: `${textOf(didOf(now, [[20_000, "refused", []], [9000, "rented", ["rent-1", "rent-2"]], [20, "rented", ["rent-3"]]]))}{"time":"20`,
+});
+const MEDIAN_KEPT = { "24 hours": "49s", "7 days": "50s", "30 days": "1m 28s" };
+const SCALED_KEPT = { "24 hours": { rents: 1, refused: 0 }, "7 days": { rents: 3, refused: 0 }, "30 days": { rents: 3, refused: 1 } };
+
+test("scaling.ts prints the chart, the grid and the figures of the lines that are kept, of all repos, without a damaged one", async (t) => {
   const before = Date.now();
   const lines = linesOf(before, [9000, 300, 20, 1]);
-  const { said } = await printed(t, (file) => writeFileSync(file, `${textOf(lines)}{"time":"20`));
-  const both = [before, Date.now()].map((now) => partsOf(lines, now)); // Another bar may have begun meanwhile.
-  assert.ok(both.some((one) => isDeepStrictEqual(one, { chart: said.chart, waits: said.waits })), JSON.stringify(said));
+  const { said } = await printed(t, (file, others) => {
+    writeFileSync(file, `${textOf(lines)}{"time":"20`);
+    writeFileSync(others.compute, keptOf(before).compute);
+    writeFileSync(others.scaler, keptOf(before).scaler);
+  });
+  const both = [before, Date.now()].map((now) => ({ ...partsOf(lines, now), cost: NO_COST, median: MEDIAN_KEPT, scaled: SCALED_KEPT })); // Another bar may have begun meanwhile.
+  assert.ok(both.some((one) => isDeepStrictEqual(one, said)), JSON.stringify(said));
 });
 
 /** The chart and the grid of each range, of those lines. */
@@ -79,11 +99,13 @@ const ended = (now: number, name: string, from: number, to: number, price: numbe
 /** The same of a machine in the file `up`, which was last heard from so many hours before `now`. */
 const stillUp = (now: number, name: string, from: number, heard: number, price: number, more: object) => ({ name, since: hoursAgo(now, from), heard: hoursAgo(now, heard), price, from: hoursAgo(now, from), before: 0, ...more });
 
-test("scaling.ts prints charts and grids that are null and figures that are dashes with no file", async (t) => assert.deepEqual((await printed(t, () => {})).said, { chart: NO_CHART, waits: NO_CHART, cost: NO_COST }));
+test("scaling.ts prints charts, grids and figures that are null or dashes with no file", async (t) => assert.deepEqual((await printed(t, () => {})).said, { chart: NO_CHART, waits: NO_CHART, cost: NO_COST, median: NO_CHART, scaled: NO_CHART }));
 
 /** Each row is the file that can't be read, the parts of the tile that say so, and how they do. */
-const UNREADABLE: [file: "load" | "rented" | "up", parts: ("chart" | "waits" | "cost")[], why: RegExp][] = [
+const UNREADABLE: [file: "load" | "rented" | "up" | "compute" | "scaler", parts: ("chart" | "waits" | "cost" | "median" | "scaled")[], why: RegExp][] = [
   ["load", ["chart", "waits"], /^EISDIR/],
+  ["compute", ["median"], /^EISDIR/],
+  ["scaler", ["scaled"], /^EISDIR/],
   ["rented", ["cost"], /^What the rented machines cost can't be read from .*EISDIR/],
   ["up", ["cost"], /^Since when the rented machines are up can't be read from .*EISDIR/],
 ];
@@ -97,6 +119,8 @@ for (const [file, parts, why] of UNREADABLE) {
       writeFileSync(files.load, textOf(lines));
       writeFileSync(files.rented, textOf([left]));
       writeFileSync(files.up, JSON.stringify([stillUp(before, "rent-2", 2, 0, 2, { busy: 30 * MINUTE, runs: 1, level: "low", run: null })]));
+      writeFileSync(files.compute, keptOf(before).compute);
+      writeFileSync(files.scaler, keptOf(before).scaler);
       rmSync(files[file]);
       mkdirSync(files[file]); // Which no one can read as a file.
     });
@@ -105,6 +129,8 @@ for (const [file, parts, why] of UNREADABLE) {
     const others = [before, Date.now()].map((now) => ({ // Another bar may have begun meanwhile.
       ...partsOf(lines, now),
       cost: Object.fromEntries(RANGES.map((range) => [range, rentedCost(stretches, now, range, [])])),
+      median: MEDIAN_KEPT,
+      scaled: SCALED_KEPT,
     }));
     const problems = Object.fromEntries(parts.map((part) => [part, { problem: said[part].problem }]));
     assert.ok(others.some((other) => isDeepStrictEqual({ ...other, ...problems }, said)), `the other parts have all that their files say: ${JSON.stringify(said)}`);
@@ -145,13 +171,17 @@ test("scaling.ts counts each rented machine once, also one that is still up, and
   }
 });
 
-test("scaling.ts prints the chart, the grid and the costs of each range from 30 days of lines, one for each minute and a machine that left every 10, within 2 seconds of processor time", async (t) => {
-  const { said, took } = await printed(t, (file, { rented }) => {
+test("scaling.ts prints the chart, the grid, the costs and the figures of each range from 30 days of lines, one for each minute and a machine that left every 10, within 2 seconds of processor time", async (t) => {
+  const minutes = Array.from({ length: 30 * 24 * 60 }, (_, i) => 30 * 24 * 60 - 1 - i);
+  const { said, took } = await printed(t, (file, { rented, compute, scaler }) => {
     const now = Date.now();
-    writeFileSync(file, textOf(linesOf(now, Array.from({ length: 30 * 24 * 60 }, (_, i) => 30 * 24 * 60 - 1 - i))));
+    writeFileSync(file, textOf(linesOf(now, minutes)));
+    writeFileSync(compute, textOf(usesOf(now, minutes.map((ago) => [ago, 48]))));
+    writeFileSync(scaler, textOf(didOf(now, minutes.filter((ago) => ago % 60 === 30).map((ago) => [ago, "rented", ["rent-1"]]))));
     writeFileSync(rented, textOf(Array.from({ length: 30 * 24 * 6 }, (_, i) => ({ name: `rent-${i}`, from: new Date(now - (i + 6) * 10 * MINUTE).toISOString(), to: new Date(now - i * 10 * MINUTE).toISOString(), price: 1, cost: 1, busy: 1800, runs: 1, level: "low" }))));
   });
   assert.deepEqual(RANGES.map((range) => [said.cost[range].share, said.cost[range].bars.length]), [["50%", 7], ["50%", 7], ["50%", 30]]);
+  assert.deepEqual([said.median, said.scaled["30 days"]], [{ "24 hours": "48s", "7 days": "48s", "30 days": "48s" }, { rents: 30 * 24, refused: 0 }]);
   for (const [range, count] of [["24 hours", 144], ["7 days", 168], ["30 days", 180]] as const) {
     const { bars } = said.chart[range];
     assert.equal(bars.length, count, range);
@@ -205,8 +235,14 @@ const gridOf = (names: string[]) => names.map((name, i) => ({
     return had === undefined ? null : { opacity: had[0], tip: `${name} ${String(hour).padStart(2, "0")}:00 · ${had[1]} runs waiting on average` };
   }),
 }));
-/** What scaling.ts prints of them all, with the grid of each range. */
-const CHARTS = { chart: { "24 hours": DAY, "7 days": WEEK, "30 days": MONTH }, waits: { "24 hours": gridOf(DATES), "7 days": gridOf(DATES), "30 days": gridOf(WEEKDAYS) }, cost: COSTS };
+/** What scaling.ts prints of them all, with the grid of each range, and figures that differ by it. */
+const CHARTS = {
+  chart: { "24 hours": DAY, "7 days": WEEK, "30 days": MONTH },
+  waits: { "24 hours": gridOf(DATES), "7 days": gridOf(DATES), "30 days": gridOf(WEEKDAYS) },
+  cost: COSTS,
+  median: { "24 hours": "12s", "7 days": "48s", "30 days": "2m 05s" },
+  scaled: { "24 hours": { rents: 5, refused: 0 }, "7 days": { rents: 74, refused: 3 }, "30 days": { rents: 310, refused: 9 } },
+};
 
 /** The choices of range, in the order in which they are drawn. */
 const choicesOf = (ids: Map<string, any>): any[] => ids.get("scaling-ranges").kids;
@@ -234,8 +270,30 @@ async function tile(view = "compute") {
   return { see, answer, pick, start, timer: start.timers[0]! };
 }
 
-/** All that the head row says with that range picked, with the colour of each: the title, the range, the two figures, which are dashes when they aren't given, and the choices, of which the picked one is dark on its fill. */
-const headOf = (range: Range, cost?: { share: string; idle: string }): [string, string][] => [["Scaling trends", "foreground"], [range, "muted"], [cost?.share ?? "–", cost ? "accent" : "dim"], ["rented time with a run", "muted"], [cost?.idle ?? "–", "dim"], ["idle cost", "muted"], ...RANGES.map((one): [string, string] => [one, one === range ? "background" : "muted"])];
+/** A text of the tile and its colour. */
+type Said = [text: string, color: string];
+/** The last three figures of the head row: the median wait, the rents and the refusals. */
+type Figures = [median: Said, rents: Said, refused: Said];
+/** Those figures of CHARTS. */
+const FIGURES: Record<Range, Figures> = {
+  "24 hours": [["12s", "blocked"], ["5", "foreground"], ["0", "foreground"]],
+  "7 days": [["48s", "blocked"], ["74", "foreground"], ["3", "ansi1"]],
+  "30 days": [["2m 05s", "blocked"], ["310", "foreground"], ["9", "ansi1"]],
+};
+const DASH: Said = ["–", "dim"];
+const DASHES: Figures = [DASH, DASH, DASH];
+
+/** All that the head row says with that range picked, with the colour of each: the title, the range, the five figures, each with its words, of which the two of the rented machines are dashes when they aren't given, and the choices, of which the picked one is dark on its fill. */
+const headOf = (range: Range, cost?: { share: string; idle: string }, figures: Figures = FIGURES[range]): Said[] => [
+  ["Scaling trends", "foreground"],
+  [range, "muted"],
+  [cost?.share ?? "–", cost ? "accent" : "dim"],
+  ["rented time with a run", "muted"],
+  [cost?.idle ?? "–", "dim"],
+  ["idle cost", "muted"],
+  ...["median wait", "rents", "refused"].flatMap((words, i): Said[] => [figures[i]!, [words, "muted"]]),
+  ...RANGES.map((one): Said => [one, one === range ? "background" : "muted"]),
+];
 
 // The first test that draws the tile, since the choice lasts while the module does.
 test("the Scaling trends tile has 7 days picked when Herdr starts, and a click on another range shows that at once with no read, also after Overview and Vibe and when Herdr makes the tile anew", async (t) => {
@@ -259,8 +317,8 @@ test("the Scaling trends tile has 7 days picked when Herdr starts, and a click o
     const places = ids.get("scaling-places").kids;
     return {
       looks: choicesOf(ids).map(lookOf),
-      head: said.slice(0, 9),
-      heading: said[9],
+      head: said.slice(0, 15),
+      heading: said[15],
       costs: ids.get("scaling-cost-places").kids.map((place: any) => place.tip),
       ticks: ids.get("scaling-ticks").kids.map((tick: any) => tick.kids[0]),
       bars: places.length,
@@ -308,31 +366,41 @@ const costSays = (range: Range) => (range === "30 days" ? MONTH_COST_SAYS : COST
 const twice = (text: string, color: string) => [...inColor(color, text), ...WAITS, ...inColor(color, text)];
 /** Why the dispatcher's file can't be read, as scaling.ts prints it. */
 const NO_LOAD = { problem: "EACCES: permission denied" };
+/** All that the tile says with all to show at 7 days, under its head row. */
+const ALL_SAYS = [...CHART_SAYS, ...GRID_SAYS, ...COST_SAYS];
+const [MEDIAN, RENTS, REFUSED] = FIGURES["7 days"];
 /** Why a file of the rented machines can't be read, as scaling.ts prints it. */
 const NO_RENTED = "What the rented machines cost can't be read from /Users/you/.hive/rented.jsonl: EACCES: permission denied";
-/** Each row is the range that is picked, how scaling.ts ended, the figures, or undefined for dashes, and all that the tile says then under its head row, with the colour of each. */
-const DRAWN: [what: string, range: Range, said: object, figures: { share: string; idle: string } | undefined, texts: [text: string, color: string][]][] = [
-  ["there is a chart, a grid and rented time", "7 days", says(CHARTS), COSTS["7 days"], [...CHART_SAYS, ...GRID_SAYS, ...COST_SAYS]],
+/** Each row is the range that is picked, how scaling.ts ended, the two figures of the rented machines, or undefined for dashes, all that the tile says then under its head row, with the colour of each, and the other three figures, when they aren't those of CHARTS. */
+const DRAWN: [what: string, range: Range, said: object, cost: { share: string; idle: string } | undefined, texts: [text: string, color: string][], figures?: Figures][] = [
+  ["there is a chart, a grid and rented time", "7 days", says(CHARTS), COSTS["7 days"], ALL_SAYS],
   ["there is a grid and no chart", "7 days", says({ ...CHARTS, chart: { ...CHARTS.chart, "7 days": null } }), COSTS["7 days"], [...inColor("muted", "No dispatcher ran in the last 7 days."), ...GRID_SAYS, ...COST_SAYS]],
   ["there is a chart and no grid", "7 days", says({ ...CHARTS, waits: { ...CHARTS.waits, "7 days": null } }), COSTS["7 days"], [...CHART_SAYS, ...WAITS, ...inColor("muted", "No dispatcher ran in the last 7 days."), ...COST_SAYS]],
   ...RANGES.flatMap((range): typeof DRAWN => [
     ["no dispatcher ran in that range alone", range, says({ ...CHARTS, chart: { ...CHARTS.chart, [range]: null }, waits: { ...CHARTS.waits, [range]: null } }), COSTS[range], [...twice(`No dispatcher ran in the last ${range}.`, "muted"), ...costSays(range)]],
     ["the dispatcher's counts can't be read", range, says({ ...CHARTS, chart: NO_LOAD, waits: NO_LOAD }), COSTS[range], [...twice(`Couldn't read the last ${range}: EACCES: permission denied`, "ansi1"), ...costSays(range)]],
-    ["nothing was rented in that range alone", range, says({ chart: { ...CHARTS.chart, [range]: WEEK }, waits: { ...CHARTS.waits, [range]: gridOf(DATES) }, cost: { ...COSTS, [range]: noCost(false) } }), undefined, [...CHART_SAYS.with(0, [`Machines and waiting runs, ${{ "24 hours": "each 10 minutes", "7 days": "each hour", "30 days": "each 4 hours" }[range]}`, "dim"]), ...GRID_SAYS, ...COST_HEAD, ...inColor("muted", `Nothing was rented in the last ${range}.`)]],
-    ["all that was rented in that range alone is from before hive kept the runs", range, says({ chart: NO_LOAD, waits: NO_LOAD, cost: { ...COSTS, [range]: noCost(true) } }), undefined, [...twice(`Couldn't read the last ${range}: EACCES: permission denied`, "ansi1"), ...COST_HEAD, ...inColor("muted", `The rented time in the last ${range} isn't counted: how long it had a run isn't known.`)]],
+    ["nothing was rented in that range alone", range, says({ ...CHARTS, chart: { ...CHARTS.chart, [range]: WEEK }, waits: { ...CHARTS.waits, [range]: gridOf(DATES) }, cost: { ...COSTS, [range]: noCost(false) } }), undefined, [...CHART_SAYS.with(0, [`Machines and waiting runs, ${{ "24 hours": "each 10 minutes", "7 days": "each hour", "30 days": "each 4 hours" }[range]}`, "dim"]), ...GRID_SAYS, ...COST_HEAD, ...inColor("muted", `Nothing was rented in the last ${range}.`)]],
+    ["all that was rented in that range alone is from before hive kept the runs", range, says({ ...CHARTS, chart: NO_LOAD, waits: NO_LOAD, cost: { ...COSTS, [range]: noCost(true) } }), undefined, [...twice(`Couldn't read the last ${range}: EACCES: permission denied`, "ansi1"), ...COST_HEAD, ...inColor("muted", `The rented time in the last ${range} isn't counted: how long it had a run isn't known.`)]],
   ]),
   ["a file of the rented machines can't be read", "7 days", says({ ...CHARTS, cost: { problem: NO_RENTED } }), undefined, [...CHART_SAYS, ...GRID_SAYS, ...COST_HEAD, ...inColor("ansi1", NO_RENTED)]],
-  ["scaling.ts fails", "7 days", { code: 1, stdout: "", stderr: "file:///load.ts:1\n\nError: it broke\n    at readLoads" }, undefined, [...twice("Couldn't read the last 7 days: it broke", "ansi1"), ...COST_HEAD, ...inColor("ansi1", "Couldn't read the last 7 days: it broke")]],
+  ["no run says how long it waited", "7 days", says({ ...CHARTS, median: { ...CHARTS.median, "7 days": null } }), COSTS["7 days"], ALL_SAYS, [DASH, RENTS, REFUSED]],
+  ["nothing was kept of the scaler", "7 days", says({ ...CHARTS, scaled: { "24 hours": null, "7 days": null, "30 days": null } }), COSTS["7 days"], ALL_SAYS, [MEDIAN, DASH, DASH]],
+  ["nothing was rented or refused", "7 days", says({ ...CHARTS, scaled: { ...CHARTS.scaled, "7 days": { rents: 0, refused: 0 } } }), COSTS["7 days"], ALL_SAYS, [MEDIAN, ["0", "foreground"], ["0", "foreground"]]],
+  ["the runs can't be read", "7 days", says({ ...CHARTS, median: NO_LOAD }), COSTS["7 days"], [...inColor("ansi1", "Couldn't read the median wait: EACCES: permission denied"), ...ALL_SAYS], [DASH, RENTS, REFUSED]],
+  ["what the scaler did can't be read", "7 days", says({ ...CHARTS, scaled: NO_LOAD }), COSTS["7 days"], [...inColor("ansi1", "Couldn't read the rents: EACCES: permission denied"), ...ALL_SAYS], [MEDIAN, DASH, DASH]],
+  ["neither the runs nor what the scaler did can be read", "7 days", says({ ...CHARTS, median: NO_LOAD, scaled: { problem: "EISDIR: a directory" } }), COSTS["7 days"], [...inColor("ansi1", "Couldn't read the median wait: EACCES: permission denied · Couldn't read the rents: EISDIR: a directory"), ...ALL_SAYS], DASHES],
+  ["scaling.ts fails", "7 days", { code: 1, stdout: "", stderr: "file:///load.ts:1\n\nError: it broke\n    at readLoads" }, undefined, [...twice("Couldn't read the last 7 days: it broke", "ansi1"), ...COST_HEAD, ...inColor("ansi1", "Couldn't read the last 7 days: it broke")], DASHES],
 ];
-for (const [what, range, said, figures, under] of DRAWN) {
+for (const [what, range, said, cost, under, figures] of DRAWN) {
   test(`the Scaling trends tile at ${range} says only what is so now, under its title and in the design's frame, when ${what}`, async (t) => {
     const { see, answer, pick, timer } = await tile();
     t.after(() => pick("7 days"));
     pick(range);
-    const texts = [...headOf(range, figures), ...under];
+    const texts = [...headOf(range, cost, figures), ...under];
     const all = () => see().texts.map(({ text, color }) => [text, color]);
-    assert.deepEqual(all(), [...headOf(range), ...twice("Looking…", "muted"), ...COST_HEAD, ...inColor("muted", "Looking…")]);
-    await answer(says({ ...CHARTS, chart: Object.fromEntries(RANGES.map((one) => [one, { ...WEEK, up: [98, 49, 0] }])), cost: Object.fromEntries(RANGES.map((one) => [one, { share: "99%", idle: "$9.99", bars: COST_BARS.map((bar) => ({ ...bar, sum: "$99.99", day: "Day" })) }])) }));
+    assert.deepEqual(all(), [...headOf(range, undefined, DASHES), ...twice("Looking…", "muted"), ...COST_HEAD, ...inColor("muted", "Looking…")]);
+    const every = (value: unknown) => Object.fromEntries(RANGES.map((one) => [one, value]));
+    await answer(says({ ...CHARTS, median: every("59m 59s"), scaled: every({ rents: 97, refused: 96 }), chart:Object.fromEntries(RANGES.map((one) => [one, { ...WEEK, up: [98, 49, 0] }])), cost: Object.fromEntries(RANGES.map((one) => [one, { share: "99%", idle: "$9.99", bars: COST_BARS.map((bar) => ({ ...bar, sum: "$99.99", day: "Day" })) }])) }));
     timer.tick(context());
     await answer(said);
     assert.deepEqual(all(), texts);
@@ -343,6 +411,18 @@ for (const [what, range, said, figures, under] of DRAWN) {
 
 /** What those are of the element, or null for one that it wasn't given, since any name that isn't there reads as a method of the kit's. */
 const its = (el: any, ...names: string[]) => names.map((name) => (name in el ? el[name] : null));
+
+test("the Scaling trends tile's figures are large over their words, and why one can't be read is one line, cut to fit, with the whole of it in its tooltip", async () => {
+  const { see, answer, timer } = await tile();
+  await answer(says(CHARTS));
+  const { ids } = see();
+  assert.deepEqual(ids.get("scaling-figures").kids.map(({ stacked, kids: [figure, words] }: any) => [stacked, ...its(figure, "textSize", "font", "bold"), words.textSize]), Array.from({ length: 5 }, () => ["down", 16, "JetBrains Mono", true, 11]));
+  assert.equal(ids.has("scaling-unread"), false, "it takes no room while all can be read");
+  timer.tick(context());
+  await answer(says({ ...CHARTS, median: { problem: "it broke\n  here" }, scaled: { problem: "so did this" } }));
+  const why = see().ids.get("scaling-unread");
+  assert.deepEqual([why.kids, ...its(why, "cut", "tip")], [["Couldn't read the median wait: it broke here · Couldn't read the rents: so did this"], true, "Couldn't read the median wait: it broke\n  here · Couldn't read the rents: so did this"]);
+});
 
 test("the Scaling trends tile's bars go up for the machines, with the idle ones fainter on top, and down for the runs that wait, and each says its figures under the pointer", async () => {
   const { see, answer } = await tile();
@@ -471,4 +551,8 @@ test("the Scaling trends tile is drawn again only when what it read has changed"
   timer.tick(then);
   await answer(says({ ...CHARTS, chart: { ...CHARTS.chart, "7 days": null }, cost: { ...COSTS, "7 days": COSTS["24 hours"] } }));
   assert.equal(then.later.notified, 1, "also when only the costs have");
+  const last = context();
+  timer.tick(last);
+  await answer(says({ ...CHARTS, chart: { ...CHARTS.chart, "7 days": null }, cost: { ...COSTS, "7 days": COSTS["24 hours"] }, median: { ...CHARTS.median, "7 days": "49s" } }));
+  assert.equal(last.later.notified, 1, "and when only a wait has");
 });

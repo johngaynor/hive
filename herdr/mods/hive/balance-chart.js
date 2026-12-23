@@ -1,11 +1,11 @@
 // What the Test balance tile of the layout hive-v3 shows in each of its views: the last
-// 30 minutes and the last 2 hours with a bar for each minute, and the last 8 hours with
-// one for each 5 minutes. A bar goes up for the machines that were up, with the idle
-// ones at the top, and down for the runs beyond the machines, with what pointing at it
-// says. With them are the marks of the scale, the times below, and the figures over the
-// chart. While runs wait, a bar can go up and down at once. It imports nothing of
-// Herdr's, so that the tests can run it. balance.ts reads the lines that the dispatcher
-// keeps, and balance.js draws.
+// 30 minutes, the last hour and the last 2 hours with a bar for each minute, and the
+// last 8 hours with one for each 5 minutes. A bar goes up for the machines that were up,
+// with the idle ones at the top, and down for the runs beyond the machines, with what
+// pointing at it says. With them are the marks of the scale, the times below, and the
+// figures over the chart. While runs wait, a bar can go up and down at once. It imports
+// nothing of Herdr's, so that the tests can run it. balance.ts reads the lines that the
+// dispatcher keeps, and balance.js draws.
 import { timeOf } from "./chart.js";
 
 const MINUTE = 60_000;
@@ -16,6 +16,7 @@ const MINUTE = 60_000;
  */
 export const VIEWS = {
   "30m": { word: "30 m", span: "30 minutes", period: MINUTE, count: 30, apart: 10 },
+  "1h": { word: "1 h", span: "hour", period: MINUTE, count: 60, apart: 15 },
   "2h": { word: "2 h", span: "2 hours", period: MINUTE, count: 120, apart: 30 },
   "8h": { word: "8 h", span: "8 hours", period: 5 * MINUTE, count: 96, apart: 24 },
 };

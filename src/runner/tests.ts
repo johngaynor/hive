@@ -289,8 +289,11 @@ async function shardsNow(testShards: number, hasPins: boolean): Promise<Split | 
  * Runs the tests of `folder` through the dispatcher as `parts`, each a run
  * of its own in `queue`, so that free workers run them side by side: the pinned
  * areas, and the rest, or all else as the shards of `split`, whose number it says
- * the why of. A shard gets TEST_SHARD=i/n, and a part that leaves areas out gets
- * TEST_WITHOUT. It gives back how
+ * the why of. The pinned ones are handed in first, and the others only once the
+ * dispatcher has taken each of those, so that none of the others gets a machine
+ * that a pinned one would then wait for. When it doesn't take a pinned one, the
+ * others aren't handed in. A shard gets TEST_SHARD=i/n, and a part that leaves
+ * areas out gets TEST_WITHOUT. It gives back how
  * they went as one run: it passed when each part did, it ran from the start of
  * the first to the end of the last, and its tests are those of all of them.
  * Each part is counted in hive compute by itself, with the card and
@@ -339,8 +342,12 @@ async function testInParts(dispatcher: Dispatcher, folder: string, queue: string
     const go = split === null ? `The tests go as ${parts.length} runs` : `The tests run as ${split.n} shards, ${split.why}`;
     console.error(`${go}, and what they print shows once all have ended.`);
     note();
+    /** For each part, resolved once the dispatcher has taken it, or once it has ended without that. */
+    const handedIn = parts.map(() => Promise.withResolvers<void>());
+    const pinnedFirst = Promise.all(handedIn.filter((_, i) => parts[i]!.pinned !== undefined).map(({ promise }) => promise));
     const joint = (i: number): Joint => ({
       files: packedFiles,
+      taken: handedIn[i]!.resolve,
       note: (now) => {
         doing[i] = now;
         note();
@@ -359,6 +366,7 @@ async function testInParts(dispatcher: Dispatcher, folder: string, queue: string
     const settled = await Promise.allSettled(
       parts.map(async ({ name, ...part }, i) => {
         try {
+          if (part.pinned === undefined) await pinnedFirst;
           const ran = await handIn(dispatcher, folder, queue, { ...part, out: files[i], joint: joint(i), first }, { file: files[i], startAnew: () => {} });
           doing[i] = "";
           if (ran === null) stopAll.abort();
@@ -375,6 +383,8 @@ async function testInParts(dispatcher: Dispatcher, folder: string, queue: string
         } catch (error) {
           stopAll.abort();
           throw error;
+        } finally {
+          handedIn[i]!.resolve(); // Only once the others are stopped, when it wasn't taken.
         }
       }),
     );
@@ -665,6 +675,7 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
   };
 
   try {
+    if (signal.aborted) return tested(1); // Another part, or whoever stopped hive test, stopped this one before it was handed in.
     let answer: IncomingMessage;
     try {
       const request = askDispatcher(dispatcher, "POST", "/runs", { queue, checkout: folder, ...(areas.length > 0 ? { areas: areas.join(" ") } : {}), ...(shard === undefined ? {} : { shard }), ...(without.length > 0 ? { without: without.join(" ") } : {}), ...(first ? { first: "yes" } : {}), ...(pinned === undefined ? {} : { pinned }) }, signal);
@@ -676,6 +687,7 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
     if (answer.statusCode !== 200) throw new HiveError(`The dispatcher didn't take the tests. ${await whyRefused(answer)}`);
     run = answer.headers["x-run"] as string | undefined;
     await checkAreas(answer);
+    if (run !== undefined) joint?.taken();
     await hear(answer).catch(orBroken(signal));
     if (code === null && run === undefined) throw new HiveError("The dispatcher has ended, and so the tests were stopped. Run them again."); // It is of an older hive, which keeps no runs.
 
@@ -846,9 +858,10 @@ interface Ran extends Tested {
   overdue?: boolean;
 }
 
-/** What the parts of one run share: the checkout as it was packed, where each notes what it does and how far its tests are, and what stops them all. */
+/** What the parts of one run share: the checkout as it was packed, where each says that the dispatcher has taken it, and notes what it does and how far its tests are, and what stops them all. */
 interface Joint {
   files: Buffer;
+  taken: () => void;
   note: (doing: string) => void;
   count: (counts: Counts) => void;
   stop: AbortSignal;

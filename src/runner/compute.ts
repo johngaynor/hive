@@ -121,7 +121,8 @@ function otherThan(own: string | null, on: string | undefined): string | undefin
   return on === undefined || isOwnName(on, own) ? undefined : on;
 }
 
-function readUses(): Use[] {
+/** The runs of the tests of all repos, in the order of the file, or none when there is no file. A line that isn't a run is left out. It throws when they can't be read. */
+export function readUses(): Use[] {
   let text: string;
   try {
     text = readFileSync(file(), "utf8");
