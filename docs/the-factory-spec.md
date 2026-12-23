@@ -780,7 +780,7 @@ blueprint:
 | It lists more than one block. A list of one passes | `factory.yaml: it extends more than one settings block, which hive can't read yet` |
 | The file of a selected block isn't there, also when nothing extends it | `imports/base.yaml: <repo> has no settings/strict.yaml` |
 | That file, or `settings`, is a link | `imports/base.yaml: settings/strict.yaml in <path> is a link, and hive takes only files` |
-| The block can't be read | `imports/base.yaml: settings strict: it can't be read: `, and then why |
+| The block can't be read, or hive can't look into the folder that it is in, which is a problem of each selected block, also of one that nothing extends | `imports/base.yaml: settings strict: it can't be read: `, and then why |
 | It isn't YAML, or fails `settings.schema.json` | `imports/base.yaml: settings strict`, and then what is wrong, as for `factory.yaml` |
 | Its `extends` has a mapping, for another source | `imports/base.yaml: settings strict: it extends a block of another source, which hive can't read yet` |
 | Its `extends` has a plain name | `imports/base.yaml: settings strict: it extends another block, which hive can't read yet` |

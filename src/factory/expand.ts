@@ -570,15 +570,15 @@ function readShared(one: Import, block: string | null, chain: Import[], fetch: b
   const fetched = fetchImport(one, fetch);
   if ("problem" in fetched) return { problems: [fetched.problem] };
   const root = path.join(fetched.folder, at);
+  const { workerDefaults, problems } = readBlocks(one, root, block);
   try {
-    const { workerDefaults, problems } = readBlocks(one, root, block);
     const isOnlySettings = one.settings.length > 0 && one.blueprints.length === 0 && one.workers.length === 0;
     const theirs = isOnlySettings ? { root, blueprint: {}, keys: {}, workers: new Map(), files: new Map() } : readTheirs(one, root, chain, fetch);
     if ("problems" in theirs) return { problems: [...problems, ...theirs.problems] };
     return problems.length > 0 ? { problems } : { ...theirs, workerDefaults };
   } catch (error) {
     if (!isOfFiles(error)) throw error;
-    return { problems: [unreadable(one, error)] };
+    return { problems: [...problems, unreadable(one, error)] };
   }
 }
 
@@ -595,19 +595,26 @@ function readBlocks(one: Import, root: string, block: string | null): { workerDe
   let workerDefaults: unknown;
   for (const name of one.settings) {
     const file = `settings/${name}.yaml`;
-    const link = linkTo(root, file);
-    if (link !== null) {
-      links.add(link);
-      continue;
-    }
-    const all = path.join(root, "settings");
-    // By the names in the folder, since a Mac finds a file by its name in other capitals too.
-    if (!isFolder(all) || !readdirSync(all).includes(`${name}.yaml`)) {
-      problems.push(`${one.file}: ${one.owner}/${one.repo} at ${one.commit} has no ${file}`);
+    const where = `${one.file}: settings ${name}`;
+    try {
+      const link = linkTo(root, file);
+      if (link !== null) {
+        links.add(link);
+        continue;
+      }
+      const all = path.join(root, "settings");
+      // By the names in the folder, since a Mac finds a file by its name in other capitals too.
+      if (!isFolder(all) || !readdirSync(all).includes(`${name}.yaml`)) {
+        problems.push(`${one.file}: ${one.owner}/${one.repo} at ${one.commit} has no ${file}`);
+        continue;
+      }
+    } catch (error) {
+      // The folder of the import or its settings was closed since it was fetched.
+      if (!isOfFiles(error)) throw error;
+      problems.push(`${where}: it can't be read: ${error.message}`);
       continue;
     }
     if (name !== block) continue;
-    const where = `${one.file}: settings ${name}`;
     const bytes = readFile(path.join(root, file));
     if (bytes === null || "why" in bytes) {
       problems.push(`${where}: it can't be read: ${bytes === null ? "it was just deleted" : bytes.why}`);
