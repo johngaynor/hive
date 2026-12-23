@@ -12,19 +12,19 @@ const WAITING = 0.45;
 export const BLINK_MS = 440;
 const BLINKED = 0.25;
 
-/** What a dropdown and a button share: the design's control-md, with its edge and its corners. What is in it goes in a `face`. */
-const control = (t, id) => h_flex().id(id).flex_none().h(24).items_center().rounded(6).border_1().border_color(t.input).bg(t.raised).text_size(12).text_color(t.foreground).font_medium();
+/** What a dropdown and a button share, also with the space selector of space-menu.js: the design's control-md, with its edge and its corners. What is in it goes in a `face`. */
+export const control = (t, id) => h_flex().id(id).flex_none().h(24).items_center().rounded(6).border_1().border_color(t.input).bg(t.raised).text_size(12).text_color(t.foreground);
 
 /** What fills a control, so that `selected` and the hover, which can be seen through, are laid over its `raised` and don't take its place. */
-const face = (id) => h_flex().id(`${id}-face`).h_full().px(10).gap(6).items_center().rounded(5);
+export const face = (id) => h_flex().id(`${id}-face`).h_full().px(10).gap(6).items_center().rounded(5);
 
 /** The square before a choice or a button's label, in honey, or only its room. */
-const mark = (t, on) => div().flex_none().size(6).when(on, (el) => el.bg(t.accent));
+export const mark = (t, on) => div().flex_none().size(6).when(on, (el) => el.bg(t.accent));
 
 /** A dropdown of that width, with its menu under it while it is open. `choices` has the key and the words of each, and `value` is the key of the one that is set, or null for none. A click on it runs `toggle`, and one on a choice `pick` with its key. While it waits, it is dimmed and takes no click. */
 export function dropdown(t, id, { choices, value, width, open, waits }, toggle, pick) {
   const words = choices.find(([key]) => key === value)?.[1] ?? "–";
-  const it = control(t, id).w(width)
+  const it = control(t, id).font_medium().w(width)
     .child(face(id).w_full().when(open, (el) => el.bg(t.selected)).when(!open && !waits, (el) => el.hover((s) => s.bg(t.hover)))
       .child(div().flex_1().min_w(0).truncate().child(words))
       .child(svg("mods/hive/chevron.svg").flex_none().size(10).text_color(t.muted)));
@@ -38,7 +38,7 @@ export function dropdown(t, id, { choices, value, width, open, waits }, toggle, 
 
 /** A button. While it is `busy`, its label says what is happening, after a square that is `faint` for half of each blink. It takes a click only when it isn't, and there is something to do on one. */
 export function button(t, id, label, { busy, faint }, click) {
-  const it = control(t, id);
+  const it = control(t, id).font_medium();
   if (busy) return it.text_color(t.muted).child(face(id).child(mark(t, true).opacity(faint ? BLINKED : 1)).child(label));
   if (click === undefined) return it.opacity(WAITING).child(face(id).child(label));
   return it.cursor_pointer().on_click((_event, cx) => click(cx)).child(face(id).hover((s) => s.bg(t.hover)).child(label));

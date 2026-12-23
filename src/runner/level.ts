@@ -15,9 +15,11 @@ import { momentOf } from "./prices.ts";
 import { dispatcherFile } from "./reach.ts";
 import type { RentingState } from "./reach.ts";
 import { count } from "./runs.ts";
+import { KEPT, addLine, readScaled } from "./scaler-log.ts";
 import { standsHere } from "./stands.ts";
 
 const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
 
 /** The levels: how many machines are rented at most, how many of them are spare while the rented ones are in use, how long one has no run before it is given back, and how long a run that a busy machine could take has to wait before one is rented for it, both in milliseconds. From `burst` runs that wait at once, none of them has to. One that `holds` has all of its machines rented whether runs wait or not, and is only ever set for a while. docs/rented-machines.md has them too. */
 export const LEVELS = {
@@ -86,6 +88,17 @@ export function readLevels(): Levels {
 /** The level that holds now. It throws a HiveError as readLevels does. */
 export const levelNow = (): Level => levelAt(readLevels(), Date.now());
 
+/** The ends of the levels that were set for a while and are over at that moment, the earliest first. */
+export const endsBy = ({ forAWhile }: Levels, at: number): number[] => forAWhile.map(({ ends }) => ends).filter((ends) => ends <= at).sort((a, b) => a - b);
+
+/** Adds a line to scaler.jsonl for each time of a level that is over at that moment, unless the same level went on. The file has a line of the level that is as late as an end when that end was kept already, and one from before the days that the file keeps gets none. `levels` are to be as the file has them now, since the end of one that was replaced never came. `add` is what adds a line. It throws when scaler.jsonl can't be read or written. */
+export function keepEnds(levels: Levels, at: number, add = addLine): void {
+  const changes = endsBy(levels, at).filter((ends) => ends >= at - KEPT * DAY).map((ends) => ({ ends, from: levelAt(levels, ends - 1), to: levelAt(levels, ends) })).filter(({ from, to }) => from !== to);
+  if (changes.length === 0) return;
+  const last = readScaled().reduce((latest, { time, did }) => (did === "level" ? Math.max(latest, Date.parse(time)) : latest), -Infinity);
+  for (const { ends, from, to } of changes) if (ends > last) add({ time: new Date(ends).toISOString(), did: "level", from, to, why: "its time ended" });
+}
+
 /** When a time such as 30m or 2h is over that starts at `from`. It throws a HiveError when it is no such time, or ends after the last date that there is. */
 function endOf(time: string, from: number): number {
   const [, many, unit] = /^([1-9][0-9]*)([mh])$/.exec(time) ?? [];
@@ -97,17 +110,28 @@ function endOf(time: string, from: number): number {
 /** Why max is refused with no time, up to what to do instead, which each place that it is set from says in its own way. */
 export const MAX_NEEDS_A_TIME = "Max holds 32 machines, at about $4.20 an hour, so it needs a time";
 
-/** Sets the level to the one that the user named, for that `time` or from now on, and says what it does. It throws a HiveError when there is none of that name, when the time is none, when max has no time, or when the file can't be saved. For a time, it also does when the file can't be read or understood, since the level after it isn't known then. */
+/** Sets the level to the one that the user named, for that `time` or from now on, and says what it does. It keeps the change in scaler.jsonl, unless that level holds already or the one before can't be read, and says why when it can't. It throws a HiveError when there is none of that name, when the time is none, when max has no time, or when the file can't be saved. For a time, it also does when the file can't be read or understood, since the level after it isn't known then. */
 export async function setLevel(word: string, time?: string): Promise<string> {
   if (!isLevel(word)) throw new HiveError(`There is no level called ${word}. ${NAMED}`);
   if (LEVELS[word].holds && time === undefined) throw new HiveError(`${MAX_NEEDS_A_TIME}, as in hive rent level max --for 2h.`);
   const now = Date.now();
+  let before: Levels | null;
   let levels: Levels = { forAWhile: [], last: word };
-  if (time !== undefined) {
+  if (time === undefined) before = levelsBefore();
+  else {
     const ends = endOf(time, now);
-    const { forAWhile, last } = readLevels();
-    levels = { forAWhile: [{ level: word, ends }, ...forAWhile.filter((one) => one.ends > ends)], last }; // The others never hold again.
+    before = readLevels();
+    levels = { forAWhile: [{ level: word, ends }, ...before.forAWhile.filter((one) => one.ends > ends)], last: before.last }; // The others never hold again.
   }
+  let unkept: string | null = null;
+  const tries = (adds: () => void) => {
+    try {
+      adds();
+    } catch (error) {
+      unkept ??= `When the level changed can't be kept in ${dispatcherFile("scaler.jsonl")}: ${(error as Error).message}.`;
+    }
+  };
+  if (before !== null) tries(() => keepEnds(before, now)); // Saving drops the ends that are over.
   const file = dispatcherFile("rent-level");
   try {
     hiveFolder("dispatcher");
@@ -115,8 +139,20 @@ export async function setLevel(word: string, time?: string): Promise<string> {
   } catch (error) {
     throw new HiveError(`The level can't be saved to ${file}: ${(error as Error).message}`);
   }
+  const from = before === null ? word : levelAt(before, now); // With none to name, there is no line.
+  if (from !== word) tries(() => addLine({ time: new Date(now).toISOString(), did: "level", from, to: word, why: time === undefined ? "you set it, from now on" : `you set it, for ${time}` }));
   const { note } = await asked();
-  return [described(levels, now), ...note].join("\n");
+  return [described(levels, now), ...(unkept === null ? [] : [unkept]), ...note].join("\n");
+}
+
+/** The levels as the file has them, or null when it can't be read or understood. */
+function levelsBefore(): Levels | null {
+  try {
+    return readLevels();
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+    return null;
+  }
 }
 
 /** The level that holds, and what hive says of it. */

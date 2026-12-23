@@ -3,8 +3,8 @@
 // several, one for this computer's dispatcher and one for its notifier,
 // and one button for all three. Start runs each of those that is off in a tab of
 // its own, and Stop interrupts each that runs, as Ctrl-C does. A notifier that is
-// off doesn't keep it from Stop, since only those who use Telegram need one: the
-// Services tab starts it on its own then. Folded, it is only
+// off doesn't keep it from Stop, since only those who use Telegram need one:
+// `hive notifier` in a terminal starts it on its own then. Folded, it is only
 // the three icons, one above the other. switch.js draws the icons and the button,
 // and watching.js has what the icons say and how high this is. ServicesSwitch
 // has what the button does, and the bar's Services widget, which bar.js draws,
@@ -12,8 +12,8 @@
 //
 // main.js reads them along with the cards. The section goes only by its own
 // button, but for the watches of a space with several repos, for which it goes by
-// the Services tab's Watch row too. That tab goes by what was pressed here too, since
-// watch.js, dispatcher.js and notifier.js start and stop for both.
+// a press on the bar's button too, as that one does by a press here. watch.js,
+// dispatcher.js and notifier.js start and stop for both.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, run } from "herdr";
@@ -77,8 +77,8 @@ function one(stop) {
 
 /**
  * The watches of a space with several repos, as one of the services. Its `at` has the `watches`,
- * and the `button` that the Services tab's Watch row has for them, with whether it `can` be pressed,
- * so that both places agree. That is null when they are to be left alone, as when one can't be read.
+ * and the `button` that watchLine gives for them, with whether it `can` be pressed, by what was pressed
+ * in the sidebar or the bar, so that both places agree. That is null when they are to be left alone, as when one can't be read.
  * `processes` has those that Stop is for.
  */
 function spaceWatches() {
