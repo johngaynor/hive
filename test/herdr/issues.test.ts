@@ -593,6 +593,9 @@ for (const [what, bars, made, cards, lines, high] of ROOM) {
     assert.deepEqual([row.elementId, more.length], [bars, 0], "the bars are the last in the card");
     const heights = [identifier.high, status.high, row.padTop, row.kids[0].high];
     assert.ok(heights.every((one) => typeof one === "number"), "all that is in the card has a height of its own");
+    // What else would take room up or down, or move the bars off the middle, by the names that the stand-in kit keeps it under.
+    const spacing = [...["apart", "apartDown", "padTop", "padBottom"].filter((name) => name in card).map((name) => `card ${name}`), ...["padBottom", "high"].filter((name) => name in row).map((name) => `bars ${name}`)];
+    assert.deepEqual(spacing, [], "nothing else in the card takes room up or down");
     // Its border, a pixel at each edge, is part of its height, and what is in it is in the middle.
     assert.equal("centred" in card, true);
     const free = (card.high - 2 - heights.reduce((sum, one) => sum + one, 0)) / 2;
