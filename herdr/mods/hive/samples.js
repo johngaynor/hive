@@ -18,6 +18,7 @@ import { acrossSamples as routinesAcrossSamples, samples as routinesSamples } fr
 import { samples as runsSamples } from "./runs.js";
 import { samples as servicesSamples } from "./services.js";
 import { samples as servicesTabSamples } from "./services-tab.js";
+import { samples as servicesTileSamples } from "./services-tile.js";
 import { samples as testsSamples } from "./tests.js";
 import { samples as tileSamples } from "./tile.js";
 import { samples as viewsSamples } from "./views.js";
@@ -45,6 +46,7 @@ export const GROUPS = {
   routines: routinesSamples,
   "routines-across": routinesAcrossSamples,
   "services-tab": servicesTabSamples,
+  "services-tile": servicesTileSamples,
   runs: runsSamples,
   machines: machinesSamples,
   rented: rentedSamples,

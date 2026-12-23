@@ -24,7 +24,7 @@ import { orderedAt, readEnded } from "../../../src/routine/ended.ts";
 import type { EndedRoutine } from "../../../src/routine/ended.ts";
 import { END, FactoryError } from "../../../src/factory/factory.ts";
 import { factoryFor } from "../../../src/card/run-factory.ts";
-import { linesOf, readDid, readDidOrThrow, readDispatched, stepsLogged } from "../../../src/card/log.ts";
+import { linesOf, readDidOrThrow, readDispatched, stepsLogged } from "../../../src/card/log.ts";
 import type { Did, Entry } from "../../../src/card/log.ts";
 import { hasOrigin, readAt } from "../../../src/git/origin.ts";
 import { progressOf } from "../../../src/runner/progress.ts";
@@ -198,6 +198,8 @@ interface Watch {
   needs: Need[];
   /** What the repo's watches did, the newest first, whether or not one runs now. */
   did: Did[];
+  /** Why that can't be read, or null when it can. */
+  didProblem: string | null;
   /** The command that starts one, in the repo's main folder. It is of the hive that the panel is linked from. */
   start: string[];
 }
@@ -239,6 +241,8 @@ export interface Dispatcher {
   running: Watch["running"];
   /** What the dispatchers of this computer did, the newest first, whether or not one runs now. */
   did: Did[];
+  /** Why that can't be read, or null when it can. */
+  didProblem: string | null;
   /** The command that starts one, and the folder to run it in. It is of the hive that the panel is linked from. */
   start: string[];
   folder: string;
@@ -522,9 +526,18 @@ function readWatch(repo: string): Watch {
     running: inMilliseconds(running),
     looked: look !== null && (now || running === null) ? look.at.getTime() : null,
     needs: now ? look.needs : [],
-    did: readDid(repo).reverse(),
+    ...didOrWhy(() => readDidOrThrow(repo)),
     start: [...HIVE, "watch"],
   };
+}
+
+/** What `read` gives of what a service did, the newest first, or why it can't be read, which leaves the rest of the service as it is. */
+function didOrWhy(read: () => Did[]): { did: Did[]; didProblem: string | null } {
+  try {
+    return { did: read().reverse(), didProblem: null };
+  } catch (error) {
+    return { did: [], didProblem: firstLine(saidBy(error)) };
+  }
 }
 
 export interface Notifier {
@@ -547,7 +560,7 @@ function readNotifier(): Notifier | { problem: string } {
 /** This computer's dispatcher, whatever repo you are in, or why it can't be read, which leaves the repo's cards as they are. */
 function readDispatcher(): Dispatcher | { problem: string } {
   try {
-    return { running: inMilliseconds(dispatcherOf()), did: readDispatched().reverse(), start: [...HIVE, "dispatcher"], folder: homedir() };
+    return { running: inMilliseconds(dispatcherOf()), ...didOrWhy(readDispatched), start: [...HIVE, "dispatcher"], folder: homedir() };
   } catch (error) {
     return { problem: firstLine((error as Error).message) };
   }

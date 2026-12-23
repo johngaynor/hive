@@ -29,9 +29,9 @@ import { SOME_WATCHED, STARTS_MS, dispatcherTip, heightOf, keyOf, listed, notifi
  * Each service has its `title`, its `icon`, as the name of its file without .svg, the `tip` of how it stands, and the `command` that runs it.
  * One that is `optional` is for some only, as the notifier is for those who use Telegram, so that one that is off doesn't keep the button from Stop.
  */
-const WATCH = { title: "Watch", icon: "eye", tip: tipOf, command: "hive watch" };
-const DISPATCHER = { title: "Dispatcher", icon: "queue", tip: (at) => dispatcherTip(at, hereName()), command: "hive dispatcher" };
-const NOTIFIER = { title: "Notifier", icon: "bell", tip: notifierTip, command: "hive notifier", optional: true };
+export const WATCH = { title: "Watch", icon: "eye", tip: tipOf, command: "hive watch" };
+export const DISPATCHER = { title: "Dispatcher", icon: "queue", tip: (at) => dispatcherTip(at, hereName()), command: "hive dispatcher" };
+export const NOTIFIER = { title: "Notifier", icon: "bell", tip: notifierTip, command: "hive notifier", optional: true };
 
 /**
  * The services, the watch first. `at` is what was last read of it: null before

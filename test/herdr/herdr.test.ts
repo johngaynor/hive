@@ -939,6 +939,34 @@ for (const [what, file, runs, did] of DONE) {
   });
 }
 
+/** Each row is a service, and what makes the file of what it did a folder, which can't be read, and gives what the panel then has of the service. */
+const DID_UNREAD: [service: string, read: (t: TestContext) => { running: object | null; did: object[]; didProblem: string | null }][] = [
+  ["watch", (t) => {
+    const { checkout } = clonedRepo(t);
+    t.after(lockWatch(checkout)!);
+    assert.equal(cardsOf([checkout]).watch!.didProblem, null, "a file that isn't there is one with no lines");
+    mkdirSync(path.join(checkout, ".git/hive-watch.jsonl"));
+    return cardsOf([checkout]).watch!;
+  }],
+  ["dispatcher", (t) => {
+    const folder = path.dirname(dispatcherFile("lock"));
+    mkdirSync(folder, { recursive: true });
+    t.after(() => rmSync(folder, { recursive: true }));
+    t.after(lock(dispatcherFile("lock"), DISPATCHING)!);
+    assert.equal(printed().dispatcher.didProblem, null, "a file that isn't there is one with no lines");
+    mkdirSync(path.join(folder, "did.jsonl"));
+    return printed().dispatcher;
+  }],
+];
+for (const [service, read] of DID_UNREAD) {
+  test(`when what the ${service} did can't be read, the panel has why, and still that the ${service} runs`, (t) => {
+    const { running, did, didProblem } = read(t);
+    assert.notEqual(running, null);
+    assert.deepEqual(did, []);
+    assert.match(didProblem!, /^EISDIR: /);
+  });
+}
+
 /** A line of the record of routines on what became of the card of one. */
 const becomes = (id: string, card: unknown) => `${JSON.stringify({ time: "2026-01-05T13:41:00.000Z", id, card })}\n`;
 const IN_ISSUE = { what: "made", issue: { name: "LAB-12", title: "Fix it", link: "https://linear.app/acme/issue/LAB-12" } };

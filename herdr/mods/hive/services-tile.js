@@ -1,0 +1,127 @@
+// The Services tile of the layout hive-v3, at the bottom right: an icon each for
+// the watch, the dispatcher and the notifier, as the sidebar's Services section
+// has them, over one list of what the watch and the dispatcher did, the newest
+// first. In the folder of a space with several repos, that is what the watches of
+// all of them did. cards.ts reads no list of what the notifier did. It starts and
+// stops nothing.
+//
+// Three pills pick whose lines the list has: All, Watch or Dispatcher. Pause keeps
+// the list as it is, whatever is read after, and Resume shows it as it stands now.
+// The icons go on meanwhile. Both last while Herdr runs, also over a switch to
+// another layout and back.
+//
+// main.js reads all of this, in the block at the left of the head row, and shares
+// it, which has this drawn again. This reads nothing itself.
+import { div, svg } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { pill } from "./agents.js";
+import { MONO } from "./issues.js";
+import { seen } from "./seen.js";
+import { DISPATCHER, NOTIFIER, ServicesSwitch, WATCH } from "./services.js";
+import { didOf } from "./services-tab.js";
+import { small, statusIcon } from "./switch.js";
+import { frame } from "./tile.js";
+
+/** The pills, each with the icon of the lines that it keeps, or null for all. */
+const PILLS = { All: null, Watch: WATCH.icon, Dispatcher: DISPATCHER.icon };
+/** How many lines the list has at most. */
+const MOST = 200;
+
+/** The pill that is pressed, and the list that Pause keeps, as listOf gives it, or null while it isn't paused. */
+const kept = { shows: "All", paused: null };
+
+export class ServicesTile {
+  switch = new ServicesSwitch(); // Only for how the services stand.
+
+  draw(t) {
+    return tile(t, this.switch.marked(), kept.paused ?? listOf(seen()), kept.shows, kept.paused !== null, {
+      pick: (shows, cx) => {
+        kept.shows = shows;
+        cx.notify();
+      },
+      pause: (cx) => {
+        kept.paused = kept.paused === null ? listOf(seen()) : null;
+        cx.notify();
+      },
+    });
+  }
+}
+
+/** What there is to list of what the panel last read: the lines, as didOf gives them, and why for each service of which they can't be read. */
+function listOf(at) {
+  return { did: didOf(at), unread: unreadOf(at) };
+}
+
+/** Why what a service did can't be read, for each of which it can't, with the service's icon. It is `calm` when nothing is wrong, since the space is on another computer. An older cards.ts gives no `didProblem`. */
+function unreadOf({ problem, away, watch, didUnread, dispatcher }) {
+  const [eye, queue] = [WATCH.icon, DISPATCHER.icon];
+  return [
+    ...(problem ? [{ icon: eye, text: `Couldn't read the watch: ${problem}`, calm: Boolean(away) }] : []),
+    ...(watch?.didProblem ? [{ icon: eye, text: `Couldn't read what the watch did: ${watch.didProblem}` }] : []),
+    ...(didUnread ?? []).map(({ name, why }) => ({ icon: eye, text: `Couldn't read what the watch of ${name} did: ${why}` })),
+    ...(dispatcher?.problem ? [{ icon: queue, text: `Couldn't read the dispatcher: ${dispatcher.problem}` }] : []),
+    ...(dispatcher?.didProblem ? [{ icon: queue, text: `Couldn't read what the dispatcher did: ${dispatcher.didProblem}` }] : []),
+  ];
+}
+
+/** The tile, with the `services` as ServicesSwitch's `marked` gives them, and what the pill `shows` keeps of the list. */
+function tile(t, services, { did, unread }, shows, paused, clicks = {}) {
+  const keeps = ({ icon }) => PILLS[shows] === null || PILLS[shows] === icon;
+  const lines = did.filter(keeps).slice(0, MOST);
+  const whys = unread.filter(keeps);
+  return frame(t, "services-tile").gap(7)
+    .child(h_flex().flex_none().gap(10).items_center()
+      .child(div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child("Services"))
+      .child(state(t, paused))
+      .child(div().flex_1())
+      .children(services.map(({ words, at }) => statusIcon(t, words, at))))
+    .child(h_flex().flex_none().gap(2).items_center()
+      .children(Object.keys(PILLS).map((name) => pill(t, name, name === shows, 0, (cx) => clicks.pick?.(name, cx))))
+      .child(div().flex_1())
+      .child(small(t, "services-tile-pause", paused ? "Resume" : "Pause", paused ? "Show the list as it stands now" : "Keep the list as it is", (_event, cx) => clicks.pause?.(cx))))
+    .when(whys.length > 0, (el) => el.child(v_flex().id("services-tile-unread").flex_none().gap(2).text_size(11)
+      .children(whys.map(({ text, calm }) => div().text_color(calm ? t.dim : t.ansi1).child(text)))))
+    .when(lines.length > 0, (el) => el.child(v_flex().id("services-tile-list").flex_1().min_h(0).overflow_y_scrollbar()
+      .children(lines.map((line, i) => row(t, line, i)))))
+    .when(lines.length === 0 && whys.length === 0, (el) => el.child(div().id("services-tile-none").flex_none().text_color(t.dim).child("Nothing yet."))); // With a reason, there may be something.
+}
+
+/** The light, as the design system's StatusLight: a filled square while the list follows what is read, and a hollow one while it is paused. */
+function state(t, paused) {
+  const light = div().id("services-tile-light").flex_none().size(6);
+  return h_flex().id("services-tile-state").flex_none().gap(6).items_center().text_size(11).font_semibold().text_color(paused ? t.muted : t.foreground)
+    .child(paused ? light.border_1().border_color(t.muted) : light.bg(t.ansi2))
+    .child(paused ? "Paused" : "Live");
+}
+
+/** One thing that was done. The newest, which is the first, has a line at its left. */
+function row(t, { time, name, text, icon }, i) {
+  const it = h_flex().id(`services-tile-row-${i}`).flex_none().w_full().h(21).gap(8).items_center();
+  return (i === 0 ? it.pl(4).border_l(2).border_color(t.accent) : it.pl(6).border_t(1).border_color(t.border))
+    .child(div().flex_none().w(56).font_family(MONO).text_size(11).text_color(t.dim).child(new Date(time).toTimeString().slice(0, 8)))
+    .child(div().flex_none().child(svg(`mods/hive/${icon}.svg`).size(14)))
+    .when(name !== "", (el) => el.child(div().id(`services-tile-name-${i}`).flex_none().w(60).truncate().text_size(11).font_semibold().text_color(t.foreground).tooltip(name).child(name)))
+    .child(div().id(`services-tile-text-${i}`).flex_1().min_w(0).truncate().tooltip(text).child(text));
+}
+
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
+const NOW = new Date(2026, 0, 5, 14, 21, 8).getTime();
+const RUNS = { pid: 7, since: new Date(2026, 0, 5, 14, 2).getTime() };
+const WHY = "EISDIR: illegal operation on a directory, read";
+/** This many things that a service did, the newest first. */
+const done = (count, name, text) => Array.from({ length: count }, (_, i) => ({ time: new Date(NOW - i * 17_000).toISOString(), name, text }));
+const DISPATCHED = done(3, "rent-14", "Started LAB-137, shard 3 of 3");
+const SAMPLES = [
+  [{}, "All", false],
+  [{ watch: { running: RUNS, did: done(MOST, "LAB-135", `Not started after LAB-125 merged, ${"since it waits for LAB-130, ".repeat(4)}`) }, dispatcher: { running: RUNS, did: DISPATCHED } }, "All", false],
+  [{ watch: { running: null, did: done(2, "", "The watch started") }, dispatcher: { running: RUNS, did: DISPATCHED } }, "Watch", true],
+  [{ watch: { running: RUNS, did: [], didProblem: WHY }, dispatcher: { running: RUNS, did: [], didProblem: WHY } }, "All", false],
+  [{ watch: null, problem: "this space is on another computer", away: true, dispatcher: { problem: "node ended with 1" } }, "All", false],
+  [{ watch: null, watches: [], did: [], didUnread: [{ name: "web", why: WHY }], dispatcher: { running: null, did: DISPATCHED } }, "Dispatcher", false],
+];
+
+export function samples(t) {
+  const on = { repo: "/code/api", running: RUNS, tab: null };
+  const services = [{ words: WATCH, at: on }, { words: DISPATCHER, at: { problem: "node ended with 1" } }, { words: NOTIFIER, at: null }];
+  return SAMPLES.map(([at, shows, paused], i) => div().id(`services-tile-sample-${i}`).w(420).h(300).flex_none().child(tile(t, services, listOf(at), shows, paused)));
+}

@@ -43,7 +43,8 @@
 // sidebar, and draws only the row's background. It also reads the limits of the
 // Claude accounts every 2 minutes, as the Usage section does elsewhere, for the
 // settings and the bar. The part `tile` is a tile there
-// that has only its title for now, which tile.js draws.
+// that has only its title for now, which tile.js draws. The part `services-tile`
+// is the Services tile there, which services-tile.js draws.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
@@ -64,6 +65,7 @@ import { RunsView } from "./runs.js";
 import { tell } from "./seen.js";
 import { ServicesSection } from "./services.js";
 import { ServicesView } from "./services-tab.js";
+import { ServicesTile } from "./services-tile.js";
 import { Settings } from "./settings.js";
 import { SpaceView } from "./space.js";
 import { closeIdle } from "./tabs.js";
@@ -105,6 +107,7 @@ const SECTIONS = {
   settings: (cx) => new Settings(cx),
   bar: (cx) => new BarSection(cx),
   tile: () => new Tile(props().title),
+  "services-tile": () => new ServicesTile(),
 };
 
 /** The folders for cards.ts: those of the space's terminals, the nearest first, and then always the space's own, or "" when it has none, since cards.ts takes the last one for that. So the space's own can be there twice. */
