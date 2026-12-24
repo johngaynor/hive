@@ -1,8 +1,8 @@
 // Starts hive: none
 // The Test balance tile of hive-v3: what balance.ts prints of the lines and the rent
 // level that the dispatcher keeps, what the tile draws of that in each of its views,
-// how its switch picks one, when it reads, and how a pick from the dropdown in its
-// Scaler column sets the level.
+// how its switch picks one, when it reads, how a pick from the dropdown in its
+// Scaler column sets the level, and how the button Spike under that runs spike.ts.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -14,6 +14,7 @@ import { isDeepStrictEqual, promisify } from "node:util";
 import { balanceChart } from "../../herdr/mods/hive/balance-chart.js";
 import { LEVELS } from "../../src/runner/level.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
+import { SPIKE } from "../../src/runner/spike.ts";
 import { setEnv } from "../fake-claude.ts";
 import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
 
@@ -43,18 +44,18 @@ async function printed(t: TestContext, fill: (file: string) => void) {
   return JSON.parse(stdout);
 }
 
-/** Lines from so many minutes before `now`, each with its figures. */
-const linesAt = (now: number, figures: number[][]) => figures.map(([ago, own, rented, running, waiting]) => ({ time: new Date(now - ago! * 60_000).toISOString(), own: own!, rented: rented!, running: running!, waiting: waiting! }));
+/** Lines from so many minutes before `now`, each with its figures, the last of which, how many runs were shards, an older line lacks. */
+const linesAt = (now: number, figures: number[][]) => figures.map(([ago, own, rented, running, waiting, shards]) => ({ time: new Date(now - ago! * 60_000).toISOString(), own: own!, rented: rented!, running: running!, waiting: waiting!, ...(shards === undefined ? {} : { shards }) }));
 const textOfLines = (lines: object[]) => lines.map((line) => `${JSON.stringify(line)}\n`).join("");
 
-/** Each row is the lines that are kept, as `linesAt` takes them, and the mean of each view's chart, or null for a view with no chart. */
-const PRINTED: [what: string, figures: number[][], means: Record<View, string | null>][] = [
-  ["the charts of all views, each from the lines of its own time", [[300, 1, 0, 1, 0], [60, 1, 3, 1, 0], [45, 1, 5, 1, 0], [20, 4, 6, 7, 2], [1, 2, 1, 3, 9]], { "30m": "3.5", "1h": "4.0", "2h": "3.8", "8h": "3.0" }],
+/** Each row is the lines that are kept, as `linesAt` takes them, the mean of each view's chart, or null for a view with no chart, and how many percent of its runs were shards, where a line says so. */
+const PRINTED: [what: string, figures: number[][], means: Record<View, string | null>, inShards?: Record<View, number>][] = [
+  ["the charts of all views, each from the lines of its own time, also of those from before the shards were counted", [[300, 1, 0, 1, 0], [60, 1, 3, 1, 0, 0], [45, 1, 5, 1, 0, 1], [20, 4, 6, 7, 2], [1, 2, 1, 3, 9, 1]], { "30m": "3.5", "1h": "4.0", "2h": "3.8", "8h": "3.0" }, { "30m": 33, "1h": 50, "2h": 40, "8h": 40 }],
   ["null for the 30 minutes alone, when all the lines are older than those", [[300, 1, 0, 1, 0], [45, 4, 3, 7, 2]], { "30m": null, "1h": "3.0", "2h": "3.0", "8h": "1.5" }],
   ["null for the 30 minutes and the hour, when all the lines are older than the hour", [[300, 1, 0, 1, 0], [60, 4, 3, 7, 2]], { "30m": null, "1h": null, "2h": "3.0", "8h": "1.5" }],
   ["the chart of the 8 hours, and null for the others, when all the lines are older than 2 hours", [[300, 1, 0, 1, 0], [180, 4, 3, 7, 2]], { "30m": null, "1h": null, "2h": null, "8h": "1.5" }],
 ];
-for (const [what, figures, means] of PRINTED) {
+for (const [what, figures, means, inShards = byView(() => null)] of PRINTED) {
   test(`balance.ts prints ${what}, without a damaged line`, async (t) => {
     const before = Date.now();
     const lines = linesAt(before, figures);
@@ -63,6 +64,7 @@ for (const [what, figures, means] of PRINTED) {
     const either = [before, Date.now()].map((now) => ({ ...byView((view) => balanceChart(lines, now, view)), level })); // Another minute may have begun meanwhile.
     assert.ok(either.some((one) => isDeepStrictEqual(one, said)), JSON.stringify(said));
     assert.deepEqual(byView((view) => said[view]?.mean ?? null), means);
+    assert.deepEqual(byView((view) => said[view]?.inShards ?? null), inShards);
   });
 }
 
@@ -96,18 +98,18 @@ const barsOf = (before: number, tips: string[]) => [
   { running: 25, ownIdle: 50, rentedIdle: 25, waiting: 0, tip: tips[3] },
 ];
 const MARKS = ["+4", "+2", "0", "−2", "−4"];
-/** What balance.ts prints: the chart of each view, whose bars, times, mean and waiting time differ, and the level. */
+/** What balance.ts prints: the chart of each view, whose bars, times, mean, waiting time and share of shards differ, and the level. */
 const SAID = {
-  "30m": { bars: barsOf(26, TIPS["30m"]), marks: MARKS, times: ["13:21", "13:31", "13:41", "now"], rented: 1, mean: "1.2", waited: 7 },
-  "1h": { bars: barsOf(56, TIPS["1h"]), marks: MARKS, times: ["12:51", "13:06", "13:21", "13:36", "now"], rented: 1, mean: "1.1", waited: 9 },
-  "2h": { bars: barsOf(116, TIPS["2h"]), marks: MARKS, times: ["11:51", "12:21", "12:51", "13:21", "now"], rented: 1, mean: "0.9", waited: 12 },
-  "8h": { bars: barsOf(92, TIPS["8h"]), marks: MARKS, times: ["06:05", "08:05", "10:05", "12:05", "now"], rented: 1, mean: "0.6", waited: 135 },
+  "30m": { bars: barsOf(26, TIPS["30m"]), marks: MARKS, times: ["13:21", "13:31", "13:41", "now"], rented: 1, mean: "1.2", waited: 7, inShards: 100 as number | null },
+  "1h": { bars: barsOf(56, TIPS["1h"]), marks: MARKS, times: ["12:51", "13:06", "13:21", "13:36", "now"], rented: 1, mean: "1.1", waited: 9, inShards: 0 },
+  "2h": { bars: barsOf(116, TIPS["2h"]), marks: MARKS, times: ["11:51", "12:21", "12:51", "13:21", "now"], rented: 1, mean: "0.9", waited: 12, inShards: 31 },
+  "8h": { bars: barsOf(92, TIPS["8h"]), marks: MARKS, times: ["06:05", "08:05", "10:05", "12:05", "now"], rented: 1, mean: "0.6", waited: 135, inShards: 8 },
   level: { level: "moderate", most: 8, ends: null as number | null },
 };
 /** The switch's texts while that view shows, each with its colour. */
 const switchOf = (view: View): [text: string, color: string][] => EVERY.map((each) => [VIEWS[each].word, each === view ? "background" : "muted"]);
 /** The Scaler column's texts while SAID's level holds, each with its colour. */
-const SCALER: [text: string, color: string][] = [["Scaler", "muted"], ["Moderate", "foreground"], ["up to 8 rented", "dim"]];
+const SCALER: [text: string, color: string][] = [["Scaler", "muted"], ["Moderate", "foreground"], ["Spike", "foreground"], ["up to 8 rented", "dim"]];
 
 /** The tile as the layout hive-v3 has it, in a world of its own, in which Herdr has `kept` what was shared before. */
 async function tile(kept: object = {}) {
@@ -142,25 +144,26 @@ async function tile(kept: object = {}) {
 }
 
 /** The texts of a view's chart with those over it, the switch and the Scaler column. */
-const chartTexts = (view: View, mean: string, waited: string): [text: string, color: string][] => [
-  ["1", "foreground"], [mean, "dim"], [`rented · ${VIEWS[view].word} avg`, "muted"], [waited, "blocked"], ["runs spent waiting", "muted"],
+const chartTexts = (view: View, mean: string, waited: string, inShards: string): [text: string, color: string][] => [
+  ["1", "foreground"], [mean, "dim"], [`rented · ${VIEWS[view].word} avg`, "muted"], [waited, "blocked"], ["runs spent waiting", "muted"], [inShards, "#5fafff"], ["in shards", "muted"],
   ...switchOf(view), ...[...MARKS, ...SAID[view].times].map((text): [string, string] => [text, "dim"]), ...SCALER,
 ];
 const UNREADABLE = says({ problem: "EACCES: permission denied" });
 /** Each row is how balance.ts ended, the view that shows, and all that the tile says then, the switch with it, with the colour of each. */
 type Drawn = [what: string, said: object, view: View, texts: [text: string, color: string][]];
 const DRAWN: Drawn[] = [
-  ["there is a chart", says(SAID), "30m", chartTexts("30m", "/ 1.2", "7 min")],
-  ["there is a chart", says(SAID), "1h", chartTexts("1h", "/ 1.1", "9 min")],
-  ["there is a chart", says(SAID), "2h", chartTexts("2h", "/ 0.9", "12 min")],
-  ["there is a chart", says(SAID), "8h", chartTexts("8h", "/ 0.6", "135 min")],
+  ["there is a chart", says(SAID), "30m", chartTexts("30m", "/ 1.2", "7 min", "100%")],
+  ["there is a chart", says(SAID), "1h", chartTexts("1h", "/ 1.1", "9 min", "0%")],
+  ["there is a chart", says(SAID), "2h", chartTexts("2h", "/ 0.9", "12 min", "31%")],
+  ["there is a chart", says(SAID), "8h", chartTexts("8h", "/ 0.6", "135 min", "8%")],
+  ["there is a chart, with no run in a line that has the shards", says({ ...SAID, "2h": { ...SAID["2h"], inShards: null } }), "2h", chartTexts("2h", "/ 0.9", "12 min", "–")],
   ...EVERY.map((view): Drawn => ["no dispatcher ran", says(null), view, [[`No dispatcher ran in the last ${VIEWS[view].span}.`, "muted"], ...switchOf(view)]]),
   ["one ran only before the 30 minutes", says({ ...SAID, "30m": null }), "30m", [["No dispatcher ran in the last 30 minutes.", "muted"], ...switchOf("30m")]],
-  ["one ran only before the 30 minutes", says({ ...SAID, "30m": null }), "1h", chartTexts("1h", "/ 1.1", "9 min")],
+  ["one ran only before the 30 minutes", says({ ...SAID, "30m": null }), "1h", chartTexts("1h", "/ 1.1", "9 min", "0%")],
   ["one ran only before the hour", says({ ...SAID, "30m": null, "1h": null }), "1h", [["No dispatcher ran in the last hour.", "muted"], ...switchOf("1h")]],
-  ["one ran only before the hour", says({ ...SAID, "30m": null, "1h": null }), "2h", chartTexts("2h", "/ 0.9", "12 min")],
+  ["one ran only before the hour", says({ ...SAID, "30m": null, "1h": null }), "2h", chartTexts("2h", "/ 0.9", "12 min", "31%")],
   ["one ran only before the 2 hours", says({ ...SAID, "30m": null, "1h": null, "2h": null }), "2h", [["No dispatcher ran in the last 2 hours.", "muted"], ...switchOf("2h")]],
-  ["one ran only before the 2 hours", says({ ...SAID, "30m": null, "1h": null, "2h": null }), "8h", chartTexts("8h", "/ 0.6", "135 min")],
+  ["one ran only before the 2 hours", says({ ...SAID, "30m": null, "1h": null, "2h": null }), "8h", chartTexts("8h", "/ 0.6", "135 min", "8%")],
   ...EVERY.map((view): Drawn => ["the file can't be read", UNREADABLE, view, [[`Couldn't read the last ${VIEWS[view].span}: EACCES: permission denied`, "ansi1"], ...switchOf(view)]]),
   ["balance.ts fails", { code: 1, stdout: "", stderr: "file:///load.ts:1\n\nError: it broke\n    at readLoads" }, "2h", [["Couldn't read the last 2 hours: it broke", "ansi1"], ...switchOf("2h")]],
   ["balance.ts ends without a word", { code: 137, stdout: "", stderr: "" }, "2h", [["Couldn't read the last 2 hours: node ended with 137", "ansi1"], ...switchOf("2h")]],
@@ -206,7 +209,7 @@ test("the Test balance tile shows the last 2 hours when Herdr starts, before any
   world.reads.shift()(says(SAID));
   await new Promise(setImmediate);
   const { texts } = drawn(fresh.draw(THEME, false, 480, 220, context()));
-  assert.deepEqual(texts.map(({ text, color }) => [text, color]), chartTexts("2h", "/ 0.9", "12 min"));
+  assert.deepEqual(texts.map(({ text, color }) => [text, color]), chartTexts("2h", "/ 0.9", "12 min", "31%"));
 });
 
 test("a click on a choice of the Test balance tile's switch that isn't marked shows its view at once, with no read, and one on the marked choice does nothing", async (t) => {
@@ -256,10 +259,10 @@ test("the Test balance tile keeps the view that was chosen while it is drawn aga
   assert.deepEqual(marked((await tile()).see()), ["8 h"], "a new tile");
 });
 
-/** The Scaler column that the tile draws: the word over the dropdown, the level on its face, and the caption. */
+/** The Scaler column that the tile draws: the word over the dropdown, the level on its face, and the caption, which is under Spike. */
 function scaler(ids: Map<string, any>) {
-  const [word, dropdown, caption, ...more] = ids.get("balance-scaler").kids;
-  assert.deepEqual(more, []);
+  const [word, dropdown, spike, caption, ...more] = ids.get("balance-scaler").kids;
+  assert.deepEqual([spike.elementId, more], ["balance-scaler-spike", []]);
   return { word: textOf(word), level: textOf(dropdown), caption: textOf(caption) };
 }
 const CHOICES = ["Off", "Low", "Moderate", "Aggressive", "Max"];
@@ -286,15 +289,15 @@ for (const [level, ends, shown, said] of FACES) {
     assert.deepEqual(row.kids.map((kid: any) => kid.elementId), ["balance-chart", "balance-scaler"]);
     assert.deepEqual([...its(row, "apart"), ...its(column, "wide", "fixed", "apart")], [12, 110, true, 4]);
     assert.deepEqual(its(ids.get("balance-chart"), "grows", "leastWide", "fixed"), [true, 0, null], "the chart takes the room that is left");
-    const [word, dropdown, caption] = column.kids;
-    assert.deepEqual([word, dropdown, caption].flatMap((el) => its(el, "textSize")), [11, 11, 10]);
+    const [word, dropdown, spike, caption] = column.kids;
+    assert.deepEqual([word, dropdown, spike, caption].flatMap((el) => its(el, "textSize")), [11, 11, 11, 10]);
     assert.deepEqual(its(dropdown, "spans", "high", "corner", "edge", "fill"), [true, 24, 6, "input", "raised"], "it has the look of the space selector");
     const [face, ...beside] = dropdown.kids;
     const [value, chevron, ...more] = face.kids;
     assert.deepEqual([beside, more], [[], []]);
     assert.deepEqual([textOf(value), ...its(value, "grows", "cut")], [shown, true, null], "the level isn't cut");
     assert.deepEqual(its(chevron, "file", "side", "color"), ["mods/hive/chevron.svg", 10, "muted"]);
-    assert.equal(opensMenu(dropdown), true);
+    assert.equal(isLit(dropdown), true);
     for (const el of [row, column, word, caption]) assert.equal(takesClick(el), false);
 
     const asked = world.asked.length;
@@ -307,10 +310,10 @@ for (const [level, ends, shown, said] of FACES) {
   });
 }
 
-/** Whether the dropdown takes a click, with the hand, and the hover on its face, that say so. It fails when it has only a part of that, or is dimmed though it takes one, or the other way round. */
-function opensMenu(dropdown: any): boolean {
-  const [click, pointer, alpha, ...rest] = its(dropdown, "click", "pointer", "alpha", "press", "hover");
-  const [hovered] = its(dropdown.kids[0], "hovered");
+/** Whether the dropdown or Spike takes a click, with the hand, and the hover on its face, that say so. It fails when it has only a part of that, or is dimmed though it takes one, or the other way round. */
+function isLit(control: any): boolean {
+  const [click, pointer, alpha, ...rest] = its(control, "click", "pointer", "alpha", "press", "hover");
+  const [hovered] = its(control.kids[0], "hovered");
   assert.deepEqual(rest, [null, null]);
   if (click === null) {
     assert.deepEqual([pointer, alpha, hovered], [null, 0.45, null], "it is dimmed");
@@ -374,8 +377,29 @@ async function setting(level: string | null = "moderate", ends: number | null = 
   };
   /** What level.ts was run with, each time. */
   const sets = () => world.asked.filter(([, [script]]: [string, string[]]) => script!.endsWith("/level.ts"));
-  return { ...it, dropdown, shown, caption, open, clickLine, look, pick, sets };
+  const spike = () => it.see().ids.get("balance-scaler-spike");
+  /** Runs what a click on Spike does, as it is drawn now, or as it was drawn then. */
+  const clickSpike = (element = spike()) => {
+    const cx = context();
+    element.click({}, cx);
+    cx.open = false; // The call has returned, as it does before spike.ts ends.
+    return cx;
+  };
+  /** What spike.ts was run with, each time. */
+  const spikes = () => world.asked.filter(([, [script]]: [string, string[]]) => script!.endsWith("/spike.ts"));
+  /** Has the timer read this, and gives how often the tile was drawn again for it. */
+  const reads = async (said: object) => {
+    const cx = context();
+    it.timer.tick(cx);
+    await it.endLast(said);
+    return cx.later.notified;
+  };
+  return { ...it, dropdown, shown, caption, open, clickLine, look, pick, sets, spike, clickSpike, spikes, reads };
 }
+type Tile = Awaited<ReturnType<typeof setting>>;
+/** What starts each script from the Scaler column. */
+const STARTS = { "level.ts": (it: Tile) => it.pick("Low"), "spike.ts": (it: Tile) => it.clickSpike() };
+const SCRIPTS = Object.keys(STARTS) as (keyof typeof STARTS)[];
 const DONE = { code: 0, stdout: "The level is set.\n", stderr: "" };
 const WHY = "The level can't be saved to /Users/you/.hive/dispatcher/rent-level: EACCES: permission denied";
 const REFUSED = { code: 1, stdout: "", stderr: `${WHY}\n` };
@@ -439,7 +463,7 @@ for (const [what, ended, caption] of ENDED) {
     const [before, menu] = [it.dropdown(), it.open()]; // As they were drawn before the pick.
     const set = it.pick("Low");
     assert.equal(set.notified, 1);
-    assert.equal(opensMenu(it.dropdown()), false);
+    assert.equal(isLit(it.dropdown()), false);
     assert.equal(it.shown(), "Moderate", "until the new level is read");
     const opened = world.overlays.length;
     before.click({}, context());
@@ -452,7 +476,7 @@ for (const [what, ended, caption] of ENDED) {
     await it.endLast(ended);
     assert.deepEqual(world.asked.slice(asked), [["node", ["/home/herdr/mods/hive/balance.ts"]]], "with no tick of the timer");
     assert.equal(set.later.notified, 1, "it is drawn again, whatever the read then gives");
-    assert.equal(opensMenu(it.dropdown()), true);
+    assert.equal(isLit(it.dropdown()), true);
     it.look();
     assert.equal(it.sets().length, 1, "a pick from while it ran is gone");
     await it.endLast(holding("low"));
@@ -460,16 +484,16 @@ for (const [what, ended, caption] of ENDED) {
   });
 }
 
-/** Each row is whether the old read began before the pick, or else while level.ts ran, and whether it ends before the new one. */
-const OLD_READS: [isBeforePick: boolean, isOldFirst: boolean][] = [[true, true], [true, false], [false, true], [false, false]];
-for (const [isBeforePick, isOldFirst] of OLD_READS) {
-  test(`the Scaler column never shows what a read gives that began ${isBeforePick ? "before the pick" : "while level.ts ran"}, when it ends ${isOldFirst ? "before" : "after"} the one that the set started`, async () => {
+/** Each row is the script that runs, whether the old read began before the click that ran it, or else while it ran, and whether it ends before the new one. */
+const OLD_READS = SCRIPTS.flatMap((script) => [[true, true], [true, false], [false, true], [false, false]].map(([isBefore, isOldFirst]) => [script, isBefore!, isOldFirst!] as const));
+for (const [script, isBefore, isOldFirst] of OLD_READS) {
+  test(`the Scaler column never shows what a read gives that began ${isBefore ? "before the click that ran" : "during"} ${script}, when it ends ${isOldFirst ? "before" : "after"} the one that follows ${script}`, async () => {
     const it = await setting();
-    if (isBeforePick) it.timer.tick(context());
-    it.pick("Low");
-    if (!isBeforePick) it.timer.tick(context());
-    assert.deepEqual(world.asked.slice(1).map(([, [script]]: [string, string[]]) => path.basename(script!)), isBeforePick ? ["balance.ts", "level.ts"] : ["level.ts", "balance.ts"]);
-    if (isBeforePick) await it.endLast(DONE);
+    if (isBefore) it.timer.tick(context());
+    STARTS[script](it);
+    if (!isBefore) it.timer.tick(context());
+    assert.deepEqual(world.asked.slice(1).map(([, [asked]]: [string, string[]]) => path.basename(asked!)), isBefore ? ["balance.ts", script] : [script, "balance.ts"]);
+    if (isBefore) await it.endLast(DONE);
     else await it.answer(DONE);
     assert.equal(world.reads.length, 2, "the new one doesn't wait for the old one");
     if (isOldFirst) {
@@ -488,14 +512,8 @@ for (const [isBeforePick, isOldFirst] of OLD_READS) {
 
 test("why the level wasn't set is the Scaler column's caption, in red and cut short, until the next set or the next read of the level but the one that follows at once", async () => {
   const it = await setting();
+  const { reads } = it;
   const red = [WHY, "ansi1", true, WHY];
-  /** Has the timer read this, and gives how often the tile was drawn again for it. */
-  const reads = async (said: object) => {
-    const cx = context();
-    it.timer.tick(cx);
-    await it.endLast(said);
-    return cx.later.notified;
-  };
   it.pick("Low");
   await it.endLast(REFUSED);
   assert.deepEqual(it.caption(), red);
@@ -513,21 +531,205 @@ test("why the level wasn't set is the Scaler column's caption, in red and cut sh
   assert.deepEqual(it.caption(), ["No level set", "dim", null, null], "the next set takes it away");
 });
 
-/** Each row is how level.ts ended without a word of hive's, and why the tile then says that nothing was set. */
-const UNSAID: [what: string, ended: () => object, why: string][] = [
-  ["is killed", () => ({ code: 137, stdout: "", stderr: "" }), "node ended with 137"],
-  ["can't be started", () => Promise.reject(new Error("No such program: node")), "No such program: node"],
-];
-for (const [what, ended, why] of UNSAID) {
-  test(`the Scaler column says why nothing was set, and can set again, when level.ts ${what}`, async () => {
+/** Each row is a script, how it ended without a word of hive's, and why the tile then says that nothing was done. */
+const UNSAID = SCRIPTS.flatMap((script): [script: typeof script, what: string, ended: () => object, why: string][] => [
+  [script, "is killed", () => ({ code: 137, stdout: "", stderr: "" }), "node ended with 137"],
+  [script, "can't be started", () => Promise.reject(new Error("No such program: node")), "No such program: node"],
+]);
+for (const [script, what, ended, why] of UNSAID) {
+  test(`the Scaler column says why nothing was done, and can run it again, when ${script} ${what}`, async () => {
     const it = await setting();
-    it.pick("Low");
+    STARTS[script](it);
     await it.endLast(ended());
     assert.deepEqual(it.caption(), [why, "ansi1", true, why]);
-    it.pick("Low");
-    assert.equal(it.sets().length, 2);
+    STARTS[script](it);
+    assert.equal([...it.sets(), ...it.spikes()].length, 2);
   });
 }
+
+/** Why Spike is refused, as spike.ts says it. */
+const NO_SPIKE = "No dispatcher is running, so nothing was rented. Start it, then spike again.";
+const SPIKE_REFUSED = { code: 1, stdout: "", stderr: `${NO_SPIKE}\n` };
+const RED = [NO_SPIKE, "ansi1", true, NO_SPIKE];
+const SPIKED = [`Spiked to ${SPIKE}`, "dim", null, null];
+const USUAL = ["up to 7 rented", "dim", null, null];
+
+for (const level of ["low", "moderate", "aggressive"]) {
+  test(`Spike under the Scaler dropdown is a button as wide as that while ${level} holds, and a click on it runs spike.ts with nothing more`, async () => {
+    const it = await setting(level);
+    const spike = it.spike();
+    const looks = ["spans", "high", "corner", "edge", "fill", "textSize"];
+    assert.deepEqual(its(spike, ...looks), [true, 24, 6, "input", "raised", 11]);
+    assert.deepEqual(its(spike, ...looks), its(it.dropdown(), ...looks));
+    assert.deepEqual(its(spike, "medium", "color", "tip"), [true, "foreground", null]);
+    const [face, ...beside] = spike.kids;
+    assert.deepEqual([its(face, "spans", "centred"), face.kids, beside], [[true, true], ["Spike"], []], "its label is in the middle, and the hover is over all of it");
+    assert.equal(isLit(spike), true);
+    assert.deepEqual(it.spikes(), []);
+    it.clickSpike();
+    assert.deepEqual(it.spikes(), [["node", ["/home/herdr/mods/hive/spike.ts"]]]);
+    assert.deepEqual(it.sets(), [], "the level stays");
+  });
+}
+
+/** Each row is how spike.ts ended, and the caption then. */
+for (const [what, ended, caption] of [["worked", DONE, SPIKED], ["was refused", SPIKE_REFUSED, RED]] as const) {
+  test(`Spike is busy and neither it nor the dropdown takes a click while spike.ts runs, and the tile reads at once when it ${what}`, async () => {
+    const it = await setting();
+    const [spike, dropdown, menu] = [it.spike(), it.dropdown(), it.open()]; // As they were drawn before the click.
+    const click = it.clickSpike();
+    assert.equal(click.notified, 1);
+    const busy = it.spike();
+    const [square, label, ...more] = busy.kids[0].kids;
+    assert.deepEqual([its(square, "side", "fill", "alpha"), label, more], [[6, "accent", 1], "Spiking…", []]);
+    assert.deepEqual([its(busy, "click", "pointer", "alpha", "color", "tip", "spans", "textSize"), its(busy.kids[0], "hovered", "spans", "centred")], [[null, null, null, "muted", null, true, 11], [null, true, true]]);
+    assert.equal(isLit(it.dropdown()), false);
+    assert.deepEqual(it.caption(), USUAL);
+
+    const opened = world.overlays.length;
+    dropdown.click({}, context());
+    assert.equal(world.overlays.length, opened);
+    assert.equal(it.clickSpike(spike).notified, 0);
+    it.clickLine(menu, "Low");
+    it.look();
+    assert.deepEqual([it.spikes().length, it.sets().length], [1, 0]);
+
+    const asked = world.asked.length;
+    await it.endLast(ended);
+    assert.deepEqual(world.asked.slice(asked), [["node", ["/home/herdr/mods/hive/balance.ts"]]], "with no tick of the timer");
+    assert.equal(click.later.notified, 1, "it is drawn again, whatever the read then gives");
+    assert.deepEqual([isLit(it.spike()), isLit(it.dropdown()), it.caption()], [true, true, caption]);
+    it.look();
+    assert.equal(it.sets().length, 0, "a pick from while it ran is gone");
+  });
+}
+
+test("Spike is dimmed and takes no click while a level is being set, and says nothing of it", async () => {
+  const it = await setting();
+  const before = it.spike();
+  it.pick("Low");
+  assert.deepEqual([isLit(it.spike()), textOf(it.spike()), ...its(it.spike(), "tip")], [false, "Spike", null]);
+  assert.equal(it.clickSpike(before).notified, 0);
+  assert.deepEqual(it.spikes(), []);
+  await it.endLast(DONE);
+  assert.equal(isLit(it.spike()), true);
+});
+
+/** Each row is a level at which a spike is of no use, or null for none that can be read, when it ends, and what the tooltip of Spike says. */
+const USELESS: [level: string | null, ends: number | null, tip: string][] = [
+  ["off", null, "Off gives each machine back at once. Set a level first."],
+  ["max", SOON, `Max holds ${LEVELS.max.most} machines already.`],
+  [null, null, "The level can't be read."],
+];
+for (const [level, ends, tip] of USELESS) {
+  test(`Spike is dimmed, takes no click and says "${tip}" while ${level ?? "no known level"} holds`, async () => {
+    const it = await setting("low");
+    const before = it.spike(); // As it was drawn while it took a click.
+    await it.reads(holding(level, ends));
+    assert.deepEqual([isLit(it.spike()), textOf(it.spike()), ...its(it.spike(), "tip")], [false, "Spike", tip]);
+    assert.equal(it.clickSpike(before).notified, 0);
+    assert.deepEqual(it.spikes(), []);
+    assert.equal(isLit(it.dropdown()), true, "a level can be set");
+  });
+
+  test(`Spike stays busy, with no tooltip, when a read that ends while spike.ts runs has ${level ?? "no known level"}`, async () => {
+    const it = await setting("low");
+    it.clickSpike();
+    await it.reads(holding(level, ends));
+    assert.deepEqual([it.shown(), textOf(it.spike()), ...its(it.spike(), "tip", "click", "alpha")], [FACES.find(([one]) => one === level)![2], "Spiking…", null, null, null]);
+  });
+}
+
+test("the caption of the Scaler column says that a spike worked until the next read but the one that follows at once, the next spike or the next level that is set", async () => {
+  const it = await setting();
+  const works = async () => {
+    it.clickSpike();
+    await it.endLast(DONE);
+    assert.deepEqual(it.caption(), SPIKED);
+    await it.endLast(holding("moderate"));
+    assert.deepEqual(it.caption(), SPIKED, "the read that follows at once leaves it there");
+  };
+  await works();
+  assert.equal(await it.reads(holding("moderate")), 1, "it is drawn again, though the level is the same");
+  assert.deepEqual(it.caption(), USUAL);
+  await works();
+  const lit = it.spike();
+  it.clickSpike();
+  assert.deepEqual(it.caption(), USUAL, "the next spike takes it away");
+  await it.reads(holding("moderate"));
+  assert.equal(textOf(it.spike()), "Spiking…", "a read that ends meanwhile leaves it busy");
+  assert.equal(it.clickSpike(lit).notified, 0);
+  await it.answer(DONE);
+  assert.deepEqual(it.caption(), SPIKED);
+  await it.endLast(holding("moderate"));
+  it.pick("Low");
+  assert.deepEqual(it.caption(), USUAL, "the next set takes it away");
+  await it.endLast(REFUSED);
+  await it.endLast(holding("moderate"));
+  await works();
+  await it.reads(holding(null));
+  assert.deepEqual(it.caption(), ["No level set", "dim", null, null], "also a read with no level");
+});
+
+test("why a spike was refused is the Scaler column's caption, in red and cut short, until the next spike, the next set or the next read of the level but the one that follows at once", async () => {
+  const it = await setting();
+  const isRefused = async () => {
+    it.clickSpike();
+    assert.deepEqual(it.caption(), USUAL, "a new spike takes the last reason away");
+    await it.endLast(SPIKE_REFUSED);
+    assert.deepEqual(it.caption(), RED);
+    await it.endLast(holding("moderate"));
+    assert.deepEqual(it.caption(), RED, "the read that follows at once leaves it there");
+  };
+  await isRefused();
+  await isRefused();
+  assert.equal(await it.reads(holding("moderate")), 1, "it is drawn again, though the level is the same");
+  assert.deepEqual(it.caption(), USUAL);
+
+  await isRefused();
+  it.pick("Low");
+  assert.deepEqual(it.caption(), USUAL, "the next set takes it away");
+  await it.endLast(REFUSED);
+  await it.endLast(holding("moderate"));
+  assert.deepEqual(it.caption(), [WHY, "ansi1", true, WHY]);
+
+  await isRefused(); // Which takes away why the set failed, too.
+  for (const said of [holding(null), says(null), says({ problem: "EACCES: permission denied" }), holding(null)]) await it.reads(said);
+  assert.deepEqual(it.caption(), RED, "none of these read the level");
+  await it.reads(holding("moderate"));
+  assert.deepEqual(it.caption(), USUAL);
+});
+
+test("the square before Spiking… blinks while spike.ts runs and the tile can be seen, and nothing is drawn again for it else", async () => {
+  const it = await setting();
+  /** How often the timer has the tile drawn again. */
+  const blink = () => {
+    const cx = context();
+    it.start.timers[2]!.tick(cx);
+    return cx.notified;
+  };
+  /** The same, and how strong the square is then. */
+  const blinks = () => [blink(), it.spike().kids[0].kids[0].alpha];
+  assert.equal(blink(), 0);
+  it.clickSpike();
+  assert.deepEqual([blinks(), blinks(), blinks()], [[1, 0.25], [1, 1], [1, 0.25]]);
+  world.visible = false;
+  assert.equal(blink(), 0, "the window is hidden");
+  world.visible = true;
+  const compute = layoutOf("hive-v3");
+  const find = (node: any): any => (node.id === "v3-views" ? node : (node.children ?? []).map(find).find(Boolean));
+  find(compute).active = "v3-compute";
+  for (const layout of [compute, layoutOf("hive")]) {
+    world.layout = layout;
+    assert.equal(blink(), 0, "another view shows");
+  }
+  world.layout = layoutOf("hive-v3");
+  assert.deepEqual(blinks(), [1, 1]);
+  await it.endLast(DONE);
+  assert.equal(blink(), 0);
+  it.pick("Low");
+  assert.equal(blink(), 0, "nor while a level is set");
+});
 
 /** A moment 2 hours from now, and one an hour ago, as the file has them. */
 const [LATER, OVER] = [2, -1].map((hours) => new Date(Date.now() + hours * 60 * 60_000)) as [Date, Date];
@@ -613,7 +815,7 @@ for (const view of EVERY) test(`the Test balance tile's bars go up for the machi
 test("the Test balance tile reads as it starts and once a minute, only while hive-v3 is on, and at once when it is on again", async () => {
   const { see, answer, start, timer } = await tile();
   const tick = () => timer.tick(context());
-  assert.deepEqual(start.timers.map(({ ms }: { ms: number }) => ms), [60_000, 300]);
+  assert.deepEqual(start.timers.map(({ ms }: { ms: number }) => ms), [60_000, 300, 440], "the second looks for a pick and the third is for the square of Spike, and neither reads");
   see();
   tick();
   assert.deepEqual(world.asked, [["node", ["/home/herdr/mods/hive/balance.ts"]]], "one read at a time");

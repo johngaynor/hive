@@ -43,7 +43,7 @@ function archivingLinear(t: TestContext, issues: Listed[], fails?: RegExp) {
       gone.add(variables.id!);
       return { data: { issueArchive: { success: true } } };
     }
-    if (!isList) return statusAnswer(query, variables, () => "canceled") ?? { data: { issues: all([]) } }; // None is in Todo.
+    if (!isList) return statusAnswer(query, variables, () => "completed") ?? { data: { issues: all([]) } }; // None is in Todo.
     const nodes = linear.issues.map(({ number, type = "completed", completed, canceled, team = "LAB", openPart = false }) => ({
       id: `id-${number}`,
       identifier: `LAB-${number}`,
@@ -74,9 +74,9 @@ function archiveRepo(t: TestContext) {
 
 /** Each row is an issue that Linear lists, and whether the watch archives it. */
 const ROWS: [what: string, issue: Omit<Listed, "number">, archives: boolean][] = [
-  ["completed more than a day ago", { completed: 25 }, true],
+  ["completed a minute ago", { completed: 1 / 60 }, true],
+  ["completed at a time that this computer's clock hasn't reached", { completed: -1 / 60 }, true],
   ["canceled more than a day ago", { type: "canceled", canceled: 25 }, true],
-  ["completed less than a day ago", { completed: 23 }, false],
   ["canceled less than a day ago, and completed long before", { type: "canceled", canceled: 23, completed: 100 }, false],
   ["completed at a time that Linear doesn't give", {}, false],
   ["open again, though it was completed", { type: "unstarted", completed: 100 }, false],
@@ -90,20 +90,28 @@ for (const [what, issue, archives] of ROWS) {
     const linear = archivingLinear(t, [{ number: 5, ...issue }]);
     await pass(watch);
     assert.deepEqual(linear.archived, archives ? ["id-5"] : []);
-    assert.deepEqual(didFor(checkout, "LAB").filter((line) => line.includes("rchive")), archives ? ["LAB: Archived 1 issue that was closed for more than a day"] : []);
+    assert.deepEqual(didFor(checkout, "LAB").filter((line) => line.includes("rchive")), archives ? ["LAB: Archived 1 closed issue"] : []);
     assert.deepEqual(said(), []);
     const [{ query, variables }] = linear.lists as [{ query: string; variables: object }];
     assert.deepEqual(variables, { team: "LAB" });
-    for (const part of ["team: { key: { eq: $team } }", '{ state: { type: { eq: "completed" } }, completedAt: { lt: "-P1D" } }', '{ state: { type: { eq: "canceled" } }, canceledAt: { lt: "-P1D" } }']) assert.ok(query.includes(part), part);
+    for (const part of ["team: { key: { eq: $team } }", '{ state: { type: { eq: "completed" } } }', '{ state: { type: { eq: "canceled" } }, canceledAt: { lt: "-P1D" } }']) assert.ok(query.includes(part), part);
   });
 }
 
+test("a pass that archives three of four issues, as Linear refuses one, notes three", async (t) => {
+  const { checkout, watch } = archiveRepo(t);
+  const linear = archivingLinear(t, [5, 6, 7, 8].map((number) => ({ number, completed: 1 / 60 })), /issueArchive.*"id-6"/s);
+  await pass(watch);
+  assert.deepEqual(linear.archived, ["id-5", "id-6", "id-7", "id-8"], "each is asked for, the refused one too");
+  assert.deepEqual(didFor(checkout, "LAB").filter((line) => line.includes("Archived")), ["LAB: Archived 3 closed issues"]);
+});
+
 /** Each row is why a closed issue is held back, the issue, and what holds it, which gives back what ends that. */
 const HELD: [what: string, issue: Listed, hold: (checkout: string, issue: Listed) => () => void][] = [
-  ["it has an open sub-issue", { number: 5, completed: 100, openPart: true }, (_, issue) => () => void (issue.openPart = false)],
+  ["it has an open sub-issue", { number: 5, completed: 1 / 60, openPart: true }, (_, issue) => () => void (issue.openPart = false)],
   [
     "its card has a worktree",
-    { number: 5, type: "canceled", canceled: 100 },
+    { number: 5, completed: 1 / 60 },
     (checkout) => {
       const card = "LAB-5 Issue 5\n\nLink: https://linear.app/acme/issue/LAB-5";
       const made = makeWorktree(checkout, card);

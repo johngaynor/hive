@@ -97,6 +97,7 @@ test("a machine that is switched off has no row, no light and no part in the cou
 const TAGS: [what: string, of: { areas?: string[]; shard?: string }, more: string, failed: number, tag: string | null][] = [
   ["a shard", { areas: [], shard: "2/4" }, "a-card · build, shard 2 of 4 of all the tests, in /code/a-card", 0, "2/4"],
   ["a shard with tests that failed", { areas: [], shard: "1/4" }, "a-card · build, shard 1 of 4 of all the tests, in /code/a-card", 3, "1/4"],
+  ["a shard of two areas", { areas: ["runner", "card"], shard: "2/4" }, "a-card · build, shard 2 of 4 of the areas runner card, in /code/a-card", 0, "2/4"],
   ["a run of two areas", { areas: ["tests", "herdr"], shard: "" }, "a-card · build, the areas tests herdr, in /code/a-card", 0, "tests herdr"],
   ["a run of areas that are 12 characters in all", { areas: ["routine", "card"], shard: "" }, "a-card · build, the areas routine card, in /code/a-card", 0, "routine card"],
   ["a run of areas that are more than 12 characters in all", { areas: ["tests", "herdr", "card"], shard: "" }, "a-card · build, the areas tests herdr card, in /code/a-card", 0, "tests herdr…"],

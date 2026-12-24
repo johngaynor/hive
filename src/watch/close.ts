@@ -3,7 +3,7 @@
 // they blocked started, and clears the merged card away. It also starts what
 // cards blocked that a watch of an older hive cleared away while it waited to
 // start again. About once an hour it archives the issues of the team that the
-// repo's hive.yaml names that were closed more than a day ago.
+// repo's hive.yaml names that were completed, or canceled more than a day ago.
 
 import { hasCard } from "../card/breakdown.ts";
 import { closeIssue, closedBefore } from "../card/card.ts";
@@ -160,18 +160,19 @@ const ARCHIVE_EVERY = 60 * MINUTE;
 const MOST_REFUSED = 3;
 
 /**
- * Archives the issues that were closed more than a day ago in the place that the
- * repo's hive.yaml names in `issues`, when its tracker archives any, on the
- * first pass and then once an hour. One whose card has a worktree in the repo is
- * left for later, since the card may go on and change its issue. What goes
- * wrong is said once, until that changes or a try goes well, and doesn't keep
- * the other issues from it. Nothing is said when the watch was stopped
- * meanwhile, which may be all that was wrong. It never fails.
+ * Archives the issues that were completed, however recently, or canceled more
+ * than a day ago in the place that the repo's hive.yaml names in `issues`, when
+ * its tracker archives any, on the first pass and then once an hour. One whose
+ * card has a worktree in the repo is left for later, since the card may go on
+ * and change its issue. What goes wrong is said once, until that changes or a
+ * try goes well, and doesn't keep the other issues from it. Nothing is said when
+ * the watch was stopped meanwhile, which may be all that was wrong. It never
+ * fails.
  */
 async function archiveClosed(watch: Watch, asks: () => Asks, stop?: AbortSignal): Promise<void> {
   const isEnding = () => watch.ending || stop?.aborted === true;
   if (isEnding() || (watch.archiveTried !== null && Date.now() - watch.archiveTried < ARCHIVE_EVERY)) return;
-  const named = placeOf(watch, asks, "closedLongAgo");
+  const named = placeOf(watch, asks, "toArchive");
   if (named === null) return;
   const { place, tracker } = named;
   watch.archiveTried = Date.now();
@@ -185,7 +186,7 @@ async function archiveClosed(watch: Watch, asks: () => Asks, stop?: AbortSignal)
   };
   let closed: IssueName[];
   try {
-    closed = await tracker.closedLongAgo!(place);
+    closed = await tracker.toArchive!(place);
   } catch (error) {
     if (!(await halted())) complain(wrongWith(error), `read the closed issues of the team ${place}, so it archived none of them`, "Its closed issues couldn't be read, so none was archived");
     return;
@@ -207,7 +208,7 @@ async function archiveClosed(watch: Watch, asks: () => Asks, stop?: AbortSignal)
       refused++;
     }
   }
-  if (archived > 0) noteDid(watch.repo, { name: place, text: `Archived ${archived} issue${archived === 1 ? " that was" : "s that were"} closed for more than a day` });
+  if (archived > 0) noteDid(watch.repo, { name: place, text: `Archived ${archived} closed issue${archived === 1 ? "" : "s"}` });
   if (wrong !== null) complain(wrong, `archive every closed issue of the team ${place}`, "Not every closed issue could be archived");
   else if (!isEnding()) watch.archiveSaid = null;
 }
