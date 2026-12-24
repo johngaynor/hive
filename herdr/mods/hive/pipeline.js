@@ -1,15 +1,22 @@
 // What the tile Pipeline of the layout hive-v3 shows: which factory and repo, and those
 // to choose from, how many of their cards are under way and need you, a column for each
-// step with the cards on it, and the step where they pile up. And the issues that wait to
-// start, for the column Todo. It imports nothing of Herdr's, so that the tests can run it.
-// pipeline-tile.js draws it.
+// step with the cards on it, how long a card usually is in it, the step where they pile
+// up, and the cards that merged today. And the issues that wait to start, for the column
+// Todo. It imports nothing of Herdr's, so that the tests can run it. pipeline-tile.js draws
+// it, and pipeline-reads.ts reads the logs and what merged.
 import { NEEDS } from "./answers.js";
 import { groupsOf, repoNameOf } from "./groups.js";
+import { median } from "./readings.js";
 
 /** From this many cards on, a step can be the one where they pile up. */
 const PILE = 3;
+/** How a step ended when its time counts, and how old its line may be, as pipeline-reads.ts reads them. */
+const COUNTED = ["done", "needs-human", "failed"];
+const KEPT_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
+ * @typedef {{ repo: string, time: string, step: string, event: string, seconds: number }} Line
+ * @typedef {{ repo: string, time: string, factory?: string }} Merge
  * @typedef {{ id: string | null, name: string, status: string, since: number, steps: string[], at: number, factory: string | null, repo?: string | null }} Card
  * @typedef {{ steps: { name: string }[], starts: { step: string, label?: string }[], edges: { from: string, to: string, label?: string }[] }} Graph
  * @typedef {{ uses?: { folder: string }, unsure?: true }} Named
@@ -208,6 +215,43 @@ function pileOf(columns) {
   const [first, second] = [...columns].sort((a, b) => b.cards.length - a.cards.length);
   if (first === undefined || first.cards.length < PILE || first.cards.length === second?.cards.length) return null;
   return { step: first.step, count: first.cards.length };
+}
+
+/**
+ * How long a card usually is in each of `steps`, those that have a column, by the step's name, without those that no
+ * line is of: the median in seconds, and the length of its bar, as its percentage of the largest median of them. It goes
+ * by the `lines` of the last 7 days, of the repo in the folder `repo`, or of all of them with null. A line doesn't say
+ * which factory it was of, so two factories share the median of a step that both have.
+ * @param {string[]} steps
+ * @param {Line[]} lines
+ * @param {string | null} repo
+ * @param {number} now
+ */
+export function timesOf(steps, lines, repo, now) {
+  const counted = lines.filter((line) => COUNTED.includes(line.event) && Date.parse(line.time) > now - KEPT_MS && (repo === null || line.repo === repo));
+  const medians = steps.flatMap((step) => {
+    const middle = median(counted.filter((line) => line.step === step).map(({ seconds }) => seconds));
+    return middle === null ? [] : [{ step, median: middle }];
+  });
+  const largest = Math.max(0, ...medians.map(({ median }) => median));
+  return new Map(medians.map(({ step, median }) => [step, { median, share: largest === 0 ? 0 : (100 * median) / largest }]));
+}
+
+/**
+ * The cards that merged since midnight, by the local time, the newest first: those of the factory in the folder
+ * `factory`, and those whose line names none, as an older hive wrote it, or all of them with null, when none can be told.
+ * They are of the repo in the folder `repo`, or of all of them with null.
+ * @template {Merge} M
+ * @param {M[]} merged
+ * @param {string | null} factory
+ * @param {string | null} repo
+ * @param {number} now
+ */
+export function mergedToday(merged, factory, repo, now) {
+  const midnight = new Date(now).setHours(0, 0, 0, 0);
+  return merged
+    .filter((one) => Date.parse(one.time) >= midnight && (repo === null || one.repo === repo) && (factory === null || one.factory === undefined || one.factory === factory))
+    .sort((a, b) => Date.parse(b.time) - Date.parse(a.time));
 }
 
 /**
