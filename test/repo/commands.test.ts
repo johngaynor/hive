@@ -127,7 +127,7 @@ function filesUnder(folder: string): string[] {
 /** Whether hive's own hive.yaml has its automerge-except commented out, as it has for now. Set it to false when the list is back. */
 const LIST_IS_OFF: boolean = true;
 
-test("hive's own repo lets its agents check the Herdr panel, keeps their settings, its workflows and all of its own code for a human to merge, and only those, has a routine's card made an issue of its Linear team, names no design of its own, runs all its tests in 4 shards, and pins the Herdr mod check to the dispatcher's own computer", () => {
+test("hive's own repo lets its agents check the Herdr panel, keeps their settings, its workflows and all of its own code for a human to merge, and only those, has a routine's card made an issue of its Linear team, names no design of its own, runs its tests in 32 shards at most, and pins the Herdr mod check to the dispatcher's own computer", () => {
   const { commands, except, issues, design, shards, testOn } = parseHiveFile(readFileSync(path.join(import.meta.dirname, "../../hive.yaml"), "utf8"));
   assert.ok(commands.includes("herdr-app check herdr/mods/hive"));
   const CODE = ["src", "herdr", "schemas", "rent"];
@@ -137,7 +137,7 @@ test("hive's own repo lets its agents check the Herdr panel, keeps their setting
     assert.deepEqual(except, []);
     assert.equal(issues, "LAB");
     assert.deepEqual(design, {});
-    assert.equal(shards, 4);
+    assert.equal(shards, 32);
     assert.deepEqual(testOn, { "herdr/mod-check": "this Mac" });
     return;
   }
@@ -150,7 +150,7 @@ test("hive's own repo lets its agents check the Herdr panel, keeps their setting
   assert.deepEqual(heldBackOf(["test/cli.test.ts", "README.md"], except), []);
   assert.equal(issues, "LAB");
   assert.deepEqual(design, {});
-  assert.equal(shards, 4);
+  assert.equal(shards, 32);
   assert.deepEqual(testOn, { "herdr/mod-check": "this Mac" });
 });
 

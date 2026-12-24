@@ -118,6 +118,26 @@ export function usesOn(machine: string, most: number): Use[] {
     .slice(0, most);
 }
 
+/** How many of the newest runs secondsBefore goes by. docs/tests.md names it too. */
+const NEWEST = 5;
+
+/**
+ * How many seconds a run of `areas`, or of all the tests with none, that leaves out
+ * the areas `without` took before as one, in the repo that `checkout` is of: the
+ * median of the newest runs that count, as runsBefore has them, or null when none
+ * does. One run alone would swing it, since machines differ in speed. A split run
+ * took the sum of what its shards took. It throws when the runs can't be read.
+ */
+export function secondsBefore(checkout: string, areas: string[], without: string[] = []): number | null {
+  const took = runsBefore(checkout, areas, without)
+    .slice(0, NEWEST)
+    .map((run) => run.reduce((sum, { seconds }) => sum + seconds, 0))
+    .sort((a, b) => a - b);
+  if (took.length === 0) return null;
+  const half = took.length / 2;
+  return (took[Math.ceil(half) - 1]! + took[Math.floor(half)]!) / 2; // The same one twice, when their number is odd.
+}
+
 /**
  * The runs of `areas`, or of all the tests with none, that passed and left out the
  * areas `without`, in the repo that `checkout` is of, the newest first. Both can be
@@ -137,12 +157,6 @@ function runsBefore(checkout: string, areas: string[], without: string[]): Use[]
   return [...asOne, ...[...split.values()].filter(hasEachShard)]
     .filter((run) => run.every(({ passed }) => passed === true))
     .sort((a, b) => ended(b) - ended(a));
-}
-
-/** How many tests `areas` had in the newest of runsBefore that reported its tests, or null when there is none. That of a split run is the sum of its shards. It throws when the runs can't be read. */
-export function testsBefore(checkout: string, areas: string[], without: string[] = []): number | null {
-  const tests = runsBefore(checkout, areas, without).map((run) => run.reduce((sum, { tests = 0 }) => sum + tests, 0));
-  return tests.find((sum) => sum > 0) ?? null;
 }
 
 /** The slowest shard of a split run, such as 1 of 8, how many seconds it took, and how many the others took on average. */

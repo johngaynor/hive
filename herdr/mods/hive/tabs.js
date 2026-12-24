@@ -1,12 +1,8 @@
-// The tabs of Herdr that cards run in, and how long a card has stood as it does,
-// for the Agents section and the Dashboard.
+// The tabs of Herdr that answers to cards run in: it opens each, and closes those that
+// have done. closing.js says which those are.
 import { appHome, exec, panes, run, spaces, terminals } from "herdr";
-import { claim, hiveTabs, isTabOf, replaced, shellOf, tabName, toClose } from "./closing.js";
-import { answerTabs, seen, tabOf, tellAnswerTabs } from "./seen.js";
-import { show } from "./views.js";
-import { age } from "./watching.js";
-
-export { age };
+import { claim, hiveTabs, replaced, tabName, toClose } from "./closing.js";
+import { answerTabs, seen, tellAnswerTabs } from "./seen.js";
 
 /** Whether tabs are being looked at, so that two looks don't close the same tab twice. */
 let looking = false;
@@ -25,17 +21,8 @@ async function probe(tabs) {
   }
 }
 
-/** The tabs that this closed. Herdr shows another tab in place of one that was closed, which isn't you going to look at another. */
-const closed = new Set();
-
-/** Whether the panel closed the tab, and it is gone, so that the Dashboard, the Hive view or another view that was over it needn't give way. A close that Herdr refused leaves the tab there, and it counts for nothing. */
-export function closedHere(id) {
-  return closed.has(id) && !spaces().some((space) => space.tabs.some((tab) => tab.id === id));
-}
-
 async function close(ids) {
   for (const id of ids) {
-    closed.add(id);
     try {
       await run("tab.close", { id, confirmed: true });
     } catch {} // It may have closed already.
@@ -82,7 +69,7 @@ export async function openAnswer(card, argv, key, spaceId) {
   if (space !== undefined && !space.machine) {
     const tabs = hiveTabs(space, panes(), terminals());
     const { idle } = await probe(tabs);
-    const old = replaced({ tabs: unchanged(space.id, tabs), card, idle, ...known() });
+    const old = replaced({ tabs: unchanged(space.id, tabs), card, idle, cards: seen().cards ?? [], answers: answerTabs().tabs });
     await close(old);
     before = before.filter((id) => !old.includes(id));
   }
@@ -90,47 +77,4 @@ export async function openAnswer(card, argv, key, spaceId) {
   if (space === undefined || space.machine) return; // Nothing here looks at the tabs of another computer.
   const wait = { space: space.id, name: tabName(card.name), folder: card.folder, key, before, at: Date.now() };
   tellAnswerTabs({ ...answerTabs(), pending: [...answerTabs().pending, wait] });
-}
-
-/** Goes to the card's tab, or opens one in its folder. */
-export function goTo(card) {
-  show("work");
-  const tab = tabFor(card);
-  if (tab === null) run("tab.new", { name: tabName(card.name), folder: card.folder });
-  else run("tab.select", { id: tab.id });
-}
-
-/**
- * Goes to a shell in the folder of a stuck card: that of the card's own idle tab,
- * or else a new one. The card's tab may be one whose command has ended, which
- * takes no typing, or one that a `cd` has taken elsewhere, so its name isn't enough.
- */
-export async function openShell(card) {
-  show("work");
-  const space = spaces().find((space) => space.active);
-  let id = null;
-  if (space !== undefined && !space.machine) {
-    const tabs = hiveTabs(space, panes(), terminals());
-    const { idle } = await probe(tabs);
-    id = shellOf({ tabs: unchanged(space.id, tabs), card, idle });
-  }
-  if (id === null) await run("tab.new", { name: tabName(card.name), space: space?.id, folder: card.folder });
-  else await run("tab.select", { id });
-}
-
-/** The tab that hive runs the card in, or else its own in the space you are in, as isTabOf in closing.js has it, and whether it is the one you are in. Null when there is none. */
-export function tabFor(card) {
-  const all = spaces().flatMap((space) => space.tabs.map((tab) => ({ ...tab, shows: space.active && tab.active, here: space.active })));
-  const runs = card.pid === null ? null : tabOf(card.pid);
-  const running = all.find(({ id }) => id === runs);
-  if (running !== undefined) return running;
-  const named = all.filter((tab) => tab.here && tab.name === tabName(card.name));
-  if (named.length === 0) return null;
-  const own = hiveTabs({ tabs: named }, panes(), terminals()).find((tab) => isTabOf(tab, card, known()));
-  return named.find(({ id }) => id === own?.id) ?? null;
-}
-
-/** What isTabOf goes by: the cards that were read, and the tabs that answers opened. */
-function known() {
-  return { cards: seen().cards ?? [], answers: answerTabs().tabs };
 }

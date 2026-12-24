@@ -507,17 +507,22 @@ for (const [what, handoffs, model] of MODELS) {
   });
 }
 
-/** Each row is a card's run, and whether it is saved with a copy of its factory in a folder of its own. */
-const FACTORIES: [what: string, copied: boolean][] = [
-  ["through the test factory", false],
-  ["through a factory in another folder", true],
+/** Each row is a card's run, and whether it is saved as it is, with a copy of its factory in a folder of its own, or as one whose factory was expanded from another folder. */
+const FACTORIES: [what: string, saved: "as it is" | "copied" | "expanded"][] = [
+  ["through the test factory has its run's factory folder", "as it is"],
+  ["through a factory in another folder has its run's factory folder", "copied"],
+  ["whose factory was expanded has the folder that it was expanded from", "expanded"],
 ];
-for (const [what, copied] of FACTORIES) {
-  test(`the panel's card ${what} has its run's factory folder`, (t) => {
+for (const [what, saved] of FACTORIES) {
+  test(`the panel's card ${what}`, (t) => {
     const { checkout } = clonedRepo(t);
     const { run } = cardAt(checkout, "A card", [handoff("plan", "build")]);
     let factory = run.factory;
-    if (copied) {
+    if (saved === "expanded") {
+      factory = "/spaces/acme/factories/small";
+      saveRun({ ...run, from: factory });
+    }
+    if (saved === "copied") {
       factory = mkdtempSync(path.join(tmpdir(), "hive-"));
       t.after(() => rmSync(factory, { recursive: true }));
       cpSync(run.factory, factory, { recursive: true });

@@ -20,7 +20,7 @@
 //
 // A row of filters over the list picks which machines it has. That pick and the
 // picked machine are kept only here, so they last while Herdr runs, also over a
-// switch to another view or layout and back. All is picked when it starts, and no
+// switch to another view and back. All is picked when it starts, and no
 // machine.
 //
 // The row of a rented machine that is idle has the button Give back, which returns it
@@ -33,7 +33,7 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
-import { pill } from "./agents.js";
+import { pill } from "./boxes.js";
 import { BLINK_MS } from "./dropdown.js";
 import { FleetReads, READ_MS, fleetHistory } from "./fleet-reads.js";
 import { lookAtRuns, readRuns, runsOf } from "./fleet-runs.js";

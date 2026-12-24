@@ -49,7 +49,7 @@ for (const [what, workers, machines, name = OWN] of MACHINES) {
 /** Names this computer, in the home folder that fakeDispatcher made. */
 const nameIt = (name: string) => writeFileSync(path.join(process.env.HOME!, ".hive/name"), `${name}\n`);
 
-test("the watch has the name of this computer when it can't run the tests, also for the Dashboard", async (t) => {
+test("the watch has the name of this computer when it can't run the tests, also for the panel", async (t) => {
   await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [gone(OWN)], waiting: [] })));
   nameIt("john-ms-m5m");
   fakeGh(t);

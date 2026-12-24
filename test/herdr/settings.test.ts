@@ -31,7 +31,7 @@ const SWITCHED = (on: string[], problem: string | null = null) => ({ code: 0, st
 /** The events that are on when ~/.hive/notify isn't there. */
 const DEFAULT_ON = ["needs-human", "failed", "waiting-on-you", "limit-wait", "cant-rent"];
 
-const layoutOf = (name: string) => JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", `herdr/layouts/${name}.json`), "utf8"));
+const layoutOf = () => JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", "herdr/layouts/hive-v3.json"), "utf8"));
 /** The node `id` in `node`, or undefined. */
 const find = (node: any, id: string): any => (node.id === id ? node : (node.children ?? []).map((kid: any) => find(kid, id)).find(Boolean));
 /** The stack of V3's views in the layout that is on. */
@@ -43,16 +43,16 @@ async function goTo(view: string): Promise<void> {
   applyV3View();
 }
 
-/** Has V3 come on, with Overview active as Herdr loads it, and then show the view that was chosen, as its head row has it do. */
-async function toV3(): Promise<void> {
-  world.layout = layoutOf("hive-v3");
+/** Has Herdr load the layout again, which has Overview active, and then show the view that was chosen, as its head row has it do. */
+async function loadAgain(): Promise<void> {
+  world.layout = layoutOf();
   const { applyV3View }: any = await import("../../herdr/mods/hive/v3-view.js");
   applyV3View();
 }
 
 /** A fresh world with V3 on and `view` showing, in which Herdr shows a view as it is asked to. `more` is what differs. */
 async function v3World(view: string, more: object): Promise<void> {
-  newWorld({ layout: layoutOf("hive-v3"), ...more });
+  newWorld({ layout: layoutOf(), ...more });
   fakeHerdr();
   world.answer = (what: string, asked: { child: string }) => {
     if (what === "layout.select") views().active = asked.child;
@@ -219,7 +219,7 @@ for (const [what, [first, ...rest], on] of TROUBLE) {
   });
 }
 
-/** An account that the Usage section shares, with the folders that are signed in to it. */
+/** An account that main.js shares, with the folders that are signed in to it. */
 const SIGNED_IN = (name: string | null, ...folders: (string | null)[]) => ({ name, folders, limits: null, problem: null });
 const OWN = SIGNED_IN("me@acme.test", null, "again");
 const SECOND = SIGNED_IN("b@acme.test", "b", "b2");
@@ -247,7 +247,7 @@ function accounts(settings: any) {
   };
 }
 
-/** Each row is the folder of the agents' account, the accounts that the Usage section shared, the names of the choices, the one that is marked, the one to click, and what account.ts is then given, or null when it isn't run. */
+/** Each row is the folder of the agents' account, the accounts that main.js shared, the names of the choices, the one that is marked, the one to click, and what account.ts is then given, or null when it isn't run. */
 const PICKS: [folder: string | null, usage: object[], names: string[], on: string, click: string, given: string[] | null][] = [
   [null, [OWN, SECOND], ["me@acme.test", "b@acme.test"], "me@acme.test", "b@acme.test", ["--folder", "b"]],
   [null, [OWN, SECOND], ["me@acme.test", "b@acme.test"], "me@acme.test", "me@acme.test", null],
@@ -289,7 +289,7 @@ for (const [folder, usage, names, on, click, given] of PICKS) {
   });
 }
 
-test("until the Usage section has read the accounts, the dialog says that they are being read, with no choice", async () => {
+test("until main.js has read the accounts, the dialog says that they are being read, with no choice", async () => {
   const { settings, opened } = await open();
   world.reads.shift()(BILLED("subscription"));
   await Promise.all(opened.spawned);
@@ -297,7 +297,7 @@ test("until the Usage section has read the accounts, the dialog says that they a
   assert.ok(accounts(settings).texts.includes("Reading your Claude accounts…"));
 });
 
-/** Each row is what account.ts answers, in turn, to the read as the dialog opens, to a click on the second account, and to the read after that, and then what is marked, what is said in red, and what the sidebar is told. */
+/** Each row is what account.ts answers, in turn, to the read as the dialog opens, to a click on the second account, and to the read after that, and then what is marked, what is said in red, and what is shared. */
 const ACCOUNT_TROUBLE: [what: string, answers: object[], on: string[], red: RegExp[], shared: object | null][] = [
   ["the read fails", [FAILED("no")], [], [/^no$/], null],
   ["the save fails", [ON(null), FAILED("no"), ON(null)], ["me@acme.test"], [/^no$/], { folder: null, signIn: null }],
@@ -429,7 +429,7 @@ for (const [what, answer, said] of KEY_LISTS) {
   });
 }
 
-/** Each row is what api-key.ts answers, in turn, to the read as the dialog opens, to a click on work, and to the read after that, and then what is marked, what is said in red, and what the sidebar is told. */
+/** Each row is what api-key.ts answers, in turn, to the read as the dialog opens, to a click on work, and to the read after that, and then what is marked, what is said in red, and what is shared. */
 const KEY_TROUBLE: [what: string, answers: object[], on: string[], red: RegExp[], shared: object | null][] = [
   ["the read fails", [FAILED("no")], [], [/^no$/], null],
   ["the save fails", [PAYS("default"), FAILED("no"), PAYS("default")], ["default"], [/^no$/], { name: "default", missing: false }],
@@ -499,7 +499,7 @@ for (const [what, space, answer, linear, admin] of KEY_LINES) {
   });
 }
 
-/** An account as the Usage section shares it, with how much of the weekly limit is used, or null for no figure. */
+/** An account as main.js shares it, with how much of the weekly limit is used, or null for no figure. */
 const ACCOUNT = (name: string | null, weekly: number | null) => {
   const limit = (used: number | null, resets: string) => (used === null ? null : { used, resets, resetsAt: new Date(2100, 0, 1).getTime() });
   return { name, limits: { asOf: Date.now(), weekly: limit(weekly, "Mon 6am") }, problem: null };
@@ -508,7 +508,7 @@ const FIGURES = (weekly: string[]) => [["Weekly", "muted"], weekly, ...(weekly[0
 const NAMED = (name: string) => [name, "foreground"];
 const PROBLEM = "Claude Code can't say how much is used: no answer";
 
-/** Each row is what the Usage section last shared of the accounts, or undefined before its first read in this run of Herdr, and what the dialog's Usage part then shows, each text with its colour. */
+/** Each row is what main.js last shared of the accounts, or undefined before its first read in this run of Herdr, and what the dialog's Usage part then shows, each text with its colour. */
 const USAGES: [what: string, shared: object[] | undefined, shown: string[][]][] = [
   ["nothing is read yet", undefined, [["Reading the usage of your Claude accounts…", "muted"]]],
   ["two accounts have figures, and one of them none for the week", [ACCOUNT("me@acme.test", 56), ACCOUNT("b@acme.test", null)], [
@@ -1169,8 +1169,6 @@ test("after Pair, the dialog looks every 3 seconds whether a chat has paired, as
   await pair();
   await goTo("overview");
   assert.deepEqual(await tick(null), [], "nor while another view shows, though a code waits");
-  world.layout = layoutOf("hive");
-  assert.deepEqual(await tick(null), [], "nor while Vibe is on");
 });
 
 /** The scripts that the settings read with, by name, in order, with those that the answer of keys.ts has it run. */
@@ -1211,8 +1209,7 @@ const SHOWINGS: [what: string, from: string, then: () => Promise<void>, reads: s
   ["Settings goes on showing", "settings", async () => {}, []],
   ["Compute is picked", "settings", () => goTo("compute"), []],
   ["Compute is picked, and Settings again before they are drawn", "settings", async () => (await goTo("compute"), goTo("settings")), READS],
-  ["Vibe comes on", "settings", async () => void (world.layout = layoutOf("hive")), []],
-  ["Vibe comes on, and then V3 again with Settings picked", "settings", async () => ((world.layout = layoutOf("hive")), toV3()), READS],
+  ["Herdr loads the layout again with Settings picked", "settings", loadAgain, READS],
 ];
 for (const [what, from, then, reads] of SHOWINGS) {
   test(`when ${what}, with ${from} showing first, the settings ${reads.length === 0 ? "read nothing" : "read all that they show, and once"}`, async () => {
@@ -1490,7 +1487,7 @@ for (const [what, answer, said, shared] of SPENDS) {
     world.reads.shift()(answer);
     await Promise.all(opened.spawned);
     assert.deepEqual(spent(), said);
-    assert.deepEqual(world.kept["hive-spend"] ?? null, shared, "what slice 3's Usage section is to show");
+    assert.deepEqual(world.kept["hive-spend"] ?? null, shared, "what is shared of the spend");
     assert.equal(opened.later.notified, notified + 1, "the dialog is drawn again once spend.ts has answered");
   });
 }
@@ -1599,7 +1596,7 @@ for (const [what, saved, mode, before, after, spent, again] of REPLACED) {
       world.reads.shift()(answer);
       await setImmediate();
     }
-    if (JSON.parse(spent.stdout).key === saved) assert.equal(world.kept["hive-spend"] ?? null, null, "the sidebar has no figure of the key before, also if the dialog closes now");
+    if (JSON.parse(spent.stdout).key === saved) assert.equal(world.kept["hive-spend"] ?? null, null, "no figure of the key before is shared, also if the dialog closes now");
     else assert.deepEqual(world.kept["hive-spend"], kept);
     if (before === null) {
       answerApiKey(PAYS(saved, true)); // From before the save, so the pick is read once more.

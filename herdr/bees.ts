@@ -1,13 +1,13 @@
 // Makes the pictures of the hive's mod that are drawn by a script. Run it with
 // `node herdr/bees.ts`. It takes no arguments and gives the same files each time.
 //
-// In herdr/mods/hive/pixel/ it makes panel.gif, strip.gif and square.gif, one for each
-// layout of the hive scene of hive-scene.js: a still picture of what never moves there,
-// the honeycomb floor and the cloud banks, whose shapes are in hive-art.js.
+// In herdr/mods/hive/pixel/ it makes strip.gif, a still picture of what never moves in
+// the hive scene of hive-scene.js, the honeycomb floor and the cloud banks, whose shapes
+// are in hive-art.js.
 //
-// It makes bee-beat.gif in herdr/mods/hive/ too, the bee of a running test on the
-// line beside the version, which beats its wings: bee-up.svg and then
-// bee-flat.svg, beside it, for 220 ms each.
+// It makes bee-beat.gif in herdr/mods/hive/ too, the bee of an open subagent before a
+// card's line, which beats its wings: bee-up.svg and then bee-flat.svg, which are beside
+// this script, for 220 ms each.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { LAYOUTS } from "./mods/hive/combs.js";
@@ -121,24 +121,23 @@ for (const [name, layout] of Object.entries(LAYOUTS)) {
   console.log(`${name}.gif: 1 frame, ${floor.length} bytes`);
 }
 
-/** The bees on the line beside the version: their folder, their size in pixels of their own, and their colours, after the clear one. */
-const LINE_FOLDER = path.join(import.meta.dirname, "mods/hive");
-const LINE_BEE = 16;
-const LINE_COLORS = ["", "ffaf00", "875f00", "e9e4dc"];
-/** The time that a running test's bee keeps its wings up, and then flat, in hundredths of a second. */
+/** The bee's size in pixels of its own, and its colours, after the clear one. */
+const BEE_SIZE = 16;
+const BEE_COLORS = ["", "ffaf00", "875f00", "e9e4dc"];
+/** The time that the bee keeps its wings up, and then flat, in hundredths of a second. */
 const BEAT = 22;
 
 /**
- * One frame of the bee on the line, from its SVG, which is made of rectangles
- * in its own pixels. Like the floors of the hive scene, it is twice as big as it
- * is drawn, with a clear pixel of its own on each side, which is cut off.
+ * One frame of the bee, from its SVG, which is made of rectangles in its own
+ * pixels. Like the floor of the hive scene, it is twice as big as it is drawn,
+ * with a clear pixel of its own on each side, which is cut off.
  */
-function lineFrame(name: string): Uint8Array {
-  const svg = readFileSync(path.join(LINE_FOLDER, name), "utf8");
-  const size = SCALE * (LINE_BEE + 2);
+function beeFrame(name: string): Uint8Array {
+  const svg = readFileSync(path.join(import.meta.dirname, name), "utf8");
+  const size = SCALE * (BEE_SIZE + 2);
   const pixels = new Uint8Array(size * size);
   for (const [, fill, d] of svg.matchAll(/<path[^>]*?fill="#([0-9a-f]{6})"[^>]*?d="([^"]+)"/g)) {
-    const color = LINE_COLORS.indexOf(fill!);
+    const color = BEE_COLORS.indexOf(fill!);
     if (color < 1) throw new Error(`${name} has a colour that the GIF hasn't: #${fill}`);
     for (const [, x, y, w, h] of d!.matchAll(/M(\d+) (\d+)h(\d+)v(\d+)/g)) {
       for (let j = 0; j < SCALE * Number(h); j++) {
@@ -150,7 +149,7 @@ function lineFrame(name: string): Uint8Array {
   return pixels;
 }
 
-// A running test's bee beats its wings: up, as in bee-up.svg, then flat, as in bee-flat.svg, whose bodies are the same.
-const beat = gif([lineFrame("bee-up.svg"), lineFrame("bee-flat.svg")], LINE_COLORS, SCALE * (LINE_BEE + 2), SCALE * (LINE_BEE + 2), BEAT);
-writeFileSync(path.join(LINE_FOLDER, "bee-beat.gif"), beat);
+// The bee beats its wings: up, as in bee-up.svg, then flat, as in bee-flat.svg, whose bodies are the same.
+const beat = gif([beeFrame("bee-up.svg"), beeFrame("bee-flat.svg")], BEE_COLORS, SCALE * (BEE_SIZE + 2), SCALE * (BEE_SIZE + 2), BEAT);
+writeFileSync(path.join(import.meta.dirname, "mods/hive/bee-beat.gif"), beat);
 console.log(`bee-beat.gif: 2 frames, ${beat.length} bytes`);

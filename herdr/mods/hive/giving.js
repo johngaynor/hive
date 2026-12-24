@@ -3,7 +3,7 @@
 // tile Fleet shows that on their rows, and in its pane for the picked machine.
 //
 // It is kept only here, by the name that the dispatcher has for the machine, so it
-// lasts while Herdr runs, also while the tile isn't there, as in Vibe. With setShared,
+// lasts while Herdr runs, also when the tile is made anew. With setShared,
 // Herdr would keep it over a restart, and a machine would be on its way for good.
 import { appHome, exec } from "herdr";
 import { short } from "./cells.js";

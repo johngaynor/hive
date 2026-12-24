@@ -103,14 +103,15 @@ export class Moving {
   }
 
   /**
-   * The combs as they stand at `now`, in the picture of `layout`. Each has its place on
+   * The combs as they stand at `now`, in the picture of the strip. Each has its place on
    * the floor or its slot as `at`, how big its `cloud` is, as a share of its full size,
    * or null for one on the floor, how far `up` it is, from 0 to 1, and its `cells`, from
    * back to front: the `kind`, as cellsOf has it, the pixel that it stands on, how `high`
    * it is, how far up its card's part is, as `card`, and its `id`, which its blinking and
    * its bee go by.
    */
-  at(now, layout = LAYOUTS.strip) {
+  at(now) {
+    const layout = LAYOUTS.strip;
     const onCloud = this.kind === CLOUDS;
     const { high: full } = this.kind;
     const places = onCloud ? slotsOf(layout) : layout.at;
@@ -138,14 +139,14 @@ export class Moving {
   }
 }
 
-/** The combs that combsOf gives, or with CLOUDS those of cloudsOf, all of them risen, in the picture of `layout`. */
-export function risen(combs, kind = FLOOR, layout = LAYOUTS.strip) {
+/** The combs that combsOf gives, or with CLOUDS those of cloudsOf, all of them risen. */
+export function risen(combs, kind = FLOOR) {
   const moving = new Moving(kind);
   moving.look(combs, 0);
-  return moving.at(0, layout);
+  return moving.at(0);
 }
 
-/** The scene over time, for a place that shows it: the tile Needs you, and the Hive view of Vibe. A place made anew has all that is there stand at once. */
+/** The scene over time, for the tile Needs you, which shows it. A tile made anew has all that is there stand at once. */
 export class Scene {
   /** The cell of each card, as combsOf gives them, so that a card keeps its own from one look to the next. They are given out afresh when you go to another space or repo. */
   seats = new Map();
@@ -183,9 +184,9 @@ export class Scene {
     } else if (!this.clouds.first) this.clouds.look([], this.now);
   }
 
-  /** The combs as they stand at the last look, on the floor and on clouds, in the picture of `layout`, as `at` of Moving gives them. */
-  combs(layout = LAYOUTS.strip) {
-    return [...this.moving.at(this.now, layout), ...this.clouds.at(this.now, layout)];
+  /** The combs as they stand at the last look, on the floor and on clouds, as `at` of Moving gives them. */
+  combs() {
+    return [...this.moving.at(this.now), ...this.clouds.at(this.now)];
   }
 }
 
@@ -241,7 +242,8 @@ export function beesOf(combs) {
 }
 
 /** Where a bee of beesOf is at `now`, as the pixel of its middle, whether it faces left, as `flip`, and whether it carries `honey`, or null while it is in the hive. */
-export function flyingAt(bee, now, layout = LAYOUTS.strip) {
+export function flyingAt(bee, now) {
+  const layout = LAYOUTS.strip;
   const hive = hiveAt(layout);
   const place = (x, y, flip, honey = false) => ({ x: Math.round(x), y: Math.round(y), flip, honey });
   if (bee.does === "home") {
