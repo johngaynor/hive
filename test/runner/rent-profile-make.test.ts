@@ -8,7 +8,7 @@
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { WAITS, makeProfile } from "../../src/runner/make-profile.ts";
@@ -16,7 +16,7 @@ import { dispatcherFile } from "../../src/runner/reach.ts";
 import { CLI, LIMIT, ownHome, test } from "../dispatching.ts";
 import { KEY, MADE, accountAws } from "../fake-aws.ts";
 import type { Account } from "../fake-aws.ts";
-import { setEnv } from "../fake-claude.ts";
+import { commands, setEnv } from "../fake-claude.ts";
 
 interface Ended {
   status: number | null;
@@ -35,12 +35,11 @@ function rent(...args: string[]): Promise<Ended> {
 
 const make = () => rent("profile", "--make", "--yes");
 
-/** Gives the test a home folder of its own where hive asks AWS with the profile older, with another profile and no region in the environment, and an account that has `has`. */
+/** Gives the test a home folder of its own where hive asks AWS with the profile older, with another profile and no region or key in the environment, and an account that has `has`. */
 function begin(t: TestContext, has: Partial<Account> = {}) {
   ownHome(t, "exit 0");
   setEnv(t, "AWS_PROFILE", "of-the-environment");
-  setEnv(t, "AWS_REGION", undefined);
-  setEnv(t, "AWS_DEFAULT_REGION", undefined);
+  for (const name of ["AWS_REGION", "AWS_DEFAULT_REGION", "AWS_ACCESS_KEY_ID"]) setEnv(t, name, undefined);
   mkdirSync(path.dirname(dispatcherFile("aws-profile")), { recursive: true });
   writeFileSync(dispatcherFile("aws-profile"), "older\n");
   return accountAws(t, has);
@@ -111,18 +110,33 @@ for (const args of [["--make", "--yes"], ["--yes", "--make"]]) {
   });
 }
 
-/** Each row is what aws says on stderr when it can't save the secret key, and what hive says of that. */
-const UNSAVED: [what: string, says: string, said: string][] = [
-  ["says why", "\n[Errno 13] Permission denied:\n  '~/.aws/credentials'\n", "[Errno 13] Permission denied: '~/.aws/credentials'"],
-  ["says nothing", "", "aws failed and said nothing"],
-  ["repeats the key", `Unknown options: ${KEY.secret}`, "Unknown options: <the secret key>"],
+const cantReach = (said: string) => `hive can't reach AWS with the profile hive-rent: ${said}. Check it with aws configure list --profile hive-rent, and run this again.`;
+const hasKey = (id: string) => `The IAM user hive-rent has the access key ${id} already, and the profile hive-rent on this computer doesn't work with it. Delete it with aws iam delete-access-key --user-name hive-rent --access-key-id ${id}, and run this again.`;
+const OPERATION = "when calling the DescribeInstances operation";
+const REFUSED = `An error occurred (UnauthorizedOperation) ${OPERATION}: You are not authorized to perform this operation`;
+
+const DISK = "\n[Errno 13] Permission denied:\n  '~/.aws/credentials'\n";
+const DISK_SAID = "[Errno 13] Permission denied: '~/.aws/credentials'";
+const NO_SECRET = `${cantReach("Partial credentials found in shared-credentials-file, missing: aws_secret_access_key")}\n${hasKey(KEY.id)}\n`;
+
+/** Each row is the setting that aws can't save, what it says on stderr, what hive says of that, and what hive says in a second run, on stderr when that fails too. */
+const UNSAVED: [setting: string, what: string, says: string, said: string, second: Partial<Ended>][] = [
+  ["aws_access_key_id", "says why", DISK, `the access key in the profile hive-rent: ${DISK_SAID}`, { stderr: `${hasKey(KEY.id)}\n` }],
+  ["aws_secret_access_key", "says why", DISK, `the access key in the profile hive-rent: ${DISK_SAID}`, { stderr: NO_SECRET }],
+  ["aws_secret_access_key", "says nothing", "", "the access key in the profile hive-rent: aws failed and said nothing", { stderr: NO_SECRET }],
+  ["aws_secret_access_key", "repeats the key", `Unknown options: ${KEY.secret}`, "the access key in the profile hive-rent: Unknown options: <the secret key>", { stderr: NO_SECRET }],
+  ["region", "says why", DISK, `the region in the profile hive-rent: ${DISK_SAID}`, { status: 0, stdout: THERE + POLICY + ASKS }],
 ];
 
-for (const [what, says, said] of UNSAVED) {
-  test(`when aws can't save the secret key and ${what}, hive says so without the key`, async (t) => {
-    begin(t, { fails: { "configure set aws_secret_access_key": says } });
-    assert.deepEqual(await make(), { status: 1, stdout: USER + POLICY, stderr: `hive couldn't save the access key in the profile hive-rent: ${said}.\n` });
+for (const [setting, what, says, said, second] of UNSAVED) {
+  test(`when aws can't save ${setting} and ${what}, hive says so without the secret key, and a second run ${second.status === 0 ? "saves it" : "names the key to delete"}`, async (t) => {
+    const { change, now } = begin(t, { fails: { [`configure set ${setting}`]: says } });
+    assert.deepEqual(await make(), { status: 1, stdout: USER + POLICY, stderr: `hive couldn't save ${said}.\n` });
     assert.equal(saved(), "older\n");
+    change({ fails: {} });
+    assert.deepEqual(await make(), { status: 1, stdout: THERE + POLICY, stderr: "", ...second });
+    assert.deepEqual(now().keys, [KEY.id]);
+    if (second.status === 0) assert.deepEqual(now().saved, MADE.saved);
   });
 }
 
@@ -132,17 +146,60 @@ test("a new key that AWS refuses at first is tried again", async (t) => {
   assert.deepEqual(inShort(calls).slice(-2), [CHECK, CHECK]);
 });
 
-test("a new key that AWS goes on refusing for 30 seconds is kept, and hive says how to go on", async (t) => {
-  const { calls, now } = begin(t, { lag: 10_000 });
-  assert.deepEqual(WAITS, { works: 30_000, look: 2000 });
-  const said: string[] = [];
-  await assert.rejects(makeProfile(true, (line) => said.push(line), { works: 4000, look: 100 }), {
-    message: "hive can't reach AWS with the profile hive-rent: An error occurred (AuthFailure) when calling the DescribeInstances operation: AWS was not able to validate the provided access credentials. Check it with aws configure list --profile hive-rent, and run this again.\nThe user and its key were made and saved. Run hive rent profile hive-rent in a minute.",
-  });
-  assert.equal(`${said.join("\n")}\n`, USER + POLICY + madeKey("eu-west-1"));
-  assert.ok(inShort(calls).slice(-2).every((call) => call === CHECK), "it was tried again");
-  assert.deepEqual([saved(), now().keys], ["older\n", [KEY.id]]);
+test("a key in the environment, which aws would take before the profile's, is left out of each check of the profile alone", async (t) => {
+  const { calls, now } = begin(t, { saved: { ...MADE.saved, aws_access_key_id: "KEY-DELETED" }, lag: 1 });
+  setEnv(t, "AWS_ACCESS_KEY_ID", "KEY-OF-ADMIN");
+  assert.deepEqual(await make(), { status: 0, stdout: ALL, stderr: "" });
+  assert.equal(now().saved.aws_access_key_id, KEY.id);
+  assert.deepEqual(calls().map(({ args, key }) => [args[0] === "ec2", key]), [
+    [true, undefined], ...Array.from({ length: 8 }, () => [false, "KEY-OF-ADMIN"]), [true, undefined], [true, undefined],
+  ]);
 });
+
+const KEPT = "The user and its key were made and saved. Run hive rent profile hive-rent in a minute.";
+
+/** Each row is an account whose key goes on not working, what hive says by then and at the end, and how often it asks AWS at least with the profile. */
+const NEVER: [what: string, has: Partial<Account>, said: string, message: string, checks: number][] = [
+  ["a new key that AWS goes on refusing", { lag: 10_000 }, USER + POLICY + madeKey("eu-west-1"), `${cantReach(REFUSED)}\n${KEPT}`, 3],
+  ["a new key that AWS refuses and then gives no answer for", { lag: 1, hangs: true }, USER + POLICY + madeKey("eu-west-1"), `${cantReach(REFUSED)}\n${KEPT}`, 3],
+  ["the profile's own key, whose policy was gone and that AWS goes on refusing", { ...MADE, policy: null, lag: 10_000 }, THERE + POLICY, `${cantReach(REFUSED)}\n${hasKey(KEY.id)}`, 3],
+  ["the profile's own key, whose policy was gone and that AWS then gives no answer for", { ...MADE, policy: null, hangs: true }, THERE + POLICY, cantReach("aws gave no answer in 5 seconds"), 2],
+  ["a profile that AWS gives no answer for at the first check", { ...MADE, hangs: true }, "", cantReach("aws gave no answer in 3 seconds"), 1],
+];
+
+for (const [what, has, says, message, checks] of NEVER) {
+  test(`${what} is kept, and hive ends in time and says the real reason`, async (t) => {
+    const { calls, now } = begin(t, has);
+    assert.deepEqual(WAITS, { answers: 30_000, works: 30_000, look: 2000 });
+    const said: string[] = [];
+    const began = Date.now();
+    await assert.rejects(makeProfile(true, (line) => said.push(line), { answers: 3000, works: 5000, look: 100 }), { message });
+    assert.ok(Date.now() - began < 25_000, "no try goes on for its own 30 seconds");
+    assert.equal(said.map((line) => `${line}\n`).join(""), says);
+    assert.ok(inShort(calls).filter((call) => call === CHECK).length >= checks);
+    assert.deepEqual([saved(), now().keys, now().saved], ["older\n", [KEY.id], MADE.saved]);
+  });
+}
+
+/** Each row is why the first check fails with no answer of AWS or of the profile, how the test has it so, what hive says, and the calls of aws. */
+const BROKEN: [what: string, breaks: (t: TestContext) => void, stderr: string, calls: string[]][] = [
+  ["a folder in place of ~/.hive/dispatcher/aws-profile", () => {
+    rmSync(dispatcherFile("aws-profile"));
+    mkdirSync(dispatcherFile("aws-profile"));
+  }, "The AWS profile can't be saved to ~/.hive/dispatcher/aws-profile: EISDIR", [CHECK]],
+  ["no aws", (t) => setEnv(t, "PATH", commands(t, {})), "hive rents machines with the aws command, and there is none here. Install the AWS CLI and sign in.\n", []],
+];
+
+for (const [what, breaks, says, does] of BROKEN) {
+  test(`with ${what}, hive says so and makes nothing`, async (t) => {
+    const { calls } = begin(t, MADE);
+    breaks(t);
+    const { status, stdout, stderr } = await make();
+    assert.deepEqual([status, stdout], [1, ""]);
+    assert.ok(stderr.replaceAll(process.env.HOME!, "~").startsWith(says), stderr);
+    assert.deepEqual(inShort(calls), does);
+  });
+}
 
 /** Each row is what is there before, the arguments, how the command ends, and the calls of aws. */
 const THERE_ALREADY: [what: string, has: Partial<Account>, args: string[], ends: Ended, calls: string[], after: string][] = [
@@ -155,8 +212,13 @@ const THERE_ALREADY: [what: string, has: Partial<Account>, args: string[], ends:
   ],
   [
     "a user with a key that isn't here", { hasUser: true, keys: ["KEY-OLD-1", "KEY-OLD-2"] }, ["--make", "--yes"],
-    { status: 1, stdout: THERE + POLICY, stderr: "The IAM user hive-rent has the access key KEY-OLD-1 already, and the profile hive-rent on this computer doesn't work with it. Delete it with aws iam delete-access-key --user-name hive-rent --access-key-id KEY-OLD-1, and run this again.\n" },
-    [...LOOKS, ...own("iam create-user", "iam put-user-policy", "iam list-access-keys")], "older\n",
+    { status: 1, stdout: THERE + POLICY, stderr: `${hasKey("KEY-OLD-1")}\n` },
+    [...LOOKS, ...own("iam create-user", "iam put-user-policy", "iam list-access-keys", "configure get")], "older\n",
+  ],
+  [
+    "a profile that works again some seconds after its policy is back", { ...MADE, policy: null, keys: ["KEY-OLD-1", KEY.id], lag: 1 }, ["--make", "--yes"],
+    { status: 0, stdout: THERE + POLICY + ASKS, stderr: "" },
+    [...LOOKS, ...own("iam create-user", "iam put-user-policy", "iam list-access-keys", "configure get", "configure get"), CHECK, CHECK], "hive-rent\n",
   ],
 ];
 
@@ -195,18 +257,19 @@ const signIn = (said: string) => `hive can't reach AWS with this computer's sign
 const DENIED = "\nAn error occurred (AccessDenied) when calling it:\n  Not authorized.\n";
 const SAID = "An error occurred (AccessDenied) when calling it: Not authorized";
 
-/** Each row is the call that fails, what was said by then, what hive says of it, and what a second run says once that call works. */
-const FAILS: [call: string, stdout: string, stderr: string, second: string][] = [
+/** Each row is the call that fails, what was said by then, what hive says of it, what a second run says once that call works, and what is there before when that isn't nothing. */
+const FAILS: [call: string, stdout: string, stderr: string, second: string, has?: Partial<Account>][] = [
   ["configure get", "", signIn(SAID), ALL],
   ["sts get-caller-identity", "", signIn(SAID), ALL],
   ["iam create-user", "", `hive couldn't make the IAM user hive-rent: ${SAID}.\n`, ALL],
   ["iam put-user-policy", USER, `hive couldn't make the policy hive-rent: ${SAID}.\n`, THERE + POLICY + madeKey("eu-west-1") + ASKS],
+  ["iam list-access-keys", THERE + POLICY, `hive couldn't make the access key of hive-rent: ${SAID}.\n`, THERE + POLICY + madeKey("eu-west-1") + ASKS, { hasUser: true }],
   ["iam create-access-key", USER + POLICY, `hive couldn't make the access key of hive-rent: ${SAID}.\n`, THERE + POLICY + madeKey("eu-west-1") + ASKS],
 ];
 
-for (const [call, stdout, stderr, second] of FAILS) {
+for (const [call, stdout, stderr, second, has = {}] of FAILS) {
   test(`when aws ${call} fails, hive says why and makes no more, and a second run goes on from there`, async (t) => {
-    const { calls, change } = begin(t, { fails: { [call]: DENIED } });
+    const { calls, change } = begin(t, { ...has, fails: { [call]: DENIED } });
     assert.deepEqual(await make(), { status: 1, stdout, stderr });
     assert.deepEqual([inShort(calls).at(-1), saved()], [own(call)[0], "older\n"]);
     change({ fails: {} });

@@ -53,7 +53,7 @@ export async function rentProfile(name?: string): Promise<void> {
   else say(name === "--none" ? removeProfile() : await setProfile(name));
 }
 
-/** hive rent profile --make: makes the AWS user, key and profile that hive then asks AWS with, or says what it would make unless `isSure`, which --yes is for. */
+/** hive rent profile --make: makes the AWS user, key and profile that hive then asks AWS with, or says what it would make unless `isSure`, which --yes is for. When the profile hive-rent works already, it has hive ask AWS with that either way. */
 export async function rentProfileMake(isSure: boolean): Promise<void> {
   await makeProfile(isSure, say);
 }

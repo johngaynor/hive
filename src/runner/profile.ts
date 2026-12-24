@@ -15,10 +15,10 @@ const asksWith = (name: string | null) => `hive asks AWS with ${name === null ? 
 /** Says with what hive asks AWS now, and asks it nothing. It throws an UnreadableProfile when the file can't be read. */
 export const profileText = (): string => asksWith(profileSet());
 
-/** Has hive ask AWS with the profile of that name from now on, once AWS has said with it which machines are rented, and says so. AWS has `limit` milliseconds for that. It throws a HiveError, with the profile from before still set, when none can have that name, as rentedInstances does, and when the file can't be saved. */
-export async function setProfile(name: string, limit?: number): Promise<string> {
+/** Has hive ask AWS with the profile of that name from now on, once AWS has said with it which machines are rented, and says so. AWS has `limit` milliseconds for that, and with `isAlone` is asked with no access key that the environment has. It throws a HiveError, with the profile from before still set, when none can have that name, as rentedInstances does, and when the file can't be saved. */
+export async function setProfile(name: string, limit?: number, isAlone = false): Promise<string> {
   if (!isProfileName(name)) throw new HiveError("An AWS profile's name has no spaces.");
-  await rentedInstances(limit, undefined, name);
+  await rentedInstances(limit, undefined, name, isAlone);
   const file = dispatcherFile("aws-profile");
   try {
     hiveFolder("dispatcher");
