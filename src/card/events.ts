@@ -46,6 +46,8 @@ export interface Event {
   question?: string;
   /** Of needs-human: whether a plain yes takes what the step recommends. */
   recommends?: boolean;
+  /** Of merged: the folder of the card's factory, its own when it was expanded into another. A line from before hive kept it has none. */
+  factory?: string;
   /** Of routine-ended: the routine's name. */
   routine?: string;
 }

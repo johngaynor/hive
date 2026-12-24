@@ -77,7 +77,7 @@ test("hive-v3 has the root of hive, no sidebar, a head row, and under it Needs y
                   children: [
                     view("v3-overview", [
                       box("v3-overview-tiles", "column", { weight: 1 }, [
-                        box("v3-top", "row", { px: 220 }, [tile("v3-runs", { weight: 1 }, { part: "test-runs" }), tile("v3-balance", { px: 480 }, { part: "balance" })]),
+                        box("v3-top", "row", { px: 232 }, [tile("v3-runs", { weight: 1 }, { part: "test-runs" }), tile("v3-balance", { px: 480 }, { part: "balance" })]),
                         box("v3-lower", "row", { weight: 1 }, [
                           byId(hive, "issues"),
                           box("v3-side", "column", { px: 420 }, [tile("v3-mac", { px: 158 }, { part: "mac" }), tile("v3-services", { weight: 1 }, { part: "services-tile" })]),
@@ -119,6 +119,11 @@ test("hive-v3 has the root of hive, no sidebar, a head row, and under it Needs y
                         { id: "v3-settings-lower", type: "row", size: { weight: 2 }, resizable: false, children: [tile("v3-settings-factory", { weight: 1 }, { part: "settings-factory" }), gap("v3-settings-lower-right")] },
                       ],
                     },
+                    // The view has the name that the others' tiles have before their -tile, so what is round the block has another.
+                    view("v3-routines", [
+                      { ...tile("v3-routines-box", { weight: 1 }, {}), children: [{ id: "v3-routines-tile", type: "block", content: { mod: "hive", props: { part: "routines" } } }] },
+                      gap("v3-routines-right"),
+                    ]),
                   ],
                 },
               ],
@@ -143,7 +148,7 @@ function start(name: string, kept: string, more: object = {}) {
 }
 
 const BUTTONS = ["view-layout-vibe", "view-layout-v3"];
-const SWITCH = ["v3-view-overview", "v3-view-cards", "v3-view-compute", "v3-view-settings"];
+const SWITCH = ["v3-view-overview", "v3-view-cards", "v3-view-compute", "v3-view-settings", "v3-view-routines"];
 
 for (const kept of ["vibe", "work"]) {
   test(`in hive-v3, with ${kept} kept, the head row has the logo, the space selector and the switch, with Overview lit, at the left, the six counts in its middle, and the two layout buttons, with V3 lit, and no gear at the right, and nothing opens a view of Vibe`, async () => {
@@ -153,7 +158,7 @@ for (const kept of ["vibe", "work"]) {
     const { applyLayout }: any = await import("../../herdr/mods/hive/layout.js");
     const row = new ViewsHead().draw(THEME);
     const { texts, ids } = drawn(row);
-    assert.deepEqual(texts.map(({ text }) => text), ["Space", "api", "Overview", "Cards", "Compute", "Settings", "–", "need you", "–", "working", "–", "rented", "–/h", "–", "tests", "–", "weekly", "–", "rented today", "Vibe", "V3"]);
+    assert.deepEqual(texts.map(({ text }) => text), ["Space", "api", "Overview", "Cards", "Compute", "Settings", "Routines", "–", "need you", "–", "working", "–", "rented", "–/h", "–", "tests", "–", "weekly", "–", "rented today", "Vibe", "V3"]);
     assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["v3-logo", "space-selector", "space-selector-face", "v3-switch", ...SWITCH, "v3-counts", "v3-count-needs", "v3-count-working", "v3-count-rented", "v3-count-tests", "v3-count-weekly", "v3-count-today", ...BUTTONS]);
     assert.deepEqual([...SWITCH, ...BUTTONS].filter((id) => ids.get(id).fill === "selected"), ["v3-view-overview", "view-layout-v3"]);
     const [logo, selector, toggle, , counts, , end] = row.kids;
@@ -257,6 +262,8 @@ const CLICKS: [from: string, to: string, runs: unknown[]][] = [
   ["cards", "settings", [selects("settings")]],
   ["settings", "cards", [selects("cards")]],
   ["cards", "cards", []],
+  ...["overview", "cards", "compute", "settings"].flatMap((other): [string, string, unknown[]][] => [[other, "routines", [selects("routines")]], ["routines", other, [selects(other)]]]),
+  ["routines", "routines", []],
 ];
 for (const [from, to, runs] of CLICKS) {
   test(`in hive-v3, with ${from} showing, a click on ${to} ${runs.length === 0 ? "does nothing" : "shows that one, and lights its button"}`, async (t) => {
@@ -276,11 +283,11 @@ for (const [from, to, runs] of CLICKS) {
 /** The time in the tests that go by how long ago Herdr was asked. */
 const NOW = 1_000_000_000_000;
 
-test("Compute shows again after a visit to Vibe, though Herdr loads the layout with Overview active, and is asked for again only when Herdr hasn't shown it in 200 ms", async (t) => {
+for (const view of ["compute", "routines"]) test(`${view} shows again after a visit to Vibe, though Herdr loads the layout with Overview active, and is asked for again only when Herdr hasn't shown it in 200 ms`, async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
   backAfter(t);
   start("hive-v3", "vibe");
-  await goTo("compute");
+  await goTo(view);
   await headRow();
   await (await headRow()).get("view-layout-vibe").click({}, context());
   await headRow();
@@ -293,12 +300,12 @@ test("Compute shows again after a visit to Vibe, though Herdr loads the layout w
   assert.equal(ids.get("v3-view-overview").fill, "selected", "the one that shows is lit until then");
   t.mock.timers.setTime(NOW + 199);
   await headRow();
-  assert.deepEqual(world.runs, [selects("compute")]);
+  assert.deepEqual(world.runs, [selects(view)]);
   world.answer = answer;
   t.mock.timers.setTime(NOW + 200);
   await headRow();
-  assert.deepEqual(world.runs, [selects("compute"), selects("compute")]);
-  assert.equal((await headRow()).get("v3-view-compute").fill, "selected");
+  assert.deepEqual(world.runs, [selects(view), selects(view)]);
+  assert.equal((await headRow()).get(`v3-view-${view}`).fill, "selected");
   assert.deepEqual(world.sets, []);
 });
 
@@ -378,6 +385,103 @@ test("the block beside Space in Settings has three columns as wide as each other
   assert.ok(!("mostHigh" in draw(Infinity).get("settings-linear-body")), "until the block has been measured, it is as high as it needs");
 });
 
+/** The part of the mod that the layout's block `id` names, and the `cx` that it was made with. */
+async function partOf(id: string) {
+  world.props = byId(world.layout, id).content.props;
+  const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+  const cx = context();
+  const part: any = new Hive();
+  part.init({}, cx);
+  return { part, cx };
+}
+
+const ROUTINES_NOW = new Date(2026, 0, 5, 18, 0).getTime();
+const HIVE_DO = ["node", "/hive/src/cli.ts", "do"];
+const ISSUE_LINE = "Can make a card in LAB and start it, or add to its open issue.";
+/** Each row is where the routines are, what cards.ts gives there, the repo whose rows are clicked, or null for a space with one, the folder that Start runs in, and what that adds to hive do. */
+const ROUTINES_IN: [where: string, found: object, repo: string | null, folder: string, args: string[]][] = [
+  ["a repo", { repo: "/code/api" }, null, "/code/api", ["guard"]],
+  [
+    "a space with two repos",
+    { repo: null, repos: ["api", "web"].map((name) => ({ name, folder: `/code/${name}` })), noRepo: "The space /s has more than one repo.", across: { folder: "/s", teams: [], repos: [], unread: [] } },
+    "web", "/s", ["--repo", "web", "guard"],
+  ],
+];
+for (const [where, found, repo, folder, args] of ROUTINES_IN) {
+  test(`the tile Routines of ${where} has the rows of Vibe's tab under its title, in the design's frame, from what the head row's block read alone, and its Start, Stop and reports work as there`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: ROUTINES_NOW });
+    start("hive-v3", "vibe", { spaces: [{ id: "s1", name: "api", folder: "/code/api", active: true, tabs: [] }] });
+    const of = repo === null ? {} : { repo };
+    const ended = [
+      { id: "guard-2", name: "guard", time: new Date(2026, 0, 5, 17, 0).toISOString(), passed: 7, failed: 3, problem: null, card: { what: "none" }, file: "/reports/2.md", ...of },
+      { id: "guard-1", name: "guard", time: new Date(2026, 0, 5, 16, 0).toISOString(), how: "stopped", runs: 4, ...of },
+    ];
+    const since = new Date(2026, 0, 5, 14, 2).getTime();
+    const routines = {
+      running: [{ name: "flaky-tests", pid: 7, since, ended: 4, waiting: 2, ...of }],
+      ended,
+      can: [{ name: "guard", description: "Checks the guard.", card: true, ...(repo === null ? {} : { repo, issues: "LAB" }) }],
+      start: HIVE_DO,
+      issues: repo === null ? "LAB" : null,
+      unread: [],
+    };
+
+    const { cx: readerCx } = await partOf("hive-reader");
+    const cards = world.asked.findIndex(([, [file]]: [string, string[]]) => path.basename(file!) === "cards.ts");
+    world.reads[cards]({ code: 0, stdout: JSON.stringify({ cards: [], watch: null, ...found, routines }), stderr: "" });
+    await readerCx.spawned[0];
+    Object.assign(world, { asked: [], reads: [], runs: [] });
+
+    const { part, cx } = await partOf("v3-routines-tile");
+    const draw = () => drawn(part.render(context()));
+    const { ids } = draw();
+    const { edge, corner, fill, whole, kids: [head, body, ...more] } = ids.get("tile");
+    assert.deepEqual([edge, corner, fill, whole, head.kids, head.color, head.textSize, head.bold, more], ["border", 8, "background", true, ["Routines"], "foreground", 13, true, []]);
+    assert.deepEqual([body.elementId, body.scrollsY, body.grows, body.leastHigh], ["routines", true, true, 0], "it is as high as the tile has room for, and not as what it holds");
+    const tag = repo === null ? [] : [repo];
+    const rows = [
+      ...tag, "guard", "Checks the guard.", ISSUE_LINE, "Start",
+      ...tag, "flaky-tests", "since 14:02 · 4 runs ended · 2 wait", "Stop",
+      "17:00", ...tag, "guard", "7 passed, 3 failed", "There was no card to make.",
+    ];
+    const stopped = ["16:00", ...tag, "guard", "4 runs ended", "Stopped, so there is no report."];
+    const texts = () => drawn(draw().ids.get("routines")).texts.map(({ text }) => text);
+    assert.deepEqual(texts(), [...rows, ...stopped]);
+    assert.deepEqual([world.asked, cx.timers, world.runs], [[], [], []], "it reads nothing itself");
+
+    const row = (id: string) => (repo === null ? id : `${repo} ${id}`);
+    const { startWith } = await import("../../herdr/mods/hive/starting.js");
+    const clicks = [`ended-${row("guard-2")}`, `routine-start-${row("guard")}`, `routine-stop-7 ${since}`].map((id) => {
+      const cx = context();
+      ids.get(id).click({}, cx);
+      return cx;
+    });
+    assert.deepEqual(world.asked, [
+      ["cat", ["/reports/2.md"]],
+      [...startWith([...HIVE_DO, ...args], folder), { cwd: folder, timeout: 120_000 }],
+      ["node", ["/home/herdr/mods/hive/stop.ts", "7"]],
+    ]);
+    assert.ok(["starting…", "stopping…"].every((said) => texts().includes(said)));
+    world.reads[0]({ code: 0, stdout: "All is well.", stderr: "" });
+    for (const end of world.reads.slice(1)) end({ code: 0, stdout: "", stderr: "" });
+    await Promise.all(clicks.flatMap(({ spawned }) => spawned));
+    assert.deepEqual(texts().slice(-stopped.length - 1), ["All is well.", ...stopped], "the report is under its row");
+  });
+}
+
+test("in hive-v3, going to another of Herdr's tabs while Routines shows asks Herdr for no other view", async (t) => {
+  backAfter(t);
+  start("hive-v3", "vibe", { tabs: [{ id: "t1", active: true }] });
+  await goTo("routines");
+  const { part } = await partOf("v3-routines-tile");
+  part.render(context());
+  world.runs = [];
+  world.tabs = [{ id: "t2", active: true }];
+  part.render(context());
+  assert.deepEqual(world.runs, []);
+  assert.equal(byId(world.layout, "v3-views").active, "v3-routines");
+});
+
 test("the Chat section asks Herdr to show and focus the chat whichever view shows, in Vibe too, and while Herdr has yet to show the one that was chosen", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: NOW }); // Chat asks for the same again after 200 ms.
   backAfter(t);
@@ -396,7 +500,7 @@ test("the Chat section asks Herdr to show and focus the chat whichever view show
     return world.runs;
   };
   const shown = [["layout.select", { stack: "chat-body", child: "chat-pane" }], ["agent.focus", { terminal: "t1" }]];
-  for (const view of ["overview", "cards", "settings", "compute"]) {
+  for (const view of ["overview", "cards", "settings", "routines", "compute"]) {
     await goTo(view);
     byId(world.layout, "chat-body").active = "chat-none"; // As Herdr loads it, so that each view has the same to ask for.
     assert.equal(byId(world.layout, "v3-views").active, `v3-${view}`);

@@ -4,18 +4,19 @@
 //
 // hive-v3 has no sidebar: a head row with the word hive, the space selector, which
 // space-menu.js draws and which changes the space there, a switch between its views
-// Overview, Cards, Compute and Settings, six counts, of the cards, the test machines, the rented
+// Overview, Cards, Compute, Settings and Routines, six counts, of the cards, the test machines, the rented
 // ones and the weekly limit, and the buttons. Under it, at the left of every view, is the tile
 // Needs you over Chat, and at the right the view that is picked,
 // as v3-view.js has it. Overview has the tiles Test runs and Test balance over Issues, This Mac and Services.
 // Cards has the tiles Pipeline, Card timeline and Flow, of pipeline-tile.js,
 // card-timeline-tile.js and flow-tile.js. Compute has the tiles Fleet, Autoscaler and Scaling trends, of fleet-tile.js,
 // autoscaler-tile.js and scaling-tile.js. Settings has the tile Space, of
-// settings-space-tile.js, and those of settings.js, over the tile Factory, of factory-tile.js. Chat and Issues are Vibe's, but that Issues has
+// settings-space-tile.js, and those of settings.js, over the tile Factory, of factory-tile.js.
+// Routines is one tile, with what Vibe's Routines tab has, of routineview.js. Chat and Issues are Vibe's, but that Issues has
 // a third pill, Agents, with the cards, as issues-section.js says. Test runs is what
 // runs-tile.js draws, Test balance is balance.js's, This Mac is mac-tile.js's, Services is services-tile.js's
 // and Needs you is needs.js's. hive tells it by a hidden empty row,
-// whose id is hive-v3. It has none of Vibe's views and no terminals. What the word's view
+// whose id is hive-v3. It has none of Vibe's other views and no terminals. What the word's view
 // in the sidebar
 // reads for the other parts, the block at the left of the head row reads there, and
 // the limits of the Claude accounts too, which the Usage section reads in Vibe.
