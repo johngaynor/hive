@@ -63,7 +63,10 @@ for (const [what, parts, fails, forAgent] of SHARDED) {
     const { repo, folder } = cardAt(t, "a", isSplit ? 2 : undefined, undefined, undefined, isPinned ? "this Mac" : undefined);
     writeFileSync(path.join(folder, "fails"), fails.join(" "));
     setEnv(t, "HIVE_FOR_AGENT", forAgent ? "yes" : undefined);
+    if (isSplit) countedBefore(600, [], isPinned ? [PINNED_AREA] : []);
+    const earlier = uses().length;
     const { status, stdout, stderr } = hiveTest(folder);
+    const added = uses().slice(earlier);
     const code = fails.length === 0 ? 0 : 1;
     assert.equal(status, code, stdout + stderr);
     const part = fails.length === 0 ? "" : `${HEADING}${fails.map((n) => `  test ${n}\n    test/${n}.test.ts:1\n    no\n`).join("")}`;
@@ -79,10 +82,10 @@ for (const [what, parts, fails, forAgent] of SHARDED) {
     assert.deepEqual(logOf(repo).map(({ event, tests }) => [event, tests]), [["started", undefined], [code === 0 ? "passed" : "failed", parts.length + fails.length]]);
     const counted = parts.map((n) => ({ ...NAMES[n]!.counted, ...(isPinned && n !== "pinned" ? { without: [PINNED_AREA] } : {}), tests: fails.includes(n) ? 2 : 1 }));
     const inOrder = (all: object[]) => all.map((one) => JSON.stringify(Object.entries(one).sort())).sort();
-    assert.deepEqual(inOrder(uses().map((use) => Object.fromEntries(Object.entries(use).filter(([name]) => ["areas", "shard", "without", "tests"].includes(name))))), inOrder(counted), "each part is counted by itself, in the order they ended");
-    const ids = (isShard: boolean) => [...new Set(uses().filter(({ shard }) => (shard !== undefined) === isShard).map(({ split }) => typeof split))];
+    assert.deepEqual(inOrder(added.map((use) => Object.fromEntries(Object.entries(use).filter(([name]) => ["areas", "shard", "without", "tests"].includes(name))))), inOrder(counted), "each part is counted by itself, in the order they ended");
+    const ids = (isShard: boolean) => [...new Set(added.filter(({ shard }) => (shard !== undefined) === isShard).map(({ split }) => typeof split))];
     assert.deepEqual([ids(true), ids(false)], [isSplit ? ["string"] : [], isSplit && !isPinned ? [] : ["undefined"]], "only a shard has the id of a split run");
-    if (isSplit) assert.equal(new Set(uses().flatMap(({ split }) => split ?? [])).size, 1, "the shards have the same one");
+    if (isSplit) assert.equal(new Set(added.flatMap(({ split }) => split ?? [])).size, 1, "the shards have the same one");
   });
 }
 
@@ -95,7 +98,7 @@ interface HandedIn {
   to: ServerResponse;
 }
 
-/** Starts hive test of `areas`, or of all the tests, in a repo that pins `pins` to this Mac and has 2 shards when `isSplit`. The areas that aren't pinned had 500 tests before, without the pinned ones. The dispatcher is a fake with 2 idle machines, which notes each part that is handed in, and leaves the answer to the test. */
+/** Starts hive test of `areas`, or of all the tests, in a repo that pins `pins` to this Mac and has 2 shards when `isSplit`. The tests that aren't pinned took 600 seconds before, without the pinned ones. The dispatcher is a fake with 2 idle machines, which notes each part that is handed in, and leaves the answer to the test. */
 async function handsIn(t: TestContext, pins: string[], isSplit: boolean, areas: string[]): Promise<{ handedIn: HandedIn[]; run: Started }> {
   ownHome(t, "echo printed"); // For its just. The fake has a home folder of its own.
   const handedIn: HandedIn[] = [];
@@ -108,7 +111,7 @@ async function handsIn(t: TestContext, pins: string[], isSplit: boolean, areas: 
     else to.writeHead(204).end(); // Any other request, such as one that cancels a run.
   });
   const rest = areas.filter((area) => !pins.includes(area));
-  if (rest.length > 0) countedBefore(rest, 500, pins);
+  countedBefore(600, rest, pins);
   const { checkout, commitToOrigin } = clonedRepo(t);
   commitToOrigin("justfile");
   commitToOrigin("hive.yaml", `${isSplit ? "test-shards: 2\n" : ""}${pins.length === 0 ? "" : `test-on:\n${pins.map((area) => `  ${area}: ${OWN}\n`).join("")}`}`);

@@ -41,7 +41,7 @@ interface Rules {
   design: Designs;
   /** The local services that its cards need, by their names, from hive's catalog, or none when it names none. */
   services: Services;
-  /** Its test-shards, which src/runner/tests.ts splits a run of all its tests, or of areas with many, through the dispatcher by, or null when it names none, and no run is split. */
+  /** Its test-shards, the most shards that src/runner/tests.ts splits a run of its tests through the dispatcher into, or null when it names none, and no run is split. */
   shards: number | null;
   /** The machine that a run of that test area goes to through the dispatcher, also as part of a wider run, by the area, each as it names them, or none when it pins none. */
   testOn: Record<string, string>;
