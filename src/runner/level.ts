@@ -10,27 +10,46 @@
 
 import { HiveError } from "../error.ts";
 import { hiveFolder, read, save } from "../files.ts";
+import { afterIdle, idleNow } from "./idle.ts";
 import { mayHaveRented, rentedInstances } from "./instances.ts";
 import { momentOf } from "./prices.ts";
 import { dispatcherFile } from "./reach.ts";
 import type { RentingState } from "./reach.ts";
 import { count } from "./runs.ts";
 import { KEPT, addLine, readScaled } from "./scaler-log.ts";
-import { standsHere } from "./stands.ts";
+import { asked } from "./stands.ts";
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 
-/** The levels: how many machines are rented at most, how many of them are spare while the rented ones are in use, how long one has no run before it is given back, and how long a run that a busy machine could take has to wait before one is rented for it, both in milliseconds. From `burst` runs that wait at once, none of them has to. One that `holds` has all of its machines rented whether runs wait or not, and is only ever set for a while. docs/rented-machines.md has them too. */
-export const LEVELS = {
-  low: { most: 5, spares: 0, idle: MINUTE, wait: 10 * MINUTE, burst: Infinity, holds: false },
-  moderate: { most: 8, spares: 0, idle: MINUTE, wait: 5 * MINUTE, burst: 5, holds: false },
-  aggressive: { most: 32, spares: 1, idle: MINUTE, wait: 0, burst: Infinity, holds: false },
+export type Level = "low" | "moderate" | "aggressive" | "max" | "off";
+
+interface Figures {
+  /** How many machines are rented at most. */
+  most: number;
+  /** How many of them are spare while the rented ones are in use. */
+  spares: number;
+  /** How long one has no run before it is given back, in milliseconds, or null for the idle time that the user sets, which idle.ts has. */
+  idle: number | null;
+  /** How long a run that a busy machine could take has to wait before one is rented for it, in milliseconds. */
+  wait: number;
+  /** From so many runs that wait at once, none of them has to. */
+  burst: number;
+  /** Whether it has all of its machines rented whether runs wait or not. Such a level is only ever set for a while. */
+  holds: boolean;
+}
+
+/** What each level does. docs/rented-machines.md has it too. */
+export const LEVELS: Record<Level, Figures> = {
+  low: { most: 5, spares: 0, idle: null, wait: 10 * MINUTE, burst: Infinity, holds: false },
+  moderate: { most: 8, spares: 0, idle: null, wait: 5 * MINUTE, burst: 5, holds: false },
+  aggressive: { most: 32, spares: 1, idle: null, wait: 0, burst: Infinity, holds: false },
   max: { most: 32, spares: 0, idle: Infinity, wait: 0, burst: Infinity, holds: true },
   off: { most: 0, spares: 0, idle: 0, wait: 0, burst: Infinity, holds: false },
 };
 
-export type Level = keyof typeof LEVELS;
+/** How long a machine has no run at a level with those figures before it is given back, where `set` is the idle time that the user set, or null when that can't be told. */
+export const idleOf = <Set extends number | null>({ idle }: Pick<Figures, "idle">, set: Set): number | Set => idle ?? set;
 
 export const isLevel = (word: string): word is Level => Object.hasOwn(LEVELS, word);
 
@@ -164,29 +183,17 @@ export async function levelText(): Promise<string> {
   return [described(levels, now), many, ...(why === null ? [] : [why]), ...note].join("\n");
 }
 
-/** What the level does that holds at that moment, with until when it holds and which one does then, if it was set for a while. */
+/** What the level does that holds at that moment, with until when it holds and which one does then, if it was set for a while. When it goes by the idle time and that can't be told, a line of its own says why. */
 function described(levels: Levels, at: number): string {
   const { level, ends } = holdsAt(levels, at);
-  const { most, spares, idle, wait, burst, holds } = LEVELS[level];
+  const { most, spares, wait, burst, holds } = LEVELS[level];
   const start = `The level is ${level}${ends === null ? "" : ` until ${momentOf(ends)}, and then ${levelAt(levels, ends)}`}`;
   if (level === "off") return `${start}: the dispatcher rents no machines, and gives each one that is rented back once it has no run and no run waits for it.`;
   if (holds) return `${start}: the dispatcher rents ${most} machines at once, on spot only, and gives none back for being idle.`;
   const [beside, stays] = spares === 0 ? ["", ""] : [` and ${spares} spare`, " The spare stays while a run waits or a rented machine has one."];
   const [waits, atOnce] = wait === 0 ? ["waits", ""] : [`has waited ${wait / MINUTE} minutes${burst === Infinity ? "" : `, or at once when ${burst} or more runs wait`}`, " A run that no busy machine could take doesn't wait."];
-  return `${start}: the dispatcher rents a machine for each run that ${waits}${beside}, ${most} at most, and gives each back after ${count(idle / MINUTE, "minute")} with no run.${stays}${atOnce}`;
-}
-
-/** What the dispatcher says of how it rents, and what the user is to know when none goes by the level. */
-async function asked(): Promise<{ note: string[]; renting?: RentingState }> {
-  try {
-    const stands = await standsHere();
-    if (stands === null) return { note: ["No dispatcher is running, so this counts once one runs."] };
-    if (stands.renting === undefined) return { note: ["The dispatcher is of an older hive, so it doesn't go by the level. Stop it, then start it again."] };
-    return { note: [], renting: stands.renting };
-  } catch (error) {
-    if (!(error instanceof HiveError)) throw error;
-    return { note: [error.message] };
-  }
+  const { idle, why } = idleNow();
+  return `${start}: the dispatcher rents a machine for each run that ${waits}${beside}, ${most} at most, and gives each back ${afterIdle(idle)}.${stays}${atOnce}${why === null ? "" : `\n${why}`}`;
 }
 
 /** How many machines are rented, by AWS itself. */

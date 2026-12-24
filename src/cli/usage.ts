@@ -107,16 +107,20 @@ export const USAGE = `Usage:
                               The name is the one that hive rent lists. With Ctrl-C before that, the machine is kept
   hive rent down --all        The same for every rented machine
   hive rent level <level>     Have the dispatcher rent a machine at AWS for each run that waits, and give each back once it is idle:
-                              low rents for a run that has waited 10 minutes, 5 at most, and gives each back after 1 minute with no run,
+                              low rents for a run that has waited 10 minutes, 5 at most,
                               moderate rents for a run that has waited 5 minutes, or at once when 5 or more wait, 8 at most,
-                              and gives back after 1 minute, both rent at once for a run that no busy machine could take,
-                              aggressive rents 32 and gives back after 1 minute, with 1 spare among them while a run waits or a rented machine has one,
-                              and off, as it is until you set another, rents none and gives each back once it has no run and no run waits for it
+                              both rent at once for a run that no busy machine could take,
+                              aggressive rents 32, with 1 spare among them while a run waits or a rented machine has one,
+                              and off, as it is until you set another, rents none and gives each back once it has no run and no run waits for it.
+                              The first three give each back after the idle time with no run, which is 1 minute until hive rent idle sets another
   hive rent level <level> --for <time>
                               The same for a while, such as 30m or 2h, after which the level before holds again.
                               max is only ever set so: it rents 32 at once, on spot only, whether runs wait or not, and holds them until then
   hive rent level             Say the level, until when it holds if it was set for a while, how many machines are rented,
                               and why when AWS can't be reached
+  hive rent idle <time>       Set how long a rented machine has no run before it is given back at low, moderate and aggressive,
+                              from 1m to 60m, such as 5m. The dispatcher goes by it from its next look
+  hive rent idle              Say how long that is
   hive rent spike             Have the dispatcher rent machines once, on spot only, until 32 are rented in all, whatever the level's most.
                               The level stays, and gives each back once it is idle. At off and at max it is refused
   hive rent profile <name>    Have hive ask AWS with that profile of the aws command from now on, also the dispatcher that runs,
