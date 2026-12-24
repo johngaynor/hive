@@ -28,6 +28,7 @@ export default async function* report(events: AsyncIterable<TestEvent>): AsyncGe
     if (type === "test:complete" && isFile) appendFileSync(file, `ended ${data.name.replaceAll("\n", " ")}\n`);
     const { error } = data.details;
     const passed = type === "test:complete" && data.details.passed;
+    if (passed && data.nesting > 0) continue; // A test inside another one, which count.ts doesn't count. One that failed is reported, since only its own error says why.
     // A file counts as a test here only when it crashed, since that says nothing of its tests.
     if (isFile && (passed || (error as { failureType?: string } | undefined)?.failureType === "subtestsFailed")) continue;
     // A test is reported as it ends, and a file that crashed only once Node gets to it in the order of the files, since what it said on stderr comes no sooner.

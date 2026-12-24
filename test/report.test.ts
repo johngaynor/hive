@@ -55,6 +55,24 @@ for (const [what, areas, shard, ran, says, without] of RUN) {
 /** How long each test has in the runs below, in milliseconds. */
 const LIMIT = 3000;
 
+/** Three tests that only block, so that their process never waits. The second passes once the report has the first, and fails when it doesn't within 10 seconds. */
+const BLOCKS = `import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+const isReported = () => readFileSync(process.env.HIVE_TESTS_REPORT, "utf8").includes("\\npassed one\\n");
+test("one", async () => {
+  await null;
+  spawnSync("sleep", ["0.1"]);
+});
+test("two", async () => {
+  await null;
+  for (const end = Date.now() + 10_000; !isReported(); spawnSync("sleep", ["0.05"])) if (Date.now() > end) throw new Error("one isn't reported while two runs");
+});
+test("three", async () => {
+  await null;
+  if (!isReported()) throw new Error("one isn't reported as three starts");
+});
+`;
+
 /** Each row is what a test file has, what it holds, what run.sh ends with, and what the file's tests report. */
 const LIMITED: [what: string, text: string, status: number, reports: string[]][] = [
   ...([
@@ -68,6 +86,7 @@ const LIMITED: [what: string, text: string, status: number, reports: string[]][]
   ]),
   ["a file of many quick tests that leaves a timer open reports each of them", 'setInterval(() => {}, 1000);\nfor (let i = 1; i <= 2000; i++) test(`quick ${i}`, () => {});\n', 0, Array.from({ length: 2000 }, (_, i) => `passed quick ${i + 1}`)],
   ["a file that takes longer than that passes", 'for (const name of ["a", "b", "c", "d", "e"]) test(name, () => setTimeout(1000));\n', 0, ["a", "b", "c", "d", "e"].map((name) => `passed ${name}`)],
+  ["a file whose tests block and never wait reports each of them as it ends", BLOCKS, 0, ["passed one", "passed two", "passed three"]],
 ];
 for (const [what, text, expected, reports] of LIMITED) {
   test(`when each of hive's own tests has a limit, ${what}`, (t) => {
@@ -145,12 +164,13 @@ const MIXED = `import { test } from "node:test";
 test("one", () => {});
 test("two", () => { throw new Error("no\\n\\nfailed to say more"); });
 test("three", { skip: true }, () => {});
-test("four", () => { throw "only text"; });`;
+test("four", () => { throw "only text"; });
+test("five", async (t) => { await t.test("a part of five", () => {}); });`;
 
 /** Each row is a test file, in the order that node starts them, what it holds, and what it adds to the report for each test. The one that waits is before the one that crashes, and runs until that has ended, so that Node gets to what that says late. */
 const FILES: [name: string, text: string, reports: (string | RegExp)[]][] = [
   ["a-first.test.ts", WAITS, ["passed waits"]],
-  ["b-second.test.ts", MIXED, ["passed one", "failed two\n  test/b-second.test.ts:3\n  no\n  \n  failed to say more", "passed three", "failed four\n  test/b-second.test.ts:5\n  only text"]],
+  ["b-second.test.ts", MIXED, ["passed one", "failed two\n  test/b-second.test.ts:3\n  no\n  \n  failed to say more", "passed three", "failed four\n  test/b-second.test.ts:5\n  only text", "passed five"]],
   ["c-crashes.test.ts", 'import "./gone.ts";', [/^failed test\/c-crashes\.test\.ts\n  test\/c-crashes\.test\.ts:1\n  test failed\n(?!.*^ +at )(  .*\n)*.*Cannot find module '.*gone\.ts'/ms]],
 ];
 
