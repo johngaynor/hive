@@ -14,9 +14,10 @@ import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { dispatch } from "../../src/runner/dispatcher.ts";
 import { DISPATCHING, HOST, asText, dispatcherFile } from "../../src/runner/reach.ts";
+import { hiveFolder } from "../../src/files.ts";
 import { git } from "../../src/git/git.ts";
 import { lock } from "../../src/lock.ts";
-import { HERE, LOST, NAMED, PINNED_AREA, RUNS_HERE, WAITS, cardAt, didFor, didIn, dispatchHere, hiveTest, isGoing, letEnd, logOf, ownHome, pinnedRepo, pinsTo, repoWithFile, rowsIn, startDispatcher, startTest, startedBy, uses } from "../dispatching.ts";
+import { HERE, LOST, NAMED, PINNED_AREA, RUNS_HERE, WAITS, cardAt, countedBefore, didFor, didIn, dispatchHere, hiveTest, isGoing, letEnd, logOf, ownHome, pinnedRepo, pinsTo, repoWithFile, rowsIn, startDispatcher, startTest, startedBy, uses } from "../dispatching.ts";
 import type { Named } from "../dispatching.ts";
 import { clonedRepo, commands, setEnv, until } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
@@ -335,15 +336,21 @@ const ONE_FREE = (waiting: number) => (answer: ServerResponse) => answer.writeHe
 /** The runs that hive test hands in for all the tests of a repo that pins PINNED_AREA, when the rest isn't split. */
 const REST_AS_ONE = [`${PINNED_AREA} on mini`, `all without ${PINNED_AREA}`];
 
-/** What hive test says when it hands those in, and could have split the rest, but for this. */
+/** Those that it hands in for the folder that holds PINNED_AREA then. */
+const HERDR_AS_ONE = [`${PINNED_AREA} on mini`, `herdr without ${PINNED_AREA}`];
+
+/** What hive test says when it hands either in, and could have split the rest, but for this. */
 const restAsOne = (why: string) => `${pinsTo("mini")}The other tests run as one, since ${why}\nThe tests go as 2 runs, and what they print shows once all have ended.\n`;
 
-/** Each row is what a run is of, the repo's hive.yaml, the areas that hive test is given, each run that it hands in, in no order, and what it says first: the area and machine of each pin, or the whole of it. Then the just that it finds, when that isn't the usual one, and how the dispatcher's machines stand, when that isn't TWO_FREE. */
-const WIDER: [of: string, file: string, areas: string[], runs: string[], says: [area: string, machine: string][] | string, given?: { just?: string; state?: typeof TWO_FREE }][] = [
+/** Each row is what a run is of, the repo's hive.yaml, the areas that hive test is given, each run that it hands in, in no order, and what it says first: the area and machine of each pin, or the whole of it. Then the just that it finds, when that isn't the usual one, and how the dispatcher's machines stand, when that isn't TWO_FREE. Then what makes the history that hive has of earlier runs, when it has one. */
+const WIDER: [of: string, file: string, areas: string[], runs: string[], says: [area: string, machine: string][] | string, given?: { just?: string; state?: typeof TWO_FREE; history?: () => void }][] = [
   ["all the tests as one", PINS_ONE, [], [`${PINNED_AREA} on mini`, `all without ${PINNED_AREA}`], [[PINNED_AREA, "mini"]]],
   ["all the tests in 2 shards", `test-shards: 2\n${PINS_ONE}`, [], [`${PINNED_AREA} on mini`, `all without ${PINNED_AREA} shard 1/2`, `all without ${PINNED_AREA} shard 2/2`], [[PINNED_AREA, "mini"]]],
   ["the folder that holds the pinned area", PINS_ONE, ["herdr"], [`${PINNED_AREA} on mini`, `herdr without ${PINNED_AREA}`], [[PINNED_AREA, "mini"]]],
-  ["the folder that holds the pinned area, with test-shards,", `test-shards: 2\n${PINS_ONE}`, ["herdr"], [`${PINNED_AREA} on mini`, `herdr without ${PINNED_AREA}`], `${pinsTo("mini")}The tests go as 2 runs, and what they print shows once all have ended.\n`],
+  ["the folder that holds the pinned area, with test-shards and no earlier run,", `test-shards: 2\n${PINS_ONE}`, ["herdr"], HERDR_AS_ONE, restAsOne("hive has counted no run of these areas that left out exactly the pinned ones, passed and reported its tests, so it can't tell how many they have.")],
+  ["the folder that holds the pinned area, with test-shards and a history that can't be read,", `test-shards: 2\n${PINS_ONE}`, ["herdr"], HERDR_AS_ONE, restAsOne("hive can't read how many tests these areas had: EISDIR: illegal operation on a directory, read"), { history: () => mkdirSync(path.join(hiveFolder(), "compute.jsonl")) }],
+  ["the folder that holds the pinned area, with test-shards and 500 tests before, while 1 machine is free", `test-shards: 2\n${PINS_ONE}`, ["herdr"], HERDR_AS_ONE, restAsOne("fewer than 2 machines are free."), { state: ONE_FREE(0), history: () => countedBefore(["herdr"], 500, [PINNED_AREA]) }],
+  ["the pinned area and two others that had 500 tests before, with test-shards,", `test-shards: 2\n${PINS_ONE}`, [PINNED_AREA, "runner", "card"], [`${PINNED_AREA} on mini`, `runner card without ${PINNED_AREA} shard 1/2`, `runner card without ${PINNED_AREA} shard 2/2`], `${pinsTo("mini")}The tests run as 2 shards, as the repo's hive.yaml says, and`, { history: () => countedBefore(["runner", "card"], 500, [PINNED_AREA]) }],
   ["the pinned area and another", PINS_ONE, [PINNED_AREA, "runner"], [`${PINNED_AREA} on mini`, `runner without ${PINNED_AREA}`], [[PINNED_AREA, "mini"]]],
   ["two pinned areas and nothing else", "test-on: {watch: mini, card: this Mac}\n", ["card", "watch"], ["card on this Mac", "watch on mini"], [["watch", "mini"], ["card", "this Mac"]]],
   ["a pinned area that holds another, and a third area", `test-on: {herdr: mini, ${PINNED_AREA}: this Mac}\n`, ["herdr", "runner"], [`herdr on mini without ${PINNED_AREA}`, `${PINNED_AREA} on this Mac`, `runner without herdr ${PINNED_AREA}`], [["herdr", "mini"], [PINNED_AREA, "this Mac"]]],
@@ -358,7 +365,7 @@ const WIDER: [of: string, file: string, areas: string[], runs: string[], says: [
   ["all the tests with test-shards while the dispatcher can't say how its machines stand", `test-shards: 2\n${PINS_ONE}`, [], REST_AS_ONE, restAsOne("the dispatcher can't say which machines are free: The dispatcher didn't say how its machines stand. It answered with 500."), { state: (answer) => answer.writeHead(500).end() }],
 ];
 
-for (const [of, file, areas, runs, says, { just, state } = {}] of WIDER) {
+for (const [of, file, areas, runs, says, { just, state, history } = {}] of WIDER) {
   test(`a run of ${of} is handed in as ${runs.join(", and ")}, and hive test says first which areas are pinned, or why none is, and why the rest isn't split`, async (t) => {
     const asked: string[] = [];
     const answers = (answer: ServerResponse, { method, url }: IncomingMessage) => {
@@ -371,6 +378,7 @@ for (const [of, file, areas, runs, says, { just, state } = {}] of WIDER) {
     };
     await standIn(t, `${asText({ running: true })}${asText({ code: 0 })}`, answers, () => ({ "x-run": "7", "x-areas": "yes", "x-shards": "yes", "x-pinned": "yes", "x-without": "yes" }), state);
     if (just !== undefined) commands(t, { just });
+    history?.(); // In the home folder that standIn made.
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("justfile");
     commitToOrigin("hive.yaml", file);
