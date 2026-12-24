@@ -12,7 +12,7 @@ import { dispatch } from "../../src/runner/dispatcher.ts";
 import { saveRun } from "../../src/card/run-file.ts";
 import { CLI, HERE, LIMIT, NAMED, WAITS, cardAt, didIn, dispatcherIn, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownHome, ownTokenOf, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, tokenOf, uses } from "../dispatching.ts";
 import type { Named } from "../dispatching.ts";
-import { KEY, commitAll, newRun, setEnv, until } from "../fake-claude.ts";
+import { KEY, commands, commitAll, newRun, setEnv, until } from "../fake-claude.ts";
 import { HEADING } from "../last-part.ts";
 import { remember } from "../leftovers.ts";
 import { butTurns, holdIn, ofRoutine, startAll, test } from "./dispatcher-shared.ts";
@@ -287,6 +287,58 @@ for (const [where, just] of STARTS_AT_TERM) {
     await until("what it started has stopped", () => !isGoing(left));
     assert.ok(Date.now() - since < 5000, "by a TERM, as the KILL comes only 10 seconds after the first TERM");
     assert.equal(readFileSync(path.join(home, "terms"), "utf8"), "TERM\n");
+  });
+}
+
+/** Notes its id in the file "keeper", and goes on after a TERM. It starts another process, which it notes in the file "kept", and again one in place of each that ends. */
+const KEEPER = `const { spawn } = require("node:child_process");
+const { appendFileSync, writeFileSync } = require("node:fs");
+process.chdir(process.env.HOME);
+process.on("SIGTERM", () => {});
+const start = () => {
+  const kept = spawn(process.execPath, ["-e", "${GOES_ON}"], { stdio: "ignore" });
+  appendFileSync("kept", kept.pid + "\\n");
+  kept.on("exit", start);
+};
+start();
+writeFileSync("keeper", String(process.pid));
+`;
+
+test("what the tests left that goes on after its TERM gets a KILL, with what it has started since, which gets no TERM while its parent runs", async (t) => {
+  const { home } = await startDispatcher(t, `"${process.execPath}" -e 'require("node:child_process").spawn(process.execPath, [process.env.HOME + "/keeper.cjs"], { detached: true, stdio: "ignore" }).unref()'; until [ -s "$HOME/keeper" ]; do sleep 0.05; done`);
+  writeFileSync(path.join(home, "keeper.cjs"), KEEPER);
+  const { said, ended } = startTest(t);
+  await until("it runs", () => existsSync(path.join(home, "keeper")) && startedBy(home, "keeper") !== "");
+  const keeper = startedBy(home, "keeper");
+  remember(Number(keeper));
+  assert.equal(await ended, 0, said());
+  await until("it has stopped", () => !isGoing(keeper));
+  const kept = startedBy(home, "kept").split("\n");
+  remember(...kept.map(Number));
+  await until("all that it started has stopped", () => !kept.some(isGoing), 5);
+  assert.ok(kept.length > 1, "the first of them got the TERM too, as it ran by then");
+  assert.ok(kept.length < 5, `it started ${kept.length}, so what it started got a TERM, and not only the KILL`);
+});
+
+/** Each row is how often ps fails once the tests have ended, for how many calls, whether what they left is still stopped, and what hive test says. */
+const PS_FAILS: [often: string, calls: number, isStopped: boolean, says: RegExp][] = [
+  ["a few times", 5, true, /^(?![\s\S]*ps )/],
+  ["each time", 1_000_000, false, /^this Mac: ps can't tell what the tests left running, so some of it may go on\n$/m],
+];
+
+for (const [often, calls, isStopped, says] of PS_FAILS) {
+  test(`when ps fails ${often} as a run ends, what the tests left ${isStopped ? "is stopped all the same" : "may go on, and hive test says so"}, and the run ends as they did`, async (t) => {
+    commands(t, { ps: `calls=$(cat "$HOME/ps-fails" 2> /dev/null)\nif [ "\${calls:-0}" -gt 0 ]; then echo $((calls - 1)) > "$HOME/ps-fails"; echo "ps: no more processes" >&2; exit 1; fi\nPATH="${process.env.PATH}" exec ps "$@"` });
+    const leaver = `const left = require("node:child_process").spawn(process.execPath, ["-e", "${GOES_ON}"], { detached: true, stdio: "ignore" }); left.unref(); require("node:fs").writeFileSync(process.env.HOME + "/left", String(left.pid))`;
+    const { home } = await startDispatcher(t, `"${process.execPath}" -e '${leaver}'; echo ${calls} > "$HOME/ps-fails"; exit 3`);
+    const { said, ended } = startTest(t);
+    assert.equal(await ended, 3, said());
+    const left = startedBy(home, "left");
+    assert.match(left, /^\d+$/);
+    remember(Number(left));
+    if (isStopped) await until("what the tests left has stopped", () => !isGoing(left));
+    else assert.ok(isGoing(left));
+    assert.match(said(), says);
   });
 }
 

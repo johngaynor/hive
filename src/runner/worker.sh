@@ -28,10 +28,14 @@
 # TERM, and KILL for what is still there 10 seconds later. It knows the latter by
 # their parent, for which it looks once a second, and by the mark that the tests
 # and all that they start have in their environment, HIVE_TEST_RUN_ and the name
-# of the run. At the end it looks for both until it finds none. So what may still
-# be missed, once its parent has ended, is a process that was started with an
-# environment made from nothing, and on a Mac a program of macOS's own, such as
-# /bin/sleep, since ps doesn't tell the environment of those.
+# of the run. At the end it goes on looking for both until it finds none, for 5
+# seconds after the first KILL at most. What starts meanwhile gets its TERM once its
+# parent has ended. When ps can't tell what runs, it says so. What may be missed once
+# its parent has ended is a process whose environment ps doesn't show with the mark:
+# - one that was started with an environment made from nothing;
+# - on a Mac, a program of macOS's own, such as /bin/sleep;
+# - on Linux, one that keeps others from reading its environment, such as ssh-agent;
+# - one that writes over its environment to change its title in ps, as nginx does.
 #
 # It exits as the tests did. 255 says they didn't run, and 254 that it ended them
 # itself, as above. Tests that exit with either have failed, and it exits with 1.
@@ -137,28 +141,33 @@ run() {
 
 # Those of the lines $1, which are as in ours, whose processes aren't in the tests'
 # own group, which gets its signal as a whole. Two would be one too many for tests
-# that take the second to mean that they are to end at once.
+# that take the second to mean that they are to end at once. With alone as $2, only
+# those whose parent has ended. One that is there has had its TERM, and may have
+# started the process to clean up, as a server that drops its database does.
 elsewhere() {
   [ -n "$1" ] || return 0
-  { echo "$1"; echo =; processes; } | LC_ALL=C awk -v own="$group" '
-    $1 == "=" { all = 1; next }
-    !all { given[$0]; next }
+  { echo "$1"; echo =; [ "${2-}" != alone ] || echo "$ours"; echo =; processes; } | LC_ALL=C awk -v own="$group" -v shell="$shell" -v alone="${2-}" '
+    BEGIN { if (alone != "") parents[shell] }
+    $1 == "=" { part++; next }
+    part == 0 { given[$0]; next }
+    part == 1 { parents[$1]; next }
     { key = $1 " " $5 " " $6 " " $7 " " $8 " " $9 }
-    key in given && $3 != own { print key }'
+    key in given && $3 != own && !($2 in parents) { print key }'
 }
 
 # The processes that have this run's mark in their environment, each in a line as in ours.
 # For this, ps tells the environment of all of the user's processes, with the keys in it.
-# So that goes to awk alone, which prints only ids and when they started, also where a
-# variable has several lines. awk gets the mark on stdin, or it would find itself by it.
-# Where ps tells no environment, as of some programs on a Mac, there are none.
+# So that goes to awk alone, which prints only ids and when they started. awk gets the
+# mark on stdin, or it would find itself by it. ps has each process on one line, also
+# where a variable has several. It leaves out the environment of some, as of macOS's own
+# programs on a Mac. This fails when ps tells of no process at all.
 marked() {
   local -a all=(e -ww -A)
   [ ! -e "$sandbox" ] || all=(-E -ww -A)
   { echo "$mark=1"; LC_ALL=C TZ=UTC ps "${all[@]}" -o pid= -o lstart= -o args=; } | LC_ALL=C awk '
     NR == 1 { mark = " " $0 " "; next }
-    /^ *[0-9]+ +[A-Z][a-z][a-z] +[A-Z][a-z][a-z] +[0-9]+ +[0-9]+:[0-9]+:[0-9]+ +[0-9]+( |$)/ { key = $1 " " $2 " " $3 " " $4 " " $5 " " $6 }
-    key != "" && index(" " $0 " ", mark) { print key; key = "" }'
+    /^ *[0-9]+ +[A-Z][a-z][a-z] +[A-Z][a-z][a-z] +[0-9]+ +[0-9]+:[0-9]+:[0-9]+ +[0-9]+ / && index($0 " ", mark) { print $1, $2, $3, $4, $5, $6 }
+    END { exit (NR < 2) }'
 }
 
 # Runs the command $1 in the login shell that the tests get. sudo gives them none of
@@ -237,27 +246,36 @@ finish() {
     # The seconds are whole ones, so the first may be a short one.
     end=$((SECONDS + 11))
     told=none # The lines of those that have had their TERM, below one that is like none of them.
+    blind=0 # How many looks in a row have been told of no process at all, as when ps can't start.
     while true; do
       # What still runs may start more until it has ended, so this looks until it finds
       # none, and once more after the tests' own group has gone. It goes by found too,
       # since what marked saw can start another and end before look asks ps anew.
       gone=
       kill -0 -- "-$job" || gone=yes
-      found=$(marked)
+      known=$ours
+      if found=$(marked); then blind=0; else blind=$((blind + 1)); fi
       [ -z "$found" ] || ours=${ours:+$ours$nl}$found
       look
-      if [ "$told" = none ]; then
+      # A look that was told of nothing hasn't found that none is left, so it is tried 20 times, over 2 seconds or more.
+      [ "$blind" = 0 ] || [ -n "$ours" ] || ours=$known
+      [ -z "$gone" ] || [ -n "$found$ours" ] || { [ "$blind" -gt 0 ] && [ "$blind" -lt 20 ]; } || break
+      if [ "$SECONDS" -ge $((end + 5)) ]; then
+        break # As when what is left runs as another user.
+      elif [ "$SECONDS" -ge "$end" ]; then
+        kill -KILL -- "-$job" $(elsewhere "$ours" | ids) # At each look from now on, since one may have started another meanwhile.
+      elif [ "$told" = none ]; then
         kill -TERM -- "-$job" $(elsewhere "$ours" | ids)
         told=$told$nl${ours:-none}
       else
-        new=$(elsewhere "$(printf '%s\n' "$ours" | grep -vxF "$told")")
+        new=$(elsewhere "$(printf '%s\n' "$ours" | grep -vxF "$told")" alone)
         [ -z "$new" ] || kill -TERM $(printf '%s\n' "$new" | ids)
         told=$told${new:+$nl$new}
       fi
-      [ -z "$gone" ] || [ -n "$found$ours" ] || break
-      [ "$SECONDS" -lt "$end" ] || break
       sleep 0.1
     done
+    trap "" PIPE # Or a message with no one left to read it would end this here.
+    [ "$blind" = 0 ] || echo "$name: ps can't tell what the tests left running, so some of it may go on" >&6
   fi
   [ -z "$job" ] || kill -KILL -- "-$job" $(elsewhere "$ours" | ids)
   clear_run "$this_run"
