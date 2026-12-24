@@ -4,7 +4,9 @@ import { balanceChart } from "../../herdr/mods/hive/balance-chart.js";
 
 /** A line of 22 Dec by the local time, or of the day before for an hour below 0. */
 const line = (hour: number, minute: number, own: number, rented: number, running = 0, waiting = 0, second = 0) => ({ time: new Date(2026, 11, 22, hour, minute, second).toISOString(), own, rented, running, waiting });
-type Line = ReturnType<typeof line>;
+type Line = ReturnType<typeof line> & { shards?: number };
+/** That line with how many of its runs were shards, which one from before they were counted lacks. */
+const sharded = (its: Line, shards: number): Line => ({ ...its, shards });
 /** 3 minutes into the last bar of the 8 hours, which is from 14:00, so that their first is from 06:05. The last bar of the 2 hours, of the hour and of the 30 minutes is from this very moment, and their first from 12:04, from 13:04 and from 13:34. */
 const NOW = new Date(2026, 11, 22, 14, 3).getTime();
 type View = Parameters<typeof balanceChart>[2];
@@ -89,8 +91,14 @@ for (const [view, apart, times] of TIMES) {
 
 /** Lines of the 8 hours, of which only the last two are of the 2 hours. */
 const OLD_AND_NEW = [line(8, 0, 1, 6, 0, 5), line(12, 3, 1, 3, 0, 2, 59), line(12, 4, 1, 1, 0, 1), line(14, 3, 1, 2)];
-/** Each row is the lines, the rented machines of the newest one, their mean and the minutes that runs waited. */
-const FIGURES: [what: string, lines: Line[], figures: { rented: number; mean: string; waited: number }, view?: View][] = [
+/** Each row is the lines, the rented machines of the newest one, their mean, the minutes that runs waited and how many percent of the runs were shards, which is null where a row names none. */
+const FIGURES: [what: string, lines: Line[], figures: { rented: number; mean: string; waited: number; inShards?: number }, view?: View][] = [
+  ["the shards and runs of only the lines that have the shards, rounded", [line(14, 0, 9, 0, 9), sharded(line(14, 1, 9, 0, 5), 2), sharded(line(14, 2, 9, 0, 1), 0), sharded(line(14, 3, 9, 0), 0)], { rented: 0, mean: "0.0", waited: 0, inShards: 33 }],
+  ["runs that all were shards", [sharded(line(14, 0, 9, 0, 5), 5)], { rented: 0, mean: "0.0", waited: 0, inShards: 100 }],
+  ["runs of which none was a shard", [sharded(line(14, 0, 9, 0, 5), 0)], { rented: 0, mean: "0.0", waited: 0, inShards: 0 }],
+  ["runs in only lines without the shards, so of no share", [line(14, 0, 9, 0, 5), line(14, 1, 9, 0, 3)], { rented: 0, mean: "0.0", waited: 0 }],
+  ["no run in the lines that have the shards, so of no share", [line(14, 0, 9, 0, 5), sharded(line(14, 1, 9, 0), 0)], { rented: 0, mean: "0.0", waited: 0 }],
+  ["the shards of only the 30 minutes", [sharded(line(13, 33, 9, 0, 6, 0, 59), 6), sharded(line(13, 34, 9, 0, 3), 1), sharded(line(14, 3, 9, 0, 3), 3)], { rented: 0, mean: "0.0", waited: 0, inShards: 67 }, "30m"],
   ["every line, not only the last of each 5 minutes", [line(14, 0, 1, 4, 0, 2), line(14, 1, 1, 0, 0, 3), line(14, 2, 1, 1, 0, 0)], { rented: 1, mean: "1.7", waited: 5 }],
   ["the newest line, wherever it is in the list", [line(14, 2, 1, 3), line(14, 1, 1, 1)], { rented: 3, mean: "2.0", waited: 0 }],
   ["only the lines of the 8 hours", [line(6, 4, 1, 9, 0, 9), line(6, 5, 1, 1, 0, 1), line(14, 4, 1, 9, 0, 9)], { rented: 1, mean: "1.0", waited: 1 }],
@@ -101,8 +109,8 @@ const FIGURES: [what: string, lines: Line[], figures: { rented: number; mean: st
 ];
 for (const [what, lines, figures, view = "8h"] of FIGURES) {
   test(`the figures of the balance chart of ${view} are of ${what}`, () => {
-    const { rented, mean, waited } = balanceChart(lines, NOW, view)!;
-    assert.deepEqual({ rented, mean, waited }, figures);
+    const { rented, mean, waited, inShards } = balanceChart(lines, NOW, view)!;
+    assert.deepEqual({ rented, mean, waited, inShards }, { inShards: null, ...figures });
   });
 }
 
