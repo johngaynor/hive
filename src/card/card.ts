@@ -21,6 +21,8 @@ export interface Card {
   card: string;
   /** The labels of the issue it came from, as its tracker gives them. Typed text has none. */
   labels: string[];
+  /** The step that it starts at, whatever its labels. Only the card of an automation has one, and any other starts where its labels lead. */
+  start?: string;
   /** The link to the issue it came from, when that can be broken down into sub-issues. */
   issue?: string;
   /**

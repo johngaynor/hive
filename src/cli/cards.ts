@@ -1,10 +1,12 @@
-// The commands that work on cards and routines: hive run, answer, resume,
+// The commands that work on cards, routines and automations: hive run, answer, resume,
 // stop, carry-on, do, watch, watching and log. Each reads what it is given,
 // has src/card/, src/routine/ or src/watch/ do the work, and prints what they
 // give back.
 
 import path from "node:path";
 import { styleText } from "node:util";
+import { automationsOf, cardOfAutomation, startAutomation } from "../card/automation.ts";
+import type { WithAutomations } from "../card/automation.ts";
 import { headOf, readCard, readLabelled, settleQuestion } from "../card/card.ts";
 import type { Card } from "../card/card.ts";
 import { isInChat, startApart, takeHanded } from "../card/detach.ts";
@@ -25,14 +27,14 @@ import { HiveError } from "../error.ts";
 import { startAgain } from "../git/code.ts";
 import { checkoutOf } from "../git/git.ts";
 import { worktreesOf, wrongWith } from "../git/worktree.ts";
-import { plain } from "../plain.ts";
+import { inOneLine, plain } from "../plain.ts";
 import { runToReport } from "../routine/report-card.ts";
 import { readOwnRoutine, routines } from "../routine/routine.ts";
 import { readRepo } from "../repo/commands.ts";
 import { readForCards } from "../factory/expand.ts";
 import type { Routine } from "../factory/factory.ts";
-import { factoryOf, linkedRepos, repoInSpace, reposToWatch, severalOrClosed, spaceLabel, spaceOf, whoseFactory, whyNotFor } from "../space/space.ts";
-import type { SpaceOfRepos } from "../space/space.ts";
+import { factoryOf, linkedRepos, repoInSpace, reposToWatch, severalOrClosed, spaceAt, spaceLabel, spaceOf, whoseFactory, whyNotFor } from "../space/space.ts";
+import type { PickedFor, SpaceOfRepos } from "../space/space.ts";
 import { TRACKERS } from "../trackers/index.ts";
 import { leftOpen } from "../watch/close.ts";
 import { lockWatch, watchOf } from "../watch/file.ts";
@@ -148,20 +150,80 @@ export async function stop(): Promise<void> {
   if (mayMerge !== null) fail(`GitHub may still merge its pull request by itself, since ${mayMerge}\nOnce that is put right, run this again:\n${commands(folder, "stop")}`);
 }
 
-/** Does the routine called `name` on the repo that hive is run in, or on the one called `repo` from its space's folder. With no `name`, lists the routines. */
-export async function doRoutine(name?: string, repo?: string): Promise<void> {
+/** What the repo is picked for whose factory's automations hive do lists, or starts one of. */
+const AUTOMATIONS: PickedFor = { called: "the list of automations", naming: "hive do --repo <name> <automation>" };
+
+/** Does the routine called `name` on the repo that hive is run in, or on the one called `repo` from its space's folder, or starts the automation of that name of the factory that the repo's cards go through. With no `name`, lists both. */
+export async function doNamed(name?: string, repo?: string): Promise<void> {
+  if (name === undefined) return say(listWith(await automationsHere()));
   const folder = routines().find((folder) => path.basename(folder) === name);
-  if (name === undefined) return say(listRoutines());
-  if (folder === undefined) {
-    fail(`There is no routine ${name}.`); // Before the list, which may first have to fetch an import.
-    return complain(listRoutines());
-  }
+  if (folder === undefined) return startNamed(name, repo);
   const picked = () => pickedRepo("routine", repo);
+  const also = automationsIn(await picked());
+  if ("automations" in also && also.automations.some((one) => one.name === name)) return fail(`${name} is both a routine and an automation of the factory ${also.name}. Rename one of them.`);
   await outliving(async () => {
     const from = await picked();
     if (repo !== undefined) goToPicked(from);
     if (await runToReport(folder, name, from, tell)) process.exitCode = 130;
   }, picked, repo !== undefined);
+}
+
+/** Starts the card of the automation called `name`, which no routine is called, as hive run starts a card of its text. When there is none, or hive can't tell, it says so, and lists what there is. */
+async function startNamed(name: string, repo?: string): Promise<void> {
+  const here = await automationsHere(repo);
+  if (here !== null && "why" in here && !here.unnamed) {
+    fail(`There is no routine ${name}, and hive can't tell whether an automation is called that:\n${here.why}\n`);
+    return complain(listRoutines());
+  }
+  if (here === null || "why" in here || cardOfAutomation(here, name) === null) {
+    fail(`There is no routine or automation ${name}.`);
+    return complain(listWith(here));
+  }
+  const picked = () => pickedRepo(AUTOMATIONS, repo);
+  await outliving(async () => {
+    const from = await picked();
+    if (repo !== undefined) goToPicked(from);
+    await startAutomation(from, name, (run) => goOn(moveRun(run), run, tell), say);
+  }, picked, repo !== undefined);
+}
+
+/** The automations of the factory that the cards of the repo that `checkout` is of go through, or why they can't be told. A routine needs neither a space nor a factory, so nothing of these keeps hive do from going on. */
+function automationsIn(checkout: string): WithAutomations | Untold {
+  try {
+    return automationsOf(checkout);
+  } catch (error) {
+    return { why: wrongWith(error), unnamed: false };
+  }
+}
+
+/** Why hive can't tell which automations there are, and whether that is only since the space has several repos and none was named. */
+interface Untold {
+  why: string;
+  unnamed: boolean;
+}
+
+/** What automationsIn gives for the repo that hive is run in, or for the one called `repo`, or null in a folder that is in no checkout and is no space's. It throws when no repo here is called `repo`. */
+async function automationsHere(repo?: string): Promise<WithAutomations | Untold | null> {
+  if (repo !== undefined) return automationsIn(await pickedRepo(AUTOMATIONS, repo));
+  let unnamed = false;
+  try {
+    if (checkoutOf(process.cwd()) === null && spaceAt(process.cwd()) === null) return null;
+    unnamed = severalHere() !== null;
+    return automationsIn(await pickedRepo(AUTOMATIONS));
+  } catch (error) {
+    return { why: wrongWith(error), unnamed };
+  }
+}
+
+/** The list of the routines, and below it the automations in `here` that are on, or why there are none to tell of. */
+function listWith(here: WithAutomations | Untold | null): string {
+  const listed = listRoutines();
+  if (here === null) return listed;
+  if ("why" in here) return `${listed}\n\n${here.why}`;
+  const on = here.automations.filter(({ isOn }) => isOn).map(({ name, displayName }) => ({ name: inOneLine(name), displayName: inOneLine(displayName) }));
+  if (on.length === 0) return listed;
+  const width = Math.max(...on.map(({ name }) => name.length));
+  return [`${listed}\n`, `The automations of the factory ${here.name}, each started with ${HIVE} do <automation>:`, ...on.map(({ name, displayName }) => `  ${name.padEnd(width)}   ${displayName}`.trimEnd())].join("\n");
 }
 
 /** Prints what an agent does, dimmed. Not with say, which would take out this colour too. */
