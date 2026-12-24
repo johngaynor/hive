@@ -2,9 +2,9 @@
 // long it took and what it cost, as the jq line in the README did, and how
 // often cards were sent back from each step to an earlier one, whatever the
 // steps are called, how many findings the steps logged and of which kinds, who
-// found them first, how often a step asked the human and a run of the tests
-// failed, and how many runs of the tests were flaky. It reads the log and
-// changes nothing.
+// found them first, how many scores of each scorer passed, how often a step
+// asked the human and a run of the tests failed, and how many runs of the tests
+// were flaky. It reads the log and changes nothing.
 
 import { readFileSync } from "node:fs";
 import type { Entry } from "./log.ts";
@@ -33,11 +33,12 @@ export function logSummary(checkout: string): string {
  * also has how many of its minutes that was. Then the times that cards were
  * sent back to an earlier step, as sentBackLines gives them, the findings that
  * any step logged with their kinds and who found them first, as findingLines
- * gives them, the times that a step asked the human and that a run of the tests
- * failed, each with how many cards that was on, a card being its name and when
- * its run began, and the flaky runs, as flaky finds them, with how many cards
- * they were on when there are any. A line that is no such entry is left out,
- * and a note says how many were.
+ * gives them, how many scores of each scorer passed, as scoreLines gives them,
+ * the times that a step asked the human and that a run of the tests failed,
+ * each with how many cards that was on, a card being its name and when its run
+ * began, and the flaky runs, as flaky finds them, with how many cards they were
+ * on when there are any. A line that is no such entry is left out, and a note
+ * says how many were.
  */
 export function summary(text: string): string {
   const entries: Entry[] = [];
@@ -57,6 +58,7 @@ export function summary(text: string): string {
     "",
     ...sentBackLines(entries),
     ...findingLines(entries),
+    ...scoreLines(entries),
     `Asked the human: ${times(asked.length)}, on ${cards(asked)}`,
     `Test runs that failed: ${failedTests.length}, on ${cards(failedTests)}`,
     flakyLine(flaky(entries)),
@@ -168,6 +170,57 @@ function validFindings(findings: unknown): Finding[] {
   return findings.filter(
     (item): item is Finding => typeof item === "object" && item !== null && !Array.isArray(item) && typeof item.grade === "string" && typeof item.class === "string",
   );
+}
+
+/** A score that a judge gave, as a scored line of the log has it. */
+type Score = Entry & { scorer: string; passed: boolean };
+
+/**
+ * How many scores the judges in `entries` gave, and on how many cards, then a
+ * line for each scorer, sorted by its name: how many of its scores passed, and
+ * how many of those of round 1. Names that differ only in case are two scorers,
+ * as in a factory. Under each is a line for each commit that an import file
+ * named, sorted by that file's name and then by which commit the log has a score
+ * under first, so that an older version comes before a newer one. Last comes how
+ * many judges crashed, when any did, which are in no other line. With no score
+ * there is no line at all. A scored line with no scorer or that doesn't say
+ * whether it passed is left out.
+ */
+function scoreLines(entries: Entry[]): string[] {
+  const judged = entries.filter(({ step }) => step.endsWith("/score"));
+  const scores = judged.filter((entry): entry is Score => entry.event === "scored" && typeof entry.scorer === "string" && typeof entry.passed === "boolean");
+  if (scores.length === 0) return [];
+  const crashed = judged.filter(({ event }) => event === "crashed");
+  const scorers = [...Map.groupBy(scores, ({ scorer }) => scorer)].sort(([a], [b]) => order(a, b));
+  return [
+    `Scores: ${scores.length}, on ${cards(scores)}`,
+    ...scorers.flatMap(([scorer, of]) => {
+      const percent = Math.round((100 * of.filter(({ passed }) => passed).length) / of.length);
+      return [`  ${scorer}: ${passes(of)} passed, ${percent}%, ${passes(of.filter(({ round }) => round === 1))} in round 1`, ...importLines(of)];
+    }),
+    ...(crashed.length > 0 ? [`  Judges that crashed: ${crashed.length}, on ${cards(crashed)}`] : []),
+  ];
+}
+
+/** The lines of scoreLines for the import commits that `scores`, which are of one scorer, were under. */
+function importLines(scores: Score[]): string[] {
+  const commits = new Map<string, { alias: string; sha: string; under: Score[] }>();
+  for (const score of scores) {
+    const imports: unknown = score.imports;
+    if (typeof imports !== "object" || imports === null || Array.isArray(imports)) continue;
+    for (const [alias, sha] of Object.entries(imports)) {
+      if (typeof sha !== "string") continue;
+      const commit = commits.get(`${alias}\n${sha}`);
+      if (commit === undefined) commits.set(`${alias}\n${sha}`, { alias, sha, under: [score] });
+      else commit.under.push(score);
+    }
+  }
+  return [...commits.values()].sort((a, b) => order(a.alias, b.alias)).map(({ alias, sha, under }) => `    under ${alias} ${sha.slice(0, 7)}: ${passes(under)} passed`);
+}
+
+/** How many of `scores` passed, as in `3 of 4`. */
+function passes(scores: Score[]): string {
+  return `${scores.filter(({ passed }) => passed).length} of ${scores.length}`;
 }
 
 function flakyLine(runs: Entry[]): string {
