@@ -90,15 +90,16 @@ async function runningIn(folder: string, started: string): Promise<void> {
   remember();
 }
 
-/** Each row is how the last step of a trial ends, what claude prints then, whether the trial has services up, which its hive is still bringing down as hive stop goes on, or none, so that its hive has gone by then, and what hive stop says. */
-const ENDS_MEANWHILE: [how: "done" | "failed", handoff: string, hasServices: boolean, says: string][] = [
-  ["done", "The plan.", true, "This trial has ended, so none of its steps runs again.\n"],
-  ["failed", "It can't be planned.", true, "This trial has ended as failed, so none of its steps runs again.\n"],
-  ["done", "The plan.", false, "This trial has ended, so none of its steps runs again.\n"],
+/** Each row is how a trial ends at its last step, the status that the step hands off with, and its hand-off, whether the trial has services up, which its hive is still bringing down as hive stop goes on, or none, so that its hive has gone by then, and what hive stop says. */
+const ENDS_MEANWHILE: [how: "done" | "failed" | "asked", status: "done" | "failed" | "needs-human", handoff: string, hasServices: boolean, says: string][] = [
+  ["done", "done", "The plan.", true, "This trial has ended, so none of its steps runs again.\n"],
+  ["failed", "failed", "It can't be planned.", true, "This trial has ended as failed, so none of its steps runs again.\n"],
+  ["asked", "needs-human", "Text or a number?", true, "This trial has ended as asked, so none of its steps runs again.\n"],
+  ["done", "done", "The plan.", false, "This trial has ended, so none of its steps runs again.\n"],
 ];
-for (const [how, handoff, hasServices, says] of ENDS_MEANWHILE) {
+for (const [how, status, handoff, hasServices, says] of ENDS_MEANWHILE) {
   test(`hive stop says that a trial has ended when it ends as ${how} once hive stop has looked at it, and its hive ${hasServices ? "is still bringing its services down" : "has gone"}`, async (t) => {
-    const { started, finish } = workingClaude(t, [answered("main", { status: how, handoff })]);
+    const { started, finish } = workingClaude(t, [answered("main", { status, handoff })]);
     const folder = newTrial(t);
     // hive stop looks for the hold once it has looked at the run, and waits there until something makes the file down. With services, the trial's hive does so as it runs docker, after it saved how the trial ended, and that docker goes on until it is interrupted.
     const here = commands(t, {

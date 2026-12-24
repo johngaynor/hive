@@ -44,7 +44,7 @@ import { keepWatch, newWatch } from "../watch/watch.ts";
 import { HIVE, cardCheckout, checkout, commands, complain, fail, goToPicked, pickedRepo, say, setTellWatch, severalHere, tellWatch } from "./out.ts";
 
 /** How what runs a card's steps prints. */
-const tell: Tell = { say, complain, fail, commands, doing: showDoing, handoff: (handoff) => printHandoff(handoff), apart: tellApart, hive: HIVE };
+const tell: Tell = { say, complain, fail, commands, doing: showDoing, handoff: (handoff, isTrial) => printHandoff(handoff, "", isTrial), apart: tellApart, hive: HIVE };
 
 /** Does `work` on a card or a routine here, or in a chat, has a hive do it that goes on when the chat is closed. That one is run in the repo that `repo` gives, or with `named`, when --repo named the repo, in the folder that this one is run in. There it picks the repo by the same rules, and goes there itself. */
 export async function outliving(work: () => Promise<void>, repo: () => string | Promise<string> = checkout, named = false): Promise<void> {
@@ -385,8 +385,9 @@ function keptRun(): Run {
   return run;
 }
 
-function printHandoff({ step, text, next, needsHuman, skipped, session }: Handoff, card = ""): void {
+/** Prints a step's hand-off, with `card` before the step's name, and how the step ended. A step of a benchmark's trial that asks needs no one, since hive answers it or ends the trial. */
+function printHandoff({ step, text, next, needsHuman, skipped, session }: Handoff, card = "", isTrial = false): void {
   say(`\n## ${card}${step}\n\n${text}\n`);
   // A step that hive skipped has no session to look at.
-  say(`${step} ${needsHuman ? "needs you" : next === null ? "failed" : "is done"}.${skipped ? "" : ` To see how it went: claude --resume ${session}`}`);
+  say(`${step} ${needsHuman ? (isTrial ? "asks something" : "needs you") : next === null ? "failed" : "is done"}.${skipped ? "" : ` To see how it went: claude --resume ${session}`}`);
 }

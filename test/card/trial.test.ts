@@ -1,5 +1,5 @@
 // Cards that run as a benchmark's trial, each in a repo that makeTrialRepo made.
-// Starts hive: notifier
+// Starts hive: notifier, resume
 import assert from "node:assert/strict";
 import { existsSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
@@ -27,6 +27,7 @@ import { git } from "../../src/git/git.ts";
 import { until } from "../dispatching.ts";
 import { nested } from "../factory/nested-shared.ts";
 import { FACTORY, answered, clonedRepo, commands, copyOfFactory, fakeClaude, fakeGhIssues, fakeLinear, newRun, setEnv, swap } from "../fake-claude.ts";
+import { hive } from "../fake-cli.ts";
 import { fresh, sentOf, startNotifier, textOf } from "../notify/notifier-shared.ts";
 
 /** A past card of the issue LAB-12, as hive wrote its text, with another line of a link below. */
@@ -244,6 +245,22 @@ for (const { what, factory: factoryOf = () => FACTORY, labels = [], stopBefore, 
     assert.equal(linesOf(run, readLog(logOf(repo))).filter(({ event }) => event === "needs-human").length, questions);
     assert.equal(read(EVENTS), null, "there is no events file");
     assert.deepEqual(asked(), ASKED_NOTHING);
+  });
+}
+
+/** Each row is a question of plan, what plan answers in turn, what hive prints of each time that plan ends, the last line that it prints, and its exit code. */
+const PRINTED: [what: string, outputs: string[], says: string[], last: string, code: number][] = [
+  ["hive answers", [RECOMMENDS, PLANNED], ["plan asks something.", "plan is done."], "This trial has ended, so none of its steps runs again.", 0],
+  ["hive doesn't answer", [asks()], ["plan asks something."], "This trial has ended as asked, so none of its steps runs again.", 1],
+];
+for (const [what, outputs, says, last, code] of PRINTED) {
+  test(`at a question that ${what}, hive says of a trial's step that it asks something, and not that it needs you`, (t) => {
+    const { real, repo } = trialRepo(t);
+    fakeClaude(t, outputs);
+    const { status, stdout, stderr } = hive(started({ repo, real, stopBefore: ["build"] }).folder, "resume");
+    assert.equal(status, code, stderr);
+    assert.deepEqual(stdout.split("\n").filter((line) => line.startsWith("plan ")), says.map((one) => `${one} To see how it went: claude --resume main`));
+    assert.equal(`${stdout}${stderr}`.trimEnd().split("\n").at(-1), last);
   });
 }
 

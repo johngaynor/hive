@@ -191,7 +191,7 @@ How it ends is kept with its run:
 | `asked` | A step or a gate asks something that [hive doesn't answer](#what-stands-in-for-you-in-a-trial) |
 
 - **Once it has ended, none of its steps runs again,** also not with `hive resume` or `hive answer` in its worktree.
-- **A gate after the last step asks first,** and the trial ends as `done` only once hive has approved there.
+- **A gate after the last step asks first,** and the trial ends as `done` only once that is approved.
 - **It stops as a card does when a step crashes or when it keeps going round.** It hasn't ended then.
 - **`hive stop` in its worktree stops it as it does a card,** until `hive resume`. When the trial has ended, also as `hive stop` was at it, it says that instead. It looks for no pull request, also when [something else changed the trial's run](what-an-agent-can-do.md#what-an-agent-can-do), since a trial has none.
 - **[The factory's scorers](the-factory-spec.md#scorers) grade it as they do a card.** So one with `scopeMode: task` grades it at the factory's end, before the trial ends, and not when it ends before a step, since the card hasn't been through all its steps then.
@@ -224,7 +224,7 @@ A trial doesn't wait for you. hive answers in your place, **at most twice in one
 | Whatever asks after hive has answered twice | Nothing. The trial ends as `asked` |
 
 - **The trial goes on as a card does after your own answer.** After `approve` it goes to the step's next gate or on from the step, and after `yes` the step that asked runs again, and its agent is told of the answer as if it were yours.
-- **hive's own gate counts too,** which asks before a step sends the card back to the same earlier step a 4th time since the last answer.
+- **hive's own gate counts too,** which asks before a step sends the card back to the same earlier step a 4th time since the last answer, hive's or yours, or since you last went on with the trial with `hive resume`.
 - **The log has the same lines as a card's.** Each time that a step asks, it has a `needs-human` line, whether hive answered or not. A gate has no line of its own, in a trial or in a card.
 - **The run says which answers hive gave,** in `answered` of its `trial`: for each, how many hand-offs there were then, and the gate's name, which is `needs-human` for what a step asked and `send-back` for hive's own gate. The answer itself is with the hand-off that it was given to.
 - **An answer of yours doesn't count,** such as one that you give with `hive answer` in the worktree of a trial that `hive stop` stopped.

@@ -24,7 +24,7 @@ interface Stopped {
   atEnd: boolean;
   /** Whether it waits for the human's answer, as when a judge graded its step before the step's gate asked. */
   asks: boolean;
-  /** Whether it is a benchmark's trial that no answer is for, so that it can only be gone on with as it is: one that ends before another step runs, or one at a gate, where hive answers in the human's place or ends it. */
+  /** Whether it is a benchmark's trial that waits for no answer, so that hive stop names only hive resume: one that ends before another step runs, or one at a gate, where hive answers in the human's place or ends it once it goes on. An answer that the human gives at a gate all the same is taken. */
   onlyResumes: boolean;
   /** How it had ended by then, when it is a benchmark's trial whose last step was done, failed or asked something just before that, or null. */
   ended: NonNullable<Trial["ended"]> | null;

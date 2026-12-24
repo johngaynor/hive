@@ -34,8 +34,8 @@ export type Tell = {
   commands: (folder: string, ...own: string[]) => string;
   /** Prints what an agent does. */
   doing: (text: string) => void;
-  /** Prints a step's hand-off. */
-  handoff: (handoff: Handoff) => void;
+  /** Prints a step's hand-off, which is of a benchmark's trial when `isTrial`. */
+  handoff: (handoff: Handoff, isTrial: boolean) => void;
   /** Prints what a hive that was started apart has said, as it said it, on stdout or stderr, and gives back the exit code for this one. */
   apart: (apart: Apart) => number;
   /** How hive is run, to start a command to copy with. */
@@ -88,7 +88,7 @@ export async function runSteps(factory: Factory, run: Run, tell: Tell): Promise<
         underWay(run);
       },
       doing: tell.doing,
-      handoff: (handoff) => tell.handoff(handoff),
+      handoff: (handoff) => tell.handoff(handoff, run.trial !== undefined),
       asked: (line) => tell.say(`\n${line}`),
       startCard: (made, label) => startStepsCard(run.folder, made, label),
     });
