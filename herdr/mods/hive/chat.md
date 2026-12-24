@@ -33,7 +33,7 @@ When the chat's first message is hive's reason why no card of the space starts, 
 
 When the chat's first message starts with `Look into this Mac`, as the chat icon of the tile This Mac sends it, the user wants to know why each reading that the message names before `Its readings:` is that high: what uses the CPU, the GPU, the memory or the disk. Look into it at once:
 
-- Read this Mac yourself, since the figures in the message are from the moment of the click. Use `top -l 1`, `ps`, `vm_stat`, `memory_pressure`, `df` and `du`, or others like them.
+- Read this Mac yourself, since the figures in the message are from the moment of the click. Use `top -l 1`, `ps`, `vm_stat`, `memory_pressure`, `df` and `du`, or others like them. For the CPU, run `top -l 2` and go by its second sample: the first, which is all that `top -l 1` gives, has no true share for each process, and its `CPU usage` line is the average since the Mac started.
 - Say which processes or folders use the most, and which of them are hive's own, such as the agents of cards under way, a run of the tests, the worktrees of cards, which are in the folder `<repo>-worktrees` beside a repo's main folder, and what hive keeps in `~/.hive`.
 - Only read. End no process, delete nothing and install no update, unless the user has said yes to that one thing. Propose each by its name first, such as the process or the folder, and wait for the yes. A yes to one doesn't cover the next.
 - When the message says that an update is ready to install, of macOS or of another program, say which one and its version, and that the user installs it in System Settings. Don't install it yourself.
