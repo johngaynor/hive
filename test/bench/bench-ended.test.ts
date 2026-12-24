@@ -95,8 +95,8 @@ for (const { what, outputs, tests, line, prints, counts, shows: { failed, ...row
 
     const shown = hive(checkout, "bench", "show", "--json");
     assert.equal(shown.stderr, "");
-    const figures = JSON.parse(shown.stdout) as { id: string; failed: object; ended: string; rows: Record<string, { "as-is": number }> };
-    assert.deepEqual([figures.id, figures.failed, figures.ended], [id, { "as-is": failed }, "done"]);
+    const figures = JSON.parse(shown.stdout) as { id: string; failed: object; endedAsked: object; withoutLog: object; ended: string; rows: Record<string, { "as-is": number }> };
+    assert.deepEqual([figures.id, figures.failed, figures.endedAsked, figures.withoutLog, figures.ended], [id, { "as-is": failed }, { "as-is": line.ended === "asked" ? 1 : 0 }, { "as-is": 0 }, "done"]);
     const { minutes, ...others } = Object.fromEntries(Object.entries(figures.rows).map(([name, row]) => [name, row["as-is"]]));
     assert.deepEqual(others, { dollars: line.cost, ...rows, testsPassed: line.testsPassed ? 1 : 0 });
     assert.ok(Math.abs(minutes! * 60 - seconds) < 1e-6, `${minutes} minutes are ${seconds} seconds`);

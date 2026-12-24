@@ -6,11 +6,11 @@
 
 import { homedir } from "node:os";
 import path from "node:path";
-import { linesIn } from "../card/log.ts";
 import { HiveError } from "../error.ts";
 import { HIVE } from "../git/code.ts";
 import { inOneLine } from "../plain.ts";
 import { count } from "../runner/runs.ts";
+import { goodIn, skippedShown } from "./record.ts";
 import type { Benchmark, Kept, Side, TrialLine } from "./record.ts";
 
 /** A number for each side, the candidate's only when there is one. */
@@ -53,13 +53,18 @@ export type RowName = "dollars" | "reviewDollars" | "minutes" | "sentBackByRevie
 /** The figures of a benchmark, as hive bench show --json prints them. */
 export interface Figures extends Benchmark {
   id: string;
-  /** How many trials ended, and how many of those failed. */
+  /** How many trials ended, and how many of those failed, and ended as asked. */
   trials: BySide;
   failed: BySide;
+  endedAsked: BySide;
+  /** How many of them aren't in sentBackByReview, since hive can't tell from their logs. */
+  withoutLog: BySide;
   /** How many trials there were to run, of both sides together. */
   planned: number;
   /** How many of the tasks don't have a trial on both sides, or 0 with no candidate. */
   leftOut: number;
+  /** How many lines of hive-bench.jsonl and of trials.jsonl couldn't be read. */
+  skipped: { benchmarks: number; trials: number };
   /** Without reviewDollars when no trial has a step called review. */
   rows: Partial<Record<RowName, Row>>;
   /** How small a change in a rate the tasks on both sides could still show, in points, with the fewest runs that one of them has on a side, and whether there are enough of them to show any difference. Null with no candidate or no such task. */
@@ -76,8 +81,8 @@ export interface Figures extends Benchmark {
 /** How a row is made and shown. */
 interface Spec {
   label: string;
-  /** What a trial counts for, or null when it has no such figure and is left out of the row. */
-  of: (trial: TrialLine, kept: Kept) => number | null;
+  /** What a trial that review sent back so often counts for, or null when it has no such figure and is left out of the row. */
+  of: (trial: TrialLine, byReview: number | null) => number | null;
   /** What its difference is: a percentage, how much more or less it is a trial, or on how many tasks the candidate is better, where fewer or more are. */
   by: "percent" | "trial" | "fewer" | "more";
   shown: (value: number) => string;
@@ -90,7 +95,7 @@ const ROWS: Record<RowName, Spec> = {
   dollars: { label: "Dollars a trial", of: ({ cost }) => cost, by: "percent", shown: dollars },
   reviewDollars: { label: "  review", of: ({ steps }) => steps.review?.cost ?? null, by: "percent", shown: dollars },
   minutes: { label: "Minutes a trial", of: ({ seconds }) => seconds / 60, by: "percent", shown: (value) => value.toFixed(0) },
-  sentBackByReview: { label: "Sent back by review", of: (trial, kept) => (trial.sentBack === 0 ? 0 : kept.sentBackByReview(trial)), by: "trial", shown: (value) => value.toFixed(2) }, // sentBack counts what every step sent back.
+  sentBackByReview: { label: "Sent back by review", of: (_, byReview) => byReview, by: "trial", shown: (value) => value.toFixed(2) }, // Not the trial's sentBack, which counts what every step sent back.
   asked: { label: "Asked you", of: ({ asks, ended }) => (asks > 0 || ended === "asked" ? 1 : 0), by: "fewer", shown: percent }, // A gate that asks is in no line of the log, so asks doesn't count it.
   testsPassed: { label: "Tests passed at the end", of: ({ testsPassed }) => (testsPassed === null ? null : testsPassed ? 1 : 0), by: "more", shown: percent },
 };
@@ -104,12 +109,16 @@ const SEED = 1870;
 /** The fewest tasks that can show a difference. With 5, all of them go the same way by chance alone in 1 of 16 benchmarks, and with 6 in 1 of 32, which is under the usual 5%. */
 const FEWEST = 6;
 
-/** The figures of the benchmark `kept`. It throws a HiveError when none of its trials has ended. */
+/** The figures of the benchmark `kept`. It throws a HiveError when it finds no trial that ended. */
 export function figuresOf(kept: Kept): Figures {
   const { id, time, suite, factories, tasks, runs, end } = kept;
+  const { good, skipped } = goodIn(kept.trials, isTrial);
   // In one order, however they ended, so that adding them up always gives the same.
-  const trials = linesIn<unknown>(kept.trials).filter(isTrial).sort((a, b) => (a.task < b.task ? -1 : a.task > b.task ? 1 : a.n - b.n));
-  if (trials.length === 0) throw new HiveError(`No trial of ${inOneLine(id)} has ended, so there is nothing to show.`);
+  const trials = good.sort((a, b) => (a.task < b.task ? -1 : a.task > b.task ? 1 : a.n - b.n));
+  const skips = { benchmarks: kept.skipped, trials: skipped };
+  if (trials.length === 0) throw new HiveError([`hive finds no trial of ${inOneLine(id)} that ended, so there is nothing to show.`, ...skipsShown(skips)].join(" "));
+  // By the log also when no step sent the trial back. Otherwise, only trials that were sent back would be missing where logs are gone, and the mean would be too low. One with no step that ended may have no log, as when its card couldn't start.
+  const byReview = new Map(trials.map((trial) => [trial, Object.keys(trial.steps).length === 0 ? 0 : kept.sentBackByReview(trial)]));
   const compares = factories.candidate !== undefined;
   const bySide = (among: TrialLine[]): BySide => {
     const on = (side: Side) => among.filter((trial) => trial.side === side).length;
@@ -117,7 +126,7 @@ export function figuresOf(kept: Kept): Figures {
   };
   const ran = (side: Side) => byTask(trials, side, (own) => own.length);
   const onBoth = compares ? pairsOf(ran("as-is"), ran("candidate")) : [];
-  const rows = (Object.keys(ROWS) as RowName[]).map((name) => [name, rowOf(ROWS[name], trials, kept)] as const);
+  const rows = (Object.keys(ROWS) as RowName[]).map((name) => [name, rowOf(ROWS[name], trials, byReview, compares)] as const);
   return {
     id,
     suite,
@@ -126,8 +135,11 @@ export function figuresOf(kept: Kept): Figures {
     runs,
     trials: bySide(trials),
     failed: bySide(trials.filter(({ ended }) => ended === "failed")),
+    endedAsked: bySide(trials.filter(({ ended }) => ended === "asked")),
+    withoutLog: bySide(trials.filter((trial) => byReview.get(trial) === null)),
     planned: tasks.length * runs * (compares ? 2 : 1),
     leftOut: compares ? tasks.length - onBoth.length : 0,
+    skipped: skips,
     rows: Object.fromEntries(rows.filter(([name, row]) => name !== "reviewDollars" || row["as-is"] !== null || ("candidate" in row && row.candidate !== null))),
     couldShow: onBoth.length === 0 ? null : couldShow(onBoth.length, Math.min(...onBoth.flat())),
     cost: rounded(sum(trials.map(({ cost }) => cost))),
@@ -145,16 +157,16 @@ function isTrial(line: unknown): line is TrialLine {
     && typeof steps === "object" && steps !== null && Object.values(steps).every((took) => Number.isFinite((took as { cost?: unknown } | null)?.cost));
 }
 
-/** The row that `spec` makes of `trials`, which are all of the benchmark's. */
-function rowOf({ of, by }: Spec, trials: TrialLine[], kept: Kept): Row {
+/** The row that `spec` makes of `trials`, which are all of the benchmark's, with how often review sent each back, and whether there is a candidate to compare. */
+function rowOf({ of, by }: Spec, trials: TrialLine[], byReview: Map<TrialLine, number | null>, compares: boolean): Row {
   const figures = (side: Side) =>
     byTask(trials, side, (own) => {
-      const values = own.flatMap((trial) => of(trial, kept) ?? []);
+      const values = own.flatMap((trial) => of(trial, byReview.get(trial) ?? null) ?? []);
       return values.length === 0 ? null : mean(values);
     });
   const over = (tasks: Map<string, number>) => (tasks.size === 0 ? null : mean([...tasks.values()]));
   const asIs = figures("as-is");
-  if (kept.factories.candidate === undefined) return { "as-is": over(asIs) };
+  if (!compares) return { "as-is": over(asIs) };
 
   const candidate = figures("candidate");
   const pairs = pairsOf(asIs, candidate);
@@ -262,9 +274,11 @@ export function table(figures: Figures): string {
     `${" ".repeat(24)}As it is${candidate === undefined ? "" : "   Candidate   Difference, by task"}`,
     ...(Object.keys(rows) as RowName[]).map((name) => rowShown(rows[name]!, ROWS[name], couldShow?.tasks ?? 0)),
     "",
-    ...failedShown(figures),
+    ...endedShown(figures),
+    ...withoutLogShown(figures),
     ...couldShowShown(figures),
     tookShown(figures),
+    ...skipsShown(figures.skipped),
   ].join("\n");
 }
 
@@ -280,25 +294,42 @@ function rowShown(row: Row, { label, shown, by }: Spec, onBoth: number): string 
   const cell = (value: number | null) => (value === null ? "-" : shown(value));
   const start = `${label.padEnd(23)}${cell(row["as-is"]).padStart(8)}`;
   if (!("candidate" in row)) return start;
-  const over = row.tasks > 0 && row.tasks < onBoth ? `, over ${count(row.tasks, "task")}` : "";
+  const few = row.tasks < FEWEST && onBoth >= FEWEST ? ", too few to show a difference" : ""; // With fewer on both sides, a line under the table says so of all the rows.
+  const over = row.tasks > 0 && row.tasks < onBoth ? `, over ${count(row.tasks, "task")}${few}` : "";
   return `${start}${cell(row.candidate).padStart(11)}     ${differenceShown(row, by)}${over}`;
 }
 
 /** The difference of a row, such as `-16% (-27% to -3%)`, `-0.25 a trial (-0.45 to -0.05)` or `2 tasks better, 1 worse, 17 the same, p = 1.00`. */
 function differenceShown(row: Ranged | Counted, by: Spec["by"]): string {
-  if (row.tasks === 0) return "no task on both sides";
+  if (row.tasks === 0) return "no task with a figure on both sides";
   if ("p" in row) return `${by === "fewer" ? count(row.better!, "task") : row.better} better, ${row.worse} worse, ${row.same} the same, p = ${row.p!.toFixed(2)}`;
-  if (row.difference === null || row.range === null) return "no percentage, since it is 0 as it is";
+  if (row.difference === null || row.range === null) return "no percentage, since the tasks on both sides have 0 as it is";
   const signed = (value: number) => `${value < 0 ? "-" : value > 0 ? "+" : ""}${by === "percent" ? percent(Math.abs(value)) : Math.abs(value).toFixed(2)}`;
   return `${signed(row.difference)}${by === "trial" ? " a trial" : ""} (${signed(row.range[0])} to ${signed(row.range[1])})`;
 }
 
-/** A line on how many trials failed, when any did, since these make their side look better than it is. */
-function failedShown({ trials, failed }: Figures): string[] {
-  if (failed["as-is"] + (failed.candidate ?? 0) === 0) return [];
-  const asIs = `${failed["as-is"]} of ${count(trials["as-is"], "trial")}`;
-  const which = failed.candidate === undefined ? asIs : `${asIs} as it is, ${failed.candidate} of ${trials.candidate} through the candidate`;
-  return [`Failed: ${which}. A failed trial ended early, so it counts as cheap and quick.`];
+/** A line on how many trials failed, and one on how many ended at a question, each when any did, since these can make their side look better than it is. */
+function endedShown({ trials, failed, endedAsked }: Figures): string[] {
+  const line = (how: string, on: BySide, so: string) => {
+    if (on["as-is"] + (on.candidate ?? 0) === 0) return [];
+    const asIs = `${on["as-is"]} of ${count(trials["as-is"], "trial")}`;
+    return [`${how}: ${on.candidate === undefined ? asIs : `${asIs} as it is, ${on.candidate} of ${trials.candidate} through the candidate`}. ${so}`];
+  };
+  return [
+    ...line("Failed", failed, "A failed trial can end early, and then it counts as cheap and quick."),
+    ...line("Ended at a question", endedAsked, "Such a trial can count as cheap and quick, since its later steps didn't run."),
+  ];
+}
+
+/** A line on how many trials aren't in the row of the send-backs, when any aren't. */
+function withoutLogShown({ withoutLog }: Figures): string[] {
+  const gone = withoutLog["as-is"] + (withoutLog.candidate ?? 0);
+  return gone === 0 ? [] : [`${ROWS.sentBackByReview.label} is without ${count(gone, "trial")}, whose kept ${gone === 1 ? "log is" : "logs are"} gone or can't be read in full.`];
+}
+
+/** A line for each file that hive skipped lines of. */
+function skipsShown({ benchmarks, trials }: Figures["skipped"]): string[] {
+  return [...skippedShown(benchmarks, "hive-bench.jsonl"), ...skippedShown(trials, "trials.jsonl")];
 }
 
 /** The lines on which tasks are in no difference, and on what the others could show. */
@@ -318,6 +349,6 @@ function couldShowShown({ factories, leftOut, couldShow }: Figures): string[] {
 function tookShown({ cost, stepHours, hours, ended }: Figures): string {
   const long = (of: number) => `${of.toFixed(of < 9.95 ? 1 : 0)} hours`;
   const start = `$${cost.toFixed(cost < 99.995 ? 2 : 0)} for the trials. ${long(stepHours)} of steps`;
-  if (hours === null) return `${start}. It hasn't ended: it still runs, or its hive was killed.`;
+  if (hours === null) return `${start}. hive finds no line of its end: it still runs, its hive was killed, or that line couldn't be written or read.`;
   return `${start}, ${long(hours)} ${ended === "done" ? "from start to end" : "until it was stopped"}.`;
 }

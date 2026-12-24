@@ -214,7 +214,7 @@ Here the candidate is cheaper, and review sends it back less often. Whether it i
 | `Dollars a trial` | What all its steps cost |
 | `review` | What its step `review` cost, over the trials that have one. With none, the row isn't there |
 | `Minutes a trial` | How long its steps took |
-| `Sent back by review` | How often its step `review` sent it back to an earlier step, by the log that hive kept of the trial. `sentBack` in `trials.jsonl` counts what other steps sent back too, such as `qa` |
+| `Sent back by review` | How often its step `review` sent it back to an earlier step, by the log that hive kept of the trial. `sentBack` in `trials.jsonl` counts what other steps sent back too, such as `qa`. A trial with no step that ended counts as 0 |
 | `Asked you` | Whether one of its steps asked, also when hive answered, or it ended as `asked`. A gate that hive approved doesn't count |
 | `Tests passed at the end` | Whether the tests passed on what it left |
 
@@ -222,27 +222,30 @@ Here the candidate is cheaper, and review sends it back less often. Whether it i
 - **The difference is over the tasks that have a trial on both sides,** and a line under the table says how many are left out. Each column is over all the tasks of its own side, so with some left out the two columns can differ by something else than the difference says. For dollars and minutes, it is the candidate's mean against the other's, in percent. For send-backs, it is how many more or fewer a trial has.
 - **The range after it says how far to trust it.** hive draws as many tasks from the same ones 2,000 times, where a task can come up twice or not at all, and takes the middle 95% of the differences that come out. When all of the range is on one side of 0, the difference is more than chance. The draws are the same each time, so the same trials always give the same range.
 - **A row of yes or no has counts in place of a range:** on how many tasks the candidate did better, worse and the same, by the share of each task's runs. Asking less is better, and so is passing the tests more. `p` is how likely chance alone would give a split of the better and the worse that is as uneven, by a two-sided sign test. The usual limit for more than chance is 0.05.
-- **The line on what can't show** is for a rate, such as how many trials ask. It says how large a change has to be for about 4 in 5 benchmarks of this size to show it, when the rate is about a half: `2.802 × sqrt(0.5 / (runs × tasks))`. More tasks or more runs make it smaller. The runs are the fewest that one of those tasks has on a side, so it can be larger while some trials haven't ended.
-- **With fewer than 6 tasks on both sides, it says that these are too few to show a difference,** whatever the ranges are. With 5, chance alone has all of them go the same way in 1 of 16 benchmarks.
-- **A failed trial counts in the rows too,** and it ended early, so it is cheap, quick and seldom sent back. A line under the table says how many failed on each side. When that is more on one side, don't read its lower dollars and minutes as better.
-- **A trial is left out of only the row that it has no figure for:** the tests, when they weren't run, and the send-backs, when its log can't be read. A row whose difference is then over fewer tasks than the others says so, as in `, over 12 tasks`.
-- **`-` is for a side with no figure at all.** With 0 as it is, there is `no percentage`.
+- **The line on what can't show** is for a rate, such as how many trials ask. It says how large a change has to be for about 4 in 5 benchmarks of this size to show it, when the rate is about a half: `2.802 × sqrt(0.5 / (runs × tasks))`. So it is no hard limit: a smaller change shows too, but in fewer of them, and a small `p` still counts. More tasks or more runs make it smaller. The runs are the fewest that one of those tasks has on a side, so it can be larger while some trials haven't ended.
+- **With fewer than 6 tasks on both sides, it says that these are too few to show a difference,** whatever the ranges are. With 5, chance alone has all of them go the same way in 1 of 16 benchmarks. When only one row is over so few, as when few trials have a step `review`, that row says so itself, as in `, over 3 tasks, too few to show a difference`.
+- **A trial that failed or that ended at a question counts in the rows too.** It can have ended early, and then it is cheap, quick and seldom sent back. A line under the table for each of the two says how many there are on each side. When that is more on one side, don't read its lower dollars and minutes as better.
+- **A trial is left out of only the row that it has no figure for:** the tests, when they weren't run, and the send-backs, when its log is gone, can't be read, or has fewer or more send-backs than the trial's `sentBack`. A line under the table says how many trials the send-backs are without. A row whose difference is then over fewer tasks than the others says so, as in `, over 12 tasks`.
+- **`-` is for a side with no figure at all.** There is `no percentage` when the tasks on both sides have 0 as it is.
 - **With no candidate,** the table has one column and no difference.
+- **A line of `hive-bench.jsonl` or `trials.jsonl` that hive can't read is skipped,** such as one that was cut off when the disk was full, and a note at the end says how many were. One of `hive-bench.jsonl` can be of a newer benchmark than the one it shows.
 
-It exits with 1 when no benchmark has run in the repo, when there is none with that id, when none of its trials has ended, or when a file of it can't be read, and says which.
+It exits with 1, and says why, when it finds no benchmark in the repo, none with that id, or no trial of it that ended, and when `hive-bench.jsonl` or the benchmark's `trials.jsonl` is there and can't be read.
 
 **`hive bench show --json` prints the same figures for a program,** with or without an id. Shares and percents are fractions there, so -16% is about `-0.16`, and what the table has as `-` or in words is `null`:
 
 | Key | What it is |
 | -- | -- |
 | `id`, `suite`, `factories`, `tasks`, `runs` | As in [`hive-bench.jsonl`](#what-hive-keeps-of-a-benchmark) |
-| `trials`, `failed` | How many trials ended, and how many of those failed, each with `as-is` and, with a candidate, `candidate` |
+| `trials`, `failed`, `endedAsked` | How many trials ended, how many of those failed, and how many ended at a question, each with `as-is` and, with a candidate, `candidate` |
+| `withoutLog` | How many of the trials `sentBackByReview` is without, in the same form |
 | `planned` | How many trials there were to run in all |
 | `leftOut` | How many tasks don't have a trial on both sides. It is 0 with no candidate |
-| `rows` | `dollars`, `reviewDollars`, `minutes`, `sentBackByReview`, `asked` and `testsPassed`. Each has `as-is`, and with a candidate also `candidate`, `difference`, `tasks`, which is how many tasks that is over, and `range`, which is the low and the high end. The last two rows have `better`, `worse`, `same` and `p` in place of `range`, and their `difference` is that of the two shares |
-| `couldShow` | The `tasks` on both sides, the `runs` of each, the `points` under which a change in a rate can't show, and `enough`, which is `false` with fewer than 6 tasks. It is `null` with no candidate, or with no task on both sides |
+| `skipped` | How many lines hive couldn't read, as `benchmarks` for `hive-bench.jsonl` and `trials` for `trials.jsonl` |
+| `rows` | `dollars`, `reviewDollars`, `minutes`, `sentBackByReview`, `asked` and `testsPassed`, but no `reviewDollars` when no trial has a step `review`. Each has `as-is`, and with a candidate also `candidate`, `difference`, `tasks`, which is how many tasks that is over, and `range`, which is the low and the high end. The last two rows have `better`, `worse`, `same` and `p` in place of `range`, and their `difference` is that of the two shares |
+| `couldShow` | The `tasks` on both sides, the `runs` of each, the `points` that the line on what can't show has, and `enough`, which is `false` with fewer than 6 of those tasks. A row can be over fewer, by its own `tasks`. It is `null` with no candidate, or with no task on both sides |
 | `cost`, `stepHours` | The dollars of all the trials, and the hours of their steps |
-| `ended`, `hours` | `done` or `stopped`, and the hours from the start until then. Both are `null` when it has no end |
+| `ended`, `hours` | `done` or `stopped`, and the hours from the start until then. Both are `null` when hive finds no line of its end |
 
 ## hive's own keys
 

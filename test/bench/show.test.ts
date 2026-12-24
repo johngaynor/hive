@@ -16,11 +16,15 @@ const [START, END] = ["2026-12-20T00:00:00.000Z", "2026-12-20T15:00:00.000Z"];
 /** `n` tasks, called t01 and so on. */
 const named = (n: number): string[] => Array.from({ length: n }, (_, i) => `t${String(i + 1).padStart(2, "0")}`);
 
-/** The figures of a benchmark with a candidate that ran each of `tasks` once and ended after 15 hours, but for what `more` says. */
+/** The figures of a benchmark with a candidate that ran each of `tasks` once and ended after 15 hours, whose review sent nothing back, but for what `more` says. */
 function figures(trials: TrialLine[], tasks: string[], more: Partial<Kept> = {}): Figures {
   const factories = { "as-is": "/factories/as-is", candidate: "/factories/candidate" };
-  return figuresOf({ id: "a-bench", time: START, suite: "/suites/try-it", factories, tasks, runs: 1, end: { ended: "done", time: END }, trials: asLines(trials), sentBackByReview: ({ task }) => assert.fail(`the log of ${task} is read`), ...more });
+  return figuresOf({ id: "a-bench", time: START, suite: "/suites/try-it", factories, tasks, runs: 1, end: { ended: "done", time: END }, skipped: 0, trials: asLines(trials), sentBackByReview: () => 0, ...more });
 }
+
+/** The steps of a trial that had one, so that hive kept a log of it, and those of one whose review cost `cost`. */
+const BUILT = { build: { cost: 1, seconds: 1 } };
+const reviewed = (cost: number) => ({ ...BUILT, review: { cost, seconds: 1 } });
 
 /** A trial of each of `tasks` on both sides, with what `more` gives for its place among them. */
 const both = (tasks: string[], asIs: (i: number) => Partial<TrialLine>, candidate: (i: number) => Partial<TrialLine>): TrialLine[] =>
@@ -38,14 +42,13 @@ const under = (shown: Figures): string[] => table(shown).split("\n\n")[2]!.split
 const NO_CANDIDATE: Partial<Kept> = { factories: { "as-is": "/factories/as-is" } };
 
 test("a task's runs are averaged before the tasks, and each row counts what it says of a trial", () => {
-  const steps = (cost: number) => ({ build: { cost: 1, seconds: 1 }, review: { cost, seconds: 1 } });
   const trials = [
     // A mean over the three trials would be 5 dollars, 25 minutes, 2 send-backs and a third each.
-    trialOf("one", "as-is", 1, { cost: 2, seconds: 600, steps: steps(1), sentBack: 3, testsPassed: false }),
-    trialOf("one", "as-is", 2, { cost: 4, seconds: 1200, steps: steps(2), sentBack: 5, asks: 2 }),
+    trialOf("one", "as-is", 1, { cost: 2, seconds: 600, steps: reviewed(1), sentBack: 3, testsPassed: false }),
+    trialOf("one", "as-is", 2, { cost: 4, seconds: 1200, steps: reviewed(2), sentBack: 5, asks: 2 }),
     trialOf("two", "as-is", 1, { cost: 9, seconds: 2700, steps: { build: { cost: 9, seconds: 2700 } }, testsPassed: false }),
   ];
-  const logs: Record<string, number> = { "one 1": 1, "one 2": 5 }; // Two of the three send-backs of the first trial are another step's.
+  const logs: Record<string, number> = { "one 1": 1, "one 2": 5, "two 1": 0 }; // Two of the three send-backs of the first trial are another step's.
   const { rows } = figures(trials, ["one", "two"], { ...NO_CANDIDATE, sentBackByReview: ({ task, n }) => logs[`${task} ${n}`]! });
   assert.deepEqual(rows, {
     dollars: { "as-is": 6 },
@@ -64,15 +67,42 @@ test("a trial that ended as asked counts as one that asked, though its log has n
 
 test("a trial whose tests weren't run, or whose log can't be read, is left out of only that row, which says over how many tasks its difference is", () => {
   const tasks = ["one", "two", "three"];
-  const trials = both(tasks, (i) => ({ cost: 10, sentBack: i === 0 ? 1 : 0, testsPassed: i === 1 ? null : false }), (i) => ({ cost: i === 1 ? 4 : 10 }));
-  const shown = figures(trials, tasks, { sentBackByReview: () => null });
+  const trials = both(tasks, (i) => ({ cost: 10, steps: BUILT, sentBack: 2 * i, testsPassed: i === 1 ? null : false }), (i) => ({ cost: i === 1 ? 4 : 10, steps: BUILT, sentBack: 1 }));
+  // The log of the first task is gone too, which no step sent back. Were it to count as 0 all the same, only trials that were sent back would be left out.
+  const shown = figures(trials, tasks, { sentBackByReview: ({ task, side, sentBack }) => (side === "as-is" && task !== "three" ? null : sentBack) });
   assert.deepEqual(shown.rows.testsPassed, { "as-is": 0, candidate: 1, tasks: 2, difference: 1, better: 2, worse: 0, same: 0, p: 0.5 });
-  assert.deepEqual(shown.rows.sentBackByReview, { "as-is": 0, candidate: 0, tasks: 2, difference: 0, range: [0, 0] });
+  assert.deepEqual(shown.rows.sentBackByReview, { "as-is": 4, candidate: 1, tasks: 1, difference: -3, range: [-3, -3] });
   assert.equal(shown.rows.dollars!["as-is"], 10);
-  assert.deepEqual([(shown.rows.dollars as { tasks: number }).tasks, shown.leftOut], [3, 0]);
+  assert.deepEqual([(shown.rows.dollars as { tasks: number }).tasks, shown.leftOut, shown.withoutLog], [3, 0, { "as-is": 2, candidate: 0 }]);
   assert.equal(lineOf(shown, "Tests"), "Tests passed at the end      0%       100%     2 better, 0 worse, 0 the same, p = 0.50, over 2 tasks");
-  assert.equal(lineOf(shown, "Sent"), "Sent back by review        0.00       0.00     0.00 a trial (0.00 to 0.00), over 2 tasks");
+  assert.equal(lineOf(shown, "Sent"), "Sent back by review        4.00       1.00     -3.00 a trial (-3.00 to -3.00), over 1 task");
+  assert.equal(under(shown)[0], "Sent back by review is without 2 trials, whose kept logs are gone or can't be read in full.");
+  const one = figures(trials, tasks, { sentBackByReview: ({ task, side }) => (side === "candidate" && task === "two" ? null : 0) });
+  assert.equal(under(one)[0], "Sent back by review is without 1 trial, whose kept log is gone or can't be read in full.");
 });
+
+test("a trial with no step that ended was sent back by none, though hive has no log of it", () => {
+  const { rows, withoutLog } = figures([trialOf("one", "as-is", 1, { ended: "failed", steps: {} })], ["one"], { ...NO_CANDIDATE, sentBackByReview: () => null });
+  assert.deepEqual([rows.sentBackByReview, withoutLog], [{ "as-is": 0 }, { "as-is": 0 }]);
+});
+
+/** Each row is on how many of 7 tasks both sides had a review, where only the factory as it is had one on the others, and what the row's difference says. */
+const REVIEWED: [n: number, says: RegExp][] = [
+  [7, /-50% \(-50% to -50%\)$/],
+  [6, /-50% \(-50% to -50%\), over 6 tasks$/],
+  [5, /-50% \(-50% to -50%\), over 5 tasks, too few to show a difference$/],
+  [1, /-50% \(-50% to -50%\), over 1 task, too few to show a difference$/],
+  [0, / {5}no task with a figure on both sides$/],
+];
+for (const [n, says] of REVIEWED) {
+  test(`with a review on both sides of ${n} of 7 tasks, its row says over how many tasks its difference is, and when they are too few`, () => {
+    const tasks = named(7);
+    const shown = figures(both(tasks, () => ({ steps: reviewed(4) }), (i) => ({ steps: i < n ? reviewed(2) : BUILT })), tasks);
+    assert.match(lineOf(shown, "  review"), says);
+    assert.match(lineOf(shown, "Dollars"), / 0% \(0% to 0%\)$/, "the other rows are over all of them");
+    assert.equal(shown.couldShow?.enough, true);
+  });
+}
 
 test("dollars and minutes differ by the percent of the two means, and not by the mean of each task's percent", () => {
   const [asIs, candidate] = [[10, 2], [5, 2]];
@@ -102,21 +132,22 @@ test("with no task on both sides there is no difference, and hive says so once",
   assert.deepEqual(shown.rows.reviewDollars, { "as-is": 1, candidate: null, ...none, range: null });
   assert.deepEqual(shown.rows.asked, { "as-is": 0, candidate: 0, ...none, better: null, worse: null, same: null, p: null });
   assert.deepEqual([shown.couldShow, shown.leftOut], [null, 2]);
-  assert.equal(lineOf(shown, "  review"), "  review                  $1.00          -     no task on both sides");
-  assert.equal(lineOf(shown, "Asked"), "Asked you                    0%         0%     no task on both sides");
+  assert.equal(lineOf(shown, "  review"), "  review                  $1.00          -     no task with a figure on both sides");
+  assert.equal(lineOf(shown, "Asked"), "Asked you                    0%         0%     no task with a figure on both sides");
   assert.deepEqual(under(shown), ["No task has a trial on both sides, so there is no difference to show.", "$20.00 for the trials. 1.3 hours of steps, 15 hours from start to end."]);
 });
 
-test("with a mean of 0 as it is there is no percentage, and hive says so", () => {
-  const shown = figures(both(["one"], () => ({ cost: 0 }), () => ({ cost: 3 })), ["one"]);
-  assert.deepEqual(shown.rows.dollars, { "as-is": 0, candidate: 3, tasks: 1, difference: null, range: null });
-  assert.equal(lineOf(shown, "Dollars"), "Dollars a trial           $0.00      $3.00     no percentage, since it is 0 as it is");
+test("when the tasks on both sides have 0 as it is, there is no percentage, and hive says so, also when another task has more", () => {
+  const trials = [...both(["one"], () => ({ cost: 0 }), () => ({ cost: 3 })), trialOf("two", "as-is", 1, { cost: 10 })];
+  const shown = figures(trials, ["one", "two"]);
+  assert.deepEqual(shown.rows.dollars, { "as-is": 5, candidate: 3, tasks: 1, difference: null, range: null });
+  assert.equal(lineOf(shown, "Dollars"), "Dollars a trial           $5.00      $3.00     no percentage, since the tasks on both sides have 0 as it is");
 });
 
 test("a range goes from the 2.5th to the 97.5th percentile of what tasks drawn again would give", () => {
   // The mean of 16 drawn tasks is -k/16, where k is of a binomial distribution over 16 at one half, so its percentiles are known. The 5th and the 95th would be -0.69 and -0.31.
   const tasks = named(16);
-  const shown = figures(both(tasks, (i) => ({ sentBack: i % 2 }), () => ({})), tasks, { sentBackByReview: () => 1 });
+  const shown = figures(both(tasks, (i) => ({ steps: BUILT, sentBack: i % 2 }), () => ({ steps: BUILT })), tasks, { sentBackByReview: ({ sentBack }) => sentBack });
   assert.deepEqual(shown.rows.sentBackByReview, { "as-is": 0.5, candidate: 0, tasks: 16, difference: -0.5, range: [-0.75, -0.25] });
   assert.equal(lineOf(shown, "Sent"), "Sent back by review        0.50       0.00     -0.50 a trial (-0.75 to -0.25)");
 });
@@ -220,7 +251,7 @@ test("what the set could show goes by the tasks on both sides, and by the fewest
 const LAST: [what: string, seconds: number, cost: number, end: Kept["end"], says: string, hours: number | null][] = [
   ["ended with all of its trials", 72_000, 50, { ended: "done", time: END }, "$100 for the trials. 40 hours of steps, 15 hours from start to end.", 15],
   ["was stopped", 900, 0.255, { ended: "stopped", time: "2026-12-20T00:24:00.000Z" }, "$0.51 for the trials. 0.5 hours of steps, 0.4 hours until it was stopped.", 0.4],
-  ["has no line of its end", 16_200, 49.99, null, "$99.98 for the trials. 9.0 hours of steps. It hasn't ended: it still runs, or its hive was killed.", null],
+  ["has no line of its end", 16_200, 49.99, null, "$99.98 for the trials. 9.0 hours of steps. hive finds no line of its end: it still runs, its hive was killed, or that line couldn't be written or read.", null],
 ];
 for (const [what, seconds, cost, end, says, hours] of LAST) {
   test(`the last line has the dollars, the hours of steps and how long it took, for a benchmark that ${what}`, () => {
@@ -230,7 +261,7 @@ for (const [what, seconds, cost, end, says, hours] of LAST) {
   });
 }
 
-const EARLY = "A failed trial ended early, so it counts as cheap and quick.";
+const EARLY = "A failed trial can end early, and then it counts as cheap and quick.";
 const FAILED: Partial<TrialLine> = { ended: "failed", cost: 0, seconds: 0 };
 test("failed trials count in the rows, and a line and the figures for a program say how many there are on each side", () => {
   const tasks = named(6);
@@ -246,9 +277,21 @@ test("failed trials count in the rows, and a line and the figures for a program 
   assert.deepEqual(alone.failed, { "as-is": 1 });
   assert.equal(under(alone)[0], `Failed: 1 of 2 trials. ${EARLY}`);
 
-  const none = figures(both(tasks, () => ({}), () => ({ ended: "asked" })), tasks);
-  assert.deepEqual(none.failed, { "as-is": 0, candidate: 0 });
-  assert.ok(!table(none).includes("Failed"), table(none));
+  const none = figures(both(tasks, () => ({}), () => ({})), tasks);
+  assert.deepEqual([none.failed, none.endedAsked], [{ "as-is": 0, candidate: 0 }, { "as-is": 0, candidate: 0 }]);
+  assert.equal(under(none).length, 2, "only what could show, and what it took");
+});
+
+test("a line and the figures for a program say how many trials ended at a question on each side, without those that asked and went on", () => {
+  const tasks = named(6);
+  const shown = figures(both(tasks, (i) => ({ asks: 1, ended: i === 0 ? "asked" : "done" }), (i) => ({ asks: 1, cost: 1, ended: i < 4 ? "asked" : i === 4 ? "failed" : "done" })), tasks);
+  assert.deepEqual([shown.endedAsked, shown.failed], [{ "as-is": 1, candidate: 4 }, { "as-is": 0, candidate: 1 }]);
+  assert.deepEqual(under(shown).slice(0, 2), [
+    `Failed: 0 of 6 trials as it is, 1 of 6 through the candidate. ${EARLY}`,
+    "Ended at a question: 1 of 6 trials as it is, 4 of 6 through the candidate. Such a trial can count as cheap and quick, since its later steps didn't run.",
+  ]);
+  const alone = figures([trialOf("one", "as-is", 1, { ended: "asked" })], ["one"], NO_CANDIDATE);
+  assert.equal(under(alone)[0], "Ended at a question: 1 of 1 trial. Such a trial can count as cheap and quick, since its later steps didn't run.");
 });
 
 /** Each row is a factory, its path, and what the table calls it. */
@@ -266,10 +309,11 @@ for (const [what, folder, says] of FACTORIES) {
   });
 }
 
-test("a line of trials.jsonl that is damaged, or that has not all of a trial, is left out", () => {
+test("a line of trials.jsonl that is damaged, or that has not all of a trial, is left out, and hive says how many are", () => {
   const [good, other] = [trialOf("one", "as-is"), trialOf("two", "as-is", 1, { cost: 30 })];
   const { testsPassed: _, ...without } = other;
   const text = [JSON.stringify(good), JSON.stringify(other).slice(0, -9), "null", "7", JSON.stringify({ ...other, cost: "30" }), JSON.stringify(without), JSON.stringify({ ...other, side: "neither" }), JSON.stringify({ ...other, steps: { review: null } })].join("\n");
-  const shown = figures([], ["one", "two"], { ...NO_CANDIDATE, trials: text });
-  assert.deepEqual([shown.trials, shown.rows.dollars], [{ "as-is": 1 }, { "as-is": 10 }]);
+  const shown = figures([], ["one", "two"], { ...NO_CANDIDATE, trials: `${text}\n\n`, skipped: 1 });
+  assert.deepEqual([shown.trials, shown.rows.dollars, shown.skipped], [{ "as-is": 1 }, { "as-is": 10 }, { benchmarks: 1, trials: 7 }]);
+  assert.deepEqual(under(shown).slice(-2), ["1 line of hive-bench.jsonl couldn't be read, and was skipped.", "7 lines of trials.jsonl couldn't be read, and were skipped."]);
 });

@@ -14,6 +14,7 @@ import { HiveError, saidBy } from "../error.ts";
 import { read, writeOwn } from "../files.ts";
 import { sharedFile } from "../git/git.ts";
 import { inOneLine } from "../plain.ts";
+import { count } from "../runner/runs.ts";
 
 /** Which factory a trial goes through: the one that the repo's cards do, or the candidate for its place. */
 export type Side = "as-is" | "candidate";
@@ -73,10 +74,12 @@ export interface Kept extends Benchmark {
   time: string;
   /** How it ended and when, in UTC, or null when it has no line of that. */
   end: { ended: How; time: string } | null;
+  /** How many lines of the list of benchmarks can't be read, each of which may have been of any benchmark. */
+  skipped: number;
   /** The text of its trials.jsonl, which is empty when it has none. */
   trials: string;
-  /** How often the step review sent that trial back to an earlier one, by the log that hive kept of the trial, or null when that can't be read. */
-  sentBackByReview: (trial: Which) => number | null;
+  /** How often the step review sent that trial back to an earlier one, by the log that hive kept of the trial, or null when that is gone, can't be read, or hasn't all the send-backs that the trial's line counts. */
+  sentBackByReview: (trial: Which & Pick<TrialLine, "sentBack">) => number | null;
 }
 
 /** Which trial of its benchmark one is. */
@@ -110,23 +113,40 @@ export function recordIn(real: string, id: string) {
 /** The benchmark `id` that ran in the repo that `checkout` is of, or the newest when none is given. It throws a HiveError when there is none, or when a file of it is there and can't be read. */
 export function keptBench(checkout: string, id?: string): Kept {
   const list = listOf(checkout);
-  const lines = linesIn<unknown>(textOf(list));
-  const starts = lines.filter(isStart);
+  const { good, skipped } = goodIn(textOf(list), (line): line is Start | End => isStart(line) || isEnd(line));
+  const note = skippedShown(skipped, "hive-bench.jsonl");
+  const starts = good.filter(isStart);
   const newest = starts.at(-1);
-  if (newest === undefined) throw new HiveError("No benchmark has run in this repo yet. hive bench <suite folder> runs one.");
+  // A line that was skipped may be the one that is asked for, so then hive says only what it finds.
+  if (newest === undefined) throw new HiveError(skipped === 0 ? "No benchmark has run in this repo yet. hive bench <suite folder> runs one." : ["hive finds no benchmark in this repo.", ...note].join(" "));
   const start = id === undefined ? newest : starts.findLast((one) => one.id === id);
-  if (start === undefined) throw new HiveError(`This repo has no benchmark ${inOneLine(id!)}. The newest is ${inOneLine(newest.id)}.`);
+  if (start === undefined) {
+    const [asked, last] = [inOneLine(id!), inOneLine(newest.id)];
+    throw new HiveError(skipped === 0 ? `This repo has no benchmark ${asked}. The newest is ${last}.` : [`hive finds no benchmark ${asked} in this repo. The newest that it finds is ${last}.`, ...note].join(" "));
+  }
   const { time, suite, factories, tasks, runs } = start;
   const folder = folderOf(list, start.id);
-  const sentBackByReview = (trial: Which) => {
+  const sentBackByReview: Kept["sentBackByReview"] = (trial) => {
     try {
       const log = read(path.join(folder, nameOf(trial), "hive-log.jsonl"));
-      return log === null ? null : sendBacks(entriesIn(log)).filter(({ entry }) => entry.step === "review").length;
+      const sent = sendBacks(entriesIn(log ?? ""));
+      return log === null || sent.length !== trial.sentBack ? null : sent.filter(({ entry }) => entry.step === "review").length;
     } catch {
       return null;
     }
   };
-  return { id: start.id, time, suite, factories, tasks, runs, end: lines.filter(isEnd).findLast((one) => one.id === start.id) ?? null, trials: textOf(trialsIn(folder)), sentBackByReview };
+  return { id: start.id, time, suite, factories, tasks, runs, end: good.filter(isEnd).findLast((one) => one.id === start.id) ?? null, skipped, trials: textOf(trialsIn(folder)), sentBackByReview };
+}
+
+/** The lines in the `text` of a file that hive keeps which `isGood` takes, and how many others that aren't blank it has, such as one that was cut off when the disk was full, with the next one behind it. */
+export function goodIn<Line>(text: string, isGood: (line: unknown) => line is Line): { good: Line[]; skipped: number } {
+  const good = linesIn<unknown>(text).filter(isGood);
+  return { good, skipped: text.split("\n").filter((line) => line.trim() !== "").length - good.length };
+}
+
+/** Says how many lines of `file` hive skipped, or nothing when there are none. */
+export function skippedShown(skipped: number, file: string): string[] {
+  return skipped === 0 ? [] : [`${count(skipped, "line")} of ${file} couldn't be read, and ${skipped === 1 ? "was" : "were"} skipped.`];
 }
 
 /** The text of a file that hive keeps, or nothing when it isn't there. It throws a HiveError when it can't be read. */
@@ -138,15 +158,19 @@ function textOf(file: string): string {
   }
 }
 
+/** The line of a benchmark's start, and that of its end. */
+type Start = Benchmark & { time: string; id: string };
+type End = { time: string; id: string; ended: How };
+
 /** Whether a line has all that one of a benchmark's start has, each of the right kind. A damaged one can still be JSON. */
-function isStart(line: unknown): line is Benchmark & { time: string; id: string } {
+function isStart(line: unknown): line is Start {
   const { time, id, suite, factories, tasks, runs } = (line ?? {}) as Partial<Record<string, unknown>>;
   const { "as-is": asIs, candidate } = (factories ?? {}) as Partial<Record<Side, unknown>>;
   return isTime(time) && [id, suite, asIs].every((text) => typeof text === "string") && (candidate === undefined || typeof candidate === "string") && Array.isArray(tasks) && tasks.every((task) => typeof task === "string") && Number.isInteger(runs);
 }
 
 /** The same for the line of its end. */
-function isEnd(line: unknown): line is { time: string; id: string; ended: How } {
+function isEnd(line: unknown): line is End {
   const { time, id, ended } = (line ?? {}) as Partial<Record<string, unknown>>;
   return isTime(time) && typeof id === "string" && (ended === "done" || ended === "stopped");
 }
