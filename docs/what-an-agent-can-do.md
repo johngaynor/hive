@@ -138,18 +138,21 @@ The tests show what hive gives Claude Code, with a stand-in for it. To see that 
 
 ## What a trial's agents get
 
-[A trial](benchmarks.md#how-a-trials-card-runs) runs a past card again in a throwaway repo, to see how well a factory does it. The real repo has the commit that fixed the card, and a push or a pull request is of no use to a trial. So its agents get all that a card's agents get at the same step, but for this:
+[A trial](benchmarks.md#how-a-trials-card-runs) runs a past card again in a throwaway repo, to see how well a factory does it. The real repo has the commit that fixed the card, and a push or a pull request is of no use to a trial. Its agents run in the sandbox and under the guard, as a card's do, with these differences at the same step:
 
-- **None can push, or open or edit a pull request,** whatever its step's `x-may` says. At a step with `x-may: change`, or with none, the main agent gets each of the commands at the top of this doc but `git push`, `gh pr create` and `gh pr edit`, so it can still commit. When the repo's `hive.yaml` names one of these three, no agent of a trial is told of it, and the guard refuses it. A step with `edit` or `read` has none of them in a card either.
+- **No session gets `git push`, `gh pr create` or `gh pr edit`,** whatever its step's `x-may` says. At a step with `x-may: change`, or with none, the main agent gets each of the other commands at the top of this doc, so it can still commit. When the repo's `hive.yaml` names one of these three, no agent of a trial is told of it, and the guard refuses it. A step with `edit` or `read` has none of them in a card either.
 - **No command in the sandbox can read the real repo's main folder, the folder that holds its worktrees, or the folder of another trial that is beside this one's.** Another trial may have the card done. A folder beside this one's counts as another trial's when it has an `origin.git`, a `repo` or a `repo-worktrees` in it, as what is left of one that hive couldn't remove may, or when it is empty, as one is that hive has only begun to make. Where one of these is a link, the folder that it leads to is kept from them too. That goes for every session of a trial, also for that of [a scorer's](the-factory-spec.md#scorers) judge.
+- **No session gets anything of a [space](spaces.md#spaces),** since hive puts a trial's repo in none, also when the real repo is in one. An agent isn't told of the space's other repos, and its Read tool can't read them. It gets neither the space's `CLAUDE.md` nor the designs that the space names. The files of those repos that are kept from a card's commands, such as `.env`, aren't kept from a trial's: they are like any other file of yours there.
 
-An agent is told which commands it may run, and not that it is in a trial.
+An agent is told which commands it may run, and not that it is in a trial. What else hive leaves out of one, such as an issue and events, is in [How a trial's card runs](benchmarks.md#how-a-trials-card-runs).
 
 hive looks for the other trials as each session starts. The session doesn't start, and hive says why, in two cases: when hive can't list the folder that the trial is in, and when the trial is itself in the real repo's main folder or in the one that holds its worktrees, since its agents could then read nothing of their own.
 
-This leaves some ways to the real repo's code, and to another trial's:
+**This doesn't stop all that an agent that means harm could do.** What one of a card could do, [as said above](#what-an-agent-can-do), one of a trial could too. These ways to the real repo's code, or to another trial's, stay open, and the first three could also lead to a push or a pull request:
 
-- **The tests aren't in the sandbox of the agent's commands.** They can read your other files and reach the network, [as a card's can](#what-an-agent-can-do).
+- **The hooks of the repo's `.claude/settings.json` run outside the sandbox.** A script of the repo that one of them runs is the one in the trial's worktree, which an agent that may change files can have changed. It then runs with all your rights.
+- **A git hook can run such a script too,** in a `git fetch origin`, which also runs outside the sandbox. hive keeps the session's git from taking hooks from a folder in the worktree, with the limits told above.
+- **The tests aren't in the sandbox of the agent's commands.** They can read your other files and reach the network, as a card's can.
 - **Another clone of the real repo can be read,** and so can a worktree of it that is anywhere else than in the folder `<repo>-worktrees` beside its main folder, and its git folder when that is kept outside the main folder.
 - **A trial that is made while a session goes on** is kept only from the sessions that start after it.
 - **The Read tool can read the session's own Claude Code folder,** as in any session, and that may have what Claude Code kept of the real repo's cards.

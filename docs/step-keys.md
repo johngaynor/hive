@@ -144,7 +144,7 @@ research:
 
 It takes one of three values:
 
-- **`change`:** the agent may change files, commit, push and open a pull request. It can run all of [the commands that the main agent can](what-an-agent-can-do.md#what-an-agent-can-do). In a benchmark's trial, it [can't push, or open or edit a pull request](what-an-agent-can-do.md#what-a-trials-agents-get).
+- **`change`:** the agent may change files, commit, push and open a pull request. It can run all of [the commands that the main agent can](what-an-agent-can-do.md#what-an-agent-can-do). In a benchmark's trial, it [gets no `git push`, `gh pr create` or `gh pr edit`](what-an-agent-can-do.md#what-a-trials-agents-get).
 - **`edit`:** it may change files, run `hive test`, run `git restore` and `git rm`, and read with `git` and `gh`, but not commit, push or open a pull request. It is told only of the commands that it can run.
 - **`read`:** it may change nothing, and run only commands that only read, as [any agent but the main one](what-an-agent-can-do.md#what-an-agent-can-do).
 
