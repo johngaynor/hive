@@ -207,11 +207,13 @@ for (const [level, code, says] of SPIKES) {
 }
 
 const layoutOf = (name: string) => JSON.parse(readFileSync(path.join(ROOT, `herdr/layouts/${name}.json`), "utf8"));
+/** The node with that id, in `node` or anything in it. */
+const nodeOf = (node: any, id: string): any => (node.id === id ? node : (node.children ?? []).map((child: any) => nodeOf(child, id)).find(Boolean));
+
 /** The layout hive-v3 with that view of its two showing. */
 function v3(view: "overview" | "compute") {
   const layout = layoutOf("hive-v3");
-  const find = (node: any): any => (node.id === "v3-views" ? node : (node.children ?? []).map(find).find(Boolean));
-  find(layout).active = `v3-${view}`;
+  nodeOf(layout, "v3-views").active = `v3-${view}`;
   return layout;
 }
 
@@ -357,6 +359,15 @@ test("the Autoscaler tile lists the newest 200 of 250 lines, the newest first wh
     shrink: 0, // Or they would all be squeezed in, with nothing to scroll.
   });
   assert.ok(least >= 3 * rows[0].high, "in a low window the list keeps room for a few lines");
+});
+
+test("the samples of the Autoscaler tile are as wide as the layout has it", async () => {
+  const layout = v3("compute");
+  await tile(layout); // main.js goes first, as in Herdr, since its files import each other.
+  const { samples } = await import("../../herdr/mods/hive/autoscaler-tile.js");
+  const all: any[] = samples(THEME);
+  const { px } = nodeOf(layout, "v3-autoscaler").size;
+  assert.deepEqual(all.map(({ wide }) => wide), all.map(() => px));
 });
 
 test("the Autoscaler tile is drawn again after the first read, and then only when what it read has changed", async () => {
