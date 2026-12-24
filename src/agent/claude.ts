@@ -608,15 +608,19 @@ function rulesFor({ exact, withAny }: typeof ALLOWED): string[] {
  * The settings that a session gets: the repo's own, the sandbox, the guard,
  * and the hook of unlimited for an agent that may run the tests. Of what the
  * repo says on permissions and the sandbox, only what it refuses or asks for is
- * kept. The rest could allow more than hive does. The Read tool may never
- * read what SECRETS names. The other repos of the card's space are folders that
- * the agent may read, but for what SHIELDED has, and change nothing in. So is
- * the session's folder of skills, all of which it may read. No command in the
- * text of a skill there runs as the skill loads, whatever the repo says, since
- * Claude Code would run it before the agent has read the skill.
+ * kept. The rest could allow more than hive does. Nor are the keys kept that
+ * could turn off hive's own hooks, the guard among them, or its rules. With a
+ * `disableAllHooks` of true, the repo's own hooks are left out in its place,
+ * since they would run outside the sandbox though the repo has turned them off.
+ * The Read tool may never read what SECRETS names. The other repos of the card's
+ * space are folders that the agent may read, but for what SHIELDED has, and
+ * change nothing in. So is the session's folder of skills, all of which it may
+ * read. No command in the text of a skill there runs as the skill loads,
+ * whatever the repo says, since Claude Code would run it before the agent has
+ * read the skill.
  */
 function sessionSettings(repo: Settings, spec: SessionSpec, folders: GitFolders): Settings {
-  const { permissions, sandbox, ...settings } = repo;
+  const { permissions, sandbox, disableAllHooks, allowManagedHooksOnly, allowManagedPermissionRulesOnly, ...settings } = repo;
   const { deny, ask } = Object(permissions) as Settings;
   const { others = [], skills } = spec;
   const mayRead = [...others, ...(skills === undefined ? [] : [skills])];
@@ -626,7 +630,7 @@ function sessionSettings(repo: Settings, spec: SessionSpec, folders: GitFolders)
     ...(mayRead.length > 0 ? { additionalDirectories: mayRead } : {}),
   };
   settings.disableSkillShellExecution = true;
-  const hooks = Object(settings.hooks) as Settings;
+  const hooks = (disableAllHooks === true ? {} : Object(settings.hooks)) as Settings;
   const before = Array.isArray(hooks.PreToolUse) ? (hooks.PreToolUse as unknown[]) : [];
   const own = spec.may === "read" ? [guard(spec, folders)] : [unlimited(spec.may), guard(spec, folders)];
   return { ...settings, sandbox: sandboxOf(sandbox, spec, folders), hooks: { ...hooks, PreToolUse: [...before, ...own] } };
