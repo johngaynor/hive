@@ -105,15 +105,16 @@ function orFree<T>(free: () => void, work: () => T): T {
   }
 }
 
-/** The place that the repo's hive.yaml on origin's default branch names in `issues`, with its tracker, when that can do `can`. Otherwise, or when that can't be told, it is null. */
-function placeOf({ repo }: Watch, asks: () => Asks, can: "todo" | "toArchive"): { place: string; tracker: Tracker } | null {
+/** The place that the repo's hive.yaml on origin's default branch names in `issues`, with its tracker, when that can do `can`, and the file's archive-done. Otherwise, or when that can't be told, it is null. */
+function placeOf({ repo }: Watch, asks: () => Asks, can: "todo" | "toArchive"): { place: string; tracker: Tracker; archiveDone: boolean } | null {
   if (!hasOrigin(repo)) return null;
   const asked = asks();
   if (asked.why !== null) return null; // What a card's auto-merge and the update of the default branch say has it.
   const file = readAt(repo, asked.latest.commit, COMMANDS_FILE);
-  const place = file === null ? null : parseHiveFile(file).issues;
+  if (file === null) return null;
+  const { issues: place, archiveDone } = parseHiveFile(file);
   const tracker = place === null ? undefined : TRACKERS.find((one) => one[can] !== undefined && one.isPlace(place));
-  return place === null || tracker === undefined ? null : { place, tracker };
+  return place === null || tracker === undefined ? null : { place, tracker, archiveDone };
 }
 
 /** What the card in `folder` does while its session waits for a usage limit, and since when, or null when it doesn't wait. */
