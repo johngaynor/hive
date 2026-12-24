@@ -141,13 +141,13 @@ export function isTrialByRecord(checkout: string): boolean {
   return trialRepoOf(checkout) !== null;
 }
 
-/** The main folder of the real repo, when the run that hive last saved in `checkout` is of a benchmark's trial, or null when it is of none. It goes by hive's record, so it holds also once something else changed or removed the run. With no record, or one that can't be read, hive can't tell, and it says null. */
+/** The main folder of the real repo, when the run that hive last saved in `checkout` is of a benchmark's trial, or null when it is of none. It goes by hive's record, so it holds also once something else changed or removed the run. With no record, or one that can't be read or whose line of the trial is cut off, hive can't tell, and it says null. */
 export function trialRepoOf(checkout: string): string | null {
   try {
     const line = recordedOf(fileOf(checkout))?.find((line) => line.startsWith(TRIAL));
     return line === undefined ? null : (JSON.parse(line.slice(TRIAL.length)) as string);
   } catch (error) {
-    if (error instanceof ChangedRun) return null;
+    if (error instanceof ChangedRun || error instanceof SyntaxError) return null; // The second is of a line that is cut off.
     throw error;
   }
 }

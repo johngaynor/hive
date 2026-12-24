@@ -78,11 +78,12 @@ for (const [what, text, rows] of NAMES) {
   });
 }
 
-test("hive compute has the runs of a repo's benchmark trials in the repo's row, and shows a line break in the name of a repo or a machine as a sign", () => {
+test("hive compute has the runs of a repo's benchmark trials in the repo's row, shows a line break in the name of a repo or a machine as a sign, and leaves out a damaged line that is JSON", () => {
   const now = new Date(2026, 11, 14, 9, 0);
   const used = (repo: string, cpu: number, more: object = {}) => ({ time: now.toISOString(), repo, seconds: 60, cpu: cpu * HOUR, ...more });
   mkdirSync(path.dirname(FILE), { recursive: true });
-  writeFileSync(FILE, [used("shop", 4), used("shop", 2, { trial: true }), used("web\nAll 0.00", 1, { on: "mini-1\nAll 0.00" })].map((use) => `${JSON.stringify(use)}\n`).join(""));
+  const damaged = [null, used("shop", 8, { repo: undefined }), used("shop", 8, { cpu: "8" }), used("shop", 8, { on: 1 })];
+  writeFileSync(FILE, [used("shop", 4), used("shop", 2, { trial: true }), ...damaged, used("web\nAll 0.00", 1, { on: "mini-1\nAll 0.00" })].map((use) => `${JSON.stringify(use)}\n`).join(""));
   const [, byMachine, byRepo] = compute(now).split("\n\n").map((part) => part.split("\n").map((line) => line.split(/ {2,}/).slice(0, 2)));
   assert.deepEqual(byMachine!.slice(1), [["here", "6.00"], ["mini-1␊All 0.00", "1.00"]]);
   assert.deepEqual(byRepo, [["shop", "6.00"], ["web␊All 0.00", "1.00"]]);

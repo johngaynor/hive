@@ -63,9 +63,9 @@ export function countUse(checkout: string, run: Omit<Use, "time" | "repo" | "tri
   appendLine(file(), use);
 }
 
-/** The vCPU-hours that the tests used, by machine and by repo, and what they would cost to rent. */
+/** The vCPU-hours that the tests used, by machine and by repo, and what they would cost to rent. A line that isn't a run is left out. */
 export function compute(now = new Date()): string {
-  const uses = readLines<Use>(file());
+  const uses = readLines<unknown>(file()).filter(isUse);
   if (uses.length === 0) return "No run of the tests has been counted yet. From now on, each hive test is.";
   const periods = PERIODS.map(([, days]) => {
     const since = new Date(now.getFullYear(), now.getMonth(), now.getDate() - days + 1);

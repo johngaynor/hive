@@ -1,7 +1,7 @@
 // A repo with a benchmark suite, the stand-ins that its trials run, and what hive
 // kept of them, for the tests that run hive bench.
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
@@ -42,16 +42,19 @@ export function writeSuite(folder: string, tasks: Record<string, Told>, suite = 
 
 /**
  * A clonedRepo that hive takes to be acme/shop on GitHub, though it still fetches
- * from the folder. It is in a space whose factory is one of its own, `factory`, a
- * copy of the test factory, and `suite` is the folder for a suite of that, which
- * writeSuite makes.
+ * from the folder. Its main folder is called shop, since a trial's own repo is
+ * called repo, as every clonedRepo is. It is in a space whose factory is one of its
+ * own, `factory`, a copy of the test factory, and `suite` is the folder for a suite
+ * of that, which writeSuite makes.
  */
 export function benchRepo(t: TestContext): ReturnType<typeof clonedRepo> & { factory: string; suite: string } {
   setEnv(t, "GIT_DEFAULT_HASH", "sha1"); // So that a hash has 40 characters, whatever git's own default is.
   const repo = clonedRepo(t, { space: false });
-  git(repo.checkout, "config", "remote.origin.pushurl", "git@github.com:acme/shop.git"); // Only this one, so that hive still fetches from the folder.
-  const factory = path.join(inSpace(t, repo.checkout, { file: "factory: own\n", factories: ["own"] }), "factories/own");
-  return { ...repo, factory, suite: path.join(factory, "benchmarks/try-it") };
+  const checkout = path.join(path.dirname(repo.checkout), "shop");
+  renameSync(repo.checkout, checkout);
+  git(checkout, "config", "remote.origin.pushurl", "git@github.com:acme/shop.git"); // Only this one, so that hive still fetches from the folder.
+  const factory = path.join(inSpace(t, checkout, { file: "factory: own\n", factories: ["own"] }), "factories/own");
+  return { ...repo, checkout, factory, suite: path.join(factory, "benchmarks/try-it") };
 }
 
 /** Writes the suite with one task, `one`, which starts from origin's newest commit, and gives back its folder. */
