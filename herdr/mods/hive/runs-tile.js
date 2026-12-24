@@ -173,5 +173,5 @@ const SAMPLES = [
 ];
 
 export function samples(t) {
-  return SAMPLES.map(([at, width], i) => div().id(`runs-tile-sample-${i}`).w(width).h(220).flex_none().child(tile(t, at, width, NOW)));
+  return SAMPLES.map(([at, width], i) => div().id(`runs-tile-sample-${i}`).w(width).h(232).flex_none().child(tile(t, at, width, NOW)));
 }

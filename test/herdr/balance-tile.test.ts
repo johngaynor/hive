@@ -82,20 +82,20 @@ test("balance.ts prints why the file can't be read", async (t) => {
 
 const says = (data: unknown) => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
 /** What pointing at each of the last four bars says, which are from these times on. */
-const tipsAt = (...times: [string, string, string, string]) => ["2 running, 1 waiting · 4 machines up (3 rented) · 2 idle", "5 running, 2 waiting · 4 machines up (1 rented)", "4 running, 0 waiting · 4 machines up (1 rented)", "1 running, 0 waiting · 4 machines up (1 rented) · 3 idle"].map((tip, i) => `${times[i]} · ${tip}`);
+const tipsAt = (...times: [string, string, string, string]) => ["2 running (1 in shards), 1 waiting · 4 machines up (3 rented) · 2 idle", "5 running (5 in shards), 2 waiting · 4 machines up (1 rented)", "4 running, 0 waiting · 4 machines up (1 rented)", "1 running, 0 waiting · 4 machines up (1 rented) · 3 idle"].map((tip, i) => `${times[i]} · ${tip}`);
 const TIPS = {
   "30m": tipsAt("13:47", "13:48", "13:49", "13:50"),
   "1h": tipsAt("13:47", "13:48", "13:49", "13:50"),
   "2h": tipsAt("13:47", "13:48", "13:49", "13:50"),
   "8h": tipsAt("13:45", "13:50", "13:55", "14:00"),
 };
-/** The bars of a chart, with 4 machines up in each of the last four, 1 of them rented, but for 3 in the first of those: 3 are idle now, with the rented one, none was in the bar before, 2 runs waited before that, 2 of the 3 rented ones were idle in the first while a run waited, and there is no line for the `before` bars. */
+/** The bars of a chart, with 4 machines up in each of the last four, 1 of them rented, but for 3 in the first of those: 3 are idle now, with the rented one, none was in the bar before, 2 runs waited before that, 2 of the 3 rented ones were idle in the first while a run waited, and there is no line for the `before` bars. One of the two runs in the first was a shard, all were in the next, and the last two are of lines that don't count the shards. */
 const barsOf = (before: number, tips: string[]) => [
   ...Array.from({ length: before }, () => null),
-  { running: 50, ownIdle: 0, rentedIdle: 50, waiting: 25, tip: tips[0] },
-  { running: 100, ownIdle: 0, rentedIdle: 0, waiting: 50, tip: tips[1] },
-  { running: 100, ownIdle: 0, rentedIdle: 0, waiting: 0, tip: tips[2] },
-  { running: 25, ownIdle: 50, rentedIdle: 25, waiting: 0, tip: tips[3] },
+  { shards: 25, others: 25, ownIdle: 0, rentedIdle: 50, waiting: 25, tip: tips[0] },
+  { shards: 100, others: 0, ownIdle: 0, rentedIdle: 0, waiting: 50, tip: tips[1] },
+  { shards: 0, others: 100, ownIdle: 0, rentedIdle: 0, waiting: 0, tip: tips[2] },
+  { shards: 0, others: 25, ownIdle: 50, rentedIdle: 25, waiting: 0, tip: tips[3] },
 ];
 const MARKS = ["+4", "+2", "0", "−2", "−4"];
 /** What balance.ts prints: the chart of each view, whose bars, times, mean, waiting time and share of shards differ, and the level. */
@@ -143,10 +143,13 @@ async function tile(kept: object = {}) {
   return { Hive, see, answer, endLast, side, show, start, timer: start.timers[0]! };
 }
 
-/** The texts of a view's chart with those over it, the switch and the Scaler column. */
+/** The entries of the key under the chart, each with the colour of its square, which is that of its part of a bar. */
+const KEY: [words: string, color: string][] = [["shards", "#5fafff"], ["other runs", "accent"], ["yours, idle", "dim"], ["rented, idle", "#ffd787"]];
+/** The texts of a view's chart with those over it, the switch, the Scaler column and the key. */
 const chartTexts = (view: View, mean: string, waited: string, inShards: string): [text: string, color: string][] => [
   ["1", "foreground"], [mean, "dim"], [`rented · ${VIEWS[view].word} avg`, "muted"], [waited, "blocked"], ["runs spent waiting", "muted"], [inShards, "#5fafff"], ["in shards", "muted"],
   ...switchOf(view), ...[...MARKS, ...SAID[view].times].map((text): [string, string] => [text, "dim"]), ...SCALER,
+  ...KEY.map(([words]): [string, string] => [words, "muted"]),
 ];
 const UNREADABLE = says({ problem: "EACCES: permission denied" });
 /** Each row is how balance.ts ended, the view that shows, and all that the tile says then, the switch with it, with the colour of each. */
@@ -208,7 +211,7 @@ test("the Test balance tile shows the last 2 hours when Herdr starts, before any
   const fresh = new BalanceTile(start);
   world.reads.shift()(says(SAID));
   await new Promise(setImmediate);
-  const { texts } = drawn(fresh.draw(THEME, false, 480, 220, context()));
+  const { texts } = drawn(fresh.draw(THEME, false, 480, 232,context()));
   assert.deepEqual(texts.map(({ text, color }) => [text, color]), chartTexts("2h", "/ 0.9", "12 min", "31%"));
 });
 
@@ -783,7 +786,21 @@ for (const [view, between] of PLACED) {
   });
 }
 
-for (const view of EVERY) test(`the Test balance tile's bars go up for the machines that are up, with all runs in one colour and on them your own idle ones and the rented idle ones, and down for runs that wait, also beside idle machines, fill the chart's width, and each says its figures under the pointer, when ${view} shows`, async (t) => {
+for (const view of EVERY) test(`the Test balance tile has a key in one line under the chart, with a square in the colour of each part of a bar, in their order from the middle up, when ${view} shows`, async (t) => {
+  const { see, answer, show } = await tile();
+  show(t, view);
+  await answer(says(SAID));
+  const { ids } = see();
+  assert.deepEqual(ids.get("balance").kids.map((kid: any) => kid.elementId), ["balance-head", "balance-body", "balance-key"]);
+  const key = ids.get("balance-key");
+  assert.deepEqual(its(key, "stacked", "wraps", "fixed", "high", "textSize", "apart"), ["across", null, true, 14, 9, 13]);
+  assert.deepEqual(key.kids.map((entry: any) => {
+    const [square, words, ...more] = entry.kids;
+    return [words, ...its(square, "fill", "side", "corner", "alpha"), ...its(entry, "stacked", "middled", "apart"), more];
+  }), KEY.map(([words, color]) => [words, color, 7, null, null, "across", true, 4, []]));
+});
+
+for (const view of EVERY) test(`the Test balance tile's bars go up for the machines that are up, with the shards first, then the other runs, and on them your own idle ones and the rented idle ones, and down for runs that wait, also beside idle machines, fill the chart's width, and each says its figures under the pointer, when ${view} shows`, async (t) => {
   const { see, answer, show } = await tile();
   show(t, view);
   await answer(says(SAID));
@@ -791,9 +808,9 @@ for (const view of EVERY) test(`the Test balance tile's bars go up for the machi
   /** Which way each bar with something in it goes, and its parts from the middle on: how high each is, its colour, and what it leaves free below and above that, so that the line at zero shows and the parts don't touch. */
   const parts = (id: string) => ids.get(id).kids.map((bar: any) => (bar.kids.length === 0 ? null : [bar.stacked, ...bar.kids.map((part: any) => [part.high, part.kids[0]?.fill, ...its(part, "padBottom", "padTop")])]));
   const none = Array.from({ length: VIEWS[view].bars - 4 }, () => null);
-  const someRentedIdle = ["up", ["50%", "accent", 1, null], ["50%", "#ffd787", 1, null]];
-  const allBusy = ["up", ["100%", "accent", 1, null]];
-  assert.deepEqual(parts("balance-up"), [...none, someRentedIdle, allBusy, allBusy, ["up", ["25%", "accent", 1, null], ["50%", "dim", 1, null], ["25%", "#ffd787", 1, null]]], "from the middle up");
+  const someRentedIdle = ["up", ["25%", "#5fafff", 1, null], ["25%", "accent", 1, null], ["50%", "#ffd787", 1, null]];
+  const allIn = (color: string) => ["up", ["100%", color, 1, null]];
+  assert.deepEqual(parts("balance-up"), [...none, someRentedIdle, allIn("#5fafff"), allIn("accent"),["up", ["25%", "accent", 1, null], ["50%", "dim", 1, null], ["25%", "#ffd787", 1, null]]], "from the middle up");
   assert.deepEqual(parts("balance-down"), [...none, ["down", ["25%", "blocked", null, 1]], ["down", ["50%", "blocked", null, 1]], null, null], "from the middle down");
   assert.equal(ids.get("balance-up").kids.at(-1).kids[0].kids[0].leastHigh, 1, "a part that is lower than what it leaves free still shows");
   assert.deepEqual(["balance-up", "balance-down"].map((id) => [ids.get(id).atTop, ids.get(id).high]), [[0, "50%"], ["50%", "50%"]]);
