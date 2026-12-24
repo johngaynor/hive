@@ -849,14 +849,16 @@ function withStages(scope: Record<string, unknown>, change: (name: string, stage
   return isChanged ? { ...scope, stages: Object.fromEntries(stages) } : scope;
 }
 
+/** The paths in an expanded factory, as `folded` gives them, that only files of hive's own may have. A prompt there would be a worker or a scorer that no one selected, or an import. hive reads no scorer in a folder called `@<alias>`, and one whose scorer.md is a folder can't be read. */
+const HIVES_PLACES = /^(factory\.yaml|imports\/.*|workers\/[^/]+\/worker\.md|scorers\/[^/@][^/]*\/scorer\.md(\/.*)?)$/s;
+
 /** Reads the files that the prompts of `blueprint` are in, with `reader`, for the expanded factory to have at the same paths from its folder as they have from `root`, or with `apart`, in a folder where it has nothing else. One that isn't there is left out, for readFactory to refuse. */
 function readPrompts(root: string, blueprint: Record<string, unknown>, { reader = readFile, apart = false }: { reader?: Reader; apart?: boolean } = {}): { files: Files; problems: string[] } {
   const files: Files = new Map();
   const problems: string[] = [];
   for (const { stage, written, file } of promptsOf(root, blueprint)) {
     const its = `${SPEC} ${stage}: its prompt ${written}`;
-    // Or it would be a worker or a scorer that no one selected, or an import. hive reads no scorer in a folder called `@<alias>`, and one whose scorer.md is a folder can't be read.
-    if (!apart && /^(factory\.yaml|imports\/.*|workers\/[^/]+\/worker\.md|scorers\/[^/@][^/]*\/scorer\.md(\/.*)?)$/s.test(folded(file))) {
+    if (!apart && HIVES_PLACES.test(folded(file))) {
       problems.push(`${its} is where the expanded factory keeps a file of its own`);
       continue;
     }
@@ -868,9 +870,9 @@ function readPrompts(root: string, blueprint: Record<string, unknown>, { reader 
   return { files, problems };
 }
 
-/** A problem for each step of `blueprint`, that of the expanded factory with `files`, whose prompt is a file where another of these needs a folder, such as an import's prompt called `scorers` beside a scorer of the factory's own. `root` is as for promptsOf. */
+/** A problem for each step of `blueprint`, that of the expanded factory with `files`, whose prompt is a file where a worker.md or a scorer.md of these needs a folder, such as an import's prompt called `scorers` beside a scorer of the factory's own. The prompt of another step is let be, since that is no file of hive's. `root` is as for promptsOf. */
 function promptsInTheWay(root: string, blueprint: Record<string, unknown>, files: Files): string[] {
-  const names = [...files.keys()].map(folded);
+  const names = [...files.keys()].map(folded).filter((name) => HIVES_PLACES.test(name)); // readPrompts lets no prompt be in one of these.
   return promptsOf(root, blueprint)
     .filter(({ file }) => names.some((name) => name.startsWith(`${folded(file)}/`)))
     .map(({ stage, written }) => `${SPEC} ${stage}: its prompt ${written} is where the expanded factory keeps a file of its own`);

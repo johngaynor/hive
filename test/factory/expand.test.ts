@@ -1451,6 +1451,34 @@ const wrapped = (more = "") => (folder: string) =>
 /** Gives the factory a blueprint of `worker` with `stages`, which starts at look. */
 const stepping = (stages: string, worker = "foreman") => write("factory.yaml", extending().replace(/^blueprint.*$/m, () => `blueprint: { worker: ${worker}, start: { to: look }, stages: { ${stages} } }`));
 
+/** Whether the disk takes a name in any case, as a Mac's does. */
+const ANY_CASE = existsSync(import.meta.filename.toUpperCase());
+/** Each row is a factory with a prompt file that has the name of the folder of another step's prompt, in other capitals, and the two steps with their prompts. */
+const PROMPTS_APART: [what: string, make: (t: TestContext) => string, prompts: Record<string, string>][] = [
+  [
+    "whose import's blueprint",
+    (t) => strictOf(t, (factory) => {
+      write("Docs", "Plan it.\n")(factory);
+      mkdirSync(path.join(factory, "docs"));
+      write("docs/build.md", "Build it.\n")(factory);
+      planIs("Docs")(factory);
+      swapped("prompt: { file: stages/build.md }", "prompt: { file: docs/build.md }")(factory);
+    }).folder,
+    { plan: "Plan it.", build: "Build it." },
+  ],
+  [
+    "with a step that extends a blueprint which",
+    (t) => stepOf(t, around(CHECKS_STEP), { change: (factories) => madeOf(path.join(factories, "checks"), checks("read", "Stages"), { Stages: "Read it." }, []) }),
+    { read: "Read it.", count: "Count it." },
+  ],
+];
+for (const [what, make, prompts] of PROMPTS_APART) {
+  test(`a factory ${what} has a prompt file called as another prompt's folder, in other capitals, can be used where a disk tells the two apart`, { skip: ANY_CASE && "this disk takes the two names for one" }, (t) => {
+    const { steps } = readFactory(expanded(make(t)));
+    assert.deepEqual(Object.fromEntries(Object.keys(prompts).map((name) => [name, steps[name]!.prompt])), prompts);
+  });
+}
+
 const WRONG: [what: string, wrong: Wrong][] = [
   // What hive checks of the import, in the order of the card's table.
   ["selects a blueprint with no path", { local: (folder, sha) => void withImports(folder, { "base.yaml": importing(sha).replace(/^path.*\n/m, "") }), problems: () => [`${BASE}: it selects a blueprint and has no path, and hive takes a blueprint by the name of its folder`] }],
@@ -1897,7 +1925,15 @@ const WRONG: [what: string, wrong: Wrong][] = [
     "imports a prompt in a folder called scorer.md",
     { shared: (factory) => { withSettings(`${SCORER_FILE}/plan.md`, "")(factory); planIs(`${SCORER_FILE}/plan.md`)(factory); }, problems: () => inPlace(`${SCORER_FILE}/plan.md`) },
   ],
-  ["has a scorer and imports a prompt that is a file called scorers", { shared: (factory) => { write("scorers", "Plan it.\n")(factory); planIs("scorers")(factory); }, local: withSettings(SCORER_FILE, SCORER), problems: () => inPlace("scorers") }],
+  ...([
+    ["scorers", "a scorer", withSettings(SCORER_FILE, SCORER)],
+    ["Scorers", "a scorer", withSettings(SCORER_FILE, SCORER)],
+    ["scorers/tone", "a scorer of that name", withSettings(SCORER_FILE, SCORER)],
+    ["workers/helper", "a worker of that name", (folder) => writeWorker(folder, "helper", "description: Helps.", "You help.")],
+  ] as [string, string, (folder: string) => void][]).map(([file, what, local]): [string, Wrong] => [
+    `has ${what} and imports a prompt that is a file called ${file}`,
+    { shared: (factory) => { mkdirSync(path.dirname(path.join(factory, file)), { recursive: true }); write(file, "Plan it.\n")(factory); planIs(file)(factory); }, local, problems: () => inPlace(file) },
+  ]),
   [
     "has a scorer with a runner and imports a worker that isn't there",
     {
