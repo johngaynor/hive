@@ -109,14 +109,15 @@ export function cloudsOf(machines, seats = new Map(), layout = LAYOUTS.panel) {
 export const TILE = 240;
 /** What the frame of a tile takes of its width: a padding of 12 and a border of 1 at each side. */
 const FRAME = 26;
-/** What the tile has over and under the scene: its frame, 26 too, the head row on one line, 20, and the gap of 8 between that and the scene. */
+/** How much higher than the scene the tile is asked to be at least: 22 for the padding of 10 and the border of 1 at its top and its bottom, 20 for a head row on one line, 8 for the gap under that, and 4 to spare. */
 const AROUND_SCENE = 54;
 
 /**
  * How the scene is drawn in a tile that is `width` wide: the `size` of each of its
  * pixels, the biggest whole or half one that fits, and at least 0.5, and where its
  * `left` edge is in the room inside the frame, which is less than 0 where the scene is
- * cut off at both sides. `height` is how high the tile has to be to show all of it.
+ * cut off at both sides. `height` is how high the tile is asked to be, which
+ * has room for all of the scene's height under a head row on one line.
  */
 export function sceneOf(width, layout = LAYOUTS.panel) {
   const room = width - FRAME;

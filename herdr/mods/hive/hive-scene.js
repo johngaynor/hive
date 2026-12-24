@@ -2,8 +2,8 @@
 // under way and one on a cloud for each rented machine that is connected, a bubble over
 // each cell whose card needs you, and the bees. combs.js says which combs and cells
 // show, moving.js how high they are and where the bees fly, and hive-art.js has their
-// shapes. The tile Needs you of the layout hive-v3, in needs.js, has it while nothing
-// needs you, and draws it again many times a second.
+// shapes. The tile Needs you of the layout hive-v3, in needs.js, has it while it
+// has nothing to list, and then draws it again many times a second.
 //
 // Herdr has no canvas for a script. So what never moves, the floor and the cloud banks,
 // is a picture that herdr/bees.ts makes, and the rest is painted over it as paths.

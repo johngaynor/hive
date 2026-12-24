@@ -186,7 +186,7 @@ function listOf(at, failures = unsent()) {
   return { needs, note: noCardsNote(at), problem: Boolean(at.problem), unread: unreadRepos(at), lost, shows: !needs.known || needs.rows.length > 0 || lost.length > 0 };
 }
 
-/** How high the tile has to be for what listOf gives, when it is `width` wide. */
+/** How high the tile is asked to be for what listOf gives, when it is `width` wide. */
 const heightOf = (list, width) => (list.shows ? TILE : sceneOf(width, LAYOUTS[LAYOUT]).height);
 
 /** `list` is what listOf gives, `moment` the `combs` of the cards and of the rented machines, as `at` of Moving gives them, the time in the scene as `now`, and how many machines are `rented`, as rentedCount gives it, and `width` how wide the tile is. */
