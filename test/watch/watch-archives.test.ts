@@ -80,13 +80,17 @@ const ROWS: [what: string, issue: Omit<Listed, "number">, archives: boolean, arc
   ["canceled less than a day ago, and completed long before", { type: "canceled", canceled: 23, completed: 100 }, false],
   ["completed at a time that Linear doesn't give", {}, false],
   ["open again, though it was completed", { type: "unstarted", completed: 100 }, false],
-  ["a duplicate", { type: "duplicate", canceled: 100 }, false],
+  ["a duplicate, marked as one less than a day ago", { type: "duplicate", canceled: 23 }, false],
+  ["a duplicate, marked as one more than a day ago", { type: "duplicate", canceled: 25 }, true],
+  ["a duplicate, marked as one at a time that Linear doesn't give, and completed long before", { type: "duplicate", completed: 100 }, false],
   ["of another team", { completed: 100, team: "WEB" }, false],
   ["completed a minute ago", { completed: 1 / 60 }, true, true],
   ["completed less than a day ago", { completed: 23 }, false, false],
   ["completed more than a day ago", { completed: 25 }, true, false],
   ["canceled less than a day ago, and completed long before", { type: "canceled", canceled: 23, completed: 100 }, false, false],
   ["canceled more than a day ago", { type: "canceled", canceled: 25 }, true, false],
+  ["a duplicate, marked as one less than a day ago", { type: "duplicate", canceled: 23 }, false, false],
+  ["a duplicate, marked as one more than a day ago", { type: "duplicate", canceled: 25 }, true, false],
 ];
 
 for (const [what, issue, archives, archiveDone] of ROWS) {
@@ -101,7 +105,7 @@ for (const [what, issue, archives, archiveDone] of ROWS) {
     const [{ query, variables }] = linear.lists as [{ query: string; variables: object }];
     assert.deepEqual(variables, { team: "LAB" });
     const completed = archiveDone === false ? '{ state: { type: { eq: "completed" } }, completedAt: { lt: "-P1D" } }' : '{ state: { type: { eq: "completed" } } }';
-    for (const part of ["team: { key: { eq: $team } }", completed, '{ state: { type: { eq: "canceled" } }, canceledAt: { lt: "-P1D" } }']) assert.ok(query.includes(part), part);
+    for (const part of ["team: { key: { eq: $team } }", completed, '{ state: { type: { in: ["canceled", "duplicate"] } }, canceledAt: { lt: "-P1D" } }']) assert.ok(query.includes(part), part);
   });
 }
 
