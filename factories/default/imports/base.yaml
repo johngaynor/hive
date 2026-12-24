@@ -1,3 +1,4 @@
-source: johngaynor/hive-factories@193dabeb82da4a2763b23407ccb3518cd37cb168
+source: johngaynor/hive-factories@05fe88847b0b2edbb4a51aa8763b74bbb9ea6899
 path: factories/default
 bundles: [default]
+automations: { include: [update-readme] }

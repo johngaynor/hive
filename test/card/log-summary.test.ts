@@ -37,6 +37,9 @@ const NONE = ["", "Sent back to an earlier step: 0 times, on 0 cards", "Findings
 /** The trees of two contents of a checkout. */
 const [T1, T2] = ["a".repeat(40), "b".repeat(40)];
 
+/** Two commits that an import file named, one after the other. */
+const [OLDER, NEWER] = [`9f0c2aa${"0".repeat(33)}`, `2431b93${"0".repeat(33)}`];
+
 /** Each row is what the log has, and what hive log says of it. The steps' lines are what the README's jq line gave, with the dollars always in cents. */
 const LOGS: [what: string, lines: string[], said: string[]][] = [
   [
@@ -301,6 +304,93 @@ const LOGS: [what: string, lines: string[], said: string[]][] = [
       "Test runs that failed: 0, on 0 cards",
       "Flaky runs: 0",
     ],
+  ],
+  [
+    "the scores of two scorers, in two rounds and under two import commits, the older of which sorts last, beside a scorer with no import",
+    [
+      line({ card: "a", run: "1", step: "build/score", event: "scored", scorer: "Tone", round: 1, passed: false }),
+      line({ card: "a", run: "1", step: "plan/score", event: "started", scorer: "Plan quality", round: 1, imports: { base: NEWER } }),
+      line({ card: "a", run: "1", step: "plan/score", event: "scored", scorer: "Plan quality", round: 1, imports: { base: OLDER }, passed: false }),
+      line({ card: "a", run: "1", step: "plan/score", event: "scored", scorer: "Plan quality", round: 2, imports: { base: OLDER }, passed: true }),
+      line({ card: "b", run: "1", step: "plan/score", event: "scored", scorer: "Plan quality", round: 1, imports: { base: NEWER }, passed: true }),
+      line({ card: "c", run: "1", step: "plan/score", event: "scored", scorer: "Plan quality", round: 1, imports: { base: NEWER }, passed: true }),
+    ],
+    [
+      ...NONE.slice(0, 3),
+      "Scores: 5, on 3 cards",
+      "  Plan quality: 3 of 4 passed, 75%, 2 of 3 in round 1",
+      "    under base 9f0c2aa: 1 of 2 passed",
+      "    under base 2431b93: 2 of 2 passed",
+      "  Tone: 0 of 1 passed, 0%, 0 of 1 in round 1",
+      ...NONE.slice(3),
+    ],
+  ],
+  [
+    "scores of one scorer in two steps and under two import files, one from before hive kept the round, beside a scorer whose name differs only in its capitals",
+    [
+      line({ card: "a", run: "1", step: "plan/score", event: "scored", scorer: "Tone", round: 1, imports: { team: NEWER, base: OLDER }, passed: true }),
+      line({ card: "b", run: "1", step: "build/score", event: "scored", scorer: "Tone", round: 1, imports: { base: OLDER }, passed: true }),
+      line({ card: "c", run: "1", step: "plan/score", event: "scored", scorer: "Tone", passed: false }),
+      line({ card: "a", run: "1", step: "plan/score", event: "scored", scorer: "tone", round: 1, passed: false }),
+    ],
+    [
+      ...NONE.slice(0, 3),
+      "Scores: 4, on 3 cards",
+      "  Tone: 2 of 3 passed, 67%, 2 of 2 in round 1",
+      "    under base 9f0c2aa: 2 of 2 passed",
+      "    under team 2431b93: 1 of 1 passed",
+      "  tone: 0 of 1 passed, 0%, 0 of 1 in round 1",
+      ...NONE.slice(3),
+    ],
+  ],
+  [
+    "a score beside scored lines with no scorer or that don't say whether it passed, and scores whose imports are malformed",
+    [
+      line({ card: "a", run: "1", step: "plan/score", event: "scored", scorer: "Tone", round: 1, imports: { base: OLDER }, passed: true }),
+      line({ card: "b", run: "1", step: "plan/score", event: "scored", round: 1, passed: true }),
+      line({ card: "c", run: "1", step: "plan/score", event: "scored", scorer: "Tone", round: 1 }),
+      ...[
+        { card: "d", passed: "yes" },
+        { card: "e", passed: true, imports: [NEWER] },
+        { card: "f", passed: true, imports: "base" },
+        { card: "g", passed: true, imports: null },
+        { card: "h", passed: false, imports: { base: 1, team: NEWER } },
+      ].map((entry) => JSON.stringify({ time: "2026-12-20T09:00:00.000Z", run: "1", step: "plan/score", event: "scored", scorer: "Tone", round: 1, ...entry })),
+    ],
+    [
+      ...NONE.slice(0, 3),
+      "Scores: 5, on 5 cards",
+      "  Tone: 4 of 5 passed, 80%, 4 of 5 in round 1",
+      "    under base 9f0c2aa: 1 of 1 passed",
+      "    under team 2431b93: 0 of 1 passed",
+      ...NONE.slice(3),
+    ],
+  ],
+  [
+    "a score of a scorer whose name has a line break and a tab, which stays on its line",
+    [line({ card: "a", run: "1", step: "plan/score", event: "scored", scorer: "Tone\nFlaky runs:\t0", round: 1, passed: true })],
+    [...NONE.slice(0, 3), "Scores: 1, on 1 card", "  Tone␊Flaky runs:␉0: 1 of 1 passed, 100%, 1 of 1 in round 1", ...NONE.slice(3)],
+  ],
+  [
+    "two judges that crashed on one card, beside scores of the same scorer on two others, a judge that was killed and a step that crashed",
+    [
+      line({ card: "a", run: "1", step: "plan", event: "crashed", why: "It broke." }),
+      line({ card: "a", run: "1", step: "plan/score", event: "scored", scorer: "Tone", round: 1, passed: false }),
+      line({ card: "a", run: "1", step: "plan/score", event: "scored", scorer: "Tone", round: 2, passed: true }),
+      line({ card: "b", run: "1", step: "plan/score", event: "scored", scorer: "Tone", round: 1, passed: true }),
+      line({ card: "c", run: "1", step: "plan/score", event: "crashed", scorer: "Tone", round: 1, why: "It broke." }),
+      line({ card: "c", run: "1", step: "plan/score", event: "crashed", scorer: "Tone", round: 2, why: "It broke." }),
+      line({ card: "d", run: "1", step: "plan/score", event: "killed", scorer: "Tone", round: 1 }),
+    ],
+    [...NONE.slice(0, 3), "Scores: 3, on 2 cards", "  Tone: 2 of 3 passed, 67%, 1 of 2 in round 1", "  Judges that crashed: 2, on 1 card", ...NONE.slice(3)],
+  ],
+  [
+    "a judge that crashed and one that was killed, and no score",
+    [
+      line({ card: "a", run: "1", step: "plan/score", event: "crashed", scorer: "Tone", round: 1, why: "It broke." }),
+      line({ card: "a", run: "1", step: "build/score", event: "killed", scorer: "Tone", round: 1 }),
+    ],
+    NONE,
   ],
   ["no line", [], [NOTHING_LOGGED]],
   ["only blank lines", ["", "  ", ""], [NOTHING_LOGGED]],

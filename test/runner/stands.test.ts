@@ -211,27 +211,29 @@ const OF_AREAS = (checkout: string, t: TestContext) => {
 /** The count that is kept in the checkout, as the panel has it. */
 const KEPT = { ended: 3, failed: 1, all: 9 };
 
-/** Each row is whose run the only busy worker has, its name, what the dispatcher says of its tests, which one of an older hive doesn't, and the count that its row has. */
-const COUNTED: [whose: string, set: (checkout: string, t: TestContext) => void, worker: string, says: WorkerState["tests"], has: Row["tests"]][] = [
-  ["a routine's run on the dispatcher's own worker", ROUTINE, OWN, undefined, KEPT],
-  ["a routine's run on another worker of this computer", ROUTINE, hostname(), undefined, null], // The one in the checkout may be another run's.
-  ["a run by hand on another worker of this computer", BY_HAND, hostname(), undefined, KEPT],
-  ["a run by hand on another computer", BY_HAND, "mini", undefined, KEPT],
-  ["a routine's run on the dispatcher's own worker", ROUTINE, OWN, { ended: 5, failed: 2, total: 7 }, { ended: 5, failed: 2, all: 7 }],
-  ["a routine's run on another computer", ROUTINE, "mini", { ended: 5, failed: 2, total: 7 }, { ended: 5, failed: 2, all: 7 }],
-  ["a run by hand on another computer", BY_HAND, "mini", { ended: 5, failed: 2, total: 7 }, { ended: 5, failed: 2, all: 7 }],
-  ["a run that reports no total, after one of a card that passed", AFTER_ONE, "mini", { ended: 5, failed: 2, total: null }, { ended: 5, failed: 2, all: 8 }],
-  ["a run of some areas that reports no total, after one of a card that passed", OF_AREAS, "mini", { ended: 5, failed: 2, total: null }, { ended: 5, failed: 2, all: null }],
+/** Each row is whose run the only busy worker has, its name, what the dispatcher says of its tests, which one of an older hive doesn't, the count that its row has, and whether the total of that is an estimate. */
+const COUNTED: [whose: string, set: (checkout: string, t: TestContext) => void, worker: string, says: WorkerState["tests"], has: Row["tests"], about: boolean][] = [
+  ["a routine's run on the dispatcher's own worker", ROUTINE, OWN, undefined, KEPT, false],
+  ["a routine's run on another worker of this computer", ROUTINE, hostname(), undefined, null, false], // The one in the checkout may be another run's.
+  ["a run by hand on another worker of this computer", BY_HAND, hostname(), undefined, KEPT, false],
+  ["a run by hand on another computer", BY_HAND, "mini", undefined, KEPT, false],
+  ["a routine's run on the dispatcher's own worker", ROUTINE, OWN, { ended: 5, failed: 2, total: 7 }, { ended: 5, failed: 2, all: 7 }, false],
+  ["a routine's run on another computer", ROUTINE, "mini", { ended: 5, failed: 2, total: 7 }, { ended: 5, failed: 2, all: 7 }, false],
+  ["a run by hand on another computer", BY_HAND, "mini", { ended: 5, failed: 2, total: 7 }, { ended: 5, failed: 2, all: 7 }, false],
+  ["a run that reports no total, after one of a card that passed", AFTER_ONE, "mini", { ended: 5, failed: 2, total: null }, { ended: 5, failed: 2, all: 8 }, true],
+  ["a run of some areas that reports no total, after one of a card that passed", OF_AREAS, "mini", { ended: 5, failed: 2, total: null }, { ended: 5, failed: 2, all: null }, false],
 ];
 
-for (const [whose, set, worker, says, has] of COUNTED) {
-  test(`the row of ${whose} has ${has === null ? "no count" : has === KEPT ? "the count in the checkout" : "the dispatcher's count"} when the dispatcher gives ${says === undefined ? "none" : "one"}`, async (t) => {
+for (const [whose, set, worker, says, has, about] of COUNTED) {
+  test(`the row of ${whose} has its checkout and ${has === null ? "no count" : has === KEPT ? "the count in the checkout" : "the dispatcher's count"}${about ? ", with a total that it says is an estimate," : ""} when the dispatcher gives ${says === undefined ? "none" : "one"}`, async (t) => {
     const { checkout } = clonedRepo(t);
     await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [{ ...busy(worker), checkout, tests: says }], waiting: [] })));
     set(checkout, t);
     reportTests(checkout, { passed: 2, failed: 1, total: 9 });
     const { rows } = await lineNow();
-    assert.deepEqual(rows.find(({ state }) => state === "busy")!.tests, has);
+    const row = rows.find(({ state }) => state === "busy")!;
+    assert.deepEqual(row.tests, has);
+    assert.deepEqual([row.checkout, "about" in row ? row.about : "not said"], [checkout, about ? true : "not said"]);
   });
 }
 

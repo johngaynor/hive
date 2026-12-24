@@ -15,10 +15,11 @@ import { InputState, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
 import { shownAs } from "./answers.js";
 import { head, pill } from "./boxes.js";
-import { CARDS as AGENTS, PRESSES, cardsBody, stopCard } from "./card-list.js";
+import { CARDS as AGENTS, MACHINES, PRESSES, cardsBody, stopCard } from "./card-list.js";
 import { AGE_MS } from "./card-look.js";
 import { ACROSS_SAMPLES, Issues, SAMPLES, body as issuesBody, dependenciesBody, labelHere } from "./issues.js";
 import { seen, sent } from "./seen.js";
+import { machines } from "./tests.js";
 
 /** How often the open issues are read again, whichever list shows, since the Issues pill always has their count. */
 const ISSUES_MS = 60_000;
@@ -73,6 +74,7 @@ export class IssuesSection {
         },
       },
       presses: this.presses,
+      machines: machines(),
       stop: (card, cx) => stopCard(card, this.presses, cx),
     });
   }
@@ -100,7 +102,7 @@ export class IssuesSection {
       [{ repo: "/code/api", cards: AGENTS, problem: "node ended with 1" }, "", 600],
       [{ repo: "/code/api", cards: AGENTS }, "orders", 399],
       [{ repo: "/code/api", cards: [] }, "", 600],
-    ].map(([at, search, width], i) => sample(`issues-agents-sample-${i}`, section(t, this.search, at, search, none, { shows: "agents", width, issues, pick: none, presses: PRESSES, stop: none })));
+    ].map(([at, search, width], i) => sample(`issues-agents-sample-${i}`, section(t, this.search, at, search, none, { shows: "agents", width, issues, pick: none, presses: PRESSES, machines: MACHINES, stop: none })));
   }
 }
 
@@ -110,7 +112,7 @@ function sample(id, drawn) {
 }
 
 /** The head over the list that shows. `at` is what was read of the repo, as `seen` gives it, with all its cards whatever the search. Dependencies has no count, since it is of the issues that Issues counts. */
-function section(t, box, at, search, clear, { shows, width, issues, pick, lit, presses, stop }) {
+function section(t, box, at, search, clear, { shows, width, issues, pick, lit, presses, machines, stop }) {
   const answered = new Map(Object.entries(sent()));
   const cards = (at.cards ?? []).map((card) => shownAs(card, answered));
   const pills = [
@@ -120,5 +122,5 @@ function section(t, box, at, search, clear, { shows, width, issues, pick, lit, p
   ];
   return v_flex().size_full().bg(t.background)
     .child(head(t, "issues", pills, box, search, clear))
-    .children(shows === "agents" ? cardsBody(t, at, cards, search, width, { presses, stop }) : [LISTS[shows](t, issues, search, cards, width, lit)]);
+    .children(shows === "agents" ? cardsBody(t, at, cards, search, width, { presses, machines, stop }) : [LISTS[shows](t, issues, search, cards, width, lit)]);
 }

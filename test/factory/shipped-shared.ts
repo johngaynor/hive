@@ -3,26 +3,36 @@
 // since test/count.ts loads it only once, and it doesn't import fake-claude.ts,
 // which calls it.
 
-import { cpSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { MANIFEST, readImports } from "../../src/factory/imports.ts";
 
-/** Each factory that hive ships, whose blueprint and bundle in hive-factories have its name too, with the name there of each worker of the test factory. */
-const SHIPPED: Record<string, Record<string, string>> = {
-  default: { foreman: "foreman", reviewer: "reviewer" },
-  docs: { foreman: "writer", reviewer: "editor" },
+/**
+ * Each factory that hive ships, whose blueprint and bundle in hive-factories have
+ * its name too, with the name there of each worker of the test factory, and the
+ * settings of each automation there, by its name. The automations are written out
+ * here, and not taken from the import files, so that an import file that selects
+ * one by a wrong name fails the tests.
+ */
+const SHIPPED: Record<string, { workers: Record<string, string>; automations: Record<string, string> }> = {
+  default: {
+    workers: { foreman: "foreman", reviewer: "reviewer" },
+    automations: { "update-readme": "displayName: Update README\nstage: plan\ntriggers:\n  - provider: hive\n    event: do" },
+  },
+  docs: { workers: { foreman: "writer", reviewer: "editor" }, automations: {} },
 };
 
 /**
  * Puts what hive's own factories import in `home`, where hive keeps what it has
  * fetched, at the commit that their import files name. Each is a copy of the
- * test factory, with its workers renamed as SHIPPED says, and with the export
- * manifest that has the one bundle that the import selects by.
+ * test factory, with its workers renamed as SHIPPED says, with the automations
+ * there, each with a line of text, and with the export manifest that has the one
+ * bundle that the import selects by.
  */
 export function fetchShipped(home: string): void {
-  for (const [name, workers] of Object.entries(SHIPPED)) {
+  for (const [name, { workers, automations }] of Object.entries(SHIPPED)) {
     const { imports, problems } = readImports(path.join(import.meta.dirname, "../../factories", name));
     if (imports.length !== 1) throw new Error(`factories/${name} has to have one import: ${problems.join(", ")}`);
     const { host, owner, repo, commit, path: at } = imports[0]!;
@@ -33,6 +43,10 @@ export function fetchShipped(home: string): void {
       if (from === to) continue;
       renameSync(path.join(factory, "workers", from), path.join(factory, "workers", to));
       writeFileSync(spec, readFileSync(spec, "utf8").replace(new RegExp(`\\bworker: ${from}\\b`, "g"), `worker: ${to}`));
+    }
+    for (const [automation, settings] of Object.entries(automations)) {
+      mkdirSync(path.join(factory, "automations", automation), { recursive: true });
+      writeFileSync(path.join(factory, "automations", automation, "automation.md"), `---\n${settings}\n---\nThe text of ${automation}.\n`);
     }
     writeFileSync(path.join(factory, MANIFEST), `schemaVersion: "0.2.0"\nbundles:\n  ${name}:\n    blueprints: [${name}]\n    workers: [${Object.values(workers).join(", ")}]\n`);
   }
