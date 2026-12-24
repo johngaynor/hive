@@ -367,21 +367,22 @@ function trialIn(folder: string, { checkout, b }: Real): string {
   return `${repo}-worktrees/a-card`;
 }
 
-/** Each row is what is in the folder that holds a trial's, `bench`, beside that one, what puts it there, with a folder `elsewhere` to use, which of it is hidden from the trial, and whether that is so for anyone but root. */
+/** Each row is what is hidden from a trial beside the real repo and its worktrees, as the test's name says it, what puts it in the folder that holds the trial's, `bench`, with a folder `elsewhere` to use, the folders of it that are hidden, and whether that is so for anyone but root. */
 const BESIDE: [what: string, put: (bench: string, elsewhere: string) => void, hidden: (bench: string, elsewhere: string) => string[], notForRoot?: true][] = [
-  ["nothing else", () => {}, () => []],
-  ["two other trials' folders, one of them still being made,", (bench) => (fill(path.join(bench, "z"), "origin.git"), fill(path.join(bench, "a"), "origin.git", "repo")), (bench) => [path.join(bench, "a"), path.join(bench, "z")]],
-  ["another trial's folder with nothing in it yet", (bench) => mkdirSync(path.join(bench, "a")), (bench) => [path.join(bench, "a")]],
-  ["what is left of two trials' folders that couldn't all be removed", (bench) => (fill(path.join(bench, "a"), "repo"), fill(path.join(bench, "z"), "repo-worktrees")), (bench) => [path.join(bench, "a"), path.join(bench, "z")]],
-  ["a folder and a file that are no trial's", (bench) => (fill(bench, "notes"), writeFileSync(path.join(bench, "notes.txt"), "Mine")), () => []],
-  ["a link to another trial's folder", (bench, elsewhere) => (fill(elsewhere, "origin.git"), symlinkSync(elsewhere, path.join(bench, "a"))), (bench, elsewhere) => [path.join(bench, "a"), elsewhere]],
-  ["a link to the trial's own folder", (bench) => symlinkSync(path.join(bench, "trial"), path.join(bench, "a")), () => []],
-  ["a link that leads nowhere", (bench, elsewhere) => symlinkSync(elsewhere, path.join(bench, "a")), () => []],
-  ["another trial's folder that can't be opened", (bench) => (fill(path.join(bench, "a"), "origin.git"), chmodSync(path.join(bench, "a"), 0o000)), () => [], true],
+  ["and nothing more, with nothing else beside it", () => {}, () => []],
+  ["and nothing more, when the real repo isn't there any more", (bench) => rmSync(path.join(path.dirname(bench), "repo"), { recursive: true }), () => []],
+  ["and so are two other trials beside it, one of them still being made", (bench) => (fill(path.join(bench, "z"), "origin.git"), fill(path.join(bench, "a"), "origin.git", "repo")), (bench) => [path.join(bench, "a"), path.join(bench, "z")]],
+  ["and so is another trial's folder beside it with nothing in it yet", (bench) => mkdirSync(path.join(bench, "a")), (bench) => [path.join(bench, "a")]],
+  ["and so is what is left beside it of two trials that couldn't all be removed", (bench) => (fill(path.join(bench, "a"), "repo"), fill(path.join(bench, "z"), "repo-worktrees")), (bench) => [path.join(bench, "a"), path.join(bench, "z")]],
+  ["and so is another trial that a link beside it leads to", (bench, elsewhere) => (fill(elsewhere, "origin.git"), symlinkSync(elsewhere, path.join(bench, "a"))), (bench, elsewhere) => [path.join(bench, "a"), elsewhere]],
+  ["but not a folder or a file beside it that is no trial's", (bench) => (fill(bench, "notes"), writeFileSync(path.join(bench, "notes.txt"), "Mine")), () => []],
+  ["but not its own folder, though a link beside it leads there", (bench) => symlinkSync(path.join(bench, "trial"), path.join(bench, "a")), () => []],
+  ["but not a link beside it that leads nowhere", (bench, elsewhere) => symlinkSync(elsewhere, path.join(bench, "a")), () => []],
+  ["but not another trial's folder beside it that can't be opened, which no command could read either", (bench) => (fill(path.join(bench, "a"), "origin.git"), chmodSync(path.join(bench, "a"), 0o000)), () => [], true],
 ];
 
 for (const [what, put, hidden, notForRoot] of BESIDE) {
-  test(`the real repo and its worktrees are hidden from a trial, and so is each other trial, with ${what} beside it`, { skip: notForRoot && AS_ROOT }, (t) => {
+  test(`the real repo and its worktrees are hidden from a trial, ${what}`, { skip: notForRoot && AS_ROOT }, (t) => {
     const real = realRepo(t);
     const [bench, elsewhere] = [path.join(real.root, "bench"), path.join(real.root, "elsewhere")];
     const folder = trialIn(path.join(bench, "trial"), real);
@@ -394,31 +395,50 @@ for (const [what, put, hidden, notForRoot] of BESIDE) {
   });
 }
 
+/** Makes a link `linked` beside the real repo's main folder that leads to it, and gives back the link's path. */
+function linkedTo(checkout: string): string {
+  const linked = path.join(path.dirname(checkout), "linked");
+  symlinkSync(checkout, linked);
+  return linked;
+}
+
+/** Makes the folder with the real repo's worktrees a link to a folder `moved` beside it, and gives back the path of the real repo's main folder. */
+function withMovedWorktrees(checkout: string): string {
+  const moved = path.join(path.dirname(checkout), "moved");
+  mkdirSync(moved);
+  symlinkSync(moved, `${checkout}-worktrees`);
+  return checkout;
+}
+
 test("when a link leads to the real repo, or to the folder with its worktrees, both are hidden where they are too, and each once", (t) => {
   const real = realRepo(t);
-  const [linked, moved] = [path.join(real.root, "linked"), path.join(real.root, "moved")];
-  symlinkSync(real.checkout, linked);
-  mkdirSync(moved);
-  symlinkSync(moved, `${real.checkout}-worktrees`);
+  const [linked, moved] = [linkedTo(withMovedWorktrees(real.checkout)), path.join(real.root, "moved")];
   assert.deepEqual(hiddenFrom(trialIn(path.join(real.root, "bench/trial"), real), linked), [linked, real.checkout, `${linked}-worktrees`, `${real.checkout}-worktrees`, moved]);
 });
 
-/** Each row is why hive can't say what is hidden from a trial, where the trial is, by the real repo's main folder, the mode of the folder that holds the trial's, and what hive says. */
-const NOT_HIDDEN: [why: string, at: (checkout: string) => string, mode: number, says: (checkout: string, trial: string) => string][] = [
-  ["the folder that holds the trials can't be listed", (checkout) => path.join(path.dirname(checkout), "bench/trial"), 0o300, (_checkout, trial) => `hive can't read which trials are in ${path.dirname(trial)}: `],
-  ["the trial is in the real repo", (checkout) => path.join(checkout, "bench/trial"), 0o700, (checkout, trial) => `hive can't keep ${checkout} from the agents of the trial in ${trial}, which is in it. Make the trial's repo somewhere else.`],
-  ["the trial is among the real repo's worktrees", (checkout) => `${checkout}-worktrees/trial`, 0o700, (checkout, trial) => `hive can't keep ${checkout}-worktrees from the agents of the trial in ${trial}, which is in it. Make the trial's repo somewhere else.`],
+/** What hive says of a trial in `trial` that is in the folder `holder`, one of those to hide. */
+const heldIn = (holder: string, trial: string) => `hive can't keep ${holder} from the agents of the trial in ${trial}, which is in it. Make the trial's repo somewhere else.`;
+
+/** Each row is why hive can't say what is hidden from a trial, where the trial is, by the real repo's main folder, what hive says, what makes a link and gives the real repo's path as hive is told it, where there is a link, and the mode of the folder that holds the trial's, where that is shut. */
+const NOT_HIDDEN: [why: string, at: (checkout: string) => string, says: (checkout: string, trial: string) => string, given?: (checkout: string) => string, mode?: number][] = [
+  ["the folder that holds the trials can't be listed", (checkout) => path.join(path.dirname(checkout), "bench/trial"), (_checkout, trial) => `hive can't read which trials are in ${path.dirname(trial)}: `, undefined, 0o300],
+  ["the trial is in the real repo", (checkout) => path.join(checkout, "bench/trial"), heldIn],
+  ["the trial is in the real repo, which is given by a link", (checkout) => path.join(checkout, "bench/trial"), heldIn, linkedTo],
+  ["the trial is among the real repo's worktrees", (checkout) => `${checkout}-worktrees/trial`, (checkout, trial) => heldIn(`${checkout}-worktrees`, trial)],
+  ["the trial is among the worktrees of a real repo that is given by a link", (checkout) => `${checkout}-worktrees/trial`, (checkout, trial) => heldIn(`${checkout}-worktrees`, trial), linkedTo],
+  ["the trial is where the folder with the real repo's worktrees leads as a link", (checkout) => path.join(path.dirname(checkout), "moved/trial"), (_checkout, trial) => heldIn(path.dirname(trial), trial), withMovedWorktrees],
 ];
 
-for (const [why, at, mode, says] of NOT_HIDDEN) {
+for (const [why, at, says, given = (checkout: string) => checkout, mode = 0o700] of NOT_HIDDEN) {
   test(`hive says so, and hides nothing, when ${why}`, { skip: mode !== 0o700 && AS_ROOT }, (t) => {
     const real = realRepo(t);
+    const told = given(real.checkout);
     const trial = at(real.checkout);
     const folder = trialIn(trial, real);
     const said = says(real.checkout, trial);
     chmodSync(path.dirname(trial), mode);
     try {
-      assert.throws(() => hiddenFrom(folder, real.checkout), (error) => error instanceof HiveError && (said.endsWith(": ") ? error.message.startsWith(said) && error.message.length > said.length : error.message === said));
+      assert.throws(() => hiddenFrom(folder, told), (error) => error instanceof HiveError && (said.endsWith(": ") ? error.message.startsWith(said) && error.message.length > said.length : error.message === said));
     } finally {
       chmodSync(path.dirname(trial), 0o700); // So that the test's folder can be removed.
     }
