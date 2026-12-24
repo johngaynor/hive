@@ -630,9 +630,9 @@ function linked(made: Reads & { gitDir: string }): Reads & { gitDir: string } {
   return made;
 }
 
-/** Moves the git folder of the repo in `web` out of it, and has its config name the folder with the files, for a link that leads to the git folder itself. */
-function movedOut(web: string): Reads & { gitDir: string } {
-  const gitDir = `${web}-store`;
+/** Moves the git folder of the repo in `web` out of it, to `gitDir`, and has its config name the folder with the files, for a link that leads to the git folder itself. */
+function movedOut(web: string, gitDir = `${web}-store`): Reads & { gitDir: string } {
+  mkdirSync(path.dirname(gitDir), { recursive: true });
   renameSync(path.join(web, ".git"), gitDir);
   git(gitDir, "config", "core.worktree", web);
   return { folder: gitDir, gitDir };
@@ -675,7 +675,8 @@ const READERS: [step: string, what: string, make: (web: string) => Reads][] = [
       return { folder, gitDir };
     },
   ],
-  ["build", ", also where the link leads to a git folder whose files are elsewhere", movedOut],
+  ["build", ", also where the link leads to a git folder whose files are elsewhere", (web) => movedOut(web)],
+  ["build", ", also where the link leads to such a git folder that is called .git", (web) => movedOut(web, `${web}-store/.git`)],
   ["build", ", also where the link leads to such a git folder with core.bare on", (web) => bareOn(movedOut(web))],
   ["build", ", also where the link leads to such a git folder with core.bare on and a commondir", (web) => refusedIn(bareOn(movedOut(web)))],
   [

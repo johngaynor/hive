@@ -9,6 +9,7 @@ import type { TestContext } from "node:test";
 import { expanded } from "../../src/factory/expand.ts";
 import { readFactory } from "../../src/factory/factory.ts";
 import { git } from "../../src/git/git.ts";
+import { forgetPlace } from "../../src/git/place.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
@@ -349,10 +350,17 @@ function withNone(t: TestContext): Going {
   return { checkout: bare, space: inSpace(t, bare, { name, factories: ["small"] }), name, folder };
 }
 
+/** How hive says that it can't tell whether a card is under way in the worktree `folder`. */
+const saysUntold = (_: string, folder: string) => `, since git can't use the worktree ${folder}, so hive can't tell whether a card is under way there: fatal: `;
+
 /** Each row is what has become of a repo, what makes it so, and what hive says of a card that is under way there through the space's own factory, given the repo's main folder and the card's worktree. The repo is one with files, unless `make` makes another. */
-const UNDER_WAY: [what: string, spoil: (checkout: string) => void, says: (checkout: string, folder: string) => string, make?: (t: TestContext) => Going][] = [
+const UNDER_WAY: [what: string, spoil: (checkout: string, folder: string) => void, says: (checkout: string, folder: string) => string, make?: (t: TestContext) => Going][] = [
   ["the repo is a bare one", () => {}, (_, folder) => `:\n  ${folder}\n`, withNone],
   ["the repo is a bare one whose git folder has a commondir", (bare) => writeFileSync(path.join(bare, "commondir"), ""), (_, folder) => `:\n  ${folder}\n`, withNone],
+  ["the repo is a bare one whose HEAD is gone", (bare) => rmSync(path.join(bare, "HEAD")), () => "fatal: ", withNone],
+  ["the repo is a bare one whose config git can't read", (bare) => writeFileSync(path.join(bare, "config"), "[\n"), () => "fatal: ", withNone],
+  ["git can't use the card's worktree, which hive has no note of", (_, folder) => (forgetPlace(folder), writeFileSync(path.join(folder, ".git"), "gitdir: /gone\n")), saysUntold],
+  ["git can't use the card's worktree, in a bare repo", (_, folder) => writeFileSync(path.join(folder, ".git"), "gitdir: /gone\n"), saysUntold, withNone],
   [
     "git can't open the repo's main folder, which is in a repo with files whose config has core.bare on",
     (checkout) => {
@@ -362,7 +370,7 @@ const UNDER_WAY: [what: string, spoil: (checkout: string) => void, says: (checko
       git(outer, "config", "core.bare", "true");
       rmSync(path.join(checkout, ".git/HEAD"));
     },
-    () => "fatal: ",
+    (checkout) => `${checkout}/.git`,
   ],
   ["core.bare is on in the repo's config", (checkout) => git(checkout, "config", "core.bare", "true"), (_, folder) => `:\n  ${folder}\n`],
   ["git can't open the repo's main folder", (checkout) => rmSync(path.join(checkout, ".git/HEAD")), () => "fatal: not a git"],
@@ -380,13 +388,39 @@ for (const [what, spoil, says, make = withFiles] of UNDER_WAY) {
   test(`hive space remove and hive space rename leave the space of a card that is under way through its own factory as it is, also when ${what}`, (t) => {
     const { checkout, space, name, folder } = make(t);
     saveRun({ ...newRun("A card", folder), factory: path.join(space, "factories/small") });
-    spoil(checkout);
+    spoil(checkout, folder);
     const before = spaces();
     for (const args of [["remove", name], ["rename", name, `${name}-now`]]) {
       const { status, stdout, stderr } = hive(path.dirname(checkout), "space", ...args);
       assert.deepEqual([status, stdout], [1, ""], args[0]);
       assert.ok(stderr.includes(says(checkout, folder)), stderr);
       assert.deepEqual(spaces(), before);
+    }
+  });
+}
+
+/** Each row is what a link of a space leads to that has no card, and what makes it in `folder`, which is in no repo. */
+const NO_CARDS: [what: string, make: (t: TestContext, folder: string) => string][] = [
+  ["a folder in no repo", (_, folder) => folder],
+  ["a folder in no repo that has a folder called worktrees", (_, folder) => (mkdirSync(path.join(folder, "worktrees/one"), { recursive: true }), folder)],
+  [
+    "a file in a repo",
+    (t) => {
+      const file = path.join(clonedRepo(t, { space: false }).checkout, "notes.txt");
+      writeFileSync(file, "");
+      return file;
+    },
+  ],
+];
+for (const [what, make] of NO_CARDS) {
+  test(`hive space remove and hive space rename go on with a space that has a factory of its own and a link to ${what}`, (t) => {
+    const { checkout, space, name } = spaced(t);
+    const to = make(t, path.dirname(checkout));
+    assert.ok(existsSync(to));
+    symlinkSync(to, path.join(space, "repos/web"));
+    for (const args of [["remove", name], ["rename", name, `${name}-now`]]) {
+      const { status, stderr } = hive(checkout, "space", ...args, "--dry-run");
+      assert.deepEqual([status, stderr], [0, ""], args[0]);
     }
   });
 }

@@ -26,9 +26,9 @@ import type { Designs } from "../repo/design.ts";
 import { readForCards } from "../factory/expand.ts";
 import { FactoryError, graphOf } from "../factory/factory.ts";
 import type { FactoryGraph } from "../factory/factory.ts";
-import { checkoutOf, git, hasNoCheckout, whyHidden } from "../git/git.ts";
+import { checkoutOf, git, hasNoCheckout, whyHidden, works } from "../git/git.ts";
 import { githubRepoOf } from "../git/github-repo.ts";
-import { NoGitInMain, NoGitThere, namesWorktree } from "../git/place.ts";
+import { NoGitInMain, NoGitThere, namesWorktree, signed } from "../git/place.ts";
 import { worktreesOf } from "../git/worktree.ts";
 
 const FACTORIES = path.join(import.meta.dirname, "../../factories");
@@ -321,7 +321,19 @@ function whyClosed(main: string, error: unknown): string | null {
     const { code, message } = unread as NodeJS.ErrnoException;
     return code === "ENOENT" || code === "ENOTDIR" ? null : message; // ENOTDIR is of a stray file, such as .DS_Store.
   }
-  return leadsToBare(main, error) ? null : saidBy(error);
+  return leadsToBare(main, error) ? null : (whyPast(main) ?? saidBy(error));
+}
+
+/** That git can't use the .git of `main`, on one line, where it goes by another git folder in its place and finds no checkout, since what git says then is only of that one. Null where git finds a checkout by that one or goes by none, as what it says then is of the .git, and where hive runs no git. */
+function whyPast(main: string): string | null {
+  const dotGit = path.join(main, ".git");
+  try {
+    const other = git(main, "rev-parse", "--absolute-git-dir");
+    if (git(main, "rev-parse", "--is-inside-work-tree") === "true") return null;
+    return works(main, "rev-parse", "--resolve-git-dir", dotGit) ? null : `git can't use ${signed(dotGit)}, and goes by ${signed(other)} there, which gives it no checkout`;
+  } catch {
+    return null;
+  }
 }
 
 /** Whether the .git of `main`, where git finds no checkout and whyHidden gives no reason, is or leads to the git folder of a bare repo, which git can use. A repo whose .git git can't use may be damaged, and git may have gone past it to a bare repo further up. `error` is how git failed, or hive's refusal to run it in a repo that has no checkout, as isOfNoCheckout tells. */

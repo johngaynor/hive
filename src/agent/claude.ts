@@ -472,7 +472,7 @@ const shieldedIn = (folder: string, place: Place) => [...SHIELDED.map((pattern) 
 function gitFoldersKept(folder: string, place: Place): string[] {
   const [works, own, shared] = [place.folder, place.own, place.shared].map(realOf) as [string, string, string];
   return gitFoldersOf(folder).filter((gitDir) => {
-    const isShielded = path.basename(gitDir) === ".git" && isIn(gitDir, folder);
+    const isShielded = gitDir !== folder && path.basename(gitDir) === ".git" && isIn(gitDir, folder);
     const holdsFiles = gitDir !== folder && isIn(folder, gitDir);
     const isNeeded = [works, own, shared].some((needed) => isIn(needed, gitDir)) || isIn(gitDir, shared);
     return !isShielded && !holdsFiles && !isNeeded;

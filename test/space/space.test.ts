@@ -12,7 +12,7 @@ import { readImports } from "../../src/factory/imports.ts";
 import { designsOf } from "../../src/repo/designs-of.ts";
 import { allReposOfSpace, eachLink, factoryOf, hasSeveralRepos, issueLabels, listSpaces, openedRepos, otherReposOf, pickRepo, repoInSpace, repoOfIssue, repoOfSpace, reposOfSpaces, reposToWatch, spaceGuidance, spaceOf, whoseFactory, whyNotHere } from "../../src/space/space.ts";
 import { startCard } from "../../src/card/start.ts";
-import { HiveError, saidBy } from "../../src/error.ts";
+import { HiveError } from "../../src/error.ts";
 import { git } from "../../src/git/git.ts";
 import { forgetPlace, notePlace } from "../../src/git/place.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
@@ -1498,7 +1498,7 @@ for (const [what, make, now, spoil = () => {}] of STILL_REPO) {
       refused: counts && why !== null ? [{ link: "other", why }] : [],
     });
     const problem = () => listSpaces().find(({ name }) => name === "acme")?.repos?.[0]?.problem;
-    const why = now === "opens" ? null : now === "bare" ? whyBare(folder, gitDir) : saidOfNone(folder);
+    const why = now === "opens" ? null : now === "bare" ? whyBare(folder, gitDir) : `git can't use ${folder}/.git, and goes by ${gitDir} there, which gives it no checkout`;
     assert.deepEqual(said(), expected(why));
     if (why !== null) assert.equal(problem(), `hive can't open this repo: ${why}`);
     spoil(gitDir);
@@ -1507,16 +1507,6 @@ for (const [what, make, now, spoil = () => {}] of STILL_REPO) {
     assert.deepEqual(said(), expected(refused));
     assert.equal(problem(), counts ? undefined : `hive can't open this repo: ${refused}`);
   });
-}
-
-/** What git says in `folder`, where it finds no checkout. */
-function saidOfNone(folder: string): string {
-  try {
-    git(folder, "rev-parse", "--show-toplevel");
-  } catch (error) {
-    return saidBy(error);
-  }
-  throw new Error(`git finds a checkout in ${folder}`);
 }
 
 /** A space whose links are one to the repo in `checkout`, when `count` isn't 0, api to a second one when it is 2, and one called `name` to what `make` makes, in `bad`. `why` is how hive says that it can't use that. */
