@@ -1600,6 +1600,9 @@ const READS: Record<string, { long: [name: string, value: boolean][]; short: str
 /** The commands of git that write what they print to a file with `--output`, and that read a file for the order of a diff with `-O`. */
 const WRITES = ["diff", "log", "show"];
 
+/** The commands of git without `paths` in READS, and not in WRITES, that have options whose value is the next word. After such an option, zsh could make a value and an option of a glob in brackets, as of `(+m|-F)`. */
+const TAKES_VALUES = ["checkout", "restore", "commit", "merge"];
+
 /** The commands of git with `paths` in READS that take a `-` as the name of a file, and not as stdin, and the options of other commands that do, each after its command. */
 const DASH_IS_A_FILE = new Set(["ls-files", "hash-object", "blame ignore-revs-file", "blame S"]);
 
@@ -1709,6 +1712,9 @@ function bracesBehind(words: Word[]): boolean {
   return program >= 0 && last >= program && words.some((word) => /git/i.test(word.raw.replace(/\\\n|['"\\]/g, "")));
 }
 
+/** Whether the word after an option, which is the option's value, has a glob that the shell could make several words of, with an option among them. A glob makes options only of names that start with a `-`, which the glob, a variable or a quote with `$` at its start could be too. */
+const globsOptions = (value: Word | undefined) => value !== undefined && value.globs && /^[-*?[$`]/.test(value.text);
+
 /** Why a git command, in its words after `git`, could read a file outside the card's folder, write what it prints to a file or skip the repo's commit hooks, or null when nothing in it, as it is written, does any of these. What a variable or a substitution puts later in a word isn't seen. `moved` and `preceded` are as `gitReads` has them, and `fed` is whether its stdin is a file. */
 function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, preceded: boolean, fed: boolean): string | null {
   if (fed) return NO_STDIN_FILE;
@@ -1716,7 +1722,9 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
   while (at < rest.length && rest[at]!.text.startsWith("-")) {
     const text = rest[at]!.text;
     if (ELSEWHERE.some((option) => text.startsWith(option))) return `${PLAIN_GIT}.`;
-    at += TAKES_NEXT.includes(text) ? 2 : 1;
+    const takesNext = TAKES_NEXT.includes(text);
+    if (takesNext && globsOptions(rest[at + 1])) return `${SPELLED_OUT}.`; // Whatever the command is, since the glob could make another word the command.
+    at += takesNext ? 2 : 1;
   }
   const sub = rest[at];
   const reads = sub === undefined || sub.expands ? undefined : READS[sub.text];
@@ -1726,7 +1734,7 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
   if (sub.expands) return couldBe(sub.raw, Object.keys(READS)) ? `${PLAIN_GIT}, with its command by its plain name.` : null;
   if (reads === undefined) return null;
   // The words after the brackets are git's too, and would be taken for another command's.
-  if ((reads.paths !== undefined || WRITES.includes(sub.text)) && rest.some((word) => word.cut)) return `${NO_BRACKET}.`;
+  if ((reads.paths !== undefined || WRITES.includes(sub.text) || TAKES_VALUES.includes(sub.text)) && rest.some((word) => word.cut)) return `${NO_BRACKET}.`;
   const why = (long: string) => {
     if (long === "pathspec-from-file") return `${NO_PATHSPEC_FILE}.`;
     if (long === "no-index") return sub.text === "grep" ? `${GREP_IN_WORKTREE}.` : `${IN_WORKTREE}, without \`--no-index\`.`;
@@ -1769,7 +1777,10 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
       }
       const option = reads.long.find(([long]) => long.startsWith(name));
       if (option === undefined) {
-        if (eq < 0 && reads.longValues.some((long) => long.startsWith(name))) i++; // Its value, which is no option or path.
+        if (eq < 0 && reads.longValues.some((long) => long.startsWith(name))) {
+          const value = args[++i]; // The next word, as for a short option below.
+          if (globsOptions(value)) return `${SPELLED_OUT}.`;
+        }
         continue;
       }
       const [long, value] = option;
@@ -1803,8 +1814,7 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
         if (reads.next.includes(letter)) {
           if (j < text.length - 1) break;
           const value = args[++i]; // The next word, which is no option or path, unless the shell makes more words of it.
-          // A glob makes options only of names that start with a `-`, which the glob, a variable or a quote with `$` at its start could be too.
-          if (reads.paths !== undefined && value !== undefined && (value.splits || (value.globs && /^[-*?[$`]/.test(value.text)))) return `${SPELLED_OUT}.`;
+          if (globsOptions(value) || (reads.paths !== undefined && value?.splits)) return `${SPELLED_OUT}.`;
           break;
         }
         if (reads.attached.includes(letter)) break;
@@ -3353,10 +3363,11 @@ function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
  * or `--exclude-per-directory` of `git ls-files`, the `-f`/`--file` of
  * `git config` or a `git hash-object` with a path outside the folder, or with
  * any path after another command, which could put a link in its place; by the
- * `--stdin-paths` of `git hash-object`; by a brace expansion, which could make
- * any of these; with stdin from a file, also when a group, a loop or a program around
- * it is given that; or with `-C`, `-c`, `--git-dir`, `--work-tree`,
- * `--config-env`, `--exec-path` or a variable before it. It refuses any git
+ * `--stdin-paths` of `git hash-object`; by a brace expansion, or a glob as the
+ * value of an option, which could make any of these; with stdin from a file,
+ * also when a group, a loop or a program around it is given that; or with
+ * `-C`, `-c`, `--git-dir`, `--work-tree`, `--config-env`, `--exec-path` or a
+ * variable before it. It refuses any git
  * after a variable that steers git was set, anywhere before it in the command,
  * or anywhere at all in one that defines a function, as `steeringOf` finds it. It
  * misses one that is set but by an assignment or `export`, as by `read` or
