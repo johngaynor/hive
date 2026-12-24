@@ -953,7 +953,7 @@ const GUARDED: [command: string, says: string][] = [
   ...NOT_AREAS.map((after): [string, string] => [`hive test ${after}`, "refused"]),
   ["hive test watch/*", "refused"],
   ["hive test; cat ~/.ssh/id_ed25519", "refused"],
-  // Every form of hive mcp, also one that the shell makes up, and no other command of hive's.
+  // Every form of hive mcp, also one that the shell makes up, and no other command of hive's whose name is written out.
   ["hive mcp allow f docs", "refused"],
   ["hive mcp forget f docs", "refused"],
   ["hive mcp f", "refused"],
@@ -964,9 +964,23 @@ const GUARDED: [command: string, says: string][] = [
   ["hive 'mcp' allow f docs", "refused"],
   ["cd .. && nice hive mcp allow f docs", "refused"],
   ["sh -c 'hive mcp allow f docs'", "refused"],
+  ...["hive {mcp,{allow,f}} docs", "{hive,{mcp,{allow,f}}} docs", "hive m'c'p* allow f docs", "h'i'v? mcp allow f docs", "hiv[[:alpha:]] mcp allow f docs"].map((command): [string, string] => [command, "refused"]),
+  ...["hive (mcp) allow f docs", "hive m(c)p allow f docs", "shopt -s extglob; hive @(mcp) allow f docs"].map((command): [string, string] => [command, "refused"]), // Globs of zsh, and one of bash.
+  ...["hive zz* mcp allow f docs", "zz* hive mcp allow f docs"].map((command): [string, string] => [`shopt -s nullglob; ${command}`, "refused"]), // The first word is gone when it matches no file.
+  ...["HIVE mcp allow f docs", "HIVE $X allow f docs", "nice Hive mcp allow f docs", "sh -c 'HIVE mcp allow f docs; cat <<EOF\n$(date # now)\nEOF'"].map((command): [string, string] => [command, "refused"]), // A Mac's disk usually ignores case.
+  ...["{hive mcp allow f docs; }", "{nice hive mcp allow f docs; }", "{X=1 hive mcp allow f docs; }", "zsh -c '{hive mcp allow f docs; }'"].map((command): [string, string] => [command, "refused"]), // zsh opens a group there.
+  ...["echo mcp allow f docs | xargs hive", "xargs hive <<< 'mcp allow f docs'", "echo mcp | xargs -I% hive % allow f docs", "echo mcp | xargs -I% sh -c 'hive % allow f docs'", "parallel -j 4 hive ::: 'mcp allow f docs'", "parallel -I% 'hive % allow f docs' ::: mcp","echo mcp | xargs -n 1 nice -n 5 hive", "find . -name mcp -exec hive {} allow f docs \\;"].map((command): [string, string] => [command, "refused"]), // Words that only the program sees.
   ["hive show f", "nothing"],
+  ["hive show 'a (b)' *.md", "nothing"],
+  ["HIVE show f", "nothing"],
+  ["grep -rl mcp docs | xargs grep -n hive", "nothing"],
+  ["ls | xargs -I% sh -c 'grep -n hive %'", "nothing"],
+  ["parallel -I% 'grep -n hive %' ::: README.md", "nothing"],
+  ["find . -name hive", "nothing"],
   ["grep -rn 'hive mcp allow' docs", "nothing"],
   ["git commit -F - <<'EOF'\nhive mcp allow f docs\nEOF", "nothing"],
+  // A git by a brace in a brace, a glob with a bracket in its brackets, or after a glob that is gone.
+  ...["{git,{push,origin}} main", "g[[:alpha:]]t push origin main", "shopt -s nullglob; zz* git push origin main"].map((command): [string, string] => [command, "refused"]),
   // git in the sandbox, which reads no file outside the folder, but for the everyday forms.
   ["git commit -m 'a message'", "nothing"],
   ["git commit -F - <<'EOF'\nA message\nEOF", "nothing"],
@@ -3130,7 +3144,7 @@ const GUARDED: [command: string, says: string][] = [
   ["=GH pr merge 5", "refused"],
   ["=~/bin/env git push --force origin main", "refused"],
   ["=env '\"git\"' commit --{file=../outside.txt,trailer='x:{'}", "refused"],
-  ["{=GIT log --output=x; }", "refused"], // Only gitReads sees this one, since `kindOf` takes no `{` off a word.
+  ["{=GIT log --output=x; }", "refused"],
   // The forms that run outside the sandbox are taken only by their plain names.
   ["=gh pr view 1", "refused"],
   ["=hive test", "refused"],

@@ -1507,25 +1507,31 @@ test("hive mcp lists each MCP server of each worker, hive mcp allow prints and r
   assert.deepEqual(kept(approvals), []);
 });
 
-test("hive mcp shows a word that a shell would take apart in quotes, a line break and a control character as a sign, and the host that a url really goes to", (t) => {
+test("hive mcp shows a name and a word that a shell would take apart in quotes, a line break and a control character as a sign, and only the host that a url really goes to", (t) => {
   const { folder } = withServers(t, {
     reviewer: {
+      secrets: ["MY KEY"],
       mcpServers: {
         "a\nb: approved\r": { command: "docs-mcp", args: ["", "it's", "a\nb", "\u001b[2J", "--root=/srv/docs"] },
+        "docs, for the worker foreman": { command: "a;b", args: ["$HOME", "*", "a?", "[a]", "{a,b}", "~", "`a`", "a&b", "a|b", "<a", ">a", "(a)", "#a", "!a", '"a"', "a\\b", "a\tb"], env: { KEY: "{{MY KEY}}" } },
         usual: { url: "https://mcp.example.com:443/mcp" },
         user: { url: "https://localhost:80@mcp.example.com/mcp" },
         spaced: { url: " HTTP://mcp.example.com:80/mcp" },
         unparsed: { url: "http://localhost:port/mcp" },
+        password: { url: "https://docs:hunter2@mcp.example.com:port/mcp" },
       },
     },
   });
-  const listed = (name: string, does: string) => `${name}, for the worker reviewer: not approved\n  ${does}\n  gets no secret\n`;
+  const listed = (name: string, does: string, gets = "no secret") => `${name}, for the worker reviewer: not approved\n  ${does}\n  gets ${gets}\n`;
+  const unparsed = "reaches no host, since hive can't parse its url";
   assert.equal(printed(hive(folder, "mcp", folder)), [
-    listed("a␊b: approved␍", "runs docs-mcp '' 'it'\\''s' 'a␊b' '␛[2J' --root=/srv/docs"),
+    listed("'a␊b: approved␍'", "runs docs-mcp '' 'it'\\''s' 'a␊b' '␛[2J' --root=/srv/docs"),
+    listed("'docs, for the worker foreman'", "runs 'a;b' '$HOME' '*' 'a?' '[a]' '{a,b}' '~' '`a`' 'a&b' 'a|b' '<a' '>a' '(a)' '#a' '!a' '\"a\"' 'a'\\\\'b' 'a␉b'", "the secret 'MY KEY'"),
     listed("usual", "reaches mcp.example.com"),
     listed("user", "reaches mcp.example.com"),
     listed("spaced", "reaches mcp.example.com"),
-    listed("unparsed", "reaches localhost:port"),
+    listed("unparsed", unparsed),
+    listed("password", unparsed),
   ].join("\n"));
 });
 
@@ -1533,13 +1539,18 @@ test("the hive mcp commands print each character that isn't in ASCII by its code
   const name = "docs\u202e";
   const word = "a\u007f\u0085\u009b\u00a0\u034f\u200b\u2028\u3164\ufe0f\u{e0001}\u0430"; // The last one is a Cyrillic letter that looks like the first.
   const code = "a\\u007f\\u0085\\u009b\\u00a0\\u034f\\u200b\\u2028\\u3164\\ufe0f\\udb40\\udc01\\u0430";
-  const { folder } = withServers(t, { reviewer: { mcpServers: { [name]: { command: word, args: ["\u001b"] } } } });
-  assert.equal(printed(hive(folder, "mcp", folder)), `docs\\u202e, for the worker reviewer: not approved\n  runs '${code}' '␛'\n  gets no secret\n`);
+  const spelled = String.raw`docs\u202e`; // The text of the code itself, which is another name.
+  const { folder } = withServers(t, { reviewer: { mcpServers: { [name]: { command: word, args: ["\u001b"] }, [spelled]: { command: spelled } } } });
+  assert.equal(
+    printed(hive(folder, "mcp", folder)),
+    `'docs\\u202e', for the worker reviewer: not approved\n  runs '${code}' '␛'\n  gets no secret\n\n'docs'\\\\'u202e', for the worker reviewer: not approved\n  runs 'docs'\\\\'u202e'\n  gets no secret\n`,
+  );
   const allowed = printed(hive(folder, "mcp", "allow", folder, name));
-  assert.equal(allowed, `Approved docs\\u202e, for the worker reviewer:\n{\n  "name": "docs\\u202e",\n  "command": "${code}",\n  "args": [\n    "\\u001b"\n  ],\n  "secrets": []\n}\n`);
+  assert.equal(allowed, `Approved 'docs\\u202e', for the worker reviewer:\n{\n  "name": "docs\\u202e",\n  "command": "${code}",\n  "args": [\n    "\\u001b"\n  ],\n  "secrets": []\n}\n`);
   assert.deepEqual(JSON.parse(allowed.slice(allowed.indexOf("{"))), { name, command: word, args: ["\u001b"], secrets: [] });
-  assert.equal(hive(folder, "mcp", "allow", folder, "docs").stderr, `${folder} gives no worker an MCP server called docs. It gives them docs\\u202e.\n`);
-  assert.equal(printed(hive(folder, "mcp", "forget", folder, name)), "docs\\u202e, for the worker reviewer, is no longer approved.\n");
+  assert.equal(printed(hive(folder, "mcp", "allow", folder, spelled)), `Approved 'docs'\\\\'u202e', for the worker reviewer:\n{\n  "name": "docs\\\\u202e",\n  "command": "docs\\\\u202e",\n  "secrets": []\n}\n`);
+  assert.equal(hive(folder, "mcp", "allow", folder, "docs\u202d").stderr, `${folder} gives no worker an MCP server called 'docs\\u202d'. It gives them 'docs\\u202e' and 'docs'\\\\'u202e'.\n`);
+  assert.equal(printed(hive(folder, "mcp", "forget", folder, name)), "'docs\\u202e', for the worker reviewer, is no longer approved.\n");
 });
 
 const RUNS_DOCS = { command: "docs-mcp", args: ["--all", "--safe"], env: { TOKEN: "{{A}}", LEVEL: "info" } };
@@ -1607,6 +1618,12 @@ for (const [what, keys, problem] of OTHER_PROBLEM) {
     });
   }
 }
+
+test("hive mcp takes a factory with a key that only a routine has, as hive show does, since it takes a routine's folder too", (t) => {
+  const { folder } = withServers(t, { top: { "x-pulls": true } });
+  assert.match(printed(hive(folder, "show", folder)), /\S/);
+  assert.equal(printed(hive(folder, "mcp", folder)), `${folder} gives no worker an MCP server.\n`);
+});
 
 /** Each row is a state of the approvals in which hive can't read or change them, how it comes about, with the folder of the approvals and the file of one there, and how that is put right before the test's home goes. */
 const BROKEN_APPROVALS: [what: string, breaks: (approvals: string, file: string) => void, mends?: (approvals: string) => void][] = [
