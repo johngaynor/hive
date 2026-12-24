@@ -4,7 +4,8 @@
 // that, where a routine's card is made an issue, whether completed issues are
 // archived without waiting for a day, the designs on claude.ai that are its
 // cards' to read, the local services that its cards need, into how many shards a
-// run of all its tests is split, and which test areas run on one machine only.
+// run of its tests is split at most, and which test areas run on one machine
+// only.
 // Only the files on origin's default branch count. A card's agent can change
 // those in its own worktree, and could otherwise allow itself anything before a
 // human saw it.
@@ -40,7 +41,7 @@ interface Rules {
   design: Designs;
   /** The local services that its cards need, by their names, from hive's catalog, or none when it names none. */
   services: Services;
-  /** Into how many shards a run of all its tests through the dispatcher is split, or null when it names none, and it isn't split. */
+  /** Its test-shards, which src/runner/tests.ts splits a run of all its tests, or of areas with many, through the dispatcher by, or null when it names none, and no run is split. */
   shards: number | null;
   /** The machine that a run of that test area goes to through the dispatcher, also as part of a wider run, by the area, each as it names them, or none when it pins none. */
   testOn: Record<string, string>;
@@ -62,7 +63,7 @@ export function readRepo(checkout: string, latest?: Latest): Rules {
   return { commands, settings: settings === null ? {} : parseSettings(settings), issues, design, services, shards, testOn };
 }
 
-/** How the tests of the repo `checkout` is of run through the dispatcher, by its hive.yaml in the newest commit on origin's default branch: into how many shards a run of them all is split, and which areas are pinned to a machine. It reads no other file. */
+/** How the tests of the repo `checkout` is of run through the dispatcher, by its hive.yaml in the newest commit on origin's default branch: its test-shards, and which areas are pinned to a machine. It reads no other file. */
 export function readTestRules(checkout: string): Pick<Rules, "shards" | "testOn"> {
   const file = hasOrigin(checkout) ? read(checkout, latestOf(checkout), COMMANDS_FILE) : null;
   if (file === null) return { shards: null, testOn: {} };
