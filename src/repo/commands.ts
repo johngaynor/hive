@@ -3,9 +3,9 @@
 // whether their pull requests merge by themselves, which paths keep one from
 // that, where a routine's card is made an issue, whether completed issues are
 // archived without waiting for a day, the designs on claude.ai that are its
-// cards' to read, the local services that its cards need, into how many shards a
-// run of its tests is split at most, and which test areas run on one machine
-// only.
+// cards' to read, the local services that its cards need, whether a run of its
+// tests is split into shards, and into how many at most, and which test areas run
+// on one machine only.
 // Only the files on origin's default branch count. A card's agent can change
 // those in its own worktree, and could otherwise allow itself anything before a
 // human saw it.
@@ -41,7 +41,7 @@ interface Rules {
   design: Designs;
   /** The local services that its cards need, by their names, from hive's catalog, or none when it names none. */
   services: Services;
-  /** Its test-shards, the most shards that src/runner/tests.ts splits a run of its tests through the dispatcher into, or null when it names none, and no run is split. */
+  /** By its test-shards, the most shards that src/runner/tests.ts splits a run of its tests through the dispatcher into: Infinity for true, which sets no most, or null for false or no key, when no run is split. */
   shards: number | null;
   /** The machine that a run of that test area goes to through the dispatcher, also as part of a wider run, by the area, each as it names them, or none when it pins none. */
   testOn: Record<string, string>;
@@ -156,8 +156,9 @@ export function parseHiveFile(text: string): Automerge & Archiving & Pick<Rules,
   if (archiveDone !== undefined && typeof archiveDone !== "boolean") problems.push(`archive-done has to be true or false, not ${JSON.stringify(archiveDone)}`);
   const design = parseDesigns(named, problems);
   const services = parseServices(wanted, problems);
-  const shards = typeof split === "number" && Number.isInteger(split) && split >= 2 ? split : null;
-  if (split !== undefined && shards === null) problems.push(`test-shards has to be a whole number of 2 or more, not ${JSON.stringify(split)}`);
+  const most = typeof split === "number" && Number.isInteger(split) && split >= 2 ? split : null;
+  const shards = split === true ? Infinity : most;
+  if (split !== undefined && split !== false && shards === null) problems.push(`test-shards has to be true, false or a whole number of 2 or more, not ${JSON.stringify(split)}`);
   const testOn = isTestOn(pins) ? pins : {};
   if (pins !== undefined && !isTestOn(pins)) problems.push(`test-on has to be a map from a test area to a machine's name, such as herdr/mod-check: this Mac, not ${JSON.stringify(pins)}`);
   if (!Array.isArray(commands)) throw unusable(COMMANDS_FILE, [...problems, "it needs a list called commands"]);

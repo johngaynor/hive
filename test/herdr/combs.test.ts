@@ -1,10 +1,10 @@
 // Starts hive: none
 // Which combs and cells of the hive scene show for the cards and the rented machines, how
-// they rise and sink, which bees there are, how big its strip is drawn in a tile, and
+// they rise and sink, which bees there are, how big it is drawn in a tile, and
 // that its shapes are the same pixels once they are joined into paths.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { SLOT, cloudsOf, combsOf, rentedCount, stripOf } from "../../herdr/mods/hive/combs.js";
+import { SLOT, cloudsOf, combsOf, rentedCount, sceneOf } from "../../herdr/mods/hive/combs.js";
 import { beeShapes, bubbleShapes, cellShapes, cellsOf, cloudShapes, combShapes, hiveShapes, layersOf, outlineOf } from "../../herdr/mods/hive/hive-art.js";
 import { CLOUDS, Moving, beesOf, blinkOf, flyingAt, risen } from "../../herdr/mods/hive/moving.js";
 
@@ -15,8 +15,8 @@ const cards = (count: number) => Array.from({ length: count }, (_, i) => card(`c
 /** Each comb in its order: its place on the floor, and the states of its cells in the order that they fill, with a dash for an empty one. */
 const shown = (combs: { at: number[]; cells: (string | null)[] }[]) => combs.map(({ at, cells }) => `${at.join()}: ${SLOT.map((place) => cells[place] ?? "-").join(" ")}`);
 
-/** The places of the design's strip, in its order. */
-const PLACES = ["-4,2", "4,-4", "4,2", "-4,-4", "-8,-4", "8,2", "-8,2", "8,-4"];
+/** The places of the design's layout panel, in its order. */
+const PLACES = ["-4,4", "4,-6", "4,4", "-4,-6", "-8,-2", "8,-2", "-8,6", "8,6"];
 
 /** Each row is a card, what was answered, and the state of its cell, or null when it has none. */
 const STATES: [what: string, card: object, sent: Record<string, string | null>, state: string | null][] = [
@@ -61,10 +61,10 @@ test("a card keeps its cell in the hive scene for as long as each look has it un
   };
   look(all.slice(0, 8));
   const asks = card("card-8", "Asking", { asks: { key: "q1" } });
-  assert.deepEqual(look([asks, ...all.slice(0, 7).reverse()]), ["-4,2: work work work work work work", "4,-4: work ask - - - -"], "in another order");
-  assert.deepEqual(look([asks, all[0]!, all[2]!]), ["-4,2: work - work - - -", "4,-4: - ask - - - -"], "with cards gone");
-  assert.deepEqual(look([asks, card("new", "Stuck"), all[0]!, all[2]!]), ["-4,2: work stuck work - - -", "4,-4: - ask - - - -"], "with a new one");
-  assert.deepEqual(look([asks]), ["4,-4: - ask - - - -"], "a comb with no card isn't there, and the one after it stays");
+  assert.deepEqual(look([asks, ...all.slice(0, 7).reverse()]), ["-4,4: work work work work work work", "4,-6: work ask - - - -"], "in another order");
+  assert.deepEqual(look([asks, all[0]!, all[2]!]), ["-4,4: work - work - - -", "4,-6: - ask - - - -"], "with cards gone");
+  assert.deepEqual(look([asks, card("new", "Stuck"), all[0]!, all[2]!]), ["-4,4: work stuck work - - -", "4,-6: - ask - - - -"], "with a new one");
+  assert.deepEqual(look([asks]), ["4,-6: - ask - - - -"], "a comb with no card isn't there, and the one after it stays");
   assert.deepEqual(look([]), []);
 
   look(all);
@@ -79,10 +79,11 @@ const machine = (name: string, state = "idle", isRented: boolean | null = true) 
 const rented = (count: number) => Array.from({ length: count }, (_, i) => machine(`rent-${i + 1}`));
 const OWN = [machine("this Mac", "busy", false), machine("mini", "idle", false)];
 
-/** The places of the clouds in the design's strip, in its order: the outer column first, in each the middle row first, and the left before the right. */
+/** The places of the clouds in the design's layout panel, in its order: the outer column first, in each the rows in the middle first, and the left before the right. */
 const SLOTS = [
-  "24,75", "710,75", "24,38", "710,38", "24,112", "710,112", "61,84", "673,84", "61,47", "673,47", "61,121", "673,121",
-  "98,75", "636,75", "98,38", "636,38", "98,112", "636,112", "135,84", "599,84", "135,47", "599,47", "135,121", "599,121",
+  "27,87", "707,87", "27,130", "707,130", "27,44", "707,44", "27,173", "707,173",
+  "74,101", "660,101", "74,144", "660,144", "74,58", "660,58", "74,187", "660,187",
+  "121,87", "613,87", "121,130", "613,130", "121,44", "613,44", "121,173", "613,173",
 ];
 const [IDLE, BUSY] = ["- - - - - -", "work - - - - -"];
 
@@ -218,14 +219,14 @@ for (const [what, looks, at, cloud, core, cells] of CLOUD_HEIGHTS) {
     const [comb, ...others] = moving.at(at);
     assert.deepEqual(others, []);
     if (cloud === null) return assert.equal(comb, undefined);
-    assert.deepEqual([comb!.at, comb!.cloud!.toFixed(2), comb!.cells[3]!.high.toFixed(1)], [[24, 75], cloud, core]);
+    assert.deepEqual([comb!.at, comb!.cloud!.toFixed(2), comb!.cells[3]!.high.toFixed(1)], [[27, 87], cloud, core]);
     assert.equal(SLOT.map((place) => comb!.cells[place]!).map(({ kind, high }) => `${kind === "empty" ? "" : `${kind} `}${high.toFixed(1)}`).join(", "), cells);
   });
 }
 
-test("the cells of a comb on a cloud are closer together, by the scale of the strip", () => {
+test("the cells of a comb on a cloud are closer together, by the scale of the layout", () => {
   const [comb] = risen(cloudsOf(rented(1)).combs, CLOUDS);
-  assert.deepEqual(SLOT.map((place) => comb!.cells[place]!).map(({ x, y }) => [x - 24, y - 75]), [[-6, 5], [6, 5], [-12, 0], [12, 0], [-6, -6], [6, -6]]);
+  assert.deepEqual(SLOT.map((place) => comb!.cells[place]!).map(({ x, y }) => [x - 27, y - 87]), [[-7, 6], [7, 6], [-14, 0], [14, 0], [-7, -7], [7, -7]]);
 });
 
 /** This many cards of a status. */
@@ -277,9 +278,9 @@ function waysIn(id: string, combs: any[]) {
 const ways = (id: string, count: number, status: string) => waysIn(id, risen(combsOf(some(count, status), {}).combs));
 /** The least and the most of what `ways` has of `x` or `y`. */
 const spread = (all: ReturnType<typeof ways>, of: "x" | "y") => [Math.min(...all.map((way) => way![of])), Math.max(...all.map((way) => way![of]))];
-/** The top of the first cell of the first comb, in the design's strip, and the hive's door, where a bee starts. */
-const TOP = [268, 112 - 18] as const;
-const DOOR = [345, 86] as const;
+/** The top of the first cell of the first comb, in the scene's picture, and the hive's door, where a bee starts. */
+const TOP = [268, 164 - 18] as const;
+const DOOR = [345, 118] as const;
 
 /** Two rented machines that run tests, which are at the left and the right of the scene. */
 const RUN = ["rent-1", "rent-2"].map((name) => machine(name, "busy"));
@@ -291,12 +292,12 @@ function fliesOver(all: ReturnType<typeof waysIn>, [doorX, doorY]: readonly [num
   assert.ok(Math.abs(over - arc) <= 1, `it is ${over.toFixed(1)} over the line midway, not ${arc}`);
 }
 
-/** Each row is what a bee flies to and on which side of the hive, its ways, the top of what it flies to, whether it faces left on the way out, and how high its arc is. For a machine the top is 10 over the middle of its comb. The arc is the strip's 14 for a machine and 0.7 of that for a cell, and more for some, by their number, so that they don't all fly the same way. */
+/** Each row is what a bee flies to and on which side of the hive, its ways, the top of what it flies to, whether it faces left on the way out, and how high its arc is. For a machine the top is 10 over the middle of its comb. The arc is the layout's 30 for a machine and 0.7 of that for a cell, and more for some, by their number, so that they don't all fly the same way. */
 const SIDES: [to: string, all: () => ReturnType<typeof waysIn>, top: readonly [number, number], left: boolean, arc: number][] = [
-  ["a working cell at its left", () => ways("0", 1, "Working"), TOP, true, 9.8],
-  ["a working cell at its right", () => ways("10", 7, "Working"), [444, 55 - 18], false, 9.8 + 6],
-  ["a rented machine at its left", () => waysIn("cloud-0", risen(cloudsOf(RUN).combs, CLOUDS)), [24, 75 - 10], true, 14],
-  ["a rented machine at its right", () => waysIn("cloud-1", risen(cloudsOf(RUN).combs, CLOUDS)), [710, 75 - 10], false, 14 + 5],
+  ["a working cell at its left", () => ways("0", 1, "Working"), TOP, true, 21],
+  ["a working cell at its right", () => ways("10", 7, "Working"), [444, 68 - 18], false, 21 + 6],
+  ["a rented machine at its left", () => waysIn("cloud-0", risen(cloudsOf(RUN).combs, CLOUDS)), [27, 87 - 10], true, 30],
+  ["a rented machine at its right", () => waysIn("cloud-1", risen(cloudsOf(RUN).combs, CLOUDS)), [707, 87 - 10], false, 30 + 5],
 ];
 for (const [to, waysOf, [topX, topY], left, arc] of SIDES) {
   test(`a bee flies between the hive's door and ${to} in the hive scene, and comes back with honey`, () => {
@@ -319,9 +320,9 @@ test("a bee circles over a card that needs you in the hive scene, and one sits s
 
 test("the two bees around the hive fly round its top in the hive scene, each on its own way, and face the way that they fly", () => {
   const both = ["home-0", "home-1"].map((id) => ways(id, 0, "Working"));
-  // The hive's middle is at 367, and the middle of their way 40 down.
-  for (const way of both) assert.deepEqual([spread(way, "x"), spread(way, "y")], [[367 - 54, 367 + 54], [40 - 18, 40 + 18]]);
-  assert.deepEqual(both.map(([start]) => start), [{ x: 421, y: 40, flip: false, honey: false }, { x: 340, y: 36, flip: true, honey: false }]);
+  // The hive's middle is at 367, and the middle of their way 72 down.
+  for (const way of both) assert.deepEqual([spread(way, "x"), spread(way, "y")], [[367 - 54, 367 + 54], [72 - 18, 72 + 18]]);
+  assert.deepEqual(both.map(([start]) => start), [{ x: 421, y: 72, flip: false, honey: false }, { x: 340, y: 68, flip: true, honey: false }]);
   for (const way of both) {
     // A change of one pixel, just as it turns, can still be of the way before.
     const turns = way.slice(10).filter((at, i) => Math.abs(at!.x - way[i]!.x) > 1 && at!.flip === way[i]!.flip && at!.flip !== at!.x < way[i]!.x);
@@ -336,18 +337,18 @@ test("the working and the stuck cells and the light of a core blink in the hive 
   assert.deepEqual(BLINKS.map(([kind]) => [kind, over(kind)]), BLINKS);
 });
 
-/** Each row is the width of the tile, how big each pixel of the strip is drawn, where its left edge is, and how high the tile is. */
+/** Each row is the width of the tile, how big each pixel of the hive scene is drawn, where its left edge is, and how high the tile is while the scene shows. */
 const WIDTHS: [width: number, size: number, left: number, height: number][] = [
   [300, 0.5, -46, 240],
   [393, 0.5, 0, 240],
   [759, 0.5, 183, 240],
-  [760, 1, 0, 240],
-  [1126, 1, 183, 240],
-  [1127, 1.5, 0, 308],
-  [1494, 2, 0, 376],
+  [760, 1, 0, 264],
+  [1126, 1, 183, 264],
+  [1127, 1.5, 0, 369],
+  [1494, 2, 0, 474],
 ];
 for (const [width, size, left, height] of WIDTHS) {
-  test(`the strip in a tile ${width} wide has pixels of ${size}, in the middle, and the tile is ${height} high`, () => assert.deepEqual(stripOf(width), { size, left, height }));
+  test(`the hive scene in a tile ${width} wide has pixels of ${size}, in the middle, and the tile is ${height} high`, () => assert.deepEqual(sceneOf(width), { size, left, height }));
 }
 
 type Shape = { color: string; top: number; spans: [number, number][] };
@@ -361,9 +362,9 @@ const sorted = (pixels: Map<string, string>) => [...pixels].sort(([a], [b]) => (
 const ARTS: [what: string, shapes: Shape[]][] = [
   ...["work", "stuck", "ask", "merge", "nopr"].map((state): [string, Shape[]] => [`a cell that is ${state}`, cellShapes(state, 18) as Shape[]]),
   ["a cell that is still rising", cellShapes("work", 12) as Shape[]],
-  ["a whole comb on a cloud", combShapes(cellsOf([null, null, null, null, null, "work", null], 0, 0, 0.55).map((cell) => ({ ...cell, high: cell.kind === "core" ? 12 : cell.kind === "work" ? 11 : 5 })), 0.55) as Shape[]],
-  ["a cloud behind its comb", cloudShapes("behind", 0.55, 0) as Shape[]],
-  ["a cloud in front of its comb", cloudShapes("before", 0.55, 1) as Shape[]],
+  ["a whole comb on a cloud", combShapes(cellsOf([null, null, null, null, null, "work", null], 0, 0, 0.65).map((cell) => ({ ...cell, high: cell.kind === "core" ? 12 : cell.kind === "work" ? 11 : 5 })), 0.65) as Shape[]],
+  ["a cloud behind its comb", cloudShapes("behind", 0.65, 0) as Shape[]],
+  ["a cloud in front of its comb", cloudShapes("before", 0.65, 1) as Shape[]],
   ["the hive", hiveShapes() as Shape[]],
   ["a bee", beeShapes(false, false) as Shape[]],
   ["a bee that flies back with honey", beeShapes(true, true) as Shape[]],

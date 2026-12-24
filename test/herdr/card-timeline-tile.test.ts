@@ -143,10 +143,12 @@ test("the Card timeline tile says to pick a card, and after a click on one in Pi
 
 /** The parts of the tile that have figures, a chart and a table, from the top down. */
 const PARTS = ["card-timeline-head", "card-timeline-figures","card-timeline-title-of-chart", "card-timeline-chart", "card-timeline-columns", "card-timeline-rows"];
-/** Those of them that are there, in the order they are drawn. */
-const partsOf = (ids: Map<string, any>) => ids.get("tile").kids.flatMap((kid: any) => (PARTS.includes(kid.elementId) ? [kid.elementId] : []));
+/** What is in the tile, with what is in its body in place of that, in the order they are drawn. */
+const partsIn = (ids: Map<string, any>) => ids.get("tile").kids.flatMap((kid: any) => (kid.elementId === "card-timeline-body" ? kid.kids : [kid]));
+/** Those of PARTS that are there, in that order. */
+const partsOf = (ids: Map<string, any>) => partsIn(ids).flatMap((kid: any) => (PARTS.includes(kid.elementId) ? [kid.elementId] : []));
 
-test("a table of 60 rows in the Card timeline tile has them all, and scrolls, under the chart", async (t) => {
+test("a table of 60 rows in the Card timeline tile has them all, and scrolls, under the chart, and keeps room for 3 where the tile is too low, whose parts under the head row then scroll together", async (t) => {
   const { see, answer } = await timeline(t, { pick: "a", width: WIDE });
   see();
   await answer(prints({ lines: Array.from({ length: 60 }, (_, i) => line(at(9, i), "plan", "started")) }));
@@ -154,8 +156,12 @@ test("a table of 60 rows in the Card timeline tile has them all, and scrolls, un
   assert.deepEqual(partsOf(ids), PARTS);
   assert.deepEqual(its(ids.get("card-timeline-chart"), "fixed"), [true]);
   const rows = ids.get("card-timeline-rows");
-  assert.deepEqual([rows.kids.length, ...its(rows, "scrollsY", "grows", "leastHigh")], [60, true, true, 0]);
+  assert.deepEqual([rows.kids.length, ...its(rows, "scrollsY", "grows", "leastHigh")], [60, true, true, 3 * rows.kids[0].high]);
   assert.ok(rows.kids.every((one: any) => its(one, "fixed")[0]), "no row gives up its height");
+  const body = ids.get("card-timeline-body");
+  assert.deepEqual(its(body, "scrollsY", "grows", "leastHigh"), [true, true, 0], "it is as high as the tile has room for, and not as what it holds");
+  assert.deepEqual([body.kids.at(-1).elementId, ids.get("tile").kids.map(({ elementId }: any) => elementId)], ["card-timeline-rows", ["card-timeline-head", "card-timeline-body"]]);
+  assert.ok(body.kids.slice(0, -1).every((one: any) => its(one, "fixed")[0]), "no other part gives up its height");
 });
 
 /** The words in an element, and the elements of a kind in the chart, the first first. */
@@ -178,13 +184,44 @@ function lineIn(el: any) {
   return [painted, ...its(path, "dashes"), path.through.map(([x, y]: [string, string]) => [part(x, el.wide), part(y, el.high)])];
 }
 
-test("the legend of the chart in the Card timeline tile has each kind of bar and of line as the chart draws it", async (t) => {
+test("the legend of the chart in the Card timeline tile goes under the chart's title where there is no room beside it, and onto more lines, so that no key is cut off", async (t) => {
   const ids = await charted(t);
-  assert.deepEqual(wordsIn(ids.get("card-timeline-title-of-chart")), ["Its steps over time", "a step worked", "working now", "waited for you", "sent back"]);
-  const [worked, working, waited, back] = ids.get("card-timeline-legend").kids.map(({ kids: [key] }: any) => key);
-  const looks = (el: any) => its(el, "fill", "alpha", "edge", "edgeDashed");
-  assert.deepEqual([worked, working, waited].map(looks), [["accent", 0.5, null, null], ["accent", null, null, null], [null, null, "blocked", true]]);
-  assert.deepEqual([looks(back), lineIn(back.kids[0])], [[null, null, null, null], ["ansi1", [3, 3], [[0, 4], [12, 4]]]]);
+  assert.deepEqual(its(ids.get("card-timeline-title-of-chart"), "wraps"), [true]);
+  const legend = ids.get("card-timeline-legend");
+  assert.deepEqual(its(legend, "wraps", "fixed", "leastWide"), [true, null, 0], "it gets no wider than the tile");
+  assert.ok(legend.kids.every((key: any) => its(key, "fixed")[0]), "a key goes to the next line as a whole");
+});
+
+test("the legend of the chart in the Card timeline tile has the colours of a step's bar, of a wait, and of tests that passed and failed, with red for a send-back too", async (t) => {
+  const ids = await charted(t);
+  assert.deepEqual(wordsIn(ids.get("card-timeline-title-of-chart")), ["Its steps over time", "a step worked", "working now", "waited for you", "tests passed", "tests failed, or sent back"]);
+  const keys = ids.get("card-timeline-legend").kids.map(({ kids: [key] }: any) => its(key, "fill", "alpha", "edge", "edgeDashed", "wide", "high", "corner"));
+  assert.deepEqual(keys, [
+    ["accent", 0.5, null, null, 12, 8, 2], ["accent", null, null, null, 12, 8, 2], [null, null, "blocked", true, 12, 8, 2],
+    ["ansi2", null, null, null, 12, 8, 2], ["ansi1", null, null, null, 12, 8, 2],
+  ]);
+});
+
+test("the Card timeline tile draws each run of the tests under the bar of its step, as a thin bar or, when it was stopped, a short mark, in a colour and with a tooltip that say how it went", async (t) => {
+  const { see, answer } = await timeline(t, { pick: "a", width: WIDE });
+  see();
+  await answer(prints({ lines: [
+    line(at(12, 40), "plan", "started"), line(at(12, 42), "plan/tests", "started"), line(at(12, 50), "plan", "done", { seconds: 600, next: "build" }),
+    line(at(12, 50), "build", "started"), line(at(13, 0), "build/tests", "started"), line(at(13, 3), "build/tests", "failed", { seconds: 180 }),
+    line(at(13, 10), "build/tests", "started"), line(at(13, 20), "build/tests", "passed"), line(at(13, 30), "build", "done", { seconds: 2400, next: "review" }),
+    line(at(13, 30), "review", "started"), line(at(14, 2), "review/tests", "started"),
+  ] }));
+  const { ids } = see();
+  const runs = allOf(ids, "tests").map((el) => its(el, "atLeft", "atTop", "wide", "high", "fill", "corner", "tip"));
+  assert.deepEqual(runs, [
+    [20, 34, 3, 4, "muted", null, "tests stopped"],
+    [200, 54, 29, 4, "ansi1", 2, "tests failed · 3m"],
+    [300, 54, 99, 4, "ansi2", 2, "tests passed"],
+    [820, 74, 199, 4, "foreground", 2, "tests running · 20m"],
+  ]);
+  const [last, lastRun, mark] = [allOf(ids, "bar").at(-1), allOf(ids, "tests").at(-1), allOf(ids, "mark")[0]];
+  assert.equal(lastRun.atTop - (last.atTop + last.high), 3, "it starts 3 below the bar of its step");
+  assert.ok(lastRun.atTop + lastRun.high <= mark.atTop, "it doesn't touch the times below the last lane");
 });
 
 test("the lines between the bars in the Card timeline tile go from the end of each to the start of the next, dashed and red where the card was sent back", async (t) => {
@@ -368,6 +405,8 @@ test("Stop in the Card timeline tile runs hive stop in the card's folder once, a
   await failStop();
   assert.equal(cx.later.notified, 1, "the end of hive stop draws the tile again");
   assert.deepEqual(says(), [...HEAD_A, ["Issue", "foreground"], ["Stop", "foreground"], ["Its agent␛ is still at work.", "ansi1"], ["Looking…", "muted"]]);
+  assert.deepEqual(see().ids.get("tile").kids.map(({ elementId }: any) => elementId), ["card-timeline-head", "card-timeline-stop-why", "card-timeline-body"], "it is in view also when what is under it is scrolled down");
+  assert.deepEqual(its(why(), "fixed", "mostHigh", "scrollsY"), [true, 90, true], "a long one scrolls by itself, and leaves room for what is under it");
   picks("b");
   assert.deepEqual([why(), its(button(), "alpha"), "click" in button()], [undefined, [null], true], "another card has none of it, and can be stopped");
   picks("a");
@@ -487,7 +526,7 @@ test("what the Card timeline tile read of one card never shows for another, also
   assert.deepEqual([says(), asked().slice(2)], [[...HEAD_A, ["Looking…", "muted"]], [asks("a")]]);
 });
 
-test("the Card timeline tile is drawn again after a read only when that changes what it says, as when a minute has passed for a step that runs", async (t) => {
+test("the Card timeline tile is drawn again after a read only when that changes what it says, as when a minute has passed for a step that runs, or a run of the tests has started or ended", async (t) => {
   const { see, answer, tick } = await timeline(t, { pick: "a" });
   see();
   await answer(prints({ lines: LINES }));
@@ -501,6 +540,9 @@ test("the Card timeline tile is drawn again after a read only when that changes 
     return cx.later.notified;
   };
   assert.deepEqual([await redraws(15_000, LINES), await redraws(MINUTE, LINES), await redraws(MINUTE, LINES.slice(2))], [0, 1, 1]);
+  const testing = [...LINES.slice(2), line(at(14, 20), "build/tests", "started")];
+  const tested = [...testing, line(at(14, 22), "build/tests", "passed", { seconds: 120 })];
+  assert.deepEqual([await redraws(MINUTE, testing), await redraws(MINUTE, testing), await redraws(MINUTE, tested)], [1, 0, 1], "within the same minute");
 });
 
 test("a picked card that the panel no longer has among its cards, as in another space, stays in the Card timeline tile as it was last read, with its log still read, and a tile made anew there has none until the panel has the card again", async (t) => {

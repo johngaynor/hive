@@ -27,7 +27,7 @@ const ALL_SERVICES = [
   "  web: {recipe: command, command: npm run dev, port: 3000, health: /health, env: {DEBUG: true}, setup: npm ci, depends_on: [db, cache]}",
 ].join("\n");
 
-/** Each row is a hive.yaml on origin's default branch, whether the repo's cards merge by themselves then, the paths that keep one from it, its commands, where it has issues made, if anywhere, the designs that it names, its services, into how many shards a run of all its tests is split, if any, and the machine of each test area that it pins to one. */
+/** Each row is a hive.yaml on origin's default branch, whether the repo's cards merge by themselves then, the paths that keep one from it, its commands, where it has issues made, if anywhere, the designs that it names, its services, into how many shards a run of its tests is split at most, which is Infinity with no most and null when none is split, and the machine of each test area that it pins to one. */
 const AUTOMERGE: [what: string, text: string | null, automerge: boolean, except: string[], commands: string[], issues?: string | null, design?: Record<string, string>, services?: Services, shards?: number | null, testOn?: Record<string, string>][] = [
   ["no hive.yaml", null, false, [], []],
   ["no automerge", "commands: [just lint]", false, [], ["just lint"]],
@@ -58,12 +58,14 @@ const AUTOMERGE: [what: string, text: string | null, automerge: boolean, except:
   ],
   ["only test-shards", "test-shards: 4", false, [], [], null, {}, {}, 4],
   ["test-shards beside commands", "commands: [just lint]\ntest-shards: 2", false, [], ["just lint"], null, {}, {}, 2],
-  ["only test-on", "test-on: {herdr/mod-check: this Mac}", false, [], [], null, {}, {}, null, { "herdr/mod-check": "this Mac" }],
+  ["only test-shards: true", "test-shards: true", false, [], [], null, {}, {}, Infinity],
+  ["only test-shards: false", "test-shards: false", false, [], [], null, {}, {}, null],
+  ["only test-on","test-on: {herdr/mod-check: this Mac}", false, [], [], null, {}, {}, null, { "herdr/mod-check": "this Mac" }],
   ["test-on beside commands", "commands: [just lint]\ntest-on:\n  tests: you@mini-1\n  herdr: mini-2.local", false, [], ["just lint"], null, {}, {}, null, { tests: "you@mini-1", herdr: "mini-2.local" }],
 ];
 
 for (const [what, text, automerge, except, commands, issues = null, design = {}, services = {}, shards = null, testOn = {}] of AUTOMERGE) {
-  test(`with ${what} on origin's default branch, automerge is ${automerge}, issues are made in ${issues ?? "no place"}, and ${Object.keys(design).join(" and ") || "no design"} is named, with ${Object.keys(services).join(" and ") || "no service"}, the tests run in ${shards ?? "no"} shards, and ${Object.keys(testOn).join(" and ") || "no test area"} is pinned, whatever the checkout's own file says`, (t) => {
+  test(`with ${what} on origin's default branch, automerge is ${automerge}, issues are made in ${issues ?? "no place"}, and ${Object.keys(design).join(" and ") || "no design"} is named, with ${Object.keys(services).join(" and ") || "no service"}, the tests run in ${shards === Infinity ? "any number of" : (shards ?? "no")} shards, and ${Object.keys(testOn).join(" and ") || "no test area"} is pinned, whatever the checkout's own file says`, (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     if (text !== null) commitToOrigin("hive.yaml", text);
     writeFileSync(path.join(checkout, "hive.yaml"), `automerge: ${!automerge}\nautomerge-except: [mine]\nissues: MINE\ndesign:\n  system: https://claude.ai/artifacts/mine\nservices:\n  mine: {recipe: redis}\ntest-shards: 9\ntest-on: {mine: mine}\n`);
@@ -161,7 +163,7 @@ const NO_PORT = "port has to be a whole number from 1 to 65535, not";
 const HOST_PORT = "sets a port on the host, which a repo never can. Write only the port in its container, such as port: 3000, and Docker picks the host's";
 /** A command service with all that it needs, but for the closing brace, so that a row can add a key. */
 const WEB = "web: {recipe: command, command: npm start, port: 3000, health: /";
-const NO_SHARDS = "test-shards has to be a whole number of 2 or more, not";
+const NO_SHARDS = "test-shards has to be true, false or a whole number of 2 or more, not";
 const NO_MAP = "test-on has to be a map from a test area to a machine's name, such as herdr/mod-check: this Mac, not";
 const NO_PLACE ="issues has to be github, or a team's key, in capitals and digits, such as LAB, not";
 
@@ -237,8 +239,10 @@ const BAD: [what: string, text: string, problem: string][] = [
   ["one test shard", "test-shards: 1", `${NO_SHARDS} 1`],
   ["no test shards", "test-shards: 0", `${NO_SHARDS} 0`],
   ["test shards in quotes", 'test-shards: "4"', `${NO_SHARDS} "4"`],
+  ["test shards that are text", 'test-shards: "yes"', `${NO_SHARDS} "yes"`],
   ["a part of a test shard", "test-shards: 2.5", `${NO_SHARDS} 2.5`],
   ["fewer than no test shards", "test-shards: -2", `${NO_SHARDS} -2`],
+  ["test shards with no value", "test-shards:", `${NO_SHARDS} null`],
   ["a test-on that is text", "test-on: this Mac", `${NO_MAP} "this Mac"`],
   ["a test-on that is a list", "test-on: [herdr/mod-check]", `${NO_MAP} ["herdr/mod-check"]`],
   ["a test-on with no value", "test-on:", `${NO_MAP} null`],

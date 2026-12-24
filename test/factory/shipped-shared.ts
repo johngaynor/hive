@@ -7,9 +7,9 @@ import { cpSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } f
 import { homedir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
-import { readImports } from "../../src/factory/imports.ts";
+import { MANIFEST, readImports } from "../../src/factory/imports.ts";
 
-/** Each factory that hive ships, with the name there of each worker of the test factory. */
+/** Each factory that hive ships, whose blueprint and bundle in hive-factories have its name too, with the name there of each worker of the test factory. */
 const SHIPPED: Record<string, Record<string, string>> = {
   default: { foreman: "foreman", reviewer: "reviewer" },
   docs: { foreman: "writer", reviewer: "editor" },
@@ -18,7 +18,8 @@ const SHIPPED: Record<string, Record<string, string>> = {
 /**
  * Puts what hive's own factories import in `home`, where hive keeps what it has
  * fetched, at the commit that their import files name. Each is a copy of the
- * test factory, with the workers that the import selects.
+ * test factory, with its workers renamed as SHIPPED says, and with the export
+ * manifest that has the one bundle that the import selects by.
  */
 export function fetchShipped(home: string): void {
   for (const [name, workers] of Object.entries(SHIPPED)) {
@@ -33,6 +34,7 @@ export function fetchShipped(home: string): void {
       renameSync(path.join(factory, "workers", from), path.join(factory, "workers", to));
       writeFileSync(spec, readFileSync(spec, "utf8").replace(new RegExp(`\\bworker: ${from}\\b`, "g"), `worker: ${to}`));
     }
+    writeFileSync(path.join(factory, MANIFEST), `schemaVersion: "0.2.0"\nbundles:\n  ${name}:\n    blueprints: [${name}]\n    workers: [${Object.values(workers).join(", ")}]\n`);
   }
 }
 
