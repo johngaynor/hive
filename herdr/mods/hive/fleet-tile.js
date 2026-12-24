@@ -1,7 +1,7 @@
 // The tile Fleet of the layout hive-v3, at the top left of its view Compute: how
 // many machines there are and how they stand, what the rented ones cost for an hour,
 // and a row for each machine, the user's own first and then the rented ones. A click
-// on a row picks its machine, and the pane at the right of the list has more on it.
+// on a row picks its machine, and the pane under the list has more on it.
 //
 // It doesn't read how they stand. The tile Test runs reads tests.ts every two seconds,
 // also while Compute shows, and tests.js shares what it says. That has all of Herdr drawn
@@ -26,7 +26,9 @@
 // to AWS. The pane has it too, and Give back when done for a rented machine that has a
 // run, which ends first. giving.js does both, and knows which are on their way, whatever
 // state the dispatcher has them in, and why one couldn't be given back. The row and the
-// pane both go by that, and have why under the row and under the pane's lines.
+// pane both go by that. The pane's button is at the right end of its first line. Why it
+// failed is under the row, and under the machine's lines in the middle of the pane, which
+// scroll with it.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
@@ -56,8 +58,8 @@ const STATE = 74;
 const LOAD = 80;
 /** The bar in the columns CPU and Memory, beside the figure. */
 const TRACK = 46;
-/** From this wide the tile has all its columns at those widths, as in a window about 2865 wide. Below it, a row has no Up and no Per hour, which the pane has for the picked machine, and shorter bars, to leave more room for what a machine runs. From about 800 down, as in a window less than about 2365 wide, even that doesn't fit beside the pane, and the end of the rows is cut off. */
-const ALL_COLUMNS = 1100;
+/** From this wide the tile has all its columns at those widths, as in a window about 2290 wide. Below it, a row has no Up and no Per hour, which the pane has for the picked machine in its line Up, cut short where it doesn't fit, with all of it in the tooltip, and shorter bars, to leave more room for what a machine runs. From about 453 down, as in a window less than about 1790 wide, even that doesn't fit, and the end of the rows is cut off. */
+const ALL_COLUMNS = 754;
 const SHORT_LOAD = 50;
 const SHORT_TRACK = 16;
 const BUTTON = 104;
@@ -66,10 +68,14 @@ const PRICE = 58;
 const GAP = 10;
 /** The room at the right of the list for its scrollbar, which the column heads keep free too. */
 const BAR = 8;
-/** How wide the pane of the picked machine is, the room at its left, and the width of its labels, as the design has them. */
-const PANE = 330;
+/** What the frame of the tile takes of its width: its padding and its border, on both sides. */
+const FRAME = 26;
+/** How high the row of three columns in the pane of the picked machine is, the room between them, which the last two also have after the line at their left, and the width of the labels, as the design has them. */
+const PANE_ROW = 112;
 const PANE_GAP = 16;
 const LABEL = 66;
+/** How much of the columns' width the first one has, with the cells of CPU and Memory: they are 1.25, 1 and 1 wide. */
+const CELLS_SHARE = 1.25 / 3.25;
 /** The size of the figure in the pane's cells of CPU and Memory, and how high their charts are, as the design has them. */
 const NOW_SIZE = 15;
 const CHART = 24;
@@ -182,24 +188,22 @@ function tile(t, stands, { counts, filters, sections }, shows, pick, giving, its
       .child(figure(t, COUNT, "in trouble", [counts.trouble, counts.trouble > 0 ? t.ansi1 : t.foreground]))
       .child(div().flex_1())
       .child(figure(t, SUM, `an hour for ${counts.rented} rented`, [counts.hour, t.accent])))
-    .child(h_flex().flex_1().min_h(0).w_full().gap(PANE_GAP).items_stretch()
-      .child(v_flex().flex_1().min_w(0).min_h(0).gap(8)
-        .child(h_flex().id("fleet-filters").flex_none().flex_wrap().gap(2).items_center()
-          .children(pills(LEFT))
-          .child(div().flex_1())
-          .children(pills(RIGHT)))
-        .child(line().id("fleet-columns").h(18).pr(BAR).text_size(10).text_color(t.dim)
-          .child(div().flex_none().w(ICON))
-          .child(div().flex_none().w(NAME).child("Machine"))
-          .child(div().flex_none().w(STATE).child("State"))
-          .child(div().flex_none().w(loadWidth).child("CPU"))
-          .child(div().flex_none().w(loadWidth).child("Memory"))
-          .child(div().flex_1().min_w(0).child("Running"))
-          .child(atRight(BUTTON))
-          .when(hasAll, (el) => el.child(atRight(UP).child("Up")).child(atRight(PRICE).child("Per hour"))))
-        .child(v_flex().id("fleet-list").flex_1().min_h(0).pr(BAR).overflow_y_scrollbar()
-          .children(sections.flatMap(({ key, title, note, rows }) => [head(t, key, title, note), ...rows.flatMap((row, i) => machine(t, `fleet-${key}-${i}`, key === "rented", row, giving, row.full === its?.full, hasAll))]))))
-      .child(pane(t, its, giving, runs)))
+    .child(h_flex().id("fleet-filters").flex_none().flex_wrap().gap(2).items_center()
+      .children(pills(LEFT))
+      .child(div().flex_1())
+      .children(pills(RIGHT)))
+    .child(line().id("fleet-columns").h(18).pr(BAR).text_size(10).text_color(t.dim)
+      .child(div().flex_none().w(ICON))
+      .child(div().flex_none().w(NAME).child("Machine"))
+      .child(div().flex_none().w(STATE).child("State"))
+      .child(div().flex_none().w(loadWidth).child("CPU"))
+      .child(div().flex_none().w(loadWidth).child("Memory"))
+      .child(div().flex_1().min_w(0).child("Running"))
+      .child(atRight(BUTTON))
+      .when(hasAll, (el) => el.child(atRight(UP).child("Up")).child(atRight(PRICE).child("Per hour"))))
+    .child(v_flex().id("fleet-list").flex_1().min_h(0).w_full().pr(BAR).overflow_y_scrollbar()
+      .children(sections.flatMap(({ key, title, note, rows }) => [head(t, key, title, note), ...rows.flatMap((row, i) => machine(t, `fleet-${key}-${i}`, key === "rented", row, giving, row.full === its?.full, hasAll))])))
+    .child(pane(t, its, giving, runs, width))
     .when(!stands.dispatcher, (el) => el.child(div().id("fleet-alone").flex_none().child(`No dispatcher is running. ${ALONE}`)));
 }
 
@@ -254,38 +258,44 @@ function backButton(t, id, full, label, tip, { givingOf, giveBack, faint }) {
 const BACK_TIP = "Give it back to AWS, as hive rent down does";
 const DONE_TIP = "Give it back to AWS once its run has ended. Herdr has to stay open until then";
 
-/** The picked machine, as pickedOf gives it, with what is high at the right of its head, over its last `runs`, or what to do when there is none. Under its lines is why it couldn't be given back, if it couldn't, and at the foot the button that gives it back. */
-function pane(t, its, giving, runs) {
-  const box = v_flex().id("fleet-picked").flex_none().w(PANE).min_h(0).overflow_hidden().gap(7).pl(PANE_GAP).border_l(1).border_color(t.border).text_color(t.muted);
+/** The picked machine, as pickedOf gives it, or what to do when there is none. Its first line has what is high, and at the right end the button that gives it back. Under that, side by side, are its CPU and memory, its lines, with why it couldn't be given back under them, if it couldn't, and its last `runs`. `width` is how wide the tile is. */
+function pane(t, its, giving, runs, width) {
+  const box = v_flex().id("fleet-picked").flex_none().w_full().overflow_hidden().gap(8).pt(10).border_t(1).border_color(t.border).text_color(t.muted);
   if (its === null) return box.child("Pick a machine.");
   const { name, full, state, word, isRented, cpu, memory, high, bars, lines, back } = its;
   const { busy, why } = giving.givingOf(full);
   const isOff = state === "off";
   const cellOf = (key, name, load) => cell(t, `fleet-picked-${key}`, name, load, isOff, bars.map((bar) => bar?.[key] ?? null));
+  // It is as wide as the others until Herdr has said how wide the tile is, after the first drawing.
+  const first = Number.isFinite(width) ? v_flex().flex_none().w(Math.max(0, Math.round((width - FRAME - 2 * PANE_GAP) * CELLS_SHARE))) : v_flex().flex_1();
+  const column = () => v_flex().flex_1().min_w(0).min_h(0).pl(PANE_GAP).border_l(1).border_color(t.border);
   const facts = v_flex().flex_none().w_full()
-    .child(h_flex().id("fleet-picked-cells").flex_none().w_full().gap(6).pb(7)
-      .child(cellOf("cpu", "CPU", cpu))
-      .child(cellOf("memory", "Memory", memory)))
     .children(lines.map(([label, text], i) => h_flex().flex_none().w_full().h(19).gap(8).items_center().text_size(11)
       .child(div().flex_none().w(LABEL).text_color(t.muted).child(label))
       .child(div().id(`fleet-picked-line-${i}`).flex_1().min_w(0).truncate().text_color(t.foreground).tooltip(text).child(text))));
-  const heading = div().flex_none().text_size(10).text_color(t.dim).child("Its runs");
-  const list = v_flex().id("fleet-picked-runs").w_full().text_size(11).text_color(t.muted).children(runRows(t, runs));
   return box
     .child(h_flex().id("fleet-picked-head").flex_none().w_full().gap(8).items_center()
       .child(iconOf(t, isRented, state))
       .child(div().id("fleet-picked-name").min_w(0).truncate().text_size(14).font_semibold().text_color(isOff ? t.dim : t.foreground).tooltip(full).child(name))
       .child(div().flex_none().text_size(11).font_semibold().text_color(colorOf(t, state)).child(word))
-      .when(high.length > 0, (el) => el.child(div().flex_1()).children(high.map(({ text, level }) => div().flex_none().text_size(11).text_color(pastOf(t, level)).child(text)))))
-    // The list alone scrolls, under what stays. But what aws says can be long, so while it shows, all under the head scrolls as one, and the button stays in reach.
-    .when(why === null, (el) => el.child(facts).child(heading).child(list.flex_1().min_h(0).pr(BAR).overflow_y_scrollbar()))
-    .when(why !== null, (el) => el.child(v_flex().id("fleet-picked-body").flex_1().min_h(0).w_full().gap(7).pr(BAR).overflow_y_scrollbar()
-      .child(facts)
-      .child(div().id("fleet-picked-failed").flex_none().w_full().text_size(11).text_color(t.ansi1).child(why.replaceAll("\n", " ")))
-      .child(heading)
-      .child(list.flex_none())))
-    .when(busy || back !== null, (el) => el.child(h_flex().flex_none().w_full().pt(7).border_t(1).border_color(t.border).text_size(11).font_medium()
-      .child(backButton(t, "fleet-picked-back", full, back, state === "busy" ? DONE_TIP : BACK_TIP, giving))));
+      .children(high.map(({ text, level }) => div().flex_none().text_size(11).text_color(pastOf(t, level)).child(text)))
+      .child(div().flex_1())
+      .when(busy || back !== null, (el) => el.child(div().flex_none().text_size(11).font_medium()
+        .child(backButton(t, "fleet-picked-back", full, back, state === "busy" ? DONE_TIP : BACK_TIP, giving)))))
+    .child(h_flex().id("fleet-picked-body").flex_none().w_full().h(PANE_ROW).gap(PANE_GAP).items_stretch()
+      .child(first.min_w(0).justify_center()
+        .child(h_flex().id("fleet-picked-cells").flex_none().w_full().gap(6)
+          .child(cellOf("cpu", "CPU", cpu))
+          .child(cellOf("memory", "Memory", memory))))
+      // The lines alone always fit. What aws says can be long, so with it they scroll, from the top, since the start of what is centred can't be scrolled to when it doesn't fit.
+      .child(why === null
+        ? column().justify_center().child(facts)
+        : column().child(v_flex().id("fleet-picked-lines").flex_1().min_h(0).w_full().gap(4).pr(BAR).overflow_y_scrollbar()
+          .child(facts)
+          .child(div().id("fleet-picked-failed").flex_none().w_full().text_size(11).text_color(t.ansi1).child(why.replaceAll("\n", " ")))))
+      .child(column().gap(5)
+        .child(div().flex_none().text_size(10).text_color(t.dim).child("Its runs"))
+        .child(v_flex().id("fleet-picked-runs").flex_1().min_h(0).w_full().pr(BAR).text_size(11).text_color(t.muted).overflow_y_scrollbar().children(runRows(t, runs)))));
 }
 
 /** A row for each run, or the one that says why there is none. */
@@ -335,7 +345,7 @@ function machine(t, id, isRented, { name, full, state, word, cpu, memory, runs, 
   return [row, div().id(`${id}-failed`).flex_none().w_full().pl(ICON + GAP).pb(6).truncate().text_size(11).text_color(t.ansi1).tooltip(why).child(why.replaceAll("\n", " "))];
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: nothing read, a problem, no dispatcher, a machine in each state, yours and rented, with a CPU and a memory at each level and with no reading, the idle rented one of which has Give back, and those with a filter picked. Then one that couldn't be given back and one on its way, and one on its way with its square faint, all with no machine picked. Then, each picked: one that runs, with full charts and a run of each kind in its list, a rented one that runs, with gaps in its charts, a CPU that is high and Give back when done, with no runs yet, a rented one that is lost, with empty charts, whose runs couldn't be read, a rented one that is idle, which has Give back, whose runs aren't read yet, and that one when it couldn't be given back, also with a reason too long for the pane, and when it is on its way, each with its runs. Last, a tile too narrow for all the columns. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: nothing read, a problem, no dispatcher, a machine in each state, yours and rented, with a CPU and a memory at each level and with no reading, the idle rented one of which has Give back, and those with a filter picked. Then one that couldn't be given back and one on its way, and one on its way with its square faint, all with no machine picked. Then, each picked: one that runs, with full charts and a run of each kind in its list, a rented one that runs, with gaps in its charts, a CPU that is high and Give back when done, with no runs yet, a rented one that is lost, with empty charts, whose runs couldn't be read, a rented one that is idle, which has Give back, whose runs aren't read yet, and that one when it couldn't be given back, also with a reason too long for the pane, and when it is on its way, each with its runs. Last, a tile too narrow for all the columns, with the first of those picked. */
 const NOW = 1_000_000_000;
 const row = (name, state, more = {}) => ({ name, state, text: state, more: null, since: NOW - 360_000, ...more });
 const EACH = [
@@ -372,9 +382,9 @@ const SAMPLES = [
   [{ dispatcher: true }, ALL, "trouble", 220],
   [{ dispatcher: true }, [row("this Mac", "idle"), ...rented], "all", 290, { whys: { "you@rent-9": REFUSED, "you@rent-11": null } }],
   [{ dispatcher: true }, [row("this Mac", "idle"), rented[1]], "all", 190, { whys: { "you@rent-9": null }, faint: true }],
-  ...[[mine, { runs: RUNS }], [rented[0], { runs: [] }], [rented[2], { problem: "EACCES: permission denied, open '/Users/you/.hive/compute.jsonl'" }], [rented[1], null]].map(([one, runs]) => [{ dispatcher: true }, one === mine ? [mine] : [mine, one], "all", 335, { name: one.name, runs }]),
-  ...[REFUSED, REFUSED.repeat(5), null].map((why) => [{ dispatcher: true }, [mine, rented[1]], "all", 355, { name: "you@rent-9", runs: { runs: RUNS }, whys: { "you@rent-9": why } }]),
-  [{ dispatcher: true }, [mine, rented[1]], "all", 220, { width: 894 }], // Too narrow for Up and Per hour.
+  ...[[mine, { runs: RUNS }], [rented[0], { runs: [] }], [rented[2], { problem: "EACCES: permission denied, open '/Users/you/.hive/compute.jsonl'" }], [rented[1], null]].map(([one, runs]) => [{ dispatcher: true }, one === mine ? [mine] : [mine, one], "all", 375, { name: one.name, runs }]),
+  ...[REFUSED, REFUSED.repeat(5), null].map((why) => [{ dispatcher: true }, [mine, rented[1]], "all", 395, { name: "you@rent-9", runs: { runs: RUNS }, whys: { "you@rent-9": why } }]),
+  [{ dispatcher: true }, [mine, rented[1]], "all", 375, { name: mine.name, runs: { runs: RUNS }, width: 740 }], // Too narrow for Up and Per hour.
 ];
 
 export function samples(t) {
