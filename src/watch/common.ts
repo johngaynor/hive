@@ -106,7 +106,7 @@ function orFree<T>(free: () => void, work: () => T): T {
 }
 
 /** The place that the repo's hive.yaml on origin's default branch names in `issues`, with its tracker, when that can do `can`. Otherwise, or when that can't be told, it is null. */
-function placeOf({ repo }: Watch, asks: () => Asks, can: "todo" | "closedLongAgo"): { place: string; tracker: Tracker } | null {
+function placeOf({ repo }: Watch, asks: () => Asks, can: "todo" | "toArchive"): { place: string; tracker: Tracker } | null {
   if (!hasOrigin(repo)) return null;
   const asked = asks();
   if (asked.why !== null) return null; // What a card's auto-merge and the update of the default branch say has it.
