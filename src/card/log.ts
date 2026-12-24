@@ -40,7 +40,7 @@ export interface Entry {
   seconds?: number;
   /** What the step cost, in US dollars, as Claude Code works it out. */
   cost?: number | undefined;
-  /** Whether hive skipped the step, by its `x-without-app`, on its done line. That line has no session and no cost. */
+  /** Whether an older hive skipped the step, by its `x-without-app`, on its done line. That line has no session and no cost. This one skips none. */
   skipped?: true | undefined;
   /** The Claude Code session that ran it. */
   session?: string | undefined;
@@ -107,9 +107,9 @@ export async function logStep(run: Run, step: string, work: () => Promise<Handof
   });
   try {
     const handoff = await work();
-    const { next, needsHuman, skipped, session, sessionCost, findings } = handoff;
+    const { next, needsHuman, session, sessionCost, findings } = handoff;
     const event = needsHuman ? "needs-human" : next === null ? "failed" : "done";
-    write({ event, next: next ?? undefined, seconds: seconds(), cost: stepCost(file, session, sessionCost), skipped, session, findings });
+    write({ event, next: next ?? undefined, seconds: seconds(), cost: stepCost(file, session, sessionCost), session, findings });
     return handoff;
   } catch (error) {
     if (hold.isOn()) throw error; // The human stopped it, so it didn't crash.
@@ -336,10 +336,8 @@ const MOST_DID = 100;
 
 /**
  * Notes what the watch over the repo that `checkout` is of has just done. Only
- * that watch may call it, since it writes the file whole, but for a card's hive
- * that brings down a kept stack to take its slot. A line of that hive's can be
- * lost when the watch writes at the same moment, and nothing else is. The watch
- * goes on without the line when that fails, as on a full disk.
+ * that watch may call it, since it writes the file whole. The watch goes on
+ * without the line when that fails, as on a full disk.
  */
 export function noteDid(checkout: string, did: Omit<Did, "time">): void {
   noteIn(() => sharedFile(checkout, DID), did);

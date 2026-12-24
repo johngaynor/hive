@@ -892,7 +892,7 @@ for (const tab of ["Issues", "Dependencies"]) {
 
 const LAYOUT = JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", "herdr/layouts/hive-v3.json"), "utf8"));
 /** A card as cards.ts gives it, for the list of Agents. */
-const AGENT = (name: string, status: string, more: object = {}) => ({ ...CARD(name, status, 1), name, text: "build", pid: null, model: "", asks: null, link: null, resume: null, answer: null, stop: null, app: null, subagents: 0, ...more });
+const AGENT = (name: string, status: string, more: object = {}) => ({ ...CARD(name, status, 1), name, text: "build", pid: null, model: "", asks: null, link: null, resume: null, answer: null, stop: null, subagents: 0, ...more });
 const FOLDER = "/code/api-worktrees/LAB-7";
 /** A card that a hive runs, in FOLDER. */
 const RUNS = (more: object = {}) => AGENT("LAB-7", "Working", { pid: 7, stop: { key: "s7", command: ["node", "cli.ts", "stop"] }, ...more });
@@ -931,7 +931,7 @@ for (const [width, steps] of [[400, true], [399, false]] as const) {
   test(`in V3, ${width} wide, Agents lists the cards, ${steps ? "with" : "without"} their steps, and scrolls`, async () => {
     const cards = [
       AGENT("LAB-9", "Stuck", { repo: "web", text: "build failed", cost: 0.4, resume: { key: "r9", command: [] } }),
-      RUNS({ repo: "api", model: "fable", subagents: 2, cost: 12.345, app: { name: "web", url: "http://100.64.0.1:56009" } }),
+      RUNS({ repo: "api", model: "fable", subagents: 2, cost: 12.345 }),
       AGENT("LAB-12345", "On PR", { repo: "api", id: null }),
     ];
     const { pick, draw } = await panelIn({ ...SEEN, ...SPACE_OF_TWO, cards }, {}, width);
@@ -942,7 +942,7 @@ for (const [width, steps] of [[400, true], [399, false]] as const) {
     assert.equal("scrollsY" in list, true);
     assert.deepEqual(list.kids.map(({ elementId }: { elementId: string }) => elementId), cards.map(({ folder }) => `card-${folder}`));
     const texts = read(list.kids[1]).texts.map(({ text }) => text);
-    assert.deepEqual([texts.slice(0, 7), texts.length, texts.at(-1)], [["LAB-7", "api", "About LAB-7", "Fable · build", "Working", "Stop", "Open app"], 9, "$12.35"], "the one between them is its time");
+    assert.deepEqual([texts.slice(0, 6), texts.length, texts.at(-1)], [["LAB-7", "api", "About LAB-7", "Fable · build", "Working", "Stop"], 8, "$12.35"], "the one between them is its time");
     assert.equal(ids.has(`steps-${FOLDER}`), steps);
 
     const resumed = read(list.kids[0]).texts.map(({ text }) => text);
@@ -1026,9 +1026,8 @@ test("in V3 a card's row opens nothing: it has no click, no pointer, no hover an
   assert.deepEqual([world.runs, world.asked], [[], []]);
 });
 
-test("in V3, Stop runs hive stop in the card's folder once and says why under the card's line when it fails, and Open app opens the app's URL", async () => {
-  const url = "http://100.64.0.1:56009";
-  const { pick, draw, click, answer } = await panelIn({ ...SEEN, cards: [RUNS({ app: { name: "web", url } })] });
+test("in V3, Stop runs hive stop in the card's folder once and says why under the card's line when it fails", async () => {
+  const { pick, draw, click, answer } = await panelIn({ ...SEEN, cards: [RUNS()] });
   pick("Agents");
   const button = `stop-${FOLDER}`;
   const stop = [button, `stop-box-${FOLDER}`, `card-${FOLDER}`];
@@ -1044,6 +1043,5 @@ test("in V3, Stop runs hive stop in the card's folder once and says why under th
   const line = read(draw().ids.get(`card-${FOLDER}`)).texts;
   assert.deepEqual(line.slice(2, 4), [{ text: "build", color: "muted" }, { text: "Its agent is still at work.", color: "ansi1" }]);
   assert.equal("click" in draw().ids.get(button), true, "and it can be pressed again");
-  assert.deepEqual(click([`open-app-${FOLDER}`, `open-app-box-${FOLDER}`, `card-${FOLDER}`]).opened, [url]);
   assert.deepEqual(world.runs, [], "no tab is opened");
 });

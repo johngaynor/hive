@@ -181,14 +181,13 @@ for (const [file, areas, says] of CLI_FILES) {
 
 /**
  * Each row is a file of hive's own, and the areas that a change to it must pick, among others. Only for
- * src/card/events.ts, src/services/wait.ts and src/notify/run.ts are they the areas that CLAUDE.md once gave in a table,
- * which hive test --changed took the place of, so those three rows keep that check. The table also gave cli and
+ * src/card/events.ts and src/notify/run.ts are they the areas that CLAUDE.md once gave in a table,
+ * which hive test --changed took the place of, so those two rows keep that check. The table also gave cli and
  * herdr/chats for src/notify/run.ts, though neither runs it: test/cli.test.ts starts no command of hive notifier, and
  * herdr/chats neither imports nor starts it.
  */
 const HIVES_OWN: [file: string, areas: string[]][] = [
-  ["src/card/events.ts", ["card", "cli", "herdr/ended", "herdr/herdr", "herdr/settings", "log", "routine", "runner/stands", "runner/tests", "runner/tests-panel", "services/services-cap", "space/space", "watch"]],
-  ["src/services/wait.ts", ["services", "watch", "card/cli-breakdown", "card/cli-chat", "card/cli-killed", "card/cli-locks", "card/cli-picks-up", "card/cli-starts", "card/cli-stop-holds", "card/cli-watch", "card/events", "card/run", "card/step-accounts", "card/step-card-design", "card/step-guard", "card/step-handoff", "card/step-repo-design", "card/step-services", "card/step-told", "cli", "git/pulls", "git/worktree", "herdr/herdr", "log", "routine", "runner/stands", "runner/tests", "runner/tests-panel", "runner/worker-updates"]],
+  ["src/card/events.ts", ["card", "cli", "herdr/ended", "herdr/herdr", "herdr/settings", "log", "routine", "runner/stands", "runner/tests", "runner/tests-panel", "space/space", "watch"]],
   ["src/notify/run.ts", ["notify", "install"]],
   ["src/bench/run.ts", ["bench", "cli"]],
   ["src/bench/show.ts", ["bench", "cli"]],

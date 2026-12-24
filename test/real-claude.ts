@@ -88,7 +88,7 @@ const [LOADED, NOTED] = ["MEDLAR", "BILBERRY"];
 const IDLE = "Change nothing. Hand off one short sentence on what color the sky is.";
 
 const agent = (name: string) => ({ name, description: "", prompt: "You do one small step.", model: "", effort: "", role: "custom", secrets: [], mcpServers: {} });
-const step = (name: string, agent: string): Step => ({ name, agent, model: "sonnet", web: false, subagents: false, may: agent === "main" ? "change" : "read", card: "", services: "none", keepServices: false, testsFirst: false, findings: false, prompt: IDLE, inputs: "", outputs: "", gates: [], within: [], next: [{ step: END }] });
+const step = (name: string, agent: string): Step => ({ name, agent, model: "sonnet", web: false, subagents: false, may: agent === "main" ? "change" : "read", card: "", testsFirst: false, findings: false, prompt: IDLE, inputs: "", outputs: "", gates: [], within: [], next: [{ step: END }] });
 const factory: Factory = {
   name: "Real",
   repos: [],

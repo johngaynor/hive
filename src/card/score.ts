@@ -53,12 +53,11 @@ export function commitIn(folder: string): string | null {
 /**
  * Has a judge of each of `scorers` that is drawn grade the step that ended with
  * `handoff`, the last of `run`, one after another. `from` is the newest commit as
- * the step's last run began, as commitIn gives it. Only a step that is done, and
- * that an agent ran, has work to grade. Once the card is held, no more judges
- * start. It never throws.
+ * the step's last run began, as commitIn gives it. Only a step that is done has
+ * work to grade. Once the card is held, no more judges start. It never throws.
  */
 export async function scoreStep(scorers: Scorer[], run: Run, handoff: Handoff, from: string | null, on: On): Promise<void> {
-  if (handoff.next === null || handoff.skipped) return;
+  if (handoff.next === null) return;
   const { step } = handoff;
   const round = run.handoffs.filter((one) => one.step === step).length;
   await score(scorers, run, { step, scope: "stage", round }, step, () => stepWork(run, handoff, from), on);

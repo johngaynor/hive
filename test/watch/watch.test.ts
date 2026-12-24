@@ -1,5 +1,6 @@
 // Starts hive: carry-on
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { END } from "../../src/factory/factory.ts";
@@ -7,8 +8,9 @@ import { appendLine } from "../../src/card/log.ts";
 import { MOST_TIMES } from "../../src/card/position.ts";
 import type { Handoff } from "../../src/card/run-types.ts";
 import { holdOf, lockRun, readRun, saveRun } from "../../src/card/run-file.ts";
+import { git } from "../../src/git/git.ts";
 import { pass } from "../../src/watch/watch.ts";
-import { ghPull } from "../fake-claude.ts";
+import { didOf, ghPull, noteDocker } from "../fake-claude.ts";
 import { BRANCH, CONFLICT, FAILED, NOTE, SLICE, URL, detach, handoff, idle, opened, sentBack, watched } from "../fake-watch.ts";
 
 /** Opened before the card began, so by an earlier card of the same name. */
@@ -59,6 +61,18 @@ for (const [handoffs, pull, needsYou, text, byWatch = false] of STANDS) {
     assert.equal(calls().length, 0);
   });
 }
+
+test("the watch runs no docker for a card with the services file of an older hive, in a repo whose hive.yaml names services", async (t) => {
+  const { checkout, folder, gh, watch, commitToOrigin } = watched(t, [opened]);
+  commitToOrigin("hive.yaml", "services:\n  db: { recipe: postgres }\n");
+  writeFileSync(path.join(folder, ".hive-services.env"), "DB_HOST=localhost\nDB_PORT=55001\n");
+  gh.set({ [BRANCH]: ghPull({ headRefOid: git(folder, "rev-parse", "HEAD") }) });
+  const docker = noteDocker(t);
+  const [status] = await pass(watch);
+  assert.match(status!.text, /^ready to merge, /);
+  assert.deepEqual(docker(), []);
+  assert.deepEqual(didOf(checkout).filter((line) => /services|Docker/.test(line)), []);
+});
 
 /** Each row is where a card has got to whose worktree is on no branch, whether a hive has it, how it stands, and which of `hive resume` and `hive answer` go on with it. */
 const OFF_BRANCH: [handoffs: Handoff[], running: boolean, text: string | RegExp, goesOn: ("resume" | "answer")[]][] = [

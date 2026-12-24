@@ -94,7 +94,6 @@ commands:
   bench add: [src/cli/bench.ts, src/bench/add.ts]
   bench: [src/cli/bench.ts, src/bench/suite.ts, src/bench/run.ts, src/bench/record.ts]
   bench show: [src/cli/bench.ts, src/bench/show.ts, src/bench/record.ts]
-  services: [src/cli/services.ts, src/services/services.ts, src/repo/commands.ts]
   carry-on: [src/cli/cards.ts, src/card/go-on.ts, src/card/issue-start.ts, src/card/detach.ts, src/card/run.ts, src/card/run-file.ts, src/card/run-factory.ts, src/card/breakdown.ts, src/factory/factory.ts]
 
 # starts-cli: lists the helpers in test/ that start src/cli.ts. A test file

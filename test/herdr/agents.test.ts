@@ -151,11 +151,12 @@ test("a long number shows whole, in a column as wide as it needs, and a short on
   assert.equal(short.wide, long.wide, "the numbers line up");
 });
 
-test("a card whose app is up on the tailnet has Open app, and one whose app isn't has none", async () => {
+test("a working card has Stop as its one button, and one on its pull request has none, also when the panel read an app of theirs before its update", async () => {
   const app = { name: "web", url: "http://100.64.0.1:56009" };
-  const { draw } = await panel(working({ app }), other("pull", "On PR", { app }), other("none", "Working", { app: null }));
+  const { draw } = await panel(working({ app }), other("pull", "On PR", { app }));
   const { ids } = draw();
-  assert.deepEqual([FOLDER, "/code/pull", "/code/none"].map((folder) => ids.has(`open-app-${folder}`)), [true, true, false], "also once no hive runs it, while its stack is up");
+  const buttons = (folder: string) => [...ids.keys()].map(String).filter((id) => id.endsWith(folder) && "click" in ids.get(id));
+  assert.deepEqual([FOLDER, "/code/pull"].map(buttons), [[`stop-box-${FOLDER}`, `stop-${FOLDER}`], []]);
 });
 
 test("Stop can't be pressed again until the card runs anew", async () => {

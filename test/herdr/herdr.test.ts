@@ -27,7 +27,6 @@ import { keepRun } from "../../src/runner/runs.ts";
 import type { Handoff } from "../../src/card/run-types.ts";
 import { fileOf, git } from "../../src/git/git.ts";
 import { lock, thisProcess } from "../../src/lock.ts";
-import { noteServicesWait } from "../../src/services/wait.ts";
 import { agentNote, lockRun, lockStart, readRun, recordOf as savedRecordOf, saveRun } from "../../src/card/run-file.ts";
 import { lockTests, noteTests, reportTests, testsReport } from "../../src/runner/tests-report.ts";
 import { lockRoutine } from "../../src/routine/routine-note.ts";
@@ -381,7 +380,6 @@ const OPEN_SUBAGENTS: [what: string, note: string | null | undefined, handoffs: 
     noteTests(folder, "running the tests on mini");
     reportTests(folder, { passed: 142, failed: 1 });
   }],
-  ["one open during a wait for services", subagents(3, [DEFECTS]), TO_REVIEW, "review, waiting for services, 2nd in line · 1 subagent", 1, (folder) => noteServicesWait(folder, "waiting for services, 2nd in line")],
   ["two open during a wait for a usage limit", subagents(2, [DEFECTS, TESTS]), TO_REVIEW, `review, waits for the weekly limit, until ${clock(new Date(Math.round(RESETS_AT / 60) * 60_000), new Date())} · 2 subagents`, 2, (folder) => noteLimitWait(folder, limitWaitOf({ resets_at: RESETS_AT, rate_limit_type: "seven_day" })!)],
 ];
 for (const [what, note, handoffs, text, open, at] of OPEN_SUBAGENTS) {
@@ -449,26 +447,16 @@ for (const [what, note, text, tests, { report, before, handoffs = TO_REVIEW, at 
   });
 }
 
-/** Each row is what the note of a card's app on the tailnet holds, or null where there is none, and the app that the panel takes from it. Only an http:// URL counts, since the agent can write in git's folder. */
-const APPS: [note: string | null, app: { name: string; url: string } | null][] = [
-  ["web http://100.64.0.1:56009\napi http://100.64.0.1:56010\n", { name: "web", url: "http://100.64.0.1:56009" }],
-  ["web http://[fd7a:115c:a1e0::1]:56009\n", { name: "web", url: "http://[fd7a:115c:a1e0::1]:56009" }],
-  [null, null],
-  ["web https://100.64.0.1:56009\n", null],
-  ["web file:///etc/passwd\n", null],
-  ["web javascript:alert(1)\n", null],
-  ["the app is somewhere\n", null],
-  ["web http://\n", null],
-];
-
-for (const [note, app] of APPS) {
-  test(`the panel ${app === null ? "has no app" : "has the app"} of a card whose note of it ${note === null ? "isn't there" : `holds ${JSON.stringify(note)}`}`, (t) => {
-    const { checkout } = clonedRepo(t);
-    const { folder } = cardAt(checkout, "A card", [handoff("plan", "build")]);
-    if (note !== null) writeFileSync(fileOf(folder, "hive-services-app.txt"), note);
-    assert.deepEqual(cardsOf([folder]).cards[0]!.app, app);
-  });
-}
+test("the panel says the same of a card that a hive runs with the notes of an older hive, on its app and on a wait for services, as without them", (t) => {
+  const { checkout } = clonedRepo(t);
+  const { folder } = cardAt(checkout, "A card", [handoff("plan", "build")]);
+  t.after(lockRun(folder)!);
+  const { cards } = cardsOf([folder]);
+  assert.deepEqual(cards.map((card) => [card.status, card.text, "app" in card]), [["Working", "build", false]]);
+  writeFileSync(fileOf(folder, "hive-services-app.txt"), "web http://100.64.0.1:56009\n");
+  writeFileSync(fileOf(folder, "hive-services-wait.txt"), `${thisProcess()}\nwaiting for services, 2nd in line`);
+  assert.deepEqual(cardsOf([folder]).cards, cards);
+});
 
 test("a routine's lines in the log change nothing of a card in the panel or the watch", async (t) => {
   fakeGh(t);

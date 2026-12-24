@@ -10,7 +10,6 @@ import { trialAt } from "../bench/folder.ts";
 import { HiveError } from "../error.ts";
 import { agentIn, agentLeftIn, holdOf, readRun, runnerOf } from "./run-file.ts";
 import type { StoppedBy } from "./run-file.ts";
-import { servicesDown } from "../services/services.ts";
 import { watchOf } from "../watch/file.ts";
 
 /** How long a hive and its agent get to end. Herdr's panel gives the watches of a space with several repos as long. */
@@ -21,9 +20,8 @@ const MOST_SECONDS = 20;
  * `checkout`, so that the sessions it runs hear it too. It looks right before
  * whether that is still to be done, and throws a HiveError when it isn't. That
  * hive may have let go of the card. Or it is a hive bench whose trial has ended:
- * it has that for a while yet, such as to bring its services down, and goes on
- * with the others. It throws another error when there is no such process, or when
- * the worktree has gone.
+ * it has that for a while yet, and goes on with the others. It throws another
+ * error when there is no such process, or when the worktree has gone.
  */
 function interrupt(checkout: string, pid: number): void {
   const group = groupOf(pid);
@@ -155,7 +153,6 @@ export async function stopRun(checkout: string, by: StoppedBy = "you"): Promise<
       if (byWatch) stopAgent(); // The watch may have been just about to start one.
       await setTimeout(100);
     }
-    servicesDown(checkout); // The hive that ran the card brings them down as it stops, unless it was only its agent that was stopped.
     return false;
   } catch (error) {
     const gone = await goneMeanwhile(checkout);

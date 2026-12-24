@@ -1,4 +1,4 @@
-// Starts hive: show, mcp, run, answer, resume, stop, design, bench, services
+// Starts hive: show, mcp, run, answer, resume, stop, design, bench
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -8,7 +8,6 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
-import { parse } from "yaml";
 import { fileOf, git } from "../src/git/git.ts";
 import { fromOfCase } from "../src/card/card.ts";
 import type { Event } from "../src/card/events.ts";
@@ -20,53 +19,38 @@ import { readImports } from "../src/factory/imports.ts";
 import { worktreesOf } from "../src/git/worktree.ts";
 import type { TrialLine } from "../src/bench/record.ts";
 import { asLines, benchRepo, trialOf, writeSuite } from "./bench/suite-shared.ts";
-import { DEFAULT, DOCS, KEY, answered, clonedRepo, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, flatten, ghIssue, inSpace, linearIssue, linkSecondRepo, modeOf, setEnv, standInForLinear, swap, whyRefused, withoutApp } from "./fake-claude.ts";
+import { DEFAULT, DOCS, KEY, answered, clonedRepo, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, flatten, ghIssue, inSpace, linearIssue, linkSecondRepo, modeOf, setEnv, standInForLinear, swap, whyRefused } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import { importing, sharedDefault, strict, tempFolder, withImports } from "./factory/imports-shared.ts";
 import { AUDITED, DEEP, BY_LABEL as INNER_BY_LABEL, nested } from "./factory/nested-shared.ts";
 import { unfetchShipped } from "./factory/shipped-shared.ts";
 import "./leftovers.ts";
 
-test("show prints where a card starts, by its label, the gate that asks only a card with its label, the model of each step that has one, its own or its agent's, which can use the web, which may only read or not push, the services that each brings up, which keeps them up while its pull request is open, and which runs no agent in a repo with no app", (t) => {
+test("show prints where a card starts, by its label, the gate that asks only a card with its label, the model of each step that has one, its own or its agent's, which can use the web, and which may only read or not push", (t) => {
   const folder = copyOfFactoryWithNoModels(t);
   swap(folder, "factory.yaml", "to: build\n", "to: build\n      x-model: opus\n      x-web: true\n");
   swap(folder, "factory.yaml", "to: review\n", "to: review\n      x-web: false\n");
-  swap(folder, "factory.yaml", "services: none\n", "services: [db, cache]\n");
-  swap(folder, "factory.yaml", "keep-services: true ", "without-app: review\n        keep-services: true ");
   swap(folder, "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nmodel: sonnet");
   const { status, stdout, stderr } = hive(folder, "show", folder);
   assert.equal(status, 0, stderr);
   assert.ok(stdout.startsWith("Default, for any repo\nStarts at plan\nStarts at research, for a card with the label Flow/research\nStarts at fast, for a card with the label Flow/fast\n\n"), stdout);
   assert.ok(stdout.includes("\nresearch (foreman, the main agent)\n  can search the web and read pages\n  may change files, but not commit, push or open a pull request\n  then plan: "), stdout);
-  assert.ok(stdout.includes("\nfast (foreman, the main agent)\n  brings up services: data\n  then pr\n"), stdout);
-  assert.ok(stdout.includes("\nplan (foreman, the main agent)\n  runs on opus\n  can search the web and read pages\n  brings up services: db, cache\n  asks you: Approve the plan, or say what to change. When: The card has the label approve-plan of the group Flow. Only for a card with the label Flow/approve-plan\n  then build\n"), stdout);
-  assert.ok(stdout.includes("\nbuild (foreman, the main agent)\n  brings up services: data\n  then review\n"), stdout);
-  assert.ok(stdout.includes("\nreview (reviewer, a fresh session)\n  runs on sonnet\n  may only read\n  brings up services: all\n"), stdout);
+  assert.ok(stdout.includes("\nfast (foreman, the main agent)\n  then pr\n"), stdout);
+  assert.ok(stdout.includes("\nplan (foreman, the main agent)\n  runs on opus\n  can search the web and read pages\n  asks you: Approve the plan, or say what to change. When: The card has the label approve-plan of the group Flow. Only for a card with the label Flow/approve-plan\n  then build\n"), stdout);
+  assert.ok(stdout.includes("\nbuild (foreman, the main agent)\n  then review\n"), stdout);
+  assert.ok(stdout.includes("\nreview (reviewer, a fresh session)\n  runs on sonnet\n  may only read\n"), stdout);
   assert.equal(stdout.match(/\n  may /g)?.length, 2, "only the steps with x-may: edit or read say so");
-  assert.ok(stdout.includes("\npr (foreman, the main agent)\n  brings up services: all\n  keeps its services up while its pull request is open\n  runs no agent in a repo with no app for it: then review\n  then end: "), stdout);
-  for (const line of [/keeps its services up/g, /runs no agent/g]) assert.equal(stdout.match(line)?.length, 1, "only the step with the key says so");
+  assert.ok(stdout.includes("\npr (foreman, the main agent)\n  then end: "), stdout);
 });
 
-test("a step with x-without-app runs no agent in a repo that names no service, and the card goes on to pr in the session of build", (t) => {
-  const done = (session: string, next?: string) => answered(session, { status: "done", handoff: `From ${session}.`, ...(next === undefined ? {} : { next }) });
-  const claude = fakeClaude(t, [done("main"), done("main"), done("reviewer", "qa"), done("main", "end")]);
-  const { checkout } = clonedRepo(t);
-  const { status, stdout, stderr } = hive(checkout, "run", withoutApp(t), "A card");
-  assert.equal(status, 0, stderr);
-  const { handoffs } = readRun(path.join(`${checkout}-worktrees`, "a-card"))!;
-  assert.deepEqual(handoffs.map(({ step, next, session }) => [step, next, session]), [
-    ["plan", "build", "main"],
-    ["build", "review", "main"],
-    ["review", "qa", "reviewer"],
-    ["qa", "pr", undefined],
-    ["pr", "end", "main"],
-  ]);
-  const calls = claude.calls();
-  assert.deepEqual(calls.map(({ message }) => /# The (\w+) step/.exec(message)?.[1]), ["plan", "build", "review", "pr"]);
-  assert.deepEqual(calls.map(({ args }) => args.find((arg) => arg.startsWith("--resume="))), [undefined, "--resume=main", undefined, "--resume=main"]);
-  const text = "hive skipped qa: none of the services that it would bring up runs a command, so there is no app to try.";
-  assert.ok(stdout.includes(`\n## qa\n\n${text}\n\nqa is done.\n`), stdout);
-  assert.ok(calls[3]!.message.includes(text), "the next step is told of it as of any other");
+test("show prints the same of a factory whose steps still ask for services as of one whose steps don't", (t) => {
+  const folder = copyOfFactory(t);
+  const without = hive(folder, "show", folder);
+  assert.equal(without.status, 0, without.stderr);
+  swap(folder, "factory.yaml", "      prompt: { file: stages/build.md }", "      x-services: data\n      prompt: { file: stages/build.md }");
+  swap(folder, "factory.yaml", "      prompt: { file: stages/qa.md }", "        services: all\n        keep-services: true\n        without-app: pr\n      prompt: { file: stages/qa.md }");
+  const { status, stdout, stderr } = hive(folder, "show", folder);
+  assert.deepEqual([status, stdout, stderr], [0, without.stdout, ""]);
 });
 
 test("show prints the effort of each step whose worker has one, and nothing about it under the others", (t) => {
@@ -84,7 +68,7 @@ const UNREAD_KEYS: [what: string, from: string, to: string, problem: string][] =
     "a misspelt x-may",
     "x-may: edit ",
     "x-mya: edit ",
-    "factory.yaml research: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-services, x-keep-services, x-without-app, x-tests and x-findings, each flat or under x-hive",
+    "factory.yaml research: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-tests and x-findings, each flat or under x-hive",
   ],
   [
     "x-label on an edge from one step to another",
@@ -161,7 +145,6 @@ const steps = (name: string, main: string, reviewer: string) => [
   "",
   `fast (${main}, the main agent)`,
   "  runs on opus",
-  "  brings up services: data",
   "  then pr",
   "",
   `plan (${main}, the main agent)`,
@@ -171,26 +154,21 @@ const steps = (name: string, main: string, reviewer: string) => [
   "",
   `build (${main}, the main agent)`,
   "  runs on opus",
-  "  brings up services: data",
   "  then review",
   "",
   `review (${reviewer}, a fresh session)`,
   "  runs on opus",
   "  may only read",
-  "  brings up services: all",
   "  then qa: Nothing must be fixed.",
   "  then build: Something must be fixed.",
   "",
   `qa (${main}, the main agent)`,
   "  runs on opus",
-  "  brings up services: all",
   "  then pr: Every item that shows in the app was seen to work, or there was nothing to try.",
   "  then build: An item didn't work.",
   "",
   `pr (${main}, the main agent)`,
   "  runs on sonnet",
-  "  brings up services: all",
-  "  keeps its services up while its pull request is open",
   "  then end: The pull request is open and has all of the work.",
   "  then review: You settled a conflict, fixed a failed check or made the changes of the human's review, and have not pushed it.",
   "",
@@ -289,11 +267,11 @@ test("a card goes through the steps inside a step and then the one after it, and
   assert.deepEqual(log.filter(({ event }) => event !== "started").map(({ step, event }) => [step, event]), [["triage", "done"], ["build", "done"], ["check", "needs-human"], ["check", "done"], ["release", "done"]]);
 });
 
-test("show says which label leads to which step inside a step, and names the step around them for x-without-app, and --mermaid draws it", (t) => {
-  const folder = nested(copyOfFactory(t), INNER_BY_LABEL.replace("Triage it., to: ship", "Triage it., x-without-app: ship, to: [{ stage: ship, when: It is clear. }, { stage: end, when: It is not. }]").replace("Release it., to: end", "Release it., to: ship"));
+test("show says which label leads to which step inside a step, and --mermaid draws it", (t) => {
+  const folder = nested(copyOfFactory(t), INNER_BY_LABEL.replace("Triage it., to: ship", "Triage it., to: [{ stage: ship, when: It is clear. }, { stage: end, when: It is not. }]").replace("Release it., to: end", "Release it., to: ship"));
   const { status, stdout, stderr } = hive(folder, "show", folder);
   assert.equal(status, 0, stderr);
-  assert.ok(stdout.includes("\ntriage (lead, the main agent)\n  runs on opus\n  runs no agent in a repo with no app for it: then ship\n  then fast, for a card with the label Flow/fast: It is clear.\n  then plan: It is clear.\n  then end: It is not.\n"), stdout);
+  assert.ok(stdout.includes("\ntriage (lead, the main agent)\n  runs on opus\n  then fast, for a card with the label Flow/fast: It is clear.\n  then plan: It is clear.\n  then end: It is not.\n"), stdout);
   assert.ok(stdout.endsWith("\nrelease (lead, the main agent)\n  runs on opus\n  then fast, for a card with the label Flow/fast\n  then plan\n"), stdout);
 
   const drawn = hive(folder, "show", nested(folder, INNER_BY_LABEL), "--mermaid");
@@ -1006,20 +984,20 @@ test("two cards started from one checkout are carried on apart", (t) => {
   assert.match(hive(checkout, "answer", "approve").stderr, /This checkout has no run/);
 });
 
-test("hive with no command lists hive stop, hive run with and without a factory and with --repo, hive do and hive log with and without --repo, hive design, hive design saved, hive design card with and without --repo, hive bench with its flags, hive bench show and hive services", () => {
+test("hive with no command lists hive stop, hive run with and without a factory and with --repo, hive do and hive log with and without --repo, hive design, hive design saved, hive design card with and without --repo, hive bench with its flags and hive bench show", () => {
   const { status, stderr } = hive(import.meta.dirname);
   assert.equal(status, 2);
   assert.ok(stderr.includes("\n  hive bench <suite folder> [--candidate <factory>] [--runs <n>] [--task <slug>]... [--at-once <n>]\n"), stderr);
   assert.match(stderr, /\n  hive bench show \[<id>\] \[--json\]\s+\S/);
-  for (const form of [/\n  hive stop +\S/, /\n  hive run <card> +\S/, /\n  hive run <factory> <card> +\S/, /\n  hive run --repo <name> <card>\s+\S/, /\n  hive do <routine> +\S/, /\n  hive do --repo <name> <routine>\s+\S/, /\n  hive log +[^\s-]/, /\n  hive log --repo <name>\s+\S/, /\n  hive design +\S/, /\n  hive design saved <system\|prototypes>\s+\S/, /\n  hive design card <issue> +\S/, /\n  hive design card --repo <name> <issue>\s+\S/, /\n  hive services +\S/]) assert.match(stderr, form);
+  for (const form of [/\n  hive stop +\S/, /\n  hive run <card> +\S/, /\n  hive run <factory> <card> +\S/, /\n  hive run --repo <name> <card>\s+\S/, /\n  hive do <routine> +\S/, /\n  hive do --repo <name> <routine>\s+\S/, /\n  hive log +[^\s-]/, /\n  hive log --repo <name>\s+\S/, /\n  hive design +\S/, /\n  hive design saved <system\|prototypes>\s+\S/, /\n  hive design card <issue> +\S/, /\n  hive design card --repo <name> <issue>\s+\S/]) assert.match(stderr, form);
 });
 
-for (const command of [["web"], ["install", "web"], ["uninstall", "web"]]) {
-  test(`hive ${command.join(" ")} is no command, so it prints the usage, which has no hive web`, () => {
+for (const command of [["web"], ["install", "web"], ["uninstall", "web"], ["services"]]) {
+  test(`hive ${command.join(" ")} is no command, so it prints the usage, which has no hive web or hive services`, () => {
     const { status, stdout, stderr } = hive(import.meta.dirname, ...command);
     assert.deepEqual([status, stdout], [2, ""]);
     assert.match(stderr, /^Usage:\n/);
-    assert.doesNotMatch(stderr, /hive (install |uninstall )?web/);
+    assert.doesNotMatch(stderr, /hive (install |uninstall )?web|hive services/);
   });
 }
 
@@ -1239,67 +1217,6 @@ for (const [what, keep, args, says] of SHOWN) {
     if ("json" in says) assert.deepEqual(JSON.parse(stdout), says.json);
     else assert.equal(stdout, says.stdout);
     assert.equal(status, 0);
-  });
-}
-
-const DB_AND_WEB = "services:\n  db: {recipe: postgres}\n  web: {recipe: command, command: npm run dev, port: 3000, health: /, depends_on: [db]}\n";
-
-/** Each row is the hive.yaml on origin's default branch, what ~/.hive/address holds, or null where there is none, and the lines that hive services lists, with the ports in its Compose file by service, or null where it names no service, and its comment on where the ports are published. */
-const SERVICES: [what: string, yaml: string, address: string | null, listed: string[], ports: Record<string, { target: number; host_ip: string }[]> | null, note: string | null][] = [
-  ["no services", "commands: []", null, [], null, null],
-  [
-    "a database and an app that waits for it",
-    DB_AND_WEB,
-    null,
-    ["db: postgres 17, port 5432", "web: command, port 3000, health /, depends on db"],
-    { db: [{ target: 5432, host_ip: "127.0.0.1" }], web: [{ target: 3000, host_ip: "127.0.0.1" }] },
-    "# The Compose file that hive would run for them, with each port published on 127.0.0.1, and each host port left to Docker:",
-  ],
-  [
-    "a database and an app that waits for it, with an address of this Mac's in ~/.hive/address",
-    DB_AND_WEB,
-    "::1\n",
-    ["db: postgres 17, port 5432"],
-    {
-      db: [{ target: 5432, host_ip: "127.0.0.1" }],
-      web: [
-        { target: 3000, host_ip: "127.0.0.1" },
-        { target: 3000, host_ip: "::1" },
-      ],
-    },
-    "# The Compose file that hive would run for them, with each port published on 127.0.0.1, a command service's also on ::1, and each host port left to Docker:",
-  ],
-];
-
-for (const [what, yaml, address, listed, ports, note] of SERVICES) {
-  test(`hive services goes by origin's hive.yaml, whatever the checkout's own says, when it names ${what}`, (t) => {
-    const { checkout, commitToOrigin } = clonedRepo(t);
-    commitToOrigin("hive.yaml", yaml);
-    const file = path.join(process.env.HOME!, ".hive", "address");
-    if (address !== null) {
-      mkdirSync(path.dirname(file), { recursive: true });
-      writeFileSync(file, address);
-      t.after(() => rmSync(file, { force: true }));
-    }
-    writeFileSync(path.join(checkout, "hive.yaml"), "services:\n  mine: {recipe: redis}\n"); // The checkout's own file doesn't count.
-    const { status, stdout, stderr } = hive(checkout, "services");
-    assert.equal(status, 0, stderr);
-    if (ports === null) {
-      assert.match(stdout, /^The hive\.yaml of .* names no service\. Name each one under services, with its recipe: postgres, redis, command\.\n$/);
-      return;
-    }
-    for (const line of listed) assert.ok(stdout.includes(`\n#   ${line}\n`), `${line} is listed: ${stdout}`);
-    assert.ok(!stdout.includes("mine"), stdout);
-    assert.ok(stdout.includes(`\n${note}\n`), `the note says where the ports are published: ${stdout}`);
-    const { services } = parse(stdout); // All of it is the Compose file, with the list as comments.
-    assert.deepEqual(Object.fromEntries(Object.entries(services).map(([name, service]) => [name, (service as { ports: unknown }).ports])), ports);
-    assert.equal(stderr, "", "this Mac has the address, so nothing is said of it");
-    // On a disk that ignores capitals, as a Mac's does, every spelling is there, and on CI's Linux only .git.
-    const spelled = [".git", ".giT", ".gIt", ".gIT", ".Git", ".GiT", ".GIt", ".GIT"].filter((name) => existsSync(path.join(checkout, name)));
-    assert.deepEqual(services.web.volumes, [
-      { type: "bind", source: checkout, target: "/app" },
-      ...spelled.map((name) => ({ type: "bind", source: path.join(checkout, name), target: `/app/${name}`, read_only: true })),
-    ]);
   });
 }
 

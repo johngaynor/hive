@@ -1,9 +1,11 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { trialAt } from "../../src/bench/folder.ts";
 import { hiddenFrom, makeTrialRepo, removeTrialRepo } from "../../src/bench/trial-repo.ts";
 import { HiveError } from "../../src/error.ts";
 import { fileOf, git, works } from "../../src/git/git.ts";
@@ -415,6 +417,25 @@ test("when a link leads to the real repo, or to the folder with its worktrees, b
   const [linked, moved] = [linkedTo(withMovedWorktrees(real.checkout)), path.join(real.root, "moved")];
   assert.deepEqual(hiddenFrom(trialIn(path.join(real.root, "bench/trial"), real), linked), [linked, real.checkout, `${linked}-worktrees`, `${real.checkout}-worktrees`, moved]);
 });
+
+/** Each row is how ~/hive-bench is reached, and what sets it so, given an empty folder, and gives back where it then really is, as git gives a worktree. */
+const REACHED: [how: string, set: (t: TestContext, box: string) => string][] = [
+  ["by its own path", (t, box) => (setEnv(t, "HOME", box), path.join(box, "hive-bench"))],
+  ["by a link at ~/hive-bench", (t, box) => (setEnv(t, "HOME", path.join(box, "home")), mkdirSync(path.join(box, "home")), linkTo(path.join(box, "home"), path.join(box, "moved"), "hive-bench"), path.join(box, "moved/hive-bench"))],
+  ["by a home folder that is a link", (t, box) => (setEnv(t, "HOME", path.join(box, "home")), linkTo(box, path.join(box, "moved"), "home"), path.join(box, "moved/home/hive-bench"))],
+];
+
+for (const [how, set] of REACHED) {
+  test(`hive tells which trial a worktree is of by where the worktree really is, when ~/hive-bench is reached ${how}`, (t) => {
+    const box = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+    t.after(() => rmSync(box, { recursive: true }));
+    const benches = set(t, box);
+    const trial = path.join(benches, "20261224T041500Z-try-it/one-as-is-1");
+    mkdirSync(trial, { recursive: true });
+    assert.deepEqual(trialAt(path.join(trial, "repo-worktrees/a-card")), { id: "20261224T041500Z-try-it", name: "one-as-is-1" });
+    assert.equal(trialAt(path.join(box, "repo-worktrees/a-card")), null, "a card's own worktree is in no trial");
+  });
+}
 
 /** What hive says of a trial in `trial` that is in the folder `holder`, one of those to hide. */
 const heldIn = (holder: string, trial: string) => `hive can't keep ${holder} from the agents of the trial in ${trial}, which is in it. Make the trial's repo somewhere else.`;

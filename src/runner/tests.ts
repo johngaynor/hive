@@ -7,7 +7,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { chmodSync, closeSync, cpSync, existsSync, ftruncateSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, ftruncateSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -42,7 +42,6 @@ import { fileOf, git, gitRaw } from "../git/git.ts";
 import { routineIn } from "../routine/routine-note.ts";
 import type { RoutineNote } from "../routine/routine-note.ts";
 import { isLocked, readRun } from "../card/run-file.ts";
-import { servicesEnv } from "../services/services.ts";
 import { readTestRules } from "../repo/commands.ts";
 import { standsHere } from "./stands.ts";
 import type { Stands } from "./stands.ts";
@@ -90,13 +89,8 @@ exit $code`;
  * run that test-on there pins goes as a run of its own, only to the machine that it is pinned to, and the rest leaves it out, as
  * partsOf says. Otherwise they run here at once, on a Mac in
  * hive's sandbox, as on a worker, and in the checkout of hive that runs this
- * not at all. At a step whose services are up, they always run here, outside
- * the dispatcher's queue, with where the services are in their environment, since
- * the stack is on this computer. Once those have ended by themselves, a copy of
- * what Playwright left in the checkout's test-results is kept in git's folder,
- * and it says where. However long
- * a run takes, it goes on while its tests report, since a busy machine can make
- * any run a long one. It is ended, as failed, when no test has reported for 5
+ * not at all. However long a run takes, it goes on while its tests report, since
+ * a busy machine can make any run a long one. It is ended, as failed, when no test has reported for 5
  * minutes, or when it hasn't ended a minute after its last test did. The
  * dispatcher also ends one, as failed, once its worker has had it for 1 hour.
  * With no dispatcher, one that reports nothing goes on until someone stops it.
@@ -118,9 +112,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
   const inStep = run !== null;
   const factory = inStep ? factoryFor(run) : undefined;
   const step = inStep ? position(factory!, run).next : undefined;
-  // The stack is on this Mac, so the tests have to be too. Both are asked, so that a file that the agent writes at a step with none doesn't count.
-  const services = step !== undefined && factory!.steps[step]?.services !== "none" ? servicesEnv(checkout) : null;
-  if (services !== null || dispatcherHere() === null) sandboxed(checkout).done(); // For why it can't run them, before it notes or logs a run.
+  if (dispatcherHere() === null) sandboxed(checkout).done(); // For why it can't run them, before it notes or logs a run.
   const free = lockTests(checkout);
   if (free === null) throw new HiveError("The tests are running in this checkout already. Wait until they end.");
   let tested: Tested;
@@ -129,11 +121,9 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
     const card = inStep ? headOf(run.card) : undefined;
     const some = areas.length > 0 ? areas : undefined;
     const first = step !== undefined && factory!.steps[step]?.testsFirst === true; // Its runs go out before those of others that wait.
-    const dispatcher = services === null ? dispatcherHere() : null;
+    const dispatcher = dispatcherHere();
     const sayNone = () => console.error("No dispatcher is running, so the tests run here.");
-    if (services !== null) console.error("The card's services are up, so the tests run here.");
-    else if (dispatcher === null) sayNone();
-    if (services?.why !== undefined) console.error(services.why);
+    if (dispatcher === null) sayNone();
     const test = async () => {
       const queue = `${inStep ? "card" : "checkout"} ${checkout}`;
       if (dispatcher !== null) {
@@ -153,8 +143,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
         }
         sayNone(); // It has just ended.
       }
-      const keep = services === null ? undefined : () => keepResults(checkout, step!);
-      return counted(checkout, await testNoted(checkout, { areas, env: services?.env ?? {}, keep }), { card, areas: some });
+      return counted(checkout, await testNoted(checkout, { areas }), { card, areas: some });
     };
     tested = await (step !== undefined ? logTests(checkout, run!, step, test, some) : test());
   } finally {
@@ -853,10 +842,6 @@ interface Own {
   first?: boolean;
   /** For a run through the dispatcher: the only machine that it is to go to, as the repo's hive.yaml names it, or undefined for any. */
   pinned?: string | undefined;
-  /** More variables for the tests, when they run here, such as where the card's services are. */
-  env?: Record<string, string>;
-  /** For once the tests have ended by themselves, here: keeps what they left, and gives back what to say of it, which is printed before the tests that failed. */
-  keep?: (() => string) | undefined;
   /** For a routine's run, which keeps its load: is told that, as markReader gives it, once the run has ended, wherever it ran. A worker from before hive noted it gives none. */
   load?: ((lines: string) => void) | undefined;
   /** For a routine's run too: is told when each test file that ended ran, as markReader gives it, once the run has ended, when the tests report their files. */
@@ -958,63 +943,15 @@ async function printing<R extends Ran | null>(folder: string, out: number | unde
 }
 
 /** Runs them here. `out` is as in printing, and `areas` as in Own. */
-async function testHere(folder: string, { out, areas = [], env = {}, keep, load, filesRan }: Own): Promise<Tested> {
+async function testHere(folder: string, { out, areas = [], load, filesRan }: Own): Promise<Tested> {
   return printing(folder, out, async ({ file }) => {
-    const tested = await testInto(folder, file ?? "inherit", areas, env, load, filesRan);
-    const kept = tested.stopped || keep === undefined ? "" : keep();
-    if (kept !== "") {
-      if (file === undefined) process.stdout.write(kept);
-      else writeSync(file, kept);
-    }
+    const tested = await testInto(folder, file ?? "inherit", areas, load, filesRan);
     return { ...tested, report: readReport(folder), failed: countTests(folder).failed };
   });
 }
 
-/** The folder in the checkout where Playwright leaves the traces, screenshots and videos of its tests. */
-const TEST_RESULTS = "test-results";
-
-/** The folder in git's own folder that has a copy of TEST_RESULTS for each run that kept one, where no commit comes across it, and which goes with the worktree. */
-const KEPT_RESULTS = "hive-test-results";
-
-/**
- * Keeps a copy of what Playwright left in `checkout` in a folder of KEPT_RESULTS
- * named by `step` and the time, and gives back the line that says where and what
- * it holds. With no TEST_RESULTS, it keeps nothing and gives back "". A link
- * there isn't followed, nor one inside it. When the copy fails, the line says
- * why, and the run ends as its tests did.
- */
-function keepResults(checkout: string, step: string): string {
-  const results = path.join(checkout, TEST_RESULTS);
-  if (!lstatSync(results, { throwIfNoEntry: false })?.isDirectory()) return "";
-  let kept: string | null = null;
-  try {
-    const all = fileOf(checkout, KEPT_RESULTS);
-    mkdirSync(all, { recursive: true, mode: 0o700 });
-    chmodSync(all, 0o700);
-    const name = `${step}-${localTime(new Date())}`;
-    for (let n = 1; kept === null || existsSync(kept); n++) kept = path.join(all, n === 1 ? name : `${name}-${n}`); // Two runs can end in the same second.
-    cpSync(results, kept, { recursive: true, verbatimSymlinks: true });
-    chmodSync(kept, 0o700);
-    const files = readdirSync(kept, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map(({ name }) => name);
-    const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
-    const traces = count(files.filter((file) => file === "trace.zip").length, "trace");
-    const screenshots = count(files.filter((file) => file.endsWith(".png")).length, "screenshot");
-    const videos = count(files.filter((file) => file.endsWith(".webm")).length, "video");
-    return `Kept Playwright's output of this run in ${kept}: ${traces}, ${screenshots}, ${videos}.\n`;
-  } catch (error) {
-    if (kept !== null) rmSync(kept, { recursive: true, force: true });
-    return `Couldn't keep Playwright's output of this run: ${saidBy(error)}\n`;
-  }
-}
-
-/** `date` in local time, as 2026-12-19T10-15-03, which can be part of a file's name. */
-function localTime(date: Date): string {
-  const two = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}-${two(date.getMinutes())}-${two(date.getSeconds())}`;
-}
-
-/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. They aren't told whether an agent runs them, or hive's own would run as if each were an agent's. Nor do they get a TEST_SHARD or a TEST_WITHOUT, since a run here is never split. They get none of hive's keys, since they could print them, nor the tokens for GitHub and Claude, since what they run would use the human's accounts with them, though this process keeps both in its own environment, where a test that means harm may read them, nor the hooks folder that hive sets for an agent's git, since they may make repos with hooks of their own. On a Mac, they run in hive's sandbox, as sandboxed says. `env` has more variables for them, which can't take the place of hive's own. With `load`, overdue.sh notes the load of the run in a file of git's folder that the tests can't write, as all of hive's there start alike, and `load` is told what it says once the run has ended by itself. It notes there when each test file ran too, and `filesRan` is told that. */
-async function testInto(folder: string, out: number | "inherit", areas: string[], env: Record<string, string>, load?: (lines: string) => void, filesRan?: (lines: string) => void): Promise<Tested> {
+/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. They aren't told whether an agent runs them, or hive's own would run as if each were an agent's. Nor do they get a TEST_SHARD or a TEST_WITHOUT, since a run here is never split. They get none of hive's keys, since they could print them, nor the tokens for GitHub and Claude, since what they run would use the human's accounts with them, though this process keeps both in its own environment, where a test that means harm may read them, nor the hooks folder that hive sets for an agent's git, since they may make repos with hooks of their own. On a Mac, they run in hive's sandbox, as sandboxed says. With `load`, overdue.sh notes the load of the run in a file of git's folder that the tests can't write, as all of hive's there start alike, and `load` is told what it says once the run has ended by itself. It notes there when each test file ran too, and `filesRan` is told that. */
+async function testInto(folder: string, out: number | "inherit", areas: string[], load?: (lines: string) => void, filesRan?: (lines: string) => void): Promise<Tested> {
   const { shell, script, done } = sandboxed(folder);
   const loadFile = load === undefined ? undefined : fileOf(folder, `hive-routine-load-${process.pid}.txt`);
   try {
@@ -1022,7 +959,7 @@ async function testInto(folder: string, out: number | "inherit", areas: string[]
     const report = testsReport(folder);
     if (loadFile !== undefined) rmSync(loadFile, { force: true }); // A hive that was killed may have left it.
     const watch = await watchRun(report, out, loadFile);
-    const tests = spawn(shell, ["-c", script, "hive", ...areas], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: { ...withoutHooksEntry(keylessEnv()), ...env, GH_TOKEN: undefined, GITHUB_TOKEN: undefined, CLAUDE_CODE_OAUTH_TOKEN: undefined, ANTHROPIC_AUTH_TOKEN: undefined, HIVE_FOR_AGENT: undefined, TEST_SHARD: undefined, TEST_WITHOUT: undefined, HIVE_TESTS_REPORT: report } });
+    const tests = spawn(shell, ["-c", script, "hive", ...areas], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: { ...withoutHooksEntry(keylessEnv()), GH_TOKEN: undefined, GITHUB_TOKEN: undefined, CLAUDE_CODE_OAUTH_TOKEN: undefined, ANTHROPIC_AUTH_TOKEN: undefined, HIVE_FOR_AGENT: undefined, TEST_SHARD: undefined, TEST_WITHOUT: undefined, HIVE_TESTS_REPORT: report } });
     watch.begin(tests);
     let times = "";
     tests.stdio[3]!.on("data", (chunk: Buffer) => (times += chunk));

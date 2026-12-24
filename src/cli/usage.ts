@@ -205,8 +205,6 @@ export const USAGE = `Usage:
                               Show how the candidate did against the factory as it is, in the benchmark of the repo you are in with that id,
                               or the newest: dollars, minutes, how often review sent a trial back, how many asked you and how many passed
                               the tests, each with the difference by task and whether that is more than chance. With --json, for a program
-  hive services               List the local services that the repo's hive.yaml names, each with its recipe, port and what it depends on,
-                              then print the Compose file that hive would run for them in this checkout, where Docker picks each host port
   hive install watch <repo or space folder>...
                               On a Mac, have a watch of each of these repos start at each login, and only then.
                               The folder of a space stands for each repo that the space has now

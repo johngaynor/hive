@@ -19,7 +19,6 @@ import { mcpAllow, mcpForget, mcpText } from "./cli/mcp.ts";
 import { cardCheckout, checkout, complain, fail, say, tellWatch } from "./cli/out.ts";
 import { addDispatcher, addNotifier, addWatches, addWorker, dispatcher, dispatcherCancel, dispatcherPurge, machinePrice, machinePrices, machineSwitch, machineTier, paired, removeKind, removeWatches, runNotifier, unpaired, worker } from "./cli/install.ts";
 import { rent, rentDown, rentIdle, rentLevel, rentProfile, rentProfileMake, rentSpike, rentUp, rentUsage } from "./cli/rent.ts";
-import { services } from "./cli/services.ts";
 import { spaceFactory, spaceNew, spaceRemove, spaceRename, spaceRepo, spaceSetDesign } from "./cli/space.ts";
 import { compute, runTests, testChanged } from "./cli/tests.ts";
 import { USAGE } from "./cli/usage.ts";
@@ -103,7 +102,6 @@ try {
   else if (command === "bench" && args[0] === "add" && args.length === 3) say(await benchAdd(args[1]!, args[2]!));
   else if (command === "bench" && args[0] === "show") benchShow(args.slice(1)); // Before the next one, which would take show for a suite's folder.
   else if (command === "bench" && args[0] !== "add") await benchRun(args);
-  else if (command === "services" && args.length === 0) say(services());
   else if (command === CARRY_ON && args.length === 0) await carryOn();
   else fail(USAGE, 2);
 } catch (error) {

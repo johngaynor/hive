@@ -13,7 +13,7 @@ import type { Factory } from "../../src/factory/factory.ts";
 import { readImports } from "../../src/factory/imports.ts";
 import { settled } from "../../src/factory/servers.ts";
 import { readOwnRoutine } from "../../src/routine/routine.ts";
-import { DEFAULT, DOCS, FACTORY, copyOfFactory, copyOfFactoryWithNoModels, flatten, swap, withoutApp } from "../fake-claude.ts";
+import { DEFAULT, DOCS, FACTORY, copyOfFactory, copyOfFactoryWithNoModels, flatten, swap } from "../fake-claude.ts";
 import { nested } from "./nested-shared.ts";
 
 /** Each row is a factory that hive ships, the folder in hive-factories of the one that it extends, the one bundle that it selects by there, and the automations that it selects beside that. */
@@ -41,11 +41,11 @@ test("the default factory that hive ships is read for cards with the automation 
   assert.deepEqual(automations.map(({ name, displayName, isOn, step }) => ({ name, displayName, isOn, step })), [{ name: "update-readme", displayName: "Update README", isOn: true, step: "plan" }]);
 });
 
-test("the graph of a factory gives each step what it may do and its services, and a gate its label", () => {
+test("the graph of a factory gives each step what it may do, and a gate its label", () => {
   const { steps } = graphOf(readFactory(FACTORY));
   assert.deepEqual(
-    steps.map(({ name, may, services }) => [name, may, services]),
-    [["research", "edit", "none"], ["fast", "change", "data"], ["plan", "change", "none"], ["build", "change", "data"], ["review", "read", "all"], ["qa", "change", "all"], ["pr", "change", "all"]],
+    steps.map(({ name, may }) => [name, may]),
+    [["research", "edit"], ["fast", "change"], ["plan", "change"], ["build", "change"], ["review", "read"], ["qa", "change"], ["pr", "change"]],
   );
   assert.deepEqual(steps.filter(({ gates }) => gates.length > 0).map(({ name, gates }) => [name, gates]), [
     ["plan", [{ name: "approve-plan", prompt: "Approve the plan, or say what to change.", outputs: "Approved, or what to change.", when: "The card has the label approve-plan of the group Flow.", label: "Flow/approve-plan" }]],
@@ -258,8 +258,8 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ...["write", "null", '"push"', "true", "[edit]"].map((value): [string, string, string, string, string] => [
     `x-may: ${value} on a step`,
     "factory.yaml",
-    "x-may: change\n      x-services: none\n",
-    `x-may: ${value}\n      x-services: none\n`,
+    "x-may: change\n      prompt: { file: stages/plan.md }",
+    `x-may: ${value}\n      prompt: { file: stages/plan.md }`,
     "factory.yaml plan: its x-may must be read, edit or change",
   ]),
   ...["edit", "change"].map((value): [string, string, string, string, string] => [
@@ -276,21 +276,6 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
     `x-push: ${value}\n      x-web: true `,
     "factory.yaml research: x-push is gone: write x-may: edit in place of x-push: false, and take out x-push: true",
   ]),
-  ["text for whether a step keeps its services up", "factory.yaml", "to: build\n", 'to: build\n      x-keep-services: "true"\n', "factory.yaml plan: its x-keep-services must be true or false"],
-  ["nothing for whether a step keeps its services up", "factory.yaml", "to: build\n", "to: build\n      x-keep-services: null\n", "factory.yaml plan: its x-keep-services must be true or false"],
-  ["a word for a step's services that isn't one", "factory.yaml", "x-services: none\n", "x-services: database\n", "factory.yaml plan: its x-services must be none, data, all or a list of service names"],
-  ["a number for a step's services", "factory.yaml", "x-services: none\n", "x-services: 2\n", "factory.yaml plan: its x-services must be none, data, all or a list of service names"],
-  ["a list of a step's services that has more than names", "factory.yaml", "x-services: none\n", 'x-services: [db, 2, ""]\n', "factory.yaml plan: its x-services must be none, data, all or a list of service names"],
-  // On qa, which leads to pr and build and has no gate.
-  ...["x-without-app", "x-hive.without-app"].flatMap((as): [string, string, string, string, string][] => {
-    const written = (value: string) => (as.startsWith("x-hive") ? `x-hive: { without-app: ${value} }` : `x-without-app: ${value}`);
-    const bad = ["2", "null", '""', '" "', "[pr]", "end"].map((value): [string, string] => [value, `its ${as} must be the name of a stage that it leads to`]);
-    const elsewhere = ["plan", "nowhere"].map((value): [string, string] => [value, `its ${as} is "${value}", and the step doesn't lead there`]);
-    return [
-      ...[...bad, ...elsewhere].map(([value, problem]): [string, string, string, string, string] => [`${written(value)} on a step`, "factory.yaml", "prompt: { file: stages/qa.md }", `${written(value)}\n      prompt: { file: stages/qa.md }`, `factory.yaml qa: ${problem}`]),
-      [`${written("build")} on a step with a gate that only a label asks at`, "factory.yaml", "to: build\n", `to: build\n      ${written("build")}\n`, `factory.yaml plan: it has ${as} and a gate, and a step that hive skips can't ask you`],
-    ];
-  }),
   ...[["last", '"last"'], ["true", "true"], ["2", "2"], ["null", "null"]].map(([value, said]): [string, string, string, string, string] => [
     `x-tests: ${value} on a step`,
     "factory.yaml",
@@ -300,12 +285,10 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ]),
   ...([
     ["model: [fable]", "x-model: fable", "", "factory.yaml research: its x-hive.model must be the name of a model"],
-    ["may: write", "x-may: change\n      x-services: none\n", "\n      x-services: none\n", "factory.yaml plan: its x-hive.may must be read, edit or change"],
-    ["services: database", "x-services: none\n", "\n", "factory.yaml plan: its x-hive.services must be none, data, all or a list of service names"],
+    ["may: write", "x-may: change\n      prompt: { file: stages/plan.md }", "\n      prompt: { file: stages/plan.md }", "factory.yaml plan: its x-hive.may must be read, edit or change"],
     ["web: null", "to: build\n", "\n      to: build\n", "factory.yaml plan: its x-hive.web must be true or false"],
     ["subagents: maybe", "to: build\n", "\n      to: build\n", "factory.yaml plan: its x-hive.subagents must be true or false"],
     ["findings: maybe", "to: build\n", "\n      to: build\n", "factory.yaml plan: its x-hive.findings must be true or false"],
-    ["keep-services: maybe", "to: build\n", "\n      to: build\n", "factory.yaml plan: its x-hive.keep-services must be true or false"],
     ["tests: last", "to: build\n", "\n      to: build\n", 'factory.yaml plan: its x-hive.tests can only be first, not "last"'],
     ['card: " "', "to: build\n", "\n      to: build\n", "factory.yaml plan: its x-hive.card must be the name of a label"],
     ["may: edit", "x-may: read ", " ", "factory.yaml review: its x-hive.may can only be read for a step of reviewer, since only foreman, the blueprint's worker, may change files"],
@@ -504,7 +487,7 @@ const NO_ROUTINE: [what: string, end: string, problem: string, repos?: string][]
   ["steps inside its step, and an agent that isn't there", withInside({ worker: "two" }), `${INSIDE}\nfactory.yaml look: there is no agent two in workers/`],
   ["steps inside its step, and nothing else wrong", withInside({}), INSIDE],
   // It isn't told to put a key on a step inside, since a routine can have none there.
-  ...["x-services: all", "x-keep-services: true", "x-tests: first", "x-findings: true"].flatMap((key): [string, string, string][] => [
+  ...["x-services: all", "x-keep-services: true", "x-without-app: tell", "x-tests: first", "x-findings: true"].flatMap((key): [string, string, string][] => [
     [`steps inside its step, which has ${key}`, withInside({ more: `, ${key}` }), `${INSIDE}\nfactory.yaml look: it has ${key.split(":")[0]}, which does nothing in a routine`],
     [`steps inside its step, one of which has ${key}`, withInside({ inner: `, ${key}` }), `${INSIDE}\nfactory.yaml read: it has ${key.split(":")[0]}, which does nothing in a routine`],
   ]),
@@ -524,18 +507,11 @@ const NO_ROUTINE: [what: string, end: string, problem: string, repos?: string][]
   ["a gate", blueprint("to: end, gates: { ok: { prompt: OK?, outputs: A yes. } }"), "factory.yaml look: it has a gate, and no one is asked anything in a routine"],
   ["the web", blueprint("to: end, x-web: true"), "factory.yaml look: it has x-web, and a routine's agent can't use the web"],
   ...["read", "edit", "change"].map((value): [string, string, string] => [`x-may: ${value}`, blueprint(`to: end, x-may: ${value}`), "factory.yaml look: it has x-may, and what a routine's agent may do is fixed"]),
-  ...["x-services: all", "x-services: none", "x-keep-services: true", "x-keep-services: false", "x-tests: first", "x-findings: true", "x-findings: false"].map((key): [string, string, string] => [
+  ...["x-services: all", "x-services: none", "x-services: database", "x-keep-services: true", "x-keep-services: false", "x-without-app: tell", "x-tests: first", "x-findings: true", "x-findings: false"].map((key): [string, string, string] => [
     key,
     blueprint(`to: end, ${key}`),
     `factory.yaml look: it has ${key.split(":")[0]}, which does nothing in a routine`,
   ]),
-  // Its one step has no other to lead to, so what the key names is wrong too.
-  ...["x-without-app", "x-hive.without-app"].map((as): [string, string, string] => [
-    `${as}`,
-    blueprint(`to: end, ${as === "x-without-app" ? "x-without-app: tell" : "x-hive: { without-app: tell }"}`),
-    `factory.yaml look: it has ${as}, which does nothing in a routine\nfactory.yaml look: its ${as} is "tell", and the step doesn't lead there`,
-  ]),
-  ["x-services that hive can't take", blueprint("to: end, x-services: database"), "factory.yaml look: it has x-services, which does nothing in a routine\nfactory.yaml look: its x-services must be none, data, all or a list of service names"],
   ["x-tests: false", blueprint("to: end, x-tests: false"), "factory.yaml look: it has x-tests, which does nothing in a routine\nfactory.yaml look: its x-tests can only be first, not false"],
   ["x-label on one of two edges of its start", startingAt("{ stage: look, when: Labelled., x-label: Flow/look }, { stage: look, when: Any other. }"), "factory.yaml start: its edge to look has x-label, which does nothing in a routine"],
   [
@@ -552,7 +528,7 @@ const NO_ROUTINE: [what: string, end: string, problem: string, repos?: string][]
   ["x-hive.uses: many", `x-hive: { uses: many }\n${blueprint("to: end")}`, "factory.yaml: its x-hive.uses must be a whole number from 1 to 365"],
   ["x-hive.web", blueprint("to: end, x-hive: { web: true }"), "factory.yaml look: it has x-hive.web, and a routine's agent can't use the web"],
   ["x-hive.may", blueprint("to: end, x-hive: { may: read }"), "factory.yaml look: it has x-hive.may, and what a routine's agent may do is fixed"],
-  ...["services: none", "keep-services: false", "tests: first", "findings: false"].map((key): [string, string, string] => [
+  ...["services: none", "keep-services: false", "without-app: tell", "tests: first", "findings: false"].map((key): [string, string, string] => [
     `x-hive.${key}`,
     blueprint(`to: end, x-hive: { ${key} }`),
     `factory.yaml look: it has x-hive.${key.split(":")[0]}, which does nothing in a routine`,
@@ -683,9 +659,9 @@ for (const [what, start, labelled, firsts] of WAYS_IN) {
 test("a step inside a step keeps hive's own keys, and may change files only as one of the blueprint's worker", (t) => {
   const { build, check } = readFactory(nested(copyOfFactory(t))).steps;
   assert.deepEqual([build!.model, build!.may, check!.model, check!.may], ["sonnet", "edit", "opus", "read"]);
-  const more = ", x-web: true, x-subagents: true, x-card: Bug, x-services: data, x-keep-services: true, x-tests: first, x-findings: true, gates: { ok: { prompt: OK?, outputs: A yes. } }";
+  const more = ", x-web: true, x-subagents: true, x-card: Bug, x-tests: first, x-findings: true, gates: { ok: { prompt: OK?, outputs: A yes. } }";
   const step = readFactory(nested(copyOfFactory(t), root(`ship: ${outer(`make: ${leaf("end", more)}`, "make", "end")}`))).steps.make!;
-  assert.deepEqual([step.may, step.web, step.subagents, step.card, step.services, step.keepServices, step.testsFirst, step.findings, step.gates.length], ["change", true, true, "Bug", "data", true, true, true, 1]);
+  assert.deepEqual([step.may, step.web, step.subagents, step.card, step.testsFirst, step.findings, step.gates.length], ["change", true, true, "Bug", true, true, 1]);
 });
 
 /** A blueprint whose step ship has build and check inside it, with `more` on ship. */
@@ -726,7 +702,7 @@ const NESTED_WRONG: [what: string, blueprint: string, problems: string[]][] = [
   ],
   ["a worker of the outer step that isn't there", shipping("", "nobody"), ["factory.yaml ship: there is no agent nobody in workers/"]],
   ["gates on the outer step", shipping(", gates: { ok: { prompt: OK?, outputs: A yes. } }"), [`factory.yaml ship: ${ON_INSIDE}: put its gates on a step inside it`]],
-  ...["x-model: opus", "x-model: null", "x-web: false", "x-subagents: true", "x-may: read", "x-card: Bug", "x-services: all", "x-keep-services: true", "x-without-app: check", "x-tests: first", "x-findings: true"].map((key): [string, string, string[]] => [
+  ...["x-model: opus", "x-model: null", "x-web: false", "x-subagents: true", "x-may: read", "x-card: Bug", "x-tests: first", "x-findings: true"].map((key): [string, string, string[]] => [
     `${key} on the outer step`,
     shipping(`, ${key}`),
     [`factory.yaml ship: ${ON_INSIDE}: put its ${key.split(":")[0]} on a step inside it`],
@@ -751,12 +727,14 @@ const NESTED_WRONG: [what: string, blueprint: string, problems: string[]][] = [
   ]),
   ["a key that hive doesn't know on the outer step", shipping(", x-mya: edit"), ["factory.yaml ship: it has x-mya, which hive doesn't know. On a step with steps inside it, hive reads no key of its own"]],
   ["a key that hive doesn't know on an inner start", root(`ship: ${outer(`build: ${leaf("end")}`, "[{ stage: build, when: Always., x-lable: Bug }]", "end")}`), ["factory.yaml ship start: its edge to build has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads only x-label, flat or under x-hive"]],
-  ...["x-label: Flow/ship", "x-pulls: null", "x-uses: []", "x-test-runs: 3"].map((key): [string, string, string[]] => {
+  ...["x-label: Flow/ship", "x-pulls: null", "x-uses: []", "x-test-runs: 3", "x-services: all", "x-keep-services: true", "x-without-app: check"].map((key): [string, string, string[]] => {
     const name = key.split(":")[0]!;
     const place = {
       "x-label": "hive reads it only on an edge of a start or on a gate, and not in a routine",
+      "x-pulls": "hive reads it only at the top of a routine",
+      "x-uses": "hive reads it only at the top of a routine",
       "x-test-runs": "It is gone, and the prompt of a routine's step says how many runs of the tests to make",
-    }[name] ?? "hive reads it only at the top of a routine";
+    }[name] ?? "It is gone, so take it out";
     return [`${key} on the outer step`, shipping(`, ${key}`), [`factory.yaml ship: it has ${name}, which does nothing there. ${place}`]];
   }),
   [
@@ -776,6 +754,7 @@ const NESTED_WRONG: [what: string, blueprint: string, problems: string[]][] = [
   ],
   ["x-hive.model on the outer step", shipping(", x-hive: { model: opus }"), [`factory.yaml ship: ${ON_INSIDE}: put its x-hive.model on a step inside it`]],
   ["x-hive.label on the outer step", shipping(", x-hive: { label: Bug }"), ["factory.yaml ship: its x-hive has label, which hive doesn't know there"]],
+  ["x-hive.services on the outer step", shipping(", x-hive: { services: all }"), ["factory.yaml ship: its x-hive has services, which hive doesn't know there"]],
   ["an x-hive that is no mapping on the outer step", shipping(", x-hive: true"), ["factory.yaml ship: its x-hive must be a mapping"]],
   ["a key under x-hive on an inner start", root(`ship: ${outer(`build: ${leaf("end")}`, "build, x-hive: { label: Bug }", "end")}`), ["factory.yaml ship start: its x-hive has label, which hive doesn't know there"]],
   ["x-hive.may on an edge of an inner start", root(`ship: ${outer(`build: ${leaf("end")}`, "[{ stage: build, when: Always., x-hive: { may: read } }]", "end")}`), ["factory.yaml ship start: the x-hive of its edge to build has may, which hive doesn't know there"]],
@@ -1081,7 +1060,7 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string, sco
     `x-mya: ${value} on a step`,
     `${SPEC_HEAD}${DEFAULTS}${blueprint(`to: end, x-mya: ${value}`)}`,
     "",
-    "factory.yaml look: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-services, x-keep-services, x-without-app, x-tests and x-findings, each flat or under x-hive",
+    "factory.yaml look: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-tests and x-findings, each flat or under x-hive",
   ]),
   [
     "x-lable on an edge of the start",
@@ -1128,6 +1107,9 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string, sco
     "factory.yaml look: its gate ok has x-tests, which does nothing there. hive reads it only on a step, and not in a routine",
   ],
   ["x-may at its top", `${SPEC_HEAD}x-may: read\n${DEFAULTS}${blueprint("to: end")}`, "", "factory.yaml: it has x-may, which does nothing there. hive reads it only on a step, and not in a routine"],
+  ["x-services on an edge of a step", `${SPEC_HEAD}${DEFAULTS}${blueprint("to: [{ stage: end, when: Done., x-services: all }]")}`, "", "factory.yaml look: its edge to end has x-services, which does nothing there. It is gone, so take it out"],
+  ["x-keep-services on a gate", `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end, gates: { ok: { prompt: OK?, outputs: A yes., x-keep-services: true } }")}`, "", "factory.yaml look: its gate ok has x-keep-services, which does nothing there. It is gone, so take it out"],
+  ["x-without-app at its top", `${SPEC_HEAD}x-without-app: look\n${DEFAULTS}${blueprint("to: end")}`, "", "factory.yaml: it has x-without-app, which does nothing there. It is gone, so take it out"],
   // x-hive in each place, also in those where hive reads no key.
   ...["true", "null", "[may]"].map((value): [string, string, string, string] => [`x-hive: ${value} on a step`, `${SPEC_HEAD}${DEFAULTS}${blueprint(`to: end, x-hive: ${value}`)}`, "", "factory.yaml look: its x-hive must be a mapping"]),
   ["x-hive: true on an edge of the start", `${SPEC_HEAD}${DEFAULTS}${startingAt("{ stage: look, when: Any card., x-hive: true }")}`, "", "factory.yaml start: the x-hive of its edge to look must be a mapping"],
@@ -1569,6 +1551,30 @@ for (const [what, file, from, to] of PASSED_OVER) {
   });
 }
 
+/** Each row is a key of a step that asked for local services, which hive has none of any more, and values of it: those that meant something first, then those that never did. */
+const RETIRED: [name: string, values: string[]][] = [
+  ["services", ["none", "data", "all", "[db, cache]", "database", "2", "null", '[db, 2, ""]', "{ db: true }"]],
+  ["keep-services", ["true", "false", '"true"', "null"]],
+  ["without-app", ["build", "plan", "nowhere", "end", "[pr]", "2", "null"]],
+];
+/** Each row is what the steps plan, which has a gate, and qa, which has none, have of these keys, as lines that end the step's x-hive. */
+const PASSED: [what: string, lines: string][] = [
+  ...RETIRED.flatMap(([name, values]) =>
+    values.flatMap((value): (typeof PASSED)[number][] => [
+      [`x-${name}: ${value}`, `      x-${name}: ${value}\n`],
+      [`x-hive.${name}: ${value}`, `        ${name}: ${value}\n`],
+    ]),
+  ),
+  ["x-services and x-hive.services at once", "        services: all\n      x-services: data\n"],
+];
+for (const [what, lines] of PASSED) {
+  test(`a factory whose steps have ${what} reads as the one without it`, (t) => {
+    const folder = copyOfFactory(t);
+    for (const step of ["plan", "qa"]) swap(folder, "factory.yaml", `      prompt: { file: stages/${step}.md }`, `${lines}      prompt: { file: stages/${step}.md }`);
+    assert.deepEqual(readFactory(folder), readFactory(FACTORY));
+  });
+}
+
 /** `data`, of a factory.yaml, with each of the flat `keys` moved under `x-hive` where it stands, at any depth, or with `isDropped`, taken out. */
 function under(data: unknown, keys: string[], isDropped = false): unknown {
   if (Array.isArray(data)) return data.map((one) => under(one, keys, isDropped));
@@ -1578,19 +1584,18 @@ function under(data: unknown, keys: string[], isDropped = false): unknown {
   return Object.fromEntries([...all.filter(([key]) => !keys.includes(key)), ...(ours.length === 0 || isDropped ? [] : [["x-hive", Object.fromEntries(ours)]])]);
 }
 
-const ON_STEPS = ["x-may", "x-web", "x-model", "x-subagents", "x-findings", "x-services", "x-keep-services", "x-tests", "x-card", "x-label"];
+const ON_STEPS = ["x-may", "x-web", "x-model", "x-subagents", "x-findings", "x-tests", "x-card", "x-label"];
 const AT_TOP = ["x-pulls", "x-uses"];
 const flatCopy = (t: TestContext) => flatten(copyOfFactory(t));
 /** A routine whose keys hive reads from its top and its step. */
 const routineWithKeys = (t: TestContext) => oneStep(t, `${SPEC_HEAD}x-pulls: 100\nx-uses: 7\nworkerDefaults: { model: haiku }\n${blueprint("to: end, x-model: opus, x-card: Flow/research, x-subagents: true")}`);
 const nestedWithKeys = (t: TestContext) =>
-  nested(copyOfFactory(t), root(`ship: ${outer(`build: ${leaf("check", ", x-model: sonnet, x-may: edit, x-services: data")}, check: ${leaf("end")}`, "[{ stage: build, when: Fast., x-label: Flow/fast }, { stage: check, when: Any other. }]", "end")}`));
+  nested(copyOfFactory(t), root(`ship: ${outer(`build: ${leaf("check", ", x-model: sonnet, x-may: edit")}, check: ${leaf("end")}`, "[{ stage: build, when: Fast., x-label: Flow/fast }, { stage: check, when: Any other. }]", "end")}`));
 
 /** Each row is the flat keys that are moved under x-hive, what they are moved in, how that is made with flat keys, and how it is read. */
 const MOVED: [keys: string[], what: string, make: (t: TestContext) => string, read: (folder: string) => unknown][] = [
   ...ON_STEPS.map((key): (typeof MOVED)[number] => [[key], "the test factory", flatCopy, readFactory]),
   ...AT_TOP.map((key): (typeof MOVED)[number] => [[key], "a routine", routineWithKeys, readRoutine]),
-  [["x-without-app"], "the test factory with that key on qa", (t) => flatten(withoutApp(t)), readFactory],
   [ON_STEPS, "the test factory", flatCopy, readFactory],
   [ON_STEPS, "a factory with steps inside a step", nestedWithKeys, readFactory],
 ];

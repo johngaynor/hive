@@ -24,7 +24,6 @@ import { gitRaw } from "../git/git.ts";
 import { forgetPlace } from "../git/place.ts";
 import { wrongWith } from "../git/worktree.ts";
 import { inOneLine } from "../plain.ts";
-import { servicesDown } from "../services/services.ts";
 import { benchesFolder } from "./folder.ts";
 import { nameOf, recordIn, wentBy } from "./record.ts";
 import type { Side, TrialLine } from "./record.ts";
@@ -64,7 +63,7 @@ export interface Ended {
   of: number;
 }
 
-/** How long nothing may be at work after an interrupt before hive waits for no trial any more, in milliseconds. A trial ends sooner than that by itself, but for one that waits for something else than its agent or its tests, such as a slot for its services. */
+/** How long nothing may be at work after an interrupt before hive waits for no trial any more, in milliseconds. A trial ends sooner than that by itself, unless something other than its agent or its tests keeps it. */
 const QUIET = 1000;
 
 /** How long an agent that has heard the interrupt gets to end before it is interrupted again, in milliseconds. */
@@ -108,7 +107,7 @@ export async function runBench(real: string, ready: Ready, { runs, atOnce }: { r
         const here: UnderWay = { folder: path.join(repos, trial.name), isTested: false };
         underWay.add(here);
         const line = await runTrial(real, trial, ready.stopBefore, here, path.join(record.folder, trial.name), stop, on.trouble);
-        clear(here, on.trouble);
+        clear(here);
         underWay.delete(here);
         if (line === null) break;
         attempt(on.trouble, () => {
@@ -121,9 +120,9 @@ export async function runBench(real: string, ready: Ready, { runs, atOnce }: { r
     };
     await Promise.race([Promise.all(Array.from({ length: Math.min(atOnce, trials.length) }, work)), quiet(stop.signal, underWay)]);
 
-    // Those that still wait for something else than an agent or their tests, once the benchmark was stopped.
+    // Those that something other than an agent or their tests still keeps, once the benchmark was stopped.
     for (const one of underWay) {
-      clear(one, on.trouble);
+      clear(one);
       dropped(path.join(record.folder, path.basename(one.folder)));
     }
     try {
@@ -199,7 +198,6 @@ async function runTrial(real: string, { task, side, factory, n, name }: Trial, s
     const { run } = card;
     card.free(); // First, so that the tests are no step's, and hive test logs nothing of them.
     text = keep(kept, run, log!, task.repo.commit, (what, error) => troubles.push(inOneLine(`hive couldn't keep ${what} of ${name} (${saidBy(error)})`)));
-    servicesDown(run.folder);
     if (await isStopped()) return dropped(kept); // An interrupt can be all that went wrong until here.
     for (const one of troubles) trouble(one);
     let untested: string | undefined;
@@ -275,15 +273,12 @@ async function testsPass(folder: string, output: string): Promise<boolean> {
 
 /**
  * Lets go of a trial that has stopped, and removes its repo with all that hive
- * noted of it elsewhere. It never throws. It tells `trouble` of services that
- * Docker can't bring down, since nothing knows of them once the repo is gone. What
- * can't be removed stays in its folder, and is told of once all trials have ended.
- * The worktree goes in one move, and only then is the run let go of, since a hive
- * stop there waits for that, and could run no git in one that is half removed.
+ * noted of it elsewhere. It never throws. What can't be removed stays in its
+ * folder, and is told of once all trials have ended. The worktree goes in one
+ * move, and only then is the run let go of, since a hive stop there waits for
+ * that, and could run no git in one that is half removed.
  */
-function clear({ folder, card }: UnderWay, trouble: (text: string) => void): void {
-  const left = card === undefined ? null : servicesDown(card.run.folder);
-  if (left !== null) trouble(`hive couldn't bring down the services of ${inOneLine(path.basename(folder))}: ${left.why}\nThey take up a service slot until they are gone. To bring them down:\n  ${left.command}`);
+function clear({ folder, card }: UnderWay): void {
   const attempts = [
     () => card && renameSync(card.run.folder, `${card.run.folder}.removed`), // Beside it, where it is still kept from the agents of other trials.
     () => card?.free(),

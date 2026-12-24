@@ -21,7 +21,7 @@ import { startCard } from "../../src/card/start.ts";
 import { END, readFactory } from "../../src/factory/factory.ts";
 import { git } from "../../src/git/git.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { PLAN_GATE, REAL_COMMANDS, answered, clonedRepo, commands, commitAll, copyOfFactory, event, fakeClaude, fakeGh, newRun, setEnv, swap, until, withoutApp } from "../fake-claude.ts";
+import { PLAN_GATE, REAL_COMMANDS, answered, clonedRepo, commands, commitAll, copyOfFactory, event, fakeClaude, fakeGh, newRun, setEnv, swap, until } from "../fake-claude.ts";
 import { CLI, asks, hive } from "../fake-cli.ts";
 import { drawing } from "../fake-random.ts";
 import { TASK, judged, withTarget } from "../fake-scorer.ts";
@@ -394,15 +394,6 @@ for (const [what, asksFirst, more, stop] of BEFORE) {
     assert.deepEqual(scoresIn(checkout).map(({ event }) => event), ["started", "scored"]);
   });
 }
-
-test("a step that hive skipped starts no judge, since no agent did anything there", async (t) => {
-  const claude = fakeClaude(t, [asks]);
-  const { checkout, run, factory } = cardIn(t, withScorer(withoutApp(t), "check", "qa"), handedOff("review", "qa"));
-  assert.equal(await runCard(factory, run), "gate");
-  assert.deepEqual(run.handoffs.map(({ step, skipped }) => [step, skipped]), [["review", undefined], ["qa", true], ["pr", undefined]]);
-  assert.deepEqual(claude.calls().map(isJudge), [false]);
-  assert.deepEqual(scoresIn(checkout), []);
-});
 
 for (const [label, score, passed] of [["good", 1, true], ["fair", 0.8, true], ["bad", 0.5, false]] as const) {
   test(`a step that its judge finds ${label} is logged with that label, its score and that it ${passed ? "passed" : "didn't pass"}, and hive log sums that up`, async (t) => {

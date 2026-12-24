@@ -523,71 +523,11 @@ export function holdWorktrees(t: TestContext, began: string): void {
   commands(t, { git: `case "$*" in *"worktree add"*) ${real} git "$@"; touch "${began}"; exec sleep 1000 ;; esac\n${real} exec git "$@"` });
 }
 
-/** A hive.yaml with a database, a cache, and an app that needs the database. */
-export const SERVICES_YAML = "services:\n  db: { recipe: postgres }\n  cache: { recipe: redis }\n  web: { recipe: command, command: npm start, port: 3000, health: /, depends_on: [db] }\n";
-
-/**
- * Puts a docker first on the PATH that notes each call's arguments, a line
- * each, and keeps the Compose file that `up` is given. `docker compose ps
- * --format json` says that db is on port 55001 of 127.0.0.1, cache on 55002 and
- * web on 55009, each after a binding on ::1 on a port 1000 higher, an object a
- * line. With `fails`, a call
- * whose arguments have it fails, and says so as Docker would.
- *
- * `docker ps` lists a container of each stack that is up, as hive asks for them:
- * the worktree that it is labelled with, or with the Compose project too when
- * hive asks for that. They are `stacks`, which are those that `setStacks` sets,
- * and those that `up` brought up since, until `down` takes them down. Its
- * calls aren't among `calls`, but `wasAsked` says whether docker was run at
- * all, by any call. It also puts a sysctl first on the PATH, which
- * says that the Mac has 16 GB and normal memory pressure, unless `memory`
- * says otherwise, with pressure as macOS has it: 1, 2 or 4.
- */
-export function fakeDocker(t: TestContext, fails?: { when: string; says: string }, stacks: { project: string; worktree: string }[] = []): { calls: () => string[]; wasAsked: () => boolean; compose: () => string; stacks: (worktrees: string[]) => void; up: () => string[]; lineAtDown: () => { checkout: string; state: string }[]; memory: (set: { size?: number; pressure?: number }) => void } {
-  const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
-  t.after(() => rmSync(folder, { recursive: true, force: true }));
-  const [log, compose, listed, size, pressure] = ["log", "compose.yaml", "ps", "size", "pressure"].map((name) => path.join(folder, name)) as [string, string, string, string, string];
-  const hold = (held: { project: string; worktree: string }[]) => writeFileSync(listed, held.map(({ project, worktree }) => `${project}\t${worktree}\n`).join(""));
-  hold(stacks);
-  writeFileSync(size, String(16 * 1024 ** 3));
-  writeFileSync(pressure, "1");
-  const failing = fails === undefined ? "" : `case "$*" in *"${fails.when}"*) echo "${fails.says}" >&2; exit 1 ;; esac\n`;
-  // Each service is published on another address first, on a port of its own, and then on 127.0.0.1, as Docker may list them.
-  const published = path.join(folder, "published");
-  const publishers = (target: number, port: number) => [
-    { URL: "::1", TargetPort: target, PublishedPort: port + 1000, Protocol: "tcp" },
-    { URL: "127.0.0.1", TargetPort: target, PublishedPort: port, Protocol: "tcp" },
-  ];
-  const containers = [
-    { Service: "db", Publishers: publishers(5432, 55001) },
-    { Service: "cache", Publishers: publishers(6379, 55002) },
-    { Service: "web", Publishers: publishers(3000, 55009) },
-  ];
-  writeFileSync(published, containers.map((one) => `${JSON.stringify(one)}\n`).join(""));
-  const ports = `case "$*" in *" ps --format json"*) cat "${published}" ;; esac`;
-  const lists = `[ "$1" != ps ] || { ${failing.replaceAll("\n", "; ")}case "$*" in *compose.project*) cat "${listed}" ;; *) cut -f2 "${listed}" ;; esac; exit 0; }\n`;
-  const upped = `case "$*" in *" up "*) printf '%s\\t%s\\n' "$3" "$(sed -n 's/^ *hive\\.worktree: //p' "${compose}" | head -n 1)" >> "${listed}" ;; esac\n`;
-  // What the line of cards for a service slot holds as a stack goes down, which a hive that swaps its stack is to keep its place in.
-  const downed = `case "$*" in *" down "*) for one in "$HOME"/.hive/services-line/*; do [ ! -f "$one" ] || { cat "$one"; echo; } >> "${folder}/line-at-down"; done; while IFS= read -r one; do [ "\${one%%\t*}" = "$3" ] || printf '%s\\n' "$one"; done < "${listed}" > "${listed}.new"; mv "${listed}.new" "${listed}" ;; esac\n`;
-  commands(t, {
-    docker: `: > "${folder}/asked"\n${lists}echo "$*" >> "${log}"\ncase "$*" in *" up "*) cat > "${compose}" ;; *" -f - "*) cat > /dev/null ;; esac\n${failing}${upped}${downed}${ports}`,
-    sysctl: `for name in "$@"; do case "$name" in hw.memsize) echo "hw.memsize: $(cat "${size}")" ;; kern.memorystatus_vm_pressure_level) echo "kern.memorystatus_vm_pressure_level: $(cat "${pressure}")" ;; esac; done`,
-  });
-  return {
-    calls: () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : []),
-    wasAsked: () => existsSync(path.join(folder, "asked")),
-    compose: () => readFileSync(compose, "utf8"),
-    stacks: (worktrees) => hold(worktrees.map((worktree) => ({ project: `hive-${path.basename(worktree)}`, worktree }))),
-    up: () => readFileSync(listed, "utf8").split("\n").filter(Boolean).map((line) => line.split("\t")[1]!),
-    lineAtDown: () => {
-      const file = path.join(folder, "line-at-down");
-      return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { checkout: string; state: string }) : [];
-    },
-    memory: (set) => {
-      if (set.size !== undefined) writeFileSync(size, String(set.size));
-      if (set.pressure !== undefined) writeFileSync(pressure, String(set.pressure));
-    },
-  };
+/** Puts a docker first on the PATH that does nothing but note that it was run, and gives back the arguments of each call. */
+export function noteDocker(t: TestContext): () => string[] {
+  const folder = commands(t, { docker: 'echo "$*" >> "$0-was-asked"' });
+  const asked = path.join(folder, "docker-was-asked");
+  return () => (existsSync(asked) ? readFileSync(asked, "utf8").split("\n").filter(Boolean) : []);
 }
 
 /** What a stand-in for just does first, so that a worker that asks for its version doesn't start its tests. */
@@ -1122,13 +1062,6 @@ export function swap(folder: string, file: string, from: string, to: string): vo
   const text = readFileSync(path.join(folder, file), "utf8");
   assert.ok(text.includes(from), `${file} has ${from} to swap`);
   writeFileSync(path.join(folder, file), text.replace(from, to));
-}
-
-/** A copy of the test factory whose qa step, which has `services: all` under `x-hive`, runs no agent in a repo with no app, and has the card go on to pr. */
-export function withoutApp(t: TestContext): string {
-  const folder = copyOfFactory(t);
-  swap(folder, "factory.yaml", "      prompt: { file: stages/qa.md }", "        without-app: pr\n      prompt: { file: stages/qa.md }");
-  return folder;
 }
 
 /** Who can read, write and open a file or folder, such as 0o600. */

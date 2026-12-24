@@ -1,6 +1,6 @@
 // Where the repos of a benchmark's trials are, and which trial a folder there is
-// of. src/bench/run.ts makes and removes them, and src/services/services.ts names
-// what it brings up for a trial by it, so this imports nothing of hive's.
+// of. src/bench/run.ts makes and removes them. This imports nothing of hive's, so
+// that any module can import it.
 
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";

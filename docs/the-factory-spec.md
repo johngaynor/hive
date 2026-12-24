@@ -52,7 +52,7 @@ The spec has two rules on it, which its schemas don't check, in `SPEC.md` §5.2 
 - **Only one of the three is given at a time,** the first that holds.
 - **They hold for what a factory [expands to](#the-expanded-factory),** so the foreman can come from an import.
 - **An import isn't checked for them by itself,** since the factory that takes its workers can have a foreman of its own. So an import can have no foreman, or two. It is checked once it is a card's own factory, or a routine.
-- **A card under way goes on,** also when it started before hive checked this and its factory breaks one of the rules. It keeps its services up while its pull request waits, as before. When its factory was [expanded](#the-expanded-factory), its sub-issues and what its merge starts go through that folder too, and start as well. Any other new card is refused until the factory is put right.
+- **A card under way goes on,** also when it started before hive checked this and its factory breaks one of the rules. When its factory was [expanded](#the-expanded-factory), its sub-issues and what its merge starts go through that folder too, and start as well. Any other new card is refused until the factory is put right.
 - **hive does nothing else by this role.** The main agent is the blueprint's `worker`, which is now always the foreman too.
 
 ## Steps inside a step
@@ -290,17 +290,9 @@ Until then, a rule for an agent goes in one of these, and no real need has turne
 
 **A factory can't say who pays for a run.** Which account or API key hive's agents are billed to is yours to set, as [the README](../README.md#hive) says, and a factory's author may not pick it for you. So hive refuses `harness.auth` with `source: environment` and with `source: secret` alike. `auth: null` sets nothing, so it passes.
 
-**A `networkPolicy` is refused since it would say what isn't so.** In the spec, a factory with no policy may reach the network, while in hive [a command in the sandbox](what-an-agent-can-do.md) reaches no host, but for `localhost` at a step whose services are up. So `deniedHosts` alone would ask hive to open the network to those commands. And `{}`, which in the spec denies all egress but the platform's, would be false in hive, since not all that an agent does is in that sandbox. The tests that `hive test` runs can reach any host, the `git` and `gh` commands that need your sign-in reach GitHub, and the web tools of a step with [`x-web: true`](step-keys.md#letting-a-step-use-the-web) reach the web. Taking the key out changes none of this. `networkPolicy: null` sets nothing, so it passes.
+**A `networkPolicy` is refused since it would say what isn't so.** In the spec, a factory with no policy may reach the network, while in hive [a command in the sandbox](what-an-agent-can-do.md) reaches no host. So `deniedHosts` alone would ask hive to open the network to those commands. And `{}`, which in the spec denies all egress but the platform's, would be false in hive, since not all that an agent does is in that sandbox. The tests that `hive test` runs can reach any host, the `git` and `gh` commands that need your sign-in reach GitHub, and the web tools of a step with [`x-web: true`](step-keys.md#letting-a-step-use-the-web) reach the web. Taking the key out changes none of this. `networkPolicy: null` sets nothing, so it passes.
 
 **Of a `harness`, hive reads `type`, `model` and `reasoningLevel`,** in `workerDefaults` and in a worker. The `type` can only be `claude-code`, and the `reasoningLevel` is [the worker's effort](step-keys.md#setting-a-workers-effort). A level that hive can't give is a problem of the factory: `workers/<name>: its reasoningLevel is "ultra", and hive can only give low, medium, high, xhigh or max`, or the same after `factory.yaml workerDefaults`.
-
-**A step's [`x-without-app`](step-keys.md#skipping-a-step-in-a-repo-with-no-app) has to name a stage that the step leads to.** hive refuses it otherwise, and names the key as it is written, `x-without-app` or `x-hive.without-app`:
-
-| What the step has | Problem |
-| -- | -- |
-| A value that isn't text, is empty, or is `end`, which is no stage | `factory.yaml qa: its x-hive.without-app must be the name of a stage that it leads to` |
-| The name of a stage that none of its `to` names | `factory.yaml qa: its x-hive.without-app is "plan", and the step doesn't lead there` |
-| The key and a gate, also a gate that only a label asks at | `factory.yaml qa: it has x-hive.without-app and a gate, and a step that hive skips can't ask you` |
 
 Every other key of the spec that hive doesn't read, such as `integrations`, is let through by the schema and left alone. Of `scorerDefaults`, hive takes only the `model`, for [the factory's scorers](#scorers), and leaves all of it alone in a routine. The schema itself refuses `params` in a worker that extends nothing.
 
@@ -412,7 +404,7 @@ Is the plan written kindly?
 
 This is how hive runs one with `stages` or `workers`:
 
-- **A judge runs each time that a step in `stages`, or any step of a worker in `workers`, ends `done`,** also when the step runs again, once its hand-off is saved and before the next step starts, a gate asks you, or the card is broken down. A step that ends `needs-human` or `failed` starts none, and neither does [one that hive skipped](step-keys.md#skipping-a-step-in-a-repo-with-no-app). Several scorers of a step run one after another, in the order of their folders.
+- **A judge runs each time that a step in `stages`, or any step of a worker in `workers`, ends `done`,** also when the step runs again, once its hand-off is saved and before the next step starts, a gate asks you, or the card is broken down. A step that ends `needs-human` or `failed` starts none. Several scorers of a step run one after another, in the order of their folders.
 - **`samplingRate` is the share of those times that are scored,** as a percentage. hive draws a number for each scorer each time. At 0 it draws nothing and never starts a judge, and at 100 it always does.
 - **The judge is a fresh session that only reads,** as [What an agent can do](what-an-agent-can-do.md#what-an-agent-can-do) says. It is given the rubric, the labels with their descriptions but not their scores, the card's text, the step's hand-off, the range of the commits since the step's last run began, and the log's lines on the tests that hive ran in that run. The range also holds commits that the step merged in from another branch. When the step ran before on the card, such as when it asked you something first, the judge is told so, and that what the step committed then shows in `git log`. It isn't given the step's session.
 - **It gives one of the labels, with why.** The label, its score and whether that passes go to [the log](the-log.md#the-score-of-a-step).
@@ -486,7 +478,7 @@ The spec leaves keys that start with `x-` to each tool, so its schema lets any o
 
 | Where | Problem |
 | -- | -- |
-| A step | `factory.yaml research: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-services, x-keep-services, x-without-app, x-tests and x-findings, each flat or under x-hive` |
+| A step | `factory.yaml research: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-tests and x-findings, each flat or under x-hive` |
 | An edge of the start | `factory.yaml start: its edge to research has x-lable, which hive doesn't know. On an edge of the start, hive reads only x-label, flat or under x-hive, and not in a routine` |
 | A gate | `factory.yaml plan: its gate approve-plan has x-lable, which hive doesn't know. On a gate, hive reads only x-label, flat or under x-hive, and not in a routine` |
 | The top of `factory.yaml` | `factory.yaml: it has x-pull, which hive doesn't know. At the top, hive reads only x-pulls and x-uses, flat or under x-hive, and only in a routine` |
@@ -509,7 +501,7 @@ hive refuses one of [its own keys](step-keys.md#every-key-that-hive-reads) in th
 | `workerDefaults` | All | `factory.yaml workerDefaults: it has x-web, which does nothing there. hive reads it only on a step, and not in a routine` |
 | A `worker.md` | All | `workers/reviewer: it has x-may, which does nothing there. hive reads it only on a step, and not in a routine` |
 | A step | Those of the start, a gate and the top | `factory.yaml plan: it has x-pulls, which does nothing there. hive reads it only at the top of a routine` |
-| A step with [steps inside it](#steps-inside-a-step) | Those of the start, a gate and the top. In a factory, those of a step have [a problem of their own](#steps-inside-a-step) | `factory.yaml ship: it has x-pulls, which does nothing there. hive reads it only at the top of a routine` |
+| A step with [steps inside it](#steps-inside-a-step) | Those of the start, a gate and the top. In a factory, also [the three retired ones](step-keys.md#the-keys-that-asked-for-services) of the point below, and the others of a step have [a problem of their own](#steps-inside-a-step) | `factory.yaml ship: it has x-pulls, which does nothing there. hive reads it only at the top of a routine` |
 | The `start` inside a step | All | `factory.yaml ship start: it has x-may, which does nothing there. hive reads it only on a step, and not in a routine` |
 | An edge of the `start` inside a step | All but [`x-label`](step-keys.md#starting-at-another-step-by-a-label) | `factory.yaml ship start: its edge to build has x-may, which does nothing there. hive reads it only on a step, and not in a routine` |
 | An edge of the start, or a gate | All but `x-label` | `factory.yaml plan: its gate approve-plan has x-tests, which does nothing there. hive reads it only on a step, and not in a routine` |
@@ -517,8 +509,9 @@ hive refuses one of [its own keys](step-keys.md#every-key-that-hive-reads) in th
 
 - **What the key holds doesn't matter,** so one with a mapping or `null` is refused too.
 - **It holds for a factory and a routine alike,** for one that is imported, and for a `blueprint` or a `worker.md` that [extends an import](#what-a-factory-can-extend). Steps inside a step are the exception, as the next point says.
-- **In a routine, a key that the table leaves to a problem of its own may go unnamed.** Those problems, for a step with steps inside it, are a factory's alone. A routine is refused for having steps inside a step, and of these keys it is told only of those that [do nothing in a routine's step](routines.md#what-a-routine-does-and-keeps), such as `x-services`. Every other key that the table's three rows on steps inside a step refuse is named in a routine too.
+- **In a routine, a key that the table leaves to a problem of its own may go unnamed.** Those problems, for a step with steps inside it, are a factory's alone. A routine is refused for having steps inside a step, and of these keys it is told only of those that [do nothing in a routine's step](routines.md#what-a-routine-does-and-keeps), such as `x-tests`. Every other key that the table's three rows on steps inside a step refuse is named in a routine too.
 - **The retired `x-push` and `x-test-runs` are refused in these places too,** and the problem says what took the key's place. Two places are left to checks of their own. `x-push` on a step is refused with [what to write instead](step-keys.md#what-a-steps-agent-may-do), and in a factory, on a step with steps inside it, with [what goes on a step inside](#steps-inside-a-step). `x-test-runs` at the top is refused in [a routine](routines.md#what-a-routine-does-and-keeps), and in [a factory that cards go through](#what-hive-refuses-of-020) only as a key that a routine has, which `hive show` doesn't tell.
+- **The retired `x-services`, `x-keep-services` and `x-without-app` are refused in these places too,** as in `factory.yaml build: its edge to review has x-services, which does nothing there. It is gone, so take it out`. On a step of a factory that has none inside it, [hive passes over them](step-keys.md#the-keys-that-asked-for-services).
 - **Inside the spec's other mappings hive doesn't look,** such as a `harness`, `integrations` or `scorerDefaults`, nor in an import file.
 
 ### What is wrong with an `x-hive`
@@ -528,8 +521,8 @@ Each of hive's keys can be written [under `x-hive`](step-keys.md#the-same-keys-u
 | What | Problem |
 | -- | -- |
 | An `x-hive` that is no mapping | `factory.yaml plan: its x-hive must be a mapping` |
-| A key in it that hive doesn't read in that place: one that it doesn't know, a retired one, or one that belongs elsewhere | `factory.yaml plan: its x-hive has mya, which hive doesn't know there` |
-| The same key both flat and in it | `factory.yaml plan: it has both x-may and x-hive.may, so keep only x-hive.may` |
+| A key in it that hive doesn't read in that place: one that it doesn't know, one that belongs elsewhere, or a retired one, where hive doesn't [pass over it](step-keys.md#the-keys-that-asked-for-services) | `factory.yaml plan: its x-hive has mya, which hive doesn't know there` |
+| The same key both flat and in it, but for one that hive passes over | `factory.yaml plan: it has both x-may and x-hive.may, so keep only x-hive.may` |
 
 - **On an edge or a gate, the problem names that,** as in `factory.yaml start: the x-hive of its edge to research must be a mapping`, `factory.yaml plan: the x-hive of its gate approve-plan has may, which hive doesn't know there` and `factory.yaml start: its edge to research has both x-label and x-hive.label, so keep only x-hive.label`.
 - **Where hive reads no key, each key in an `x-hive` is refused,** such as in a `worker.md` or `workerDefaults`: `workers/reviewer: its x-hive has may, which hive doesn't know there`. An empty one, `x-hive: {}`, says nothing and passes.
@@ -1097,7 +1090,7 @@ hive goes through these in order, and the last `workerDefaults` that it comes to
 - **[`hive mcp`](mcp-servers.md#mcp-servers) expands a factory that is refused for its `mcpServers` or `secrets` too,** and keeps `.json` files of its own for that. So everything else still refuses a factory that `hive mcp` has expanded.
 - **A card stays with the folder that it started with,** and so do its sub-issues and what its merge starts, as [Spaces](spaces.md#spaces) says. A change to the factory, such as a newer commit in its import file, counts for the next card. The card also keeps the commit that each import file named as it started, which [its scores](the-log.md#the-score-of-a-step) have in the log, and hands those on to its sub-issues and what its merge starts.
 - **A card under way goes on when its factory comes to extend an import.** A card that started through a factory that extends nothing is saved with that factory's own folder. The hive that runs a card's steps reads the factory once, as it starts, and runs them all with that. So a card whose hive is running goes on with the old steps until that hive ends. When the folder has become one that extends, also when only a step of it does, the next pass of the watch, `hive resume` or `hive answer` expands it, saves the card with the expanded folder, and has it go on from where it is. A pass does so for each card that no hive runs, also one that waits for you, is stopped or is at its pull request, unless its worktree is on no branch, its pull request has merged or can't be read. From then on the card stays with that folder, as any other card does, and hive still says whose factory it is.
-- **What looks at a card while its hive runs reads the factory anew each time,** though the steps don't. So `hive test` in a step takes the step's `x-services` and `x-tests`, and the `x-card` label for a flaky test, from what the folder expands to by then. While that can't be used, or lacks a step that the card has been at or goes to, `hive test` ends with that problem before any test runs, and the watch's list and Herdr show the problem in place of the step that runs.
+- **What looks at a card while its hive runs reads the factory anew each time,** though the steps don't. So `hive test` in a step takes the step's `x-tests`, and the `x-card` label for a flaky test, from what the folder expands to by then. While that can't be used, or lacks a step that the card has been at or goes to, `hive test` ends with that problem before any test runs, and the watch's list and Herdr show the problem in place of the step that runs.
 - **When hive can't expand it as the card is to go on,** such as while GitHub can't be reached, the card takes no step and is left as it was. `hive resume` and the watch's list say `<folder> can't be used:` and each problem. The next pass, or the next `hive resume`, tries again.
 - **When what it expands to lacks a step that the card has been at or goes to,** the card is left as it was too, and they say `<name> has no step <step> any more, so this run can't go on. Start it again.` It also goes on once the factory's own folder gives one that has the step.
 - **Nothing removes these folders.** When you delete one by hand, a card under way through it can't go on: `factory.yaml: there isn't one in <folder>`.
