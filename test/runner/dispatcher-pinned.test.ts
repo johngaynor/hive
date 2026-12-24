@@ -10,7 +10,7 @@ import path from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { standsHere } from "../../src/runner/stands.ts";
-import { AGAIN, LOST, NAMED, PINNED_AREA, SAYS_WITHOUT, WAITS, cardAt, dispatchHere, dispatcherIn, hasBegun, hiveTest, isGoing, letEnd, otherComputer, ownHome, pinnedRepo, pinsTo, portOf, runsOn, startTest, startWorker, startedBy, statuses, test, tokenOf, until, withoutIn } from "../dispatching.ts";
+import { AGAIN, LOST, NAMED, PINNED_AREA, SAYS_SHARD, SAYS_WITHOUT, WAITS, bothIdle, cardAt, countedBefore, dispatchHere, dispatcherIn, hasBegun, hiveTest, isGoing, letEnd, otherComputer, ownHome, pinnedRepo, pinsTo, portOf, repoWithFile, runsOn, shardsIn, startTest, startWorker, startedBy, statuses, test, tokenOf, until, uses, withoutIn } from "../dispatching.ts";
 import type { Computer, Dispatching, Named } from "../dispatching.ts";
 import { remember } from "../leftovers.ts";
 import { BACK, FAILS, REASON, nameThisMac, put, ranOn, startAll, stop, untilAsked } from "./dispatcher-shared.ts";
@@ -75,6 +75,43 @@ test("a run of the folder that holds a pinned area goes as two, the pinned one o
   assert.deepEqual([home, mini.home].flatMap(withoutIn).sort(), [pinned, `herdr: ${PINNED_AREA}`]);
   assert.deepEqual(statuses(home), ["passed", "passed"]);
 });
+
+/** What hive test says when the rest goes as 2 shards, and when no earlier run of it counts. */
+const IN_2 = "The tests run as 2 shards, as the repo's hive.yaml says, and what they print shows once all have ended.";
+const NONE_COUNTED = "The other tests run as one, since hive has counted no run of these areas that left out exactly the pinned ones, passed and reported its tests, so it can't tell how many they have.";
+
+/** Each row is the areas that hive test is given, and those of them that the rest has. Then the earlier run of the rest's areas that hive has counted, which passed as one: how many tests it had, and the areas that it left out. Then the TEST_SHARD of each run that the rest goes as, and what hive test says of that. */
+const REST: [what: string, asked: string[], rest: string[], tests: number, without: string[] | undefined, shards: string[], says: string[]][] = [
+  ["had 499 tests without the pinned area", ["herdr", "runner", "card"], ["herdr", "runner", "card"], 499, [PINNED_AREA], ["none"], []],
+  ["had 500 tests without the pinned area", ["herdr", "runner", "card"], ["herdr", "runner", "card"], 500, [PINNED_AREA], ["1/2", "2/2"], [IN_2]],
+  ["had 500 tests with the pinned area", ["herdr", "runner", "card"], ["herdr", "runner", "card"], 500, undefined, ["none"], [NONE_COUNTED]],
+  ["had 500 tests beside the pinned area, which it left out", [PINNED_AREA, "runner", "card"], ["runner", "card"], 500, [PINNED_AREA], ["1/2", "2/2"], [IN_2]],
+  ["had 500 tests beside the pinned area, which it wasn't told to leave out", [PINNED_AREA, "runner", "card"], ["runner", "card"], 500, undefined, ["none"], [NONE_COUNTED]],
+];
+
+for (const [what, asked, rest, tests, without, shards, says] of REST) {
+  test(`with test-shards: 2 and 2 idle machines, a run of areas that hold a pinned one, and that ${what}, hands that in once, only to its machine, and the rest as ${shards.length === 1 ? "one" : "2 shards"}, which leaves it out`, async (t) => {
+    const dispatcher = await dispatcherWith(t, `${SAYS_SHARD}\n${SAYS_WITHOUT}`);
+    const { home } = dispatcher;
+    const mini = await joins(t, dispatcher, "mini");
+    countedBefore(rest, tests, without);
+    const { checkout } = repoWithFile(t, 2, "mini");
+    await until("both machines are idle", bothIdle);
+    const { status, stdout, stderr } = hiveTest(checkout, ...asked);
+    assert.equal(status, 0, stdout + stderr);
+    assert.ok(stderr.startsWith(pinsTo("mini")), stderr);
+    assert.deepEqual(stderr.match(/^The (other )?tests run as .*$/gm) ?? [], says);
+    const pinned = `${PINNED_AREA}: none`;
+    assert.ok(withoutIn(mini.home).includes(pinned), "the pinned one ran on mini");
+    assert.deepEqual([home, mini.home].flatMap(withoutIn).sort(), [pinned, ...shards.map(() => `${rest.join(" ")}: ${PINNED_AREA}`)].sort());
+    assert.deepEqual([home, mini.home].flatMap(shardsIn).sort(), ["none", ...shards].sort(), "the pinned one is no shard");
+    assert.deepEqual(statuses(home), ["passed", ...shards.map(() => "passed")]);
+    const counted = uses().slice(1).filter((use) => use.areas?.join() !== PINNED_AREA);
+    assert.deepEqual(counted.map(({ areas, without, shard = "none" }) => [areas, without, shard]).sort((a, b) => String(a[2]).localeCompare(String(b[2]))), shards.map((shard) => [rest, [PINNED_AREA], shard]), "the history has the rest as the next run looks it up");
+    const heading = `${PINNED_AREA} on mini:\n`;
+    assert.ok(stdout.startsWith(heading) && stdout.split(heading).length === 2, `it is printed once, before the rest: ${stdout}`);
+  });
+}
 
 test("a run of all the tests has its pinned area start on its machine, which is free and in the lowest tier, and the rest on another that is free", async (t) => {
   const dispatcher = await dispatcherWith(t, `${SAYS_WITHOUT}\n${NAMED}`, { tiers: "2 mini\n" });

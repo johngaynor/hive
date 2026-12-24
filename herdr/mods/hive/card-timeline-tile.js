@@ -1,19 +1,216 @@
-// The tile Card timeline of the layout hive-v3, at the bottom left of its view Cards.
-// It has only its title so far, and reads nothing.
+// The tile Card timeline of the layout hive-v3, at the bottom left of its view Cards: what
+// the card that is picked in the tile Pipeline has done so far. Its name, title, status and
+// steps are over a table with a row for each time that a step of its newest run started,
+// the newest first, and one for each time that it waited for you. card-timeline.js works
+// the rows out.
+//
+// The card is as main.js last read it. The lines of its log this tile reads itself, with
+// card-timeline-log.ts, which also says whether a hive runs the card, so that the two are of
+// the same time. It reads at once when a card is picked, when Cards can be seen again, and
+// when main.js finds that a hive has taken the card up or let go of it, or that its run has
+// logged something. It also reads every 15 seconds. All of that is only while a card is
+// picked, Cards shows and the window can be seen. What it read of one card never shows for
+// another. A picked card that isn't among those that main.js read, as in another space,
+// stays as it was, but a tile that Herdr makes anew then has none until main.js has read
+// the card again.
+//
+// The names and the text of the log are as others wrote them, and are drawn with signs for
+// their control characters.
 import { div } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { checking, window } from "herdr";
+import { COLORS } from "./agents.js";
+import { shownAs } from "./answers.js";
+import { take as run } from "./balance.js";
+import { pickedCard } from "./card-pick.js";
+import { rowsOf } from "./card-timeline.js";
+import { plain } from "./plain.js";
+import { Reads } from "./reads.js";
+import { DASH } from "./scaling-chart.js";
+import { heading } from "./scaling-tile.js";
+import { seen, sent } from "./seen.js";
 import { frame } from "./tile.js";
+import { v3View } from "./v3-view.js";
 
-export class CardTimelineTile {
-  draw(t) {
-    return tile(t);
+const READ_MS = 15_000;
+const MONO = "JetBrains Mono";
+/** The room between the parts of the tile, and between the columns of the table, as in the design. */
+const GAP = 9;
+const COLUMNS_GAP = 10;
+/** The widths of the columns before Then, which has the rest. Those of Step, Took and Cost are wider than in the design, so that longer names and 23h 59m fit. */
+const AT = 40;
+const STEP = 84;
+const FIGURE = 52;
+const ENDED = 92;
+/** The height of a row, and of the head row's chips of the status and of the steps, as in the design. */
+const ROW = 25;
+const STATUS = 20;
+const CHIP = 18;
+/** How strong the fill of a step behind the card is, as in the design. */
+const FILL = 0.2;
+/** How strong the accent is behind the row of a step that runs, as in the design. */
+const TINT = 0.06;
+/** The colour of each word under Ended. */
+const ENDS = { running: "accent", done: "foreground", "sent back": "ansi1", "asked you": "blocked", "waited for you": "blocked", failed: "ansi1", crashed: "ansi1", killed: "ansi1", stopped: "muted" };
+
+export class CardTimelineTile extends Reads {
+  /** The picked card, as pickOf gives it, or null. */
+  picked = null;
+  /** What card-timeline-log.ts last said of it, or `{ problem }` when it couldn't be run, and undefined before the first read of this card. */
+  data = undefined;
+  /** What was last drawn under the head row, to tell whether a read changes it. */
+  drawn = undefined;
+
+  constructor(cx) {
+    super();
+    if (checking()) return;
+    cx.timer.every(READ_MS, (cx) => this.lookAtPick(cx, true));
+    this.lookAtPick(cx, false);
+  }
+
+  /** Goes by the pick and by what the panel last read, drops what it read of another card, and reads when it is time to. */
+  lookAtPick(cx, timed) {
+    const [key, state] = [keyOf(this.picked), stateOf(this.picked)];
+    this.picked = pickOf(pickedCard(), seen(), sent(), this.picked);
+    const isOther = keyOf(this.picked) !== key;
+    if (isOther) this.data = undefined;
+    this.look(cx, keyOf(this.picked) !== null && v3View() === "cards" && window()?.visible !== false, timed || isOther || stateOf(this.picked) !== state);
+  }
+
+  /** Has card-timeline-log.ts read the log, and asks for a redraw when the tile then says something else, as when a minute has passed for a step that runs. */
+  async take(cx) {
+    const [key, state] = [keyOf(this.picked), stateOf(this.picked)];
+    const data = await run("card-timeline-log.ts", this.picked.main, this.picked.card.name, this.picked.card.folder);
+    const isSame = keyOf(this.picked) === key; // Otherwise what it read is of another card.
+    if (isSame) {
+      this.data = data;
+      if (JSON.stringify(this.shown()) !== this.drawn) cx.notify(); // A redraw draws the whole window again.
+    }
+    if (this.reading && (!isSame || stateOf(this.picked) !== state)) await this.take(cx); // Reads has left out the read that was due meanwhile.
+  }
+
+  /** What is under the head row: the `rows` of the table, or `problem`, why there are none, or null before the first read. */
+  shown() {
+    if (this.picked === null || this.data === undefined) return null;
+    return this.data.problem === undefined ? { rows: rowsOf(this.data, this.data.lines, Date.now()) } : { problem: this.data.problem };
+  }
+
+  draw(t, _narrow, _width, _height, cx) {
+    this.lookAtPick(cx, false);
+    const shown = this.shown();
+    this.drawn = JSON.stringify(shown);
+    return tile(t, this.picked?.card ?? null, shown);
   }
 }
 
-function tile(t) {
-  return frame(t).child(div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child("Card timeline"));
+/** The card in `folder`, which is picked, as the lists show it by what was `answered`, with the main folder of its repo as `main`, from `at`, what the panel last read. When that hasn't the card, it is as `before` when that is of the same card, or null, as with no card picked. */
+function pickOf(folder, at, answered, before) {
+  if (folder === null) return null;
+  const card = at.cards?.find((one) => one.folder === folder);
+  if (card === undefined) return before?.card.folder === folder ? before : null;
+  const main = at.repo ?? (at.repos ?? at.across?.repos)?.find(({ name }) => name === card.repo)?.folder ?? null; // After a read that failed there are no `repos`.
+  return { main, card: shownAs(card, new Map(Object.entries(answered))) };
 }
 
-/** What `herdr-app check` draws, so that a mistake in the tile fails it. */
+/** Tells the log and the card of a pick from others, or null with no pick or no repo to read. */
+const keyOf = (picked) => (picked === null || picked.main === null ? null : JSON.stringify([picked.main, picked.card.folder]));
+
+/** Tells when a hive has taken the card of a pick up or let go of it, or its run has logged something, by what main.js read of it. */
+const stateOf = (picked) => (picked === null ? null : JSON.stringify([picked.card.pid, picked.card.since]));
+
+/** `card` is the picked one, or null, and `shown` what is under its head row, as `shown` of CardTimelineTile gives it. */
+function tile(t, card, shown) {
+  if (card === null) {
+    return frame(t).gap(GAP)
+      .child(div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child("Card timeline"))
+      .child(div().flex_none().w_full().child("Pick a card in Pipeline."));
+  }
+  return frame(t).gap(GAP).child(head(t, card)).children(under(t, shown));
+}
+
+/** The card's name, its title, its status and its steps. */
+function head(t, { id, name, status, steps, at, ...its }) {
+  const title = plain(its.title);
+  const color = t[COLORS[status]];
+  return h_flex().id("card-timeline-head").flex_none().w_full().gap(10).items_center()
+    .child(div().flex_none().font_family(MONO).text_size(11).text_color(t.muted).child(plain(id ?? name)))
+    .child(div().id("card-timeline-title").min_w(0).truncate().text_size(14).font_semibold().text_color(t.foreground).tooltip(title).child(title))
+    .child(h_flex().id("card-timeline-status").flex_none().h(STATUS).px(8).items_center().rounded(5).border_1().border_color(color).text_size(11).font_semibold().text_color(color).child(status))
+    .child(h_flex().id("card-timeline-steps").flex_none().gap(3).items_center().children(steps.map((step, i) => chip(t, plain(step), i - at))));
+}
+
+/** The chip of a step: filled when it is behind the card, in the accent when the card is on it, and else hollow. `from` is how many steps it is after the one that the card is on. */
+function chip(t, step, from) {
+  const box = h_flex().relative().flex_none().h(CHIP).px(7).items_center().rounded(4).text_size(10).font_semibold();
+  if (from === 0) return box.bg(t.accent).text_color(t.background).child(step);
+  if (from > 0) return box.border_1().border_color(t.border).text_color(t.dim).child(step);
+  // The fill is apart from the name, since only it is thinned.
+  return box.text_color(t.foreground).child(div().absolute().top(0).left(0).size_full().rounded(4).bg(t.foreground).opacity(FILL)).child(step);
+}
+
+/** What is under the head row: the table, or why there is none. */
+function under(t, shown) {
+  const words = (text) => div().flex_none().w_full().child(text);
+  if (shown === null) return [words("Looking…")];
+  if (shown.problem !== undefined) return [words(plain(`Couldn't read the log: ${shown.problem}`)).text_color(t.ansi1)];
+  if (shown.rows.length === 0) return [words("Nothing is logged for this card yet.")];
+  return table(t, shown.rows);
+}
+
+/** The table, whose rows scroll when they don't all fit. */
+function table(t, rows) {
+  const line = () => h_flex().flex_none().w_full().gap(COLUMNS_GAP).items_center();
+  const cell = (width) => div().flex_none().w(width).truncate();
+  const figure = () => h_flex().flex_none().w(FIGURE).justify_end();
+  const rest = () => div().flex_1().min_w(0).truncate();
+  return [
+    heading(t, "Each step, newest first"),
+    line().id("card-timeline-columns").h(16).pr(8).text_size(10).text_color(t.dim)
+      .child(cell(AT).child("At"))
+      .child(cell(STEP).child("Step"))
+      .child(figure().child("Took"))
+      .child(figure().child("Cost"))
+      .child(cell(ENDED).child("Ended"))
+      .child(rest().child("Then")),
+    v_flex().id("card-timeline-rows").flex_1().min_h(0).w_full().pr(8).overflow_y_scrollbar()
+      .children(rows.map(({ at, took, cost, ended, ...its }, i) => {
+        const [step, then] = [its.step, its.then].map(plain);
+        return line().id(`card-timeline-row-${i}`).relative().h(ROW).border_t(1).border_color(t.border).text_size(11)
+          .when(ended === "running", (el) => el.child(div().absolute().top(0).left(0).size_full().bg(t.accent).opacity(TINT))) // Apart from the text, since only it is thinned.
+          .child(cell(AT).font_family(MONO).text_color(t.dim).child(at))
+          .child(cell(STEP).id(`card-timeline-step-${i}`).text_size(12).font_semibold().text_color(t.foreground).tooltip(step).child(step))
+          .child(figure().font_family(MONO).text_color(t.foreground).child(took))
+          .child(figure().font_family(MONO).text_color(t.foreground).child(cost))
+          .child(cell(ENDED).font_semibold().text_color(t[ENDS[ended]]).child(ended))
+          .child(rest().id(`card-timeline-then-${i}`).text_color(t.muted).when(then !== "", (el) => el.tooltip(then).child(then.replace(/\s+/g, " "))));
+      })),
+  ];
+}
+
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: no card picked, a card before the first read, with a row of each kind, with no line in the log and with a log that can't be read. */
+const CARD = { id: "LAB-140", title: "Rate-limit the export", name: "rate-limit-the-export", status: "Working", steps: ["plan", "build", "review", "qa", "pr"], at: 3 };
+const row = (at, step, took, cost, ended, then = "") => ({ at, step, took, cost, ended, then });
+const ROWS = [
+  row("14:00", "qa", "22m", DASH, "running"),
+  row("13:54", "review", "6m", "$0.41", "done", "to qa"),
+  row("13:40", "build", "14m", "$0.98", "done", "to review"),
+  row("13:32", "review", "8m", "$0.64", "sent back", "to build"),
+  row("13:20", "build", "12m", "$2.31", "failed"),
+  row("13:15", "build", "5m", DASH, "crashed", "Claude Code ended with 1:\nthe API gave no answer"),
+  row("13:10", "build", "5m", DASH, "killed"),
+  row("13:04", "build", DASH, DASH, "stopped"),
+  row("13:01", "plan", "3m", "$0.11", "done", "to build"),
+  row("12:49", DASH, "12m", DASH, "waited for you"),
+  row("12:40", "plan", "9m", "$0.42", "asked you"),
+];
+const SAMPLES = [
+  [null, null],
+  [CARD, null],
+  [CARD, { rows: ROWS }],
+  [{ ...CARD, id: null, status: "Stuck", steps: [], at: 0 }, { rows: [] }],
+  [{ ...CARD, status: "See PR", at: 5 }, { problem: "EISDIR: illegal operation on a directory, read" }],
+];
+
 export function samples(t) {
-  return [div().id("card-timeline-tile-sample").w(1200).h(400).flex_none().child(tile(t))];
+  return SAMPLES.map(([card, shown], i) => div().id(`card-timeline-tile-sample-${i}`).w(1200).h(400).flex_none().child(tile(t, card, shown)));
 }
