@@ -14,6 +14,8 @@ hive writes a line to `~/.hive/events.jsonl` at each moment that you may care ab
 | `merged` | The watch sees the card's pull request merged |
 | `routine-ended` | A routine ends with its report, or fails |
 
+The card of [a benchmark's trial](benchmarks.md#how-a-trials-card-runs) writes none of these. `cant-rent` is the dispatcher's own, so it can still be written while a trial's tests wait for a machine.
+
 Each line has:
 
 | Field | What it is |

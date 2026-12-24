@@ -15,7 +15,7 @@ import { repoInSpace, repoOfIssue, whyNotFor } from "../space/space.ts";
 import type { RepoInSpace } from "../space/space.ts";
 import { agentLeft } from "./stop.ts";
 import { agentLeftIn, lockRun, lockStart, readRun, saveRun } from "./run-file.ts";
-import type { Run } from "./run-types.ts";
+import type { Run, Trial } from "./run-types.ts";
 import { cardName, dropWorktree, makeWorktree } from "../git/worktree.ts";
 
 /** A card that was started, with none of its steps run yet. */
@@ -53,12 +53,15 @@ export function isStartedElsewhere(error: unknown, repo: string, name: string): 
  * for a sub-issue. The run keeps the SHAs that the import files name now, or with
  * `from`, those in `imports`, of the card that led to this one, since the folder
  * that both go through can't tell them. A card with a `start` of its own begins at
- * that step, which the factory has to have still.
+ * that step, which the factory has to have still. With `trial`, which only
+ * startTrial gives, the card is a benchmark's trial, and its run keeps that. Its
+ * repo can be in no space, its labels say nothing of its repo, and the factory has
+ * to be for the real repo.
  */
-export function startCard(checkout: string, factory: string, { card, labels, issue, start: named }: Card, byWatch = false, from?: string, imports?: Run["imports"]): Started {
-  refuseOthers(repoInSpace(checkout), card, labels); // Every start comes through here, so this is what keeps a repo with no space, and one that the issue isn't for, from getting a card.
+export function startCard(checkout: string, factory: string, { card, labels, issue, start: named }: Card, byWatch = false, from?: string, imports?: Run["imports"], trial?: Trial): Started {
+  if (trial === undefined) refuseOthers(repoInSpace(checkout), card, labels); // Every start comes through here, so this is what keeps a repo with no space, and one that the issue isn't for, from getting a card. A trial's repo was made for it, and is in no space.
   const { plain, factory: read, imports: files } = readForCards(factory); // When the factory can't be used, nothing is made.
-  const why = whyNotFor(from ?? factory, read.repos, checkout);
+  const why = whyNotFor(from ?? factory, read.repos, trial?.repo ?? checkout);
   if (why !== null) throw new HiveError(why);
   const pins = from === undefined ? Object.fromEntries(files.map(({ alias, commit }) => [alias, commit])) : (imports ?? {});
   const own = from ?? (plain === factory ? undefined : factory);
@@ -71,7 +74,7 @@ export function startCard(checkout: string, factory: string, { card, labels, iss
   if (started === null) throw new BeingStarted("This card is being started already, in another terminal.");
   try {
     const { folder, branch } = makeWorktree(checkout, card, (latest) => designsOf(checkout, latest)); // The space's designs too, which git/worktree.ts can't read itself.
-    const run: Run = { factory: path.resolve(plain), ...(own === undefined ? {} : { from: path.resolve(own) }), ...(Object.keys(pins).length === 0 ? {} : { imports: pins }), card, issue, folder, started: new Date().toISOString(), start, ...(kept.length > 0 ? { labels: kept } : {}), ...(byWatch ? { byWatch } : {}), handoffs: [] };
+    const run: Run = { factory: path.resolve(plain), ...(own === undefined ? {} : { from: path.resolve(own) }), ...(Object.keys(pins).length === 0 ? {} : { imports: pins }), card, issue, folder, started: new Date().toISOString(), start, ...(kept.length > 0 ? { labels: kept } : {}), ...(byWatch ? { byWatch } : {}), ...(trial === undefined ? {} : { trial }), handoffs: [] };
     let free: (() => void) | undefined;
     try {
       free = holdRun(folder);

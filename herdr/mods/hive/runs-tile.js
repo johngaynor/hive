@@ -8,16 +8,25 @@
 // through cancel-run.ts, as hive dispatcher cancel does. When it can't be cancelled,
 // the row has why in place of its text until the next read.
 //
+// Just before the X is an icon that starts a chat about the run, as space-chat.js
+// starts one, in the folder of the hive space you are in, or of the Herdr space when
+// that is in none. Its first message says which run it is and how far, from the row,
+// and chat.md says what the chat then does. When no chat can start, the row has why in
+// the same way.
+//
 // It draws what tests.ts prints. The tile is always there, whether or not the bar
 // along the bottom shows, so it alone reads tests.ts, every two seconds. The bar, the
-// head row and the tile Fleet go by what that read shares, so as the tile starts, it
-// clears what Herdr kept of it from its last run.
-import { div } from "gpui-kit";
+// head row, the tiles Fleet and Needs you and the list Agents go by what that read
+// shares, so as the tile starts, it clears what Herdr kept of it from its last run.
+import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
 import { have } from "./balance.js";
+import { ELSEWHERE, NO_SPACE } from "./chat.js";
 import { short } from "./readings.js";
-import { forgetMachines, progressParts, readTests } from "./tests.js";
+import { ChatStarter } from "./space-chat.js";
+import { chatFolder } from "./space-read.js";
+import { forgetMachines, machineName, namesWidth, progressParts, readTests, shardTag } from "./tests.js";
 import { frame } from "./tile.js";
 
 const READ_MS = 2000;
@@ -25,9 +34,11 @@ const MONO = "JetBrains Mono";
 /** The size of the figures in its head row. */
 const FIGURE = 18;
 /** From this width of the tile on, a run's row is one line, which then has some room for its bar. */
-const ONE_LINE = 600;
-/** How wide the X of a row is, and on one line the room for it. */
-const CROSS = 16;
+const ONE_LINE = 624;
+/** How wide the chat icon and the X of a row each are, and on one line the room for each. */
+const MARK = 16;
+/** The size of the drawing of the chat icon, which is that of the row's text. */
+const ICON = 12;
 
 export class RunsTile {
   /** What tests.ts last said, or null before that, and what of it was last drawn. */
@@ -36,8 +47,11 @@ export class RunsTile {
   busy = false;
   /** Each run whose X was clicked, by its number, since the rows move: with null while it is being cancelled, or with why it couldn't be. */
   cancels = new Map();
-  /** The run on whose X the mouse was last pressed, by its number. */
+  /** The run on whose X or chat icon the mouse was last pressed, by its number. */
   pressed = null;
+  chats = new ChatStarter();
+  /** The last click that started a chat, with its `run`, or null once a read has had the row forget why that chat couldn't start. */
+  asked = null;
 
   constructor(cx) {
     if (checking()) return;
@@ -51,11 +65,14 @@ export class RunsTile {
     if (this.busy || hidden) return;
     this.busy = true;
     const failed = [...this.cancels].flatMap(([run, why]) => (why === null ? [] : [run]));
+    const unstarted = this.unstarted() === null ? null : this.asked;
     cx.spawn(async (cx) => {
       const at = await readTests();
       this.busy = false;
       this.at = at;
-      const hasForgotten = this.forget(at, failed);
+      const dropsChat = unstarted !== null && unstarted === this.asked; // Or another chat was asked for meanwhile.
+      if (dropsChat) this.asked = null;
+      const hasForgotten = this.forget(at, failed) || dropsChat;
       const now = JSON.stringify([at, busyOf(at.rows ?? []).map(({ since }) => ranFor(since, Date.now()))]); // Only a busy machine's time shows.
       if (now === this.drawn && !hasForgotten) return;
       this.drawn = now;
@@ -83,8 +100,26 @@ export class RunsTile {
     });
   }
 
+  /** Starts a chat with that first message about the run of that number, when the mouse was pressed on its icon too, as `cancel` goes by, and no other chat is starting. `chat` is what ChatStarter's `here` gave as the icon was drawn. */
+  ask(run, first, chat, cx) {
+    if (this.pressed !== run || this.chats.starting) return;
+    this.asked = { run };
+    chat.change(() => chatFolder(chat.folder), cx, first);
+  }
+
+  /** The run that the last chat was to be about, and why it couldn't start, or null when it could, hasn't yet, or a read has come since. */
+  unstarted() {
+    const { starting, problem } = this.chats;
+    return this.asked === null || starting || problem === null ? null : { run: this.asked.run, why: problem };
+  }
+
   draw(t, _narrow, width) {
-    return tile(t, this.at, width, Date.now(), this.cancels, { press: (run) => (this.pressed = run), click: (run, cx) => this.cancel(run, cx) });
+    const chat = this.chats.here();
+    return tile(t, this.at, width, Date.now(), { cancels: this.cancels, unstarted: this.unstarted(), chat }, {
+      press: (run) => (this.pressed = run),
+      cancel: (run, cx) => this.cancel(run, cx),
+      ask: (run, first, cx) => this.ask(run, first, chat, cx),
+    });
   }
 }
 
@@ -100,18 +135,24 @@ export function ranFor(since, now) {
   return minutes < 60 ? `${minutes}m ${two(seconds % 60)}s` : `${Math.floor(minutes / 60)}h ${two(minutes % 60)}m`;
 }
 
-/** `cancels` is what RunsTile has of the runs whose X was clicked, and `onCross` what an X calls with its run's number: `press` when the mouse is pressed on it, and `click`, with the click's cx too. */
-function tile(t, at, width, now, cancels, onCross) {
+/** The first message of the chat about the run of a row, as the row has it. `time` is how long it has run, as the row shows it. */
+function firstOf({ run, text, name, tests, areas = [], shard = "" }, time) {
+  const which = `${areas.length === 0 ? "all the tests" : `the areas ${areas.join(" ")}`}${shard === "" ? "" : ` shard ${shard}`}`;
+  const far = tests === null ? [] : [`at ${tests.ended}${tests.all === null ? "" : ` of ${tests.all}`} with ${tests.failed} failed`];
+  return `Look into run ${run} of the tests: ${[text, `on ${name}`, which, ...far, `running for ${time}`].join(", ")}.`.replaceAll("\n", " ");
+}
+
+/** `marks` is what the icon and the X of the rows go by: `cancels`, as RunsTile has the runs whose X was clicked, `unstarted`, the `run` whose chat couldn't start, with `why`, or null, and `chat`, the `folder` that a chat would be shown in, or null, and whether that is `away`, as ChatStarter's `here` gives them. `on` is what they call with their run's number: `press` when the mouse is pressed on either, `cancel` for a click on the X, with the click's cx, and `ask` for one on the icon, with the chat's first message and the click's cx. */
+function tile(t, at, width, now, marks, on) {
   const box = frame(t).gap(8);
   const title = div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child("Test runs");
   if (at === null) return box.child(title).child("Looking…");
   if (at.problem !== undefined) return box.child(title).child(div().id("runs-problem").flex_none().truncate().text_color(t.ansi1).tooltip(at.problem).child(at.problem));
   const runs = busyOf(at.rows);
   const idle = at.rows.filter(({ state }) => state === "idle").length;
-  // The names share a column that the longest one fits in, up to a limit.
-  const nameWidth = Math.min(84, Math.max(54, ...runs.map(({ name }) => 7 * short(name).length)));
+  const nameWidth = namesWidth(runs.map(({ name }) => name));
   const row = width < ONE_LINE ? twoLines : oneLine;
-  const hasCross = runs.some(({ run }) => run !== undefined);
+  const hasMarks = runs.some(({ run }) => run !== undefined);
   return box
     .child(h_flex().id("runs-head").flex_none().flex_wrap().gap_x(14).gap_y(4).items_baseline()
       .child(title)
@@ -120,7 +161,7 @@ function tile(t, at, width, now, cancels, onCross) {
       .child(figure(t, FIGURE, "idle", [idle, t.foreground])))
     .child(runs.length === 0
       ? div().flex_1().min_h(0).child("No tests are running.")
-      : v_flex().id("runs-list").flex_1().min_h(0).pr(8).overflow_y_scrollbar().children(runs.map((run, i) => row(t, partsOf(t, run, i, nameWidth, now, cancels, onCross), i, hasCross))))
+      : v_flex().id("runs-list").flex_1().min_h(0).pr(8).overflow_y_scrollbar().children(runs.map((run, i) => row(t, partsOf(t, run, i, nameWidth, now, marks, on), i, hasMarks))))
     .when(at.waiting > 0, (el) => el.child(h_flex().id("runs-waiting").flex_none().flex_wrap().gap_x(8).gap_y(2).pt(6).items_center().border_t(1).border_color(t.border).text_size(11).text_color(t.blocked)
       .child(div().flex_none().size(7).rounded(4).border_1().border_color(t.blocked))
       .children(waitingParts(at).flatMap((part, i) => (i === 0 ? [part] : [div().flex_none().child("·"), part])))));
@@ -143,52 +184,62 @@ export function figure(t, size, words, ...figures) {
     .child(div().flex_none().text_size(11).text_color(t.muted).child(words));
 }
 
-/** What a run's row has, each part by itself, for either form of the row to place. The shard, what failed and the X are null when there is none. Why the run couldn't be cancelled is in place of its text. */
-function partsOf(t, { name, text, since, tests, shard = "", run }, i, nameWidth, now, cancels, onCross) {
+/** What a run's row has, each part by itself, for either form of the row to place. The shard, what failed, the chat icon and the X are null when there is none. Why the run couldn't be cancelled is in place of its text, or else why no chat about it could start. */
+function partsOf(t, row, i, nameWidth, now, { cancels, unstarted, chat }, on) {
+  const { name, text, since, tests, shard = "", run } = row;
   const count = tests === null ? "" : tests.all === null ? String(tests.ended) : `${tests.ended}/${tests.all}`;
-  const why = cancels.get(run) ?? null;
+  const time = ranFor(since, now);
+  const why = cancels.get(run) ?? (unstarted !== null && unstarted.run === run ? unstarted.why : null);
   const says = why ?? text;
   return {
     text: div().id(`run-${i}-text`).truncate().font_semibold().text_color(why === null ? t.foreground : t.ansi1).tooltip(says).child(says.replaceAll("\n", " ")),
-    shard: shard === "" ? null : div().id(`run-${i}-shard`).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).tooltip(`Shard ${shard.replace("/", " of ")}`).child(shard),
-    name: div().id(`run-${i}-name`).flex_none().w(nameWidth).truncate().text_size(11).text_color(t.muted).tooltip(name).child(short(name)),
+    shard: shardTag(t, `run-${i}-shard`, shard),
+    name: machineName(t, `run-${i}-name`, name, nameWidth),
     ...progressParts(t, `run-${i}-bar`, tests, count),
-    time: h_flex().flex_none().min_w(48).justify_end().font_family(MONO).text_size(11).text_color(t.foreground).child(ranFor(since, now)),
-    cross: run === undefined ? null : crossOf(t, `run-${i}-cancel`, run, cancels.has(run), onCross),
+    time: h_flex().flex_none().min_w(48).justify_end().font_family(MONO).text_size(11).text_color(t.foreground).child(time),
+    icon: run === undefined ? null : iconOf(t, `run-${i}-chat`, chat, () => on.press(run), (cx) => on.ask(run, firstOf(row, time), cx)),
+    cross: run === undefined ? null : markOf(t, `run-${i}-cancel`, "×", "Cancel this run", () => on.press(run), cancels.has(run) ? null : (cx) => on.cancel(run, cx)), // Dimmed from a click until the run has gone.
   };
 }
 
-/** The X of a row, which cancels its run, by what `press` and `click` do. While it `isDimmed`, as from a click until the run has gone, a click does nothing. A press on it is kept from what is around it. */
-function crossOf(t, id, run, isDimmed, { press, click }) {
-  const cross = h_flex().id(id).flex_none().w(CROSS).justify_center().tooltip("Cancel this run")
+/** The icon of a row that starts a chat about its run. With no Herdr space here to show the chat in, it is dimmed and says why when pointed at. */
+function iconOf(t, id, { folder, away }, press, click) {
+  const icon = svg("mods/hive/run-chat.svg").flex_none().size(ICON); // It has the colour of the mark that it is in.
+  if (folder === null) return markOf(t, id, icon, away ? ELSEWHERE : NO_SPACE, press, null);
+  return markOf(t, id, icon, "Look into this run in a chat", press, click);
+}
+
+/** A mark at the end of a row, such as its X, which has `drawn` in it, says `tip` when pointed at, and calls `press` when the mouse is pressed on it and `click` with a click's cx. With null in place of `click` it is dimmed, and a click does nothing. A press on it is kept from what is around it. */
+function markOf(t, id, drawn, tip, press, click) {
+  const mark = h_flex().id(id).flex_none().w(MARK).justify_center().tooltip(tip)
     .on_mouse_down("left", (_event, cx) => {
       cx.stop_propagation();
-      press(run);
-    }).child("×");
-  if (isDimmed) return cross.text_color(t.dim);
-  return cross.text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click((_event, cx) => click(run, cx));
+      press();
+    }).child(drawn);
+  if (click === null) return mark.text_color(t.dim);
+  return mark.text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click((_event, cx) => click(cx));
 }
 
 const present = (...parts) => parts.filter((part) => part !== null);
 
-/** A run on one line, as the design has it. A run of no shard keeps the room for one, and so does one with no X while another row `hasCross`, so that the columns are in line. */
-function oneLine(t, { text, shard, name, bar, failed, count, time, cross }, i, hasCross) {
+/** A run on one line, as the design has it. A run of no shard keeps the room for one, and so does one with no icon and no X while another row `hasMarks`, so that the columns are in line. */
+function oneLine(t, { text, shard, name, bar, failed, count, time, icon, cross }, i, hasMarks) {
   return h_flex().id(`run-${i}`).flex_none().w_full().h(26).gap(8).items_center().border_t(1).border_color(t.border)
     .child(text.flex_none().w(190))
     .child(h_flex().flex_none().min_w(32).children(present(shard)))
     .children(present(name, bar, failed, count, time))
-    .when(hasCross, (el) => el.child(cross ?? div().flex_none().w(CROSS)));
+    .when(hasMarks, (el) => el.children([icon, cross].map((mark) => mark ?? div().flex_none().w(MARK))));
 }
 
 /** A run on two lines, in a tile that is too narrow for one. Each wraps where even that doesn't fit. */
-function twoLines(t, { text, shard, name, bar, failed, count, time, cross }, i) {
+function twoLines(t, { text, shard, name, bar, failed, count, time, icon, cross }, i) {
   const line = () => h_flex().w_full().flex_wrap().gap_x(8).items_center();
   return v_flex().id(`run-${i}`).flex_none().w_full().py(4).gap(2).border_t(1).border_color(t.border)
-    .child(line().child(text.flex_1().min_w(80)).children(present(shard, failed, time, cross)))
+    .child(line().child(text.flex_1().min_w(80)).children(present(shard, failed, time, icon, cross)))
     .child(line().children(present(bar, name, count)));
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: nothing read, a problem, no run, every kind of run, wide and narrow, with an X, a dimmed one, one that couldn't be cancelled and none, and runs that wait for a machine that they are pinned to, beside runs with no number. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: nothing read, a problem, no run, every kind of run, wide and narrow, with a chat icon, a dimmed one, one whose chat couldn't start and none, with an X, a dimmed one, one that couldn't be cancelled and none, and runs that wait for a machine that they are pinned to, beside runs with no number. */
 const NOW = 1_000_000_000;
 const busy = (name, text, more = {}) => ({ name, state: "busy", text, since: NOW - 35_000, tests: { ended: 11, failed: 0, all: 93 }, ...more });
 const RUNS = {
@@ -203,16 +254,18 @@ const RUNS = {
     { name: "mini-5", state: "off", text: "off", since: null, tests: null },
   ],
 };
-const CANCELS = [[13, null], [14, "The dispatcher has no run 14. It may have ended already."]];
+const MARKS = { cancels: new Map(), unstarted: null, chat: { folder: "/code", away: false } };
+const CANCELS = new Map([[13, null], [14, "The dispatcher has no run 14. It may have ended already."]]);
+const UNSTARTED = { run: 12, why: "Couldn't start a chat: herdr gave no answer in 10 seconds." };
 const SAMPLES = [
   [null, 640],
   [{ problem: "The dispatcher gave no answer in 5 seconds." }, 640],
   [{ waiting: 0, rows: RUNS.rows.slice(4) }, 640],
-  [RUNS, 640, CANCELS],
-  [RUNS, 200, CANCELS],
+  [RUNS, 640, { cancels: CANCELS, unstarted: UNSTARTED }],
+  [RUNS, 200, { cancels: CANCELS, chat: { folder: null, away: false } }],
   [{ waiting: 4, waitingFor: [{ name: "this Mac", runs: 1 }, { name: "you@mini-1", runs: 2 }], rows: RUNS.rows.slice(3) }, 640],
 ];
 
 export function samples(t) {
-  return SAMPLES.map(([at, width, cancels = []], i) => div().id(`runs-tile-sample-${i}`).w(width).h(232).flex_none().child(tile(t, at, width, NOW, new Map(cancels), { press() {}, click() {} })));
+  return SAMPLES.map(([at, width, marks], i) => div().id(`runs-tile-sample-${i}`).w(width).h(232).flex_none().child(tile(t, at, width, NOW, { ...MARKS, ...marks }, { press() {}, cancel() {}, ask() {} })));
 }

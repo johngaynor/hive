@@ -16,9 +16,9 @@ import { servicesDown, splitAppLine } from "../services/services.ts";
 import { commitIn, scoreStep, scoreTask, scorersOf, taskScorersOf } from "./score.ts";
 import { cardsShown, isSeenTo, runStep } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
-import { MOST_TIMES, QUESTION, isFinished, isUnscored, keepsServices, position, ranTooOften, waitsFor } from "./position.ts";
+import { MOST_TIMES, QUESTION, endsTrial, isFinished, isUnscored, keepsServices, position, ranTooOften, waitsFor } from "./position.ts";
 import { holdOf, saveRun } from "./run-file.ts";
-import type { CardPut, CardStart, CaseCard, Handoff, Run } from "./run-types.ts";
+import type { CardPut, CardStart, CaseCard, Handoff, Run, Trial } from "./run-types.ts";
 import type { IssueName } from "../trackers/tracker.ts";
 import { worktreesOf, wrongWith } from "../git/worktree.ts";
 import type { SessionError } from "../agent/claude.ts";
@@ -67,6 +67,7 @@ export async function runCard(
 }
 
 async function goOn(factory: Factory, run: Run, on: NonNullable<Parameters<typeof runCard>[2]>): Promise<Stop> {
+  if (run.trial?.ended !== undefined) return stopOf(run.trial.ended);
   const hold = holdOf(run.folder);
   const waitingAs = (who: string) => (wait: LimitWait) => noteCardEvent("limit-wait", run, () => ({ summary: `${who} waits for ${limitWaitText(wait)}` }));
   let ran = false;
@@ -97,8 +98,10 @@ async function goOn(factory: Factory, run: Run, on: NonNullable<Parameters<typeo
         saveRun(run); // First, so that a judge that is stopped isn't run again, as one of a step isn't.
         await scoreTask(factory, run, { doing: on.doing, waiting: waitingAs("the judge of the card") });
       }
-      return slices === undefined ? "end" : "sliced";
+      if (run.trial === undefined) return slices === undefined ? "end" : "sliced";
     }
+    // One that was held before its judge started hasn't ended, or hive resume wouldn't have it scored.
+    if (run.trial !== undefined && endsTrial(factory, run, next)) return isUnscored(run) ? "stopped" : endTrial(run, run.trial, "done");
     if (ranTooOften(run, next)) {
       // Only as it starts to go round. A later run that stops here at once was written of then.
       if (ran) noteCardEvent("failed", run, () => ({ summary: `Stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between` }));
@@ -137,10 +140,22 @@ async function goOn(factory: Factory, run: Run, on: NonNullable<Parameters<typeo
     on.handoff?.(handoff);
     if (handoff.next === null && !handoff.needsHuman) {
       noteCardEvent("failed", run, () => ({ summary: `${next} failed: ${firstLine(handoff.text)}` }));
-      return "failed";
+      return run.trial === undefined ? "failed" : endTrial(run, run.trial, "failed");
     }
     await scoreStep(scorers, run, handoff, from, { doing: on.doing, waiting: waitingAs(`the judge of ${next}`) });
   }
+}
+
+/** Saves that `trial`, which is of `run`, has ended, and how, and gives back why the run stopped. */
+function endTrial(run: Run, trial: Trial, ended: NonNullable<Trial["ended"]>): Stop {
+  trial.ended = ended;
+  saveRun(run);
+  return stopOf(ended);
+}
+
+/** Why the run of a trial that has ended as `ended` says that it stopped. */
+function stopOf(ended: NonNullable<Trial["ended"]>): Stop {
+  return ended === "done" ? "end" : "failed";
 }
 
 /** Notes in the events file that the run waits for the human at `gate`, with what they are asked. */
@@ -172,7 +187,8 @@ async function blockByWaits(run: Run): Promise<void> {
  * issue for its case, or a new one. A case that this run put in an issue already,
  * with no new failure that the watch saw since, goes to that issue with nothing
  * added. Where the repo names no place, or the card can't be put in an issue, it
- * stays in the hand-off as it is, with why in the second case. It notes what
+ * stays in the hand-off as it is, with why in the second case. So does each card
+ * of a benchmark's trial, whatever its repo names. It notes what
  * became of each card in the hand-off, shows that at its end, and saves the run
  * after each, so that a hive that is stopped meanwhile does the rest and repeats
  * nothing. With `start`, it starts the card of each issue that it made, at the
@@ -200,7 +216,7 @@ async function putCards(factory: Factory, run: Run, start?: StartCard): Promise<
   let where: { place: string | null; repo: string } | { why: string } | undefined;
   const whereTo = () => {
     try {
-      where ??= { place: readRepo(run.folder).issues, repo: path.basename(worktreesOf(run.folder).repo) };
+      where ??= { place: run.trial === undefined ? readRepo(run.folder).issues : null, repo: path.basename(worktreesOf(run.folder).repo) };
     } catch (error) {
       where = { why: wrongWith(error) };
     }

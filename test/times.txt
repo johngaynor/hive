@@ -30,6 +30,7 @@
 14.3 test/card/step-repo-design.test.ts
 16.1 test/card/step-services.test.ts
 13.8 test/card/step-told.test.ts
+7.4 test/card/trial.test.ts
 93.0 test/cli.test.ts
 1.6 test/compile-cache.test.ts
 0.4 test/docs.test.ts

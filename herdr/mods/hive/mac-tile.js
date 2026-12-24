@@ -25,9 +25,8 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, window } from "herdr";
-import { ELSEWHERE, NO_SPACE } from "./chat.js";
 import { levelOf, lookInto, pastOf, readingsOf, verdictOf } from "./readings.js";
-import { ChatStarter } from "./space-chat.js";
+import { ChatStarter, chatIcon } from "./space-chat.js";
 
 /** How often this Mac is read. Each of those rounds has one place in the charts. */
 const READ_MS = 5000;
@@ -201,16 +200,7 @@ function head(t, id, data, chat) {
       .when(says !== "", (el) => el.tooltip(says).child(says.replaceAll("\n", " "))))
     .child(h_flex().flex_none().gap(5).items_center().text_size(11)
       .child(div().id(`${id}-light`).flex_none().size(7).rounded(3.5).bg(level === "ok" ? t.done : ink))
-      .child(count === 0 ? div().id(`${id}-verdict`).text_color(ink).child(text) : chatIcon(t, `${id}-chat`, ink, `${text}: ${pastOf(rows, data.update)}`, chat, lookInto(data, spec))));
-}
-
-/** The icon that stands for a verdict that counts something, in its colour, `ink`. A click starts a chat in the Herdr space's folder with `first` as its first message. Pointed at, it says what is counted, `counted`, and what a click does. With no Herdr space here to show the chat in, it is dimmed, says why in place of that, and a click does nothing. A press on it is kept from what is around it. */
-function chatIcon(t, id, ink, counted, { folder, away, change }, first) {
-  const icon = div().id(id).flex_none()
-    .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
-    .child(svg("mods/hive/chat.svg").flex_none().size(13));
-  if (folder === null) return icon.text_color(t.dim).tooltip(`${counted}. ${away ? ELSEWHERE : NO_SPACE}`);
-  return icon.text_color(ink).cursor_pointer().hover((s) => s.text_color(t.foreground)).tooltip(`${counted}. Look into it in a chat`).on_click((_event, cx) => change(folder, cx, first));
+      .child(count === 0 ? div().id(`${id}-verdict`).text_color(ink).child(text) : chatIcon(t, `${id}-chat`, ink, chat, lookInto(data, spec), "Look into it in a chat", `${text}: ${pastOf(rows, data.update)}. `)));
 }
 
 /** A cell, with its name, its figure at the top right and its share. What is put in it after that is at its bottom. One that couldn't be read says why when it is hovered. */

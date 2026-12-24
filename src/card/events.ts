@@ -86,8 +86,9 @@ export function noteEvent(event: EventName, fields: () => EventFields): void {
   }
 }
 
-/** Notes an event about the card in `run`, with its name, title, worktree, repo and links, and what is in `more`. */
+/** Notes an event about the card in `run`, with its name, title, worktree, repo and links, and what is in `more`. It notes none about a benchmark's trial, which isn't the human's to see to. */
 export function noteCardEvent(event: EventName, run: Run, more: () => Pick<EventFields, "summary"> & Partial<EventFields>): void {
+  if (run.trial !== undefined) return;
   noteEvent(event, () => ({ ...cardFields(run), ...more() }));
 }
 

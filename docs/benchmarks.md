@@ -168,3 +168,45 @@ What is so of both:
 - git can't make one of the two. That is so when the repo is a shallow clone, as by `git clone --depth=1`, since git refuses the push from it.
 
 **`removeTrialRepo` removes the folder with all that is in it.** It refuses, and removes nothing, when the folder doesn't hold both `origin.git` and `repo`, or when one of the three is a link or a file. When it can't remove all of it, such as when a folder in it can't be written, it says why, and what is left is yours to remove.
+
+## How a trial's card runs
+
+A trial takes a task's card through a factory's steps, as any card goes through them, but in [the trial's repo](#a-trials-repo) and up to a step that is named, and hive tells no one outside of it. hive has the code for this, and no command starts a trial yet. `startTrial` in [`src/card/trial.ts`](../src/card/trial.ts) starts one, and the code that calls it has the steps run. It is given:
+
+- the `repo` folder of the trial's repo, and the main folder of the real one
+- the factory's folder
+- the task's prompt and labels
+- the steps to stop before, by their names
+
+**The card's text is the prompt, without the lines that start with `Link:`.** hive goes by such a line to tell which issue a card came from, so a trial's card leads to none.
+
+**It works in a worktree of the trial's repo,** in the folder `repo-worktrees` beside `repo`, on a branch of its own. The labels choose the step that it starts at and the gates that ask, but a `Repo/` label says nothing here.
+
+How it ends is kept with its run:
+
+| It ends as | When |
+| -- | -- |
+| `done` | The step that would come next is one of those to stop before, or is [inside one of them](the-factory-spec.md#steps-inside-a-step). When the card comes to none of them, it ends at the factory's end |
+| `failed` | A step hands off that it can't be done |
+
+- **Once it has ended, none of its steps runs again,** also not with `hive resume` or `hive answer` in its worktree.
+- **It waits for an answer as a card does,** when a step asks or a gate does. A gate after the last step asks first, and the trial ends only once that is approved.
+- **It stops as a card does when a step crashes or when it keeps going round.** It hasn't ended then.
+- **`hive stop` in its worktree stops it as it does a card,** until `hive resume`. When the trial has ended, also as `hive stop` was at it, it says that instead. It looks for no pull request, also when [something else changed the trial's run](what-an-agent-can-do.md#what-an-agent-can-do), since a trial has none.
+- **[The factory's scorers](the-factory-spec.md#scorers) grade it as they do a card.** So one with `scopeMode: task` grades it at the factory's end, before the trial ends, and not when it ends before a step, since the card hasn't been through all its steps then.
+
+What a trial leaves out:
+
+- **It needs no space,** though [no other card starts without one](spaces.md#spaces). The factory has to be [for the real repo](the-factory-spec.md#the-repos-that-a-factory-and-its-workers-name), when it names repos.
+- **hive reads, moves and comments on no issue for it,** in Linear or on GitHub.
+- **It writes no event** to [the events file](the-events-file.md#the-events-file), so the notifier sends nothing.
+- **hive files no issue from it,** also when `issues` in the repo's `hive.yaml` names a place. [The cards that a step gives](routines.md#where-the-pr-steps-cards-go) stay in its hand-off, and the trial waits for an answer. A [flaky test](the-log.md#the-log) of a trial is filed nowhere.
+
+**Its steps' agents may do what a card's may.** So a step that is to reach GitHub, such as `pr`, belongs among those to stop before.
+
+**Its services come up [as a card's do](step-keys.md#bringing-up-a-steps-services),** which leaves two gaps in a repo whose `hive.yaml` names services:
+
+- **Two trials of one task that run at once share a Compose project,** since hive calls it by the worktree's folder, which has the same name in both. One then replaces or brings down the services of the other.
+- **Services that a last step keeps up stay up,** as with `x-keep-services: true`, when the trial goes to the factory's end. No watch brings them down. While the trial's worktree is there, a card that needs their slot does, and after that it is yours to do.
+
+**Its log is that of the trial's repo,** the file `hive-log.jsonl` in the `.git` folder of `repo`, with each step's time and cost, the findings and the scores. The real repo's log gets no line, and `removeTrialRepo` removes the trial's with the rest.

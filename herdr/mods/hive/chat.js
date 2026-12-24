@@ -24,8 +24,8 @@ const ASK_MS = 200;
 const AWAY_MS = 150;
 /** How long Herdr has to end a chat that you closed, before it is in the row again. */
 const CLOSE_MS = 3000;
-/** How long each read before a chat may take: that of what it is told, and that of the account it runs on. So a stuck one can't keep Start a chat waiting for ever. */
-const READ_MS = 10_000;
+/** How long each read before a chat may take: that of what it is told, that of the account it runs on, and that of the folder it starts in, which space-read.js does for the chats about a run. So a stuck one can't keep Start a chat waiting for ever. */
+export const READ_MS = 10_000;
 export const ELSEWHERE = "Chats run only on this computer, and this space is on another one.";
 export const NO_SPACE = "Open a space to chat in it.";
 

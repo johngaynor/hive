@@ -226,7 +226,7 @@ Each subject has a doc of its own in `docs/`:
 - [Local services](docs/local-services.md): the services that a repo's cards need, such as a database or its app.
 - [The factory spec](docs/the-factory-spec.md): the version of the Open Factory Spec that hive reads, what of it hive refuses, a prompt's parameters, and what a factory can import and extend.
 - [MCP servers](docs/mcp-servers.md): `hive mcp`, which lists the MCP servers that a factory gives its workers, and has you approve each one's exact entry.
-- [Benchmarks](docs/benchmarks.md): a factory's benchmark suites and tasks, what hive reads and refuses, and the repo of a trial. hive runs none yet.
+- [Benchmarks](docs/benchmarks.md): a factory's benchmark suites and tasks, what hive refuses, and a trial's repo and card. hive runs none yet.
 - [The default factory](docs/the-default-factory.md): the steps that hive's own factory takes a card through, and the labels that change them.
 - [The docs factory](docs/the-docs-factory.md): hive's factory for a card that changes only docs, its steps and how to use it.
 - [A step's keys](docs/step-keys.md): the keys of a step or a gate: `x-model`, `x-web`, `x-subagents`, `x-may`, `x-findings`, `x-services`, `x-without-app` and `x-label`. Also a worker's effort.

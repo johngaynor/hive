@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { mock, test } from "node:test";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "../fake-herdr.ts";
+import { API, endReads, lookOf } from "./chat-icon.ts";
 
 // The scene moves with the time, so it goes on only when a test says so.
 mock.timers.enable({ apis: ["Date"], now: 1_000_000_000_000 });
@@ -696,3 +697,139 @@ for (const [what, seen, head, said, row] of NOTES) {
     assert.deepEqual(counts.map(([, color]) => color), ["muted", row ? "ansi1" : "muted", "muted", "muted"]);
   });
 }
+
+/** What the chat icon of a row says when a click on it starts a chat. */
+const LOOK = "Look into this card in a chat";
+
+test("each row of the tile Needs you has a chat icon just before how long its card has stood so", async () => {
+  const { ids, rows } = await tile({
+    repo: "/code/api",
+    cards: [
+      card("asks", "Asking", 8, { asks: { key: "q1" } }),
+      card("approve", "Approve?", 9, { asks: { key: "q2" } }),
+      card("stuck", "Stuck", 41, { steps: [], at: 0 }),
+      card("see-pr", "See PR", 185, { at: 4 }),
+      card("no-pr", "No PR", 3 * DAY, { at: 4 }),
+    ],
+  });
+  const ends = rows.map((name) => {
+    const [icon, time] = ids.get(`needs-card-/code/${name}`).kids.slice(-2);
+    return [icon.elementId, lookOf(icon), icon.kids.map((kid: any) => [kid.file, kid.side, "color" in kid]), read(time).texts.map(({ text }) => text)];
+  });
+  // The picture has the colour of its box, also under the pointer.
+  assert.deepEqual(ends, [["asks", "8m"], ["approve", "9m"], ["stuck", "41m"], ["see-pr", "3h"], ["no-pr", "3d"]].map(([name, time]) => [
+    `needs-chat-/code/${name}`, ["muted", "foreground", true, true, LOOK], [["mods/hive/chat.svg", 13, false]], [time],
+  ]));
+});
+
+/** A Herdr space on the folder of a hive space, which is no repo's folder and has no repo's name. */
+const ACME = { ...API, name: "acme", folder: "/spaces/acme" };
+
+/** Each row is a card, as `card` is given it, the first message of the chat that a click on the chat icon of its row starts, and what the read of its cards has beside them, when that isn't one repo. */
+const FIRST: [what: string, its: Parameters<typeof card>, first: string, of?: object][] = [
+  ["a stuck card with an issue", ["sort-the-orders", "Stuck", 8, { id: "LAB-131", title: "Sort the orders by date", folder: "/code/api-worktrees/sort-the-orders" }],
+    "Look into the card LAB-131: Sort the orders by date, which is Stuck at the step build for 8m, in /code/api-worktrees/sort-the-orders."],
+  ["a card with no issue", ["fix-it", "Approve?", 120, { at: 0, asks: { key: "q1" } }],
+    "Look into the card fix-it: About fix-it, which is Approve? at the step plan for 2h, in /code/fix-it."],
+  ["a card with no steps", ["cut-off", "Stuck", 3 * DAY, { steps: [], at: 0 }],
+    "Look into the card cut-off: About cut-off, which is Stuck for 3d, in /code/cut-off."],
+  ["a card that is past its steps", ["page-through", "No PR", 0, { id: "LAB-125", at: 4, repo: null }],
+    "Look into the card LAB-125: About page-through, which is No PR for 0m, in /code/page-through."],
+  ["a card in a space with several repos", ["show-a-total", "See PR", 185, { id: "LAB-126", title: "Show an order's total", at: 4, folder: "/code/api-worktrees/show-a-total", repo: "api" }],
+    "Look into the card LAB-126: Show an order's total, which is See PR for 3h, in /code/api-worktrees/show-a-total, of the repo api.", { repo: null, repos: REPOS, noRepo: NO_REPO }],
+];
+for (const [what, its, first, of = { repo: "/code/api" }] of FIRST) {
+  test(`a click on the chat icon of ${what} in the tile Needs you starts one chat in the folder of the Herdr space, whose first message says which card it is and how it stands`, async () => {
+    const asked = card(...its);
+    const { again } = await tile({ ...of, cards: [asked, card("other", "Stuck")] });
+    world.spaces = [ACME];
+    const click = (folder: string) => again().get(`needs-chat-${folder}`).click({}, context());
+    const before = world.asked.length;
+    click(asked.folder);
+    click(asked.folder);
+    click("/code/other");
+    assert.deepEqual(world.asked.slice(before).map(([, [file]]: [string, string[]]) => path.basename(file!)), ["cards.ts", "chat-account.ts"], "a click while the chat starts, on this icon or another row's, starts none");
+    await endReads(before);
+    assert.equal(world.hcs.length, 1);
+    const [args] = world.hcs[0];
+    assert.deepEqual(args.slice(4, 8), ["--cwd", "/spaces/acme", "--label", "hive.chat=/spaces/acme"]);
+    assert.deepEqual(args.slice(-2), [first, ""], "its first message, and no account's folder");
+    assert.deepEqual(world.kept["hive-chats"], { "/spaces/acme": "t1" }, "it is picked in the Chat section");
+  });
+}
+
+test("a press and a click on the chat icon of a row in the tile Needs you are kept from the row, whose dialog opens with a click on the rest of it", async () => {
+  const { again } = await tile({ repo: "/code/api", cards: [card("stuck", "Stuck")] });
+  world.spaces = [API];
+  const ids = again();
+  const icon = ids.get("needs-chat-/code/stuck");
+  assert.equal(icon.pressButton, "left");
+  for (const does of ["press", "click"]) {
+    const cx = context();
+    icon[does]({}, cx);
+    assert.equal(cx.stopped, true, `a ${does} stops at the icon`);
+  }
+  assert.deepEqual(world.overlays, []);
+  ids.get("needs-card-/code/stuck").click({}, context());
+  assert.deepEqual(world.overlays.map(({ props }: { props: object }) => props), [{ part: "stuck", folder: "/code/stuck" }]);
+});
+
+// Each row is why no chat can start, the Herdr spaces that there are then, and what the icon says.
+for (const [what, spaces, why] of [
+  ["with no Herdr space open", [{ ...API, active: false }], "Open a space to chat in it."],
+  ["in a Herdr space on another computer", [{ ...API, machine: "you@mini-1" }], "Chats run only on this computer, and this space is on another one."],
+] as [string, object[], string][]) {
+  test(`${what}, the chat icon of a row in the tile Needs you is dimmed, says why when you point at it, and takes no click`, async () => {
+    const { again } = await tile({ repo: "/code/api", cards: [card("stuck", "Stuck")] });
+    const icon = () => again().get("needs-chat-/code/stuck");
+    world.spaces = [API];
+    assert.deepEqual(lookOf(icon()), ["muted", "foreground", true, true, LOOK], "before that, a click starts a chat");
+    world.spaces = spaces;
+    assert.deepEqual(lookOf(icon()), ["dim", null, false, false, why]);
+    const cx = context();
+    icon().press({}, cx);
+    assert.deepEqual([icon().pressButton, cx.stopped], ["left", true], "a press on it is still kept from the row");
+  });
+}
+
+test("when the chat of a row can't start, the tile Needs you says why in red right over its rows, while it has any, until a chat starts", async () => {
+  const needy = { repo: "/code/api", cards: [card("stuck", "Stuck"), card("no-pr", "No PR")], problem: "node ended with 1" };
+  const { again } = await tile(needy);
+  const { tellUnsent }: any = await import("../../herdr/mods/hive/seen.js");
+  tellUnsent({ q1: { title: "About asks", place: "/code/api", text: "Yes", why: "It is gone." } });
+  world.spaces = [API];
+  /** Clicks the icon of the row of this card, and gives the number of the first read of the chat that this starts, for endReads. */
+  const click = (name: string) => {
+    const from = world.asked.length;
+    again().get(`needs-chat-/code/${name}`).click({}, context());
+    return from;
+  };
+  /** The first text of each part of the list, down to its first row, with its colour. */
+  const over = () => {
+    const { kids } = again().get("needs-rows");
+    const first = kids.findIndex((kid: any) => "elementId" in kid && kid.elementId.startsWith("needs-card-"));
+    return kids.slice(0, first === -1 ? undefined : first).map((kid: any) => read(kid).texts[0]);
+  };
+  const usual = over();
+  assert.deepEqual([usual.length, usual[0]], [2, FAILED], "the read that failed, and the answer that wasn't sent");
+
+  world.hcEnds = { code: 1, stdout: "", stderr: "no room\n" };
+  await endReads(click("stuck"));
+  const failed = [...usual, { text: "Couldn't start a chat: no room", color: "ansi1" }];
+  assert.deepEqual(over(), failed);
+
+  world.kept["hive-seen"] = { ...needy, cards: IDLE };
+  assert.deepEqual(over(), usual, "with no row, there is no icon that could start the next chat");
+  tellUnsent({});
+  world.kept["hive-seen"] = { repo: "/code/api", cards: IDLE };
+  assert.deepEqual(partsOf(again()), ["needs-head", "needs-hive"], "nor does the line keep the hive scene away");
+  world.kept["hive-seen"] = { repo: "/code/api", cards: needy.cards };
+  assert.deepEqual(over(), failed.slice(-1), "it is back with the next row");
+
+  world.hcEnds = null;
+  const from = click("no-pr");
+  assert.deepEqual(over(), failed.slice(-1), "after a click whose chat hasn't started yet");
+  await endReads(from);
+  assert.equal(world.hcs.length, 2);
+  assert.deepEqual(over(), []);
+});
