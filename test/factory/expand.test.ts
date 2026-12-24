@@ -121,7 +121,7 @@ const UNUSED: [what: string, change: (factory: string) => void][] = [
   ["an automation of the shared factory that is on", automation("nightly", SCHEDULE)],
   ["an automation of the shared factory with an unknown key", automation("nightly", `enabled: false\n${SCHEDULE}\nshift: night`)],
   ["an @more folder in the shared automations, runners, scorers and routers", overriding("automations/@more/nightly", "runners/@more/big", "scorers/@more/tidy", "routers/@more/cheap")],
-  ["a link among the shared workers that leads to no worker",(factory) => symlinkSync("../stages", path.join(factory, "workers/notes"))],
+  ["a link among the shared workers that leads to no worker", (factory) => symlinkSync("../stages", path.join(factory, "workers/notes"))],
   ["an imports of the shared factory with no import file in it", (factory) => void withImports(factory, { "notes.md": "" })],
 ];
 for (const [what, change] of UNUSED) {
@@ -516,7 +516,7 @@ const LET_THROUGH: [what: string, records: string, change: (factory: string) => 
   ["has a worker that isn't selected and requires a repo that the import doesn't have", "23",(factory) => writeWorker(factory, "other", "requiredRepos: [{ owner: acme, name: web }]", "Theirs."), "workers/other: its requiredRepos has acme/web, which the factory's repositories doesn't have"],
   ["has a worker that isn't selected and whose worker.md has no ---", "25", (factory) => { writeWorker(factory, "other", "", ""); writeFileSync(path.join(factory, "workers/other/worker.md"), "Theirs.\n"); }, "workers/other/worker.md: it must start with a line of --- and have a second one that ends its settings"],
   ["has a key under x-hive in workerDefaults", "26", harnessEnd('model: "" }\n  x-hive: { may: read }'), "factory.yaml workerDefaults: its x-hive has may, which hive doesn't know there"],
-  ["overrides a worker in place", "29", overriding("workers/@more/reviewer"), ...noOverride("reviewer", "more")],
+  ["overrides a worker in place", "30", overriding("workers/@more/reviewer"), ...noOverride("reviewer", "more")],
 ];
 
 for (const [what, records, change, problem] of LET_THROUGH) {
@@ -1882,6 +1882,8 @@ const block = (yaml: string, name = "strict") => (folder: string) => {
   mkdirSync(path.join(folder, "settings"), { recursive: true });
   writeFileSync(path.join(folder, "settings", `${name}.yaml`), `${yaml}\n`);
 };
+/** Writes several settings blocks, by their names. */
+const blocks = (all: Record<string, string>) => (folder: string) => { for (const [name, yaml] of Object.entries(all)) block(yaml, name)(folder); };
 /** Has the factory or routine in `folder` have `top` at the top of its factory.yaml in place of its own workerDefaults. */
 const topped = (folder: string, top: object) => {
   const { workerDefaults: _, blueprint, ...rest } = parse(readFileSync(path.join(folder, "factory.yaml"), "utf8"));
@@ -1895,6 +1897,9 @@ const HIGH_BLOCK = `workerDefaults: ${JSON.stringify(HIGH)}`;
 /** A block with other workerDefaults, and with what hive refuses in one that is extended. */
 const OTHER_BLOCK = "hooks: []\nworkerDefaults: { model: haiku }";
 const FROM_BLOCK = { extends: "base/strict" };
+const HAIKU = { model: "haiku" };
+const HAIKU_BLOCK = `workerDefaults: ${JSON.stringify(HAIKU)}`;
+const FROM_TWO = { extends: ["base/strict", "base/late"] };
 const LET_BE = { harness: { ...HIGH.harness, auth: null }, runner: null, secrets: [] };
 
 /** Each row is a factory or a routine that imports, how it is made with its import changed, the folder of that import, one with a blueprint of its own that is like the import's, and how hive reads its agents. */
@@ -1937,6 +1942,30 @@ const SETTLED_BY: [what: string, top: object, shared: (folder: string) => void, 
     "that extends a settings block reads nothing of the one of that name that another import selects",
     FROM_BLOCK,
     (folder) => { block(HIGH_BLOCK)(folder); block(OTHER_BLOCK)(path.join(folder, "../..")); },
+    HIGH,
+    (folder, sha) => void withImports(folder, { "other.yaml": `source: acme/parts@${sha}\nsettings: { include: [strict] }\n` }),
+  ],
+  [
+    "that extends a settings block with none of its own takes the workerDefaults of the last block that this one extends",
+    FROM_BLOCK,
+    blocks({ strict: "extends: [first, second]", first: HAIKU_BLOCK, second: HIGH_BLOCK }),
+    HIGH,
+  ],
+  ["that extends a settings block takes its workerDefaults over those of the block that it extends", FROM_BLOCK, blocks({ strict: `extends: first\n${HIGH_BLOCK}`, first: HAIKU_BLOCK }), HIGH],
+  [
+    "that extends two settings blocks takes the workerDefaults of the later one, which come from the block that it extends",
+    FROM_TWO,
+    blocks({ strict: `extends: first\n${HAIKU_BLOCK}`, late: "extends: first", first: HIGH_BLOCK }),
+    HIGH,
+    undefined,
+    "strict, late",
+  ],
+  ["that extends two settings blocks and has workerDefaults of its own keeps those", { ...FROM_TWO, workerDefaults: { model: "sonnet" } }, blocks({ strict: HIGH_BLOCK, late: HAIKU_BLOCK }), { model: "sonnet" }, undefined, "strict, late"],
+  ["that extends two settings blocks takes the workerDefaults of the first when the later one has none", FROM_TWO, blocks({ strict: HIGH_BLOCK, late: "description: Ours." }), HIGH, undefined, "strict, late"],
+  [
+    "that extends settings blocks of two imports goes by the order of its list",
+    { extends: ["other/strict", "base/strict"] },
+    (folder) => { block(HIGH_BLOCK)(folder); block(HAIKU_BLOCK)(path.join(folder, "../..")); },
     HIGH,
     (folder, sha) => void withImports(folder, { "other.yaml": `source: acme/parts@${sha}\nsettings: { include: [strict] }\n` }),
   ],
@@ -1996,7 +2025,12 @@ const SETTINGS_WRONG: [what: string, shared: (folder: string) => void, problems:
   ["extends a settings block of an import that isn't there", block(HIGH_BLOCK), () => ["factory.yaml: it extends other/strict, and there is no imports/other.yaml"], { extends: "other/strict" }],
   ["extends settings by a plain name", block(HIGH_BLOCK), () => ['factory.yaml: it extends "strict", which must be as in <import>/<settings>'], { extends: "strict" }],
   ["extends settings by a list of one plain name", block(HIGH_BLOCK), () => ['factory.yaml: it extends "strict", which must be as in <import>/<settings>'], { extends: ["strict"] }],
-  ["extends two settings blocks", (folder) => { block(HIGH_BLOCK)(folder); block(HIGH_BLOCK, "other")(folder); }, () => ["factory.yaml: it extends more than one settings block, which hive can't read yet"], { extends: ["base/strict", "base/other"] }, "strict, other"],
+  [
+    "extends two settings by a list with nothing right in it",
+    block(HIGH_BLOCK),
+    () => ['factory.yaml: it extends "strict", which must be as in <import>/<settings>', `factory.yaml: it extends base/late, and ${BASE} doesn't select the settings late`],
+    { extends: ["strict", "base/late"] },
+  ],
   ["extends a settings block that isn't there", () => {}, (sha) => [`${BASE}: acme/parts at ${sha} has no settings/strict.yaml`]],
   ["selects a settings block that isn't there and extends none", () => {}, (sha) => [`${BASE}: acme/parts at ${sha} has no settings/strict.yaml`], { workerDefaults: HIGH }],
   ["extends a settings block that is there only in other capitals", block(HIGH_BLOCK, "Strict"), (sha) => [`${BASE}: acme/parts at ${sha} has no settings/strict.yaml`]],
@@ -2007,8 +2041,31 @@ const SETTINGS_WRONG: [what: string, shared: (folder: string) => void, problems:
   ["extends a settings block that isn't YAML",block("description: 'Ours"), () => [`${BLOCK}: Missing closing 'quote at line 2, column 1:`]],
   ["extends a settings block that fails the schema", block("workerDefaults: { model: opus, effort: high }\nmodel: opus"), () => [`${BLOCK}: must NOT have additional properties: model`, `${BLOCK} workerDefaults: must NOT have additional properties: effort`]],
   ["extends a settings block that extends one of another source", block(`extends: { source: acme/more, name: base }\n${HIGH_BLOCK}`), () => [`${BLOCK}: it extends a block of another source, which hive can't read yet`]],
-  ["extends a settings block that extends another", block(`extends: base\n${HIGH_BLOCK}`), () => [`${BLOCK}: it extends another block, which hive can't read yet`]],
-  ["extends a settings block that extends a list of both kinds", block(`extends: [base, { source: acme/more, name: base }]\n${HIGH_BLOCK}`), () => [`${BLOCK}: it extends a block of another source, which hive can't read yet`, `${BLOCK}: it extends another block, which hive can't read yet`]],
+  ["extends a settings block that extends a list of both kinds", block(`extends: [parent, { source: acme/more, name: parent }]\n${HIGH_BLOCK}`), (sha) => [`${BLOCK}: it extends a block of another source, which hive can't read yet`, `${BASE}: acme/parts at ${sha} has no settings/parent.yaml`]],
+  ["extends a settings block that extends one with hooks", blocks({ strict: `extends: parent\n${HIGH_BLOCK}`, parent: `hooks: []\n${HIGH_BLOCK}` }), () => [`${BASE}: settings parent: ${NO_HOOKS}`]],
+  [
+    "extends two settings blocks that both extend one with hooks",
+    blocks({ strict: `extends: parent\n${HIGH_BLOCK}`, late: "extends: parent", parent: "hooks: []" }),
+    () => [`${BASE}: settings parent: ${NO_HOOKS}`],
+    FROM_TWO,
+    "strict, late",
+  ],
+  ["extends a settings block that extends one that isn't there", block(`extends: parent\n${HIGH_BLOCK}`), (sha) => [`${BASE}: acme/parts at ${sha} has no settings/parent.yaml`]],
+  [
+    "extends a settings block that extends one that is a link",
+    (folder) => { blocks({ strict: `extends: parent\n${HIGH_BLOCK}`, parent: HIGH_BLOCK })(folder); linked(folder, "settings/parent.yaml"); },
+    (_, at) => [`${BASE}: settings/parent.yaml in ${at} is a link, and hive takes only files`],
+  ],
+  [
+    "extends a settings block that extends one by a path",
+    block(`extends: ../strict\n${HIGH_BLOCK}`),
+    () => ['must match pattern "^[^/\\\\:*?\\[\\]\\s]+$"', "must be object", "must match a schema in anyOf", "must be array", "must match exactly one schema in oneOf"].map((problem) => `${BLOCK} extends: ${problem}`),
+  ],
+  ["extends a settings block that extends itself", block(`extends: strict\n${HIGH_BLOCK}`), () => [`${BLOCK}: it extends itself`]],
+  ["extends a settings block that extends itself through another", blocks({ strict: `extends: b\n${HIGH_BLOCK}`, b: "extends: strict" }), () => [`${BLOCK}: it extends itself, through b`]],
+  ["extends a settings block that extends itself through two others", blocks({ strict: `extends: b\n${HIGH_BLOCK}`, b: "extends: c", c: "extends: strict" }), () => [`${BLOCK}: it extends itself, through b and c`]],
+  ["extends a settings block that leads to a circle", blocks({ strict: `extends: a\n${HIGH_BLOCK}`, a: "extends: b", b: "extends: a" }), () => [`${BASE}: settings a: it extends itself, through b`]],
+  ["extends both settings blocks of a circle", blocks({ strict: `extends: late\n${HIGH_BLOCK}`, late: "extends: strict" }), () => [`${BLOCK}: it extends itself, through late`], FROM_TWO, "late, strict"],
   ["extends a settings block and has no workerDefaults, and nor has the block", block("description: Ours."), () => ["factory.yaml: neither it nor the settings that it extends has workerDefaults"]],
   [
     "extends a settings block with what hive can't carry out at its top",

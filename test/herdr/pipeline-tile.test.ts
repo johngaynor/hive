@@ -1,6 +1,7 @@
 // Starts hive: none
 // The tile Pipeline of the layout hive-v3, drawn from the cards that the panel last read
-// and from its own reads of the factories. What its columns have is in pipeline.test.ts.
+// and from its own reads of the factories, and its column Todo from what the section of
+// Dependencies and Issues read. What its columns have is in pipeline.test.ts.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -74,8 +75,12 @@ async function pipeline(t: TestContext, seen: object | undefined, said: object |
 }
 type Drawn = ReturnType<typeof drawn>;
 const words = (tree: any): string[] => drawn(tree).texts.map(({ text }) => text);
-/** The steps that have a column, in order. */
-const steps = ({ ids }: Drawn): string[] => ids.get("pipeline-columns").kids.map(({ elementId }: any) => elementId.slice("pipeline-step-".length));
+/** The steps that have a column, in order, which come after the column Todo. */
+const steps = ({ ids }: Drawn): string[] => {
+  const [todo, ...others] = ids.get("pipeline-columns").kids.map(({ elementId }: any) => elementId);
+  assert.equal(todo, "pipeline-todo");
+  return others.map((id: string) => id.slice("pipeline-step-".length));
+};
 /** The names of the cards in the column of `step`, in order. */
 const cardsOf = ({ ids }: Drawn, step: string): string[] => ids.get(`pipeline-step-${step}-cards`).kids.map(({ elementId }: any) => elementId.slice("pipeline-card-/code/".length));
 /** The colour of a card's light, and whether it is hollow. */
@@ -103,6 +108,7 @@ test("the Pipeline tile has its head row, a column as wide as the others for eac
     { text: "Pipeline", color: "foreground" },
     { text: "4", color: "foreground" }, { text: "cards under way", color: "muted" },
     { text: "2", color: "blocked" }, { text: "need you", color: "muted" },
+    { text: "–", color: "dim" }, { text: "wait to start", color: "muted" },
     { text: "Factory", color: "muted" }, { text: "main", color: "background" }, { text: "text", color: "muted" },
   ]);
   assert.ok(!("tip" in ids.get("pipeline-under")));
@@ -183,7 +189,7 @@ test("a card whose answer is on its way counts as Working in the Pipeline tile, 
     card("lost", "Stuck", 0, 0, { id: "LAB-7", steps: [], text: lost }),
     card("gone", "Stuck", 0, 0, { steps: [], text: unread }),
   ] }, LISTED, { answers: { q1: "Yes" } })).draw();
-  assert.deepEqual(words(ids.get("pipeline-head")), ["Pipeline", "3", "cards under way", "2", "need you"]);
+  assert.deepEqual(words(ids.get("pipeline-head")), ["Pipeline", "3", "cards under way", "2", "need you", "–", "wait to start"]);
   assert.equal(ids.get("pipeline-under").tip, `In no column, since hive can't tell the step:\nLAB-7: ${lost}\ngone: ${unread}`);
   assert.deepEqual([lightOf(ids, "asks"), ids.get("pipeline-card-/code/asks").edge], ["working, hollow", "border"]);
   assert.deepEqual(words(ids.get("pipeline-text-/code/asks")), ["your answer is on its way"]);
@@ -397,7 +403,7 @@ test("a click on a factory or a repo in the Pipeline tile keeps only its cards i
   let now = its.draw();
   assert.deepEqual(shown(now), ALL_MAIN);
   assert.deepEqual(pickedOf(now), [["main"], ["All repos"]]);
-  assert.deepEqual(words(now.ids.get("pipeline-head")).slice(5), ["Factory", "main", "text", "All repos", "api", "web"]);
+  assert.deepEqual(words(now.ids.get("pipeline-head")).slice(7), ["Factory", "main", "text", "All repos", "api", "web"]);
   assert.deepEqual([FOLDER, OTHER].map((folder) => now.ids.get(button(folder)).tip), [FOLDER, OTHER]);
   assert.deepEqual([now.ids.get(button(FOLDER)).fill, now.ids.get("tab-All repos").fill], ["foreground", "foreground"]);
 
@@ -541,4 +547,139 @@ test("a repo picked in the Pipeline tile has a 0 when its own cards could be rea
     assert.deepEqual(shown(now), [counts], chip);
     assert.deepEqual(words(now.ids.get("pipeline-note-0")), ["Couldn't read the cards of web: It is broken."], chip);
   }
+});
+
+/** An open issue as issues.ts gives it, in Todo, which the issues `blockers` block. */
+const issue = (id: string, blockers: string[] = [], more: object = {}) => ({ id, identifier: `LAB-${id}`, title: `About ${id}`, url: `https://linear.app/acme/issue/LAB-${id}`, state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, labels: ["Space/acme"], blockers: blockers.map((id) => ({ id })), subIssues: [], ...more });
+const BACKLOG = { state: { name: "Backlog", type: "backlog", position: 0 } };
+
+/** The tile beside the section of Dependencies and Issues, once each read of the issues has ended as `reads` says, a minute after the one before. With `team` null, the space has none. */
+async function beside(t: TestContext, seen: object, reads: object[], team: string | null = "LAB") {
+  const its = await pipeline(t, seen);
+  world.space = `pipeline-${spaces}`;
+  world.kept["hive-teams"] = team === null ? {} : { [world.space]: team };
+  world.props = { part: "issues" };
+  const cx = context();
+  const section: any = new (await import("../../herdr/mods/hive/main.js")).default();
+  section.init({}, cx);
+  section.render(cx); // It asks for the issues as it is drawn.
+  for (const [i, said] of reads.entries()) {
+    if (i > 0) for (const { ms, tick } of cx.timers) if (ms === 60_000) tick(cx);
+    await its.end(said);
+  }
+  return its;
+}
+/** What the column Todo shows: its count, the notes in it and the ids of its issues. */
+const todo = ({ ids }: Drawn) => {
+  const kids: any[] = ids.get("pipeline-todo-issues").kids;
+  const isIssue = ({ elementId }: any) => elementId.startsWith("pipeline-issue-");
+  return {
+    count: words(ids.get("pipeline-todo-head"))[1],
+    notes: kids.filter((kid) => !isIssue(kid)).flatMap((kid) => drawn(kid).texts),
+    issues: kids.filter(isIssue).map(({ elementId }) => elementId.slice("pipeline-issue-".length)),
+  };
+};
+
+const API_ONLY = { repo: "/code/api", cards: ONE };
+/** What a space with several repos has for the issues, as cards.ts gives it. */
+const ACROSS_ISSUES = { ...SEVERAL, across: { folder: ACME, teams: ["LAB"], repos: REPOS.map((repo) => ({ ...repo, links: [repo.name] })), unread: [] as object[] } };
+const muted = (text: string) => ({ text, color: "muted" });
+const red = (text: string) => ({ text, color: "ansi1" });
+const TWO = ends({ issues: [issue("2"), issue("1")] });
+
+// It is before any test that makes the section, since the tile goes by the newest one there has been.
+test("the column Todo of the Pipeline tile, with no section of issues yet, says that it looks for the team, with a dash for its count", async (t) => {
+  const its = (await pipeline(t, API_ONLY)).draw();
+  assert.deepEqual(todo(its), { count: "–", notes: [muted("Looking for the space's Linear team.")], issues: [] });
+});
+
+const UNTOLD = { ...ACROSS_ISSUES, across: { ...ACROSS_ISSUES.across, unread: [{ name: "web", why: "It is broken." }] } };
+const UNTOLD_NOTE = red("Couldn't tell which Linear team web names, so no issues are read: It is broken.");
+type Its = Awaited<ReturnType<typeof pipeline>>;
+/** You go to another space of Herdr, of the team OPS. The panel has read it already only when `read`. */
+const elsewhere = (read: boolean) => (its: Its) => {
+  world.space = "pipeline-of-ops";
+  world.kept["hive-teams"] = { ...world.kept["hive-teams"], [world.space]: "OPS" };
+  if (read) its.tell(API_ONLY, world.space);
+};
+/** Each row is what the panel read, how the reads of the issues ended, the space's team, the count, the notes and the issues of the column, and what happens after those reads, if anything. */
+const TODOS: [what: string, seen: object, reads: object[], team: string | null, count: string, notes: object[], issues: string[], after?: (its: Its) => void][] = [
+  ["a read that goes on", API_ONLY, [], "LAB", "–", [muted("Reading the open issues of LAB.")], []],
+  ["no open issue", API_ONLY, [ends({ issues: [] })], "LAB", "0", [], []],
+  ["only an issue in the backlog", API_ONLY, [ends({ issues: [issue("1", [], BACKLOG)] })], "LAB", "0", [], []],
+  ["no team", API_ONLY, [], null, "–", [muted("This space has no Linear team. Set one in the settings: type the team's key, such as LAB.")], []],
+  ["a first read that failed", API_ONLY, [FAILS], "LAB", "–", [red("Couldn't read the issues of LAB: it broke")], []],
+  ["a read that failed after one that worked", API_ONLY, [TWO, FAILS], "LAB", "–", [red("Couldn't read the issues of LAB: it broke")], ["2", "1"]],
+  ["a repo whose team can't be told", UNTOLD, [], "LAB", "–", [UNTOLD_NOTE], []],
+  ["a repo whose team can't be told any more after a read that worked", ACROSS_ISSUES, [TWO], "LAB", "–", [UNTOLD_NOTE], ["2", "1"], (its) => its.tell(UNTOLD)],
+  ["an issue of its own and one of another space", API_ONLY, [ends({ issues: [issue("2", [], { labels: ["Space/web"] }), issue("1")] })], "LAB", "1", [], ["1"]],
+  ["another space of Herdr that isn't read yet, after a read in the one before", API_ONLY, [TWO], "LAB", "–", [muted("Looking for the space's Linear team.")], [], elsewhere(false)],
+  ["another space of Herdr whose issues aren't read yet, after a read in the one before", API_ONLY, [TWO], "LAB", "–", [muted("Reading the open issues of OPS.")], [], elsewhere(true)],
+];
+for (const [what, seen, reads, team, count, notes, issues, after] of TODOS) {
+  test(`the column Todo of the Pipeline tile, with ${what}, has the count ${count} and ${notes.length > 0 ? "says so" : "no word"}`, async (t) => {
+    const tile = await beside(t, seen, reads, team);
+    after?.(tile);
+    const its = tile.draw();
+    assert.deepEqual(todo(its), { count, notes, issues });
+    assert.deepEqual(words(its.ids.get("pipeline-wait")), [count, "wait to start"]);
+    assert.deepEqual(steps(its), STEPS);
+  });
+}
+
+test("the Pipeline tile has the issues that wait to start in a column Todo before the steps and as wide, each with its title, its name and what it waits for, from the section's own read", async (t) => {
+  const its = await beside(t, API_ONLY, [ends({ issues: [issue("3", ["2"], { title: LONG }), issue("2", [], BACKLOG), issue("1", ["closed"])] })]);
+  assert.deepEqual(scripts(), ["factories.ts", "issues.ts"]);
+  const now = its.draw();
+  const { ids } = now;
+  assert.deepEqual(steps(now), STEPS);
+  const column = ids.get("pipeline-todo");
+  assert.deepEqual([column.grows, column.leastWide, column.leastHigh], [true, 0, 0]);
+  const [tint, head, under, spacer, list] = column.kids;
+  assert.deepEqual([head, under].map(words), [["Todo", "2"], ["waits to start"]]);
+  assert.deepEqual([tint.apartFromFlow, tint.fill, tint.alpha, tint.whole], [true, "foreground", 0.016, true], "a faint fill, which the steps' columns don't have");
+  assert.ok(STEPS.every((step) => !("fill" in ids.get(`pipeline-step-${step}`)) && ids.get(`pipeline-step-${step}`).kids.length === 2));
+  assert.deepEqual([spacer.high, spacer.fixed, column.apart, list.elementId], [3, true, 6, "pipeline-todo-issues"], "as much room over the list as the bar of a step's median takes");
+  assert.deepEqual(drawn(ids.get("pipeline-wait")).texts, [{ text: "2", color: "dim" }, { text: "wait to start", color: "muted" }]);
+  assert.deepEqual(todo(now).issues, ["3", "1"]);
+
+  const [blocked, free] = ["3", "1"].map((id) => ids.get(`pipeline-issue-${id}`));
+  assert.deepEqual([words(blocked), words(free)], [[LONG, "LAB-3", "waits for LAB-2"], ["About 1", "LAB-1"]]);
+  assert.deepEqual([blocked.alpha, "alpha" in free], [0.7, false]);
+  assert.deepEqual(["3", "1"].map((id) => ids.get(`pipeline-issue-light-${id}`)).map(({ fill, tip }) => [fill, tip]), [["dim", "Todo"], ["foreground", "Todo"]]);
+  const title = ids.get("pipeline-issue-title-3");
+  assert.deepEqual([title.mostHigh, title.clips, title.tip], [30, true, LONG]);
+  assert.ok(!("click" in blocked) && !("click" in free));
+
+  for (const ms of [2000, 30_000, 60_000]) its.tick(ms);
+  its.draw();
+  assert.deepEqual(scripts().filter((script) => script === "issues.ts"), ["issues.ts"], "the tile asks Linear nothing itself");
+});
+
+test("40 issues in the column Todo of the Pipeline tile scroll by themselves under its name, also with no factory and no step", async (t) => {
+  const its = (await beside(t, { repo: "/code/api", label: null, cards: [] }, [ends({ issues: Array.from({ length: 40 }, (_, i) => issue(String(i))) })])).draw();
+  const [, head, under, , list, ...more] = its.ids.get("pipeline-todo").kids;
+  assert.deepEqual([head.fixed, under.fixed, more, steps(its)], [true, true, [], []]);
+  assert.deepEqual([list.scrollsY, list.grows, list.leastHigh, list.kids.length], [true, true, 0, 40]);
+  assert.ok(list.kids.every(({ fixed }: any) => fixed), "none is squeezed");
+});
+
+test("a click on a repo in the Pipeline tile keeps only its issues in the column Todo and the count, and one on a factory changes neither", async (t) => {
+  const its = await beside(t, ACROSS_ISSUES, [ends({ issues: [issue("3", [], { labels: ["Repo/web"] }), issue("2", [], { labels: ["Repo/api"] }), issue("1")] })]);
+  const all = { count: "3", notes: [], issues: ["3", "2", "1"] };
+  assert.deepEqual(todo(its.draw()), all);
+  click(its.draw(), button(OTHER));
+  assert.deepEqual([todo(its.draw()), steps(its.draw())], [all, ["write", "check"]]);
+  click(its.draw(), "tab-web");
+  const now = its.draw();
+  assert.deepEqual([todo(now), words(now.ids.get("pipeline-wait"))[0]], [{ count: "1", notes: [], issues: ["3"] }, "1"]);
+});
+
+test("the column Todo of the Pipeline tile shows signs for the control characters in its issues and in why they can't be read", async (t) => {
+  const odd = issue("2", ["1"], { title: "A \u001btitle", identifier: "LAB\u001b-2", state: { name: "To\u001bdo", type: "unstarted", position: 1 } });
+  const its = await beside(t, API_ONLY, [ends({ issues: [odd, issue("1", [], { ...BACKLOG, identifier: "LAB\u001b-1" })] }), { code: 1, stdout: "", stderr: "Error: it \u001bbroke\n" }]);
+  const { ids } = its.draw();
+  assert.deepEqual(words(ids.get("pipeline-issue-2")), ["A ␛title", "LAB␛-2", "waits for LAB␛-1"]);
+  assert.deepEqual(words(ids.get("pipeline-todo-note")), ["Couldn't read the issues of LAB: it ␛broke"]);
+  assert.deepEqual([...ids.values()].filter((el: any) => "tip" in el && el.tip.includes("\u001b")), []);
 });
