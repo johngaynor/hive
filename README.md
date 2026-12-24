@@ -218,6 +218,7 @@ Each subject has a doc of its own in `docs/`:
 - [Routines](docs/routines.md): tasks that end in a report, and where their cards go.
 - [The log](docs/the-log.md): the log of the steps and the tests, and `hive log`.
 - [The events file](docs/the-events-file.md): `~/.hive/events.jsonl`, and the events in it.
+- [Benchmarks](docs/benchmarks.md): the throwaway repo that hive makes to run a past card again in, and where.
 - [Spaces](docs/spaces.md): the folders for repos that belong together, and the factory they name.
 - [What a repo needs](docs/what-a-repo-needs.md): what a repo needs before its cards run.
 - [More commands for the agents](docs/more-commands-for-the-agents.md): the commands that a repo's `hive.yaml` lets its agents run.
