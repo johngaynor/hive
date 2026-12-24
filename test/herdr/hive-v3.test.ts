@@ -93,9 +93,9 @@ test("hive-v3 has the root of hive, no sidebar, a head row, and under it Needs y
                       gap("v3-cards-right"),
                     ]),
                     view("v3-compute", [
-                      box("v3-compute-tiles", "column", { weight: 1 }, [
-                        box("v3-compute-upper", "row", { weight: 1 }, [tile("v3-fleet", { weight: 1 }, { part: "fleet" }), tile("v3-autoscaler", { px: 600 }, { part: "autoscaler" })]),
-                        tile("v3-scaling", { px: 320 }, { part: "scaling-trends" }),
+                      box("v3-compute-tiles", "row", { weight: 1 }, [
+                        tile("v3-autoscaler", { px: 440 }, { part: "autoscaler" }),
+                        box("v3-compute-side", "column", { weight: 1 }, [tile("v3-fleet", { weight: 1 }, { part: "fleet" }), tile("v3-scaling", { px: 250 }, { part: "scaling-trends" })]),
                       ]),
                       gap("v3-compute-right"),
                     ]),

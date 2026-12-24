@@ -9,8 +9,8 @@
 // Needs you over Chat, and at the right the view that is picked,
 // as v3-view.js has it. Overview has the tiles Test runs and Test balance over Issues, This Mac and Services.
 // Cards has the tiles Pipeline, Card timeline and Flow, of pipeline-tile.js,
-// card-timeline-tile.js and flow-tile.js. Compute has the tiles Fleet, Autoscaler and Scaling trends, of fleet-tile.js,
-// autoscaler-tile.js and scaling-tile.js. Settings has the tile Space, of
+// card-timeline-tile.js and flow-tile.js. Compute has the tile Autoscaler at the left, of autoscaler-tile.js,
+// and beside it Fleet over Scaling trends, of fleet-tile.js and scaling-tile.js. Settings has the tile Space, of
 // settings-space-tile.js, and those of settings.js, over the tile Factory, of factory-tile.js.
 // Routines is one tile, with what Vibe's Routines tab has, of routineview.js. Chat and Issues are Vibe's, but that Issues has
 // a third pill, Agents, with the cards, as issues-section.js says. Test runs is what
