@@ -1461,10 +1461,11 @@ interface List {
 
 /**
  * The braces of a `globText`. `alone` has each `{` that has no `,` or `..` of its
- * own before its `}`, by where it is: where that `}` is, and whether it stands
- * `around` other braces, as in `{a:{b:.c}}`. `lists` has the list of each `{`
- * that has one, and of each `,` and last `}` of a list. `gone` is whether the
- * shell surely takes the signs of `lists` out of the word.
+ * own before its `}`, by where it is: where that `}` is, and whether it only
+ * stands `around` other braces, as in `{a:{b:.c}}`, so that bash and zsh leave
+ * it there. `lists` has the list of each `{` that has one, and of each `,` and
+ * last `}` of a list. `gone` is whether the shell surely takes the signs of
+ * `lists` out of the word.
  */
 interface Braces {
   alone: Map<number, { end: number; around: boolean }>;
@@ -1472,12 +1473,30 @@ interface Braces {
   gone: boolean;
 }
 
-/** The braces as bash and zsh read them. bash passes over a `}` with no `,` or `..` before it, and goes on to a later one that has, as in `{A=1},git}`, which gives `git` too. So such a `{` is both `alone` and in `lists`. */
+/** Whether the brace at this place, in the one that is open, is the value of a key, as in the JSON `{"a":{}}` and `{"a":[{}]}`. One in an option isn't, as in `{-Ca:{}}`. */
+function isValue(text: string, open: number, at: number): boolean {
+  let before = at - 1;
+  while (text[before] === "[") before--;
+  return text[before] === ":" && text[open + 1] !== "-";
+}
+
+/**
+ * The braces as bash and zsh read them. bash passes over a `}` with no `,` or
+ * `..` before it, and goes on to a later one that has, as in `{A=1},git}`, which
+ * gives `git` too. So such a `{` is both `alone` and in `lists`.
+ *
+ * One around others can still go, but not when the other is a value of a key:
+ *
+ * - Around a `{}`, where `find` can put a name with a `,`, which makes a list of
+ *   it, as in `{{}}` and `{nice{}}`.
+ * - At the start of the word, around one with a list or one that can get one so,
+ *   since zsh can open a group there, as in `{""{a,b}}`.
+ */
 function bracesOf(text: string): Braces {
   const alone: Braces["alone"] = new Map();
   const lists: Braces["lists"] = new Map();
-  // The braces that are open, in the word itself, which is the first here, each with its list once it has a `,` or `..`. `passed` are those next to it that a `}` has closed with none before it, nor any since.
-  const inWord = (at: number) => ({ at, holds: false, list: undefined as List | undefined, passed: [] as number[] });
+  // The braces that are open, in the word itself, which is the first here, each with its list once it has a `,` or `..`. `passed` are those next to it that a `}` has closed with none before it, nor any since. `goes` is whether it can go for one that it stands around.
+  const inWord = (at: number) => ({ at, holds: false, goes: false, list: undefined as List | undefined, passed: [] as number[] });
   const open = [inWord(-1)];
   for (let i = 0; i < text.length; i++) {
     const last = open.at(-1)!;
@@ -1502,10 +1521,11 @@ function bracesOf(text: string): Braces {
       open.pop();
       if (list !== undefined) lists.set(last.at, list);
       else {
-        alone.set(last.at, { end: i, around: last.holds });
+        alone.set(last.at, { end: i, around: last.holds && !last.goes });
         last.passed.push(last.at);
       }
       const next = open.at(-1)!;
+      if ((last.at === i - 1 || (next.at === 0 && (list !== undefined || last.goes))) && !isValue(text, next.at, last.at)) next.goes = true;
       const [more, fewer] = last.passed.length > next.passed.length ? [last.passed, next.passed] : [next.passed, last.passed]; // So that the work doesn't grow with the square of the braces.
       for (const at of fewer) more.push(at);
       next.passed = more;
@@ -1562,8 +1582,9 @@ function addWays(to: Ways, { out, start, inside }: Ways): void {
  *   that a `]` has to end, as in `[g[:]:]it`. And bash reads each folder of a
  *   path by itself, so to it a `/` leaves none open.
  * - A `{…}` could be any text too, since `xargs` or `find` can put a name in its
- *   place, but for one without a list around others, as in `{a:{b:.c}}`. csh's
- *   signs are `gone`, so there only the texts in the braces count.
+ *   place, but for one that only stands `around` others, as in `{a:{b:.c}}`.
+ *   csh's signs are `gone`, so there only the texts in the braces count, and any
+ *   text for a `{}`.
  * - A shell opens a brace with a list before it reads a bracket, so each text of
  *   the list is also read as it is, with what is before the `{` and after the
  *   `}`, as in `s[{e]curity,x]y}`. In a bracket, the list can also make a class,
@@ -1599,7 +1620,7 @@ function couldGive(text: string, { alone, lists, gone }: Braces, name: string, f
       if (char === "{") {
         addWays(known.before, here);
         addWays(then, here);
-        if (!gone) ways[list.end + 1]!.out |= withAny(out);
+        if (!gone || list.end === i + 1) ways[list.end + 1]!.out |= withAny(out);
       } else if ((known.before.out | known.before.start | known.before.inside) !== 0) { // Not a `,` before the first `{` of the list.
         addWays(known.after, here);
         addWays(then, char === "," ? known.before : known.after);
@@ -1747,14 +1768,14 @@ function textRunsHive(text: string): boolean {
   });
 }
 
-/** Whether the shell, `.` or `source` at this place in the words runs a file, so that the words after that are only its arguments, as in `bash run.sh xargs hive`. */
+/** Whether the shell, `.` or `source` at this place in the words runs a file, so that the words after that are only its arguments, as in `bash run.sh xargs hive`. Behind an option of `.` it can't be told, as in bash's `. -p /dev stdin`. */
 function runsFile(words: Word[], at: number): boolean {
   if (SHELLS.has(nameOf(words[at]!))) {
     const { command, stdin } = shellAt(words, at);
     return command === undefined && !stdin;
   }
-  const file = words[at + 1];
-  return file !== undefined && !namesStdin(file);
+  const file = words[words[at + 1]?.text === "--" ? at + 2 : at + 1];
+  return file !== undefined && !file.text.startsWith("-") && !namesStdin(file);
 }
 
 /** Whether a program of ADDS_WORDS that the words run itself runs a hive, which could so get the word `mcp`. */
@@ -2305,7 +2326,7 @@ const gitsIn = (words: Word[]) => programsIn(words, (name) => name === "git");
 /** The words of the shell that can follow the end of a condition with nothing between them in zsh, as in `if { … } then`. */
 const AFTER_CONDITION = new Set(["then", "do", "else", "elif", "{"]);
 
-/** Where a program that `wanted` takes is the one that is run, among the words of a command. One that `command -v` only looks up isn't, nor is a name that `find` looks for. With `sure`, one where the guard can't tell isn't among them: after a program that isn't in TAKES_VALUE, or where it may be the value of a long option, as in `env --chdir bash`. */
+/** Where a program that `wanted` takes is the one that is run, among the words of a command. One that `command -v` only looks up isn't, nor is a name that `find` looks for. With `sure`, one where the guard can't tell isn't among them: after a program that isn't in TAKES_VALUE, or where it may be the value of a long option, as in `env --chdir bash`, or the count of a `repeat`, which can be a variable's name, as in `repeat sh`. */
 function programsIn(words: Word[], wanted: (name: string) => boolean, sure = false): number[] {
   const found: number[] = [];
   let program = "";
@@ -2347,7 +2368,7 @@ function programsIn(words: Word[], wanted: (name: string) => boolean, sure = fal
       const letter = text.startsWith("--") ? -1 : [...text].findIndex((char) => takes!.includes(char));
       if (letter > 0 && letter === text.length - 1) at++; // Its value is the next word.
     } else if (wanted(name)) {
-      if (!sure || !maybe) found.push(at);
+      if (!sure || !(maybe || (program === "repeat" && skip > 0))) found.push(at);
       if (maybe) maybe = false;
       else pass();
     } else if (runsAnother(name)) enter(name);
@@ -2431,7 +2452,10 @@ function shellAt(words: Word[], at: number): { command?: Word | undefined; stdin
     }
     if (text.startsWith("-") && text.includes("c")) command = true;
     if (!(fish ? /^-[cilnP]+$/ : /^[-+][abcefhiklmnoprtuvxBCDEHOPT]+$/).test(text)) stdin = true; // As one with an `s`.
-    i += text.replace(/[^oO]/g, "").length; // Each takes a value of its own.
+    if (/csh$/.test(nameOf(words[at]!)) && /[it]/.test(text)) stdin = true; // With these, csh opens no script.
+    const values = text.replace(/[^oO]/g, "").length; // Each takes a value of its own.
+    if (words.slice(i + 1, i + 1 + values).some((value) => value.expands || /stdin/i.test(value.text.replaceAll("_", "")))) stdin = true; // The name of `-s`: `stdin` in dash, and `shinstdin` in zsh, which passes over case and each `_`.
+    i += values;
   }
   const next = words[i]?.text === ";" ? undefined : words[i]; // The end of what `find -exec` runs.
   if (command) return { command: next, stdin: next === undefined || /^[^\w\s/:]+$/.test(next.text) || next.inner.some((inner) => GIVES_STDIN.test(inner)) || commandReadsStdin(next.text) };
