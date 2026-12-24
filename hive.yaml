@@ -65,9 +65,10 @@ automerge: true
 # a routine's card goes" in docs/routines.md.
 issues: LAB
 
-# A run of all the tests through the dispatcher goes as up to this many shards,
-# one for each machine that is free, each a run of its own with TEST_SHARD=i/k.
-# See "Taking turns with the tests" in docs/tests.md.
+# A run of all the tests through the dispatcher, or of areas that had 500 or more
+# tests, goes as up to this many shards, one for each machine that is free, each a
+# run of its own with TEST_SHARD=i/k. See "Taking turns with the tests" in
+# docs/tests.md.
 test-shards: 4
 
 # A run of only this test area through the dispatcher goes only to this machine,

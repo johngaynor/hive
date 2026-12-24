@@ -35,7 +35,7 @@ export interface Row {
   tests: { ended: number; failed: number; all: number | null } | null;
   /** The areas of the tests that its run is of, or none when it is of them all. Left out when nothing is known of its run: by a dispatcher of an older hive, and on this computer's row when no dispatcher runs. */
   areas?: string[];
-  /** The shard of all the tests that its run is, such as 2/4, or "" when it is no shard. Left out as `areas` is. */
+  /** The shard of `areas`, or of all the tests with none, that its run is, such as 2/4, or "" when it is no shard. Left out as `areas` is. */
   shard?: string;
   /** The ID of the card whose tests it runs, such as LAB-718. Left out when there is none: the card didn't come from an issue, or it is a run by hand. */
   id?: string;
@@ -117,8 +117,8 @@ type Of = Required<Pick<Row, "areas" | "shard">>;
 /** Which of the tests a run is of, for the tooltip, with every area, or nothing when that isn't known. */
 function ofWhich(of?: Of): string {
   if (of === undefined) return "";
-  if (of.shard !== "") return `, shard ${of.shard.replace("/", " of ")} of all the tests`;
-  return of.areas.length > 0 ? `, the areas ${of.areas.join(" ")}` : ", all the tests";
+  const tests = of.areas.length > 0 ? `the areas ${of.areas.join(" ")}` : "all the tests";
+  return of.shard === "" ? `, ${tests}` : `, shard ${of.shard.replace("/", " of ")} of ${tests}`;
 }
 
 /** What the run of the tests of `checkout` is for, and how far it is. A run by hand has no step. `isOwn` is false for a run of a worker that was started with hive worker. `tally` is what the dispatcher says of its tests, and `of` its areas and shard, which one of an older hive doesn't. */

@@ -44,18 +44,18 @@ async function printed(t: TestContext, fill: (file: string) => void) {
   return JSON.parse(stdout);
 }
 
-/** Lines from so many minutes before `now`, each with its figures. */
-const linesAt = (now: number, figures: number[][]) => figures.map(([ago, own, rented, running, waiting]) => ({ time: new Date(now - ago! * 60_000).toISOString(), own: own!, rented: rented!, running: running!, waiting: waiting! }));
+/** Lines from so many minutes before `now`, each with its figures, the last of which, how many runs were shards, an older line lacks. */
+const linesAt = (now: number, figures: number[][]) => figures.map(([ago, own, rented, running, waiting, shards]) => ({ time: new Date(now - ago! * 60_000).toISOString(), own: own!, rented: rented!, running: running!, waiting: waiting!, ...(shards === undefined ? {} : { shards }) }));
 const textOfLines = (lines: object[]) => lines.map((line) => `${JSON.stringify(line)}\n`).join("");
 
-/** Each row is the lines that are kept, as `linesAt` takes them, and the mean of each view's chart, or null for a view with no chart. */
-const PRINTED: [what: string, figures: number[][], means: Record<View, string | null>][] = [
-  ["the charts of all views, each from the lines of its own time", [[300, 1, 0, 1, 0], [60, 1, 3, 1, 0], [45, 1, 5, 1, 0], [20, 4, 6, 7, 2], [1, 2, 1, 3, 9]], { "30m": "3.5", "1h": "4.0", "2h": "3.8", "8h": "3.0" }],
+/** Each row is the lines that are kept, as `linesAt` takes them, the mean of each view's chart, or null for a view with no chart, and how many percent of its runs were shards, where a line says so. */
+const PRINTED: [what: string, figures: number[][], means: Record<View, string | null>, inShards?: Record<View, number>][] = [
+  ["the charts of all views, each from the lines of its own time, also of those from before the shards were counted", [[300, 1, 0, 1, 0], [60, 1, 3, 1, 0, 0], [45, 1, 5, 1, 0, 1], [20, 4, 6, 7, 2], [1, 2, 1, 3, 9, 1]], { "30m": "3.5", "1h": "4.0", "2h": "3.8", "8h": "3.0" }, { "30m": 33, "1h": 50, "2h": 40, "8h": 40 }],
   ["null for the 30 minutes alone, when all the lines are older than those", [[300, 1, 0, 1, 0], [45, 4, 3, 7, 2]], { "30m": null, "1h": "3.0", "2h": "3.0", "8h": "1.5" }],
   ["null for the 30 minutes and the hour, when all the lines are older than the hour", [[300, 1, 0, 1, 0], [60, 4, 3, 7, 2]], { "30m": null, "1h": null, "2h": "3.0", "8h": "1.5" }],
   ["the chart of the 8 hours, and null for the others, when all the lines are older than 2 hours", [[300, 1, 0, 1, 0], [180, 4, 3, 7, 2]], { "30m": null, "1h": null, "2h": null, "8h": "1.5" }],
 ];
-for (const [what, figures, means] of PRINTED) {
+for (const [what, figures, means, inShards = byView(() => null)] of PRINTED) {
   test(`balance.ts prints ${what}, without a damaged line`, async (t) => {
     const before = Date.now();
     const lines = linesAt(before, figures);
@@ -64,6 +64,7 @@ for (const [what, figures, means] of PRINTED) {
     const either = [before, Date.now()].map((now) => ({ ...byView((view) => balanceChart(lines, now, view)), level })); // Another minute may have begun meanwhile.
     assert.ok(either.some((one) => isDeepStrictEqual(one, said)), JSON.stringify(said));
     assert.deepEqual(byView((view) => said[view]?.mean ?? null), means);
+    assert.deepEqual(byView((view) => said[view]?.inShards ?? null), inShards);
   });
 }
 
@@ -97,12 +98,12 @@ const barsOf = (before: number, tips: string[]) => [
   { running: 25, ownIdle: 50, rentedIdle: 25, waiting: 0, tip: tips[3] },
 ];
 const MARKS = ["+4", "+2", "0", "−2", "−4"];
-/** What balance.ts prints: the chart of each view, whose bars, times, mean and waiting time differ, and the level. */
+/** What balance.ts prints: the chart of each view, whose bars, times, mean, waiting time and share of shards differ, and the level. */
 const SAID = {
-  "30m": { bars: barsOf(26, TIPS["30m"]), marks: MARKS, times: ["13:21", "13:31", "13:41", "now"], rented: 1, mean: "1.2", waited: 7 },
-  "1h": { bars: barsOf(56, TIPS["1h"]), marks: MARKS, times: ["12:51", "13:06", "13:21", "13:36", "now"], rented: 1, mean: "1.1", waited: 9 },
-  "2h": { bars: barsOf(116, TIPS["2h"]), marks: MARKS, times: ["11:51", "12:21", "12:51", "13:21", "now"], rented: 1, mean: "0.9", waited: 12 },
-  "8h": { bars: barsOf(92, TIPS["8h"]), marks: MARKS, times: ["06:05", "08:05", "10:05", "12:05", "now"], rented: 1, mean: "0.6", waited: 135 },
+  "30m": { bars: barsOf(26, TIPS["30m"]), marks: MARKS, times: ["13:21", "13:31", "13:41", "now"], rented: 1, mean: "1.2", waited: 7, inShards: 100 as number | null },
+  "1h": { bars: barsOf(56, TIPS["1h"]), marks: MARKS, times: ["12:51", "13:06", "13:21", "13:36", "now"], rented: 1, mean: "1.1", waited: 9, inShards: 0 },
+  "2h": { bars: barsOf(116, TIPS["2h"]), marks: MARKS, times: ["11:51", "12:21", "12:51", "13:21", "now"], rented: 1, mean: "0.9", waited: 12, inShards: 31 },
+  "8h": { bars: barsOf(92, TIPS["8h"]), marks: MARKS, times: ["06:05", "08:05", "10:05", "12:05", "now"], rented: 1, mean: "0.6", waited: 135, inShards: 8 },
   level: { level: "moderate", most: 8, ends: null as number | null },
 };
 /** The switch's texts while that view shows, each with its colour. */
@@ -143,25 +144,26 @@ async function tile(kept: object = {}) {
 }
 
 /** The texts of a view's chart with those over it, the switch and the Scaler column. */
-const chartTexts = (view: View, mean: string, waited: string): [text: string, color: string][] => [
-  ["1", "foreground"], [mean, "dim"], [`rented · ${VIEWS[view].word} avg`, "muted"], [waited, "blocked"], ["runs spent waiting", "muted"],
+const chartTexts = (view: View, mean: string, waited: string, inShards: string): [text: string, color: string][] => [
+  ["1", "foreground"], [mean, "dim"], [`rented · ${VIEWS[view].word} avg`, "muted"], [waited, "blocked"], ["runs spent waiting", "muted"], [inShards, "#5fafff"], ["in shards", "muted"],
   ...switchOf(view), ...[...MARKS, ...SAID[view].times].map((text): [string, string] => [text, "dim"]), ...SCALER,
 ];
 const UNREADABLE = says({ problem: "EACCES: permission denied" });
 /** Each row is how balance.ts ended, the view that shows, and all that the tile says then, the switch with it, with the colour of each. */
 type Drawn = [what: string, said: object, view: View, texts: [text: string, color: string][]];
 const DRAWN: Drawn[] = [
-  ["there is a chart", says(SAID), "30m", chartTexts("30m", "/ 1.2", "7 min")],
-  ["there is a chart", says(SAID), "1h", chartTexts("1h", "/ 1.1", "9 min")],
-  ["there is a chart", says(SAID), "2h", chartTexts("2h", "/ 0.9", "12 min")],
-  ["there is a chart", says(SAID), "8h", chartTexts("8h", "/ 0.6", "135 min")],
+  ["there is a chart", says(SAID), "30m", chartTexts("30m", "/ 1.2", "7 min", "100%")],
+  ["there is a chart", says(SAID), "1h", chartTexts("1h", "/ 1.1", "9 min", "0%")],
+  ["there is a chart", says(SAID), "2h", chartTexts("2h", "/ 0.9", "12 min", "31%")],
+  ["there is a chart", says(SAID), "8h", chartTexts("8h", "/ 0.6", "135 min", "8%")],
+  ["there is a chart, with no run in a line that has the shards", says({ ...SAID, "2h": { ...SAID["2h"], inShards: null } }), "2h", chartTexts("2h", "/ 0.9", "12 min", "–")],
   ...EVERY.map((view): Drawn => ["no dispatcher ran", says(null), view, [[`No dispatcher ran in the last ${VIEWS[view].span}.`, "muted"], ...switchOf(view)]]),
   ["one ran only before the 30 minutes", says({ ...SAID, "30m": null }), "30m", [["No dispatcher ran in the last 30 minutes.", "muted"], ...switchOf("30m")]],
-  ["one ran only before the 30 minutes", says({ ...SAID, "30m": null }), "1h", chartTexts("1h", "/ 1.1", "9 min")],
+  ["one ran only before the 30 minutes", says({ ...SAID, "30m": null }), "1h", chartTexts("1h", "/ 1.1", "9 min", "0%")],
   ["one ran only before the hour", says({ ...SAID, "30m": null, "1h": null }), "1h", [["No dispatcher ran in the last hour.", "muted"], ...switchOf("1h")]],
-  ["one ran only before the hour", says({ ...SAID, "30m": null, "1h": null }), "2h", chartTexts("2h", "/ 0.9", "12 min")],
+  ["one ran only before the hour", says({ ...SAID, "30m": null, "1h": null }), "2h", chartTexts("2h", "/ 0.9", "12 min", "31%")],
   ["one ran only before the 2 hours", says({ ...SAID, "30m": null, "1h": null, "2h": null }), "2h", [["No dispatcher ran in the last 2 hours.", "muted"], ...switchOf("2h")]],
-  ["one ran only before the 2 hours", says({ ...SAID, "30m": null, "1h": null, "2h": null }), "8h", chartTexts("8h", "/ 0.6", "135 min")],
+  ["one ran only before the 2 hours", says({ ...SAID, "30m": null, "1h": null, "2h": null }), "8h", chartTexts("8h", "/ 0.6", "135 min", "8%")],
   ...EVERY.map((view): Drawn => ["the file can't be read", UNREADABLE, view, [[`Couldn't read the last ${VIEWS[view].span}: EACCES: permission denied`, "ansi1"], ...switchOf(view)]]),
   ["balance.ts fails", { code: 1, stdout: "", stderr: "file:///load.ts:1\n\nError: it broke\n    at readLoads" }, "2h", [["Couldn't read the last 2 hours: it broke", "ansi1"], ...switchOf("2h")]],
   ["balance.ts ends without a word", { code: 137, stdout: "", stderr: "" }, "2h", [["Couldn't read the last 2 hours: node ended with 137", "ansi1"], ...switchOf("2h")]],
@@ -207,7 +209,7 @@ test("the Test balance tile shows the last 2 hours when Herdr starts, before any
   world.reads.shift()(says(SAID));
   await new Promise(setImmediate);
   const { texts } = drawn(fresh.draw(THEME, false, 480, 220, context()));
-  assert.deepEqual(texts.map(({ text, color }) => [text, color]), chartTexts("2h", "/ 0.9", "12 min"));
+  assert.deepEqual(texts.map(({ text, color }) => [text, color]), chartTexts("2h", "/ 0.9", "12 min", "31%"));
 });
 
 test("a click on a choice of the Test balance tile's switch that isn't marked shows its view at once, with no read, and one on the marked choice does nothing", async (t) => {
