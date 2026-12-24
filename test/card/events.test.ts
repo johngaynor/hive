@@ -17,7 +17,7 @@ import { runCard } from "../../src/card/run.ts";
 import { MOST_TIMES } from "../../src/card/position.ts";
 import { startCard } from "../../src/card/start.ts";
 import { git } from "../../src/git/git.ts";
-import { readRun } from "../../src/card/run-file.ts";
+import { readRun, saveRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
 import { FACTORY, answered, clonedRepo, commands, fakeClaude, ghPull, newRun, setEnv } from "../fake-claude.ts";
 import { BRANCH, URL, commitFiles, opened, reviewAt, watched } from "../fake-watch.ts";
@@ -152,18 +152,29 @@ test("the watch writes one waiting-on-you event when a card's open pull request 
   const lines = events();
   assert.deepEqual(lines.map(({ event }) => event), ["waiting-on-you"]);
   assert.deepEqual([lines[0]!.summary, lines[0]!.pull, lines[0]!.worktree], [`Needs you: ready to merge, ${URL}`, URL, folder]);
+  assert.ok(!("factory" in lines[0]!), "only a merged one names the factory");
 });
 
-test("the watch writes one merged event when it sees a card's pull request merged", async (t) => {
-  fresh(t);
-  const { checkout, folder, gh, watch } = watched(t, [opened]);
-  gh.set({ [BRANCH]: ghPull({ state: "MERGED", headRefOid: git(folder, "rev-parse", "HEAD") }) });
-  assert.deepEqual(await pass(watch), []);
-  assert.deepEqual(await pass(watch), []);
-  const lines = events();
-  assert.deepEqual(lines.map(({ event }) => event), ["merged"]);
-  assert.deepEqual([lines[0]!.pull, lines[0]!.summary, lines[0]!.repo, lines[0]!.card], [URL, `Merged, ${URL}`, checkout, "a-card"]);
-});
+const OWN = "/spaces/acme/factories/own";
+/** Each row is what the card's run says of its factory, beside the folder that it goes through, and the factory that the event names. */
+const MERGES: [what: string, more: { from?: string }, factory: string][] = [
+  ["its factory", {}, FACTORY],
+  ["its factory's own folder when that was expanded into another", { from: OWN }, OWN],
+];
+for (const [what, more, named] of MERGES) {
+  test(`the watch writes one merged event when it sees a card's pull request merged, with ${what}`, async (t) => {
+    fresh(t);
+    const { checkout, folder, gh, watch } = watched(t, [opened]);
+    saveRun({ ...readRun(folder)!, ...more });
+    gh.set({ [BRANCH]: ghPull({ state: "MERGED", headRefOid: git(folder, "rev-parse", "HEAD") }) });
+    assert.deepEqual(await pass(watch), []);
+    assert.deepEqual(await pass(watch), []);
+    const lines = events();
+    assert.deepEqual(lines.map(({ event }) => event), ["merged"]);
+    const { pull, summary, repo, card, factory } = lines[0]!;
+    assert.deepEqual({ pull, summary, repo, card, factory }, { pull: URL, summary: `Merged, ${URL}`, repo: checkout, card: "a-card", factory: named });
+  });
+}
 
 test("a routine writes one routine-ended event when it ends with its report, and one when it fails", async (t) => {
   fresh(t);

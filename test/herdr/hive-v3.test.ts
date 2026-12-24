@@ -77,7 +77,7 @@ test("hive-v3 has the root of hive, no sidebar, a head row, and under it Needs y
                   children: [
                     view("v3-overview", [
                       box("v3-overview-tiles", "column", { weight: 1 }, [
-                        box("v3-top", "row", { px: 220 }, [tile("v3-runs", { weight: 1 }, { part: "test-runs" }), tile("v3-balance", { px: 480 }, { part: "balance" })]),
+                        box("v3-top", "row", { px: 232 }, [tile("v3-runs", { weight: 1 }, { part: "test-runs" }), tile("v3-balance", { px: 480 }, { part: "balance" })]),
                         box("v3-lower", "row", { weight: 1 }, [
                           byId(hive, "issues"),
                           box("v3-side", "column", { px: 420 }, [tile("v3-mac", { px: 158 }, { part: "mac" }), tile("v3-services", { weight: 1 }, { part: "services-tile" })]),

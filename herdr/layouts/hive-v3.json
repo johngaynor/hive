@@ -257,7 +257,7 @@
                                   "id": "v3-top",
                                   "type": "row",
                                   "size": {
-                                    "px": 220
+                                    "px": 232
                                   },
                                   "resizable": false,
                                   "divider": {

@@ -1,10 +1,11 @@
 // What the Test balance tile of the layout hive-v3 shows in each of its views: the last
 // 30 minutes, the last hour and the last 2 hours with a bar for each minute, and the
 // last 8 hours with one for each 5 minutes. A bar goes up for the machines that were up,
-// with the idle ones at the top, and down for the runs that waited, with what pointing
-// at it says. With them are the marks of the scale, the times below, and the figures
-// over the chart. It imports nothing of Herdr's, so that the tests can run it.
-// balance.ts reads the lines that the dispatcher keeps, and balance.js draws.
+// with the runs that were shards first, then the other runs and the idle machines at the
+// top, and down for the runs that waited, with what pointing at it says. With them are
+// the marks of the scale, the times below, and the figures over the chart. It imports
+// nothing of Herdr's, so that the tests can run it. balance.ts reads the lines that the
+// dispatcher keeps, and balance.js draws.
 import { timeOf } from "./chart.js";
 
 const MINUTE = 60_000;
@@ -28,11 +29,12 @@ const LEAST = 4;
  * and the last one is of the minute, or the 5 minutes, that go on. Each goes by its
  * last line, and is null when it has none. Its parts are in percent of the scale,
  * which is half of the chart's height. Up from the middle go, in this order, the runs
- * that machines had, as `running`, your own idle machines, as `ownIdle`, and the rented
- * idle ones, as `rentedIdle`, which together are all that were up. So of more runs than
- * those, `running` has only as many as there were machines. `waiting`, all the runs that
- * waited, goes down from the middle, also while a machine was idle. All are 0 only when
- * no machine was up and no run waited.
+ * on machines that were shards, as `shards`, all the other runs on machines, as `others`,
+ * your own idle machines, as `ownIdle`, and the rented idle ones, as `rentedIdle`, which
+ * together are all that were up. So more runs than those are cut to as many as there were
+ * machines, `others` first and then `shards`. For a line that lacks the shards, all runs
+ * are in `others`. `waiting`, all the runs that waited, goes down from the middle, also
+ * while a machine was idle. All are 0 only when no machine was up and no run waited.
  *
  * The lines don't say which machines were idle, so the rented ones count as the
  * first of them. That is mostly so where the rented ones are in a higher tier than
@@ -54,7 +56,7 @@ const LEAST = 4;
  * @param {{ time: string, own: number, rented: number, running: number, shards?: number, waiting: number }[]} lines
  * @param {number} now
  * @param {keyof typeof VIEWS} view
- * @returns {{ bars: ({ running: number, ownIdle: number, rentedIdle: number, waiting: number, tip: string } | null)[], marks: string[], times: string[], rented: number, mean: string, waited: number, inShards: number | null } | null}
+ * @returns {{ bars: ({ shards: number, others: number, ownIdle: number, rentedIdle: number, waiting: number, tip: string } | null)[], marks: string[], times: string[], rented: number, mean: string, waited: number, inShards: number | null } | null}
  */
 export function balanceChart(lines, now, view) {
   const { period, count, apart } = VIEWS[view];
@@ -80,8 +82,11 @@ export function balanceChart(lines, now, view) {
       if (line === null) return null;
       const idle = idleOf(line);
       const rentedIdle = Math.min(line.rented, idle);
+      const drawn = line.own + line.rented - idle;
+      const shards = Math.min(line.shards ?? 0, drawn);
       return {
-        running: share(line.own + line.rented - idle),
+        shards: share(shards),
+        others: share(drawn - shards),
         ownIdle: share(idle - rentedIdle),
         rentedIdle: share(rentedIdle),
         waiting: share(line.waiting),
@@ -110,18 +115,18 @@ export function balanceChart(lines, now, view) {
 const idleOf = ({ own, rented, running }) => Math.max(0, own + rented - running);
 
 /**
- * 06:05 · 1 running, 0 waiting · 3 machines up (0 rented) · 2 idle. It has all the runs that were counted, also more than the machines.
+ * 06:05 · 3 running (2 in shards), 0 waiting · 5 machines up (1 rented) · 2 idle. It has all the runs and shards that were counted, also more than the machines, and says nothing of shards for a line that lacks them.
  *
  * @param {number} from
- * @param {{ own: number, rented: number, running: number, waiting: number }} line
+ * @param {{ own: number, rented: number, running: number, shards?: number, waiting: number }} line
  */
 function tipOf(from, line) {
-  const { own, rented, running, waiting } = line;
+  const { own, rented, running, shards, waiting } = line;
   const up = own + rented;
   const idle = idleOf(line);
   return [
     timeOf(from),
-    `${running} running, ${waiting} waiting`,
+    `${running} running${shards === undefined ? "" : ` (${shards} in shards)`}, ${waiting} waiting`,
     `${up} ${up === 1 ? "machine" : "machines"} up (${rented} rented)`,
     ...(idle === 0 ? [] : [`${idle} idle`]),
   ].join(" · ");

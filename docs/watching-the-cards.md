@@ -34,7 +34,7 @@ It also keeps the default branch up to date in your own checkout, which is the r
 - **When it can't close an issue, it says so once, and why,** and clears the card away all the same. The issue is then yours to close, and what it blocks is yours to start. Its parent and all above that are left alone, so each is yours to close too once all its sub-issues are closed.
 - **It closes a parent once its last open sub-issue has merged,** in Linear and on GitHub, and says so. A canceled sub-issue counts as closed. It then [starts what the parent blocked](#what-a-merge-starts). When the parent was itself the last open sub-issue of its own parent, the watch closes that one as well, and so on upwards, to any depth. It stops at the first one that has another open sub-issue. It also stops at one that it can't read or close, and says so once, and why. You then close that one and start what it blocks, and close what is above it once all the sub-issues there are closed. Only a merge that the watch sees closes a parent: when you close or cancel the last sub-issue by hand, the parent is yours to close.
 - **It starts each Linear issue in Todo that has the label of the repo's space, and the repo's own where the space has several, and that nothing blocks,** in the team that the repo's `hive.yaml` names, as [What Todo starts](#what-todo-starts) says.
-- **It archives that team's completed issues, and those canceled more than a day ago,** about once an hour. With `archive-done: false` in `hive.yaml`, a completed one waits for a day too, as [What the watch archives](#what-the-watch-archives) says.
+- **It archives that team's completed issues, and those canceled or marked as a duplicate more than a day ago,** about once an hour. With `archive-done: false` in `hive.yaml`, a completed one waits for a day too, as [What the watch archives](#what-the-watch-archives) says.
 - **It leaves an issue alone** that is closed already, or whose pull request was closed without merging. A parent with another open sub-issue stays open, and so does all above it.
 - **It keeps a merged worktree that has work of yours in it,** which is anything not committed, or a commit that isn't in the pull request. Files that git ignores go with the worktree.
 - **It leaves your checkout as it is, and says why,** when it is on another branch, has commits that aren't on GitHub, or has a file in the way of what came in. Edits that aren't in the way stay as they are.
@@ -177,7 +177,7 @@ This is for Linear only. With `issues: github`, or no `issues` at all, the watch
 
 ## What the watch archives
 
-Linear's free plan takes no new issue once a workspace has more than 250 that aren't archived. So with a team's key in `hive.yaml` on origin's default branch, as in `issues: LAB`, the watch archives that team's closed issues, whoever made or closed them. It does so on its first pass and then about once an hour, up to 250 each time, and the Services tile of hive-v3 lists how many. A completed issue is archived on the next try, however recently it was completed, unless the repo turns that off. A canceled one waits until a day has gone by, so that you can still move a card that you [stopped from Linear](#stopping-a-card-from-linear) back to Todo.
+Linear's free plan takes no new issue once a workspace has more than 250 that aren't archived. So with a team's key in `hive.yaml` on origin's default branch, as in `issues: LAB`, the watch archives that team's closed issues, whoever made or closed them. It does so on its first pass and then about once an hour, up to 250 each time, and the Services tile of hive-v3 lists how many. A completed issue is archived on the next try, however recently it was completed, unless the repo turns that off. A canceled one waits until a day has gone by, so that you can still move a card that you [stopped from Linear](#stopping-a-card-from-linear) back to Todo. A duplicate, which is an issue in a status of Linear's type duplicate, is archived once a day has gone by since it was marked as one.
 
 **To keep done issues on the board for a day, put `archive-done: false` in `hive.yaml`,** beside `issues`:
 
@@ -186,13 +186,13 @@ issues: LAB
 archive-done: false
 ```
 
-A completed issue then waits until a day has gone by too, and is archived on the first try after that. The key is on by default, so leaving it out is the same as `archive-done: true`. It changes nothing for a canceled issue, and does nothing without a Linear team in `issues`. Like `issues`, it counts only on origin's default branch. When several repos name the same team, the watch of each goes by its own repo's key, so turn it off in all of them. Otherwise the watch of a repo where it is on still archives the team's done issues on its next try.
+A completed issue then waits until a day has gone by too, and is archived on the first try after that. The key is on by default, so leaving it out is the same as `archive-done: true`. It changes nothing for a canceled issue or a duplicate, which wait for a day whatever it says, and does nothing without a Linear team in `issues`. Like `issues`, it counts only on origin's default branch. When several repos name the same team, the watch of each goes by its own repo's key, so turn it off in all of them. Otherwise the watch of a repo where it is on still archives the team's done issues on its next try.
 
 **Archiving deletes nothing.** You find an archived issue in Linear among the team's archived issues, or by a search, and can restore it there. One that you restore and leave closed is archived again within about an hour, so reopen it to keep it. hive still reads archived issues, such as a closed blocker or sub-issue.
 
 It leaves these alone:
 
-- **An open issue, and any of another team.** So is one in a status of Linear's type duplicate.
+- **An open issue, and any of another team.**
 - **A closed issue with an open sub-issue,** until the last of those is closed, since hive gives the parent's text to each sub-issue's card.
 - **A closed issue whose card still has its worktree in the repo,** such as one that you [stopped from Linear](#stopping-a-card-from-linear), so that a move to Todo can still have it go on. Once the worktree is gone, it is archived within about an hour, or once its day has gone by, if it has to wait for that. A card in another repo doesn't count.
 
