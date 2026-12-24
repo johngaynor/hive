@@ -24,6 +24,8 @@ const RUNNING = 'for pid in $(cat "$BOX/started" 2> /dev/null); do ! kill -0 "$p
  * $BOX/started, where each shell that it starts as the tests' user is too, and
  * nothing when there is a file $BOX/survives. What it starts as that user gets a
  * home folder of its own and nothing of the environment, as with the real one.
+ * The firewall's rules are the lines of $BOX/rules, and none can be added when
+ * there is a file $BOX/unruled, which has what is said then.
  */
 const SUDO = `echo "$*" | head -n 1 >> "$BOX/calls"
 [ ! -e "$BOX/refuses" ] || { echo "sudo: a password is required" >&2; exit 1; }
@@ -37,6 +39,17 @@ case $1 in
     for pid in $(${RUNNING}); do kill "$2" "$pid"; done
     exit ;;
   rm) exec "$@" ;;
+  iptables)
+    how=$2
+    shift 2
+    case $how in
+      --check) grep -qxF -- "$*" "$BOX/rules" 2> /dev/null || { echo "iptables: Bad rule (does a matching rule exist in that chain?)." >&2; exit 1; } ;;
+      --append)
+        [ ! -e "$BOX/unruled" ] || { cat "$BOX/unruled" >&2; exit 1; }
+        echo "$*" >> "$BOX/rules" ;;
+      *) exit 2 ;;
+    esac
+    exit ;;
 esac
 [ "$1" != -H ] || shift
 [ "$1 $2" = "-u tester" ] || exit 1
@@ -49,6 +62,10 @@ const BASH = `[ "$1" = -lc ] || exec /bin/bash "$@"
 [ ! -e "$HOME/.bash_profile" ] || . "$HOME/.bash_profile"
 export GH_TOKEN=from-a-profile
 exec sh -c "$2"`;
+
+/** A Mac's sandbox-exec, which here only runs the command after its options. */
+const SANDBOX_EXEC = `while [ "$1" = -p ] || [ "$1" = -D ]; do shift 2; done
+exec "$@"`;
 
 interface Machine {
   at: (...parts: string[]) => string;
@@ -68,6 +85,8 @@ interface Running {
 interface Made {
   /** What the mark says, or null for none. */
   mark?: string | null;
+  /** Whether it has a sandbox-exec, as only a Mac does. */
+  isMac?: boolean;
   /** Which shard its runs are, such as 2/4. */
   shard?: string;
   /** The areas that its runs are to leave out, with a space between them. */
@@ -77,13 +96,14 @@ interface Made {
 }
 
 /** A rented machine whose tests do `just`. */
-function machine(t: TestContext, just: string, { mark = "tester\n", shard = "", without = "", missing = 0 }: Made = {}): Machine {
+function machine(t: TestContext, just: string, { mark = "tester\n", isMac = false, shard = "", without = "", missing = 0 }: Made = {}): Machine {
   const box = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-box-")));
   t.after(() => rmSync(box, { recursive: true, force: true }));
   const at = (...parts: string[]) => path.join(box, ...parts);
   for (const folder of ["runs", "tester", "bin"]) mkdirSync(at(folder));
   writeFileSync(at("bin/bash"), `#!/bin/sh\n${BASH}\n`, { mode: 0o755 });
   if (mark !== null) writeFileSync(at("mark"), mark);
+  if (isMac) writeFileSync(at("sandbox-exec"), `#!/bin/sh\n${SANDBOX_EXEC}\n`, { mode: 0o755 });
   const home = ownHome(t, `BOX='${box}'\n${just}`);
   setEnv(t, "GH_TOKEN", "from-the-worker");
   commands(t, {
@@ -92,7 +112,7 @@ function machine(t: TestContext, just: string, { mark = "tester\n", shard = "", 
     pgrep: `BOX='${box}'\n[ "$*" = "-U tester" ] || exit 2\nleft=$(${RUNNING})\n[ -n "$left" ] && echo "$left"`,
   });
   let text = `shard=${shard}\nwithout='${without}'\n${runScript()}`; // As worker.ts gives it.
-  for (const [real, own] of [["/usr/bin/sandbox-exec", "no-sandbox"], ["/etc/hive-tests-user", "mark"], ["/var/lib/hive-tests", "runs"]] as const) {
+  for (const [real, own] of [["/usr/bin/sandbox-exec", "sandbox-exec"],["/etc/hive-tests-user", "mark"], ["/var/lib/hive-tests", "runs"]] as const) {
     assert.ok(text.includes(`=${real}\n`), `the script names ${real}`);
     text = text.replaceAll(`=${real}\n`, `=${at(own)}\n`);
   }
@@ -120,24 +140,60 @@ git log --format=%s; git status --porcelain; ls
 printf 'total 2\\npassed one\\nfailed two\\n  a.test.ts:1\\n  no\\n' >> "$HIVE_TESTS_REPORT"
 exit 3`;
 
-test("the tests run as the user that the image made for them, with the output, count, areas, shard, areas to leave out and result that they have without one", async (t) => {
+/** Each row is a machine, and the user that its tests run as through sudo, or "" when they run as the script's own. */
+const MACHINES: [made: Made, user: string][] = [
+  [{ mark: "tester\n" }, "tester"],
+  [{ mark: null }, ""],
+  [{ mark: `${userInfo().username}\n` }, ""],
+  [{ mark: "tester\n", isMac: true }, ""],
+];
+
+test("the tests run as the user that the image made for them, with the output, count, areas, shard, areas to leave out and result that they have without one and on a Mac", async (t) => {
   const results: string[] = [];
-  const ranAs: string[] = [];
-  for (const mark of ["tester\n", null, `${userInfo().username}\n`]) {
-    const { at, start, calls } = machine(t, REPORTS, { mark, shard: "2/4", without: "herdr/mod-check watch/watch-main" });
+  for (const [made, user] of MACHINES) {
+    const { at, start, calls } = machine(t, REPORTS, { ...made, shard: "2/4", without: "herdr/mod-check watch/watch-main" });
     const run = start("run", "card", "watch");
     assert.equal(await run.ended, 3, run.said());
     results.push(steady(run.said()));
-    ranAs.push(readFileSync(at("ran-as"), "utf8").trim());
+    assert.equal(readFileSync(at("ran-as"), "utf8").trim(), user);
     const asTester = calls().filter((call) => /^-n -H -u tester env HOME=\/ bash -lc .*just test card watch$/.test(call));
-    assert.equal(asTester.length, mark === "tester\n" ? 1 : 0);
-    if (mark !== "tester\n") assert.deepEqual(calls(), [], "sudo isn't called with no mark, or when the script runs as that user already");
+    assert.equal(asTester.length, user === "" ? 0 : 1);
+    if (user === "") assert.deepEqual(calls(), [], "sudo isn't called, also not for the firewall, with no mark, when the script runs as that user already, or on a Mac");
   }
-  assert.deepEqual(ranAs, ["tester", "", ""]);
   assert.match(results[0]!, /given: test card watch, shard 2\/4, without herdr\/mod-check watch\/watch-main, token none\nThe checkout as it stood\njustfile\n/);
   assert.match(results[0]!, /\x1e1 1 2\x1e/);
   assert.match(results[0]!, /\x1efailed\nfailed two\n {2}a\.test\.ts:1\n {2}no\n\x1e/);
-  assert.deepEqual(results.slice(1), [results[0], results[0]]);
+  assert.deepEqual(results.slice(1), [results[0], results[0], results[0]]);
+});
+
+/** The firewall's rule as rent/boot.sh sets it, here for the user tester. */
+function ruleOfBoot(): string {
+  const boot = readFileSync(path.join(import.meta.dirname, "../../rent/boot.sh"), "utf8");
+  const [, address] = /^metadata_address=(\S+)$/m.exec(boot) ?? [];
+  const [, rule] = /^ *rule=\((.+)\)$/m.exec(boot) ?? [];
+  assert.ok(address !== undefined && rule !== undefined, "rent/boot.sh has the rule and its address");
+  return rule.replace('"$metadata_address"', address).replace('"$user"', "tester");
+}
+
+/** Whether a call of sudo starts a shell, as all that is of the tests is started. */
+const startsShell = (call: string) => /(^| )bash /.test(call);
+
+test("a check, the tools and a run each look for the firewall's rule that rent/boot.sh sets, and set it when it is missing, before they start a shell as the tests' user", async (t) => {
+  const rule = ruleOfBoot();
+  const { at, start, calls } = machine(t, "");
+  for (const what of ["check", "tools", "run"]) {
+    rmSync(at("rules"), { force: true }); // As after a reboot.
+    for (const asks of [["--check", "--append"], ["--check"]]) {
+      const before = calls().length;
+      const script = start(what);
+      assert.equal(await script.ended, 0, script.said());
+      const all = calls().slice(before);
+      const firewall = all.filter((call) => call.includes(" iptables "));
+      assert.deepEqual(firewall, asks.map((how) => `-n iptables ${how} ${rule}`), what);
+      assert.ok(all.findIndex(startsShell) > all.indexOf(firewall.at(-1)!), `${what}: ${all.join("\n")}`);
+      assert.equal(readFileSync(at("rules"), "utf8"), `${rule}\n`, "the rule is there once");
+    }
+  }
 });
 
 test("nothing that hive starts as the tests' user reads a profile that tests left in the user's home folder, which the tests still have as theirs", async (t) => {
@@ -279,24 +335,33 @@ test("the tests can add to their report, but not put a link in its place, since 
 const CANT = "mini: its tests can't run as the user that rent/image.sh made for them: ";
 const NO_NAME = (at: Machine["at"]) => `${at("mark")} doesn't have the name of a user`;
 const NO_FOLDER = (at: Machine["at"]) => `there is no folder ${at("runs")} that this user can write`;
-/** Each row is why the tests can't run as their user, what the mark says or null for none, what is done to the machine for that, and what the script says after CANT. */
-const CANTS: [why: string, mark: string | null, spoil: (at: Machine["at"]) => void, says: (at: Machine["at"]) => string][] = [
+const NO_RULE = "mini: its tests can't be kept from this machine's AWS role: ";
+const NO_MATCH = "iptables: No chain/target/match by that name.";
+/** What sudo says before it runs the command all the same. */
+const WARNS = "sudo: unable to resolve host rent-7: Name or service not known";
+const NOT_THERE = "sudo: iptables: command not found";
+/** Each row is why the tests can't run as their user, what the mark says or null for none, what is done to the machine for that, what the script says after CANT, and what it says in place of that, if anything. */
+const CANTS: [why: string, mark: string | null, spoil: (at: Machine["at"]) => void, says: (at: Machine["at"]) => string, cant?: string][] = [
   ["sudo refuses", "tester\n", (at) => writeFileSync(at("refuses"), ""), () => "sudo: a password is required"],
   ["the mark can't be read, as a folder can't", null, (at) => mkdirSync(at("mark")), (at) => `cat: ${at("mark")}: Is a directory`],
   ["the mark is empty", "", () => {}, NO_NAME],
   ["the mark has no name in it", "-u root\n", () => {}, NO_NAME],
   ["the folder of the runs is missing", "tester\n", (at) => rmSync(at("runs"), { recursive: true }), NO_FOLDER],
   ["the folder of the runs can't be written", "tester\n", (at) => chmodSync(at("runs"), 0o555), NO_FOLDER],
+  ["the firewall's rule that keeps them from the machine's AWS role can't be set", "tester\n", (at) => writeFileSync(at("unruled"), `${NO_MATCH}\nTry iptables --help for more information.\n`), () => NO_MATCH, NO_RULE],
+  ["that rule can't be set, and sudo warned of something else first", "tester\n", (at) => writeFileSync(at("unruled"), `${WARNS}\n${NO_MATCH}\nTry iptables --help for more information.\n`), () => NO_MATCH, NO_RULE],
+  ["there is no iptables to set that rule, and sudo warned of something else first", "tester\n", (at) => writeFileSync(at("unruled"), `${WARNS}\n${NOT_THERE}\n`), () => NOT_THERE, NO_RULE],
 ];
 
-for (const [why, mark, spoil, says] of CANTS) {
-  test(`a machine takes no runs, says why and never runs the tests as the worker's user when ${why}`, async (t) => {
-    const { at, start } = machine(t, 'touch "$BOX/ran"', { mark });
+for (const [why, mark, spoil, says, cant = CANT] of CANTS) {
+  test(`a machine takes no runs, says why, starts nothing of the tests and never runs them as the worker's user when ${why}`, async (t) => {
+    const { at, start, calls } = machine(t, 'touch "$BOX/ran"', { mark });
     spoil(at);
     for (const what of ["check", "run"]) {
       const run = start(what);
-      assert.deepEqual([await run.ended, run.said()], [255, `${CANT}${says(at)}\n`]);
+      assert.deepEqual([await run.ended, run.said()], [255, `${cant}${says(at)}\n`]);
     }
     assert.equal(existsSync(at("ran")), false);
+    assert.deepEqual(calls().filter(startsShell), []);
   });
 }
