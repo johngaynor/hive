@@ -8,9 +8,13 @@ import path from "node:path";
 import { test } from "node:test";
 import { readLog } from "../../src/card/log.ts";
 import { git, works } from "../../src/git/git.ts";
-import { TAKES_AREAS, commands, copyOfFactory, setEnv } from "../fake-claude.ts";
+import { holder } from "../../src/lock.ts";
+import { SERVICES_YAML, TAKES_AREAS, commands, copyOfFactory, fakeClaude, fakeDocker, setEnv } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
 import { BENCHES, benchRepo, claudeThat, done, inBenches, keptIn, linesIn, oneTask, promptOf, secondsIn, textIn, writeSuite } from "./suite-shared.ts";
+
+/** What hive bench prints last once all of its trials have ended. */
+const lastLine = (checkout: string, id: string) => `${id} has ended. What it kept is in ${path.join(checkout, ".git/hive-bench", id)}. hive bench show ${id} prints the comparison, once hive has that command.`;
 
 test("hive bench runs each task of a suite as often as --runs says through the space's factory and the candidate, one at a time, each in a repo of its own at the task's commit and up to the step of stop-before, keeps what each did, and leaves nothing else", (t) => {
   setEnv(t, "TZ", "Pacific/Kiritimati"); // 14 hours ahead of UTC.
@@ -69,7 +73,7 @@ printf 'a\\000\\377b' > new.bin`,
   assert.deepEqual(stdout.split("\n"), [
     "2 tasks, 2 runs each, 2 factories: 8 trials. This repo's log has no run of a card with a cost, so hive can't say what they cost.",
     ...trials.map(({ task, side, n }, i) => `${task}, ${side === "as-is" ? "as it is" : "candidate"}, run ${n} of 2: done, $${costs[i]!.toFixed(2)}, under 1 minute, tests passed`),
-    `${id} has ended. hive bench show ${id} prints the comparison.`,
+    lastLine(checkout, id),
     "",
   ]);
 
@@ -135,14 +139,15 @@ echo "$(ls "${box}/at-work" | wc -l) $(ls ../../.. | wc -l)" >> "${box}/seen"`,
   assert.match(stdout, /^3 tasks, 1 run each, 1 factory: 3 trials\. /);
 });
 
-/** Each row is what an agent does as it ends, as a shell script with the folder of what hive keeps in $kept, what hive says that it couldn't keep, the files that it keeps of the trial all the same, and how the trial's line ends. */
+/** Each row is what an agent does as it ends, as a shell script with the folder of what hive keeps in $kept, what hive says that it couldn't do, the files that it keeps of the trial all the same, and how the trial's line ends. */
 const SPOILT: [what: string, script: string, says: RegExp, kept: string[], line: RegExp][] = [
   ["left a file that can't be read", "echo made > made.txt && chmod 000 made.txt", /^hive couldn't keep the change of one-as-is-1 \([^]*made\.txt[^]*Permission denied/, ["hive-log.jsonl", "hive-run.json", "tests.txt"], /: done, \$1\.00, under 1 minute, tests passed$/],
   ["took its worktree away", 'rm -rf "$PWD"', /^hive couldn't keep the change of one-as-is-1 \(/, ["hive-log.jsonl", "hive-run.json"], /: failed, \$1\.00, under 1 minute, tests not run\. \S/],
   ["put a folder in the way of trials.jsonl", 'mkdir "$kept/trials.jsonl"', /^hive couldn't add this line to \S+\/trials\.jsonl: EISDIR[^\n]*\n\{"task":"one",.*\}\n$/, ["change.patch", "hive-log.jsonl", "hive-run.json", "tests.txt"], /: done, \$1\.00, under 1 minute, tests passed$/],
+  ["left a lock that has hive test refuse to run", `printf %s '${holder(process.pid)}' > "$(git rev-parse --git-path hive-tests.lock)"`, /^hive couldn't run the tests of one-as-is-1\. Why is in \S+\/one-as-is-1\/tests\.txt\n$/, ["change.patch", "hive-log.jsonl", "hive-run.json", "tests.txt"], /: done, \$1\.00, under 1 minute, tests not run$/],
 ];
 for (const [what, script, says, files, line] of SPOILT) {
-  test(`when an agent ${what}, hive bench says what it couldn't keep, and keeps the rest`, (t) => {
+  test(`when an agent ${what}, hive bench says what it couldn't do, and keeps the rest`, (t) => {
     const repo = benchRepo(t);
     const { checkout } = repo;
     claudeThat(t, [done(1)], "", `kept=$(echo "${checkout}/.git/hive-bench/"*)\n${script}`);
@@ -166,11 +171,26 @@ test("a trial's repo that hive can't remove is told of at the end, and the other
   const [id] = keptIn(checkout);
   const left = path.join(BENCHES, id!);
   t.after(() => rmSync(left, { recursive: true }));
-  for (const n of [1, 2]) chmodSync(path.join(left, `one-as-is-${n}`, "repo-worktrees/lab-1-the-card-one/locked"), 0o700);
+  for (const n of [1, 2]) chmodSync(path.join(left, `one-as-is-${n}`, "repo-worktrees/lab-1-the-card-one.removed/locked"), 0o700);
   assert.match(stderr, /^hive couldn't remove all of \S+, so remove it yourself: E[A-Z]+[^\n]*\n$/);
   assert.ok(stderr.includes(` ${left}, `), stderr);
   assert.equal(status, 0);
   assert.equal(claude.calls().length, 2);
   assert.equal(linesIn(checkout, "hive-bench", id!, "trials.jsonl").length, 2);
-  assert.ok(stdout.endsWith(`${id} has ended. hive bench show ${id} prints the comparison.\n`), stdout);
+  assert.ok(stdout.endsWith(`\n${lastLine(checkout, id!)}\n`), stdout);
+});
+
+test("the services of a trial that Docker can't bring down are told of, with the command that does it", (t) => {
+  const repo = benchRepo(t);
+  const { checkout, commitToOrigin } = repo;
+  commitToOrigin("hive.yaml", SERVICES_YAML);
+  fakeClaude(t, [done(1)]);
+  fakeDocker(t, { when: " down ", says: "Docker is busy." });
+  commands(t, { just: TAKES_AREAS });
+  const { status, stdout, stderr } = hive(checkout, "bench", oneTask(repo));
+  const [id] = keptIn(checkout);
+  assert.equal(stderr, `hive couldn't bring down the services of one-as-is-1: Docker is busy.\nThey take up a service slot until they are gone. To bring them down:\n  docker compose -p hive-bench-${id!.toLowerCase()}-one-as-is-1 down -v\n`);
+  assert.equal(status, 0);
+  assert.match(stdout, /\none, as it is, run 1 of 1: done, /);
+  assert.deepEqual(inBenches(), []);
 });

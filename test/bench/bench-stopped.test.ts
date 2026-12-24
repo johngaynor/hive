@@ -30,7 +30,15 @@ const AT_AGENT: Stopping["set"] = (t) => {
 };
 const STOPPING: Stopping[] = [
   { what: "Ctrl-C while a trial's agent is at work", set: AT_AGENT, stop: CTRL_C, nth: 1 },
-  { what: "hive stop in the worktree of a trial whose agent is at work", set: AT_AGENT, stop: (_, worktree) => void hive(worktree, "stop"), nth: 1 },
+  {
+    what: "hive stop in the worktree of a trial whose agent is at work",
+    set: AT_AGENT,
+    stop: (_, worktree) => {
+      const { status, stdout, stderr } = hive(worktree, "stop");
+      assert.deepEqual([status, stdout, stderr], [0, "The whole benchmark that this trial is of was stopped with it, and the trial's repo is gone.\n", ""]);
+    },
+    nth: 1,
+  },
   {
     what: "Ctrl-C while a later trial's tests run",
     set: (t, box) => {

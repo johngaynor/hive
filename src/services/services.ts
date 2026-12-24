@@ -501,14 +501,18 @@ export function publishedPorts(said: string): (name: string, inside: number, hos
  * where the app is on the tailnet. It runs no Docker
  * when none are, which that file shows, also of a hive that has ended since.
  * It never throws, and keeps the file when Docker fails, so that a later try
- * still knows to bring them down.
+ * still knows to bring them down. Gives Docker's reason then, with the command
+ * that does it by hand, and null when none are up any more.
  */
-export function servicesDown(folder: string): void {
-  if (!upIn.has(folder) && !existsSync(path.join(folder, SERVICES_FILE))) return;
-  if (!docker(folder, ["compose", "-p", projectOf(folder), "down", "-v"]).ok) return;
+export function servicesDown(folder: string): { why: string; command: string } | null {
+  if (!upIn.has(folder) && !existsSync(path.join(folder, SERVICES_FILE))) return null;
+  const args = ["compose", "-p", projectOf(folder), "down", "-v"];
+  const down = docker(folder, args);
+  if (!down.ok) return { why: down.said || "Docker said nothing of why.", command: `docker ${args.join(" ")}` };
   upIn.delete(folder);
   dropAddresses(folder);
   dropApp(folder);
+  return null;
 }
 
 /** Takes away the note of where the app is on the tailnet, for the card in `folder`. It never throws, as when the worktree is gone, which takes the note with it. */

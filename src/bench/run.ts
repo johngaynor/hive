@@ -6,7 +6,7 @@
 
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { closeSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { logOf, treeOf } from "../card/log.ts";
@@ -53,6 +53,8 @@ interface UnderWay {
 /** How a benchmark ended. */
 export interface Ended {
   id: string;
+  /** The folder of what hive kept of its trials. */
+  folder: string;
   /** How many of its trials ended, each with its line. */
   ended: number;
   /** How many trials there were to run. */
@@ -103,7 +105,7 @@ export async function runBench(real: string, ready: Ready, { runs, atOnce }: { r
         const here: UnderWay = { folder: path.join(repos, trial.name), isTested: false };
         underWay.add(here);
         const line = await runTrial(real, trial, ready.stopBefore, here, path.join(record.folder, trial.name), stop, on.trouble);
-        clear(here);
+        clear(here, on.trouble);
         underWay.delete(here);
         if (line === null) break;
         attempt(on.trouble, () => record.trial(line));
@@ -115,7 +117,7 @@ export async function runBench(real: string, ready: Ready, { runs, atOnce }: { r
 
     // Those that still wait for something else than an agent or their tests, once the benchmark was stopped.
     for (const one of underWay) {
-      clear(one);
+      clear(one, on.trouble);
       dropped(path.join(record.folder, path.basename(one.folder)));
     }
     try {
@@ -124,7 +126,7 @@ export async function runBench(real: string, ready: Ready, { runs, atOnce }: { r
       on.trouble(`hive couldn't remove all of ${repos}, so remove it yourself: ${saidBy(error)}`);
     }
     attempt(on.trouble, () => record.ended(ended === trials.length ? "done" : "stopped"));
-    return { id, ended, of: trials.length };
+    return { id, folder: record.folder, ended, of: trials.length };
   } finally {
     process.off("SIGINT", interrupted);
   }
@@ -194,15 +196,17 @@ async function runTrial(real: string, { task, side, factory, n, name }: Trial, s
     servicesDown(run.folder);
     if (await isStopped()) return dropped(kept); // An interrupt can be all that went wrong until here.
     for (const one of troubles) trouble(one);
+    let untested: string | undefined;
     try {
       here.isTested = true;
       if (existsSync(run.folder)) testsPassed = await testsPass(run.folder, path.join(kept, "tests.txt"));
     } catch (error) {
-      trouble(`hive couldn't run the tests of ${name}: ${saidBy(error)}`);
+      untested = `hive couldn't run the tests of ${name}${error instanceof HiveError ? `. ${error.message}` : `: ${saidBy(error)}`}`;
     } finally {
       here.isTested = false;
     }
     if (await isStopped()) return dropped(kept);
+    if (untested !== undefined) trouble(untested);
   }
   return { task: task.slug, side, factory, n, ended: why === undefined ? card!.run.trial!.ended! : "failed", ...(why !== undefined && { why }), ...wentBy(text), testsPassed };
 }
@@ -243,14 +247,17 @@ function keep(kept: string, run: Run, log: string, commit: string, failed: (what
   return text;
 }
 
-/** Runs all the tests in `folder` once, as hive test does there, with what they print in the file `output`, and gives back whether they passed. They run in this process's group, so an interrupt reaches them, and they end when hive is killed. */
+/** Runs all the tests in `folder` once, as hive test does there, with what they print in the file `output`, and gives back whether they passed. Throws a HiveError when they couldn't be run, as when the dispatcher refuses them. They run in this process's group, so an interrupt reaches them, and they end when hive is killed. */
 async function testsPass(folder: string, output: string): Promise<boolean> {
   const to = openOwn(output, "w");
   try {
-    const tests = spawn(process.execPath, [...process.execArgv, process.argv[1]!, "test"], { cwd: folder, stdio: ["ignore", to, to] });
+    const tests = spawn(process.execPath, [...process.execArgv, process.argv[1]!, "test"], { cwd: folder, stdio: ["ignore", to, to, "ipc"] });
+    let ran = false as boolean; // Or TypeScript takes it for false for good.
+    tests.once("message", () => (ran = true)); // hive test says so only once the tests have run to an end.
     const over = whenKilled((signal) => tests.kill(signal));
     try {
-      const [code] = (await once(tests, "exit")) as [number | null];
+      const [code] = (await once(tests, "close")) as [number | null]; // Not its exit, which can come before what it said.
+      if (!ran) throw new HiveError(`Why is in ${output}`);
       return code === 0;
     } finally {
       over();
@@ -260,11 +267,20 @@ async function testsPass(folder: string, output: string): Promise<boolean> {
   }
 }
 
-/** Lets go of a trial that has stopped, and removes its repo with all that hive noted of it elsewhere. It never throws. What can't be removed stays in its folder, and is told of once all trials have ended. */
-function clear({ folder, card }: UnderWay): void {
+/**
+ * Lets go of a trial that has stopped, and removes its repo with all that hive
+ * noted of it elsewhere. It never throws. It tells `trouble` of services that
+ * Docker can't bring down, since nothing knows of them once the repo is gone. What
+ * can't be removed stays in its folder, and is told of once all trials have ended.
+ * The worktree goes in one move, and only then is the run let go of, since a hive
+ * stop there waits for that, and could run no git in one that is half removed.
+ */
+function clear({ folder, card }: UnderWay, trouble: (text: string) => void): void {
+  const left = card === undefined ? null : servicesDown(card.run.folder);
+  if (left !== null) trouble(`hive couldn't bring down the services of ${path.basename(folder)}: ${left.why}\nThey take up a service slot until they are gone. To bring them down:\n  ${left.command}`);
   const attempts = [
+    () => card && renameSync(card.run.folder, `${card.run.folder}.removed`), // Beside it, where it is still kept from the agents of other trials.
     () => card?.free(),
-    () => card && servicesDown(card.run.folder),
     () => removeTrialRepo(folder),
     () => card?.drop(),
     () => card && forgetPlace(card.run.folder),

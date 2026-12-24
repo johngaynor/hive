@@ -47,8 +47,8 @@ export async function benchRun(args: string[]): Promise<void> {
   const real = worktreesOf(checkout()).repo;
   const ready = readyToRun(real, asked.folder, asked.tasks, asked.candidate);
   say(ahead(real, ready, asked.runs));
-  const { id, ended, of } = await runBench(real, ready, asked, { ended: (line) => say(trialShown(line, asked.runs)), trouble: complain });
-  if (ended === of) return say(`${id} has ended. hive bench show ${id} prints the comparison.`);
+  const { id, folder, ended, of } = await runBench(real, ready, asked, { ended: (line) => say(trialShown(line, asked.runs)), trouble: complain });
+  if (ended === of) return say(`${id} has ended. What it kept is in ${folder}. hive bench show ${id} prints the comparison, once hive has that command.`);
   complain(`${id} was stopped, when ${ended} of its ${count(of, "trial")} had ended.`);
   process.exit(130); // At once, since a trial that was stopped can still be waiting for something.
 }

@@ -6,6 +6,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { setTimeout } from "node:timers/promises";
+import { trialAt } from "../bench/folder.ts";
 import { HiveError } from "../error.ts";
 import { agentIn, agentLeftIn, holdOf, runnerOf } from "./run-file.ts";
 import type { StoppedBy } from "./run-file.ts";
@@ -89,9 +90,12 @@ function endBy(signal: NodeJS.Signals): void {
  * The watch itself has a card only for a moment, such as before it hands it to
  * that hive, and is never interrupted, since it and its other cards go on. A
  * watch of an older hive ran the steps itself, so there it is only the agent.
- * `by` is where the stop came from. Throws a HiveError with the reason when it can't.
+ * `by` is where the stop came from. Gives back whether the worktree has gone with
+ * the stop, as that of a benchmark's trial does, since the hive bench that runs it
+ * stops the whole benchmark then and removes the trial. Throws a HiveError with the
+ * reason when it can't.
  */
-export async function stopRun(checkout: string, by: StoppedBy = "you"): Promise<void> {
+export async function stopRun(checkout: string, by: StoppedBy = "you"): Promise<boolean> {
   const pid = runnerOf(checkout);
   if (pid === null) throw notRunning(checkout);
   const byWatch = pid === watchOf(checkout)?.pid;
@@ -124,8 +128,11 @@ export async function stopRun(checkout: string, by: StoppedBy = "you"): Promise<
       await setTimeout(100);
     }
     servicesDown(checkout); // The hive that ran the card brings them down as it stops, unless it was only its agent that was stopped.
+    return false;
   } catch (error) {
-    throw (await goneMeanwhile(checkout)) ?? error;
+    const gone = await goneMeanwhile(checkout);
+    if (gone !== null && trialAt(checkout) !== null) return true;
+    throw gone ?? error;
   }
 }
 

@@ -144,8 +144,9 @@ export async function stop(): Promise<void> {
   } catch (error) {
     if (!(error instanceof ChangedRun)) throw error; // What runs such a card is stopped all the same.
   }
-  const { atEnd, asks, onlyResumes, ended, changed, mayMerge } = await stopCard(folder);
-  if (atEnd) say(`The card is held. No hive watch sends it back to a step or has GitHub merge it until you go on with it:\n${commands(folder, "resume")}`);
+  const { atEnd, asks, onlyResumes, ended, changed, mayMerge, isGone } = await stopCard(folder);
+  if (isGone) say("The whole benchmark that this trial is of was stopped with it, and the trial's repo is gone.");
+  else if (atEnd) say(`The card is held. No hive watch sends it back to a step or has GitHub merge it until you go on with it:\n${commands(folder, "resume")}`);
   else if (changed !== null) say(`The card has stopped. ${changed}`);
   else if (ended !== null) say(trialEnded(ended)); // It did so after the look above.
   else if (asks) say(`The card has stopped, and waits for your answer. ${TO_ANSWER}:\n${commands(folder, "resume", ...repliesTo(readRun(folder)!))}`);

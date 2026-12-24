@@ -3,7 +3,7 @@
 27.9 test/bench/bench-ended.test.ts
 10.2 test/bench/bench-refused.test.ts
 11.2 test/bench/bench-stopped.test.ts
-30.3 test/bench/bench.test.ts
+39.0 test/bench/bench.test.ts
 13.3 test/bench/trial-repo.test.ts
 5.3 test/card/card.test.ts
 23.1 test/card/cli-breakdown.test.ts
