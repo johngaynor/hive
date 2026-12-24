@@ -28,12 +28,12 @@
 # TERM, and KILL for what is still there 10 seconds later. It knows the latter by
 # their parent, for which it looks once a second, and by the mark that the tests
 # and all that they start have in their environment, HIVE_TEST_RUN_ and the name
-# of the run. At the end it goes on looking for both until it finds none. Of what
-# starts after the first TERM, only what is in a group of its own gets a TERM too, and
-# only once its parent has ended. From when the KILL is due, all that a look finds gets
-# one. It gives up, and says so, in three cases:
+# of the run. At the end it goes on looking for both until it finds none, and once more
+# after the last that it knew of has ended. Of what starts after the first TERM, only what
+# is in a group of its own gets a TERM too, and only once its parent has ended. From when
+# the KILL is due, all that a look finds gets one. It gives up, and says so, in three cases:
 # - All that still runs had its KILL 5 seconds ago, such as what runs as another user.
-# - Something new still starts more than 5 seconds after the first KILL.
+# - Something new still starts about 10 seconds after the first KILL.
 # - ps fails, so that it can't tell what runs, at 20 looks in a row. While it knows of
 #   something that may still run, only the looks from when the KILL is due count.
 # Two ends go another way:
@@ -183,24 +183,29 @@ signal() {
 # Sorts the lines of ours, once a KILL has gone to all of them, by when each had its first
 # one. stuck gets those that had it 5 seconds or more before this look began, at $looked.
 # That they still run is known, since the look found them after that. fresh gets the others,
-# which may only need a moment more. first says whether one of those had none before this
-# look. killed keeps each line with its time. Like signal, this starts no other process.
+# which may only need a moment more. ended says whether the look knew of one, in was, that
+# had ended by the time it asked for the children of those. That one may have started another
+# just before, which only the next look finds. more says whether one of all these had no KILL
+# before this look. killed and killed_at keep, by the id, the line that had one and when.
+# Like signal, this starts no other process.
 sort_killed() {
-  local line at IFS=$nl
-  stuck=
-  fresh=
-  first=
+  local line pid IFS=$nl
+  local -a still=()
   for line in $ours; do
-    case $killed in
-      *"$nl$line at "*)
-        at=${killed#*"$nl$line at "}
-        at=${at%%"$nl"*} ;;
-      *)
-        at=$SECONDS
-        killed="$killed$nl$line at $at$nl"
-        first=yes ;;
-    esac
-    if [ $((looked - at)) -ge 5 ]; then stuck=$stuck$nl$line; else fresh=$fresh$nl$line; fi
+    pid=${line%% *}
+    still[pid]=$line
+    if [ "${killed[pid]-}" != "$line" ]; then
+      killed[pid]=$line
+      killed_at[pid]=$SECONDS
+      more=yes
+    fi
+    if [ $((looked - killed_at[pid])) -ge 5 ]; then stuck=$stuck$nl$line; else fresh=$fresh$nl$line; fi
+  done
+  for line in $was; do
+    pid=${line%% *}
+    [ "${still[pid]-}" != "$line" ] || continue
+    ended=yes
+    [ "${killed[pid]-}" = "$line" ] || more=yes
   done
 }
 
@@ -297,12 +302,17 @@ finish() {
     end= # When the KILL comes, which is known once the first TERM has gone out, however long the look before it took.
     since= # When a KILL first went to all that a look had found.
     told= # The lines of those that have had their TERM.
-    killed= # The lines of those that have had a KILL, as sort_killed keeps them.
-    again= # Whether an earlier look has begun 5 seconds or more after since.
+    killed=() # Those that have had a KILL, and when, as sort_killed keeps them.
+    killed_at=()
+    limit= # When what still starts more is given up on, which is 5 seconds after the first look that began 5 seconds or more after since.
     blind=0 # How many looks in a row ps has failed in, so that they don't tell what runs.
     phase=
     while true; do
       looked=$SECONDS # A look goes by when it began, since it can take long after it has found what runs.
+      stuck= # These four are what sort_killed says of this look.
+      fresh=
+      ended=
+      more=
       if [ -z "$end" ]; then phase=first
       elif [ "$looked" -lt "$end" ]; then phase=late
       elif [ "$phase" != kill ]; then
@@ -311,19 +321,21 @@ finish() {
         blind=0 # The KILL has 20 looks of its own to go out in, however many have failed before it was due.
       fi
       # What still runs may start more until it has ended, so this looks until it finds
-      # none, and once more after the tests' own group has gone. It goes by found too,
-      # since what marked saw can start another and end before look asks ps anew. A group
-      # that has gone by the start of a look gets no signal from then on, since its id may
-      # be used again.
+      # none, and once more after that when the look knew of any as it began: of the
+      # tests' own group, of what the look before found, or of what marked has just seen.
+      # Any of those can start another and end after marked, before look asks ps anew, and
+      # then only marked finds the other, in the next look. A group that has gone by the
+      # start of a look gets no signal from then on, since its id may be used again.
       [ -z "$job" ] || kill -0 -- "-$job" || job=
       sees=yes
       found=$(marked) || sees=
       [ -z "$found" ] || ours=${ours:+$ours$nl}$found
+      was=$ours
       look || sees=
       new=$(elsewhere) || sees=
       if [ -n "$sees" ]; then blind=0; else blind=$((blind + 1)); fi
       # A look that wasn't told what runs hasn't found that none is left, so it is tried 20 times, over 2 seconds or more.
-      [ -n "$job$found$ours" ] || { [ "$blind" -gt 0 ] && [ "$blind" -lt 20 ]; } || break
+      [ -n "$job$was$ours" ] || { [ "$blind" -gt 0 ] && [ "$blind" -lt 20 ]; } || break
       case $phase in
         first)
           # What has no mark is known only while its parent is there, so no parent gets its TERM before a look, or 20 that failed.
@@ -344,9 +356,14 @@ finish() {
             since=${since:-$SECONDS}
             sort_killed
             if [ $((looked - since)) -ge 5 ]; then
-              # What had its KILL less than 5 seconds ago gets the rest of them, unless more has started since an earlier look that was this late too.
-              [ -n "$fresh" ] && { [ -z "$first" ] || [ -z "$again" ]; } || break
-              again=yes
+              # While ps is quick, all of this takes about 26 seconds at most. launchd and systemd give a worker 30 to end.
+              limit=${limit:-$((looked + 5))}
+              if [ -n "$more" ]; then
+                [ "$looked" -lt "$limit" ] || break
+              else
+                # What had its KILL less than 5 seconds ago gets the rest of them, and what has ended gets one more look. With neither, all that still runs is stuck.
+                [ -n "$fresh$ended" ] || break
+              fi
             fi
           fi ;;
       esac
@@ -355,10 +372,11 @@ finish() {
     trap "" PIPE # Or a message with no one left to read it would end this here.
     if [ "$blind" != 0 ]; then
       echo "$name: ps can't tell what the tests left running, so some of it may go on" >&6
-    elif [ -n "$ours" ]; then
-      # Each of ours is in one of the two. The first are such as run as another user. The others may still end by their KILL.
+    else
+      # Each of ours is in stuck or in fresh. The first are such as run as another user. The others may still end by their KILL. When one that started had ended before the look was done, there may be none to name.
+      # The tests' own shell is in neither. It can only still run here when the run was stopped, and then no one gets to read this.
       [ -z "$stuck" ] || echo "$name: what the tests left running can't be stopped, which is process" $(printf '%s\n' "$stuck" | ids) >&6
-      [ -z "$fresh" ] || echo "$name: what the tests left running still starts new processes, so some of it may go on, last seen as process" $(printf '%s\n' "$fresh" | ids) >&6
+      [ -z "$more" ] || echo "$name: what the tests left running still starts new processes, so some of it may go on${fresh:+, last seen as process}" $(printf '%s\n' "$fresh" | ids) >&6
     fi
   fi
   [ -z "$job" ] || kill -KILL -- "-$job"

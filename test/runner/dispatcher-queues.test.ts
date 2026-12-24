@@ -552,11 +552,12 @@ fi`);
   });
 }
 
-/** Notes its id in the file "keeper", and goes on after a TERM. With a file "next", which it takes away, it starts another of itself in a session of its own, and only goes on. */
+/** Notes its id in the file "keeper", and goes on after a TERM. With a file "next", which it takes away, it starts another of itself in a session of its own, and only goes on. The other gets the variables in the file "marks" too, when there is one. */
 const NEXT = `const { spawn } = require("node:child_process");
-const { renameSync, rmSync, writeFileSync } = require("node:fs");
+const { existsSync, readFileSync, renameSync, rmSync, writeFileSync } = require("node:fs");
 process.chdir(process.env.HOME);
 process.on("SIGTERM", () => {});
+const marks = existsSync("marks") ? JSON.parse(readFileSync("marks", "utf8")) : {};
 writeFileSync("keeper.new", String(process.pid));
 renameSync("keeper.new", "keeper");
 const waits = setInterval(() => {
@@ -566,10 +567,19 @@ const waits = setInterval(() => {
     return;
   }
   clearInterval(waits);
-  spawn(process.execPath, [__filename], { detached: true, stdio: "ignore" });
+  spawn(process.execPath, [__filename], { detached: true, stdio: "ignore", env: { ...process.env, ...marks } });
   ${GOES_ON};
 }, 10);
 `;
+
+/** What sh does to put the id of the last NEXT in "id", and to have that one start another of itself and wait until the other has noted its id. */
+const STARTS_NEXT = `id=$(cat "$HOME/keeper")
+: > "$HOME/next"
+tries=0
+until [ "$(cat "$HOME/keeper")" != "$id" ] || [ "$tries" = 200 ]; do
+  tries=$((tries + 1))
+  /bin/sleep 0.05
+done`;
 
 /** Notes its id in the file "keeper", and goes on after a TERM. Two seconds after there is a file "killed", it starts a process that only goes on, in a session of its own, and adds its id there. Until it has done that, there is a file "starting". */
 const STARTS_ONE = `const { spawn } = require("node:child_process");
@@ -624,27 +634,22 @@ const SPARES = `kill() {
 /** A kill for the worker's bash that has NEXT start another of itself just before each KILL of its own, so after the look that the KILL goes by. */
 const OUTRUNS = `kill() {
   local id tries IFS=" "
-  id=$(cat "$HOME/keeper" 2> /dev/null)
-  if [ "$1" = -KILL ] && [ -n "$id" ] && [[ " $* " = *" $id "* ]]; then
-    : > "$HOME/next"
-    for tries in {1..200}; do
-      [ "$(cat "$HOME/keeper")" = "$id" ] || break
-      sleep 0.05
-    done
+  if [ "$1" = -KILL ] && [ -s "$HOME/keeper" ] && [[ " $* " = *" $(cat "$HOME/keeper") "* ]]; then
+    ${STARTS_NEXT}
   fi
   builtin kill "$@"
 }
 `;
 
 const CANT_BE_STOPPED = "this Mac: what the tests left running can't be stopped, which is process";
-const STARTS_MORE = "this Mac: what the tests left running still starts new processes, so some of it may go on, last seen as process";
+const STARTS_MORE = "this Mac: what the tests left running still starts new processes, so some of it may go on";
 
 /** Each row is which process that the tests left goes on, its script, which notes the id in the file "keeper", with those of others that go on, a kill for the worker's bash, and what hive test then says. ID stands there for each of the ids in that file, and N for one or more that aren't. */
 const CANT_STOP: [which: string, script: string, kill: string, says: string][] = [
   ["that can't be stopped, such as one of another user,", `require("node:fs").writeFileSync(process.env.HOME + "/keeper", String(process.pid)); ${GOES_ON}`, SPARES, `${CANT_BE_STOPPED} ID\n`],
   ["that can't be stopped, with another that it starts 2 seconds after its KILL and that can't be either,", STARTS_ONE, SPARES, `${CANT_BE_STOPPED} ID ID\n`],
-  ["that can't be stopped, and starts another in place of each that is,", KEEPER, SPARES, `${CANT_BE_STOPPED} ID\n${STARTS_MORE} N\n`],
-  ["that starts another each time before it is stopped", NEXT, OUTRUNS, `${STARTS_MORE} N\n`],
+  ["that can't be stopped, and starts another in place of each that is,", KEEPER, SPARES, `${CANT_BE_STOPPED} ID\n${STARTS_MORE}, last seen as process N\n`],
+  ["that starts another each time before it is stopped", NEXT, OUTRUNS, `${STARTS_MORE}, last seen as process N\n`],
 ];
 
 for (const [which, script, kill, says] of CANT_STOP) {
@@ -665,6 +670,91 @@ for (const [which, script, kill, says] of CANT_STOP) {
       .replace(/N( N)+/g, "N"); // On a busy machine, the one before may still be ending.
     assert.equal(without, says, said());
     if (says.includes("ID")) assert.deepEqual(named.sort(), keepers.sort());
+  });
+}
+
+/**
+ * A ps for the end of a run that has a NEXT. In each look of the worker whose
+ * number is in `ends`, the last NEXT starts another of itself and ends, once the
+ * worker has looked for the run's mark and before it looks for the children of what
+ * it knows. So that look can't find the other. After each look whose number is in
+ * `jumps`, the clock of JUMPS jumps. Both are patterns of sh.
+ */
+const endsInLook = (ends: string, jumps: string) => `case "$*" in
+  ${FOR_MARK})
+    look=$(($(cat look 2> /dev/null || echo 0) + 1))
+    echo "$look" > look
+    case $look in ${ends}) : > ending ;; esac
+    case $look in ${jumps}) : > jump ;; esac ;;
+  ${FOR_PARENTS})
+    if [ -e ending ]; then
+      rm ending
+      ${STARTS_NEXT}
+      kill -KILL "$id"
+      while kill -0 "$id"; do sleep 0.05; done 2> /dev/null
+      echo "$id" >> ended
+    fi ;;
+esac`;
+
+/** A sleep for the worker's bash, after which the seconds that this counts are 12 more when there is a file "jump", as when the machine was asleep. That is longer than each time that the worker waits for as a run ends. It names the real one by its path, since with "command" the worker's counter ended after its first sleep on a Mac. */
+const JUMPS = `sleep() {
+  /bin/sleep "$@"
+  [ ! -e "$HOME/jump" ] || { rm "$HOME/jump"; SECONDS=$((SECONDS + 12)); }
+}
+`;
+
+/** A kill for the worker's bash that sends no signal to the tests' own group, as if all in it were another user's. The first KILL that goes to a NEXT by its own id comes only once that has started another of itself. */
+const SPARES_GROUP = `kill() {
+  local one id tries IFS=" "
+  local -a to=()
+  for one in "$@"; do
+    [ "$1" != -0 ] && [ "$one" = "-\${job-}" ] || to+=("$one")
+  done
+  if [ "$1" = -KILL ] && [ ! -e "$HOME/killed" ] && [ -s "$HOME/keeper" ] && [[ " \${to[*]} " = *" $(cat "$HOME/keeper") "* ]]; then
+    : > "$HOME/killed"
+    ${STARTS_NEXT}
+  fi
+  builtin kill "\${to[@]}"
+}
+`;
+
+/** How just starts a NEXT, with those options of spawn. Its parent stays until there is a file "go", and notes the run's mark in the file "marks". */
+const startsNext = (options: string) => `cd "$HOME"; "${process.execPath}" -e 'const { existsSync, writeFileSync } = require("node:fs"); writeFileSync("marks", JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith("HIVE_TEST_RUN_"))))); require("node:child_process").spawn(process.execPath, ["keeper.cjs"], { stdio: "ignore", ${options} }); setInterval(() => existsSync("go") && process.exit(), 20)'`;
+
+/**
+ * Each row is which process starts another and ends in the middle of a look, how
+ * just starts it, in which looks that is, after which looks the clock jumps, and
+ * what hive test says. The first look sends the TERM. With a jump after it, the
+ * second sends the KILL, and with one after that, the third comes later than what a
+ * KILL reaches has to end. STUCK stands for the id in the file "stuck".
+ */
+const ENDS_IN_LOOK: [which: string, just: string, ends: string, jumps: string, says: string][] = [
+  ["which the worker knows only by its parent,", startsNext("detached: true, env: { HOME: process.env.HOME }"), "1", "2", ""],
+  ["in their own group, which its KILL hasn't stopped,", startsNext("detached: false"), "3", "1 | 2", ""],
+  ["beside one in their own group that can't be stopped", `sleep 300 < /dev/null > /dev/null 2>&1 & echo $! > "$HOME/stuck"; ${startsNext("detached: true")}`, "3", "1 | 2", `${CANT_BE_STOPPED} STUCK\n`],
+  ["which the worker knows only by the run's mark,", startsNext("detached: true"), "3 | 4 | 5", "1 | 2 | 4", `${STARTS_MORE}\n`],
+];
+
+for (const [which, just, ends, jumps, says] of ENDS_IN_LOOK) {
+  const goesOn = says.startsWith(STARTS_MORE);
+  test(`when a process that the tests left ${which} starts another and ends in the middle of ${goesOn ? "each look" : "a look"} of the worker, the other ${goesOn ? "goes on, and hive test says that it may" : "is stopped too"}`, async (t) => {
+    putPs(t, endsInLook(ends, jumps));
+    const home = ownHome(t, `${just}; exit 3`);
+    writeFileSync(path.join(home, "keeper.cjs"), NEXT);
+    putInBash(t, home, SPARES_GROUP + JUMPS);
+    await dispatcherIn(home);
+    const { said, ended } = startTest(t);
+    await until("it runs", () => existsSync(path.join(home, "keeper")));
+    const keeper = startedBy(home, "keeper");
+    await until("the worker has seen it", () => new RegExp(`^${keeper} `, "m").test(notedIn(home).processes));
+    writeFileSync(path.join(home, "go"), "");
+    assert.equal(await ended, 3, said());
+    const [last, stuck] = [startedBy(home, "keeper"), says.includes("STUCK") ? startedBy(home, "stuck") : ""];
+    remember(...[last, stuck].filter((id) => id !== "").map(Number));
+    assert.equal(startedBy(home, "ended").split("\n").length, ends.split("|").length, "one ended in the middle of each of those looks");
+    if (goesOn) assert.ok(isGoing(last));
+    else await until("the other has stopped", () => !isGoing(last), 5);
+    assert.equal(butTurns(said()), says.replace("STUCK", stuck));
   });
 }
 
