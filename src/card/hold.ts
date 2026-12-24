@@ -10,10 +10,11 @@ import { END } from "../factory/factory.ts";
 import { readPull, turnOffAutoMerge } from "../git/pulls.ts";
 import type { Pull } from "../git/pulls.ts";
 import type { NoGitThere } from "../git/place.ts";
-import { position } from "./position.ts";
+import { endsTrial, position } from "./position.ts";
 import { stopRun } from "./stop.ts";
 import { factoryFor } from "./run-factory.ts";
-import { ChangedRun, cancellationOf, holdOf, isLocked, readRun } from "./run-file.ts";
+import { ChangedRun, cancellationOf, holdOf, isLocked, isTrialByRecord, readRun } from "./run-file.ts";
+import type { Trial } from "./run-types.ts";
 import { hasOwnBranch, offBranch, ownBranch, worktreesOf, wrongWith } from "../git/worktree.ts";
 import type { OffBranch, Worktree } from "../git/worktree.ts";
 
@@ -23,6 +24,10 @@ interface Stopped {
   atEnd: boolean;
   /** Whether it waits for the human's answer, as when a judge graded its step before the step's gate asked. */
   asks: boolean;
+  /** Whether it is a benchmark's trial that ends before another step runs, so that none is left to take an answer. */
+  endsNext: boolean;
+  /** How it had ended by then, when it is a benchmark's trial whose last step was done, or failed, just before that, or null. */
+  ended: NonNullable<Trial["ended"]> | null;
   /** What is wrong with its run, which something other than hive changed or removed as the card ran, so that it can't go on, or null when nothing is. */
   changed: string | null;
   /** Why GitHub may still merge the pull request of a card at its end, or of one whose run was changed, by itself, or null when it doesn't. */
@@ -42,23 +47,23 @@ export async function stopCard(checkout: string): Promise<Stopped> {
   if (!isAtEnd(checkout)) return stoppedMidway(checkout);
   holdOf(checkout).put();
   if (isLocked(checkout)) await stopRunning(checkout); // The watch took it up just before the hold was there to see.
-  return isAtEnd(checkout) ? { atEnd: true, asks: false, changed: null, mayMerge: await findAndKeep(checkout, () => readRun(checkout)!.started) } : stoppedMidway(checkout);
+  return isAtEnd(checkout) ? { atEnd: true, asks: false, endsNext: false, ended: null, changed: null, mayMerge: await findAndKeep(checkout, () => readRun(checkout)!.started) } : stoppedMidway(checkout);
 }
 
 /** How the card in `checkout` stands, which was stopped and isn't known to be at its end. When something other than hive changed its run, its pull request is kept unmerged. */
 async function stoppedMidway(checkout: string): Promise<Stopped> {
-  const changed = changeIn(checkout);
-  return { atEnd: false, asks: placeOf(checkout)?.gate !== undefined, changed, mayMerge: changed === null ? null : await findAndKeep(checkout) };
+  const { ended, changed } = nowIn(checkout);
+  const place = placeOf(checkout);
+  return { atEnd: false, asks: place?.gate !== undefined, endsNext: place?.endsNext === true, ended, changed, mayMerge: changed === null ? null : await findAndKeep(checkout) };
 }
 
-/** What is wrong with the run in `checkout`, when something other than hive changed or removed it, or null. What else may be wrong with it is for hive resume to say. */
-function changeIn(checkout: string): string | null {
+/** How the run in `checkout` has ended, when it is a benchmark's trial that has, and what is wrong with it, when something other than hive changed or removed it. Each is null when that isn't so. What else may be wrong with it is for hive resume to say. */
+function nowIn(checkout: string): Pick<Stopped, "ended" | "changed"> {
   try {
-    readRun(checkout);
-    return null;
+    return { ended: readRun(checkout)?.trial?.ended ?? null, changed: null };
   } catch (error) {
-    if (error instanceof ChangedRun) return error.message;
-    if (error instanceof HiveError) return null;
+    if (error instanceof ChangedRun) return { ended: null, changed: error.message };
+    if (error instanceof HiveError) return { ended: null, changed: null };
     throw error;
   }
 }
@@ -84,12 +89,12 @@ export async function stopFromLinear(checkout: string): Promise<boolean> {
   return true;
 }
 
-/** Stops what runs the card. When that has let go of it by itself meanwhile, as the watch does after a moment, a card at its end is still there to hold. */
+/** Stops what runs the card. When that has let go of it by itself meanwhile, as the watch does after a moment, a card at its end is still there to hold, and a benchmark's trial may have ended. */
 async function stopRunning(checkout: string): Promise<void> {
   try {
     await stopRun(checkout);
   } catch (error) {
-    if (!existsSync(checkout) || !isWaiting(checkout)) throw error;
+    if (!existsSync(checkout) || isLocked(checkout) || (!isAtEnd(checkout) && nowIn(checkout).ended === null)) throw error;
   }
 }
 
@@ -98,27 +103,29 @@ function isWaiting(checkout: string): boolean {
   return !isLocked(checkout) && isAtEnd(checkout);
 }
 
-/** Whether the card has been through all its steps, and neither asks anything nor is to be broken down. One whose factory can't be read, or whose run something else changed, isn't known to be. */
+/** Whether the card has been through all its steps, and neither asks anything nor is to be broken down. One whose factory can't be read, or whose run something else changed, isn't known to be. A benchmark's trial never is, since it has no pull request to hold. */
 function isAtEnd(checkout: string): boolean {
   const place = placeOf(checkout);
-  return place?.next === END && place.gate === undefined && place.slices === undefined;
+  return place?.next === END && place.gate === undefined && place.slices === undefined && !place.endsNext;
 }
 
-/** Where the card in `checkout` goes next, or null when its factory or its run can't be read, or something else changed the run. */
-function placeOf(checkout: string): ReturnType<typeof position> | null {
+/** Where the card in `checkout` goes next, and whether it is a benchmark's trial that ends there, or null when its factory or its run can't be read, or something else changed the run. */
+function placeOf(checkout: string): (ReturnType<typeof position> & { endsNext: boolean }) | null {
   try {
     const run = readRun(checkout)!;
-    return position(factoryFor(run), run);
+    const factory = factoryFor(run);
+    const place = position(factory, run);
+    return { ...place, endsNext: endsTrial(factory, run, place.next) };
   } catch (error) {
     if (error instanceof HiveError) return null;
     throw error;
   }
 }
 
-/** Finds the pull request of the card in `checkout`, opened since what `since` gives, and keeps it unmerged. Gives back why GitHub may still merge it, or null. The repo's main folder holds no card and so has no pull request of one, whatever something may have put there. Any other folder that git doesn't list may be that of a card, whose branch isn't known then. */
+/** Finds the pull request of the card in `checkout`, opened since what `since` gives, and keeps it unmerged. Gives back why GitHub may still merge it, or null. The repo's main folder holds no card and so has no pull request of one, whatever something may have put there. Nor has a benchmark's trial, by hive's record, since whatever changed a run may have it say that it is one. Any other folder that git doesn't list may be that of a card, whose branch isn't known then. */
 async function findAndKeep(checkout: string, since?: () => string | undefined): Promise<string | null> {
   const { repo, worktrees } = worktreesOf(checkout);
-  if (checkout === repo) return null;
+  if (checkout === repo || isTrialByRecord(checkout)) return null;
   const card = worktrees.find(({ folder }) => folder === checkout);
   if (card === undefined) return "git doesn't list the worktree in this folder, as when it was moved by hand, which git worktree repair puts right when you run it here";
   return keepFound(repo, card, { since });
