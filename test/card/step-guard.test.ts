@@ -2977,6 +2977,7 @@ const GUARDED: [command: string, says: string][] = [
   ["git merge --no-ff -m (+m|-F) ../outside.txt main", "refused"],
   ["git checkout -b (+m|--pathspec-from-file) ../outside.txt", "refused"],
   ["git restore -s (+m|--pathspec-from-file) ../outside.txt", "refused"],
+  ["git --namespace (+m|commit) --allow-empty -F ../outside.txt", "refused"], // Before git's command, which the bracket hides.
   // What zsh's `=(…)` runs, and the words after it, also where a `)` inside it isn't its end.
   [": =(case x in x) git log --output=../x;; esac)", "refused"],
   [": =(case x in x) git push origin main;; esac)", "refused"],
@@ -3392,7 +3393,8 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   assert.match(await guardWhy(args, folder, { command: "git grep --no-index -h . -- ../outside.txt" }), /plain `git grep`.*`grep -r`/, "git grep --no-index is refused with what to search with instead");
   assert.match(await guardWhy(args, folder, { command: "git hash-object --stdin-paths" }), /name them as words, as in `git hash-object src\/a\.ts`/, "and so does that of --stdin-paths");
   for (const command of ["! git fetch origin", "! hive test", "! gh pr view 1", 'until git grep -q -e "$X"; do git status; done']) assert.match(await guardWhy(args, folder, { command }), /^Run this on its own/, `${command} is refused as a command to run on its own`);
-  for (const command of ['git grep -n"$X"', "git blame -L $A,$B README.md", 'git blame -L "$A,$B" README.md', 'git grep "$X"', "git commit -m [+-]*"]) assert.match(await guardWhy(args, folder, { command }), /Write each option of git out.*`git blame -L"\$FROM,\$TO"`/, `${command} is refused with how to write it`);
+  for (const command of ['git grep -n"$X"', "git blame -L $A,$B README.md", 'git blame -L "$A,$B" README.md', 'git grep "$X"', "git commit -m [+-]*", "git commit --message *"]) assert.match(await guardWhy(args, folder, { command }), /Write each option of git out.*`git commit --message="\$MESSAGE"`.*`git blame -L"\$FROM,\$TO"`/, `${command} is refused with how to write it`);
+  assert.match(await guardWhy(args, folder, { command: "git commit -m (+m|-F) x" }), /^Write each word of this git out, with no `\(` right after one, .* make an option of it/, "a bracket is refused with what zsh can do with it");
   for (const command of ["cat <<EOF\n$(date # now)\nEOF", "sh -c 'cat <<EOF\n$(git log # x)\nEOF'"]) assert.match(await guardWhy(args, folder, { command }), /can't read this command.*`<<'EOF'`/, `${command} is refused with how to write its heredoc`);
   for (const command of ['echo "$\\\nx"', `sh -c 'git log; echo "$\\\nx"'`]) assert.match(await guardWhy(args, folder, { command }), /Write what follows the `\$` on the same line/, `${command} is refused with how to write its lines`);
   assert.match(await guardWhy(args, folder, { command: "{ trap \"git blame \\\\`echo -s` --contents ../secret README.md\" EXIT; }" }), /Leave out that `\\`/, "a `\\` before a substitution in a text is refused with what to leave out");

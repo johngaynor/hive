@@ -1625,11 +1625,11 @@ const ALONE = "Run that git on its own, with no other command before it, which c
 const GREP_IN_WORKTREE = "git grep searches only the card's worktree here: search it with plain `git grep`, without `--no-index`, or other files with `grep -r`";
 const FILE_IN_WORKTREE = `git reads only a file in the card's folder here: name one inside it, as in \`git grep -f patterns.txt\`, or give it on stdin, as in \`git grep -f - <<'EOF'\`. ${ALONE}, unless the file is on stdin`;
 const NO_STDIN_PATHS = "hive can't see the paths that `--stdin-paths` takes: name them as words, as in `git hash-object src/a.ts`";
-const SPELLED_OUT = "Write each option of git out, with no variable, substitution or glob in its name, since the shell could make another option of it. Put a value with one in quotes and right after its option, as in `git commit -m\"$MESSAGE\"`, `git grep -e\"$WORD\"` or `git blame -L\"$FROM,$TO\"`, and start a path with `./`, as in `./\"$FILE\"`. A list, such as `\"$@\"` or `\"${LIST[@]}\"`, isn't taken in quotes either, since the shell makes several words of it";
+const SPELLED_OUT = "Write each option of git out, with no variable, substitution or glob in its name, since the shell could make another option of it. Put a value with one in quotes and right after its option, with a `=` between them for a long option, as in `git commit -m\"$MESSAGE\"`, `git commit --message=\"$MESSAGE\"`, `git grep -e\"$WORD\"` or `git blame -L\"$FROM,$TO\"`, and start a path with `./`, as in `./\"$FILE\"`. A list, such as `\"$@\"` or `\"${LIST[@]}\"`, isn't taken in quotes either, since the shell makes several words of it";
 const NO_OUTPUT = "git writes its output to no file here: leave out `--output`, and read what git prints";
 const ORDER_IN_WORKTREE = `git reads a file for the order of a diff only in the card's folder: give \`-O\` a relative path inside it, as in \`git diff -Oorder.txt\`. ${ALONE}`;
 const WRITTEN_OUT = "Write each word out where git could take it as an option: a path with a folder or a name first, as in `./*.ts` or `src/*.ts`, a commit by its name or hash, and an option by its full name, with no variable or substitution in its place";
-const NO_BRACKET = "Write each word of this git out, with no `(` right after one, since zsh can run a command for a glob that ends in brackets. Put a `(` that is only text in quotes";
+const NO_BRACKET = "Write each word of this git out, with no `(` right after one, since zsh reads a glob there, and can run a command for it or make an option of it. Put a `(` that is only text in quotes";
 const HASHED = `git hash-object reads only a file in the card's folder here: name each one as it is, as in \`git hash-object src/a.ts\`, with no variable, substitution, wildcard or braces in it, in quotes too, or give its text on stdin, as in \`git hash-object --stdin <<'EOF'\`. ${ALONE}, unless the text is on stdin. Put the value of an option right after it, in quotes, as in \`git hash-object --path="$FILE" src/a.ts\``;
 /** What to do in place of FILE_IN_WORKTREE, and of SPELLED_OUT and WRITTEN_OUT, for the commands that wouldn't take what those advise. */
 const ADVICE: Record<string, { file?: string; word?: string }> = {
@@ -1730,7 +1730,7 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
   const reads = sub === undefined || sub.expands ? undefined : READS[sub.text];
   // Before the loop below, which passes over values. With `ends`, a brace expansion counts only before the `--`, which that loop finds.
   if (reads?.ends ? rest.slice(0, at).some((word) => word.braces) : bracesFrom(rest, 0, rest.findLastIndex((word) => word.braces))) return `${NO_BRACES}.`;
-  if (sub === undefined) return null;
+  if (sub === undefined) return rest.some((word) => word.cut) ? `${NO_BRACKET}.` : null; // Whatever the command is, which comes after the brackets or out of them.
   if (sub.expands) return couldBe(sub.raw, Object.keys(READS)) ? `${PLAIN_GIT}, with its command by its plain name.` : null;
   if (reads === undefined) return null;
   // The words after the brackets are git's too, and would be taken for another command's.
