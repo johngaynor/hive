@@ -1563,8 +1563,8 @@ const allUngrouped = (words: Word[]) =>
 /** The words as they are, and all `ungrouped` too where that differs, since zsh opens a group after a word of the shell as well, as in `time {hive mcp f; }`. It counts beside the words as they are, and not in their place, since another program can be given such a word, as in `xargs -I {5 hive {5 f`. */
 const bothWays = (words: Word[]) => (words.some((word) => ungrouped(word) !== word) ? [words, allUngrouped(words)] : [words]);
 
-/** Programs that take the word after them for the program, or for the file, that they run, and whose name a variable of awk's can have. */
-const VARIABLES_OF_AWK = new Set(["time", "command", "nice", "source", "watch"]);
+/** Programs that take the word after them for the program, or for the file, that they run, and the others as they are, and whose name a variable of awk's can have. */
+const VARIABLES_OF_AWK = new Set(["time", "command", "nice", "source"]);
 
 /** The words of a command with the first `ungrouped`. In a `piece` that is a program of awk's it stays as it is, as in `{time += $2}`, since no program is called `+=`. */
 function opened(words: Word[], piece: boolean): Word[] {
@@ -1597,12 +1597,15 @@ const hasHive = (text: string) => /hive/i.test(bare(text));
 function runsHive(run: Word[]): boolean {
   const found = programsIn(run, (name) => isHive(name) || SHELLS.has(name) || ADDS_WORDS.has(name));
   if (found.some((at) => isHive(nameOf(run[at]!)))) return true;
-  if (givenIn(run).some(({ text }) => textRunsHive(text))) return true;
-  const watch = programsIn(run, (name) => name === "watch")[0] ?? run.length;
-  if (run.slice(watch + 1).some(({ text }) => textRunsHive(text))) return true;
-  const apple = programsIn(run, (name) => name === "osascript")[0] ?? run.length; // Its script can have a command anywhere in it, as in `do shell script "hive mcp f"`.
-  if (run.slice(apple + 1).some(({ text }) => mentions(text.toLowerCase(), ["hive"]))) return true;
-  return found.filter((at) => ADDS_WORDS.has(nameOf(run[at]!))).some((at) => {
+  const adding = found.filter((at) => ADDS_WORDS.has(nameOf(run[at]!)));
+  const added = argumentsOf(run, adding); // These are judged last, from each place where the command among them could start. Only there does it show that the `eval` of `xargs grep eval ../hive` is no program.
+  const own = run.filter((_word, at) => !added.has(at));
+  if (givenIn(own).some(({ text }) => textRunsHive(text))) return true;
+  const watch = programsIn(own, (name) => name === "watch")[0] ?? own.length;
+  if (own.slice(watch + 1).some(({ text }) => textRunsHive(text))) return true;
+  const apple = programsIn(own, (name) => name === "osascript")[0] ?? own.length; // Its script can have a command anywhere in it, as in `do shell script "hive mcp f"`.
+  if (own.slice(apple + 1).some(({ text }) => mentions(text.toLowerCase(), ["hive"]))) return true;
+  return adding.some((at) => {
     for (const start of commandStarts(run, at + 1)) {
       const command = run.slice(start);
       const text = command.map((word) => word.text).join(" ");
@@ -1638,16 +1641,14 @@ function addsToHive(words: Word[]): boolean {
 /**
  * Where a command within the agent's own comes from. A `command` is one that is
  * run. The others are pieces, which a program that is given them could run, or
- * take for something else: a `text` is one word, or what starts with one that
- * the shell would read again as more than a plain word, and `words` are those
- * from a plain word on. That can be only an argument, as the `xargs` of `time
- * grep xargs ../hive`, and the command that it is cut from tells whether it is.
+ * take for something else. Of these, `arguments` start at a plain word that a
+ * program in RUNS_NONE is given, as the `xargs` of `time grep xargs ../hive`.
  */
-type Within = "command" | "text" | "words";
+type Within = "command" | "piece" | "arguments";
 
 /** What the command in the tokens is, or null when it is none that the guard has a word on. `from` is where it comes from: it is the agent's `own`, or one within that. */
 function kindOf(part: Token[], from: "own" | Within): Kind | null {
-  const piece = from === "text" || from === "words";
+  const piece = from === "piece" || from === "arguments";
   const behind = from === "own" ? "command" : from;
   const written = wordsOf(part);
   // A `{` of its own opens a group, whose first command is the words after it, as after a `(`. It isn't left to `RUNS_ANOTHER`, which would take each argument for a command too, and so refuse `{ echo "$HOME"; }`.
@@ -1670,17 +1671,21 @@ function kindOf(part: Token[], from: "own" | Within): Kind | null {
   // One such as `=GIT`, which a Mac's disk usually takes for git. `=git` itself, or `=env`, is judged below by its name.
   if (!GUARDED.includes(name) && couldRunByEquals(program, GUARDED)) return "hidden";
   if (RUNS_ANOTHER.has(name)) {
-    if (hereStrings(part).some(({ text }) => isGuarded(text, !piece && runsStdin(words) ? "command" : "text"))) return "hidden";
+    if (hereStrings(part).some(({ text }) => isGuarded(text, !piece && runsStdin(words) ? "command" : "piece"))) return "hidden";
     for (const run of bothWays(words.slice(first)).map(withSplit)) {
       const given = textOf(name, run.slice(1));
-      for (const { text, as } of runBy(run)) if (isGuarded(text, !piece && (JOINS_WORDS.has(name) || text === given) ? "command" : as)) return "hidden";
+      const args = argumentsOf(run, programsIn(run, (one) => RUNS_NONE.has(one)));
+      for (const { text, plain } of runBy(run)) {
+        const isArgument = plain !== undefined && (from === "arguments" || args.has(plain));
+        if (isGuarded(text, !piece && (JOINS_WORDS.has(name) || text === given) ? "command" : isArgument ? "arguments" : "piece")) return "hidden";
+      }
       if (gitsIn(run).some((at) => kindOf(run.slice(at), behind) !== null)) return "hidden";
       // A hive too, which runBy passes over in capitals, and whose text doesn't say that a `(` follows it.
       for (const at of programsIn(run, isHive)) {
         budget -= run.length - at; // So that many of them cost no more than the budget.
         if (budget < 0 || kindOf(run.slice(at), behind) !== null) return "hidden";
       }
-      if (from !== "words" && addsToHive(run)) return "hidden";
+      if (from !== "arguments" && addsToHive(run)) return "hidden";
       // What a shell behind the program is given to run is a command, and no piece, as in `nice zsh -c '- git push'`.
       if (!piece && givenIn(run).some(({ text }) => isGuarded(text))) return "hidden";
     }
@@ -1703,7 +1708,7 @@ function kindOf(part: Token[], from: "own" | Within): Kind | null {
   if (isHive(name)) {
     if (name === "hive" && rest[0]?.text === "test") return "test";
     if (rest[0]?.text === "mcp") return "mcp";
-    if (from === "words") return null; // It can be only an argument, as in `time grep hive m*`, and the command that it is cut from tells whether it is.
+    if (from === "arguments") return null; // As in `time grep hive m*`.
     // A `(` right after it can be a glob that matches a file called `mcp`, as in `hive (mcp)`.
     return program.cut || couldGiveMcp(rest, piece) ? "hidden" : null;
   }
@@ -2081,11 +2086,11 @@ function attachedIn(run: Word[]): string[] {
  * doesn't, so it is passed over: taking each word as a start would make the
  * work grow with the square of the words at each wrapper. Those of `attachedIn`
  * are among them too. Each is made only as it is read, so that once the guard
- * has spent its budget on the command, no more are made. `as` is what each is,
- * as Within has it.
+ * has spent its budget on the command, no more are made. `plain` is where among
+ * `run` a suffix starts whose first word is a plain one.
  */
-function* runBy(run: Word[]): Generator<{ text: string; as: "text" | "words" }> {
-  for (const text of attachedIn(run)) yield { text, as: "text" };
+function* runBy(run: Word[]): Generator<{ text: string; plain?: number | undefined }> {
+  for (const text of attachedIn(run)) yield { text };
   const words = run.slice(1);
   const texts = words.map((word) => word.text);
   for (let at = 0; at < texts.length; at++) {
@@ -2093,14 +2098,14 @@ function* runBy(run: Word[]): Generator<{ text: string; as: "text" | "words" }> 
     const name = path.basename(text.replace(/^=/, "")); // Quoted or not, since it is read again unquoted.
     const isPlain = /^[\w@%+=:,./-]+$/.test(text);
     if (GUARDED.includes(name) || !isPlain || isAssignment(words[at]!) || SETS.test(text) || WORDS_FROM_ELSEWHERE.has(name) || MOVES.has(name) || isOtherShell(name)) {
-      const as = isPlain ? "words" : "text";
+      const plain = isPlain ? at + 1 : undefined;
       const joined = texts.slice(at).join(" ");
-      yield { text: joined, as };
+      yield { text: joined, plain };
       const written = words.slice(at).map((word) => word.raw).join(" ");
-      if (written !== joined) yield { text: written, as };
+      if (written !== joined) yield { text: written, plain };
     }
   }
-  for (const text of texts) yield { text, as: "text" };
+  for (const text of texts) yield { text };
 }
 
 /**
@@ -2175,11 +2180,10 @@ function programsIn(words: Word[], wanted: (name: string) => boolean): number[] 
     maybe = false;
   };
   let at = 0;
-  /** Goes past the arguments of the program at `at`, to where another command could start. */
+  /** Goes past the arguments of the program at `at`, to where another command could start, also after a word whose `}` ends a group, as in `if { ls x} git log`. */
   const pass = () => {
     if (finding) return enter("find");
-    do at++;
-    while (at < words.length && !AFTER_CONDITION.has(words[at]!.raw));
+    while (!words[at]!.closes && ++at < words.length && !AFTER_CONDITION.has(words[at]!.raw));
     enter("then");
   };
   for (; at < words.length; at++) {
@@ -2211,6 +2215,20 @@ function programsIn(words: Word[], wanted: (name: string) => boolean): number[] 
     else if (maybe) maybe = false;
     else if (skip > 0) skip--;
     else pass();
+  }
+  return found;
+}
+
+/** Programs that take each of their words for an option, a pattern or a file, and run none of them. */
+const RUNS_NONE = new Set(["grep", "egrep", "fgrep", "ls", "cat", "head", "tail", "wc", "cp", "mv", "rm", "mkdir", "touch"]);
+
+/** Where the arguments are, among the words of a command, of the programs at these places in it: all that follow each, up to where `programsIn` could find another command. */
+function argumentsOf(words: Word[], programs: number[]): Set<number> {
+  const found = new Set<number>();
+  for (const program of programs) {
+    if (found.has(program)) continue; // Those of this one are among them.
+    let at = program;
+    while (!words[at]!.closes && ++at < words.length && !AFTER_CONDITION.has(words[at]!.raw) && !/^[;+]$/.test(words[at]!.text)) found.add(at); // A `;` or a `+` ends what `find -exec` runs.
   }
   return found;
 }
@@ -3460,7 +3478,7 @@ function guards(command: string, as: Within): boolean {
   try {
     return readingsOf(command, piece).some((tokens) => {
       if (tokens === null) return (piece ? mentions : couldRun)(command, GUARDED);
-      if ([...innerOf(tokens), ...onStdin(tokens).map(({ text }) => text)].some((inner) => isGuarded(inner, piece ? "text" : "command"))) return true;
+      if ([...innerOf(tokens), ...onStdin(tokens).map(({ text }) => text)].some((inner) => isGuarded(inner, piece ? "piece" : "command"))) return true;
       return commandsIn(tokens).some((part) => kindOf(part, as) !== null);
     });
   } catch (error) {
