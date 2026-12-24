@@ -191,7 +191,7 @@ const pointersIn = (folder: string) => ["commondir", "gitdir", "config.worktree"
 const NOT_THE_CARDS = ["modules", "worktrees/*/modules", "worktrees/*/modules/**", "hive-*", "hive-*/**", "worktrees/*/hive-*", "worktrees/*/hive-*/**"];
 
 for (const [what, run, outside] of SANDBOXES) {
-  test(`the commands of ${what} run in the sandbox, which the repo's settings can't loosen, only those that need a sign-in run outside it, a guard that fails has its command refused, and no command in a skill's text runs as the skill loads`, async (t) => {
+  test(`the commands of ${what} run in the sandbox, which the repo's settings can't loosen, only those that need a sign-in run outside it, a guard that fails has its command refused, and the setting against commands in a skill's text is on`, async (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     const loose = {
       enabled: false,
@@ -216,7 +216,7 @@ for (const [what, run, outside] of SANDBOXES) {
     symlinkSync(path.join(shared, "gone"), path.join(shared, "worktrees", "linked-to-nothing"));
     const { args, cwd } = await run(t, checkout);
     const { sandbox, hooks, disableSkillShellExecution } = settingsIn(args);
-    assert.equal(disableSkillShellExecution, true, "Claude Code runs no command in a skill's text, whatever the repo's settings say");
+    assert.equal(disableSkillShellExecution, true, "the setting against commands in a skill's text is on, whatever the repo's settings say");
     const guards = (hooks.PreToolUse as { matcher: string; hooks: { onFailure?: string }[] }[]).filter(({ matcher }) => matcher === "Bash|Monitor");
     assert.deepEqual(guards.map((entry) => entry.hooks.map(({ onFailure }) => onFailure)), [["block"]], "Claude Code refuses the command when the guard fails");
     const { filesystem, ...rest } = sandbox;
@@ -701,7 +701,7 @@ for (const [what, given, flags, rules, folders] of SKILLED) {
     assert.deepEqual(args.filter((arg) => /^--(resume|plugin-dir)\b/.test(arg)), flags);
     assert.ok(args.includes("--setting-sources="), "nor does it load the skills of the repo or of whoever runs hive");
     const { permissions, sandbox, disableSkillShellExecution } = settingsIn(args);
-    assert.equal(disableSkillShellExecution, true, "no command in a skill's text runs as the skill loads");
+    assert.equal(disableSkillShellExecution, true, "the setting against commands in a skill's text is on, whatever the repo's settings say");
     assert.deepEqual(permissions, { deny: [...SECRETS, ...rules], ...(folders.length === 0 ? {} : { additionalDirectories: folders }) }, "the file tools may read each folder, and change nothing in it");
     const { denyRead, denyWrite } = sandbox.filesystem as { denyRead: string[]; denyWrite: string[] };
     assert.deepEqual(denyWrite.filter((file) => [WEB, SKILLS].includes(file)), folders, "commands can write nothing in them");

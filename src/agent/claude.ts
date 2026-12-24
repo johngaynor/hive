@@ -55,7 +55,7 @@ export interface SessionSpec {
   settings: Settings;
   /** The main folders of the other repos of the card's space, which it may read, but for what SHIELDED has, and never change. */
   others?: string[] | undefined;
-  /** A folder of skills for it to load, which it may read and never change: a plugin of Claude Code's, with `.claude-plugin/plugin.json` and `skills/<name>/SKILL.md` in it. It is an absolute path with no link in it, and what is there isn't checked here. Nothing gives a session one yet. */
+  /** A folder of skills for it to load, which it may read and never change: a plugin of Claude Code's, with `.claude-plugin/plugin.json` and `skills/<name>/SKILL.md` in it. Whoever gives it sees to it that it is there and an absolute path with no link in it, since nothing here checks that. Nothing gives a session one yet. */
   skills?: string | undefined;
   /** Told once the agent's process is there, which it never is when claude can't be started. */
   started?: (() => void) | undefined;
@@ -611,9 +611,9 @@ function rulesFor({ exact, withAny }: typeof ALLOWED): string[] {
  * kept. The rest could allow more than hive does. The Read tool may never
  * read what SECRETS names. The other repos of the card's space are folders that
  * the agent may read, but for what SHIELDED has, and change nothing in. So is
- * the session's folder of skills, all of which it may read. No command in a
- * skill's text runs as the skill loads, whatever the repo says, since Claude
- * Code would run it before the agent has read the skill.
+ * the session's folder of skills, all of which it may read. No command in the
+ * text of a skill there runs as the skill loads, whatever the repo says, since
+ * Claude Code would run it before the agent has read the skill.
  */
 function sessionSettings(repo: Settings, spec: SessionSpec, folders: GitFolders): Settings {
   const { permissions, sandbox, ...settings } = repo;
