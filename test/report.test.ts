@@ -55,21 +55,27 @@ for (const [what, areas, shard, ran, says, without] of RUN) {
 /** How long each test has in the runs below, in milliseconds. */
 const LIMIT = 3000;
 
-/** Three tests that only block, so that their process never waits. The second passes once the report has the first, and fails when it doesn't within 10 seconds. */
+/** Three tests that only block, so that their process never waits. The second and the third each pass once the report has the one before, and fail when it doesn't within 10 seconds. */
 const BLOCKS = `import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-const isReported = () => readFileSync(process.env.HIVE_TESTS_REPORT, "utf8").includes("\\npassed one\\n");
+function waitFor(name) {
+  const end = Date.now() + 10_000;
+  while (!readFileSync(process.env.HIVE_TESTS_REPORT, "utf8").includes("\\npassed " + name + "\\n")) {
+    if (Date.now() > end) throw new Error(name + " isn't reported while the next one runs");
+    spawnSync("sleep", ["0.05"]);
+  }
+}
 test("one", async () => {
   await null;
   spawnSync("sleep", ["0.1"]);
 });
 test("two", async () => {
   await null;
-  for (const end = Date.now() + 10_000; !isReported(); spawnSync("sleep", ["0.05"])) if (Date.now() > end) throw new Error("one isn't reported while two runs");
+  waitFor("one");
 });
 test("three", async () => {
   await null;
-  if (!isReported()) throw new Error("one isn't reported as three starts");
+  waitFor("two");
 });
 `;
 
@@ -165,12 +171,13 @@ test("one", () => {});
 test("two", () => { throw new Error("no\\n\\nfailed to say more"); });
 test("three", { skip: true }, () => {});
 test("four", () => { throw "only text"; });
-test("five", async (t) => { await t.test("a part of five", () => {}); });`;
+test("five", async (t) => { await t.test("a part of five", () => {}); });
+test("six", async (t) => { await t.test("a part of six", () => { throw new Error("no part"); }); });`;
 
 /** Each row is a test file, in the order that node starts them, what it holds, and what it adds to the report for each test. The one that waits is before the one that crashes, and runs until that has ended, so that Node gets to what that says late. */
 const FILES: [name: string, text: string, reports: (string | RegExp)[]][] = [
   ["a-first.test.ts", WAITS, ["passed waits"]],
-  ["b-second.test.ts", MIXED, ["passed one", "failed two\n  test/b-second.test.ts:3\n  no\n  \n  failed to say more", "passed three", "failed four\n  test/b-second.test.ts:5\n  only text", "passed five"]],
+  ["b-second.test.ts", MIXED, ["passed one", "failed two\n  test/b-second.test.ts:3\n  no\n  \n  failed to say more", "passed three", "failed four\n  test/b-second.test.ts:5\n  only text", "passed five", "failed a part of six\n  test/b-second.test.ts:7\n  no part", "failed six\n  test/b-second.test.ts:7\n  1 subtest failed"]],
   ["c-crashes.test.ts", 'import "./gone.ts";', [/^failed test\/c-crashes\.test\.ts\n  test\/c-crashes\.test\.ts:1\n  test failed\n(?!.*^ +at )(  .*\n)*.*Cannot find module '.*gone\.ts'/ms]],
 ];
 
@@ -185,7 +192,7 @@ test("hive's own tests report how many there are, then each one that has ended, 
   const { status, stdout, stderr } = node(path.join(import.meta.dirname, "count.ts"), "test/**/*.test.ts");
   assert.deepEqual([status, stdout, stderr], [0, "", ""]);
   const tests = FILES.flatMap(([, , reports]) => reports);
-  const before = `passed before\ntotal ${tests.length}\n`;
+  const before = `passed before\ntotal ${tests.length - 1}\n`; // Without the part of six, which is reported only since it failed.
   assert.equal(readFileSync(report, "utf8"), before);
   // Two files at a time, so that the third has to wait for one to end.
   assert.equal(node("--test", "--test-concurrency=2", `--test-reporter=${path.join(import.meta.dirname, "report.ts")}`, "--test-reporter-destination=stdout", "test/*.test.ts").stdout, "");
