@@ -76,7 +76,7 @@ export async function readLabelled(text: string): Promise<Card | null> {
 
 /** The issue that `given` is the link or the name of, and the text of its card without the line with its link, also when it is closed or blocked, for a card that has been built. It is only for an issue in a tracker whose labels hive reads, and anything else gives null. */
 export async function readPast(given: string): Promise<{ issue: Issue; text: string } | null> {
-  const found = await lookUp(given.trim(), TRACKERS.filter(({ readsLabels }) => readsLabels));
+  const found = await lookUp(given.trim(), TRACKERS.filter(({ readsLabels }) => readsLabels), true);
   return found === null ? null : { issue: found.issue, text: cardOf(found.issue, false) };
 }
 
@@ -519,11 +519,11 @@ function isMadeOf(slices: Slice[], id: string): boolean {
 
 const LINK = /^https?:\/\/\S+$/i;
 
-/** The issue that has `given` as its link or its name, or null when none of `trackers` knows `given` as either. */
-async function lookUp(given: string, trackers = TRACKERS): Promise<{ tracker: Tracker; issue: Issue } | null> {
+/** The issue that has `given` as its link or its name, or null when none of `trackers` knows `given` as either. `isIssue` is as in the tracker's readNamed. */
+async function lookUp(given: string, trackers = TRACKERS, isIssue = false): Promise<{ tracker: Tracker; issue: Issue } | null> {
   const isLink = LINK.test(given);
   for (const tracker of isLink && !URL.canParse(given) ? [] : trackers) {
-    const issue = await (isLink ? tracker.read(new URL(given)) : tracker.readNamed(given));
+    const issue = await (isLink ? tracker.read(new URL(given)) : tracker.readNamed(given, isIssue));
     if (issue !== null) return { tracker, issue };
   }
   return null;

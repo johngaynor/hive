@@ -85,11 +85,11 @@ Both commits are of the default branch's first-parent line, so not of a branch t
 
 It makes every check first, and a refusal changes no file and exits with 1. It refuses:
 
-- an issue that hive can't read, one that has sub-issues, and one with the label `Flow/research`, since neither of the last two was built as a card
-- a card with no run in the log, or with no commit on the default branch that has its name in the subject
+- an issue that hive can't read, one that has sub-issues, also when it was built as a card itself, and one with the label `Flow/research`
+- a log that isn't there or can't be read, a card with no run in it, or with no commit on the default branch that has its name in the subject
 - a run with no commit from before it, or one that began after the card had merged, since a trial would then start with the work done
-- a repo whose `origin` isn't on github.com
-- a folder with no `suite.yaml`, or with one that fails its schema, but for a `tasks:` with no value, which gets the task
+- a repo with no `origin`, or with one that isn't on github.com
+- a folder with no `suite.yaml`, or with one that can't be read or written, or that fails its schema, but for a `tasks:` with no value, which gets the task
 - a task that is there already, as a file or in `tasks`
 - a `suite.yaml` in which it can't tell where to add the task, such as one that is all in braces
 

@@ -3,21 +3,21 @@
 // as. It makes every check first, and then writes the task's file and adds the
 // task to the suite, so that a refusal changes no file.
 
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, fchmodSync, lstatSync, mkdirSync, openSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { isMap, isScalar, isSeq, parse, parseDocument, stringify } from "yaml";
 import type { Node, Pair } from "yaml";
 import { readPast } from "../card/card.ts";
 import { sendBacks } from "../card/log-summary.ts";
-import { stepsLogged } from "../card/log.ts";
+import { linesIn, logOf } from "../card/log.ts";
 import type { Entry } from "../card/log.ts";
 import { HiveError, saidBy } from "../error.ts";
 import { mapping, readYaml } from "../factory/schema.ts";
 import { read } from "../files.ts";
 import { gitRaw } from "../git/git.ts";
 import { originRepoOf } from "../git/github-repo.ts";
-import { latestOf } from "../git/origin.ts";
+import { hasOrigin, latestOf } from "../git/origin.ts";
 
 /** A commit on the first-parent line of origin's default branch. */
 interface Commit {
@@ -49,7 +49,7 @@ export interface Added {
 /** The line that the list of what has to be true stands under, in an issue's text. */
 export const DONE_WHEN = "**Done when:**";
 
-/** The label of a card that asks a question, and so merges nothing. */
+/** The label of an issue whose text asks a question. */
 const RESEARCH = "Flow/research";
 
 /** The most that git may print, in bytes, since the history of a repo can be longer than Node takes by itself. */
@@ -59,14 +59,15 @@ const MOST_PRINTED = 256 * 1024 * 1024;
 export async function addTask(checkout: string, folder: string, given: string): Promise<Added> {
   const suite = path.join(folder, "suite.yaml");
   readSuite(suite); // First, since the rest asks Linear and GitHub.
+  if (!hasOrigin(checkout)) throw new HiveError("This repo has no remote called origin, and hive starts a trial from the repo on GitHub that it leads to.");
   const repo = originRepoOf(checkout);
   if (repo === null) throw new HiveError("The repo's origin isn't on github.com, and hive starts a trial only from there.");
 
   const past = await readPast(given);
   if (past === null) throw new HiveError(`hive can't read an issue from ${given}. Give it the name of a Linear issue, such as LAB-123, or its link.`);
   const { issue, text } = past;
-  if (issue.subIssues.length > 0) throw new HiveError(`${issue.name} has sub-issues, so it was never built as a card itself. Make a task of one of those: ${issue.subIssues.map(({ name }) => name).join(", ")}.`);
-  if (issue.labels.includes(RESEARCH)) throw new HiveError(`${issue.name} has the label ${RESEARCH}, so its card answered a question, and there is no change to judge a trial by.`);
+  if (issue.subIssues.length > 0) throw new HiveError(`${issue.name} has sub-issues, and hive makes no task of an issue that has any, also when it was built as a card itself. Its sub-issues are ${issue.subIssues.map(({ name }) => name).join(", ")}.`);
+  if (issue.labels.includes(RESEARCH)) throw new HiveError(`${issue.name} has the label ${RESEARCH}, and hive makes no task of an issue that has it, since its text asks a question.`);
 
   const slug = issue.name.toLowerCase();
   const file = path.join(folder, "tasks", `${slug}.yaml`);
@@ -92,22 +93,15 @@ export async function addTask(checkout: string, folder: string, given: string): 
     "x-hive": { card: issue.name, run, merged: merged.hash, labels: issue.labels },
   };
   const yaml = stringify(task, { lineWidth: 0 }); // With no width, a text of several lines stays as it is, and is easy to read.
-  const { data, problems } = readYaml(yaml, `tasks/${slug}.yaml`, "benchmark-task.schema.json");
+  const { problems } = readYaml(yaml, `tasks/${slug}.yaml`, "benchmark-task.schema.json");
   if (problems.length > 0) throw new HiveError(`The task of ${issue.name} would be refused:\n${problems.map((problem) => `- ${problem}`).join("\n")}`);
-  if (!isDeepStrictEqual(data, task)) throw new HiveError(`The text of ${issue.name} has characters that YAML doesn't keep, so hive can't make a task of it.`);
-
   write(file, yaml, suite, withTask(suite, readSuite(suite), slug)); // Read again, since another hive bench add may have added to it since.
   return { file, suite, card: issue.name, run, start, branch, hasList: list !== null, noKind: kind === undefined ? merged.subject : null };
 }
 
 /** The text of the suite.yaml in `file`, once its schema passes it, but for a `tasks` with no value, which the first task puts right. */
 function readSuite(file: string): string {
-  let text: string | null;
-  try {
-    text = read(file);
-  } catch (error) {
-    throw new HiveError(`${file} can't be read: ${(error as Error).message}`);
-  }
+  const text = textOf(file);
   if (text === null) throw new HiveError(`There is no ${file}, so that folder is no suite. Make that file first, such as with these two lines:\nname: <what to call the suite>\nscopeMode: task`);
   const { data, problems: all } = readYaml(text, file, "benchmark-suite.schema.json");
   const problems = mapping(data)?.tasks === null ? all.filter((problem) => problem !== `${file} tasks: must be array`) : all;
@@ -115,9 +109,24 @@ function readSuite(file: string): string {
   return text;
 }
 
+/** The text of `file`, or null when there is none. Throws a HiveError that says why when it is there and can't be read, or is a link to nothing. */
+function textOf(file: string): string | null {
+  let text: string | null;
+  try {
+    text = read(file);
+  } catch (error) {
+    throw new HiveError(`${file} can't be read: ${(error as Error).message}`);
+  }
+  if (text === null && lstatSync(file, { throwIfNoEntry: false }) !== undefined) throw new HiveError(`${file} is a link that leads to no file.`);
+  return text;
+}
+
 /** The newest run of the card that came from the issue `name`, and its lines in the log of the repo, but for those of its tests. A card's name starts with its issue's in lower case, which is `slug`. */
 function newestRun(checkout: string, slug: string, name: string): { run: string; lines: Entry[] } {
-  const ofCard = stepsLogged(checkout).filter(({ card, run }) => (card === slug || card?.startsWith(`${slug}-`)) && !Number.isNaN(Date.parse(run ?? "")));
+  const log = logOf(checkout);
+  const text = textOf(log); // Not with stepsLogged, which gives no lines for a log that can't be read.
+  if (text === null) throw new HiveError(`There is no ${log}, so hive can't tell when ${name} started. The log is on the computer that ran the card.`);
+  const ofCard = linesIn<Entry>(text).filter(({ card, run, step }) => !step?.includes("/") && (card === slug || card?.startsWith(`${slug}-`)) && !Number.isNaN(Date.parse(run ?? "")));
   const newest = ofCard.reduce<Entry | null>((best, line) => (best === null || Date.parse(line.run!) > Date.parse(best.run!) ? line : best), null);
   if (newest === null) throw new HiveError(`The log of this repo has no run of ${name}, so hive can't tell when it started. The log is on the computer that ran the card.`);
   return { run: newest.run!, lines: ofCard.filter(({ card, run }) => card === newest.card && run === newest.run) };
@@ -216,16 +225,35 @@ function inserted(text: string, slug: string): string | null {
   return dash === undefined ? null : lineAfter(last!.range![1], `${dash}${slug}`);
 }
 
-/** Writes the task's file, and then the suite.yaml that names it. When either fails, the task's file is taken away again. */
+/**
+ * Writes the task's file, and then the suite.yaml that names it. The suite.yaml
+ * is written beside itself and put in place whole, with its own mode, so that
+ * its text is never lost, and one that is a link stays one. When any of it fails,
+ * what was made is taken away again.
+ */
 function write(file: string, task: string, suite: string, text: string): void {
-  let isMade = false;
+  const made: string[] = [];
+  /** Makes a file that isn't there yet. It counts as made as soon as it is there, since the disk may be full before it is whole. */
+  const make = (at: string, what: string, mode?: number) => {
+    const opened = openSync(at, "wx", mode);
+    made.push(at);
+    try {
+      writeFileSync(opened, what);
+      if (mode !== undefined) fchmodSync(opened, mode); // The mode above goes by the umask.
+    } finally {
+      closeSync(opened);
+    }
+  };
   try {
     mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(file, task, { flag: "wx" });
-    isMade = true;
-    writeFileSync(suite, text);
+    make(file, task);
+    const real = realpathSync(suite);
+    accessSync(real, constants.W_OK); // A rename would replace a file that is closed to writing too.
+    const beside = `${real}.new-${process.pid}`;
+    make(beside, text, statSync(real).mode & 0o777);
+    renameSync(beside, real);
   } catch (error) {
-    if (isMade) rmSync(file, { force: true });
+    for (const one of made) rmSync(one, { force: true });
     throw new HiveError(`The task couldn't be written: ${saidBy(error)}`);
   }
 }
