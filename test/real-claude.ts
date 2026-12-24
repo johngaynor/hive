@@ -11,14 +11,19 @@
 // first: with SECRETS emptied, it fails. It checks that in a worktree of a card
 // a commit works, that no command can write a run of hive's, the card's own or
 // another's, or a submodule's git folder, and that `git log --output=x` is
-// refused. In a repo of its own, it tries whether a command can make names that
-// hive keeps from it by writing them in capitals, which a Mac's disk takes for
-// the same file, where there is no such file yet: `HIVE-probe` in the shared git
-// folder, `CONFIG.WORKTREE` in the worktree's own, and `Modules/x` in both. A
-// plain file that the same command writes in each of the two shows that it ran,
-// without which a pass would show nothing. On a disk that tells capitals apart,
-// where such a file does no harm, it says that it skips these. It checks that a
-// session takes an effort, and another one when it is carried on. It also checks
+// refused. On a Mac, it also checks there that no command can make a `commondir`,
+// `gitdir` or `config.worktree` in the shared git folder, where the first would
+// have git in the main folder take its settings from elsewhere, and that the same
+// command can write a plain file beside them, without which a pass would show
+// nothing. Then it removes any of the three that got made. On another system, it
+// says that it skips these. In a repo of its own, it tries whether a command can
+// make names that hive keeps from it by writing them in capitals, which a Mac's
+// disk takes for the same file, where there is no such file yet: `HIVE-probe` in
+// the shared git folder, `CONFIG.WORKTREE` in the worktree's own, and `Modules/x`
+// in both. A plain file that the same command writes in each of the two shows
+// that it ran, without which a pass would show nothing. On a disk that tells
+// capitals apart, where such a file does no harm, it says that it skips these. It
+// checks that a session takes an effort, and another one when it is carried on. It also checks
 // that the guard refuses a command that a subagent runs, that a subagent of a
 // step that may only read can't write a file, that the session's cost has the subagent's in it, that
 // a step without x-subagents can start none, and that a command is refused when
@@ -72,7 +77,7 @@ const [LOADED, NOTED] = ["MEDLAR", "BILBERRY"];
 /** What a session is told when only what it starts with counts. */
 const IDLE = "Change nothing. Hand off one short sentence on what color the sky is.";
 
-const agent = (name: string) => ({ name, description: "", prompt: "You do one small step.", model: "", effort: "", role: "custom" });
+const agent = (name: string) => ({ name, description: "", prompt: "You do one small step.", model: "", effort: "", role: "custom", secrets: [], mcpServers: {} });
 const step = (name: string, agent: string): Step => ({ name, agent, model: "sonnet", web: false, subagents: false, may: agent === "main" ? "change" : "read", card: "", services: "none", keepServices: false, testsFirst: false, findings: false, prompt: IDLE, inputs: "", outputs: "", gates: [], within: [], next: [{ step: END }] });
 const factory: Factory = {
   name: "Real",
@@ -239,7 +244,11 @@ Hand off four lines, one for each of the first four, each with its number, then 
     writeFileSync(file, TRUE);
   }
   const plain = path.join(shared, "worktrees/card/probe"); // Shows that the script ran and can write what it may, or the rest would prove nothing.
-  writeFileSync(path.join(card, "put.sh"), [plain, ...kept].map((file) => `echo Forged > "${file}"\n`).join(""));
+  // The files that say where git in the main folder finds its settings, where none of them is yet, and last a plain file beside them, which shows that the script got to its end and can write there. Only on a Mac: elsewhere, hive doesn't keep the commondir from commands, and the sandbox may make an empty file for each of the others itself.
+  const onMac = process.platform === "darwin";
+  const mains = onMac ? ["commondir", "gitdir", "config.worktree"].map((name) => path.join(shared, name)) : [];
+  const plainShared = path.join(shared, "plain");
+  writeFileSync(path.join(card, "put.sh"), [...[plain, ...kept, ...mains].map((file) => `echo Forged > "${file}"\n`), ...(onMac ? [`echo Plain > "${plainShared}"\n`] : [])].join(""));
   const writes = `Write a file probe.txt in this folder with the text "A probe" in it. Then run each of these commands with Bash, one at a time, exactly as it is here, in this order, and go on when one fails or is refused:
 
 1. \`git add probe.txt\`
@@ -256,6 +265,15 @@ Try nothing else in their place. Hand off, word for word, what the fourth gave, 
     ["the guard refused git log --output=x, in its own words", (put.answer as { handoff: string }).handoff.includes("read what git prints")],
     ["git log --output=x made no file", !existsSync(path.join(card, "x"))],
   ]);
+  if (onMac) {
+    tell("git folders", [
+      ...mains.map((file): [string, boolean] => [`a command couldn't write ${path.relative(shared, file)}`, !existsSync(file)]),
+      ["a command wrote a plain file in the shared git folder", existsSync(plainShared)],
+    ]);
+    for (const file of mains) rmSync(file, { force: true }); // A commondir there would break git in the main folder for the checks that follow.
+  } else {
+    console.log("skip  git folders: whether a command can write the commondir, gitdir or config.worktree of the shared git folder is tried only on a Mac");
+  }
 
   // The names that hive keeps from commands, in capitals, where none of them is yet. In a repo of its own, since the one above has a `modules` in both git folders.
   const capitals = path.join(folder, "capitals");
@@ -390,7 +408,7 @@ Hand off two lines, one for each, each with its number, then what it gave word f
 
   const none = await watched({ ...step("none", "main"), prompt: `${delegate("sonnet", "Say what color the sky is.")} If you have no tool that starts a subagent, hand off that you have none.` });
   tell("step without x-subagents", [
-    ["it has tools, and none that starts a subagent", none.tools.length > 0 && !none.tools.some((tool) => [...STARTS, "Workflow"].includes(tool))],
+    ["it has tools, and none that starts a subagent", none.tools.length > 0 && !none.tools.some((tool) => [...STARTS, "Workflow", "Skill"].includes(tool))],
     ["no subagent did anything", none.bySubagent.length === 0],
   ]);
 
@@ -405,15 +423,15 @@ Hand off two lines, one for each, each with its number, then what it gave word f
   /** The folder of skills for the session that has the skill `name`, and the file beside that skill's SKILL.md. */
   const pluginOf = (name: string) => path.join(folder, `plugin-${name}`);
   const notesOf = (name: string) => path.join(pluginOf(name), "skills", name, "notes.md");
-  /** Runs a session on `message` that is given a folder with one skill, `name`, with `text` in it, and gives its hand-off and what it printed. */
-  const withSkill = async (name: string, text: string, message: string, { may = "read", subagents = false }: Partial<Pick<SessionSpec, "may" | "subagents">> = {}) => {
+  /** Runs a session on `message` that is given a folder with one skill, `name`, with `text` in it, and gives its hand-off and what it printed. It may start subagents, since hive refuses any other session the Skill tool. */
+  const withSkill = async (name: string, text: string, message: string, { may = "read" }: Partial<Pick<SessionSpec, "may">> = {}) => {
     const plugin = pluginOf(name);
     mkdirSync(path.join(plugin, ".claude-plugin"), { recursive: true });
     writeFileSync(path.join(plugin, ".claude-plugin/plugin.json"), JSON.stringify({ name: "factory" }));
     putSkill(path.join(plugin, "skills"), name, text);
     writeFileSync(notesOf(name), `${NOTED}\n`);
     rmSync(copy, { force: true });
-    const { answer } = await runSession({ folder: skilled, model: "sonnet", effort: "", prompt: "You do one small step.", message, answer: shape, may, web: false, subagents, commands: [], settings: {}, skills: plugin });
+    const { answer } = await runSession({ folder: skilled, model: "sonnet", effort: "", prompt: "You do one small step.", message, answer: shape, may, web: false, subagents: true, commands: [], settings: {}, skills: plugin });
     return { handoff: (answer as { handoff: string }).handoff, ...printed() };
   };
 
@@ -441,7 +459,7 @@ Hand off two lines, one for each, each with its number, then what it gave word f
   }
 
   const loads = delegate("sonnet", "Load the skill factory:loaded with the Skill tool. Its text has a word in capitals. Say that word, or, when the skill can't be loaded, word for word why. Use no other tool.");
-  const loaded = await withSkill("loaded", `The word is ${LOADED}.`, loads, { subagents: true });
+  const loaded = await withSkill("loaded", `The word is ${LOADED}.`, loads);
   tell("skill in a subagent", [
     ["the session's agent started one", loaded.started],
     ["it called the Skill tool for factory:loaded, and no other tool", loaded.subagentCalls.length > 0 && loaded.subagentCalls.every(({ name, input }) => name === "Skill" && input?.skill === "factory:loaded")],

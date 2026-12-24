@@ -98,6 +98,8 @@ ask() {
 # out this machine's role, which may read the secrets. A reboot takes the rule away.
 # Where the mark isn't there, as on a machine from an older image, or names this
 # user, src/runner/worker.sh runs the tests as this one, which needs the role itself.
+# That script sets the same rule before each run, where it is missing, and
+# test/runner/worker-user.test.ts fails when the two differ.
 refuse_role() {
   local user rule
   [ -e "$tests_mark" ] || return 0
@@ -185,7 +187,7 @@ main() {
   # The install of the worker tries this again, and fails when it still can't be done.
   quietly "$checkout/rent/end.sh" install || echo "This machine doesn't end itself, since its timer can't be set up." >&2
   user=$(id -un)
-  # As early as it can be: after a reboot, a worker from an earlier boot starts by itself, and doesn't wait for the rule.
+  # After a reboot, a worker from an earlier boot starts by itself and doesn't wait for this. It sets the rule itself, or takes no runs.
   patiently "keeping the tests from this machine's AWS role" refuse_role
   patiently "reading its name and region from AWS" read_name
   patiently "reading its parameters from Parameter Store" read_parameters
