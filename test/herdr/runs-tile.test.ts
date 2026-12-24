@@ -5,7 +5,7 @@
 // beside the bar is in bar.test.ts.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -235,6 +235,7 @@ for (const [what, numbers, ends] of NUMBERED) {
         assert.deepEqual(last[i].map(({ elementId }: any) => elementId), [`run-${i}-chat`, `run-${i}-cancel`], "the icon is just before the X");
         assert.ok(!("textSize" in x) && !("textSize" in ids.get(`run-${i}-text`)), "it is as big as the row's text");
         assert.deepEqual(icon.kids.map(({ file, side }: any) => [file, side]), [["mods/hive/run-chat.svg", ids.get("tile").textSize]], "and so is the icon");
+        assert.ok(existsSync(path.join(import.meta.dirname, "../../herdr", icon.kids[0].file)), "the icon's drawing is there");
         assert.deepEqual([icon.color, icon.centred, icon.pointer, icon.hovered({ text_color: (color: string) => color })], ["muted", true, true, "foreground"]);
       });
     }
