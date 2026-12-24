@@ -960,6 +960,16 @@ const GUARDED: [command: string, says: string][] = [
   ["git diff /etc/hosts", "refused"],
   ["git diff ~/.netrc", "refused"],
   ["git diff --stat outside-link", "refused"],
+  // A path that starts with a `-`, after what ends the options.
+  ["git diff -- -a/../../outside.txt README.md", "refused"],
+  ["git diff -- --a/../../outside.txt README.md", "refused"],
+  ["git diff --end-of-options -a/../../outside.txt README.md", "refused"],
+  ["git diff -- -link README.md", "refused"],
+  ["git diff -- -- README.md", "refused"],
+  ["cd src && git diff -- -a/../../../outside.txt -b", "refused"],
+  ["cd src && git diff -- -a.ts -b.ts", "refused"], // Neither leads outside, so only the `cd` counts.
+  ["git diff -- -a.ts", "nothing"],
+  ["git diff -S -- --output=x", "refused"], // The `--` is the value of `-S`, so the word after it is an option.
   ["git blame README.md", "nothing"],
   ["git blame -L 1,5 README.md", "nothing"],
   ["git blame --contents ../outside.txt README.md", "refused"],
