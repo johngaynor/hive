@@ -46,7 +46,7 @@ const asParent = ({ closing: { name } }: Closed): Part => ({ name, since: "is cl
  * false when the watch was stopped meanwhile, so that the next watch does the
  * rest: it goes on from what has a card by then.
  */
-async function startNext(watch: Watch, merged: Pick<Run, "factory" | "from">, issue: Closed, parents: Closed[], stop?: AbortSignal): Promise<boolean> {
+async function startNext(watch: Watch, merged: Pick<Run, "factory" | "from" | "imports">, issue: Closed, parents: Closed[], stop?: AbortSignal): Promise<boolean> {
   const seen = new Set<string>();
   if (!(await startAfter(watch, merged, issue, asMerged(issue), seen, stop))) return false;
   for (const parent of parents) if (!(await startAfter(watch, merged, parent, asParent(parent), seen, stop))) return false;
@@ -54,7 +54,7 @@ async function startNext(watch: Watch, merged: Pick<Run, "factory" | "from">, is
 }
 
 /** Does what startNext says for what one issue blocked, other than the issues whose ids are in `seen`, and puts the rest there. `part` is how its lines name that one. */
-async function startAfter(watch: Watch, merged: Pick<Run, "factory" | "from">, { closing, dependents }: Closed, part: Part, seen: Set<string>, stop?: AbortSignal): Promise<boolean> {
+async function startAfter(watch: Watch, merged: Pick<Run, "factory" | "from" | "imports">, { closing, dependents }: Closed, part: Part, seen: Set<string>, stop?: AbortSignal): Promise<boolean> {
   const { name } = part;
   const cause = { since: `${name} ${part.since}`, after: `after ${name} ${part.after}`, free: "nothing blocks it any more" };
   const stopped = async () => stop !== undefined && (await isStopped(stop));

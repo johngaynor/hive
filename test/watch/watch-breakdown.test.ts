@@ -14,7 +14,7 @@ import type { Chained } from "../fake-watch.ts";
 
 /** Each row is a card that a merge started, its tracker, whether its issue is blocked by another one by the time that it is broken down, and the folder of the merged card's own factory when that was expanded. */
 const BREAKS: [what: string, tracker: Chained, blocked: boolean, from?: string][] = [
-  ["a card that a merge started through the factory of the merged card, which was expanded, keeps whose factory that is, and so does its sub-issue", LINEAR, false, "/acme/factories/small"],
+  ["a card that a merge started through the factory of the merged card, which was expanded, keeps whose factory that is and the SHAs that this imported, and so does its sub-issue", LINEAR, false, "/acme/factories/small"],
   ["a Linear card that a merge started is broken down into its sub-issues and cleared away, and the one that nothing blocks is started", LINEAR, false],
   ["a GitHub card that a merge started is broken down into its sub-issues and cleared away, and the one that nothing blocks is started", GITHUB, false],
   ["a card whose issue is blocked since is broken down all the same, and none of its sub-issues is started", LINEAR, true],
@@ -24,7 +24,8 @@ for (const [what, tracker, blocked, from] of BREAKS) {
   test(what, async (t) => {
     const next = { ...NEXT };
     const { checkout, folder: merged, factory, watch, said, calls, changes, go } = chain(t, [next], { claude: [slicing, asks], tracker });
-    if (from !== undefined) saveRun({ ...readRun(merged)!, from });
+    const imports = from === undefined ? undefined : { base: "b".repeat(40) };
+    if (from !== undefined) saveRun({ ...readRun(merged)!, from, imports: imports! });
     const { name, link } = tracker;
     const told: [card: string, stands: string, kept: string | null][] = [];
     watch.on.sliced = ({ folder }, stands, kept) => told.push([path.basename(folder), stands, kept]);
@@ -46,7 +47,7 @@ for (const [what, tracker, blocked, from] of BREAKS) {
     assert.equal(git(checkout, "branch", "--format=%(refname:short)"), [...started.map(({ branch }) => branch), "main"].join("\n"));
     if (!blocked) {
       const run = readRun(own)!;
-      assert.deepEqual([run.factory, run.from, run.byWatch, run.card.split("\n")[0]], [factory, from, true, `${name(14)} Download a CSV`]);
+      assert.deepEqual([run.factory, run.from, run.imports, run.byWatch, run.card.split("\n")[0]], [factory, from, imports, true, `${name(14)} Download a CSV`]);
       assert.equal(readFileSync(path.join(own, ".hive-design/project/A.dc.html"), "utf8"), "<html>project/A.dc.html</html>", "it has the files that were saved for the card it is a part of");
       assert.equal(existsSync(path.join(own, ".hive-design/prototypes")), false, "and not the repo's designs");
       assert.equal(git(own, "status", "--porcelain", "--untracked-files=all"), "");

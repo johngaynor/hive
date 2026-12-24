@@ -164,6 +164,14 @@ export function wentToEnd({ handoffs }: Pick<Run, "handoffs">): boolean {
   return last !== undefined && last.next === END && last.needsHuman !== true && last.note === undefined && last.answers.every(approves) && last.slices === undefined;
 }
 
+/** How many times the card has gone to its end: the hand-offs that took it there, past each gate that asks after their step, and that didn't break it down. */
+export function timesAtEnd(factory: Factory, run: Run): number {
+  return run.handoffs.filter(({ step, next, answers, slices }) => {
+    const gates = gatesOf(factory.steps[step]!, run);
+    return next === END && slices === undefined && answers.length >= gates.length && answers.every(approves);
+  }).length;
+}
+
 /** Whether the card's services stay up once its run has stopped: when it went to its end, as wentToEnd says, after a step whose stage has `x-keep-services: true`. */
 export function keepsServices(factory: Factory, run: Run): boolean {
   if (!wentToEnd(run) || factory.steps[run.handoffs.at(-1)!.step]?.keepServices !== true) return false;

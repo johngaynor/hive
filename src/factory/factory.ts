@@ -32,7 +32,7 @@ export interface Factory {
   scorers: Scorer[];
 }
 
-/** A scorer, which grades finished work by its rubric. hive runs only those whose target is `stages`, as src/card/score.ts does. */
+/** A scorer, which grades finished work by its rubric, as src/card/score.ts has a judge do. */
 export interface Scorer {
   /** Its own name, which needn't be that of its folder. */
   name: string;

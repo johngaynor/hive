@@ -1,5 +1,5 @@
 // Keeps a log of the steps that the repo's cards run, of each time a step or a
-// routine runs the tests, and of each judge that grades a step for a scorer, with
+// routine runs the tests, and of each judge that grades a step or a card for a scorer, with
 // a line as each one starts and as it ends.
 // It is one file for the whole repo, inside git's own folder, so it stays when
 // a card's worktree or a routine's checkout goes. A second file beside it has
@@ -30,9 +30,9 @@ export interface Entry {
   card?: string;
   /** When the card's run began, which tells it from another card of the same name. */
   run?: string | undefined;
-  /** The step's name, with /tests after it when the line is about the tests it ran, and /score when it is about a judge that grades it. No step has a / in its own name. Of a routine it is the routine's name, always with /tests. */
+  /** The step's name, with /tests after it when the line is about the tests it ran, and /score when it is about a judge that grades it, or the whole card once this step led to its end. No step has a / in its own name. Of a routine it is the routine's name, always with /tests. */
   step: string;
-  /** A step crashed when its session gave no answer, and was killed when its hive was. One that only started was stopped, or is still running, or its hive ended with no chance to say so. Tests pass or fail. A judge scored the step, crashed when it gave none of its scorer's labels, or was killed when its hive was or the human stopped it. */
+  /** A step crashed when its session gave no answer, and was killed when its hive was. One that only started was stopped, or is still running, or its hive ended with no chance to say so. Tests pass or fail. A judge scored the step or the card, crashed when it gave none of its scorer's labels, or was killed when its hive was or the human stopped it. */
   event: "started" | "done" | "needs-human" | "failed" | "crashed" | "killed" | "passed" | "scored";
   /** Where the card goes next, when the step is done. */
   next?: string | undefined;
@@ -72,8 +72,14 @@ export interface Entry {
   areas?: string[] | undefined;
   /** The name of the scorer whose judge the line is about, on each line of a judge. */
   scorer?: string;
-  /** What that scorer grades, beside its name: a run of a step. */
-  scope?: "stage";
+  /** What that judge grades, beside the scorer's name: a run of the step, or the whole card, which the step led to its end. */
+  scope?: "stage" | "task";
+  /** Which round that is, from 1: how many hand-offs the step has by then, or how many times the card has gone to its end. */
+  round?: number;
+  /** The name of the factory's own folder. */
+  factory?: string;
+  /** The full SHA that each import file of the factory named as the card started, by the file's alias. With none, it had no import file, or the card is from before hive kept them. */
+  imports?: Record<string, string> | undefined;
   /** The label that the judge gave, on a scored line only, as are the rest. */
   label?: string;
   /** That label's score, from 0 to 1. */
@@ -114,6 +120,9 @@ export async function logStep(run: Run, step: string, work: () => Promise<Handof
   }
 }
 
+/** What a judge grades, as its lines have it. */
+export type Graded = Required<Pick<Entry, "step" | "scope" | "round">>;
+
 /** The label that a judge gave, with its score and why, and the judge's session with what it cost. */
 export interface Scored {
   label: string;
@@ -124,15 +133,16 @@ export interface Scored {
 }
 
 /**
- * Does `work`, in which a judge of `scorer` grades `step`, which `run` has just
- * done, and logs when it starts and how it ends. Gives back what `work` does, or
+ * Does `work`, in which a judge of `scorer` grades what `graded` says of `run`:
+ * the step that it has just done, or the whole card, which that step led to its
+ * end. Logs when it starts and how it ends. Gives back what `work` does, or
  * null when it threw, since a judge that fails stops no card. A judge that was
  * stopped is logged as killed, also when the human stopped it. Ctrl-C and hive
  * stop have hive exit while the judge is at work, so that line is written then.
  */
-export async function logScore(run: Run, step: string, { name, passingScore }: Pick<Scorer, "name" | "passingScore">, work: () => Promise<Scored>): Promise<Scored | null> {
+export async function logScore(run: Run, { step, scope, round }: Graded, { name, passingScore }: Pick<Scorer, "name" | "passingScore">, work: () => Promise<Scored>): Promise<Scored | null> {
   const hold = holdOf(run.folder);
-  const { file, write, seconds } = begin(run.folder, run, `${step}/score`, { scorer: name, scope: "stage" });
+  const { file, write, seconds } = begin(run.folder, run, `${step}/score`, { scorer: name, scope, round, factory: path.basename(run.from ?? run.factory), imports: run.imports });
   const killed = () => write({ event: "killed", seconds: seconds() });
   const ended = whenKilled(killed);
   process.once("exit", killed); // No exit comes after a signal that whenKilled hears, so only one of the two writes it.

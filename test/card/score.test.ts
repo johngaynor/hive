@@ -11,24 +11,31 @@ import type { Event } from "../../src/card/events.ts";
 import { readLines, readLog } from "../../src/card/log.ts";
 import type { Entry } from "../../src/card/log.ts";
 import { logSummary } from "../../src/card/log-summary.ts";
-import { runCard } from "../../src/card/run.ts";
+import { answerGate, runCard } from "../../src/card/run.ts";
 import { holdOf, isLocked, readRun, saveRun } from "../../src/card/run-file.ts";
 import type { Handoff } from "../../src/card/run-types.ts";
 import { isSampled } from "../../src/card/score.ts";
+import { startCard } from "../../src/card/start.ts";
 import { END, readFactory } from "../../src/factory/factory.ts";
 import { git } from "../../src/git/git.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { PLAN_GATE, REAL_COMMANDS, answered, clonedRepo, commands, commitAll, copyOfFactory, event, fakeClaude, fakeGh, newRun, setEnv, swap, until, withoutApp } from "../fake-claude.ts";
 import { CLI, asks, hive } from "../fake-cli.ts";
 import { drawing } from "../fake-random.ts";
+import { importing, sharedDefault, strict, tempFolder, withImports } from "../factory/imports-shared.ts";
 import { remember } from "../leftovers.ts";
 
-/** Gives the factory in `folder` a scorer that says good or fair, which pass, or bad, and gives back `folder`. `more` is further settings of it, each on a line. */
-function withScorer(folder: string, slug: string, stages: string, ...more: string[]): string {
+/** Gives the factory in `folder` a scorer of `stages` that says good or fair, which pass, or bad, and gives back `folder`. `more` is further settings of it, each on a line. */
+const withScorer = (folder: string, slug: string, stages: string, ...more: string[]) => withTarget(folder, slug, `stages: [${stages}]`, ...more);
+
+const TASK = "scopeMode: task";
+
+/** The same for a scorer of `target`, the setting that says what it grades. */
+function withTarget(folder: string, slug: string, target: string, ...more: string[]): string {
   const scorer = path.join(folder, "scorers", slug);
   mkdirSync(scorer, { recursive: true });
   const labels = "labels:\n  - { value: good, score: 1, description: It says who it is for. }\n  - { value: fair, score: 0.8 }\n  - { value: bad, score: 0.5 }\npassingScore: 0.8";
-  writeFileSync(path.join(scorer, "scorer.md"), `---\nname: The ${slug}\nstages: [${stages}]\n${[labels, ...more].join("\n")}\n---\nIs the ${slug} right?\n`);
+  writeFileSync(path.join(scorer, "scorer.md"), `---\nname: The ${slug}\n${target}\n${[labels, ...more].join("\n")}\n---\nIs the ${slug} right?\n`);
   return folder;
 }
 
@@ -171,12 +178,127 @@ const ENDINGS: [how: string, outputs: string[], judges: number][] = [
 for (const [how, outputs, judges] of ENDINGS) {
   test(`a step with a scorer that ends ${how} starts ${judges} of its judges`, async (t) => {
     const claude = fakeClaude(t, outputs);
-    const { run, factory } = cardIn(t, withScorer(copyOfFactory(t), "build", "build"), handedOff("plan", "build"));
+    const { checkout, run, factory } = cardIn(t, withScorer(copyOfFactory(t), "build", "build"), handedOff("plan", "build"));
     await runCard(factory, run);
     assert.equal(claude.calls().length, outputs.length);
     assert.equal(claude.calls().filter(isJudge).length, judges);
+    const rounds = Array.from({ length: judges }, (_, i) => i + 1);
+    assert.deepEqual(scoresIn(checkout).map(({ event, round }) => [event, round]), rounds.flatMap((round) => [["started", round], ["scored", round]]));
   });
 }
+
+test("a scorer with workers grades each step of an agent that it names, and none of another's", async (t) => {
+  const claude = fakeClaude(t, [done("The plan."), judged("good"), done("Built."), judged("bad"), answered("review", { status: "done", handoff: "Nothing to fix.", next: "qa" }), asks]);
+  const { checkout, run, factory } = cardIn(t, withTarget(copyOfFactory(t), "work", "workers: [foreman]"));
+  assert.equal(await runCard(factory, run), "gate");
+  assert.deepEqual(claude.calls().map(isJudge), [false, true, false, true, false, false]);
+  const scored = scoresIn(checkout).filter(({ event }) => event === "scored");
+  assert.deepEqual(scored.map(({ step, scope, round, label }) => [step, scope, round, label]), [["plan/score", "stage", 1, "good"], ["build/score", "stage", 1, "bad"]]);
+});
+
+/** The hand-offs of a card that is to go to its pr step next. */
+const TO_PR: Handoff[] = [
+  { step: "plan", text: "Which color?", next: null, needsHuman: true, session: "main", answers: ["The blue one."] },
+  handedOff("plan", "build"),
+  handedOff("build", "review"),
+  handedOff("review", "qa"),
+  handedOff("qa", "pr"),
+];
+
+test("a scorer with scopeMode: task grades the card once it is at its end, by the card, every hand-off, what was committed and the tests", async (t) => {
+  const claude = fakeClaude(t, [done("It is open.", END), judged("good"), judged("bad")]);
+  const { checkout, worktree, run, factory } = cardIn(t, withScorer(withTarget(copyOfFactory(t), "a-whole", TASK), "b-step", "pr"), ...TO_PR);
+  for (const step of ["build", "review"]) logged(path.join(checkout, ".git/hive-log.jsonl"), { step: `${step}/tests`, event: "passed", tests: 222 });
+  const latest = git(worktree, "rev-parse", "origin/main");
+  assert.equal(await runCard(factory, run), "end");
+  assert.deepEqual(claude.calls().map(isJudge), [false, true, true]);
+  assert.deepEqual(scoresIn(checkout).map(({ step, event, scorer, scope, round, label }) => [step, event, scorer, scope, round, label]), [
+    ["pr/score", "started", "The b-step", "stage", 1, undefined],
+    ["pr/score", "scored", "The b-step", "stage", 1, "good"],
+    ["pr/score", "started", "The a-whole", "task", 1, undefined],
+    ["pr/score", "scored", "The a-whole", "task", 1, "bad"],
+  ]);
+
+  const { args, message } = claude.calls()[2]!;
+  assert.match(given(args, "append-system-prompt")!, /^You are a judge\. You grade the work on a whole card, /);
+  const [, id] = /\n<card-(\w+)>\nA card\n<\/card-\1>\n/.exec(message) ?? assert.fail(message);
+  const handedAll = "## 1. plan (asked the human)\n\nWhich color?\n\n**The human answered:** The blue one.\n\n## 2. plan\n\nThe plan.\n\n## 3. build\n\nThe build.\n\n## 4. review\n\nThe review.\n\n## 5. qa\n\nThe qa.\n\n## 6. pr\n\nIt is open.";
+  for (const part of ["Is the a-whole right?", "- `bad`\n", `<hand-offs-${id}>\n${handedAll}\n</hand-offs-${id}>`, `\`git log -p ${latest}..HEAD\``, '"step":"build/tests"', '"step":"review/tests"']) assert.ok(message.includes(part), `${part} is in:\n${message}`);
+});
+
+test("a card that is scored at its end isn't scored again as it is gone on with, and is once it was sent back and is at its end again, as round 2", async (t) => {
+  const claude = fakeClaude(t, [done("It is open.", END), judged("bad"), done("Fixed.", END), judged("good")]);
+  const { checkout, worktree, run, factory } = cardIn(t, withTarget(copyOfFactory(t), "whole", TASK), ...TO_PR);
+  const scored = () => scoresIn(checkout).filter(({ event }) => event === "scored").map(({ step, round, label }) => [step, round, label]);
+  for (const from of [run, readRun]) {
+    assert.equal(await runCard(factory, typeof from === "function" ? from(worktree)! : from), "end");
+    assert.deepEqual(scored(), [["pr/score", 1, "bad"]]);
+  }
+  run.handoffs.at(-1)!.note = { problem: "a check failed", commit: "c1", text: "The check lint failed." };
+  assert.equal(await runCard(factory, run), "end");
+  assert.deepEqual(scored(), [["pr/score", 1, "bad"], ["pr/score", 2, "good"]]);
+  assert.ok(claude.calls()[3]!.message.includes("**The watch saw:** The check lint failed."));
+});
+
+test("a card whose last step has a gate is scored once that is approved, and what is changed before that is no round of its own", async (t) => {
+  const claude = fakeClaude(t, [done("It is open.", END), done("It says more.", END), judged("good")]);
+  const folder = withTarget(copyOfFactory(t), "whole", TASK);
+  swap(folder, "factory.yaml", "      prompt: { file: stages/pr.md }", "      gates: { look: { prompt: Look at it., outputs: Approved. } }\n      prompt: { file: stages/pr.md }");
+  const { checkout, worktree, run, factory } = cardIn(t, folder, ...TO_PR);
+  assert.equal(await runCard(factory, run), "gate");
+  answerGate(factory, run, "Say more.");
+  assert.equal(await runCard(factory, run), "gate");
+  assert.deepEqual(scoresIn(checkout), []);
+  answerGate(factory, run, "approve");
+  for (let times = 0; times < 2; times++) assert.equal(await runCard(factory, readRun(worktree)!), "end"); // Each as in a hive of its own.
+  assert.deepEqual(claude.calls().map(isJudge), [false, false, true]);
+  assert.deepEqual(scoresIn(checkout).map(({ event, round }) => [event, round]), [["started", 1], ["scored", 1]]);
+});
+
+test("a card that is held before its judge starts is scored once it is gone on with", async (t) => {
+  const claude = fakeClaude(t, [event("assistant", { type: "text", text: "Opening." }) + done("It is open.", END), judged("good")]);
+  const { worktree, run, factory } = cardIn(t, withTarget(copyOfFactory(t), "whole", TASK), ...TO_PR);
+  const hold = holdOf(worktree);
+  assert.equal(await runCard(factory, run, { doing: (text) => text === "Opening." && hold.put() }), "end");
+  assert.deepEqual(claude.calls().map(isJudge), [false]);
+  hold.lift();
+  assert.equal(await runCard(factory, run), "end");
+  assert.deepEqual(claude.calls().map(isJudge), [false, true]);
+});
+
+const ISSUE = { id: "id-9", name: "LAB-9", title: "Fix the timer test", link: "https://linear.app/acme/issue/LAB-9" };
+
+/** Each row is a card that no judge grades as a whole, its hand-offs, what claude prints, and why its run stops. */
+const UNSCORED: [what: string, handoffs: Handoff[], outputs: string[], stop: string][] = [
+  ["was at its end already, as an older hive left it", [...TO_PR, handedOff("pr", END)], [], "end"],
+  ["is broken down", [], [answered("main", { status: "done", handoff: "The plan.", slices: [{ title: "Download a CSV", text: "A button.", needs: [] }] })], "sliced"],
+  ["waits at its end for an issue", [...TO_PR, { step: "pr", text: "A test failed.", next: null, needsHuman: true, session: "main", answers: [], blocking: {}, cards: [{ title: ISSUE.title, text: "Fix it.", case: "timer.test.ts waits", put: { issue: ISSUE, how: "before" } }] }], [], "end"],
+];
+
+for (const [what, handoffs, outputs, stop] of UNSCORED) {
+  test(`a card that ${what} isn't scored`, async (t) => {
+    const claude = fakeClaude(t, outputs);
+    const { checkout, run, factory } = cardIn(t, withTarget(copyOfFactory(t), "whole", TASK), ...handoffs);
+    assert.equal(await runCard(factory, run), stop);
+    assert.equal(claude.calls().length, outputs.length);
+    assert.deepEqual(scoresIn(checkout), []);
+  });
+}
+
+test("a score names the factory's own folder and the SHA of its import file as the card started, also when that names another since", async (t) => {
+  fakeClaude(t, [done("The plan."), judged("good"), asks]);
+  const { sha, commitFactory } = sharedDefault(t, () => {}, { ownHome: false });
+  const folder = withScorer(strict(path.join(tempFolder(t), "small"), sha), "plan", "plan");
+  const { checkout } = clonedRepo(t);
+  const { run, free } = startCard(checkout, folder, { card: "A card", labels: [] });
+  t.after(free);
+  const newer = commitFactory((factory) => writeFileSync(path.join(factory, "stages/plan.md"), "Plan it."));
+  assert.notEqual(newer, sha);
+  withImports(folder, { "base.yaml": importing(newer) });
+  const kept = readRun(run.folder)!;
+  assert.equal(await runCard(readFactory(kept.factory), kept), "gate");
+  assert.deepEqual(scoresIn(checkout).map(({ event, factory, imports }) => [event, factory, imports]), ["started", "scored"].map((event) => [event, "small", { base: sha }]));
+});
 
 const slices = [{ title: "Download a CSV", text: "A button.", needs: [] }];
 
@@ -210,9 +332,10 @@ test("a step that hive skipped starts no judge, since no agent did anything ther
 for (const [label, score, passed] of [["good", 1, true], ["fair", 0.8, true], ["bad", 0.5, false]] as const) {
   test(`a step that its judge finds ${label} is logged with that label, its score and that it ${passed ? "passed" : "didn't pass"}, and hive log sums that up`, async (t) => {
     fakeClaude(t, [done("The plan."), judged(label), asks]);
-    const { checkout, run, factory } = cardIn(t, withScorer(copyOfFactory(t), "plan", "plan"));
+    const folder = withScorer(copyOfFactory(t), "plan", "plan");
+    const { checkout, run, factory } = cardIn(t, folder);
     assert.equal(await runCard(factory, run), "gate");
-    const of = { step: "plan/score", scorer: "The plan", scope: "stage" };
+    const of = { step: "plan/score", scorer: "The plan", scope: "stage", round: 1, factory: path.basename(folder) }; // It has no import file.
     assert.deepEqual(scoresIn(checkout), [
       { ...of, event: "started" },
       { ...of, event: "scored", label, score, passing: 0.8, passed, cost: 0.09, session: "judge" },
@@ -339,6 +462,8 @@ interface StoppedJudge {
   more?: object;
   /** Whether a gate of plan asks every card. */
   asksFirst?: boolean;
+  /** Whether the judge grades the whole card, and not the step. */
+  isTask?: boolean;
   /** How hive ends, and all that it says as it does. */
   ends?: unknown[];
   says: string;
@@ -349,14 +474,15 @@ const STOPPED: StoppedJudge[] = [
   { how: "hive stop", stop: stopCard, step: "plan", then: "a next step", next: "build", says: NEXT, stopSays: `The card has stopped. No hive watch runs it again until you go on with it, as it was or with what to do differently:\n${ways("resume", CHANGE)}` },
   { how: "hive stop", stop: stopCard, step: "plan", then: "a gate that asks", next: "build", asksFirst: true, says: ASKED, stopSays: `The card has stopped, and waits for your answer. To see what it asks, or to answer it:\n${ways("resume", "answer approve", CHANGE)}` },
   { how: "hive stop", stop: stopCard, step: "pr", before: [handedOff("qa", "pr")], then: "the end", next: END, says: `\nStopped after pr was done. To go on with it:\n${ways("resume")}`, stopSays: `The card is held. No hive watch sends it back to a step or has GitHub merge it until you go on with it:\n${ways("resume")}` },
+  { how: "hive stop", stop: stopCard, step: "pr", before: [handedOff("qa", "pr")], then: "the end", next: END, isTask: true, says: `\nStopped after pr was done. To go on with it:\n${ways("resume")}`, stopSays: `The card is held. No hive watch sends it back to a step or has GitHub merge it until you go on with it:\n${ways("resume")}` },
   { how: "Ctrl-C", stop: interrupt, step: "plan", then: "a next step", next: "build", says: NEXT },
   { how: "Ctrl-C", stop: interrupt, step: "plan", then: "a gate that asks", next: "build", asksFirst: true, says: ASKED },
   { how: "Ctrl-C", stop: interrupt, step: "plan", then: "a breakdown", next: END, more: { slices }, says: `\nStopped before its sub-issues were made. To go on with it, as it was or with what to do differently:\n${ways("resume", CHANGE)}` },
   { how: "SIGTERM", stop: (pid) => process.kill(pid, "SIGTERM"), step: "plan", then: "a next step", next: "build", ends: [null, "SIGTERM"], says: "" },
 ];
 
-for (const { how, stop, step, before = [], then, next, more = {}, asksFirst = false, ends = [130, null], says, stopSays } of STOPPED) {
-  test(`a judge of ${step}, before ${then}, that ${how} stops is logged as killed, the step stays done, and hive says how to go on`, async (t) => {
+for (const { how, stop, step, before = [], then, next, more = {}, asksFirst = false, isTask = false, ends = [130, null], says, stopSays } of STOPPED) {
+  test(`a judge of ${isTask ? "a whole card" : step}, before ${then}, that ${how} stops is logged as killed, the step stays done, and hive says how to go on`, async (t) => {
     fakeGh(t); // hive stop asks it whether GitHub may still merge a card at its end.
     const claude = fakeClaude(t, [answered("main", { status: "done", handoff: "It is done.", ...more })]);
     const [answers, started] = ["answers", "started"].map((name) => path.join(claude.folder, name)) as [string, string];
@@ -364,7 +490,7 @@ for (const { how, stop, step, before = [], then, next, more = {}, asksFirst = fa
     // A judge waits until it is stopped, and ends too once the test has, which takes the folder away.
     const wait = `trap 'exit 1' INT; touch "${started}"; while [ -d "${claude.folder}" ]; do sleep 0.05; done; exit 1`;
     writeFileSync(path.join(claude.folder, "claude"), `#!/bin/sh\ncase "$*" in *'"enum":["good","fair","bad"]'*) ${wait} ;; esac\nexec "${answers}" "$@"\n`, { mode: 0o755 });
-    const folder = withScorer(copyOfFactory(t), step, step);
+    const folder = withTarget(copyOfFactory(t), step, isTask ? TASK : `stages: [${step}]`);
     if (asksFirst) swap(folder, "factory.yaml", PLAN_GATE, ASKS_ALL);
     const { checkout, worktree, run } = cardIn(t, folder, ...before);
     saveRun(run);
@@ -388,6 +514,11 @@ for (const { how, stop, step, before = [], then, next, more = {}, asksFirst = fa
     assert.deepEqual(lines.map(({ step, event }) => [step, event]), [[step, "started"], [step, "done"], [`${step}/score`, "started"], [`${step}/score`, "killed"]]);
     const [began, killed] = scoresIn(checkout);
     assert.deepEqual(killed, { ...began, event: "killed" });
+    if (!isTask) return;
+    assert.equal(began!.scope, "task");
+    const resumed = hive(worktree, "resume");
+    assert.equal(resumed.status, 0, resumed.stderr);
+    assert.deepEqual(readLog(path.join(checkout, ".git/hive-log.jsonl")), lines, "the card isn't scored again");
   });
 }
 
