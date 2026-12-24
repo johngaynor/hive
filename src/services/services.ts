@@ -354,6 +354,11 @@ export function wantedServices(services: Services, wanted: StepServices): string
   return names.filter((name) => needed.has(name));
 }
 
+/** Whether one of the services called `names` runs a command of the repo's, such as its app. */
+export function hasApp(services: Services, names: string[]): boolean {
+  return names.some((name) => services[name]!.recipe === "command");
+}
+
 /** Writes where each service is to SERVICES_FILE in `folder`. What runs in the worktree could make it a link to a file of the user's. So whatever is there goes, and wx follows no link. */
 function writeAddresses(folder: string, addresses: ServiceUp[]): void {
   const file = path.join(folder, SERVICES_FILE);
@@ -379,6 +384,17 @@ function dropAddresses(folder: string): void {
 /** What is up for each worktree that this hive brought services up in. */
 const upIn = new Map<string, { names: string[]; addresses: ServiceUp[] }>();
 
+/** What this hive has up for the card in `folder`, when that is the services called `names` and no others. */
+function upAlready(folder: string, names: string[]): { addresses: ServiceUp[] } | undefined {
+  const now = upIn.get(folder);
+  return now?.names.join("\n") === names.join("\n") ? now : undefined;
+}
+
+/** Brings down what is up for the card in `folder`, unless that is the services called `names`, and brings none up. */
+export function keepOnly(folder: string, names: string[]): void {
+  if (upAlready(folder, names) === undefined) servicesDown(folder);
+}
+
 /**
  * Has the services called `names` up for the card in `folder`, and only those,
  * and gives where each is. Those that are up already, as for the step before,
@@ -389,8 +405,8 @@ const upIn = new Map<string, { names: string[]; addresses: ServiceUp[] }>();
  * healthy, each once it has brought down what it brought up itself.
  */
 export function servicesFor(folder: string, services: Services, names: string[]): ServiceUp[] {
-  const now = upIn.get(folder);
-  if (now !== undefined && now.names.join("\n") === names.join("\n")) {
+  const now = upAlready(folder, names);
+  if (now !== undefined) {
     refuseFolder(folder);
     if (!lstatSync(path.join(folder, SERVICES_FILE), { throwIfNoEntry: false })?.isFile()) writeAddresses(folder, now.addresses);
     return now.addresses;

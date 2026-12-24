@@ -35,6 +35,12 @@ When only [some areas](tests.md#the-tests) of the tests ran, both lines have the
 A line for a step that ended also has how many seconds it took, its Claude Code session, and what it cost in dollars.
 The cost is Claude Code's own estimate, which isn't what you pay on a subscription. After a watch is stopped in the middle of a step, the next cost can come out too low.
 
+The `done` line of [a step that hive skipped](step-keys.md#skipping-a-step-in-a-repo-with-no-app), since the repo has no app for it, has `skipped`, which is `true`, and no session and no cost, since no agent ran. No other line has `skipped`. `hive log` counts it as a run of the step, for no dollars:
+
+```json
+{"time":"2026-12-24T10:02:11.000Z","card":"lab-12-a-card","run":"2026-12-24T09:01:40.000Z","step":"qa","event":"done","next":"pr","seconds":1,"skipped":true}
+```
+
 The `done`, `needs-human` or `failed` line of [a step that gives its findings](step-keys.md#asking-a-step-for-its-findings) has `findings` when it gave any: one item for each, in the order given, with its `grade` and its `class`, as the step's prompt has them, and with `by`, who found it first, when the step said so. The default factory's review step gives one for each finding of its round, and one with the grade `Not met` for each Done when item that it found not met. Its `by` is `reviewer` for what the reviewer found in its own pass, and otherwise the reader that found it first: `defects`, `security` or `tests`. A line with none, a `crashed` or `killed` line, and lines from before hive kept them have no `findings`:
 
 ```json
