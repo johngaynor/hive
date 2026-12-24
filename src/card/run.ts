@@ -18,7 +18,7 @@ import { cardsShown, isSeenTo, runStep } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
 import { MOST_TIMES, QUESTION, isFinished, keepsServices, position, ranTooOften, waitsFor } from "./position.ts";
 import { holdOf, saveRun } from "./run-file.ts";
-import type { CardPut, CardStart, CaseCard, Handoff, Run } from "./run-types.ts";
+import type { CardPut, CardStart, CaseCard, Handoff, Run, Trial } from "./run-types.ts";
 import type { IssueName } from "../trackers/tracker.ts";
 import { worktreesOf, wrongWith } from "../git/worktree.ts";
 import type { SessionError } from "../agent/claude.ts";
@@ -67,6 +67,7 @@ export async function runCard(
 }
 
 async function goOn(factory: Factory, run: Run, on: NonNullable<Parameters<typeof runCard>[2]>): Promise<Stop> {
+  if (run.trial?.ended !== undefined) return stopOf(run.trial.ended);
   const hold = holdOf(run.folder);
   let ran = false;
   for (;;) {
@@ -88,6 +89,7 @@ async function goOn(factory: Factory, run: Run, on: NonNullable<Parameters<typeo
       }
       return "gate";
     }
+    if (run.trial !== undefined && (next === END || isBefore(factory, run.trial, next))) return endTrial(run, run.trial, "done");
     if (next === END) {
       await blockByWaits(run);
       return slices === undefined ? "end" : "sliced";
@@ -130,10 +132,27 @@ async function goOn(factory: Factory, run: Run, on: NonNullable<Parameters<typeo
     on.handoff?.(handoff);
     if (handoff.next === null && !handoff.needsHuman) {
       noteCardEvent("failed", run, () => ({ summary: `${next} failed: ${firstLine(handoff.text)}` }));
-      return "failed";
+      return run.trial === undefined ? "failed" : endTrial(run, run.trial, "failed");
     }
     await scoreStep(scorers, run, handoff, from, { doing: on.doing, waiting: waitingAs(`the judge of ${next}`) });
   }
+}
+
+/** Whether the trial ends before the step called `next`, since its list has that step or one that it is inside. */
+function isBefore(factory: Factory, { stopBefore }: Trial, next: string): boolean {
+  return [next, ...factory.steps[next]!.within.map(({ name }) => name)].some((name) => stopBefore.includes(name));
+}
+
+/** Saves that `trial`, which is of `run`, has ended, and how, and gives back why the run stopped. */
+function endTrial(run: Run, trial: Trial, ended: NonNullable<Trial["ended"]>): Stop {
+  trial.ended = ended;
+  saveRun(run);
+  return stopOf(ended);
+}
+
+/** Why the run of a trial that has ended as `ended` says that it stopped. */
+function stopOf(ended: NonNullable<Trial["ended"]>): Stop {
+  return ended === "done" ? "end" : "failed";
 }
 
 /** Notes in the events file that the run waits for the human at `gate`, with what they are asked. */
@@ -165,7 +184,8 @@ async function blockByWaits(run: Run): Promise<void> {
  * issue for its case, or a new one. A case that this run put in an issue already,
  * with no new failure that the watch saw since, goes to that issue with nothing
  * added. Where the repo names no place, or the card can't be put in an issue, it
- * stays in the hand-off as it is, with why in the second case. It notes what
+ * stays in the hand-off as it is, with why in the second case. So does each card
+ * of a benchmark's trial, whatever its repo names. It notes what
  * became of each card in the hand-off, shows that at its end, and saves the run
  * after each, so that a hive that is stopped meanwhile does the rest and repeats
  * nothing. With `start`, it starts the card of each issue that it made, at the
@@ -193,7 +213,7 @@ async function putCards(factory: Factory, run: Run, start?: StartCard): Promise<
   let where: { place: string | null; repo: string } | { why: string } | undefined;
   const whereTo = () => {
     try {
-      where ??= { place: readRepo(run.folder).issues, repo: path.basename(worktreesOf(run.folder).repo) };
+      where ??= { place: run.trial === undefined ? readRepo(run.folder).issues : null, repo: path.basename(worktreesOf(run.folder).repo) };
     } catch (error) {
       where = { why: wrongWith(error) };
     }

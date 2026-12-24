@@ -108,6 +108,9 @@ export async function goOn(factory: Factory, run: Run, tell: Tell): Promise<void
     return tell.fail(`${error.message}\nOnce that is put right, go on with resume. An answer also says what to do differently:\n${tell.commands(run.folder, ...STUCK)}`);
   }
 
+  // Nothing takes a trial further once it has ended, so what is said of a card below isn't so of it.
+  if (run.trial?.ended === "done") return tell.say("\nThis trial has ended, so none of its steps runs again.");
+  if (run.trial?.ended === "failed") return tell.fail("\nThis trial has ended as failed, so none of its steps runs again.");
   const { next, gate } = position(factory, run);
   if (stop === "gate") {
     tell.say(`\n${gate!.prompt}${gate!.when === undefined ? "" : `\nThis is asked when: ${gate!.when}`}`);

@@ -15,7 +15,7 @@ import { repoInSpace, repoOfIssue, whyNotFor } from "../space/space.ts";
 import type { RepoInSpace } from "../space/space.ts";
 import { agentLeft } from "./stop.ts";
 import { agentLeftIn, lockRun, lockStart, readRun, saveRun } from "./run-file.ts";
-import type { Run } from "./run-types.ts";
+import type { Run, Trial } from "./run-types.ts";
 import { cardName, dropWorktree, makeWorktree } from "../git/worktree.ts";
 
 /** A card that was started, with none of its steps run yet. */
@@ -51,12 +51,14 @@ export function isStartedElsewhere(error: unknown, repo: string, name: string): 
  * is expanded first, and the card stays with the folder that this gives. `from`
  * is the factory's own folder when `factory` is such a folder already, as it is
  * for a sub-issue. A card with a `start` of its own begins at that step, which the
- * factory has to have still.
+ * factory has to have still. With `trial`, which only startTrial gives, the card
+ * is a benchmark's trial, and its run keeps that. Its repo can be in no space, its
+ * labels say nothing of its repo, and the factory has to be for the real repo.
  */
-export function startCard(checkout: string, factory: string, { card, labels, issue, start: named }: Card, byWatch = false, from?: string): Started {
-  refuseOthers(repoInSpace(checkout), card, labels); // Every start comes through here, so this is what keeps a repo with no space, and one that the issue isn't for, from getting a card.
+export function startCard(checkout: string, factory: string, { card, labels, issue, start: named }: Card, byWatch = false, from?: string, trial?: Trial): Started {
+  if (trial === undefined) refuseOthers(repoInSpace(checkout), card, labels); // Every start comes through here, so this is what keeps a repo with no space, and one that the issue isn't for, from getting a card. A trial's repo was made for it, and is in no space.
   const { plain, factory: read } = readForCards(factory); // When the factory can't be used, nothing is made.
-  const why = whyNotFor(from ?? factory, read.repos, checkout);
+  const why = whyNotFor(from ?? factory, read.repos, trial?.repo ?? checkout);
   if (why !== null) throw new HiveError(why);
   const own = from ?? (plain === factory ? undefined : factory);
   if (named !== undefined && !Object.hasOwn(read.steps, named)) throw new HiveError(`${path.resolve(from ?? factory)} has no step ${named} for the card to start at.`);
@@ -68,7 +70,7 @@ export function startCard(checkout: string, factory: string, { card, labels, iss
   if (started === null) throw new BeingStarted("This card is being started already, in another terminal.");
   try {
     const { folder, branch } = makeWorktree(checkout, card, (latest) => designsOf(checkout, latest)); // The space's designs too, which git/worktree.ts can't read itself.
-    const run: Run = { factory: path.resolve(plain), ...(own === undefined ? {} : { from: path.resolve(own) }), card, issue, folder, started: new Date().toISOString(), start, ...(kept.length > 0 ? { labels: kept } : {}), ...(byWatch ? { byWatch } : {}), handoffs: [] };
+    const run: Run = { factory: path.resolve(plain), ...(own === undefined ? {} : { from: path.resolve(own) }), card, issue, folder, started: new Date().toISOString(), start, ...(kept.length > 0 ? { labels: kept } : {}), ...(byWatch ? { byWatch } : {}), ...(trial === undefined ? {} : { trial }), handoffs: [] };
     let free: (() => void) | undefined;
     try {
       free = holdRun(folder);

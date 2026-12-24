@@ -33,6 +33,18 @@ export interface Run {
   updated?: Updated;
   /** Whether hive has said that the team of its issue has no status called Needs Human, which it says only once. */
   toldNoNeedsHuman?: boolean;
+  /** What makes it a benchmark's trial. A card that the human or a watch started has none. */
+  trial?: Trial;
+}
+
+/** What the run of a benchmark's trial has beside a card's: where it ends, and which repo it stands for. It goes through the factory's steps as a card does, but no one outside is told of it. */
+export interface Trial {
+  /** The steps that it ends before, by name. With one that has steps inside it, it ends before the first of those. With none, it goes on to the factory's end. */
+  stopBefore: string[];
+  /** The main folder of the real repo, as an absolute path. The trial's own worktree is of another repo, which was made for it. */
+  repo: string;
+  /** How it ended, after which none of its steps runs again. Not there until then, as while it waits for an answer. */
+  ended?: "done" | "failed";
 }
 
 /** An update of a pull request's branch for a failed check, or for being behind, with its base merged in. It is saved before GitHub is asked, so that no commit gets a second one. */
