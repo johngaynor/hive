@@ -459,6 +459,46 @@ for (const [what, said, high] of HEIGHTS) {
   });
 }
 
+/** How wide a part of the title's row is with nothing cut: its texts, at 0.6 of their size for a character, which is more than most take, with the gaps between what is side by side. The stand-in doesn't have padding. */
+function wideOf(el: any, size = 12): number {
+  if (typeof el === "string") return el.length * size * 0.6;
+  const [own, stacked, apart] = its(el, "textSize", "stacked", "apart");
+  const each: number[] = el.kids.map((kid: any) => wideOf(kid, own ?? size));
+  return stacked === "across" ? each.reduce((sum, wide) => sum + wide, 0) + (apart ?? 0) * (each.length - 1) : Math.max(0, ...each);
+}
+/** The padding and the border of the choice of range: 9 at both sides of each of the three, and 2 and 1 around them. */
+const CHOICES_PAD = 3 * 18 + 6;
+/** Each row is how wide the window is, how wide the tile is in it, which is 0.6 of all but 12 less 452, and whether all of the title's row fits. */
+const ROOMS: [window: number, tile: number, fits: boolean][] = [
+  [2600, 1100, true],
+  [1920, 692, false],
+  [1728, 577, false],
+  [1512, 448, false],
+];
+for (const [window, wide, fits] of ROOMS) {
+  test(`in a window ${window} wide, the Scaling trends tile has the whole choice of range in its title's row, ${fits ? "with all the figures" : "and leaves out the figures that don't fit"}`, async () => {
+    const { see, answer } = await tile();
+    await answer(says(CHARTS));
+    const { ids } = see();
+    const { apart, kids } = ids.get("scaling").kids[0];
+    const figures = ids.get("scaling-figures");
+    assert.equal(kids.at(-1), ids.get("scaling-ranges"), "the choice is the last of the row");
+    /** How much of the row a part takes when there is no room to spare. */
+    const least = (part: any): number => {
+      const [fixed, grows, leastWide] = its(part, "fixed", "grows", "leastWide");
+      return fixed ? wideOf(part) : grows ? 0 : (leastWide ?? wideOf(part));
+    };
+    const total = (width: (part: any) => number) => 26 + CHOICES_PAD + apart * (kids.length - 1) + kids.reduce((sum: number, part: any) => sum + width(part), 0); // The frame has 12 of padding and 1 of border on each side.
+    const taken = total(least);
+    assert.ok(taken <= wide, `the row takes at least ${Math.round(taken)} of ${wide}`);
+    assert.equal(total(wideOf) <= wide, fits, `all of it takes ${Math.round(total(wideOf))} of ${wide}`);
+    // A figure that doesn't fit goes to a second line, which isn't seen, so that none is cut to another number.
+    const [value, words] = figures.kids[0].kids;
+    assert.deepEqual(its(figures, "wraps", "clips", "high"), [true, true, value.textSize + figures.kids[0].apart + words.high]);
+    assert.ok(figures.kids.every((one: any) => one.fixed === true), "a figure keeps its width");
+  });
+}
+
 test("the samples of the Scaling trends tile are as high as the layout has it", async () => {
   await tile(); // main.js goes first, as in Herdr, since its files import each other.
   const { samples, daySamples, monthSamples } = await import("../../herdr/mods/hive/scaling-tile.js");

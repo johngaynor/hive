@@ -51,6 +51,10 @@ const TICK_GAP = 4;
 const LATE = 95;
 /** The room between the figures in the title's row, as in the design. */
 const FIGURES_GAP = 18;
+/** The size of a figure, the gap under it, and how high it is with its words. */
+const FIGURE = 16;
+const FIGURE_GAP = 1;
+const FIGURE_HIGH = FIGURE + FIGURE_GAP + TEXT;
 
 /** The range that is picked, by its key in RANGES. */
 const kept = { range: "7 days" };
@@ -148,12 +152,12 @@ function tile(t, id, data, range, pick) {
     .child(v_flex().id(`${id}-machines`).flex_1().min_h(0).w_full().gap(GAP).children(chartPart(t, id, data, range, high)));
 }
 
-/** The figures of that range, each over its words. One with nothing to count from, or that isn't read, is a dash. */
+/** The figures of that range, each over its words. One with nothing to count from, or that isn't read, is a dash. In a narrow tile they give up their room to the choice of range: those that don't fit go to a second line, which is cut off, so that none is cut to look like another number. */
 function figures(t, id, data, range) {
   const { share = DASH, idle = DASH } = data?.cost?.[range] ?? {};
   const median = data?.median?.[range] ?? DASH;
   const { rents = DASH, refused = DASH } = data?.scaled?.[range] ?? {};
-  return h_flex().id(`${id}-figures`).flex_none().gap(FIGURES_GAP).items_end()
+  return h_flex().id(`${id}-figures`).min_w(0).h(FIGURE_HIGH).flex_wrap().overflow_hidden().gap(FIGURES_GAP).items_end()
     .child(figure(t, share, t.accent, "rented time with a run"))
     .child(figure(t, idle, t.dim, "idle cost"))
     .child(figure(t, median, t.blocked, "median wait"))
@@ -163,8 +167,8 @@ function figures(t, id, data, range) {
 
 /** A figure in that colour over its words, or a faint dash. */
 export function figure(t, value, color, words) {
-  return v_flex().flex_none().gap(1)
-    .child(div().flex_none().font_family(MONO).text_size(16).line_height(1).font_semibold().text_color(value === DASH ? t.dim : color).child(String(value)))
+  return v_flex().flex_none().gap(FIGURE_GAP)
+    .child(div().flex_none().font_family(MONO).text_size(FIGURE).line_height(1).font_semibold().text_color(value === DASH ? t.dim : color).child(String(value)))
     .child(div().flex_none().h(TEXT).text_size(11).line_height(LINE).child(words));
 }
 
