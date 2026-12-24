@@ -18,7 +18,7 @@ import { setTimeout } from "node:timers/promises";
 import { headOf } from "../card/card.ts";
 import { fileFlaky } from "../card/flaky.ts";
 import { HIVE } from "../git/code.ts";
-import { countUse, secondsBefore } from "./compute.ts";
+import { countUse, secondsBefore, unevenBefore } from "./compute.ts";
 import type { Use } from "./compute.ts";
 import { HiveError, saidBy } from "../error.ts";
 import { factoryFor } from "../card/run-factory.ts";
@@ -328,11 +328,23 @@ async function shardsNow(wanted: number, testShards: number, hasPins: boolean): 
   return { n, why: n === testShards ? "as the repo's hive.yaml says" : "one for each machine that is free" };
 }
 
+/** Says when one shard held up the last split run of what a shard is of, as unevenBefore finds it, so that whoever looks after the repo's tests can deal them out better. The run goes the same way whatever this finds, also when the history can't be read, and then it says nothing. */
+function sayUneven(folder: string, { areas = [], without = [] }: Part): void {
+  try {
+    const uneven = unevenBefore(folder, areas, without);
+    if (uneven === null) return;
+    const { shard, of, seconds, others } = uneven;
+    console.error(`The shards of the last such run were uneven: shard ${shard} of ${of} took ${Math.round(seconds)} seconds, and the others ${Math.round(others)} on average.`);
+  } catch {
+    // The tests count for more than how the last ones went.
+  }
+}
+
 /**
  * Runs the tests of `folder` through the dispatcher as `parts`, each a run
  * of its own in `queue`, so that free workers run them side by side: the pinned
  * areas, and the rest, or all else as the shards of `split`, whose number it says
- * the why of. The pinned ones are handed in first, and the others only once the
+ * the why of, and whether those of the last such run were uneven. The pinned ones are handed in first, and the others only once the
  * dispatcher has taken each of those, so that none of the others gets a machine
  * that a pinned one would then wait for. When it doesn't take a pinned one, the
  * others aren't handed in. A shard gets TEST_SHARD=i/n, and a part that leaves
@@ -386,6 +398,7 @@ async function testInParts(dispatcher: Dispatcher, folder: string, queue: string
     }
     const go = split === null ? `The tests go as ${parts.length} runs` : `The tests run as ${split.n} shards, ${split.why}`;
     console.error(`${go}, and what they print shows once all have ended.`);
+    if (split !== null) sayUneven(folder, parts.find(({ shard }) => shard !== undefined)!);
     note();
     /** For each part, resolved once the dispatcher has taken it, or once it has ended without that. */
     const handedIn = parts.map(() => Promise.withResolvers<void>());

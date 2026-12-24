@@ -140,12 +140,12 @@ export function secondsBefore(checkout: string, areas: string[], without: string
 
 /**
  * The runs of `areas`, or of all the tests with none, that passed and left out the
- * areas `without`, in the repo that `checkout` is of, the newest first, each as its
- * lines: one for a run that went as one, and one for each shard of a split run. Both
- * lists of areas can be in any order. A split run ended when the last of its shards
- * did. One with a shard that failed or has no line didn't pass, and a shard with no
- * id is part of no run. A run of the areas that left out none of those, or others,
- * is another run. It throws when the runs can't be read.
+ * areas `without`, in the repo that `checkout` is of, the newest first. Both can be
+ * in any order. Each run is its lines: one, or one for each shard of a split run,
+ * which ended when the last of them did. One with a shard that failed or has no line
+ * didn't pass, and a shard with no id is part of no run. A run of the areas that
+ * left out none of those, or others, is another run. It throws when the runs can't
+ * be read.
  */
 function runsBefore(checkout: string, areas: string[], without: string[]): Use[][] {
   const repo = repoOf(checkout);
@@ -157,6 +157,29 @@ function runsBefore(checkout: string, areas: string[], without: string[]): Use[]
   return [...asOne, ...[...split.values()].filter(hasEachShard)]
     .filter((run) => run.every(({ passed }) => passed === true))
     .sort((a, b) => ended(b) - ended(a));
+}
+
+/** The slowest shard of a split run, such as 1 of 8, how many seconds it took, and how many the others took on average. */
+export interface Uneven {
+  shard: number;
+  of: number;
+  seconds: number;
+  others: number;
+}
+
+/**
+ * The slowest shard of the newest split run of runsBefore, when it took more than
+ * twice as long as the others on average, or else null, also when there is no such
+ * run. Of two that are the slowest, it is the one with the lower number. It throws
+ * when the runs can't be read.
+ */
+export function unevenBefore(checkout: string, areas: string[], without: string[] = []): Uneven | null {
+  const run = runsBefore(checkout, areas, without).find(([use]) => use!.shard !== undefined);
+  if (run === undefined) return null;
+  const shards = run.map(({ shard, seconds }) => ({ shard: Number.parseInt(shard!, 10), seconds })).sort((a, b) => b.seconds - a.seconds || a.shard - b.shard);
+  const [slowest, ...rest] = shards;
+  const others = rest.reduce((sum, { seconds }) => sum + seconds, 0) / rest.length;
+  return slowest!.seconds > 2 * others ? { ...slowest!, of: run.length, others } : null;
 }
 
 /** Whether the lines of a split run are all of its shards, from 1/n to n/n, each once. */

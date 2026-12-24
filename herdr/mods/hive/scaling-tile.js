@@ -165,10 +165,10 @@ function figures(t, id, data, range) {
     .child(figure(t, refused, refused > 0 ? t.ansi1 : t.foreground, "refused"));
 }
 
-/** A figure in that colour over its words, or a faint dash. */
-export function figure(t, value, color, words) {
+/** A figure in that colour over its words, or a faint dash. card-timeline-tile.js draws its own in another `size`. */
+export function figure(t, value, color, words, size = FIGURE) {
   return v_flex().flex_none().gap(FIGURE_GAP)
-    .child(div().flex_none().font_family(MONO).text_size(FIGURE).line_height(1).font_semibold().text_color(value === DASH ? t.dim : color).child(String(value)))
+    .child(div().flex_none().font_family(MONO).text_size(size).line_height(1).font_semibold().text_color(value === DASH ? t.dim : color).child(String(value)))
     .child(div().flex_none().h(TEXT).text_size(11).line_height(LINE).child(words));
 }
 

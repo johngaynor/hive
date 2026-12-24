@@ -6,7 +6,7 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { compute, secondsBefore, usesOf } from "../../src/runner/compute.ts";
+import { compute, secondsBefore, unevenBefore, usesOf } from "../../src/runner/compute.ts";
 import type { Use } from "../../src/runner/compute.ts";
 import { clonedRepo } from "../fake-claude.ts"; // Which also gives this file a home folder of its own.
 
@@ -169,5 +169,40 @@ const MEDIANS: [what: string, lines: object[], seconds: number][] = [
 for (const [what, lines, seconds] of MEDIANS) {
   test(`how long some areas took before by ${what}`, (t) => {
     assert.equal(tookBefore(t, lines), seconds);
+  });
+}
+
+/** The lines of a split run of all the tests on that day of December, whose shards took so many seconds each, from the first on. */
+const splitOn = (day: number, seconds: number[], more: object = {}): object[] =>
+  seconds.map((took, i) => ({ time: `2026-12-${day}T10:00:00.000Z`, repo: "repo", seconds: took, cpu: 90, passed: true, tests: 100, shard: `${i + 1}/${seconds.length}`, split: `on ${day}`, ...more }));
+
+const UNEVEN = [289, 61, 75, 79, 81, 90, 75, 75];
+const EVEN = [158, 170, 171, 186];
+
+/** Each row is the history of the runs of a repo, and the slowest shard that hive finds for a run of all its tests: its number, of how many, its seconds, and those of the others on average, rounded. It is null when hive finds none. */
+const SLOWEST: [what: string, lines: object[], slowest: [shard: number, of: number, seconds: number, others: number] | null][] = [
+  ["an uneven run", splitOn(20, UNEVEN), [1, 8, 289, 77]],
+  ["an even run", splitOn(20, EVEN), null],
+  ["an even run and an older uneven one", [...splitOn(21, EVEN), ...splitOn(20, UNEVEN)], null],
+  ["an uneven run and an older even one", [...splitOn(21, UNEVEN), ...splitOn(20, EVEN)], [1, 8, 289, 77]],
+  ["an uneven run and a newer one that went as one", [...splitOn(20, UNEVEN), { ...PASSED, time: "2026-12-21T10:00:00.000Z", areas: undefined }], [1, 8, 289, 77]],
+  ["a run whose slowest shard took exactly twice as long as the other", splitOn(20, [200, 100]), null],
+  ["a run whose slowest shard took a second more than that", splitOn(20, [100, 201]), [2, 2, 201, 100]],
+  ["a run with two slowest shards, whose lines aren't in order", splitOn(20, [10, 300, 10, 10, 10, 10, 10, 10, 10, 300]).reverse(), [2, 10, 300, 42]],
+  ["an uneven run that reported no tests", splitOn(20, UNEVEN, { tests: undefined }), [1, 8, 289, 77]],
+  ["an even run and a newer uneven one with a shard that failed", [...splitOn(20, EVEN), ...splitOn(21, UNEVEN).map((line, i) => (i === 3 ? { ...line, passed: false } : line))], null],
+  ["an even run and a newer uneven one with a shard that has no line", [...splitOn(20, EVEN), ...splitOn(21, UNEVEN).toSpliced(3, 1)], null],
+  ["an even run and a newer uneven one of some areas", [...splitOn(20, EVEN), ...splitOn(21, UNEVEN, { areas: ["card"] })], null],
+  ["only a run that went as one", [{ ...PASSED, areas: undefined }], null],
+  ["no run", [], null],
+];
+
+for (const [what, lines, slowest] of SLOWEST) {
+  test(`with ${what} in the history, hive finds ${slowest === null ? "no shard that held up the last split run" : `that shard ${slowest[0]} of ${slowest[1]} held up the last split run`}`, (t) => {
+    const { checkout } = clonedRepo(t);
+    mkdirSync(path.dirname(FILE), { recursive: true });
+    writeFileSync(FILE, lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
+    const found = unevenBefore(checkout, []);
+    assert.deepEqual(found && [found.shard, found.of, found.seconds, Math.round(found.others)], slowest);
   });
 }
