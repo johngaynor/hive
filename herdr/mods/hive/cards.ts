@@ -24,13 +24,13 @@ import { orderedAt, readEnded } from "../../../src/routine/ended.ts";
 import type { EndedRoutine } from "../../../src/routine/ended.ts";
 import { END, FactoryError } from "../../../src/factory/factory.ts";
 import { factoryFor } from "../../../src/card/run-factory.ts";
-import { linesOf, readDidOrThrow, readDispatched, stepsLogged } from "../../../src/card/log.ts";
+import { judgeAtWork, linesOf, logOf, readDidOrThrow, readDispatched, readLog, stepsIn } from "../../../src/card/log.ts";
 import type { Did, Entry } from "../../../src/card/log.ts";
 import { hasOrigin, readAt } from "../../../src/git/origin.ts";
 import { NoGitThere } from "../../../src/git/place.ts";
 import { progressOf } from "../../../src/runner/progress.ts";
 import { dispatcherOf, notifierOf } from "../../../src/runner/reach.ts";
-import { MOST_TIMES, isFinished, issuesShown, nextOf, position, ranTooOften, sentFor, waitsFor } from "../../../src/card/position.ts";
+import { MOST_TIMES, atEnd, isFinished, issuesShown, nextOf, position, ranTooOften, sentFor, waitsFor } from "../../../src/card/position.ts";
 import { readOwnRoutine, routines } from "../../../src/routine/routine.ts";
 import { readRuns } from "../../../src/runner/runs.ts";
 import { standsHere } from "../../../src/runner/stands.ts";
@@ -440,7 +440,7 @@ function cardsIn(checkout: string, folders: string[] = []) {
   const closed: string[] = []; // Those that can't be opened.
   const gone: string[] = []; // Those that have lost their .git.
   const { repo, worktrees } = worktreesOf(checkout, ({ folder }) => closed.push(folder), (folder) => gone.push(folder));
-  const log = stepsLogged(repo);
+  const log = readLog(logOf(repo));
   const watch = readWatch(repo);
   const cards = worktrees.flatMap((worktree) => look(repo, worktree, log, watch.running) ?? []);
   // A space may still link to one that is closed or gone.
@@ -649,7 +649,8 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
       return cut && { ...card, ...cut, since: statSync(path.join(folder, ".git")).mtimeMs };
     }
     Object.assign(card, headOf(run.card), { issue: sourceOf(run.card)?.link ?? null, factory: run.from ?? run.factory });
-    const entries = linesOf(run, log);
+    const lines = linesOf(run, log);
+    const entries = stepsIn(lines);
     const entry = entries.at(-1);
     card.since = entry === undefined ? savedAt(folder).getTime() : Date.parse(entry.time);
     const costs = entries.flatMap(({ cost }) => cost ?? []);
@@ -672,7 +673,7 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
     const merged = next === END || !running ? mergedStand(run, watch) : null;
     // One that has merged or was broken down stands on no step any more.
     if (merged === null && slices === undefined) card.model = factory.steps[on]?.model ?? "";
-    const stand: Stand = merged ?? (running ? { status: "Working", text: doing(run, next, slices !== undefined, subagents), stop } : whyStopped(run, entry, { next, gate, slices }, watch, card.since));
+    const stand: Stand = merged ?? (running ? { status: "Working", text: doing(run, lines, next, slices !== undefined, subagents), stop } : whyStopped(run, entry, { next, gate, slices }, watch, card.since));
     return { ...card, ...(branch === null && stand.status !== "Working" ? leftOff(stand, folder) : stand) };
   } catch (error) {
     const made = statSync(path.join(folder, ".git"), { throwIfNoEntry: false });
@@ -688,9 +689,16 @@ function leftOff(stand: Stand, folder: string): Stand {
   return ["No PR", "See PR", "On PR"].includes(stand.status) ? { status: "Stuck", text: note } : { ...stand, text: `${stand.text} (${note})` };
 }
 
-/** What the hive that has the card is at. `subagents` are those that its agent has open, or null when none is. */
-function doing(run: Run, step: string, slicing: boolean, subagents: OpenSubagents | null): string {
+/** What the hive that has the card is at, whose lines of the log are `lines`. `subagents` are those that its agent has open, or null when none is. */
+function doing(run: Run, lines: Entry[], step: string, slicing: boolean, subagents: OpenSubagents | null): string {
+  // While a judge grades the step that is done, or the card, the next step hasn't started, and at the card's end there is none.
+  const judge = judgeAtWork(run, lines);
+  if (judge !== null) {
+    const limit = readLimitWait(run.folder);
+    return `${judge.who}${limit === null ? "" : `, waits for ${limitWaitText(limit)}`}`;
+  }
   if (slicing) return "its sub-issues are being made";
+  if (step === END) return atEnd(run);
   const note = sentFor(run);
   const why = note === undefined ? "" : `, as its pull request ${note.problem}`;
   const also = subagents === null ? "" : ` · ${subagentsCount(subagents)}`;

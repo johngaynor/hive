@@ -13,10 +13,10 @@ import { END } from "../factory/factory.ts";
 import type { Factory, Gate, Step } from "../factory/factory.ts";
 import { logStep } from "./log.ts";
 import { servicesDown, splitAppLine } from "../services/services.ts";
-import { commitIn, scoreStep, scorersOf } from "./score.ts";
+import { commitIn, scoreStep, scoreTask, scorersOf, taskScorersOf } from "./score.ts";
 import { cardsShown, isSeenTo, runStep } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
-import { MOST_TIMES, QUESTION, isFinished, keepsServices, position, ranTooOften, waitsFor } from "./position.ts";
+import { MOST_TIMES, QUESTION, isFinished, isUnscored, keepsServices, position, ranTooOften, waitsFor } from "./position.ts";
 import { holdOf, saveRun } from "./run-file.ts";
 import type { CardPut, CardStart, CaseCard, Handoff, Run } from "./run-types.ts";
 import type { IssueName } from "../trackers/tracker.ts";
@@ -68,6 +68,7 @@ export async function runCard(
 
 async function goOn(factory: Factory, run: Run, on: NonNullable<Parameters<typeof runCard>[2]>): Promise<Stop> {
   const hold = holdOf(run.folder);
+  const waitingAs = (who: string) => (wait: LimitWait) => noteCardEvent("limit-wait", run, () => ({ summary: `${who} waits for ${limitWaitText(wait)}` }));
   let ran = false;
   for (;;) {
     // What a hive that was stopped meanwhile left, so that the question has the links, and whether the card waits for its issues is known.
@@ -90,6 +91,12 @@ async function goOn(factory: Factory, run: Run, on: NonNullable<Parameters<typeo
     }
     if (next === END) {
       await blockByWaits(run);
+      // Not told by whether a step ran here, since a gate that asks after the last step is approved in a hive of its own. One that is held, or whose hive ends before this, is scored once hive resume or the watch goes on with it.
+      if (isUnscored(run) && !hold.isOn()) {
+        delete run.handoffs.at(-1)!.unscored;
+        saveRun(run); // First, so that a judge that is stopped isn't run again, as one of a step isn't.
+        await scoreTask(factory, run, { doing: on.doing, waiting: waitingAs("the judge of the card") });
+      }
       return slices === undefined ? "end" : "sliced";
     }
     if (ranTooOften(run, next)) {
@@ -103,7 +110,6 @@ async function goOn(factory: Factory, run: Run, on: NonNullable<Parameters<typeo
     on.start?.(step);
     ran = true;
     const scorers = scorersOf(factory, next);
-    const waitingAs = (who: string) => (wait: LimitWait) => noteCardEvent("limit-wait", run, () => ({ summary: `${who} waits for ${limitWaitText(wait)}` }));
     let handoff: Handoff;
     let from: string | null = null;
     try {
@@ -122,6 +128,7 @@ async function goOn(factory: Factory, run: Run, on: NonNullable<Parameters<typeo
       if (!hold.isOn()) noteCardEvent("failed", run, () => ({ summary })); // The human stopped one that is held.
       throw error;
     }
+    if (handoff.next === END && handoff.slices === undefined && taskScorersOf(factory).length > 0) handoff.unscored = true;
     saveRun({ ...run, handoffs: [...run.handoffs, handoff] }); // First, so that when it fails, `run` still says what was kept.
     run.handoffs.push(handoff);
     const pull = newPull(run, END);

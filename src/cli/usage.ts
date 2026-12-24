@@ -53,9 +53,10 @@ export const USAGE = `Usage:
                               The same in the repo of that name, from the folder of a space with several repos,
                               for a card with no such label. The name is that of the repo's link in the space's repos
   hive run <factory> <card>   The same through the factory in this folder, whatever the space names, such as to try one out
-  hive run <factory> <card> --from <folder>
+  hive run <factory> <card> --from <folder> [--imports "<name>=<sha>&..."]
                               The same, for a factory in ~/.hive/expanded, with the folder of the factory that it was expanded from,
-                              which hive then names as the card's. hive prints this for the sub-issues of a card
+                              which hive then names as the card's, and the SHA that each of its import files named, which the log
+                              then has beside the card's scores. hive prints this for the sub-issues of a card
   hive answer <text>          In a card's worktree, answer what its run asks you,
                               or tell a step that failed or stopped what to do differently
   hive resume                 In a card's worktree, pick up its run, such as at a step that failed
@@ -181,6 +182,11 @@ export const USAGE = `Usage:
   hive design card --repo <name> <issue>
                               The same in the repo of that name, from the folder of a space with several repos.
                               The name is that of the repo's link in the space's repos
+  hive bench add <suite folder> <issue>
+                              Make a task of the benchmark suite in that folder from a merged card of the repo you are in: the text of its
+                              Linear issue, LAB-123 or a link, the commit that its newest run started from and the one that it was merged as.
+                              It adds the task to the suite's suite.yaml, whose comments and other keys stay as they were, and says what
+                              to check by hand. Each check is made first, and a refusal changes no file
   hive services               List the local services that the repo's hive.yaml names, each with its recipe, port and what it depends on,
                               then print the Compose file that hive would run for them in this checkout, where Docker picks each host port
   hive install watch <repo or space folder>...
