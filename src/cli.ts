@@ -50,7 +50,7 @@ try {
   else if (command === "run" && args[0] === "--repo") await (args.length === 3 ? run(args[2]!, args[1]!) : fail(USAGE, 2)); // Before the next two, which would take --repo for a card or a factory.
   else if (command === "run" && args.length === 1) await run(args[0]!);
   else if (command === "run" && args.length === 2) await outliving(() => start(args[0]!, args[1]!));
-  else if (command === "run" && args.length === 4 && args[2] === "--from") await outliving(() => start(args[0]!, args[1]!, undefined, args[3]!));
+  else if (command === "run" && args[2] === "--from" && (args.length === 4 || (args.length === 6 && args[4] === "--imports"))) await outliving(() => start(args[0]!, args[1]!, undefined, args[3]!, null, args[5]));
   else if (command === "answer" && args.length > 0) await outliving(() => answer(args.join(" ")), cardCheckout);
   else if (command === "resume" && args.length === 0) await outliving(resume, cardCheckout);
   else if (command === "stop" && args.length === 0) await stop();

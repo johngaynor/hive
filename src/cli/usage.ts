@@ -53,9 +53,10 @@ export const USAGE = `Usage:
                               The same in the repo of that name, from the folder of a space with several repos,
                               for a card with no such label. The name is that of the repo's link in the space's repos
   hive run <factory> <card>   The same through the factory in this folder, whatever the space names, such as to try one out
-  hive run <factory> <card> --from <folder>
+  hive run <factory> <card> --from <folder> [--imports "<name>=<sha>&..."]
                               The same, for a factory in ~/.hive/expanded, with the folder of the factory that it was expanded from,
-                              which hive then names as the card's. hive prints this for the sub-issues of a card
+                              which hive then names as the card's, and the SHA that each of its import files named, which the log
+                              then has beside the card's scores. hive prints this for the sub-issues of a card
   hive answer <text>          In a card's worktree, answer what its run asks you,
                               or tell a step that failed or stopped what to do differently
   hive resume                 In a card's worktree, pick up its run, such as at a step that failed

@@ -12,7 +12,7 @@ import type { Pull } from "../git/pulls.ts";
 import { NoGitThere } from "../git/place.ts";
 import { keepChanged, keepUnmerged } from "../card/hold.ts";
 import { noteDid } from "../card/log.ts";
-import { MOST_TIMES, fixedAt, position, sentFor, waitsFor } from "../card/position.ts";
+import { MOST_TIMES, fixedAt, isUnscored, position, sentFor, waitsFor } from "../card/position.ts";
 import { factoryFor, moveRun, plainOf } from "../card/run-factory.ts";
 import { ChangedRun, holdOf, isLocked, readRun, resaveRun, savedAt } from "../card/run-file.ts";
 import type { Run } from "../card/run-types.ts";
@@ -200,6 +200,8 @@ async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, 
     if (!ofWatch || stop?.aborted) return stuck(`stopped before ${next} was done`);
     return inHand(sendBack(watch, card, run, stop));
   }
+  // Before anything merges it, whoever started it, since that runs no step. One whose hive has just failed at that goes on with no score.
+  if (isUnscored(run) && why === undefined) return inHand(stop?.aborted ? `ended after ${last.step}, and the next watch has it scored` : sendBack(watch, card, run, stop));
   if (pull === null) return failed === null ? needsYou(`ended after ${last.step}, with no pull request`) : stuck(failed);
 
   if (pull.state === "CLOSED") return needsYou(`its pull request was closed without merging, ${pull.url}`);
