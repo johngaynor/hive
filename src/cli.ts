@@ -11,7 +11,7 @@ import { graphOf, mermaid, readFactory } from "./factory/factory.ts";
 import { pair, sendTest, unpair } from "./notify/run.ts";
 import { listSpaces } from "./space/space.ts";
 import { wrongWith } from "./git/worktree.ts";
-import { answer, carryOn, doRoutine, log, outliving, resume, run, start, stop, watch, watching } from "./cli/cards.ts";
+import { answer, carryOn, doNamed, log, outliving, resume, run, start, stop, watch, watching } from "./cli/cards.ts";
 import { design, designCard, designSaved } from "./cli/design.ts";
 import { expandedText, factoriesText, fetchImports, show } from "./cli/factories.ts";
 import { cardCheckout, checkout, complain, fail, say, tellWatch } from "./cli/out.ts";
@@ -34,8 +34,8 @@ process.on("uncaughtException", crash); // Such as one thrown in a callback, whi
 const [command, ...args] = process.argv.slice(2);
 try {
   if (command !== "space" && !(command === "rent" && (args[0] === "profile" || args[0] === "spike" || args[0] === "idle")) && args.some((arg) => arg.trim() === "")) fail(USAGE, 2); // hive space, hive rent profile and hive rent idle say themselves what is wrong with an empty name or time, and hive rent spike ends with 1 for any argument.
-  else if (command === "show" && args.length === 1) say(show(readFactory(expanded(args[0]!, { ownTrigger: true }))));
-  else if (command === "show" && args.length === 2 && args[1] === "--mermaid") say(mermaid(graphOf(readFactory(expanded(args[0]!, { ownTrigger: true })))));
+  else if (command === "show" && args.length === 1) say(show(readFactory(expanded(args[0]!))));
+  else if (command === "show" && args.length === 2 && args[1] === "--mermaid") say(mermaid(graphOf(readFactory(expanded(args[0]!)))));
   else if (command === "expand" && args.length === 1) say(expandedText(args[0]!));
   else if (command === "factories" && args.length === 0) say(factoriesText(listSpaces()));
   else if (command === "factories" && args.length === 1 && args[0] === "--json") say(JSON.stringify({ spaces: listSpaces() }, null, 2));
@@ -82,8 +82,8 @@ try {
   else if (command === "notifier" && args.length === 1 && args[0] === "test") say(`The test message was sent to the chat ${await sendTest()}.`);
   else if (command === "install" && args[0] === "watch" && args.length > 1) addWatches(args.slice(1));
   else if (command === "uninstall" && args[0] === "watch") removeWatches(args.slice(1));
-  else if (command === "do" && args[0] === "--repo") await (args.length === 3 ? doRoutine(args[2]!, args[1]!) : fail(USAGE, 2)); // Before the next one, which would take --repo for a routine.
-  else if (command === "do" && args.length <= 1) await doRoutine(args[0]);
+  else if (command === "do" && args[0] === "--repo") await (args.length === 3 ? doNamed(args[2]!, args[1]!) : fail(USAGE, 2)); // Before the next one, which would take --repo for a routine.
+  else if (command === "do" && args.length <= 1) await doNamed(args[0]);
   else if (command === "compute" && args.length === 0) say(compute());
   else if (command === "log" && args[0] === "--repo") args.length === 2 ? say(await log(args[1]!)) : fail(USAGE, 2);
   else if (command === "log" && args.length === 0) say(await log());

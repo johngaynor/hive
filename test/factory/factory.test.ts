@@ -27,7 +27,7 @@ test("each factory that hive ships is a factory.yaml and one import of its own f
     assert.deepEqual(problems, []);
     const { commit, ...rest } = imports[0]!;
     const none = { blueprints: [], workers: [], settings: [] };
-    assert.deepEqual(rest, { alias: "base", file: "imports/base.yaml", host: "github.com", owner: "johngaynor", repo: "hive-factories", path: theirs, ...none, bundles: { names: [bundle], exclude: none } });
+    assert.deepEqual(rest, { alias: "base", file: "imports/base.yaml", host: "github.com", owner: "johngaynor", repo: "hive-factories", path: theirs, ...none, automations: [], bundles: { names: [bundle], exclude: none } });
     assert.match(commit, /^[0-9a-f]{40}$/);
     return commit;
   });

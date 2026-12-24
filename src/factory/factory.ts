@@ -418,6 +418,19 @@ function firstIn(scope: Scope, name: string): Next {
   return isOuter(stage) ? startOf({ ...stage, name, around: scope }) : { step: name };
 }
 
+/** The step that a card with no labels comes to when it starts at the stage called `name` of `blueprint`, at any depth: that one, or where the start inside it leads. It is null when there is no such stage. `blueprint` is that of a factory that readFactory has read with no problem. */
+export function stepAt(blueprint: unknown, name: string): string | null {
+  const find = (scope: Scope): string | null => {
+    if (Object.hasOwn(scope.stages, name)) return firstIn(scope, name).step;
+    for (const [outer, stage] of Object.entries(scope.stages)) {
+      const step = isOuter(stage) ? find({ ...stage, name: outer, around: scope }) : null;
+      if (step !== null) return step;
+    }
+    return null;
+  };
+  return find(blueprint as Scope);
+}
+
 /** Where the start of `scope` leads, with a card's labels in the order of its edges, and the edge without one last. A labelled edge to a step whose own start has labels gives a way for each of those, which needs them both. */
 function startOf(scope: Scope): Next {
   const starts = startEdges(scope.start.to);
