@@ -6,6 +6,7 @@
 import { SessionError } from "../agent/claude.ts";
 import { HiveError } from "../error.ts";
 import { dropWorktree, worktreesOf, wrongWith } from "../git/worktree.ts";
+import { END } from "../factory/factory.ts";
 import type { Factory } from "../factory/factory.ts";
 import { servicesDown } from "../services/services.ts";
 import type { IssueName } from "../trackers/tracker.ts";
@@ -56,7 +57,9 @@ export async function runSteps(factory: Factory, run: Run, tell: Tell): Promise<
   const interrupted = () => {
     const { next, slices } = position(factory, run);
     const before = slices === undefined ? `${next} was done. To run it again` : "its sub-issues were made. To go on with it";
-    tell.complain(`\nStopped before ${before}, as it was or with what to do differently:\n${tell.commands(run.folder, ...STUCK)}`);
+    // At its end, as while a judge grades its last step, it has no step left to take an answer.
+    if (next === END && slices === undefined) tell.complain(`\nStopped after ${run.handoffs.at(-1)!.step} was done. To go on with it:\n${tell.commands(run.folder, "resume")}`);
+    else tell.complain(`\nStopped before ${before}, as it was or with what to do differently:\n${tell.commands(run.folder, ...STUCK)}`);
     servicesDown(run.folder); // runCard's own finally doesn't run, since hive ends here.
     process.exit(130);
   };
