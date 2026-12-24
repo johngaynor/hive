@@ -109,7 +109,9 @@ export interface Tracker {
    * Asks who had the issue that `link` leads to come to where a watch starts it,
    * since it starts one by itself only when that was the owner. By its status,
    * that is whoever put it in the present one: whoever made the newest move of
-   * it, or whoever made it when it was never moved. It is null when that isn't a
+   * it, or whoever made it when it was never moved. When that was the owner and
+   * the title or description was changed since, by someone else or by no one that
+   * the tracker names, it is whoever changed it. It is null when that isn't a
    * status that a watch starts an issue in, which is one that is to do, as Todo
    * is, or one for work in hand, as In Progress is. By its text, it is whoever
    * wrote it, and then whoever was the last to edit it. Gives null in place of a
@@ -130,8 +132,8 @@ export type ClosedAs = "done" | "dropped";
 /** Who moved an issue to Todo: the owner of hive's key, someone else, or someone that the tracker doesn't name. Null when the issue isn't in Todo any more. */
 export type Mover = "owner" | "other" | "unnamed" | null;
 
-/** Who put an issue in its present status, as Mover says it, and that status's name, such as Todo. Or who wrote an issue's text, or was the last to edit it, whichever of the two `did` says. The owner is then the account that hive goes to the tracker with. */
-export type PutThere = { by: Exclude<Mover, null> } & ({ status: string } | { did: "wrote" | "edited" });
+/** Who put an issue in its present status, as Mover says it, and that status's name, such as Todo. With `changed`, the owner put it there, and `by` is who changed its title or description since. Or who wrote an issue's text, or was the last to edit it, whichever of the two `did` says. The owner is then the account that hive goes to the tracker with. */
+export type PutThere = { by: Exclude<Mover, null> } & ({ status: string; changed?: true } | { did: "wrote" | "edited" });
 
 /** Whether `text` has `line` as a whole line, with any spaces around it. */
 export function hasLine(text: string, line: string): boolean {

@@ -170,10 +170,26 @@ export interface Told {
   labels?: { name: string; group?: string }[];
   /** The moves of it in Linear's history, the oldest first, each to a status of that type and by that user, or by no one that Linear names when that is null. By default the owner of hive's key moved it to the status it has. */
   moves?: [to: string, by: string | null][];
+  /** What else was changed of it, as Linear's history has it. By default nothing was. */
+  edits?: Edit[];
   /** Who made it, or no one that its tracker names, such as an integration in Linear, when that is null. By default the owner of hive's key, or the account that gh is signed in as. */
   creator?: string | null;
   /** Who was the last to edit its text on GitHub, or no one that GitHub names when that is null. By default no one has edited it. */
   editor?: string | null;
+}
+
+/** A change of an issue in Linear's history, other than a move. One that gives neither `title` nor `text` changed something else, such as a label. */
+export interface Edit {
+  /** When its entry was made, in minutes after the issue's first move. The moves come a minute apart, and an edit at the minute of one is in that move's own entry, by whoever moved it. */
+  at: number;
+  /** When its entry was last updated, in the same minutes, when that is later. */
+  until?: number;
+  /** Whose the entry is, or no one's that Linear names when that is null or left out. */
+  by?: string | null;
+  /** Whether it changed the title. */
+  title?: true;
+  /** Who changed the description, or null when Linear doesn't list them. Left out, no one did. */
+  text?: string[] | null;
 }
 
 /** The user that hive's Linear key belongs to, which is also the account that gh is signed in as, and another one. */
@@ -221,14 +237,29 @@ function stateOf(type: string): { name: string; type: string } {
   return { name: STATUS_NAMES[type] ?? type, type };
 }
 
+/** An issue's history as Linear gives it: an entry for each of `moves`, a minute apart, and one for each of `edits` that isn't in a move's own. */
+export function linearHistory(moves: NonNullable<Told["moves"]>, edits: Edit[] = []): object[] {
+  const time = (minute: number) => new Date(Date.UTC(2026, 0, 1) + minute * 60_000).toISOString();
+  const entry = (at: number, by: string | null, to: string | null, edit?: Edit) => ({
+    createdAt: time(at),
+    updatedAt: time(edit?.until ?? at),
+    actor: by === null ? null : { id: by },
+    toState: to === null ? null : { type: to },
+    toTitle: edit?.title ? "Another title" : null,
+    updatedDescription: edit?.text === undefined ? null : true,
+    descriptionUpdatedBy: edit?.text?.map((id) => ({ id })) ?? null,
+  });
+  const own = edits.filter(({ at }) => moves[at] === undefined);
+  return [...moves.map(([to, by], i) => entry(i, by, to, edits.find(({ at }) => at === i))), ...own.map((edit) => entry(edit.at, edit.by ?? null, null, edit))];
+}
+
 /** An issue as Linear gives it. Each of its blockers is a relation, beside one that isn't a blocker. It blocks nothing. */
-export function linearIssue({ number, title, text = "", closed = false, state, team = "home", blockers = [], parent, subIssues = [], labels = [], moves, creator = ME }: Told): object {
+export function linearIssue({ number, title, text = "", closed = false, state, team = "home", blockers = [], parent, subIssues = [], labels = [], moves, edits, creator = ME }: Told): object {
   const relations = [...blockers.map((blocker) => ({ type: "blocks", issue: linearIssue(blocker) })), { type: "related", issue: OTHER }];
   const type = typeOfTold({ number, title, closed, ...(state === undefined ? {} : { state }) });
-  const history = (moves ?? [[type, ME]]).map(([to, by], i) => ({ createdAt: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(), actor: by && { id: by }, toState: { type: to } }));
   return {
     creator: creator && { id: creator },
-    history: all(history),
+    history: all(linearHistory(moves ?? [[type, ME]], edits)),
     id: `id-${number}`,
     team: { id: team },
     identifier: `LAB-${number}`,
