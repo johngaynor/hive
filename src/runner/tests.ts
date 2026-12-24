@@ -46,7 +46,7 @@ import { servicesEnv } from "../services/services.ts";
 import { readTestRules } from "../repo/commands.ts";
 import { standsHere } from "./stands.ts";
 import type { Stands } from "./stands.ts";
-import { countTests, lockTests, noteTester, noteTests, readReport, reportTests, testsReport } from "./tests-report.ts";
+import { TO_RUN, countTests, lockTests, noteTester, noteTests, readReport, reportTests, testsReport } from "./tests-report.ts";
 
 const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
@@ -499,7 +499,7 @@ function inParts(doing: string[], runs: string): string {
   const on = "running the tests on ";
   const machines = [...new Set(doing.filter((one) => one.startsWith(on)).map((one) => one.slice(on.length)))];
   const waiting = doing.filter((one) => one !== "" && !one.startsWith(on)).length;
-  if (machines.length === 0) return `waiting to run the tests in ${doing.length} ${runs}`;
+  if (machines.length === 0) return `${TO_RUN} in ${doing.length} ${runs}`;
   return `running the tests in ${doing.length} ${runs}, on ${machines.join(", ")}${waiting === 0 ? "" : `, with ${waiting} waiting`}`;
 }
 
@@ -752,7 +752,7 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
 
     while (code === null) {
       if (joint !== undefined) joint.note("waiting for the dispatcher");
-      else if (out === undefined) noteTests(folder, "waiting for the dispatcher");
+      else if (out === undefined) noteTests(folder, "waiting for the dispatcher", areas);
       say("The dispatcher has stopped. Waiting for the dispatcher, since this run goes on once it is started again. Ctrl-C cancels the run.");
       const again = await comesBack(`/runs/${run}`, () => ({ from: String(heard) }), signal);
       if (again.statusCode === 404) throw new HiveError("The dispatcher runs again, but doesn't have this run any more. Run the tests again.");
@@ -784,9 +784,6 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
   if (timed !== undefined) filesRan?.(timed);
   return tested(code);
 }
-
-/** What hive notes while a run waits for its turn. */
-const TO_RUN = "waiting to run the tests";
 
 /** How long hive test, when it is stopped, tries to tell the dispatcher, in milliseconds. That cancels the run by itself after a while. */
 const CANCELS = 2000;
@@ -1178,7 +1175,7 @@ function cpuIn(times: string): number | undefined {
 
 /** What a run does that has `ahead` others before it. */
 function inLine(ahead: number): string {
-  return `waiting to run the tests, ${ahead === 0 ? "next" : nth(ahead + 1)} in line`;
+  return `${TO_RUN}, ${ahead === 0 ? "next" : nth(ahead + 1)} in line`;
 }
 
 /** Shows what tests print elsewhere, as it comes, or puts it in the file of `to`, and takes out the marks, and then each sequence that starts with an escape character, but for colours. */

@@ -4,14 +4,14 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, cpSync, existsSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { cardsOf, routinesHere, routinesOf, routinesToStart } from "../../herdr/mods/hive/cards.ts";
-import type { RoutinesHere, UnreadRepo } from "../../herdr/mods/hive/cards.ts";
+import type { Card, RoutinesHere, UnreadRepo } from "../../herdr/mods/hive/cards.ts";
 import { answer, reasonOf } from "../../herdr/mods/hive/issues.ts";
 import { SessionError } from "../../src/agent/claude.ts";
 import { clearLimitWait, limitWaitOf, noteLimitWait } from "../../src/agent/limit-wait.ts";
@@ -28,7 +28,7 @@ import { fileOf, git } from "../../src/git/git.ts";
 import { lock, thisProcess } from "../../src/lock.ts";
 import { noteServicesWait } from "../../src/services/wait.ts";
 import { agentNote, lockRun, lockStart, readRun, recordOf as savedRecordOf, saveRun } from "../../src/card/run-file.ts";
-import { lockTests, noteTests, reportTests } from "../../src/runner/tests-report.ts";
+import { lockTests, noteTests, reportTests, testsReport } from "../../src/runner/tests-report.ts";
 import { lockRoutine } from "../../src/routine/routine-note.ts";
 import { lockWatch, saveSeen } from "../../src/watch/file.ts";
 import { underWayThrough } from "../../src/space/edit.ts";
@@ -361,6 +361,57 @@ for (const [what, note, handoffs, text, open, at] of OPEN_SUBAGENTS) {
     else if (note !== undefined) writeFileSync(file, note);
     at?.(folder);
     assert.deepEqual(cardsOf([folder]).cards.map((card) => [card.status, card.text, card.subagents]), [["Working", text, open]]);
+  });
+}
+
+const ON_MINI = "running the tests on mini";
+/** Has the report of the tests in `folder` be one that last changed at 14:12. */
+const since1412 = (folder: string) => utimesSync(testsReport(folder), new Date(), new Date(2026, 0, 5, 14, 12));
+/** Each row is what hive notes that it does with a card's tests, or null when it isn't at them, the card's text, and what it has for its bar. Then, where it isn't nothing, what the tests report, how many the last run of all of them that passed had, the card's hand-offs, and what else is so of it. */
+const TESTS_NOTED: [what: string, note: string | null, text: string, tests: Card["tests"], more?: { report?: Parameters<typeof reportTests>[1]; before?: number; handoffs?: Handoff[]; at?: (folder: string) => void }][] = [
+  ["some of a reported total have ended", ON_MINI, `review, ${ON_MINI}: 143 of 185, 1 failed`, { ended: 143, failed: 1, all: 185, about: false, line: `review, ${ON_MINI}` }, { report: { passed: 142, failed: 1, total: 185 }, before: 200 }],
+  ["some of an estimated total have ended", ON_MINI, `review, ${ON_MINI}: 143 of about 185`, { ended: 143, failed: 0, all: 185, about: true, line: `review, ${ON_MINI}` }, { report: { passed: 143, failed: 0 }, before: 185 }],
+  ["some have ended and no total is known", ON_MINI, `review, ${ON_MINI}: 87 so far`, { ended: 87, failed: 0, all: null, about: true, line: `review, ${ON_MINI}` }, { report: { passed: 87, failed: 0 } }],
+  ["none of a reported total has ended for over a minute", ON_MINI, `review, ${ON_MINI}`, { ended: 0, failed: 0, all: 185, about: false, line: `review, ${ON_MINI}` }, { report: { passed: 0, failed: 0, total: 185 }, at: since1412 }],
+  ["none has ended and no total is known", ON_MINI, `review, ${ON_MINI}`, { ended: 0, failed: 0, all: null, about: true, line: `review, ${ON_MINI}` }],
+  ["they wait for a dispatcher that has stopped", "waiting for the dispatcher", "review, waiting for the dispatcher", { ended: 0, failed: 0, all: 185, about: true, line: "review, waiting for the dispatcher" }, { before: 185 }],
+  [
+    "none has ended since 14:12, on a card that was sent back and has two subagents open",
+    ON_MINI,
+    `pr, ${ON_MINI}, as its pull request conflicts with main: 143 of 185, 1 failed, none since 14:12 · 2 subagents`,
+    { ended: 143, failed: 1, all: 185, about: false, line: `pr, ${ON_MINI}, as its pull request conflicts with main, none since 14:12 · 2 subagents` },
+    {
+      report: { passed: 142, failed: 1, total: 185 },
+      handoffs: TO_PR,
+      at: (folder) => {
+        writeFileSync(fileOf(folder, "hive-subagents.txt"), subagents(2, [DEFECTS, TESTS]));
+        since1412(folder);
+      },
+    },
+  ],
+  ["they wait for a machine", "waiting to run the tests", "review, waiting to run the tests", null, { before: 185 }],
+  ["they wait in line", "waiting to run the tests, 2nd in line", "review, waiting to run the tests, 2nd in line", null, { before: 185 }],
+  ["all of their shards wait again, once some have ended", "waiting to run the tests in 2 shards", "review, waiting to run the tests in 2 shards: 143 of 185", null, { report: { passed: 143, failed: 0, total: 185 } }],
+  ["none run", null, "review", null, { report: { passed: 143, failed: 0, total: 185 } }],
+];
+for (const [what, note, text, tests, { report, before, handoffs = TO_REVIEW, at } = {}] of TESTS_NOTED) {
+  test(`a working card has ${tests === null ? "nothing for a bar" : "how far its tests are, and its line without the count,"} while ${what}`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const { folder, run } = cardAt(checkout, "A card", handoffs);
+    t.after(lockRun(folder)!);
+    if (before !== undefined) {
+      await logTests(folder, run, "build", async () => {
+        reportTests(folder, { passed: before, failed: 0 });
+        return { code: 0, stopped: false, seconds: 1 };
+      });
+    }
+    if (note !== null) {
+      t.after(lockTests(folder)!);
+      noteTests(folder, note);
+    }
+    if (report !== undefined) reportTests(folder, report);
+    at?.(folder);
+    assert.deepEqual(cardsOf([folder]).cards.map((card) => [card.status, card.text, card.tests]), [["Working", text, tests]]);
   });
 }
 

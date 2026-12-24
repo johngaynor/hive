@@ -23,12 +23,16 @@ export function countOf(checkout: string, tally?: Tally): { ended: number; faile
   return { ...count, all: all === undefined || all < count.ended ? null : all, about: total === null };
 }
 
-/** Such as `143 of 185, 1 failed, none since 14:12`, or null when none has ended yet, or the tests don't report it. */
-export function progressOf(checkout: string): string | null {
-  const { ended, failed, last, all, about } = countOf(checkout);
+/** What is said of what countOf gives: its `count`, such as `143 of 185, 1 failed`, and as `quiet`, such as `none since 14:12`, that no test has ended for a while, or null when one has. It is null when none has ended yet, or the tests don't report it. */
+export function saidOf({ ended, failed, last, all, about }: ReturnType<typeof countOf>): { count: string; quiet: string | null } | null {
   if (ended === 0) return null;
-  const parts = [all === null ? `${ended} so far` : `${ended} of ${about ? "about " : ""}${all}`];
-  if (failed > 0) parts.push(`${failed} failed`);
-  if (Date.now() - last.getTime() >= QUIET) parts.push(`none since ${last.toTimeString().slice(0, 5)}`);
-  return parts.join(", ");
+  const count = all === null ? `${ended} so far` : `${ended} of ${about ? "about " : ""}${all}`;
+  const isQuiet = Date.now() - last.getTime() >= QUIET;
+  return { count: failed > 0 ? `${count}, ${failed} failed` : count, quiet: isQuiet ? `none since ${last.toTimeString().slice(0, 5)}` : null };
+}
+
+/** All of that in one, such as `143 of 185, 1 failed, none since 14:12`, or null as there. */
+export function progressOf(checkout: string): string | null {
+  const said = saidOf(countOf(checkout));
+  return said === null ? null : `${said.count}${said.quiet === null ? "" : `, ${said.quiet}`}`;
 }
