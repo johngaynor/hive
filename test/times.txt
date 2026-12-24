@@ -113,7 +113,7 @@
 0.2 test/herdr/wordmark.test.ts
 0.4 test/imports.test.ts
 77.2 test/install.test.ts
-11.3 test/leftovers.test.ts
+11.9 test/leftovers.test.ts
 1.8 test/lock.test.ts
 7.8 test/log.test.ts
 0.1 test/node.test.ts

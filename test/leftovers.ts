@@ -4,6 +4,8 @@
 // after each of its tests, before the test's own cleanup takes the folders away.
 // It is also done when a signal stops the file's process partway through a test,
 // as Ctrl-C does, since that signal doesn't reach a hive in a session of its own.
+// A process that is blocked by a command, as by spawnSync, hears the signal only
+// once that command has ended, and so ends only then.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -22,10 +24,17 @@ const { PATH } = process.env; // A test may put a ps of its own first.
 /** What tests have started whose parent may since have gone, by its id, with when it started. */
 const remembered = new Map<number, string>();
 
+/** How often a ps is tried that fails. */
+const TRIES = 5;
+
 /** Every process there is, but for those that have ended and wait for their parent to ask how, and the ps that tells of them. */
 function processes(): Process[] {
-  const { pid: ps, stdout, stderr } = spawnSync("ps", ["-A", "-o", "pid=,ppid=,stat=,lstart="], { encoding: "utf8", env: { ...process.env, PATH, LC_ALL: "C", TZ: "UTC" } });
-  const found = [...(stdout ?? "").matchAll(/^ *(\d+) +(\d+) +(\S+) +(.*\S) *$/gm)].flatMap(([, pid, parent, stat, started]) =>
+  const look = () => spawnSync("ps", ["-A", "-o", "pid=,ppid=,stat=,lstart="], { encoding: "utf8", env: { ...process.env, PATH, LC_ALL: "C", TZ: "UTC" } });
+  let looked = look();
+  for (let tries = 1; looked.status !== 0 && tries < TRIES; tries++) looked = look(); // A signal to this process's group, such as a second Ctrl-C, ends the ps too, maybe partway through what it prints.
+  const { pid: ps, status, signal, error, stdout, stderr } = looked;
+  assert.equal(status, 0, `ps failed ${TRIES} times, the last with ${error?.message ?? signal ?? status}: ${stderr}`);
+  const found = [...stdout.matchAll(/^ *(\d+) +(\d+) +(\S+) +(.*\S) *$/gm)].flatMap(([, pid, parent, stat, started]) =>
     stat!.startsWith("Z") || Number(pid) === ps ? [] : [{ pid: Number(pid), parent: Number(parent), started: started! }],
   );
   assert.ok(found.length > 0, `ps told of no process: ${stderr}`);
