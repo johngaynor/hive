@@ -332,7 +332,7 @@ test("the tile Space of Settings has its title and under it the sections Space, 
   assert.ok(body.kids.every(({ fixed }: any) => fixed), "none is squeezed");
 });
 
-test("the block beside Space in Settings has three columns as wide as each other, Linear over Bottom bar, Claude, and Notifications, each a tile in the design's frame that scrolls by itself, with Linear at most half as high as its column, and no chat", async () => {
+test("the block beside Space in Settings has three columns as wide as each other, Linear over Bottom bar, Claude, and Notifications over Rented machines, each a tile in the design's frame that scrolls by itself, with Linear and Rented machines at most half as high as their column, and no chat", async () => {
   start("hive-v3", "vibe");
   world.props = byId(world.layout, "v3-settings-rest").content.props;
   const Hive = (await import("../../herdr/mods/hive/main.js")).default;
@@ -347,22 +347,24 @@ test("the block beside Space in Settings has three columns as wide as each other
   const columns = ids.get("settings-columns");
   assert.equal(columns.fill, "chrome", "what is around and between the tiles");
   const tilesOf = (column: any) => column.kids.map(({ elementId }: any) => elementId);
-  assert.deepEqual(columns.kids.map(tilesOf), [["settings-linear-tile", "settings-bar-tile"], ["settings-claude-tile"], ["settings-notifications-tile"]]);
-  for (const column of columns.kids) assert.deepEqual([column.grows, column.leastWide, column.padRight], [true, 0, 6], "and all share the width evenly");
-  assert.equal(columns.kids[0].apart, 6);
-  for (const [name, title] of [["linear", "Linear"], ["bar", "Bottom bar"], ["claude", "Claude"], ["notifications", "Notifications"]]) {
+  assert.deepEqual(columns.kids.map(tilesOf), [["settings-linear-tile", "settings-bar-tile"], ["settings-claude-tile"], ["settings-notifications-tile", "settings-rented-tile"]]);
+  for (const column of columns.kids) assert.deepEqual([column.grows, column.leastWide, column.padRight, column.apart], [true, 0, 6, 6], "and all share the width evenly");
+  for (const [name, title] of [["linear", "Linear"], ["bar", "Bottom bar"], ["claude", "Claude"], ["notifications", "Notifications"], ["rented", "Rented machines"]]) {
     const { edge, corner, fill, kids: [head, body, ...more] } = ids.get(`settings-${name}-tile`);
     assert.deepEqual([edge, corner, fill, head.kids, head.textSize, head.bold, more], ["border", 8, "background", [title], 13, true, []]);
     assert.deepEqual([body.elementId, body.scrollsY], [`settings-${name}-body`, true]);
-    if (name !== "linear") assert.deepEqual([body.grows, body.leastHigh], [true, 0], `${title} is as high as its tile has room for, and not as what it holds, so that it scrolls`);
+    if (name !== "linear" && name !== "rented") assert.deepEqual([body.grows, body.leastHigh], [true, 0], `${title} is as high as its tile has room for, and not as what it holds, so that it scrolls`);
   }
   const tileOf = (name: string) => ids.get(`settings-${name}-tile`);
-  assert.equal(tileOf("linear").fixed, true, "Linear is as high as it needs");
-  assert.deepEqual([tileOf("bar").grows, tileOf("bar").leastHigh], [true, 0], "and Bottom bar has the rest of the column");
-  assert.deepEqual([tileOf("claude").whole, tileOf("notifications").whole], [true, true], "the others have all of theirs");
-  // The title, the space around it and the border take 50 pixels.
-  assert.equal(ids.get("settings-linear-body").mostHigh, 350);
-  assert.ok(!("mostHigh" in draw(Infinity).get("settings-linear-body")), "until the block has been measured, it is as high as it needs");
+  assert.equal(tileOf("claude").whole, true, "Claude has all of its column");
+  const unmeasured = draw(Infinity);
+  for (const [name, over] of [["linear", "bar"], ["rented", "notifications"]] as const) {
+    assert.equal(tileOf(name).fixed, true, `${name} is as high as it needs`);
+    assert.deepEqual([tileOf(over).grows, tileOf(over).leastHigh], [true, 0], `and ${over} has the rest of the column`);
+    // The title, the space around it and the border take 50 pixels.
+    assert.equal(ids.get(`settings-${name}-body`).mostHigh, 350);
+    assert.ok(!("mostHigh" in unmeasured.get(`settings-${name}-body`)), "until the block has been measured, it is as high as it needs");
+  }
 });
 
 /** The part of the mod that the layout's block `id` names, and the `cx` that it was made with. */

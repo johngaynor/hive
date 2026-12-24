@@ -457,7 +457,7 @@ test("a click in the settings changes what the section says at once, and so does
   }
 });
 
-/** The settings, showing in V3, once they have read the billing, the keys, of which the API keys are those called `names`, the agents' account, the API key, which is `apiKey`, and which events the notifier sends. */
+/** The settings, showing in V3, once they have read the billing, the keys, of which the API keys are those called `names`, the agents' account, the API key, which is `apiKey`, which events the notifier sends, and how long a rented machine has no run before it is given back. */
 async function dialog(billing = "subscription", names = ["default"], apiKey = DEFAULT) {
   const { Settings } = await import("../../herdr/mods/hive/settings.js");
   const { pickV3View }: any = await import("../../herdr/mods/hive/v3-view.js");
@@ -470,6 +470,7 @@ async function dialog(billing = "subscription", names = ["default"], apiKey = DE
   world.reads.shift()({ code: 0, stdout: JSON.stringify(OWN), stderr: "" });
   world.reads.shift()({ code: 0, stdout: JSON.stringify(apiKey), stderr: "" });
   world.reads.shift()({ code: 0, stdout: JSON.stringify({ on: ["needs-human", "failed", "waiting-on-you"], problem: null }), stderr: "" });
+  world.reads.shift()({ code: 0, stdout: "1\n", stderr: "" });
   await Promise.all(cx.spawned);
   return settings;
 }

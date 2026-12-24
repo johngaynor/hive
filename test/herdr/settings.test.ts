@@ -61,24 +61,29 @@ async function v3World(view: string, more: object): Promise<void> {
   world.runs = [];
 }
 
-/** Opens the settings, as the view that V3 shows, which then wait for the billing to be read. `opened` is the `cx` they were made with. What keys.ts, account.ts, api-key.ts and notify.ts are asked is kept out of `world`. They have answered `keys`, `account`, `apiKey` and `switches`, or wait for `answerKeys`, `answerAccount`, `answerApiKey` and `answerSwitches` when that is null. */
-async function open(more: object = {}, keys: object | null = KEYS(), account: object | null = ON(null), apiKey: object | null = PAYS("default"), switches: object | null = SWITCHED(DEFAULT_ON)) {
+const IDLE_SCRIPT = "/home/herdr/mods/hive/rent-idle.ts";
+/** What rent-idle.ts answers when a rented machine is given back after that many minutes with no run. */
+const IDLE = (minutes: number) => ({ code: 0, stdout: `${minutes}\n`, stderr: "" });
+
+/** Opens the settings, as the view that V3 shows, which then wait for the billing to be read. `opened` is the `cx` they were made with. What keys.ts, account.ts, api-key.ts, notify.ts and rent-idle.ts are asked is kept out of `world`. They have answered `keys`, `account`, `apiKey`, `switches` and `idle`, or wait for `answerKeys`, `answerAccount`, `answerApiKey`, `answerSwitches` and `answerIdle` when that is null. */
+async function open(more: object = {}, keys: object | null = KEYS(), account: object | null = ON(null), apiKey: object | null = PAYS("default"), switches: object | null = SWITCHED(DEFAULT_ON), idle: object | null = IDLE(1)) {
   await v3World("settings", more);
   const { Settings } = await import("../../herdr/mods/hive/settings.js");
   const opened = context();
   const settings = new Settings(opened);
   opened.open = false;
-  const asked = world.asked.splice(1, 4);
-  assert.deepEqual(asked.map((one: unknown[]) => one.slice(0, 2)), [["node", ["/home/herdr/mods/hive/keys.ts"]], ["node", [ACCOUNT_SCRIPT]], ["node", [API_KEY_SCRIPT]], ["node", [NOTIFY_SCRIPT]]]);
-  const [answerKeys, answerAccount, answerApiKey, answerSwitches] = world.reads.splice(1, 4);
+  const asked = world.asked.splice(1, 5);
+  assert.deepEqual(asked.map((one: unknown[]) => one.slice(0, 2)), [["node", ["/home/herdr/mods/hive/keys.ts"]], ["node", [ACCOUNT_SCRIPT]], ["node", [API_KEY_SCRIPT]], ["node", [NOTIFY_SCRIPT]], ["node", [IDLE_SCRIPT]]]);
+  const [answerKeys, answerAccount, answerApiKey, answerSwitches, answerIdle] = world.reads.splice(1, 5);
   if (keys !== null) answerKeys(keys);
   if (account !== null) answerAccount(account);
   if (apiKey !== null) answerApiKey(apiKey);
   if (switches !== null) answerSwitches(switches);
-  return { settings, opened, answerKeys, answerAccount, answerApiKey, answerSwitches };
+  if (idle !== null) answerIdle(idle);
+  return { settings, opened, answerKeys, answerAccount, answerApiKey, answerSwitches, answerIdle };
 }
 
-/** What is drawn in the tile of a section, linear, bar, claude or notifications, with its title first. */
+/** What is drawn in the tile of a section, linear, bar, claude, notifications or rented, with its title first. */
 const tile = (settings: any, name: string) => read(read(settings.draw(THEME)).ids.get(`settings-${name}-tile`));
 
 const OK = (key: string, name: string) => ({ code: 0, stdout: JSON.stringify({ team: { key, name } }), stderr: "" });
@@ -171,7 +176,7 @@ for (const [was, other, spaces] of CHOICES) {
 
     world.reads.shift()(BILLED(was));
     await Promise.all(opened.spawned);
-    assert.equal(opened.later.notified, 5, "the dialog is drawn again after each of its five reads");
+    assert.equal(opened.later.notified, 6, "the dialog is drawn again after each of its six reads");
     const before = billing(settings);
     assert.deepEqual([before.on, before.dimmed, before.red], [[was], [false, false], []]);
     assert.ok(before.texts.some((text) => /cards and routines on this computer, from their next step on\. A chat never gets the key: one that starts in API mode runs on the account that claude is signed in to\.$/.test(text)));
@@ -482,7 +487,7 @@ const KEY_LINES: [what: string, space: boolean, answer: object, linear: Lines, a
 ];
 for (const [what, space, answer, linear, admin] of KEY_LINES) {
   test(`the Linear and the Claude section each say how their key stands when ${what}`, async () => {
-    const { settings, opened, answerKeys } = await open(space ? {} : { spaces: [] }, null, null, null, null);
+    const { settings, opened, answerKeys } = await open(space ? {} : { spaces: [] }, null, null, null, null, null);
     /** The headings, the controls, and what is said of the keys, from the top. */
     const shown = () =>
       read(settings.draw(THEME)).texts
@@ -903,6 +908,74 @@ for (const [what, first, red, click, given, answer, lit, after] of SWITCHES) {
   });
 }
 
+/** The Rented machines section: its choices in the order they are drawn, those that are marked, whether they are dimmed, and all that it says, with its colours. */
+function rented(settings: any) {
+  const { texts, ids } = tile(settings, "rented");
+  const choices = [...ids].filter(([id]) => String(id).startsWith("settings-idle-")).map(([, at]) => ({ label: at.kids[0] as string, at }));
+  return {
+    choices: choices.map(({ label }) => label),
+    on: choices.filter(({ at }) => "fill" in at).map(({ label }) => label),
+    dimmed: choices.map(({ at }) => at.alpha === 0.5),
+    /** What is said under the choices and the line that is always there. */
+    said: texts.slice(3 + choices.length).map(({ text, color }) => [text, color]),
+    texts,
+    /** Clicks on a choice as it is drawn now. */
+    click: (label: string) => {
+      const cx = context();
+      choices.find((choice) => choice.label === label)!.at.click({}, cx);
+      cx.open = false;
+      return cx;
+    },
+  };
+}
+
+const FOUR = ["1 min", "3 min", "5 min", "10 min"];
+const NO_IDLE = "/home/.hive/dispatcher/rent-idle has no idle time that hive knows. Set one with hive rent idle <time>, as in hive rent idle 1m.";
+const IDLE_UNSAVED = "The idle time can't be saved to /home/.hive/dispatcher/rent-idle: EACCES: permission denied";
+/** Each row is what rent-idle.ts answers as the settings open, the choices and those marked then, and what is said in red, the choice that is clicked, what the script is then given and answers, and the choices, those marked and what is said in red after that. */
+const IDLES: [what: string, first: object, choices: string[], on: string[], red: string[], click: string, given: string, answer: object, then: string[], after: string[], redAfter: string[]][] = [
+  ["1 minute holds, and 10 min is clicked", IDLE(1), FOUR, ["1 min"], [], "10 min", "10m", IDLE(10), FOUR, ["10 min"], []],
+  ["5 minutes hold, and the save of 1 min fails", IDLE(5), FOUR, ["5 min"], [], "1 min", "1m", FAILED(IDLE_UNSAVED), FOUR, [], [IDLE_UNSAVED]],
+  ["7 minutes hold, and 3 min is clicked", IDLE(7), ["1 min", "3 min", "5 min", "7 min", "10 min"], ["7 min"], [], "3 min", "3m", IDLE(3), FOUR, ["3 min"], []],
+  ["the time can't be read, and 1 min is clicked", FAILED(NO_IDLE), FOUR, [], [NO_IDLE], "1 min", "1m", IDLE(1), FOUR, ["1 min"], []],
+];
+for (const [what, first, choices, on, red, click, given, answer, then, after, redAfter] of IDLES) {
+  test(`when ${what}, the Rented machines section marks what rent-idle.ts says, and takes no click while it runs`, async () => {
+    const { settings, opened, answerIdle } = await open({ spaces: [] }, KEYS(), ON(null), PAYS("default"), SWITCHED(DEFAULT_ON), null);
+    world.reads.shift()(BILLED("subscription"));
+    await setImmediate();
+    const before = rented(settings);
+    assert.deepEqual([before.choices, before.on, before.dimmed], [FOUR, [], FOUR.map(() => true)], "nothing is marked before the read ends");
+    before.click("3 min");
+    assert.equal(world.asked.length, 1, "a click does nothing before the read ends");
+
+    answerIdle(first);
+    await Promise.all(opened.spawned);
+    const shown = rented(settings);
+    assert.deepEqual([shown.choices, shown.on, shown.dimmed, shown.said], [choices, on, choices.map(() => false), red.map((text) => [text, "ansi1"])]);
+    assert.deepEqual(shown.texts.slice(0, 2), [{ text: "Rented machines", color: "foreground" }, { text: "Idle for", color: "foreground" }]);
+    assert.deepEqual(shown.texts[2 + choices.length], { text: "A rented machine is given back after this long with no run, at the levels low, moderate and aggressive.", color: "muted" });
+    for (const marked of on) shown.click(marked);
+    assert.equal(world.asked.length, 1, "a click on the one that is marked does nothing");
+
+    const { spawned, notified } = shown.click(click);
+    shown.click("5 min"); // It can come before the choices are drawn as dimmed.
+    assert.deepEqual(world.asked.slice(1), [["node", [IDLE_SCRIPT, given]]]);
+    assert.equal(notified, 1);
+    const meanwhile = rented(settings);
+    assert.deepEqual([meanwhile.on, meanwhile.dimmed, meanwhile.said], [on, choices.map(() => true), [[`Setting it to ${click}…`, "muted"]]]);
+    meanwhile.click("5 min");
+    assert.equal(world.asked.length, 2, "a click does nothing while it is being set");
+
+    world.reads.shift()(answer);
+    await Promise.all(spawned);
+    const now = rented(settings);
+    assert.deepEqual([now.choices, now.on, now.dimmed, now.said], [then, after, then.map(() => false), redAfter.map((text) => [text, "ansi1"])]);
+    now.click("3 min");
+    assert.equal(world.asked.length, after[0] === "3 min" ? 2 : 3, "another can be set after that");
+  });
+}
+
 const SINCE = Date.now() - 1000;
 /** Each row is what the panel shares of the notifier, the colour of the dot of its line, and what the line says, each with its colour. */
 const NOTIFIERS: [what: string, seen: object, dot: string, said: string[][]][] = [
@@ -913,7 +986,7 @@ const NOTIFIERS: [what: string, seen: object, dot: string, said: string[][]][] =
 for (const [what, seen, dot, said] of NOTIFIERS) {
   test(`when the notifier ${what}, the Notifications section ends with a line that says so`, async () => {
     const { settings } = await open({ kept: { "hive-seen": seen } });
-    const { texts, ids } = read(settings.draw(THEME));
+    const { texts, ids } = tile(settings, "notifications");
     assert.deepEqual(texts.slice(texts.findIndex(({ text }) => text === "Notifier") + 1).map(({ text, color }) => [text, color]), said);
     assert.equal(ids.get("settings-notifier-status").fill, dot);
   });
@@ -939,7 +1012,7 @@ for (const [what, running, ends, later, dot, said] of NOTIFIER_PRESSES) {
     if (ends !== null) world.reads.pop()(ends);
     await Promise.all(cx.spawned);
     t.mock.timers.setTime(EVENING + later);
-    const { texts, ids } = read(settings.draw(THEME));
+    const { texts, ids } = tile(settings, "notifications");
     assert.deepEqual(texts.slice(texts.findIndex(({ text }) => text === "Notifier") + 1).map(({ text, color }) => [text, color]), said);
     assert.equal(ids.get("settings-notifier-status").fill, dot);
   });
@@ -1174,7 +1247,7 @@ test("after Pair, the dialog looks every 3 seconds whether a chat has paired, as
 });
 
 /** The scripts that the settings read with, by name, in order, with those that the answer of keys.ts has it run. */
-const READS = ["billing.ts", "keys.ts", "account.ts", "api-key.ts", "notify.ts", "spend.ts"];
+const READS = ["billing.ts", "keys.ts", "account.ts", "api-key.ts", "notify.ts", "rent-idle.ts", "spend.ts"];
 /** What each of them answers. The Admin key is set, so spend.ts runs too. */
 const ANSWERED: Record<string, object> = {
   "billing.ts": BILLED("subscription"),
@@ -1182,6 +1255,7 @@ const ANSWERED: Record<string, object> = {
   "account.ts": ON(null),
   "api-key.ts": PAYS("default"),
   "notify.ts": SWITCHED(DEFAULT_ON),
+  "rent-idle.ts": IDLE(1),
   "spend.ts": { code: 0, stdout: JSON.stringify({ spend: { cents: 1234, refreshedAt: null }, credit: { dollars: 200, day: null } }), stderr: "" },
 };
 
@@ -2162,6 +2236,30 @@ for (const [what, put, args, says] of REFUSED) {
     assert.match(stderr, says);
     assert.equal(stderr.trim().split("\n").length, 1, "no stack trace");
     assert.ok(!stderr.includes(API_KEY));
+  });
+}
+
+const IDLE_FILE = path.join(HIVE, "dispatcher", "rent-idle");
+const IDLE_UNKNOWN = FAILED(`${IDLE_FILE} has no idle time that hive knows. Set one with hive rent idle <time>, as in hive rent idle 1m.`);
+/** Each row is what ~/.hive/dispatcher/rent-idle has before, or null when it isn't there, or "a folder" in its place, what the panel's script is given, what it answers, and what the file then has. */
+const IDLE_RUNS: [what: string, file: string | null, args: string[], answer: object, after: string | null][] = [
+  ["says 1 when no time was set", null, [], IDLE(1), null],
+  ["says the time that is set", "5\n", [], IDLE(5), "5\n"],
+  ["says a time that is none of the four", "7\n", [], IDLE(7), "7\n"],
+  ["sets 10 minutes", null, ["10m"], IDLE(10), "10\n"],
+  ["says why a file can't be understood", "soon\n", [], IDLE_UNKNOWN, "soon\n"],
+  ["sets 1 minute over a file that can't be understood", "soon\n", ["1m"], IDLE(1), "1\n"],
+  ["says why the file can't be read", "a folder", [], FAILED(`The idle time can't be read from ${IDLE_FILE}: EISDIR: illegal operation on a directory, read`), "a folder"],
+  ["says why the time can't be saved", "a folder", ["5m"], FAILED(`The idle time can't be saved to ${IDLE_FILE}: EISDIR: illegal operation on a directory, rename '${IDLE_FILE}.new' -> '${IDLE_FILE}'`), "a folder"],
+  ["refuses what is no time", "5\n", ["61m"], FAILED("hive rent idle takes a whole number of minutes from 1 to 60 with m, as in 5m."), "5\n"],
+];
+for (const [what, file, args, answer, after] of IDLE_RUNS) {
+  test(`the panel's script for the idle time ${what}`, (t) => {
+    t.after(() => rmSync(path.dirname(IDLE_FILE), { recursive: true, force: true }));
+    mkdirSync(file === "a folder" ? IDLE_FILE : path.dirname(IDLE_FILE), { recursive: true });
+    if (file !== null && file !== "a folder") writeFileSync(IDLE_FILE, file);
+    assert.deepEqual(runScript("rent-idle.ts", ...args), answer);
+    if (after !== "a folder") assert.equal(existsSync(IDLE_FILE) ? readFileSync(IDLE_FILE, "utf8") : null, after);
   });
 }
 
