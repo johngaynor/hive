@@ -149,9 +149,23 @@ export function hiddenFrom(folder: string, real: string): string[] {
   const reals = withReal([real, besides(real), besides(realOf(real))]);
   const holder = reals.find(isIn);
   if (holder !== undefined) throw new HiveError(`hive can't keep ${holder} from the agents of the trial in ${own}, which is in it. Make the trial's repo somewhere else.`);
-  // makeTrialRepo makes the origin.git first, so a trial that is still being made has it too.
-  const others = names.sort().map((name) => path.join(beside, name)).filter((other) => existsSync(within(other).origin) && !isIn(realOf(other)));
+  const others = names.sort().map((name) => path.join(beside, name)).filter((other) => isTrial(other) && !isIn(realOf(other)));
   return [...new Set([...reals, ...withReal(others)])];
+}
+
+/**
+ * Whether `folder` is taken for a trial's: it has one of the folders of a trial
+ * in it, of which a removal that failed can have left any, or nothing at all, as
+ * while makeTrialRepo still asks what the default branch is called.
+ */
+function isTrial(folder: string): boolean {
+  const { origin, repo } = within(folder);
+  if ([origin, repo, besides(repo)].some((one) => existsSync(one))) return true;
+  try {
+    return readdirSync(folder).length === 0;
+  } catch {
+    return false; // A file, a link that leads nowhere, or a folder that can't be looked into.
+  }
 }
 
 /** Where a folder really is, or its path as given when that can't be told, as when nothing is there. */

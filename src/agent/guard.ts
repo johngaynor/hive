@@ -3451,7 +3451,7 @@ function judgeReading(tokens: Token[], place: Place, cwd: string, couldSet: bool
   const texts = words.map((word) => word.text);
   if (found === "gh") {
     const sub = texts.slice(1, 3).join(" ");
-    if (place.noPulls && (sub === "pr create" || sub === "pr edit")) return { deny: "This session may open and edit no pull request. Commit your work, and say in your answer what a pull request would." };
+    if (place.noPulls && (sub === "pr create" || sub === "pr edit")) return { deny: "This session may open and edit no pull request. Say in your answer what a pull request would." };
     if (place.noPulls && redirs.length > 0) return { deny: `A gh command takes no redirection. ${forms}` }; // None of the others takes a body.
     const heredoc = redirs.length === 1 && redirs[0]!.text === "<<" ? (redirs[0]!.heredoc ?? null) : null;
     if (redirs.length > (heredoc === null ? 0 : 1)) return { deny: `A gh command takes no redirection but a heredoc for its body, as in \`--body-file - <<'EOF'\`. ${forms}` };

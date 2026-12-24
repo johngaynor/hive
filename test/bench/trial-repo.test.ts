@@ -371,6 +371,8 @@ function trialIn(folder: string, { checkout, b }: Real): string {
 const BESIDE: [what: string, put: (bench: string, elsewhere: string) => void, hidden: (bench: string, elsewhere: string) => string[], notForRoot?: true][] = [
   ["nothing else", () => {}, () => []],
   ["two other trials' folders, one of them still being made,", (bench) => (fill(path.join(bench, "z"), "origin.git"), fill(path.join(bench, "a"), "origin.git", "repo")), (bench) => [path.join(bench, "a"), path.join(bench, "z")]],
+  ["another trial's folder with nothing in it yet", (bench) => mkdirSync(path.join(bench, "a")), (bench) => [path.join(bench, "a")]],
+  ["what is left of two trials' folders that couldn't all be removed", (bench) => (fill(path.join(bench, "a"), "repo"), fill(path.join(bench, "z"), "repo-worktrees")), (bench) => [path.join(bench, "a"), path.join(bench, "z")]],
   ["a folder and a file that are no trial's", (bench) => (fill(bench, "notes"), writeFileSync(path.join(bench, "notes.txt"), "Mine")), () => []],
   ["a link to another trial's folder", (bench, elsewhere) => (fill(elsewhere, "origin.git"), symlinkSync(elsewhere, path.join(bench, "a"))), (bench, elsewhere) => [path.join(bench, "a"), elsewhere]],
   ["a link to the trial's own folder", (bench) => symlinkSync(path.join(bench, "trial"), path.join(bench, "a")), () => []],

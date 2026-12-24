@@ -413,8 +413,8 @@ function gitEnv(folder: string, { shared }: GitFolders): NodeJS.ProcessEnv {
  * Runs before each of the agent's commands, and refuses those that would run
  * outside the sandbox in a form that isn't safe. It is told where the session
  * works, with its git folders, the branch that it may push, and whether it may
- * open and edit no pull request, as in a trial, since the repo's own list could
- * allow that. When it crashes, can't start or takes too long, `onFailure` has
+ * open and edit no pull request, as in a trial, which it then refuses in words
+ * of its own. When it crashes, can't start or takes too long, `onFailure` has
  * Claude Code refuse the command, from v2.1.295. An older one runs it.
  */
 function guard({ folder, push, trial }: SessionSpec, { own, shared }: GitFolders): object {
@@ -624,6 +624,11 @@ const ALLOWED_IN_TRIAL = allowedBut(PUBLISHING);
 export function allowedAt(may: "change" | "edit", inTrial: boolean): typeof ALLOWED {
   if (may === "edit") return ALLOWED_NO_PUSH;
   return inTrial ? ALLOWED_IN_TRIAL : ALLOWED;
+}
+
+/** Those of `named`, the commands that the repo's hive.yaml names, that an agent may run. In a benchmark's trial, these are none that push, or open or edit a pull request, which the guard refuses there. */
+export function namedAt(named: string[], inTrial: boolean): string[] {
+  return named.filter((command) => !inTrial || !PUBLISHING.some((one) => `${command} `.startsWith(`${one} `)));
 }
 
 /** The rules for Bash that let an agent run these. */

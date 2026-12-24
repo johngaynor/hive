@@ -17,7 +17,7 @@ import type { SessionSpec } from "../../src/agent/claude.ts";
 import { readFactory } from "../../src/factory/factory.ts";
 import { git } from "../../src/git/git.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { KEY, answered, clonedRepo, commands, copyOfFactory, fakeClaude, inSpace, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";
+import { KEY, answered, clonedRepo, commands, commitAll, copyOfFactory, fakeClaude, inSpace, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";
 import { judged, withTarget } from "../fake-scorer.ts";
 import { CARD, SECRETS, allows, factory, rulesIn, settingsIn, toldAsAllowed } from "./step-shared.ts";
 
@@ -67,6 +67,7 @@ function threeTrials(t: TestContext): { real: string; trials: string[]; folder: 
   const { checkout: real } = clonedRepo(t, { space: false });
   const bench = path.join(path.dirname(real), "bench");
   mkdirSync(path.join(bench, "notes"), { recursive: true });
+  writeFileSync(path.join(bench, "notes/a.txt"), "Mine"); // An empty one would be taken for a trial that is still being made.
   const trials = ["one", "three", "two"].map((name) => path.join(bench, name));
   const repos = trials.map((trial) => makeTrialRepo(real, git(real, "rev-parse", "HEAD"), trial).repo);
   return { real, trials, folder: makeWorktree(repos[1]!, "A card").folder };
@@ -863,6 +864,26 @@ for (const [what, run, rules, outside, hidden] of IN_TRIAL) {
     if (hidden(real, trials).length === 0) return;
     assert.doesNotMatch(prompt, /git push|gh pr (create|edit)|--body|\btrial\b/, "it is told of nothing that it can't run, nor that it is in a trial");
     assert.deepEqual(hidden(real, trials).filter((one) => prompt.includes(one)), [], "nor of a folder that it can't read");
+  });
+}
+
+/** Each row is a step of a trial, and its rules for Bash in a repo that names no commands. */
+const NAMED_IN_TRIAL: [step: string, rules: string[]][] = [
+  ["build", RULES(...COMMITS)],
+  ["review", []],
+];
+
+for (const [step, rules] of NAMED_IN_TRIAL) {
+  test(`the agent of ${step} in a trial may run the commands that the repo names, and is told so, but not those that push, or open or edit a pull request`, async (t) => {
+    const { real, folder } = threeTrials(t);
+    writeFileSync(path.join(folder, "hive.yaml"), "commands: [gh pr create, just lint, gh pr edit 1 --add-label x, git push origin main, just docs]");
+    commitAll(folder);
+    git(folder, "push", "--quiet", "origin", "HEAD:main"); // Only what is on the default branch of the trial's origin counts.
+    const args = await argsAt(t, step, folder, real);
+    assert.deepEqual(rulesIn(args).sort(), [...rules, "just lint", "just docs"].sort());
+    const prompt = args.find((arg) => arg.startsWith("--append-system-prompt="))!;
+    assert.ok(prompt.includes("exactly as it is here: `just lint`, `just docs`. "), "it is told of the others");
+    assert.doesNotMatch(prompt, /git push|gh pr (create|edit)/, "and of nothing that the guard refuses it");
   });
 }
 
@@ -3567,7 +3588,7 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   for (const command of ["git show $sha", "git log --out{put,}=x"]) assert.match(await guardWhy(args, folder, { command }), /^Write each word out .* a commit by its name or hash, .* an option by its full name/,`and so does that of ${command}`);
   assert.match(await guardWhy(args, folder, { command: "git add src/{a,b}.ts" }), /^Write each word out/, "a brace expansion is refused with how to do without it");
   const heredoc = " --body-file - <<'EOF'\nA body\nEOF";
-  for (const command of ["gh pr create", `gh pr create --title x${heredoc}`, "gh pr create --title x > out.txt", "gh pr edit 1 --title x"]) assert.equal(await guardWhy(trial.args, trial.folder, { command }), "This session may open and edit no pull request. Commit your work, and say in your answer what a pull request would.", `${command} is refused in a trial with what to do instead`);
+  for (const command of ["gh pr create", `gh pr create --title x${heredoc}`, "gh pr create --title x > out.txt", "gh pr edit 1 --title x"]) assert.equal(await guardWhy(trial.args, trial.folder, { command }), "This session may open and edit no pull request. Say in your answer what a pull request would.", `${command} is refused in a trial with what to do instead, and not with a commit, which a session that may only read can't make`);
   for (const command of ["gh pr merge 1", "gh pr view 1 && ls", `gh pr view 1${heredoc}`]) {
     const why = await guardWhy(trial.args, trial.folder, { command });
     assert.match(why, /no push, since this session may push no branch; and `gh` with `pr view`, `pr list`, `pr checks`, `pr diff`, `run view`, `run list`, `issue view` or `issue list`\.$/, `${command} is refused in a trial with the forms that are taken there`);

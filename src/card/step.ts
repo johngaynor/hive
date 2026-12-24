@@ -5,7 +5,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { linked, startHint } from "./card.ts";
 import { sourceOf } from "./source.ts";
-import { TESTS, allowedAt, runSession } from "../agent/claude.ts";
+import { TESTS, allowedAt, namedAt, runSession } from "../agent/claude.ts";
 import type { SessionSpec } from "../agent/claude.ts";
 import { hiddenFrom } from "../bench/trial-repo.ts";
 import { COMMANDS_FILE, readRepo } from "../repo/commands.ts";
@@ -39,7 +39,8 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
   const starts = [factory.first, ...factory.labelled.map((start) => start.step)];
   const canSlice = issue !== undefined && step.name === factory.first && handoffs.every((handoff) => starts.includes(handoff.step));
   const latest = hasOrigin(folder) ? latestOf(folder) : undefined;
-  const { commands, settings, services } = readRepo(folder, latest);
+  const { commands: repoCommands, settings, services } = readRepo(folder, latest);
+  const commands = namedAt(repoCommands, trial !== undefined);
   const wanted = wantedServices(services, step.services);
   if (step.withoutApp !== undefined && !hasApp(services, wanted)) {
     keepOnly(folder, wanted);
