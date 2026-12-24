@@ -14,10 +14,12 @@ function nodes(node: any): any[] {
 
 const byId = (layout: any, id: string) => nodes(layout).find((node) => node.id === id);
 
-test("just herdr links the two layouts into Herdr's folder", () => {
+test("just herdr links the layout hive-v3 alone into Herdr's folder, and removes the links to the two before it", () => {
   const recipe = readFileSync(here("justfile"), "utf8").split("\nherdr ")[1]!.split("\n\n")[0]!;
   const linked = [...recipe.matchAll(/ln -sfn "\{\{justfile_directory\(\)\}\}\/herdr\/layouts\/(.+)\.json" "\{\{home\}\}\/layouts\/(.+)\.json"/g)].map(([, from, to]) => [from, to]);
-  assert.deepEqual(linked, [["hive", "hive"], ["hive-v3", "hive-v3"]]);
+  assert.deepEqual(linked, [["hive-v3", "hive-v3"]]);
+  const removed = [...recipe.matchAll(/rm -f "\{\{home\}\}\/layouts\/(.+)\.json"/g)].map(([, name]) => name);
+  assert.deepEqual(removed, ["hive", "hive-v2"]);
 });
 
 test("in hive, the body has Chat alone in the middle, then the right side, and at the far right a column of its own with Agents over the section of the issues, and a divider between the two", () => {
