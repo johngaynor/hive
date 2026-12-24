@@ -32,8 +32,8 @@
 # starts after the first TERM, only what is in a group of its own gets a TERM too, and
 # only once its parent has ended. From when the KILL is due, all that a look finds gets
 # one. It gives up, and says so, in three cases:
-# - Something still runs 5 seconds after its KILL, such as what runs as another user.
-# - All that had a KILL ends, but something new still runs 10 seconds after the first one.
+# - All that still runs had its KILL 5 seconds ago, such as what runs as another user.
+# - Something new still starts more than 5 seconds after the first KILL.
 # - ps fails, so that it can't tell what runs, at 20 looks in a row. While it knows of
 #   something that may still run, only the looks from when the KILL is due count.
 # Two ends go another way:
@@ -180,6 +180,30 @@ signal() {
   [ "${#to[@]}" = 0 ] || kill "-$1" -- "${to[@]}"
 }
 
+# Sorts the lines of ours, once a KILL has gone to all of them, by when each had its first
+# one. stuck gets those that had it 5 seconds or more before this look began, at $looked.
+# That they still run is known, since the look found them after that. fresh gets the others,
+# which may only need a moment more. first says whether one of those had none before this
+# look. killed keeps each line with its time. Like signal, this starts no other process.
+sort_killed() {
+  local line at IFS=$nl
+  stuck=
+  fresh=
+  first=
+  for line in $ours; do
+    case $killed in
+      *"$nl$line at "*)
+        at=${killed#*"$nl$line at "}
+        at=${at%%"$nl"*} ;;
+      *)
+        at=$SECONDS
+        killed="$killed$nl$line at $at$nl"
+        first=yes ;;
+    esac
+    if [ $((looked - at)) -ge 5 ]; then stuck=$stuck$nl$line; else fresh=$fresh$nl$line; fi
+  done
+}
+
 # The processes that have this run's mark in their environment, each in a line as in ours.
 # For this, ps tells the environment of all of the user's processes, with the keys in it.
 # So that goes to awk alone, which prints only ids and when they started. awk gets the
@@ -269,18 +293,18 @@ finish() {
     group=$job
     ours=$(cat "$book/ours" 2> /dev/null)
     # Tests get 10 seconds to stop. What they left running goes too, since their folder does.
-    # Both of these are by SECONDS, which counts whole ones, so the first may be a short one.
+    # All times here are by SECONDS, which counts whole ones, so the first may be a short one.
     end= # When the KILL comes, which is known once the first TERM has gone out, however long the look before it took.
-    last= # When this sees which of those in killed have gone on after their KILL, which is known once it has gone out.
+    since= # When a KILL first went to all that a look had found.
     told= # The lines of those that have had their TERM.
-    killed= # The lines of those that had a KILL 5 seconds before last.
-    stuck= # The lines of those that went on for these 5 seconds.
-    rounds=0 # How often killed has been set, which is a second time when all in it have ended by last, and something else runs.
+    killed= # The lines of those that have had a KILL, as sort_killed keeps them.
+    again= # Whether an earlier look has begun 5 seconds or more after since.
     blind=0 # How many looks in a row ps has failed in, so that they don't tell what runs.
     phase=
     while true; do
+      looked=$SECONDS # A look goes by when it began, since it can take long after it has found what runs.
       if [ -z "$end" ]; then phase=first
-      elif [ "$SECONDS" -lt "$end" ]; then phase=late
+      elif [ "$looked" -lt "$end" ]; then phase=late
       elif [ "$phase" != kill ]; then
         phase=kill
         told= # Each KILL goes to all of them.
@@ -316,13 +340,14 @@ finish() {
           signal KILL "$new" "$job" # At each look from now on, since one may have started another meanwhile.
           if [ "$blind" -ge 20 ]; then
             break
-          elif [ "$blind" = 0 ] && { [ -z "$last" ] || [ "$SECONDS" -ge "$last" ]; }; then
-            # Only what still runs 5 seconds after its KILL can't be stopped. What else runs was found later, so it gets 5 seconds of its own, once.
-            stuck=$(printf '%s\n' "$ours" | grep -xF "${killed:-none}")
-            [ -z "$stuck" ] && [ "$rounds" -lt 2 ] || break
-            rounds=$((rounds + 1))
-            killed=$ours
-            last=$((SECONDS + 5))
+          elif [ "$blind" = 0 ]; then
+            since=${since:-$SECONDS}
+            sort_killed
+            if [ $((looked - since)) -ge 5 ]; then
+              # What had its KILL less than 5 seconds ago gets the rest of them, unless more has started since an earlier look that was this late too.
+              [ -n "$fresh" ] && { [ -z "$first" ] || [ -z "$again" ]; } || break
+              again=yes
+            fi
           fi ;;
       esac
       sleep 0.1
@@ -330,11 +355,10 @@ finish() {
     trap "" PIPE # Or a message with no one left to read it would end this here.
     if [ "$blind" != 0 ]; then
       echo "$name: ps can't tell what the tests left running, so some of it may go on" >&6
-    elif [ -n "$stuck" ]; then
-      # As when it runs as another user. What it has started since isn't named, since that may have ended by its KILL.
-      echo "$name: what the tests left running can't be stopped, which is process" $(printf '%s\n' "$stuck" | ids) >&6
     elif [ -n "$ours" ]; then
-      echo "$name: what the tests left running starts new processes faster than they can be stopped, so some of it may go on" >&6
+      # Each of ours is in one of the two. The first are such as run as another user. The others may still end by their KILL.
+      [ -z "$stuck" ] || echo "$name: what the tests left running can't be stopped, which is process" $(printf '%s\n' "$stuck" | ids) >&6
+      [ -z "$fresh" ] || echo "$name: what the tests left running still starts new processes, so some of it may go on, last seen as process" $(printf '%s\n' "$fresh" | ids) >&6
     fi
   fi
   [ -z "$job" ] || kill -KILL -- "-$job"

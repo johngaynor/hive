@@ -379,6 +379,35 @@ const FAILS_AFTER_KILL = `case "$*" in
   ${FOR_PARENTS}) [ ! -e failing ] || { ${FAILS}; } ;;
 esac`;
 
+/**
+ * A ps for the end of a run that has a KEEPER, with NOTES_KILL. In the look after
+ * the first KILL, it first says again what ran before that, as when a big process
+ * is still ending. Then the rest of that look takes 6 seconds, which is longer
+ * than the worker goes on after a KILL.
+ */
+const SLOW_AFTER_KILL = `case "$*" in ${FOR_PARENTS})
+  if [ ! -e killed ]; then
+    PATH="${process.env.PATH}" ps "$@" > ran
+    cat ran
+    exit
+  elif [ ! -e said-again ]; then
+    : > said-again
+    cat ran
+    exit
+  elif [ ! -e failed ]; then
+    : > failed
+    sleep 6
+  fi ;;
+esac`;
+
+/** A kill for the worker's bash, which makes the file "killed" just before the first KILL goes to a KEEPER. */
+const NOTES_KILL = `kill() {
+  local IFS=" "
+  if [ "$1" = -KILL ] && [ -s "$HOME/keeper" ] && [[ " $* " = *" $(cat "$HOME/keeper") "* ]]; then : > "$HOME/killed"; fi
+  builtin kill "$@"
+}
+`;
+
 /** A kill for the worker's bash, which has a KEEPER start another process just before the first KILL goes to that one, so after the look that the KILL goes by. */
 const STARTS_BEFORE_KILL = `kill() {
   local kept tries IFS=" "
@@ -404,11 +433,12 @@ function putInBash(t: TestContext, home: string, script: string): void {
 /** Starts a process that the tests leave at once, in a session of its own, from the script of that name in the home folder. */
 const leaves = (script: string) => `"${process.execPath}" -e 'require("node:child_process").spawn(process.execPath, [process.env.HOME + "/${script}"], { detached: true, stdio: "ignore" }).unref()'`;
 
-/** Each row is what goes wrong before the KILL has reached all that the tests left, the ps that does it, which makes the file "failed" as it fails, and a kill for the worker's bash. */
+/** Each row is what goes wrong before the worker has seen all that the tests left end by its KILL, the ps that does it, which makes the file "failed" then, and a kill for the worker's bash, which makes the file "killed". */
 const GETS_KILL: [when: string, ps: string, kill: string][] = [
   ["the look before the TERM took long, and ps fails twice as the KILL is due", SLOW_AND_FAILS, ""],
   ["ps has failed at more than 20 looks before the KILL is due, and still fails then", FAILS_FROM_TERM, ""],
   ["one of them starts another just before its KILL, and ps then fails for longer than the worker goes on after a KILL", FAILS_AFTER_KILL, STARTS_BEFORE_KILL],
+  ["the look right after the KILL still finds it, and then takes longer than the worker goes on after a KILL", SLOW_AFTER_KILL, NOTES_KILL],
 ];
 
 for (const [when, ps, kill] of GETS_KILL) {
@@ -428,8 +458,8 @@ for (const [when, ps, kill] of GETS_KILL) {
     await until("it has stopped", () => !isGoing(keeper), 5);
     await until("all that it started has stopped", () => !kept.some(isGoing), 5);
     assert.equal(butTurns(said()), "");
-    assert.ok(existsSync(path.join(home, "failed")), "ps failed");
-    assert.equal(existsSync(path.join(home, "killed")), kill !== "", "it started another before its KILL");
+    assert.ok(existsSync(path.join(home, "failed")), "ps did what this row is about");
+    assert.equal(existsSync(path.join(home, "killed")), kill !== "", "the kill of this row had its KILL");
     assert.ok(existsSync(path.join(home, "termed")), "it got a TERM first");
     // It would be 5 seconds if they counted from before a slow look. A busy machine may note the TERM late.
     const had = Date.now() - Number(startedBy(home, "termed"));
@@ -541,11 +571,27 @@ const waits = setInterval(() => {
 }, 10);
 `;
 
-/** A kill for the worker's bash that sends nothing to the process in the file "keeper", as if it were another user's, which the tests can't start. */
+/** Notes its id in the file "keeper", and goes on after a TERM. Once there is a file "killed", it starts another in a session of its own, which adds its id there and only goes on. */
+const STARTS_ONE = `const { spawn } = require("node:child_process");
+const { appendFileSync, existsSync } = require("node:fs");
+process.chdir(process.env.HOME);
+process.on("SIGTERM", () => {});
+appendFileSync("keeper", process.pid + "\\n");
+${GOES_ON};
+const waits = process.argv[2] ? undefined : setInterval(() => {
+  if (!existsSync("killed")) return;
+  clearInterval(waits);
+  spawn(process.execPath, [__filename, "the second"], { detached: true, stdio: "ignore" });
+}, 10);
+`;
+
+/** A kill for the worker's bash that sends nothing to the processes in the file "keeper", as if they were another user's, which the tests can't start. It makes the file "killed" at the first KILL that would go to one. */
 const SPARES = `kill() {
   local one
   local -a to=()
-  for one in "$@"; do [ "$one" = "$(cat "$HOME/keeper" 2> /dev/null)" ] || to+=("$one"); done
+  for one in "$@"; do
+    if ! grep -qxF -e "$one" "$HOME/keeper"; then to+=("$one"); elif [ "$1" = -KILL ]; then : > "$HOME/killed"; fi
+  done
   builtin kill "\${to[@]}"
 }
 `;
@@ -565,11 +611,15 @@ const OUTRUNS = `kill() {
 }
 `;
 
-/** Each row is which process that the tests left goes on, its script, which notes the id in the file "keeper", a kill for the worker's bash, and what hive test then says, which can have that id. */
-const CANT_STOP: [which: string, script: string, kill: string, says: (id: string) => string][] = [
-  ["that can't be stopped, such as one of another user,", `require("node:fs").writeFileSync(process.env.HOME + "/keeper", String(process.pid)); ${GOES_ON}`, SPARES, (id) => `this Mac: what the tests left running can't be stopped, which is process ${id}\n`],
-  ["that can't be stopped, and starts another in place of each that is,", KEEPER, SPARES, (id) => `this Mac: what the tests left running can't be stopped, which is process ${id}\n`],
-  ["that starts another each time before it is stopped", NEXT, OUTRUNS, () => "this Mac: what the tests left running starts new processes faster than they can be stopped, so some of it may go on\n"],
+const CANT_BE_STOPPED = "this Mac: what the tests left running can't be stopped, which is process";
+const STARTS_MORE = "this Mac: what the tests left running still starts new processes, so some of it may go on, last seen as process";
+
+/** Each row is which process that the tests left goes on, its script, which notes the id in the file "keeper", with those of others that go on, a kill for the worker's bash, and what hive test then says. ID stands there for each of the ids in that file, and N for one or more that aren't. */
+const CANT_STOP: [which: string, script: string, kill: string, says: string][] = [
+  ["that can't be stopped, such as one of another user,", `require("node:fs").writeFileSync(process.env.HOME + "/keeper", String(process.pid)); ${GOES_ON}`, SPARES, `${CANT_BE_STOPPED} ID\n`],
+  ["that can't be stopped, with another that it starts after its KILL and that can't be either,", STARTS_ONE, SPARES, `${CANT_BE_STOPPED} ID ID\n`],
+  ["that can't be stopped, and starts another in place of each that is,", KEEPER, SPARES, `${CANT_BE_STOPPED} ID\n${STARTS_MORE} N\n`],
+  ["that starts another each time before it is stopped", NEXT, OUTRUNS, `${STARTS_MORE} N\n`],
 ];
 
 for (const [which, script, kill, says] of CANT_STOP) {
@@ -580,11 +630,16 @@ for (const [which, script, kill, says] of CANT_STOP) {
     await dispatcherIn(home);
     const { said, ended } = startTest(t);
     assert.equal(await ended, 3, said());
-    const keeper = startedBy(home, "keeper");
-    assert.match(keeper, /^\d+$/);
-    remember(Number(keeper));
-    assert.ok(isGoing(keeper));
-    assert.equal(butTurns(said()), says(keeper));
+    const keepers = startedBy(home, "keeper").split("\n");
+    for (const keeper of keepers) assert.match(keeper, /^\d+$/);
+    remember(...keepers.map(Number));
+    assert.ok(keepers.every(isGoing));
+    const named: string[] = [];
+    const without = butTurns(said())
+      .replace(/\b\d+\b/g, (id) => (keepers.includes(id) ? (named.push(id), "ID") : "N"))
+      .replace(/N( N)+/g, "N"); // On a busy machine, the one before may still be ending.
+    assert.equal(without, says, said());
+    if (says.includes("ID")) assert.deepEqual(named.sort(), keepers.sort());
   });
 }
 
