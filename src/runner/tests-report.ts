@@ -35,6 +35,9 @@ export function lockKeeping(checkout: string): (() => void) | null {
   return lock(fileOf(checkout, KEEPING_LOCK), "a run of the tests is being kept in this checkout");
 }
 
+/** What hive notes as a run starts, and while it waits for its turn, or how that starts, as in `waiting to run the tests, 2nd in line`. */
+export const TO_RUN = "waiting to run the tests";
+
 /** Notes what hive does with the tests in `checkout`, which it has locked, such as `running the tests on mini`, and which areas of them run, or none when they all do. None have ended yet. */
 export function noteTests(checkout: string, doing: string, areas: string[] = []): void {
   reportTests(checkout, { passed: 0, failed: 0 });
