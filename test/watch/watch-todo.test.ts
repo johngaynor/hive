@@ -12,7 +12,7 @@ import type { StoppedBy } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { cardName, makeWorktree, worktreesOf } from "../../src/git/worktree.ts";
 import { FACTORY, ME, SOMEONE, all, clonedRepo, closing, commands, fakeClaude, fakeGh, fakeLinear, inSpace, leaveSpace, newRun, statusAnswer, swap } from "../fake-claude.ts";
-import type { Told } from "../fake-claude.ts";
+import type { Edit, Told } from "../fake-claude.ts";
 import { NEXT, asks, chain, didFor, folderOf, handoff, idle } from "../fake-watch.ts";
 
 /** An issue in Todo: what reading it in full tells, what the list of the team's issues in Todo tells of it, when that differs, when that says it was last changed, and how many reads of its history fail first. */
@@ -433,22 +433,50 @@ for (const [what, todo, fails, name, line] of ONCE) {
 
 const OTHERS = "someone other than the owner of hive's Linear key moved it to Todo or made it there";
 const UNNAMED = "Linear doesn't say who moved it to Todo or made it there";
+const CHANGED = "someone other than the owner of hive's Linear key changed its title or description after it was moved to Todo or made there";
+const CHANGED_UNNAMED = "Linear doesn't say who changed its title or description after it was moved to Todo or made there";
 /** What the watch says of LAB-5 when it doesn't start it, since `why`. */
-const NOT_OWNERS = (why: string) => `hive didn't start LAB-5, since ${why}. Only that owner starts it: move it to Todo with that account, or start it with hive run: ${LINK}`;
+const NOT_OWNERS = (why: string) => `hive didn't start LAB-5, since ${why}. ${[CHANGED, CHANGED_UNNAMED].includes(why) ? "Once you trust its text, move it to Todo anew" : "Only that owner starts it: move it to Todo"} with that account, or start it with hive run: ${LINK}`;
 type Asked = ReturnType<ReturnType<typeof fakeTodo>["asked"]>;
 /** The requests that are about LAB-5: those that read it in full, and those for its history. */
 const aboutIt = (asked: Asked) => asked.filter(({ variables }) => variables.id === "LAB-5");
 const histories = (asked: Asked) => aboutIt(asked).filter(({ query }) => query.includes("history("));
 
-/** Each row is who put a free issue in Todo, by its moves in Linear's history and who made it, and why the watch doesn't start it, or null when it does. */
+/** An issue that the owner of hive's key moved to Todo a minute after its first move, and what else was changed of it. */
+const MOVED = (...edits: Edit[]): Told => ({ ...FREE, moves: [["backlog", ME], ["unstarted", ME]], edits });
+
+/** Each row is who put a free issue in Todo, by its moves in Linear's history and who made it, and who changed its text when, and why the watch doesn't start it, or null when it does. */
 const PUT: [what: string, told: Told, why: string | null][] = [
   ["the owner of hive's key moved there", { ...FREE, moves: [["backlog", SOMEONE], ["unstarted", ME]], creator: SOMEONE }, null],
   ["the owner of hive's key made there", { ...FREE, moves: [], creator: ME }, null],
   ["someone else moved there", { ...FREE, moves: [["backlog", ME], ["unstarted", SOMEONE]] }, OTHERS],
+  ["someone else moved there, and someone that Linear doesn't name changed the title of since,", { ...FREE, moves: [["backlog", ME], ["unstarted", SOMEONE]], edits: [{ at: 2, by: null, title: true }] }, OTHERS],
   ["the owner of hive's key moved there first, and someone else since", { ...FREE, moves: [["unstarted", ME], ["backlog", ME], ["unstarted", SOMEONE]] }, OTHERS],
   ["someone else made there", { ...FREE, moves: [], creator: SOMEONE }, OTHERS],
   ["an integration made there", { ...FREE, moves: [], creator: null }, UNNAMED],
   ["someone that Linear doesn't name moved there", { ...FREE, moves: [["backlog", ME], ["unstarted", null]] }, UNNAMED],
+  ["the owner of hive's key moved there, and changed the title and description of since,", MOVED({ at: 2, by: ME, title: true }, { at: 3, by: ME, text: [ME] }), null],
+  ["the owner of hive's key moved there, with a change of the title in the entry of that move,", MOVED({ at: 1, title: true }), null],
+  ["the owner of hive's key moved there after someone else changed its title and description", MOVED({ at: 0.5, by: SOMEONE, title: true, text: [SOMEONE] }), null],
+  ["the owner of hive's key moved there, and someone else changed neither the title nor the description of since,", MOVED({ at: 2, by: SOMEONE }), null],
+  ["the owner of hive's key moved there, and someone else changed something else of since, with word from Linear that the description stayed,", MOVED({ at: 2, by: SOMEONE, text: false }), null],
+  ["the owner of hive's key moved there, and changed the description of since, whom Linear names only as whose entry it is,", MOVED({ at: 2, by: ME, text: null }), null],
+  ["the owner of hive's key moved there, and changed the description of since, in an entry that Linear says is no one's,", MOVED({ at: 2, by: null, text: [ME] }), null],
+  ["the owner of hive's key moved there, and someone else changed the title of since,", MOVED({ at: 2, by: SOMEONE, title: true }), CHANGED],
+  ["the owner of hive's key moved there, and changed the description of since together with someone else,", MOVED({ at: 2, by: ME, text: [ME, SOMEONE] }), CHANGED],
+  ["the owner of hive's key moved there, and someone else changed the description of since, whom Linear names only as whose entry it is,", MOVED({ at: 2, by: SOMEONE, text: null }), CHANGED],
+  ["the owner of hive's key moved there, and changed the description of since, in an entry that Linear says is someone else's,", MOVED({ at: 2, by: SOMEONE, text: [ME] }), CHANGED],
+  ["the owner of hive's key moved there, and changed the title of since, with the description, which someone else changed too, in the same entry,", MOVED({ at: 2, by: ME, title: true, text: [ME, SOMEONE] }), CHANGED],
+  ["the owner of hive's key moved there, and someone else changed the title of, in an entry that was made before that and has no time of its last change,", MOVED({ at: 0.5, until: null, by: SOMEONE, title: true }), CHANGED],
+  ["the owner of hive's key moved there, and changed something else of later in the same entry, after someone else changed the title,", MOVED({ at: 1, until: 3 }, { at: 2, by: SOMEONE, title: true }), CHANGED],
+  ["the owner of hive's key moved there, with a change of the description by someone else in the entry of that move,", MOVED({ at: 1, text: [SOMEONE] }), CHANGED],
+  ["the owner of hive's key moved there, and someone else changed the title of before and after that, all in one entry,", MOVED({ at: 0.5, until: 2, by: SOMEONE, title: true }), CHANGED],
+  ["the owner of hive's key made there, and someone else changed the title of since,", { ...FREE, moves: [], creator: ME, edits: [{ at: 1, by: SOMEONE, title: true }] }, CHANGED],
+  ["the owner of hive's key moved there, and someone that Linear doesn't name changed the title of since,", MOVED({ at: 2, by: null, title: true }), CHANGED_UNNAMED],
+  ["the owner of hive's key moved there, and someone that Linear doesn't name changed the description of since,", MOVED({ at: 2, by: null, text: null }), CHANGED_UNNAMED],
+  ["the owner of hive's key moved there, and someone changed the description of since, for which Linear gives an empty list,", MOVED({ at: 2, by: null, text: [] }), CHANGED_UNNAMED],
+  ["the owner of hive's key moved there, and first someone that Linear doesn't name and then someone else changed the title of since,", MOVED({ at: 2, by: null, title: true }, { at: 3, by: SOMEONE, title: true }), CHANGED],
+  ["the owner of hive's key moved there, and first someone else and then someone that Linear doesn't name changed the title of since,", MOVED({ at: 2, by: SOMEONE, title: true }, { at: 3, by: null, title: true }), CHANGED],
 ];
 
 for (const [what, told, why] of PUT) {
@@ -468,8 +496,11 @@ for (const [what, told, why] of PUT) {
     assert.deepEqual(said, [NOT_OWNERS(why)]);
     assert.deepEqual(didFor(checkout, "LAB-5"), [`LAB-5: Not started, since ${why}`]);
     assert.deepEqual([changes(), worktreesOf(checkout).worktrees], [[], []]);
-    // One that someone else put there isn't read again until it changes. One that Linear names no one for is asked about again.
-    assert.equal(aboutIt(asked().slice(first)).length, why === OTHERS ? 0 : 2);
+    // One that someone else put there or changed isn't read again until it changes. One that Linear names no one for is asked about again.
+    assert.equal(aboutIt(asked().slice(first)).length, [OTHERS, CHANGED].includes(why) ? 0 : 2);
+    // The fake gives what Linear gives only when it is asked for.
+    const { query } = histories(asked())[0]!;
+    for (const field of ["updatedAt", "toTitle", "updatedDescription", "descriptionUpdatedBy { id }"]) assert.ok(query.includes(` ${field} `), `${field} is asked for`);
   });
 }
 
@@ -483,20 +514,27 @@ test("an issue that has left Todo by the time that it is read isn't started, and
   assert.deepEqual([said, didFor(checkout, "LAB-5"), changes(), worktreesOf(checkout).worktrees], [[], [], [], []]);
 });
 
-test("an issue in Todo that someone else moved there starts on the first pass after the owner of hive's key moves it there", async (t) => {
-  const { checkout, watch, said } = todoRepo(t);
-  const told: Told = { ...FREE, moves: [["backlog", ME], ["unstarted", SOMEONE]] };
-  const issue: InTodo = { told };
-  fakeTodo(t, [issue]);
-  await pass(watch);
-  await pass(watch);
-  assert.deepEqual(said, [NOT_OWNERS(OTHERS)]);
-  told.moves!.push(["backlog", ME], ["unstarted", ME]);
-  issue.updatedAt = "2026-01-02T00:00:00.000Z";
-  await pass(watch);
-  await idle(watch);
-  assert.deepEqual(said.slice(1), [STARTED(checkout), "LAB-5 is now In Progress."]);
-});
+/** Each row is an issue in Todo that the watch leaves, and why. The change is at no whole minute, so that it stays an entry of its own once there are more moves. */
+const LEFT: [what: string, told: Told, why: string][] = [
+  ["someone else moved there", { ...FREE, moves: [["backlog", ME], ["unstarted", SOMEONE]] }, OTHERS],
+  ["someone else changed after the owner of hive's key moved it there", MOVED({ at: 1.5, by: SOMEONE, title: true, text: [SOMEONE] }), CHANGED],
+];
+
+for (const [what, told, why] of LEFT) {
+  test(`an issue in Todo that ${what} starts on the first pass after the owner of hive's key moves it there anew`, async (t) => {
+    const { checkout, watch, said } = todoRepo(t);
+    const issue: InTodo = { told: structuredClone(told) };
+    fakeTodo(t, [issue]);
+    await pass(watch);
+    await pass(watch);
+    assert.deepEqual(said, [NOT_OWNERS(why)]);
+    issue.told.moves!.push(["backlog", ME], ["unstarted", ME]);
+    issue.updatedAt = "2026-01-02T00:00:00.000Z";
+    await pass(watch);
+    await idle(watch);
+    assert.deepEqual(said.slice(1), [STARTED(checkout), "LAB-5 is now In Progress."]);
+  });
+}
 
 test("when who put an issue in Todo can't be read, the watch doesn't start it, says why once, and starts it on the first pass that can read it", async (t) => {
   const { checkout, watch, said } = todoRepo(t);
@@ -504,8 +542,8 @@ test("when who put an issue in Todo can't be read, the watch doesn't start it, s
   await pass(watch);
   await pass(watch);
   assert.equal(said.length, 1, said.join("\n"));
-  assert.match(said[0]!, /^hive couldn't read who moved LAB-5 to its status or made it there, so it didn't start it, and tries again on the next pass:\nLinear couldn't say who moved LAB-5 to its status: It is down\./);
-  assert.deepEqual(didFor(checkout, "LAB-5"), ["LAB-5: Who moved it to its status or made it there couldn't be read, so it wasn't started: Linear couldn't say who moved LAB-5 to its status: It is down."]);
+  assert.match(said[0]!, /^hive couldn't read who moved LAB-5 to its status or made it there and who changed its text since, so it didn't start it, and tries again on the next pass:\nLinear couldn't say who moved LAB-5 to its status and who changed its text since: It is down\./);
+  assert.deepEqual(didFor(checkout, "LAB-5"), ["LAB-5: Who moved it to its status or made it there and who changed its text since couldn't be read, so it wasn't started: Linear couldn't say who moved LAB-5 to its status and who changed its text since: It is down."]);
   assert.deepEqual(worktreesOf(checkout).worktrees, []);
   await pass(watch);
   await idle(watch);

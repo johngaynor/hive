@@ -59,29 +59,37 @@ for (const [what, issues, closed = false, tracker = LINEAR] of FREED) {
   });
 }
 
-/** Each row is an issue that a merge frees, by who moved it to its status or made it there, and whether the merge starts it. */
-const PUT: [what: string, next: Told, starts: boolean][] = [
-  ["in Todo that the owner of hive's key moved there", { ...NEXT, moves: [["backlog", SOMEONE], ["unstarted", ME]], creator: SOMEONE }, true],
-  ["in Todo that the owner of hive's key made there", { ...NEXT, moves: [], creator: ME }, true],
-  ["in Todo that someone else moved there", { ...NEXT, moves: [["backlog", ME], ["unstarted", SOMEONE]] }, false],
-  ["in Todo that someone else made there", { ...NEXT, moves: [], creator: SOMEONE }, false],
-  ["in progress that the owner of hive's key moved there", { ...NEXT, state: "started", moves: [["unstarted", SOMEONE], ["started", ME]] }, true],
-  ["in progress that someone else moved there", { ...NEXT, state: "started", moves: [["unstarted", ME], ["started", SOMEONE]] }, false],
+/** What the watch says of LAB-13 after why it doesn't start it, when someone else put it there, and when someone else changed it since. */
+const PUT_IT = "Only that owner starts it: move it to Todo with that account";
+const CHANGED_IT = "Once you trust its text, move it to Todo anew with that account";
+/** Each row is an issue that a merge frees, by who moved it to its status or made it there, and who changed it since, and why the merge doesn't start it, with what the watch says after that, or null when it does. */
+const PUT: [what: string, next: Told, left: [why: string, then: string] | null][] = [
+  ["in Todo that the owner of hive's key moved there", { ...NEXT, moves: [["backlog", SOMEONE], ["unstarted", ME]], creator: SOMEONE }, null],
+  ["in Todo that the owner of hive's key made there", { ...NEXT, moves: [], creator: ME }, null],
+  ["in Todo that someone else moved there", { ...NEXT, moves: [["backlog", ME], ["unstarted", SOMEONE]] }, ["moved it to Todo or made it there", PUT_IT]],
+  ["in Todo that someone else made there", { ...NEXT, moves: [], creator: SOMEONE }, ["moved it to Todo or made it there", PUT_IT]],
+  ["in progress that the owner of hive's key moved there", { ...NEXT, state: "started", moves: [["unstarted", SOMEONE], ["started", ME]] }, null],
+  ["in progress that someone else moved there", { ...NEXT, state: "started", moves: [["unstarted", ME], ["started", SOMEONE]] }, ["moved it to In Progress or made it there", PUT_IT]],
+  [
+    "in progress that someone else changed after the owner of hive's key moved it there",
+    { ...NEXT, state: "started", moves: [["unstarted", ME], ["started", ME]], edits: [{ at: 2, by: SOMEONE, text: [SOMEONE] }] },
+    ["changed its title or description after it was moved to In Progress or made there", CHANGED_IT],
+  ],
 ];
 
-for (const [what, next, starts] of PUT) {
-  test(`a merge ${starts ? "starts" : "doesn't start"} an issue ${what}`, async (t) => {
+for (const [what, next, left] of PUT) {
+  test(`a merge ${left === null ? "starts" : "doesn't start"} an issue ${what}`, async (t) => {
     const { checkout, factory, watch, said, calls, go } = chain(t, [next]);
     await pass(watch);
     await go();
     const card = cardName("LAB-13 Next card");
-    if (starts) {
+    if (left === null) {
       assert.ok(said.includes(`LAB-13 has started, since LAB-12 has merged and nothing blocks it any more. It runs in ${folderOf(checkout, card)}, on the branch card/${card}, through the factory in ${factory}.`), said.join("\n"));
       assert.equal(calls().length, 1);
       return;
     }
-    const why = `someone other than the owner of hive's Linear key moved it to ${next.state === "started" ? "In Progress" : "Todo"} or made it there`;
-    assert.deepEqual(said, [`hive didn't start LAB-13, since ${why}. Only that owner starts it: move it to Todo with that account, or start it with hive run: https://linear.app/acme/issue/LAB-13`]);
+    const why = `someone other than the owner of hive's Linear key ${left[0]}`;
+    assert.deepEqual(said, [`hive didn't start LAB-13, since ${why}. ${left[1]}, or start it with hive run: https://linear.app/acme/issue/LAB-13`]);
     assert.deepEqual(didFor(checkout, "LAB-13"), [`LAB-13: Not started, since ${why}`]);
     assert.equal(calls().length, 0);
     assert.equal(existsSync(folderOf(checkout, card)), false);
@@ -204,8 +212,8 @@ const UNREAD: [what: string, tracker: Chained, fails: RegExp, says: RegExp, did:
     "who put an issue in In Progress",
     LINEAR,
     /history\([^]*"id":"LAB-13"/,
-    /^hive couldn't read who moved LAB-13 to its status or made it there, so it didn't start it\. Once you have checked who did, start it with hive run: https:\/\/linear\.app\/acme\/issue\/LAB-13\nLinear couldn't say who moved LAB-13 to its status: It is down\./,
-    "Who moved it to its status or made it there couldn't be read, so it wasn't started: Linear couldn't say who moved LAB-13 to its status: It is down.",
+    /^hive couldn't read who moved LAB-13 to its status or made it there and who changed its text since, so it didn't start it\. Once you have checked who did, start it with hive run: https:\/\/linear\.app\/acme\/issue\/LAB-13\nLinear couldn't say who moved LAB-13 to its status and who changed its text since: It is down\./,
+    "Who moved it to its status or made it there and who changed its text since couldn't be read, so it wasn't started: Linear couldn't say who moved LAB-13 to its status and who changed its text since: It is down.",
   ],
   [
     "who wrote a GitHub issue",
