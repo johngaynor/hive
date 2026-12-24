@@ -9,7 +9,7 @@ Two words here are those of the [Open Factory Spec](https://github.com/warpdotde
 
 ## A trial's repo
 
-A trial is to work in a throwaway repo of its own, and not in the real one. A push there reaches only a folder on disk, and the commit that fixed the card isn't there to find. `makeTrialRepo` in [`src/bench/trial-repo.ts`](../src/bench/trial-repo.ts) makes one from a checkout of the real repo and the commit that the card started from. It makes a folder with two others in it:
+A trial is to work in a throwaway repo of its own, and not in the real one. A push there reaches only a folder on disk, unless your own git settings send it elsewhere, and the commit that fixed the card isn't there to find. `makeTrialRepo` in [`src/bench/trial-repo.ts`](../src/bench/trial-repo.ts) makes one from a checkout of the real repo and the commit that the card started from. It makes a folder with two others in it:
 
 - **`origin.git`** is a bare repo with one branch, at that commit. The branch has the name of the default branch of the real repo's origin, and is the default branch here too.
 - **`repo`** is a clone of `origin.git` with that branch checked out. Its only remote is `origin`, which leads to `origin.git`.
@@ -17,8 +17,9 @@ A trial is to work in a throwaway repo of its own, and not in the real one. A pu
 What is so of both:
 
 - **They hold that commit and its ancestors, and nothing newer.** They have no tag and no other branch of the real repo, and they read no object from it, since git copies into them all that they hold.
-- **No remote of theirs leads to GitHub or to the real repo.** So `gh` finds no GitHub repo by the remotes there.
-- **hive makes them the same whatever your own git settings are,** in git's config or in its attributes files, such as another name for a clone's remote, other line ends, a hook that refuses a push, or a filter. So a file that Git LFS keeps is only its pointer in `repo`. That is so only while hive makes them: a git command that runs in them later takes your settings again, so a hook of yours can then refuse a push from `repo`.
+- **hive gives them no remote that leads to GitHub or to the real repo.** So `gh` finds no GitHub repo by the remotes there.
+- **hive makes them the same whatever your own git settings are,** in git's config, its attributes files or its `GIT_` variables, such as another name for a clone's remote, other line ends, a hook that refuses a push, or a filter. So a file that Git LFS keeps is only its pointer in `repo`.
+- **A git command that runs in them later takes your settings again.** So a hook of yours can then refuse a push from `repo`. A `url.<base>.insteadOf` or `url.<base>.pushInsteadOf` of yours for a path that `origin.git` is under has `git remote -v` show another address for `origin`, and sends the push there.
 - **Only you can open the folder that they are in.**
 
 **The real repo stays as it was,** with its branches, worktrees, remotes and refs. hive asks its origin what the default branch is called, and fetches nothing.

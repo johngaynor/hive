@@ -85,7 +85,10 @@ function refuseIn(hooks: string): void {
 }
 
 /** Where git takes settings from that a row sets, which are taken away again before the repo is looked at, so that it shows as it was made. */
-const SOURCES = ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "XDG_CONFIG_HOME"];
+const SOURCES = ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_NAMESPACE", "XDG_CONFIG_HOME"];
+
+/** Has the real repo ask its origin by a command, `served`, that serves the repo at the path after it, and not by its path, so that hive can still ask it, as it can GitHub, when git may not reach a repo by its path. */
+const askBy = (served: string, { checkout, origin }: Real) => git(checkout, "remote", "set-url", "origin", `ext::${served} ${origin}`);
 
 /** Each row is how a trial's repo is made, what the human has set then, and how the commit's hash is given when that isn't as git prints it. By each setting, git would make another repo than it is to be, or none. */
 const MADE: [when: string, set: Sets, given?: (hash: string) => string][] = [
@@ -100,7 +103,7 @@ const MADE: [when: string, set: Sets, given?: (hash: string) => string][] = [
   ["though the human's settings have only a push to that folder go elsewhere", own((root) => `[url "${root}/elsewhere/"]\n\tpushInsteadOf = ${root}/bench/\n`)],
   ["though the human's settings have git reach no repo by its path", (t, real) => {
     setEnv(t, "GIT_ALLOW_PROTOCOL", undefined); // The tests' own, which git takes over what its settings say.
-    git(real.checkout, "remote", "set-url", "origin", `ext::git %s ${real.origin}`); // So that hive can still ask it, as it can GitHub.
+    askBy("git %s", real);
     own(() => '[protocol "file"]\n\tallow = never\n[protocol "ext"]\n\tallow = always\n')(t, real);
   }],
   ["though the human's attributes file has files checked out with other line ends", (t, { root }) => {
@@ -111,7 +114,10 @@ const MADE: [when: string, set: Sets, given?: (hash: string) => string][] = [
   ["though the computer's settings have files checked out with other line ends", own(() => "[core]\n\tautocrlf = true\n", "GIT_CONFIG_SYSTEM")],
   ["though numbered settings in the environment have files checked out with other line ends", inEnv({ GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.autocrlf", GIT_CONFIG_VALUE_0: "true" })],
   ["though the settings that git -c hands on have files checked out with other line ends", inEnv({ GIT_CONFIG_PARAMETERS: "'core.autocrlf=true'" })],
+  ["though the environment has git reach no repo by its path", (t, real) => (askBy("git %s", real), setEnv(t, "GIT_ALLOW_PROTOCOL", "ext"))],
+  ["though the environment has git serve each repo's branches from a namespace", (t, real) => (askBy("env GIT_NAMESPACE= git %s", real), setEnv(t, "GIT_NAMESPACE", "other"))],
   ["though new repos are to have SHA-256", inEnv({ GIT_DEFAULT_HASH: "sha256" })],
+  ["though the real repo has a branch called by the commit's hash, at a newer commit", (_t, { checkout, b, c }) => git(checkout, "update-ref", `refs/heads/${b}`, c)],
   ["though the real repo's settings have tags go along with a push", inRepo("[push]\n\tfollowTags = true\n")],
   ["though the real repo's settings have a push signed", inRepo("[push]\n\tgpgSign = true\n")],
   ["though the real repo's settings have a push give its server an option", inRepo("[push]\n\tpushOption = ci.skip\n")],
@@ -204,7 +210,7 @@ const REFUSED: [why: string, spoil: (real: Real, folder: string) => Partial<Give
     ({ root, origin }) => {
       const checkout = path.join(root, "partial");
       git(origin, "config", "uploadpack.allowFilter", "true");
-      git(root, "clone", "--quiet", "--filter=blob:none", `file://${origin}`, checkout);
+      git(root, "clone", "--quiet", "--filter=blob:none", "--no-checkout", `file://${origin}`, checkout); // A checkout would fetch the files that are left out.
       return { checkout };
     },
     ({ checkout }) => `The repo in ${checkout} is a partial clone, and git would fetch what it left out. Give a checkout that was cloned in full.`,
@@ -256,6 +262,9 @@ const REFUSED: [why: string, spoil: (real: Real, folder: string) => Partial<Give
   ],
 ];
 
+/** The objects that are in the repo of `checkout`, to which a fetch would add some, or null when it is in no repo. */
+const objectsOf = (checkout: string) => (works(checkout, "rev-parse", "--git-dir") ? git(checkout, "cat-file", "--batch-all-objects", "--batch-check") : null);
+
 for (const [why, spoil, says, notForRoot] of REFUSED) {
   test(`when ${why}, hive makes no trial's repo, says so, fetches nothing and leaves nothing of its own`, { skip: notForRoot && AS_ROOT }, (t) => {
     const real = realRepo(t);
@@ -264,7 +273,8 @@ for (const [why, spoil, says, notForRoot] of REFUSED) {
     const folder = path.join(bench, "trial");
     const given: Given = { checkout: real.checkout, commit: real.b, folder, ...spoil(real, folder) };
     try {
-      const before = heldAt(bench);
+      const state = () => ({ bench: heldAt(bench), objects: objectsOf(given.checkout) });
+      const before = state();
       assert.throws(
         () => makeTrialRepo(given.checkout, given.commit, given.folder),
         (error) => {
@@ -275,8 +285,7 @@ for (const [why, spoil, says, notForRoot] of REFUSED) {
           return true;
         },
       );
-      assert.deepEqual(heldAt(bench), before);
-      assert.equal(works(real.checkout, "cat-file", "-e", real.d), false);
+      assert.deepEqual(state(), before);
     } finally {
       if (existsSync(bench)) chmodSync(bench, 0o700); // So that the test's folder can be removed.
     }

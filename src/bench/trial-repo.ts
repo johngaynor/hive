@@ -1,8 +1,9 @@
 // Makes the throwaway repo that a benchmark's trial runs a past card again in,
 // and removes it. It is a clone whose origin is a bare repo beside it, with only
 // the commit that the card started from and that commit's ancestors. So a push
-// there reaches only a folder on disk, and the commit that fixed the card isn't
-// there to find. A worktree of the real repo would share its commits and remotes.
+// there reaches only a folder on disk, unless the settings of whoever runs it
+// send it elsewhere, and the commit that fixed the card isn't there to find. A
+// worktree of the real repo would share its commits and remotes.
 
 import { lstatSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -18,29 +19,37 @@ export interface TrialRepo {
   repo: string;
 }
 
-/**
- * The environment of a git that takes neither the human's own settings nor the
- * computer's, from git's config, its attributes files or the environment. Those
- * could have it run a hook that refuses the push, write files with other line
- * ends than the commit has, or run a filter such as Git LFS's, which fails
- * without the files that only the real remote has.
- */
-const NO_SETTINGS = {
+/** What keeps git from reading the config and the attributes files of the human and of the computer. git reads the human's attributes file unless a setting names another. */
+const NO_FILES = {
   GIT_CONFIG_GLOBAL: "/dev/null",
   GIT_CONFIG_NOSYSTEM: "1",
   GIT_ATTR_NOSYSTEM: "1",
-  // The settings that hive's own environment gives, whose place these take. git reads the human's attributes file unless a setting names another.
-  GIT_CONFIG_PARAMETERS: "",
   GIT_CONFIG_COUNT: "1",
   GIT_CONFIG_KEY_0: "core.attributesFile",
   GIT_CONFIG_VALUE_0: "/dev/null",
 };
 
+/** The variables of git's that hive's own environment has, but for the one that says where git's programs are. Some give git settings too, such as GIT_NAMESPACE. */
+const variables = () => Object.keys(process.env).filter((name) => /^GIT_\w+$/.test(name) && name !== "GIT_EXEC_PATH");
+
+/**
+ * The environment of a git that takes neither the human's own settings nor the
+ * computer's, from files or from hive's own environment. Those could have it run
+ * a hook that refuses the push, write files with other line ends than the commit
+ * has, or run a filter such as Git LFS's, which fails without the files that
+ * only the real remote has.
+ */
+function noSettings(): NodeJS.ProcessEnv {
+  return { ...Object.fromEntries(variables().map((name) => [name, undefined])), ...NO_FILES };
+}
+
+/** What takes in a push to a folder with the environment of noSettings, as a shell runs it. git gives it nothing of the -c options of the git that pushes, and so nothing of what turns hooks off there. */
+function receiver(): string {
+  return ["env", ...variables().map((name) => `-u ${name}`), ...Object.entries(NO_FILES).map(([name, value]) => `${name}=${value}`), "git-receive-pack"].join(" ");
+}
+
 /** The variable that has git read the path of a trial's origin.git for a setting. */
 const TO = "HIVE_TRIAL_ORIGIN";
-
-/** What takes in a push to a folder, as a shell runs it. git gives it nothing of the -c options of the git that pushes, and so nothing of what turns hooks off there. */
-const RECEIVE = `${Object.entries(NO_SETTINGS).map(([name, value]) => `${name}=${value}`).join(" ")} git-receive-pack`;
 
 /** The folders of the trial's repo that is in `folder`, an absolute path. */
 function within(folder: string): TrialRepo {
@@ -69,11 +78,12 @@ export function makeTrialRepo(checkout: string, commit: string, folder: string):
   try {
     const { branch } = askOrigin(checkout);
     // The commit's hash is a SHA-1, whatever git makes new repos with by itself.
-    gitRaw(own, { env: NO_SETTINGS }, "init", "--quiet", "--bare", "--template=", "--object-format=sha1", `--initial-branch=${branch}`, origin);
+    gitRaw(own, { env: noSettings() }, "init", "--quiet", "--bare", "--template=", "--object-format=sha1", `--initial-branch=${branch}`, origin);
     // This git takes the settings of the real repo, the human and the computer. They could have it push to another place than this folder or to no folder at all, send tags along, push submodules to their own remotes, or want a signature or an option that a folder doesn't take. Of the rules for where a push goes, git takes the one for the longest start of the path, which is the whole path here.
     const here = ["insteadOf", "pushInsteadOf"].map((rule) => `--config-env=url.${origin}.${rule}=${TO}`);
-    gitRaw(checkout, { env: { [TO]: origin } }, ...here, "-c", "protocol.file.allow=always", "-c", "push.pushOption=", "push", "--quiet", "--no-follow-tags", "--no-recurse-submodules", "--no-signed", `--receive-pack=${RECEIVE}`, origin, `${commit.toLowerCase()}:refs/heads/${branch}`);
-    gitRaw(own, { env: NO_SETTINGS }, "clone", "--quiet", "--template=", "--origin", "origin", origin, repo);
+    // It would also push a branch or a tag that is called by the commit's hash in place of the commit, but for the ^{object}, which no such name has in it.
+    gitRaw(checkout, { env: { [TO]: origin, GIT_ALLOW_PROTOCOL: "file" } }, ...here, "-c", "push.pushOption=", "push", "--quiet", "--no-follow-tags", "--no-recurse-submodules", "--no-signed", `--receive-pack=${receiver()}`, origin, `${commit}^{object}:refs/heads/${branch}`);
+    gitRaw(own, { env: noSettings() }, "clone", "--quiet", "--template=", "--origin", "origin", origin, repo);
   } catch (error) {
     const why = error instanceof HiveError ? error : couldNotMake(own, error);
     try {
