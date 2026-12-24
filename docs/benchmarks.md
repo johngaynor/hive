@@ -52,6 +52,47 @@ And these of a task: `title`, `prompt`, `successCriteria`, `tags`, and the repo 
 
 Every other key that passes the schema, such as `description`, is left alone, but for those that [hive refuses](#what-hive-refuses), such as a `runner`.
 
+## Making a task from a past card
+
+`hive bench add <suite folder> <issue>` makes a task from a card that has merged. Run it in the repo that the card was of, on the computer that ran the card, since it reads [the log](the-log.md) there. The folder has to have a `suite.yaml` already, and the issue is a Linear one, by its name or its link. It can be closed or archived:
+
+```sh
+hive bench add ~/factories/shop/benchmarks/speed LAB-123
+```
+
+It writes `tasks/lab-123.yaml` in that folder, and puts `lab-123` at the end of `tasks` in the `suite.yaml`, whose comments and other keys stay as they were. The task has:
+
+| Key | What it gets |
+| -- | -- |
+| `title` | The issue's title |
+| `prompt` | The card's text as `hive run` makes it from the issue, without the line `Link:` |
+| `successCriteria` | The list right under the line `**Done when:**` of the issue's text. With no such list, it is the whole `prompt`, and the command says so |
+| `startingRepoRefs` | The repo on GitHub that `origin` leads to, at the newest commit on its default branch from before the card's newest run began |
+| `x-hive` | [hive's own keys](#hives-own-keys): the issue's name, when that run began, the newest commit on the default branch with `(LAB-123)` in its subject, and the issue's labels |
+| `tags` | The three kinds below |
+
+Both commits are of the default branch's first-parent line, so not of a branch that was merged into it with its own commits.
+
+| Tag | When |
+| -- | -- |
+| `feat`, `fix` or `chore` | The merged commit's subject starts with it. With any other start, such as `docs:`, there is no such tag, and the command says so |
+| `small`, `medium` or `large` | The merged commit added and removed fewer than 150 lines together, fewer than 500, or more. A binary file counts as none |
+| `sent-back` | In the card's newest run, the step `review` sent it back to an earlier step |
+| `asked` | In that run, a step asked the human |
+| `clean` | Neither of those two |
+
+**Check two things by hand,** which the command names as it ends. The issue's text is as it is now, and may have changed since the run. And the commit that a trial starts from goes by the time of the run, so see that it is the one that the card started from.
+
+It makes every check first, and a refusal changes no file and exits with 1. It refuses:
+
+- an issue that hive can't read, one that has sub-issues, also when it was built as a card itself, and one with the label `Flow/research`
+- a log that isn't there or can't be read, a card with no run in it, or with no commit on the default branch that has its name in the subject
+- a run with no commit from before it, or one that began after the card had merged, since a trial would then start with the work done
+- a repo with no `origin`, or with one that isn't on github.com
+- a folder with no `suite.yaml`, or with one that can't be read or written, or that fails its schema, but for a `tasks:` with no value, which gets the task
+- a task that is there already, as a file or in `tasks`
+- a `suite.yaml` in which it can't tell where to add the task, such as one that is all in braces
+
 ## hive's own keys
 
 These are under `x-hive`, which the spec leaves to each runtime. None of them has a flat form, as [the keys of a step](step-keys.md#the-same-keys-under-x-hive) have.
