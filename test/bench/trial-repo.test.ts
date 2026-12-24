@@ -7,7 +7,7 @@ import type { TestContext } from "node:test";
 import { makeTrialRepo, removeTrialRepo } from "../../src/bench/trial-repo.ts";
 import { HiveError } from "../../src/error.ts";
 import { fileOf, git, works } from "../../src/git/git.ts";
-import { clonedRepo, commitAll, modeOf, setEnv } from "../fake-claude.ts";
+import { clonedRepo, commands, commitAll, modeOf, setEnv } from "../fake-claude.ts";
 
 /** The real repo of these tests, whose origin has the commits a, b, c and d in that order on its default branch, trunk. The checkout has them all but d, on a branch still called main, and a tag of a. */
 interface Real {
@@ -63,12 +63,23 @@ const AS_ROOT = process.getuid?.() === 0 && "root can open and write every folde
 
 type Sets = (t: TestContext, real: Real) => void;
 
-/** Puts `text` in the human's own git settings, or in those of the computer, which `variable` then names. */
-const own = (text: (root: string) => string, variable = "GIT_CONFIG_GLOBAL"): Sets => (t, { root }) => {
-  const file = path.join(root, "gitconfig");
-  writeFileSync(file, text(root));
-  setEnv(t, variable, file);
+/** Puts `text` in the human's own git settings, in the .gitconfig of a home folder, where git finds them with no variable that names the file. */
+const own = (text: (root: string) => string): Sets => (t, { root }) => {
+  const home = path.join(root, "home");
+  mkdirSync(home);
+  writeFileSync(path.join(home, ".gitconfig"), text(root));
+  setEnv(t, "HOME", home);
+  setEnv(t, "GIT_CONFIG_GLOBAL", undefined);
 };
+
+/** Has hive start a git that first does `does`, in the shell. What it sets stands for what the computer or git's own build sets, which hive's environment doesn't show, and which a test can't change. */
+const gitThat = (t: TestContext, does: string) => commands(t, { git: `${does}\nPATH="${process.env.PATH}" exec git "$@"` });
+
+/** Puts `text` in a file called `name` beside the real repo, and gives back its path. */
+function fileIn({ root }: Real, name: string, text: string): string {
+  writeFileSync(path.join(root, name), text);
+  return path.join(root, name);
+}
 
 /** Puts `text` in the settings of the real repo. */
 const inRepo = (text: string): Sets => (_t, { checkout }) => appendFileSync(path.join(checkout, ".git/config"), text);
@@ -78,26 +89,24 @@ const inEnv = (variables: Record<string, string>): Sets => (t) => {
   for (const [name, value] of Object.entries(variables)) setEnv(t, name, value);
 };
 
-/** Puts a hook that refuses every push in the folder `hooks`. */
-function refuseIn(hooks: string): void {
-  mkdirSync(hooks, { recursive: true });
-  writeFileSync(path.join(hooks, "pre-receive"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+/** Puts a hook that refuses every push in the folder `hooks` beside the real repo, and gives back its path. */
+function refuseIn({ root }: Real, hooks: string): string {
+  mkdirSync(path.join(root, hooks), { recursive: true });
+  writeFileSync(path.join(root, hooks, "pre-receive"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  return path.join(root, hooks);
 }
-
-/** Where git takes settings from that a row sets, which are taken away again before the repo is looked at, so that it shows as it was made. */
-const SOURCES = ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_NAMESPACE", "XDG_CONFIG_HOME"];
 
 /** Has the real repo ask its origin by a command, `served`, that serves the repo at the path after it, and not by its path, so that hive can still ask it, as it can GitHub, when git may not reach a repo by its path. */
 const askBy = (served: string, { checkout, origin }: Real) => git(checkout, "remote", "set-url", "origin", `ext::${served} ${origin}`);
 
-/** Each row is how a trial's repo is made, what the human has set then, and how the commit's hash is given when that isn't as git prints it. By each setting, git would make another repo than it is to be, or none. */
+/** Each row is how a trial's repo is made, what is set then, and how the commit's hash is given when that isn't as git prints it. By each setting, git would make another repo than it is to be, or none. */
 const MADE: [when: string, set: Sets, given?: (hash: string) => string][] = [
   ["with nothing of the human's set", () => {}],
   ["at a commit whose hash is given in capitals", () => {}, (hash) => hash.toUpperCase()],
   ["though the human's settings have another name for a clone's remote and for a new repo's branch", own(() => "[clone]\n\tdefaultRemoteName = upstream\n[init]\n\tdefaultBranch = other\n")],
-  ["though the human's settings have a template for new repos with a hook that refuses", (t, real) => (refuseIn(path.join(real.root, "template/hooks")), own((root) => `[init]\n\ttemplateDir = ${root}/template\n`)(t, real))],
-  ["though the environment has a template for new repos with a hook that refuses", (t, real) => (refuseIn(path.join(real.root, "template/hooks")), setEnv(t, "GIT_TEMPLATE_DIR", path.join(real.root, "template")))],
-  ["though the human's settings have a folder of hooks with one that refuses", (t, real) => (refuseIn(path.join(real.root, "hooks")), own((root) => `[core]\n\thooksPath = ${root}/hooks\n`)(t, real))],
+  ["though the human's settings have a template for new repos with a hook that refuses", (t, real) => (refuseIn(real, "template/hooks"), own((root) => `[init]\n\ttemplateDir = ${root}/template\n`)(t, real))],
+  ["though git's own template for new repos has a hook that refuses", (t, real) => gitThat(t, `export GIT_TEMPLATE_DIR="${path.dirname(refuseIn(real, "template/hooks"))}"`)],
+  ["though the human's settings have a folder of hooks with one that refuses", (t, real) => (refuseIn(real, "hooks"), own((root) => `[core]\n\thooksPath = ${root}/hooks\n`)(t, real))],
   ["though the human's settings have a filter that fails, as Git LFS's does without its files", own(() => '[filter "held"]\n\tclean = cat\n\tsmudge = false\n\trequired = true\n')],
   ["though the human's settings have a push to that folder go elsewhere", own((root) => `[url "${root}/elsewhere/"]\n\tinsteadOf = ${root}/bench/\n`)],
   ["though the human's settings have only a push to that folder go elsewhere", own((root) => `[url "${root}/elsewhere/"]\n\tpushInsteadOf = ${root}/bench/\n`)],
@@ -106,17 +115,20 @@ const MADE: [when: string, set: Sets, given?: (hash: string) => string][] = [
     askBy("git %s", real);
     own(() => '[protocol "file"]\n\tallow = never\n[protocol "ext"]\n\tallow = always\n')(t, real);
   }],
-  ["though the human's attributes file has files checked out with other line ends", (t, { root }) => {
-    mkdirSync(path.join(root, "config/git"), { recursive: true });
-    writeFileSync(path.join(root, "config/git/attributes"), "*.txt text eol=crlf\n");
-    setEnv(t, "XDG_CONFIG_HOME", path.join(root, "config"));
+  ["though the human's attributes file has files checked out with other line ends", (t, real) => {
+    mkdirSync(path.join(real.root, "config/git"), { recursive: true });
+    fileIn(real, "config/git/attributes", "*.txt text eol=crlf\n");
+    setEnv(t, "XDG_CONFIG_HOME", path.join(real.root, "config"));
   }],
-  ["though the computer's settings have files checked out with other line ends", own(() => "[core]\n\tautocrlf = true\n", "GIT_CONFIG_SYSTEM")],
+  ["though the computer's settings have files checked out with other line ends", (t, real) => gitThat(t, `export GIT_CONFIG_SYSTEM="${fileIn(real, "system", "[core]\n\tautocrlf = true\n")}"`)],
+  // git has no variable that names the computer's attributes file, so this git takes one as the human's, by the setting that counts most, unless it is told to leave out the computer's.
+  ["though the computer's attributes file has files checked out with other line ends", (t, real) => gitThat(t, `[ -n "$GIT_ATTR_NOSYSTEM" ] || set -- -c core.attributesFile="${fileIn(real, "system", "*.txt text eol=crlf\n")}" "$@"`)],
   ["though numbered settings in the environment have files checked out with other line ends", inEnv({ GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.autocrlf", GIT_CONFIG_VALUE_0: "true" })],
   ["though the settings that git -c hands on have files checked out with other line ends", inEnv({ GIT_CONFIG_PARAMETERS: "'core.autocrlf=true'" })],
   ["though the environment has git reach no repo by its path", (t, real) => (askBy("git %s", real), setEnv(t, "GIT_ALLOW_PROTOCOL", "ext"))],
   ["though the environment has git serve each repo's branches from a namespace", (t, real) => (askBy("env GIT_NAMESPACE= git %s", real), setEnv(t, "GIT_NAMESPACE", "other"))],
-  ["though new repos are to have SHA-256", inEnv({ GIT_DEFAULT_HASH: "sha256" })],
+  ["though git by itself makes new repos with SHA-256", (t) => gitThat(t, "export GIT_DEFAULT_HASH=sha256")],
+  ["though git finds its own programs only by the environment", (t, { checkout }) => (setEnv(t, "GIT_EXEC_PATH", git(checkout, "--exec-path")), gitThat(t, '[ -n "$GIT_EXEC_PATH" ] || { echo "git finds no programs" >&2; exit 128; }'))],
   ["though the real repo has a branch called by the commit's hash, at a newer commit", (_t, { checkout, b, c }) => git(checkout, "update-ref", `refs/heads/${b}`, c)],
   ["though the real repo's settings have tags go along with a push", inRepo("[push]\n\tfollowTags = true\n")],
   ["though the real repo's settings have a push signed", inRepo("[push]\n\tgpgSign = true\n")],
@@ -127,11 +139,12 @@ for (const [when, set, given = (hash: string) => hash] of MADE) {
   test(`a trial's repo is a clone whose origin has only the commit and its ancestors, ${when}`, (t) => {
     const real = realRepo(t);
     const { root, origin, checkout, a, b, c } = real;
+    const env = { ...process.env };
     set(t, real);
 
-    const folder = path.join(root, "bench/trial");
+    const folder = path.join(root, "bench/trial=1"); // A = in a path is where git would end the name of a setting that -c gives it.
     const made = makeTrialRepo(checkout, given(b), folder);
-    for (const name of SOURCES) setEnv(t, name, undefined);
+    for (const name of Object.keys({ ...env, ...process.env })) if (process.env[name] !== env[name]) setEnv(t, name, env[name]); // What the row set, so that the repo shows as it was made.
     assert.deepEqual(made, { origin: path.join(folder, "origin.git"), repo: path.join(folder, "repo") });
     assert.deepEqual([path.dirname(folder), folder].map(modeOf), [0o700, 0o700], "only the user can open it, or the folder that was made for it");
 
@@ -139,7 +152,7 @@ for (const [when, set, given = (hash: string) => hash] of MADE) {
     assert.equal(git(made.origin, "symbolic-ref", "HEAD"), "refs/heads/trunk");
     assert.equal(git(made.origin, "for-each-ref", "--format=%(refname) %(objectname)"), `refs/heads/trunk ${b}`, "it has no other branch and no tag");
     assert.equal(git(made.origin, "remote"), "");
-    assert.equal(existsSync(path.join(made.origin, "hooks/pre-receive")), false, "it has no hook of the human's");
+    for (const hooks of [path.join(made.origin, "hooks"), path.join(made.repo, ".git/hooks")]) assert.equal(existsSync(path.join(hooks, "pre-receive")), false, `no template put a hook in ${hooks}`);
 
     assert.equal(git(made.repo, "branch", "--show-current"), "trunk");
     assert.equal(git(made.repo, "rev-parse", "HEAD"), b);
