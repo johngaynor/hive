@@ -277,7 +277,7 @@ test("only the agent of a routine with x-card is asked for a card, and told of i
 /** Each row is what a routine's step has of x-subagents, and the tools that Claude Code is then told to refuse its agent. The web tools are always among them. */
 const SUBAGENTS: [key: string, refused: string][] = [
   ["x-subagents: true", "Edit,Write,NotebookEdit,ScheduleWakeup,Grep,Glob,WebSearch,WebFetch"],
-  ["", "Edit,Write,NotebookEdit,ScheduleWakeup,Grep,Glob,Agent,Workflow,WebSearch,WebFetch"],
+  ["", "Edit,Write,NotebookEdit,ScheduleWakeup,Grep,Glob,Agent,Workflow,Skill,WebSearch,WebFetch"],
 ];
 
 for (const [key, refused] of SUBAGENTS) {

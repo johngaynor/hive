@@ -955,11 +955,65 @@ for (const [what, local, shared, gives] of MERGED) {
     });
     writeWorker(folder, "reviewer", `extends: base/reviewer\n${local}`, "Be strict.");
     const { agents, steps } = readFactory(expanded(folder));
-    const before = shared === null ? readFactory(FACTORY).agents.reviewer! : { name: "reviewer", role: "review", prompt: "Theirs.", effort: "" };
+    const before = shared === null ? readFactory(FACTORY).agents.reviewer! : { name: "reviewer", role: "review", prompt: "Theirs.", effort: "", secrets: [], mcpServers: {} };
     assert.deepEqual(agents.reviewer, { ...before, ...gives, prompt: `${before.prompt}\n\nBe strict.` });
     assert.equal(steps.review!.agent, "reviewer");
   });
 }
+
+const NPM = 'mcpServers: { npm: { command: npm-mcp, env: { TOKEN: "{{NPM_TOKEN}}" } } }';
+const NOT_GIVEN = "which hive can't give an agent yet";
+/** Has the workerDefaults of a factory that extends have the secret NPM_TOKEN. */
+const withSecret = (folder: string) => swap(folder, "factory.yaml", "workerDefaults: {", "workerDefaults: { secrets: [NPM_TOKEN],");
+/** The refusals of that secret, and of the MCP server that the factory's own reviewer has. */
+const REFUSED = [`factory.yaml workerDefaults: it has secrets, ${NOT_GIVEN}`, `workers/reviewer: it has mcpServers, ${NOT_GIVEN}`];
+/**
+ * Each row is a factory with the secret NPM_TOKEN in its workerDefaults, whose own
+ * reviewer has an MCP server that uses it: the other settings of that reviewer, the
+ * problems, by the commit of the import, what else is changed in the factory, and
+ * the settings of the shared reviewer, where these don't only clear the secrets.
+ * What a worker comes to is told only where that is known, so in the first alone.
+ */
+const SECRETS_OF: [what: string, own: string, problems: (sha: string) => string[], change?: (folder: string) => void, shared?: string][] = [
+  [
+    "a worker that extends a shared one which clears the secrets",
+    "extends: base/reviewer",
+    () => [...REFUSED, "workers/reviewer: its MCP server npm uses the secret NPM_TOKEN, which the worker doesn't have", "workers/foreman: no MCP server of it uses its secret NPM_TOKEN"],
+  ],
+  [
+    "a worker that clears its secrets and extends a shared one with a secret, for which its import is refused",
+    "extends: base/reviewer\nsecrets: []",
+    (sha) => [...REFUSED, `${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: workers/reviewer: it has secrets, ${NOT_GIVEN}`],
+    undefined,
+    "secrets: [OTHER]",
+  ],
+  ["a worker that extends one which its import doesn't select", "extends: base/other", () => [...REFUSED, `workers/reviewer: it extends base/other, and ${BASE} doesn't select the worker other`]],
+  ["a worker of a shared one's name that doesn't extend it", "secrets: []", () => [...REFUSED, `workers/reviewer: ${BASE} selects a worker of that name too`]],
+  ["a worker that its schema refuses", "extends: base/reviewer\nshift: night", () => ["workers/reviewer/worker.md: must NOT have additional properties: shift", ...REFUSED]],
+  ["an override of a worker in place", "extends: base/reviewer", () => [...noOverride("foreman"), ...REFUSED], overriding("workers/@base/foreman")],
+  ["a factory.yaml that its schema refuses", "extends: base/reviewer", () => ["factory.yaml: must NOT have additional properties: shift", ...REFUSED], withKeys("shift: night")],
+  ["an extends at its top that names nothing", "extends: base/reviewer", () => [...REFUSED, `factory.yaml: it extends base/none, and ${BASE} doesn't select the settings none`], withKeys("extends: base/none")],
+  [
+    "an import file with a problem",
+    "extends: base/reviewer",
+    () => [...REFUSED, 'imports/more.yaml: its source names "main", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>'],
+    (folder) => void withImports(folder, { "more.yaml": importing("main") }),
+  ],
+];
+for (const [what, own, problems, change, shared = "secrets: []"] of SECRETS_OF) {
+  test(`a factory with a secret in workerDefaults, an MCP server of a worker that uses it, and ${what} is told what a worker comes to only where that is known`, (t) => {
+    const { folder, sha } = strictOf(t, (factory) => writeWorker(factory, "reviewer", `workerRole: review\n${shared}`, "Theirs."));
+    withSecret(folder);
+    writeWorker(folder, "reviewer", `${own}\n${NPM}`, "");
+    change?.(folder);
+    assert.deepEqual(problemsIn(() => expanded(folder)), problems(sha));
+  });
+}
+
+test("an import that itself extends another and has a secret is refused for that, and isn't told that no server uses it", (t) => {
+  const { folder, second } = chainOf(t, withSecret);
+  assert.deepEqual(problemsIn(() => expanded(folder)), inner(second, REFUSED[0]!));
+});
 
 /** Gives a factory the repo acme/web, and a reviewer that requires it. */
 const requiringWeb = (factory: string) => {
@@ -982,7 +1036,7 @@ test("a local worker that extends a shared one under another name is a worker by
   withImports(folder, { "base.yaml": importing(sha, "default", "foreman, reviewer, reviewer") });
   const { agents, steps } = readFactory(expanded(folder));
   const { reviewer, foreman } = readFactory(FACTORY).agents;
-  assert.deepEqual(agents, { auditor: { ...reviewer, name: "auditor", prompt: `${reviewer!.prompt}\n\nAudit it.` }, foreman, helper: { name: "helper", description: "Helps.", prompt: "Help.", model: "", effort: "", role: "custom" }, reviewer });
+  assert.deepEqual(agents, { auditor: { ...reviewer, name: "auditor", prompt: `${reviewer!.prompt}\n\nAudit it.` }, foreman, helper: { name: "helper", description: "Helps.", prompt: "Help.", model: "", effort: "", role: "custom", secrets: [], mcpServers: {} }, reviewer });
   assert.ok(Object.values(steps).every(({ agent }) => agent !== "auditor"));
 });
 
@@ -2819,7 +2873,7 @@ const CHAINS: [what: string, change: (factory: string) => void, workers: string,
     "foreman, auditor",
     (theirs) => {
       delete theirs.agents.reviewer;
-      theirs.agents.auditor = { name: "auditor", description: "", prompt: "Audit it.", model: "", effort: "", role: "review" };
+      theirs.agents.auditor = { name: "auditor", description: "", prompt: "Audit it.", model: "", effort: "", role: "review", secrets: [], mcpServers: {} };
       theirs.steps.review!.agent = "auditor";
     },
   ],
@@ -2828,7 +2882,7 @@ const CHAINS: [what: string, change: (factory: string) => void, workers: string,
     (factory) => { writeWorker(factory, "lead", "description: Leads.\nworkerRole: foreman", "Lead."); recast(factory, "foreman", "custom"); staffing("foreman: lead, build: lead")(factory); },
     "foreman, reviewer, lead",
     (theirs) => {
-      theirs.agents.lead = { name: "lead", description: "Leads.", prompt: "Lead.", model: "", effort: "", role: "foreman" };
+      theirs.agents.lead = { name: "lead", description: "Leads.", prompt: "Lead.", model: "", effort: "", role: "foreman", secrets: [], mcpServers: {} };
       theirs.agents.foreman!.role = "custom";
       theirs.mainAgent = "lead";
       for (const step of Object.values(theirs.steps)) if (step.name !== "build") step.may = "read"; // As a step with no x-may is, unless it is of the blueprint's worker.
@@ -2843,7 +2897,7 @@ const CHAINS: [what: string, change: (factory: string) => void, workers: string,
     "lead, reviewer",
     (theirs) => {
       delete theirs.agents.foreman;
-      theirs.agents.lead = { name: "lead", description: "Leads.", prompt: "Lead.", model: "", effort: "", role: "foreman" };
+      theirs.agents.lead = { name: "lead", description: "Leads.", prompt: "Lead.", model: "", effort: "", role: "foreman", secrets: [], mcpServers: {} };
       theirs.mainAgent = "lead";
       for (const step of Object.values(theirs.steps)) if (step.agent === "foreman") step.agent = "lead";
     },

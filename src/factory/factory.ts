@@ -10,6 +10,8 @@ import { filledWith, readParameters } from "./parameters.ts";
 import { isMissing, namesIn, readFile } from "./read.ts";
 import type { Reader } from "./read.ts";
 import { SCHEMA_VERSION, mapping, readYaml } from "./schema.ts";
+import { levelProblems, settled, settledProblems } from "./servers.ts";
+import type { McpServer } from "./servers.ts";
 
 export interface Factory {
   name: string;
@@ -63,6 +65,10 @@ export interface Agent {
   effort: string;
   /** Its role in the factory, as OFS's `workerRole` gives it, such as `foreman` or `review`. It is `custom` where the worker gives none, as OFS says. */
   role: string;
+  /** The names of the secrets that it comes to from the top of factory.yaml, workerDefaults and its own, each once. There are none yet, since notYet refuses each. */
+  secrets: string[];
+  /** The MCP servers that it comes to in the same way, by their names. There are none yet either. */
+  mcpServers: Record<string, McpServer>;
 }
 
 export interface Step {
@@ -174,14 +180,22 @@ export class FactoryError extends HiveError {
   }
 }
 
-/** Reads the factory in `folder`, or throws a FactoryError that lists every problem it has. It refuses every `extends`, and doesn't look at import files, so a factory that may import something is read from the folder that `expanded` gives for it. With `ofRoutine`, for the spec of a routine, it leaves out what is wrong with a step for having steps inside it, since readWork refuses each such step, and advice on what goes on a step inside would be wrong there. With `anyForeman`, it leaves out what is wrong with its foreman and with its scorers, and gives no scorers when something is. That is for a factory that another one imports, since OFS's rules on its foreman hold for what the other one expands to, which can have a foreman of its own, and for the factory of a card under way, which may have started before hive checked these and can't be given another. With `ofRoutine`, and with `noScorers`, for an import, it doesn't read the scorers at all: a routine has none that hive would run, and one in a shared repo can be a link to a file of the user's. */
+/** Reads the factory in `folder`, or throws a FactoryError that lists every problem it has. It refuses every `extends`, and doesn't look at import files, so a factory that may import something is read from the folder that `expanded` gives for it. With `ofRoutine`, for the spec of a routine, it leaves out what is wrong with a step for having steps inside it, since readWork refuses each such step, and advice on what goes on a step inside would be wrong there. With `anyForeman`, it leaves out what is wrong with its foreman, with the secrets and the MCP servers that each worker comes to, and with its scorers, and gives no scorers when something is wrong with those. That is for a factory that another one imports, since the rules on its foreman and its workers hold for what the other one expands to, which can have a foreman of its own, or a secret that a worker's server uses, and for the factory of a card under way, which may have started before hive checked these and can't be given another. With `ofRoutine`, and with `noScorers`, for an import, it doesn't read the scorers at all: a routine has none that hive would run, and one in a shared repo can be a link to a file of the user's. */
 export function readFactory(folder: string, { ofRoutine = false, anyForeman = false, noScorers = false }: { ofRoutine?: boolean; anyForeman?: boolean; noScorers?: boolean } = {}): Factory {
   const spec = readSpec(folder);
   const { workers: read, problems: ofWorkers } = readWorkers(folder);
   const workers = read ?? [];
   const { scorers: ownScorers, problems: ofScorers } = ofRoutine || noScorers ? { scorers: [], problems: [] } : readScorers(folder);
   const scorersNotYet = ofRoutine || noScorers ? [] : notYetOfScorers(spec.data, ownScorers);
-  const problems = [...spec.problems, ...ofWorkers, ...notYet(spec.data, workers), ...(anyForeman ? [] : scorersNotYet)];
+  const levelsOf = (worker: unknown) => ({ top: spec.data, defaults: mapping(spec.data)?.workerDefaults, worker });
+  const isAsShaped = spec.problems.length === 0 && ofWorkers.length === 0;
+  const problems = [
+    ...spec.problems,
+    ...ofWorkers,
+    ...notYet(spec.data, workers),
+    ...(anyForeman ? [] : scorersNotYet),
+    ...(isAsShaped && !anyForeman ? workers.flatMap(({ name, settings }) => settledProblems(`workers/${name}`, levelsOf(settings))) : []),
+  ];
   // The checks below read the files as OFS shapes them, so they wait until that is so. A factory that OFS lets go without workerDefaults, or a blueprint without its worker, start and stages, has a problem above.
   if (problems.length > 0) throw new FactoryError(folder, problems);
 
@@ -209,7 +223,7 @@ export function readFactory(folder: string, { ofRoutine = false, anyForeman = fa
     }
     const model = settings.harness?.model ?? settings.model ?? workerDefaults.harness?.model ?? workerDefaults.model ?? "";
     const effort = effortOf(settings.harness, `workers/${worker}`, defaultEffort);
-    agents[worker] = { name: worker, description: settings.description ?? "", prompt: filled(prompt, `workers/${worker}/worker.md`, problems), model, effort, role: settings.workerRole ?? "custom" };
+    agents[worker] = { name: worker, description: settings.description ?? "", prompt: filled(prompt, `workers/${worker}/worker.md`, problems), model, effort, role: settings.workerRole ?? "custom", ...settled(levelsOf(settings)) };
   }
   const checkAgent = (worker: string, where: string) => {
     if (!Object.hasOwn(agents, worker)) problems.push(`${where}: there is no agent ${worker} in workers/`);
@@ -1187,7 +1201,10 @@ export function notYetOfScorers(spec: unknown, scorers: { slug: string; settings
  * too, since a worker would run without the tool or the credential that they
  * promise it, but not when they are empty, which promises nothing. The first two
  * hive can't give an agent yet, while `cloudProviders` is refused by decision,
- * since hive issues no identity that a cloud could trust. `agentDefaults`
+ * since hive issues no identity that a cloud could trust. After every such refusal
+ * comes what levelProblems finds wrong with the MCP servers of factory.yaml, its
+ * `workerDefaults` and the workers as they are written, so that their author hears
+ * of it before hive can start one. `agentDefaults`
  * is refused too, since hive reads only `workerDefaults`. So is a forge other than
  * GitHub, for a repo or in `codeForges`, since hive works with GitHub alone, and a
  * card would find that out only partway. So is a model that names a shared router,
@@ -1240,5 +1257,7 @@ export function notYet(spec: unknown, workers: { name: string; settings: unknown
     problems.push(...misplacedKeys(mapping(settings) ?? {}, `workers/${name}`, "it"));
     if (!follows && has(mapping(settings), "extends")) problems.push(`workers/${name}: it extends a shared worker, which hive can't read yet`);
   }
+  const lower = [{ where: `${SPEC} workerDefaults`, settings: factory?.workerDefaults }, ...workers.map(({ name, settings }) => ({ where: `workers/${name}`, settings }))];
+  problems.push(...levelProblems({ where: SPEC, settings: factory }, lower));
   return problems;
 }
