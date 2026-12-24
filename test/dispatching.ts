@@ -74,9 +74,11 @@ export const uses = () => {
   return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Use) : [];
 };
 
-/** Writes hive's history of the runs that it has counted, with one of `areas` that passed as one with that many tests, and that left out `without`, when it is given any. The repo is named as clonedRepo names its folder. */
-export function countedBefore(areas: string[], tests: number, without?: string[]): void {
-  save(path.join(hiveFolder(), "compute.jsonl"), `${JSON.stringify({ time: "2026-12-20T10:00:00.000Z", repo: "repo", seconds: 600, cpu: 900, passed: true, tests, areas, without })}\n`);
+/** Writes hive's history of the runs that it has counted, in the home folder that the test has by then: one that passed as one and took that many seconds, or one for each of them, the newest first. Each was of `areas`, or of all the tests with none, left out `without`, when it is given any, and had that many tests. The repo is named as clonedRepo names its folder. */
+export function countedBefore(seconds: number | number[], areas: string[] = [], without: string[] = [], tests = 500): void {
+  const orNone = (names: string[]) => (names.length > 0 ? names : undefined);
+  const lines = [seconds].flat().map((took, i) => JSON.stringify({ time: `2026-12-${20 - i}T10:00:00.000Z`, repo: "repo", seconds: took, cpu: 900, passed: true, tests, areas: orNone(areas), without: orNone(without) }));
+  save(path.join(hiveFolder(), "compute.jsonl"), `${lines.reverse().join("\n")}\n`); // The oldest first, as hive adds them.
 }
 
 /** Whether the dispatcher says that its two machines are idle. */
@@ -317,7 +319,7 @@ export const didFor = (home: string, name: string) => didIn(home).filter((line) 
 
 export const statuses = (home: string) => rowsIn(home).map(([, status]) => status);
 
-/** The names in the rows of the panel's Tests section. */
+/** The names in the rows of the panel's tile Test runs. */
 export const names = async () => (await lineNow()).rows.map(({ name }) => name);
 
 /** The port that the dispatcher of that home folder listens on, its workers' token, and the token that is for its own computer alone. */

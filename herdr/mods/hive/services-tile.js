@@ -1,20 +1,19 @@
 // The Services tile of the layout hive-v3, at the bottom right: an icon each for
-// the watch, the dispatcher and the notifier, as the sidebar's Services section
-// has them, over one list of what the watch and the dispatcher did, the newest
+// the watch, the dispatcher and the notifier, over one list of what the watch and the dispatcher did, the newest
 // first. In the folder of a space with several repos, that is what the watches of
 // all of them did. cards.ts reads no list of what the notifier did. It starts and
 // stops nothing.
 //
 // Three pills pick whose lines the list has: All, Watch or Dispatcher. Pause keeps
 // the list as it is, whatever is read after, and Resume shows it as it stands now.
-// The icons go on meanwhile. Both last while Herdr runs, also over a switch to
-// another layout and back.
+// The icons go on meanwhile. Both last while Herdr runs, also when the tile is made
+// anew.
 //
 // main.js reads all of this, in the block at the left of the head row, and shares
 // it, which has this drawn again. This reads nothing itself.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { pill } from "./agents.js";
+import { pill } from "./boxes.js";
 import { MONO } from "./issues.js";
 import { seen } from "./seen.js";
 import { DISPATCHER, NOTIFIER, ServicesSwitch, WATCH } from "./services.js";

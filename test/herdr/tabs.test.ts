@@ -19,7 +19,6 @@ async function tabsIn(folders: Record<string, string>) {
     kept: { "hive-seen": { repo: null, cards: CARDS } },
   });
   fakeHerdr();
-  await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it, since some of them import each other.
   const tabs: any = await import("../../herdr/mods/hive/tabs.js");
   const seen: any = await import("../../herdr/mods/hive/seen.js");
   /** What `doing` comes to, once idle.ts has said that every tab has an idle shell. */
@@ -49,12 +48,4 @@ test("a look gives an answer its own tab, and closes that one once the card has 
   await probed(closeIdle("s1", CARDS));
   assert.deepEqual(answerTabs(), { pending: [], tabs: { own: { folder: HERE, key: "q1" } } });
   assert.deepEqual(closed(), ["own"]);
-});
-
-test("a card's tab is the one that an answer to it opened, also once a cd took it elsewhere, and no card of the same name has it", async () => {
-  const { tabFor, tellAnswerTabs } = await tabsIn({ unknown: "/home", answered: "/home" });
-  const ids = () => CARDS.map((card) => tabFor(card)?.id ?? null);
-  assert.deepEqual(ids(), [null, null], "nothing says whose they are");
-  tellAnswerTabs({ pending: [], tabs: { answered: { folder: HERE, key: "q1" } } });
-  assert.deepEqual(ids(), ["answered", null]);
 });

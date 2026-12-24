@@ -26,7 +26,7 @@ const working = () => stuck({ status: "Working", text: "build", resume: null, an
 /** The folder of hive's space with this name. */
 const spaceAt = (name: string) => `/Users/me/.hive/spaces/${name}`;
 /** What the panel last read, in the repo at /code/api of hive's space s, for the Herdr space s1. `more` is what differs. */
-const reads = (cards: object[], more: { labels?: string[]; repo?: string | null } = {}) => {
+const reads = (cards: object[], more: { labels?: string[]; repo?: string | null; space?: string } = {}) => {
   const { labels = ["Space/s"], repo = "/code/api" } = more;
   world.kept["hive-seen"] = { repo, label: labels.length === 1 ? labels[0] : null, labels, allLabels: repo !== null, hiveSpace: spaceAt("s"), cards, watch: null, space: "s1", ...more };
 };
@@ -48,7 +48,6 @@ async function v3(cards: object[], more: object = {}) {
   newWorld({ props: { part: "stuck", folder: FOLDER, overlay: "o1" } });
   reads(cards, more);
   fakeHerdr();
-  await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it, since it and dashboard.js import each other.
   const { NeedsSection }: any = await import("../../herdr/mods/hive/needs.js");
   const { StuckDialog }: any = await import("../../herdr/mods/hive/stuck-dialog.js");
   const [ofTile, ofDialog] = [context(), context()];
@@ -79,7 +78,7 @@ async function v3(cards: object[], more: object = {}) {
       cx.open = false; // The dialog may be closed from here on, so nothing can count on it.
       return cx;
     },
-    /** Herdr restarts, or V3 is switched to: the tile is made anew. */
+    /** Herdr restarts: the tile is made anew. */
     restarts: () => {
       const cx = context();
       shown = { tile: new NeedsSection(cx), cx };
@@ -445,5 +444,51 @@ for (const id of ["stuck-resume", "stuck-send"]) {
     starts();
     assert.deepEqual([world.asked, world.kept["hive-answers"]], [[], {}]);
     assert.ok(hasRow() && has(id));
+  });
+}
+
+/** Each row is the button that was clicked, and what the tile says once hive hasn't taken what it sent. */
+const LEFT: [id: string, says: string[]][] = [
+  ["stuck-resume", ["Your resume of Sort the orders wasn't sent. hive hasn't resumed the card. Its tab, hive: sort, says why.", "×"]],
+  ["stuck-send", ["Your answer to Sort the orders wasn't sent. hive hasn't taken the answer. Its tab, hive: sort, says why.", "You answered: Sort by date", "×"]],
+];
+for (const [id, says] of LEFT) {
+  for (const took of [false, true]) {
+    test(`a tile that is made anew during the 20 seconds after a click on ${id} looks 20 seconds later, and ${took ? "says nothing when hive took it" : "says so when hive hasn't taken it"}, and the card can be got going again`, async () => {
+      const { inTile, has, hasRow, box, click, starts, restarts, looks, checks, done } = await v3([stuck()]);
+      box().set_value("Sort by date");
+      click(id);
+      starts();
+      await looks([stuck()]);
+      await looks([], 1); // Which tabs are idle can't be told.
+      await done();
+      assert.equal(tabs().length, 1);
+      restarts();
+      assert.ok(!hasRow() && !has(id), "it is still on its way");
+      checks();
+      await looks([took ? working() : stuck()]);
+      await done();
+      const { ids } = inTile();
+      assert.deepEqual(ids.has("needs-unsent-r1") ? read(ids.get("needs-unsent-r1")).texts.map(({ text }) => text) : [], took ? [] : says);
+      assert.deepEqual([world.kept["hive-answers"], world.kept["hive-answers-under-way"]], [{}, {}], "and it is looked at no more");
+      assert.ok(hasRow() && has(id));
+    });
+  }
+}
+
+for (const id of ["stuck-resume", "stuck-send"]) {
+  test(`in the folder of a space with several repos, V3 says why what a click on ${id} sent has to be sent again, and not in the folder of another such space`, async () => {
+    const { inTile, box, click, starts, looks, done } = await v3([stuck({ repo: "web" })], SEVERAL);
+    box().set_value("Sort by date");
+    click(id);
+    starts();
+    await looks([]);
+    await done();
+    const says = () => inTile().ids.has("needs-unsent-r1");
+    assert.ok(says());
+    reads([], { ...SEVERAL, space: "s2" });
+    assert.ok(!says(), "another space doesn't say it");
+    reads([], SEVERAL);
+    assert.ok(says(), "and it is there again once you are back");
   });
 }

@@ -77,24 +77,24 @@ test("a run of the folder that holds a pinned area goes as two, the pinned one o
 });
 
 /** What hive test says when the rest goes as 2 shards, and when no earlier run of it counts. */
-const IN_2 = "The tests run as 2 shards, as the repo's hive.yaml says, and what they print shows once all have ended.";
-const NONE_COUNTED = "The other tests run as one, since hive has counted no run of these areas that left out exactly the pinned ones, passed and reported its tests, so it can't tell how many they have.";
+const IN_2 = "The tests run as 2 shards, by how long they took before, and what they print shows once all have ended.";
+const NONE_COUNTED = "The other tests run as one, since hive has counted no run of these tests that passed, so it can't tell how long they take.";
 
-/** Each row is the areas that hive test is given, and those of them that the rest has. Then the earlier run of the rest's areas that hive has counted, which passed as one: how many tests it had, and the areas that it left out. Then the TEST_SHARD of each run that the rest goes as, and what hive test says of that. */
-const REST: [what: string, asked: string[], rest: string[], tests: number, without: string[] | undefined, shards: string[], says: string[]][] = [
-  ["had 499 tests without the pinned area", ["herdr", "runner", "card"], ["herdr", "runner", "card"], 499, [PINNED_AREA], ["none"], []],
-  ["had 500 tests without the pinned area", ["herdr", "runner", "card"], ["herdr", "runner", "card"], 500, [PINNED_AREA], ["1/2", "2/2"], [IN_2]],
-  ["had 500 tests with the pinned area", ["herdr", "runner", "card"], ["herdr", "runner", "card"], 500, undefined, ["none"], [NONE_COUNTED]],
-  ["had 500 tests beside the pinned area, which it left out", [PINNED_AREA, "runner", "card"], ["runner", "card"], 500, [PINNED_AREA], ["1/2", "2/2"], [IN_2]],
-  ["had 500 tests beside the pinned area, which it wasn't told to leave out", [PINNED_AREA, "runner", "card"], ["runner", "card"], 500, undefined, ["none"], [NONE_COUNTED]],
+/** Each row is the areas that hive test is given, and those of them that the rest has. Then the earlier run of the rest's areas that hive has counted, which passed as one: how many seconds it took, and the areas that it left out. Then the TEST_SHARD of each run that the rest goes as, and what hive test says of that. */
+const REST: [what: string, asked: string[], rest: string[], seconds: number, without: string[] | undefined, shards: string[], says: string[]][] = [
+  ["took 149 seconds without the pinned area", ["herdr", "runner", "card"], ["herdr", "runner", "card"], 149, [PINNED_AREA], ["none"], []],
+  ["took 150 seconds without the pinned area", ["herdr", "runner", "card"], ["herdr", "runner", "card"], 150, [PINNED_AREA], ["1/2", "2/2"], [IN_2]],
+  ["took 150 seconds with the pinned area", ["herdr", "runner", "card"], ["herdr", "runner", "card"], 150, undefined, ["none"], [NONE_COUNTED]],
+  ["took 150 seconds beside the pinned area, which it left out", [PINNED_AREA, "runner", "card"], ["runner", "card"], 150, [PINNED_AREA], ["1/2", "2/2"], [IN_2]],
+  ["took 150 seconds beside the pinned area, which it wasn't told to leave out", [PINNED_AREA, "runner", "card"], ["runner", "card"], 150, undefined, ["none"], [NONE_COUNTED]],
 ];
 
-for (const [what, asked, rest, tests, without, shards, says] of REST) {
+for (const [what, asked, rest, seconds, without, shards, says] of REST) {
   test(`with test-shards: 2 and 2 idle machines, a run of areas that hold a pinned one, and that ${what}, hands that in once, only to its machine, and the rest as ${shards.length === 1 ? "one" : "2 shards"}, which leaves it out`, async (t) => {
     const dispatcher = await dispatcherWith(t, `${SAYS_SHARD}\n${SAYS_WITHOUT}`);
     const { home } = dispatcher;
     const mini = await joins(t, dispatcher, "mini");
-    countedBefore(rest, tests, without);
+    countedBefore(seconds, rest, without);
     const { checkout } = repoWithFile(t, 2, "mini");
     await until("both machines are idle", bothIdle);
     const { status, stdout, stderr } = hiveTest(checkout, ...asked);
@@ -319,6 +319,7 @@ test("a run of all the tests goes in shards on the free machines while a pinned 
   await until("b waits", () => b.said().endsWith(WAITS));
   const { waiting, waitingFor } = (await standsHere())!;
   assert.deepEqual([waiting, waitingFor], [1, [{ name: "mini", runs: 1 }]]);
+  countedBefore(600);
   const c = startTest(t, cardAt(t, "c", 3).folder);
   await until("both of the free machines have a shard", () => [home, studio.home].every((one) => hasBegun(one, "c")));
   assert.match(c.said(), /^The tests run as 2 shards, one for each machine that is free, /);

@@ -1,6 +1,5 @@
-// A small bee: one of a test run on the line under the word hive, which main.js
-// draws, or of an open subagent before a card's line in Agents, which agents.js
-// draws.
+// A small bee, such as that of an open subagent before a card's line in the list that
+// card-list.js draws.
 import { div, image } from "gpui-kit";
 
 /**

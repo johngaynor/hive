@@ -1,4 +1,4 @@
-// What the Routines tab says of each routine that can be started on the repo you
+// What the view Routines says of each routine that can be started on the repo you
 // are in, and when its Start can be pressed, and of each routine that runs there,
 // and when its Stop can be pressed. It imports nothing of Herdr's, so that the
 // tests can run it.

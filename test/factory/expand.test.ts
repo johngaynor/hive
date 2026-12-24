@@ -162,7 +162,7 @@ const notStarted = (what: string) => `automations/nightly: ${what}, and hive sta
 const SCHEDULED = notStarted('it has a trigger with provider "schedule" and event "cron_fired"');
 const NO_STAGE = 'it has no stage, and it must be "find", the routine\'s one step';
 const OTHER_STAGE = 'its stage is "look", and it must be "find", the routine\'s one step';
-/** The trigger that hive do and Start in the Routines tab stand for, and one of the spec's for a schedule. */
+/** The trigger that hive do and Start in Herdr's view Routines stand for, and one of the spec's for a schedule. */
 const DO = "{ provider: hive, event: do }";
 const CRON = '{ provider: schedule, event: cron_fired, schedule: { cron: "0 6 * * 1" } }';
 const NO_TRIGGERS = `${NIGHTLY}: must have required property 'triggers'`;

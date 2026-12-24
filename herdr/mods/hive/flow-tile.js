@@ -18,7 +18,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
-import { unreadNote } from "./agents.js";
+import { unreadNote } from "./card-list.js";
 import { take } from "./balance.js";
 import { DAYS } from "./flow-ranges.js";
 import { DASH } from "./scaling-chart.js";

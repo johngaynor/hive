@@ -85,7 +85,7 @@ test("a machine that can't be reached keeps its last readings, greyed, with a da
 /** Each row is how a machine stands, how many agents work on it, and what hovering it says and how its light is. Only this Mac's cell, the first, has agents. */
 const TIPS: [what: string, machine: object, agents: number, tip: string, light: string][] = [
   ["runs the tests of a card from an issue", row("this Mac", "busy", { id: "LAB-718", text: "add-a-json-flag · build", since: NOW - 4 * MINUTE }), 0, "LAB-718 · 4m", "busy"],
-  ["runs the tests of a card with no ID, which the Tests section names", row("this Mac", "busy", { text: "add-a-json-flag · build", since: NOW - 4 * MINUTE }), 0, "add-a-json-flag · build · 4m", "busy"],
+  ["runs the tests of a card with no ID, by its name", row("this Mac", "busy", { text: "add-a-json-flag · build", since: NOW - 4 * MINUTE }), 0, "add-a-json-flag · build · 4m", "busy"],
   ["runs tests of a checkout that isn't known", row("this Mac", "busy", { text: "running tests", since: NOW - 30_000 }), 0, "running tests · 30s", "busy"],
   ["runs tests, and agents work on it too", row("this Mac", "busy", { id: "LAB-718", since: NOW - 4 * MINUTE }), 3, "LAB-718 · 4m", "busy"],
   ["is idle since a while", row("this Mac", "idle", { since: NOW - 9 * MINUTE }), 0, "idle · 9m", "idle"],

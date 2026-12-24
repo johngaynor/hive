@@ -211,7 +211,7 @@ test("a card that a merge started says why its session ended, until another hive
   assert.match(status!.text, /^plan is running/);
 });
 
-test("a card that a merge started, whose session stopped for want of credit, says so as the Dashboard does", async (t) => {
+test("a card that a merge started, whose session stopped for want of credit, says so as the panel does", async (t) => {
   const said = { type: "assistant", message: { content: [{ type: "text", text: "Credit balance is too low" }] }, error: "billing_error" };
   const result = { type: "result", session_id: "s1", is_error: true, result: "Credit balance is too low" };
   const { watch, calls, go } = chain(t, [NEXT], { claude: [`${JSON.stringify(said)}\n${JSON.stringify(result)}`], code: 1 });

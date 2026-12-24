@@ -9,7 +9,7 @@ import type { TestContext } from "node:test";
 import { setLevel } from "../../src/runner/level.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
 import { standsHere } from "../../src/runner/stands.ts";
-import { repoWithFile, startTest, test, until } from "../dispatching.ts";
+import { countedBefore, repoWithFile, startTest, test, until } from "../dispatching.ts";
 import { MINUTE } from "./dispatcher-shared.ts";
 import { LOOK, allEnded, busyMini, cantReach, drawn, isFree, names, sceneOf, sorted } from "./rent-level-shared.ts";
 import type { Scene, Working } from "./rent-level-shared.ts";
@@ -64,6 +64,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       for (const name of ["ubuntu@rent-10002", ...others]) (await works(name)).passAll();
       const { machines, renting } = (await standsHere())!;
       assert.deepEqual([machines.filter(({ state }) => state === "idle").length, renting], [2 + others.length, { rented: 2, why: null, spare: 1 }]);
+      countedBefore(600);
       const split = startTest(t, repoWithFile(t, 3).checkout);
       assert.equal(await split.ended, 0, split.said());
       assert.deepEqual(split.said().match(/^The tests run as .*$/gm), [says]);
@@ -73,10 +74,9 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     },
   ]),
   ...([
-    ["with test-shards: 4 at max while 8 machines are idle goes as 8 shards", 4, "max", 8, 8, "The tests run as 8 shards, the most at the level max, and what they print shows once all have ended."],
-    ["with test-shards: 4 at max while 9 machines are idle goes as no more than 8 shards", 4, "max", 9, 8, "The tests run as 8 shards, the most at the level max, and what they print shows once all have ended."],
-    ["with test-shards: 4 at max while 5 machines are idle goes as 5 shards", 4, "max", 5, 5, "The tests run as 5 shards, one for each machine that is free, and what they print shows once all have ended."],
-    ["with test-shards: 10 at max while 10 machines are idle goes as the 10 shards that hive.yaml says", 10, "max", 10, 10, "The tests run as 10 shards, as the repo's hive.yaml says, and what they print shows once all have ended."],
+    ["with test-shards: 4 at max while 8 machines are idle goes as the 4 shards that hive.yaml says", 4, "max", 8, 4, "The tests run as 4 shards, as the repo's hive.yaml says, and what they print shows once all have ended."],
+    ["with test-shards: 4 at max while 3 machines are idle goes as 3 shards", 4, "max", 3, 3, "The tests run as 3 shards, one for each machine that is free, and what they print shows once all have ended."],
+    ["with test-shards: 10 at max while 10 machines are idle goes as the 6 shards that 600 seconds give", 10, "max", 10, 6, "The tests run as 6 shards, by how long they took before, and what they print shows once all have ended."],
     ["with test-shards: 4 at max while 1 machine is idle goes as one", 4, "max", 1, 0, "The tests run as one, since fewer than 2 machines are free."],
     ["with test-shards: 4 at max while a run waits goes as one", 4, "max", 0, 0, "The tests run as one, since 1 run waits for a machine."],
     ["with no test-shards at max while 8 machines are idle goes as one", undefined, "max", 8, 0, null],
@@ -89,6 +89,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       const mini = idle === 0 ? await busyMini(scene) : null; // With none idle, a run waits.
       if (mini !== null) await scene.handsIn("a");
       for (const name of names(idle)) (await scene.works(`ubuntu@${name}`)).passAll();
+      countedBefore(600);
       const run = startTest(t, repoWithFile(t, testShards).checkout);
       if (mini !== null) await until("hive test says how the tests run", () => run.said().includes("The tests run as "));
       mini?.passAll();

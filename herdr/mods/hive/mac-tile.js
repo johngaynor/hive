@@ -5,14 +5,13 @@
 // that is ready, which the tile doesn't show. It says nothing of test runs, also
 // while a dispatcher runs and this Mac can't run its tests.
 //
-// The tile reads by itself, whether or not the bottom bar is on, and only while
-// hive-v3 is. It keeps the bars of its two charts itself too: one for each read,
-// every 5 seconds, and the newest 24 of them, so that a chart is the last 2 minutes.
+// The tile reads by itself, whether or not the bottom bar is on. It keeps the bars
+// of its two charts itself too: one for each read, every 5 seconds, and the newest 24
+// of them, so that a chart is the last 2 minutes.
 // A reading that couldn't be taken leaves its place in the chart empty, and so does
 // a round that starts no read, since the last one still runs or the window can't be
-// seen. The charts start anew when hive-v3 comes on, and after more than a minute
-// with no round, as when the Mac slept. It then always reads, whether or not the
-// window can be seen.
+// seen. The charts start anew after more than a minute with no round, as when the Mac
+// slept. It then always reads, whether or not the window can be seen.
 //
 // It follows its own design, whose text is smaller than elsewhere in the panel and
 // whose bars are grey until they are past a limit. The charts depart from it on
@@ -20,7 +19,6 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, window } from "herdr";
-import { isV3 } from "./layout.js";
 import { levelOf, readingsOf, verdictOf } from "./readings.js";
 
 /** How often this Mac is read. Each of those rounds has one place in the charts. */
@@ -57,9 +55,8 @@ export class MacTile {
   busy = false;
   /** The bar of the read that runs, until it is in the charts, and null otherwise. */
   coming = null;
-  /** Whether hive-v3 was on at the last look, and when the last round was. */
-  on = false;
-  at = 0;
+  /** When the last round was. Before the first one, it is so long ago that the tile starts. */
+  at = -Infinity;
   /** How often it has started anew, so that a read from before that counts for nothing. */
   starts = 0;
 
@@ -69,15 +66,11 @@ export class MacTile {
     this.look(cx, true);
   }
 
-  /** Reads when it is time to: on the timer, or at once when hive-v3 has just come on or the Mac has woken. Only while hive-v3 is on. */
+  /** Reads when it is time to: on the timer, or at once when the tile has just been made or the Mac has woken. */
   look(cx, timed) {
-    if (!isV3()) {
-      this.on = false;
-      return;
-    }
     const now = Date.now();
-    if (!this.on || now - this.at > STALE_MS) {
-      Object.assign(this, { data: null, bars: [], busy: false, coming: null, on: true, at: now, starts: this.starts + 1 });
+    if (now - this.at > STALE_MS) {
+      Object.assign(this, { data: null, bars: [], busy: false, coming: null, at: now, starts: this.starts + 1 });
       this.read(cx); // Also while the window can't be seen, so that the tile has figures once it can.
       return;
     }

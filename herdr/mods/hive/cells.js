@@ -62,8 +62,8 @@ export function keepReadings(before, macs) {
 }
 
 /**
- * A cell for each machine, this one first. `rows` are the machines as the Tests
- * section has them, and none says that how they stand isn't known, so there is
+ * A cell for each machine, this one first. `rows` are the machines as tests.js
+ * shares them, and none says that how they stand isn't known, so there is
  * this one, by the `name` it was given, if any. `gauges` have the readings of each, by name: the history, and the
  * reading now, which is null when it couldn't be read. `agents` is how many
  * cards work on this computer, and `problem` why it couldn't be read.

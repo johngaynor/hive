@@ -1,13 +1,14 @@
 // Starts hive: none
 // What card-timeline-log.ts reads of the log of a repo in a temporary folder, for the tile
-// Card timeline of hive-v3, what it prints, and the figures of a card with two runs.
+// Card timeline of hive-v3, what it prints, and the chart and the figures of a card with two
+// runs.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { readTimeline } from "../../herdr/mods/hive/card-timeline-log.ts";
-import { figuresOf } from "../../herdr/mods/hive/card-timeline.js";
+import { chartOf, figuresOf } from "../../herdr/mods/hive/card-timeline.js";
 import { lockRun } from "../../src/card/run-file.ts";
 import { clonedRepo } from "../fake-claude.ts";
 
@@ -42,6 +43,17 @@ test("the reader of Card timeline gives the lines of the newest run of the card,
     ],
   });
   assert.deepEqual(readTimeline(checkout, "c", checkout), { pid: null, lines: [] }, "a card with no line");
+});
+
+test("the chart of a card with two runs has only the newest, from its own first line on", (t) => {
+  const { checkout } = clonedRepo(t, { space: false });
+  const older = [line("research", "started", { time: OLD, run: OLD }), line("research", "done", { time: "2026-12-22T09:30:00.000Z", run: OLD, seconds: 1800 })];
+  writeFileSync(logIn(checkout), textOf(...older, line("plan", "started", { time: NEW }), line("plan", "done", { time: "2026-12-23T09:10:00.000Z", seconds: 600 })));
+  const read = readTimeline(checkout, "a", checkout);
+  assert.ok("lines" in read);
+  const chart = chartOf(read, ["plan", "build"], read.lines as Parameters<typeof chartOf>[2], Date.parse("2026-12-23T09:20:00.000Z"), 200)!;
+  assert.deepEqual(chart.lanes.map(({ step }) => step), ["plan", "build"]);
+  assert.deepEqual(chart.bars.map(({ lane, left, width, words }) => [lane, left, width, words]), [[0, 0, 100, "10m"]]);
 });
 
 test("the figures of a card with two runs are of the newest one alone, though the older one waited and was sent back", (t) => {

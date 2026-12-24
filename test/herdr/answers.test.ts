@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { maySend, mayResume, mayTell, needing, shownAs, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken, withFirst } from "../../herdr/mods/hive/answers.js";
+import { maySend, mayResume, mayTell, shownAs, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken } from "../../herdr/mods/hive/answers.js";
 
 const asks = (key = "q1") => ({ key, text: "Should it have a header line?\nI recommend yes.", quick: "yes", command: ["node", "cli.ts", "answer"] });
 /** A card that asks something, as cards.ts gives it. */
@@ -89,45 +89,5 @@ for (const [what, read, of, before, after] of RESUME_LOOKS) {
       if (expected === null) assert.equal(said, null);
       else assert.match(said!, expected);
     }
-  });
-}
-
-const other = (status: string, more: object = {}) => ({ name: status, folder: `/code/${status}`, status, text: "", asks: null, resume: null, ...more });
-
-/** Each row is the folder of the card that was picked, if any, and the names of the one that shows first, the questions below it, and the other cards. */
-const PICKED: [what: string, folder: string | null, first: string | null, questions: string[], also: string[]][] = [
-  ["no card", null, null, ["export-orders", "q"], ["See PR", "sort"]],
-  ["a card that asks", "/code/q", "q", ["export-orders"], ["See PR", "sort"]],
-  ["a stuck card", "/code/sort", "sort", ["export-orders", "q"], ["See PR"]],
-  ["a card that needs nothing any more", "/code/gone", null, ["export-orders", "q"], ["See PR", "sort"]],
-];
-for (const [what, folder, first, questions, also] of PICKED) {
-  test(`the Dashboard lists each card once, with the one that was picked first, when that is ${what}`, () => {
-    const cards = [card(), card({ name: "q", folder: "/code/q", asks: asks("q2") }), other("See PR"), stuck()];
-    const got = withFirst(needing(cards as any[], new Set()), folder);
-    const names = (cards: any[]) => cards.map(({ name }) => name);
-    assert.deepEqual([got.first?.name ?? null, names(got.questions), names(got.also)], [first, questions, also]);
-  });
-}
-
-const MACHINE = { kind: "machine", name: "mini", text: "Operation timed out" };
-const REPO = { kind: "repo", name: "api", text: "main isn't up to date, since the checkout is on mine" };
-
-/** Each row is the cards of a repo, the keys of what is on its way, the questions and other cards that need you, by status, how many the tab counts, and what its watch says needs you that isn't a card. */
-const NEEDING: [what: string, cards: object[], sent: string[], questions: string[], also: string[], count: number, needs?: object[]][] = [
-  ["no cards", [], [], [], [], 0],
-  ["only cards that are in hand", [other("Working"), other("On PR"), other("Finished")], [], [], [], 0],
-  ["a question", [card()], [], ["Asking"], [], 1],
-  ["a question and each kind of card with nothing to answer", [card(), other("See PR"), other("No PR"), stuck()], [], ["Asking"], ["See PR", "No PR", "Stuck"], 4],
-  ["a question and a resume that are on their way", [card(), stuck(), other("No PR")], ["q1", "r1"], ["Asking"], ["Stuck", "No PR"], 1],
-  ["cards with no resume or link, as an older panel gave them", [{ ...stuck(), resume: undefined }, { ...other("See PR"), link: undefined }], [], [], ["Stuck", "See PR"], 2],
-  ["only a machine and the main folder", [], [], [], [], 2, [REPO, MACHINE]],
-  ["a question, one that is on its way, and a machine", [card(), card({ asks: asks("q2") })], ["q1"], ["Asking", "Asking"], [], 2, [MACHINE]],
-];
-for (const [what, cards, sent, questions, also, count, needs] of NEEDING) {
-  test(`the Dashboard lists and counts, with ${what}`, () => {
-    const got = needing(cards as any[], new Set(sent), needs as any[] | undefined);
-    assert.deepEqual([got.questions.map(({ status }: any) => status), got.also.map(({ status }: any) => status), got.count], [questions, also, count]);
-    assert.deepEqual(got.needs, needs ?? []);
   });
 }

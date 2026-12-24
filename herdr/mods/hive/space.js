@@ -19,7 +19,7 @@
 //
 // space.ts reads it with hive's own code, each time Settings comes to show, every few
 // seconds while it shows, and at once in another space. Nothing is read while another
-// view of V3 or Vibe shows, though Herdr may draw the tile then. space.ts is given
+// view shows, though Herdr may draw the tile then. space.ts is given
 // the name of the space of the repo you are in, as space-chat.js has it,
 // and the folder of the Herdr space, which it goes by when there is no such name. This works out nothing about spaces. It only
 // says which one to read, and draws what that says. A name, a folder or a link that
@@ -52,7 +52,7 @@
 import { div } from "gpui-kit";
 import { Input, InputState, h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, window } from "herdr";
-import { panel } from "./dashboard.js";
+import { panel } from "./boxes.js";
 import { BLINK_MS, button } from "./dropdown.js";
 import { ChatStarter, changeButton, fixButton, newSpaceButton } from "./space-chat.js";
 import { ELSEWHERE, LOOKING, NO_SPACE, click, clicked, clickedIn, factoryDrawn, knownHere, tellSpaceRead, unreadLine, where } from "./space-read.js";
@@ -269,7 +269,7 @@ export class SpaceView {
       this.linkBoxes.system.set_value(LINK); // So that the samples have a box with a link and an empty one.
       return;
     }
-    tellSpaceRead(null); // Herdr keeps both over a restart and while Vibe shows.
+    tellSpaceRead(null); // Herdr keeps both over a restart.
     click(null);
     for (const box of Object.values(this.linkBoxes)) box.on("change", (_event, cx) => cx.notify()); // Whether Set takes a click goes by its text.
     cx.timer.every(READ_MS, (cx) => {

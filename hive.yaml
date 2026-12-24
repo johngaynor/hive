@@ -65,11 +65,12 @@ automerge: true
 # a routine's card goes" in docs/routines.md.
 issues: LAB
 
-# A run of all the tests through the dispatcher, or of areas that had 500 or more
-# tests, goes as up to this many shards, one for each machine that is free, each a
-# run of its own with TEST_SHARD=i/k. See "Taking turns with the tests" in
-# docs/tests.md.
-test-shards: 4
+# A run of the tests through the dispatcher goes as shards by how long they took
+# before, one for each 100 seconds, no more than the machines that are free, and no
+# more than this. Each is a run of its own with TEST_SHARD=i/k. 32 is the most
+# machines that the dispatcher rents, so it is no limit in practice. See "Taking
+# turns with the tests" in docs/tests.md.
+test-shards: 32
 
 # A run of only this test area through the dispatcher goes only to this machine,
 # and fails when that can't take it. Herdr's check of the mod needs herdr-app, which
