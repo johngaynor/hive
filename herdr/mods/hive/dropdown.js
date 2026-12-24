@@ -27,12 +27,13 @@ export const face = (id) => h_flex().id(`${id}-face`).h_full().px(10).gap(6).ite
 /** The square before a button's label or the active space's name, in honey. */
 export const mark = (t) => div().flex_none().size(6).bg(t.accent);
 
-/** A button. While it is `busy`, its label says what is happening, after a square that is `faint` for half of each blink. It takes a click only when it isn't, and there is something to do on one. */
-export function button(t, id, label, { busy, faint }, click) {
-  const it = control(t, id).font_medium();
-  if (busy) return it.text_color(t.muted).child(face(id).child(mark(t).opacity(faint ? BLINKED : 1)).child(label));
-  if (click === undefined) return it.opacity(WAITING).child(face(id).child(label));
-  return it.cursor_pointer().on_click((_event, cx) => click(cx)).child(face(id).hover((s) => s.bg(t.hover)).child(label));
+/** A button. While it is `busy`, its label says what is happening, after a square that is `faint` for half of each blink. It takes a click only when it isn't, and there is something to do on one. It is as wide as its label, or, when it `fills`, as what it is in, with the label in the middle. */
+export function button(t, id, label, { busy, faint, fills = false }, click) {
+  const it = control(t, id).font_medium().when(fills, (el) => el.w_full());
+  const its = face(id).when(fills, (el) => el.w_full().justify_center());
+  if (busy) return it.text_color(t.muted).child(its.child(mark(t).opacity(faint ? BLINKED : 1)).child(label));
+  if (click === undefined) return it.opacity(WAITING).child(its.child(label));
+  return it.cursor_pointer().on_click((_event, cx) => click(cx)).child(its.hover((s) => s.bg(t.hover)).child(label));
 }
 
 /** How high a menu is with `count` lines. It has room for one with none. */
