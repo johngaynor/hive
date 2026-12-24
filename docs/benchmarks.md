@@ -188,9 +188,10 @@ How it ends is kept with its run:
 | -- | -- |
 | `done` | The step that would come next is one of those to stop before, or is [inside one of them](the-factory-spec.md#steps-inside-a-step). When the card comes to none of them, it ends at the factory's end |
 | `failed` | A step hands off that it can't be done |
+| `asked` | A step or a gate asks something that [hive doesn't answer](#what-stands-in-for-you-in-a-trial) |
 
 - **Once it has ended, none of its steps runs again,** also not with `hive resume` or `hive answer` in its worktree.
-- **It waits for an answer as a card does,** when a step asks or a gate does. A gate after the last step asks first, and the trial ends only once that is approved.
+- **A gate after the last step asks first,** and the trial ends as `done` only once that is approved.
 - **It stops as a card does when a step crashes or when it keeps going round.** It hasn't ended then.
 - **`hive stop` in its worktree stops it as it does a card,** until `hive resume`. When the trial has ended, also as `hive stop` was at it, it says that instead. It looks for no pull request, also when [something else changed the trial's run](what-an-agent-can-do.md#what-an-agent-can-do), since a trial has none.
 - **[The factory's scorers](the-factory-spec.md#scorers) grade it as they do a card.** So one with `scopeMode: task` grades it at the factory's end, before the trial ends, and not when it ends before a step, since the card hasn't been through all its steps then.
@@ -200,9 +201,9 @@ What a trial leaves out:
 - **It needs no space,** though [no other card starts without one](spaces.md#spaces). The factory has to be [for the real repo](the-factory-spec.md#the-repos-that-a-factory-and-its-workers-name), when it names repos.
 - **hive reads, moves and comments on no issue for it,** in Linear or on GitHub.
 - **It writes no event** to [the events file](the-events-file.md#the-events-file), so the notifier sends nothing.
-- **hive files no issue from it,** also when `issues` in the repo's `hive.yaml` names a place. [The cards that a step gives](routines.md#where-the-pr-steps-cards-go) stay in its hand-off, and the trial waits for an answer. A [flaky test](the-log.md#the-log) of a trial is filed nowhere.
+- **hive files no issue from it,** also when `issues` in the repo's `hive.yaml` names a place. [The cards that a step gives](routines.md#where-the-pr-steps-cards-go) stay in its hand-off, which asks as any other question does. A [flaky test](the-log.md#the-log) of a trial is filed nowhere.
 
-**Its steps' agents may do what a card's may.** So a step that is to reach GitHub, such as `pr`, belongs among those to stop before.
+**Its steps' agents get no `git push`, `gh pr create` or `gh pr edit`, and their commands in the sandbox can't read the real repo.** Nor are they given the `CLAUDE.md`, the designs or the other repos of a space that the real repo is in. [What a trial's agents get](what-an-agent-can-do.md#what-a-trials-agents-get) says more, also of the ways to the real repo that stay open. So a step that is to reach GitHub, such as `pr`, belongs among those to stop before.
 
 **Its services come up [as a card's do](step-keys.md#bringing-up-a-steps-services),** which leaves two gaps in a repo whose `hive.yaml` names services:
 
@@ -210,3 +211,20 @@ What a trial leaves out:
 - **Services that a last step keeps up stay up,** as with `x-keep-services: true`, when the trial goes to the factory's end. No watch brings them down. While the trial's worktree is there, a card that needs their slot does, and after that it is yours to do.
 
 **Its log is that of the trial's repo,** the file `hive-log.jsonl` in the `.git` folder of `repo`, with each step's time and cost, the findings and the scores. The real repo's log gets no line, and `removeTrialRepo` removes the trial's with the rest.
+
+### What stands in for you in a trial
+
+A trial doesn't wait for you. hive answers in your place, **at most twice in one trial**, gates and questions together:
+
+| What asks | What hive answers |
+| -- | -- |
+| A gate | `approve` |
+| A step that asks something, and says that a plain yes takes what it recommends | `yes` |
+| A step that asks anything else | Nothing. The trial ends as `asked` |
+| Whatever asks after hive has answered twice | Nothing. The trial ends as `asked` |
+
+- **The trial goes on as a card does after your own answer.** After `approve` it goes to the step's next gate or on from the step, and after `yes` the step that asked runs again, and its agent is told of the answer as if it were yours.
+- **hive's own gate counts too,** which asks before a step sends the card back to the same earlier step a 4th time. That is counted since the last answer, hive's or yours, or since you last ran `hive resume` on the trial while nothing in it asked.
+- **The log has the same lines as a card's.** Each time that a step asks, it has a `needs-human` line, whether hive answered or not. A gate has no line of its own, in a trial or in a card.
+- **The run says which answers hive gave,** in `answered` of its `trial`: for each, how many hand-offs there were then, and the gate's name, which is `needs-human` for what a step asked and `send-back` for hive's own gate. The answer itself is with the hand-off that it was given to.
+- **An answer of yours doesn't count,** such as one that you give with `hive answer` in the worktree of a trial that `hive stop` stopped.

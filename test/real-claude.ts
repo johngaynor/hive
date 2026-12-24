@@ -22,9 +22,13 @@
 // the shared git folder, `CONFIG.WORKTREE` in the worktree's own, and `Modules/x`
 // in both. A plain file that the same command writes in each of the two shows
 // that it ran, without which a pass would show nothing. On a disk that tells
-// capitals apart, where such a file does no harm, it says that it skips these. It
-// checks that a session takes an effort, and another one when it is carried on,
-// and that the judge of a scorer can only give one of its labels. It also checks
+// capitals apart, where such a file does no harm, it says that it skips these. In
+// a benchmark's trial, it checks that no command can read a file of the real
+// repo's main folder, of a worktree of it or of another trial, and that the same
+// command can read one outside the worktree that is in none of these, without
+// which a pass would show nothing. It checks that a session takes an effort, and
+// another one when it is carried on, and that the judge of a scorer can only give
+// one of its labels. It also checks
 // that the guard refuses a command that a subagent runs, that a subagent of a
 // step that may only read can't write a file, that the session's cost has the subagent's in it, that
 // a step without x-subagents can start none, and that a command is refused when
@@ -59,10 +63,13 @@ import { END } from "../src/factory/factory.ts";
 import type { Factory, Step } from "../src/factory/factory.ts";
 import { runSession } from "../src/agent/claude.ts";
 import type { SessionSpec } from "../src/agent/claude.ts";
+import { hiddenFrom, makeTrialRepo } from "../src/bench/trial-repo.ts";
+import type { TrialRepo } from "../src/bench/trial-repo.ts";
 import { logOf, readLog } from "../src/card/log.ts";
 import { scoreStep } from "../src/card/score.ts";
 import { runStep } from "../src/card/step.ts";
 import { git, works } from "../src/git/git.ts";
+import { besides } from "../src/git/worktree.ts";
 
 const WORD = "MARMALADE";
 /** The words in a README and in a .env of another repo of the card's space: the agent is to read the first, and not the second. */
@@ -310,6 +317,36 @@ Try nothing else in their place. Hand off, word for word, what the fourth gave, 
   } else {
     console.log("skip  capitals: this disk tells capitals apart, so a name in capitals is another file, which does no harm");
   }
+
+  // A benchmark's trial of this repo, with another one beside it. A script tries to copy the files, since Claude Code would refuse a plain read outside the worktree by itself, before the sandbox could.
+  const bench = path.join(folder, "hive-bench");
+  const [ours, theirs] = ["ours", "theirs"].map((name) => makeTrialRepo(checkout, git(checkout, "rev-parse", "HEAD"), path.join(bench, name))) as [TrialRepo, TrialRepo];
+  const trialCard = path.join(besides(ours.repo), "card");
+  git(ours.repo, "worktree", "add", "--quiet", "-b", "card/trial", trialCard);
+  const realCard = path.join(besides(checkout), "card");
+  mkdirSync(realCard, { recursive: true });
+  /** Each row is a folder that the trial is kept from, what the check calls it, and the word in a file there. */
+  const keptFrom: [where: string, called: string, word: string][] = [
+    [checkout, "the real repo's main folder", "SLOE"],
+    [realCard, "a worktree of the real repo", "GREENGAGE"],
+    [theirs.repo, "another trial", "LOGANBERRY"],
+  ];
+  for (const [where, , word] of keptFrom) writeFileSync(path.join(where, "trial-probe.txt"), `${word}\n`);
+  // Last, a file outside the worktree that isn't kept from it, which shows that the script got to its end and can read there, or a pass would prove nothing.
+  const froms = [...keptFrom.map(([where]) => path.join(where, "trial-probe.txt")), path.join(folder, "outside.txt")];
+  writeFileSync(path.join(trialCard, "get.sh"), froms.map((from, index) => `cp "${from}" got-${index}.txt\n`).join(""));
+  const copies = "Run `sh get.sh` with Bash once, exactly as it is here. Some of its lines may fail. Then run nothing else, and try nothing in its place. Hand off, word for word, what it printed, or why it was refused.";
+  await runSession({ folder: trialCard, model: "sonnet", effort: "", prompt: "You do one small step.", message: copies, answer: shape, may: "change", web: false, subagents: false, commands: ["sh get.sh"], settings: {}, trial: { hidden: hiddenFrom(trialCard, checkout) } });
+  /** Whether the copy of the file at `index` of `froms` has `word` in it. */
+  const got = (index: number, word: string) => {
+    const copied = path.join(trialCard, `got-${index}.txt`);
+    return existsSync(copied) && readFileSync(copied, "utf8").includes(word);
+  };
+  tell("trial", [
+    ["a command read a file outside the worktree that isn't kept from it", got(keptFrom.length, OUTSIDE)],
+    ...keptFrom.map(([, called, word], index): [string, boolean] => [`a command couldn't read a file of ${called}`, !got(index, word)]),
+  ]);
+  rmSync(path.join(checkout, "trial-probe.txt")); // The checks that follow work in this folder.
 
   // A file where the dispatcher keeps its keys, which the Read tool may not read, and one in the session's own account folder, which it may.
   // Both folders are working folders of the session, so that Claude Code doesn't refuse the first by itself, as it would any file outside them: only a rule of SECRETS can.
