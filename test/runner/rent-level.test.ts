@@ -153,20 +153,29 @@ for (const [what, one, its, stands, getsNone, does, level = "low"] of DECIDES) {
   });
 }
 
-/** Each row is the level, for how many seconds the one machine that is rented has had no run, how many seconds ago the rented machines were last in use, and whether it is given back, while no run waits. */
-const IDLES: [what: string, level: "moderate" | "aggressive", idle: number, used: number, isGivenBack: boolean][] = [
+/** Each row is the level, for how many seconds the one machine that is rented has had no run, how many seconds ago the rented machines were last in use, and whether it is given back, while no run waits. The row ends with the idle time in minutes that is set, or with nothing when none is. */
+const IDLES: [what: string, level: "low" | "moderate" | "aggressive" | "max" | "off", idle: number, used: number, isGivenBack: boolean, set?: number][] = [
   ["keeps a machine that has had no run for 59 seconds", "moderate", 59, 59, false],
   ["gives back a machine that has had no run for a minute", "moderate", 60, 60, true],
   ["keeps a machine that has had no run for 59 seconds", "aggressive", 59, 59, false],
   ["gives back a machine that has had no run for a minute", "aggressive", 60, 60, true],
   ["keeps the spare, idle for an hour, 59 seconds after the rented machines were last in use", "aggressive", 3600, 59, false],
   ["gives back the spare, idle for an hour, a minute after the rented machines were last in use", "aggressive", 3600, 60, true],
+  ...(["low", "moderate", "aggressive"] as const).flatMap((level): typeof IDLES => [
+    ["keeps a machine that has had no run for 4 minutes 59 seconds", level, 299, 299, false, 5],
+    ["gives back a machine that has had no run for 5 minutes", level, 300, 300, true, 5],
+  ]),
+  ["keeps the spare, idle for an hour, 4 minutes 59 seconds after the rented machines were last in use", "aggressive", 3600, 299, false, 5],
+  ["gives back the spare, idle for an hour, 5 minutes after the rented machines were last in use", "aggressive", 3600, 300, true, 5],
+  ["keeps a machine that has had no run for an hour", "max", 3600, 3600, false, 5],
+  ["gives back a machine that has just had its run end", "off", 0, 0, true, 5],
 ];
 
-for (const [what, level, idle, used, isGivenBack] of IDLES) {
-  test(`the level ${level} ${what}`, async () => {
+for (const [what, level, idle, used, isGivenBack, set] of IDLES) {
+  test(`the level ${level} ${what}${set === undefined ? "" : `, with ${set} minutes set`}`, async () => {
     const facts = { runs: [], workers: [{ ...worker("free", 0), since: NOW - idle * 1000 }], getsNone: () => false };
-    assert.deepEqual(decided(level, facts, [machine(120)], NOW, NOW - used * 1000), { rent: 0, idle: isGivenBack ? ["rent-1"] : [], silent: [] });
+    const given = decided(level, facts, [machine(120)], NOW, NOW - used * 1000, new Map(), new Map(), set === undefined ? undefined : set * MINUTE);
+    assert.deepEqual(given, { rent: level === "max" ? 31 : 0, idle: isGivenBack ? ["rent-1"] : [], silent: [] });
   });
 }
 
@@ -245,9 +254,10 @@ const TWO: AwsAnswer = { prints: { Reservations: [{ Instances: names(2).map((nam
 /** An answer of aws with none. */
 const NONE: AwsAnswer = { prints: { Reservations: [] } };
 
-/** What stands in for the rest: the file with the level, or null for none, or "a folder" in its place, what the dispatcher says of how it rents, or 500 for an error, or nothing when none runs, whether a machine has a price, or "a folder" in place of the file with the prices, and what aws answers. */
+/** What stands in for the rest: the file with the level, or null for none, or "a folder" in its place, the file with the idle time in the same way, what the dispatcher says of how it rents, or 500 for an error, or nothing when none runs, whether a machine has a price, or "a folder" in place of the file with the prices, and what aws answers. */
 interface Around {
   file?: string | null;
+  idle?: string | null;
   dispatcher?: object | 500;
   hasPrice?: boolean | "a folder";
   aws?: AwsAnswer;
@@ -274,6 +284,13 @@ function rentLevel(t: TestContext, args: string[]): Promise<Ended> {
 const until1602 = (said: string, next: string) => said.replace(":", ` until 22 Dec 16:02, and then ${next}:`);
 const AT_1602 = "2099-12-22T10:32:00.000Z"; // By the clock of Kolkata.
 const NO_LEVEL = "~/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate, aggressive, max and off. Set one with hive rent level <level>.\n";
+
+/** What hive says of a level while the idle time can't be told, from what it says of it with 1 minute, and why. */
+const untold = (said: string, why: string) => said.replace("after 1 minute with", "after the idle time with") + why;
+const NO_IDLE = "~/.hive/dispatcher/rent-idle has no idle time that hive knows. Set one with hive rent idle <time>, as in hive rent idle 1m.\n";
+const IDLE_UNREAD = "The idle time can't be read from ~/.hive/dispatcher/rent-idle: EISDIR: illegal operation on a directory, read\n";
+/** A dispatcher that has no machine rented. */
+const NONE_RENTED = { renting: { rented: 0, why: null } };
 
 /** Each row is what is there, what the command is given, or null for nothing, how it ends, the file with the level then, and how often it calls aws. The test's home folder is ~ in what it says. */
 const SAYS: [what: string, around: Around, given: string | string[] | null, ends: Ended, file: string | null, calls: number][] = [
@@ -310,9 +327,14 @@ const SAYS: [what: string, around: Around, given: string | string[] | null, ends
   ["says why it can't reach AWS itself", { file: "low\n", aws: { says: NO_SIGN_IN } }, null, { status: 0, stdout: LOW + UNKNOWN + cantReach(NO_SIGN_IN) + NO_DISPATCHER, stderr: "" }, "low\n", 1],
   ["says so when the file can't be read", { file: "a folder" }, null, { status: 1, stdout: "", stderr: "The level at which the dispatcher rents can't be read from ~/.hive/dispatcher/rent-level: EISDIR: illegal operation on a directory, read\n" }, "a folder", 0],
   ["says so when the level can't be saved", { file: "a folder" }, "low", { status: 1, stdout: "", stderr: "The level can't be saved to ~/.hive/dispatcher/rent-level: EISDIR: illegal operation on a directory, rename '~/.hive/dispatcher/rent-level.new' -> '~/.hive/dispatcher/rent-level'\n" }, "a folder", 0],
+  ...([["low", LOW], ["moderate", MODERATE], ["aggressive", AGGRESSIVE]] as const).map(([level, says]): (typeof SAYS)[number] => [`says the idle time that is set at ${level}`, { file: `${level}\n`, idle: "5\n", dispatcher: NONE_RENTED }, null, { status: 0, stdout: `${says.replace("after 1 minute with", "after 5 minutes with")}No machine is rented.\n`, stderr: "" }, `${level}\n`, 0]),
+  ["says why the idle time can't be told when its file can't be understood", { file: "low\n", idle: "61\n", dispatcher: NONE_RENTED }, null, { status: 0, stdout: `${untold(LOW, NO_IDLE)}No machine is rented.\n`, stderr: "" }, "low\n", 0],
+  ["says why the idle time can't be told when its file can't be read", { file: "aggressive\n", idle: "a folder", dispatcher: NONE_RENTED }, null, { status: 0, stdout: `${untold(AGGRESSIVE, IDLE_UNREAD)}No machine is rented.\n`, stderr: "" }, "aggressive\n", 0],
+  ["sets low while the idle time can't be told, and says why", { idle: "soon\n" }, "low", { status: 0, stdout: untold(LOW, NO_IDLE) + NO_DISPATCHER, stderr: "" }, "low\n", 0],
+  ["sets off while the idle time can't be told, and says nothing of it", { file: "low\n", idle: "soon\n" }, "off", { status: 0, stdout: OFF + NO_DISPATCHER, stderr: "" }, "off\n", 0],
 ];
 
-for (const [what, { file = null, dispatcher, hasPrice = false, aws = "never" }, given, ends, after, calls] of SAYS) {
+for (const [what, { file = null, idle = null, dispatcher, hasPrice = false, aws = "never" }, given, ends, after, calls] of SAYS) {
   test(`hive rent level ${what}`, async (t) => {
     if (dispatcher === undefined) ownHome(t, "exit 0");
     else await fakeDispatcher(t, (to) => to.writeHead(dispatcher === 500 ? 500 : 200).end(JSON.stringify({ workers: [], waiting: [], ...(dispatcher === 500 ? {} : dispatcher) })));
@@ -320,6 +342,8 @@ for (const [what, { file = null, dispatcher, hasPrice = false, aws = "never" }, 
     mkdirSync(path.dirname(at), { recursive: true });
     if (file === "a folder") mkdirSync(at);
     else if (file !== null) writeFileSync(at, file);
+    if (idle === "a folder") mkdirSync(dispatcherFile("rent-idle"));
+    else if (idle !== null) writeFileSync(dispatcherFile("rent-idle"), idle);
     if (hasPrice === "a folder") mkdirSync(dispatcherFile("prices"));
     else if (hasPrice) writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-2\n");
     const called = fakeAws(t, aws);

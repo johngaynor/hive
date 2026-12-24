@@ -16,11 +16,15 @@ import type { Scene, Working } from "./rent-level-shared.ts";
 
 /** Each row is how things stand, the level, or null when none was set, and what happens then. */
 const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestContext) => Promise<void>][] = [
-  [
-    "a spare is rented beside the machine for the one run that waits, stays while that one has the run, and is given back a minute after the run ended, with the other one",
+  ...([
+    ["a minute", null, MINUTE],
+    ["5 minutes, when that is the idle time,", "5\n", 5 * MINUTE],
+  ] as [string, string | null, number][]).map(([what, file, idle]): (typeof SCENES)[number] => [
+    `a spare is rented beside the machine for the one run that waits, stays while that one has the run, and is given back ${what} after the run ended, with the other one`,
     "aggressive",
     async (scene) => {
       const { cloud, look, works, handsIn } = scene;
+      if (file !== null) writeFileSync(dispatcherFile("rent-idle"), file);
       await busyMini(scene);
       const run = await handsIn("a");
       for (let i = 0; i < 3; i++) await look(); // Neither is connected yet, and no more are rented for that.
@@ -33,13 +37,13 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       first.passAll();
       await allEnded([run]);
       await until("rent-10001 has no run", isFree("ubuntu@rent-10001"));
-      assert.deepEqual(await look(MINUTE - LOOK), []);
+      assert.deepEqual(await look(idle - LOOK), []);
       assert.deepEqual(sorted(await look()), drawn(2));
       await until("both are terminated", () => cloud.terminated().length >= 2);
       assert.deepEqual(sorted(cloud.terminated()), drawn(2));
       assert.deepEqual(cloud.launched(), drawn(2));
     },
-  ],
+  ]),
   ...([
     ["one of 2 idle machines is the spare goes as one", [], "The tests run as one, since fewer than 2 machines are free."],
     ["one of 3 idle machines is the spare goes as 2 shards", ["studio"], "The tests run as 2 shards, one for each machine that is free, and what they print shows once all have ended."],

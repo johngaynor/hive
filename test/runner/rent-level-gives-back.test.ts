@@ -15,6 +15,14 @@ import { MINUTE } from "./dispatcher-shared.ts";
 import { DAY, LOOK, SECOND, allEnded, busyMini, drawn, givenBackAtOnce, isFree, sceneOf, sorted, spiked } from "./rent-level-shared.ts";
 import type { Scene, Working } from "./rent-level-shared.ts";
 
+/** Writes that to the file of the idle time, or puts a folder in its place for null, and gives back its path. */
+function setIdleFile(text: string | null): string {
+  const file = dispatcherFile("rent-idle");
+  if (text === null) mkdirSync(file);
+  else writeFileSync(file, text);
+  return file;
+}
+
 /** Each row is how things stand, the level, or null when none was set, and what happens then. */
 const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestContext) => Promise<void>][] = [
   [
@@ -299,6 +307,84 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       await allEnded([run]);
       await until("it has no run", isFree("ubuntu@rent-10001"));
       await givenBackAtOnce(scene, "rent-10001");
+    },
+  ],
+  [
+    "with an idle time of 5 minutes, a machine is given back after 5 minutes with no run, and not after 1",
+    "low",
+    async ({ cloud, look, works }) => {
+      setIdleFile("5\n");
+      cloud.add("rent-1");
+      await works("ubuntu@rent-1");
+      for (const ms of [MINUTE, 4 * MINUTE - LOOK]) assert.deepEqual(await look(ms), []);
+      assert.deepEqual(await look(), ["rent-1"]);
+    },
+  ],
+  [
+    "an idle time that is set while the dispatcher runs counts at its next look, whether it is longer or shorter",
+    "low",
+    async ({ cloud, look, works }) => {
+      cloud.add("rent-1");
+      await works("ubuntu@rent-1");
+      assert.deepEqual(await look(MINUTE - LOOK), []);
+      setIdleFile("5\n");
+      for (const ms of [LOOK, MINUTE]) assert.deepEqual(await look(ms), []);
+      setIdleFile("2\n");
+      assert.deepEqual(await look(), ["rent-1"]);
+    },
+  ],
+  ...["0\n", "61\n", "1.5\n", "5m\n", "", null].map((text): (typeof SCENES)[number] => [
+    `a dispatcher that starts with ${text === null ? "a folder in place of the file of the idle time" : `${JSON.stringify(text)} as the idle time`} gives a machine back after 1 minute, and says why once`,
+    "low",
+    async (scene) => {
+      const { cloud, look, works } = scene;
+      const file = setIdleFile(text);
+      await scene.again();
+      cloud.add("rent-1");
+      await works("ubuntu@rent-1");
+      for (let i = 0; i < 3; i++) assert.deepEqual(await look(), []);
+      assert.deepEqual(await look(), ["rent-1"]);
+      const why = text === null ? `The idle time can't be read from ${file}: EISDIR` : `${file} has no idle time that hive knows. Set one with hive rent idle <time>, as in hive rent idle 1m.\n`;
+      assert.equal(scene.here.said().split(why).length - 1, 1);
+    },
+  ]),
+  [
+    "a file of the idle time that can't be understood any more leaves it at the 5 minutes that it was",
+    "low",
+    async ({ cloud, look, works }) => {
+      setIdleFile("5\n");
+      cloud.add("rent-1");
+      await works("ubuntu@rent-1");
+      assert.deepEqual(await look(MINUTE), []);
+      setIdleFile("soon\n");
+      assert.deepEqual(await look(4 * MINUTE - LOOK), []);
+      assert.deepEqual(await look(), ["rent-1"]);
+    },
+  ],
+  [
+    "a new idle time counts while the file of the level can't be understood",
+    "low",
+    async ({ cloud, look, works }) => {
+      cloud.add("rent-1");
+      await works("ubuntu@rent-1");
+      writeFileSync(dispatcherFile("rent-level"), "fast\n");
+      setIdleFile("5\n");
+      assert.deepEqual(await look(2 * MINUTE), []);
+      setIdleFile("1\n");
+      assert.deepEqual(await look(), ["rent-1"]);
+    },
+  ],
+  [
+    "a new level counts while the file of the idle time can't be understood",
+    "low",
+    async ({ cloud, look, works }) => {
+      cloud.add("rent-1");
+      writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-1\n"); // Or AWS isn't asked at off.
+      await works("ubuntu@rent-1");
+      setIdleFile("soon\n");
+      assert.deepEqual(await look(), []);
+      writeFileSync(dispatcherFile("rent-level"), "off\n");
+      assert.deepEqual(await look(), ["rent-1"]);
     },
   ],
 ];

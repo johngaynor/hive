@@ -118,7 +118,7 @@ Under that, the section **Level** has a row for each level, Off, Low, Moderate, 
 
 - **Rents a machine for** says which runs a machine is rented for, such as `each run that waits 5 min, or at once when 5 wait`. Pointing at it shows the whole of it when it is cut short.
 - **Most** is how many machines are rented at most.
-- **Idle for** is how long a machine has no run before it is given back, such as `1 min`, `at once` or `never`.
+- **Idle for** is how long a machine has no run before it is given back, such as `1 min`, `at once` or `never`. At Low, Moderate and Aggressive, it is the time that [`hive rent idle`](rented-machines.md#set-how-long-a-machine-has-no-run-before-it-is-given-back) sets, or a dash when that can't be read.
 
 The row of the level that holds is filled until you click another, and none is when the level can't be read. The rows show with no dispatcher too.
 

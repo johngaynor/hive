@@ -10,9 +10,9 @@
 import { rmSync } from "node:fs";
 import { HiveError } from "../error.ts";
 import { hiveFolder, read, save } from "../files.ts";
+import { afterIdle, idleNow } from "./idle.ts";
 import { LEVELS, levelNow } from "./level.ts";
 import { dispatcherFile } from "./reach.ts";
-import { count } from "./runs.ts";
 import { standsHere } from "./stands.ts";
 
 const MINUTE = 60_000;
@@ -30,7 +30,7 @@ export async function askForSpike(): Promise<string> {
   if (stands.renting === undefined) throw new HiveError("The dispatcher is of an older hive, so it can't rent a spike, and nothing was rented. Stop it, then start it again.");
   const level = levelNow();
   if (level === "off") throw new HiveError("The level is off, which gives each machine back as soon as it has no run, so a spike would rent for nothing. Set another level with hive rent level, then spike again.");
-  const { holds, most, idle } = LEVELS[level];
+  const { holds, most } = LEVELS[level];
   if (holds) throw new HiveError(`The level is ${level}, which holds ${most} machines already.`);
   const file = dispatcherFile("rent-spike");
   try {
@@ -39,7 +39,8 @@ export async function askForSpike(): Promise<string> {
   } catch (error) {
     throw new HiveError(`The spike can't be saved to ${file}: ${(error as Error).message}`);
   }
-  return `Asked the dispatcher to rent up to ${SPIKE} machines. The level stays ${level}, which gives each back after ${count(idle / MINUTE, "minute")} with no run.`;
+  const { idle, why } = idleNow();
+  return `Asked the dispatcher to rent up to ${SPIKE} machines. The level stays ${level}, which gives each back ${afterIdle(idle)}.${why === null ? "" : `\n${why}`}`;
 }
 
 /** When the spike was asked for that no look has taken yet, in milliseconds since 1970, or null when there is none. It throws a HiveError when the file can't be read or has no time. */

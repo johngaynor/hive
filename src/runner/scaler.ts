@@ -16,7 +16,8 @@
 
 import { noteEvent } from "../card/events.ts";
 import { AwsError, NoAws, UnreadableProfile, profileMark } from "./aws.ts";
-import { LEVELS, NEVER_SET, levelAt, readLevels } from "./level.ts";
+import { IDLE_NEVER_SET, readIdle } from "./idle.ts";
+import { LEVELS, NEVER_SET, idleOf, levelAt, readLevels } from "./level.ts";
 import type { Level } from "./level.ts";
 import { StillKept, SwitchedOn, forgetGone, giveBack, keptByName, keptFor, mayBeRented, mayBeRenting, mayHaveRented, rentUpTo, rentedInstances, rentedNamesOf, workerOn } from "./instances.ts";
 import type { Instance } from "./instances.ts";
@@ -143,10 +144,11 @@ function sparesOf(level: Level, workers: WorkerFact[], names: string[]): string[
     .map(({ name }) => name);
 }
 
-/** What to do at `now` by the level, where `used` is when the rented machines were last in use before that, as isInUse says. The idle time of a spare counts from then. `awaitedAt` has when a run last waited that a worker on each machine could take, by the machine's name as bare() has it. No machine is given back while one does, and its idle time counts anew from then. `waitsSince` has since when each run waits, by its `of`. One that isn't there has just begun to. */
-export function decide(level: Level, facts: Facts, machines: Machine[], now: number, used = 0, awaitedAt: ReadonlyMap<string, number> = new Map(), waitsSince: ReadonlyMap<string, number> = new Map()): Decision {
+/** What to do at `now` by the level, where `used` is when the rented machines were last in use before that, as isInUse says. The idle time of a spare counts from then. `awaitedAt` has when a run last waited that a worker on each machine could take, by the machine's name as bare() has it. No machine is given back while one does, and its idle time counts anew from then. `waitsSince` has since when each run waits, by its `of`. One that isn't there has just begun to. `idleSet` is the idle time that the user set, which counts at the levels that have none of their own. */
+export function decide(level: Level, facts: Facts, machines: Machine[], now: number, used = 0, awaitedAt: ReadonlyMap<string, number> = new Map(), waitsSince: ReadonlyMap<string, number> = new Map(), idleSet = IDLE_NEVER_SET): Decision {
   const { runs, workers, getsNone } = facts;
-  const { most, spares, idle, wait, burst, holds } = LEVELS[level];
+  const { most, spares, wait, burst, holds } = LEVELS[level];
+  const idle = idleOf(LEVELS[level], idleSet);
   const waiting = waitingIn(runs);
   /** The runs that a machine may be rented for: those that have waited for the level's time, and those that no busy machine could take, since they gain nothing by it. Once as many wait as the level's `burst`, it is all of them. Those that a rented machine is there for count towards that too, or renting would stop short once some are launched. */
   const counting = waiting.filter((shards) => waiting.length >= burst || now - (waitsSince.get(shards[0]!.of) ?? now) >= wait || !shards.some(({ hasBusy }) => hasBusy));
@@ -207,8 +209,8 @@ function rentedLines({ level, left, before }: RentedBy, launches: Launch[]): Ren
   return reasons.flatMap(({ its, why }) => rentedLine(its, why));
 }
 
-/** Why a machine that is idle is given back at the level. The idle time of off is 0, so there the reason is the level itself. */
-const idleReason = (level: Level) => (level === "off" ? "the level went to off, and it had no run" : `idle for ${LEVELS[level].idle / 60_000} min, with no run waiting`);
+/** Why a machine that is idle is given back at the level, with the idle time that the user set. The idle time of off is 0, so there the reason is the level itself. */
+const idleReason = (level: Level, idleSet: number) => (level === "off" ? "the level went to off, and it had no run" : `idle for ${idleOf(LEVELS[level], idleSet) / 60_000} min, with no run waiting`);
 
 const textOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -241,6 +243,13 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
   let levels = NEVER_SET;
   try {
     levels = readLevels(); // The spare is asked for before the first look too.
+  } catch {
+    // The first look says why.
+  }
+  /** The idle time that the user set, as it last read it. It is read apart from the levels, so that one file that can't be read doesn't keep the other from counting. */
+  let idleSet = IDLE_NEVER_SET;
+  try {
+    idleSet = readIdle();
   } catch {
     // The first look says why.
   }
@@ -308,6 +317,12 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     } catch (error) {
       fails("level", error); // The levels stay as they were.
     }
+    try {
+      idleSet = readIdle();
+      failed.delete("idle");
+    } catch (error) {
+      fails("idle", error); // The idle time stays as it was.
+    }
   };
   const holdsNow = () => LEVELS[levelAt(levels, Date.now())].holds;
 
@@ -353,7 +368,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     const { holds } = LEVELS[level];
     if (isPaused(holds ? "hold" : "rent")) return false;
     const machines = known(now).map((name) => ({ name, since: Date.now(), isLeaving: leaving.has(name) }));
-    return nowOf(decide(level, now, machines, Date.now(), used, awaitedAt, waitsSince).rent, machines, holds) > 0;
+    return nowOf(decide(level, now, machines, Date.now(), used, awaitedAt, waitsSince, idleSet).rent, machines, holds) > 0;
   };
 
   const noteSeen = ({ workers }: Facts) => {
@@ -595,8 +610,8 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     if (rented.length >= most) again.clear(); // None is missing any more, such as when the last ones were rented by hand.
     if (again.size === 0) saidReasons.clear();
     if (holds) for (const name of before) if (!rented.includes(name) && !leaving.has(name) && !again.has(name)) again.set(name, { until: Date.now() + HOLD_AGAIN, refused: null }); // Such as one that AWS took back, or that someone gave back by hand.
-    const { rent, idle, silent } = decide(level, now, machines, Date.now(), used, awaitedAt, waitsSince);
-    for (const name of idle) startGivingBack(name, idleReason(level), false);
+    const { rent, idle, silent } = decide(level, now, machines, Date.now(), used, awaitedAt, waitsSince, idleSet);
+    for (const name of idle) startGivingBack(name, idleReason(level, idleSet), false);
     for (const name of silent) startGivingBack(name, `no worker was connected for ${CONNECTS / 60_000} min`, true);
     if (isSpiked) return rentSpiked(); // The level goes on renting at the next look.
     const what = holds ? "hold" : "rent";
@@ -613,7 +628,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       if (then === null || holdsNow() !== holds) return 0;
       const its = machinesIn(there);
       const levelThen = levelAt(levels, Date.now());
-      const { rent: all, left } = decide(levelThen, then, its, Date.now(), used, awaitedAt, waitsSince);
+      const { rent: all, left } = decide(levelThen, then, its, Date.now(), used, awaitedAt, waitsSince, idleSet);
       by = { level: levelThen, left, before: its.length };
       return Math.max(0, nowOf(all, its, holds));
     };
