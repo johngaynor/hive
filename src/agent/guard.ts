@@ -1463,21 +1463,25 @@ interface List {
  * The braces of a `globText`. `alone` has each `{` that has no `,` or `..` of its
  * own before its `}`, by where it is: where that `}` is, and whether it only
  * stands `around` other braces, as in `{a:{b:.c}}`, so that bash and zsh leave
- * it there. `lists` has the list of each `{` that has one, and of each `,` and
- * last `}` of a list. `gone` is whether the shell surely takes the signs of
- * `lists` out of the word.
+ * it there. `group` is whether that `{` starts the word and has a list right in
+ * it. zsh opens a group there where a command can start, and then the list is
+ * read on its own, as in `{""{a,b}}`. `lists` has the list of each `{` that has
+ * one, and of each `,` and last `}` of a list. `gone` is whether the shell surely
+ * takes the signs of `lists` out of the word.
  */
 interface Braces {
-  alone: Map<number, { end: number; around: boolean }>;
+  alone: Map<number, { end: number; around: boolean; group: boolean }>;
   lists: Map<number, List>;
   gone: boolean;
 }
 
-/** Whether the brace at this place, in the one that is open, is the value of a key, as in the JSON `{"a":{}}` and `{"a":[{}]}`. One in an option isn't, as in `{-Ca:{}}`. */
+/** A key, and what is between it and its value, as in the JSON `{"a":{}}` and `{"a":[{}]}`. It starts with no `-`, and has no `/`, `=` or sign of a glob in it, so that no shell makes an option, a path, a variable or a glob of it. */
+const KEY = /(?!-)[\w\0.-]*:\[*/y;
+
+/** Whether the brace at this place is the value of a key that the brace around it, which is at `open`, starts with. */
 function isValue(text: string, open: number, at: number): boolean {
-  let before = at - 1;
-  while (text[before] === "[") before--;
-  return text[before] === ":" && text[open + 1] !== "-";
+  KEY.lastIndex = open + 1;
+  return KEY.test(text) && KEY.lastIndex === at;
 }
 
 /**
@@ -1485,24 +1489,22 @@ function isValue(text: string, open: number, at: number): boolean {
  * `..` before it, and goes on to a later one that has, as in `{A=1},git}`, which
  * gives `git` too. So such a `{` is both `alone` and in `lists`.
  *
- * One around others can still go, but not when the other is a value of a key:
- *
- * - Around a `{}`, where `find` can put a name with a `,`, which makes a list of
- *   it, as in `{{}}` and `{nice{}}`.
- * - At the start of the word, around one with a list or one that can get one so,
- *   since zsh can open a group there, as in `{""{a,b}}`.
+ * One around a `{}` isn't only `around` that, when the command could fill it: with
+ * a name that has a `,` in it, that makes a list of the brace around it, as in
+ * `{{}}` and `{nice{}}`. But a `{}` that is the value of a key, or all that a
+ * bracket has in it, as in `[^{}]`, is taken for what a program reads itself.
  */
 function bracesOf(text: string): Braces {
   const alone: Braces["alone"] = new Map();
   const lists: Braces["lists"] = new Map();
-  // The braces that are open, in the word itself, which is the first here, each with its list once it has a `,` or `..`. `passed` are those next to it that a `}` has closed with none before it, nor any since. `goes` is whether it can go for one that it stands around.
-  const inWord = (at: number) => ({ at, holds: false, goes: false, list: undefined as List | undefined, passed: [] as number[] });
+  // The braces that are open, in the word itself, which is the first here, each with its list once it has a `,` or `..`. `passed` are those next to it that a `}` has closed with none before it, nor any since. `value` is whether it is the value of a key, and `filled` whether there is a `{}` in it that the command could fill.
+  const inWord = (at: number, value = false) => ({ at, value, holds: false, filled: false, group: false, list: undefined as List | undefined, passed: [] as number[] });
   const open = [inWord(-1)];
   for (let i = 0; i < text.length; i++) {
     const last = open.at(-1)!;
     if (text[i] === "{") {
+      open.push(inWord(i, !last.holds && isValue(text, last.at, i))); // Only the first in a brace, so that each key is read once.
       last.holds = true;
-      open.push(inWord(i));
     } else if (text[i] === "," || text.startsWith("..", i)) {
       last.list ??= {};
       for (const at of last.passed) lists.set(at, last.list);
@@ -1521,11 +1523,15 @@ function bracesOf(text: string): Braces {
       open.pop();
       if (list !== undefined) lists.set(last.at, list);
       else {
-        alone.set(last.at, { end: i, around: last.holds && !last.goes });
+        alone.set(last.at, { end: i, around: last.holds && !last.filled && !namesCcl, group: last.group });
         last.passed.push(last.at);
       }
       const next = open.at(-1)!;
-      if ((last.at === i - 1 || (next.at === 0 && (list !== undefined || last.goes))) && !isValue(text, next.at, last.at)) next.goes = true;
+      if (!last.value) {
+        const bracket = text[i + 1] === "]" && /\[[!^]?$/.test(text.slice(Math.max(0, last.at - 2), last.at));
+        next.filled ||= last.filled || (last.at === i - 1 && fillsMarks && !bracket);
+        next.group ||= next.at === 0 && list !== undefined;
+      }
       const [more, fewer] = last.passed.length > next.passed.length ? [last.passed, next.passed] : [next.passed, last.passed]; // So that the work doesn't grow with the square of the braces.
       for (const at of fewer) more.push(at);
       next.passed = more;
@@ -1582,9 +1588,9 @@ function addWays(to: Ways, { out, start, inside }: Ways): void {
  *   that a `]` has to end, as in `[g[:]:]it`. And bash reads each folder of a
  *   path by itself, so to it a `/` leaves none open.
  * - A `{…}` could be any text too, since `xargs` or `find` can put a name in its
- *   place, but for one that only stands `around` others, as in `{a:{b:.c}}`.
- *   csh's signs are `gone`, so there only the texts in the braces count, and any
- *   text for a `{}`.
+ *   place, but for one that only stands `around` others, as in `{a:{b:.c}}`. The
+ *   two signs of a `group` can go. csh's signs are `gone`, so there only the texts
+ *   in the braces count, and any text for a `{}`.
  * - A shell opens a brace with a list before it reads a bracket, so each text of
  *   the list is also read as it is, with what is before the `{` and after the
  *   `}`, as in `s[{e]curity,x]y}`. In a bracket, the list can also make a class,
@@ -1607,6 +1613,7 @@ function couldGive(text: string, { alone, lists, gone }: Braces, name: string, f
   let depth = 0; // How many more `[:`, `[.` and `[=` there have been than `]`.
   const nested = new Map<number, number>(); // The ways inside a bracket that a `]` ends once there are as many of both since, by the depth that they were at.
   const lastBracket = text.lastIndexOf("]");
+  const group = alone.get(0);
   for (let i = 0; i < text.length; i++) {
     const char = text[i]!;
     const here = ways[i]!;
@@ -1655,6 +1662,7 @@ function couldGive(text: string, { alone, lists, gone }: Braces, name: string, f
     }
     const single = alone.get(i);
     if (single !== undefined && !single.around) ways[single.end + 1]!.out |= withAny(out);
+    if (group?.group && (i === 0 || i === group.end)) then.out |= out;
   }
   return (ways[text.length]!.out & whole) !== 0;
 }
@@ -1768,14 +1776,11 @@ function textRunsHive(text: string): boolean {
   });
 }
 
-/** Whether the shell, `.` or `source` at this place in the words runs a file, so that the words after that are only its arguments, as in `bash run.sh xargs hive`. Behind an option of `.` it can't be told, as in bash's `. -p /dev stdin`. */
+/** Whether the shell, `.` or `source` at this place in the words runs a file, so that the words after that are only its arguments, as in `bash run.sh xargs hive`. */
 function runsFile(words: Word[], at: number): boolean {
-  if (SHELLS.has(nameOf(words[at]!))) {
-    const { command, stdin } = shellAt(words, at);
-    return command === undefined && !stdin;
-  }
-  const file = words[words[at + 1]?.text === "--" ? at + 2 : at + 1];
-  return file !== undefined && !file.text.startsWith("-") && !namesStdin(file);
+  if (!SHELLS.has(nameOf(words[at]!))) return !dotReadsStdin(words, at);
+  const { command, stdin } = shellAt(words, at);
+  return command === undefined && !stdin;
 }
 
 /** Whether a program of ADDS_WORDS that the words run itself runs a hive, which could so get the word `mcp`. */
@@ -1856,7 +1861,9 @@ function kindOf(part: Token[], from: "own" | Within): Kind | null {
   }
   const rest = words.slice(first + 1);
   if (name === "for") { // Its command can come right after its variable, as in `for x do hive mcp f; done` or `for x {hive mcp f; }`.
-    const body = rest.findIndex(({ raw }) => raw === "do" || groupsOf(raw) > 0);
+    const list = rest.findIndex(({ raw }) => raw === "in");
+    // With no `in` before it, any brace after the variable opens a group, also one that is closed in the word, as in `for x {""{a,b}}`.
+    const body = rest.findIndex(({ raw }, at) => raw === "do" || groupsOf(raw) > 0 || (at > 0 && (list < 0 || at < list) && raw.startsWith("{")));
     if (body < 0) return null;
     budget -= rest.length; // So that many loops in one another cost no more than the budget.
     return budget < 0 || kindOf(rest.slice(rest[body]!.raw === "do" ? body + 1 : body), from) !== null ? "hidden" : null;
@@ -1897,6 +1904,12 @@ let budget = Infinity;
 
 /** Whether the command that `judge()` is given, which sets this, has the name of csh or tcsh in it. Only then are braces read as those two read them, since that would take many a regular expression for a guarded program, as `[^{]*}`. As OTHER_SHELLS says, one that runs under another name isn't known. */
 let namesCsh = false;
+
+/** Whether that command has the name of a program in it that puts names in the place of a `{}`. Only then is a brace around one read as a list that this could make, since a pattern or a program's text has one too, as in `{return{}}`. */
+let fillsMarks = false;
+
+/** Whether that command has the name of zsh's option BRACE_CCL in it, which zsh takes in either case and with any `_`. With it, a brace with no `,` in it gives a word for each of its characters, also one around another. */
+let namesCcl = false;
 
 /** What `judge()` lets the guard read again of a command of this length: a few times the command itself, and enough for every command that an agent writes. */
 const budgetFor = (length: number) => 1_000_000 + 20 * length;
@@ -2420,11 +2433,17 @@ function mayVanish({ raw, quoted, expands }: Word): boolean {
   return true;
 }
 
-/** Whether the word names a command's own stdin, or what another descriptor has, in any spelling, or could by a glob or a variable, or is what a `<(cat)` gives. A folder of another name, as in `~/dev/x.sh`, isn't `/dev`. */
+/** Whether the word names a command's own stdin, or what another descriptor has, in any spelling, or could by a glob or a variable, or is what a `<(cat)` gives. A folder of another name, as in `~/dev/x.sh`, isn't `/dev`. A lone `stdin` or `fd/0` is one after `cd /dev`. */
 function namesStdin({ text, expands, inner }: Word): boolean {
   const file = path.posix.normalize(text);
   const could = expands && (/^\/(dev|proc|[^/]*[$*?[{][^/]*)\//.test(file) || /\/(stdin|fd\/[^/]*)$/.test(file) || (/(^|\/)dev\/[^/]*[*?[{][^/]*$/.test(file) && couldBe(path.posix.basename(file), ["stdin"])));
-  return could || /(^|\/)(dev\/(stdin|fd\/)|proc\/[^/]+\/fd\/)/.test(file) || inner.some((command) => GIVES_STDIN.test(command));
+  return could || /(^|\/)(dev\/(stdin|fd\/)|proc\/[^/]+\/fd\/)|^(stdin|fd\/\d+)$/.test(file) || inner.some((command) => GIVES_STDIN.test(command));
+}
+
+/** Whether the `.` or `source` at this place in the words could run what is on its stdin. Its file can come after a `--`. Behind bash's `-p`, as in `. -p /dev stdin`, the guard doesn't tell which file it is. No other option counts, since the `.` of `xargs find . -path x` can come here too. */
+function dotReadsStdin(words: Word[], at: number): boolean {
+  const file = words[words[at + 1]?.text === "--" ? at + 2 : at + 1];
+  return file !== undefined && (/^-p($|\W)/.test(file.text) || mayVanish(file) || namesStdin(file));
 }
 
 /** The command that the shell at `at` is given by `-c`, if any, and whether it takes commands from its stdin, or, with only marks for its command, as the `{}` or `%` of `xargs`, from what fills those in. It does unless it clearly has a script or a command that doesn't, or is only asked its version. An option that isn't known here could take the word after it, so then it does too. */
@@ -2580,7 +2599,7 @@ function readerIn(run: Word[]): Omit<Reader, "words"> | null {
     if (SHELLS.has(nameOf(run[at]!))) {
       const { command, stdin } = shellAt(run, at);
       if (stdin) found.push({ set: setBefore(at) || (command !== undefined && setsIn(command.text)), data: false });
-    } else if (run[at + 1] !== undefined && namesStdin(run[at + 1]!)) found.push({ set: setBefore(at), data: false });
+    } else if (dotReadsStdin(run, at)) found.push({ set: setBefore(at), data: false });
   }
   for (const at of programsIn(run, (name) => name === "script")) {
     const { command, stdin } = scriptAt(run, at);
@@ -3608,7 +3627,7 @@ function changeOf(run: Word[], part: Token[], steered: boolean, stdin: string[])
     add(said, steeringIn(text, steered, stdin), true);
     if (text.trimStart().startsWith(OUTPUT)) said.later ||= innerOf(rest).some(couldSteer);
   } else if (name === "." || name === "source") {
-    if (sourcesStdin(rest)) for (const text of stdin) add(said, steeringIn(text, steered, []), true);
+    if (sourcesStdin(rest) || dotReadsStdin(run, 0)) for (const text of stdin) add(said, steeringIn(text, steered, []), true);
     said.later ||= innerOf(part).some(couldSteer); // What `. <(…)` reads is only known once it runs.
   } else if (name === "trap" || name === "alias" || name === "emulate") {
     for (const text of texts) {
@@ -3826,6 +3845,8 @@ function judge(input: { command?: unknown; dangerouslyDisableSandbox?: unknown }
   escapes = couldSpell(command);
   climbs = bare(command).includes("..");
   namesCsh = /csh/i.test(bare(command));
+  fillsMarks = /find|xargs|parallel/i.test(bare(command));
+  namesCcl = /braceccl/i.test(bare(command).replaceAll("_", ""));
   budget = budgetFor(command.length);
   let verdicts: Verdict[];
   try {
