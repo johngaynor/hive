@@ -25,6 +25,6 @@ export function designsOf(checkout: string, latest?: Latest): NamedDesigns {
   }
   const designs = spaceDesigns(space);
   // The space's link that loses isn't told as overridden, since the space's other repos may go by it.
-  if (hasSeveralRepos(space)) return { ...spaceNamed(space, designs, {}), ...own };
+  if (hasSeveralRepos(space, checkout)) return { ...spaceNamed(space, designs, {}), ...own };
   return spaceNamed(space, designs, own);
 }

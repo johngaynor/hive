@@ -1,4 +1,4 @@
-// Starts hive: log, resume, stop, test
+// Starts hive: log, resume, stop, test, watch
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -8,11 +8,11 @@ import type { TestContext } from "node:test";
 import { saveRun } from "../../src/card/run-file.ts";
 import { HiveError } from "../../src/error.ts";
 import { checkoutOf, git, gitAside, gitIndexed, gitRaw, gitUnasked, settingOf, works } from "../../src/git/git.ts";
-import { NoGitThere, worktreesIn } from "../../src/git/place.ts";
+import { NoGitThere, NoListing, worktreesIn } from "../../src/git/place.ts";
 import { readPull } from "../../src/git/pulls.ts";
-import { dropWorktree, makeThrowaway, makeWorktree, removeThrowaway, removeWorktree } from "../../src/git/worktree.ts";
+import { dropWorktree, makeThrowaway, makeWorktree, removeThrowaway, removeWorktree, worktreesOf } from "../../src/git/worktree.ts";
 import { github } from "../../src/trackers/github.ts";
-import { clonedRepo, commands, fakeClaude, fakeGh, newRun } from "../fake-claude.ts";
+import { clonedRepo, commands, fakeClaude, fakeGh, fakeGhIssue, newRun } from "../fake-claude.ts";
 import { asks, hive } from "../fake-cli.ts";
 
 const NOTES = path.join(process.env.HOME!, ".hive/git-places");
@@ -246,6 +246,247 @@ test("a worktree with no note works as before, also when its .git was replaced, 
   assert.deepEqual(notes(), before);
 });
 
+/** What hive says of a main folder whose git folder, shown as `gitDir`, has a commondir. */
+const refusedIn = (folder: string, gitDir = path.join(folder, ".git")) => `hive runs no git in ${folder}, since the git folder of its repo, ${gitDir}, has a commondir, and git would obey the settings of the folder that this names. Only the git folder of a worktree is to have one. Look at what made it, and then remove ${gitDir}/commondir.`;
+
+/** A repo's main folder and its git folder, and the git folder of another repo. */
+interface Main {
+  folder: string;
+  gitDir: string;
+  /** How hive shows the git folder, when that isn't as its path is. */
+  shown?: string;
+  otherRepo: string;
+}
+
+/** Has the git folder name that of the other repo as its common one. */
+const nameOther = ({ gitDir, otherRepo }: Main) => writeFileSync(path.join(gitDir, "commondir"), `${otherRepo}\n`);
+
+/** Moves the git folder to `gitDir`, has .git name it there, as git init --separate-git-dir makes it, and says so in `main`. */
+function moveGitDir(main: Pick<Main, "folder" | "gitDir">, gitDir: string): void {
+  mkdirSync(path.dirname(gitDir), { recursive: true });
+  renameSync(main.gitDir, gitDir);
+  writeFileSync(path.join(main.folder, ".git"), `gitdir: ${gitDir}\n`);
+  main.gitDir = gitDir;
+}
+
+/** Each row is a repo whose git folder has a commondir, and what makes it so, which also says in `main` where it moved a folder to. */
+const MAINS: [what: string, put: (main: Main) => void][] = [
+  ["names the git folder of another repo", nameOther],
+  ["is an empty file", ({ gitDir }) => writeFileSync(path.join(gitDir, "commondir"), "")],
+  ["is a folder", ({ gitDir }) => mkdirSync(path.join(gitDir, "commondir"))],
+  ["is a link that leads nowhere", ({ gitDir }) => symlinkSync("gone", path.join(gitDir, "commondir"))],
+  // Older gits made HEAD a link, and git still takes one to a branch that has no file.
+  ["is beside a HEAD that is a link to a branch that isn't there", (main) => (nameOther(main), rmSync(path.join(main.gitDir, "HEAD")), symlinkSync("refs/heads/gone", path.join(main.gitDir, "HEAD")))],
+  [
+    "is in a git folder elsewhere, whose name has line breaks in it and which .git names",
+    (main) => {
+      nameOther(main);
+      const parent = path.dirname(main.folder);
+      moveGitDir(main, path.join(parent, "a\nb\u2028c"));
+      main.shown = path.join(parent, "a␊b�c");
+    },
+  ],
+  [
+    "is in a git folder elsewhere, right in a folder called worktrees, and which .git names",
+    (main) => {
+      nameOther(main);
+      moveGitDir(main, path.join(path.dirname(main.folder), "worktrees/repo"));
+    },
+  ],
+  [
+    "is in a git folder elsewhere, which .git is a link to",
+    (main) => {
+      nameOther(main);
+      const dotGit = path.join(main.folder, ".git");
+      moveGitDir(main, path.join(path.dirname(main.folder), "repo.git"));
+      rmSync(dotGit);
+      symlinkSync(main.gitDir, dotGit);
+    },
+  ],
+  // git lists such a git folder as the repo's main folder, and so hive works there.
+  [
+    "names the git folder of another repo, and the git folder is itself the main folder",
+    (main) => {
+      nameOther(main);
+      moveGitDir(main, path.join(path.dirname(main.folder), "repo.git"));
+      main.folder = main.gitDir;
+    },
+  ],
+  [
+    "is an empty file, and the git folder is itself the main folder",
+    (main) => {
+      moveGitDir(main, path.join(path.dirname(main.folder), "repo.git"));
+      writeFileSync(path.join(main.gitDir, "commondir"), "");
+      main.folder = main.gitDir;
+    },
+  ],
+  [
+    "is in the .git of a main folder that is called worktrees, beside a file called HEAD",
+    (main) => {
+      nameOther(main);
+      const parent = path.dirname(main.folder);
+      writeFileSync(path.join(parent, "HEAD"), ""); // By it, the parent passes for a git folder that has worktrees.
+      const folder = path.join(parent, "worktrees");
+      renameSync(main.folder, folder);
+      Object.assign(main, { folder, gitDir: path.join(folder, ".git") });
+    },
+  ],
+];
+
+/** Each row is a folder that git doesn't take for a git folder, by its name, what makes its HEAD, or null for none, and the folders in it. */
+const NEARLY: [name: string, head: ((file: string) => void) | null, others: string[]][] = [
+  ["empty-head", (file) => writeFileSync(file, ""), ["objects", "refs"]],
+  ["head-of-text", (file) => writeFileSync(file, "ref: elsewhere\n"), ["objects", "refs"]],
+  ["head-that-is-a-link", (file) => symlinkSync("other", file), ["objects", "refs"]],
+  ["no-head", null, ["objects", "refs"]],
+  ["no-objects", (file) => writeFileSync(file, "ref: refs/heads/main\n"), ["refs"]],
+  ["no-refs", (file) => writeFileSync(file, "ref: refs/heads/main\n"), ["objects"]],
+];
+
+const commonDirIn = (folder: string) => git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir");
+
+for (const [what, put] of MAINS) {
+  test(`when the commondir of a repo's own git folder ${what}, hive starts no git and no gh in the main folder, until it is removed`, async (t) => {
+    const gh = fakeGhIssue(t, "{}");
+    const { checkout } = clonedRepo(t, { space: false });
+    const main: Main = { folder: checkout, gitDir: path.join(checkout, ".git"), otherRepo: path.join(clonedRepo(t, { space: false }).checkout, ".git") };
+    put(main);
+    const { folder, gitDir, shown } = main;
+    const below = path.join(folder, "src");
+    mkdirSync(path.join(below, ".git"), { recursive: true }); // Git passes by one that is no git folder.
+    /** Folders that git passes by too, since each has only a part of what makes a folder itself a git folder. */
+    const nearly = NEARLY.map(([name, head, others]) => {
+      const at = path.join(below, name);
+      for (const other of others) mkdirSync(path.join(at, other), { recursive: true });
+      if (head !== null) head(path.join(at, "HEAD"));
+      return at;
+    });
+    const linked = path.join(path.dirname(folder), "linked");
+    symlinkSync(folder, linked);
+    const gits = notesGit(t, folder);
+    for (const [name, run] of WAYS) {
+      for (const at of [folder, below, ...nearly, linked]) {
+        await assert.rejects(
+          async () => run(at),
+          (error) => {
+            assert.ok(error instanceof HiveError && !(error instanceof NoGitThere), `${name} in ${at}: ${String(error)}`);
+            assert.equal(error.message, refusedIn(folder, shown ?? gitDir));
+            return true;
+          },
+          `${name} in ${at}`,
+        );
+      }
+    }
+    assert.deepEqual([gits(), gh.calls()], [[], []]);
+
+    rmSync(path.join(gitDir, "commondir"), { recursive: true });
+    for (const at of [folder, below, ...nearly]) assert.equal(commonDirIn(at), gitDir, at);
+    assert.notDeepEqual(gits(), [], "the git that notes where it starts is the one that runs");
+  });
+}
+
+test("hive watch in a main folder whose git folder has a commondir says that hive runs no git there, and exits with 1", (t) => {
+  const { checkout } = clonedRepo(t);
+  writeFileSync(path.join(checkout, ".git/commondir"), ""); // One that names a git folder would have a hive that runs git there watch for good.
+  const { status, stdout, stderr } = hive(checkout, "watch");
+  assert.deepEqual([status, stdout, stderr], [1, "", `${refusedIn(checkout)}\n`]);
+});
+
+/** Makes a worktree in `folder` as a person does, which gets no note. */
+const byHand = (checkout: string, folder: string) => (git(checkout, "worktree", "add", "--quiet", "--detach", folder), folder);
+
+/** Each row is a checkout beside or inside a repo's main folder, what makes it, and whether hive notes it. */
+const GOES_ON: [what: string, make: (checkout: string) => string, noted: boolean][] = [
+  ["a worktree that hive made", (checkout) => makeWorktree(checkout, "A card").folder, true],
+  ["a worktree with no note", (checkout) => byHand(checkout, path.join(path.dirname(checkout), "by-hand")), false],
+  ["a worktree that hive made inside the main folder", (checkout) => (makeThrowaway(checkout, path.join(checkout, "inside"), "HEAD"), path.join(checkout, "inside")), true],
+  ["a worktree with no note inside the main folder", (checkout) => byHand(checkout, path.join(checkout, "inside")), false],
+  [
+    "a worktree with no note, of a repo whose worktrees is a link to elsewhere",
+    (checkout) => {
+      const folder = byHand(checkout, path.join(path.dirname(checkout), "by-hand"));
+      const shared = path.join(checkout, ".git");
+      linkInPlace(path.join(shared, "worktrees"), path.join(path.dirname(checkout), "elsewhere"));
+      writeFileSync(path.join(shared, "worktrees/by-hand/commondir"), `${shared}\n`); // From elsewhere, ../.. is another folder.
+      return folder;
+    },
+    false,
+  ],
+  [
+    "a worktree with no note, whose .git is a link to its git folder",
+    (checkout) => {
+      const folder = byHand(checkout, path.join(path.dirname(checkout), "by-hand"));
+      rmSync(path.join(folder, ".git"));
+      symlinkSync(path.join(checkout, ".git/worktrees/by-hand"), path.join(folder, ".git"));
+      return folder;
+    },
+    false,
+  ],
+  ["another repo inside the main folder", (checkout) => (git(checkout, "init", "--quiet", "inside"), path.join(checkout, "inside")), false],
+];
+for (const [what, make, noted] of GOES_ON) {
+  test(`git works as before in ${what} while the main folder's git folder has a commondir`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const had = notes().length;
+    const folder = make(checkout);
+    assert.equal(notes().length - had, noted ? 1 : 0);
+    const below = path.join(folder, "below");
+    mkdirSync(below);
+    /** Of a list of the worktrees only the folders, since git reads the main folder's HEAD by the commondir. Only another repo here has no origin. */
+    const listedIn = (at: string) => git(at, "worktree", "list", "--porcelain").split("\n").filter((line) => line.startsWith("worktree "));
+    const fetches = (at: string) => git(at, "remote") !== "" && git(at, "fetch", "--quiet", "origin");
+    const says = () => [folder, below].map((at) => [git(at, "status", "--porcelain"), gitDirIn(at), commonDirIn(at), listedIn(at), fetches(at)]);
+    const before = says();
+    writeFileSync(path.join(checkout, ".git/commondir"), `${path.join(clonedRepo(t).checkout, ".git")}\n`);
+    assert.throws(() => git(checkout, "status"), new HiveError(refusedIn(checkout)));
+    assert.deepEqual(says(), before);
+  });
+}
+
+/** Each row is a commondir of a repo's own git folder that git fails at as it goes through the repo's worktrees, and what makes it. */
+const NAMELESS: [what: string, put: (file: string) => void][] = [
+  ["is an empty file", (file) => writeFileSync(file, "")],
+  ["is a folder", (file) => mkdirSync(file)],
+  ["is a link that leads nowhere", (file) => symlinkSync("gone", file)],
+  ["names a folder that isn't there", (file) => writeFileSync(file, "/gone/too\n")],
+  ["is a named pipe", (file) => execFileSync("mkfifo", [file])], // git waits for good at one.
+];
+for (const [what, put] of NAMELESS) {
+  test(`in a worktree, hive still tells the repo's worktrees while the commondir of the main folder's git folder ${what}, and starts no git that would go through them`, (t) => {
+    const { folder, shared } = cardWorktree(t);
+    const told = () => {
+      const { repo, worktrees } = worktreesOf(folder);
+      return [repo, worktrees.map(({ folder, branch }) => `${folder} ${branch}`).sort()];
+    };
+    const before = told();
+    const file = path.join(shared, "commondir");
+    put(file);
+    assert.deepEqual(told(), before);
+    const gits = notesGit(t, folder);
+    assert.throws(() => git(folder, "fetch", "--quiet", "origin"), new NoListing(`git can't go through the worktrees of the repo, since its git folder, ${shared}, has a commondir that names no folder or can't be read. Only the git folder of a worktree is to have one. Look at what made it, and then remove ${file}.`, shared));
+    assert.deepEqual(gits(), []);
+    rmSync(file, { recursive: true });
+    git(folder, "fetch", "--quiet", "origin");
+  });
+}
+
+test("in a git folder elsewhere that hive takes for the repo's main folder, hive starts no git that would go through the worktrees while the commondir of one is empty", (t) => {
+  const { checkout } = clonedRepo(t);
+  const main = { folder: checkout, gitDir: path.join(checkout, ".git") };
+  moveGitDir(main, path.join(path.dirname(checkout), "repo.git"));
+  const { gitDir } = main;
+  byHand(checkout, path.join(path.dirname(checkout), "by-hand"));
+  assert.equal(worktreesOf(checkout).repo, gitDir);
+  const file = path.join(gitDir, "worktrees/by-hand/commondir");
+  const line = readFileSync(file);
+  writeFileSync(file, "");
+  const gits = notesGit(t, gitDir);
+  for (const at of [gitDir, path.join(gitDir, "refs")]) assert.throws(() => git(at, "fetch", "--quiet", "origin"), (error) => error instanceof NoListing && error.shared === gitDir);
+  assert.deepEqual(gits(), []);
+  writeFileSync(file, line);
+  git(gitDir, "fetch", "--quiet", "origin");
+});
+
 /** Each row is how a worktree is made and removed, and whether its note goes with it. */
 const REMOVED: [what: string, make: (checkout: string, folder: string) => unknown, remove: (checkout: string, folder: string) => unknown, goes: boolean][] = [
   ["removeWorktree", (checkout) => makeWorktree(checkout, "A card"), (_, folder) => removeWorktree({ folder, branch: "card/a-card" }, git(folder, "rev-parse", "HEAD")), true],
@@ -272,19 +513,38 @@ for (const [what, make, remove, goes] of REMOVED) {
   }
 }
 
-test("a routine's checkout stays whole while the commondir of another worktree is empty, and goes once that is put right", (t) => {
-  const { checkout, own, shared } = cardWorktree(t);
-  const folder = path.join(`${checkout}-worktrees`, "a-routine");
-  makeThrowaway(checkout, folder, "HEAD");
-  writeFileSync(path.join(folder, "new"), "");
-  const before = readdirSync(folder);
-  writeFileSync(path.join(own, "commondir"), "");
-  assert.match(removeThrowaway(checkout, folder)!, /^git can't go through the worktrees of the repo, since the commondir of .*\/worktrees\/a-card leads to no git folder, /);
-  assert.deepEqual(readdirSync(folder), before);
-  writeFileSync(path.join(own, "commondir"), `${shared}\n`);
-  assert.equal(removeThrowaway(checkout, folder), null);
-  assert.equal(existsSync(folder), false);
-});
+/** Each row is what keeps git from removing a routine's checkout, what makes it so and what puts it right, and what hive then says. */
+const UNREMOVED: [what: string, spoil: (made: Made) => void, right: (made: Made) => void, says: RegExp][] = [
+  [
+    "the commondir of another worktree is empty",
+    ({ own }) => writeFileSync(path.join(own, "commondir"), ""),
+    ({ own, shared }) => writeFileSync(path.join(own, "commondir"), `${shared}\n`),
+    /^git can't go through the worktrees of the repo, since the commondir of .*\/worktrees\/a-card leads to no git folder, /,
+  ],
+  [
+    "the main folder's git folder has a commondir",
+    ({ shared }) => writeFileSync(path.join(shared, "commondir"), ""),
+    ({ shared }) => rmSync(path.join(shared, "commondir")),
+    /^hive runs no git in .*\/repo, since the git folder of its repo, .*\/repo\/\.git, has a commondir, /,
+  ],
+];
+
+for (const [what, spoil, right, says] of UNREMOVED) {
+  test(`a routine's checkout stays whole while ${what}, and goes once that is put right`, (t) => {
+    const made = cardWorktree(t);
+    const { checkout } = made;
+    const folder = path.join(`${checkout}-worktrees`, "a-routine");
+    makeThrowaway(checkout, folder, "HEAD");
+    writeFileSync(path.join(folder, "new"), "");
+    const before = readdirSync(folder);
+    spoil(made);
+    assert.match(removeThrowaway(checkout, folder)!, says);
+    assert.deepEqual(existsSync(folder) && readdirSync(folder), before);
+    right(made);
+    assert.equal(removeThrowaway(checkout, folder), null);
+    assert.equal(existsSync(folder), false);
+  });
+}
 
 /** Names that HEAD may have after refs/heads/, some of which git takes for no branch. */
 const NAMES = ["main", "card/a-card", "é", "a@b", "a.b", "a-", "{a}", "5", "https://gh.test/5", "-a", "--web", "HEAD", "@{1}", "a@{b", "a..b", ".a", "a/.b", "a.", "a.lock", "a.lock/b", "a b", "a\tb", "a\u007fb", "a~b", "a^b", "a:b", "a?b", "a*b", "a[b", "a\\b", "/a", "a/", "a//b"];

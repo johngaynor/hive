@@ -25,9 +25,32 @@
 # At every end of a run, whether its tests passed, failed, were overdue or were
 # stopped, it stops what they left running, before it removes the run's folders:
 # their own process group, and what of theirs left for a group of its own, with
-# TERM, and KILL for what is still there 10 seconds later. It looks for the
-# latter once a second, and once more at the end, so one that left less than a
-# second before the end, and whose parent had ended by then, may be missed.
+# TERM, and KILL for what is still there 10 seconds later. It knows the latter by
+# their parent, for which it looks once a second, and by the mark that the tests
+# and all that they start have in their environment, HIVE_TEST_RUN_ and the name
+# of the run. At the end it goes on looking for both until it finds none, and once more
+# after the last that it knew of has ended. Of what starts after the first TERM, only what
+# is in a group of its own gets a TERM too, and only once its parent has ended. From when
+# the KILL is due, all that a look finds gets one. It gives up, and says so, in three cases:
+# - All that still runs had its KILL 5 seconds ago, such as what runs as another user.
+# - Something new still starts about 10 seconds after the first KILL.
+# - ps fails, so that it can't tell what runs, at 20 looks in a row. While it knows of
+#   something that may still run, only the looks from when the KILL is due count.
+# Two ends go another way:
+# - When the tests are overdue, stop_run of overdue.sh first stops all that is known by
+#   its parent, with a TERM at once, also for what starts meanwhile, and a KILL 2 seconds
+#   later.
+# - Where the tests have a user of their own, as below, all that this user runs gets one
+#   TERM, and what is still there 10 seconds later, or has started since, a KILL.
+# What may be missed once its parent has ended, but where the tests have a user of their
+# own, is a process whose environment ps doesn't show with the mark:
+# - one that was started with an environment made from nothing;
+# - on a Mac, a program of macOS's own, such as /bin/sleep;
+# - on Linux, one that keeps others from reading its environment, such as ssh-agent;
+# - one that writes over its environment to change its title in ps, as nginx does.
+# So may one that has the mark, when two others in a row end at the wrong moment: the first
+# starts the second and ends in the middle of a look, so that this one doesn't know the
+# second, which starts the last one and ends just as the next look asks ps for the mark.
 #
 # It exits as the tests did. 255 says they didn't run, and 254 that it ended them
 # itself, as above. Tests that exit with either have failed, and it exits with 1.
@@ -78,6 +101,10 @@ runs=$HOME/hive-tests
 # the same name, by which they sort in the order that the runs came.
 books=$HOME/.hive/test-runs
 this_run=$(date +%s)-$$
+# The variable that the tests get, and with them all that they start, unless it is given
+# an environment without it. finish finds by it what no longer has its parent. A run that
+# the tests of another start has one of its own, so its tests have both.
+mark=HIVE_TEST_RUN_${this_run//-/_}
 own=$runs/$this_run
 book=$books/$this_run
 name=$1
@@ -127,15 +154,78 @@ run() {
   wait $!
 }
 
-# The ids of those in ours that aren't in the tests' own group, which gets its
-# signal as a whole. Two would be one too many for tests that take the second to
-# mean that they are to end at once.
+# Those of ours that are to get a signal by their own ids, as lines like in ours. It
+# leaves out those in the tests' own group, which gets its signal as a whole, and those
+# in told. Two would be one too many for tests that take the second to mean that they are
+# to end at once. In the phase late, after the first TERM, it has only those whose parent
+# has ended. One that is there has had its TERM, and may have started the process to clean
+# up, as a server that drops its database does. This fails when ps tells of no process.
 elsewhere() {
   [ -n "$ours" ] || return 0
-  { echo "$ours"; echo =; processes; } | LC_ALL=C awk -v own="$group" '
-    $1 == "=" { all = 1; next }
-    !all { ours[$1]; next }
-    $1 in ours && $3 != own { print $1 }'
+  { printf '%s\n' "$ours" = "$told" =; processes; } | LC_ALL=C awk -v own="$group" -v shell="$shell" -v phase="$phase" '
+    BEGIN { parents[shell] }
+    $1 == "=" { part++; next }
+    part == 0 { given[$0]; parents[$1]; next }
+    part == 1 { told[$0]; next }
+    { any = 1; key = $1 " " $5 " " $6 " " $7 " " $8 " " $9 }
+    key in given && !(key in told) && $3 != own && (phase != "late" || !($2 in parents)) { print key }
+    END { exit !any }'
+}
+
+# Sends the signal $1 to each process of the lines $2, and first to the process group
+# $3, when it is given one. It starts no other process for that, which could fail just
+# then, or those would count as told and never get it.
+signal() {
+  local line IFS=$nl
+  local -a to=()
+  [ -z "${3-}" ] || to=("-$3")
+  for line in $2; do to+=("${line%% *}"); done
+  [ "${#to[@]}" = 0 ] || kill "-$1" -- "${to[@]}"
+}
+
+# Sorts the lines of ours, once a KILL has gone to all of them, by when each had its first
+# one. stuck gets those that had it 5 seconds or more before this look began, at $looked.
+# That they still run is known, since the look found them after that. fresh gets the others,
+# which may only need a moment more. ended says whether the look knew of one, in was, that
+# had ended by the time it asked for the children of those. That one may have started another
+# just before, which only the next look finds. more says whether one of all these had no KILL
+# before this look. killed and killed_at keep, by the id, the line that had one and when.
+# Like signal, this starts no other process.
+sort_killed() {
+  local line pid IFS=$nl
+  local -a still=()
+  for line in $ours; do
+    pid=${line%% *}
+    still[pid]=$line
+    if [ "${killed[pid]-}" != "$line" ]; then
+      killed[pid]=$line
+      killed_at[pid]=$SECONDS
+      more=yes
+    fi
+    if [ $((looked - killed_at[pid])) -ge 5 ]; then stuck=$stuck$nl$line; else fresh=$fresh$nl$line; fi
+  done
+  for line in $was; do
+    pid=${line%% *}
+    [ "${still[pid]-}" != "$line" ] || continue
+    ended=yes
+    [ "${killed[pid]-}" = "$line" ] || more=yes
+  done
+}
+
+# The processes that have this run's mark in their environment, each in a line as in ours.
+# For this, ps tells the environment of all of the user's processes, with the keys in it.
+# So that goes to awk alone, which prints only ids and when they started. awk gets the
+# mark on stdin, or it would find itself by it. ps has each process on one line, also
+# where a variable has several. It leaves out the environment of some, as of macOS's own
+# programs on a Mac. Linux, told by its /proc as in measure, has another option for the
+# environment than a Mac. This fails when ps tells of no process at all.
+marked() {
+  local -a all=(-E -ww -A)
+  [ ! -r /proc/self/stat ] || all=(e -ww -A)
+  { echo "$mark=1"; LC_ALL=C TZ=UTC ps "${all[@]}" -o pid= -o lstart= -o args=; } | LC_ALL=C awk '
+    NR == 1 { mark = " " $0 " "; next }
+    /^ *[0-9]+ +[A-Z][a-z][a-z] +[A-Z][a-z][a-z] +[0-9]+ +[0-9]+:[0-9]+:[0-9]+ +[0-9]+ / && index($0 " ", mark) { print $1, $2, $3, $4, $5, $6 }
+    END { exit (NR < 2) }'
 }
 
 # Runs the command $1 in the login shell that the tests get. sudo gives them none of
@@ -205,21 +295,94 @@ finish() {
   elif [ -n "$testing" ]; then
     # At every end of the run, whether the tests passed, failed, were overdue or
     # were stopped, what has left for a group of its own goes too. The counter
-    # has seen it, or its parent is still there, and this one more look finds
-    # what came since, and drops what has ended, whose id may be used again.
+    # has seen it, its parent is still there, or it has the run's mark. Each look
+    # also drops what has ended, whose id may be used again.
     shell=$job
     group=$job
     ours=$(cat "$book/ours" 2> /dev/null)
-    look
     # Tests get 10 seconds to stop. What they left running goes too, since their folder does.
-    kill -TERM -- "-$job" $(elsewhere)
-    for _ in {1..100}; do
-      look
-      kill -0 -- "-$job" || [ -n "$ours" ] || break
+    # All times here are by SECONDS, which counts whole ones, so the first may be a short one.
+    end= # When the KILL comes, which is known once the first TERM has gone out, however long the look before it took.
+    since= # When a KILL first went to all that a look had found.
+    told= # The lines of those that have had their TERM.
+    killed=() # Those that have had a KILL, and when, as sort_killed keeps them.
+    killed_at=()
+    limit= # When what still starts more is given up on, which is 5 seconds after the first look that began 5 seconds or more after since.
+    blind=0 # How many looks in a row ps has failed in, so that they don't tell what runs.
+    phase=
+    while true; do
+      looked=$SECONDS # A look goes by when it began, since it can take long after it has found what runs.
+      stuck= # These four are what sort_killed says of this look.
+      fresh=
+      ended=
+      more=
+      if [ -z "$end" ]; then phase=first
+      elif [ "$looked" -lt "$end" ]; then phase=late
+      elif [ "$phase" != kill ]; then
+        phase=kill
+        told= # Each KILL goes to all of them.
+        blind=0 # The KILL has 20 looks of its own to go out in, however many have failed before it was due.
+      fi
+      # What still runs may start more until it has ended, so this looks until it finds
+      # none, and once more after that when the look knew of any as it began: of the
+      # tests' own group, of what the look before found, or of what marked has just seen.
+      # Any of those can start another and end after marked, before look asks ps anew, and
+      # then only marked finds the other, in the next look. A group that has gone by the
+      # start of a look gets no signal from then on, since its id may be used again.
+      [ -z "$job" ] || kill -0 -- "-$job" || job=
+      sees=yes
+      found=$(marked) || sees=
+      [ -z "$found" ] || ours=${ours:+$ours$nl}$found
+      was=$ours
+      look || sees=
+      new=$(elsewhere) || sees=
+      if [ -n "$sees" ]; then blind=0; else blind=$((blind + 1)); fi
+      # A look that wasn't told what runs hasn't found that none is left, so it is tried 20 times, over 2 seconds or more.
+      [ -n "$job$was$ours" ] || { [ "$blind" -gt 0 ] && [ "$blind" -lt 20 ]; } || break
+      case $phase in
+        first)
+          # What has no mark is known only while its parent is there, so no parent gets its TERM before a look, or 20 that failed.
+          if [ "$blind" = 0 ] || [ "$blind" -ge 20 ]; then
+            signal TERM "$new" "$job"
+            # Those in the tests' own group have had it too, also when they leave it later. Without a look, who that is isn't known.
+            if [ "$blind" = 0 ]; then told=$ours; else told=$new; fi
+            end=$((SECONDS + 11))
+          fi ;;
+        late)
+          signal TERM "$new"
+          told=$told$nl$new ;;
+        kill)
+          signal KILL "$new" "$job" # At each look from now on, since one may have started another meanwhile.
+          if [ "$blind" -ge 20 ]; then
+            break
+          elif [ "$blind" = 0 ]; then
+            since=${since:-$SECONDS}
+            sort_killed
+            if [ $((looked - since)) -ge 5 ]; then
+              # While ps is quick, all of this takes about 26 seconds at most. launchd and systemd give a worker 30 to end.
+              limit=${limit:-$((looked + 5))}
+              if [ -n "$more" ]; then
+                [ "$looked" -lt "$limit" ] || break
+              else
+                # What had its KILL less than 5 seconds ago gets the rest of them, and what has ended gets one more look. With neither, all that still runs is stuck.
+                [ -n "$fresh$ended" ] || break
+              fi
+            fi
+          fi ;;
+      esac
       sleep 0.1
     done
+    trap "" PIPE # Or a message with no one left to read it would end this here.
+    if [ "$blind" != 0 ]; then
+      echo "$name: ps can't tell what the tests left running, so some of it may go on" >&6
+    else
+      # Each of ours is in stuck or in fresh. The first are such as run as another user. The others may still end by their KILL. When one that started had ended before the look was done, there may be none to name.
+      # The tests' own shell is in neither. It can only still run here when the run was stopped, and then no one gets to read this.
+      [ -z "$stuck" ] || echo "$name: what the tests left running can't be stopped, which is process" $(printf '%s\n' "$stuck" | ids) >&6
+      [ -z "$more" ] || echo "$name: what the tests left running still starts new processes, so some of it may go on${fresh:+, last seen as process}" $(printf '%s\n' "$fresh" | ids) >&6
+    fi
   fi
-  [ -z "$job" ] || kill -KILL -- "-$job" $(elsewhere)
+  [ -z "$job" ] || kill -KILL -- "-$job"
   clear_run "$this_run"
 }
 
@@ -312,11 +475,12 @@ keep_counting() {
     keep "$load" load
     note_files "$report"
     keep "$timed_read$nl$timed" timed # In one file, so that the two agree when this is killed partway.
-    if [ "$overdue" = 0 ]; then
-      ! stop_run "$report" || : > "$book/overdue"
+    keep "$ours" ours # For finish, which may kill this partway.
+    if [ "$overdue" = 0 ] && stop_run "$report"; then
+      : > "$book/overdue"
+      keep "$ours" ours # What this has found since, which finish stops when this couldn't.
       return
     fi
-    keep "$ours" ours # For finish, which may kill this partway.
   done
 }
 
@@ -336,7 +500,7 @@ keep() {
 # env takes out hive's keys, which the shell's profile may have set. The worker
 # says which in keyless, but for one from before an update. unset isn't in fish.
 just_test() {
-  export HIVE_TESTS_REPORT=$report
+  export HIVE_TESTS_REPORT=$report "$mark=1"
   # Nor does it give the tests what reaches GitHub, which a profile may set again.
   local part="-u TEST_SHARD -u TEST_WITHOUT"
   if [ -n "$shard" ]; then

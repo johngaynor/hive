@@ -1,18 +1,19 @@
-// Starts hive: space repo, space remove, factories
+// Starts hive: space repo, space remove, space rename, factories
 // What hive space repo does about a link that it can't follow, and hive space remove.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readlinkSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readlinkSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { expanded } from "../../src/factory/expand.ts";
 import { readFactory } from "../../src/factory/factory.ts";
 import { git } from "../../src/git/git.ts";
+import { forgetPlace } from "../../src/git/place.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { DEFAULT, clonedRepo, inSpace, newRun } from "../fake-claude.ts";
+import { DEFAULT, clonedRepo, inSpace, newRun, whyBare } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
 import "../leftovers.ts";
@@ -85,6 +86,23 @@ const LEADS_UNREAD: [what: string, make: (t: TestContext, space: string) => { sh
     (t, space) => {
       const dotGit = shutGit(t, space);
       return { shut: path.join(dotGit, "HEAD"), why: noUse(dotGit) };
+    },
+  ],
+  [
+    "to a repo with files whose config has core.bare on",
+    (t, space) => {
+      const checkout = path.dirname(shutGit(t, space));
+      git(checkout, "config", "core.bare", "true");
+      return { shut: null, why: whyBare(checkout) };
+    },
+  ],
+  [
+    "to a repo whose .git git can't use, inside a repo with files whose config has core.bare on",
+    (t, space) => {
+      const { outer, inner } = linkedInside(t, space);
+      git(outer, "config", "core.bare", "true");
+      rmSync(path.join(inner, ".git/HEAD"));
+      return { shut: null, why: noUse(path.join(inner, ".git")) };
     },
   ],
   [
@@ -265,6 +283,164 @@ test("hive space remove deletes the space, its links and its own factories, and 
   assert.equal(readRun(folder)?.factory, DEFAULT);
   const listed = JSON.parse(hive(checkout, "factories", "--json").stdout) as { spaces: { name: string }[] };
   assert.equal(listed.spaces.find((one) => one.name === name), undefined);
+});
+
+/** Each row is what a link leads to, whether that is a folder whose .git leads to the bare repo or the bare repo itself, and the exit code of adding a repo beside it, which hive refuses at a .git where git finds no checkout. */
+const BARE: [what: string, inProject: boolean, add: number][] = [
+  ["a bare repo", false, 0],
+  ["a folder whose .git leads to a bare repo", true, 1],
+];
+for (const [what, inProject, add] of BARE) {
+  test(`hive space repo, hive space remove and hive space rename go on as before with a link to ${what}, once that repo has a commondir`, (t) => {
+    const { a, b, space, name, old } = twoRepos(t);
+    const project = path.join(path.dirname(a), "project");
+    const bare = path.join(project, "bare.git");
+    git(path.dirname(a), "init", "--quiet", "--bare", bare);
+    if (inProject) writeFileSync(path.join(project, ".git"), "gitdir: ./bare.git\n");
+    symlinkSync(inProject ? project : bare, path.join(space, "repos/bare"));
+    cpSync(DEFAULT, path.join(space, "factories/own"), { recursive: true }); // Without one, hive space remove looks for no card under way.
+    const says = () =>
+      [["repo", name, b, "--add"], ["repo", name, "--remove", path.basename(old)], ["remove", name], ["rename", name, `${name}-now`]].map((args) => {
+        const { status, stdout, stderr } = hive(b, "space", ...args, "--dry-run");
+        return { status, stdout, stderr };
+      });
+    const before = says();
+    assert.deepEqual(before.map(({ status }) => status), [add, 0, 0, 0]);
+    for (const text of [`${b}/.git\n`, ""]) {
+      writeFileSync(path.join(bare, "commondir"), text);
+      assert.deepEqual(says(), before);
+    }
+  });
+}
+
+for (const [what, linked] of [["a repo", "inner"], ["a folder in a repo", "inner/src"]] as const) {
+  test(`hive space rename is refused with a link to ${what} whose .git git can't use, in a folder whose .git leads to a bare repo, also once that has a commondir`, (t) => {
+    const { a, b, space, name } = twoRepos(t);
+    const project = path.join(path.dirname(a), "project");
+    git(path.dirname(a), "init", "--quiet", "--bare", "project/bare.git");
+    writeFileSync(path.join(project, ".git"), "gitdir: ./bare.git\n");
+    for (const made of ["inner/.git", "inner/src"]) mkdirSync(path.join(project, made), { recursive: true });
+    symlinkSync(path.join(project, linked), path.join(space, "repos/inner"));
+    const refused = (why: string) => {
+      const { status, stderr } = hive(b, "space", "rename", name, `${name}-now`, "--dry-run");
+      assert.equal(status, 1);
+      assert.ok(stderr.includes(`git can't open ${project}/inner/.git: ${why}`), stderr);
+    };
+    refused("fatal: ");
+    writeFileSync(path.join(project, "bare.git/commondir"), "");
+    refused(`hive runs no git in ${project}, since `);
+  });
+}
+
+/** A repo in a space of its own with the space's own factory, and the worktree of a card of the repo. */
+type Going = { checkout: string; space: string; name: string; folder: string };
+
+/** Such a repo that has files. */
+function withFiles(t: TestContext): Going {
+  const { checkout, space, name } = spaced(t);
+  return { checkout, space, name, folder: makeWorktree(checkout, "A card").folder };
+}
+
+/** Such a repo that is a bare one, to whose folder the space's link leads. */
+function withNone(t: TestContext): Going {
+  const { checkout, name } = newRepo(t);
+  const [bare, folder] = ["bare.git", "a-card"].map((one) => path.join(path.dirname(checkout), one)) as [string, string];
+  git(path.dirname(checkout), "clone", "--quiet", "--bare", checkout, bare);
+  git(bare, "worktree", "add", "--quiet", "-b", "card/a-card", folder);
+  return { checkout: bare, space: inSpace(t, bare, { name, factories: ["small"] }), name, folder };
+}
+
+/** How hive says that it can't tell whether a card is under way in the worktree `folder`. */
+const saysUntold = (_: string, folder: string) => `, since git can't use the worktree ${folder}, so hive can't tell whether a card is under way there: fatal: `;
+
+/** Each row is what has become of a repo, what makes it so, and what hive says of a card that is under way there through the space's own factory, given the repo's main folder and the card's worktree. The repo is one with files, unless `make` makes another. */
+const UNDER_WAY: [what: string, spoil: (checkout: string, folder: string) => void, says: (checkout: string, folder: string) => string, make?: (t: TestContext) => Going][] = [
+  ["the repo is a bare one", () => {}, (_, folder) => `:\n  ${folder}\n`, withNone],
+  ["the repo is a bare one whose git folder has a commondir", (bare) => writeFileSync(path.join(bare, "commondir"), ""), (_, folder) => `:\n  ${folder}\n`, withNone],
+  ["the repo is a bare one whose HEAD is gone", (bare) => rmSync(path.join(bare, "HEAD")), () => "fatal: ", withNone],
+  ["the repo is a bare one whose config git can't read", (bare) => writeFileSync(path.join(bare, "config"), "[\n"), () => "fatal: ", withNone],
+  ["git can't use the card's worktree, which hive has no note of", (_, folder) => (forgetPlace(folder), writeFileSync(path.join(folder, ".git"), "gitdir: /gone\n")), saysUntold],
+  ["git can't use the card's worktree, in a bare repo", (_, folder) => writeFileSync(path.join(folder, ".git"), "gitdir: /gone\n"), saysUntold, withNone],
+  [
+    "git can't open the repo's main folder, which is in a repo with files whose config has core.bare on",
+    (checkout) => {
+      const outer = path.dirname(checkout);
+      git(outer, "init", "--quiet");
+      git(outer, "read-tree", "--empty"); // It makes the index.
+      git(outer, "config", "core.bare", "true");
+      rmSync(path.join(checkout, ".git/HEAD"));
+    },
+    (checkout) => `${checkout}/.git`,
+  ],
+  ["core.bare is on in the repo's config", (checkout) => git(checkout, "config", "core.bare", "true"), (_, folder) => `:\n  ${folder}\n`],
+  ["git can't open the repo's main folder", (checkout) => rmSync(path.join(checkout, ".git/HEAD")), () => "fatal: not a git"],
+  ["the repo's git folder has a commondir", (checkout) => writeFileSync(path.join(checkout, ".git/commondir"), ""), (checkout) => `hive runs no git in ${checkout}, since `],
+  [
+    "core.bare is on in the repo's config and its git folder has a commondir",
+    (checkout) => {
+      git(checkout, "config", "core.bare", "true");
+      writeFileSync(path.join(checkout, ".git/commondir"), "");
+    },
+    (checkout) => `hive runs no git in ${checkout}, since `,
+  ],
+];
+for (const [what, spoil, says, make = withFiles] of UNDER_WAY) {
+  test(`hive space remove and hive space rename leave the space of a card that is under way through its own factory as it is, also when ${what}`, (t) => {
+    const { checkout, space, name, folder } = make(t);
+    saveRun({ ...newRun("A card", folder), factory: path.join(space, "factories/small") });
+    spoil(checkout, folder);
+    const before = spaces();
+    for (const args of [["remove", name], ["rename", name, `${name}-now`]]) {
+      const { status, stdout, stderr } = hive(path.dirname(checkout), "space", ...args);
+      assert.deepEqual([status, stdout], [1, ""], args[0]);
+      assert.ok(stderr.includes(says(checkout, folder)), stderr);
+      assert.deepEqual(spaces(), before);
+    }
+  });
+}
+
+/** Each row is what a link of a space leads to that has no card, and what makes it in `folder`, which is in no repo. */
+const NO_CARDS: [what: string, make: (t: TestContext, folder: string) => string][] = [
+  ["a folder in no repo", (_, folder) => folder],
+  ["a folder in no repo that has a folder called worktrees", (_, folder) => (mkdirSync(path.join(folder, "worktrees/one"), { recursive: true }), folder)],
+  [
+    "a file in a repo",
+    (t) => {
+      const file = path.join(clonedRepo(t, { space: false }).checkout, "notes.txt");
+      writeFileSync(file, "");
+      return file;
+    },
+  ],
+];
+for (const [what, make] of NO_CARDS) {
+  test(`hive space remove and hive space rename go on with a space that has a factory of its own and a link to ${what}`, (t) => {
+    const { checkout, space, name } = spaced(t);
+    const to = make(t, path.dirname(checkout));
+    assert.ok(existsSync(to));
+    symlinkSync(to, path.join(space, "repos/web"));
+    for (const args of [["remove", name], ["rename", name, `${name}-now`]]) {
+      const { status, stderr } = hive(checkout, "space", ...args, "--dry-run");
+      assert.deepEqual([status, stderr], [0, ""], args[0]);
+    }
+  });
+}
+
+test("hive space remove refuses a space with a factory of its own while git can't open its repo, until that link is taken out, and removes one with no factory of its own", (t) => {
+  const { checkout, space, name, link } = spaced(t);
+  rmSync(path.join(checkout, ".git/HEAD"));
+  const { status, stdout, stderr } = hive(path.dirname(checkout), "space", "remove", name);
+  assert.deepEqual([status, stdout], [1, ""]);
+  assert.ok(stderr.includes(`The space ${name} can't be removed, since hive can't open the repo that repos/${link} leads to, so it can't tell whether a card is under way there through the space's own factories, which would go with it: fatal: not a git repository`), stderr);
+  assert.ok(stderr.trimEnd().endsWith(`\nPut that right, or take that link out first: hive space repo '${name}' --remove '${link}'`), stderr);
+  assert.equal(hive(path.dirname(checkout), "space", "repo", name, "--remove", link).status, 0);
+  assert.equal(hive(path.dirname(checkout), "space", "remove", name).status, 0);
+  assert.equal(existsSync(space), false);
+
+  const none = newRepo(t);
+  const plain = inSpace(t, none.checkout, { name: none.name });
+  rmSync(path.join(none.checkout, ".git/HEAD"));
+  assert.equal(hive(path.dirname(checkout), "space", "remove", none.name).status, 0);
+  assert.equal(existsSync(plain), false);
 });
 
 test("hive space remove isn't held back by a card under way whose factory was expanded from one of the space's own, which goes on", (t) => {

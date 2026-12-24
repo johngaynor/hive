@@ -633,6 +633,16 @@ const REFUSED_FACTORY: [what: string, ask: (t: TestContext, checkout: string) =>
     },
     () => [`hive can't use repos/web of the space acme: ${whyRefused(realpathSync(path.join(SPACES, "acme/repos/web")))}`],
   ],
+  [
+    "the repo is none of the space's, whose only link leads to where hive refuses to run git",
+    (t, checkout) => {
+      const repos = path.join(inSpace(t, checkout), "repos");
+      renameSync(path.join(repos, path.basename(path.dirname(checkout))), path.join(repos, "web"));
+      writeFileSync(path.join(checkout, ".git/commondir"), "");
+      return ["acme", "default", "--repo", "shop"];
+    },
+    (checkout) => [`The space acme has no repo named shop:\n  repos/web, which hive can't use: ${whyRefused(checkout)}`],
+  ],
   ...(["set", "take out"] as const).map((verb): [string, (t: TestContext, checkout: string) => string[], (checkout: string) => string[]] => [
     `the repo's link leads to a folder inside a checkout, and its factory is to ${verb}`,
     (t, checkout) => {

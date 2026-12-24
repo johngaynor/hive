@@ -9,9 +9,10 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
+import { git } from "../../src/git/git.ts";
 import { cardName, worktreesOf } from "../../src/git/worktree.ts";
 import { lockWatch, watchOf } from "../../src/watch/file.ts";
-import { KEY, ME, STATES, clonedRepo, commands, fakeClaude, fakeGh, inSpace, linearIssue, linkLost, setEnv, until, whyRefused } from "../fake-claude.ts";
+import { KEY, ME, STATES, clonedRepo, commands, fakeClaude, fakeGh, inSpace, linearIssue, linkLost, setEnv, until, whyBare, whyRefused } from "../fake-claude.ts";
 import type { Told } from "../fake-claude.ts";
 import { CLI, asks, hive } from "../fake-cli.ts";
 import { folderOf } from "../fake-watch.ts";
@@ -209,6 +210,18 @@ const UNTOLD: [why: string, set: (t: TestContext, space: string, repos: Repo[]) 
       gitIn(t, one!, "echo 'fatal: detected dubious ownership' >&2; exit 128");
     },
     () => "hive can't open these repos of the space acme, so it starts a watch for none:\n  .dotfiles: fatal: detected dubious ownership\n",
+    1,
+  ],
+  [
+    "the git folder of one repo has a commondir",
+    (_, __, [, one]) => writeFileSync(path.join(one!.checkout, ".git/commondir"), ""),
+    (_, [, one]) => `hive can't open these repos of the space acme, so it starts a watch for none:\n  ${one!.name}: hive runs no git in ${one!.checkout}, since the git folder of its repo, ${one!.checkout}/.git, has a commondir, and git would obey the settings of the folder that this names. Only the git folder of a worktree is to have one. Look at what made it, and then remove ${one!.checkout}/.git/commondir.\n`,
+    1,
+  ],
+  [
+    "core.bare is on in the config of one repo, which has files",
+    (_, __, [, one]) => void git(one!.checkout, "config", "core.bare", "true"),
+    (_, [, one]) => `hive can't open these repos of the space acme, so it starts a watch for none:\n  ${one!.name}: ${whyBare(one!.checkout)}\n`,
     1,
   ],
   [

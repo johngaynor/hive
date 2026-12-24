@@ -9,15 +9,17 @@ import type { TestContext } from "node:test";
 import { expanded } from "../../src/factory/expand.ts";
 import { graphOf, readFactory } from "../../src/factory/factory.ts";
 import { readImports } from "../../src/factory/imports.ts";
-import { allReposOfSpace, factoryOf, hasSeveralRepos, otherReposOf, pickRepo, repoInSpace, repoOfIssue, repoOfSpace, reposOfSpaces, reposToWatch, spaceGuidance, spaceOf, whoseFactory, whyNotHere } from "../../src/space/space.ts";
+import { designsOf } from "../../src/repo/designs-of.ts";
+import { allReposOfSpace, eachLink, factoryOf, hasSeveralRepos, issueLabels, listSpaces, openedRepos, otherReposOf, pickRepo, repoInSpace, repoOfIssue, repoOfSpace, reposOfSpaces, reposToWatch, spaceGuidance, spaceOf, whoseFactory, whyNotHere } from "../../src/space/space.ts";
 import { startCard } from "../../src/card/start.ts";
 import { HiveError } from "../../src/error.ts";
 import { git } from "../../src/git/git.ts";
+import { forgetPlace, notePlace } from "../../src/git/place.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { NOTHING_LOGGED } from "../../src/card/log-summary.ts";
 import { readRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";
-import { DEFAULT, DOCS, clonedRepo, commands, fakeClaude, inSpace, linkLost, linkSecondRepo, ownSpaceFolder, setEnv, swap } from "../fake-claude.ts";
+import { DEFAULT, DOCS, clonedRepo, commands, fakeClaude, inSpace, linkLost, linkSecondRepo, ownSpaceFolder, setEnv, swap, whyBare, whyRefused } from "../fake-claude.ts";
 import { FACTORY, asks, hive } from "../fake-cli.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
 import { unfetchShipped } from "../factory/shipped-shared.ts";
@@ -1209,10 +1211,33 @@ function replacedWorktree(t: TestContext): string {
   return folder;
 }
 
-/** Each row is how many repos a space links to, what else is in its repos/, by name, and whether the space has several repos. `loop` is a link that leads to itself, which the file system refuses to follow, `again` a second link to the first repo, and `replaced` one to a worktree whose .git was replaced. Loops come both first and last by name, so that one is met whatever the order. */
-const SEVERAL: [what: string, repos: number, others: Record<string, "loop" | "again" | "replaced">, several: boolean][] = [
+/** The main folder of a repo in no space, whose git folder has a commondir. */
+function refusedMain(t: TestContext): string {
+  const { checkout } = clonedRepo(t, { space: false });
+  writeFileSync(path.join(checkout, ".git/commondir"), "");
+  return checkout;
+}
+
+/** The git folder of a repo in no space, whose files are in another folder, which its core.worktree names, and which has a commondir. */
+function refusedGitFolder(t: TestContext): string {
+  const { gitDir } = namingFiles(t);
+  writeFileSync(path.join(gitDir, "commondir"), "");
+  return gitDir;
+}
+
+/** The main folder of a repo in no space, which has files, and in whose config core.bare is on. */
+function bareByConfig(t: TestContext): string {
+  const { checkout } = clonedRepo(t, { space: false });
+  git(checkout, "config", "core.bare", "true");
+  return checkout;
+}
+
+/** Each row is how many repos a space links to, what else is in its repos/, by name, and whether the space has several repos. `loop` is a link that leads to itself, which the file system refuses to follow, `again` a second link to the first repo, `replaced` one to a worktree whose .git was replaced, and `refused` one to a main folder whose git folder has a commondir. Loops come both first and last by name, so that one is met whatever the order. */
+const SEVERAL: [what: string, repos: number, others: Record<string, "loop" | "again" | "replaced" | "refused">, several: boolean][] = [
   ["two repos and a worktree whose .git was replaced", 2, { "0": "replaced" }, true],
   ["one repo and a worktree whose .git was replaced", 1, { "0": "replaced" }, false],
+  ["one repo and one whose git folder has a commondir", 1, { "0": "refused" }, true],
+  ["no repo but one whose git folder has a commondir", 0, { "0": "refused" }, false],
   ["one repo, among links that can't be followed", 1, { "0": "loop", zz: "loop" }, false],
   ["two repos, among links that can't be followed", 2, { "0": "loop", zz: "loop" }, true],
   ["one repo that is linked twice", 1, { again: "again" }, false],
@@ -1222,33 +1247,286 @@ for (const [what, count, others, several] of SEVERAL) {
   test(`a space has ${several ? "several repos" : "not several repos"}, with ${what}`, (t) => {
     const { checkout } = clonedRepo(t, { space: false });
     const space = inSpace(t, checkout);
+    if (count === 0) rmSync(path.join(space, "repos", path.basename(path.dirname(checkout))));
     if (count === 2) linkSecondRepo(t, space, checkout);
     for (const [name, leads] of Object.entries(others)) {
       const link = path.join(space, "repos", name);
-      symlinkSync(leads === "loop" ? link : leads === "again" ? checkout : replacedWorktree(t), link);
+      symlinkSync(leads === "loop" ? link : leads === "again" ? checkout : leads === "refused" ? refusedMain(t) : replacedWorktree(t), link);
     }
     assert.equal(hasSeveralRepos(space), several);
   });
 }
 
-/** A space whose links are one to the repo in `checkout`, when `count` isn't 0, api to a second one when it is 2, and one called `name` to a worktree whose .git was replaced. `why` is how hive says that it can't use that. */
-function besideReplaced(t: TestContext, count: number, name: string) {
+/** Each row is what a link leads to that hive can't use, since it runs no git there or git finds no checkout, what makes that, how what hive says of it starts, given its folder, and whether it is a repo that the space still has. */
+const UNUSED: [what: string, make: (t: TestContext) => string, says: (folder: string) => string, isRepo: boolean][] = [
+  ["a repo with files whose config has core.bare on", bareByConfig, whyBare, true],
+  ["a worktree whose .git was replaced", replacedWorktree, (folder) => `hive runs no git in the worktree ${folder}, since its .git leads to "/elsewhere", `, false],
+  ["a main folder whose git folder has a commondir", refusedMain, (folder) => `hive runs no git in ${folder}, since the git folder of its repo, ${folder}/.git, has a commondir, `, true],
+  ["a git folder that has a commondir and whose files are in another folder", refusedGitFolder, (folder) => `hive runs no git in ${folder}, since the git folder of its repo, ${folder}, has a commondir, `, true],
+];
+
+/** A folder that a link of a space leads to, and the git folder that git goes by there. */
+type Linked = { folder: string; gitDir: string };
+
+/** A folder of a test's own, with a new bare repo in it, called `name`, whose folder is `gitDir`. */
+function newBare(t: TestContext, name: string): { project: string; gitDir: string } {
+  const project = path.join(path.dirname(clonedRepo(t, { space: false }).checkout), "project");
+  git(path.dirname(project), "init", "--quiet", "--bare", `project/${name}`);
+  return { project, gitDir: path.join(project, name) };
+}
+
+/** A folder whose .git leads to a new bare repo in it. */
+function bareProject(t: TestContext): Linked {
+  const { project, gitDir } = newBare(t, ".bare");
+  writeFileSync(path.join(project, ".git"), "gitdir: ./.bare\n");
+  return { folder: project, gitDir };
+}
+
+/** Each row is where git finds a repo but no checkout, and what makes it. */
+const NO_CHECKOUT: [what: string, make: (t: TestContext) => Linked][] = [
+  ["a bare repo", (t) => (({ gitDir }) => ({ folder: gitDir, gitDir }))(newBare(t, "bare.git"))],
+  [
+    "a bare repo with no config",
+    (t) => {
+      const { gitDir } = newBare(t, "bare.git");
+      rmSync(path.join(gitDir, "config"));
+      return { folder: gitDir, gitDir };
+    },
+  ],
+  [
+    "a bare repo whose config.worktree names a folder with files, which git doesn't read",
+    (t) => {
+      const { gitDir } = newBare(t, "bare.git");
+      writeFileSync(path.join(gitDir, "config.worktree"), `[core]\n\tworktree = ${path.dirname(gitDir)}\n`);
+      return { folder: gitDir, gitDir };
+    },
+  ],
+  ["the .git of a repo", (t) => ((folder) => ({ folder, gitDir: folder }))(path.join(clonedRepo(t, { space: false }).checkout, ".git"))],
+  ["a folder whose .git is a bare repo", (t) => (({ project, gitDir }) => ({ folder: project, gitDir }))(newBare(t, ".git"))],
+  ["a folder whose .git leads to a bare repo", bareProject],
+  [
+    "a folder whose .git leads to a repo that only its config.worktree says is bare",
+    (t) => {
+      const { folder, gitDir } = bareProject(t);
+      git(gitDir, "config", "--unset", "core.bare");
+      git(gitDir, "config", "extensions.worktreeConfig", "true");
+      writeFileSync(path.join(gitDir, "config.worktree"), "[core]\n\tbare = yes\n");
+      return { folder, gitDir };
+    },
+  ],
+  [
+    "a folder whose .git leads to a bare repo that names a folder with files too",
+    (t) => {
+      const { folder, gitDir } = bareProject(t);
+      git(gitDir, "config", "core.worktree", folder);
+      return { folder, gitDir };
+    },
+  ],
+  [
+    "a folder whose .git leads to a bare repo with a worktree, which alone has an index",
+    (t) => {
+      const { folder, gitDir } = bareProject(t);
+      git(gitDir, "fetch", "--quiet", clonedRepo(t, { space: false }).checkout, "HEAD");
+      git(gitDir, "worktree", "add", "--quiet", "--detach", path.join(folder, "a-worktree"), "FETCH_HEAD");
+      return { folder, gitDir };
+    },
+  ],
+  [
+    "a git folder whose config names a folder with files but has no version, so that git doesn't go by it",
+    (t) => {
+      const { folder, gitDir } = namingFiles(t);
+      git(gitDir, "config", "--unset", "core.repositoryFormatVersion");
+      return { folder, gitDir };
+    },
+  ],
+];
+for (const [what, make] of NO_CHECKOUT) {
+  test(`a link to ${what} counts for nothing in a space, also while the git folder there has a commondir`, (t) => {
+    const { checkout } = clonedRepo(t, { space: false });
+    const space = inSpace(t, checkout, { file: "factory: default\nrepo-factories:\n  other: docs\n" });
+    writeFileSync(path.join(space, "CLAUDE.md"), "How they relate.");
+    const { folder, gitDir } = make(t);
+    symlinkSync(folder, path.join(space, "repos/other"));
+    const said = () => {
+      const left: string[] = [];
+      const briefed = reposOfSpaces((line) => left.push(line));
+      return { several: hasSeveralRepos(space), others: otherReposOf(checkout), guidance: spaceGuidance(checkout), all: allReposOfSpace(space), opened: openedRepos(space), watched: reposToWatch(space), repo: repoInSpace(checkout), picked: repoOfSpace(space), links: eachLink(space), factories: listSpaces().find(({ name }) => name === "acme")?.repos, briefed, left };
+    };
+    const before = said();
+    assert.deepEqual(before.factories, [{ name: "other", problem: "Its hive.yaml names a factory for the repo other, which the space doesn't have" }]);
+    assert.deepEqual([before.several, before.others, before.all?.repos, before.opened.repos.map(({ main }) => main), before.opened.closed, before.watched, before.picked, before.briefed, before.left], [false, [], [checkout], [checkout], [], null, checkout, [checkout], []]);
+    assert.deepEqual(before.links.filter(({ name }) => name === "other"), [{ name: "other", main: folder, why: `It leads to ${folder}, which is no git checkout`, mayBeRepo: false }]);
+    for (const text of [`${clonedRepo(t, { space: false }).checkout}/.git\n`, ""]) {
+      writeFileSync(path.join(gitDir, "commondir"), text);
+      assert.deepEqual(said(), before);
+    }
+  });
+}
+
+/** The git folder of a repo, moved away from the repo's files in `checkout`. */
+function storeOf(t: TestContext): { checkout: string; gitDir: string } {
+  const { checkout } = clonedRepo(t, { space: false });
+  const gitDir = path.join(path.dirname(checkout), "store");
+  renameSync(path.join(checkout, ".git"), gitDir);
+  return { checkout, gitDir };
+}
+
+/** A git folder whose config names the folder with the repo's files. */
+function namingFiles(t: TestContext): Linked {
+  const { checkout, gitDir } = storeOf(t);
+  git(gitDir, "config", "core.worktree", checkout);
+  return { folder: gitDir, gitDir };
+}
+
+/** Each row is a repo that a space has all the same where the git folder may look like that of a bare repo, what makes it, what git makes of it before its git folder has a commondir, and what is done to the git folder as that comes there. Git `opens` it, finds no checkout since core.bare is on, as `bare`, or can't use its .git, as `damaged`. The last kind alone doesn't count as one of the space's repos. */
+const STILL_REPO: [what: string, make: (t: TestContext) => Linked, now: "opens" | "bare" | "damaged", spoil?: (gitDir: string) => void][] = [
+  [
+    "a folder with files inside its own git folder",
+    (t) => {
+      const gitDir = path.join(path.dirname(clonedRepo(t, { space: false }).checkout), "store");
+      const folder = path.join(gitDir, "files");
+      mkdirSync(folder, { recursive: true });
+      git(folder, "init", "--quiet", `--separate-git-dir=${gitDir}`);
+      return { folder, gitDir };
+    },
+    "opens",
+  ],
+  [
+    "a git folder with files in it, whose own .git names it",
+    (t) => {
+      const { gitDir } = storeOf(t);
+      writeFileSync(path.join(gitDir, ".git"), "gitdir: .\n");
+      return { folder: gitDir, gitDir };
+    },
+    "opens",
+  ],
+  [
+    "a git folder whose config.worktree names the folder with the files",
+    (t) => {
+      const { checkout, gitDir } = storeOf(t);
+      git(gitDir, "config", "extensions.worktreeConfig", "true");
+      writeFileSync(path.join(gitDir, "config.worktree"), `[core]\n\tworktree = ${checkout}\n`);
+      return { folder: gitDir, gitDir };
+    },
+    "opens",
+  ],
+  [
+    "a folder whose .git leads to a git folder that has core.bare on in a config with no version, so that git doesn't go by it",
+    (t) => {
+      const { folder, gitDir } = bareProject(t);
+      git(gitDir, "config", "--unset", "core.repositoryFormatVersion");
+      return { folder, gitDir };
+    },
+    "opens",
+  ],
+  [
+    "a repo with files whose config has core.bare on",
+    (t) => ((folder) => ({ folder, gitDir: path.join(folder, ".git") }))(bareByConfig(t)),
+    "bare",
+  ],
+  [
+    "a folder in a repo with files whose config has core.bare on",
+    (t) => {
+      const checkout = bareByConfig(t);
+      mkdirSync(path.join(checkout, "packages/web"), { recursive: true });
+      return { folder: path.join(checkout, "packages/web"), gitDir: path.join(checkout, ".git") };
+    },
+    "bare",
+  ],
+  [
+    "a git folder whose config has core.bare on and names the folder with the files",
+    (t) => {
+      const linked = namingFiles(t);
+      git(linked.gitDir, "config", "core.bare", "true");
+      return linked;
+    },
+    "bare",
+  ],
+  ["a git folder whose config may not be read later", namingFiles, "opens", (gitDir) => chmodSync(path.join(gitDir, "config"), 0o000)],
+  ["a git folder whose config is a folder later", namingFiles, "opens", (gitDir) => (rmSync(path.join(gitDir, "config")), mkdirSync(path.join(gitDir, "config")))],
+  [
+    "a bare repo with a .git in it that git can't use",
+    (t) => {
+      const { gitDir } = newBare(t, "bare.git");
+      mkdirSync(path.join(gitDir, ".git"));
+      return { folder: gitDir, gitDir };
+    },
+    "damaged",
+  ],
+  [
+    "a repo whose .git git can't use, in a folder whose .git leads to a bare repo",
+    (t) => {
+      const { folder, gitDir } = bareProject(t);
+      const inner = path.join(folder, "inner");
+      mkdirSync(path.join(inner, ".git"), { recursive: true });
+      return { folder: inner, gitDir };
+    },
+    "damaged",
+  ],
+  [
+    "a repo whose .git git can't use, in a repo with files whose config has core.bare on",
+    (t) => {
+      const checkout = bareByConfig(t);
+      const inner = path.join(checkout, "inner");
+      mkdirSync(path.join(inner, ".git"), { recursive: true });
+      return { folder: inner, gitDir: path.join(checkout, ".git") };
+    },
+    "damaged",
+  ],
+];
+for (const [what, make, now, spoil = () => {}] of STILL_REPO) {
+  test(`a link to ${what} isn't passed over in a space, also while the git folder that git goes by there has a commondir`, (t) => {
+    const { checkout } = clonedRepo(t, { space: false });
+    const own = path.basename(path.dirname(checkout));
+    const space = inSpace(t, checkout, { file: "factory: default\nrepo-factories:\n  other: docs\n" });
+    const { folder, gitDir } = make(t);
+    symlinkSync(folder, path.join(space, "repos/other"));
+    const said = () => ({
+      opened: openedRepos(space).repos.map(({ name }) => name),
+      closed: openedRepos(space).closed,
+      several: hasSeveralRepos(space),
+      others: otherReposOf(checkout),
+      refused: allReposOfSpace(space)?.refused,
+    });
+    const counts = now !== "damaged";
+    /** What said gives while hive can't open the repo for `why`, or can when that is null. */
+    const expected = (why: string | null) => ({
+      opened: why === null ? [own, "other"].sort() : [own],
+      closed: why === null ? [] : [{ name: "other", why }],
+      several: counts,
+      others: counts ? [{ name: "other", folder }] : [],
+      refused: counts && why !== null ? [{ link: "other", why }] : [],
+    });
+    const problem = () => listSpaces().find(({ name }) => name === "acme")?.repos?.[0]?.problem;
+    const why = now === "opens" ? null : now === "bare" ? whyBare(folder, gitDir) : `git can't use ${folder}/.git, and goes by ${gitDir} there, which gives it no checkout`;
+    assert.deepEqual(said(), expected(why));
+    if (why !== null) assert.equal(problem(), `hive can't open this repo: ${why}`);
+    spoil(gitDir);
+    writeFileSync(path.join(gitDir, "commondir"), "");
+    const refused = whyRefused(folder);
+    assert.deepEqual(said(), expected(refused));
+    assert.equal(problem(), counts ? undefined : `hive can't open this repo: ${refused}`);
+  });
+}
+
+/** A space whose links are one to the repo in `checkout`, when `count` isn't 0, api to a second one when it is 2, and one called `name` to what `make` makes, in `bad`. `why` is how hive says that it can't use that. */
+function besideUnusable(t: TestContext, [, make, says]: (typeof UNUSED)[number], count: number, name: string) {
   const { checkout } = clonedRepo(t, { space: false });
   const space = inSpace(t, checkout);
   const own = path.basename(path.dirname(checkout));
   if (count === 0) rmSync(path.join(space, "repos", own));
   const api = count === 2 ? linkSecondRepo(t, space, checkout)[0]! : null;
-  const bad = replacedWorktree(t);
+  const bad = make(t);
   symlinkSync(bad, path.join(space, "repos", name));
   const why = (error: unknown) => {
     assert.ok(error instanceof HiveError, String(error));
-    assert.ok(error.message.startsWith(`hive can't use repos/${name} of the space acme: hive runs no git in the worktree ${bad}, since its .git leads to "/elsewhere", `), error.message);
+    assert.ok(error.message.startsWith(`hive can't use repos/${name} of the space acme: ${says(bad)}`), error.message);
     return true;
   };
-  return { checkout, space, own, api, why };
+  return { checkout, space, own, api, bad, why };
 }
 
-/** Each row is how many repos a space has beside a link to a worktree whose .git was replaced, that link's name, and the name and the labels that a repo is picked by, given the name of the first repo's link. */
+/** Each row is how many repos a space has beside a link that hive can't use, that link's name, and the name and the labels that a repo is picked by, given the name of the first repo's link. */
 const PICKS_NONE: [what: string, count: number, link: string, name: (own: string) => string | undefined, labels: string[]][] = [
   ["no other repo", 0, "web", () => undefined, []],
   ["no other repo, and the link's name starts with a dot", 0, ".web", () => undefined, []],
@@ -1258,35 +1536,114 @@ const PICKS_NONE: [what: string, count: number, link: string, name: (own: string
   ["two other repos, and the link's own name", 2, "web", () => "web", []],
   ["two other repos, and an issue with the link's label", 2, "web", () => undefined, ["Repo/web"]],
 ];
-for (const [what, count, link, name, labels] of PICKS_NONE) {
-  test(`from a space's folder with a link to a worktree whose .git was replaced, no repo is picked, and hive says why, with ${what}`, async (t) => {
-    const { space, own, why } = besideReplaced(t, count, link);
-    await assert.rejects(pickRepo(space, "card", name(own), async () => ({ name: "LAB-12", labels })), why);
-    if (count < 2) assert.throws(() => repoOfSpace(space), why);
-    if (count === 0) assert.throws(() => allReposOfSpace(space), why);
+for (const unusable of UNUSED) {
+  const [leads, , says, isRepo] = unusable;
+  for (const [what, count, link, name, labels] of PICKS_NONE) {
+    test(`from a space's folder with a link to ${leads}, no repo is picked, and hive says why, with ${what}`, async (t) => {
+      const { space, own, why } = besideUnusable(t, unusable, count, link);
+      await assert.rejects(pickRepo(space, "card", name(own), async () => ({ name: "LAB-12", labels })), why);
+      if (count < 2) assert.throws(() => repoOfSpace(space), why);
+      if (count === 0) assert.throws(() => allReposOfSpace(space), why);
+    });
+  }
+
+  test(`a link to ${leads} keeps the space's other repos from nothing, and hive says why where an issue is for it`, async (t) => {
+    const { checkout, space, own, api, bad, why } = besideUnusable(t, unusable, 2, "web");
+    symlinkSync(realpathSync(path.join(space, "repos/web")), path.join(space, "repos/.web"));
+    writeFileSync(path.join(space, "CLAUDE.md"), "How they relate.");
+    assert.equal(await pickRepo(space, "card", own), checkout);
+    assert.equal(await pickRepo(space, "card", undefined, async () => ({ name: "LAB-12", labels: ["Repo/api"] })), api);
+    const still = (name: string) => (isRepo ? [{ name, folder: bad }] : []);
+    assert.deepEqual(otherReposOf(checkout), [...still(".web"), { name: "api", folder: api }, ...still("web")]);
+    assert.deepEqual(spaceGuidance(checkout)?.repos.map(({ main }) => main).sort(), [api!, checkout, ...(isRepo ? [bad, bad] : [])].sort());
+    assert.deepEqual(allReposOfSpace(space)?.repos.sort(), [api!, checkout].sort());
+    await assert.rejects(pickRepo(checkout, "card", "web"), why);
+
+    rmSync(path.join(space, "repos/api"));
+    assert.equal(await pickRepo(space, "card", own), checkout, "a name says which one is meant");
+    const repo = repoInSpace(checkout);
+    assert.deepEqual(repoOfIssue([`Repo/${own}`], repo), { is: "own" });
+    assert.deepEqual(repoOfIssue([], repo), { is: "unlabelled" }, "it may be for the one that hive can't use");
+    assert.equal(repo.label, `Repo/${own}`);
+    assert.ok(whyNotHere(repoOfIssue(["Repo/web"], repo), repo)!.startsWith(`it has the label Repo/web, whose repo hive can't use: ${says(bad)}`));
+    assert.throws(() => startCard(checkout, DEFAULT, { card: "A card", labels: ["Repo/web"] }), (error) => error instanceof HiveError && error.message.includes(`The card has the label Repo/web, whose repo hive can't use: ${says(bad)}`));
+  });
+
+  test(`where hive lists the repos of a space with a link to ${leads}, it says of that link why it can't use it`, async (t) => {
+    const { checkout, space, own, api, bad } = besideUnusable(t, unusable, 2, "web");
+    const list = `  repos/api → ${api}\n  repos/${own} → ${checkout}\n  repos/web, which hive can't use: ${says === whyBare ? whyBare(bad) : whyRefused(bad)}`;
+    const issue = (...labels: string[]) => async () => ({ name: "LAB-12", labels });
+    const noShop = `The space acme has no repo named shop:\n${list}`;
+    await assert.rejects(pickRepo(space, "card"), new HiveError(`The space acme has several repos, so hive can't tell which one this card is for:\n${list}\nName the repo: hive run --repo <name> "<card>"`));
+    await assert.rejects(pickRepo(space, "card", undefined, issue()), (error) => (error as Error).message.startsWith(`LAB-12 has no Repo label, and the space acme has several repos, so hive can't tell which one it is for:\n${list}\n`));
+    await assert.rejects(pickRepo(space, "card", undefined, issue("Repo/shop")), new HiveError(`LAB-12 has the label Repo/shop, and the space acme has no repo of that name:\n${list}`));
+    await assert.rejects(pickRepo(space, "card", "shop"), new HiveError(noShop));
+    await assert.rejects(pickRepo(checkout, "card", "shop"), new HiveError(`This is the repo ${own}, and not shop. ${noShop}`));
+    assert.throws(() => repoOfSpace(space), (error) => (error as Error).message.includes(`:\n${list.replaceAll("  repos/", "  ")}\nhive works from a space's folder only when `));
+    rmSync(path.join(space, "repos/api"));
+    await assert.rejects(pickRepo(space, "card", "shop"), new HiveError(`This is the repo ${own}, and not shop. ${noShop.replace(`  repos/api → ${api}\n`, "")}`));
   });
 }
 
-test("a link to a worktree whose .git was replaced keeps the space's other repos from nothing, and hive says why where an issue is for it", async (t) => {
-  const { checkout, space, own, api, why } = besideReplaced(t, 2, "web");
-  symlinkSync(realpathSync(path.join(space, "repos/web")), path.join(space, "repos/.web"));
-  writeFileSync(path.join(space, "CLAUDE.md"), "How they relate.");
-  assert.equal(await pickRepo(space, "card", own), checkout);
-  assert.equal(await pickRepo(space, "card", undefined, async () => ({ name: "LAB-12", labels: ["Repo/api"] })), api);
-  assert.deepEqual(otherReposOf(checkout), [{ name: "api", folder: api }]);
-  assert.deepEqual(spaceGuidance(checkout)?.repos.map(({ main }) => main).sort(), [api!, checkout].sort());
-  assert.deepEqual(allReposOfSpace(space)?.repos.sort(), [api!, checkout].sort());
-  await assert.rejects(pickRepo(checkout, "card", "web"), why);
+for (const count of [1, 2]) {
+  test(`in a worktree, all that hive says of its repo in a space with ${count === 1 ? "one repo" : "two repos"} stays as it was once hive runs no git in the repo's main folder, or git finds no checkout there`, async (t) => {
+    const [ofSpace, ofRepo] = ["system", "repo-system"].map((name) => `design:\n  system: https://claude.ai/design/p/abc/artifact/${name}\n`);
+    const { checkout, commitToOrigin } = clonedRepo(t, { space: false });
+    const space = inSpace(t, checkout, { file: `factory: default\n${ofSpace}` });
+    if (count === 2) linkSecondRepo(t, space, checkout);
+    commitToOrigin("hive.yaml", ofRepo);
+    writeFileSync(path.join(space, "CLAUDE.md"), "How they relate.");
+    const { folder } = makeWorktree(checkout, "A card");
+    const own = path.basename(path.dirname(checkout));
+    const said = async () => ({ repo: repoInSpace(folder), labels: issueLabels(folder), guidance: spaceGuidance(folder), others: otherReposOf(folder), designs: designsOf(folder), picked: await pickRepo(folder, "card", own) });
+    const before = await said();
+    assert.deepEqual([before.repo.refused, before.labels, before.designs.system?.from, before.picked], [[], count === 1 ? ["Space/acme"] : ["Space/acme", `Repo/${own}`], count === 1 ? "space" : "repo", folder]);
+    assert.deepEqual(before.guidance?.repos.filter((one) => one.own).map(({ main }) => main), [checkout]);
+    const commondir = path.join(checkout, ".git/commondir");
+    const refuse = [
+      () => writeFileSync(commondir, `${clonedRepo(t, { space: false }).checkout}/.git\n`),
+      () => writeFileSync(commondir, ""),
+      () => git(folder, "config", "core.bare", "true"), // Git goes on in the worktree, but finds no checkout in the main folder.
+      () => (git(folder, "config", "core.bare", "false"), rmSync(commondir), leaveOldNote(t, checkout)),
+    ];
+    for (const refused of refuse) {
+      refused();
+      assert.throws(() => repoInSpace(checkout), new HiveError(whyRefused(checkout)));
+      assert.deepEqual(await said(), before);
+    }
+    forgetPlace(checkout);
+    git(folder, "config", "core.bare", "true");
+    assert.deepEqual(await said(), before, "git runs in the main folder again, and finds no checkout there");
+    assert.deepEqual(repoInSpace(checkout), before.repo);
+    git(folder, "config", "core.bare", "false");
+    rmSync(path.join(checkout, ".git/HEAD"));
+    assert.deepEqual(await said(), before, "git can't open the main folder");
+  });
+}
 
-  rmSync(path.join(space, "repos/api"));
-  assert.equal(await pickRepo(space, "card", own), checkout, "a name says which one is meant");
-  const repo = repoInSpace(checkout);
-  assert.deepEqual(repoOfIssue([`Repo/${own}`], repo), { is: "own" });
-  assert.deepEqual(repoOfIssue([], repo), { is: "unlabelled" }, "it may be for the one that hive can't use");
-  assert.equal(repo.label, `Repo/${own}`);
-  assert.match(whyNotHere(repoOfIssue(["Repo/web"], repo), repo)!, /^it has the label Repo\/web, whose repo hive can't use: hive runs no git in the worktree /);
-  assert.throws(() => startCard(checkout, DEFAULT, { card: "A card", labels: ["Repo/web"] }), /The card has the label Repo\/web, whose repo hive can't use: hive runs no git in the worktree /);
+test("in a worktree of a bare repo that a space links to, hive has that repo as the worktree's own, also while the git folder there has a commondir", (t) => {
+  const { project, gitDir } = newBare(t, "bare.git");
+  const worktree = path.join(project, "a-worktree");
+  git(gitDir, "fetch", "--quiet", clonedRepo(t, { space: false }).checkout, "HEAD");
+  git(gitDir, "worktree", "add", "--quiet", "--detach", worktree, "FETCH_HEAD");
+  const space = inSpace(t, gitDir);
+  const own = { name: path.basename(project), folder: gitDir, links: [path.basename(project)] };
+  const said = () => [repoInSpace(worktree), issueLabels(worktree), hasSeveralRepos(space, worktree)];
+  assert.deepEqual(said(), [{ space: "acme", own, others: [], refused: [], label: null }, ["Space/acme"], false]);
+  writeFileSync(path.join(gitDir, "commondir"), `${clonedRepo(t, { space: false }).checkout}/.git\n`);
+  assert.deepEqual(said(), [{ space: "acme", own, others: [], refused: [], label: null }, ["Space/acme"], false]);
 });
+
+/** Leaves hive's note of a worktree of another repo, which was removed by hand, where the repo in `checkout` is now. */
+function leaveOldNote(t: TestContext, checkout: string): void {
+  const aside = `${checkout}-aside`;
+  renameSync(checkout, aside);
+  git(clonedRepo(t, { space: false }).checkout, "worktree", "add", "--quiet", checkout);
+  notePlace(checkout);
+  t.after(() => forgetPlace(checkout));
+  rmSync(checkout, { recursive: true });
+  renameSync(aside, checkout);
+}
 
 test("reposOfSpaces gives the main folder of each repo that any space links to, once each, and leaves out a link that leads to no checkout and a repo in no space", (t) => {
   const [first, second] = [clonedRepo(t).checkout, clonedRepo(t).checkout];
@@ -1294,9 +1651,12 @@ test("reposOfSpaces gives the main folder of each repo that any space links to, 
   const shared = inSpace(t, first, { name: "shared" });
   symlinkSync(second, path.join(shared, "repos/second"));
   symlinkSync(path.join(first, "gone"), path.join(shared, "repos/gone"));
-  symlinkSync(replacedWorktree(t), path.join(shared, "repos/replaced"));
+  const replaced = replacedWorktree(t);
+  symlinkSync(replaced, path.join(shared, "repos/replaced"));
   const stray = path.join(SPACES, ".DS_Store");
   t.after(() => rmSync(stray, { force: true }));
   writeFileSync(stray, "");
-  assert.deepEqual(reposOfSpaces(), [first, second].sort());
+  const said: string[] = [];
+  assert.deepEqual(reposOfSpaces((line) => said.push(line)), [first, second].sort());
+  assert.deepEqual(said, [`Left ${replaced} out of the brief: ${whyRefused(replaced)}`]);
 });
