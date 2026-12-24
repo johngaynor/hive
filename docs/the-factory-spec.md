@@ -278,6 +278,14 @@ Until then, a rule for an agent goes in one of these, and no real need has turne
 
 **Of a `harness`, hive reads `type`, `model` and `reasoningLevel`,** in `workerDefaults` and in a worker. The `type` can only be `claude-code`, and the `reasoningLevel` is [the worker's effort](step-keys.md#setting-a-workers-effort). A level that hive can't give is a problem of the factory: `workers/<name>: its reasoningLevel is "ultra", and hive can only give low, medium, high, xhigh or max`, or the same after `factory.yaml workerDefaults`.
 
+**A step's [`x-without-app`](step-keys.md#skipping-a-step-in-a-repo-with-no-app) has to name a stage that the step leads to.** hive refuses it otherwise, and names the key as it is written, `x-without-app` or `x-hive.without-app`:
+
+| What the step has | Problem |
+| -- | -- |
+| A value that isn't text, is empty, or is `end`, which is no stage | `factory.yaml qa: its x-hive.without-app must be the name of a stage that it leads to` |
+| The name of a stage that none of its `to` names | `factory.yaml qa: its x-hive.without-app is "plan", and the step doesn't lead there` |
+| The key and a gate, also a gate that only a label asks at | `factory.yaml qa: it has x-hive.without-app and a gate, and a step that hive skips can't ask you` |
+
 Every other key of the spec that hive doesn't read, such as `integrations`, is let through by the schema and left alone. `scorerDefaults` is left alone too, also with a `runner`, an `mcpServers`, a `secrets` or a model that starts with `router:` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
 
 **Of `repositories`, hive checks the forge,** as the table above says, and [starts a card only in a repo that it has](#the-repos-that-a-factory-and-its-workers-name). It also holds each `requiredRepos` entry of a worker to the list, and refuses a routine that has any entry in it, as told there. `hive show` prints the repos after the factory's name, or `any repo` when there are none. hive never reads the `deferred` of one.
@@ -322,7 +330,7 @@ The spec leaves keys that start with `x-` to each tool, so its schema lets any o
 
 | Where | Problem |
 | -- | -- |
-| A step | `factory.yaml research: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-services, x-keep-services, x-tests and x-findings, each flat or under x-hive` |
+| A step | `factory.yaml research: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-services, x-keep-services, x-without-app, x-tests and x-findings, each flat or under x-hive` |
 | An edge of the start | `factory.yaml start: its edge to research has x-lable, which hive doesn't know. On an edge of the start, hive reads only x-label, flat or under x-hive, and not in a routine` |
 | A gate | `factory.yaml plan: its gate approve-plan has x-lable, which hive doesn't know. On a gate, hive reads only x-label, flat or under x-hive, and not in a routine` |
 | The top of `factory.yaml` | `factory.yaml: it has x-pull, which hive doesn't know. At the top, hive reads only x-pulls and x-uses, flat or under x-hive, and only in a routine` |
