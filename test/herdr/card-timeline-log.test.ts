@@ -1,12 +1,13 @@
 // Starts hive: none
 // What card-timeline-log.ts reads of the log of a repo in a temporary folder, for the tile
-// Card timeline of hive-v3, and what it prints.
+// Card timeline of hive-v3, what it prints, and the figures of a card with two runs.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { readTimeline } from "../../herdr/mods/hive/card-timeline-log.ts";
+import { figuresOf } from "../../herdr/mods/hive/card-timeline.js";
 import { lockRun } from "../../src/card/run-file.ts";
 import { clonedRepo } from "../fake-claude.ts";
 
@@ -41,6 +42,25 @@ test("the reader of Card timeline gives the lines of the newest run of the card,
     ],
   });
   assert.deepEqual(readTimeline(checkout, "c", checkout), { pid: null, lines: [] }, "a card with no line");
+});
+
+test("the figures of a card with two runs are of the newest one alone, though the older one waited and was sent back", (t) => {
+  const { checkout } = clonedRepo(t, { space: false });
+  const at = (minute: number, more: object = {}) => ({ time: `2026-12-23T10:${minute}:00.000Z`, ...more });
+  const old = (minute: number, more: object = {}) => ({ time: `2026-12-22T10:${minute}:00.000Z`, run: OLD, ...more });
+  const figures = (...lines: object[]) => {
+    writeFileSync(logIn(checkout), textOf(...lines));
+    const read = readTimeline(checkout, "a", checkout);
+    assert.ok("lines" in read);
+    return figuresOf({ model: "", cost: null, steps: ["build", "review"], at: 0 }, JSON.parse(JSON.stringify(read.lines)), Date.parse("2026-12-23T10:30:00.000Z"));
+  };
+  const older = [
+    line("build", "started", old(10)), line("build", "needs-human", old(11)), line("build", "started", old(20)), line("build", "done", old(21, { next: "review" })),
+    line("review", "started", old(21)), line("review", "done", old(22, { next: "build" })),
+  ];
+  const newer = [line("build", "started", at(12)), line("build", "needs-human", at(15)), line("build", "started", at(18))];
+  assert.deepEqual(figures(...older, ...newer), { inAll: "18m", waited: "3m", sentBack: "0", cost: "–", onNow: "build" });
+  assert.deepEqual(figures(...older), { inAll: "1d", waited: "9m", sentBack: "1", cost: "–", onNow: "build" }, "with the older one alone");
 });
 
 test("card-timeline-log.ts prints the lines and which hive runs the card in its worktree, or why the log can't be read", (t) => {

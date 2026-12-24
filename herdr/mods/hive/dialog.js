@@ -54,7 +54,7 @@ export const isWebPage = (link) => /^https?:\/\//.test(link ?? "");
 
 /** The button that opens `link` in the browser, or nothing when it is no web page. */
 export function linkButton(t, id, label, tip, link, first = false) {
-  return isWebPage(link) ?[button(t, id, label, tip, (_event, cx) => cx.open_url(link), first)] : [];
+  return isWebPage(link) ? [button(t, id, label, tip, (_event, cx) => cx.open_url(link), first)] : [];
 }
 
 /** The same for the card's issue, which says `linear` when it is one of Linear's. */

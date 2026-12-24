@@ -2684,6 +2684,17 @@ test("a chain that comes back to a factory that it has been through names each o
     return true;
   });
   assert.deepEqual(fetched(), [], "nor the import beside the one that comes back");
+  // Nor one that selects by a bundle, whose names can't be told then, so none of them is told as one that it doesn't select.
+  const staffed = extending("aside/default").replace(/ }\n$/, ", staffing: { plan: aside/foreman, build: foreman } }\n");
+  write("two", two, "factories/b", { "next.yaml": from(`Acme/One@${one}`, "factories/a/"), "aside.yaml": `source: acme/parts@${sha}\npath: ${IN}\nbundles: [default]\n` });
+  writeFileSync(path.join(sources, "exact/github.com/acme/two", two, "factories/b/factory.yaml"), staffed);
+  assert.throws(() => expanded(folder), (error) => {
+    assert.ok(error instanceof FactoryError, String(error));
+    assert.equal(error.problems.length, 1, error.message);
+    assert.match(error.problems[0]!, /imports\/next\.yaml: it comes back to a factory/);
+    return true;
+  });
+  assert.deepEqual(fetched(), []);
 });
 
 test("a ~/.hive/expanded that can't be written, and a fetched folder that can't be read, are problems of the factory", (t) => {

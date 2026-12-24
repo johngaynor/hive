@@ -1,8 +1,8 @@
 // The tile Card timeline of the layout hive-v3, at the bottom left of its view Cards: what
 // the card that is picked in the tile Pipeline has done so far. Its name, title, status and
-// steps are over a table with a row for each time that a step of its newest run started,
-// the newest first, and one for each time that it waited for you. card-timeline.js works
-// the rows out.
+// steps are over five figures that sum up its newest run, and those over a table with a row
+// for each time that a step of that run started, the newest first, and one for each time
+// that it waited for you. card-timeline.js works the figures and the rows out.
 //
 // At the right of the head row are Issue, which opens the card's issue in the browser, and
 // Stop, which runs `hive stop` in the card's folder, as Stop in Agents does. What that says
@@ -27,12 +27,12 @@ import { COLORS, stopCard } from "./agents.js";
 import { shownAs, stopOf } from "./answers.js";
 import { take as run } from "./balance.js";
 import { pickedCard } from "./card-pick.js";
-import { rowsOf } from "./card-timeline.js";
+import { figuresOf, rowsOf } from "./card-timeline.js";
 import { isWebPage } from "./dialog.js";
 import { plain } from "./plain.js";
 import { Reads } from "./reads.js";
 import { DASH } from "./scaling-chart.js";
-import { heading } from "./scaling-tile.js";
+import { figure, heading } from "./scaling-tile.js";
 import { seen, sent } from "./seen.js";
 import { small } from "./switch.js";
 import { frame } from "./tile.js";
@@ -43,6 +43,9 @@ const MONO = "JetBrains Mono";
 /** The room between the parts of the tile, and between the columns of the table, as in the design. */
 const GAP = 9;
 const COLUMNS_GAP = 10;
+/** The size of the figures over the table, and the room between them, as in the design. */
+const SUM = 18;
+const SUMS_GAP = 18;
 /** The widths of the columns before Then, which has the rest. Those of Step, Took and Cost are wider than in the design, so that longer names and 23h 59m fit. */
 const AT = 40;
 const STEP = 84;
@@ -97,10 +100,13 @@ export class CardTimelineTile extends Reads {
     if (this.reading && (!isSame || stateOf(this.picked) !== state)) await this.take(cx); // Reads has left out the read that was due meanwhile.
   }
 
-  /** What is under the head row: the `rows` of the table, or `problem`, why there are none, or null before the first read. */
+  /** What is under the head row: the `figures`, or null with no line in the log, and the `rows` of the table, or `problem`, why there are neither, or null before the first read. */
   shown() {
     if (this.picked === null || this.data === undefined) return null;
-    return this.data.problem === undefined ? { rows: rowsOf(this.data, this.data.lines, Date.now()) } : { problem: this.data.problem };
+    const { problem, lines } = this.data;
+    if (problem !== undefined) return { problem };
+    const now = Date.now();
+    return { figures: figuresOf(this.picked.card, lines, now), rows: rowsOf(this.data, lines, now) };
   }
 
   draw(t, _narrow, _width, _height, cx) {
@@ -170,13 +176,23 @@ function chip(t, step, from) {
   return box.text_color(t.foreground).child(div().absolute().top(0).left(0).size_full().rounded(4).bg(t.foreground).opacity(FILL)).child(step);
 }
 
-/** What is under the head row: the table, or why there is none. */
+/** The figures of the run, each over its words. In a narrow tile those that don't fit go to a second line, so that none is cut to look like another number. */
+function sums(t, { inAll, waited, sentBack, cost, onNow }) {
+  return h_flex().id("card-timeline-figures").flex_none().w_full().flex_wrap().gap(SUMS_GAP).items_end()
+    .child(figure(t, inAll, t.foreground, "in all", SUM))
+    .child(figure(t, waited, t.blocked, "waited for you", SUM))
+    .child(figure(t, sentBack, t.ansi1, "sent back", SUM))
+    .child(figure(t, cost, t.foreground, "cost", SUM))
+    .child(figure(t, plain(onNow), t.accent, "on now", SUM));
+}
+
+/** What is under the head row: the figures and the table, or why there are none. */
 function under(t, shown) {
   const words = (text) => div().flex_none().w_full().child(text);
   if (shown === null) return [words("Looking…")];
   if (shown.problem !== undefined) return [words(plain(`Couldn't read the log: ${shown.problem}`)).text_color(t.ansi1)];
-  if (shown.rows.length === 0) return [words("Nothing is logged for this card yet.")];
-  return table(t, shown.rows);
+  if (shown.figures === null) return [words("Nothing is logged for this card yet.")];
+  return [sums(t, shown.figures), ...table(t, shown.rows)];
 }
 
 /** The table, whose rows scroll when they don't all fit. */
@@ -209,7 +225,7 @@ function table(t, rows) {
   ];
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: no card picked, a card before the first read, with a row of each kind, with no line in the log and with a log that can't be read, and one with Issue and Stop, which can be pressed, is being stopped and couldn't be. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: no card picked, a card before the first read, with all the figures and a row of each kind, past its last step with no cost, with no line in the log and with a log that can't be read, and one with Issue and Stop, which can be pressed, is being stopped and couldn't be. */
 const CARD = { id: "LAB-140", title: "Rate-limit the export", name: "rate-limit-the-export", status: "Working", steps: ["plan", "build", "review", "qa", "pr"], at: 3, pid: null, since: 0 };
 const stoppable = (key) => ({ ...CARD, issue: "https://linear.app/acme/issue/LAB-140", stop: { key, command: ["node", "cli.ts", "stop"] } });
 const PRESSES = new Map([["s2", { pid: null }], ["s3", { pid: null, ended: 1, why: "Its agent is still at work. Wait until it ends, or stop it with:\n  kill 41" }]]);
@@ -230,10 +246,11 @@ const ROWS = [
 const SAMPLES = [
   [null, null],
   [CARD, null],
-  [CARD, { rows: ROWS }],
-  [{ ...CARD, id: null, status: "Stuck", steps: [], at: 0 }, { rows: [] }],
+  [CARD, { figures: { inAll: "1h 42m", waited: "12m", sentBack: "1", cost: "$5.58", onNow: "sonnet · qa" }, rows: ROWS }],
+  [{ ...CARD, status: "On PR", at: 5 }, { figures: { inAll: "2d 3h", waited: "0m", sentBack: "0", cost: DASH, onNow: DASH }, rows: ROWS.slice(-3) }],
+  [{ ...CARD, id: null, status: "Stuck", steps: [], at: 0 }, { figures: null, rows: [] }],
   [{ ...CARD, status: "See PR", at: 5 }, { problem: "EISDIR: illegal operation on a directory, read" }],
-  ...["s1", "s2", "s3"].map((key) => [stoppable(key), { rows: [] }]),
+  ...["s1", "s2", "s3"].map((key) => [stoppable(key), { figures: null, rows: [] }]),
 ];
 
 export function samples(t) {
