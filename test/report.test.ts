@@ -111,18 +111,30 @@ for (const [what, text, expected, reports] of LIMITED) {
   });
 }
 
-test("a file of hive's own tests that crashes fails by its name, with why", (t) => {
-  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
-  t.after(() => rmSync(folder, { recursive: true }));
-  mkdirSync(path.join(folder, "test"));
-  writeFileSync(path.join(folder, "test/one.test.ts"), 'import "./gone.ts";');
-  const report = path.join(folder, "report.txt");
-  writeFileSync(report, "");
-  const { status } = spawnSync("sh", [path.join(import.meta.dirname, "run.sh")], { cwd: folder, env: { ...env, HIVE_TESTS_REPORT: report }, encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL" });
-  const text = readFileSync(report, "utf8");
-  assert.equal(status, 1, text);
-  assert.match(text, /^total 1\nstarted test\/one\.test\.ts\nended test\/one\.test\.ts\nfailed test\/one\.test\.ts\n  test\/one\.test\.ts:1\n  test failed\n(  .*\n)*.*Cannot find module '.*gone\.ts'/);
-});
+/** What a file reports whose only test passes, and which then fails. */
+const FAILS_ITSELF = /^total 1\nstarted test\/one\.test\.ts\npassed passes\nended test\/one\.test\.ts\ntotal 1\nfailed test\/one\.test\.ts\n  test\/one\.test\.ts:1\n  test failed\n/;
+
+/** Each row is when a test file fails though none of its tests did, what it holds, and what it reports. */
+const FAILING: [when: string, text: string, reports: RegExp][] = [
+  ["it crashes, with why", 'import "./gone.ts";', /^total 0\nstarted test\/one\.test\.ts\nended test\/one\.test\.ts\ntotal 1\nfailed test\/one\.test\.ts\n  test\/one\.test\.ts:1\n  test failed\n(  .*\n)*.*Cannot find module '.*gone\.ts'/],
+  ["it throws below its tests", 'import { test } from "node:test";\ntest("passes", () => {});\nthrow new Error("no more");', FAILS_ITSELF],
+  ["a test that has passed left something that throws", 'import { test } from "node:test";\ntest("passes", () => void setTimeout(() => { throw new Error("late"); }, 10));', FAILS_ITSELF],
+  ["a test that has passed left something that throws, and a timer open", 'import { test } from "node:test";\ntest("passes", () => { setInterval(() => {}, 1000); setTimeout(() => { throw new Error("late"); }, 10); });', FAILS_ITSELF],
+];
+for (const [when, content, reports] of FAILING) {
+  test(`a file of hive's own tests fails by its name, and adds itself to the total, when ${when}`, (t) => {
+    const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+    t.after(() => rmSync(folder, { recursive: true }));
+    mkdirSync(path.join(folder, "test"));
+    writeFileSync(path.join(folder, "test/one.test.ts"), content);
+    const report = path.join(folder, "report.txt");
+    writeFileSync(report, "");
+    const { status } = spawnSync("sh", [path.join(import.meta.dirname, "run.sh")], { cwd: folder, env: { ...env, HIVE_TESTS_REPORT: report }, encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL" });
+    const text = readFileSync(report, "utf8");
+    assert.equal(status, 1, text);
+    assert.match(text, reports);
+  });
+}
 
 for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
   test(`hive's own tests fail and leave no test file running when only what runs them gets a ${signal}`, async (t) => {
@@ -174,12 +186,11 @@ test("four", () => { throw "only text"; });
 test("five", async (t) => { await t.test("a part of five", () => {}); });
 test("six", async (t) => { await t.test("a part of six", () => { throw new Error("no part"); }); });`;
 
-/** Each row is a test file, in the order that node starts them, what it holds, and what it adds to the report for each test. One that the total at the start leaves out has a total of its own with it: a test inside another one that failed, and a file that failed though its tests passed. The file that waits is before the one that crashes, and runs until that has ended, so that Node gets to what that says late. */
+/** Each row is a test file, in the order that node starts them, what it holds, and what it adds to the report for each test. One that the total at the start leaves out has a total of its own with it: a test inside another one that failed, and a file that crashed. The file that waits is before the one that crashes, and runs until that has ended, so that Node gets to what that says late. */
 const FILES: [name: string, text: string, reports: (string | RegExp)[]][] = [
   ["a-first.test.ts", WAITS, ["passed waits"]],
   ["b-second.test.ts", MIXED, ["passed one", "failed two\n  test/b-second.test.ts:3\n  no\n  \n  failed to say more", "passed three", "failed four\n  test/b-second.test.ts:5\n  only text", "passed five", "total 1\nfailed a part of six\n  test/b-second.test.ts:7\n  no part", "failed six\n  test/b-second.test.ts:7\n  1 subtest failed"]],
-  ["c-crashes.test.ts", 'import "./gone.ts";', [/^failed test\/c-crashes\.test\.ts\n  test\/c-crashes\.test\.ts:1\n  test failed\n(?!.*^ +at )(  .*\n)*.*Cannot find module '.*gone\.ts'/ms]],
-  ["d-late.test.ts", 'import { test } from "node:test";\ntest("throws late", () => void setTimeout(() => { throw new Error("late"); }, 10));', ["passed throws late", "total 1\nfailed test/d-late.test.ts\n  test/d-late.test.ts:1\n  test failed"]],
+  ["c-crashes.test.ts", 'import "./gone.ts";', [/^total 1\nfailed test\/c-crashes\.test\.ts\n  test\/c-crashes\.test\.ts:1\n  test failed\n(?!.*^ +at )(  .*\n)*.*Cannot find module '.*gone\.ts'/ms]],
 ];
 
 test("hive's own tests report how many there are, then each one that has ended, with the file and error of one that failed, and a file that crashed, and each file as it starts and ends", (t) => {
@@ -193,7 +204,7 @@ test("hive's own tests report how many there are, then each one that has ended, 
   const { status, stdout, stderr } = node(path.join(import.meta.dirname, "count.ts"), "test/**/*.test.ts");
   assert.deepEqual([status, stdout, stderr], [0, "", ""]);
   const tests = FILES.flatMap(([, , reports]) => reports);
-  const before = `passed before\ntotal ${tests.filter((one) => !String(one).startsWith("total 1\n")).length}\n`;
+  const before = `passed before\ntotal ${tests.filter((one) => !String(one).includes("total 1")).length}\n`;
   assert.equal(readFileSync(report, "utf8"), before);
   // Two files at a time, so that the third has to wait for one to end.
   assert.equal(node("--test", "--test-concurrency=2", `--test-reporter=${path.join(import.meta.dirname, "report.ts")}`, "--test-reporter-destination=stdout", "test/*.test.ts").stdout, "");

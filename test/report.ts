@@ -13,14 +13,11 @@ export default async function* report(events: AsyncIterable<TestEvent>): AsyncGe
   const file = process.env.HIVE_TESTS_REPORT;
   /** The end of what each test file has printed on stderr, by its path. */
   const said = new Map<string, string>();
-  /** The test files whose tests ran, by their paths. count.ts counts the tests of those, and not the file too. */
-  const ran = new Set<string>();
   for await (const { type, data } of events) {
     if (type === "test:stderr") {
       const from = path.resolve(data.file);
       said.set(from, ((said.get(from) ?? "") + data.message).slice(-10_000));
     }
-    if (type === "test:summary" && data.file !== undefined && data.counts.tests > 0) ran.add(path.resolve(data.file)); // It comes before a test:fail of the file itself.
     if (file === undefined || (type !== "test:dequeue" && type !== "test:complete" && type !== "test:fail")) continue;
     const isFile = data.name.endsWith(".test.ts"); // Node has each file as a test too, with its path as its name.
     // Node holds test:start back to keep the files in order, so only test:dequeue comes as a file starts.
@@ -42,8 +39,7 @@ export default async function* report(events: AsyncIterable<TestEvent>): AsyncGe
       if (data.file !== undefined) about.unshift(`${path.relative("", data.file)}:${data.line}`);
       if (isFile) about.push(endOf(said.get(path.resolve(data.file ?? data.name)) ?? "")); // Node says only that it failed.
       lines.push(...about.join("\n").trimEnd().split("\n").map((line) => `  ${line}`));
-      // One that count.ts didn't count adds itself to the total, or hive could take the run for ended while its last test still goes on.
-      if (data.nesting > 0 || (isFile && ran.has(path.resolve(data.file ?? data.name)))) lines.unshift("total 1");
+      if (isFile || data.nesting > 0) lines.unshift("total 1"); // count.ts counts neither. Without it, hive could take the run for ended while its last test still goes on.
     }
     appendFileSync(file, `${lines.join("\n")}\n`); // In one go, so that nothing of another test comes in between.
   }
