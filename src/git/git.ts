@@ -3,14 +3,15 @@
 // card in the folder that all of the repo's worktrees share.
 
 import { execFile, execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { accessSync, appendFileSync, constants, existsSync, mkdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { HiveError } from "../error.ts";
 import { read } from "../files.ts";
-import { checkListing, checkPlace } from "./place.ts";
+import { checkListing, checkPlace, signed, wentPast } from "./place.ts";
+import type { NoGitInMain } from "./place.ts";
 
-/** The checkout that `folder` is in, or null when it isn't in one. Throws, as git does, when it is in a worktree whose .git was replaced. */
+/** The checkout that `folder` is in, or null when it isn't in one. Throws, as git does, when it is in a worktree whose .git was replaced, or in a main folder whose git folder has a commondir. */
 export function checkoutOf(folder: string): string | null {
   try {
     return git(folder, "rev-parse", "--show-toplevel");
@@ -112,8 +113,9 @@ function withoutHooks(printed: string): string[] {
  * or at what a pull request changes, is to have --ignore-submodules=dirty, which
  * still sees a submodule at another commit, whatever the repo's settings say,
  * but starts no git inside it, and so sees no edits there. In a worktree that
- * hive made and that no longer leads to its own git folders, it starts no git, and
- * throws a HiveError, as checkPlace says. So does each function here that runs git.
+ * hive made and that no longer leads to its own git folders, and in a main folder
+ * whose git folder has a commondir, it starts no git, and throws a HiveError, as
+ * checkPlace says. So does each function here that runs git.
  * A git that lists, makes or removes a worktree, deletes a branch or fetches goes
  * through all of the repo's worktrees. While one of them keeps it from that, it
  * isn't started either, as checkListing says.
@@ -173,6 +175,59 @@ export function settingOf(folder: string, env: NodeJS.ProcessEnv, setting: strin
   }
 }
 
+/**
+ * Whether the repo with the git folder `gitDir`, which git goes by in `folder`, has
+ * no checkout there, as a bare repo has none. `inGitFolder` is as NoGitInMain has
+ * it. A commondir in the git folder counts for nothing here. The settings there say
+ * it, as they do to git: there is none with core.bare on, and else there is one
+ * where core.worktree names it, or where git comes to a .git before the git folder
+ * itself. But core.bare doesn't count where the git folder has an index, though
+ * git finds no checkout then either. Such a repo is taken for one with files, in
+ * which something has set it, since git makes no index in a bare repo by itself:
+ * each of its worktrees has one in its own git folder. Where git went past a .git
+ * that it can't use, though, `folder` isn't in that repo, but in one that is
+ * damaged, so core.bare counts there, index or not. When the settings can't be
+ * read, this says no, since git can't open the repo then, and says why.
+ */
+export function hasNoCheckout(folder: string, { gitDir, inGitFolder }: Pick<NoGitInMain, "gitDir" | "inGitFolder">): boolean {
+  try {
+    const value = settingsIn(gitDir);
+    if (value === null) return inGitFolder;
+    const isBare = value("core.bare", "--bool") === "true" && (!existsSync(path.join(gitDir, "index")) || wentPast(folder, gitDir));
+    return isBare || (inGitFolder && value("core.worktree") === undefined);
+  } catch {
+    return false;
+  }
+}
+
+/** What gives the value of a setting in the git folder `gitDir`, or undefined when it isn't set there, or null when git goes by none of the settings there, since they have no version. `how` is as settingOf takes it. It throws when they can't be read. The git that reads them is given them as files and starts in /, so it obeys none of them. */
+function settingsIn(gitDir: string): ((setting: string, ...how: string[]) => string | undefined) | null {
+  const valueIn = (name: string, setting: string, ...how: string[]) => {
+    const file = path.join(gitDir, name);
+    const found = statSync(file, { throwIfNoEntry: false });
+    if (found === undefined) return undefined;
+    if (!found.isFile()) throw new Error(`${file} is no regular file`);
+    accessSync(file, constants.R_OK); // git config says of a file that it may not read that it sets nothing.
+    return settingOf("/", process.env, setting, "--file", file, ...how);
+  };
+  if (valueIn("config", "core.repositoryFormatVersion") === undefined) return null;
+  const files = valueIn("config", "extensions.worktreeConfig", "--bool") === "true" ? ["config.worktree", "config"] : ["config"];
+  return (setting, ...how) => files.map((name) => valueIn(name, setting, ...how)).find((one) => one !== undefined);
+}
+
+/** Why git finds no checkout in `folder`, on one line and with how to put it right, when that is since core.bare is on for a repo that hasNoCheckout takes for one with files. Git goes on in the repo's worktrees then. It is null when git finds none for any other reason, as in a bare repo, where it fails or where it went past a .git that it can't use, and where hive runs no git. */
+export function whyHidden(folder: string): string | null {
+  try {
+    const [inGitFolder, ...rest] = git(folder, "rev-parse", "--is-inside-git-dir", "--absolute-git-dir").split("\n");
+    const gitDir = rest.join("\n");
+    if (hasNoCheckout(folder, { gitDir, inGitFolder: inGitFolder === "true" }) || settingsIn(gitDir)?.("core.bare", "--bool") !== "true") return null;
+    const own = signed(gitDir);
+    return `git finds no checkout in ${signed(folder)}, since core.bare is on for its repo, as for a bare one. hive takes it for a repo with files, since its git folder, ${own}, has an index. If that is right, set core.bare to false in the settings there. If it is to be bare, remove ${own}/index instead.`;
+  } catch {
+    return null;
+  }
+}
+
 /** What turns off the hooks that git's config sets in `folder`, as withoutHooks says, for a git with `args`. When git can't list them, that is an error, as it would be for the git itself. */
 function hooksOff(folder: string, args: string[]): string[] {
   if (HOOKLESS.has(args[0]!)) return [];
@@ -207,7 +262,7 @@ function gitWith(folder: string, env: Record<string, string>, args: string[], ti
   return gitRaw(folder, { env, timeout }, ...args).trim();
 }
 
-/** Whether a git command succeeds. One that a signal ended, as by Ctrl-C, or that hive didn't start, since the worktree's .git was replaced, gave no answer, so that is an error and not a no. */
+/** Whether a git command succeeds. One that a signal ended, as by Ctrl-C, or that hive didn't start, as where the worktree's .git was replaced, gave no answer, so that is an error and not a no. */
 export function works(folder: string, ...args: string[]): boolean {
   try {
     git(folder, ...args);

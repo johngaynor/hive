@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -17,8 +18,9 @@ import { expanded } from "../src/factory/expand.ts";
 import { readFactory } from "../src/factory/factory.ts";
 import { readImports } from "../src/factory/imports.ts";
 import { worktreesOf } from "../src/git/worktree.ts";
-import { benchRepo, writeSuite } from "./bench/suite-shared.ts";
-import { DEFAULT, DOCS, KEY, answered, clonedRepo, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, flatten, ghIssue, inSpace, linearIssue, linkSecondRepo, modeOf, setEnv, standInForLinear, swap, withoutApp } from "./fake-claude.ts";
+import type { TrialLine } from "../src/bench/record.ts";
+import { asLines, benchRepo, trialOf, writeSuite } from "./bench/suite-shared.ts";
+import { DEFAULT, DOCS, KEY, answered, clonedRepo, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, flatten, ghIssue, inSpace, linearIssue, linkSecondRepo, modeOf, setEnv, standInForLinear, swap, whyRefused, withoutApp } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import { importing, sharedDefault, strict, tempFolder, withImports } from "./factory/imports-shared.ts";
 import { AUDITED, DEEP, BY_LABEL as INNER_BY_LABEL, nested } from "./factory/nested-shared.ts";
@@ -837,6 +839,24 @@ for (const [what, where, name, card, worktree] of WITH_REPO) {
   });
 }
 
+test("hive run --repo, in a worktree of the repo of that name, starts the card while the repo's own git folder has a commondir that names a folder, and none while it is an empty file", (t) => {
+  const claude = fakeClaude(t, [asks]);
+  const { checkout, own, from } = acme(t, "a worktree in a space with two repos");
+  const commondir = path.join(checkout, ".git/commondir");
+  writeFileSync(commondir, `${clonedRepo(t, { space: false }).checkout}/.git\n`);
+  const folder = path.join(`${checkout}-worktrees`, "a-card");
+  const started = hive(from, "run", "--repo", own, "A card");
+  assert.equal(started.status, 0, started.stderr);
+  assert.ok(started.stdout.startsWith(`The card runs in ${folder}, on the branch card/a-card, through the space acme's factory default.\n`), started.stdout);
+  assert.deepEqual(claude.calls().map(({ cwd }) => cwd), [folder]);
+
+  writeFileSync(commondir, "");
+  const { status, stdout, stderr } = hive(from, "run", "--repo", own, "Another card");
+  assert.deepEqual([status, stdout], [1, ""]);
+  assert.ok(stderr.endsWith(`has a commondir that names no folder or can't be read. Only the git folder of a worktree is to have one. Look at what made it, and then remove ${commondir}.\n`), stderr);
+  assert.equal(claude.calls().length, 1);
+});
+
 /** Each row is where hive run is refused, its arguments, by the name of the repo's first link, how often Linear is asked, and what hive says, by that name and the main folders of the repo and of api. LAB-12 has the label Repo/api. */
 const REPO_REFUSED: [what: string, where: RunFrom, args: (own: string) => string[], reads: number, says: (own: string, checkout: string, api: string) => string][] = [
   ["text and no --repo", "the folder of a space with two repos", () => ["A card"], 0, (own, checkout, api) => `The space acme has several repos, so hive can't tell which one this card is for:\n  repos/api → ${api}\n  repos/${own} → ${checkout}\nName the repo: hive run --repo <name> "<card>"`],
@@ -986,10 +1006,11 @@ test("two cards started from one checkout are carried on apart", (t) => {
   assert.match(hive(checkout, "answer", "approve").stderr, /This checkout has no run/);
 });
 
-test("hive with no command lists hive stop, hive run with and without a factory and with --repo, hive do and hive log with and without --repo, hive design, hive design saved, hive design card with and without --repo, hive bench with its flags and hive services", () => {
+test("hive with no command lists hive stop, hive run with and without a factory and with --repo, hive do and hive log with and without --repo, hive design, hive design saved, hive design card with and without --repo, hive bench with its flags, hive bench show and hive services", () => {
   const { status, stderr } = hive(import.meta.dirname);
   assert.equal(status, 2);
   assert.ok(stderr.includes("\n  hive bench <suite folder> [--candidate <factory>] [--runs <n>] [--task <slug>]... [--at-once <n>]\n"), stderr);
+  assert.match(stderr, /\n  hive bench show \[<id>\] \[--json\]\s+\S/);
   for (const form of [/\n  hive stop +\S/, /\n  hive run <card> +\S/, /\n  hive run <factory> <card> +\S/, /\n  hive run --repo <name> <card>\s+\S/, /\n  hive do <routine> +\S/, /\n  hive do --repo <name> <routine>\s+\S/, /\n  hive log +[^\s-]/, /\n  hive log --repo <name>\s+\S/, /\n  hive design +\S/, /\n  hive design saved <system\|prototypes>\s+\S/, /\n  hive design card <issue> +\S/, /\n  hive design card --repo <name> <issue>\s+\S/, /\n  hive services +\S/]) assert.match(stderr, form);
 });
 
@@ -1037,6 +1058,187 @@ for (const [what, log, flags, first] of AHEAD) {
     if (typeof first === "string") assert.equal(said, first);
     else assert.match(said!, first);
     assert.equal(trials.length, Number(/: (\d+) trial/.exec(said!)![1]) + 1, "and then a line for each of them, and the last one");
+  });
+}
+
+/** Two benchmarks by their ids, the older one with a candidate, and the newer one with none and stopped partway. */
+const [OLDER, NEWER] = ["20261220T000000Z-hive-cards", "20261221T000000Z-small"];
+const OLDER_START = { time: "2026-12-20T00:00:00.000Z", id: OLDER, suite: "/suites/hive-cards", factories: { "as-is": DEFAULT, candidate: path.join(homedir(), "factories/cheap") }, tasks: Array.from({ length: 16 }, (_, i) => `lab-${i + 1}`), runs: 1 };
+const NEWER_START = { time: "2026-12-21T00:00:00.000Z", id: NEWER, suite: "/suites/small", factories: { "as-is": "/elsewhere/own" }, tasks: ["lab-1"], runs: 3 };
+const NEWER_END = { time: "2026-12-21T01:30:00.000Z", id: NEWER, ended: "stopped" };
+
+/** What each step took in every trial of the older one as it is. */
+const AS_IS_STEPS = { build: { cost: 6, seconds: 1800 }, review: { cost: 4, seconds: 600 } };
+
+/** The trials of the older one. In half of its tasks the candidate costs less, is quicker and isn't sent back by review, and in the others only its time differs, so that the ranges are those of the binomial distribution. */
+const OLDER_TRIALS = OLDER_START.tasks.flatMap((task, i) => {
+  const isBetter = i < 8;
+  const steps = { build: { cost: isBetter ? 5.2 : 6, seconds: isBetter ? 840 : 2280 }, review: { cost: isBetter ? 0.8 : 4, seconds: 600 }, ...(i === 15 && { qa: { cost: 0, seconds: 0 } }) };
+  return [
+    trialOf(task, "as-is", 1, { steps: AS_IS_STEPS, sentBack: isBetter ? 1 : 0, asks: i < 8 ? 1 : 0, testsPassed: i < 12 }),
+    trialOf(task, "candidate", 1, { cost: isBetter ? 6 : 10, seconds: isBetter ? 1440 : 2880, steps, sentBack: i === 15 ? 1 : 0, asks: i >= 6 && i < 10 ? 1 : 0, testsPassed: i >= 5 && i < 13 }),
+  ];
+});
+
+/** The steps that a trial goes through, each with the next, when review sends it back to build once, when qa does, and when none does. */
+const GOES = { review: ["build", "review", "build"], qa: ["build", "review", "qa", "build"], none: ["build", "review", "qa"] };
+
+/** The log that hive keeps of such a trial, whose steps took what `steps` says. */
+const logThat = (sendsBack: keyof typeof GOES, steps: TrialLine["steps"]) => asLines(GOES[sendsBack].slice(0, -1).map((step, i) => ({ card: "a-card", run: "2026-12-20T00:00:00.000Z", step, event: "done", next: GOES[sendsBack][i + 1], ...steps[step] })));
+
+/** Writes what hive keeps of the two benchmarks in `git`, a checkout's .git, with an end of the newer one or none. Neither trial of that one had a step that ended, so there is no log of them. */
+function keepBenches(git: string, ends: object[] = [NEWER_END]): void {
+  writeFileSync(path.join(git, "hive-bench.jsonl"), asLines([OLDER_START, { time: "2026-12-20T15:00:00.000Z", id: OLDER, ended: "done" }, NEWER_START, ...ends]));
+  const keep = (id: string, trials: TrialLine[]) => {
+    const folder = path.join(git, "hive-bench", id);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(path.join(folder, "trials.jsonl"), asLines(trials));
+    for (const { task, side, n, steps, sentBack } of trials) {
+      if (Object.keys(steps).length === 0) continue;
+      mkdirSync(path.join(folder, `${task}-${side}-${n}`));
+      writeFileSync(path.join(folder, `${task}-${side}-${n}`, "hive-log.jsonl"), logThat(sentBack === 0 ? "none" : side === "as-is" ? "review" : "qa", steps));
+    }
+  };
+  keep(OLDER, OLDER_TRIALS);
+  keep(NEWER, [trialOf("lab-1", "as-is", 1, { cost: 1.5, seconds: 1200 }), trialOf("lab-1", "as-is", 2, { cost: 2.5, ended: "failed", asks: 1, testsPassed: null })]);
+}
+
+/** Four lines of the list of benchmarks that hive can't read: a start and an end that lack something, one that is no object, and one that was cut off, with a start behind it. */
+const DAMAGED = `${asLines([{ ...NEWER_START, factories: undefined }, { ...NEWER_END, ended: "maybe" }])}null\n{"time":"2026-12-22${JSON.stringify({ ...NEWER_START, id: "newest" })}\n`;
+const damageList = (git: string) => appendFileSync(path.join(git, "hive-bench.jsonl"), DAMAGED);
+
+const OLDER_TABLE = `Suite hive-cards: 16 tasks, 1 run of each, through 2 factories. 32 trials.
+As it is:   hive:default
+Candidate:  ~/factories/cheap
+
+                        As it is   Candidate   Difference, by task
+Dollars a trial          $10.00      $8.00     -20% (-30% to -10%)
+  review                  $4.00      $2.40     -40% (-60% to -20%)
+Minutes a trial              40         36     -10% (-25% to +5%)
+Sent back by review        0.50       0.00     -0.50 a trial (-0.75 to -0.25)
+Asked you                   50%        25%     6 tasks better, 2 worse, 8 the same, p = 0.29
+Tests passed at the end     75%        50%     1 better, 5 worse, 10 the same, p = 0.22
+
+A difference shows where its range leaves out 0. With 16 tasks run once, a change in a rate under about 50 points can't show.
+$288 for the trials. 20 hours of steps, 15 hours from start to end.
+`;
+const NEWER_TABLE = `Suite small: 1 task, 3 runs, through 1 factory. 2 of 3 trials.
+As it is:   /elsewhere/own
+
+                        As it is
+Dollars a trial           $2.00
+Minutes a trial              30
+Sent back by review        0.00
+Asked you                   50%
+Tests passed at the end    100%
+
+Failed: 1 of 2 trials. A failed trial can end early, and then it counts as cheap and quick.
+$4.00 for the trials. 1.0 hours of steps, 1.5 hours until it was stopped.
+`;
+const OLDER_JSON = {
+  id: OLDER,
+  suite: OLDER_START.suite,
+  factories: OLDER_START.factories,
+  tasks: OLDER_START.tasks,
+  runs: 1,
+  trials: { "as-is": 16, candidate: 16 },
+  failed: { "as-is": 0, candidate: 0 },
+  endedAsked: { "as-is": 0, candidate: 0 },
+  withoutLog: { "as-is": 0, candidate: 0 },
+  planned: 32,
+  leftOut: 0,
+  skipped: { benchmarks: 0, trials: 0 },
+  rows: {
+    dollars: { "as-is": 10, candidate: 8, tasks: 16, difference: -0.2, range: [-0.3, -0.1] },
+    reviewDollars: { "as-is": 4, candidate: 2.4, tasks: 16, difference: -0.4, range: [-0.6, -0.2] },
+    minutes: { "as-is": 40, candidate: 36, tasks: 16, difference: -0.1, range: [-0.25, 0.05] },
+    sentBackByReview: { "as-is": 0.5, candidate: 0, tasks: 16, difference: -0.5, range: [-0.75, -0.25] },
+    asked: { "as-is": 0.5, candidate: 0.25, tasks: 16, difference: -0.25, better: 6, worse: 2, same: 8, p: 0.2890625 },
+    testsPassed: { "as-is": 0.75, candidate: 0.5, tasks: 16, difference: -0.25, better: 1, worse: 5, same: 10, p: 0.21875 },
+  },
+  couldShow: { tasks: 16, runs: 1, points: 50, enough: true },
+  cost: 288,
+  stepHours: 20.266666667,
+  hours: 15,
+  ended: "done",
+};
+const NEWER_JSON = {
+  id: NEWER,
+  suite: NEWER_START.suite,
+  factories: NEWER_START.factories,
+  tasks: ["lab-1"],
+  runs: 3,
+  trials: { "as-is": 2 },
+  failed: { "as-is": 1 },
+  endedAsked: { "as-is": 0 },
+  withoutLog: { "as-is": 0 },
+  planned: 3,
+  leftOut: 0,
+  skipped: { benchmarks: 0, trials: 0 },
+  rows: { dollars: { "as-is": 2 }, minutes: { "as-is": 30 }, sentBackByReview: { "as-is": 0 }, asked: { "as-is": 0.5 }, testsPassed: { "as-is": 1 } },
+  couldShow: null,
+  cost: 4,
+  stepHours: 1,
+  hours: 1.5,
+  ended: "stopped",
+};
+
+/** Puts a folder in place of the file, so that it can't be read, by root neither. */
+const inPlaceOf = (file: string) => (rmSync(file), mkdirSync(file));
+
+/** Empties the file, and cuts off its last line, as a full disk leaves it. */
+const empty = (file: string) => truncateSync(file);
+const cutOff = (file: string) => truncateSync(file, statSync(file).size - 20);
+
+/** How the logs of 10 trials of the older one as it is are spoiled, in the order of their tasks from the 4th. Review sent back the first five of them and not the others, as it did 3 of the 6 that stay, so that each way comes with both. The last of each five has the steps of its trial, with fewer send-backs than that has and with more. */
+const SPOILS: ((log: string) => void)[] = [rmSync, inPlaceOf, empty, cutOff, (log) => writeFileSync(log, logThat("none", AS_IS_STEPS)), rmSync, inPlaceOf, empty, cutOff, (log) => writeFileSync(log, logThat("review", AS_IS_STEPS))];
+const spoilLogs = (git: string) => {
+  for (const [i, spoil] of SPOILS.entries()) spoil(path.join(git, "hive-bench", OLDER, `lab-${i + 4}-as-is-1/hive-log.jsonl`));
+};
+const OLDER_SPOILED = OLDER_TABLE.replace("(-0.75 to -0.25)", "(-0.83 to -0.17), over 6 tasks").replace("\n\nA difference", "\n\nSent back by review is without 10 trials, since hive finds no log of them that agrees with trials.jsonl.\nA difference");
+
+/** Has the newest benchmark be one with a line break in its id, whose trials.jsonl is a link to itself, so that node says its path too as it can't be read. */
+const breakId = (git: string) => {
+  keepBenches(git, [{ ...NEWER_START, id: "my\nbench" }]);
+  mkdirSync(path.join(git, "hive-bench/my\nbench"));
+  symlinkSync("trials.jsonl", path.join(git, "hive-bench/my\nbench/trials.jsonl"));
+};
+
+/** Each row is what hive kept in `git`, a checkout's .git, the arguments of hive bench show, and what it prints: a text or an object on stdout, or a refusal on stderr. */
+const SHOWN: [what: string, keep: (git: string) => void, args: string[], says: { stdout: string } | { json: object } | { stderr: string | RegExp }][] = [
+  ["the table of a benchmark with a candidate, by its id", keepBenches, [OLDER], { stdout: OLDER_TABLE }],
+  ["the newest benchmark with no id, and one column when it has no candidate", keepBenches, [], { stdout: NEWER_TABLE }],
+  ["the newest benchmark when it has no line of its end, as while it runs", (git) => keepBenches(git, []), [], { stdout: NEWER_TABLE.replace(", 1.5 hours until it was stopped.", ". hive finds no line of its end: it still runs, its hive was killed, or that line couldn't be written or read.") }],
+  ["the send-backs without the trials whose log is gone, can't be read or doesn't agree with their line, sent back or not, and how many those are", (git) => (keepBenches(git), spoilLogs(git)), [OLDER], { stdout: OLDER_SPOILED }],
+  ["the send-backs without a trial that hive couldn't keep the log of, though its line has no steps then", (git) => (keepBenches(git), mkdirSync(path.join(git, "hive-bench", NEWER, "lab-1-as-is-1"))), [], { stdout: NEWER_TABLE.replace("quick.\n", "quick.\nSent back by review is without 1 trial, since hive finds no log of it that agrees with trials.jsonl.\n") }],
+  ["how many lines of the list of benchmarks it can't read",(git) => (keepBenches(git), damageList(git)), [], { stdout: `${NEWER_TABLE}4 lines of hive-bench.jsonl couldn't be read, and were skipped.\n` }],
+  ["the figures of a benchmark with a candidate for a program", keepBenches, [OLDER, "--json"], { json: OLDER_JSON }],
+  ["the figures of the newest one for a program", keepBenches, ["--json"], { json: NEWER_JSON }],
+  ["how many lines of the list it can't read for a program", (git) => (keepBenches(git), damageList(git)), ["--json"], { json: { ...NEWER_JSON, skipped: { benchmarks: 4, trials: 0 } } }],
+  ["that there is no benchmark with the id, on one line whatever that holds", keepBenches, ["20261219T000000Z\n-gone"], { stderr: `This repo has no benchmark 20261219T000000Z␊-gone. The newest is ${NEWER}.\n` }],
+  ["that it finds none with the id, and how many lines of the list it can't read", (git) => (keepBenches(git), damageList(git)), ["newest"], { stderr: `hive finds no benchmark newest in this repo. The newest that it finds is ${NEWER}. 4 lines of hive-bench.jsonl couldn't be read, and were skipped.\n` }],
+  ["that no benchmark has run", () => {}, [], { stderr: "No benchmark has run in this repo yet. hive bench <suite folder> runs one.\n" }],
+  ["that it finds no benchmark in a list that it can't read a line of", (git) => writeFileSync(path.join(git, "hive-bench.jsonl"), DAMAGED), [], { stderr: "hive finds no benchmark in this repo. 4 lines of hive-bench.jsonl couldn't be read, and were skipped.\n" }],
+  ["that it finds no trial that ended", (git) => (keepBenches(git), rmSync(path.join(git, "hive-bench", NEWER, "trials.jsonl"))), [], { stderr: `hive finds no trial of ${NEWER} that ended, so there is nothing to show.\n` }],
+  ["that it finds none in lines that it can't read", (git) => (keepBenches(git), writeFileSync(path.join(git, "hive-bench", NEWER, "trials.jsonl"), '{"task":"lab-1"}\n')), [], { stderr: `hive finds no trial of ${NEWER} that ended, so there is nothing to show. 1 line of trials.jsonl couldn't be read, and was skipped.\n` }],
+  ["why it can't read the list of benchmarks", (git) => (keepBenches(git), inPlaceOf(path.join(git, "hive-bench.jsonl"))), [], { stderr: /^hive can't read \S+\/\.git\/hive-bench\.jsonl: EISDIR/ }],
+  ["why it can't read the trials, on one line whatever the id holds", breakId, ["--json"], { stderr: /^hive can't read \S+\/hive-bench\/my␊bench\/trials\.jsonl: ELOOP[^\n]*\/my␊bench\/[^\n]*\n$/ }],
+];
+for (const [what, keep, args, says] of SHOWN) {
+  test(`hive bench show${args.includes("--json") ? " --json" : ""} prints ${what}`, (t) => {
+    const { checkout } = clonedRepo(t);
+    keep(path.join(checkout, ".git"));
+    const { status, stdout, stderr } = hive(checkout, "bench", "show", ...args);
+    if ("stderr" in says) {
+      if (typeof says.stderr === "string") assert.equal(stderr, says.stderr);
+      else assert.match(stderr, says.stderr);
+      assert.deepEqual([status, stdout], [1, ""]);
+      return;
+    }
+    assert.equal(stderr, "");
+    if ("json" in says) assert.deepEqual(JSON.parse(stdout), says.json);
+    else assert.equal(stdout, says.stdout);
+    assert.equal(status, 0);
   });
 }
 
@@ -1258,6 +1460,39 @@ for (const [what, yaml, saved, recorded, told, spaceSays, runsIn = "checkout"] o
     }
   });
 }
+
+for (const [what, designs] of [["names a design", `design:\n  system: ${SYSTEM}\n`], ["names none", ""]] as const) {
+  test(`hive design, in the folder of a space that ${what} and has two repos and one whose git folder has a commondir, says after the two why it can't open the third`, (t) => {
+    const { checkout } = clonedRepo(t, { space: false });
+    const space = inSpace(t, checkout, { file: `factory: default\n${designs}` });
+    const [api] = linkSecondRepo(t, space, checkout);
+    const web = clonedRepo(t, { space: false }).checkout;
+    symlinkSync(web, path.join(space, "repos/web"));
+    writeFileSync(path.join(web, ".git/commondir"), "");
+    const { status, stdout, stderr } = hive(space, "design");
+    assert.equal(status, 0, stderr);
+    assert.ok(stdout.endsWith(` run hive design in its repo:\n  api: ${api}\n  ${path.basename(path.dirname(checkout))}: ${checkout}\n  web: hive can't open this repo: ${whyRefused(web)}\n`), stdout);
+  });
+}
+
+test("hive design and hive design saved, in the folder of a space with one repo and one whose git folder has a commondir, go by the space's design, as with two repos", (t) => {
+  const { checkout } = clonedRepo(t, { space: false });
+  const space = inSpace(t, checkout, { file: `factory: default\ndesign:\n  system: ${SYSTEM}\n` });
+  const [api] = linkSecondRepo(t, space, checkout);
+  const own = `${path.basename(path.dirname(checkout))}: ${checkout}`;
+  saveDesignFile(checkout, "system", path.join(space, "design"));
+  const says = (...args: string[]) => {
+    const { status, stdout, stderr } = hive(space, "design", ...args);
+    assert.equal(status, 0, stderr);
+    return stdout;
+  };
+  const before = says();
+  assert.ok(before.endsWith(`:\n  api: ${api}\n  ${own}\n`), before);
+  writeFileSync(path.join(api!, ".git/commondir"), "");
+  assert.equal(says(), before.replace(`  api: ${api}\n  ${own}\n`, `  ${own}\n  api: hive can't open this repo: ${whyRefused(api!)}\n`));
+  says("saved", "system");
+  assert.ok(existsSync(path.join(space, "design/saved.json")));
+});
 
 /** Each row is the issue that hive design card is given, the files saved for it already, by their path, the name of its folder under .git/hive-design/own/, and whether hive runs in the repo's checkout or in the folder of its space with one repo. */
 const CARD_DESIGNS: [what: string, issue: string, saved: string[], name: string, inSpace: boolean][] = [

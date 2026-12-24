@@ -2,20 +2,22 @@
 // bench-ended.test.ts, what it refuses in bench-refused.test.ts, and how it is stopped in bench-stopped.test.ts.
 // Starts hive: bench, test
 import assert from "node:assert/strict";
-import { chmodSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { recordIn } from "../../src/bench/record.ts";
 import { readLog } from "../../src/card/log.ts";
 import { git, works } from "../../src/git/git.ts";
 import { holder } from "../../src/lock.ts";
 import { readUses } from "../../src/runner/compute.ts";
 import { SERVICES_YAML, TAKES_AREAS, commands, copyOfFactory, fakeClaude, fakeDocker, setEnv } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
-import { BENCHES, benchRepo, claudeThat, done, inBenches, keptIn, linesIn, oneTask, promptOf, secondsIn, textIn, writeSuite } from "./suite-shared.ts";
+import { BENCHES, benchRepo, claudeThat, done, inBenches, keptIn, linesIn, oneTask, promptOf, secondsIn, textIn, trialOf, writeSuite } from "./suite-shared.ts";
 
 /** What hive bench prints last once all of its trials have ended. */
-const lastLine = (checkout: string, id: string) => `${id} has ended. What it kept is in ${path.join(checkout, ".git/hive-bench", id)}. hive bench show ${id} prints the comparison, once hive has that command.`;
+const lastLine = (checkout: string, id: string) => `${id} has ended. What it kept is in ${path.join(checkout, ".git/hive-bench", id)}. hive bench show '${id}' prints its figures.`;
 
 test("hive bench runs each task of a suite as often as --runs says through the space's factory and the candidate, one at a time, each in a repo of its own at the task's commit and up to the step of stop-before, keeps what each did, and leaves nothing else", (t) => {
   setEnv(t, "TZ", "Pacific/Kiritimati"); // 14 hours ahead of UTC.
@@ -143,30 +145,81 @@ echo "$(ls "${box}/at-work" | wc -l) $(ls ../../.. | wc -l)" >> "${box}/seen"`,
   assert.match(stdout, /^3 tasks, 1 run each, 1 factory: 3 trials\. /);
 });
 
+/** Writes the suite with one task, whose name has a tab in it. With a line break there, no trial's repo can be made, since hive gives git a setting with the repo's path in its name, and git takes no line break in that. */
+function tabbedTask({ suite, commitToOrigin }: ReturnType<typeof benchRepo>): string {
+  writeSuite(suite, { "on\te": { commit: commitToOrigin(), prompt: promptOf("one") } });
+  return suite;
+}
+
 /** Each row is what an agent does as it ends, as a shell script with the folder of what hive keeps in $kept, what hive says that it couldn't do, the files that it keeps of the trial all the same, how the trial's line ends, and a line of tests.txt, or null when there is none. */
 const SPOILT: [what: string, script: string, says: RegExp, kept: string[], line: RegExp, tests: RegExp | null][] = [
-  ["left a file that can't be read", "echo made > made.txt && chmod 000 made.txt", /^hive couldn't keep the change of one-as-is-1 \([^]*made\.txt[^]*Permission denied/, ["hive-log.jsonl", "hive-run.json", "tests.txt"], /: done, \$1\.00, under 1 minute, tests passed$/, /^all is well$/m],
-  ["took its worktree away", 'rm -rf "$PWD"', /^hive couldn't keep the change of one-as-is-1 \(/, ["hive-log.jsonl", "hive-run.json"], /: failed, \$1\.00, under 1 minute, tests not run\. \S/, null],
-  ["put a folder in the way of trials.jsonl", 'mkdir "$kept/trials.jsonl"', /^hive couldn't add this line to \S+\/trials\.jsonl: EISDIR[^\n]*\n\{"task":"one",.*\}\n$/, ["change.patch", "hive-log.jsonl", "hive-run.json", "tests.txt"], /: done, \$1\.00, under 1 minute, tests passed$/, /^all is well$/m],
-  ["left a lock that has hive test refuse to run", `printf %s '${holder(process.pid)}' > "$(git rev-parse --git-path hive-tests.lock)"`, /^hive couldn't run the tests of one-as-is-1\. Why is in \S+\/one-as-is-1\/tests\.txt\n$/, ["change.patch", "hive-log.jsonl", "hive-run.json", "tests.txt"], /: done, \$1\.00, under 1 minute, tests not run$/, /^The tests are running in this checkout already\./m],
+  ["left a file that can't be read", "echo made > made.txt && chmod 000 made.txt", /^hive couldn't keep the change of on␉e-as-is-1 \([^\n]*made\.txt[^\n]*Permission denied[^\n]*\)\n$/, ["hive-log.jsonl", "hive-run.json", "tests.txt"], /: done, \$1\.00, under 1 minute, tests passed$/, /^all is well$/m],
+  ["took its worktree away", 'rm -rf "$PWD"', /^hive couldn't keep the change of on␉e-as-is-1 \(/, ["hive-log.jsonl", "hive-run.json"], /: failed, \$1\.00, under 1 minute, tests not run\. \S/, null],
+  ["put a folder in place of the trial's log", 'log=$(git rev-parse --path-format=absolute --git-common-dir)/hive-log.jsonl\nrm "$log" && mkdir "$log"', /^hive couldn't keep the log of on␉e-as-is-1 \(EISDIR[^\n]*\)\n$/, ["change.patch", "hive-run.json", "tests.txt"], /: done, \$0\.00, under 1 minute, tests passed$/, /^all is well$/m],
+  ["put a folder in the way of trials.jsonl", 'mkdir "$kept/trials.jsonl"', /^hive couldn't add this line to \S+\/trials\.jsonl: EISDIR[^\n]*\n\{"task":"on\\te",.*\}\n$/, ["change.patch", "hive-log.jsonl", "hive-run.json", "tests.txt"], /: done, \$1\.00, under 1 minute, tests passed$/, /^all is well$/m],
+  ["left a lock that has hive test refuse to run", `printf %s '${holder(process.pid)}' > "$(git rev-parse --git-path hive-tests.lock)"`, /^hive couldn't run the tests of on␉e-as-is-1\. Why is in \S+\/on␉e-as-is-1\/tests\.txt\n$/, ["change.patch", "hive-log.jsonl", "hive-run.json", "tests.txt"], /: done, \$1\.00, under 1 minute, tests not run$/, /^The tests are running in this checkout already\./m],
 ];
 for (const [what, script, says, files, line, tests] of SPOILT) {
-  test(`when an agent ${what}, hive bench says what it couldn't do, and keeps the rest`, (t) => {
+  test(`when an agent ${what}, hive bench says what it couldn't do, keeps the rest, and names hive bench show only when that has a trial to show`, (t) => {
     const repo = benchRepo(t);
     const { checkout } = repo;
     claudeThat(t, [done(1)], "", `kept=$(echo "${checkout}/.git/hive-bench/"*)\n${script}`);
     commands(t, { just: `${TAKES_AREAS}echo "all is well"` });
-    const { status, stdout, stderr } = hive(checkout, "bench", oneTask(repo));
+    const { status, stdout, stderr } = hive(checkout, "bench", tabbedTask(repo));
     assert.match(stderr, says);
     assert.equal(status, 0);
-    assert.match(stdout.split("\n")[1]!, line);
+    const [, trial, last] = stdout.split("\n");
+    assert.match(trial!, line);
     const [id] = keptIn(checkout);
-    const kept = path.join(checkout, ".git/hive-bench", id!, "one-as-is-1");
+    const { status: isRefused } = hive(checkout, "bench", "show", id!);
+    assert.equal(isRefused, says.source.includes("trials") ? 1 : 0);
+    assert.equal(last, isRefused === 1 ? lastLine(checkout, id!).replace(/ hive bench show .*/, "") : lastLine(checkout, id!));
+    const kept = path.join(checkout, ".git/hive-bench", id!, "on\te-as-is-1");
     assert.deepEqual(readdirSync(kept).sort(), files);
     if (tests !== null) assert.match(textIn(path.join(kept, "tests.txt")), tests);
     assert.deepEqual(inBenches(), []);
   });
 }
+
+test("a shell gives hive the whole id from the command that hive bench prints last, and runs nothing in it, whatever the suite's folder is called", (t) => {
+  const { checkout, commitToOrigin, suite } = benchRepo(t);
+  const own = path.join(path.dirname(suite), "it's $(touch made)");
+  writeSuite(own, { one: { commit: commitToOrigin("hive.yaml", "commands: 5\n") } }); // hive starts no card there, so that the trial ends at once.
+  const { status, stdout, stderr } = hive(checkout, "bench", own);
+  assert.deepEqual([status, stderr], [0, ""]);
+  const [id] = keptIn(checkout);
+  assert.ok(id!.endsWith("Z-it's $(touch made)"), id);
+  const [, command] = /\. (hive bench show .*) prints its figures\.\n$/.exec(stdout) ?? assert.fail(stdout);
+  const box = path.dirname(checkout);
+  assert.equal(execFileSync("sh", ["-c", `hive() { printf '%s\\n' "$@"; }\n${command}`], { cwd: box, encoding: "utf8" }), `bench\nshow\n${id}\n`);
+  assert.equal(existsSync(path.join(box, "made")), false);
+});
+
+test("hive bench prints a line break in the names of a suite's folder and of its task as a sign, and then no command with the id", (t) => {
+  const { checkout, commitToOrigin, suite } = benchRepo(t);
+  const own = path.join(path.dirname(suite), "my\nsuite");
+  writeSuite(own, { "on\ne": { commit: commitToOrigin("hive.yaml", "commands: 5\n") } });
+  const { status, stdout, stderr } = hive(checkout, "bench", own);
+  assert.deepEqual([status, stderr], [0, ""]);
+  const id = keptIn(checkout)[0]!.replace("\n", "␊");
+  const [, trial, ...last] = stdout.split("\n");
+  assert.match(trial!, /^on␊e, as it is, run 1 of 1: failed, /);
+  assert.deepEqual(last, [`${id} has ended. What it kept is in ${path.join(checkout, ".git/hive-bench", id)}. hive bench show prints the figures of this repo's newest benchmark.`, ""]);
+});
+
+test("a line that hive can't add to trials.jsonl is told of with the file and why on one line, whatever the id holds", (t) => {
+  const { checkout } = benchRepo(t);
+  const line = trialOf("one", "as-is");
+  assert.throws(
+    () => recordIn(checkout, "my\nbench").trial(line), // Its folder isn't there.
+    ({ message }: Error) => {
+      const [said, ...rest] = message.split("\n");
+      assert.match(said!, /^hive couldn't add this line to \S+\/hive-bench\/my␊bench\/trials\.jsonl: ENOENT.*\/my␊bench\//);
+      assert.deepEqual(rest, [JSON.stringify(line)]);
+      return true;
+    },
+  );
+});
 
 test("a trial's repo that hive can't remove is told of at the end, and the other trials go on", (t) => {
   const repo = benchRepo(t);
@@ -193,10 +246,10 @@ test("the services of a trial that Docker can't bring down are told of, with the
   fakeClaude(t, [done(1)]);
   fakeDocker(t, { when: " down ", says: "Docker is busy." });
   commands(t, { just: TAKES_AREAS });
-  const { status, stdout, stderr } = hive(checkout, "bench", oneTask(repo));
+  const { status, stdout, stderr } = hive(checkout, "bench", tabbedTask(repo));
   const [id] = keptIn(checkout);
-  assert.equal(stderr, `hive couldn't bring down the services of one-as-is-1: Docker is busy.\nThey take up a service slot until they are gone. To bring them down:\n  docker compose -p hive-bench-${id!.toLowerCase()}-one-as-is-1 down -v\n`);
+  assert.equal(stderr, `hive couldn't bring down the services of on␉e-as-is-1: Docker is busy.\nThey take up a service slot until they are gone. To bring them down:\n  docker compose -p hive-bench-${id!.toLowerCase()}-on-e-as-is-1 down -v\n`);
   assert.equal(status, 0);
-  assert.match(stdout, /\none, as it is, run 1 of 1: done, /);
+  assert.match(stdout, /\non␉e, as it is, run 1 of 1: done, /);
   assert.deepEqual(inBenches(), []);
 });

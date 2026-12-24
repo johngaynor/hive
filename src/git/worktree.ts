@@ -13,7 +13,7 @@ import { HiveError, saidBy } from "../error.ts";
 import { askOrigin, bringIn, hasOrigin, latestOf } from "./origin.ts";
 import type { Latest } from "./origin.ts";
 import { fileOf, git, gitAside, gitRaw, works } from "./git.ts";
-import { NoListing, checkListing, forgetPlace, notePlace, worktreesIn } from "./place.ts";
+import { NoListing, checkListing, checkPlace, forgetPlace, notePlace, worktreesIn } from "./place.ts";
 import { isStarting, readRun, recordOf } from "../card/run-file.ts";
 
 export interface Worktree {
@@ -209,7 +209,7 @@ export function worktreesOf(checkout: string, closed: (worktree: Worktree | OffB
   return { repo, worktrees };
 }
 
-/** The main folder of the repo that `checkout` is of, and all of its worktrees as git has them, also those that are gone. When one of them keeps git from listing them, hive reads them itself, so that the others can still be seen to. */
+/** The main folder of the repo that `checkout` is of, and all of its worktrees as git has them, also those that are gone. When one of them, or a commondir in the repo's own git folder, keeps git from listing them, hive reads them itself, so that the others can still be seen to. */
 function listed(checkout: string): { repo: string; all: (Worktree | OffBranch)[] } {
   let text: string;
   try {
@@ -333,7 +333,8 @@ const MOST_REMOVALS = 5;
 /** Removes the worktree in `folder` with all that is in it, however far the making of it got. Gives back why when it can't. */
 export function removeThrowaway(checkout: string, folder: string, tries = MOST_REMOVALS): string | null {
   try {
-    checkListing(checkout); // First, or the folder would go, and git would still have the worktree.
+    checkPlace(checkout); // Both first, or the folder would go, and git would still have the worktree.
+    checkListing(checkout);
     rmSync(folder, { recursive: true, force: true, maxRetries: 3 }); // Not by git, which a signal could end halfway.
     const isListed = git(checkout, "worktree", "list", "--porcelain").split("\n").includes(`worktree ${folder}`);
     // Forced twice, as git takes a worktree that it was stopped in the middle of making for a locked one.

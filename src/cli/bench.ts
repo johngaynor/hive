@@ -1,17 +1,19 @@
 // The hive bench commands: add makes a task of a benchmark suite from a past
-// card, and with a suite's folder alone, hive bench runs the suite's tasks.
+// card, with a suite's folder alone, hive bench runs the suite's tasks, and show
+// prints how a benchmark that ran went.
 
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { DONE_WHEN, addTask } from "../bench/add.ts";
-import { pastRuns } from "../bench/record.ts";
+import { keptBench, pastRuns } from "../bench/record.ts";
 import type { TrialLine } from "../bench/record.ts";
 import { runBench } from "../bench/run.ts";
+import { figuresOf, table } from "../bench/show.ts";
 import { readyToRun } from "../bench/suite.ts";
 import type { Ready } from "../bench/suite.ts";
 import { saidBy } from "../error.ts";
 import { worktreesOf } from "../git/worktree.ts";
-import { inOneLine } from "../plain.ts";
+import { inOneLine, quoted } from "../plain.ts";
 import { count } from "../runner/runs.ts";
 import { checkout, complain, fail, say } from "./out.ts";
 import { USAGE } from "./usage.ts";
@@ -47,10 +49,29 @@ export async function benchRun(args: string[]): Promise<void> {
   const real = worktreesOf(checkout()).repo;
   const ready = readyToRun(real, asked.folder, asked.tasks, asked.candidate);
   say(ahead(real, ready, asked.runs));
-  const { id, folder, ended, of } = await runBench(real, ready, asked, { ended: (line) => say(trialShown(line, asked.runs)), trouble: complain });
-  if (ended === of) return say(`${id} has ended. What it kept is in ${folder}. hive bench show ${id} prints the comparison, once hive has that command.`);
-  complain(`${id} was stopped, when ${ended} of its ${count(of, "trial")} had ended.`);
+  const { id, folder, ended, noted, of } = await runBench(real, ready, asked, { ended: (line) => say(trialShown(line, asked.runs)), trouble: complain });
+  if (ended === of) return say(`${inOneLine(id)} has ended. What it kept is in ${inOneLine(folder)}.${noted === 0 ? "" : ` ${showing(id)}`}`); // With no line of a trial, hive bench show has nothing to show.
+  complain(`${inOneLine(id)} was stopped, when ${ended} of its ${count(of, "trial")} had ended.`);
   process.exit(130); // At once, since a trial that was stopped can still be waiting for something.
+}
+
+/** Says which command prints the figures of the benchmark `id`, which has just ended. The id ends in the name of the suite's folder, which can hold anything, so it is quoted. With a control character in it, which hive prints as a sign, the command would have another id, so then hive names the one that needs none. */
+function showing(id: string): string {
+  return /\p{Cc}/u.test(id) ? "hive bench show prints the figures of this repo's newest benchmark." : `hive bench show ${quoted(id)} prints its figures.`;
+}
+
+/** Prints how the candidate of the benchmark that `args` names did against the factory as it is, or of the newest when they name none: as a table, or with --json for a program. */
+export function benchShow(args: string[]): void {
+  let parsed;
+  try {
+    parsed = parseArgs({ args, allowPositionals: true, strict: true, options: { json: { type: "boolean", multiple: true } } });
+  } catch {
+    return fail(USAGE, 2);
+  }
+  const { positionals, values: { json = [] } } = parsed;
+  if (positionals.length > 1 || json.length > 1) return fail(USAGE, 2);
+  const figures = figuresOf(keptBench(checkout(), positionals[0]));
+  say(json.length > 0 ? JSON.stringify(figures, null, 2) : table(figures));
 }
 
 /** What `args` ask for, or null when they aren't what the usage says. */

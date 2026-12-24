@@ -4,17 +4,18 @@
 
 import path from "node:path";
 import { HiveError } from "../error.ts";
+import { checkoutOf } from "../git/git.ts";
 import { worktreesOf } from "../git/worktree.ts";
 import { DESIGN_KINDS, isSaved, makeOwnDesignFolder, ownDesignFiles, recordSaved, savedDesign, spaceNamed, whenSaved } from "../repo/design.ts";
 import type { DesignKind, NamedDesign, NamedDesigns } from "../repo/design.ts";
 import { designsOf } from "../repo/designs-of.ts";
-import { spaceDesigns } from "../space/space.ts";
+import { hasSeveralRepos, openedRepos, spaceAt, spaceDesigns } from "../space/space.ts";
 import type { SpaceOfRepos } from "../space/space.ts";
 import { checkout, pickedRepo, severalHere } from "./out.ts";
 
 /** Lists the designs that the hive.yaml of the repo this is in or that of its space names, the space's winning where it has one repo and the repo's where it has several, each with its link, the folder to save its files into, when they were saved there from that link, and which file names it. In the folder of a space with more than one repo, it lists only the space's, since no repo is meant. */
 export function design(): string {
-  const several = severalHere();
+  const several = severalCounted();
   if (several !== null) return spaceDesign(several);
   const { repo } = worktreesOf(checkout());
   const designs = designsOf(repo);
@@ -23,11 +24,20 @@ export function design(): string {
   return [`The designs named for ${repo}:`, ...designLines(designs), designNote()].join("\n");
 }
 
-/** What hive design says of the designs of a space with more than one repo, from its folder: those that the space's hive.yaml names, and where to find those that each repo names for itself. */
+/** What severalHere gives, but also for a space that has more than one repo only with one that hive can't use, which `repos` then leaves out. Such a repo counts for which design wins, so here too no one repo is meant. */
+function severalCounted(): SpaceOfRepos | null {
+  const several = severalHere();
+  if (several !== null) return several;
+  const space = checkoutOf(process.cwd()) === null ? spaceAt(process.cwd()) : null;
+  return space !== null && hasSeveralRepos(space) ? { space, repos: openedRepos(space).repos } : null;
+}
+
+/** What hive design says of the designs of a space with more than one repo, from its folder: those that the space's hive.yaml names, and where to find those that each repo names for itself, or why a repo can't be opened. */
 function spaceDesign({ space, repos }: SpaceOfRepos): string {
   const file = path.join(space, "hive.yaml");
   const designs = spaceNamed(space, spaceDesigns(space), {});
-  const each = repos.map(({ name, main }) => `  ${name}: ${main}`).join("\n");
+  const closed = openedRepos(space).closed.map(({ name, why }) => `  ${name}: hive can't open this repo: ${why}`);
+  const each = [...repos.map(({ name, main }) => `  ${name}: ${main}`), ...closed].join("\n");
   if (DESIGN_KINDS.every((kind) => designs[kind] === undefined)) {
     return `The hive.yaml of the space ${space}, ${file}, names no design. Name one under design there, as system or prototypes, with its link on claude.ai, for all of the space's repos. A repo can also name its own in its hive.yaml, which wins there over the space's. To list those, run hive design in its repo:\n${each}`;
   }
@@ -60,7 +70,7 @@ function designLines(designs: NamedDesigns): string[] {
 /** Records that a chat has just saved the files of the design of `kind`, from the link that the hive.yaml of the repo's space or the repo's own names now, beside the folder that `hive design` gives. In the folder of a space with more than one repo, only the space's designs can be recorded. */
 export function designSaved(kind: string): string {
   if (!(DESIGN_KINDS as readonly string[]).includes(kind)) throw new HiveError(`hive design saved takes ${DESIGN_KINDS.join(" or ")}, not ${kind}.`);
-  const several = severalHere();
+  const several = severalCounted();
   let one: NamedDesign | undefined;
   if (several === null) {
     const { repo } = worktreesOf(checkout());
