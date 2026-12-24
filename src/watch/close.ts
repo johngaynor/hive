@@ -3,8 +3,9 @@
 // they blocked started, and clears the merged card away. It also starts what
 // cards blocked that a watch of an older hive cleared away while it waited to
 // start again. About once an hour it archives the issues of the team that the
-// repo's hive.yaml names that were completed, or canceled more than a day ago.
-// With `archive-done: false` there, a completed one waits for a day too.
+// repo's hive.yaml names that were completed, or that were canceled or marked as
+// a duplicate more than a day ago. With `archive-done: false` there, a completed
+// one waits for a day too.
 
 import { hasCard } from "../card/breakdown.ts";
 import { closeIssue, closedBefore } from "../card/card.ts";
@@ -161,15 +162,15 @@ const ARCHIVE_EVERY = 60 * MINUTE;
 const MOST_REFUSED = 3;
 
 /**
- * Archives the issues that were completed, however recently, or canceled more
- * than a day ago in the place that the repo's hive.yaml names in `issues`, when
- * its tracker archives any, on the first pass and then once an hour. With
- * `archive-done: false` in that file, a completed one waits for a day too. One
- * whose card has a worktree in the repo is left for later, since the card may go
- * on and change its issue. What goes wrong is said once, until that changes or a
- * try goes well, and doesn't keep the other issues from it. Nothing is said when
- * the watch was stopped meanwhile, which may be all that was wrong. It never
- * fails.
+ * Archives the issues that were completed, however recently, or that were
+ * canceled or marked as a duplicate more than a day ago, in the place that the
+ * repo's hive.yaml names in `issues`, when its tracker archives any, on the first
+ * pass and then once an hour. With `archive-done: false` in that file, a
+ * completed one waits for a day too. One whose card has a worktree in the repo is
+ * left for later, since the card may go on and change its issue. What goes wrong
+ * is said once, until that changes or a try goes well, and doesn't keep the other
+ * issues from it. Nothing is said when the watch was stopped meanwhile, which may
+ * be all that was wrong. It never fails.
  */
 async function archiveClosed(watch: Watch, asks: () => Asks, stop?: AbortSignal): Promise<void> {
   const isEnding = () => watch.ending || stop?.aborted === true;
