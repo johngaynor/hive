@@ -182,10 +182,11 @@ signal() {
 # So that goes to awk alone, which prints only ids and when they started. awk gets the
 # mark on stdin, or it would find itself by it. ps has each process on one line, also
 # where a variable has several. It leaves out the environment of some, as of macOS's own
-# programs on a Mac. This fails when ps tells of no process at all.
+# programs on a Mac. Linux, told by its /proc as in measure, has another option for the
+# environment than a Mac. This fails when ps tells of no process at all.
 marked() {
-  local -a all=(e -ww -A)
-  [ ! -e "$sandbox" ] || all=(-E -ww -A)
+  local -a all=(-E -ww -A)
+  [ ! -r /proc/self/stat ] || all=(e -ww -A)
   { echo "$mark=1"; LC_ALL=C TZ=UTC ps "${all[@]}" -o pid= -o lstart= -o args=; } | LC_ALL=C awk '
     NR == 1 { mark = " " $0 " "; next }
     /^ *[0-9]+ +[A-Z][a-z][a-z] +[A-Z][a-z][a-z] +[0-9]+ +[0-9]+:[0-9]+:[0-9]+ +[0-9]+ / && index($0 " ", mark) { print $1, $2, $3, $4, $5, $6 }
