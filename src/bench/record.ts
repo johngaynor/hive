@@ -132,7 +132,7 @@ export function keptBench(checkout: string, id?: string): Kept {
     const kept = path.join(folder, nameOf(trial));
     try {
       const log = read(path.join(kept, "hive-log.jsonl"));
-      // With no step in its line, its card couldn't start, and then hive keeps no folder of it either. With one, hive couldn't keep the log, and the line has no steps because of that.
+      // A card that couldn't start has no step in the trial's line, and no folder here. With no step there but a folder here, hive couldn't read the log as the trial ended, so what review did is unknown.
       if (log === null) return Object.keys(trial.steps).length === 0 && !existsSync(kept) ? 0 : null;
       const { steps, sentBack } = wentBy(log);
       // By the steps too, since a log that is empty or was cut off can have as many send-backs as the line, such as none.

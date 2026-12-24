@@ -145,7 +145,7 @@ echo "$(ls "${box}/at-work" | wc -l) $(ls ../../.. | wc -l)" >> "${box}/seen"`,
   assert.match(stdout, /^3 tasks, 1 run each, 1 factory: 3 trials\. /);
 });
 
-/** Writes the suite with one task, whose name has a tab in it. No trial can run with a line break there, since git takes none in the path of a repo's origin. */
+/** Writes the suite with one task, whose name has a tab in it. With a line break there, no trial's repo can be made, since hive gives git a setting with the repo's path in its name, and git takes no line break in that. */
 function tabbedTask({ suite, commitToOrigin }: ReturnType<typeof benchRepo>): string {
   writeSuite(suite, { "on\te": { commit: commitToOrigin(), prompt: promptOf("one") } });
   return suite;
