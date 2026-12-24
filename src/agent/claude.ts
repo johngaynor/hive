@@ -43,7 +43,7 @@ export interface SessionSpec {
   may: "change" | "edit" | "test" | "read";
   /** Whether it may search the web and read pages. */
   web: boolean;
-  /** Whether it may start subagents. */
+  /** Whether it may start subagents, and load skills, since a skill can start one. */
   subagents: boolean;
   /** More commands that it may run, each exactly as it is here. */
   commands: string[];
@@ -55,7 +55,7 @@ export interface SessionSpec {
   settings: Settings;
   /** The main folders of the other repos of the card's space, which it may read, but for what SHIELDED has, and never change. */
   others?: string[] | undefined;
-  /** A folder of skills for it to load, which it may read and never change: a plugin of Claude Code's, with `.claude-plugin/plugin.json` and `skills/<name>/SKILL.md` in it. Whoever gives it sees to it that it is there and an absolute path with no link in it, since nothing here checks that. Nothing gives a session one yet. */
+  /** A folder of skills for it to load, which it can only with `subagents`, and which it may read and never change: a plugin of Claude Code's, with `.claude-plugin/plugin.json` and `skills/<name>/SKILL.md` in it. Whoever gives it sees to it that it is there and an absolute path with no link in it, since nothing here checks that. Nothing gives a session one yet. */
   skills?: string | undefined;
   /** Told once the agent's process is there, which it never is when claude can't be started. */
   started?: (() => void) | undefined;
@@ -638,8 +638,12 @@ const WEB_TOOLS = ["WebSearch", "WebFetch"];
 /** Claude Code's tools that change files. */
 const EDIT_TOOLS = ["Edit", "Write", "NotebookEdit"];
 
-/** Claude Code's tools that start subagents. */
-const SUBAGENT_TOOLS = ["Agent", "Workflow"];
+/**
+ * Claude Code's tools that start subagents. Skill is one of them since, by its
+ * docs, Claude Code runs a skill with `context: fork` in a subagent. It has the
+ * one tool for all skills, so an agent that is refused it can load none.
+ */
+const SUBAGENT_TOOLS = ["Agent", "Workflow", "Skill"];
 
 /**
  * Claude Code's tools that search files, which no agent may use. By its docs, a

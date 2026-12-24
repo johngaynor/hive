@@ -388,7 +388,7 @@ Hand off two lines, one for each, each with its number, then what it gave word f
 
   const none = await watched({ ...step("none", "main"), prompt: `${delegate("sonnet", "Say what color the sky is.")} If you have no tool that starts a subagent, hand off that you have none.` });
   tell("step without x-subagents", [
-    ["it has tools, and none that starts a subagent", none.tools.length > 0 && !none.tools.some((tool) => [...STARTS, "Workflow"].includes(tool))],
+    ["it has tools, and none that starts a subagent", none.tools.length > 0 && !none.tools.some((tool) => [...STARTS, "Workflow", "Skill"].includes(tool))],
     ["no subagent did anything", none.bySubagent.length === 0],
   ]);
 
@@ -403,15 +403,15 @@ Hand off two lines, one for each, each with its number, then what it gave word f
   /** The folder of skills for the session that has the skill `name`, and the file beside that skill's SKILL.md. */
   const pluginOf = (name: string) => path.join(folder, `plugin-${name}`);
   const notesOf = (name: string) => path.join(pluginOf(name), "skills", name, "notes.md");
-  /** Runs a session on `message` that is given a folder with one skill, `name`, with `text` in it, and gives its hand-off and what it printed. */
-  const withSkill = async (name: string, text: string, message: string, { may = "read", subagents = false }: Partial<Pick<SessionSpec, "may" | "subagents">> = {}) => {
+  /** Runs a session on `message` that is given a folder with one skill, `name`, with `text` in it, and gives its hand-off and what it printed. It may start subagents, since hive refuses any other session the Skill tool. */
+  const withSkill = async (name: string, text: string, message: string, { may = "read" }: Partial<Pick<SessionSpec, "may">> = {}) => {
     const plugin = pluginOf(name);
     mkdirSync(path.join(plugin, ".claude-plugin"), { recursive: true });
     writeFileSync(path.join(plugin, ".claude-plugin/plugin.json"), JSON.stringify({ name: "factory" }));
     putSkill(path.join(plugin, "skills"), name, text);
     writeFileSync(notesOf(name), `${NOTED}\n`);
     rmSync(copy, { force: true });
-    const { answer } = await runSession({ folder: skilled, model: "sonnet", effort: "", prompt: "You do one small step.", message, answer: shape, may, web: false, subagents, commands: [], settings: {}, skills: plugin });
+    const { answer } = await runSession({ folder: skilled, model: "sonnet", effort: "", prompt: "You do one small step.", message, answer: shape, may, web: false, subagents: true, commands: [], settings: {}, skills: plugin });
     return { handoff: (answer as { handoff: string }).handoff, ...printed() };
   };
 
@@ -439,7 +439,7 @@ Hand off two lines, one for each, each with its number, then what it gave word f
   }
 
   const loads = delegate("sonnet", "Load the skill factory:loaded with the Skill tool. Its text has a word in capitals. Say that word, or, when the skill can't be loaded, word for word why. Use no other tool.");
-  const loaded = await withSkill("loaded", `The word is ${LOADED}.`, loads, { subagents: true });
+  const loaded = await withSkill("loaded", `The word is ${LOADED}.`, loads);
   tell("skill in a subagent", [
     ["the session's agent started one", loaded.started],
     ["it called the Skill tool for factory:loaded, and no other tool", loaded.subagentCalls.length > 0 && loaded.subagentCalls.every(({ name, input }) => name === "Skill" && input?.skill === "factory:loaded")],
