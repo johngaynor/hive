@@ -16,7 +16,7 @@ import { expanded } from "../src/factory/expand.ts";
 import { readFactory } from "../src/factory/factory.ts";
 import { readImports } from "../src/factory/imports.ts";
 import { worktreesOf } from "../src/git/worktree.ts";
-import { DEFAULT, DOCS, KEY, answered, clonedRepo, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, ghIssue, inSpace, linearIssue, linkSecondRepo, modeOf, setEnv, standInForLinear, swap, withoutApp } from "./fake-claude.ts";
+import { DEFAULT, DOCS, KEY, answered, clonedRepo, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, flatten, ghIssue, inSpace, linearIssue, linkSecondRepo, modeOf, setEnv, standInForLinear, swap, withoutApp } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import { importing, sharedDefault, strict, withImports } from "./factory/imports-shared.ts";
 import { AUDITED, DEEP, BY_LABEL as INNER_BY_LABEL, nested } from "./factory/nested-shared.ts";
@@ -27,8 +27,8 @@ test("show prints where a card starts, by its label, the gate that asks only a c
   const folder = copyOfFactoryWithNoModels(t);
   swap(folder, "factory.yaml", "to: build\n", "to: build\n      x-model: opus\n      x-web: true\n");
   swap(folder, "factory.yaml", "to: review\n", "to: review\n      x-web: false\n");
-  swap(folder, "factory.yaml", "x-services: none\n", "x-services: [db, cache]\n");
-  swap(folder, "factory.yaml", "x-keep-services: true ", "x-without-app: review\n      x-keep-services: true ");
+  swap(folder, "factory.yaml", "services: none\n", "services: [db, cache]\n");
+  swap(folder, "factory.yaml", "keep-services: true ", "without-app: review\n        keep-services: true ");
   swap(folder, "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nmodel: sonnet");
   const { status, stdout, stderr } = hive(folder, "show", folder);
   assert.equal(status, 0, stderr);
@@ -91,7 +91,7 @@ const UNREAD_KEYS: [what: string, from: string, to: string, problem: string][] =
 ];
 for (const [what, from, to, problem] of UNREAD_KEYS) {
   test(`show says that a factory with ${what} can't be used, with the step, the key and what hive reads`, (t) => {
-    const folder = copyOfFactory(t);
+    const folder = flatten(copyOfFactory(t));
     swap(folder, "factory.yaml", from, to);
     const { status, stdout, stderr } = hive(folder, "show", folder);
     assert.deepEqual([status, stdout, stderr], [1, "", `${folder} can't be used:\n- ${problem}\n`]);

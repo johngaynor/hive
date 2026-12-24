@@ -501,7 +501,7 @@ for (const [what, handoffs, model] of MODELS) {
     cpSync(run.factory, factory, { recursive: true });
     const spec = path.join(factory, "factory.yaml");
     // Only plan names a model, whatever the test factory's steps name.
-    writeFileSync(spec, readFileSync(spec, "utf8").replace(/^ +x-model: .*\n/gm, "").replace("to: build\n", "to: build\n      x-model: fable\n"));
+    writeFileSync(spec, readFileSync(spec, "utf8").replace(/^ +model: .*\n/gm, "").replace("to: build\n", "to: build\n      x-model: fable\n"));
     saveRun({ ...run, factory });
     assert.equal(cardsOf([checkout]).cards[0]!.model, model);
   });

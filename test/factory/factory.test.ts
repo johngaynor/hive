@@ -11,7 +11,7 @@ import { FactoryError, firstStep, graphOf, mermaid, readFactory, readRoutine, sp
 import type { Factory } from "../../src/factory/factory.ts";
 import { readImports } from "../../src/factory/imports.ts";
 import { readOwnRoutine } from "../../src/routine/routine.ts";
-import { DEFAULT, DOCS, FACTORY, copyOfFactory, copyOfFactoryWithNoModels, swap, withoutApp } from "../fake-claude.ts";
+import { DEFAULT, DOCS, FACTORY, copyOfFactory, copyOfFactoryWithNoModels, flatten, swap, withoutApp } from "../fake-claude.ts";
 import { nested } from "./nested-shared.ts";
 
 /** Each row is a factory that hive ships, the folder in hive-factories of the one that it extends, and the one bundle that it selects by there. */
@@ -104,18 +104,18 @@ for (const [byDefault, own, effort] of EFFORTS) {
 test("without x-may, a step of the main agent may change and a step of any other may only read", (t) => {
   const folder = copyOfFactory(t);
   const file = path.join(folder, "factory.yaml");
-  writeFileSync(file, readFileSync(file, "utf8").replace(/^ +x-may: .*\n/gm, ""));
+  writeFileSync(file, readFileSync(file, "utf8").replace(/^ +may: .*\n/gm, ""));
   assert.deepEqual(Object.values(readFactory(folder).steps).map(({ name, may }) => [name, may]), [["research", "change"], ["fast", "change"], ["plan", "change"], ["build", "change"], ["review", "read"], ["qa", "change"], ["pr", "change"]]);
 });
 
 test("a step of the main agent can have x-may: read", (t) => {
-  const folder = copyOfFactory(t);
+  const folder = flatten(copyOfFactory(t));
   swap(folder, "factory.yaml", "x-may: edit ", "x-may: read ");
   assert.equal(readFactory(folder).steps.research!.may, "read");
 });
 
 test("a step with x-subagents: false may start no subagents", (t) => {
-  const folder = copyOfFactory(t);
+  const folder = flatten(copyOfFactory(t));
   swap(folder, "factory.yaml", "x-subagents: true ", "x-subagents: false ");
   assert.equal(readFactory(folder).steps.research!.subagents, false);
 });
@@ -1156,7 +1156,7 @@ const PASSED_OVER: [what: string, file: string, from: string, to: string][] = [
 ];
 for (const [what, file, from, to] of PASSED_OVER) {
   test(`a factory with ${what} reads as the one without it`, (t) => {
-    const folder = copyOfFactory(t);
+    const folder = flatten(copyOfFactory(t));
     swap(folder, file, from, to);
     assert.deepEqual(readFactory(folder), readFactory(FACTORY));
   });
@@ -1173,6 +1173,7 @@ function under(data: unknown, keys: string[], isDropped = false): unknown {
 
 const ON_STEPS = ["x-may", "x-web", "x-model", "x-subagents", "x-findings", "x-services", "x-keep-services", "x-tests", "x-card", "x-label"];
 const AT_TOP = ["x-pulls", "x-uses"];
+const flatCopy = (t: TestContext) => flatten(copyOfFactory(t));
 /** A routine whose keys hive reads from its top and its step. */
 const routineWithKeys = (t: TestContext) => oneStep(t, `${SPEC_HEAD}x-pulls: 100\nx-uses: 7\nworkerDefaults: { model: haiku }\n${blueprint("to: end, x-model: opus, x-card: Flow/research, x-subagents: true")}`);
 const nestedWithKeys = (t: TestContext) =>
@@ -1180,10 +1181,10 @@ const nestedWithKeys = (t: TestContext) =>
 
 /** Each row is the flat keys that are moved under x-hive, what they are moved in, how that is made with flat keys, and how it is read. */
 const MOVED: [keys: string[], what: string, make: (t: TestContext) => string, read: (folder: string) => unknown][] = [
-  ...ON_STEPS.map((key): (typeof MOVED)[number] => [[key], "the test factory", copyOfFactory, readFactory]),
+  ...ON_STEPS.map((key): (typeof MOVED)[number] => [[key], "the test factory", flatCopy, readFactory]),
   ...AT_TOP.map((key): (typeof MOVED)[number] => [[key], "a routine", routineWithKeys, readRoutine]),
-  [["x-without-app"], "the test factory with that key on qa", withoutApp, readFactory],
-  [ON_STEPS, "the test factory", copyOfFactory, readFactory],
+  [["x-without-app"], "the test factory with that key on qa", (t) => flatten(withoutApp(t)), readFactory],
+  [ON_STEPS, "the test factory", flatCopy, readFactory],
   [ON_STEPS, "a factory with steps inside a step", nestedWithKeys, readFactory],
 ];
 for (const [keys, what, make, read] of MOVED) {
@@ -1370,7 +1371,7 @@ test("wrong declarations are listed with the factory's other problems, in their 
 
 for (const [what, file, from, to, problem] of BROKEN) {
   test(`a factory with ${what} is refused`, (t) => {
-    const folder = copyOfFactory(t);
+    const folder = flatten(copyOfFactory(t));
     swap(folder, file, from, to);
     assert.throws(() => readFactory(folder), (error) => {
       assert.ok(error instanceof FactoryError);
