@@ -433,6 +433,8 @@ hive rent idle 5m
 
 It says `A rented machine is given back after 5 minutes with no run, at the levels low, moderate and aggressive.` `hive rent idle` alone says the time that holds, which is 1 minute until you set another.
 
+Herdr's settings set it too: the view **Settings** of V3 has it under **Rented machines**, as a choice of 1, 3, 5 or 10 minutes, as [Your cards in Herdr](your-cards-in-herdr.md#the-issues-the-settings-and-the-chat) tells.
+
 - **It is one time for `low`, `moderate` and `aggressive`,** and also for the spare of `aggressive`, which is given back that long after the last run ended. `max` still gives none back for being idle, and `off` gives each back as soon as it has no run.
 - **The time is a whole number of minutes from 1 to 60 with `m`.** Any other is refused with `hive rent idle takes a whole number of minutes from 1 to 60 with m, as in 5m.`, and the time stays as it was.
 - **It counts from the dispatcher's next look,** also for machines that have no run by then. That is up to 15 seconds later, or once the look that goes on is over, which takes longer while it launches machines. With no dispatcher running, it counts once one runs, and `hive rent idle 5m` says so.
