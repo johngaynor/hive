@@ -1,0 +1,60 @@
+// Starts hive: none
+// What card-timeline-log.ts reads of the log of a repo in a temporary folder, for the tile
+// Card timeline of hive-v3, and what it prints.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { readTimeline } from "../../herdr/mods/hive/card-timeline-log.ts";
+import { lockRun } from "../../src/card/run-file.ts";
+import { clonedRepo } from "../fake-claude.ts";
+
+const [OLD, NEW] = ["2026-12-22T09:00:00.000Z", "2026-12-23T09:00:00.000Z"];
+/** A line of the log, as hive writes it. */
+const line = (step: string, event: string, more: object = {}) => ({ time: "2026-12-23T10:00:00.000Z", card: "a", run: NEW, step, event, ...more });
+/** The same as the reader gives it. */
+const given = (step: string, event: string, more: object = {}) => ({ time: "2026-12-23T10:00:00.000Z", step, event, ...more });
+const textOf = (...lines: object[]) => lines.map((one) => `${JSON.stringify(one)}\n`).join("");
+const logIn = (checkout: string) => path.join(checkout, ".git/hive-log.jsonl");
+
+test("the reader of Card timeline gives the lines of the newest run of the card, with its send-backs marked, and skips those that can't be read", (t) => {
+  const { checkout } = clonedRepo(t, { space: false });
+  assert.deepEqual(readTimeline(checkout, "a", checkout), { pid: null, lines: [] }, "with no log yet");
+  const { card: _, ...routines } = line("flaky-tests/tests", "passed");
+  const lost = [{ time: "yesterday" }, { run: undefined }, { run: 9 }, { step: undefined }, { event: 1 }, { event: "do\u001b[31mne" }].map((more) => line("lost", "done", more));
+  writeFileSync(logIn(checkout), [
+    textOf(line("build", "done", { run: OLD, next: "review" }), line("build", "started"), line("build", "done", { next: "review", seconds: 60, cost: 0.5, session: "s" })),
+    `{"time":"2026-12-2\nnull\n7\n${textOf(...lost)}`,
+    textOf(line("review", "started", { card: "b", run: "2026-12-24T09:00:00.000Z" }), routines, line("review", "done", { next: "build", seconds: 9 })),
+    textOf(line("old", "started", { run: OLD }), line("build", "crashed", { why: "It broke.", seconds: 1 }), line("build", "crashed", { why: 5, next: {} })),
+    '{"time":"20',
+  ].join(""));
+  assert.deepEqual(JSON.parse(JSON.stringify(readTimeline(checkout, "a", checkout))), { // As the tile gets it, without what a line doesn't have.
+    pid: null,
+    lines: [
+      given("build", "started"),
+      given("build", "done", { next: "review", seconds: 60, cost: 0.5 }),
+      given("review", "done", { next: "build", seconds: 9, sentBack: true }),
+      given("build", "crashed", { why: "It broke.", seconds: 1 }),
+      given("build", "crashed"),
+    ],
+  });
+  assert.deepEqual(readTimeline(checkout, "c", checkout), { pid: null, lines: [] }, "a card with no line");
+});
+
+test("card-timeline-log.ts prints the lines and which hive runs the card in its worktree, or why the log can't be read", (t) => {
+  const { checkout } = clonedRepo(t, { space: false });
+  const prints = (folder: string, worktree = checkout) => JSON.parse(execFileSync(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/card-timeline-log.ts"), folder, "a", worktree], { encoding: "utf8" }));
+  writeFileSync(logIn(checkout), textOf(line("plan", "started")));
+  const lines = [given("plan", "started")];
+  const free = lockRun(checkout)!;
+  assert.deepEqual(prints(checkout), { pid: process.pid, lines });
+  free();
+  assert.deepEqual(prints(checkout), { pid: null, lines });
+  assert.deepEqual(prints(checkout, path.join(checkout, "gone")), { pid: null, lines }, "a worktree that is gone");
+  assert.deepEqual(Object.keys(prints(path.join(checkout, "gone"))), ["problem"]);
+  const broken = clonedRepo(t, { space: false }).checkout;
+  mkdirSync(logIn(broken)); // Which no one can read as a file.
+  assert.match(prints(broken).problem, /^EISDIR: /);
+});

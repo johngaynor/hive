@@ -1,0 +1,65 @@
+// Prints what the tile Card timeline of the layout hive-v3 goes by, as JSON: as `lines`,
+// those that the log has of the newest run of one card, and as `pid` the process of the
+// hive that runs it, or as `problem` why the log can't be read. card-timeline.js makes the
+// rows of the table from the two.
+//
+// It is given the main folder of the card's repo, the card's name and the folder of its
+// worktree. It changes nothing.
+
+import { saidBy } from "../../../src/error.ts";
+import { linesIn, logOf } from "../../../src/card/log.ts";
+import type { Entry } from "../../../src/card/log.ts";
+import { sendBacks } from "../../../src/card/log-summary.ts";
+import { runnerOf } from "../../../src/card/run-file.ts";
+import { read } from "../../../src/files.ts";
+
+/** What the tile needs of a line of the log, and whether that line sent the card back to an earlier step. */
+export type TimelineLine = { [key in "time" | "step" | "event" | "seconds" | "cost" | "next" | "why"]: Entry[key] } & { sentBack: true | undefined };
+
+/** The events of a card's step. A line with another can't be read, also one of a step's tests, which get no row. */
+const EVENTS: unknown[] = ["started", "done", "needs-human", "failed", "crashed", "killed"] satisfies Entry["event"][];
+
+/**
+ * The lines of the newest run of the card called `card`, in the log's order, without those
+ * that can't be read, with the process of the hive that runs it in `worktree`, or null, or
+ * why the log can't be read. With no log yet there are no lines.
+ */
+export function readTimeline(folder: string, card: string, worktree: string): { pid: number | null; lines: TimelineLine[] } | { problem: string } {
+  try {
+    const before = pidOf(worktree);
+    const its = linesIn<unknown>(read(logOf(folder)) ?? "").filter(isWhole).filter((line) => line.card === card);
+    const pid = pidOf(worktree) ?? before; // Asked on both sides of the log, so that a step which started or ended just then isn't taken for one that was stopped.
+    const newest = its.reduce((last, { run }) => (run > last ? run : last), ""); // They are times in UTC, so they sort as text.
+    const lines = its.filter(({ run }) => run === newest);
+    const back = new Set(sendBacks(lines).map(({ entry }) => entry));
+    return {
+      pid,
+      lines: lines.map((line) => {
+        const { time, step, event, seconds, cost, next, why } = line;
+        return { time, step, event, seconds, cost, next: textIn(next), why: textIn(why), sentBack: back.has(line) || undefined };
+      }),
+    };
+  } catch (error) {
+    return { problem: saidBy(error) }; // Any error, as one from git, which isn't a HiveError.
+  }
+}
+
+/** The process of the hive that has the run in `worktree`, or null when none has, or when that can't be read, as when the worktree is gone. */
+function pidOf(worktree: string): number | null {
+  try {
+    return runnerOf(worktree);
+  } catch {
+    return null;
+  }
+}
+
+/** Whether `line` is one on a card's run with all that the rows go by. A routine's has no card. */
+function isWhole(line: unknown): line is Entry & { card: string; run: string } {
+  if (typeof line !== "object" || line === null) return false;
+  const { time, card, run, step, event } = line as Partial<Entry>;
+  return typeof time === "string" && !Number.isNaN(Date.parse(time)) && [card, run, step].every((one) => typeof one === "string") && EVENTS.includes(event);
+}
+
+const textIn = (value: unknown) => (typeof value === "string" ? value : undefined);
+
+if (import.meta.main) console.log(JSON.stringify(readTimeline(process.argv[2]!, process.argv[3]!, process.argv[4]!)));
