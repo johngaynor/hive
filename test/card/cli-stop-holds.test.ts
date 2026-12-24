@@ -8,38 +8,34 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { promisify } from "node:util";
 import { cardsOf } from "../../herdr/mods/hive/cards.ts";
-import { makeTrialRepo } from "../../src/bench/trial-repo.ts";
 import { END } from "../../src/factory/factory.ts";
 import { readLog } from "../../src/card/log.ts";
 import { fileOf, git } from "../../src/git/git.ts";
 import { ChangedRun, holdOf, isLocked, lockRun, outputOf, readRun, runnerOf, saveRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";
-import { makeWorktree, worktreesOf } from "../../src/git/worktree.ts";
+import { makeWorktree } from "../../src/git/worktree.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
-import { answered, clonedRepo, closeRecords, commands, copyOfFactory, fakeClaude, fakeGh, fromChat, ghPull, newRun, setEnv, spoilRecords, until } from "../fake-claude.ts";
+import { answered, clonedRepo, closeRecords, commands, copyOfFactory, fakeClaude, fakeGh, fromChat, ghPull, newRun, spoilRecords, until } from "../fake-claude.ts";
 import { CLI, FACTORY, STOP, asks, hive, workingClaude } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";
 
 /** Changes the run of the card in `folder` as something other than hive would, straight in its file. */
 const change = (folder: string) => writeFileSync(fileOf(folder), JSON.stringify({ ...readRun(folder)!, card: "Another card" }));
 
-/** A checkout as clonedRepo makes it, with a remote on GitHub too, since hive stop looks for no pull request without one. It is there by ssh, since sharedDefault has git take https://github.com/ for a folder. */
-function onGitHub(t: TestContext, how?: { space: boolean }): string {
-  setEnv(t, "GIT_DEFAULT_HASH", "sha1"); // So that a trial's repo can be made of it, whatever git's own default is.
-  const { checkout } = clonedRepo(t, how);
-  git(checkout, "remote", "add", "github", "git@github.com:acme/api.git");
-  return checkout;
-}
-
-/** Makes a trial's repo of the one whose main folder is `checkout`, and gives back the worktree of a benchmark's trial there that ends before build, with none of its steps run. */
-function trialOf(checkout: string): string {
-  const { repo } = makeTrialRepo(checkout, git(checkout, "rev-parse", "HEAD"), path.join(path.dirname(checkout), "trial"));
-  const { folder } = makeWorktree(repo, "A card");
-  saveRun({ ...newRun("A card", folder), trial: { stopBefore: ["build"], repo: checkout } });
+/** Has hive save the run in `folder` as that of a benchmark's trial that ends before build, and gives back `folder`. */
+function asTrial(folder: string): string {
+  saveRun({ ...readRun(folder)!, trial: { stopBefore: ["build"], repo: "/repo" } });
   return folder;
 }
 
-/** What gh says in a repo with no remote on GitHub, such as a trial's. */
+/** The worktree of a benchmark's trial that ends before build, with none of its steps run. */
+function newTrial(t: TestContext): string {
+  const { folder } = makeWorktree(clonedRepo(t).checkout, "A card");
+  saveRun(newRun("A card", folder));
+  return asTrial(folder);
+}
+
+/** What gh says in a repo with no remote on GitHub, as a trial's is. */
 const NO_HOST = "none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`";
 
 const AUTO_MERGE = { autoMergeRequest: { mergeMethod: "SQUASH" } };
@@ -66,7 +62,7 @@ for (const [how, stop, says, first, refuses = false] of CHAT_STOPS) {
     const { started, ended } = workingClaude(t);
     const gh = fakeGh(t);
     gh.set({ "card/a-card": ghPull({ ...AUTO_MERGE, ...(refuses ? { refuses: "HTTP 502" } : {}) }) });
-    const checkout = onGitHub(t);
+    const { checkout } = clonedRepo(t);
     const folder = path.join(`${checkout}-worktrees`, "a-card");
     const { printed } = await fromChat(checkout, "run", FACTORY, "A card");
     remember(runnerOf(folder) ?? assert.fail(`no hive runs the card: ${printed}`));
@@ -94,28 +90,32 @@ async function runningIn(folder: string, started: string): Promise<void> {
   remember();
 }
 
-/** Each row is how the last step of a trial ends, what claude prints then, and what hive stop says when that comes between its look at the run and its interrupt. */
-const ENDS_MEANWHILE: [how: "done" | "failed", handoff: string, says: string][] = [
-  ["done", "The plan.", "This trial has ended, so none of its steps runs again.\n"],
-  ["failed", "It can't be planned.", "This trial has ended as failed, so none of its steps runs again.\n"],
+/** Each row is how the last step of a trial ends, what claude prints then, whether the trial has services up, which its hive is still bringing down as hive stop goes on, or none, so that its hive has gone by then, and what hive stop says. */
+const ENDS_MEANWHILE: [how: "done" | "failed", handoff: string, hasServices: boolean, says: string][] = [
+  ["done", "The plan.", true, "This trial has ended, so none of its steps runs again.\n"],
+  ["failed", "It can't be planned.", true, "This trial has ended as failed, so none of its steps runs again.\n"],
+  ["done", "The plan.", false, "This trial has ended, so none of its steps runs again.\n"],
 ];
-for (const [how, handoff, says] of ENDS_MEANWHILE) {
-  test(`hive stop says that a trial has ended when it ends as ${how} once hive stop has looked at it, and its hive is still bringing its services down`, async (t) => {
+for (const [how, handoff, hasServices, says] of ENDS_MEANWHILE) {
+  test(`hive stop says that a trial has ended when it ends as ${how} once hive stop has looked at it, and its hive ${hasServices ? "is still bringing its services down" : "has gone"}`, async (t) => {
     const { started, finish } = workingClaude(t, [answered("main", { status: how, handoff })]);
-    const checkout = onGitHub(t);
-    const folder = trialOf(checkout);
-    // hive stop looks for the hold once it has looked at the run, and waits there until the trial's hive runs docker, which it does after it saved how the trial ended. That docker goes on until it is interrupted.
+    const folder = newTrial(t);
+    // hive stop looks for the hold once it has looked at the run, and waits there until something makes the file down. With services, the trial's hive does so as it runs docker, after it saved how the trial ended, and that docker goes on until it is interrupted.
     const here = commands(t, {
       docker: `trap 'exit 0' INT\ntouch "$(dirname "$0")/down"\nwhile [ -e "$0" ]; do sleep 0.05; done`,
       git: `case "$STOPPING $*" in "yes "*hive-stopped*) touch "$(dirname "$0")/looked"; while [ -e "$0" ] && [ ! -e "$(dirname "$0")/down" ]; do sleep 0.05; done ;; esac\nPATH="${process.env.PATH}" exec git "$@"`,
     });
     await runningIn(folder, started);
-    writeFileSync(path.join(folder, ".hive-services.env"), ""); // As when it has services up, which it brings down as it stops.
+    if (hasServices) writeFileSync(path.join(folder, ".hive-services.env"), ""); // It then brings them down as it stops.
     const stopping = promisify(execFile)(process.execPath, [CLI, "stop"], { cwd: folder, env: { ...process.env, STOPPING: "yes" } });
     stopping.catch(() => {}); // What fails before it is awaited is what there is to say.
     await until("hive stop has looked at the run", () => existsSync(path.join(here, "looked")));
     assert.equal(readRun(folder)!.trial!.ended, undefined);
     finish();
+    if (!hasServices) {
+      await until("the trial's hive has gone", () => !isLocked(folder));
+      writeFileSync(path.join(here, "down"), "");
+    }
     assert.deepEqual(await stopping, { stdout: says, stderr: "" });
     assert.equal(readRun(folder)!.trial!.ended, how);
     assert.equal(isLocked(folder), false);
@@ -125,7 +125,7 @@ for (const [how, handoff, says] of ENDS_MEANWHILE) {
 test("hive stop of a trial whose run something else has changed as it ran says what is wrong with it, and nothing of a pull request, since a trial has none", async (t) => {
   const { started, ended } = workingClaude(t);
   fakeGh(t).set({ "card/a-card": NO_HOST });
-  const folder = trialOf(onGitHub(t));
+  const folder = newTrial(t);
   await runningIn(folder, started);
   change(folder);
   const { status, stdout, stderr } = hive(folder, "stop");
@@ -201,7 +201,7 @@ function ended(t: TestContext, pull: object | string) {
   const claude = fakeClaude(t, [asks]);
   const gh = fakeGh(t);
   gh.set({ "card/a-card": pull });
-  const checkout = onGitHub(t, { space: false });
+  const { checkout } = clonedRepo(t, { space: false });
   const { folder } = makeWorktree(checkout, "A card");
   saveRun({ ...newRun("A card", folder), handoffs: [{ step: "pr", text: "The link.", next: END, session: "main", answers: [] }] });
   return { checkout, folder, calls: claude.calls, merges: () => gh.merges().map(({ asked }) => asked) };
@@ -253,21 +253,18 @@ for (const [what, pull, asked, why, first] of HOLDS) {
   });
 }
 
-/** A benchmark's trial in a repo made of that of the card in `folder`. */
-const trialBeside = (folder: string) => trialOf(worktreesOf(folder).repo);
-
-/** Each row is how GitHub takes it as hive stop turns auto-merge off for a card that isn't running and whose run something else changed, what GitHub is asked to do, what hive stop adds then to what is wrong, and what moves the card first or gives another in its place, if anything. */
-const CHANGED: [what: string, pull: object | string, asked: string[], adds: string, move?: (folder: string) => string][] = [
+/** Each row is how GitHub takes it as hive stop turns auto-merge off for a card that isn't running and whose run something else changed, what GitHub is asked to do, what hive stop adds then to what is wrong, and what is done to the card first, if anything, which gives back where it is then. */
+const CHANGED: [what: string, pull: object | string, asked: string[], adds: string, first?: (folder: string) => string][] = [
   ["turns auto-merge off", ghPull(AUTO_MERGE), [TURN_OFF], ""],
   ["says when auto-merge can't be turned off", ghPull({ ...AUTO_MERGE, refuses: "HTTP 502" }), [TURN_OFF], " GitHub may still merge its pull request, since auto-merge couldn't be turned off: HTTP 502."],
   ["says when its pull request can't be found, as its worktree was moved by hand", ghPull(AUTO_MERGE), [], ` GitHub may still merge its pull request, since ${UNLISTED}.`, moveByHand],
-  ["says nothing of a pull request when it is a benchmark's trial, which has none", NO_HOST, [], "", trialBeside],
-  ["says nothing of a pull request when it is a benchmark's trial whose worktree was moved by hand", NO_HOST, [], "", (folder) => moveByHand(trialBeside(folder))],
+  ["says nothing of a pull request when it is a benchmark's trial, which has none", NO_HOST, [], "", asTrial],
+  ["says nothing of a pull request when it is a benchmark's trial whose worktree was moved by hand", NO_HOST, [], "", (folder) => moveByHand(asTrial(folder))],
 ];
-for (const [what, pull, asked, adds, move] of CHANGED) {
+for (const [what, pull, asked, adds, first] of CHANGED) {
   test(`hive stop is refused for a card that isn't running and whose run something else changed, and ${what}`, (t) => {
     const { folder: made, merges } = ended(t, pull);
-    const folder = move?.(made) ?? made;
+    const folder = first?.(made) ?? made;
     change(folder);
     const { status, stderr } = hive(folder, "stop");
     assert.equal(status, 1);

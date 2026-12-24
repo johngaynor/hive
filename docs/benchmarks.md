@@ -192,7 +192,7 @@ How it ends is kept with its run:
 - **Once it has ended, none of its steps runs again,** also not with `hive resume` or `hive answer` in its worktree.
 - **It waits for an answer as a card does,** when a step asks or a gate does. A gate after the last step asks first, and the trial ends only once that is approved.
 - **It stops as a card does when a step crashes or when it keeps going round.** It hasn't ended then.
-- **`hive stop` in its worktree stops it as it does a card,** until `hive resume`. When the trial has ended, also just before it was interrupted, it says that instead. It looks for no pull request, since the trial's repo has no remote on GitHub.
+- **`hive stop` in its worktree stops it as it does a card,** until `hive resume`. When the trial has ended, also as `hive stop` was at it, it says that instead. It looks for no pull request, also when [something else changed the trial's run](what-an-agent-can-do.md#what-an-agent-can-do), since a trial has none.
 - **[The factory's scorers](the-factory-spec.md#scorers) grade it as they do a card.** So one with `scopeMode: task` grades it at the factory's end, before the trial ends, and not when it ends before a step, since the card hasn't been through all its steps then.
 
 What a trial leaves out:

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { git } from "../../src/git/git.ts";
-import { githubRepoOf, isOnlyOnDisk, originRepoOf } from "../../src/git/github-repo.ts";
+import { githubRepoOf, originRepoOf } from "../../src/git/github-repo.ts";
 import { clonedRepo } from "../fake-claude.ts";
 
 const at = (repo: string) => `https://github.com/${repo}.git`;
@@ -45,32 +45,6 @@ for (const [what, remotes, settings, repo] of ORIGINS) {
     assert.equal(originRepoOf(checkout), repo);
   });
 }
-
-/** Each row is what a checkout has as above, and whether all of its remotes lead to folders on this computer. */
-const ON_DISK: [what: string, remotes: Record<string, string>, settings: Record<string, string>, is: boolean][] = [
-  ["an origin that is a folder", {}, {}, true],
-  ["other folders too, by a path from here, by file:// and with a colon after a slash", { near: "../near.git", file: "file:///srv/api.git", odd: "/srv/a:b.git" }, {}, true],
-  ["a remote with no address", {}, { "remote.bare.fetch": "+refs/heads/*:refs/remotes/bare/*" }, true],
-  ["a remote on GitHub", { github: at("acme/api") }, {}, false],
-  ["a remote on another host, which may be a GitHub Enterprise", { upstream: "https://github.acme.test/acme/api.git" }, {}, false],
-  ["a remote by ssh's short form", { upstream: "git@work:acme/api.git" }, {}, false],
-  ["an origin that is pushed to another host", {}, { "remote.origin.pushurl": "ssh://git@github.acme.test/acme/api.git" }, false],
-  ["an address like a folder's that insteadOf makes one on GitHub", { upstream: "/hub/acme/api" }, { "url.https://github.com/.insteadOf": "/hub/" }, false],
-];
-for (const [what, remotes, settings, is] of ON_DISK) {
-  test(`with ${what}, a checkout ${is ? "has only remotes on this computer" : "has a remote elsewhere"}`, (t) => {
-    const { checkout } = clonedRepo(t, { space: false });
-    for (const [name, url] of Object.entries(remotes)) git(checkout, "remote", "add", name, url);
-    for (const [name, value] of Object.entries(settings)) git(checkout, "config", name, value);
-    assert.equal(isOnlyOnDisk(checkout), is);
-  });
-}
-
-test("a checkout with no remote has none elsewhere", (t) => {
-  const { checkout } = clonedRepo(t, { space: false });
-  git(checkout, "remote", "remove", "origin");
-  assert.equal(isOnlyOnDisk(checkout), true);
-});
 
 test("each form of an address on github.com gives its repo, and no other address does", (t) => {
   const { checkout } = clonedRepo(t, { space: false });

@@ -36,36 +36,16 @@ export function originRepoOf(checkout: string): string | null {
   return remotesOf(checkout).get("origin") ?? null;
 }
 
-/** An address that git takes for a folder on this computer: a file:// one, or one with no colon before its first slash. */
-const ON_DISK = /^(?:file:\/\/|[^:/]*(?:\/|$))/;
-
-/**
- * Whether each remote of the repo that `checkout` is of leads to a folder on
- * this computer, as that of a benchmark's trial does, or it has none. gh finds
- * no repo by those, so no card there has a pull request. An address on any other
- * host doesn't count as one, since gh may be signed in there, as to a GitHub
- * Enterprise.
- */
-export function isOnlyOnDisk(checkout: string): boolean {
-  return addressesOf(checkout).every(({ address }) => ON_DISK.test(address));
-}
-
 /** The repo of each remote that is on github.com, as owner/name, by the remote's name. */
 function remotesOf(checkout: string): Map<string, string> {
   const repos = new Map<string, string>();
-  for (const { name, address } of addressesOf(checkout)) {
-    const repo = ADDRESS.exec(address)?.[1];
-    if (repo !== undefined && !repos.has(name)) repos.set(name, repo); // As for gh, the address for pushes counts only where the one for fetches isn't on GitHub.
+  // Each remote has a line for fetches and then one for pushes. As for gh, the second counts only where the first isn't on GitHub.
+  for (const line of git(checkout, "remote", "--verbose").split("\n")) {
+    const [, name, address] = /^([^\t]+)\t(.*) \((?:fetch|push)\)/.exec(line) ?? [];
+    const repo = ADDRESS.exec(address ?? "")?.[1];
+    if (name !== undefined && repo !== undefined && !repos.has(name)) repos.set(name, repo);
   }
   return repos;
-}
-
-/** The addresses of each remote as git goes by them, with what insteadOf makes of them: the one for fetches, and then the one for pushes. */
-function addressesOf(checkout: string): { name: string; address: string }[] {
-  return git(checkout, "remote", "--verbose").split("\n").flatMap((line) => {
-    const [, name, address] = /^([^\t]+)\t(.*) \((?:fetch|push)\)/.exec(line) ?? [];
-    return name === undefined || address === undefined ? [] : [{ name, address }]; // A remote with no address has only its name there.
-  });
 }
 
 /** What `gh repo set-default` wrote of each remote that it marked, by the remote's name. */

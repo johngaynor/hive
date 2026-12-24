@@ -7,14 +7,13 @@
 import { existsSync } from "node:fs";
 import { HiveError } from "../error.ts";
 import { END } from "../factory/factory.ts";
-import { isOnlyOnDisk } from "../git/github-repo.ts";
 import { readPull, turnOffAutoMerge } from "../git/pulls.ts";
 import type { Pull } from "../git/pulls.ts";
 import type { NoGitThere } from "../git/place.ts";
 import { endsTrial, position } from "./position.ts";
 import { stopRun } from "./stop.ts";
 import { factoryFor } from "./run-factory.ts";
-import { ChangedRun, cancellationOf, holdOf, isLocked, readRun } from "./run-file.ts";
+import { ChangedRun, cancellationOf, holdOf, isLocked, isTrialByRecord, readRun } from "./run-file.ts";
 import type { Trial } from "./run-types.ts";
 import { hasOwnBranch, offBranch, ownBranch, worktreesOf, wrongWith } from "../git/worktree.ts";
 import type { OffBranch, Worktree } from "../git/worktree.ts";
@@ -27,7 +26,7 @@ interface Stopped {
   asks: boolean;
   /** Whether it is a benchmark's trial that ends before another step runs, so that none is left to take an answer. */
   endsNext: boolean;
-  /** How it had ended by then, when it is a benchmark's trial whose last step was done, or failed, just before it was stopped, or null. */
+  /** How it had ended by then, when it is a benchmark's trial whose last step was done, or failed, just before that, or null. */
   ended: NonNullable<Trial["ended"]> | null;
   /** What is wrong with its run, which something other than hive changed or removed as the card ran, so that it can't go on, or null when nothing is. */
   changed: string | null;
@@ -90,12 +89,12 @@ export async function stopFromLinear(checkout: string): Promise<boolean> {
   return true;
 }
 
-/** Stops what runs the card. When that has let go of it by itself meanwhile, as the watch does after a moment, a card at its end is still there to hold. */
+/** Stops what runs the card. When that has let go of it by itself meanwhile, as the watch does after a moment, a card at its end is still there to hold, and a benchmark's trial may have ended. */
 async function stopRunning(checkout: string): Promise<void> {
   try {
     await stopRun(checkout);
   } catch (error) {
-    if (!existsSync(checkout) || !isWaiting(checkout)) throw error;
+    if (!existsSync(checkout) || isLocked(checkout) || (!isAtEnd(checkout) && nowIn(checkout).ended === null)) throw error;
   }
 }
 
@@ -123,10 +122,10 @@ function placeOf(checkout: string): (ReturnType<typeof position> & { endsNext: b
   }
 }
 
-/** Finds the pull request of the card in `checkout`, opened since what `since` gives, and keeps it unmerged. Gives back why GitHub may still merge it, or null. The repo's main folder holds no card and so has no pull request of one, whatever something may have put there. Nor has a card in a repo whose remotes are all on this computer, as a benchmark's trial's is. That goes by the repo and not by the run's word that it is a trial, which whatever changed the run may have written there. Any other folder that git doesn't list may be that of a card, whose branch isn't known then. */
+/** Finds the pull request of the card in `checkout`, opened since what `since` gives, and keeps it unmerged. Gives back why GitHub may still merge it, or null. The repo's main folder holds no card and so has no pull request of one, whatever something may have put there. Nor has a benchmark's trial, by hive's record, since whatever changed a run may have it say that it is one. Any other folder that git doesn't list may be that of a card, whose branch isn't known then. */
 async function findAndKeep(checkout: string, since?: () => string | undefined): Promise<string | null> {
   const { repo, worktrees } = worktreesOf(checkout);
-  if (checkout === repo || isOnlyOnDisk(repo)) return null;
+  if (checkout === repo || isTrialByRecord(checkout)) return null;
   const card = worktrees.find(({ folder }) => folder === checkout);
   if (card === undefined) return "git doesn't list the worktree in this folder, as when it was moved by hand, which git worktree repair puts right when you run it here";
   return keepFound(repo, card, { since });
