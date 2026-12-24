@@ -2,12 +2,11 @@
 // hours, 7 days or 30 days: a bar for each 10 minutes, hour or 4 hours, up for the
 // machines that were up, with the idle ones at the top, and down for the runs that
 // waited, with what pointing at it says, the marks of both scales and those of the
-// time. Beside it is the grid of when runs wait, a cell for each hour of the day on
-// each of 7 days, or of each day of the week. And what the rented machines did then: how
-// much of their time had a run, what the rest of it cost, and what they cost on each
-// day. Also how long runs usually waited, how many machines were rented and how many
-// rents were refused. It imports nothing of Herdr's, so that the tests can run it.
-// scaling.ts reads the lines that hive keeps, and scaling-tile.js draws.
+// time. And the figures over it: how much of the rented machines' time had a run and what
+// the rest of it cost, how long runs usually waited, how many machines were rented and
+// how many rents were refused. It imports nothing of Herdr's, so that the tests can run
+// it. scaling.ts reads the lines that hive keeps, and scaling-tile.js draws, also why
+// what the machines cost can't be read, in the red line under the tile's title.
 import { timeOf } from "./chart.js";
 
 /** What stands for a figure with nothing to count from. */
@@ -16,23 +15,20 @@ const HOUR = 60 * 60_000;
 /** The least that each scale goes to. */
 const LEAST = 2;
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-/** How opaque a cell of the grid is at least, when any run waited in it. */
-const FAINTEST = 0.3;
 
 /**
  * The ranges that the tile has a choice of, in its order, each by its words. `length` is
  * how long it is, `each` how long a bar is, in words, and `starts` gives when each bar
  * starts, up to the one that goes on at `now`. `mark` gives the moment of a mark under
- * the chart, by how many marks it is before the newest, and `nameOf` its name. `days` is
- * how many bars Cost a day has.
+ * the chart, by how many marks it is before the newest, and `nameOf` its name.
  *
  * @typedef {"24 hours" | "7 days" | "30 days"} Range
- * @type {Record<Range, { length: number, days: number, each: string, starts: (now: number) => number[], mark: (now: number, back: number) => number, nameOf: (at: number) => string }>}
+ * @type {Record<Range, { length: number, each: string, starts: (now: number) => number[], mark: (now: number, back: number) => number, nameOf: (at: number) => string }>}
  */
 export const RANGES = {
-  "24 hours": { length: 24 * HOUR, days: 7, each: "each 10 minutes", starts: (now) => evenStarts(now, 144, HOUR / 6), mark: (now, back) => now - intoHour(now) - back * 4 * HOUR, nameOf: timeOf },
-  "7 days": { length: 7 * 24 * HOUR, days: 7, each: "each hour", starts: (now) => evenStarts(now, 168, HOUR), mark: midnight, nameOf: dayOf },
-  "30 days": { length: 30 * 24 * HOUR, days: 30, each: "each 4 hours", starts: (now) => fourHourStarts(now, 180), mark: (now, back) => midnight(now, 5 * back), nameOf: dayOf },
+  "24 hours": { length: 24 * HOUR, each: "each 10 minutes", starts: (now) => evenStarts(now, 144, HOUR / 6), mark: (now, back) => now - intoHour(now) - back * 4 * HOUR, nameOf: timeOf },
+  "7 days": { length: 7 * 24 * HOUR, each: "each hour", starts: (now) => evenStarts(now, 168, HOUR), mark: midnight, nameOf: dayOf },
+  "30 days": { length: 30 * 24 * HOUR, each: "each 4 hours", starts: (now) => fourHourStarts(now, 180), mark: (now, back) => midnight(now, 5 * back), nameOf: dayOf },
 };
 
 /**
@@ -162,112 +158,27 @@ function lengthOf(seconds) {
  * What the rented machines did in the `range` up to `now`, from the stretches that they
  * were up at one price, each with the seconds of it with a run, as src/runner/rented.ts
  * has them. `share` is how much of their time had a run, and `idle` what the rest of it
- * cost. Both are a dash with no such time in the range, and `bars` is then null.
- *
- * `left` has the stretches that don't say how long they had a run, which count in none of
- * these. `uncounted` is whether some of their time is in the range, so that it isn't
- * taken for one in which nothing was rented.
- *
- * `bars` has one for each of the last days by the local calendar, today included, which
- * at 24 hours are more than the range. `running` and `idle` are what the time with a run
- * and the rest of it cost, in percent of the dearest day, and `sum` both in dollars.
+ * cost. Both are a dash with no such time in the range. A stretch counts for its part in
+ * the range, with its run spread evenly over it.
  *
  * @param {{ from: string, to: string, price: number, busy: number }[]} stretches
  * @param {number} now
  * @param {Range} range
- * @param {{ from: string, to: string }[]} left
- * @returns {{ share: string, idle: string, bars: { running: number, idle: number, sum: string, day: string, tip: string }[] | null, uncounted: boolean }}
+ * @returns {{ share: string, idle: string }}
  */
-export function rentedCost(stretches, now, range, left = []) {
-  const { length, days } = RANGES[range];
-  const all = spentIn(stretches, now - length, now);
-  const uncounted = left.some(({ from, to }) => Math.min(now, Date.parse(to)) > Math.max(now - length, Date.parse(from)));
-  if (all.up === 0) return { share: DASH, idle: DASH, bars: null, uncounted };
-  const spent = Array.from({ length: days }, (_, i) => {
-    const from = midnight(now, days - 1 - i);
-    return { from, ...spentIn(stretches, from, Math.min(now, midnight(now, days - 2 - i))) };
-  });
-  const dearest = Math.max(...spent.map(({ running, idle }) => running + idle));
-  const share = (/** @type {number} */ cost) => (dearest === 0 ? 0 : (100 * cost) / dearest); // The range can start before the first of the days.
-  return {
-    share: `${Math.round((100 * all.busy) / all.up)}%`,
-    idle: dollars(all.idle),
-    bars: spent.map(({ from, running, idle }) => {
-      const sum = dollars(running + idle);
-      return { running: share(running), idle: share(idle), sum, day: weekdayOf(from), tip: `${dayOf(from)} · ${sum}` };
-    }),
-    uncounted,
-  };
-}
-
-/**
- * For how long machines were up between two moments, how much of that had a run, both in milliseconds, and what each part of it cost. A stretch counts for its part, with its run spread evenly over it.
- *
- * @param {{ from: string, to: string, price: number, busy: number }[]} stretches
- * @param {number} start
- * @param {number} end
- */
-function spentIn(stretches, start, end) {
-  const spent = { up: 0, busy: 0, running: 0, idle: 0 };
+export function rentedCost(stretches, now, range) {
+  const start = now - RANGES[range].length;
+  const all = { up: 0, busy: 0, idle: 0 }; // The times in milliseconds, and the cost in dollars.
   for (const { from, to, price, busy } of stretches) {
     const [began, ended] = [Date.parse(from), Date.parse(to)];
-    const up = Math.max(0, Math.min(end, ended) - Math.max(start, began));
+    const up = Math.max(0, Math.min(now, ended) - Math.max(start, began));
     const withRun = (up * busy * 1000) / (ended - began);
-    spent.up += up;
-    spent.busy += withRun;
-    spent.running += (withRun / HOUR) * price;
-    spent.idle += ((up - withRun) / HOUR) * price;
+    all.up += up;
+    all.busy += withRun;
+    all.idle += ((up - withRun) / HOUR) * price;
   }
-  return spent;
-}
-
-const dollars = (/** @type {number} */ amount) => `$${amount.toFixed(2)}`;
-
-/**
- * The grid of when runs wait, from the lines as `scalingChart` takes them, or null when
- * none of them is of the `range` up to `now`. It has a row for each of the last 7 days,
- * today the last, also at 24 hours. At 30 days it has one for each day of the week, from
- * Monday, by the lines of that range. A row has a cell for each hour of the day, by the
- * local clock, so an hour that the clock has twice is one cell. A cell goes by the mean
- * of the runs that waited, and is null when it has no line. `opacity` is 0 when none
- * waited, and else goes from FAINTEST to 1 by the mean's share of the largest one.
- *
- * @param {{ time: string, waiting: number }[]} lines
- * @param {number} now
- * @param {Range} range
- * @returns {{ name: string, cells: ({ opacity: number, tip: string } | null)[] }[] | null}
- */
-export function waitsGrid(lines, now, range) {
-  const from = now - RANGES[range].length;
-  const byWeekday = range === "30 days";
-  const first = byWeekday ? from : midnight(now, 6);
-  const names = Array.from({ length: 7 }, (_, i) => (byWeekday ? /** @type {string} */ (WEEKDAYS[(i + 1) % 7]) : dayOf(midnight(now, 6 - i))));
-  const rows = names.map((name) => ({ name, sums: Array.from({ length: 24 }, () => ({ lines: 0, waiting: 0 })) }));
-  let isEmpty = true;
-  for (const { time, waiting } of lines) {
-    const at = Date.parse(time);
-    if (at > now) continue; // As when the clock was set back.
-    if (at >= from) isEmpty = false;
-    if (at < first) continue;
-    const clock = new Date(at);
-    const sum = rows[names.indexOf(byWeekday ? /** @type {string} */ (WEEKDAYS[clock.getDay()]) : dayOf(at))]?.sums[clock.getHours()];
-    if (sum === undefined) continue;
-    sum.lines++;
-    sum.waiting += waiting;
-  }
-  if (isEmpty) return null;
-  const largest = Math.max(...rows.flatMap(({ sums }) => sums.map((sum) => (sum.lines === 0 ? 0 : sum.waiting / sum.lines))));
-  return rows.map(({ name, sums }) => ({
-    name,
-    cells: sums.map((sum, hour) => {
-      if (sum.lines === 0) return null;
-      const mean = sum.waiting / sum.lines;
-      return {
-        opacity: mean === 0 ? 0 : FAINTEST + ((1 - FAINTEST) * mean) / largest,
-        tip: `${name} ${String(hour).padStart(2, "0")}:00 · ${mean.toFixed(1)} runs waiting on average`,
-      };
-    }),
-  }));
+  if (all.up === 0) return { share: DASH, idle: DASH };
+  return { share: `${Math.round((100 * all.busy) / all.up)}%`, idle: `$${all.idle.toFixed(2)}` };
 }
 
 /** How long the clock's hour has gone on. It is taken off and the minutes aren't set to 0, which would go to the first of an hour that the clock has twice. */
@@ -330,16 +241,14 @@ function barOf(starts, at) {
 /** How far the scale of these figures goes. */
 const scaleOf = (/** @type {number[]} */ figures) => Math.max(LEAST, 2 * Math.ceil(Math.max(...figures) / 2));
 
-/** Wed, by the local time. */
-const weekdayOf = (/** @type {number} */ at) => /** @type {string} */ (WEEKDAYS[new Date(at).getDay()]);
-
 /**
  * Wed 16, by the local time.
  *
  * @param {number} at
  */
 function dayOf(at) {
-  return `${weekdayOf(at)} ${new Date(at).getDate()}`;
+  const clock = new Date(at);
+  return `${WEEKDAYS[clock.getDay()]} ${clock.getDate()}`;
 }
 
 /**

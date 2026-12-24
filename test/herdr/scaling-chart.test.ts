@@ -1,12 +1,11 @@
 // Starts hive: none
 // The chart of the Scaling trends tile of hive-v3, for each of its ranges: its bars,
 // scales, marks of the time and what pointing at a bar says. Then the median wait, the
-// rents and the refusals. Then what the rented machines did in each range: the two
-// figures, and the bars of Cost a day. Then its grid of when runs wait: its rows, how
-// opaque each cell is and what pointing at one says.
+// rents and the refusals. Then the two figures of what the rented machines did in each
+// range.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { medianWait, rentedCost, rentsOf, scalingChart, waitsGrid } from "../../herdr/mods/hive/scaling-chart.js";
+import { medianWait, rentedCost, rentsOf, scalingChart } from "../../herdr/mods/hive/scaling-chart.js";
 import { setEnv } from "../fake-claude.ts";
 
 const [DAY, WEEK, MONTH] = ["24 hours", "7 days", "30 days"] as const;
@@ -185,12 +184,10 @@ for (const [what, range, lines, figures] of RENTS) {
   test(`the rents and refusals of ${range} count ${what}`, () => assert.deepEqual(rentsOf(lines, NOW, range), figures));
 }
 
-/** A stretch of a rented machine between two moments, at that price for an hour, with a run for that many hours of it. */
-const stretch = (from: number, to: number, price: number, busy: number) => ({ from: new Date(from).toISOString(), to: new Date(to).toISOString(), price, busy: busy * 3600 });
-/** The same, by how many hours before NOW it is. */
-const ago = (from: number, to: number, price: number, busy: number) => stretch(NOW - from * HOUR, NOW - to * HOUR, price, busy);
+/** A stretch of a rented machine between so many hours before NOW and so many, at that price for an hour, with a run for that many hours of it. */
+const ago = (from: number, to: number, price: number, busy: number) => ({ from: timeAgo(from * HOUR), to: timeAgo(to * HOUR), price, busy: busy * 3600 });
 /** Each row is the stretches in a range of `long` hours, and the two figures. */
-const FIGURES: [what: string, stretches: (long: number) => ReturnType<typeof stretch>[], share: string, idle: string][] = [
+const FIGURES: [what: string, stretches: (long: number) => ReturnType<typeof ago>[], share: string, idle: string][] = [
   ["a stretch inside it", () => [ago(5, 1, 0.5, 3)], "75%", "$0.50"],
   ["stretches at two prices", () => [ago(5, 1, 0.5, 3), ago(4, 2, 2, 1)], "67%", "$2.50"],
   ["a stretch that starts before it, for its part inside", (long) => [ago(long + 3, long - 1, 1, 1), ago(5, 1, 0.5, 3)], "65%", "$1.25"],
@@ -203,122 +200,7 @@ const FIGURES: [what: string, stretches: (long: number) => ReturnType<typeof str
 for (const [what, stretches, share, idle] of FIGURES) {
   test(`the rented time with a run and the idle cost of each range are ${share} and ${idle} with ${what}`, () => {
     for (const [range, long] of [[DAY, 24], [WEEK, 7 * 24], [MONTH, 30 * 24]] as const) {
-      const cost = rentedCost(stretches(long), NOW, range);
-      assert.deepEqual([cost.share, cost.idle, cost.bars === null], [share, idle, share === "–"], range);
+      assert.deepEqual(rentedCost(stretches(long), NOW, range), { share, idle }, range);
     }
-  });
-}
-
-/** Each row is the stretches in a range of `long` hours that say nothing of their runs, and whether the range has some of their time. */
-const LEFT_OUT: [what: string, left: (long: number) => ReturnType<typeof stretch>[], uncounted: boolean][] = [
-  ["one inside it", () => [ago(5, 1, 5, 0)], true],
-  ["one that starts before it", (long) => [ago(long + 3, long - 1, 5, 0)], true],
-  ["one that ends as it starts", (long) => [ago(long + 3, long, 5, 0)], false],
-  ["one that starts after now, since the clock was set back", () => [ago(-1, -3, 5, 0)], false],
-  ["none", () => [], false],
-];
-for (const [what, left, uncounted] of LEFT_OUT) {
-  test(`of the stretches that aren't counted, each range ${uncounted ? "says that it has" : "has no"} time with ${what}, and they change no figure`, () => {
-    for (const [range, long] of [[DAY, 24], [WEEK, 7 * 24], [MONTH, 30 * 24]] as const) {
-      assert.deepEqual(rentedCost([], NOW, range, left(long)), { share: "–", idle: "–", bars: null, uncounted }, range);
-      const counted = [ago(5, 1, 0.5, 3)];
-      assert.deepEqual(rentedCost(counted, NOW, range, left(long)), { ...rentedCost(counted, NOW, range, []), uncounted }, range);
-    }
-  });
-}
-
-/** A moment of a day of December by the local time. */
-const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute).getTime();
-const EACH = [DAY, WEEK, MONTH];
-/** Each row is the ranges, the stretches, and the bars that aren't empty, by how many days before today each is: its two parts in percent of the dearest day, and what pointing at it says. */
-const COSTS: [what: string, ranges: Range[], stretches: ReturnType<typeof stretch>[], bars: Record<number, [running: number, idle: number, tip: string]>][] = [
-  ["a stretch over midnight on both of its days", EACH, [stretch(at(21, 20), at(22, 2), 1, 3)], { 0: [25, 25, "Tue 22 · $2.00"], 1: [50, 50, "Mon 21 · $4.00"] }],
-  ["the stretches of a day together, each at its price", EACH, [stretch(at(22, 1), at(22, 3), 1, 2), stretch(at(22, 2), at(22, 4), 3, 0)], { 0: [25, 75, "Tue 22 · $8.00"] }],
-  ["also the days before the range, at 24 hours", EACH, [stretch(at(16, 0), at(16, 2), 3, 1), stretch(at(22, 10), at(22, 12), 1.5, 2)], { 0: [50, 0, "Tue 22 · $3.00"], 6: [50, 50, "Wed 16 · $6.00"] }],
-  ["nothing from after now", EACH, [stretch(at(22, 13, 3), at(22, 17, 3), 1, 4)], { 0: [100, 0, "Tue 22 · $1.00"] }],
-  ["nothing with rented time only between the range's start and the first day's", [WEEK], [stretch(at(15, 16), at(15, 20), 1, 2)], {}],
-  ["nothing with rented time only between the range's start and the first day's", [MONTH], [stretch(at(-8, 16), at(-8, 20), 1, 2)], {}],
-];
-for (const [what, ranges, stretches, has] of COSTS) {
-  test(`Cost a day of ${ranges.join(", ")} has ${what}`, () => {
-    for (const range of ranges) {
-      const bars = rentedCost(stretches, NOW, range).bars!;
-      assert.equal(bars.length, range === MONTH ? 30 : 7, range);
-      const all = bars.map(({ running, idle, tip }) => [near(running), near(idle), tip]);
-      const names = bars.map((_, i) => new Date(2026, 11, 22 - (bars.length - 1 - i))).map((date) => [["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][date.getDay()]!, date.getDate()] as const);
-      assert.deepEqual(all, names.map(([name, day], i) => has[bars.length - 1 - i] ?? [0, 0, `${name} ${day} · $0.00`]), range);
-      assert.deepEqual(bars.map(({ day, sum }) => [day, sum]), names.map(([name], i) => [name, all[i]![2]!.toString().split(" · ")[1]]), "the day and the sum by themselves");
-    }
-  });
-}
-
-/** Each row is now, and a stretch from one midnight in New York to the next, on a day of so many hours. */
-const LONG_DAYS: [hours: number, now: string, from: string, to: string, tip: string][] = [
-  [23, "2026-03-09T16:00:00Z", "2026-03-08T05:00:00Z", "2026-03-09T04:00:00Z", "Sun 8 · $23.00"],
-  [25, "2026-11-02T17:00:00Z", "2026-11-01T04:00:00Z", "2026-11-02T05:00:00Z", "Sun 1 · $25.00"],
-];
-for (const [hours, now, from, to, tip] of LONG_DAYS) {
-  test(`Cost a day has a whole day of ${hours} hours in one bar`, (t) => {
-    setEnv(t, "TZ", "America/New_York");
-    const { bars } = rentedCost([stretch(Date.parse(from), Date.parse(to), 1, 0)], Date.parse(now), WEEK);
-    assert.deepEqual(bars!.filter(({ idle }) => idle > 0).map((bar) => bar.tip), [tip]);
-  });
-}
-
-/** A line of when that many runs waited. */
-const waits = (day: number, hour: number, minute: number, waiting: number, second = 0) => line(day, hour, minute, 1, 0, 0, waiting, second);
-/** The rows of the grid at each range, from the top down. */
-const ROWS = { [DAY]: DAYS, [WEEK]: DAYS, [MONTH]: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] };
-
-/** Each row is the range, the lines, and the cells that have one, by their row and hour, as how opaque each is. It is null for no grid. */
-const GRIDS: [what: string, range: Range, lines: Line[], cells: Record<string, Record<number, number>> | null][] = [
-  ["the mean of the lines of an hour, and others by their share of the largest", WEEK, [waits(17, 10, 0, 6), waits(22, 14, 1, 1), waits(17, 10, 59, 2, 59), waits(16, 0, 0, 2), waits(16, 23, 9, 3)], { "Wed 16": { 0: 0.65, 23: 0.825 }, "Thu 17": { 10: 1 }, "Tue 22": { 14: 0.475 } }],
-  ["the last 7 days, and not just its own day", DAY, [waits(16, 9, 0, 4), waits(22, 9, 0, 2)], { "Wed 16": { 9: 1 }, "Tue 22": { 9: 0.65 } }],
-  ["the mean over the same weekday of each week", MONTH, [waits(1, 9, 0, 4), waits(8, 9, 0, 2), waits(22, 9, 0, 0), waits(20, 9, 0, 4), waits(21, 9, 0, 1)], { Mon: { 9: 0.475 }, Tue: { 9: 0.65 }, Sun: { 9: 1 } }],
-  ["0 for an hour in which no run waited, which isn't one with no line", WEEK, [waits(22, 9, 0, 0), waits(22, 10, 0, 1)], { "Tue 22": { 9: 0, 10: 1 } }],
-  ["only 0 when no run waited at all", MONTH, [waits(22, 9, 0, 0)], { Tue: { 9: 0 } }],
-  ["nothing from before its first day, nor from after now", WEEK, [waits(15, 23, 59, 9, 59), waits(16, 0, 0, 1), waits(22, 14, 4, 9)], { "Wed 16": { 0: 1 } }],
-  ["nothing from before the 30 times 24 hours, nor from after now", MONTH, [waits(-8, 13, 0, 9), waits(-8, 14, 2, 9, 59), waits(-8, 14, 3, 1), waits(22, 9, 0, 2), waits(22, 14, 4, 9)], { Tue: { 9: 1 }, Sun: { 14: 0.65 } }],
-  ["its rows with a line of just 24 hours ago", DAY, [waits(21, 14, 3, 1)], { "Mon 21": { 14: 1 } }],
-  ["no cell with a line when the only ones are of before its first day", WEEK, [waits(15, 14, 3, 1)], {}],
-  ["no rows with no line", WEEK, [], null],
-  ["no rows with only lines of before and after the 24 hours", DAY, [waits(21, 14, 2, 1), waits(22, 14, 4, 1)], null],
-  ["no rows with only lines of before and after the 7 times 24 hours", WEEK, [waits(15, 14, 2, 1), waits(22, 14, 4, 1)], null],
-  ["no rows with only lines of before and after the 30 times 24 hours", MONTH, [waits(-8, 14, 2, 1), waits(22, 14, 4, 1)], null],
-];
-for (const [what, range, lines, cells] of GRIDS) {
-  test(`the grid of when runs wait at ${range} has ${what}`, () => {
-    const grid = waitsGrid(lines, NOW, range);
-    if (grid === null || cells === null) return assert.equal(grid, cells);
-    assert.deepEqual(grid.map((row) => [row.name, row.cells.length]), ROWS[range].map((name) => [name, 24]));
-    const has = grid.map((row) => [row.name, Object.fromEntries(row.cells.flatMap((cell, hour) => (cell === null ? [] : [[hour, near(cell.opacity)]])))] as const);
-    assert.deepEqual(Object.fromEntries(has.filter(([, those]) => Object.keys(those).length > 0)), cells);
-  });
-}
-
-/** What pointing at the cells that have a line says, from the top down. */
-const tipsOf = (lines: Line[], now: number, range: Range) => waitsGrid(lines, now, range)!.flatMap(({ cells }) => cells.flatMap((cell) => (cell === null ? [] : [cell.tip])));
-
-for (const [range, days] of [[DAY, ["Thu 17", "Tue 22"]], [WEEK, ["Thu 17", "Tue 22"]], [MONTH, ["Tue", "Thu"]]] as const) {
-  test(`pointing at a cell of the grid of when runs wait at ${range} says its day, its hour and the mean, also of 0`, () => {
-    const lines = [4, 4, 4, 5, 4].map((waiting, minute) => waits(17, 10, minute, waiting));
-    const said = { "Thu 17": "10:00 · 4.2", "Tue 22": "09:00 · 0.0", Tue: "09:00 · 0.0", Thu: "10:00 · 4.2" };
-    assert.deepEqual(tipsOf([...lines, waits(22, 9, 5, 0)], NOW, range), days.map((day) => `${day} ${said[day]} runs waiting on average`));
-  });
-}
-
-const TO_NOVEMBER = ["Mon 26", "Tue 27", "Wed 28", "Thu 29", "Fri 30", "Sat 31", "Sun 1"];
-/** Each row is now, the lines as when each is of and how many runs waited, the names of the grid's rows at 7 days in New York, and what pointing at the cells that have a line says, up to the mean. */
-const NEW_YORK: [what: string, now: string, lines: [time: string, waiting: number][], names: string[], tips: string[]][] = [
-  ["one cell for an hour that the clock has twice", "2026-11-01T06:33:00Z", [["2026-11-01T05:31:00Z", 1], ["2026-11-01T06:31:00Z", 3]], TO_NOVEMBER, ["Sun 1 01:00 · 2.0"]],
-  ["a row for each day, late on a day with an hour more", "2026-11-02T04:30:00Z", [["2026-10-26T05:00:00Z", 1]], TO_NOVEMBER, ["Mon 26 01:00 · 1.0"]],
-  ["nothing of the day a month before that has the name of one of its rows", "2027-03-16T18:03:00Z", [["2027-02-16T14:00:00Z", 9], ["2027-03-16T13:00:00Z", 1]], ["Wed 10", "Thu 11", "Fri 12", "Sat 13", "Sun 14", "Mon 15", "Tue 16"], ["Tue 16 09:00 · 1.0"]],
-];
-for (const [what, now, lines, names, tips] of NEW_YORK) {
-  test(`the grid of when runs wait has ${what}`, (t) => {
-    setEnv(t, "TZ", "America/New_York");
-    const all = lines.map(([time, waiting]) => ({ time, own: 1, rented: 0, running: 0, waiting }));
-    assert.deepEqual(waitsGrid(all, Date.parse(now), WEEK)!.map(({ name }) => name), names);
-    assert.deepEqual(tipsOf(all, Date.parse(now), WEEK), tips.map((tip) => `${tip} runs waiting on average`));
   });
 }
