@@ -1,5 +1,6 @@
-// Keeps a log of the steps that the repo's cards run, and of each time a step
-// or a routine runs the tests, with a line as each one starts and as it ends.
+// Keeps a log of the steps that the repo's cards run, of each time a step or a
+// routine runs the tests, and of each judge that grades a step for a scorer, with
+// a line as each one starts and as it ends.
 // It is one file for the whole repo, inside git's own folder, so it stays when
 // a card's worktree or a routine's checkout goes. A second file beside it has
 // what the repo's watches did, for the Services tile of hive-v3 in Herdr, which
@@ -11,9 +12,10 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { SessionError } from "../agent/claude.ts";
+import type { Scorer } from "../factory/factory.ts";
 import { dispatcherFile, ownName } from "../runner/reach.ts";
 import type { Finding, Handoff } from "./run-types.ts";
-import { whenKilled } from "./stop.ts";
+import { hearInterrupt, whenKilled } from "./stop.ts";
 import { read, save, writeOwn } from "../files.ts";
 import { fileOf, git, gitIndexed, sharedFile } from "../git/git.ts";
 import { holdOf } from "./run-file.ts";
@@ -28,10 +30,10 @@ export interface Entry {
   card?: string;
   /** When the card's run began, which tells it from another card of the same name. */
   run?: string | undefined;
-  /** The step's name, with /tests after it when the line is about the tests it ran. No step has a / in its own name. Of a routine it is the routine's name, always with /tests. */
+  /** The step's name, with /tests after it when the line is about the tests it ran, and /score when it is about a judge that grades it. No step has a / in its own name. Of a routine it is the routine's name, always with /tests. */
   step: string;
-  /** A step crashed when its session gave no answer, and was killed when its hive was. One that only started was stopped, or is still running, or its hive ended with no chance to say so. Tests pass or fail. */
-  event: "started" | "done" | "needs-human" | "failed" | "crashed" | "killed" | "passed";
+  /** A step crashed when its session gave no answer, and was killed when its hive was. One that only started was stopped, or is still running, or its hive ended with no chance to say so. Tests pass or fail. A judge scored the step, crashed when it gave none of its scorer's labels, or was killed when its hive was or the human stopped it. */
+  event: "started" | "done" | "needs-human" | "failed" | "crashed" | "killed" | "passed" | "scored";
   /** Where the card goes next, when the step is done. */
   next?: string | undefined;
   /** How long it took. */
@@ -68,6 +70,18 @@ export interface Entry {
   failedTests?: FailedTest[] | undefined;
   /** The areas of the tests that ran, when that wasn't all of them. */
   areas?: string[] | undefined;
+  /** The name of the scorer whose judge the line is about, on each line of a judge. */
+  scorer?: string;
+  /** What that scorer grades, beside its name: a run of a step. */
+  scope?: "stage";
+  /** The label that the judge gave, on a scored line only, as are the rest. */
+  label?: string;
+  /** That label's score, from 0 to 1. */
+  score?: number;
+  /** The least score that passes, by the scorer. */
+  passing?: number;
+  /** Whether the score passes. */
+  passed?: boolean;
 }
 
 /** A test that failed in a run, as the log has it. */
@@ -93,12 +107,54 @@ export async function logStep(run: Run, step: string, work: () => Promise<Handof
     return handoff;
   } catch (error) {
     if (hold.isOn()) throw error; // The human stopped it, so it didn't crash.
-    const { message, session, limit } = error as SessionError;
-    write({ event: "crashed", seconds: seconds(), cost: stepCost(file, session?.id, session?.cost), session: session?.id, why: message, limit: limit?.kind, resets: limit?.resets?.toISOString() });
+    write({ event: "crashed", seconds: seconds(), ...crashOf(file, error as SessionError) });
     throw error;
   } finally {
     ended();
   }
+}
+
+/** The label that a judge gave, with its score and why, and the judge's session with what it cost. */
+export interface Scored {
+  label: string;
+  score: number;
+  why: string;
+  session: string;
+  cost: number;
+}
+
+/**
+ * Does `work`, in which a judge of `scorer` grades `step`, which `run` has just
+ * done, and logs when it starts and how it ends. Gives back what `work` does, or
+ * null when it threw, since a judge that fails stops no card. A judge that was
+ * stopped is logged as killed, also when the human stopped it. Ctrl-C and hive
+ * stop have hive exit while the judge is at work, so that line is written then.
+ */
+export async function logScore(run: Run, step: string, { name, passingScore }: Pick<Scorer, "name" | "passingScore">, work: () => Promise<Scored>): Promise<Scored | null> {
+  const hold = holdOf(run.folder);
+  const { file, write, seconds } = begin(run.folder, run, `${step}/score`, { scorer: name, scope: "stage" });
+  const killed = () => write({ event: "killed", seconds: seconds() });
+  const ended = whenKilled(killed);
+  process.once("exit", killed); // No exit comes after a signal that whenKilled hears, so only one of the two writes it.
+  try {
+    const scored = await work();
+    const { label, score, session, cost } = scored;
+    write({ event: "scored", label, score, passing: passingScore, passed: score >= passingScore, seconds: seconds(), cost: stepCost(file, session, cost), session });
+    return scored;
+  } catch (error) {
+    await hearInterrupt(); // An interrupt ends the judge too, and maybe before this hive has heard it.
+    if (hold.isOn()) killed();
+    else write({ event: "crashed", seconds: seconds(), ...crashOf(file, error as SessionError) });
+    return null;
+  } finally {
+    ended();
+    process.off("exit", killed);
+  }
+}
+
+/** What the line of a session that crashed with `error` has of why. */
+function crashOf(file: string, { message, session, limit }: SessionError): Partial<Entry> {
+  return { cost: stepCost(file, session?.id, session?.cost), session: session?.id, why: message, limit: limit?.kind, resets: limit?.resets?.toISOString() };
 }
 
 /** How a run of the tests ended. */
@@ -215,7 +271,7 @@ export function readLog(file: string): Entry[] {
   return readLines<Entry>(file);
 }
 
-/** The log's lines on steps, for every card of the repo that `checkout` is of, without those on the tests a step ran. */
+/** The log's lines on steps, for every card of the repo that `checkout` is of, without those on the tests a step ran and on the judges that graded it. */
 export function stepsLogged(checkout: string): Entry[] {
   return readLog(logOf(checkout)).filter(({ step }) => !step.includes("/"));
 }

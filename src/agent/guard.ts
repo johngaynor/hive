@@ -1761,8 +1761,15 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
     if (expands && /^[*?[{$`<>]/.test(text)) return `${badWord ?? WRITTEN_OUT}.`;
     // An option whose name the shell makes up, which could be `--output`, as `--out{put,}=x` is.
     if (WRITES.includes(sub.text) && expands && /^-(-[^=]*)?[*?[{$`]/.test(text)) return `${WRITTEN_OUT}.`;
-    // Each path of `hash-object`, which reads it whatever it is.
-    if (sub.text === "hash-object" && (dashed || text === "-" || !text.startsWith("-")) && barred(args[i])) return `${badFile}.`;
+    // A word that can be a path. After a `--`, one that starts with a `-` is still read as an option below too, so that `--output=x` is refused there without the guard having to tell whether that `--` ends git's options.
+    if (dashed || text === "-" || !text.startsWith("-")) {
+      // Each path of `hash-object`, which reads it whatever it is.
+      if (sub.text === "hash-object" && barred(args[i])) return `${badFile}.`;
+      if (sub.text === "diff") {
+        if (moved) return `${IN_WORKTREE}, from the card's folder, with no \`cd\` before it in the command.`;
+        if (outside(args[i]!, place, cwd)) return `${IN_WORKTREE}.`;
+      }
+    }
     if (text === "--" || text === "--end-of-options") dashed = true;
     if (text.startsWith("--") && text.length > 2) {
       const eq = text.indexOf("=");
@@ -1819,11 +1826,6 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
         }
         if (reads.attached.includes(letter)) break;
       }
-      continue;
-    }
-    if (sub.text === "diff" && text !== "--") {
-      if (moved) return `${IN_WORKTREE}, from the card's folder, with no \`cd\` before it in the command.`;
-      if (outside(args[i]!, place, cwd)) return `${IN_WORKTREE}.`;
     }
   }
   // The words up to the `--` that ends the options, with the values that the loop passed over: one could become more words, with an option among them.

@@ -875,6 +875,15 @@ const MCP_SERVERS = "{ tickets: { command: tickets-mcp } }";
 const SECRETS = "[NPM_TOKEN]";
 /** The top of a scorer.md that a one-step factory can have. */
 const SCORER = "name: Tone\nscopeMode: task\nlabels: [{ value: good, score: 1 }, { value: bad, score: 0 }]\npassingScore: 0.5\n";
+const COMMIT = "0a1b".repeat(10);
+/** A suite.yaml that a one-step factory can have, and a file of its tasks/, down to its startingRepoRefs and whole. */
+const SUITE = "name: Speed\nscopeMode: task\n";
+const TASK_HEAD = "title: Tidy\nprompt: Tidy it.\nsuccessCriteria: It is tidy.\n";
+const TASK = `${TASK_HEAD}startingRepoRefs: [github.com:acme/api@${COMMIT}]\n`;
+/** The files of a suite with the one task tidy, by their paths from its folder, with `suite` and `task` at the end of the two. */
+const suiteWith = (suite: string, task = ""): Record<string, string> => ({ "suite.yaml": `${SUITE}tasks: [tidy]\n${suite}`, "tasks/tidy.yaml": `${TASK}${task}` });
+/** The same, with `refs` as the startingRepoRefs of the task, or none. */
+const suiteFrom = (refs: string | null): Record<string, string> => ({ ...suiteWith(""), "tasks/tidy.yaml": `${TASK_HEAD}${refs === null ? "" : `startingRepoRefs: [${refs}]\n`}` });
 
 /** A factory.yaml down to its blueprint, whose workerDefaults have a harness with `auth`. */
 function headWithAuth(auth: string): string {
@@ -922,9 +931,10 @@ const USES_A: Level = { secrets: ["A"], mcpServers: { docs: using("A") } };
  * says what is wrong with the secrets and the MCP servers that a worker comes to,
  * beside refusing both. A row with `scorer` is of what only a factory's scorers
  * can't have, and a routine takes it: the top of its scorer tone's scorer.md, or
- * null for none.
+ * null for none. `suite` is the files of its suite speed, which only a factory is
+ * refused for too.
  */
-const NOT_YET: [what: string, spec: string, worker: string, problem: string, scorer?: string | null][] = [
+const NOT_YET: [what: string, spec: string, worker: string, problem: string, scorer?: string | null, suite?: Record<string, string>][] = [
   ['schemaVersion "0.1"', `${SPEC_HEAD.replace('"0.2.0"', '"0.1"')}${DEFAULTS}${blueprint("to: end")}`, "", 'factory.yaml: its schemaVersion is "0.1", and hive reads only "0.2.0", so change it to "0.2.0"'],
   ["schemaVersion 0.1, a number", `${SPEC_HEAD.replace('"0.2.0"', "0.1")}${DEFAULTS}${blueprint("to: end")}`, "", 'factory.yaml: its schemaVersion is 0.1, and hive reads only "0.2.0", so change it to "0.2.0"'],
   ...[HOOKS, "[]"].flatMap((hooks): [string, string, string, string][] => [
@@ -1145,6 +1155,17 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string, sco
     [`${what} in a scorer`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, "", `scorers/tone: ${problem}`, `${SCORER}${key}\n`],
   ]),
   ["a scorer that extends", `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, "", "scorers/tone: it extends a shared scorer, which hive can't read yet", "name: Tone\nextends: base/tone\n"],
+  ...([
+    ["a runner in a suite's correctnessScorer", suiteWith("correctnessScorer: { runner: big }\n"), `benchmarks/speed correctnessScorer: ${NOT_ELSEWHERE}`],
+    ["a router in a suite's correctnessScorer", suiteWith("correctnessScorer: { model: router:base/cheap }\n"), `benchmarks/speed correctnessScorer: its model ${NO_ROUTER}`],
+    ["a router as the model of a suite's configuration", suiteWith("configurations: [{ name: cheap, workers: [{ worker: one, model: router:base/cheap }] }]\n"), `benchmarks/speed configuration cheap: its model ${NO_ROUTER}`],
+    ["a router in the harness of a suite's configuration", suiteWith("configurations: [{ name: cheap, workers: [{ worker: one, harness: { type: claude-code, model: router:base/cheap } }] }]\n"), `benchmarks/speed configuration cheap: its model ${NO_ROUTER}`],
+    ["an auth in the harness of a suite's configuration", suiteWith("configurations: [{ name: paid, workers: [{ worker: one, harness: { type: claude-code, model: opus, auth: { source: environment } } }] }]\n"), `benchmarks/speed configuration paid: ${NO_AUTH}`],
+    ["a task with no startingRepoRefs", suiteFrom(null), "benchmarks/speed/tasks/tidy: it has 0 startingRepoRefs, and hive starts a trial from exactly one"],
+    ["a task with two startingRepoRefs", suiteFrom(`github.com:acme/api@${COMMIT}, github.com:acme/web@${COMMIT}`), "benchmarks/speed/tasks/tidy: it has 2 startingRepoRefs, and hive starts a trial from exactly one"],
+    ["a task whose repo is on another host", suiteFrom(`gitlab.com:acme/api@${COMMIT}`), "benchmarks/speed/tasks/tidy: its repo is on gitlab.com, and hive starts a trial only from github.com"],
+    ["a task whose repo is on another codeForge", suiteFrom(`{ codeForge: gitlab, owner: acme, repo: api, ref: ${COMMIT} }`), "benchmarks/speed/tasks/tidy: its repo is on gitlab, and hive starts a trial only from github.com"],
+  ] as [string, Record<string, string>, string][]).map(([what, suite, problem]): (typeof NOT_YET)[number] => [what, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, "", problem, null, suite]),
 ];
 
 /** SPEC_HEAD with `repos`, in YAML, as its repositories. */
@@ -1166,6 +1187,15 @@ function oneStep(t: TestContext, spec: string, worker = ""): string {
 function writeScorer(folder: string, slug: string, top: string, rubric = "\nIs it kind?\n"): void {
   mkdirSync(path.join(folder, "scorers", slug), { recursive: true });
   writeFileSync(path.join(folder, "scorers", slug, "scorer.md"), `---\n${top}---\n${rubric}`);
+}
+
+/** Writes the suite called `slug` of a factory, with `files` by their paths from its folder. */
+function writeSuite(folder: string, slug: string, files: Record<string, string>): void {
+  for (const [name, text] of Object.entries(files)) {
+    const file = path.join(folder, "benchmarks", slug, name);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, text);
+  }
 }
 
 /** Each row is the settings of each worker of a one-step factory whose blueprint's worker is judge, by their names, and the one problem that it has. */
@@ -1193,10 +1223,11 @@ for (const [what, workers, problem] of FOREMEN) {
   }
 }
 
-for (const [what, spec, worker, problem, scorer] of NOT_YET) {
+for (const [what, spec, worker, problem, scorer, suite] of NOT_YET) {
   test(`a factory ${scorer === undefined ? "or a routine with" : "with"} ${what} is refused${scorer === undefined ? "" : ", and a routine isn't"}`, (t) => {
     const folder = oneStep(t, spec, worker);
     if (scorer != null) writeScorer(folder, "tone", scorer);
+    if (suite !== undefined) writeSuite(folder, "speed", suite);
     if (scorer !== undefined) assert.equal(readRoutine(folder).agent.model, "opus");
     for (const read of scorer === undefined ? [readFactory, readRoutine] : [readFactory]) {
       assert.throws(() => read(folder), (error) => {
@@ -1284,8 +1315,8 @@ test("a factory or a routine with a router as the x-model of a step inside a ste
   }
 });
 
-/** Each row is a factory.yaml down to its blueprint, and the top of worker one's worker.md where it has one, with something that hive lets pass, and runs on opus. It is read as a routine too, but for one with `only`, which a routine can't have. `scorer` is the top of its scorer tone's scorer.md, where it has one. */
-const TAKEN: [what: string, head: string, worker?: string, only?: "factory", scorer?: string][] = [
+/** Each row is a factory.yaml down to its blueprint, and the top of worker one's worker.md where it has one, with something that hive lets pass, and runs on opus. It is read as a routine too, but for one with `only`, which a routine can't have. `scorer` is the top of its scorer tone's scorer.md, where it has one, and `suite` the files of its suite speed. */
+const TAKEN: [what: string, head: string, worker?: string, only?: "factory", scorer?: string, suite?: Record<string, string>][] = [
   ["a repo on github", `${withRepos("{ owner: acme, name: api, codeForge: github }")}${DEFAULTS}`, "", "factory"],
   ["requiredRepos that its repositories has", `${withRepos("{ owner: acme, name: api }, { owner: acme, name: web }, { owner: acme, name: app }")}${DEFAULTS}`, "requiredRepos: [{ owner: acme, name: web }, { owner: acme, name: api }]\n", "factory"],
   ["codeForges: [github]", `${SPEC_HEAD}codeForges: [github]\n${DEFAULTS}`],
@@ -1307,11 +1338,19 @@ const TAKEN: [what: string, head: string, worker?: string, only?: "factory", sco
   ]),
   ["cloudProviders: {}", `${SPEC_HEAD}cloudProviders: {}\n${DEFAULTS}`],
   ["another tool's settings at its top", `${SPEC_HEAD}x-warp: { team: ours }\n${DEFAULTS}`],
+  ...([
+    ["auth: null in the harness of a suite's configuration", suiteWith("configurations: [{ name: free, workers: [{ worker: one, harness: { type: claude-code, model: opus, auth: null } }] }]\n")],
+    ...["github", "github.com"].map((forge) => [`a task whose repo has codeForge: ${forge}`, suiteFrom(`{ codeForge: ${forge}, owner: acme, repo: api, ref: ${COMMIT} }`)]),
+    ["a suite with no tasks", { "suite.yaml": `${SUITE}tasks: []\n` }],
+    ["a folder in benchmarks with tasks and no suite.yaml", { "tasks/tidy.yaml": TASK_HEAD }],
+    ["a file in a suite's tasks that is no YAML by its name", { ...suiteWith(""), "tasks/README.md": "Ours.\n" }],
+  ] as [string, Record<string, string>][]).map(([what, suite]): (typeof TAKEN)[number] => [what, `${SPEC_HEAD}${DEFAULTS}`, "", undefined, undefined, suite]),
 ];
 
-for (const [what, head, worker, only, scorer] of TAKEN) {
+for (const [what, head, worker, only, scorer, suite] of TAKEN) {
   test(`a factory ${only === undefined ? "or a routine " : ""}with ${what} can be used`, (t) => {
     const folder = oneStep(t, `${head}${blueprint("to: end")}`, worker);
+    if (suite !== undefined) writeSuite(folder, "speed", suite);
     if (scorer !== undefined) writeScorer(folder, "tone", scorer);
     assert.equal(readFactory(folder).agents.one!.model, "opus");
     if (only === undefined) assert.equal(readRoutine(folder).agent.model, "opus");
@@ -1398,6 +1437,107 @@ test("a card under way reads its factory's scorers, and goes on with none when o
     writeScorer(folder, "tone", top);
     assert.deepEqual(readFactory(folder, { anyForeman: true }).scorers, []);
   }
+});
+
+test("readFactory gives each suite, in the order of their folders, with its tasks in the order of its own list", (t) => {
+  const folder = deepFactory(t);
+  const other = "9f8e".repeat(10);
+  writeSuite(folder, "speed", {
+    "suite.yaml": [
+      "name: Speed",
+      "scopeMode: task",
+      "tasks: [tidy, add]",
+      "correctnessScorer: { model: haiku }",
+      "configurations:",
+      "  - { name: as-is }",
+      "  - { name: mixed, workers: [{ worker: one, model: sonnet }, { worker: other, harness: { type: codex, model: gpt } }] }",
+      "x-hive: { stop-before: [deep, look] }",
+      "",
+    ].join("\n"),
+    "tasks/tidy.yaml": `${TASK}tags: [small]\nx-hive: { card: LAB-123, run: "2026-12-01T09:30:00+01:00", merged: ${other}, labels: [Flow/fast, Bug] }\n`,
+    "tasks/add.yaml": `${TASK_HEAD.replace("Tidy\n", "Add\n")}startingRepoRefs: [{ codeForge: github, owner: acme, repo: web, ref: ${other} }]\nx-hive: { run: "2026-12-01T09:30:00Z" }\n`,
+  });
+  writeSuite(folder, "a", { "suite.yaml": "name: By worker\nworker: other\nx-hive: { stop-before: [] }\n" });
+  writeSuite(folder, "b", { "suite.yaml": "name: By stage\nstage: deep\n" });
+  writeSuite(folder, "c", { "suite.yaml": "name: By outer stage\nstage: look\n" });
+  const text = { prompt: "Tidy it.", successCriteria: "It is tidy." };
+  const none = { scorerModel: "", configurations: [], stopBefore: null, tasks: [] };
+  assert.deepEqual(readFactory(folder).suites, [
+    { ...none, slug: "a", name: "By worker", target: { worker: "other" }, stopBefore: [] },
+    { ...none, slug: "b", name: "By stage", target: { stage: "deep" } },
+    { ...none, slug: "c", name: "By outer stage", target: { stage: "look" } },
+    {
+      slug: "speed",
+      name: "Speed",
+      target: { scopeMode: "task" },
+      scorerModel: "haiku",
+      configurations: [
+        { name: "as-is", workers: [] },
+        { name: "mixed", workers: [{ worker: "one", harness: "claude-code", model: "sonnet" }, { worker: "other", harness: "codex", model: "gpt" }] },
+      ],
+      stopBefore: ["deep", "look"],
+      tasks: [
+        { slug: "tidy", title: "Tidy", ...text, tags: ["small"], repo: { owner: "acme", repo: "api", commit: COMMIT }, card: "LAB-123", run: "2026-12-01T09:30:00+01:00", merged: other, labels: ["Flow/fast", "Bug"] },
+        { slug: "add", title: "Add", ...text, tags: [], repo: { owner: "acme", repo: "web", commit: other }, card: "", run: "2026-12-01T09:30:00Z", merged: "", labels: [] },
+      ],
+    },
+  ]);
+});
+
+const NO_TIME = "benchmarks/speed/tasks/tidy: x-hive.run isn't a time in ISO 8601, such as 2026-12-01T09:30:00Z";
+/** Each row is the files of the suite speed of a one-step factory, whose schemas pass them but in the last two, and the problem of it. */
+const SUITED_WRONG: [what: string, files: Record<string, string>, problem: string][] = [
+  ["a task with no file", { "suite.yaml": `${SUITE}tasks: [nosuch]\n` }, "benchmarks/speed: its task nosuch has no file tasks/nosuch.yaml"],
+  ["a task that names a file elsewhere", { ...suiteWith(""), "suite.yaml": `${SUITE}tasks: [tidy, ../suite]\n` }, "benchmarks/speed: its task ../suite has no file tasks/../suite.yaml"],
+  ["a file that its tasks doesn't name", { ...suiteWith(""), "tasks/more.yaml": TASK }, "benchmarks/speed: tasks/more.yaml isn't in its tasks"],
+  ["a task's file that ends in .yml, of which nothing else is told", { ...suiteWith(""), "tasks/more.yml": `${TASK_HEAD}x-hive: { card: 7 }\n` }, "benchmarks/speed: tasks/more.yml isn't in its tasks"],
+  ["a configuration's name twice", suiteWith("configurations: [{ name: same }, { name: same }, { name: same }]\n"), "benchmarks/speed: its configuration same is there twice"],
+  ["a configuration of a worker that is none", suiteWith("configurations: [{ name: cheap, workers: [{ worker: auditor, model: haiku }] }]\n"), "benchmarks/speed: its configuration cheap names the worker auditor, which isn't there"],
+  ["a stage that is no step", { "suite.yaml": "name: Speed\nstage: nosuch\n" }, "benchmarks/speed: its stage nosuch is no step of the blueprint"],
+  ["a worker that is none", { "suite.yaml": "name: Speed\nworker: auditor\n" }, "benchmarks/speed: its worker auditor isn't there"],
+  ["an unknown key of hive's", suiteWith("x-hive: { stop-after: [look] }\n"), "benchmarks/speed: x-hive has stop-after, which hive doesn't know"],
+  ["a task with an unknown key of hive's", suiteWith("", "x-hive: { stop-before: [look] }\n"), "benchmarks/speed/tasks/tidy: x-hive has stop-before, which hive doesn't know"],
+  ["an x-hive that is no mapping", suiteWith("x-hive: [look]\n"), "benchmarks/speed: its x-hive must be a mapping"],
+  ["a task with an x-hive that is no mapping", suiteWith("", "x-hive: LAB-123\n"), "benchmarks/speed/tasks/tidy: its x-hive must be a mapping"],
+  ["a stop-before that names no step", suiteWith("x-hive: { stop-before: [look, nosuch] }\n"), "benchmarks/speed: x-hive.stop-before names nosuch, which is no step of the blueprint"],
+  ...["look", "[look, 7]"].map((steps): (typeof SUITED_WRONG)[number] => [`a stop-before that is ${steps}`, suiteWith(`x-hive: { stop-before: ${steps} }\n`), "benchmarks/speed: x-hive.stop-before isn't a list of step names"]),
+  ...["123", "fix the export", "LAB", "see LAB-123"].map((card): (typeof SUITED_WRONG)[number] => [`a task whose card is ${card}`, suiteWith("", `x-hive: { card: ${card} }\n`), "benchmarks/speed/tasks/tidy: x-hive.card isn't an issue's name, such as LAB-123"]),
+  ...['"2026-12-01"', '"2026-12-01T09:30:00"', '"2026-02-30T09:30:00Z"', '"2026-12-01T25:00:00Z"', "null"].map((run): (typeof SUITED_WRONG)[number] => [`a task whose run is ${run}`, suiteWith("", `x-hive: { run: ${run} }\n`), NO_TIME]),
+  ...["0a1b0a1", "main".repeat(10)].map((merged): (typeof SUITED_WRONG)[number] => [`a task whose merged is ${merged}`, suiteWith("", `x-hive: { merged: ${merged} }\n`), "benchmarks/speed/tasks/tidy: x-hive.merged isn't a 40-character commit"]),
+  ...["[Bug, 7]", "Bug"].map((labels): (typeof SUITED_WRONG)[number] => [`a task whose labels is ${labels}`, suiteWith("", `x-hive: { labels: ${labels} }\n`), "benchmarks/speed/tasks/tidy: x-hive.labels isn't a list of strings"]),
+  ["a key that its schema doesn't have, which is told alone", { "suite.yaml": `${SUITE}seconds: 9\ntasks: [nosuch]\ncorrectnessScorer: { runner: big }\n` }, "benchmarks/speed/suite.yaml: must NOT have additional properties: seconds"],
+  ["a task with a key that its schema doesn't have, which is told alone", { ...suiteWith(""), "tasks/tidy.yaml": `${TASK_HEAD}seconds: 9\nx-hive: { card: 7 }\n` }, "benchmarks/speed/tasks/tidy.yaml: must NOT have additional properties: seconds"],
+];
+for (const [what, files, problem] of SUITED_WRONG) {
+  test(`a factory whose suite has ${what} is refused, but not a routine, nor for a card under way, which then has no suites`, (t) => {
+    const folder = oneStep(t, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`);
+    writeSuite(folder, "speed", files);
+    assert.throws(() => readFactory(folder), (error) => {
+      assert.ok(error instanceof FactoryError, String(error));
+      assert.deepEqual(error.problems, [problem]);
+      return true;
+    });
+    assert.equal(readRoutine(folder).agent.model, "opus");
+    assert.deepEqual(readFactory(folder, { anyForeman: true }).suites, []);
+  });
+}
+
+test("a factory with two suites of one name is refused", (t) => {
+  const folder = oneStep(t, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`);
+  for (const slug of ["speed", "again"]) writeSuite(folder, slug, suiteWith(""));
+  assert.throws(() => readFactory(folder), (error) => {
+    assert.ok(error instanceof FactoryError, String(error));
+    assert.deepEqual(error.problems, ["benchmarks/speed: its name Speed is that of benchmarks/again too"]);
+    return true;
+  });
+});
+
+test("a card under way goes on with none of its factory's suites when one asks for what hive couldn't carry out", (t) => {
+  const folder = oneStep(t, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`);
+  writeSuite(folder, "speed", suiteWith(""));
+  assert.deepEqual(readFactory(folder, { anyForeman: true }).suites.map(({ slug }) => slug), ["speed"]);
+  writeSuite(folder, "other", { "suite.yaml": "name: Other\nscopeMode: task\ncorrectnessScorer: { runner: big }\n" });
+  assert.deepEqual(readFactory(folder, { anyForeman: true }).suites, []);
 });
 
 /** Each row puts an `x-` key that hive reads nothing from into a copy of the test factory: the file, and what to swap for what. */

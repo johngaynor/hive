@@ -8,7 +8,7 @@ import { git, ignoreFolder } from "../../src/git/git.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { cardName, worktreesOf } from "../../src/git/worktree.ts";
-import { SOMEONE, all, besidesStatuses, clonedRepo, inSpace, leaveSpace, ownSpaceFolder } from "../fake-claude.ts";
+import { ME, SOMEONE, all, besidesStatuses, clonedRepo, inSpace, leaveSpace, linearHistory, ownSpaceFolder } from "../fake-claude.ts";
 import { FIRST, GITHUB, LINEAR, LOGIN, NEXT, asks, chain, didFor, folderOf, idle, madeOf, sliced, slicedIn, slicing, slicingApart } from "../fake-watch.ts";
 import type { Chained } from "../fake-watch.ts";
 
@@ -111,10 +111,12 @@ test("when a sub-issue can't be started, the watch says why, starts the others, 
 });
 
 const OTHERS = "someone other than the owner of hive's Linear key moved it to Todo or made it there";
+const CHANGED = "someone other than the owner of hive's Linear key changed its title or description after it was moved to Todo or made there";
 const NO_START = "after LAB-13 was broken down, since it is in no status that the watch starts an issue in, so start it with hive run";
 /** Each row is what Linear says of a sub-issue when it is asked who put it in its status, and what the watch then says of it in the terminal, before the link, and in Herdr's Services tile. */
 const UNSTARTED: [what: string, differs: object, line: string, did: string][] = [
   ["someone other than the owner of hive's key made", { history: all([]), creator: { id: SOMEONE } }, `hive didn't start LAB-14, since ${OTHERS}. Only that owner starts it: move it to Todo with that account, or start it with hive run`, `Not started, since ${OTHERS}`],
+  ["someone other than the owner of hive's key changed after that owner made it", { history: all(linearHistory([], [{ at: 1, by: SOMEONE, title: true }])), creator: { id: ME } }, `hive didn't start LAB-14, since ${CHANGED}. Once you trust its text, move it to Todo anew with that account, or start it with hive run`, `Not started, since ${CHANGED}`],
   ["is in the backlog, as in a team with no status of the type unstarted,", { state: { name: "Backlog", type: "backlog" } }, `hive didn't start LAB-14 ${NO_START}`, `Not started ${NO_START}`],
 ];
 
