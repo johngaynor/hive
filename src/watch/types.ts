@@ -59,7 +59,7 @@ export interface Watch {
   stopsSaid: Map<string, string>;
   /** Why each card that Linear stopped stays so though its issue is in Todo, by its folder, so that it isn't said again on every pass. */
   movesSaid: Map<string, string>;
-  /** Each issue in Todo that someone other than the owner of hive's key put there, by its name, with when it was last changed as the list of them says, so that it isn't read again until it changes. */
+  /** Each issue in Todo that someone other than the owner of hive's key put there, or changed the title or description of after that owner did, by its name, with when it was last changed as the list of them says, so that it isn't read again until it changes. */
   othersPut: Map<string, string>;
   /** Why the service stacks that no card needs couldn't be looked for or brought down last, so that it isn't said again on every pass, or null once they can be. */
   servicesSaid: string | null;
