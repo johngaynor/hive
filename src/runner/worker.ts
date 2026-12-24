@@ -79,6 +79,9 @@ const LEAVES = 2000;
 /** How much of what the script says is kept, in characters, to say why a run couldn't start. */
 const KEPT = 2000;
 
+/** How each line starts, after the machine's name, with which worker.sh says that a run waits for its turn. */
+const WAITED = "waiting for the test runs ahead of this one";
+
 interface Worker {
   /** What the dispatcher and hive test call its machine. */
   name: string;
@@ -332,9 +335,9 @@ async function toolsHere(name: string, stop: AbortSignal): Promise<string> {
 /** Why this machine, which the script was told is called `name`, can't take any run, from how worker.sh failed. */
 function whyNot(error: unknown, name: string): string {
   if ((error as { killed?: boolean }).killed) return `it gave no answer in ${CHECK_LIMIT / 1000} seconds`;
-  // What the script says starts with the machine's name. When it couldn't run at all, why comes last.
+  // What the script says starts with the machine's name. That it waited for its turn before is no reason. When it couldn't run at all, why comes last.
   const said = saidBy(error).split("\n");
-  return said.find((line) => line.startsWith(`${name}: `))?.slice(`${name}: `.length) ?? said.at(-1)!;
+  return said.find((line) => line.startsWith(`${name}: `) && !line.startsWith(`${name}: ${WAITED}`))?.slice(`${name}: `.length) ?? said.at(-1)!;
 }
 
 /** The text of worker.sh, with the functions it uses, the options for env that keep hive's keys from the tests, since the login shell that they run in may set those again, and the sandbox for the tests with the checkout of hive that it keeps them from. */

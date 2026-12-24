@@ -972,7 +972,8 @@ const CUT_OFF: CutOff[] = [
 ];
 
 for (const { what, isCheck = false, holder, isKept = false, ps = "", bash = "", ends, says = "", shows = "left-by.cjs" } of CUT_OFF) {
-  test(`what two runs that were cut off have left ${what}, and hive test says ${says === "" ? "nothing of it" : "that ps can't tell whether they go on"}`, async (t) => {
+  const tells = isKept ? "only what rm does of the folders" : says === "" ? "nothing of it" : "that ps can't tell whether they go on";
+  test(`what two runs that were cut off have left ${what}, and hive test says ${tells}`, async (t) => {
     putPs(t, ps);
     const home = ownHome(t, "echo ran");
     if (bash !== "") putInBash(t, home, bash);
@@ -1001,7 +1002,10 @@ for (const { what, isCheck = false, holder, isKept = false, ps = "", bash = "", 
     const code = await ended;
     if (isKept) for (const book of books) chmodSync(book, 0o700); // So that the test's own cleanup can remove them.
     assert.equal(code, 0, said());
-    assert.equal(isKept ? butTurns(said()).replace(/^rm: .*\n/gm, "") : butTurns(said()), `${says}ran\n`);
+    const lines = butTurns(said()).split(/(?<=\n)/);
+    const ofRm = lines.filter((line) => line.startsWith("rm: "));
+    assert.deepEqual(books.map((book) => ofRm.some((line) => line.includes(book))), [isKept, isKept], said());
+    assert.equal(lines.filter((line) => !ofRm.includes(line)).join(""), `${says}ran\n`);
     assert.deepEqual(there(folders), isKept ? books : []);
     if (ends !== null) await until("they have ended", () => left.every((one) => howEnded(one) !== null) && !others.some(isGoing), 5);
     assert.deepEqual(left.map(howEnded), [ends, ends]);
@@ -1078,6 +1082,21 @@ for (const [why, first, hold, before] of CANT_TELL_RUN) {
     assert.deepEqual([howEnded(left), termsOf(home, run)], [null, ""], "what it has started goes on");
   });
 }
+
+test("when a run has waited for an earlier one and then can't start, the dispatcher says why it can't, and not that it waited", async (t) => {
+  putPs(t, atFirstLook(CUT_SHORT));
+  commands(t, { tar: `[ "$1" != -xzf ] || { echo "tar: it failed" >&2; exit 1; }\nPATH="${process.env.PATH}" exec tar "$@"` });
+  const { home, said: dispatcherSays } = await startDispatcher(t, "echo ran");
+  await until("the worker has looked", () => dispatcherSays().includes("this Mac: takes runs.\n"));
+  goesOnIn(home, earlier(1));
+  const { said, ended } = startTest(t);
+  await until("it waits there", () => butTurns(said()) === cantTellRuns(1) + WAITS_FOR_ONE, 30);
+  endsIn(home, earlier(1));
+  assert.equal(await ended, 1, said());
+  assert.ok(said().includes(`${WAITS_FOR_ONE}this Mac: couldn't unpack the checkout: tar: it failed\n`), said());
+  await until("the dispatcher says why", () => dispatcherSays().includes("this Mac: couldn't start a run: "));
+  assert.match(dispatcherSays(), /^this Mac: couldn't start a run: couldn't unpack the checkout: tar: it failed$/m);
+});
 
 test("a holder that tests put in the folder of an earlier run, where they can write, holds up no later run", async (t) => {
   const { home, said: says } = await startDispatcher(t, "echo ran");
