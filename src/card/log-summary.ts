@@ -7,6 +7,7 @@
 // were flaky. It reads the log and changes nothing.
 
 import { readFileSync } from "node:fs";
+import { inOneLine } from "../plain.ts";
 import type { Entry } from "./log.ts";
 import { logOf } from "./log.ts";
 import type { Finding } from "./run-types.ts";
@@ -181,10 +182,11 @@ type Score = Entry & { scorer: string; passed: boolean };
  * how many of those of round 1. Names that differ only in case are two scorers,
  * as in a factory. Under each is a line for each commit that an import file
  * named, sorted by that file's name and then by which commit the log has a score
- * under first, so that an older version comes before a newer one. Last comes how
- * many judges crashed, when any did, which are in no other line. With no score
- * there is no line at all. A scored line with no scorer or that doesn't say
- * whether it passed is left out.
+ * of the scorer under first. That is usually the older version, but not when a
+ * card that started later, under the newer one, was scored sooner. Last comes
+ * how many judges crashed, when any did, which are in no other line. With no
+ * score there is no line at all. A scored line with no scorer or that doesn't
+ * say whether it passed is left out.
  */
 function scoreLines(entries: Entry[]): string[] {
   const judged = entries.filter(({ step }) => step.endsWith("/score"));
@@ -196,7 +198,8 @@ function scoreLines(entries: Entry[]): string[] {
     `Scores: ${scores.length}, on ${cards(scores)}`,
     ...scorers.flatMap(([scorer, of]) => {
       const percent = Math.round((100 * of.filter(({ passed }) => passed).length) / of.length);
-      return [`  ${scorer}: ${passes(of)} passed, ${percent}%, ${passes(of.filter(({ round }) => round === 1))} in round 1`, ...importLines(of)];
+      // The name can be from a shared repo.
+      return [`  ${inOneLine(scorer)}: ${passes(of)} passed, ${percent}%, ${passes(of.filter(({ round }) => round === 1))} in round 1`, ...importLines(of)];
     }),
     ...(crashed.length > 0 ? [`  Judges that crashed: ${crashed.length}, on ${cards(crashed)}`] : []),
   ];
