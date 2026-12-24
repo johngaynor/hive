@@ -1,4 +1,5 @@
-// The Routines tab, over the side that your terminals are on. First a row for
+// The Routines tab of Vibe, over the side that your terminals are on, and the view
+// Routines of the layout hive-v3. First a row for
 // each routine that hive do lists, with what it does, where the repo's hive.yaml
 // names a place for a routine's card and the routine gives one, that it can make
 // a card there and start it, or add to its open issue, and a Start, which runs
@@ -22,19 +23,26 @@
 // repo of a space whose routines can't be read is named in red over those that run
 // and ended on the others, with why.
 //
-// As on the Dashboard, another space shows its own repo here, and going to
+// As on the Dashboard, another space shows its own repo here, and in Vibe going to
 // another tab of the same space shows your terminals again.
+//
+// The layout hive-v3 has the same rows as its view Routines, one tile that fills the
+// right side, with the frame of tile.js and a title, under which the rows scroll by
+// themselves. There the block at the left of the head row reads them, as the word's
+// view does in Vibe, and no tab changes the view, since V3 has no terminals.
 import { div } from "gpui-kit";
 import { TextView, h_flex, v_flex } from "gpui-base";
 import { exec, spaces } from "herdr";
 import { noCardsNote, unreadRepos } from "./agents.js";
 import { panel } from "./dashboard.js";
 import { endedLine, reportOf } from "./ended.js";
+import { isV3 } from "./layout.js";
 import { routineRows, startRows } from "./routines.js";
 import { presses, seen } from "./seen.js";
 import { pressKey, startWith, startsIn } from "./starting.js";
 import { repoTag, small, stopRunning } from "./switch.js";
 import { closedHere } from "./tabs.js";
+import { frame } from "./tile.js";
 import { asked, show, shown } from "./views.js";
 import { NO_REPO, STOPS_MS, keyOf } from "./watching.js";
 
@@ -116,10 +124,12 @@ const ACROSS_SAMPLES = [
   [across({ running: [{ ...FLAKY, repo: "api" }], unread: UNREAD }), { space: "s2" }],
 ];
 
-const drawn = (t, name, all) => all.map(([at, state], i) => div().id(`${name}-sample-${i}`).h(400).flex_none().child(page(t, at, { reports: new Map(), presses: NO_STOPS, starts: new Map(), space: "s1", now: NOW, ...state })));
+/** The samples `all`, each as `draws` draws it, which is `page` or `tile`. */
+const drawn = (t, name, all, draws = page) => all.map(([at, state], i) => div().id(`${name}-sample-${i}`).h(400).flex_none().child(draws(t, at, { reports: new Map(), presses: NO_STOPS, starts: new Map(), space: "s1", now: NOW, ...state })));
 
+/** The tile of V3 has the same rows, so it is there once. */
 export function samples(t) {
-  return drawn(t, "routines", SAMPLES);
+  return [...drawn(t, "routines", SAMPLES), ...drawn(t, "routines-tile", SAMPLES.slice(1, 2), tile)];
 }
 
 /** The folder of a space with several repos, apart from the others, which leave little room in one check. */
@@ -175,7 +185,8 @@ export class RoutinesView {
     this.over = now;
     if (shown() === "routines" && over.asked === asked && over.space === now.space && over.tab !== now.tab && !closedHere(over.tab)) show("work");
     const at = seen();
-    return page(t, at, { reports: this.reports, presses: presses(), starts: this.starts, space: now.space, now: Date.now(), toggle: this.toggle.bind(this), start: (id, cx) => this.start(at, id, cx) });
+    const draws = isV3() ? tile : page;
+    return draws(t, at, { reports: this.reports, presses: presses(), starts: this.starts, space: now.space, now: Date.now(), toggle: this.toggle.bind(this), start: (id, cx) => this.start(at, id, cx) });
   }
 }
 
@@ -199,11 +210,24 @@ async function startIn(at, { name, repo }) {
   }
 }
 
-/**
- * `on` has the reports that show, what was pressed, the presses of Start, the active space, the time, what a click
- * on a routine that ended does, and what Start does.
- */
+/** The tab in Vibe. `at` and `on` are as `rowsIn` takes them. */
 function page(t, at, on) {
+  return rowsIn(v_flex().id("routines").size_full().overflow_y_scrollbar().bg(t.background).p(16).gap(12).text_size(13).text_color(t.foreground), t, at, on);
+}
+
+/** The tile in V3: its title, and under it the same rows, which scroll by themselves. The title and the space under it are as those of the tile Space. */
+function tile(t, at, on) {
+  return frame(t).gap(8)
+    .child(div().flex_none().h(20).text_size(13).font_semibold().text_color(t.foreground).child("Routines"))
+    .child(rowsIn(v_flex().id("routines").w_full().flex_1().min_h(0).overflow_y_scrollbar().gap(12).text_size(13).text_color(t.foreground), t, at, on));
+}
+
+/**
+ * `box` with all that there is to say of the routines that were read as `at` in it. `on` has the reports that show,
+ * what was pressed, the presses of Start, the active space, the time, what a click on a routine that ended does, and
+ * what Start does.
+ */
+function rowsIn(box, t, at, on) {
   const unread = noCardsNote(at);
   const starts = unread === null ? startRows(at, on.starts, cantStart(at, on.space)) : [];
   const routines = routineRows(at, on.presses, on.now);
@@ -211,7 +235,7 @@ function page(t, at, on) {
   const missing = at.problem ? [] : unreadRepos(at.routines ?? {}, "routines"); // With a problem, the routines are those of an earlier look.
   const none = at.repos?.length > 0 ? NONE_ACROSS : NONE;
   const note = unread ?? (routines.length + ended.length + missing.length === 0 ? none : null); // A repo that couldn't be read may have some.
-  return v_flex().id("routines").size_full().overflow_y_scrollbar().bg(t.background).p(16).gap(12).text_size(13).text_color(t.foreground)
+  return box
     .when(starts.length > 0, (el) => el.child(panel(t, "routines-can").p(6).gap(0).children(starts.map((row) => startRow(t, row, on.start)))))
     .when(note !== null, (el) => el.child(div().flex_none().text_color(at.problem ? t.ansi1 : t.muted).child(note)))
     .children(missing.map((line) => div().flex_none().text_color(t.ansi1).child(line)))

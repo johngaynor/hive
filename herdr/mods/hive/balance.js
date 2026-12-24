@@ -1,17 +1,19 @@
 // The Test balance tile of the layout hive-v3: whether there were too many machines
 // for the test runs, or too few, in the last 30 minutes, hour or 2 hours with a bar for
 // each minute, or in the last 8 hours with one for each 5 minutes. Its bars go up from
-// the middle for the machines that were up: those with a run in the accent colour, your
-// own and rented ones alike, then your own idle ones in grey, and at the top the rented
-// idle ones in a pale yellow. They go down for all the runs that waited, in orange, also
-// while a machine was idle. There is no bar for a minute, or 5 minutes, with no line, or
-// when no machine was up and no run waited. The scale is the same up and down, and goes
-// to the most machines up or the most runs that waited, whichever is more, rounded up to
-// an even number, and to 4 at least. Whose machines were idle is an estimate, which is
-// mostly so: balance-chart.js has why. Over the chart is how many machines are rented,
-// by the newest line, and were on average, for how long runs waited, and how many percent
-// of the runs were shards, or a dash when no line that counts the shards has a run.
-// Pointing at a bar says its figures.
+// the middle for the machines that were up: first the runs that were shards in blue, then
+// all other runs in the accent colour, on your own machines and rented ones alike, then
+// your own idle machines in grey, and at the top the rented idle ones in a pale yellow.
+// All the runs of a line from before the shards were counted are in the accent colour.
+// Under the chart is a key of these four colours. The bars go down for all the runs that
+// waited, in orange, also while a machine was idle. There is no bar for a minute, or 5
+// minutes, with no line, or when no machine was up and no run waited. The scale is the
+// same up and down, and goes to the most machines up or the most runs that waited,
+// whichever is more, rounded up to an even number, and to 4 at least. Whose machines were
+// idle is an estimate, which is mostly so: balance-chart.js has why. Over the chart is how
+// many machines are rented, by the newest line, and were on average, for how long runs
+// waited, and how many percent of the runs were shards, or a dash when no line that counts
+// the shards has a run. Pointing at a bar says its figures.
 //
 // At the right end of the top row, in every state of the tile, is the switch between
 // the views, 30 m, 1 h, 2 h and 8 h. The average, the time that runs waited, the share
@@ -54,7 +56,7 @@ const MONO = "JetBrains Mono";
 const CORNER = 8;
 /** The room between the figures and the chart, and again over the chart's highest line, where half of its mark is. */
 const GAP = 8;
-/** The chart's height, the width of its marks and the gap after them, and the height of a mark and of a time. */
+/** The chart's height, the width of its marks and the gap after them, and the height of a mark, of a time and of the key. */
 const PLOT = 108;
 const MARKS = 26;
 const MARKS_GAP = 6;
@@ -225,12 +227,11 @@ function sampleOf(view, isKept, level, isOld = false) {
   return { [view]: balanceChart(lines, SAMPLED, view), level };
 }
 /** One sample, of `data` in that view, with `set` as how setting a level stands and `spike` as how a spike does. */
-const sample = (t, name, view, data, set = AT_REST, spike = NO_SPIKE) => div().id(`balance-sample-${name}`).w(480).h(220).flex_none().child(tile(t, `balance-sample-${name}-tile`, view, data, { set, spike }, { open: () => {}, spike: () => {} }));
-/** What `herdr-app check` draws, each with its view, so that a mistake in any of the states fails it: before the first read, a full chart with a level that has no end, one with gaps and a level for a while, two with few bars, while Max holds and with no level that can be read, the second of lines that lack the shards, no line at all, and lines that can't be read. Then with how setting a level stands, where that isn't as at first: while level.ts runs, and after it failed. Last no line in the 2 hours while there is one in the 8. The charts of the other views are in `moreSamples`. */
+const sample = (t, name, view, data, set = AT_REST, spike = NO_SPIKE) => div().id(`balance-sample-${name}`).w(480).h(232).flex_none().child(tile(t, `balance-sample-${name}-tile`, view, data, { set, spike }, { open: () => {}, spike: () => {} }));
+/** What `herdr-app check` draws, each with its view, so that a mistake in any of the states fails it: before the first read, a full chart with a level that has no end, two with few bars, while Max holds and with no level that can be read, the second of lines that lack the shards, no line at all, and lines that can't be read. Then with how setting a level stands, where that isn't as at first: while level.ts runs, and after it failed. Last no line in the 2 hours while there is one in the 8. The charts of the other views, and one with gaps, are in `moreSamples`. */
 const SAMPLES = [
   ["2h", undefined],
   ["8h", sampleOf("8h", () => true, { level: "moderate", most: 8, ends: null })],
-  ["8h", sampleOf("8h", (i) => i < 20 || i === 35 || i > 50, { level: "low", most: 5, ends: SAMPLED + 60 * MINUTE })],
   ["8h", sampleOf("8h", (i) => i < 5, { level: "max", most: 32, ends: SAMPLED + 120 * MINUTE })],
   ["8h", sampleOf("8h", (i) => i < 5, null, true)],
   ["8h", null],
@@ -244,10 +245,16 @@ export function samples(t) {
   return SAMPLES.map(([view, data, set], i) => sample(t, i, view, data, set));
 }
 
-/** A chart of each of the views but the 8 hours: a full one of the shorter two, and one with few bars of the 2 hours, since a full one is too much for the check. They are apart from the other samples, since one more chart there would go over what a check may draw. */
+/** A chart of each of the views: a full one of the shorter two, one with few bars of the 2 hours, since a full one is too much for the check, and one of the 8 hours with gaps and a level for a while. They are apart from the other samples, since one more chart there would go over what a check may draw. */
 export function moreSamples(t) {
-  const charts = [["30m", () => true], ["1h", () => true], ["2h", (i) => i > 0 && i < 12]];
-  return charts.map(([view, isKept]) => sample(t, view, view, sampleOf(view, isKept, { level: "moderate", most: 8, ends: null })));
+  const level = { level: "moderate", most: 8, ends: null };
+  const charts = [
+    ["30m", () => true, level],
+    ["1h", () => true, level],
+    ["2h", (i) => i > 0 && i < 12, level],
+    ["8h", (i) => i < 20 || i === 35 || i > 50, { level: "low", most: 5, ends: SAMPLED + 60 * MINUTE }],
+  ];
+  return charts.map(([view, isKept, holds]) => sample(t, view, view, sampleOf(view, isKept, holds)));
 }
 
 /** Spike in each of its states, each as the level that holds, or null for none, and how a spike stands: at rest, while spike.ts runs, after it was refused and after it worked, and dimmed for each of the three reasons. They are apart from the other samples too, which have no room for them. */
@@ -275,7 +282,8 @@ function tile(t, id, view, data, stands, on) {
   if (data?.problem !== undefined) return box.child(words(`Couldn't read the last ${span}: ${data.problem}`, t.ansi1));
   if (!chart) return box.child(words(`No dispatcher ran in the last ${span}.`, t.muted));
   return box.child(top(figures(t, view, chart)))
-    .child(h_flex().id(`${id}-body`).flex_none().w_full().gap(SCALER_GAP).items_start().child(plot(t, id, chart)).child(scaler(t, `${id}-scaler`, data.level, stands, on)));
+    .child(h_flex().id(`${id}-body`).flex_none().w_full().gap(SCALER_GAP).items_start().child(plot(t, id, chart)).child(scaler(t, `${id}-scaler`, data.level, stands, on)))
+    .child(key(t, `${id}-key`));
 }
 
 /** The switch between the views, with the one that shows marked. Only the others take a click. */
@@ -311,7 +319,7 @@ function plot(t, id, { bars, marks, times }) {
       .child(div().relative().flex_none().w_full().h(PLOT)
         .child(div().id(`${id}-lines`).absolute().left(0).top(0).size_full()
           .children(marks.map((mark, i) => div().absolute().left(0).top(at(i)).w_full().h(1).bg(mark === "0" ? t.input : t.border))))
-        .child(half("up", 0, [["running", t.accent], ["ownIdle", t.dim], ["rentedIdle", RENTED_IDLE]]))
+        .child(half("up", 0, [["shards", SHARDS], ["others", t.accent], ["ownIdle", t.dim], ["rentedIdle", RENTED_IDLE]]))
         .child(half("down", "50%", [["waiting", t.blocked]]))
         // It is the last, so that nothing keeps the pointer from it.
         .child(div().id(`${id}-places`).absolute().left(0).top(0).size_full().flex().children(bars.map((bar, i) => place(t, `${id}-bar-${i}`, bar)))))
@@ -322,6 +330,13 @@ function plot(t, id, { bars, marks, times }) {
         const placed = i === 0 ? box.left(0) : i === times.length - 1 ? box.right(0) : box.left(`${(i - 0.5) * apart}%`).w(`${apart}%`).justify_center();
         return placed.child(time);
       }))));
+}
+
+/** The key under the chart: what each colour of a bar is, in the order from the middle up. The runs that wait have no entry, as in the design. */
+function key(t, id) {
+  const entries = [["shards", SHARDS], ["other runs", t.accent], ["yours, idle", t.dim], ["rented, idle", RENTED_IDLE]];
+  return h_flex().id(id).flex_none().h(TEXT).gap(13).items_center().text_size(9).children(entries.map(([words, color]) =>
+    h_flex().flex_none().gap(4).items_center().child(div().flex_none().size(7).bg(color)).child(words)));
 }
 
 /** The Scaler column: the dropdown with the level that holds, or a dash, over Spike, over what that level does, why the last set or spike failed, or that a spike worked. `holds` is that level as balance.ts has it, or null when it can't be read. While level.ts or spike.ts runs, the dropdown is dimmed, and neither it nor Spike takes a click. */

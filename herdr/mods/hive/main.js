@@ -54,7 +54,8 @@
 // each of which also reads for its own while Compute shows,
 // or the view Settings, with the part `settings-space`, which settings-space-tile.js draws with what space.js has of the space you are in,
 // `settings`, the tiles Linear, Bottom bar, Claude and Notifications, which settings.js draws,
-// and under them `settings-factory`, the tile Factory, which factory-tile.js draws from what the tile Space read.
+// and under them `settings-factory`, the tile Factory, which factory-tile.js draws from what the tile Space read,
+// or the view Routines, with the part `routines` that Vibe has too, which routineview.js draws there as a tile.
 // The part `space-menu` is in no layout: Herdr shows it as a dialog too, the menu of
 // the space selector of the head row, which space-menu.js draws. So is `level-menu`, the
 // menu of the Scaler dropdown in the tile Test balance, which level-menu.js draws.
