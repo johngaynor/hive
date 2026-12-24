@@ -28,10 +28,13 @@ const B = card("b", { status: "Asking", at: 0, pid: null });
 const API = { space: "s1", repo: "/code/api", repos: null, across: null, unread: [], cards: [A, B] };
 const REPOS = ["api", "web"].map((name) => ({ name, folder: `/code/${name}` }));
 const ACROSS = { ...API, repo: null, repos: REPOS, across: { repos: REPOS }, cards: [{ ...A, repo: "web" }] };
-const asks = (name: string, repo = "/code/api") => [SCRIPT, repo, name];
+const asks = (name: string, repo = "/code/api") => [SCRIPT, repo, name, `/trees/${name}`];
+/** What was answered in the panel: a question and a stuck card's resume, by their keys. */
+const ANSWERS = { q1: "Yes.", r1: null };
 
 const line = (time: Date, step: string, event: string, more: object = {}) => ({ time: time.toISOString(), step, event, ...more });
-const prints = (data: object) => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
+/** What card-timeline-log.ts prints: `data`, with a hive that runs the card unless that says otherwise. */
+const prints = (data: object) => ({ code: 0, stdout: JSON.stringify({ pid: 7, ...data }), stderr: "" });
 const WHY = "The API\u001b\n  gave no answer";
 const LINES = [
   line(at(12, 40), "plan", "started"), line(at(12, 49), "plan", "needs-human", { seconds: 540, cost: 1 }),
@@ -46,7 +49,7 @@ const LINES = [
 async function timeline(t: TestContext, { view = "cards", seen = API as object, pick = null as string | null } = {}) {
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
   fakeHerdr();
-  newWorld({ layout: layoutOf("hive-v3", view), kept: { "hive-seen": seen } });
+  newWorld({ layout: layoutOf("hive-v3", view), kept: { "hive-seen": seen, "hive-answers": ANSWERS } });
   const Hive = (await import("../../herdr/mods/hive/main.js")).default;
   const { lookAtPick, pickCard, pickedCard }: any = await import("../../herdr/mods/hive/card-pick.js");
   // The pick lasts while the module does, so for the next test too.
@@ -82,9 +85,9 @@ const NOTHING_PICKED: Said[] = [["Card timeline", "foreground"], ["Pick a card i
 const HEAD_A: Said[] = [["LAB-140", "muted"], ["Rate-limit␛ the export", "foreground"], ["Working", "working"], ["plan", "foreground"], ["build", "background"], ["review", "dim"]];
 const HEAD_B: Said[] = [["b", "muted"], ["About b", "foreground"], ["Asking", "blocked"], ["plan", "background"], ["build", "dim"], ["review", "dim"]];
 const COLUMNS: Said[] = ["Each step, newest first", "At", "Step", "Took", "Cost", "Ended", "Then"].map((text) => [text, "dim"]);
-/** What a row says, whose Ended is in the colour `color`. A dash is dim. */
+/** What a row says, whose Ended is in the colour `color`. */
 const row = (at: string, step: string, took: string, cost: string, ended: string, color: string, then?: string): Said[] => [
-  [at, "dim"], [step, step === "–" ? "dim" : "foreground"], ...[took, cost].map((text): Said => [text, text === "–" ? "dim" : "foreground"]), [ended, color], ...(then === undefined ? [] : [[then, "muted"] as Said]),
+  [at, "dim"], [step, "foreground"], [took, "foreground"], [cost, "foreground"], [ended, color], ...(then === undefined ? [] : [[then, "muted"] as Said]),
 ];
 /** Those attributes of the element, or null for one that it wasn't given, since any name that isn't there reads as a method of the kit's. */
 const its = (el: any, ...names: string[]) => names.map((name) => (name in el ? el[name] : null));
@@ -114,6 +117,9 @@ test("the Card timeline tile says to pick a card, and after a click on one in Pi
   ]);
   const { ids } = see();
   assert.deepEqual(its(ids.get("card-timeline-then-3"), "cut", "tip"), [true, "The API␛\n  gave no answer"]);
+  assert.deepEqual(its(ids.get("card-timeline-step-4"), "cut", "tip"), [true, "plan"]);
+  const tints = Array.from({ length: 7 }, (_, i) => ids.get(`card-timeline-row-${i}`)).map(({ holds, kids: [first] }) => (its(first, "apartFromFlow")[0] ? [holds, ...its(first, "whole", "fill", "alpha")] : null));
+  assert.deepEqual(tints, [[true, true, "accent", 0.06], null, null, null, null, null, null], "only the row of the step that runs is tinted, behind what it says");
   assert.deepEqual(its(ids.get("card-timeline-title"), "cut", "tip"), [true, "Rate-limit␛ the export"]);
   assert.deepEqual(its(ids.get("card-timeline-status"), "edge", "edgeWide"), ["working", 1]);
   const [behind, on, ahead] = ids.get("card-timeline-steps").kids;
@@ -138,6 +144,9 @@ const DRAWN: [what: string, seen: object, asked: string[], said: object | null, 
   ["when card-timeline-log.ts fails", API, asks("a"), { code: 1, stdout: "", stderr: "file:///x.ts:1\n\nError: it broke\n    at read" }, [...HEAD_A, ["Couldn't read the log: it broke", "ansi1"]]],
   ["in a space with several repos", ACROSS, asks("a", "/code/web"), prints({ lines: [] }), [...HEAD_A, ["Nothing is logged for this card yet.", "muted"]]],
   ["when the cards of a space couldn't be read last", { ...ACROSS, repos: undefined, problem: "it broke" }, asks("a", "/code/web"), prints({ lines: [] }), [...HEAD_A, ["Nothing is logged for this card yet.", "muted"]]],
+  ["of a card whose answer is on its way", { ...API, cards: [{ ...A, status: "Asking", pid: null, asks: { key: "q1" } }] }, asks("a"), prints({ lines: [] }), [...HEAD_A, ["Nothing is logged for this card yet.", "muted"]]],
+  ["of a stuck card whose resume is on its way", { ...API, cards: [{ ...A, status: "Stuck", pid: null, resume: { key: "r1" } }] }, asks("a"), prints({ lines: [] }), [...HEAD_A, ["Nothing is logged for this card yet.", "muted"]]],
+  ["of a card whose name and steps have control characters", { ...API, cards: [{ ...A, id: "L\u001bAB", steps: ["pl\u001ban"], at: 0 }] }, asks("a"), prints({ lines: [line(at(14, 0), "pl\u001ban", "started")] }), [["L␛AB", "muted"], ...HEAD_A.slice(1, 3), ["pl␛an", "background"], ...COLUMNS, ...row("14:00", "pl␛an", "22m", "–", "running", "accent")]],
   ["of a card with no steps", { ...API, cards: [{ ...A, steps: [], at: 0 }] }, asks("a"), prints({ lines: [] }), [...HEAD_A.slice(0, 3), ["Nothing is logged for this card yet.", "muted"]]],
   ["of a card past its last step", { ...API, cards: [{ ...A, status: "See PR", at: 3 }] }, asks("a"), prints({ lines: [] }), [...HEAD_A.slice(0, 2), ["See PR", "blocked"], ...["plan", "build", "review"].map((step): Said => [step, "foreground"]), ["Nothing is logged for this card yet.", "muted"]]],
 ];
@@ -180,10 +189,50 @@ test("the Card timeline tile reads at once when a card is picked, and then every
     assert.equal(asked().length, 3 + i, "it can be seen again");
     await answer(prints({ lines: LINES }));
   }
+  tick();
+  assert.equal(asked().length, 6);
   lookAtPick({ ...API, cards: [B] }, context());
   assert.deepEqual(says(), NOTHING_PICKED);
+  await answer(prints({ lines: LINES }));
   tick();
-  assert.equal(asked().length, 5, "the pick has ended");
+  assert.deepEqual([says(), asked().length], [NOTHING_PICKED, 6], "the pick has ended, while a read went on");
+  picks("b");
+  see();
+  assert.deepEqual(asked().slice(6), [asks("b")], "and it still reads");
+});
+
+test("the Card timeline tile reads at once when the panel finds that a hive has let go of the card or taken it up, and says that a step was stopped only by a read of the log that knows it", async (t) => {
+  const { says, asked, answer, tick } = await timeline(t, { pick: "a" });
+  const LAST = LINES.slice(-1);
+  const rowsSaid = () => says().slice(HEAD_A.length + COLUMNS.length);
+  const finds = (more: object) => (world.kept["hive-seen"] = { ...API, cards: [{ ...A, ...more }, B] });
+  const running = row("14:00", "build", "22m", "–", "running", "accent");
+  const asking = [...row("14:10", "–", "12m", "–", "waited for you", "blocked"), ...row("14:00", "build", "10m", "–", "asked you", "blocked")];
+  const ASKED = [...LAST, line(at(14, 10), "build", "needs-human", { seconds: 600 })];
+  says();
+  await answer(prints({ lines: LAST }));
+  assert.deepEqual([rowsSaid(), asked().length], [running, 1]);
+
+  finds({ status: "Asking", pid: null, since: NOW + 1 });
+  assert.deepEqual([rowsSaid(), asked().length], [running, 2], "it says what it knew until the read ends");
+  await answer(prints({ pid: null, lines: ASKED }));
+  assert.deepEqual([rowsSaid(), asked().length], [asking, 2]);
+
+  tick();
+  finds({ pid: 8, since: NOW + 2 });
+  assert.deepEqual([rowsSaid(), asked().length], [asking, 3], "while a read goes on, which may be from before that");
+  await answer(prints({ pid: null, lines: ASKED }));
+  assert.equal(asked().length, 4, "so it reads again");
+  await answer(prints({ pid: 8, lines: LAST }));
+  assert.deepEqual([rowsSaid(), asked().length], [running, 4]);
+
+  finds({ status: "Stuck", pid: null, since: NOW + 2 });
+  says();
+  await answer(prints({ pid: null, lines: LAST }));
+  assert.deepEqual([rowsSaid(), asked().length], [row("14:00", "build", "–", "–", "stopped", "muted"), 5]);
+  tick();
+  await answer(prints({ pid: 9, lines: LAST }));
+  assert.deepEqual(rowsSaid(), running, "also before the panel finds the hive that has taken it up");
 });
 
 test("what the Card timeline tile read of one card never shows for another, also when the read ends after that one was picked, which is then read at once", async (t) => {
@@ -216,11 +265,21 @@ test("the Card timeline tile is drawn again after a read only when that changes 
   assert.deepEqual([await redraws(15_000, LINES), await redraws(MINUTE, LINES), await redraws(MINUTE, LINES.slice(2))], [0, 1, 1]);
 });
 
-test("a picked card that the panel no longer has among its cards, as in another space, stays in the Card timeline tile as it was last read", async (t) => {
-  const { see, says, answer } = await timeline(t, { pick: "a" });
+test("a picked card that the panel no longer has among its cards, as in another space, stays in the Card timeline tile as it was last read, with its log still read, and a tile made anew there has none until the panel has the card again", async (t) => {
+  const { see, says, answer, asked, tick, make } = await timeline(t, { pick: "a" });
   see();
   await answer(prints({ lines: [] }));
   const before = says();
   world.kept["hive-seen"] = { ...API, space: "s2", repo: "/code/web", cards: [] };
   assert.deepEqual(says(), before);
+  tick();
+  assert.deepEqual(asked(), [asks("a"), asks("a")]);
+  await answer(prints({ lines: LINES.slice(-1) }));
+  assert.deepEqual(says(), [...HEAD_A, ...COLUMNS, ...row("14:00", "build", "22m", "–", "running", "accent")]);
+
+  const anew = make("card-timeline");
+  const saysAnew = () => anew.see().texts.map(({ text, color }) => [text, color]);
+  assert.deepEqual([saysAnew(), asked().length], [NOTHING_PICKED, 2]);
+  world.kept["hive-seen"] = API;
+  assert.deepEqual([saysAnew(), asked().length], [[...HEAD_A, ["Looking…", "muted"]], 3]);
 });

@@ -33,6 +33,7 @@ const RUNS: [what: string, pid: number | null, lines: ReturnType<typeof line>[],
   ]],
   ["whose last step was stopped, since no hive runs the card", null, [...PLANNED, line(13, 4, "build", "started")], [["13:04", "build", "–", "–", "stopped", ""], PLAN_ROW]],
   ["with a step that was stopped and then resumed", 7, [line(13, 4, "build", "started"), line(14, 0, "build", "started")], [["14:00", "build", "22m", "–", "running", ""], ["13:04", "build", "–", "–", "stopped", ""]]],
+  ["with a step that started later than now, as when the clock was set back", 7, [line(14, 30, "plan", "started")], [["14:30", "plan", "0m", "–", "running", ""]]],
   ["whose last step ended, though a hive runs the card", 7, PLANNED, [PLAN_ROW]],
   ["with tests, which have no row", 7, [
     line(13, 0, "build", "started"), line(13, 1, "build/tests", "started"), line(13, 2, "build/tests", "failed", { seconds: 60 }), line(13, 9, "build", "done", { seconds: 540, cost: 2, next: "review" }),

@@ -15,9 +15,9 @@ import { DASH } from "./scaling-chart.js";
  * The rows, the newest first: one for each time that a step started, and one for each
  * wait after a step asked something, up to the next start or to `now`. `lines` are in the
  * log's order. A step that was stopped has no line for its end, so one without that runs
- * only when it is the last that started and a hive runs the card, whose process is `pid`.
- * The tests of a step have a / in theirs, and get no row.
- * @param {{ pid: number | null }} card
+ * only when it is the last that started and a hive ran the card, whose process is `pid`,
+ * when the lines were read. The tests of a step have a / in theirs, and get no row.
+ * @param {{ pid: number | null }} read
  * @param {Line[]} lines
  * @param {number} now
  * @returns {Row[]}
