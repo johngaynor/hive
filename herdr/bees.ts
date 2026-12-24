@@ -1,7 +1,7 @@
 // Makes the pictures of the hive's mod that are drawn by a script. Run it with
 // `node herdr/bees.ts`. It takes no arguments and gives the same files each time.
 //
-// In herdr/mods/hive/pixel/ it makes strip.gif, a still picture of what never moves in
+// In herdr/mods/hive/pixel/ it makes panel.gif, a still picture of what never moves in
 // the hive scene of hive-scene.js, the honeycomb floor and the cloud banks, whose shapes
 // are in hive-art.js.
 //

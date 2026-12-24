@@ -269,13 +269,15 @@ const BY_FILE = "as the repo's hive.yaml says";
 const BY_MACHINES = "one for each machine that is free";
 
 /** Each row is how many seconds the tests took before, as countedBefore takes them, the repo's test-shards, how many machines are free, how many shards the run goes as, and what decided that, or null when nothing is said of it. Then the level that the dispatcher says that it rents at, when it isn't of an older hive, and the areas that the run is of and how many tests they had, when it isn't of all the tests. */
-const SMALLEST: [seconds: number | number[], testShards: number, free: number, shards: number, why: string | null, given?: { level?: string; areas?: string[]; tests?: number }][] = [
-  [149, 32, 8, 1, null, { level: "low" }],
-  [150, 32, 8, 2, BY_TIME, { level: "low" }],
-  [630, 32, 8, 6, BY_TIME, { level: "low" }],
+const SMALLEST: [seconds: number | number[], testShards: number | boolean, free: number, shards: number, why: string | null, given?: { level?: string; areas?: string[]; tests?: number }][] = [
+  [149, true, 8, 1, null, { level: "low" }],
+  [150, true, 8, 2, BY_TIME, { level: "low" }],
+  [630, true, 8, 6, BY_TIME, { level: "low" }],
+  [3200, true, 32, 32, BY_TIME, { level: "low" }],
+  [630, false, 8, 1, null, { level: "low" }],
   [[1100, 640, 650, 620, 630], 32, 8, 6, BY_TIME, { level: "low" }], // The newest alone would give 11, and the mean 7.
   [[200, 900, 800, 300, 250, 5000], 32, 8, 3, BY_TIME, { level: "low" }], // The newest 5 give 300 seconds. The oldest 5 would give 800, and all 6 would give 550.
-  [630, 32, 3, 3, BY_MACHINES, { level: "low" }],
+  [630, true, 3, 3, BY_MACHINES, { level: "low" }],
   [630, 4, 8, 4, BY_FILE, { level: "low" }],
   [630, 4, 8, 4, BY_FILE, { level: "max" }],
   [630, 4, 8, 4, BY_FILE],
@@ -303,7 +305,7 @@ for (const [seconds, testShards, free, n, why, { level, areas = [], tests } = {}
     countedBefore(seconds, areas, [], tests);
     const { said, ended } = startTest(t, repoWithFile(t, testShards).checkout, ...areas);
     assert.equal(await ended, 0, said());
-    assert.deepEqual(shards.sort(), n === 1 ? ["none"] : Array.from({ length: n }, (_, i) => `${i + 1}/${n}`));
+    assert.deepEqual(shards.sort(), n === 1 ? ["none"] : Array.from({ length: n }, (_, i) => `${i + 1}/${n}`).sort());
     assert.deepEqual(said().match(/^The tests run as .*$/gm) ?? [], why === null ? [] : [`The tests run as ${n} shards, ${why}, and what they print shows once all have ended.`]);
     assert.equal(looks, n === 1 ? 0 : 1, "it asks how the machines stand only when it could split the run");
   });
