@@ -27,6 +27,7 @@ const BESIDE = 10;
  * @typedef {{ inAll: string, waited: string, sentBack: string, cost: string, onNow: string }} Figures
  * @typedef {{ line: Line, isWait: boolean, end: Line | null, runs: boolean }} Stretch
  * @typedef {{ lane: number, left: number, width: number, words: string }} Bar
+ * @typedef {"passed" | "failed" | "running" | "stopped"} Went
  */
 
 /**
@@ -34,8 +35,8 @@ const BESIDE = 10;
  * its `end`, and each wait after a step asked something, whose `end` is the next start.
  * `lines` are in the log's order. A step that was stopped has no line for its end, so one
  * without that `runs` only when it is the last that started and a hive ran the card, whose
- * process is `pid`, when the lines were read. The tests of a step have a / in theirs, and
- * are left out.
+ * process is `pid`, when the lines were read. The runs of a step's tests are left out, since
+ * testsOf has those.
  * @param {{ pid: number | null }} read
  * @param {Line[]} lines
  * @returns {Stretch[]}
@@ -54,10 +55,37 @@ function stretchesOf({ pid }, lines) {
 }
 
 /**
- * The lines without those on the tests of a step, which have a / in theirs.
+ * Each run of the tests of a step, in the order that they started, with the line of its
+ * `end` and how it `went`. One that was stopped has no line for its end, so one without
+ * that is running only when it is the last run of the tests of the step that runs, and
+ * began after that step did. Else it was stopped.
+ * @param {{ pid: number | null }} read
+ * @param {Line[]} lines
+ * @returns {{ line: Line, end: Line | null, went: Went }[]}
+ */
+export function testsOf(read, lines) {
+  const running = stretchesOf(read, lines).find(({ runs }) => runs)?.line;
+  return lines.flatMap((line, i) => {
+    if (!isOfTests(line) || !isStart(line)) return [];
+    const next = lines.slice(i + 1).find(({ step }) => step === line.step);
+    if (next !== undefined && !isStart(next)) return [{ line, end: next, went: next.event === "passed" ? "passed" : "failed" }];
+    const isRunning = next === undefined && running !== undefined && stepOf(line) === running.step && i > lines.indexOf(running);
+    return [{ line, end: null, went: isRunning ? "running" : "stopped" }];
+  });
+}
+
+/** What the step of a line on the tests of a step ends with. No step has a / in its own name. */
+const TESTS = "/tests";
+const isOfTests = (/** @type {Line} */ { step }) => step.endsWith(TESTS);
+
+/** The step that the line is about, or whose tests it is about. */
+const stepOf = (/** @type {Line} */ line) => (isOfTests(line) ? line.step.slice(0, -TESTS.length) : line.step);
+
+/**
+ * The lines without those on the tests of a step.
  * @param {Line[]} lines
  */
-const stepLines = (lines) => lines.filter(({ step }) => !step.includes("/"));
+const stepLines = (lines) => lines.filter((line) => !isOfTests(line));
 
 const isStart = (/** @type {Line} */ { event }) => event === "started";
 
@@ -109,10 +137,11 @@ export function figuresOf({ model, cost, steps, at }, lines, now) {
  * `now` at its right, or null when no step started in the lines, or there is no room or no
  * known width. All places are in pixels. `height` is without the times below.
  *
- * - `lanes` has one for each of the card's `steps`, and then for each other step in the lines. One `isReached` when the lines have its step.
+ * - `lanes` has one for each of the card's `steps`, and then for each other step in the lines. One `isReached` when the lines have its step, or its tests.
  * - `bars` are the steps, each in the lane with that number, with its time as `words` when it is wide enough. The one that `runs` goes to now.
  * - `waits` are the times that the card waited for the human, in the lane of the step that asked, with those words that fit.
  * - `stops` are where the steps began that were stopped. Nobody knows when those ended, so they have no bar.
+ * - `tests` are the runs of the tests, each in the lane of the step that ran them, with how it `went` and how long it `took`, or "" when that isn't known. One that was stopped has no `width`, as nobody knows when it ended.
  * - `joins` are the lines from the end of each bar or wait to the start of the next, through their `points`. One `isBack` where the card was sent back.
  * - `marks` are the times below, evenly apart. The last is now, and its words end at its `left`. Any other has its middle there.
  *
@@ -130,8 +159,13 @@ export function chartOf(read, steps, lines, now, width) {
   const start = Math.min(Date.parse(lines[0].time), now);
   const span = now - start;
   const x = (/** @type {number} */ time) => (span === 0 ? width : (Math.min(Math.max(time - start, 0), span) * width) / span);
+  /** Where a bar goes from the line to its `end`, or to now with none. */
+  const placeOf = (/** @type {Line} */ line, /** @type {Line | null} */ end) => {
+    const left = Math.min(x(Date.parse(line.time)), width - LEAST_BAR);
+    return { left, width: Math.max(LEAST_BAR, x(end === null ? now : Date.parse(end.time)) - left) };
+  };
 
-  const reached = new Set(stepLines(lines).map(({ step }) => step));
+  const reached = new Set(lines.map(stepOf));
   const names = [...new Set([...steps, ...reached])];
   const high = Math.max(LANE.least, Math.min(LANE.high, LANE.all / names.length));
   const lanes = names.map((step, i) => ({ step, isReached: reached.has(step), top: TOP + i * high, high }));
@@ -148,12 +182,11 @@ export function chartOf(read, steps, lines, now, width) {
   let last = null;
   for (const { line, isWait, end, runs } of stretches) {
     const lane = names.indexOf(line.step);
-    const left = Math.min(x(Date.parse(line.time)), width - LEAST_BAR);
+    const { left, width: wide } = placeOf(line, end);
     if (!isWait && end === null && !runs) {
       stops.push({ lane, left });
       continue;
     }
-    const wide = Math.max(LEAST_BAR, x(end === null ? now : Date.parse(end.time)) - left);
     const bar = { lane, left, width: wide, words: isWait ? wordsOfWait(upFor(waitOf(line, end, now)), wide) : wide < TIMED ? "" : wordsOfStep(line, end, now) };
     if (isWait) waits.push(bar);
     else bars.push({ ...bar, runs });
@@ -166,7 +199,13 @@ export function chartOf(read, steps, lines, now, width) {
 
   const gaps = Math.min(GAPS, Math.floor(span / MINUTE), Math.floor(width / LEAST_GAP));
   const marks = Array.from({ length: gaps + 1 }, (_, i) => (i === gaps ? { left: width, words: timeOf(now) } : { left: (width * i) / gaps, words: timeOf(start + (span * i) / gaps) }));
-  return { width, height: TOP + names.length * high, lanes, bars, waits, stops, joins, marks, now: timeOf(now) };
+  const tests = testsOf(read, lines).map(({ line, end, went }) => {
+    const lane = names.indexOf(stepOf(line));
+    if (went === "stopped") return { lane, left: placeOf(line, null).left, width: null, went, took: "" };
+    const seconds = end === null ? between(line, now) : end.seconds;
+    return { lane, ...placeOf(line, end), went, took: typeof seconds === "number" ? upFor(seconds) : "" };
+  });
+  return { width, height: TOP + names.length * high, lanes, bars, waits, stops, tests, joins, marks, now: timeOf(now) };
 }
 
 /**
