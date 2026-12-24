@@ -10,7 +10,7 @@ import { expanded } from "../../src/factory/expand.ts";
 import { graphOf, readFactory } from "../../src/factory/factory.ts";
 import { readImports } from "../../src/factory/imports.ts";
 import { designsOf } from "../../src/repo/designs-of.ts";
-import { allReposOfSpace, factoryOf, hasSeveralRepos, issueLabels, otherReposOf, pickRepo, repoInSpace, repoOfIssue, repoOfSpace, reposOfSpaces, reposToWatch, spaceGuidance, spaceOf, whoseFactory, whyNotHere } from "../../src/space/space.ts";
+import { allReposOfSpace, eachLink, factoryOf, hasSeveralRepos, issueLabels, otherReposOf, pickRepo, repoInSpace, repoOfIssue, repoOfSpace, reposOfSpaces, reposToWatch, spaceGuidance, spaceOf, whoseFactory, whyNotHere } from "../../src/space/space.ts";
 import { startCard } from "../../src/card/start.ts";
 import { HiveError } from "../../src/error.ts";
 import { git } from "../../src/git/git.ts";
@@ -1217,6 +1217,17 @@ function refusedMain(t: TestContext): string {
   return checkout;
 }
 
+/** The git folder of a repo in no space, whose files are in another folder, which its core.worktree names, and which has a commondir. */
+function refusedGitFolder(t: TestContext): string {
+  const { checkout } = clonedRepo(t, { space: false });
+  const files = path.join(path.dirname(checkout), "files");
+  renameSync(checkout, files);
+  renameSync(path.join(files, ".git"), checkout);
+  git(checkout, "config", "core.worktree", files);
+  writeFileSync(path.join(checkout, "commondir"), "");
+  return checkout;
+}
+
 /** Each row is how many repos a space links to, what else is in its repos/, by name, and whether the space has several repos. `loop` is a link that leads to itself, which the file system refuses to follow, `again` a second link to the first repo, `replaced` one to a worktree whose .git was replaced, and `refused` one to a main folder whose git folder has a commondir. Loops come both first and last by name, so that one is met whatever the order. */
 const SEVERAL: [what: string, repos: number, others: Record<string, "loop" | "again" | "replaced" | "refused">, several: boolean][] = [
   ["two repos and a worktree whose .git was replaced", 2, { "0": "replaced" }, true],
@@ -1246,7 +1257,42 @@ for (const [what, count, others, several] of SEVERAL) {
 const NO_GIT: [what: string, make: (t: TestContext) => string, says: (folder: string) => string, isRepo: boolean][] = [
   ["a worktree whose .git was replaced", replacedWorktree, (folder) => `hive runs no git in the worktree ${folder}, since its .git leads to "/elsewhere", `, false],
   ["a main folder whose git folder has a commondir", refusedMain, (folder) => `hive runs no git in ${folder}, since the git folder of its repo, ${folder}/.git, has a commondir, `, true],
+  ["a git folder that has a commondir and whose files are in another folder", refusedGitFolder, (folder) => `hive runs no git in ${folder}, since the git folder of its repo, ${folder}, has a commondir, `, true],
 ];
+
+/** Each row is a git folder in which git finds no checkout, and what makes it. */
+const GIT_FOLDERS: [what: string, make: (t: TestContext) => string][] = [
+  [
+    "a bare repo",
+    (t) => {
+      const { checkout } = clonedRepo(t, { space: false });
+      const bare = path.join(path.dirname(checkout), "bare.git");
+      git(checkout, "init", "--quiet", "--bare", bare);
+      return bare;
+    },
+  ],
+  ["the .git of a repo", (t) => path.join(clonedRepo(t, { space: false }).checkout, ".git")],
+];
+for (const [what, make] of GIT_FOLDERS) {
+  test(`a link to ${what} counts for nothing in a space, also while that has a commondir`, (t) => {
+    const { checkout } = clonedRepo(t, { space: false });
+    const space = inSpace(t, checkout);
+    writeFileSync(path.join(space, "CLAUDE.md"), "How they relate.");
+    const folder = make(t);
+    symlinkSync(folder, path.join(space, "repos/other"));
+    const said = () => {
+      const left: string[] = [];
+      const briefed = reposOfSpaces((line) => left.push(line));
+      return { several: hasSeveralRepos(space), others: otherReposOf(checkout), guidance: spaceGuidance(checkout), all: allReposOfSpace(space), watched: reposToWatch(space), repo: repoInSpace(checkout), picked: repoOfSpace(space), links: eachLink(space), briefed, left };
+    };
+    const before = said();
+    assert.deepEqual([before.several, before.others, before.all?.repos, before.watched, before.picked, before.briefed, before.left], [false, [], [checkout], null, checkout, [checkout], []]);
+    for (const text of [`${clonedRepo(t, { space: false }).checkout}/.git\n`, ""]) {
+      writeFileSync(path.join(folder, "commondir"), text);
+      assert.deepEqual(said(), before);
+    }
+  });
+}
 
 /** A space whose links are one to the repo in `checkout`, when `count` isn't 0, api to a second one when it is 2, and one called `name` to what `make` makes, in `bad`. `why` is how hive says that it can't use that. */
 function besideUnusable(t: TestContext, [, make, says]: (typeof NO_GIT)[number], count: number, name: string) {

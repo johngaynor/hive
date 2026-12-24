@@ -24,7 +24,7 @@ import { quoted } from "../plain.ts";
 import { FactoryError } from "../factory/factory.ts";
 import { checkoutOf, git } from "../git/git.ts";
 import { readRun } from "../card/run-file.ts";
-import { SpacesUnread, eachLink, factoryOfSpace, followedRepos, linkedRepos, listed, ownFactories, repoCalled, resolveFactory, spacesWith, whoseFactory, whyNotFor } from "./space.ts";
+import { SpacesUnread, eachLink, factoryOfSpace, followedRepos, isInGitFolder, linkedCheckout, linkedRepos, listed, ownFactories, repoCalled, resolveFactory, spacesWith, whoseFactory, whyNotFor } from "./space.ts";
 import { linear, openIssues } from "../trackers/linear.ts";
 import { watchOf } from "../watch/file.ts";
 import { worktreesOf } from "../git/worktree.ts";
@@ -305,6 +305,7 @@ function reposOf(space: string, refuse: (why: string) => HiveError): string[] {
       if (git(main, "rev-parse", "--is-inside-work-tree") !== "true" && checkoutOf(main) === null) return []; // It is a bare repo, or a repo's own .git, and not a repo whose core.worktree is another folder.
       return [real(worktreesOf(main).repo)];
     } catch (error) {
+      if (isInGitFolder(error)) return [];
       throw refused(new Error(`git can't open ${holds}: ${saidBy(error)}`));
     }
   });
@@ -399,7 +400,7 @@ export function removeSpace({ name, dryRun = false }: { name: string; dryRun?: b
     let repo: string | null = null;
     try {
       const real = realpathSync.native(path.join(repos, entry));
-      if (checkoutOf(real) !== null) repo = worktreesOf(real).repo;
+      if (linkedCheckout(real) !== null) repo = worktreesOf(real).repo;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; // A link that leads nowhere is removed all the same.
     }
@@ -476,7 +477,7 @@ function checkoutAt(link: string): string | null {
     if (code === "ENOENT" || code === "ENOTDIR") return null;
     throw error;
   }
-  const top = checkoutOf(real);
+  const top = linkedCheckout(real);
   for (let folder = real; ; folder = path.dirname(folder)) {
     const dotGit = path.join(folder, ".git");
     if (lstatSync(dotGit, { throwIfNoEntry: false }) !== undefined) {

@@ -4,23 +4,32 @@
 
 import path from "node:path";
 import { HiveError } from "../error.ts";
+import { checkoutOf } from "../git/git.ts";
 import { worktreesOf } from "../git/worktree.ts";
 import { DESIGN_KINDS, isSaved, makeOwnDesignFolder, ownDesignFiles, recordSaved, savedDesign, spaceNamed, whenSaved } from "../repo/design.ts";
 import type { DesignKind, NamedDesign, NamedDesigns } from "../repo/design.ts";
 import { designsOf } from "../repo/designs-of.ts";
-import { openedRepos, spaceDesigns } from "../space/space.ts";
+import { hasSeveralRepos, openedRepos, spaceAt, spaceDesigns } from "../space/space.ts";
 import type { SpaceOfRepos } from "../space/space.ts";
 import { checkout, pickedRepo, severalHere } from "./out.ts";
 
 /** Lists the designs that the hive.yaml of the repo this is in or that of its space names, the space's winning where it has one repo and the repo's where it has several, each with its link, the folder to save its files into, when they were saved there from that link, and which file names it. In the folder of a space with more than one repo, it lists only the space's, since no repo is meant. */
 export function design(): string {
-  const several = severalHere();
+  const several = severalCounted();
   if (several !== null) return spaceDesign(several);
   const { repo } = worktreesOf(checkout());
   const designs = designsOf(repo);
   const named = DESIGN_KINDS.filter((kind) => designs[kind] !== undefined);
   if (named.length === 0) return `Neither the hive.yaml of ${repo} nor that of its space names a design, so the repo names no design. Name one under design, as system or prototypes, with its link on claude.ai, in either.`;
   return [`The designs named for ${repo}:`, ...designLines(designs), designNote()].join("\n");
+}
+
+/** What severalHere gives, but also for a space that has more than one repo only with one in whose main folder hive runs no git, which `repos` then leaves out. Such a repo counts for which design wins, so here too no one repo is meant. */
+function severalCounted(): SpaceOfRepos | null {
+  const several = severalHere();
+  if (several !== null) return several;
+  const space = checkoutOf(process.cwd()) === null ? spaceAt(process.cwd()) : null;
+  return space !== null && hasSeveralRepos(space) ? { space, repos: openedRepos(space).repos } : null;
 }
 
 /** What hive design says of the designs of a space with more than one repo, from its folder: those that the space's hive.yaml names, and where to find those that each repo names for itself, or why a repo can't be opened. */
@@ -61,7 +70,7 @@ function designLines(designs: NamedDesigns): string[] {
 /** Records that a chat has just saved the files of the design of `kind`, from the link that the hive.yaml of the repo's space or the repo's own names now, beside the folder that `hive design` gives. In the folder of a space with more than one repo, only the space's designs can be recorded. */
 export function designSaved(kind: string): string {
   if (!(DESIGN_KINDS as readonly string[]).includes(kind)) throw new HiveError(`hive design saved takes ${DESIGN_KINDS.join(" or ")}, not ${kind}.`);
-  const several = severalHere();
+  const several = severalCounted();
   let one: NamedDesign | undefined;
   if (several === null) {
     const { repo } = worktreesOf(checkout());

@@ -8,7 +8,7 @@
 // only reads files, and starts no git.
 
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { accessSync, constants, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { HiveError, saidBy } from "../error.ts";
@@ -49,10 +49,13 @@ export class NoGitThere extends HiveError {
 export class NoGitInMain extends HiveError {
   /** The main folder. */
   folder: string;
+  /** Whether git was to start in the git folder itself, as in a bare repo, where it finds no checkout, with a commondir or without. */
+  inGitFolder: boolean;
 
-  constructor(message: string, folder: string) {
+  constructor(message: string, folder: string, inGitFolder: boolean) {
     super(message);
     this.folder = folder;
+    this.inGitFolder = inGitFolder;
   }
 }
 
@@ -103,6 +106,7 @@ export function checkPlace(folder: string): void {
   } catch {
     return;
   }
+  const start = at;
   let used: Used | null = null;
   for (; ; at = path.dirname(at)) {
     const place = notedIn(at);
@@ -113,7 +117,10 @@ export function checkPlace(folder: string): void {
     }
     if (used === null) {
       used = usedIn(at);
-      if (used !== null && used.isOwn && hasCommonDir(used.gitDir)) throw new NoGitInMain(commonDirRefusal(at, used.gitDir), at);
+      if (used !== null && used.isOwn && hasCommonDir(used.gitDir)) {
+        const inGitFolder = `${start}/`.startsWith(`${used.gitDir}/`) && !namesFiles(used.gitDir);
+        throw new NoGitInMain(commonDirRefusal(at, used.gitDir), at, inGitFolder);
+      }
     }
     if (path.dirname(at) === at) return;
   }
@@ -149,17 +156,32 @@ function usedIn(folder: string): Used | null {
 /**
  * Whether `folder`, a real path, is itself a repo's own git folder under another
  * name than .git, as git init --separate-git-dir makes one. Git takes such a
- * folder for the repo's main folder. It knows it by a HEAD, and by an objects and
- * a refs, which it looks for in the folder that a commondir names. At a commondir
- * that names none, git fails, and looks no further up. A bare repo is one too,
- * since only its settings tell it from another. One called .git counts as the
- * folder that it is in, and that of a worktree as the one that it is in.
+ * folder for the repo's main folder. It knows it by its HEAD, and by an objects
+ * and a refs that it can enter, which it looks for in the folder that a commondir
+ * names. At a commondir that names none, git fails, and looks no further up. A
+ * bare repo is one too. One called .git counts as the folder that it is in, and
+ * that of a worktree as the one that it is in.
  */
 function isItsMain(folder: string): boolean {
-  if (path.basename(folder) === ".git" || isOfWorktree(folder)) return false;
-  if (tried(() => lstatSync(path.join(folder, "HEAD"))) === null) return false;
+  if (path.basename(folder) === ".git" || isOfWorktree(folder) || !hasHead(folder)) return false;
   const common = tried(() => real(commonDirOf(folder)));
-  return common === null || ["objects", "refs"].every((name) => existsSync(path.join(common, name)));
+  return common === null || ["objects", "refs"].every((name) => tried(() => (accessSync(path.join(common, name), constants.X_OK), name)) !== null);
+}
+
+/** Whether git takes the HEAD in `folder` for that of a git folder, so that a folder that only looks like one doesn't end the way up: a link to a path that starts with refs/, which needn't be there, or a file that names such a ref or starts with a commit's hash. Its bytes are read as latin1, since a branch's name needn't be UTF-8. */
+function hasHead(folder: string): boolean {
+  const head = path.join(folder, "HEAD");
+  const names = tried(() => {
+    if (lstatSync(head).isSymbolicLink()) return readlinkSync(head).startsWith("refs/");
+    return lstatSync(head).isFile() && /^(ref:[ \t\r\n]*refs\/|[0-9a-fA-F]{40})/.test(readFileSync(head, "latin1"));
+  });
+  return names === true;
+}
+
+/** Whether the settings in the git folder `gitDir` name the folder with the repo's files, as core.worktree. Git then finds that checkout from inside the git folder too. This goes by their text, and is true when the config can't be read, since that may name one. */
+function namesFiles(gitDir: string): boolean {
+  const names = (file: string) => tried(() => statSync(path.join(gitDir, file)).isFile() && /^\s*(\[[^\]]*\]\s*)?worktree\s*=/im.test(readFileSync(path.join(gitDir, file), "utf8")));
+  return names("config") !== false || names("config.worktree") === true;
 }
 
 /** Whether the path `gitDir` is right in the `worktrees` of a git folder, where git makes the git folders of a repo's worktrees. That folder has a HEAD, which another folder with a `worktrees` in it has not. */

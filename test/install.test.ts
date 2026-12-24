@@ -512,23 +512,30 @@ test("hive install watch and hive uninstall watch with a space's folder say whic
   const [web, api] = [clonedRepo(t).checkout, clonedRepo(t).checkout];
   const mini = mac(t);
   const space = withSpace(mini, { web, api });
+  const worktree = makeWorktree(web, "A card").folder;
   const commondir = path.join(web, ".git/commondir");
   writeFileSync(commondir, "");
   const why = whyRefused(web);
   const added = mini.hive("install", "watch", space, space);
   assert.deepEqual([added.status, added.stderr], [0, ""]);
-  assert.equal(added.stdout, `${saysOfWatches(mini, [api])}A repo that is added to the space acme later gets no watch by this. Run this again then.\nThe repo of repos/web of the space acme gets no watch by this, since hive can't use that link: ${why} Run this again after that.\n`);
+  assert.equal(added.stdout, `${saysOfWatches(mini, [api])}A repo that is added to the space acme later gets no watch by this. Run this again then.\nrepos/web of the space acme is passed over, since hive can't use that link: ${why} Run this again after that, unless its repo has a watch by then.\n`);
 
   rmSync(commondir);
   assert.equal(mini.hive("install", "watch", web).status, 0);
   writeFileSync(commondir, "");
-  const kept = `If the repo of repos/web of the space acme has a watch, it still starts at login, since hive can't use that link: ${why} Run this again after that.\n`;
+  const kept = `repos/web of the space acme is passed over, since hive can't use that link: ${why} If its repo still has a watch then, run this again.\n`;
   const removed = mini.hive("uninstall", "watch", space);
   assert.deepEqual([removed.status, removed.stderr], [0, ""]);
   assert.equal(removed.stdout, `No watch starts at login any more for:\n  ${api}\nOne that runs now goes on until you stop it.\n${kept}`);
   const none = mini.hive("uninstall", "watch", space);
   assert.deepEqual([none.status, none.stdout, none.stderr], [1, "", `No watch is installed for any other repo of the space ${space}, so nothing is removed. ${kept}`]);
   saysOfWatches(mini, [web]);
+
+  assert.equal(mini.hive("install", "watch", api).status, 0);
+  const both = mini.hive("uninstall", "watch", space, worktree); // git works in the worktree, so by it the watch of web goes.
+  assert.deepEqual([both.status, both.stderr], [0, ""]);
+  assert.equal(both.stdout, `No watch starts at login any more for:\n  ${api}\n  ${web}\nOne that runs now goes on until you stop it.\n${kept}`);
+  assert.deepEqual(installedOn(mini), []);
 });
 
 /** Each row is why hive removes no watch for the space that withSpace makes, what makes it so, which may give back a function that undoes it, and how what it says starts. */

@@ -1241,6 +1241,25 @@ for (const [what, designs] of [["names a design", `design:\n  system: ${SYSTEM}\
   });
 }
 
+test("hive design and hive design saved, in the folder of a space with one repo and one whose git folder has a commondir, go by the space's design, as with two repos", (t) => {
+  const { checkout } = clonedRepo(t, { space: false });
+  const space = inSpace(t, checkout, { file: `factory: default\ndesign:\n  system: ${SYSTEM}\n` });
+  const [api] = linkSecondRepo(t, space, checkout);
+  const own = `${path.basename(path.dirname(checkout))}: ${checkout}`;
+  saveDesignFile(checkout, "system", path.join(space, "design"));
+  const says = (...args: string[]) => {
+    const { status, stdout, stderr } = hive(space, "design", ...args);
+    assert.equal(status, 0, stderr);
+    return stdout;
+  };
+  const before = says();
+  assert.ok(before.endsWith(`:\n  api: ${api}\n  ${own}\n`), before);
+  writeFileSync(path.join(api!, ".git/commondir"), "");
+  assert.equal(says(), before.replace(`  api: ${api}\n  ${own}\n`, `  ${own}\n  api: hive can't open this repo: ${whyRefused(api!)}\n`));
+  says("saved", "system");
+  assert.ok(existsSync(path.join(space, "design/saved.json")));
+});
+
 /** Each row is the issue that hive design card is given, the files saved for it already, by their path, the name of its folder under .git/hive-design/own/, and whether hive runs in the repo's checkout or in the folder of its space with one repo. */
 const CARD_DESIGNS: [what: string, issue: string, saved: string[], name: string, inSpace: boolean][] = [
   ["nothing saved", "LAB-1", [], "LAB-1", false],

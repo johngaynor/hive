@@ -323,6 +323,16 @@ const MAINS: [what: string, put: (main: Main) => void][] = [
   ],
 ];
 
+/** Each row is a folder that git doesn't take for a git folder, by its name, what makes its HEAD, or null for none, and the folders in it. */
+const NEARLY: [name: string, head: ((file: string) => void) | null, others: string[]][] = [
+  ["empty-head", (file) => writeFileSync(file, ""), ["objects", "refs"]],
+  ["head-of-text", (file) => writeFileSync(file, "ref: elsewhere\n"), ["objects", "refs"]],
+  ["head-that-is-a-link", (file) => symlinkSync("other", file), ["objects", "refs"]],
+  ["no-head", null, ["objects", "refs"]],
+  ["no-objects", (file) => writeFileSync(file, "ref: refs/heads/main\n"), ["refs"]],
+  ["no-refs", (file) => writeFileSync(file, "ref: refs/heads/main\n"), ["objects"]],
+];
+
 const commonDirIn = (folder: string) => git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir");
 
 for (const [what, put] of MAINS) {
@@ -334,12 +344,18 @@ for (const [what, put] of MAINS) {
     const { folder, gitDir, shown } = main;
     const below = path.join(folder, "src");
     mkdirSync(path.join(below, ".git"), { recursive: true }); // Git passes by one that is no git folder.
-    writeFileSync(path.join(below, "HEAD"), ""); // Nor does this make the folder itself one.
+    /** Folders that git passes by too, since each has only a part of what makes a folder itself a git folder. */
+    const nearly = NEARLY.map(([name, head, others]) => {
+      const at = path.join(below, name);
+      for (const other of others) mkdirSync(path.join(at, other), { recursive: true });
+      if (head !== null) head(path.join(at, "HEAD"));
+      return at;
+    });
     const linked = path.join(path.dirname(folder), "linked");
     symlinkSync(folder, linked);
     const gits = notesGit(t, folder);
     for (const [name, run] of WAYS) {
-      for (const at of [folder, below, linked]) {
+      for (const at of [folder, below, ...nearly, linked]) {
         await assert.rejects(
           async () => run(at),
           (error) => {
@@ -354,7 +370,7 @@ for (const [what, put] of MAINS) {
     assert.deepEqual([gits(), gh.calls()], [[], []]);
 
     rmSync(path.join(gitDir, "commondir"), { recursive: true });
-    assert.deepEqual([folder, below].map(commonDirIn), [gitDir, gitDir]);
+    for (const at of [folder, below, ...nearly]) assert.equal(commonDirIn(at), gitDir, at);
     assert.notDeepEqual(gits(), [], "the git that notes where it starts is the one that runs");
   });
 }

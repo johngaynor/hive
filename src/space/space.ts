@@ -307,8 +307,9 @@ function missingAt(file: string): string {
   return real;
 }
 
-/** Why the repo in `main`, where git failed with `error`, can't be opened, or null when there is no repo there. Where hive refused to run git, there is one, also when its .git is gone. */
+/** Why the repo in `main`, where git failed with `error`, can't be opened, or null when there is no repo there. Where hive refused to run git, there is one, also when its .git is gone, but not in a git folder itself. */
 function whyClosed(main: string, error: unknown): string | null {
+  if (isInGitFolder(error)) return null;
   if (error instanceof HiveError) return error.message;
   try {
     lstatSync(path.join(main, ".git"));
@@ -398,11 +399,24 @@ export interface Refused {
 /** Whether git opens `main`. `own` is the main folder of the repo of a checkout in which git has just run, or null with none. That one opens also when hive refuses to run git in it, as while the repo's own git folder has a commondir, since the checkout may be a worktree, where git goes on. */
 function openedAt(main: string, own: string | null = null): Opened {
   try {
-    const opens = checkoutOf(main) !== null;
+    const opens = linkedCheckout(main) !== null;
     return { opens, why: null, isRepo: opens };
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
     return main === own ? { opens: true, why: null, isRepo: true } : { opens: false, why: error.message, isRepo: error instanceof NoGitInMain };
+  }
+}
+
+/** Whether `error` is hive's refusal to run git in a repo's git folder itself, as in a bare repo. A link to one counts for nothing in a space, with a commondir in it as without, since git finds no checkout there. */
+export const isInGitFolder = (error: unknown): boolean => error instanceof NoGitInMain && error.inGitFolder;
+
+/** The checkout that `folder`, where a link of a space leads, is in, as checkoutOf gives it, or null also in a git folder in which hive runs no git. */
+export function linkedCheckout(folder: string): string | null {
+  try {
+    return checkoutOf(folder);
+  } catch (error) {
+    if (isInGitFolder(error)) return null;
+    throw error;
   }
 }
 

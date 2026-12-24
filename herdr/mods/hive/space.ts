@@ -127,7 +127,7 @@ function shownOf({ name, folder, claudeMd, uses, problem, notFor, factories }: S
 /** The links in the repos/ of the space in `folder` that eachLink gives, or why that can't be read. */
 function reposOf(folder: string): Pick<ShownSpace, "repos" | "reposProblem"> {
   try {
-    const several = hasSeveralRepos(folder); // Not linkedRepos, which counts the same but throws for a link that leads to itself.
+    const several = hasSeveralRepos(folder); // Not linkedRepos, which throws for a link that leads to itself, and leaves out a repo in whose main folder hive runs no git.
     return { repos: eachLink(folder).map((link) => repoOf(link, several)) };
   } catch (error) {
     if (!(error instanceof SpacesUnread)) throw error;

@@ -1,4 +1,4 @@
-// Starts hive: space repo, space remove, factories
+// Starts hive: space repo, space remove, space rename, factories
 // What hive space repo does about a link that it can't follow, and hive space remove.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -265,6 +265,24 @@ test("hive space remove deletes the space, its links and its own factories, and 
   assert.equal(readRun(folder)?.factory, DEFAULT);
   const listed = JSON.parse(hive(checkout, "factories", "--json").stdout) as { spaces: { name: string }[] };
   assert.equal(listed.spaces.find((one) => one.name === name), undefined);
+});
+
+test("hive space repo, hive space remove and hive space rename go on as before with a link to a bare repo that has a commondir", (t) => {
+  const { a, b, space, name, old } = twoRepos(t);
+  const bare = path.join(path.dirname(a), "bare.git");
+  git(a, "init", "--quiet", "--bare", bare);
+  symlinkSync(bare, path.join(space, "repos/bare"));
+  const says = () =>
+    [["repo", name, b, "--add"], ["repo", name, "--remove", path.basename(old)], ["remove", name], ["rename", name, `${name}-now`]].map((args) => {
+      const { status, stdout, stderr } = hive(b, "space", ...args, "--dry-run");
+      return { status, stdout, stderr };
+    });
+  const before = says();
+  assert.deepEqual(before.map(({ status }) => status), [0, 0, 0, 0]);
+  for (const text of [`${b}/.git\n`, ""]) {
+    writeFileSync(path.join(bare, "commondir"), text);
+    assert.deepEqual(says(), before);
+  }
 });
 
 test("hive space remove isn't held back by a card under way whose factory was expanded from one of the space's own, which goes on", (t) => {

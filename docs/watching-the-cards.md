@@ -98,7 +98,7 @@ It takes the folder of a [space](spaces.md#spaces) too, which stands for every r
 hive install watch ~/.hive/spaces/acme ~/projects/web
 ```
 
-A repo that is added to the space later gets no watch by this, so run it again then. For a space with no repo, it installs nothing, also for the other folders that you name, and says so. A repo of the space gets none either while its link leads to where [hive runs no git](what-an-agent-can-do.md#what-an-agent-can-do). The others get theirs, and hive names that link, says why, and that you are to run the command again after that. When the space has no other repo, it installs nothing.
+A repo that is added to the space later gets no watch by this, so run it again then. For a space with no repo, it installs nothing, also for the other folders that you name, and says so. A link of the space to where [hive runs no git](what-an-agent-can-do.md#what-an-agent-can-do) is passed over: the space's other repos get their watches, and hive names the link and says why. Put that right and run the command again. When the space has no other repo, it installs nothing.
 
 Each watch runs in its repo's main folder. None starts until the next login, so start one now as above if you want it before that. Another command has them start no more, for the repos that you name, by their own folders or by the folder of their space, or for all when you name none:
 
@@ -108,7 +108,7 @@ hive uninstall watch ~/.hive/spaces/acme
 hive uninstall watch
 ```
 
-A repo of the space that has no watch is passed over. For a space with no repo, or with no watch for any of its repos, it removes nothing, also for the other folders that you name, and says so. While a link of the space leads to where hive runs no git, a watch of that repo still starts at login, and hive names the link and says why.
+A repo of the space that has no watch is passed over. For a space with no repo, or with no watch for any of its repos, it removes nothing, also for the other folders that you name, and says so. A link of the space to where hive runs no git is passed over here too, and hive names it and says why. Once that is put right, run the command again if its repo still has a watch.
 
 A watch that runs goes on after either command.
 
