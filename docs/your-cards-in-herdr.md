@@ -50,28 +50,28 @@ Under the filters are two sections, **Yours**, with your Mac first, and **Rented
 - **Up,** for how long a rented machine has been up, such as `38m` or `1h 12m`. It is a dash for yours, and for a rented one that isn't connected.
 - **Per hour,** the price of a rented machine, such as `$0.17`, and a dash for yours.
 
-When the tile is less than 1100 pixels wide, as in a window less than about 2865 wide, the rows leave out **Up** and **Per hour**, and the bars of CPU and Memory are shorter, to leave more room for what a machine runs. Pick a rented machine to see both in the pane. In a window less than about 2365 wide, the rest of a row doesn't fit beside the pane either, so the end of the rows is cut off, and in a narrow window the pane is too. Make the window wider to see them.
+When the tile is less than 754 pixels wide, as in a window less than about 2290 wide, the rows leave out **Up** and **Per hour**, and the bars of CPU and Memory are shorter, to leave more room for what a machine runs. Pick a rented machine to see both in the pane. When the tile is less than about 453 pixels wide, as in a window less than about 1790 wide, the rest of a row doesn't fit either, so the end of the rows is cut off. Make the window wider to see it.
 
-Click a row to pick its machine. The row is then marked, and the pane at the right of the filters and the list has the machine's icon, name and state. At the right of those it says `CPU high` or `memory high`, or both, in orange from 75% and in red from 90%.
+Click a row to pick its machine. The row is then marked, and the machine opens in the pane under the list, which is as wide as the list. The list scrolls in the height that is left. The pane's first line has the machine's icon, name and state, and after those `CPU high` or `memory high`, or both, in orange from 75% and in red from 90%. At the right end of that line is the button that gives a rented machine back. Under it, side by side, are the machine's CPU and memory, its lines and its last runs.
 
-Under that are two cells, **CPU** and **Memory**, each with how much is in use now, in the same colour as in the row, over a chart of the last 30 minutes. So you can tell a machine that has been overloaded for a while from one with a short peak. A chart has room for 15 bars, one for each 2 minutes, counted back from now, with the newest at the right. Each bar is the mean of what Fleet read in its 2 minutes, orange from 75% and red from 90%. The others are grey, but for the newest, which is brighter. 2 minutes in which Fleet read nothing, such as while another view showed, have no bar, and their place stays empty. So the charts fill up while you stay in Compute, and start empty with Herdr. A machine that can't be read now has a dash in place of the figure, and keeps the bars from before.
+At the left are two cells, **CPU** and **Memory**, each with how much is in use now, in the same colour as in the row, over a chart of the last 30 minutes. So you can tell a machine that has been overloaded for a while from one with a short peak. A chart has room for 15 bars, one for each 2 minutes, counted back from now, with the newest at the right. Each bar is the mean of what Fleet read in its 2 minutes, orange from 75% and red from 90%. The others are grey, but for the newest, which is brighter. 2 minutes in which Fleet read nothing, such as while another view showed, have no bar, and their place stays empty. So the charts fill up while you stay in Compute, and start empty with Herdr. A machine that can't be read now has a dash in place of the figure, and keeps the bars from before.
 
-Under the cells are these lines:
+In the middle are these lines:
 
 - **Running,** only while it runs tests: the card and its step, and how many of the tests have ended, such as `41 of 96 tests`. While no one knows how many there are, it has those that have ended, such as `87 tests so far`, or only the card before the first has.
 - **Kind,** `rented` or `yours`.
 - **Up,** only for a rented one: for how long it has been up, what it has cost in that time, and its price, such as `52m · $0.15 so far at $0.17 an hour`. One that isn't connected has only its price, such as `$0.17 an hour`.
 
-At the foot of the pane, a rented machine has a button that gives it back:
+At the right end of the pane's first line, a rented machine has a button that gives it back:
 
 - **Give back** when it is idle, as in its row.
 - **Give back when done** when it has a run. The machine gets no new runs, and goes once that one ends, so you needn't wait for it. Its row has no button until you click this one.
 
 One that is lost, or off with no run, has neither, and nor has a machine of yours.
 
-Point at a line that is cut short for the whole of it. A filter that leaves your picked machine out of the list doesn't change the pane, which goes on showing it. With no machine picked, or once the picked one is no longer listed, the pane says `Pick a machine.` Your pick lasts while Herdr runs, so a machine that comes back is picked again.
+Point at a line that is cut short for the whole of it. A filter that leaves your picked machine out of the list doesn't change the pane, which goes on showing it. With no machine picked, or once the picked one is no longer listed, the pane says only `Pick a machine.`, and the list has the rest of the height. Your pick lasts while Herdr runs, so a machine that comes back is picked again.
 
-Under the lines, **Its runs** lists the test runs that ended on that machine, the newest first and 20 at most. The list scrolls when they don't all fit. Each has:
+At the right, **Its runs** lists the test runs that ended on that machine, the newest first and 20 at most. The list scrolls when they don't all fit. Each has:
 
 - **The title of the card** that the tests ran for, or the name of the repo for a run with no card, such as one by hand. Point at it for the whole of it, with the card's ID.
 - **How it went,** with a light: `185 passed` in green, or `failed` in red. A run whose tests didn't report how many there were says only `passed`. One from before hive kept how a run went has a dash.
@@ -83,7 +83,7 @@ The runs come from [`~/.hive/compute.jsonl`](tests.md#what-the-tests-use), so on
 
 - **While it is on its way, its row and the pane both say `Giving back…`** and can't be clicked there, also once its run has ended and the machine shows as `Off`, and after a visit to Vibe. One that is `Off` isn't under the filter **Idle**, so pick **All** or **Rented** to see its row.
 - **Herdr has to stay open until the machine is gone.** If it closes while hive waits for the run to end, hive keeps the machine. It then stands as it did before your click, so it gets test runs again unless it was switched off or held.
-- **When it fails, why is in red under the machine's row,** cut short to fit, and whole under the pane's lines, over Its runs. While it shows there, the cells, the lines, the reason and Its runs scroll as one, so a long reason can be read to its end, and the button stays in place at the foot. Point at the one under the row for the whole of it. It goes with your next click on either button, and once the dispatcher no longer has the machine. The row has its button again once the machine is idle, and the pane also while it has a run.
+- **When it fails, why is in red under the machine's row,** cut short to fit, and whole under the machine's lines in the middle of the pane. The lines and the reason scroll together there, so a long reason can be read to its end, and the rest of the pane, with the button, stays in place. Point at the one under the row for the whole of it. It goes with your next click on either button, and once the dispatcher no longer has the machine. The row has its button again once the machine is idle, and the pane also while it has a run.
 - **It has 2 hours.** After that Herdr ends it, and the tile says so. If the machine is still `Off` then, switch it on again with [`hive machine on`](tests.md#running-the-tests-on-other-machines) in a terminal, and the button comes back.
 - **It can't give back a machine that `hive rent` doesn't list,** such as one of your own that you gave a price, or one launched at AWS without the tag `hive-rent=yes`. The button is there all the same, since any machine with a price counts as rented here. A click then changes nothing, and the tile says `No rented machine is called mini-1.`, or why AWS couldn't be asked.
 - **After a restart of Herdr, the tile no longer knows of one that was on its way.** Give the machine back again if it is still there. If it is still `Off`, switch it on again with `hive machine on` first.

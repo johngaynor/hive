@@ -111,7 +111,7 @@ export function barsOf(history, now) {
 }
 
 /**
- * The machine whose full name is `picked`, as the pane beside the list has it, or
+ * The machine whose full name is `picked`, as the pane under the list has it, or
  * null when none is picked or it is gone: its name, state and kind, and its lines.
  * How far its run is shows only while it runs, and what it costs only when it is rented.
  * `back` is what the button that gives it back says, or null for one that has none: a
