@@ -285,11 +285,11 @@ test("a card goes through the steps inside a step and then the one after it, and
   assert.deepEqual(log.filter(({ event }) => event !== "started").map(({ step, event }) => [step, event]), [["triage", "done"], ["build", "done"], ["check", "needs-human"], ["check", "done"], ["release", "done"]]);
 });
 
-test("show says which label leads to which step inside a step, and --mermaid draws it", (t) => {
-  const folder = nested(copyOfFactory(t), INNER_BY_LABEL.replace("Triage it., to: ship", "Triage it., to: [{ stage: ship, when: It is clear. }, { stage: end, when: It is not. }]").replace("Release it., to: end", "Release it., to: ship"));
+test("show says which label leads to which step inside a step, and names the step around them for x-without-app, and --mermaid draws it", (t) => {
+  const folder = nested(copyOfFactory(t), INNER_BY_LABEL.replace("Triage it., to: ship", "Triage it., x-without-app: ship, to: [{ stage: ship, when: It is clear. }, { stage: end, when: It is not. }]").replace("Release it., to: end", "Release it., to: ship"));
   const { status, stdout, stderr } = hive(folder, "show", folder);
   assert.equal(status, 0, stderr);
-  assert.ok(stdout.includes("\ntriage (lead, the main agent)\n  runs on opus\n  then fast, for a card with the label Flow/fast: It is clear.\n  then plan: It is clear.\n  then end: It is not.\n"), stdout);
+  assert.ok(stdout.includes("\ntriage (lead, the main agent)\n  runs on opus\n  runs no agent in a repo with no app for it: then ship\n  then fast, for a card with the label Flow/fast: It is clear.\n  then plan: It is clear.\n  then end: It is not.\n"), stdout);
   assert.ok(stdout.endsWith("\nrelease (lead, the main agent)\n  runs on opus\n  then fast, for a card with the label Flow/fast\n  then plan\n"), stdout);
 
   const drawn = hive(folder, "show", nested(folder, INNER_BY_LABEL), "--mermaid");

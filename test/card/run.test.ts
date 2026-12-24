@@ -13,7 +13,7 @@ import { logTests } from "../../src/card/log.ts";
 import { git } from "../../src/git/git.ts";
 import { END, readFactory } from "../../src/factory/factory.ts";
 import { answerGate, runCard } from "../../src/card/run.ts";
-import { MOST_TIMES, approves, position } from "../../src/card/position.ts";
+import { MOST_TIMES, approves, position, ranTooOften } from "../../src/card/position.ts";
 import type { StartCard } from "../../src/card/run.ts";
 import { cardsShown } from "../../src/card/step.ts";
 import { startCard } from "../../src/card/start.ts";
@@ -367,6 +367,15 @@ for (const [what, between] of COUNTS_AGAIN) {
     assert.equal(position(factory, { ...newRun("A card", "."), handoffs }).gate?.prompt, ASKS_FIRST, "hive asks at send-back 4");
   });
 }
+
+test("a step that hive skipped still counts where it stops a card that goes round: at the send-back after the third, and at the step's sixth run", () => {
+  const round = [skipped("qa", "pr"), skipped("pr", "qa")];
+  const gateAfter = (rounds: number) => position(factory, { ...newRun("A card", "."), handoffs: Array.from({ length: rounds }, () => round).flat() }).gate;
+  assert.equal(gateAfter(3), undefined);
+  assert.equal(gateAfter(4)?.prompt, "pr has sent this card back to qa 3 times with no word from you in between, and sends it back again. Approve to have qa go on with it, or say what to do instead.");
+  const mayNot = (times: number) => ranTooOften({ ...newRun("A card", "."), handoffs: Array.from({ length: times }, () => skipped("qa", "qa")) }, "qa");
+  assert.deepEqual([mayNot(MOST_TIMES - 1), mayNot(MOST_TIMES)], [false, true]);
+});
 
 /** Each row is how a card got stuck, its hand-offs, the step it is stuck at, and whether that one crashes first. */
 const STUCK: [what: string, handoffs: Handoff[], step: string, crashes: boolean][] = [

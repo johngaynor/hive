@@ -507,11 +507,12 @@ export const SERVICES_YAML = "services:\n  db: { recipe: postgres }\n  cache: { 
  * the worktree that it is labelled with, or with the Compose project too when
  * hive asks for that. They are `stacks`, which are those that `setStacks` sets,
  * and those that `up` brought up since, until `down` takes them down. Its
- * calls aren't among `calls`. It also puts a sysctl first on the PATH, which
+ * calls aren't among `calls`, but `wasAsked` says whether docker was run at
+ * all, by any call. It also puts a sysctl first on the PATH, which
  * says that the Mac has 16 GB and normal memory pressure, unless `memory`
  * says otherwise, with pressure as macOS has it: 1, 2 or 4.
  */
-export function fakeDocker(t: TestContext, fails?: { when: string; says: string }, stacks: { project: string; worktree: string }[] = []): { calls: () => string[]; compose: () => string; stacks: (worktrees: string[]) => void; up: () => string[]; lineAtDown: () => { checkout: string; state: string }[]; memory: (set: { size?: number; pressure?: number }) => void } {
+export function fakeDocker(t: TestContext, fails?: { when: string; says: string }, stacks: { project: string; worktree: string }[] = []): { calls: () => string[]; wasAsked: () => boolean; compose: () => string; stacks: (worktrees: string[]) => void; up: () => string[]; lineAtDown: () => { checkout: string; state: string }[]; memory: (set: { size?: number; pressure?: number }) => void } {
   const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const [log, compose, listed, size, pressure] = ["log", "compose.yaml", "ps", "size", "pressure"].map((name) => path.join(folder, name)) as [string, string, string, string, string];
@@ -538,11 +539,12 @@ export function fakeDocker(t: TestContext, fails?: { when: string; says: string 
   // What the line of cards for a service slot holds as a stack goes down, which a hive that swaps its stack is to keep its place in.
   const downed = `case "$*" in *" down "*) for one in "$HOME"/.hive/services-line/*; do [ ! -f "$one" ] || { cat "$one"; echo; } >> "${folder}/line-at-down"; done; while IFS= read -r one; do [ "\${one%%\t*}" = "$3" ] || printf '%s\\n' "$one"; done < "${listed}" > "${listed}.new"; mv "${listed}.new" "${listed}" ;; esac\n`;
   commands(t, {
-    docker: `${lists}echo "$*" >> "${log}"\ncase "$*" in *" up "*) cat > "${compose}" ;; *" -f - "*) cat > /dev/null ;; esac\n${failing}${upped}${downed}${ports}`,
+    docker: `: > "${folder}/asked"\n${lists}echo "$*" >> "${log}"\ncase "$*" in *" up "*) cat > "${compose}" ;; *" -f - "*) cat > /dev/null ;; esac\n${failing}${upped}${downed}${ports}`,
     sysctl: `for name in "$@"; do case "$name" in hw.memsize) echo "hw.memsize: $(cat "${size}")" ;; kern.memorystatus_vm_pressure_level) echo "kern.memorystatus_vm_pressure_level: $(cat "${pressure}")" ;; esac; done`,
   });
   return {
     calls: () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : []),
+    wasAsked: () => existsSync(path.join(folder, "asked")),
     compose: () => readFileSync(compose, "utf8"),
     stacks: (worktrees) => hold(worktrees.map((worktree) => ({ project: `hive-${path.basename(worktree)}`, worktree }))),
     up: () => readFileSync(listed, "utf8").split("\n").filter(Boolean).map((line) => line.split("\t")[1]!),

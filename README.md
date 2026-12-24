@@ -227,7 +227,7 @@ Each subject has a doc of its own in `docs/`:
 - [The factory spec](docs/the-factory-spec.md): the version of the Open Factory Spec that hive reads, what of it hive refuses, a prompt's parameters, and what a factory can import and extend.
 - [The default factory](docs/the-default-factory.md): the steps that hive's own factory takes a card through, and the labels that change them.
 - [The docs factory](docs/the-docs-factory.md): hive's factory for a card that changes only docs, its steps and how to use it.
-- [A step's keys](docs/step-keys.md): the keys of a step or a gate in `factory.yaml`: `x-model`, `x-web`, `x-subagents`, `x-may`, `x-findings`, `x-services`, `x-without-app` and `x-label`. Also a worker's effort.
+- [A step's keys](docs/step-keys.md): the keys of a step or a gate: `x-model`, `x-web`, `x-subagents`, `x-may`, `x-findings`, `x-services`, `x-without-app` and `x-label`. Also a worker's effort.
 - [The code](docs/the-code.md): how hive's own code is laid out.
 
 ## The default factory
