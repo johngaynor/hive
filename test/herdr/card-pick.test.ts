@@ -1,5 +1,5 @@
 // Starts hive: none
-// The card that is picked in the layout hive-v3, which any tile can read and be told of.
+// The card that is picked in the layout hive-v3, which any tile can read.
 // That a click in the tile Pipeline picks one is in pipeline-tile.test.ts.
 import assert from "node:assert/strict";
 import path from "node:path";
@@ -8,7 +8,7 @@ import { context, fakeHerdr, newWorld, world } from "../fake-herdr.ts";
 
 fakeHerdr();
 newWorld();
-const { lookAtPick, onPick, pickCard, pickedCard }: any = await import("../../herdr/mods/hive/card-pick.js");
+const { lookAtPick, pickCard, pickedCard }: any = await import("../../herdr/mods/hive/card-pick.js");
 
 const card = (name: string, more: object = {}) => ({ name, folder: `/code/${name}`, status: "Working", steps: ["plan", "build"], at: 0, ...more });
 /** What the panel read in the Herdr space s1: of one repo, or of a space with the repos api and web. */
@@ -24,31 +24,25 @@ function reads(at: object): void {
   lookAtPick(at, context());
 }
 
-test("a tile reads which card is picked, and is told as another is picked and as the pick ends, until it stops listening", () => {
+test("a tile reads which card is picked, as another is picked and as the pick ends, and only a click that picks one asks for a redraw", () => {
   newWorld();
   reads({ ...ONE, cards: [card("a"), card("b", { status: "Asking" }), card("done", { status: "Finished" })] });
   assert.equal(pickedCard(), null, "none at the start");
-  const told: unknown[] = [];
-  const stop = onPick((folder: string | null, cx: any) => {
-    cx.notify(); // It is that of the call, which still works.
-    told.push([folder, pickedCard()]);
-  });
-  const click = (name: string) => pickCard(`/code/${name}`, context());
+  /** Clicks the card, and gives how many redraws that asked for, and the picked card after it. */
+  const click = (name: string) => {
+    const cx = context();
+    pickCard(`/code/${name}`, cx);
+    return [cx.notified, pickedCard()];
+  };
 
-  click("a");
-  assert.deepEqual(told, [["/code/a", "/code/a"]]);
-  click("a");
-  assert.deepEqual([pickedCard(), told.length], ["/code/a", 1], "it was picked already");
-  click("b");
-  assert.deepEqual(told.at(-1), ["/code/b", "/code/b"]);
-  for (const name of ["done", "gone"]) click(name);
-  assert.deepEqual([pickedCard(), told.length], ["/code/b", 2], "a card that ended since the tile was drawn isn't picked");
+  assert.deepEqual(click("a"), [1, "/code/a"]);
+  assert.deepEqual(click("a"), [0, "/code/a"], "it was picked already");
+  assert.deepEqual(click("b"), [1, "/code/b"]);
+  for (const name of ["done", "gone"]) assert.deepEqual(click(name), [0, "/code/b"], "a card that ended since the tile was drawn isn't picked");
 
   reads({ ...ONE, cards: [card("a")] });
-  assert.deepEqual(told.slice(2), [[null, null]]);
-  stop();
-  click("a");
-  assert.deepEqual([pickedCard(), told.length], ["/code/a", 3]);
+  assert.equal(pickedCard(), null);
+  assert.deepEqual(click("a"), [1, "/code/a"]);
 });
 
 /** Each row is what the panel had read as the card /code/a was picked, what it reads after that, and whether the card is still picked then. */
@@ -106,10 +100,7 @@ test("the panel's own read of the cards ends the pick, with no tile drawn", asyn
   await end([card("a")]);
   pickCard("/code/a", context());
   assert.equal(pickedCard(), "/code/a");
-  const told: unknown[] = [];
-  const stop = onPick((folder: string | null) => told.push(folder));
   for (const { ms, tick } of cx.timers) if (ms === 5000) tick(context());
   await end([]);
-  stop();
-  assert.deepEqual([pickedCard(), told], [null, [null]]);
+  assert.equal(pickedCard(), null);
 });
