@@ -1,5 +1,6 @@
-// The Routines tab of Vibe, over the side that your terminals are on, and the view
-// Routines of the layout hive-v3. First a row for
+// The view Routines of the layout hive-v3, one tile that fills the right side, with the
+// frame of tile.js and a title, under which the rows scroll by themselves. The block at
+// the left of the head row reads what they are of, as main.js says. First a row for
 // each routine that hive do lists, with what it does, where the repo's hive.yaml
 // names a place for a routine's card and the routine gives one, that it can make
 // a card there and start it, or add to its open issue, and a Start, which runs
@@ -15,38 +16,27 @@
 // ended, the newest first, in the words of ended.js: each with what became of
 // its card, or that it was stopped, was killed or failed with no report. A click
 // on one with a report shows that, which is read only then, and another puts it
-// away. Routines need nothing from you, so the tab has no count.
+// away.
 //
 // In the folder of a space with several repos, the rows are those of the routines
 // that can be started, run and ended on all of them, each with its repo's name as
 // a Tag. Start then runs `hive do --repo <repo> <name>` in the space's folder. A
 // repo of a space whose routines can't be read is named in red over those that run
-// and ended on the others, with why.
-//
-// As on the Dashboard, another space shows its own repo here, and in Vibe going to
-// another tab of the same space shows your terminals again.
-//
-// The layout hive-v3 has the same rows as its view Routines, one tile that fills the
-// right side, with the frame of tile.js and a title, under which the rows scroll by
-// themselves. There the block at the left of the head row reads them, as the word's
-// view does in Vibe, and no tab changes the view, since V3 has no terminals.
+// and ended on the others, with why. Another space shows its own repo here.
 import { div } from "gpui-kit";
 import { TextView, h_flex, v_flex } from "gpui-base";
 import { exec, spaces } from "herdr";
-import { noCardsNote, unreadRepos } from "./agents.js";
-import { panel } from "./dashboard.js";
+import { panel } from "./boxes.js";
+import { noCardsNote, unreadRepos } from "./card-list.js";
 import { endedLine, reportOf } from "./ended.js";
-import { isV3 } from "./layout.js";
 import { routineRows, startRows } from "./routines.js";
 import { presses, seen } from "./seen.js";
 import { pressKey, startWith, startsIn } from "./starting.js";
 import { repoTag, small, stopRunning } from "./switch.js";
-import { closedHere } from "./tabs.js";
 import { frame } from "./tile.js";
-import { asked, show, shown } from "./views.js";
 import { NO_REPO, STOPS_MS, keyOf } from "./watching.js";
 
-/** What the tab says under the routines that can be started, when none runs or has ended. */
+/** What the tile says under the routines that can be started, when none runs or has ended. */
 const NONE = "No routine runs or has ended on this repo.";
 /** What it says then in the folder of a space with several repos. */
 const NONE_ACROSS = "No routine runs or has ended on any repo of this space.";
@@ -124,12 +114,11 @@ const ACROSS_SAMPLES = [
   [across({ running: [{ ...FLAKY, repo: "api" }], unread: UNREAD }), { space: "s2" }],
 ];
 
-/** The samples `all`, each as `draws` draws it, which is `page` or `tile`. */
-const drawn = (t, name, all, draws = page) => all.map(([at, state], i) => div().id(`${name}-sample-${i}`).h(400).flex_none().child(draws(t, at, { reports: new Map(), presses: NO_STOPS, starts: new Map(), space: "s1", now: NOW, ...state })));
+/** The samples `all`, drawn. */
+const drawn = (t, name, all) => all.map(([at, state], i) => div().id(`${name}-sample-${i}`).h(400).flex_none().child(tile(t, at, { reports: new Map(), presses: NO_STOPS, starts: new Map(), space: "s1", now: NOW, ...state })));
 
-/** The tile of V3 has the same rows, so it is there once. */
 export function samples(t) {
-  return [...drawn(t, "routines", SAMPLES), ...drawn(t, "routines-tile", SAMPLES.slice(1, 2), tile)];
+  return drawn(t, "routines", SAMPLES);
 }
 
 /** The folder of a space with several repos, apart from the others, which leave little room in one check. */
@@ -142,8 +131,6 @@ export class RoutinesView {
   reports = new Map();
   /** The last press of Start on each routine, by pressKey of the folder that hive do runs in and the row's id, as startRows in routines.js has them. */
   starts = new Map();
-  /** The space and the tab that this was last drawn over, and how often a view had been asked for by then. */
-  over = {};
 
   /**
    * Runs hive do for the routine whose row has this `id`, as startRows gives it for what was read as `at`, unless no
@@ -179,14 +166,9 @@ export class RoutinesView {
   }
 
   draw(t) {
-    const space = spaces().find((space) => space.active);
-    const now = { space: space?.id, tab: space?.tabs.find((tab) => tab.active)?.id, asked };
-    const { over } = this;
-    this.over = now;
-    if (shown() === "routines" && over.asked === asked && over.space === now.space && over.tab !== now.tab && !closedHere(over.tab)) show("work");
+    const space = spaces().find((space) => space.active)?.id;
     const at = seen();
-    const draws = isV3() ? tile : page;
-    return draws(t, at, { reports: this.reports, presses: presses(), starts: this.starts, space: now.space, now: Date.now(), toggle: this.toggle.bind(this), start: (id, cx) => this.start(at, id, cx) });
+    return tile(t, at, { reports: this.reports, presses: presses(), starts: this.starts, space, now: Date.now(), toggle: this.toggle.bind(this), start: (id, cx) => this.start(at, id, cx) });
   }
 }
 
@@ -210,12 +192,7 @@ async function startIn(at, { name, repo }) {
   }
 }
 
-/** The tab in Vibe. `at` and `on` are as `rowsIn` takes them. */
-function page(t, at, on) {
-  return rowsIn(v_flex().id("routines").size_full().overflow_y_scrollbar().bg(t.background).p(16).gap(12).text_size(13).text_color(t.foreground), t, at, on);
-}
-
-/** The tile in V3: its title, and under it the same rows, which scroll by themselves. The title and the space under it are as those of the tile Space. */
+/** The tile: its title, and under it the rows, which scroll by themselves. `at` and `on` are as `rowsIn` takes them. The title and the space under it are as those of the tile Space. */
 function tile(t, at, on) {
   return frame(t).gap(8)
     .child(div().flex_none().h(20).text_size(13).font_semibold().text_color(t.foreground).child("Routines"))

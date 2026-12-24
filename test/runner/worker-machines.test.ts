@@ -60,7 +60,7 @@ const LOST: [how: string, lose: (mini: Computer, cut: () => void) => void, why: 
 ];
 
 for (const [how, lose, why, find] of LOST) {
-  test(`the panel, the watch and the Dashboard say why a machine that ${how} can't be reached, until it is back`, async (t) => {
+  test(`the panel's machines, the watch and the panel's Needs you say why a machine that ${how} can't be reached, until it is back`, async (t) => {
     const home = ownHome(t, NAMED);
     const { said } = await dispatchHere(t, { lease: 4000, hold: 500 });
     fakeGh(t);

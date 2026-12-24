@@ -4,9 +4,8 @@
 // Only the tile Space reads. It is a file of its own so that the tile Factory needs
 // nothing of how the space is read and changed.
 //
-// Herdr keeps shared values over a restart and while Vibe shows, when an old read
-// would pass for the one now, so the tile Space forgets both each time it is made
-// anew: as Herdr starts, and as you come back from Vibe.
+// Herdr keeps shared values over a restart, when an old read would pass for the one
+// now, so the tile Space forgets both each time it is made anew.
 import { setShared, shared, spaces } from "herdr";
 import { here as chatHere } from "./chat.js";
 import { seen } from "./seen.js";

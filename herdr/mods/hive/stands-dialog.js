@@ -13,7 +13,8 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, closeOverlay, openOverlay, props } from "herdr";
-import { AGE_MS, money, noCardsNote, stepsTip, unreadRepos } from "./agents.js";
+import { AGE_MS, money, stepsTip } from "./card-look.js";
+import { noCardsNote, unreadRepos } from "./card-list.js";
 import { buttonsRow, dialogOf, fact, issueButton, linkButton, onStep } from "./dialog.js";
 import { modelName } from "./find.js";
 import { stoodFor } from "./needs.js";

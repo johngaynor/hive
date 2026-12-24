@@ -307,7 +307,7 @@ export const didFor = (home: string, name: string) => didIn(home).filter((line) 
 
 export const statuses = (home: string) => rowsIn(home).map(([, status]) => status);
 
-/** The names in the rows of the panel's Tests section. */
+/** The names in the rows of the panel's tile Test runs. */
 export const names = async () => (await lineNow()).rows.map(({ name }) => name);
 
 /** The port that the dispatcher of that home folder listens on, its workers' token, and the token that is for its own computer alone. */

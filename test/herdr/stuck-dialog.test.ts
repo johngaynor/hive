@@ -48,7 +48,6 @@ async function v3(cards: object[], more: object = {}) {
   newWorld({ props: { part: "stuck", folder: FOLDER, overlay: "o1" } });
   reads(cards, more);
   fakeHerdr();
-  await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it, since it and dashboard.js import each other.
   const { NeedsSection }: any = await import("../../herdr/mods/hive/needs.js");
   const { StuckDialog }: any = await import("../../herdr/mods/hive/stuck-dialog.js");
   const [ofTile, ofDialog] = [context(), context()];

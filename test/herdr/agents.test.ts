@@ -8,14 +8,15 @@ const working = ({ folder = FOLDER, pid = 7, ...more }: { folder?: string; pid?:
 const other = (name: string, status: string, more: object = {}) => working({ name, folder: `/code/${name}`, status, pid: null, stop: null, ...more });
 const STOPPED = { code: 0, stdout: "The card has stopped.\n", stderr: "" };
 
-/** The Agents section with these cards read, and what a person does to it. */
+/** The section of the issues with these cards read and its pill Agents picked, and what a person does to it. */
 async function panel(...cards: object[]) {
   newWorld();
   fakeHerdr();
-  const { AgentsSection } = await import("../../herdr/mods/hive/agents.js");
+  const { IssuesSection } = await import("../../herdr/mods/hive/issues-section.js");
   const start = context();
-  const section: any = new AgentsSection(start);
+  const section: any = new IssuesSection(start);
   start.open = false;
+  read(section.draw(THEME, false, 600, 400, context())).ids.get("tab-Agents").click({}, context());
   let spawned: Promise<unknown>[] = [];
   const see = (...cards: object[]) => void (world.kept["hive-seen"] = { repo: "/code/api", cards });
   see(...cards);
@@ -28,8 +29,6 @@ async function panel(...cards: object[]) {
   return {
     see,
     draw,
-    /** Types the words in the search box, in place of any there. */
-    search: (words: string) => section.search.set_value(words),
     /** Whether a card's Stop can be pressed, or null when it has none. */
     can: (folder = FOLDER) => {
       const button = draw().ids.get(`stop-${folder}`);
@@ -103,66 +102,12 @@ for (const [what, card, bees] of BEES) {
   });
 }
 
-test("the head starts 12 px in, also with the sidebar hidden and the window not in full screen, since the window's buttons are over the Chat head", async () => {
-  newWorld({ fullscreen: false, layout: { id: "root", children: [{ id: "sidebar", hidden: true, children: [] }] } });
-  fakeHerdr();
-  const { AgentsSection }: any = await import("../../herdr/mods/hive/agents.js");
-  const [head] = new AgentsSection(context()).draw(THEME, false, 600, 400, context()).kids;
-  assert.ok(read(head).ids.has("tab-Agents"), "it is the head");
-  assert.equal(head.padLeft, 12);
-});
-
-test("the head has the pill Agents alone, always lit, with the count of all the cards, also of those that the search hides, and a click on it does nothing", async () => {
-  const { draw, search } = await panel(working(), other("pull", "On PR", { id: "LAB-2", title: "Page through the orders" }));
-  const rows = () => [...draw().ids.keys()].filter((id) => String(id).startsWith("card-"));
-  for (const [words, shown] of [["", [`card-${FOLDER}`, "card-/code/pull"]], ["page", ["card-/code/pull"]], ["no such card", []]] as const) {
-    search(words);
-    const { ids } = draw();
-    assert.deepEqual([...ids.keys()].filter((id) => String(id).startsWith("tab-")), ["tab-Agents"], words);
-    const pill = ids.get("tab-Agents");
-    assert.deepEqual([read(pill).texts.map(({ text }) => text), pill.fill, "click" in pill], [["Agents", "2"], "foreground", false], words);
-    assert.deepEqual(rows(), shown, words);
-  }
-});
-
-test("the section starts no read of the issues, as it starts, as it is drawn and as time goes by", async () => {
-  newWorld({ kept: { "hive-teams": { s1: "LAB" }, "hive-seen": { space: "s1", repo: "/code/api", cards: [working()] } } });
-  fakeHerdr();
-  const { AgentsSection }: any = await import("../../herdr/mods/hive/agents.js");
-  const start = context();
-  const section = new AgentsSection(start);
-  section.draw(THEME, false, 600, 400, context());
-  assert.ok(start.timers.length > 0, "it draws the cards' times again");
-  for (const { tick } of start.timers) tick(context());
-  assert.deepEqual(world.asked, []);
-});
-
-/** Each row is a way to clear the search, on the head as it was `drawn`. */
-const CLEARS: [what: string, does: (drawn: ReturnType<typeof read>, cx: object) => void][] = [
-  ["Escape", ({ ids }, cx) => ids.get("agents-search").keyDown({ key: "escape" }, cx)],
-  ["×", ({ ids }, cx) => ids.get("agents-clear").click({}, cx)],
-];
-for (const [what, does] of CLEARS) {
-  test(`${what} clears the search of the cards`, async () => {
-    const { draw, search } = await panel(working());
-    search("no such card");
-    assert.ok(!draw().ids.has(`card-${FOLDER}`));
-    const cx = context();
-    does(draw(), cx);
-    assert.equal(cx.notified, 1);
-    const { ids } = draw();
-    assert.deepEqual([ids.has(`card-${FOLDER}`), ids.has("agents-clear")], [true, false]);
-  });
-}
-
 test("with no repo, the panel says why the space can't be used, when cards.ts says so, and else to open a terminal in a repo", async () => {
   const { draw } = await panel();
-  const unreadNote: (at: any) => string | null = (await import("../../herdr/mods/hive/agents.js")).unreadNote;
+  const unreadNote: (at: any) => string | null = (await import("../../herdr/mods/hive/card-list.js")).unreadNote;
   const noRepo = `The space /s has no repo.\nTo add one, link to the repo's main folder:\n  ln -s "<repo's main folder>" "/s/repos/"`;
   world.kept["hive-seen"] = { repo: null, cards: [], noRepo };
   assert.ok(draw().texts.some(({ text }: { text: string }) => text === noRepo));
-  const { Dashboard } = await import("../../herdr/mods/hive/dashboard.js");
-  assert.deepEqual(read((new Dashboard(context()) as any).draw(THEME)).texts.map(({ text }) => text), [noRepo], "the Dashboard says it too");
   assert.equal(unreadNote({ repo: null, noRepo }), noRepo);
   assert.equal(unreadNote({ repo: null, noRepo: null }), "Open a terminal in a repo to see its cards.");
   assert.equal(unreadNote({ repo: null }), "Open a terminal in a repo to see its cards.");
@@ -190,50 +135,21 @@ test("in the folder of a space with several repos, each card's row has its repo'
   assert.ok(!draw().ids.has(`repo-${FOLDER}`), "with one repo there is no Tag");
 });
 
-test("of two cards of the same name in two repos, each goes to its own tab, and only the one whose tab you are in is lit", async () => {
+test("Agents names each repo whose cards couldn't be read, and why, over the cards of the others", async () => {
   const { draw } = await panel();
-  const [api, web] = ["/code/api-worktrees/export", "/code/web-worktrees/export"] as const;
-  const cards = [other("export", "On PR", { folder: api, repo: "api" }), other("export", "On PR", { folder: web, repo: "web" })];
-  world.kept["hive-seen"] = { repo: null, repos: ["api", "web"].map((name) => ({ name, folder: `/code/${name}` })), cards, noRepo: "" };
-  const lit = () => [api, web].filter((folder) => draw().ids.get(`card-${folder}`).fill === "selected");
-  const click = (folder: string) => {
-    world.runs.length = 0;
-    draw().ids.get(`card-${folder}`).click({}, context());
-    return world.runs.filter(([what]: string[]) => what!.startsWith("tab."));
-  };
-  const newTab = (folder: string) => [["tab.new", { name: "hive: export", folder }]];
-  world.tabs = [{ id: "t1", name: "hive: export", active: true }];
-  world.panes = [{ tab: "t1", terminal: "a", cwd: api }];
-  assert.deepEqual([lit(), click(api), click(web)], [[api], [["tab.select", { id: "t1" }]], newTab(web)]);
-  world.tabs.push({ id: "t2", name: "hive: export", active: false });
-  world.panes.push({ tab: "t2", terminal: "b", cwd: web });
-  assert.deepEqual([lit(), click(web)], [[api], [["tab.select", { id: "t2" }]]]);
-
-  // In a terminal of web, only its cards are read.
-  world.kept["hive-seen"] = { repo: "/code/web", repos: null, cards: [other("export", "On PR", { folder: web })] };
-  world.tabs.pop();
-  assert.deepEqual(click(web), newTab(web), "the tab in the worktree of a repo whose cards aren't read isn't its own");
-  world.panes = [{ tab: "t1", terminal: "a", cwd: "/home" }];
-  assert.deepEqual(click(web), [["tab.select", { id: "t1" }]], "one that a cd took elsewhere is");
-});
-
-test("Agents and the Dashboard name each repo whose cards couldn't be read, and why, over the cards of the others", async () => {
-  const { draw } = await panel();
-  const { Dashboard } = await import("../../herdr/mods/hive/dashboard.js");
-  const dashboard: any = new Dashboard(context());
-  const red = () => [draw(), read(dashboard.draw(THEME))].map(({ texts }) => texts.filter(({ color }) => color === "ansi1").map(({ text }) => text));
-  const all = () => [draw(), read(dashboard.draw(THEME))].flatMap(({ texts }) => texts.map(({ text }) => text));
+  const red = () => draw().texts.filter(({ color }) => color === "ansi1").map(({ text }) => text);
+  const all = () => draw().texts.map(({ text }) => text);
   const unread = [{ name: "web", why: "fatal: detected dubious ownership" }, { name: "docs", why: "EACCES: permission denied" }];
   const says = ["Couldn't read the cards of web: fatal: detected dubious ownership", "Couldn't read the cards of docs: EACCES: permission denied"];
   const at = { repo: null, repos: ["api", "web"].map((name) => ({ name, folder: `/code/${name}` })), noRepo: "The space /s has more than one repo.", unread };
   world.kept["hive-seen"] = { ...at, cards: [other("pull", "See PR", { repo: "api" })] };
-  assert.deepEqual(red(), [says, says]);
-  assert.equal(all().filter((text) => text === "LAB-1").length, 2, "the card of the other repo shows in both");
+  assert.deepEqual(red(), says);
+  assert.equal(all().filter((text) => text === "LAB-1").length, 1, "the card of the other repo shows");
   world.kept["hive-seen"] = { ...at, cards: [] };
-  assert.deepEqual(red(), [says, says]);
-  for (const none of ["No cards yet. Start one with hive run.", "No card matches the search.", "Nothing needs you."]) assert.ok(!all().includes(none), `it can't tell that: ${none}`);
+  assert.deepEqual(red(), says);
+  for (const none of ["No cards yet. Start one with hive run.", "No card matches the search."]) assert.ok(!all().includes(none), `it can't tell that: ${none}`);
   world.kept["hive-seen"] = { repo: "/code/api", repos: null, cards: [], noRepo: null, unread };
-  assert.deepEqual(red(), [says, says], "also where only one repo of the space can be opened");
+  assert.deepEqual(red(), says, "also where only one repo of the space can be opened");
 });
 
 test("a long number shows whole, in a column as wide as it needs, and a short one lines up with it", async () => {

@@ -83,7 +83,6 @@ async function until<T>(look: () => T, done: (found: T) => boolean): Promise<T> 
 async function groups(): Promise<string[]> {
   newWorld();
   fakeHerdr();
-  await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it, since it and dashboard.js import each other.
   return Object.keys((await import("../../herdr/mods/hive/samples.js")).GROUPS);
 }
 

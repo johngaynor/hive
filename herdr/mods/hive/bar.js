@@ -1,10 +1,9 @@
-// The bar along the bottom of the whole window, under the sidebar and the body,
-// in the layout hive, and under the tiles in hive-v3. It is off until
+// The bar along the bottom of the whole window, under the tiles. It is off until
 // the settings' Bottom bar section switches it on, and its size and its widgets are chosen there too,
 // each widget with a switch of its own. All are one choice for this computer,
-// whatever space you are in, and Herdr keeps them when it restarts. The word's
-// view applies the bar once as Herdr starts, as it does applyLayout of layout.js,
-// and a click in the settings applies it at once.
+// whatever space you are in, and Herdr keeps them when it restarts. main.js
+// applies the bar once as Herdr starts, and a click in the settings applies it at
+// once.
 //
 // The layout has it as the hidden block hive-bar, 30 pixels high, which is shown,
 // hidden and resized here. A widget that is switched off only goes from the bar,
@@ -15,15 +14,15 @@
 // Services, Machines, Wi-Fi and Usage, in that order, with a thin line between
 // two widgets, but not before Usage.
 //
-// Services is from what the sidebar's Services section reads, which main.js
-// shares through seen.js. At Thin it is a light and a name for the watch, the
+// Services is from what main.js reads and shares through seen.js, as the tile
+// Services is. At Thin it is a light and a name for the watch, the
 // dispatcher and the notifier, green for each that runs and grey else. In the
 // folder of a space with several repos, the watch's light is for the watches of
 // all of them, as watching.js's spaceWatch sums them up: also orange when only
 // some run, and a red diamond when one can't be read, with a tooltip unless all run. At
 // Regular it has two lines: the watch with when it last looked, and the
 // dispatcher and the notifier, with "· off" for one that is off. Beside them is
-// the Start or Stop button that the sidebar's Services section has, which
+// the Start or Stop button that the tile Services has, which
 // services.js's ServicesSwitch works.
 //
 // Machines has each machine, this computer first, with its CPU / memory, each
@@ -31,11 +30,10 @@
 // has a square in the colour of its CPU and a short name. At Regular each has
 // its name, a chart of its last readings and how far its test run has got, and
 // after them how many runs wait. How the machines stand is from what tests.js
-// shares, which the Tests section reads, or in hive-v3, which has
-// none, the tile Test runs. How busy they are the
+// shares, which the tile Test runs reads. How busy they are the
 // bar reads itself, only while it shows Machines and the window can be seen: this
 // computer with reading.ts every two seconds, and the other machines over SSH, with
-// macs.ts, every five seconds, in both layouts. The tile Fleet of hive-v3 reads them
+// macs.ts, every five seconds. The tile Fleet reads them
 // too, for itself, and the two share a run of macs.ts that goes on.
 //
 // Wi-Fi is this Mac's, which wifi-reads.js reads with wifi.ts every five seconds,
@@ -72,23 +70,17 @@
 // one that claude itself uses. After the first 3 is how many more there are, such
 // as "+2", with a line for each in its tooltip. An account with no figures has an
 // empty meter and "–", with why in its tooltip, but one that is alone says why in
-// the widget, as the Usage section does.
-// In a layout with no Usage section to read the limits, the bar reads limits.ts
-// itself while Usage shows, every 2 minutes as that section does, and at once
-// when that becomes its job, and shares what it read through usage.js. But in hive-v3 the block at the left of
-// the head row reads them, whether or not the bar shows, since the settings
-// need them too.
+// the widget. The block at the left of the head row reads the limits, whether or not
+// the bar shows, since the settings need them too.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { appHome, checking, exec, layout, run, setShared, shared, window } from "herdr";
+import { appHome, checking, exec, run, setShared, shared, window } from "herdr";
 import { HERE, KEPT, cellsOf, shortName } from "./cells.js";
-import { find } from "./chat.js";
 import { fill, ink } from "./grid.js";
-import { isV3 } from "./layout.js";
 import { seen } from "./seen.js";
 import { ServicesSwitch } from "./services.js";
 import { askMacs, diamond, dropHereReading, dropReadings, here, hereName, hereReadings, machines, readings, tellHereReadings, waiting } from "./tests.js";
-import { LIMITS_MS, UsageReads, noteOf, row, tellUsage, usage } from "./usage.js";
+import { noteOf, row, usage } from "./usage.js";
 import { ONE_UNREAD, SOME_WATCHED, lookedAgo, spaceWatch } from "./watching.js";
 import { WifiReads, linkedOf, pingsText, speedText, trafficText, wifiText, wifiTip } from "./wifi-reads.js";
 
@@ -101,7 +93,7 @@ const KEY = "hive-bar";
 const OFF = "hive-bar-off";
 /** The size chosen, thin or regular. */
 const SIZE = "hive-bar-size";
-/** The bar's block in the layouts. */
+/** The bar's block in the layout. */
 const BLOCK = "hive-bar";
 /** How often the Wi-Fi is read while the widget shows. */
 const WIFI_MS = 5000;
@@ -171,18 +163,10 @@ export function applyBar() {
   if (on && barSize() !== "thin") run("layout.resize", { id: BLOCK, px: SIZES[barSize()].px });
 }
 
-/** Whether the bar reads the limits itself: while it shows Usage, and no Usage section reads them, since the layout has none. Not in hive-v3, where the block at the left of the head row reads them. */
-function readsUsage() {
-  if (isV3() || !barOn() || widgetsOff().includes("usage")) return false;
-  return find(layout(), "hive-limits") === null;
-}
-
 export class BarSection {
-  switch = new ServicesSwitch(); // The Services widget's button at Regular, which has its own clicks, as the sidebar's does.
+  switch = new ServicesSwitch(); // The Services widget's button at Regular, which has its own clicks, as that of the tile Services does.
   /** This Mac's Wi-Fi and the last measured test, for the Wi-Fi widget. */
   wifi = new WifiReads();
-  /** The reads of the limits, while the bar is the one to read them. */
-  limits = new UsageReads();
   /** This computer's readings, while the bar reads them itself for Machines, and whether a read is running, or the other machines are being asked. */
   history = [];
   now = null;
@@ -191,15 +175,11 @@ export class BarSection {
 
   constructor(cx) {
     if (cx === undefined || checking()) return;
-    // In a layout with no Usage section, none clears what Herdr kept of the usage from its last run, which would pass for the figures now. In hive-v3 the block that reads the limits does.
-    if (find(layout(), "hive-limits") === null && !isV3()) tellUsage(null);
-    // Nor may a machine's figure from then, which each layout's bar shows.
+    // Herdr keeps a machine's figure from its last run, which would pass for the one now.
     dropHereReading();
     dropReadings();
-    cx.timer.every(LIMITS_MS, (cx) => this.limits.look(cx, readsUsage(), true));
     cx.timer.every(HERE_MS, (cx) => this.readHere(cx));
     cx.timer.every(ASK_MS, (cx) => this.ask(cx));
-    this.limits.look(cx, readsUsage(), true);
     this.readHere(cx);
     this.ask(cx);
     cx.timer.every(WIFI_MS, (cx) => this.readWifi(cx));
@@ -249,7 +229,7 @@ export class BarSection {
     });
   }
 
-  /** The other machines, in both layouts, since nothing else shares their readings. */
+  /** The other machines, since nothing else shares their readings. */
   ask(cx) {
     if (!this.readsMachines()) {
       dropReadings(); // As readHere does for this computer.
@@ -266,8 +246,7 @@ export class BarSection {
     });
   }
 
-  draw(t, _narrow, _width, _height, cx) {
-    if (cx !== undefined && !checking()) this.limits.look(cx, readsUsage(), false);
+  draw(t) {
     const size = barSize();
     const now = Date.now();
     const off = widgetsOff();
@@ -277,18 +256,18 @@ export class BarSection {
   }
 }
 
-/** The machines as tests.js shares them now, with this computer's readings as they were last shared, and how many runs wait. In hive-v3 that is a dash while the machines aren't known, as before the first read, when the tile Test runs has cleared both. */
+/** The machines as tests.js shares them now, with this computer's readings as they were last shared, and how many runs wait. That is a dash while the machines aren't known, as before the first read, when the tile Test runs has cleared both. */
 function machinesNow(now) {
   const name = hereName() ?? HERE;
   // While the dispatcher can't say how its machines stand, there is this computer as it last stood. It may have got another name since.
   const rows = machines().length > 0 ? machines() : [here()].filter(Boolean).map((each) => ({ ...each, name }));
   const mine = hereReadings();
-  return machinesOf(rows, { ...readings(), [rows[0]?.name ?? name]: { history: mine?.history ?? [], now: mine?.now ?? null } }, hereName(), isV3() && machines().length === 0 ? "–" : waiting(), now);
+  return machinesOf(rows, { ...readings(), [rows[0]?.name ?? name]: { history: mine?.history ?? [], now: mine?.now ?? null } }, hereName(), machines().length === 0 ? "–" : waiting(), now);
 }
 
 /**
  * Each machine as the widget draws it, this computer first, from `rows` as the
- * Tests section has them and the `gauges` of each by name, as cellsOf takes
+ * `machines` of tests.js has them and the `gauges` of each by name, as cellsOf takes
  * them: its cell, as cellsOf gives it, its short name at Thin, and how far its
  * run is at Regular. `own` is the name that the user gave this computer, or null.
  */
@@ -520,7 +499,7 @@ function moreAccounts(t, left) {
   return div().id("bar-usage-more").flex_none().text_color(t.dim).tooltip(left.map((account) => accountLine(t, account)).join("\n")).child(`+${left.length}`);
 }
 
-/** What is said in place of the figures, in red for a problem, as the Usage section says it. */
+/** What is said in place of the figures, in red for a problem. */
 function usageNote(t, note, problem) {
   return div().id("bar-usage-note").min_w(0).max_w(320).truncate().text_color(problem === null ? t.dim : t.ansi1).tooltip(note).child(note);
 }

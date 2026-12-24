@@ -1,5 +1,5 @@
-// Which combs and cells of the hive scene show, in which layout, and how big it is drawn. It imports
-// nothing of Herdr's, so that the tests can run it.
+// Which combs and cells of the hive scene show, where they are, and how big it is
+// drawn. It imports nothing of Herdr's, so that the tests can run it.
 //
 // The scene is a hive on a honeycomb floor. A comb rises from the floor for each 6
 // cards under way, which is every status but Finished, and each of its cells is one
@@ -11,7 +11,8 @@ import { shownAs } from "./answers.js";
 import { slotsOf } from "./hive-art.js";
 
 /**
- * The layouts of the design, in its own pixels. `width` and `height` are the size of
+ * The layout of the scene, by the name of the picture of its floor, which
+ * herdr/bees.ts makes: the long strip of the design, in its own pixels. `width` and `height` are the size of
  * the picture, and `cy` how far down its middle the hive stands. `rx` and `ry` are how
  * far the floor goes to the sides and up and down. `cols` is how far from the middle
  * each column of cloud banks is, on both sides, from the outer one in, with `rows` of
@@ -19,23 +20,12 @@ import { slotsOf } from "./hive-art.js";
  * `stag` lower. The clouds of the rented machines are there. `s` is how big the banks,
  * the clouds and the combs on them are. `arc` is how high the bees fly between the
  * hive and a comb. `at` is the cells of the floor that the combs rise from, as their
- * column and row, in the order that the combs fill. Each layout has as many of those, and
- * as many clouds, as the others, so a card and a machine keep their places when the scene
- * goes from one to another. herdr/bees.ts makes the picture of each one's floor. The first
- * is the one to take when others can be drawn as big.
+ * column and row, in the order that the combs fill.
  */
 export const LAYOUTS = {
-  panel: {
-    width: 734, height: 210, cy: 116, rx: 222, ry: 92, s: 0.65, arc: 30, cols: [340, 293, 246], rows: 4, y: 44, dy: 43, stag: 14,
-    at: [[-4, 4], [4, -6], [4, 4], [-4, -6], [-8, -2], [8, -2], [-8, 6], [8, 6]],
-  },
   strip: {
     width: 734, height: 136, cy: 84, rx: 212, ry: 62, s: 0.55, arc: 14, cols: [343, 306, 269, 232], rows: 3, y: 38, dy: 37, stag: 9,
     at: [[-4, 2], [4, -4], [4, 2], [-4, -4], [-8, -4], [8, 2], [-8, 2], [8, -4]],
-  },
-  square: {
-    width: 501, height: 460, cy: 236, rx: 140, ry: 172, s: 0.62, arc: 34, cols: [221, 174], rows: 6, y: 86, dy: 56, stag: 22,
-    at: [[-4, 8], [4, -8], [4, 8], [-4, -8], [0, 14], [0, -12], [-4, 0], [4, 0]],
   },
 };
 
@@ -74,7 +64,8 @@ function seated(there, seats, count) {
  * as `at`, `cells`, the state of each place of AROUND, or null for one with no card, and
  * `cards`, the folder of the card in each.
  */
-export function combsOf(cards, sent, seats = new Map(), { at } = LAYOUTS.strip) {
+export function combsOf(cards, sent, seats = new Map()) {
+  const { at } = LAYOUTS.strip;
   const answered = new Map(Object.entries(sent));
   const states = new Map(cards.map((card) => [card.folder, STATES[shownAs(card, answered).status]]).filter(([, state]) => state !== undefined));
   const now = seated(states, seats, at.length * SLOT.length);
@@ -96,7 +87,7 @@ export function rentedCount(machines) {
 
 /**
  * The combs on clouds that show for `machines`, as tests.js shares them: one for each
- * that is rented and connected, on a slot of `layout`, with a working cell while it runs
+ * that is rented and connected, on a slot of the strip, with a working cell while it runs
  * tests. `seats` has the slot of each one that had one at the last look, by its name, and
  * this gives the ones now. One with no slot takes the first that is free, and has none
  * while all are taken.
@@ -104,8 +95,8 @@ export function rentedCount(machines) {
  * Each comb is as combsOf has it, with its slot as `at`, and the name of its machine as
  * `of` and in the place of its working cell.
  */
-export function cloudsOf(machines, seats = new Map(), layout = LAYOUTS.strip) {
-  const slots = slotsOf(layout);
+export function cloudsOf(machines, seats = new Map()) {
+  const slots = slotsOf(LAYOUTS.strip);
   const rented = new Map(machines.filter(({ isRented }) => isRented).map(({ name, state }) => [name, state]));
   const now = seated(rented, seats, slots.length);
   const combs = [...now].sort(([, a], [, b]) => a - b).map(([name, index]) => {
@@ -132,21 +123,4 @@ export function stripOf(width) {
   const room = width - FRAME;
   const size = Math.max(0.5, Math.floor((2 * room) / strip.width) / 2);
   return { size, left: Math.round((room - strip.width * size) / 2), height: TILE + Math.max(0, strip.height * (size - 1)) };
-}
-
-/**
- * How the scene is drawn in the Hive view of Vibe, whose room is `width` by `height`: the
- * `name` of the layout that can be drawn biggest there, the `size` of each of its pixels,
- * a whole or half one, and at least 1, and where its corner is, as `left` and `top`, which
- * are less than 0 where the scene is cut off. In a room that none fits at 1, it is the one
- * that would fit biggest at its exact size, not rounded to a whole or half one.
- */
-export function roomOf(width, height) {
-  const fits = Object.entries(LAYOUTS).map(([name, layout]) => ({ name, exact: Math.min(width / layout.width, height / layout.height) }));
-  const some = fits.some(({ exact }) => exact >= 1);
-  const sizes = fits.map(({ name, exact }) => ({ name, size: some ? Math.floor(2 * exact) / 2 : exact }));
-  const best = sizes.reduce((best, next) => (next.size > best.size ? next : best));
-  const size = Math.max(1, best.size);
-  const { width: wide, height: high } = LAYOUTS[best.name];
-  return { name: best.name, size, left: Math.round((width - wide * size) / 2), top: Math.round((height - high * size) / 2) };
 }

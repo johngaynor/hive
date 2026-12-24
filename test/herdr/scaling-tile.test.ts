@@ -271,7 +271,7 @@ const headOf = (range: Range, cost?: { share: string; idle: string }, figures: F
 ];
 
 // The first test that draws the tile, since the choice lasts while the module does.
-test("the Scaling trends tile has 7 days picked when Herdr starts, and a click on another range shows that at once with no read, also after Overview and Vibe and when Herdr makes the tile anew", async (t) => {
+test("the Scaling trends tile has 7 days picked when Herdr starts, and a click on another range shows that at once with no read, also after Overview and when Herdr makes the tile anew", async (t) => {
   const { see, answer, pick } = await tile();
   t.after(() => {
     world.layout = layoutOf("hive-v3", "compute");
@@ -306,14 +306,12 @@ test("the Scaling trends tile has 7 days picked when Herdr starts, and a click o
     assert.deepEqual(shows(), of(range, heading, chart));
   }
   assert.equal(world.asked.length, 1, "no click reads");
-  for (const away of [layoutOf("hive-v3", "overview"), layoutOf("hive")]) {
-    world.layout = away;
-    see();
-    world.layout = layoutOf("hive-v3", "compute");
-    see();
-    await answer(says(CHARTS));
-    assert.deepEqual(shows(), of("30 days", "each 4 hours", MONTH), "after a visit elsewhere");
-  }
+  world.layout = layoutOf("hive-v3", "overview");
+  see();
+  world.layout = layoutOf("hive-v3", "compute");
+  see();
+  await answer(says(CHARTS));
+  assert.deepEqual(shows(), of("30 days", "each 4 hours", MONTH), "after a visit elsewhere");
   const anew = await tile();
   await anew.answer(says(CHARTS));
   assert.deepEqual(shows(anew.see()), of("30 days", "each 4 hours", MONTH), "a tile made anew");
@@ -506,7 +504,7 @@ test("the samples of the Scaling trends tile are as high as the layout has it", 
   assert.deepEqual(all.map(({ high }) => high), all.map(() => TILE));
 });
 
-test("the Scaling trends tile reads once a minute only while Compute shows, and at once when that comes on, also after Vibe", async () => {
+test("the Scaling trends tile reads once a minute only while Compute shows, and at once when that comes on", async () => {
   const { see, answer, start, timer } = await tile("overview");
   const tick = () => timer.tick(context());
   assert.deepEqual(start.timers.map(({ ms }: { ms: number }) => ms), [MINUTE]);
@@ -524,17 +522,14 @@ test("the Scaling trends tile reads once a minute only while Compute shows, and 
   tick();
   assert.equal(world.asked.length, 2, "a minute later");
   await answer(says(CHARTS));
-  for (const [i, away] of [layoutOf("hive-v3", "overview"), layoutOf("hive")].entries()) {
-    world.layout = away;
-    tick();
-    see();
-    tick();
-    assert.equal(world.asked.length, 2 + i, "Compute doesn't show");
-    world.layout = layoutOf("hive-v3", "compute");
-    see();
-    assert.equal(world.asked.length, 3 + i, "it is on again");
-    await answer(says(CHARTS));
-  }
+  world.layout = layoutOf("hive-v3", "overview");
+  tick();
+  see();
+  tick();
+  assert.equal(world.asked.length, 2, "Compute doesn't show");
+  world.layout = layoutOf("hive-v3", "compute");
+  see();
+  assert.equal(world.asked.length, 3, "it is on again");
 });
 
 test("the Scaling trends tile is drawn again only when what it read has changed", async () => {

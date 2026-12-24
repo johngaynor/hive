@@ -15,7 +15,7 @@
 import { div } from "gpui-kit";
 import { InputState, TextView, h_flex, v_flex } from "gpui-base";
 import { checking, props } from "herdr";
-import { AGE_MS } from "./agents.js";
+import { AGE_MS } from "./card-look.js";
 import { whyNot } from "./answers.js";
 import { BOX_MS, Followed, SIZE, boxRow, close, factLines, failureLines, failuresOf, handOver, noteLine, openDialog, sendButton, sentLine } from "./card-dialog.js";
 import { button, buttonsRow, dialogOf, fact, issueButton, onStep } from "./dialog.js";

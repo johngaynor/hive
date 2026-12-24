@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { graphOf } from "../../herdr/mods/hive/graph.js";
-import { THEME, context, fakeHerdr, newWorld, read, world } from "../fake-herdr.ts";
+import { THEME, context, fakeHerdr, newWorld, onlyCards, read, world } from "../fake-herdr.ts";
 
 const TEAMS = { "hive-teams": { s1: "LAB", s2: "OPS" } };
 const ISSUE = (name: string, ...blockers: string[]) => ({ id: name, identifier: name, title: `About ${name}`, url: `https://linear.app/acme/issue/${name}`, state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, blockers: blockers.map((id) => ({ id })) });
@@ -18,7 +18,6 @@ async function panel(width = 600) {
   fakeHerdr();
   // Herdr's own, for the lines of Dependencies. What it gives is as big as what it is in, `whole`, only once it was asked to be.
   (globalThis as any).window = { paint_path: (path: object, color: string) => ({ kids: [], painted: color, path, whole: false, size_full() { return { ...this, whole: true }; } }) };
-  await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it, since it and dashboard.js import each other.
   const { IssuesSection } = await import("../../herdr/mods/hive/issues-section.js");
   const start = context();
   const section: any = new IssuesSection(start);
@@ -81,7 +80,7 @@ async function panel(width = 600) {
 }
 
 test("the issues are read again every minute, whichever list shows, and on a click on either pill, one read at a time", async () => {
-  newWorld({ kept: { ...TEAMS } });
+  newWorld({ kept: { ...TEAMS, "hive-seen": SEEN } });
   const { minute, pick, answer, pill, texts } = await panel();
   pick("Issues");
   minute();
@@ -108,8 +107,10 @@ test("the issues are read again every minute, whichever list shows, and on a cli
 const READY = (name: string) => ({ ...ISSUE(name), state: { name: "Backlog", type: "backlog", position: 0 } });
 /** What the panel last read of the repo, as main.js tells it. */
 const SEEN = { space: "s1", repo: "/code/api", cards: [] as object[] };
+/** Goes to Herdr's space `space`, whose repo the panel has read. */
+const goTo = (space: string) => Object.assign(world, { space, kept: { ...world.kept, "hive-seen": { ...SEEN, space } } });
 
-test("the section has the pills Dependencies, which is lit at the start, and Issues, each lights and shows its list, only Issues has a count, and neither has a way to start an issue", async () => {
+test("the section has the pills Dependencies, which is lit at the start, Issues and Agents, the first two each light and show their list, only Issues has a count while there are no cards, and none has a way to start an issue", async () => {
   newWorld({ kept: { ...TEAMS, "hive-seen": SEEN } });
   const { pick, answer, draw, head, texts } = await panel();
   const names = ["LAB-4", "LAB-3", "LAB-2", "LAB-1"];
@@ -127,7 +128,7 @@ test("the section has the pills Dependencies, which is lit at the start, and Iss
     assert.deepEqual(["deps", "issues"].filter((id) => ids.has(id)), [list], shows);
     assert.deepEqual(names.filter((name) => texts().includes(name)), names, shows);
     const pills = [...ids].filter(([id]) => String(id).startsWith("tab-"));
-    assert.deepEqual(pills.map(([, pill]) => read(pill).texts.map(({ text }) => text)), [["Dependencies"], ["Issues", "4"]], shows);
+    assert.deepEqual(pills.map(([, pill]) => read(pill).texts.map(({ text }) => text)), [["Dependencies"], ["Issues", "4"], ["Agents"]], shows);
     assert.deepEqual(pills.filter(([, pill]) => pill.fill === "foreground").map(([id]) => id), [`tab-${lit}`], shows);
     assert.equal(head().padLeft, 12, shows);
     assert.deepEqual(texts().filter((text) => /^(Block\sChains|Ready to start|Start|Start all)$/.test(text)), [], shows);
@@ -157,26 +158,8 @@ for (const [what, does] of CLEARS) {
   });
 }
 
-test("what is typed in the search box of the issues doesn't search the cards over them, nor the other way round", async () => {
-  const card = { id: "LAB-7", title: "Export orders", name: "export", folder: "/code/export", status: "On PR", text: "", since: 0, steps: [], at: 0, model: "", cost: null, pid: null, asks: null, link: null, resume: null, stop: null };
-  newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, cards: [card] } } });
-  const { answer, draw, search } = await panel();
-  const { AgentsSection } = await import("../../herdr/mods/hive/agents.js");
-  const agents: any = new AgentsSection(context());
-  draw();
-  await answer(OK("LAB-2", "LAB-1"));
-  /** The cards that the top section lists, and the issues that the bottom one does. */
-  const listed = () => [read(agents.draw(THEME, false, 600, 400, context())), draw()].map(({ ids }) => [...ids.keys()].filter((id) => /^(card-|dep-LAB-)/.test(String(id))));
-  assert.deepEqual(listed(), [["card-/code/export"], ["dep-LAB-2", "dep-LAB-1"]]);
-  search("lab-2");
-  assert.deepEqual(listed(), [["card-/code/export"], ["dep-LAB-2"]]);
-  search("");
-  agents.search.set_value("no such card");
-  assert.deepEqual(listed(), [[], ["dep-LAB-2", "dep-LAB-1"]]);
-});
-
 test("the Issues tab lists the issues by status, a parent as any other with its sub-issue under it, and a click on a row opens the issue in Linear", async () => {
-  newWorld({ kept: { ...TEAMS } });
+  newWorld({ kept: { ...TEAMS, "hive-seen": SEEN } });
   const { pick, answer, draw, pill } = await panel();
   pick("Issues");
   await answer(LISTS(ISSUE("LAB-4", "LAB-3", "closed", "LAB-1"), { ...ISSUE("LAB-3"), parent: { id: "LAB-0" } }, ISSUE("LAB-2", "LAB-1"), READY("LAB-1"), ISSUE("LAB-0")));
@@ -200,12 +183,13 @@ const SPACES = LISTS(
   LABELLED(ISSUE("LAB-1"), "Area/ui"),
 );
 
-/** The panel, with the repo that was read as `seen`, once it has read SPACES and draws `tab`. */
+/** The panel, once it has read SPACES in the space s1 and draws `tab`, with the repo then read as `seen`. */
 async function spacesPanel(seen: object, tab: string) {
-  newWorld({ kept: { ...TEAMS, "hive-seen": seen } });
+  newWorld({ kept: { ...TEAMS, "hive-seen": { ...seen, space: "s1" } } });
   const made = await panel();
   made.pick(tab);
   await made.answer(SPACES);
+  world.kept["hive-seen"] = seen;
   return made;
 }
 
@@ -661,7 +645,7 @@ for (const [what, seen] of UNKNOWN) {
 }
 
 test("in Issues, a long number shows whole, in a column as wide as it needs, and a short one lines up with it", async () => {
-  newWorld({ kept: { ...TEAMS } });
+  newWorld({ kept: { ...TEAMS, "hive-seen": SEEN } });
   const { pick, answer, draw } = await panel();
   const numberWidth = await numberWidthOf();
   pick("Issues");
@@ -765,6 +749,7 @@ test("when a later look at a space with several repos fails, its teams, repos an
   const Hive = (await import("../../herdr/mods/hive/main.js")).default;
   const cx = context();
   (new Hive() as any).init({}, cx);
+  onlyCards();
   const settled = () => new Promise((resolve) => setImmediate(resolve));
   const { space: _space, ...read } = SHOP;
   world.reads.shift()({ code: 0, stdout: JSON.stringify({ ...read, space: "/s/shop" }), stderr: "" });
@@ -829,12 +814,12 @@ test("in the folder of a space with several repos, each row of Issues has its is
 
 /** Each row is a way for the space you are in to have another team. */
 const CHANGES: [what: string, change: () => void][] = [
-  ["you go to a space with another team", () => (world.space = "s2")],
+  ["you go to a space with another team", () => goTo("s2")],
   ["you set another team in the settings", () => (world.kept["hive-teams"] = { ...TEAMS["hive-teams"], s1: "WEB" })],
 ];
 for (const [what, change] of CHANGES) {
   test(`with no click on Issues, its count becomes the other team's when ${what}`, async () => {
-    newWorld({ kept: { ...TEAMS } });
+    newWorld({ kept: { ...TEAMS, "hive-seen": SEEN } });
     const { draw, answer, pill } = await panel();
     draw();
     await answer(OK("LAB-1"));
@@ -847,19 +832,19 @@ for (const [what, change] of CHANGES) {
 }
 
 test("a space with no team reads nothing and shows no count, also after one that had a count", async () => {
-  newWorld({ kept: { ...TEAMS } });
+  newWorld({ kept: { ...TEAMS, "hive-seen": SEEN } });
   const { draw, minute, answer, pill } = await panel();
   draw();
   await answer(OK("LAB-1"));
   assert.deepEqual(pill(), ["Issues", "1"]);
-  world.space = "s3";
+  goTo("s3");
   assert.deepEqual(pill(), ["Issues"]);
   minute();
   assert.equal(world.reads.length, 0);
 });
 
 test("the issues aren't read while Herdr's window can't be seen", async () => {
-  newWorld({ kept: { ...TEAMS }, visible: false });
+  newWorld({ kept: { ...TEAMS, "hive-seen": SEEN }, visible: false });
   const { draw, minute, answer } = await panel();
   draw();
   minute();
@@ -877,7 +862,7 @@ test("the issues aren't read while Herdr's window can't be seen", async () => {
 });
 
 test("a later read that fails says so above what the last one found, and the next that works clears that", async () => {
-  newWorld({ kept: { ...TEAMS } });
+  newWorld({ kept: { ...TEAMS, "hive-seen": SEEN } });
   const { minute, pick, answer, draw, texts } = await panel();
   const note = "Couldn't read the issues of LAB: Couldn't reach Linear. Check your connection, and try again.";
   pick("Issues");
@@ -894,33 +879,33 @@ test("a later read that fails says so above what the last one found, and the nex
 /** The list that shows when a read ends after you went to a space with another team. */
 for (const tab of ["Issues", "Dependencies"]) {
   test(`a read that ends in another space, with ${tab} showing, starts one of that space's team`, async () => {
-    newWorld({ kept: { ...TEAMS } });
+    newWorld({ kept: { ...TEAMS, "hive-seen": SEEN } });
     const { pick, answer, texts } = await panel();
     pick("Issues");
     pick(tab);
-    world.space = "s2";
+    goTo("s2");
     await answer(OK("LAB-1"));
     assert.ok(!texts().includes("LAB-1"), "nothing of the team of the space you left shows");
     assert.equal(world.reads.length, 1);
   });
 }
 
-const LAYOUT = (name: "hive" | "hive-v3") => JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", `herdr/layouts/${name}.json`), "utf8"));
+const LAYOUT = JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", "herdr/layouts/hive-v3.json"), "utf8"));
 /** A card as cards.ts gives it, for the list of Agents. */
 const AGENT = (name: string, status: string, more: object = {}) => ({ ...CARD(name, status, 1), name, text: "build", pid: null, model: "", asks: null, link: null, resume: null, answer: null, stop: null, app: null, subagents: 0, ...more });
 const FOLDER = "/code/api-worktrees/LAB-7";
 /** A card that a hive runs, in FOLDER. */
 const RUNS = (more: object = {}) => AGENT("LAB-7", "Working", { pid: 7, stop: { key: "s7", command: ["node", "cli.ts", "stop"] }, ...more });
 
-/** The section in the layout `name`, with `seen` as what was last read of the repo, and `kept` besides that. */
-async function panelIn(name: "hive" | "hive-v3", seen: object, kept: object = {}, width?: number) {
-  newWorld({ layout: LAYOUT(name), kept: { "hive-seen": seen, ...kept } });
+/** The section in the layout hive-v3, with `seen` as what was last read of the repo, and `kept` besides that. */
+async function panelIn(seen: object, kept: object = {}, width?: number) {
+  newWorld({ layout: structuredClone(LAYOUT), kept: { "hive-seen": seen, ...kept } });
   return panel(width);
 }
 
-test("in V3 the section has a third pill, Agents, with the count of all the cards whichever pill is picked, and in Vibe only two, and Dependencies when Agents was picked", async () => {
+test("in V3 the section has a third pill, Agents, with the count of all the cards whichever pill is picked", async () => {
   const cards = [RUNS(), AGENT("LAB-6", "On PR")];
-  const { pick, answer, draw, search } = await panelIn("hive-v3", { ...SEEN, cards }, TEAMS);
+  const { pick, answer, draw, search } = await panelIn({ ...SEEN, cards }, TEAMS);
   /** What each pill says, and which one is lit. */
   const pills = () => {
     const all = [...draw().ids].filter(([id]) => String(id).startsWith("tab-"));
@@ -940,32 +925,17 @@ test("in V3 the section has a third pill, Agents, with the count of all the card
   search("");
   world.kept["hive-seen"] = { ...SEEN, cards: [] };
   assert.deepEqual(pills()[0], ["Dependencies", "Issues 1", "Agents"], "no card, no count");
-
-  world.kept["hive-seen"] = { ...SEEN, cards };
-  world.layout = LAYOUT("hive");
-  assert.deepEqual(pills(), [["Dependencies", "Issues 1"], ["tab-Dependencies"]]);
-  assert.deepEqual([draw().ids.has("deps"), draw().ids.has("agents")], [true, false], "and its list is that of Dependencies");
 });
 
-/** All that the stand-in kit keeps of an element and of those in it, but for what a click, a key or the pointer does, the pointer's cursor, and the colour of a card's title. */
-function looksOf(node: any): unknown {
-  if (node === null || typeof node !== "object") return node;
-  const title = String(node.elementId).startsWith("title-");
-  const own = Object.entries(node).filter(([name, value]) => typeof value !== "function" && name !== "pointer" && !(title && name === "color"));
-  return { ...Object.fromEntries(own), kids: node.kids.map(looksOf) };
-}
-
 for (const [width, steps] of [[400, true], [399, false]] as const) {
-  test(`in V3, ${width} wide, Agents lists the cards as Vibe's Agents section does, ${steps ? "with" : "without"} their steps, and scrolls`, async () => {
+  test(`in V3, ${width} wide, Agents lists the cards, ${steps ? "with" : "without"} their steps, and scrolls`, async () => {
     const cards = [
       AGENT("LAB-9", "Stuck", { repo: "web", text: "build failed", cost: 0.4, resume: { key: "r9", command: [] } }),
       RUNS({ repo: "api", model: "fable", subagents: 2, cost: 12.345, app: { name: "web", url: "http://100.64.0.1:56009" } }),
       AGENT("LAB-12345", "On PR", { repo: "api", id: null }),
     ];
-    const { pick, draw } = await panelIn("hive-v3", { ...SEEN, ...SPACE_OF_TWO, cards }, {}, width);
-    const { AgentsSection } = await import("../../herdr/mods/hive/agents.js");
-    const agents: any = new AgentsSection(context());
-    world.kept["hive-answers"] = { r9: null }; // The resume of LAB-9 is on its way. It comes after the section, which clears those as Herdr starts.
+    const { pick, draw } = await panelIn({ ...SEEN, ...SPACE_OF_TWO, cards }, {}, width);
+    world.kept["hive-answers"] = { r9: null }; // The resume of LAB-9 is on its way.
     pick("Agents");
     const { ids } = draw();
     const list = ids.get("agents");
@@ -975,15 +945,13 @@ for (const [width, steps] of [[400, true], [399, false]] as const) {
     assert.deepEqual([texts.slice(0, 7), texts.length, texts.at(-1)], [["LAB-7", "api", "About LAB-7", "Fable · build", "Working", "Stop", "Open app"], 9, "$12.35"], "the one between them is its time");
     assert.equal(ids.has(`steps-${FOLDER}`), steps);
 
-    const vibe = read(agents.draw(THEME, false, width, 400, context())).ids.get("agents");
-    assert.deepEqual(looksOf(list), looksOf(vibe));
     const resumed = read(list.kids[0]).texts.map(({ text }) => text);
     assert.deepEqual(["Working", "hive resume is on its way", "Stuck", "build failed"].filter((text) => resumed.includes(text)), ["Working", "hive resume is on its way"]);
   });
 }
 
 test("in V3 a click on Agents draws the section again and reads no issues, which are still read every minute, and its times are drawn again every 30 seconds while the window can be seen", async () => {
-  const { pick, answer, draw, minute, halfMinute } = await panelIn("hive-v3", { ...SEEN, cards: [RUNS()] }, TEAMS);
+  const { pick, answer, draw, minute, halfMinute } = await panelIn({ ...SEEN, cards: [RUNS()] }, TEAMS);
   draw();
   await answer(OK("LAB-1"));
   assert.equal(halfMinute(), 0, "Dependencies has no times");
@@ -996,13 +964,10 @@ test("in V3 a click on Agents draws the section again and reads no issues, which
   assert.equal(halfMinute(), 1);
   world.visible = false;
   assert.equal(halfMinute(), 0, "not in a hidden window");
-  world.visible = true;
-  world.layout = LAYOUT("hive");
-  assert.equal(halfMinute(), 0, "nor in Vibe, where the section has no cards");
 });
 
 test("in V3 the section's one search finds cards while Agents is picked, by their status and line too, and keeps its words across the pills", async () => {
-  const { pick, answer, draw, search, click } = await panelIn("hive-v3", { ...SEEN, cards: [RUNS({ text: "review, 3 subagents" }), AGENT("LAB-2", "On PR")] }, TEAMS);
+  const { pick, answer, draw, search, click } = await panelIn({ ...SEEN, cards: [RUNS({ text: "review, 3 subagents" }), AGENT("LAB-2", "On PR")] }, TEAMS);
   draw();
   await answer(OK("LAB-2", "LAB-1"));
   const listed = () => [...draw().ids.keys()].filter((id) => /^(card-|dep-LAB|issue-LAB)/.test(String(id)));
@@ -1033,8 +998,8 @@ const NOTES: [what: string, seen: object, search: string, says: { text: string; 
   ["the space has no repo", { repo: null, cards: [], noRepo: "The space /s has no repo." }, "", [{ text: "The space /s has no repo.", color: "muted" }], 0],
 ];
 for (const [what, seen, words, says, rows] of NOTES) {
-  test(`in V3, when ${what}, Agents says so in the words and colour of Vibe's section`, async () => {
-    const { pick, draw, head, search } = await panelIn("hive-v3", seen);
+  test(`in V3, when ${what}, Agents says so over its rows`, async () => {
+    const { pick, draw, head, search } = await panelIn(seen);
     pick("Agents");
     search(words);
     const { texts, ids } = draw();
@@ -1044,27 +1009,26 @@ for (const [what, seen, words, says, rows] of NOTES) {
   });
 }
 
-test("in V3 a card's row opens nothing: it has no click, no pointer, no hover and no fill, also when its tab is in front, and its title is muted, where Vibe's row has them all", async () => {
-  const { pick, draw, click } = await panelIn("hive-v3", { ...SEEN, cards: [AGENT("LAB-7", "On PR")] });
-  const { AgentsSection } = await import("../../herdr/mods/hive/agents.js");
-  const agents: any = new AgentsSection(context());
+test("in V3 a card's row opens nothing: it has no click, no pointer, no hover and no fill, also when its tab is in front, and its title is muted", async () => {
+  const { pick, draw, click } = await panelIn({ ...SEEN, cards: [AGENT("LAB-7", "On PR")] });
   pick("Agents");
-  /** What the row in V3 and that in Vibe each have of these, and the colour of its title. */
-  const rows = () => [draw(), read(agents.draw(THEME, false, 600, 400, context()))].map(({ ids }) => {
+  /** What the row has of these, and the colour of its title. */
+  const looks = () => {
+    const { ids } = draw();
     const row = ids.get(`card-${FOLDER}`);
     return [["click", "pointer", "hovered", "fill"].filter((name) => name in row), ids.get(`title-${FOLDER}`).color];
-  });
-  assert.deepEqual(rows(), [[[], "muted"], [["click", "pointer", "hovered"], "foreground"]]);
+  };
+  assert.deepEqual(looks(), [[], "muted"]);
   world.tabs = [{ id: "t1", name: "hive: LAB-7", active: true }];
   world.panes = [{ tab: "t1", terminal: "a", cwd: FOLDER }];
-  assert.deepEqual(rows(), [[[], "muted"], [["click", "pointer", "fill"], "foreground"]]);
+  assert.deepEqual(looks(), [[], "muted"]);
   click([`title-${FOLDER}`, `card-${FOLDER}`]);
   assert.deepEqual([world.runs, world.asked], [[], []]);
 });
 
 test("in V3, Stop runs hive stop in the card's folder once and says why under the card's line when it fails, and Open app opens the app's URL", async () => {
   const url = "http://100.64.0.1:56009";
-  const { pick, draw, click, answer } = await panelIn("hive-v3", { ...SEEN, cards: [RUNS({ app: { name: "web", url } })] });
+  const { pick, draw, click, answer } = await panelIn({ ...SEEN, cards: [RUNS({ app: { name: "web", url } })] });
   pick("Agents");
   const button = `stop-${FOLDER}`;
   const stop = [button, `stop-box-${FOLDER}`, `card-${FOLDER}`];

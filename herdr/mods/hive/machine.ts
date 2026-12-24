@@ -7,7 +7,7 @@
 // Each reading is taken by itself, so that one that can't be leaves the others.
 // A reading is `{ value }`, or `{ problem }` with why it couldn't be taken, and
 // the panel draws no figure for it. For this Mac, load.ts reads the processors
-// and the memory, as it does for the sidebar. For another, read-machine.sh runs
+// and the memory, as it does for the bar. For another, read-machine.sh runs
 // there and prints what all the tools say. readings.js has the rules for what
 // each figure means.
 

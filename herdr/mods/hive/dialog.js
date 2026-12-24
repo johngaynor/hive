@@ -4,7 +4,7 @@
 // each start with the `id` of the dialog, `ask`, `stuck` or `stands`.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { COLORS, stepBars, stepsTip } from "./agents.js";
+import { COLORS, stepBars, stepsTip } from "./card-look.js";
 
 /** The dialog with this `id`, with its head: the light, status, name and title of `card`, or none of them when it is null, and ×, which `close`s it. Under that are the bars and the names of the card's steps, when it has any. */
 export function dialogOf(t, id, card, close) {

@@ -121,6 +121,64 @@ for (const [what, line, words] of EMPTY) {
   });
 }
 
+/** What the tile's read shares with the other parts of Herdr. TypeScript takes the file for tests.ts, which is beside it. */
+const shared = async (): Promise<any> => import("../../herdr/mods/hive/tests.js");
+
+test("the machines, one that is switched off among them, how many runs wait and whether a dispatcher runs are shared with the other parts of Herdr, and the same again shares nothing again", async (t) => {
+  await tile(t, null);
+  const { machines, waiting, standing, readTests } = await shared();
+  const read = async (line: object) => {
+    const ends = readTests();
+    world.reads.at(-1)(line);
+    await ends;
+  };
+  const line = says({
+    waiting: 1,
+    rows: [busy("this Mac", "a-card · build", { isRented: false }), row("you@mini", "unreachable", { isRented: true }), row("mini-5", "off", { isOff: true, tier: 1 })],
+  });
+  await read(line);
+  assert.deepEqual(machines().map(({ name, state, isRented, isOff, tier }: any) => [name, state, isRented, isOff, tier]), [["this Mac", "busy", false, undefined, undefined], ["you@mini", "unreachable", true, undefined, undefined], ["mini-5", "off", undefined, true, 1]]);
+  assert.ok(!("isRented" in machines()[2]), "a dispatcher of an older hive doesn't say which are rented");
+  assert.deepEqual([waiting(), standing()], [1, { dispatcher: true }]);
+
+  const before = world.sets.length;
+  await read(line);
+  assert.deepEqual(world.sets.slice(before), [], "since that would draw all of Herdr again");
+
+  await read({ code: 0, stdout: JSON.stringify({ problem: "The dispatcher gave no answer in 5 seconds." }), stderr: "" });
+  assert.deepEqual([machines(), waiting(), standing()], [[], 0, { problem: "The dispatcher gave no answer in 5 seconds." }], "none waits while the dispatcher can't say");
+});
+
+test("a name that this computer gets, changes or loses is shared with the other parts of Herdr at the next look, also while there are no rows, and a look that failed as a whole says nothing of it", async (t) => {
+  await tile(t, null);
+  const { hereName, readTests } = await shared();
+  const PROBLEM = "The dispatcher gave no answer in 5 seconds.";
+  const alone = (name: string) => ({ dispatcher: false, waiting: 0, rows: [row(name, "idle")] });
+  const both = (name: string) => ({ dispatcher: true, waiting: 0, rows: [row(name, "idle"), row("mini", "idle")] });
+  /** What tests.ts says at each look, each after the one before it. */
+  const LOOKS: { name: string | null; [more: string]: unknown }[] = [
+    { name: null, problem: PROBLEM },
+    { name: "studio", problem: PROBLEM },
+    { name: null, ...alone("this Mac") },
+    { name: "studio", ...alone("studio") },
+    { name: "john-ms-m5m", ...both("john-ms-m5m") },
+    { name: "studio", problem: PROBLEM },
+    { name: null, problem: PROBLEM },
+    { name: "studio", problem: PROBLEM },
+  ];
+  const look = async (ended: object) => {
+    const ends = readTests();
+    world.reads.at(-1)(ended);
+    await ends;
+  };
+  for (const said of LOOKS) {
+    await look({ code: 0, stdout: JSON.stringify(said), stderr: "" });
+    assert.equal(hereName(), said.name);
+  }
+  await look({ code: 1, stdout: "", stderr: "" });
+  assert.equal(hereName(), "studio");
+});
+
 /** What the tooltip of a part says for one run, and for more. */
 const PINS_ONE = (machine: string) => `test-on in hive.yaml pins this run to ${machine}, so no other machine takes it.`;
 const PINS_MORE = (machine: string) => `test-on in hive.yaml pins these runs to ${machine}, so no other machine takes them.`;

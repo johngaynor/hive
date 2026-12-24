@@ -22,7 +22,6 @@ const NAMES_SHIPPED: Record<string, string> = {
   "factory/shipped-shared.ts": "what the shipped factories import, which it puts in the home folder of the tests",
   "fake-claude.ts": "DEFAULT and DOCS, the folders of the shipped factories, for the tests here",
   "fixture.test.ts": "this check itself",
-  "herdr/all-spaces.test.ts": "what the panel says of a space that names hive's factory",
   "herdr/factory-tile.test.ts": "what the Factory tile says of a made-up space that uses hive's factory",
   "herdr/space-tab.test.ts": "what the Space tile says of a made-up space that uses hive's factory",
   "routine/routine-start.test.ts": "a routine's card, which goes through the factory that its space names",

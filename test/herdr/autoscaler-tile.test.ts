@@ -206,13 +206,12 @@ for (const [level, code, says] of SPIKES) {
   });
 }
 
-const layoutOf = (name: string) => JSON.parse(readFileSync(path.join(ROOT, `herdr/layouts/${name}.json`), "utf8"));
 /** The node with that id, in `node` or anything in it. */
 const nodeOf = (node: any, id: string): any => (node.id === id ? node : (node.children ?? []).map((child: any) => nodeOf(child, id)).find(Boolean));
 
 /** The layout hive-v3 with that view of its two showing. */
 function v3(view: "overview" | "compute") {
-  const layout = layoutOf("hive-v3");
+  const layout = JSON.parse(readFileSync(path.join(ROOT, "herdr/layouts/hive-v3.json"), "utf8"));
   nodeOf(layout, "v3-views").active = `v3-${view}`;
   return layout;
 }
@@ -415,10 +414,8 @@ test("the Autoscaler tile says how long ago it last read, which goes on between 
   world.visible = false;
   assert.equal(drawnAt(12_000), 0, "the window is hidden");
   world.visible = true;
-  for (const layout of [v3("overview"), layoutOf("hive")]) {
-    world.layout = layout;
-    assert.equal(drawnAt(14_000), 0, "another view shows");
-  }
+  world.layout = v3("overview");
+  assert.equal(drawnAt(14_000), 0, "another view shows");
   world.layout = v3("compute");
   assert.equal(drawnAt(16_000), 1);
   for (const dispatcher of [{ state: "off" }, { state: "unknown", problem: ANSWERED_500 }]) {
@@ -451,7 +448,7 @@ test("the Autoscaler tile says in red the whole reason why a rent was refused, o
   assert.equal(see().ids.has("autoscaler-refused"), false);
 });
 
-test("the Autoscaler tile reads as Compute comes on and then every 15 seconds, but not while Overview or Vibe shows or the window is hidden", async () => {
+test("the Autoscaler tile reads as Compute comes on and then every 15 seconds, but not while Overview shows or the window is hidden", async () => {
   const { see, answer, timers } = await tile(v3("overview"));
   assert.deepEqual(timers.map(({ ms }: { ms: number }) => ms), [15_000, 440, 2000], "the second is for the square of Set and the third only draws it again, and neither reads");
   const tick = () => timers[0]!.tick(context());
@@ -479,16 +476,13 @@ test("the Autoscaler tile reads as Compute comes on and then every 15 seconds, b
   tick();
   assert.equal(asked(), 3);
   await answer(GOOD);
-  for (const [layout, count] of [[v3("overview"), 4], [layoutOf("hive"), 5]] as const) {
-    world.layout = layout;
-    see();
-    tick();
-    assert.equal(asked(), count - 1, "another view shows");
-    world.layout = v3("compute");
-    see();
-    assert.equal(asked(), count, "Compute has come on again");
-    await answer(GOOD);
-  }
+  world.layout = v3("overview");
+  see();
+  tick();
+  assert.equal(asked(), 3, "another view shows");
+  world.layout = v3("compute");
+  see();
+  assert.equal(asked(), 4, "Compute has come on again");
 });
 
 const TIMES = ["now", "30m", "1h", "2h", "4h"];
@@ -698,10 +692,8 @@ test("the square before Setting… in the Autoscaler tile blinks while level.ts 
   world.visible = false;
   assert.equal(blink()[0], 0, "the window is hidden");
   world.visible = true;
-  for (const layout of [v3("overview"), layoutOf("hive")]) {
-    world.layout = layout;
-    assert.equal(blink()[0], 0, "another view shows");
-  }
+  world.layout = v3("overview");
+  assert.equal(blink()[0], 0, "another view shows");
   world.layout = v3("compute");
   await it.endLast(DONE);
   assert.deepEqual(blink(), [0, null]);

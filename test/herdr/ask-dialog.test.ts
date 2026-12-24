@@ -30,7 +30,6 @@ async function v3(cards: object[], kept: object = {}, first: object = {}) {
   newWorld({ props: { part: "ask", folder: FOLDER, overlay: "o1" }, kept });
   tells(cards, undefined, undefined, first);
   fakeHerdr();
-  await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it, since it and dashboard.js import each other.
   const { NeedsSection }: any = await import("../../herdr/mods/hive/needs.js");
   const { AskDialog }: any = await import("../../herdr/mods/hive/ask-dialog.js");
   const [ofTile, ofDialog] = [context(), context()];
@@ -436,26 +435,24 @@ test("the tile sends an answer that an open dialog of an older panel took", asyn
 });
 
 type V3 = Awaited<ReturnType<typeof v3>>;
-/** The Dashboard's part in sending, whose view goes with the layout Vibe. */
-const dashboard = async () => new (await import("../../herdr/mods/hive/sending.js") as any).Sending(context(), new Map());
-/** Each row is what was sent before the tile was made anew, how, the card that it was sent to, and what the tile says once hive hasn't taken it. */
-const LEFT: [what: string, card: any, sends: (v: V3) => Promise<void>, said: string[]][] = [
-  ["the look before an answer", asking(), async ({ click, starts }) => {
+/** Each row is when the tile was made anew, and what was done before that. */
+const LEFT: [what: string, sends: (v: V3) => Promise<void>][] = [
+  ["the look before an answer", async ({ click, starts }) => {
     click("ask-yes");
     starts();
-  }, ["Your answer to Export the orders wasn't sent. hive hasn't taken the answer. Its tab, hive: export, says why.", "You answered: yes", "×"]],
-  ["the 20 seconds after an answer", asking(), async ({ click, starts, looks }) => {
+  }],
+  ["the 20 seconds after an answer", async ({ click, starts, looks }) => {
     click("ask-yes");
     starts();
     await looks([asking()]);
     await looks([], 1);
-  }, ["Your answer to Export the orders wasn't sent. hive hasn't taken the answer. Its tab, hive: export, says why.", "You answered: yes", "×"]],
-  ["an answer of the Dashboard", asking(), async () => (await dashboard()).send(asking(), "no", context()), ["Your answer to Export the orders wasn't sent. hive hasn't taken the answer. Its tab, hive: export, says why.", "You answered: no", "×"]],
-  ["a resume of the Dashboard", stuck(), async () => (await dashboard()).carryOn(stuck(), null, context()), ["Your resume of Export the orders wasn't sent. hive hasn't resumed the card. Its tab, hive: export, says why.", "×"]],
+  }],
 ];
-for (const [what, card, sends, said] of LEFT) {
+const UNSENT = ["Your answer to Export the orders wasn't sent. hive hasn't taken the answer. Its tab, hive: export, says why.", "You answered: yes", "×"];
+for (const [what, sends] of LEFT) {
   for (const took of [false, true]) {
     test(`a tile that is made anew during ${what} looks 20 seconds later, and ${took ? "says nothing when hive took it" : "says so when hive hasn't taken it, and the card's row is back"}`, async () => {
+      const card: any = asking();
       const v = await v3([card]);
       await sends(v);
       v.restarts();
@@ -464,23 +461,12 @@ for (const [what, card, sends, said] of LEFT) {
       v.checks();
       await v.looks([took ? working() : card]);
       await v.done();
-      const key = card.asks?.key ?? card.resume.key;
+      const { key } = card.asks;
       const { ids } = v.inTile();
-      assert.deepEqual(ids.has(`needs-unsent-${key}`) ? read(ids.get(`needs-unsent-${key}`)).texts.map(({ text }) => text) : [], took ? [] : said);
+      assert.deepEqual(ids.has(`needs-unsent-${key}`) ? read(ids.get(`needs-unsent-${key}`)).texts.map(({ text }) => text) : [], took ? [] : UNSENT);
       if (!took) assert.ok(ids.has(`needs-card-${FOLDER}`));
-      assert.ok(!v.says().includes("You answered: null"), "a resume has no answer to show");
       v.restarts();
       assert.equal(v.putOff(), 0, "and it is looked at no more");
     });
   }
 }
-
-test("the layout Vibe lets go of every answer that is on its way, so V3 looks for none of them later", async () => {
-  const { click, starts, restarts, putOff } = await v3([asking()]);
-  click("ask-yes");
-  starts();
-  const { AgentsSection }: any = await import("../../herdr/mods/hive/agents.js");
-  new AgentsSection(context());
-  restarts();
-  assert.deepEqual([world.kept["hive-answers"], putOff()], [{}, 0]);
-});

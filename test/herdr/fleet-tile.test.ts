@@ -11,7 +11,6 @@ import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fa
 
 const HERDR = path.join(import.meta.dirname, "../../herdr");
 const V3 = readFileSync(path.join(HERDR, "layouts/hive-v3.json"), "utf8");
-const VIBE = readFileSync(path.join(HERDR, "layouts/hive.json"), "utf8");
 const NOW = new Date(2026, 0, 5, 18, 0).getTime();
 const MINUTE = 60_000;
 const FAILS = { code: 1, stdout: "", stderr: "file:///x\nError: it broke\n" };
@@ -74,8 +73,6 @@ async function fleet(t: TestContext, said: object | null, { view = "compute", ke
   };
   return {
     show,
-    /** Has Vibe on in place of hive-v3, or hive-v3 again. */
-    vibe: (isOn: boolean) => (world.layout = isOn ? JSON.parse(VIBE) : layout),
     /** The timers of Fleet, each as how often it goes off. */
     every: its.cx.timers.map(({ ms }: { ms: number }) => ms),
     /** Has the timer of Fleet that reads go off. */
@@ -107,7 +104,7 @@ async function fleet(t: TestContext, said: object | null, { view = "compute", ke
     widen: (width: number) => void (its.view.width = width),
     tick,
     blink: () => tick(440),
-    /** Has Herdr make Fleet anew, as when you come back from Vibe. */
+    /** Has Herdr make Fleet anew, as when the layout is loaded again. */
     remake: () => void (its = part("v3-fleet-tile")),
     /** The scripts that Fleet itself has run. */
     reads: () => scripts().slice(asked),
@@ -276,8 +273,8 @@ for (const [tile, left, hasAll, track] of WIDTHS) {
 }
 
 for (const bar of [false, true]) {
-  test(`with the bottom bar ${bar ? "on" : "off"}, the Fleet tile reads this Mac and the others as Compute comes on and then every 5 seconds, but not while Overview, Cards, Settings or Vibe shows or the window is hidden`, async (t) => {
-    const { draw, round, look, show, vibe, every } = await fleet(t, says(TWO), { view: "overview", kept: { "hive-bar": bar } });
+  test(`with the bottom bar ${bar ? "on" : "off"}, the Fleet tile reads this Mac and the others as Compute comes on and then every 5 seconds, but not while Overview, Cards or Settings shows or the window is hidden`, async (t) => {
+    const { draw, round, look, show, every } = await fleet(t, says(TWO), { view: "overview", kept: { "hive-bar": bar } });
     assert.ok(every.includes(5000));
     draw();
     round();
@@ -301,11 +298,11 @@ for (const bar of [false, true]) {
     assert.deepEqual(counts(), [2, 2], "a look alone reads nothing");
     let count = 2;
     for (const [what, pause, resume] of PAUSES) {
-      pause({ show, vibe });
+      pause({ show });
       draw();
       round();
       assert.deepEqual(counts(), [count, count], what);
-      resume({ show, vibe });
+      resume({ show });
       draw();
       count += 1;
       assert.deepEqual(counts(), [count, count], `after ${what}`);
@@ -314,13 +311,12 @@ for (const bar of [false, true]) {
   });
 }
 
-type Views = { show: (view: string) => void; vibe: (isOn: boolean) => void };
+type Views = { show: (view: string) => void };
 /** Each row is how the reads pause, and how they start again. */
 const PAUSES: [what: string, pause: (views: Views) => void, resume: (views: Views) => void][] = [
   ["Overview showed", ({ show }) => show("overview"), ({ show }) => show("compute")],
   ["Cards showed", ({ show }) => show("cards"), ({ show }) => show("compute")],
   ["Settings showed", ({ show }) => show("settings"), ({ show }) => show("compute")],
-  ["Vibe was on", ({ vibe }) => vibe(true), ({ vibe }) => vibe(false)],
   ["the window was hidden", () => (world.visible = false), () => (world.visible = true)],
 ];
 
@@ -402,16 +398,16 @@ for (const [what, here, others, expected] of BROKEN) {
 
 for (const [what, pause, resume] of [...PAUSES, ["the Mac slept", () => {}, () => {}]] as typeof PAUSES) {
   test(`after ${what}, the Fleet tile has dashes and no old figure, also when a read from before that ends, until it has read again`, async (t) => {
-    const { draw, round, look, show, vibe } = await fleet(t, says(TWO));
+    const { draw, round, look, show } = await fleet(t, says(TWO));
     const slept = what === "the Mac slept";
     const figures = () => ["yours-0", "yours-1"].map((id) => loads(draw().ids, id));
     await endBoth(20);
     figures();
     round(); // Its reads run on into the pause.
-    pause({ show, vibe });
+    pause({ show });
     t.mock.timers.setTime(NOW + (slept ? MINUTE + 1 : 2000));
     assert.equal(look(), slept ? 1 : 0, "the look every 2 seconds has the tile drawn again, unless it doesn't show");
-    resume({ show, vibe });
+    resume({ show });
     if (!slept) assert.equal(look(), 1, "and then once it shows again");
     assert.deepEqual(figures(), [DASHES, DASHES]);
     assert.deepEqual(counts(), [2, 2], "no second read while the old ones run");
@@ -515,7 +511,7 @@ test("a filter of the Fleet tile that keeps no machine says 0, picked or not, ha
   assert.deepEqual([lit(now), drawn(now.ids.get("fleet-list")).texts], [["In trouble"], []]);
 });
 
-test("the filter picked in the Fleet tile lasts over a visit to Overview and one to Vibe, and Herdr isn't told to keep it", async (t) => {
+test("the filter picked in the Fleet tile lasts over a visit to Overview and once Herdr makes the tile anew, and Herdr isn't told to keep it", async (t) => {
   const { draw, pick, show, again } = await fleet(t, says(ROWS, { name: OWN }));
   const sets = world.sets.length;
   pick("Idle");
