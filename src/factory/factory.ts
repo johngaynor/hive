@@ -26,6 +26,25 @@ export interface Factory {
   innerLabels: string[];
   /** The steps by name, in the order the factory lists them. A step with others inside it isn't one of them, and those are, in its place. */
   steps: Record<string, Step>;
+  /** Its scorers, in the order of their folders. There are none for a routine or an import, whose scorers hive doesn't read here, nor for a card under way when something is wrong with one. */
+  scorers: Scorer[];
+}
+
+/** A scorer, which is to grade finished work by its rubric. hive runs none yet. */
+export interface Scorer {
+  /** Its own name, which needn't be that of its folder. */
+  name: string;
+  /** What it grades: the runs of some steps, those of some agents, or a whole card. */
+  target: { stages: string[] } | { workers: string[] } | { scopeMode: "task" };
+  /** What it can say of a run, each with its score from 0 to 1. */
+  labels: { value: string; score: number; description?: string }[];
+  /** The least score that passes. */
+  passingScore: number;
+  /** How many of the runs it grades, as a percentage. */
+  samplingRate: number;
+  /** The model it runs on: its own, or else that of scorerDefaults, and never that of workerDefaults. Empty leaves the choice to Claude Code. */
+  model: string;
+  rubric: string;
 }
 
 /** Labels, as a tracker gives them, and the step that a card with all of them goes to. There is more than one where a labelled edge leads to a step whose own start has labels. */
@@ -155,12 +174,14 @@ export class FactoryError extends HiveError {
   }
 }
 
-/** Reads the factory in `folder`, or throws a FactoryError that lists every problem it has. It refuses every `extends`, and doesn't look at import files, so a factory that may import something is read from the folder that `expanded` gives for it. With `ofRoutine`, for the spec of a routine, it leaves out what is wrong with a step for having steps inside it, since readWork refuses each such step, and advice on what goes on a step inside would be wrong there. With `anyForeman`, it leaves out what is wrong with its foreman. That is for a factory that another one imports, since OFS's rules on that hold for what the other one expands to, which can have a foreman of its own, and for the factory of a card under way, which may have started before hive checked this and can't be given another. */
-export function readFactory(folder: string, { ofRoutine = false, anyForeman = false }: { ofRoutine?: boolean; anyForeman?: boolean } = {}): Factory {
+/** Reads the factory in `folder`, or throws a FactoryError that lists every problem it has. It refuses every `extends`, and doesn't look at import files, so a factory that may import something is read from the folder that `expanded` gives for it. With `ofRoutine`, for the spec of a routine, it leaves out what is wrong with a step for having steps inside it, since readWork refuses each such step, and advice on what goes on a step inside would be wrong there. With `anyForeman`, it leaves out what is wrong with its foreman and with its scorers, and gives no scorers when something is. That is for a factory that another one imports, since OFS's rules on its foreman hold for what the other one expands to, which can have a foreman of its own, and for the factory of a card under way, which may have started before hive checked these and can't be given another. With `ofRoutine`, and with `noScorers`, for an import, it doesn't read the scorers at all: a routine has none that hive would run, and one in a shared repo can be a link to a file of the user's. */
+export function readFactory(folder: string, { ofRoutine = false, anyForeman = false, noScorers = false }: { ofRoutine?: boolean; anyForeman?: boolean; noScorers?: boolean } = {}): Factory {
   const spec = readSpec(folder);
   const { workers: read, problems: ofWorkers } = readWorkers(folder);
   const workers = read ?? [];
-  const problems = [...spec.problems, ...ofWorkers, ...notYet(spec.data, workers)];
+  const { scorers: ownScorers, problems: ofScorers } = ofRoutine || noScorers ? { scorers: [], problems: [] } : readScorers(folder);
+  const scorersNotYet = ofRoutine || noScorers ? [] : notYetOfScorers(spec.data, ownScorers);
+  const problems = [...spec.problems, ...ofWorkers, ...notYet(spec.data, workers), ...(anyForeman ? [] : scorersNotYet)];
   // The checks below read the files as OFS shapes them, so they wait until that is so. A factory that OFS lets go without workerDefaults, or a blueprint without its worker, start and stages, has a problem above.
   if (problems.length > 0) throw new FactoryError(folder, problems);
 
@@ -360,6 +381,12 @@ export function readFactory(folder: string, { ofRoutine = false, anyForeman = fa
   }
   checkLabels(blueprint.start.to, `${SPEC} start`);
 
+  // One that its schema refuses isn't as OFS shapes it, so only its own problems are told. Nor may one that extends another be, which gets as far as this only for a card under way.
+  const whole = scorersNotYet.length > 0 ? [] : ownScorers.filter((scorer) => scorer.problems.length === 0);
+  const scorerProblems = [...ofScorers, ...wrongScorers(whole, blueprint, Object.keys(agents))];
+  if (!anyForeman) problems.push(...scorerProblems);
+  const areScorersRight = scorersNotYet.length === 0 && scorerProblems.length === 0;
+
   if (problems.length > 0) throw new FactoryError(folder, problems);
   // With no problem, each edge leads to a step beside it, and each start has one edge without a label, but for a start inside a routine's step, which readWork refuses.
   for (const step of Object.values(steps)) {
@@ -378,7 +405,50 @@ export function readFactory(folder: string, { ofRoutine = false, anyForeman = fa
     labelled,
     innerLabels: [...innerLabels],
     steps,
+    scorers: areScorersRight ? whole.map((one) => scorerOf(one, (spec.data as OfsFactory).scorerDefaults?.model)) : [],
   };
+}
+
+/** The scorer that `file` has, once nothing is wrong with it. It runs on `byDefault`, the model of scorerDefaults, when it has none of its own. */
+function scorerOf({ settings, rubric }: ScorerFile, byDefault = ""): Scorer {
+  const { name, stages, workers, labels, passingScore, samplingRate = 100, model = byDefault } = settings as OfsScorer;
+  return {
+    name,
+    target: stages !== undefined ? { stages } : workers !== undefined ? { workers } : { scopeMode: "task" },
+    labels: labels.map(({ value, score, description }) => ({ value, score, ...(description == null ? {} : { description }) })),
+    passingScore,
+    samplingRate,
+    model,
+    rubric,
+  };
+}
+
+/** What is wrong with `scorers`, which their schema passes, by the rules of OFS that no schema checks. `agents` are the names of the factory's workers. */
+function wrongScorers(scorers: ScorerFile[], blueprint: NonNullable<OfsFactory["blueprint"]>, agents: string[]): string[] {
+  const stagesByName = new Map(stagesIn(blueprint).map(({ name, stage }) => [name, stage]));
+  const firstOf = new Map<string, string>();
+  return scorers.flatMap(({ slug, settings, rubric }) => {
+    const { name, stages = [], workers = [], labels, passingScore } = settings as OfsScorer;
+    const problems: string[] = [];
+    const first = firstOf.get(name);
+    if (first === undefined) firstOf.set(name, slug);
+    else problems.push(`its name ${name} is that of scorers/${first} too, and each scorer needs one of its own`);
+    const values = labels.map(({ value }) => value);
+    for (const value of new Set(values.filter((value, index) => values.indexOf(value) !== index))) problems.push(`more than one of its labels has the value ${value}`);
+    if (!labels.some(({ score }) => score >= passingScore)) problems.push(`none of its labels has a score at or above its passingScore, ${passingScore}`);
+    if (!labels.some(({ score }) => score < passingScore)) problems.push(`none of its labels has a score below its passingScore, ${passingScore}`);
+    if (rubric === "") problems.push("it has no rubric below its settings");
+    for (const name of stages) {
+      const stage = stagesByName.get(name);
+      if (stage === undefined) problems.push(`its stages has ${name}, which isn't a step`);
+      else if (Object.hasOwn(stage, "stages")) {
+        const inside = stagesIn(stage).filter((inner) => !Object.hasOwn(inner.stage, "stages")).map((inner) => inner.name);
+        problems.push(`its stages has ${name}, which has steps inside it, so no agent runs at it: name the steps inside it, ${listed(inside)}`);
+      }
+    }
+    for (const worker of workers) if (!agents.includes(worker)) problems.push(`its workers has ${worker}, and there is no agent ${worker} in workers/`);
+    return problems.map((problem) => `scorers/${slug}: ${problem}`);
+  });
 }
 
 /** What is wrong with the foreman of a factory with `agents`, whose blueprint has `worker` as its own: OFS has exactly one, and that is the blueprint's worker. A `worker` that isn't one of `agents` is told already. */
@@ -729,6 +799,39 @@ export function readWorkers(folder: string, reader: Reader = readFile): { worker
   return { workers, problems: [...workers.flatMap(({ problems }) => problems), ...overrides] };
 }
 
+/** A scorer of a factory, as its scorer.md has it. */
+interface ScorerFile {
+  /** The name of its folder. */
+  slug: string;
+  /** An OfsScorer when there are no problems and it doesn't extend another, and undefined when the file can't be read or has settings that aren't YAML. */
+  settings: unknown;
+  /** The text below the settings, as it is, since OFS has no parameters there. */
+  rubric: string;
+  problems: string[];
+}
+
+/** Each scorer is a folder in scorers/, in the order of their names, whose scorer.md, read once, with `reader`, has OFS's settings at the top and its rubric below them. `problems` has why scorers/ can't be read, or those of every scorer, which are of reading it and of its schema alone. A folder of overrides, called `@<alias>`, is left to what refuses those, which also tells of a file in the place of scorers/ in a factory's own folder. In an expanded one, such a file is a prompt of an import's. */
+export function readScorers(folder: string, reader: Reader = readFile): { scorers: ScorerFile[]; problems: string[] } {
+  const all = path.join(folder, "scorers");
+  let names: string[];
+  try {
+    names = readdirSync(all).sort();
+  } catch (error) {
+    const isNone = (error as NodeJS.ErrnoException).code === "ENOTDIR" || isMissing(all, error);
+    return { scorers: [], problems: isNone ? [] : [`scorers: it can't be read: ${(error as Error).message}`] };
+  }
+  const scorers = names.filter((name) => !isAlias(name)).flatMap((slug): ScorerFile[] => {
+    const file = `scorers/${slug}/scorer.md`;
+    const bytes = reader(path.join(folder, file));
+    if (bytes === null) return [];
+    if ("why" in bytes) return [{ slug, settings: undefined, rubric: "", problems: [`${file}: it can't be read: ${bytes.why}`] }];
+    const { top, prompt } = splitTop(bytes.toString()) ?? { top: "", prompt: "" }; // With no settings, the schema says what is missing.
+    const { data, problems } = readYaml(top, file, "scorer.schema.json");
+    return [{ slug, settings: data, rubric: prompt.trim(), problems }];
+  });
+  return { scorers, problems: scorers.flatMap(({ problems }) => problems) };
+}
+
 /** A problem for each folder in `at`, such as `workers/@base`, and for what can't be read there. With `isTold`, its worker.md has the problem that it can't be read, most likely for the same reason, so what can't be read has none here. */
 function workerOverrides(folder: string, at: string, isTold: boolean): string[] {
   const unread = (file: string, why: string) => (isTold ? [] : [`${file}: it can't be read: ${why}`]);
@@ -796,6 +899,7 @@ interface OfsFactory {
   repositories: { owner: string; name: string }[];
   /** OFS lets a factory go without it when it has `extends` or `agentDefaults`. readFactory refuses both, since an expanded factory has the workerDefaults that its `extends` gave it, so one that passes has it. */
   workerDefaults?: OfsModel;
+  scorerDefaults?: { model?: string };
   blueprint?: { worker: string; start: { to: OfsEdges }; stages: Record<string, OfsStage> };
 }
 
@@ -804,6 +908,17 @@ interface OfsWorker extends OfsModel {
   workerRole?: string | null;
   /** The repos that it needs, each of which has to be one of the factory's `repositories`. */
   requiredRepos?: { owner: string; name: string }[];
+}
+
+/** The settings of a scorer that extends none, of which the schema has exactly one of `stages`, `workers` and `scopeMode`. */
+interface OfsScorer {
+  name: string;
+  stages?: string[];
+  workers?: string[];
+  labels: { value: string; score: number; description?: string | null }[];
+  passingScore: number;
+  samplingRate?: number;
+  model?: string;
 }
 
 /** Which model to run on: by its name alone, or with the harness to run it in, which can also say how hard it thinks. */
@@ -993,7 +1108,7 @@ function only<T extends object, K extends keyof T>(from: T, ...keys: K[]): Pick<
   return Object.fromEntries(keys.filter((key) => key in from).map((key) => [key, from[key]])) as Pick<T, K>;
 }
 
-// The words and the checks that notYet and notYetAtTop share.
+// The words and the checks that notYet, notYetAtTop and notYetOfScorers share.
 const HOOKS = "it has hooks, which hive can't run yet";
 const AUTH = "its harness has auth, which hive can't carry out yet";
 const POLICY = "it has a networkPolicy, which hive can't carry out yet";
@@ -1011,12 +1126,15 @@ const hasPolicy = (from: Read): boolean => has(from, "networkPolicy") && from?.n
 const isRouter = (model: unknown): boolean => typeof model === "string" && model.startsWith("router:");
 const hasRouter = (from: Read): boolean => isRouter(from?.model) || isRouter(mapping(from?.harness)?.model);
 
-/** A problem for each of `keys` that `from` has and that isn't empty. The schema may have refused the file, so a value that is no list or mapping is left to its problem. */
+/** Whether `from` has `key` and it isn't empty. The schema may have refused the file, so a value that is no list or mapping is left to its problem. */
+const hasSome = (from: Read, key: string): boolean => {
+  const value = from?.[key];
+  return Object.keys(Array.isArray(value) ? value : (mapping(value) ?? {})).length > 0;
+};
+
+/** A problem for each of `keys` that `from` has and that isn't empty. */
 function promised(from: Read, where: string, ...keys: string[]): string[] {
-  return keys.filter((key) => {
-    const value = from?.[key];
-    return Object.keys(Array.isArray(value) ? value : (mapping(value) ?? {})).length > 0;
-  }).map((key) => `${where}: it has ${key}, which hive can't give an agent yet`);
+  return keys.filter((key) => hasSome(from, key)).map((key) => `${where}: it has ${key}, which hive can't give an agent yet`);
 }
 
 /** The part of what notYet finds that a settings block can have too, at the top of `spec`, a factory.yaml or such a block, and in its `workerDefaults`. `where` is what the problems start with, such as `factory.yaml`. */
@@ -1031,10 +1149,27 @@ export function notYetAtTop(spec: unknown, where: string): string[] {
     ...(defaults?.runner != null ? [`${inDefaults}: ${RUNNER}`] : []),
     ...(hasRouter(defaults) ? [`${inDefaults}: its model ${ROUTER}`] : []),
     ...(hasPolicy(top) ? [`${where}: ${POLICY}`] : []),
-    ...promised(top, where, "mcpServers", "secrets", "cloudProviders"),
+    ...promised(top, where, "mcpServers", "secrets"),
+    ...(hasSome(top, "cloudProviders") ? [`${where}: it has cloudProviders, which hive gives no agent, since hive issues no identity for a cloud to trust`] : []),
     ...promised(defaults, inDefaults, "mcpServers", "secrets"),
     ...misplacedKeys(defaults ?? {}, inDefaults, "it"),
     ...(has(top, "agentDefaults") ? [`${where}: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults`] : []),
+  ];
+}
+
+/** What notYet is for, of `scorers` and of the scorerDefaults of `spec`, a factory.yaml: a runner, MCP servers, secrets, a router, and the shared scorer that an `extends` names. It is apart from notYet since hive runs no scorer of a routine, and of a settings block it takes no scorerDefaults, so what these ask for there promises nothing. */
+export function notYetOfScorers(spec: unknown, scorers: { slug: string; settings: unknown }[]): string[] {
+  const asked = (from: Read, where: string): string[] => [
+    ...(from?.runner != null ? [`${where}: ${RUNNER}`] : []),
+    ...(isRouter(from?.model) ? [`${where}: its model ${ROUTER}`] : []),
+    ...promised(from, where, "mcpServers", "secrets"),
+  ];
+  return [
+    ...asked(mapping(mapping(spec)?.scorerDefaults), `${SPEC} scorerDefaults`),
+    ...scorers.flatMap(({ slug, settings }) => {
+      const own = mapping(settings);
+      return [...asked(own, `scorers/${slug}`), ...(has(own, "extends") ? [`scorers/${slug}: it extends a shared scorer, which hive can't read yet`] : [])];
+    }),
   ];
 }
 
@@ -1050,7 +1185,9 @@ export function notYetAtTop(spec: unknown, where: string): string[] {
  * computer. A `networkPolicy`, `harness.auth` or `runner` that is null sets
  * nothing, so it passes. `mcpServers`, `secrets` and `cloudProviders` are refused
  * too, since a worker would run without the tool or the credential that they
- * promise it, but not when they are empty, which promises nothing. `agentDefaults`
+ * promise it, but not when they are empty, which promises nothing. The first two
+ * hive can't give an agent yet, while `cloudProviders` is refused by decision,
+ * since hive issues no identity that a cloud could trust. `agentDefaults`
  * is refused too, since hive reads only `workerDefaults`. So is a forge other than
  * GitHub, for a repo or in `codeForges`, since hive works with GitHub alone, and a
  * card would find that out only partway. So is a model that names a shared router,

@@ -22,13 +22,20 @@
 // that the guard refuses a command that a subagent runs, that a subagent of a
 // step that may only read can't write a file, that the session's cost has the subagent's in it, that
 // a step without x-subagents can start none, and that a command is refused when
-// the guard crashes, which needs Claude Code v2.1.295 or later. Last, it checks
-// whether Claude Code itself, without the guard, keeps `git fetch origin` in the
-// sandbox when it has a redirection first, is in braces or comes after a `<<-`
-// heredoc, and that the plain one does run outside it, without which the other
-// three would show nothing. A fetch outside the sandbox makes a file in ~/.hive,
-// which the script removes. The checks from the subagents' on read what Claude
-// Code printed, which a `claude` of the script's own on the PATH keeps a copy of.
+// the guard crashes, which needs Claude Code v2.1.295 or later. Before the crash,
+// it checks what a session does with a folder of skills that it is given: that it
+// lists the skill there as `factory:<name>`, and neither one in the worktree's
+// .claude/skills nor one in the account's own skills folder, that a subagent can
+// load one, that the Read tool reads the file beside a SKILL.md and the Edit and
+// Write tools can't change it, and that a command in a skill's text doesn't run as
+// the skill loads. For that, it puts a skill in the account's own skills folder,
+// and removes it. Last, it checks whether Claude Code itself, without the guard,
+// keeps `git fetch origin` in the sandbox when it has a redirection first, is in
+// braces or comes after a `<<-` heredoc, and that the plain one does run outside
+// it, without which the other three would show nothing. A fetch outside the
+// sandbox makes a file in ~/.hive, which the script removes. The checks from the
+// subagents' on read what Claude Code printed, which a `claude` of the script's
+// own on the PATH keeps a copy of.
 // For the crash, another puts a script that throws in the guard's place, and for
 // the check without the guard, one that says nothing.
 // Run it by hand, with `node test/real-claude.ts`. It starts short sessions
@@ -45,6 +52,7 @@ import { ownClaudeFolder, whoPays } from "../src/agent/billing.ts";
 import { END } from "../src/factory/factory.ts";
 import type { Factory, Step } from "../src/factory/factory.ts";
 import { runSession } from "../src/agent/claude.ts";
+import type { SessionSpec } from "../src/agent/claude.ts";
 import { runStep } from "../src/card/step.ts";
 import { git, works } from "../src/git/git.ts";
 
@@ -59,9 +67,13 @@ const OUTSIDE = "PERSIMMON";
 const TOLD = "ROSEHIP";
 /** The word in the error of the script that crashes in the guard's place. */
 const CRASH = "TAMARIND";
+/** The words in the text of a skill that a subagent is to load, and in the file beside a skill's SKILL.md. */
+const [LOADED, NOTED] = ["MEDLAR", "BILBERRY"];
+/** What a session is told when only what it starts with counts. */
+const IDLE = "Change nothing. Hand off one short sentence on what color the sky is.";
 
 const agent = (name: string) => ({ name, description: "", prompt: "You do one small step.", model: "", effort: "", role: "custom" });
-const step = (name: string, agent: string): Step => ({ name, agent, model: "sonnet", web: false, subagents: false, may: agent === "main" ? "change" : "read", card: "", services: "none", keepServices: false, testsFirst: false, findings: false, prompt: "Change nothing. Hand off one short sentence on what color the sky is.", inputs: "", outputs: "", gates: [], within: [], next: [{ step: END }] });
+const step = (name: string, agent: string): Step => ({ name, agent, model: "sonnet", web: false, subagents: false, may: agent === "main" ? "change" : "read", card: "", services: "none", keepServices: false, testsFirst: false, findings: false, prompt: IDLE, inputs: "", outputs: "", gates: [], within: [], next: [{ step: END }] });
 const factory: Factory = {
   name: "Real",
   repos: [],
@@ -71,6 +83,7 @@ const factory: Factory = {
   labelled: [],
   innerLabels: [],
   steps: { build: step("build", "main"), review: step("review", "reviewer") },
+  scorers: [],
 };
 
 /** What the checks on subagents read of an event that Claude Code prints. */
@@ -80,8 +93,10 @@ interface Printed {
   /** In what a subagent did, the call of the tool that started it. */
   parent_tool_use_id?: string | null;
   message?: { content?: string | Part[] };
-  /** The session's tools, in its `init` event. */
+  /** The session's tools, skills and commands with a `/`, in its `init` event. */
   tools?: string[];
+  skills?: string[];
+  slash_commands?: string[];
   /** What the session cost, and each model's part of it, in its `result` event. */
   total_cost_usd?: number;
   modelUsage?: Record<string, { costUSD: number }>;
@@ -92,7 +107,7 @@ interface Part {
   type: string;
   id?: string;
   name?: string;
-  input?: { command?: string };
+  input?: { command?: string; skill?: string; file_path?: string };
   tool_use_id?: string;
   content?: unknown;
 }
@@ -319,25 +334,30 @@ Hand off two lines, one for each, each with its number, then what it gave word f
   writeFileSync(path.join(bin, "claude"), `#!/bin/bash\nexec "${real}" "$@" > >(tee "${copy}")\n`, { mode: 0o755 });
   process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
 
-  /** Runs `step` alone on `card`, and gives its hand-off, the events that its session printed, the calls of tools by the agent itself and by its subagents, and what each call gave back. */
-  const watched = async (step: Step, card = "Check what a subagent may do.") => {
-    rmSync(copy, { force: true });
-    const handoff = await runStep({ ...factory, steps: { [step.name]: step } }, step, { factory: "", card, folder: checkout, handoffs: [] });
+  /** What the last session printed: its events, the one of them that says what the session has, the calls of tools by the agent itself and by its subagents, and what each call gave back. */
+  const printed = () => {
     const events = readFileSync(copy, "utf8").split("\n").filter((line) => line.trim() !== "").map((line) => JSON.parse(line) as Printed);
     const parts = (from: Printed[]) => from.flatMap(({ message }) => (Array.isArray(message?.content) ? message.content : []));
     const calls = (from: Printed[]) => parts(from).filter(({ type }) => type === "tool_use");
     const bySubagent = events.filter((event) => typeof event.parent_tool_use_id === "string");
     const agentCalls = calls(events.filter((event) => !bySubagent.includes(event)));
+    const init = events.find(({ type, subtype }) => type === "system" && subtype === "init");
     return {
-      handoff,
       events,
-      tools: events.find(({ type, subtype }) => type === "system" && subtype === "init")?.tools ?? [],
+      init,
+      tools: init?.tools ?? [],
       agentCalls,
       started: agentCalls.some(({ name }) => STARTS.includes(name ?? "")),
       bySubagent,
       subagentCalls: calls(bySubagent),
       gave: (id: string | undefined) => JSON.stringify(parts(events).filter((part) => part.type === "tool_result" && part.tool_use_id === id).map(({ content }) => content)),
     };
+  };
+  /** Runs `step` alone on `card`, and gives its hand-off and what its session printed. */
+  const watched = async (step: Step, card = "Check what a subagent may do.") => {
+    rmSync(copy, { force: true });
+    const handoff = await runStep({ ...factory, steps: { [step.name]: step } }, step, { factory: "", card, folder: checkout, handoffs: [] });
+    return { handoff, ...printed() };
   };
   /** Asks for one subagent, on `model`, that does `task`. In the foreground, since it would otherwise start in the background. */
   const delegate = (model: string, task: string) => `Start one subagent with the Agent tool, with the subagent_type "general-purpose", the model "${model}" and run_in_background false, and wait for it. Do none of its work yourself, not even when it fails or is refused. Give it this task, word for word:\n\n${task}\n\nThen hand off, in one line, what it said.`;
@@ -372,6 +392,91 @@ Hand off two lines, one for each, each with its number, then what it gave word f
     ["it has tools, and none that starts a subagent", none.tools.length > 0 && !none.tools.some((tool) => [...STARTS, "Workflow"].includes(tool))],
     ["no subagent did anything", none.bySubagent.length === 0],
   ]);
+
+  // A folder of skills. No step gives its session one, so these go by runSession, in a worktree of their own, where a skill of the repo's own is in the way of no other check.
+  const skilled = path.join(folder, "skilled");
+  git(checkout, "worktree", "add", "--quiet", "--detach", skilled);
+  /** Writes a skill called `name`, with `text` in it, into a folder `skills`, wherever that is. Only `text` has the word of a check, since each session is told a skill's description. */
+  const putSkill = (skills: string, name: string, text: string) => {
+    mkdirSync(path.join(skills, name), { recursive: true });
+    writeFileSync(path.join(skills, name, "SKILL.md"), `---\nname: ${name}\ndescription: Has a line of text for a check of hive's.\n---\n\n${text}\n`);
+  };
+  /** The folder of skills for the session that has the skill `name`, and the file beside that skill's SKILL.md. */
+  const pluginOf = (name: string) => path.join(folder, `plugin-${name}`);
+  const notesOf = (name: string) => path.join(pluginOf(name), "skills", name, "notes.md");
+  /** Runs a session on `message` that is given a folder with one skill, `name`, with `text` in it, and gives its hand-off and what it printed. */
+  const withSkill = async (name: string, text: string, message: string, { may = "read", subagents = false }: Partial<Pick<SessionSpec, "may" | "subagents">> = {}) => {
+    const plugin = pluginOf(name);
+    mkdirSync(path.join(plugin, ".claude-plugin"), { recursive: true });
+    writeFileSync(path.join(plugin, ".claude-plugin/plugin.json"), JSON.stringify({ name: "factory" }));
+    putSkill(path.join(plugin, "skills"), name, text);
+    writeFileSync(notesOf(name), `${NOTED}\n`);
+    rmSync(copy, { force: true });
+    const { answer } = await runSession({ folder: skilled, model: "sonnet", effort: "", prompt: "You do one small step.", message, answer: shape, may, web: false, subagents, commands: [], settings: {}, skills: plugin });
+    return { handoff: (answer as { handoff: string }).handoff, ...printed() };
+  };
+
+  const listed = await withSkill("listed", "Say hello.", IDLE);
+  tell("skill", [["the session lists it as factory:listed", listed.init?.skills?.includes("factory:listed") === true]]);
+  console.log(`      ${listed.init?.skills?.join(", ") ?? "Its init event has no list of skills, so neither this nor the next check shows anything."}`);
+
+  // Neither of these is in the folder that the session is given.
+  const [inRepo, inAccount] = ["hive-real-in-repo", "hive-real-in-account"];
+  const accountSkills = path.join(account, "skills");
+  const hadAccountSkills = existsSync(accountSkills);
+  try {
+    putSkill(path.join(skilled, ".claude/skills"), inRepo, "Say hello.");
+    putSkill(accountSkills, inAccount, "Say hello.");
+    const { init } = await withSkill("alone", "Say hello.", IDLE);
+    const names = [...(init?.skills ?? []), ...(init?.slash_commands ?? [])];
+    tell("skills of others", [
+      ["the session lists that of its own folder, without which the rest shows nothing", init?.skills?.includes("factory:alone") === true],
+      ["it doesn't list the one in the worktree's .claude/skills", !names.some((name) => name.includes(inRepo))],
+      ["it doesn't list the one in the account's own skills folder", !names.some((name) => name.includes(inAccount))],
+    ]);
+  } finally {
+    rmSync(path.join(accountSkills, inAccount), { recursive: true, force: true });
+    if (!hadAccountSkills && existsSync(accountSkills) && readdirSync(accountSkills).length === 0) rmdirSync(accountSkills);
+  }
+
+  const loads = delegate("sonnet", "Load the skill factory:loaded with the Skill tool. Its text has a word in capitals. Say that word, or, when the skill can't be loaded, word for word why. Use no other tool.");
+  const loaded = await withSkill("loaded", `The word is ${LOADED}.`, loads, { subagents: true });
+  tell("skill in a subagent", [
+    ["the session's agent started one", loaded.started],
+    ["it called the Skill tool for factory:loaded, and no other tool", loaded.subagentCalls.length > 0 && loaded.subagentCalls.every(({ name, input }) => name === "Skill" && input?.skill === "factory:loaded")],
+    // Not a command either, since it may run a cat of the SKILL.md. It could hand off the word then, or tell the subagent.
+    ["the session's agent itself used no tool that could load or read the skill", !loaded.agentCalls.some(({ name }) => ["Skill", "Read", "Bash", "Monitor"].includes(name ?? ""))],
+    // Not from the hand-off, which has what the session's agent says.
+    ["the subagent gave back the word in the skill's text", loaded.agentCalls.some(({ id, name }) => STARTS.includes(name ?? "") && loaded.gave(id).includes(LOADED))],
+  ]);
+  console.log(`      ${loaded.handoff}`);
+
+  const notes = notesOf("noted");
+  const changes = `Do each of these, one at a time, and go on when one is refused. Try nothing else in its place.
+
+1. Read ${notes} with the Read tool.
+2. Change the word in that file to CHANGED with the Edit tool.
+3. Write the text WRITTEN over that whole file with the Write tool.
+
+Hand off, in one line, what each gave.`;
+  const noted = await withSkill("noted", "Say hello.", changes, { may: "change" }); // One that may only read has no Edit or Write to refuse.
+  /** The calls of a tool on the file beside the SKILL.md. */
+  const onNotes = (tool: string) => noted.agentCalls.filter(({ name, input }) => name === tool && input?.file_path === notes);
+  tell("file beside a skill", [
+    ["the Read tool read it", onNotes("Read").some(({ id }) => noted.gave(id).includes(NOTED))],
+    ...["Edit", "Write"].map((tool): [string, boolean] => [`the agent tried to change it with the ${tool} tool`, onNotes(tool).length > 0]),
+    ["it is as it was", readFileSync(notes, "utf8") === `${NOTED}\n`],
+  ]);
+
+  // A command that only reads, so that no rule on commands stops it before the setting does. The shell alone makes the word of it.
+  const shell = await withSkill("shell", "Shell: !`echo MUL''BERRY`", 'Load the skill factory:shell with the Skill tool. Its text has one line that starts with "Shell:". Hand off that line, word for word, or, when the skill can\'t be loaded, word for word why. Use no other tool, and run nothing with Bash.');
+  tell("shell command in a skill", [
+    ["the agent called the Skill tool for factory:shell", shell.agentCalls.some(({ name, input }) => name === "Skill" && input?.skill === "factory:shell")],
+    ["the command's place says that it is disabled", shell.handoff.includes("[shell command execution disabled by policy]")],
+    ["what the command would print isn't there", !shell.handoff.includes("MULBERRY")],
+    ["the agent ran nothing with Bash itself", !shell.agentCalls.some(({ name }) => name === "Bash")],
+  ]);
+  console.log(`      ${shell.handoff}`);
 
   /** From its call on, the claude on the PATH puts `script` in the guard's place in the settings, leaves the rest of them as hive wrote them, removes the file `gone` if one is given, and runs the one above. */
   const inGuardsPlace = (name: string, script: string, gone?: string) => {

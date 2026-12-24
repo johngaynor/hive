@@ -6,9 +6,10 @@
 // report.ts reports it. With TEST_TIMES=1, it prints at the very end how long each
 // file took, from its start to its end, as test/times.txt has it.
 //
-// It is here in place of node --test for ends.ts, which ends a file whose test has
-// left something open, such as a timer. Node can do that with --test-force-exit, or
-// forceExit here, but with either, some tests were never reported, though the run
+// It is here in place of node --test for ends.ts, which has the process of a file pass
+// on what each test reports before the next one starts, and ends a file whose test has
+// left something open, such as a timer. Node can do the second with --test-force-exit,
+// or forceExit here, but with either, some tests were never reported, though the run
 // passed.
 
 import { globSync } from "node:fs";
