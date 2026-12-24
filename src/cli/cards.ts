@@ -390,6 +390,6 @@ function keptRun(): Run {
 /** Prints a step's hand-off, with `card` before the step's name, and how the step ended. A step of a benchmark's trial that asks needs no one, since hive answers it or ends the trial. */
 function printHandoff({ step, text, next, needsHuman, skipped, session }: Handoff, card = "", isTrial = false): void {
   say(`\n## ${card}${step}\n\n${text}\n`);
-  // A step that hive skipped has no session to look at.
+  // A step that an older hive skipped has no session to look at.
   say(`${step} ${needsHuman ? (isTrial ? "asks something" : "needs you") : next === null ? "failed" : "is done"}.${skipped ? "" : ` To see how it went: claude --resume ${session}`}`);
 }

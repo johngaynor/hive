@@ -42,12 +42,9 @@ import { checkoutOf, git, works } from "../../../src/git/git.ts";
 import { routineRunning } from "../../../src/routine/routine-note.ts";
 import { ChangedRun, isLocked, readRun, runnerOf, savedAt } from "../../../src/card/run-file.ts";
 import type { Run } from "../../../src/card/run-types.ts";
-import { readServicesWait } from "../../../src/services/wait.ts";
 import { limitWaitText, readLimitWait } from "../../../src/agent/limit-wait.ts";
 import { readSubagents, subagentsCount, subagentsText } from "../../../src/agent/subagents.ts";
 import type { OpenSubagents } from "../../../src/agent/subagents.ts";
-import { readApp } from "../../../src/services/app.ts";
-import type { AppUrl } from "../../../src/services/app.ts";
 import { TO_RUN, isTesting, readTests, testersIn } from "../../../src/runner/tests-report.ts";
 import { readLook, readSeen, watchOf } from "../../../src/watch/file.ts";
 import type { Need } from "../../../src/watch/file.ts";
@@ -148,8 +145,6 @@ export interface Card extends Stand {
   said: Said | null;
   /** The commands that clear it away, for the human to run, or null when its start wasn't cut off. */
   clear: string[] | null;
-  /** The first command service, such as its app, that is up for it on this Mac's tailnet address, with its http:// URL there, or null when none is. */
-  app: AppUrl | null;
   /** How many subagents its agent has open, or 0 when none is, or no hive that is still going says so. */
   subagents: number;
   /** How far its tests are, or null when it isn't at them, or its line says that it waits to run them. */
@@ -662,14 +657,13 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
   const { folder, branch } = worktree;
   const name = path.basename(folder);
   // What isn't known yet when something can't be read stays as it is here, and the card is stuck on that.
-  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, factory: null, model: "", cost: null, pid: null, asks: null, link: null, issue: null, resume: null, answer: null, stop: null, said: null, clear: null, app: null, subagents: 0, tests: null, repo: null };
+  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, factory: null, model: "", cost: null, pid: null, asks: null, link: null, issue: null, resume: null, answer: null, stop: null, said: null, clear: null, subagents: 0, tests: null, repo: null };
   // With no hive, it is an agent whose hive was killed, and hive stop says how to end that.
   const stop = { key: folder, command: [...HIVE, "stop"] };
   let running = false;
   try {
     running = isLocked(folder); // Asked first, since a hive saves its run before it lets go of it.
     card.pid = runnerOf(folder);
-    card.app = readApp(folder); // Noted while its stack is up, and taken away as the run or the watch brings it down.
     const subagents = readSubagents(folder); // Read once, so that the card's line says as many as its number does.
     card.subagents = subagents?.open.length ?? 0;
     const run = readRun(folder);
@@ -734,8 +728,6 @@ function doing(run: Run, lines: Entry[], step: string, slicing: boolean, subagen
   const also = subagents === null ? "" : ` · ${subagentsCount(subagents)}`;
   const tests = readTests(run.folder);
   if (tests === null) {
-    const wait = readServicesWait(run.folder);
-    if (wait !== null) return only(`${step}, ${wait.doing}${why}${also}`);
     const limit = readLimitWait(run.folder);
     if (limit !== null) return only(`${step}, waits for ${limitWaitText(limit)}${why}${also}`);
     return only(subagents === null ? `${step}${why}` : `${step}, ${subagentsText(subagents)}${why}`);

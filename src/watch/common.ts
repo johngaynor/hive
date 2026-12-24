@@ -19,7 +19,6 @@ import { factoryFor } from "../card/run-factory.ts";
 import { holdOf, lockRun, readRun, savedAt, saveRun } from "../card/run-file.ts";
 import type { StoppedBy } from "../card/run-file.ts";
 import type { Run } from "../card/run-types.ts";
-import { readServicesWait } from "../services/wait.ts";
 import { limitWaitText, readLimitWait } from "../agent/limit-wait.ts";
 import { readSubagents, subagentsCount, subagentsRunning } from "../agent/subagents.ts";
 import { readTests } from "../runner/tests-report.ts";
@@ -136,7 +135,7 @@ function running({ folder }: Worktree | OffBranch): string {
   if (next === END) return atEnd(run);
   const note = sentFor(run);
   const tests = readTests(folder);
-  const other = tests ?? readServicesWait(folder) ?? limitWaitIn(folder);
+  const other = tests ?? limitWaitIn(folder);
   const subagents = readSubagents(folder);
   const { doing, since } = other ?? { doing: subagents === null ? "running" : `running ${subagentsRunning(subagents)}`, since: savedAt(folder) };
   const progress = tests === null ? null : progressOf(folder);

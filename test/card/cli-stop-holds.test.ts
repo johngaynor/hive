@@ -12,7 +12,7 @@ import { cardsOf } from "../../herdr/mods/hive/cards.ts";
 import { END } from "../../src/factory/factory.ts";
 import { readLog } from "../../src/card/log.ts";
 import { fileOf, git } from "../../src/git/git.ts";
-import { ChangedRun, handRun, holdOf, isLocked, lockRun, outputOf, readRun, runnerOf, saveRun } from "../../src/card/run-file.ts";
+import { ChangedRun, handRun, holdOf, isLocked, lockRun, outputOf, readRun, recordOf, runnerOf, saveRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
@@ -91,43 +91,47 @@ async function runningIn(folder: string, started: string): Promise<void> {
   remember();
 }
 
-/** Each row is how a trial ends at its last step, the status that the step hands off with, and its hand-off, whether the trial has services up, which its hive is still bringing down as hive stop goes on, or none, so that its hive has gone by then, and what hive stop says. */
-const ENDS_MEANWHILE: [how: "done" | "failed" | "asked", status: "done" | "failed" | "needs-human", handoff: string, hasServices: boolean, says: string][] = [
-  ["done", "done", "The plan.", true, "This trial has ended, so none of its steps runs again.\n"],
-  ["failed", "failed", "It can't be planned.", true, "This trial has ended as failed, so none of its steps runs again.\n"],
-  ["asked", "needs-human", "Text or a number?", true, "This trial has ended as asked, so none of its steps runs again.\n"],
-  ["done", "done", "The plan.", false, "This trial has ended, so none of its steps runs again.\n"],
+/** Each row is how a trial ends at its last step, the status that the step hands off with, and its hand-off, and what hive stop says. */
+const ENDS_MEANWHILE: [how: "done" | "failed" | "asked", status: "done" | "failed" | "needs-human", handoff: string, says: string][] = [
+  ["done", "done", "The plan.", "This trial has ended, so none of its steps runs again.\n"],
+  ["failed", "failed", "It can't be planned.", "This trial has ended as failed, so none of its steps runs again.\n"],
+  ["asked", "needs-human", "Text or a number?", "This trial has ended as asked, so none of its steps runs again.\n"],
 ];
-for (const [how, status, handoff, hasServices, says] of ENDS_MEANWHILE) {
-  test(`hive stop says that a trial has ended when it ends as ${how} once hive stop has looked at it, and its hive ${hasServices ? "is still bringing its services down" : "has gone"}`, async (t) => {
+for (const [how, status, handoff, says] of ENDS_MEANWHILE) {
+  test(`hive stop says that a trial has ended when it ends as ${how} once hive stop has looked at it, and its hive has gone`, async (t) => {
     const { started, finish } = workingClaude(t, [answered("main", { status, handoff })]);
     const folder = newTrial(t);
-    // hive stop looks for the hold once it has looked at the run, and waits there until something makes the file down. With services, the trial's hive does so as it runs docker, after it saved how the trial ended, and that docker goes on until it is interrupted.
+    // hive stop looks for the hold once it has looked at the run, and waits there until the test makes the file gone.
     const here = commands(t, {
-      docker: `trap 'exit 0' INT\ntouch "$(dirname "$0")/down"\nwhile [ -e "$0" ]; do sleep 0.05; done`,
-      git: `case "$STOPPING $*" in "yes "*hive-stopped*) touch "$(dirname "$0")/looked"; while [ -e "$0" ] && [ ! -e "$(dirname "$0")/down" ]; do sleep 0.05; done ;; esac\nPATH="${process.env.PATH}" exec git "$@"`,
+      git: `case "$STOPPING $*" in "yes "*hive-stopped*) touch "$(dirname "$0")/looked"; while [ -e "$0" ] && [ ! -e "$(dirname "$0")/gone" ]; do sleep 0.05; done ;; esac\nPATH="${process.env.PATH}" exec git "$@"`,
     });
     await runningIn(folder, started);
-    if (hasServices) writeFileSync(path.join(folder, ".hive-services.env"), ""); // It then brings them down as it stops.
     const stopping = promisify(execFile)(process.execPath, [CLI, "stop"], { cwd: folder, env: { ...process.env, STOPPING: "yes" } });
     stopping.catch(() => {}); // What fails before it is awaited is what there is to say.
     await until("hive stop has looked at the run", () => existsSync(path.join(here, "looked")));
     assert.equal(readRun(folder)!.trial!.ended, undefined);
     finish();
-    if (!hasServices) {
-      await until("the trial's hive has gone", () => !isLocked(folder));
-      writeFileSync(path.join(here, "down"), "");
-    }
+    await until("the trial's hive has gone", () => !isLocked(folder));
+    writeFileSync(path.join(here, "gone"), "");
     assert.deepEqual(await stopping, { stdout: says, stderr: "" });
     assert.equal(readRun(folder)!.trial!.ended, how);
     assert.equal(isLocked(folder), false);
   });
 }
 
+/** Gives a shell script that puts the run of a trial that has ended in the place of the one in `folder`, as its hive bench saves it. hive has no record of that run then, so it takes whatever is there. */
+function endsTrial(folder: string): string {
+  const file = fileOf(folder);
+  writeFileSync(`${file}.ended`, JSON.stringify({ ...readRun(folder)!, trial: { stopBefore: ["build"], repo: "/repo", ended: "done" } }));
+  recordOf(folder).drop();
+  return `cp "${file}.ended" "${file}"`;
+}
+
 /** Each row is what the hive that ran a card has done with it, as a shell script given the card's folder and the file that says who runs it, once hive stop has found that hive and asks for its process group, and what hive stop then says. The hive goes on with others, as a hive bench does. */
 const LET_GO: [what: string, script: (folder: string, lock: string) => string, says: string][] = [
   ["let go of the card", (_, lock) => `rm -f "${lock}"`, "This card isn't running, so there is nothing to stop.\n"],
   ["let go of a benchmark's trial and moved its worktree away", (folder) => `mv "${folder}" "${folder}.removed"`, "This trial's worktree has gone meanwhile, since the trial has ended or its whole benchmark was stopped, so there is nothing left to stop.\n"],
+  ["ended a benchmark's trial, which it still has,", endsTrial, "This trial has ended, so there is nothing to stop.\n"],
 ];
 for (const [what, script, says] of LET_GO) {
   test(`hive stop interrupts nothing when the hive that it found has ${what} by then`, async (t) => {

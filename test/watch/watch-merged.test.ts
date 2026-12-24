@@ -21,7 +21,7 @@ test("a merged card whose run was saved before hive kept when it began is cleare
   assert.deepEqual(await pass(watch), []);
 });
 
-test("a card that merged is cleared away, with its branch and the runs of its tests that hive kept", async (t) => {
+test("a card that merged is cleared away, with its branch and the runs of its tests that an older hive kept", async (t) => {
   const { checkout, folder, gh, watch } = watched(t, [opened]);
   const kept = fileOf(folder, "hive-test-results/review-2026-12-19T10-15-03");
   mkdirSync(kept, { recursive: true });
@@ -37,7 +37,7 @@ test("a card that merged is cleared away, with its branch and the runs of its te
   assert.equal(readDid(checkout)[0]!.pull, "#1");
   assert.equal(existsSync(folder), false);
   assert.equal(record.isThere(), false, "hive's record of its run goes too");
-  assert.equal(existsSync(kept), false, "the runs that hive kept go with the worktree");
+  assert.equal(existsSync(kept), false, "the runs that an older hive kept go with the worktree");
   assert.equal(git(checkout, "branch", "--list", BRANCH), "");
   assert.ok(existsSync(checkout));
 });

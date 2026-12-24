@@ -9,8 +9,8 @@ import { noteSubagents } from "../../src/agent/subagents.ts";
 import { lockRun } from "../../src/card/run-file.ts";
 import type { Handoff } from "../../src/card/run-types.ts";
 import { fileOf } from "../../src/git/git.ts";
+import { thisProcess } from "../../src/lock.ts";
 import { lockTests, noteTests, reportTests } from "../../src/runner/tests-report.ts";
-import { noteServicesWait } from "../../src/services/wait.ts";
 import { pass } from "../../src/watch/watch.ts";
 import { handoff, opened, watched } from "../fake-watch.ts";
 
@@ -40,7 +40,7 @@ const OPEN: [what: string, note: (folder: string) => void, handoffs: Handoff[], 
     noteTests(folder, "running the tests on mini");
     reportTests(folder, { passed: 142, failed: 1 });
   }, "hive-tests.txt"],
-  ["one of three open during a wait for services", has(3, DEFECTS), TO_REVIEW, "review is waiting for services, 2nd in line, since 14:02 · 1 subagent", (folder) => noteServicesWait(folder, "waiting for services, 2nd in line"), "hive-services-wait.txt"],
+  ["one of three open, with the note of a wait for services, as an older hive made it", has(3, DEFECTS), TO_REVIEW, "review is running 1 of 3 subagents: Read for defects, since 14:02", (folder) => writeFileSync(fileOf(folder, "hive-services-wait.txt"), `${thisProcess()}\nwaiting for services, 2nd in line`)],
   ["two open during a wait for a usage limit", has(2, DEFECTS, TESTS), TO_REVIEW, `review is waiting for ${limitWaitText(LIMIT)}, since 14:02 · 2 subagents`, (folder) => noteLimitWait(folder, LIMIT), "hive-limit-wait.txt"],
 ];
 for (const [what, note, handoffs, text, at, file = "hive-run.json"] of OPEN) {

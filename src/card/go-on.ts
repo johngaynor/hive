@@ -8,7 +8,6 @@ import { HiveError } from "../error.ts";
 import { dropWorktree, worktreesOf, wrongWith } from "../git/worktree.ts";
 import { END } from "../factory/factory.ts";
 import type { Factory } from "../factory/factory.ts";
-import { servicesDown } from "../services/services.ts";
 import type { IssueName } from "../trackers/tracker.ts";
 import { hasCard, howStand, madeSoFar, makeSlices, startFree } from "./breakdown.ts";
 import { headOf } from "./card.ts";
@@ -76,7 +75,6 @@ export async function runSteps(factory: Factory, run: Run, tell: Tell): Promise<
     else if (gate !== undefined || next === END || endsTrial(factory, run, next)) tell.complain(`\nStopped after ${last!.step} was done. To go on with it:\n${tell.commands(run.folder, "resume")}`);
     else if (between) tell.complain(`\nStopped after ${last.step} was done, before the next step, ${next}, started. To go on with ${next}, as it is or with what to do differently:\n${tell.commands(run.folder, ...STUCK)}`);
     else tell.complain(`\nStopped before ${next} was done. To run it again, as it was or with what to do differently:\n${tell.commands(run.folder, ...STUCK)}`);
-    servicesDown(run.folder); // runCard's own finally doesn't run, since hive ends here.
     process.exit(130);
   };
   process.once("SIGINT", interrupted);

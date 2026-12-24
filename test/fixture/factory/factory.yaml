@@ -18,7 +18,6 @@ blueprint:
         web: true               # the only step that can search the web and read pages
         subagents: true         # its agent may start subagents, since it starts a reader for each line of inquiry, and reads pages through the subagent web-fetch. Only review has this too
         may: edit               # it may change files, but not commit, push or open a pull request, so a page that steers it can't have it push: read, edit or change
-        services: none          # the repo's services that are up while it runs: none, data, all, or a list of their names
       prompt: { file: stages/research.md }
       outputs: The Research section, with what the human approved and turned down at its end.
       to:
@@ -29,7 +28,6 @@ blueprint:
       x-hive:
         model: opus
         may: change             # it may change files, commit, push and open a pull request
-        services: data          # as build has
         tests: first            # its runs of the tests go out before every other run that waits in the dispatcher's queue
       prompt: { file: stages/fast.md }
       outputs: What changed, and how each Done when item is met.
@@ -39,7 +37,6 @@ blueprint:
       x-hive:
         model: opus
         may: change
-        services: none
       prompt: { file: stages/plan.md }
       outputs: The plan, on one page.
       gates:                    # hive asks only a card that had the gate's label as it started
@@ -50,7 +47,6 @@ blueprint:
       x-hive:
         model: opus
         may: change
-        services: data          # the repo's databases and caches, such as postgres and redis
       prompt: { file: stages/build.md }
       outputs: What changed, and how each Done when item is met.
       to: review
@@ -60,7 +56,6 @@ blueprint:
         model: opus
         subagents: true         # it starts three readers of the change, for defects, security and tests, after its own pass
         may: read               # the only one that a worker other than the blueprint's can have
-        services: all           # the whole stack, to check the change running
         findings: true          # the grade and class of each finding, and who found it first, go to hive's log
       prompt: { file: stages/review.md }
       inputs: The card, the plan and the change, not the chat.
@@ -73,7 +68,6 @@ blueprint:
       x-hive:
         model: opus
         may: change
-        services: all           # as review has, so that the stack stays up from review to pr
       prompt: { file: stages/qa.md }
       outputs: Each Done when item that shows in the app, seen to work or not, and the folder that hive test kept, or why there was nothing to try.
       to:
@@ -85,8 +79,6 @@ blueprint:
         model: sonnet
         may: change
         card: Flow/fast         # for a failed check that the change doesn't explain: each card is one failed test, so one fast step finds the cause and fixes it
-        services: all           # as review and qa have, so that the stack stays up across them
-        keep-services: true     # the stack stays up while the pull request waits, and gives up its slot to a card that needs one
       prompt: { file: stages/pr.md }
       outputs: The link to the pull request, or a fix for the reviewer to check.
       to:

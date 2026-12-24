@@ -12,11 +12,10 @@ import { firstLine, newPull, noteCardEvent } from "./events.ts";
 import { END } from "../factory/factory.ts";
 import type { Factory, Gate, Step } from "../factory/factory.ts";
 import { logStep } from "./log.ts";
-import { servicesDown, splitAppLine } from "../services/services.ts";
 import { commitIn, scoreStep, scoreTask, scorersOf, taskScorersOf } from "./score.ts";
 import { cardsShown, isSeenTo, runStep } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
-import { MOST_ANSWERS, MOST_TIMES, QUESTION, endsTrial, isFinished, isUnscored, keepsServices, position, ranTooOften, waitsFor } from "./position.ts";
+import { MOST_ANSWERS, MOST_TIMES, QUESTION, endsTrial, isFinished, isUnscored, position, ranTooOften, waitsFor } from "./position.ts";
 import { holdOf, saveRun } from "./run-file.ts";
 import type { CardPut, CardStart, CaseCard, Handoff, Run, Trial } from "./run-types.ts";
 import type { IssueName } from "../trackers/tracker.ts";
@@ -56,17 +55,6 @@ export async function runCard(
   run: Run,
   on: { start?: (step: Step) => void; doing?: (text: string) => void; handoff?: (handoff: Handoff) => void; asked?: (line: string) => void; startCard?: StartCard } = {},
 ): Promise<Stop> {
-  let stop: Stop | undefined;
-  try {
-    stop = await goOn(factory, run, on);
-    return stop;
-  } finally {
-    // However else it stops, no step runs until the next run, which brings up what it needs. One that ended after a step that keeps them leaves them for the human to try, until the watch sees its pull request closed.
-    if (stop !== "end" || !keepsServices(factory, run)) servicesDown(run.folder);
-  }
-}
-
-async function goOn(factory: Factory, run: Run, on: NonNullable<Parameters<typeof runCard>[2]>): Promise<Stop> {
   if (run.trial?.ended !== undefined) return stopOf(run.trial.ended);
   const hold = holdOf(run.folder);
   const waitingAs = (who: string) => (wait: LimitWait) => noteCardEvent("limit-wait", run, () => ({ summary: `${who} waits for ${limitWaitText(wait)}` }));
@@ -222,12 +210,11 @@ async function putCards(factory: Factory, run: Run, start?: StartCard): Promise<
   const cards = handoff.cards!;
   const label = factory.steps[handoff.step]?.card ?? "";
   const shown = cardsShown(cards, label);
-  // The agent's own text, before the cards, and the line of where the app is on the tailnet after them, which a reviewer's has. Were it changed some other way, the cards are left as they are.
-  const { body, tail } = splitAppLine(handoff.text);
-  const own = body.endsWith(shown) ? body.slice(0, body.length - shown.length) : null;
+  // The agent's own text, before the cards. Were it changed some other way, the cards are left as they are.
+  const own = handoff.text.endsWith(shown) ? handoff.text.slice(0, handoff.text.length - shown.length) : null;
   const note = (card: CaseCard, put: CardPut) => {
     card.put = put;
-    if (own !== null) handoff.text = `${own}${cardsShown(cards, label)}${tail}`;
+    if (own !== null) handoff.text = `${own}${cardsShown(cards, label)}`;
     saveRun(run);
   };
 

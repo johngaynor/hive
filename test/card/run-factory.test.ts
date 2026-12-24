@@ -4,7 +4,6 @@ import { cpSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { keeps } from "../../src/card/kept.ts";
 import { factoryFor, moveRun } from "../../src/card/run-factory.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
 import type { Run } from "../../src/card/run-types.ts";
@@ -100,12 +99,11 @@ const NOW_REFUSED: [what: string, saved: (t: TestContext) => Pick<Run, "factory"
 ];
 
 for (const [what, saved, starts] of NOW_REFUSED) {
-  test(`a card under way goes on, and keeps its services, through a factory with no foreman: ${what}`, (t) => {
+  test(`a card under way goes on through a factory with no foreman: ${what}`, (t) => {
     const { folder } = makeWorktree(clonedRepo(t).checkout, "A card");
     saveRun({ ...newRun("A card", folder), ...saved(t), handoffs: [handoff("pr", "end")] });
     const run = readRun(folder)!;
     assert.equal(factoryFor(run).mainAgent, "foreman");
-    assert.equal(keeps(run), true);
     assert.equal(moveRun(run).mainAgent, "foreman");
   });
 

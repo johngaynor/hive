@@ -13,7 +13,7 @@ import { agentIn, holdOf, isLocked, readRun, saveRun } from "../../src/card/run-
 import { stopRun } from "../../src/card/stop.ts";
 import { HiveError } from "../../src/error.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
-import { SERVICES_YAML, clonedRepo, copyOfFactory, fakeClaude, fakeDocker, swap, until } from "../fake-claude.ts";
+import { clonedRepo, fakeClaude, until } from "../fake-claude.ts";
 import { CLI, FACTORY, asks, hive, workingClaude } from "../fake-cli.ts";
 import { idle, watched } from "../fake-watch.ts";
 import { remember } from "../leftovers.ts";
@@ -105,28 +105,20 @@ const STOPPED_BY: [how: string, holds: boolean, stop: (folder: string, pid: numb
   ],
 ];
 
-for (const [how, holds, stop] of STOPPED_BY) test(`${how} ${holds ? "holds the card" : "puts no hold on the card"}, brings down the services that the step it stops had up, with their volumes, and removes the file that says where they were`, async (t) => {
-  const factory = copyOfFactory(t);
-  swap(factory, "factory.yaml", "services: none\n", "services: data\n");
-  const { checkout, commitToOrigin } = clonedRepo(t);
-  commitToOrigin("hive.yaml", SERVICES_YAML);
-  const docker = fakeDocker(t);
+for (const [how, holds, stop] of STOPPED_BY) test(`${how} ends the hive that runs the card, and ${holds ? "holds the card" : "puts no hold on the card"}`, async (t) => {
+  const { checkout } = clonedRepo(t);
   const { started } = workingClaude(t);
   const folder = path.join(`${checkout}-worktrees`, "a-card");
-  const env = path.join(folder, ".hive-services.env");
 
   // It has a process group of its own, as in a terminal, or the interrupt would reach these tests.
-  const running = spawn(process.execPath, [CLI, "run", factory, "A card"], { cwd: checkout, stdio: "ignore", detached: true });
+  const running = spawn(process.execPath, [CLI, "run", FACTORY, "A card"], { cwd: checkout, stdio: "ignore", detached: true });
   await until("its agent is at work", () => existsSync(started));
   remember();
   const closed = once(running, "close", { signal: AbortSignal.timeout(10_000) });
   closed.catch(() => {}); // What fails before it is awaited is what there is to say.
-  assert.ok(existsSync(env), "the services are up while the agent works");
   await stop(folder, running.pid!);
   const [code] = await closed;
   assert.equal(code, 130);
-  assert.equal(docker.calls().at(-1), "compose -p hive-a-card down -v");
-  assert.equal(existsSync(env), false);
   assert.equal(holdOf(folder).isOn(), holds);
 });
 

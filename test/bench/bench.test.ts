@@ -12,7 +12,7 @@ import { readLog } from "../../src/card/log.ts";
 import { git, works } from "../../src/git/git.ts";
 import { holder } from "../../src/lock.ts";
 import { readUses } from "../../src/runner/compute.ts";
-import { SERVICES_YAML, TAKES_AREAS, commands, copyOfFactory, fakeClaude, fakeDocker, setEnv } from "../fake-claude.ts";
+import { TAKES_AREAS, commands, copyOfFactory, setEnv } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
 import { BENCHES, benchRepo, claudeThat, done, inBenches, keptIn, linesIn, oneTask, promptOf, secondsIn, textIn, trialOf, writeSuite } from "./suite-shared.ts";
 
@@ -237,19 +237,4 @@ test("a trial's repo that hive can't remove is told of at the end, and the other
   assert.equal(claude.calls().length, 2);
   assert.equal(linesIn(checkout, "hive-bench", id!, "trials.jsonl").length, 2);
   assert.ok(stdout.endsWith(`\n${lastLine(checkout, id!)}\n`), stdout);
-});
-
-test("the services of a trial that Docker can't bring down are told of, with the command that does it", (t) => {
-  const repo = benchRepo(t);
-  const { checkout, commitToOrigin } = repo;
-  commitToOrigin("hive.yaml", SERVICES_YAML);
-  fakeClaude(t, [done(1)]);
-  fakeDocker(t, { when: " down ", says: "Docker is busy." });
-  commands(t, { just: TAKES_AREAS });
-  const { status, stdout, stderr } = hive(checkout, "bench", tabbedTask(repo));
-  const [id] = keptIn(checkout);
-  assert.equal(stderr, `hive couldn't bring down the services of on␉e-as-is-1: Docker is busy.\nThey take up a service slot until they are gone. To bring them down:\n  docker compose -p hive-bench-${id!.toLowerCase()}-on-e-as-is-1 down -v\n`);
-  assert.equal(status, 0);
-  assert.match(stdout, /\non␉e, as it is, run 1 of 1: done, /);
-  assert.deepEqual(inBenches(), []);
 });

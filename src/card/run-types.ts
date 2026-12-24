@@ -101,15 +101,15 @@ export interface Handoff {
   needsHuman?: boolean;
   /** What it breaks the card down into, to be made sub-issues. The card then ends there. */
   slices?: Slice[];
-  /** The cards that it gave beside what it asks the human. The end of `text` shows them, as cardsShown has them, but for a reviewer's line of where the app is on the tailnet, which comes after them. */
+  /** The cards that it gave beside what it asks the human. The end of `text` shows them, as cardsShown has them. */
   cards?: CaseCard[];
   /** The grade and class of each finding that it gave, and who found it first when it said so, in their order, at a step with `x-findings`. Its end line in the log keeps them. Not there when it gave none. */
   findings?: Finding[];
-  /** That hive skipped the step, by its `x-without-app`, since none of the services that it would bring up runs a command. No agent ran, so it has no session, no cost and no commit, and it doesn't count where hive looks for a step that ran. Not there for a step that ran. */
+  /** That an older hive skipped the step, by its `x-without-app`, so that its runs are still read. This one skips none. No agent ran, so it has no session, no cost and no commit, and it doesn't count where hive looks for a step that ran. Not there for a step that ran. */
   skipped?: true;
   /** That it hands on to the end, and the factory's scorers of a whole card haven't been run for that yet. It goes as they start, so that going on with a card that is at its end scores nothing again. */
   unscored?: true;
-  /** The Claude Code session that ran it. Only a step that was skipped has none. */
+  /** The Claude Code session that ran it. Only a step that an older hive skipped has none. */
   session?: string;
   /** What that session had cost by then, in US dollars, with the steps it ran before. */
   sessionCost?: number;

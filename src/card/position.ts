@@ -61,7 +61,7 @@ export function nextOf({ next }: Pick<Step, "next">, { labels = [] }: Pick<Run, 
   return next.map(({ labelled = [], ...way }) => ({ ...way, step: stepFor({ step: way.step, labelled }, labels) }));
 }
 
-/** The step that the watch sends a card back to for what it saw on its pull request: the last that ran with the main agent and has `change`, so may push, or else the card's last step. One that hive skipped didn't run, so it is neither, unless all were. */
+/** The step that the watch sends a card back to for what it saw on its pull request: the last that ran with the main agent and has `change`, so may push, or else the card's last step. One that an older hive skipped didn't run, so it is neither, unless all were. */
 export function sentBackTo(factory: Factory, { handoffs }: Pick<Run, "handoffs">): string {
   const ran = handoffs.filter(({ skipped }) => !skipped);
   const pushes = ran.findLast(({ step }) => factory.steps[step]?.agent === factory.mainAgent && factory.steps[step]?.may === "change");
@@ -168,7 +168,7 @@ export function fixedAt({ handoffs }: Pick<Run, "handoffs">): number {
  * again, since the watch sent the card back or the human wants a change. The
  * run alone says so, whatever its factory, and as `position` does.
  */
-export function wentToEnd({ handoffs }: Pick<Run, "handoffs">): boolean {
+function wentToEnd({ handoffs }: Pick<Run, "handoffs">): boolean {
   const last = handoffs.at(-1);
   return last !== undefined && last.next === END && last.needsHuman !== true && last.note === undefined && last.answers.every(approves) && last.slices === undefined;
 }
@@ -189,12 +189,6 @@ export function timesAtEnd(factory: Factory, run: Run): number {
     const gates = gatesOf(factory.steps[step]!, run);
     return next === END && slices === undefined && answers.length >= gates.length && answers.every(approves);
   }).length;
-}
-
-/** Whether the card's services stay up once its run has stopped: when it went to its end, as wentToEnd says, after a step whose stage has `x-keep-services: true`. */
-export function keepsServices(factory: Factory, run: Run): boolean {
-  if (!wentToEnd(run) || factory.steps[run.handoffs.at(-1)!.step]?.keepServices !== true) return false;
-  return position(factory, run).next === END; // It throws when the factory has lost a step of the run.
 }
 
 /** Each of `issues` by its name, title and link, as `LAB-21 Fix the timer test, <link>`, joined with `and`. */

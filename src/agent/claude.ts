@@ -52,8 +52,6 @@ export interface SessionSpec {
   push?: string | undefined;
   /** Given for a session in a benchmark's trial, which may open and edit no pull request: the folders that no command of it may read, as hiddenFrom gives them. Whoever gives it gives no `push`. */
   trial?: { hidden: string[] } | undefined;
-  /** Whether the repo's services are up for the step, so that its commands may connect to localhost. */
-  services?: boolean | undefined;
   /** The repo's own settings for Claude Code, from its default branch. */
   settings: Settings;
   /** The main folders of the other repos of the card's space, which it may read, but for what shieldedIn has, and never change. */
@@ -497,16 +495,15 @@ const pathsIn = (list: unknown) => (Array.isArray(list) ? list.filter((entry): e
 /**
  * Claude Code's sandbox, which each of the agent's commands runs in: it can
  * write only to the folder and git's, but for what `denyWrite` has of those,
- * can't read where keys are, and can reach no host, but for localhost while the
- * card's services are up. Never the Docker socket, or any other, which would let
- * it start what it likes outside the sandbox. Only the commands that need a
- * sign-in run outside it, and only in the forms that the guard takes. The repo's
- * own settings can only add paths that may not be read or written. The other
- * repos of the card's space can't be written, and what shieldedIn has in them
- * can't be read. The session's folder of skills can't be written either. In a
- * trial, the folders that are hidden from it can't be read.
+ * can't read where keys are, and can reach no host. Nor can it reach a socket,
+ * which could let it start what it likes outside the sandbox. Only the commands
+ * that need a sign-in run outside it, and only in the forms that the guard takes.
+ * The repo's own settings can only add paths that may not be read or written. The
+ * other repos of the card's space can't be written, and what shieldedIn has in
+ * them can't be read. The session's folder of skills can't be written either. In
+ * a trial, the folders that are hidden from it can't be read.
  */
-function sandboxOf(repo: unknown, { folder, may, push, trial, services, others = [], skills }: SessionSpec, { own, shared }: GitFolders): Settings {
+function sandboxOf(repo: unknown, { folder, may, push, trial, others = [], skills }: SessionSpec, { own, shared }: GitFolders): Settings {
   const { denyRead, denyWrite } = Object((Object(repo) as Settings).filesystem) as Settings;
   // A step that may not push (`edit`) has the tests and the gh commands that only read, and no git that needs a sign-in. Its other commands are refused by Claude Code's rules.
   const tests = may === "change" || may === "edit" ? [TESTS, `${TESTS} *`] : may === "test" ? [TESTS] : [];
@@ -519,7 +516,6 @@ function sandboxOf(repo: unknown, { folder, may, push, trial, services, others =
     autoAllowBashIfSandboxed: false, // It would allow any command in the sandbox, as well as those that hive does.
     allowUnsandboxedCommands: false, // Or the agent could ask to run a command outside it.
     excludedCommands: [...tests, ...git, ...gh],
-    ...(services === true ? { network: { allowLocalBinding: true } } : {}),
     filesystem: {
       denyRead: [...hidden(), ...pathsIn(denyRead), ...others.flatMap((other) => shieldedIn(other, { folder, own, shared })), ...(trial?.hidden ?? [])],
       allowWrite: [shared], // For commits. Claude Code allows the folder itself.

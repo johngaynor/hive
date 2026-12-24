@@ -18,7 +18,7 @@
 //   a card down.
 // - linear.ts answers, stops and goes on with a card from Linear.
 // - repo.ts keeps the default branch in the repo's main folder up to
-//   date, and brings down the service stacks that no card needs.
+//   date.
 // - common.ts holds what they share, and types.ts the types of a
 //   watch and of how a card stands.
 //
@@ -49,7 +49,7 @@ import { MINUTE, isStopped, readAsks } from "./common.ts";
 import type { Asks } from "./common.ts";
 import { readStatuses } from "./linear.ts";
 import type { Statuses } from "./linear.ts";
-import { sweepStacks, update } from "./repo.ts";
+import { update } from "./repo.ts";
 import { look, machinesNow, noteMachines, tellPanel } from "./stands.ts";
 import { startTodo } from "./starts.ts";
 import { worktreesOf } from "../git/worktree.ts";
@@ -61,7 +61,7 @@ export function newWatch(checkout: string, on: Watch["on"] = {}, hive = HIVE): W
   try {
     code = codeIn(hive);
   } catch {} // Hive runs no git there, or git can't say. The watch goes on all the same.
-  return { repo, code, working: new Map(), apart: new Set(), stuck: new Map(), ending: false, parents: Promise.resolve(), foundParents: new Map(), todoSaid: new Map(), archiveTried: null, archiveSaid: null, repliesSaid: new Map(), statusesSaid: null, waitsSaid: new Map(), requiredSaid: null, uncheckedSaid: new Set(), stopsSaid: new Map(), movesSaid: new Map(), othersPut: new Map(), servicesSaid: null, staysSaid: false, login: null, reviewsSaid: new Set(), reviewReadSaid: new Map(), on };
+  return { repo, code, working: new Map(), apart: new Set(), stuck: new Map(), ending: false, parents: Promise.resolve(), foundParents: new Map(), todoSaid: new Map(), archiveTried: null, archiveSaid: null, repliesSaid: new Map(), statusesSaid: null, waitsSaid: new Map(), requiredSaid: null, uncheckedSaid: new Set(), stopsSaid: new Map(), movesSaid: new Map(), othersPut: new Map(), staysSaid: false, login: null, reviewsSaid: new Set(), reviewReadSaid: new Map(), on };
 }
 
 /** Whether the checkout of the hive that runs the watch has moved to a commit with other code than the watch runs, whoever moved it and whichever repo is watched. When git can't say, it hasn't: the next pass asks again. When the watch couldn't note its commit as it started, it never has. */
@@ -165,7 +165,6 @@ export async function pass(watch: Watch, stop?: AbortSignal): Promise<Status[]> 
   const updated = await update(watch);
   // After the cards, so that what a merge started has a card. What it starts is looked at on the next pass.
   await startTodo(watch, asksOnce, stop);
-  sweepStacks(watch, asksOnce, stop);
   await archiveClosed(watch, asksOnce, stop);
   const { asked, problem } = await machines;
   const broken = asked.flatMap(({ machine, why }) => (why === null ? [] : [{ machine, why }]));

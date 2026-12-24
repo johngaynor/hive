@@ -184,9 +184,9 @@ function whyYours(repo: string, run: Run, { base, commit }: Pull, latest: Latest
  * Why a pull request whose newest commit is `commit` has something that no
  * reviewer saw, or an empty text when it hasn't. A review is a step whose
  * worker has OFS's `workerRole: review`, and what the last of them to be done had
- * before it is what was seen. One that hive skipped saw nothing, so it doesn't
- * count. Clean merges of the default branch since then change nothing of the
- * card's. In a factory with no such worker, nothing is ever reviewed, so there
+ * before it is what was seen. One that an older hive skipped saw nothing, so it
+ * doesn't count. Clean merges of the default branch since then change nothing of
+ * the card's. In a factory with no such worker, nothing is ever reviewed, so there
  * this keeps nothing from merging. All of that is what the run says, so one that
  * hive has no record of saving comes first.
  */

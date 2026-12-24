@@ -6,14 +6,14 @@ import { test } from "node:test";
 import { SessionError } from "../src/agent/claude.ts";
 import { readFactory } from "../src/factory/factory.ts";
 import type { Entry } from "../src/card/log.ts";
-import { logStep, logTests, readLog } from "../src/card/log.ts";
+import { appendLine, logStep, logTests, readLog } from "../src/card/log.ts";
 import { runStep } from "../src/card/step.ts";
 import { logSummary } from "../src/card/log-summary.ts";
 import { runCard } from "../src/card/run.ts";
 import { git } from "../src/git/git.ts";
 import { readRun } from "../src/card/run-file.ts";
 import { makeWorktree } from "../src/git/worktree.ts";
-import { FACTORY, answered, clonedRepo, commitAll, event, fakeClaude, modeOf, newRun, withoutApp } from "./fake-claude.ts";
+import { FACTORY, answered, clonedRepo, commitAll, event, fakeClaude, modeOf, newRun } from "./fake-claude.ts";
 
 const factory = readFactory(FACTORY);
 
@@ -207,16 +207,12 @@ for (const [what, answer, line] of FOUND) {
   });
 }
 
-test("a step that hive skips has a started line and a done line that says so, with no session and no cost, and hive log counts it as a run for no dollars", async (t) => {
-  const claude = fakeClaude(t, []);
+test("hive log counts a step that an older hive skipped, whose lines have no session and no cost, as a run for no dollars", (t) => {
   const { checkout } = clonedRepo(t);
-  const run = newRun("A card", checkout);
-  const its = readFactory(withoutApp(t));
-  const handoff = await logStep(run, "qa", () => runStep(its, its.steps.qa!, run));
-  assert.equal(handoff.text, "hive skipped qa: none of the services that it would bring up runs a command, so there is no app to try.");
-  assert.equal(claude.calls().length, 0);
-  const lines = readLog(path.join(checkout, ".git/hive-log.jsonl"));
-  assert.equal(typeof lines[1]!.seconds, "number");
-  assert.deepEqual(lines.map(({ time, card, run: began, seconds, ...rest }) => rest), [{ step: "qa", event: "started" }, { step: "qa", event: "done", next: "pr", skipped: true }]);
+  const file = path.join(checkout, ".git/hive-log.jsonl");
+  const qa = { time: "2026-01-01T10:00:00.000Z", card: "a-card", run: "2026-01-01T09:00:00.000Z", step: "qa" };
+  const lines = [{ ...qa, event: "started" }, { ...qa, event: "done", next: "pr", seconds: 0, skipped: true }];
+  for (const line of lines) appendLine(file, line);
+  assert.deepEqual(readLog(file), lines);
   assert.ok(logSummary(checkout).startsWith("qa: 1 runs, 0 minutes, $0.00\n"), logSummary(checkout));
 });

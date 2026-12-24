@@ -16,9 +16,7 @@ import type { Agent, Factory, Step } from "../factory/factory.ts";
 import { hasOrigin, latestOf, readLinkedAt } from "../git/origin.ts";
 import { git, ignoreFolder, works } from "../git/git.ts";
 import type { CardStart, CaseCard, Finding, Handoff, Run, Slice, Told } from "./run-types.ts";
-import { freeKeptSlot } from "./kept.ts";
 import { gatesOf, nextOf, stayIn } from "./position.ts";
-import { appLine, hasApp, keepOnly, servicesFor, servicesPrompt, takeSlot, wantedServices } from "../services/services.ts";
 import { otherReposOf, spaceGuidance } from "../space/space.ts";
 import type { OtherRepo, SpaceGuidance } from "../space/space.ts";
 import type { IssueName } from "../trackers/tracker.ts";
@@ -28,7 +26,7 @@ export function isSeenTo({ put }: CaseCard): boolean {
   return put !== undefined && !("how" in put && put.how === "made" && put.start === undefined);
 }
 
-/** Runs `step` next in `run`, tells `doing` what its agent does, and `waiting` when its session starts to wait for a usage limit. The main agent carries on the session of its last step, unless that was another step and had the web. So does the worker of a step with steps inside it, at its own steps right there, from when the card came into that step. Any other agent starts a fresh one. A step with `x-without-app` runs no agent when none of the services that it would bring up runs a command, and hands the card on. */
+/** Runs `step` next in `run`, tells `doing` what its agent does, and `waiting` when its session starts to wait for a usage limit. The main agent carries on the session of its last step, unless that was another step and had the web. So does the worker of a step with steps inside it, at its own steps right there, from when the card came into that step. Any other agent starts a fresh one. */
 export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing, waiting }: Pick<SessionSpec, "doing" | "waiting"> = {}): Promise<Handoff> {
   // Only the gates that ask in this run count, for what the agent is told and whether its brief is kept, and only the ways that its card's labels leave it.
   const step: Step = { ...inSpec, gates: gatesOf(inSpec, run), next: nextOf(inSpec, run) };
@@ -39,18 +37,13 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
   const starts = [factory.first, ...factory.labelled.map((start) => start.step)];
   const canSlice = issue !== undefined && step.name === factory.first && handoffs.every((handoff) => starts.includes(handoff.step));
   const latest = hasOrigin(folder) ? latestOf(folder) : undefined;
-  const { commands: repoCommands, settings, services } = readRepo(folder, latest);
+  const { commands: repoCommands, settings } = readRepo(folder, latest);
   const commands = namedAt(repoCommands, trial !== undefined);
-  const wanted = wantedServices(services, step.services);
-  if (step.withoutApp !== undefined && !hasApp(services, wanted)) {
-    keepOnly(folder, wanted);
-    return skippedStep(step.name, nextOf({ next: [step.withoutApp.way] }, run)[0]!.step);
-  }
   // The main agent may push the card's branch at a step that may change, and never the default one. Only the main agent's step can be one. In a benchmark's trial it may push nothing.
   const branch = step.may === "change" && latest !== undefined && trial === undefined ? git(folder, "branch", "--show-current") : "";
   const push = branch === "" || branch === latest?.branch ? undefined : branch;
   const outer = sharedWithin(inSpec);
-  // A step that hive skipped has no session, so the one before it counts.
+  // A step that an older hive skipped has no session, so the one before it counts.
   const last = isMain
     ? handoffs.findLast((handoff) => !handoff.skipped && factory.steps[handoff.step]!.agent === factory.mainAgent)
     : outer === undefined
@@ -77,15 +70,6 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
   const repoDesigns = repoDesignPrompt(folder, named);
   // Only a reviewer checks the change against the designs, by its role, since a factory names its steps as it likes.
   const designReview = agent.role === REVIEW_ROLE ? designReviewPrompt(design, artboardFiles(prototypes)) : "";
-  // Last before the session, since what is up stays so until the run stops or a step needs others. A card whose stack isn't up waits for a slot first, and holds its place until its stack is up, when its containers count instead. A stack kept for a pull request gives up its slot instead.
-  const leave = wanted.length === 0 ? () => {} : await takeSlot(folder, (up) => freeKeptSlot(run, up));
-  let up: ReturnType<typeof servicesFor>;
-  try {
-    up = servicesFor(folder, services, wanted);
-  } finally {
-    leave();
-  }
-  const servicesUp = servicesPrompt(up);
   // Read as each step starts, so that a change to it counts for the next step of a card under way.
   const space = spaceGuidance(folder);
   // Read before its session, so that a commit made meanwhile doesn't count as seen. A repo with no commit yet has none.
@@ -100,7 +84,7 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
     resume: before?.session,
     model: step.model === "" && hadModel ? "default" : step.model,
     effort: agent.effort,
-    prompt: `${agent.prompt}\n\n${reads} ${step.web ? `${WEB} ` : ""}${moreCommands(commands)}\n\n${guidance(folder, isMain ? undefined : latest?.commit)}${space === null ? "" : `\n\n${spacePrompt(space)}`}${otherRepos === "" ? "" : `\n\n${otherRepos}`}${designs.length === 0 ? "" : `\n\n${designPrompt(designs, sourceOf(card)?.name)}`}${keptDesign === "" ? "" : `\n\n${keptDesign}`}${artboards === "" ? "" : `\n\n${artboards}`}${repoDesigns === "" ? "" : `\n\n${repoDesigns}`}${designReview === "" ? "" : `\n\n${designReview}`}${servicesUp === "" ? "" : `\n\n${servicesUp}`}`,
+    prompt: `${agent.prompt}\n\n${reads} ${step.web ? `${WEB} ` : ""}${moreCommands(commands)}\n\n${guidance(folder, isMain ? undefined : latest?.commit)}${space === null ? "" : `\n\n${spacePrompt(space)}`}${otherRepos === "" ? "" : `\n\n${otherRepos}`}${designs.length === 0 ? "" : `\n\n${designPrompt(designs, sourceOf(card)?.name)}`}${keptDesign === "" ? "" : `\n\n${keptDesign}`}${artboards === "" ? "" : `\n\n${artboards}`}${repoDesigns === "" ? "" : `\n\n${repoDesigns}`}${designReview === "" ? "" : `\n\n${designReview}`}`,
     message: stepMessage(step, card, handoffs, told ?? [], canSlice),
     answer: answerShape(step, canSlice),
     may: step.may,
@@ -108,8 +92,7 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
     subagents: step.subagents,
     commands,
     push,
-    trial: trial && { hidden: hiddenFrom(folder, trial.repo) }, // Only now, after any wait for a slot, since other trials may have been made meanwhile.
-    services: up.length > 0,
+    trial: trial && { hidden: hiddenFrom(folder, trial.repo) },
     settings,
     others: others.map(({ folder }) => folder),
     doing,
@@ -123,13 +106,10 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
   const asks = status === "needs-human" || (status === "done" && step.gates.length > 0);
   const short = asks && brief !== undefined ? briefOf(brief) : "";
   const yes = status === "needs-human" && recommends === true ? { recommends: true as const } : {};
-  // A reviewer's hand-off ends with where the human can open the running app, by its role, as with the designs. It comes after the cards too.
-  const app = agent.role === REVIEW_ROLE ? appLine(up) : "";
-  const tail = app === "" ? "" : `\n\n${app}`;
-  const ended: Handoff = { step: step.name, text: `${handoff.trim()}${tail}`, ...(short !== "" && { brief: short }), ...yes, next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, sessionCost: cost, ...commit, ...(found.length > 0 && { findings: found }), answers: [] };
+  const ended: Handoff = { step: step.name, text: handoff.trim(), ...(short !== "" && { brief: short }), ...yes, next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, sessionCost: cost, ...commit, ...(found.length > 0 && { findings: found }), answers: [] };
   if (status === "needs-human" && cards.length > 0) {
     const tidied = cards.map((card) => ({ title: card.title.trim(), text: card.text.trim(), case: card.case.trim() }));
-    return { ...ended, text: `${handoff.trim()}${cardsShown(tidied, step.card)}${tail}`, cards: tidied };
+    return { ...ended, text: `${handoff.trim()}${cardsShown(tidied, step.card)}`, cards: tidied };
   }
   if (status !== "done" || slices.length === 0) return ended;
 
@@ -138,11 +118,6 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
   // The step runs again after that, and its agent sees what it handed off, so this tells it. The first line is what the watch shows.
   if (wrong !== null) return { ...ended, next: null, text: `hive can't make the slices that ${step.name} gave: ${wrong}.\n\n${ended.text}` };
   return { ...ended, next: END, slices: tidied };
-}
-
-/** The hand-off of the step called `name` when no agent ran, since there is no app to try, and the card goes on to `next`. */
-function skippedStep(name: string, next: string): Handoff {
-  return { step: name, text: `hive skipped ${name}: none of the services that it would bring up runs a command, so there is no app to try.`, next, needsHuman: false, skipped: true, answers: [] };
 }
 
 /** The most lines that a brief keeps. */

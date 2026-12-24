@@ -223,13 +223,12 @@ Each subject has a doc of its own in `docs/`:
 - [More commands for the agents](docs/more-commands-for-the-agents.md): the commands that a repo's `hive.yaml` lets its agents run.
 - [What an agent can do](docs/what-an-agent-can-do.md): what each step's agent may read, run and change.
 - [Designs on claude.ai](docs/designs-on-claude-ai.md): designs that a card, a repo or a space names.
-- [Local services](docs/local-services.md): the services that a repo's cards need, such as a database or its app.
 - [The factory spec](docs/the-factory-spec.md): the version of the Open Factory Spec that hive reads, what of it hive refuses, a prompt's parameters, and what a factory can import and extend.
 - [MCP servers](docs/mcp-servers.md): `hive mcp`, which lists the MCP servers that a factory gives its workers, and has you approve each one's exact entry.
 - [Benchmarks](docs/benchmarks.md): a factory's benchmark suites and tasks, how to run them, what hive refuses, and a trial's repo and card.
 - [The default factory](docs/the-default-factory.md): the steps that hive's own factory takes a card through, and the labels that change them.
 - [The docs factory](docs/the-docs-factory.md): hive's factory for a card that changes only docs, its steps and how to use it.
-- [A step's keys](docs/step-keys.md): the keys of a step or a gate: `x-model`, `x-web`, `x-subagents`, `x-may`, `x-findings`, `x-services`, `x-without-app` and `x-label`. Also a worker's effort.
+- [A step's keys](docs/step-keys.md): the keys of a step or a gate: `x-model`, `x-web`, `x-subagents`, `x-may`, `x-findings` and `x-label`. Also a worker's effort, and the keys that are retired.
 - [The code](docs/the-code.md): how hive's own code is laid out.
 
 ## The default factory
@@ -239,7 +238,7 @@ Each subject has a doc of its own in `docs/`:
 1. **plan** says what is wanted and how it will be built, or [breaks down a card](docs/breaking-a-card-down.md#breaking-a-card-down) that holds more than one thin slice.
 2. **build** makes the change the plan says, test first, and brings the branch up to date with origin's default branch.
 3. **review** checks it, in a separate agent with none of the build's context, and sends it back when something must be fixed.
-4. **qa** tries the change in the running app as a user would, in a repo whose app and Playwright tests let it, and sends it back when something didn't work.
+4. **qa** goes on to pr at once, since hive runs no app of the repo's for it to try.
 5. **pr** opens the pull request, and runs again when `hive watch` sees a conflict, a failed check or your review that asks for changes.
 
 A human merges the pull request, or where the repo [asks for that](docs/merging-without-you.md#merging-without-you), GitHub or the watch does. Agents never do.

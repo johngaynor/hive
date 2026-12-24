@@ -1,6 +1,6 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -20,9 +20,10 @@ import { startCard } from "../../src/card/start.ts";
 import { fileOf } from "../../src/git/git.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
 import type { CardStart, CaseCard, Handoff, Run } from "../../src/card/run-types.ts";
-import type { Factory, StepServices } from "../../src/factory/factory.ts";
-import { FACTORY, KEY, SERVICES_YAML, STATES, answered, clonedRepo, copyOfFactory, fakeClaude, fakeDocker, fakeGhIssues, fakeLinear, ghLink, inSpace, linearIssue, linkSecondRepo, modeOf, newRun, swap } from "../fake-claude.ts";
+import type { Factory } from "../../src/factory/factory.ts";
+import { FACTORY, KEY, STATES, answered, clonedRepo, copyOfFactory, fakeClaude, fakeGhIssues, fakeLinear, ghLink, inSpace, linearIssue, linkSecondRepo, modeOf, newRun, noteDocker, swap } from "../fake-claude.ts";
 import { BY_LABEL, nested } from "../factory/nested-shared.ts";
+import { settingsIn } from "./step-shared.ts";
 
 const factory = readFactory(FACTORY);
 
@@ -325,7 +326,7 @@ test("what the watch saw sends a finished card back to its last step, which has 
 
 const handoff = (step: string, next: string | null, more: Partial<Handoff> = {}): Handoff => ({ step, text: `What ${step} said.`, next, session: "main", answers: [], ...more });
 
-/** The hand-off of a step that hive skipped, which has no session. */
+/** The hand-off of a step that an older hive skipped, which has no session. */
 const skipped = (step: string, next: string, more: Partial<Handoff> = {}): Handoff => ({ step, text: `hive skipped ${step}.`, next, skipped: true, answers: [], ...more });
 
 /** The test factory with a step after pr that only the reviewer runs, and that can't push. */
@@ -413,114 +414,47 @@ for (const [what, handoffs, step, crashes] of STUCK) {
   });
 }
 
-/** The test factory with each step's x-services as `services` has it, and none where it doesn't. */
-function withServices(services: Record<string, StepServices>): Factory {
-  return { ...factory, steps: Object.fromEntries(Object.entries(factory.steps).map(([name, step]) => [name, { ...step, services: services[name] ?? "none" }])) };
-}
-
-/** What docker was asked to do, less where each service is: `up` with the names, or `down`. */
-function upsAndDowns(calls: string[]): string[] {
-  return calls.filter((call) => !call.endsWith(" ps --format json")).map((call) => (call.endsWith(" down -v") ? "down" : `up ${call.split(" up --wait ")[1]}`));
-}
-
-/** The note in git's folder of where a card's app is on the tailnet, for the Herdr panel. */
-const APP_NOTE = "hive-services-app.txt";
-
-/** Puts `address` in ~/.hive/address for the test, so that the services are published on it too. */
-function holdAddress(t: TestContext, address: string): void {
-  const file = path.join(process.env.HOME!, ".hive", "address");
-  mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, address);
-  t.after(() => rmSync(file, { force: true }));
-}
-
-const gate = { name: "approval", prompt: "Approve the plan, or say what to change.", outputs: "Approved." };
-
-/**
- * Each row is how a run stops after a step that has its services up: the step
- * and what its agent gives, with a gate after it or not, whether the step's
- * stage has `x-keep-services: true`, and how the run stops. Only a run that
- * ends after a step that keeps them leaves them up.
- */
-const STOPS: [how: string, step: string, output: string, gated: boolean, keep: boolean, stop: string | RegExp][] = [
-  ["asks the human", "plan", asks, false, true, "gate"],
-  ["reaches a gate", "plan", plan, true, true, "gate"],
-  ["fails", "plan", noGitHub, false, true, "failed"],
-  ["crashes", "plan", "", false, true, /no answer/],
-  ["ends after a step without x-keep-services", "pr", pr, false, false, "end"],
-  ["ends after a step with x-keep-services", "pr", pr, false, true, "end"],
-  ["is broken down", "plan", answered("main", { status: "done", handoff: "Two slices.", slices: [{ title: "Download a CSV", text: "A button.", needs: [] }] }), false, true, "sliced"],
+/** Each row is the services that a repo's hive.yaml names. */
+const NAMED: [what: string, yaml: string][] = [
+  ["a database and an app", "services:\n  db: { recipe: postgres }\n  web: { recipe: command, command: npm start, port: 3000, health: /, depends_on: [db] }\n"],
+  ["only a database", "services:\n  db: { recipe: postgres }\n"],
 ];
-for (const [how, step, output, gated, keep, stop] of STOPS) {
-  const kept = keep && stop === "end";
-  test(`a run that ${how} ${kept ? "leaves its services up, and the file that says where they are and the note of where its app is on the tailnet" : "brings its services down, with their volumes, and removes the file that says where they were and the note of where its app was on the tailnet"}`, async (t) => {
+for (const [what, yaml] of NAMED) {
+  test(`a card whose factory still asks for services, in a repo that names ${what}, goes through every step with no docker run and no word of services to an agent`, async (t) => {
+    const its = copyOfFactory(t);
+    const keys = { build: "      x-services: data\n", qa: "        services: all\n        without-app: pr\n", pr: "        services: all\n        keep-services: true\n" };
+    for (const [step, lines] of Object.entries(keys)) swap(its, "factory.yaml", `      prompt: { file: stages/${step}.md }`, `${lines}      prompt: { file: stages/${step}.md }`);
     const { checkout, commitToOrigin } = clonedRepo(t);
-    commitToOrigin("hive.yaml", SERVICES_YAML);
-    holdAddress(t, "::1\n");
-    const docker = fakeDocker(t);
-    const claude = fakeClaude(t, [output]);
-    const served = withServices({ [step]: "all" });
-    // Only a card with an issue can be broken down, and the others' questions would go to it.
-    const run = { ...newRun("A card", checkout), start: step, ...(stop === "sliced" ? { issue: "https://github.com/acme/api/issues/12" } : {}) };
-    const used = { ...served, steps: { ...served.steps, [step]: { ...served.steps[step]!, keepServices: keep, ...(gated ? { gates: [gate] } : {}) } } };
-    if (typeof stop === "string") assert.equal(await runCard(used, run), stop);
-    else await assert.rejects(runCard(used, run), stop);
-    assert.equal(claude.calls().length, 1);
-    assert.deepEqual(upsAndDowns(docker.calls()), kept ? ["up db cache web"] : ["up db cache web", "down"]);
-    if (!kept) assert.equal(docker.calls().at(-1), `compose -p hive-${path.basename(checkout)} down -v`);
-    assert.equal(existsSync(path.join(checkout, ".hive-services.env")), kept);
-    assert.equal(existsSync(fileOf(checkout, APP_NOTE)), kept);
-  });
-}
-
-test("a step that brings up services without the app takes away the note of where the app was on the tailnet, before its agent starts", async (t) => {
-  const { checkout, commitToOrigin } = clonedRepo(t);
-  commitToOrigin("hive.yaml", SERVICES_YAML);
-  holdAddress(t, "::1\n");
-  fakeDocker(t);
-  fakeClaude(t, [plan, build, passed, asks]);
-  const seen: boolean[] = [];
-  const run = newRun("A card", checkout);
-  assert.equal(await runCard(withServices({ plan: "all", build: "data" }), run, { start: () => seen.push(existsSync(fileOf(checkout, APP_NOTE))) }), "gate");
-  assert.deepEqual(seen, [false, true, false, false], "as each step starts, the step before has the app up only at plan");
-});
-
-test("a step that needs the same services as the one before leaves them up, one that needs none brings them down, and one that needs others brings those up", async (t) => {
-  const { checkout, commitToOrigin } = clonedRepo(t);
-  commitToOrigin("hive.yaml", SERVICES_YAML);
-  const docker = fakeDocker(t);
-  const claude = fakeClaude(t, [plan, build, passed, asks]);
-  const served = withServices({ plan: "data", build: "data", review: "none", pr: "all" });
-  const seen: string[][] = [];
-  const run = newRun("A card", checkout);
-  assert.equal(await runCard(served, run, { start: () => seen.push(upsAndDowns(docker.calls())) }), "gate");
-  assert.deepEqual(run.handoffs.map(({ step }) => step), ["plan", "build", "review", "pr"]);
-  assert.equal(claude.calls().length, 4);
-  assert.deepEqual(seen, [[], ["up db cache"], ["up db cache"], ["up db cache", "down"]], "as each step starts, what the one before had is still as it was");
-  assert.deepEqual(upsAndDowns(docker.calls()), ["up db cache", "down", "up db cache web", "down"]);
-});
-
-/** Each row is the x-services of build and of the skipped qa after it, and what docker was asked as pr, which wants the data, starts. */
-const AROUND_SKIPPED: [what: string, build: StepServices, qa: StepServices, atPr: string[], inAll: string[]][] = [
-  ["the same services as the one before leaves them up", "data", "data", ["up db cache"], ["up db cache", "down"]],
-  ["others brings them down and none up", "all", "data", ["up db cache web", "down"], ["up db cache web", "down", "up db cache", "down"]],
-  ["none brings them down", "data", "none", ["up db cache", "down"], ["up db cache", "down", "up db cache", "down"]],
-];
-for (const [what, wanted, qa, atPr, inAll] of AROUND_SKIPPED) {
-  test(`a skipped step that wants ${what}`, async (t) => {
-    const { checkout, commitToOrigin } = clonedRepo(t);
-    commitToOrigin("hive.yaml", SERVICES_YAML);
-    const docker = fakeDocker(t);
-    const claude = fakeClaude(t, [plan, build, answered("review", { status: "done", handoff: "All met.", next: "qa" }), asks]);
-    const served = withServices({ build: wanted, review: wanted, qa, pr: "data" });
-    served.steps.qa!.withoutApp = { stage: "pr", way: { step: "pr" } };
-    let seen: string[] = [];
+    commitToOrigin("hive.yaml", yaml);
+    commitToOrigin(".claude/settings.json", JSON.stringify({ sandbox: { network: { allowLocalBinding: true, allowedDomains: ["*"] } } }));
+    const docker = noteDocker(t);
+    const tried = answered("main", { status: "done", handoff: "Nothing to try.", next: "pr" });
+    const claude = fakeClaude(t, [plan, build, answered("review", { status: "done", handoff: "All met.", next: "qa" }), tried, pr]);
     const run = newRun("A card", checkout);
-    assert.equal(await runCard(served, run, { start: ({ name }) => void (name === "pr" && (seen = upsAndDowns(docker.calls()))) }), "gate");
-    assert.deepEqual([run.handoffs.map(({ step }) => step), claude.calls().length], [["plan", "build", "review", "qa", "pr"], 4]);
-    assert.deepEqual([seen, upsAndDowns(docker.calls())], [atPr, inAll]);
+
+    assert.equal(await runCard(readFactory(its), run), "end");
+    assert.deepEqual(run.handoffs.map(({ step, text }) => [step, text]), [["plan", "The plan."], ["build", "Built."], ["review", "All met."], ["qa", "Nothing to try."], ["pr", "The link."]]);
+    assert.deepEqual(docker(), []);
+    assert.ok(!existsSync(path.join(checkout, ".hive-services.env")));
+    const calls = claude.calls();
+    assert.equal(calls.length, 5, "the agent of every step runs");
+    for (const { args, message } of calls) {
+      assert.doesNotMatch([...args, message].join("\n"), /The repo's services|tailnet/);
+      assert.ok(!("network" in settingsIn(args).sandbox), "its commands may not listen on or connect to localhost");
+    }
   });
 }
+
+test("a saved run whose last step an older hive skipped is read, and goes on in the main agent's session", async (t) => {
+  const claude = fakeClaude(t, [pr]);
+  saveRun({ ...newRun("A card", claude.folder), handoffs: [handoff("plan", "build"), handoff("build", "review"), handoff("review", "qa", { session: "review-1" }), skipped("qa", "pr")] });
+  const run = readRun(claude.folder)!;
+  assert.equal(await runCard(factory, run), "end");
+  assert.deepEqual(run.handoffs.map(({ step }) => step), ["plan", "build", "review", "qa", "pr"]);
+  const { args, message } = claude.calls()[0]!;
+  assert.ok(args.includes("--resume=main"), "a skipped step has no session to carry on");
+  assert.ok(message.includes("## 4. qa\n\nhive skipped qa."), message);
+});
 
 /** Each row is a card that no step is left to run for, and why an answer to it is refused. */
 const REFUSED: [what: string, last: Handoff, why: RegExp][] = [
@@ -954,31 +888,23 @@ for (const [what, between, comments] of AGAIN) {
   });
 }
 
-/** Each row is what a hand-off has after its cards: nothing, or the line of a reviewer's with where the app is on the tailnet, which stays last. */
-const AFTER_CARDS: [what: string, tail: string][] = [
-  ["", ""],
-  [", with the line of where the app is on the tailnet last,", "\n\nRunning on the tailnet: web at http://[::1]:56009"],
-];
+test("a hive that was stopped before it had put all of a hand-off's cards in issues puts the rest before it waits for them, and none again", async (t) => {
+  const checkout = repoWith(t, "issues: LAB\n");
+  const changes = trackerLinear(t);
+  const issue = { id: "id-7", name: "LAB-7", title: TIMER.title, link: linearLink(7) };
+  const cards: CaseCard[] = [{ ...TIMER, put: { issue, how: "made", labelled: true, readsLabels: true } }, { ...CLOCK }];
+  const text = `${OWN}${cardsShown(cards, "Flow/fast")}`;
+  const run: Run = { ...newRun(LINEAR_CARD, checkout), start: "pr", handoffs: [{ step: "pr", text, next: null, needsHuman: true, cards, session: "main", answers: [] }] };
+  saveRun(run);
 
-for (const [what, tail] of AFTER_CARDS) {
-  test(`a hive that was stopped before it had put all of a hand-off's cards${what} in issues puts the rest before it waits for them, and none again`, async (t) => {
-    const checkout = repoWith(t, "issues: LAB\n");
-    const changes = trackerLinear(t);
-    const issue = { id: "id-7", name: "LAB-7", title: TIMER.title, link: linearLink(7) };
-    const cards: CaseCard[] = [{ ...TIMER, put: { issue, how: "made", labelled: true, readsLabels: true } }, { ...CLOCK }];
-    const text = `${OWN}${cardsShown(cards, "Flow/fast")}${tail}`;
-    const run: Run = { ...newRun(LINEAR_CARD, checkout), start: "pr", handoffs: [{ step: "pr", text, next: null, needsHuman: true, cards, session: "main", answers: [] }] };
-    saveRun(run);
-
-    assert.equal(await runCard(factory, run), "end");
-    const [question, others] = ownOrNot(changes());
-    assert.deepEqual(others.map(([name, { title }]) => `${name} ${title}`), [`issueCreate ${CLOCK.title}`], "the card that was put already isn't");
-    assert.deepEqual(question, [], "nothing is asked");
-    assert.deepEqual(blocksIn(changes()), ["id-12 by id-7", "id-12 by id-21"], "the card's issue is blocked by both, once both are put");
-    const kept = readRun(checkout)!.handoffs.at(-1)!;
-    assert.equal(kept.text, `${OWN}\n\n${madeShown("Card 1 of 2", TIMER.title, "LAB-7", linearLink(7))}\n\n${madeShown("Card 2 of 2", CLOCK.title, "LAB-21", linearLink(21))}${tail}`);
-  });
-}
+  assert.equal(await runCard(factory, run), "end");
+  const [question, others] = ownOrNot(changes());
+  assert.deepEqual(others.map(([name, { title }]) => `${name} ${title}`), [`issueCreate ${CLOCK.title}`], "the card that was put already isn't");
+  assert.deepEqual(question, [], "nothing is asked");
+  assert.deepEqual(blocksIn(changes()), ["id-12 by id-7", "id-12 by id-21"], "the card's issue is blocked by both, once both are put");
+  const kept = readRun(checkout)!.handoffs.at(-1)!;
+  assert.equal(kept.text, `${OWN}\n\n${madeShown("Card 1 of 2", TIMER.title, "LAB-7", linearLink(7))}\n\n${madeShown("Card 2 of 2", CLOCK.title, "LAB-21", linearLink(21))}`);
+});
 
 /** Starts no card, but notes each issue whose card it is asked to start, with the label, and gives back `answer`. With `questions`, each note ends with how many questions there were by then. */
 function starter(answer: CardStart, questions?: () => number): { calls: string[]; startCard: StartCard } {

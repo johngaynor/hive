@@ -14,9 +14,6 @@
 // with what failed and the count, which its line then doesn't have. When several
 // machines run parts of them, each has such a bar of its own part.
 //
-// A card whose app, a command service, is up on this Mac's tailnet address has
-// Open app, which opens its URL there in the browser, as cards.ts reads it.
-//
 // Here too are the notes on cards that couldn't be read, which the tiles and the
 // dialogs say as well. main.js reads the cards. This only draws them.
 import { div } from "gpui-kit";
@@ -52,7 +49,7 @@ export const CARDS = [
   { id: "LAB-135", title: "Archive old orders", name: "archive-old-orders", status: "Working", text: "review, running the tests on this Mac: 87 so far, none since 14:12", tests: { ended: 87, failed: 0, all: null, about: true, line: "review, running the tests on this Mac, none since 14:12" }, at: 2, cost: 5.1, stop: stops("s7") },
   { id: "LAB-136", title: "Refund the orders", name: "refund-the-orders", status: "Working", text: "build, running the tests in 3 shards, on mini-1, this Mac, ubuntu@rent-51549: 214 of 555, 1 failed", tests: { ended: 214, failed: 1, all: 555, about: false, line: "build, running the tests in 3 shards, on mini-1, this Mac, ubuntu@rent-51549" }, at: 1, cost: 2.7, stop: stops("s8") },
   { id: "LAB-132", title: "Count the orders", name: "count-the-orders", status: "Working", text: "plan", at: 0, cost: null, stop: stops("s2") },
-  { id: "LAB-133", title: "Merge two orders", name: "merge-two-orders", status: "Working", text: "review, 3 subagents: Read for defects, Read for security, Read for tests", at: 2, cost: 4.2, subagents: 3, stop: stops("s3"), app: { name: "web", url: "http://100.64.0.1:56009" } },
+  { id: "LAB-133", title: "Merge two orders", name: "merge-two-orders", status: "Working", text: "review, 3 subagents: Read for defects, Read for security, Read for tests", at: 2, cost: 4.2, subagents: 3, stop: stops("s3") },
   { id: "LAB-125", title: "Page through the orders", name: "page-through", status: "No PR", text: "ended after review, with no pull request", at: 4, cost: 3.1 },
   { id: "LAB-126", title: "Show an order's total", name: "show-a-total", status: "See PR", text: "ready to merge, https://github.com/acme/api/pull/31", at: 4, cost: 6.2, link: "https://github.com/acme/api/pull/31" },
   { id: "LAB-128", title: "Filter by customer", name: "filter-by-customer", status: "On PR", text: "waits for the checks on https://github.com/acme/api/pull/33", at: 4, cost: 8 },
@@ -62,7 +59,7 @@ export const CARDS = [
   { id: null, title: "cut-off", name: "cut-off", status: "Stuck", text: "its start was cut off, and it has no run. Clear it away to start the card again", steps: [], at: 0, cost: null },
   { id: null, title: "Round the prices", name: "round-the-prices", status: "Working", text: "review, 1 of 3 subagents left: Read for tests", at: 2, cost: 2.5, subagents: 1, stop: stops("s4") },
   { id: null, title: "Compare the couriers", name: "compare-the-couriers", status: "Working", text: "plan, 5 subagents: Read the rates, Read the limits, Read the zones, Read the returns, Read the reviews", at: 0, cost: 1.8, subagents: 5, stop: stops("s5") },
-].map((card) => ({ steps: STEPS, folder: `/code/api-worktrees/${card.name}`, since: 0, pid: null, model: "", link: null, resume: null, stop: null, app: null, subagents: 0, tests: null, ...card }));
+].map((card) => ({ steps: STEPS, folder: `/code/api-worktrees/${card.name}`, since: 0, pid: null, model: "", link: null, resume: null, stop: null, subagents: 0, tests: null, ...card }));
 /** The machines that run the tests of LAB-136, as `machines` of tests.js has them. */
 export const MACHINES = [
   { name: "this Mac", shard: "2/3", tests: { ended: 71, failed: 1, all: 185 } },
@@ -136,7 +133,7 @@ export function unreadNote({ repo, problem, noRepo }) {
 
 /** `idWidth` is how wide the column of the cards' numbers is, as numberWidth gives it, so that each number shows whole and the titles line up, which give up room to it. It is 0, with no column, when no card has a number. `withSteps` whether there is room for the steps. `presses` has those of Stop, and `stop` is what a click on it does. `machines` are those of tests.js, with the runs of any card. */
 function row(t, card, idWidth, withSteps, { presses, machines, stop }) {
-  const { id, title, folder, status, since, steps, at, cost, app, repo, tests = null } = card; // Just after an update of the panel, a card can still have no tests.
+  const { id, title, folder, status, since, steps, at, cost, repo, tests = null } = card; // Just after an update of the panel, a card can still have no tests.
   const text = lineOf(card);
   const line = tests === null ? text : lineOf({ ...card, text: tests.line });
   const color = t[COLORS[status]];
@@ -158,9 +155,7 @@ function row(t, card, idWidth, withSteps, { presses, machines, stop }) {
     .child(v_flex().flex_none().w(58).gap(2).items_start()
       .child(div().w_full().truncate().font_semibold().text_color(color).child(status))
       .when(status === "Working", (el) => el.child(div().id(`stop-box-${folder}`).on_click((_event, cx) => cx.stop_propagation())
-        .child(small(t, `stop-${folder}`, "Stop", ...(can ? ["Stop it, as hive stop does", (_event, cx) => stop(card, cx)] : [])))))
-      .when(app != null, (el) => el.child(div().id(`open-app-box-${folder}`).on_click((_event, cx) => cx.stop_propagation())
-        .child(small(t, `open-app-${folder}`, "Open app", `Open ${app.name} in the browser, at ${app.url} on this Mac's tailnet address`, (_event, cx) => cx.open_url(app.url))))))
+        .child(small(t, `stop-${folder}`, "Stop", ...(can ? ["Stop it, as hive stop does", (_event, cx) => stop(card, cx)] : []))))))
     .child(v_flex().flex_none().w(46).items_end().text_size(11).text_color(t.dim)
       .child(div().child(age(since)))
       .when(cost !== null, (el) => el.child(div().id(`cost-${folder}`).tooltip("What its steps have cost so far, as Claude Code works it out").child(money(cost)))));
