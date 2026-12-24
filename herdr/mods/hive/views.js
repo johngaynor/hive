@@ -2,7 +2,7 @@
 // one that is a word, and the views that have an icon. The All spaces view, which
 // all-spaces.js draws, is a part of the stack too, but has no tab or icon here. The row looks like the row of
 // chats, which chat.js draws. Near its end are the buttons Vibe and V3,
-// which switch the layout, as layout.js does it, the one that is on lit. They are in the row of every layout, so that you can always get back.
+// which switch the layout, as layout.js does it, the one that is on lit. V3's row has none, so nothing there leads back.
 // At its end are four icons, in this order: the two arrows show the Routines tab,
 // the next one shows your terminals, the bee shows the Hive view, which pixel.js draws,
 // and the gear switches to V3 with its view Settings showing, which settings.js draws. No icon
@@ -21,9 +21,9 @@
 // has them. Of Vibe's, only the Routines tab is there too, as that last one, and it isn't asked for with `show`. They are at the right, and the tile Needs you and Chat are at the left of every
 // one, so the switch between them changes only the right side. Its row, which is over the whole window, has at the left the word hive with the
 // version of hive beside it, the space selector, which space-menu.js draws, and a switch
-// between those views, and at the right the layout buttons, with V3 lit, and no gear. Before
+// between those views, and no layout buttons and no gear. Before
 // the version is first read, and when a look can't read it, only the word is there, until a
-// look can. In its middle are six counts: how many cards need you, as the tile Needs you has
+// look can. After the switch, in the middle of what is left, are six counts: how many cards need you, as the tile Needs you has
 // it, how many are working, how many machines are rented, in a pill with what they cost
 // together for an hour, how many machines run tests out of those that can, as the tile
 // Test runs has it, with how many runs wait, how much of the weekly limit is used, of the
@@ -82,7 +82,7 @@ export class ViewsHead {
     if (on === "v3") {
       applyV3View();
       const counts = countsOf(t, { at: seen(), answers: sent(), rows: machines(), waits: waiting(), account: accountShown(usage() ?? []), rented: rentedTotals() });
-      return bareHead(t, on, seen().version, activeName(), v3View(), counts);
+      return bareHead(t, seen().version, activeName(), v3View(), counts);
     }
     const answered = new Set(Object.keys(sent()));
     const { cards = [], watch } = seen();
@@ -99,7 +99,7 @@ export function samples(t) {
   const v3 = [["10.23.456789", "api", "overview", known, 1200], [null, "a-space-with-a-name-that-is-too-long-for-the-selector", "compute", known, 760], [null, null, "overview", unknown, 1200], [null, "api", "settings", known, 1200], [null, "api", "cards", known, 1200], [null, "api", "routines", known, 1200]];
   return [
     ...states.map(([view, waiting]) => div().id(`views-sample-${view}`).h(40).flex_none().child(head(t, view, waiting, "vibe"))),
-    ...v3.map(([version, space, view, read, width], i) => div().id(`views-sample-v3-layout-${i}`).w(width).h(40).flex_none().child(bareHead(t, "v3", version, space, view, countsOf(t, read)))),
+    ...v3.map(([version, space, view, read, width], i) => div().id(`views-sample-v3-layout-${i}`).w(width).h(40).flex_none().child(bareHead(t, version, space, view, countsOf(t, read)))),
   ];
 }
 
@@ -130,11 +130,11 @@ function countsOf(t, { at, answers, rows, waits, account, rented }) {
 /**
  * The row of hive-v3: the word hive, with `version` beside it when there is one to draw, the space selector, with `space` as the
  * active space's name, or null, and the switch, with `view` lit, then `counts`, as countsOf gives them, in the middle of what is
- * left, and at its end the layout buttons, with `on` lit.
+ * left.
  * The space on both sides of the counts is only what is left over, so it goes first where the row is narrow. Then
  * the box of the counts shrinks, which starts at its left, so that those at its right end are cut off.
  */
-function bareHead(t, on, version, space, view, counts) {
+function bareHead(t, version, space, view, counts) {
   return h_flex().size_full().px(12).gap(16).items_center().bg(t.chrome).border_b(1).border_color(t.border).text_size(12)
     .child(logo(version))
     .child(spaceSelector(t, space))
@@ -146,8 +146,7 @@ function bareHead(t, on, version, space, view, counts) {
         .child(div().flex_none().font_family(MONO).text_size(15).line_height(1).font_semibold().text_color(color).child(figure))
         .child(div().flex_none().text_color(price === undefined ? t.muted : color).child(words))
         .when(price !== undefined, (el) => el.child(div().flex_none().font_family(MONO).text_color(t.foreground).child(price))))))
-    .child(div().flex_1())
-    .child(layoutButtons(t, on));
+    .child(div().flex_1());
 }
 
 /** The word hive and, right of it, the version, as pixels. The version's box is as high as the word, and its digits stand at the bottom of it. With no version that `pixelsOf` can draw, there is only the word. */

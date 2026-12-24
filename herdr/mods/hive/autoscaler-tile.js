@@ -1,4 +1,5 @@
-// The tile Autoscaler of the layout hive-v3, at the top right of its view Compute.
+// The tile Autoscaler of the layout hive-v3, at the left of its view Compute, from
+// top to bottom, beside Fleet over Scaling trends.
 // Its head row has the level at which the dispatcher rents machines by itself, with
 // until when it holds, whether a dispatcher runs, and what the rented machines cost
 // together for an hour. Under it, the section Level has a row for each level with
@@ -354,5 +355,5 @@ const SET_SAMPLES = [
 
 export function samples(t) {
   const all = [...SAMPLES.map((data) => [data, AT_REST]), ...SET_SAMPLES.map((set) => [USUAL, { ...AT_REST, ...set }])];
-  return all.map(([data, set], i) => div().id(`autoscaler-tile-sample-${i}`).w(600).h(480).flex_none().child(tile(t, data && { levels: ROWS, ...data }, set, {}, "6s ago")));
+  return all.map(([data, set], i) => div().id(`autoscaler-tile-sample-${i}`).w(440).h(480).flex_none().child(tile(t, data && { levels: ROWS, ...data }, set, {}, "6s ago")));
 }

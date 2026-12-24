@@ -1,16 +1,17 @@
 // Which layout is on: Vibe, the layout file hive, which has the sidebar, the chat,
-// the tabs and your terminals, or V3, the layout file hive-v3. The buttons of the
-// row of tabs switch between the two, and Herdr switches to a file by its name.
+// the tabs and your terminals, or V3, the layout file hive-v3. The buttons of
+// Vibe's row of tabs switch to V3, and Herdr switches to a file by its name. V3 has no
+// such buttons, and `just herdr` links only its file, so nothing there leads to Vibe.
 //
 // hive-v3 has no sidebar: a head row with the word hive, the space selector, which
 // space-menu.js draws and which changes the space there, a switch between its views
-// Overview, Cards, Compute, Settings and Routines, six counts, of the cards, the test machines, the rented
-// ones and the weekly limit, and the buttons. Under it, at the left of every view, is the tile
+// Overview, Cards, Compute, Settings and Routines, and six counts, of the cards, the test machines, the rented
+// ones and the weekly limit. Under it, at the left of every view, is the tile
 // Needs you over Chat, and at the right the view that is picked,
 // as v3-view.js has it. Overview has the tiles Test runs and Test balance over Issues, This Mac and Services.
 // Cards has the tiles Pipeline, Card timeline and Flow, of pipeline-tile.js,
-// card-timeline-tile.js and flow-tile.js. Compute has the tiles Fleet, Autoscaler and Scaling trends, of fleet-tile.js,
-// autoscaler-tile.js and scaling-tile.js. Settings has the tile Space, of
+// card-timeline-tile.js and flow-tile.js. Compute has the tile Autoscaler at the left, of autoscaler-tile.js,
+// and beside it Fleet over Scaling trends, of fleet-tile.js and scaling-tile.js. Settings has the tile Space, of
 // settings-space-tile.js, and those of settings.js, over the tile Factory, of factory-tile.js.
 // Routines is one tile, with what Vibe's Routines tab has, of routineview.js. Chat and Issues are Vibe's, but that Issues has
 // a third pill, Agents, with the cards, as issues-section.js says. Test runs is what
