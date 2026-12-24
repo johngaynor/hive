@@ -210,11 +210,12 @@ async function putCards(factory: Factory, run: Run, start?: StartCard): Promise<
   const cards = handoff.cards!;
   const label = factory.steps[handoff.step]?.card ?? "";
   const shown = cardsShown(cards, label);
-  // The agent's own text, before the cards. Were it changed some other way, the cards are left as they are.
-  const own = handoff.text.endsWith(shown) ? handoff.text.slice(0, handoff.text.length - shown.length) : null;
+  // The agent's own text, before the cards, and what comes after them, such as the line that an older hive ended a reviewer's with. Were the cards there changed some other way, they are left as they are.
+  const at = handoff.text.lastIndexOf(shown);
+  const [own, tail] = [handoff.text.slice(0, at), handoff.text.slice(at + shown.length)];
   const note = (card: CaseCard, put: CardPut) => {
     card.put = put;
-    if (own !== null) handoff.text = `${own}${cardsShown(cards, label)}`;
+    if (at !== -1) handoff.text = `${own}${cardsShown(cards, label)}${tail}`;
     saveRun(run);
   };
 

@@ -184,6 +184,7 @@ hive brings up no database, cache or app of a repo's for its cards, and runs no 
 - **`services` in a repo's [`hive.yaml`](more-commands-for-the-agents.md#more-commands-for-the-agents) is retired too.** hive passes over it, whatever it holds, and the file's other keys count as they do without it.
 - **They are retired since no agents run in a repo that needs such services.** hive passes over them rather than refuse them, so that a card under way goes on: it keeps [the factory that it started with](the-factory-spec.md#the-expanded-factory), keys and all.
 - **Anywhere else, hive refuses the three keys of a step,** as it does [any key in the wrong place](the-factory-spec.md#one-of-hives-own-keys-in-the-wrong-place): on a step with steps inside it, on an edge or a gate, at the top of a factory, and in a routine.
+- **What an older hive brought up in Docker stays up until you bring it down,** also once its card has merged, since hive doesn't look for it any more. `docker ps -a --filter label=hive.worktree` lists the containers, whose names start with that of their project, such as `hive-lab-12-sort-the-orders`. `docker compose -p <project> down -v` removes those of one project, with their data.
 - **A card that an older hive skipped a step of goes on too.** Such a step has `"skipped": true` in the card's saved run and in [the log](the-log.md#the-log), since no agent ran at it.
 
 ## Starting at another step by a label
