@@ -35,7 +35,7 @@ function keeping({ folder, gh }: ReturnType<typeof withServices>, pulls: Record<
 /** Has the card's run, which ended after pr, go through a copy of the test factory whose pr doesn't keep its services up. */
 function notKeeping({ folder }: ReturnType<typeof withServices>, t: TestContext) {
   const factory = copyOfFactory(t);
-  swap(factory, "factory.yaml", "x-keep-services: true", "x-keep-services: false");
+  swap(factory, "factory.yaml", "keep-services: true", "keep-services: false");
   saveRun({ ...readRun(folder)!, factory });
   return { project: "hive-a-card", worktree: folder };
 }
