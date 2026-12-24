@@ -19,6 +19,7 @@ const NAMES_SHIPPED: Record<string, string> = {
   "factory/expand.test.ts": "a path in a made-up repo that factories import from",
   "factory/factory.test.ts": "the files of the shipped factories, and what they import",
   "factory/imports-shared.ts": "a path in a made-up repo that factories import from, which holds a copy of the test factory",
+  "factory/imports.test.ts": "a path in a made-up repo that factories import from",
   "factory/shipped-shared.ts": "what the shipped factories import, which it puts in the home folder of the tests",
   "fake-claude.ts": "DEFAULT and DOCS, the folders of the shipped factories, for the tests here",
   "fixture.test.ts": "this check itself",
