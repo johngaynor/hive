@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -16,7 +17,8 @@ import { expanded } from "../src/factory/expand.ts";
 import { readFactory } from "../src/factory/factory.ts";
 import { readImports } from "../src/factory/imports.ts";
 import { worktreesOf } from "../src/git/worktree.ts";
-import { benchRepo, writeSuite } from "./bench/suite-shared.ts";
+import type { TrialLine } from "../src/bench/record.ts";
+import { asLines, benchRepo, trialOf, writeSuite } from "./bench/suite-shared.ts";
 import { DEFAULT, DOCS, KEY, answered, clonedRepo, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, flatten, ghIssue, inSpace, linearIssue, linkSecondRepo, modeOf, setEnv, standInForLinear, swap, withoutApp } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import { importing, sharedDefault, strict, withImports } from "./factory/imports-shared.ts";
@@ -985,10 +987,11 @@ test("two cards started from one checkout are carried on apart", (t) => {
   assert.match(hive(checkout, "answer", "approve").stderr, /This checkout has no run/);
 });
 
-test("hive with no command lists hive stop, hive run with and without a factory and with --repo, hive do and hive log with and without --repo, hive design, hive design saved, hive design card with and without --repo, hive bench with its flags and hive services", () => {
+test("hive with no command lists hive stop, hive run with and without a factory and with --repo, hive do and hive log with and without --repo, hive design, hive design saved, hive design card with and without --repo, hive bench with its flags, hive bench show and hive services", () => {
   const { status, stderr } = hive(import.meta.dirname);
   assert.equal(status, 2);
   assert.ok(stderr.includes("\n  hive bench <suite folder> [--candidate <factory>] [--runs <n>] [--task <slug>]... [--at-once <n>]\n"), stderr);
+  assert.match(stderr, /\n  hive bench show \[<id>\] \[--json\]\s+\S/);
   for (const form of [/\n  hive stop +\S/, /\n  hive run <card> +\S/, /\n  hive run <factory> <card> +\S/, /\n  hive run --repo <name> <card>\s+\S/, /\n  hive do <routine> +\S/, /\n  hive do --repo <name> <routine>\s+\S/, /\n  hive log +[^\s-]/, /\n  hive log --repo <name>\s+\S/, /\n  hive design +\S/, /\n  hive design saved <system\|prototypes>\s+\S/, /\n  hive design card <issue> +\S/, /\n  hive design card --repo <name> <issue>\s+\S/, /\n  hive services +\S/]) assert.match(stderr, form);
 });
 
@@ -1036,6 +1039,154 @@ for (const [what, log, flags, first] of AHEAD) {
     if (typeof first === "string") assert.equal(said, first);
     else assert.match(said!, first);
     assert.equal(trials.length, Number(/: (\d+) trial/.exec(said!)![1]) + 1, "and then a line for each of them, and the last one");
+  });
+}
+
+/** Two benchmarks by their ids, the older one with a candidate, and the newer one with none and stopped partway. */
+const [OLDER, NEWER] = ["20261220T000000Z-hive-cards", "20261221T000000Z-small"];
+const OLDER_START = { time: "2026-12-20T00:00:00.000Z", id: OLDER, suite: "/suites/hive-cards", factories: { "as-is": DEFAULT, candidate: path.join(homedir(), "factories/cheap") }, tasks: Array.from({ length: 16 }, (_, i) => `lab-${i + 1}`), runs: 1 };
+const NEWER_START = { time: "2026-12-21T00:00:00.000Z", id: NEWER, suite: "/suites/small", factories: { "as-is": "/elsewhere/own" }, tasks: ["lab-1"], runs: 3 };
+
+/** The trials of the older one. In half of its tasks the candidate costs less, is quicker and isn't sent back by review, and in the others only its time differs, so that the ranges are those of the binomial distribution. */
+const OLDER_TRIALS = OLDER_START.tasks.flatMap((task, i) => {
+  const isBetter = i < 8;
+  return [
+    trialOf(task, "as-is", 1, { steps: { build: { cost: 6, seconds: 1800 }, review: { cost: 4, seconds: 600 } }, sentBack: isBetter ? 1 : 0, asks: i < 8 ? 1 : 0, testsPassed: i < 12 }),
+    trialOf(task, "candidate", 1, { cost: isBetter ? 6 : 10, seconds: isBetter ? 1440 : 2880, steps: { review: { cost: isBetter ? 0.8 : 4, seconds: 600 } }, sentBack: i === 15 ? 1 : 0, asks: i >= 6 && i < 10 ? 1 : 0, testsPassed: i >= 5 && i < 13 }),
+  ];
+});
+
+/** The log that hive keeps of a trial whose step `from` sent it back to build once. */
+const sentBackBy = (from: string) => asLines([["build", "review"], ["review", from === "review" ? "build" : "qa"], ["qa", "build"]].map(([step, next]) => ({ card: "a-card", run: "2026-12-20T00:00:00.000Z", step, event: "done", next })).slice(0, from === "review" ? 2 : 3));
+
+/** Writes what hive keeps of the two benchmarks in `git`, a checkout's .git, with damaged lines after theirs in the list. */
+function keepBenches(git: string): void {
+  const ends = [{ time: "2026-12-20T15:00:00.000Z", id: OLDER, ended: "done" }, { time: "2026-12-21T01:30:00.000Z", id: NEWER, ended: "stopped" }];
+  const { factories: _, ...damaged } = { ...NEWER_START, id: "damaged" };
+  writeFileSync(path.join(git, "hive-bench.jsonl"), `${asLines([OLDER_START, ends[0]!, NEWER_START, ends[1]!, damaged, { ...ends[1]!, ended: "maybe" }])}null\n{"time":"2026-12-22`);
+  const keep = (id: string, trials: TrialLine[]) => {
+    const folder = path.join(git, "hive-bench", id);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(path.join(folder, "trials.jsonl"), asLines(trials));
+    for (const { task, side, n, sentBack } of trials) {
+      if (sentBack === 0) continue;
+      mkdirSync(path.join(folder, `${task}-${side}-${n}`));
+      writeFileSync(path.join(folder, `${task}-${side}-${n}`, "hive-log.jsonl"), sentBackBy(side === "as-is" ? "review" : "qa"));
+    }
+  };
+  keep(OLDER, OLDER_TRIALS);
+  keep(NEWER, [trialOf("lab-1", "as-is", 1, { cost: 1.5, seconds: 1200 }), trialOf("lab-1", "as-is", 2, { cost: 2.5, ended: "failed", asks: 1, testsPassed: null })]);
+}
+
+const OLDER_TABLE = `Suite hive-cards: 16 tasks, 1 run of each, through 2 factories. 32 trials.
+As it is:   hive:default
+Candidate:  ~/factories/cheap
+
+                        As it is   Candidate   Difference, by task
+Dollars a trial          $10.00      $8.00     -20% (-30% to -10%)
+  review                  $4.00      $2.40     -40% (-60% to -20%)
+Minutes a trial              40         36     -10% (-25% to +5%)
+Sent back by review        0.50       0.00     -0.50 a trial (-0.75 to -0.25)
+Asked you                   50%        25%     6 tasks better, 2 worse, 8 the same, p = 0.29
+Tests passed at the end     75%        50%     1 better, 5 worse, 10 the same, p = 0.22
+
+A difference shows where its range leaves out 0. With 16 tasks run once, a change in a rate under about 50 points can't show.
+$288 for the trials. 20 hours of steps, 15 hours from start to end.
+`;
+const NEWER_TABLE = `Suite small: 1 task, 3 runs, through 1 factory. 2 of 3 trials.
+As it is:   /elsewhere/own
+
+                        As it is
+Dollars a trial           $2.00
+Minutes a trial              30
+Sent back by review        0.00
+Asked you                   50%
+Tests passed at the end    100%
+
+Failed: 1 of 2 trials. A failed trial ended early, so it counts as cheap and quick.
+$4.00 for the trials. 1.0 hours of steps, 1.5 hours until it was stopped.
+`;
+const OLDER_JSON = {
+  id: OLDER,
+  suite: OLDER_START.suite,
+  factories: OLDER_START.factories,
+  tasks: OLDER_START.tasks,
+  runs: 1,
+  trials: { "as-is": 16, candidate: 16 },
+  failed: { "as-is": 0, candidate: 0 },
+  planned: 32,
+  leftOut: 0,
+  rows: {
+    dollars: { "as-is": 10, candidate: 8, tasks: 16, difference: -0.2, range: [-0.3, -0.1] },
+    reviewDollars: { "as-is": 4, candidate: 2.4, tasks: 16, difference: -0.4, range: [-0.6, -0.2] },
+    minutes: { "as-is": 40, candidate: 36, tasks: 16, difference: -0.1, range: [-0.25, 0.05] },
+    sentBackByReview: { "as-is": 0.5, candidate: 0, tasks: 16, difference: -0.5, range: [-0.75, -0.25] },
+    asked: { "as-is": 0.5, candidate: 0.25, tasks: 16, difference: -0.25, better: 6, worse: 2, same: 8, p: 0.2890625 },
+    testsPassed: { "as-is": 0.75, candidate: 0.5, tasks: 16, difference: -0.25, better: 1, worse: 5, same: 10, p: 0.21875 },
+  },
+  couldShow: { tasks: 16, runs: 1, points: 50, enough: true },
+  cost: 288,
+  stepHours: 20.266666667,
+  hours: 15,
+  ended: "done",
+};
+const NEWER_JSON = {
+  id: NEWER,
+  suite: NEWER_START.suite,
+  factories: NEWER_START.factories,
+  tasks: ["lab-1"],
+  runs: 3,
+  trials: { "as-is": 2 },
+  failed: { "as-is": 1 },
+  planned: 3,
+  leftOut: 0,
+  rows: { dollars: { "as-is": 2 }, minutes: { "as-is": 30 }, sentBackByReview: { "as-is": 0 }, asked: { "as-is": 0.5 }, testsPassed: { "as-is": 1 } },
+  couldShow: null,
+  cost: 4,
+  stepHours: 1,
+  hours: 1.5,
+  ended: "stopped",
+};
+
+/** Puts a folder in place of the file, so that it can't be read, by root neither. */
+const inPlaceOf = (file: string) => (rmSync(file), mkdirSync(file));
+
+/** Has none of the logs of the older one's trials that review sent back be read: each odd task's is gone, and each other's is a folder. */
+const spoilLogs = (git: string) => {
+  for (const [i, task] of OLDER_START.tasks.slice(0, 8).entries()) (i % 2 === 0 ? rmSync : inPlaceOf)(path.join(git, "hive-bench", OLDER, `${task}-as-is-1/hive-log.jsonl`));
+};
+const [SENT_BACK_ROW, SENT_BACK_BY_8] = ["0.50       0.00     -0.50 a trial (-0.75 to -0.25)", "0.00       0.00     0.00 a trial (0.00 to 0.00), over 8 tasks"];
+
+/** Each row is what hive kept in `git`, a checkout's .git, the arguments of hive bench show, and what it prints: a text or an object on stdout, or a refusal on stderr. */
+const SHOWN: [what: string, keep: (git: string) => void, args: string[], says: { stdout: string } | { json: object } | { stderr: (git: string) => string | RegExp }][] = [
+  ["the table of a benchmark with a candidate, by its id", keepBenches, [OLDER], { stdout: OLDER_TABLE }],
+  ["the newest benchmark with no id, and one column when it has no candidate", keepBenches, [], { stdout: NEWER_TABLE }],
+  ["the send-backs without the trials whose log can't be read", (git) => (keepBenches(git), spoilLogs(git)), [OLDER], { stdout: OLDER_TABLE.replace(SENT_BACK_ROW, SENT_BACK_BY_8) }],
+  ["the figures of a benchmark with a candidate for a program", keepBenches, [OLDER, "--json"], { json: OLDER_JSON }],
+  ["the figures of the newest one for a program", keepBenches, ["--json"], { json: NEWER_JSON }],
+  ["that there is no benchmark with the id, on one line whatever that holds", keepBenches, ["20261219T000000Z\n-gone"], { stderr: () => `This repo has no benchmark 20261219T000000Z␊-gone. The newest is ${NEWER}.\n` }],
+  ["that no benchmark has run", () => {}, [], { stderr: () => "No benchmark has run in this repo yet. hive bench <suite folder> runs one.\n" }],
+  ["that no trial has ended", (git) => (keepBenches(git), rmSync(path.join(git, "hive-bench", NEWER, "trials.jsonl"))), [], { stderr: () => `No trial of ${NEWER} has ended, so there is nothing to show.\n` }],
+  ["why it can't read the list of benchmarks", (git) => (keepBenches(git), inPlaceOf(path.join(git, "hive-bench.jsonl"))), [], { stderr: () => /^hive can't read \S+\/\.git\/hive-bench\.jsonl: EISDIR/ }],
+  ["why it can't read the trials", (git) => (keepBenches(git), inPlaceOf(path.join(git, "hive-bench", NEWER, "trials.jsonl"))), ["--json"], { stderr: () => /^hive can't read \S+-small\/trials\.jsonl: EISDIR/ }],
+];
+for (const [what, keep, args, says] of SHOWN) {
+  test(`hive bench show${args.includes("--json") ? " --json" : ""} prints ${what}`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const git = path.join(checkout, ".git");
+    keep(git);
+    const { status, stdout, stderr } = hive(checkout, "bench", "show", ...args);
+    if ("stderr" in says) {
+      const expected = says.stderr(git);
+      if (typeof expected === "string") assert.equal(stderr, expected);
+      else assert.match(stderr, expected);
+      assert.deepEqual([status, stdout], [1, ""]);
+      return;
+    }
+    assert.equal(stderr, "");
+    if ("json" in says) assert.deepEqual(JSON.parse(stdout), says.json);
+    else assert.equal(stdout, says.stdout);
+    assert.equal(status, 0);
   });
 }
 

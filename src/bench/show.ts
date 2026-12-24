@@ -1,0 +1,323 @@
+// Compares the two sides of a benchmark for hive bench show: works out the
+// figures from the text of its trials.jsonl, which are also what --json prints,
+// and lays them out as a table. A difference goes by task, since the tasks differ
+// far more from each other than the runs of one do, and says with a range or a
+// sign test whether it is more than chance. It reads no file itself.
+
+import { homedir } from "node:os";
+import path from "node:path";
+import { linesIn } from "../card/log.ts";
+import { HiveError } from "../error.ts";
+import { HIVE } from "../git/code.ts";
+import { inOneLine } from "../plain.ts";
+import { count } from "../runner/runs.ts";
+import type { Benchmark, Kept, Side, TrialLine } from "./record.ts";
+
+/** A number for each side, the candidate's only when there is one. */
+interface BySide {
+  "as-is": number;
+  candidate?: number;
+}
+
+/** What a row has when there is no candidate: the side's figure, or null when no trial has one. */
+export interface Alone {
+  "as-is": number | null;
+}
+
+/** What a row has with a candidate, of either kind. */
+interface Compared extends Alone {
+  candidate: number | null;
+  /** How many tasks have a figure on both sides. The difference is over these. */
+  tasks: number;
+  /** The candidate's mean against the other's: as a fraction of that for dollars and minutes, and as what it is more or less for the rest. Null with no task to compare, or when the other's is 0 and it would be a fraction of that. */
+  difference: number | null;
+}
+
+/** A row whose difference has a range. */
+export interface Ranged extends Compared {
+  range: [low: number, high: number] | null;
+}
+
+/** A row of a yes or a no. In place of a range, it has on how many tasks the candidate is better, worse and the same, and how likely chance alone would be to give as uneven a split of the first two. */
+export interface Counted extends Compared {
+  better: number | null;
+  worse: number | null;
+  same: number | null;
+  p: number | null;
+}
+
+export type Row = Alone | Ranged | Counted;
+
+export type RowName = "dollars" | "reviewDollars" | "minutes" | "sentBackByReview" | "asked" | "testsPassed";
+
+/** The figures of a benchmark, as hive bench show --json prints them. */
+export interface Figures extends Benchmark {
+  id: string;
+  /** How many trials ended, and how many of those failed. */
+  trials: BySide;
+  failed: BySide;
+  /** How many trials there were to run, of both sides together. */
+  planned: number;
+  /** How many of the tasks don't have a trial on both sides, or 0 with no candidate. */
+  leftOut: number;
+  /** Without reviewDollars when no trial has a step called review. */
+  rows: Partial<Record<RowName, Row>>;
+  /** How small a change in a rate the tasks on both sides could still show, in points, with the fewest runs that one of them has on a side, and whether there are enough of them to show any difference. Null with no candidate or no such task. */
+  couldShow: { tasks: number; runs: number; points: number; enough: boolean } | null;
+  /** What all the trials cost, in US dollars. */
+  cost: number;
+  /** How long all their steps took. */
+  stepHours: number;
+  /** How long it took from its start to its end, or null when it has no end. */
+  hours: number | null;
+  ended: "done" | "stopped" | null;
+}
+
+/** How a row is made and shown. */
+interface Spec {
+  label: string;
+  /** What a trial counts for, or null when it has no such figure and is left out of the row. */
+  of: (trial: TrialLine, kept: Kept) => number | null;
+  /** What its difference is: a percentage, how much more or less it is a trial, or on how many tasks the candidate is better, where fewer or more are. */
+  by: "percent" | "trial" | "fewer" | "more";
+  shown: (value: number) => string;
+}
+
+const dollars = (value: number): string => `$${value.toFixed(2)}`;
+const percent = (value: number): string => `${rounded(value * 100).toFixed(0)}%`;
+
+const ROWS: Record<RowName, Spec> = {
+  dollars: { label: "Dollars a trial", of: ({ cost }) => cost, by: "percent", shown: dollars },
+  reviewDollars: { label: "  review", of: ({ steps }) => steps.review?.cost ?? null, by: "percent", shown: dollars },
+  minutes: { label: "Minutes a trial", of: ({ seconds }) => seconds / 60, by: "percent", shown: (value) => value.toFixed(0) },
+  sentBackByReview: { label: "Sent back by review", of: (trial, kept) => (trial.sentBack === 0 ? 0 : kept.sentBackByReview(trial)), by: "trial", shown: (value) => value.toFixed(2) }, // sentBack counts what every step sent back.
+  asked: { label: "Asked you", of: ({ asks, ended }) => (asks > 0 || ended === "asked" ? 1 : 0), by: "fewer", shown: percent }, // A gate that asks is in no line of the log, so asks doesn't count it.
+  testsPassed: { label: "Tests passed at the end", of: ({ testsPassed }) => (testsPassed === null ? null : testsPassed ? 1 : 0), by: "more", shown: percent },
+};
+
+/** How often the tasks are drawn again for a range. */
+const RESAMPLES = 2000;
+
+/** Where the draws of each range start, so that the same trials always give the same one. */
+const SEED = 1870;
+
+/** The fewest tasks that can show a difference. With 5, all of them go the same way by chance alone in 1 of 16 benchmarks, and with 6 in 1 of 32, which is under the usual 5%. */
+const FEWEST = 6;
+
+/** The figures of the benchmark `kept`. It throws a HiveError when none of its trials has ended. */
+export function figuresOf(kept: Kept): Figures {
+  const { id, time, suite, factories, tasks, runs, end } = kept;
+  // In one order, however they ended, so that adding them up always gives the same.
+  const trials = linesIn<unknown>(kept.trials).filter(isTrial).sort((a, b) => (a.task < b.task ? -1 : a.task > b.task ? 1 : a.n - b.n));
+  if (trials.length === 0) throw new HiveError(`No trial of ${inOneLine(id)} has ended, so there is nothing to show.`);
+  const compares = factories.candidate !== undefined;
+  const bySide = (among: TrialLine[]): BySide => {
+    const on = (side: Side) => among.filter((trial) => trial.side === side).length;
+    return { "as-is": on("as-is"), ...(compares && { candidate: on("candidate") }) };
+  };
+  const ran = (side: Side) => byTask(trials, side, (own) => own.length);
+  const onBoth = compares ? pairsOf(ran("as-is"), ran("candidate")) : [];
+  const rows = (Object.keys(ROWS) as RowName[]).map((name) => [name, rowOf(ROWS[name], trials, kept)] as const);
+  return {
+    id,
+    suite,
+    factories,
+    tasks,
+    runs,
+    trials: bySide(trials),
+    failed: bySide(trials.filter(({ ended }) => ended === "failed")),
+    planned: tasks.length * runs * (compares ? 2 : 1),
+    leftOut: compares ? tasks.length - onBoth.length : 0,
+    rows: Object.fromEntries(rows.filter(([name, row]) => name !== "reviewDollars" || row["as-is"] !== null || ("candidate" in row && row.candidate !== null))),
+    couldShow: onBoth.length === 0 ? null : couldShow(onBoth.length, Math.min(...onBoth.flat())),
+    cost: rounded(sum(trials.map(({ cost }) => cost))),
+    stepHours: rounded(sum(trials.map(({ seconds }) => seconds)) / 3600),
+    hours: end === null ? null : rounded((Date.parse(end.time) - Date.parse(time)) / 3_600_000),
+    ended: end?.ended ?? null,
+  };
+}
+
+/** Whether a line has all of a trial that the figures go by, each of the right kind. A damaged one can still be JSON. */
+function isTrial(line: unknown): line is TrialLine {
+  const { task, side, n, ended, cost, seconds, steps, sentBack, asks, testsPassed } = (line ?? {}) as Partial<Record<keyof TrialLine, unknown>>;
+  return typeof task === "string" && (side === "as-is" || side === "candidate") && (ended === "done" || ended === "asked" || ended === "failed")
+    && [n, cost, seconds, sentBack, asks].every(Number.isFinite) && (testsPassed === null || typeof testsPassed === "boolean")
+    && typeof steps === "object" && steps !== null && Object.values(steps).every((took) => Number.isFinite((took as { cost?: unknown } | null)?.cost));
+}
+
+/** The row that `spec` makes of `trials`, which are all of the benchmark's. */
+function rowOf({ of, by }: Spec, trials: TrialLine[], kept: Kept): Row {
+  const figures = (side: Side) =>
+    byTask(trials, side, (own) => {
+      const values = own.flatMap((trial) => of(trial, kept) ?? []);
+      return values.length === 0 ? null : mean(values);
+    });
+  const over = (tasks: Map<string, number>) => (tasks.size === 0 ? null : mean([...tasks.values()]));
+  const asIs = figures("as-is");
+  if (kept.factories.candidate === undefined) return { "as-is": over(asIs) };
+
+  const candidate = figures("candidate");
+  const pairs = pairsOf(asIs, candidate);
+  const none = pairs.length === 0;
+  const change = by === "percent" ? fractionOf : moreIn;
+  const compared: Compared = { "as-is": over(asIs), candidate: over(candidate), tasks: pairs.length, difference: none ? null : change(pairs) };
+  if (by === "percent" || by === "trial") return { ...compared, range: compared.difference === null ? null : rangeOf(pairs, change) };
+  if (none) return { ...compared, better: null, worse: null, same: null, p: null };
+  const fewer = pairs.filter(([before, after]) => after < before).length;
+  const more = pairs.filter(([before, after]) => after > before).length;
+  const [better, worse] = by === "fewer" ? [fewer, more] : [more, fewer];
+  return { ...compared, better, worse, same: pairs.length - better - worse, p: signTest(better, worse) };
+}
+
+/** What `figure` gives for the trials of each task on that side, by the task, in the order of `trials` and without the tasks that it gives null for. */
+function byTask(trials: TrialLine[], side: Side, figure: (own: TrialLine[]) => number | null): Map<string, number> {
+  const figures = new Map<string, number>();
+  for (const [task, own] of Map.groupBy(trials.filter((trial) => trial.side === side), (trial) => trial.task)) {
+    const value = figure(own);
+    if (value !== null) figures.set(task, value);
+  }
+  return figures;
+}
+
+/** The figure of a task as it is, and that with the candidate. */
+type Pair = [asIs: number, candidate: number];
+
+/** The figures of the tasks that have one on both sides, in the order of the first. */
+function pairsOf(asIs: Map<string, number>, candidate: Map<string, number>): Pair[] {
+  return [...asIs].flatMap(([task, before]): Pair[] => (candidate.has(task) ? [[before, candidate.get(task)!]] : []));
+}
+
+/** How much more the candidate's mean is than the other's. */
+function moreIn(pairs: Pair[]): number {
+  return rounded(mean(pairs.map(([, after]) => after)) - mean(pairs.map(([before]) => before)));
+}
+
+/** The same as a fraction of the other's mean, or null when that is 0. */
+function fractionOf(pairs: Pair[]): number | null {
+  const before = mean(pairs.map(([asIs]) => asIs));
+  return before === 0 ? null : rounded(moreIn(pairs) / before);
+}
+
+/**
+ * Where the middle 95% of the differences are that as many tasks give when they
+ * are drawn from `pairs` again and again, each of them as often as chance has it.
+ * It is about how far the difference would vary had other tasks like these been
+ * run. A draw that gives no difference, since it is 0 as it is, doesn't count.
+ */
+function rangeOf(pairs: Pair[], change: (pairs: Pair[]) => number | null): [low: number, high: number] {
+  const random = randomFrom(SEED);
+  const drawn = Array.from({ length: RESAMPLES }, () => change(pairs.map(() => pairs[Math.floor(random() * pairs.length)]!)));
+  const sorted = drawn.filter((one) => one !== null).sort((a, b) => a - b);
+  const at = (thousandths: number) => sorted[Math.ceil((sorted.length * thousandths) / 1000) - 1]!;
+  return [at(25), at(975)];
+}
+
+/** Gives numbers from 0 up to 1 that look random and are always the same for one seed, by the generator mulberry32, since node's own takes no seed. */
+function randomFrom(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(state ^ (state >>> 15), state | 1);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61)) ^ mixed;
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 2 ** 32;
+  };
+}
+
+/** How likely as uneven a split as this one is, whichever way it goes, when each of the tasks is as likely to be better as worse: an exact two-sided sign test. */
+function signTest(better: number, worse: number): number {
+  const all = better + worse;
+  let chance = 0.5 ** all; // Of none, and then of one more each time.
+  let upTo = chance;
+  for (let k = 1; k <= Math.min(better, worse); k++) {
+    chance *= (all - k + 1) / k;
+    upTo += chance;
+  }
+  return Math.min(1, 2 * upTo);
+}
+
+/** What `tasks` tasks on both sides with `runs` runs of each could show: a change that is really there is seen in 80% of benchmarks, at the usual 5%, once it is as large as this, for a rate of about a half. */
+function couldShow(tasks: number, runs: number): NonNullable<Figures["couldShow"]> {
+  return { tasks, runs, points: Math.round(100 * 2.802 * Math.sqrt(0.5 / (runs * tasks))), enough: tasks >= FEWEST };
+}
+
+const sum = (values: number[]): number => values.reduce((all, one) => all + one, 0);
+
+const mean = (values: number[]): number => rounded(sum(values) / values.length);
+
+/** Without what adding fractions leaves at the end, which would pass for a difference, and with 0 for -0. */
+function rounded(value: number): number {
+  return Number(value.toFixed(9)) + 0;
+}
+
+/** The figures as a table, with what was compared above it, and below it what it can't show and what the benchmark took. */
+export function table(figures: Figures): string {
+  const { suite, factories, tasks, runs, trials, planned, rows, couldShow } = figures;
+  const { "as-is": asIs, candidate } = factories;
+  const ended = trials["as-is"] + (trials.candidate ?? 0);
+  return [
+    `Suite ${inOneLine(path.basename(suite))}: ${count(tasks.length, "task")}, ${count(runs, "run")}${tasks.length > 1 ? " of each" : ""}, through ${candidate === undefined ? "1 factory" : "2 factories"}. ${ended < planned ? `${ended} of ` : ""}${count(planned, "trial")}.`,
+    `As it is:   ${called(asIs)}`,
+    ...(candidate === undefined ? [] : [`Candidate:  ${called(candidate)}`]),
+    "",
+    `${" ".repeat(24)}As it is${candidate === undefined ? "" : "   Candidate   Difference, by task"}`,
+    ...(Object.keys(rows) as RowName[]).map((name) => rowShown(rows[name]!, ROWS[name], couldShow?.tasks ?? 0)),
+    "",
+    ...failedShown(figures),
+    ...couldShowShown(figures),
+    tookShown(figures),
+  ].join("\n");
+}
+
+/** What to call the factory in `folder`: as a space's hive.yaml names it when hive ships it, and else by its path. */
+function called(folder: string): string {
+  if (path.dirname(folder) === path.join(HIVE, "factories")) return inOneLine(`hive:${path.basename(folder)}`);
+  const home = `${homedir()}${path.sep}`;
+  return inOneLine(folder.startsWith(home) ? `~${path.sep}${folder.slice(home.length)}` : folder);
+}
+
+/** A row's line, where `onBoth` tasks have a trial on both sides. */
+function rowShown(row: Row, { label, shown, by }: Spec, onBoth: number): string {
+  const cell = (value: number | null) => (value === null ? "-" : shown(value));
+  const start = `${label.padEnd(23)}${cell(row["as-is"]).padStart(8)}`;
+  if (!("candidate" in row)) return start;
+  const over = row.tasks > 0 && row.tasks < onBoth ? `, over ${count(row.tasks, "task")}` : "";
+  return `${start}${cell(row.candidate).padStart(11)}     ${differenceShown(row, by)}${over}`;
+}
+
+/** The difference of a row, such as `-16% (-27% to -3%)`, `-0.25 a trial (-0.45 to -0.05)` or `2 tasks better, 1 worse, 17 the same, p = 1.00`. */
+function differenceShown(row: Ranged | Counted, by: Spec["by"]): string {
+  if (row.tasks === 0) return "no task on both sides";
+  if ("p" in row) return `${by === "fewer" ? count(row.better!, "task") : row.better} better, ${row.worse} worse, ${row.same} the same, p = ${row.p!.toFixed(2)}`;
+  if (row.difference === null || row.range === null) return "no percentage, since it is 0 as it is";
+  const signed = (value: number) => `${value < 0 ? "-" : value > 0 ? "+" : ""}${by === "percent" ? percent(Math.abs(value)) : Math.abs(value).toFixed(2)}`;
+  return `${signed(row.difference)}${by === "trial" ? " a trial" : ""} (${signed(row.range[0])} to ${signed(row.range[1])})`;
+}
+
+/** A line on how many trials failed, when any did, since these make their side look better than it is. */
+function failedShown({ trials, failed }: Figures): string[] {
+  if (failed["as-is"] + (failed.candidate ?? 0) === 0) return [];
+  const asIs = `${failed["as-is"]} of ${count(trials["as-is"], "trial")}`;
+  const which = failed.candidate === undefined ? asIs : `${asIs} as it is, ${failed.candidate} of ${trials.candidate} through the candidate`;
+  return [`Failed: ${which}. A failed trial ended early, so it counts as cheap and quick.`];
+}
+
+/** The lines on which tasks are in no difference, and on what the others could show. */
+function couldShowShown({ factories, leftOut, couldShow }: Figures): string[] {
+  if (factories.candidate === undefined) return [];
+  if (couldShow === null) return ["No task has a trial on both sides, so there is no difference to show."];
+  const { tasks, runs, points, enough } = couldShow;
+  const often = runs === 1 ? "once" : runs === 2 ? "twice" : `${runs} times`;
+  const what = enough ? "A difference shows where its range leaves out 0." : `${count(tasks, "task")} ${tasks === 1 ? "is" : "are"} too few to show a difference: it takes at least ${FEWEST}.`;
+  return [
+    ...(leftOut === 0 ? [] : [`${count(leftOut, "task")} ${leftOut === 1 ? "is" : "are"} left out of the differences, since ${leftOut === 1 ? "it doesn't" : "they don't"} have a trial on both sides.`]),
+    `${what} With ${count(tasks, "task")} run ${often}, a change in a rate under about ${points} points can't show.`,
+  ];
+}
+
+/** What the trials cost, and how long they and the whole benchmark took. */
+function tookShown({ cost, stepHours, hours, ended }: Figures): string {
+  const long = (of: number) => `${of.toFixed(of < 9.95 ? 1 : 0)} hours`;
+  const start = `$${cost.toFixed(cost < 99.995 ? 2 : 0)} for the trials. ${long(stepHours)} of steps`;
+  if (hours === null) return `${start}. It hasn't ended: it still runs, or its hive was killed.`;
+  return `${start}, ${long(hours)} ${ended === "done" ? "from start to end" : "until it was stopped"}.`;
+}

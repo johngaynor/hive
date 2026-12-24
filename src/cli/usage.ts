@@ -194,6 +194,10 @@ export const USAGE = `Usage:
                               --runs is how often each task runs through each factory, and --at-once how many trials run at the same time,
                               each 1 by itself. --task runs only that task, and can be given several times. It first says how many trials
                               there are and about what they cost. What each did is kept in hive-bench/ in git's folder of the repo
+  hive bench show [<id>] [--json]
+                              Show how the candidate did against the factory as it is, in the benchmark of the repo you are in with that id,
+                              or the newest: dollars, minutes, how often review sent a trial back, how many asked you and how many passed
+                              the tests, each with the difference by task and whether that is more than chance. With --json, for a program
   hive services               List the local services that the repo's hive.yaml names, each with its recipe, port and what it depends on,
                               then print the Compose file that hive would run for them in this checkout, where Docker picks each host port
   hive install watch <repo or space folder>...

@@ -11,7 +11,7 @@ import { graphOf, mermaid, readFactory } from "./factory/factory.ts";
 import { pair, sendTest, unpair } from "./notify/run.ts";
 import { listSpaces } from "./space/space.ts";
 import { wrongWith } from "./git/worktree.ts";
-import { benchAdd, benchRun } from "./cli/bench.ts";
+import { benchAdd, benchRun, benchShow } from "./cli/bench.ts";
 import { answer, carryOn, doNamed, log, outliving, resume, run, start, stop, watch, watching } from "./cli/cards.ts";
 import { design, designCard, designSaved } from "./cli/design.ts";
 import { expandedText, factoriesText, fetchImports, show } from "./cli/factories.ts";
@@ -97,6 +97,7 @@ try {
   else if (command === "design" && args[0] === "card" && args[1] === "--repo") args.length === 4 ? say(await designCard(args[3]!, args[2]!)) : fail(USAGE, 2); // Before the next one, which would take --repo for an issue.
   else if (command === "design" && args[0] === "card" && args.length === 2) say(await designCard(args[1]!));
   else if (command === "bench" && args[0] === "add" && args.length === 3) say(await benchAdd(args[1]!, args[2]!));
+  else if (command === "bench" && args[0] === "show") benchShow(args.slice(1)); // Before the next one, which would take show for a suite's folder.
   else if (command === "bench" && args[0] !== "add") await benchRun(args);
   else if (command === "services" && args.length === 0) say(services());
   else if (command === CARRY_ON && args.length === 0) await carryOn();

@@ -191,6 +191,7 @@ const HIVES_OWN: [file: string, areas: string[]][] = [
   ["src/services/wait.ts", ["services", "watch", "card/cli-breakdown", "card/cli-chat", "card/cli-killed", "card/cli-locks", "card/cli-picks-up", "card/cli-starts", "card/cli-stop-holds", "card/cli-watch", "card/events", "card/run", "card/step-accounts", "card/step-card-design", "card/step-guard", "card/step-handoff", "card/step-repo-design", "card/step-services", "card/step-told", "cli", "git/pulls", "git/worktree", "herdr/herdr", "log", "routine", "runner/stands", "runner/tests", "runner/tests-panel", "runner/worker-updates"]],
   ["src/notify/run.ts", ["notify", "install"]],
   ["src/bench/run.ts", ["bench", "cli"]],
+  ["src/bench/show.ts", ["bench", "cli"]],
 ];
 
 /** Whether an area runs among those picked, by its own name or by a folder area that holds it, as herdr holds herdr/chats. */

@@ -21,6 +21,8 @@ interface Ended {
   prints: string;
   /** Lines of hive log on the log that hive kept. */
   counts: string[];
+  /** What hive bench show --json has in its rows of the trial, but for its minutes and what `line` has as it is, and whether it counts as failed. */
+  shows: { reviewDollars?: number; sentBackByReview: number; asked: number; failed: number };
 }
 const ENDED: Ended[] = [
   {
@@ -40,6 +42,7 @@ const ENDED: Ended[] = [
     line: { ended: "done", cost: 6.1, steps: { plan: 1.1, build: 1.7, review: 1.3, qa: 2 }, sentBack: 2, asks: 1, testsPassed: true },
     prints: "done, $6.10, under 1 minute, tests passed",
     counts: ["Sent back from review to build: 2 times, on 1 card", "Asked the human: 1 time, on 1 card"],
+    shows: { reviewDollars: 1.3, sentBackByReview: 2, asked: 1, failed: 0 },
   },
   {
     what: "asked, with tests that fail",
@@ -48,6 +51,7 @@ const ENDED: Ended[] = [
     line: { ended: "asked", cost: 0.7, steps: { plan: 0.7 }, sentBack: 0, asks: 1, testsPassed: false },
     prints: "asked, $0.70, under 1 minute, tests failed",
     counts: ["Sent back to an earlier step: 0 times, on 0 cards", "Asked the human: 1 time, on 1 card"],
+    shows: { sentBackByReview: 0, asked: 1, failed: 0 },
   },
   {
     what: "failed at a step that says so",
@@ -56,6 +60,7 @@ const ENDED: Ended[] = [
     line: { ended: "failed", cost: 1.2, steps: { plan: 0.9, build: 0.3 }, sentBack: 0, asks: 0, testsPassed: true },
     prints: "failed, $1.20, under 1 minute, tests passed",
     counts: ["Sent back to an earlier step: 0 times, on 0 cards", "Asked the human: 0 times, on 0 cards"],
+    shows: { sentBackByReview: 0, asked: 0, failed: 1 },
   },
   {
     what: "failed since it went round too often",
@@ -64,10 +69,11 @@ const ENDED: Ended[] = [
     line: { ended: "failed", why: "build has run 5 times with no answer in between, so the trial stopped", cost: 8.5, steps: { plan: 1, build: 5, review: 0.5, qa: 2 }, sentBack: 5, asks: 0, testsPassed: true },
     prints: "failed, $8.50, under 1 minute, tests passed. build has run 5 times with no answer in between, so the trial stopped",
     counts: ["Sent back from review to build: 3 times, on 1 card", "Sent back from qa to build: 2 times, on 1 card", "Asked the human: 0 times, on 0 cards"],
+    shows: { reviewDollars: 0.5, sentBackByReview: 3, asked: 0, failed: 1 },
   },
 ];
-for (const { what, outputs, tests, line, prints, counts } of ENDED) {
-  test(`after a trial that ends as ${what}, hive runs all the tests once on what it left, and adds its line, with what hive log counts`, (t) => {
+for (const { what, outputs, tests, line, prints, counts, shows: { failed, ...rows } } of ENDED) {
+  test(`after a trial that ends as ${what}, hive runs all the tests once on what it left, and adds its line, with what hive log counts, and hive bench show has it`, (t) => {
     const { checkout, commitToOrigin, factory, suite } = benchRepo(t);
     const box = path.dirname(checkout);
     writeSuite(suite, { one: { commit: commitToOrigin(), labels: [] } });
@@ -86,6 +92,14 @@ for (const { what, outputs, tests, line, prints, counts } of ENDED) {
     assert.equal(stdout.split("\n")[1], `one, as it is, run 1 of 1: ${prints}`);
     const counted = summary(textIn(path.join(checkout, ".git/hive-bench", id!, "one-as-is-1/hive-log.jsonl"))).split("\n");
     for (const count of counts) assert.ok(counted.includes(count), counted.join("\n"));
+
+    const shown = hive(checkout, "bench", "show", "--json");
+    assert.equal(shown.stderr, "");
+    const figures = JSON.parse(shown.stdout) as { id: string; failed: object; ended: string; rows: Record<string, { "as-is": number }> };
+    assert.deepEqual([figures.id, figures.failed, figures.ended], [id, { "as-is": failed }, "done"]);
+    const { minutes, ...others } = Object.fromEntries(Object.entries(figures.rows).map(([name, row]) => [name, row["as-is"]]));
+    assert.deepEqual(others, { dollars: line.cost, ...rows, testsPassed: line.testsPassed ? 1 : 0 });
+    assert.ok(Math.abs(minutes! * 60 - seconds) < 1e-6, `${minutes} minutes are ${seconds} seconds`);
   });
 }
 

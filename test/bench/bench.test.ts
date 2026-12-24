@@ -15,7 +15,7 @@ import { hive } from "../fake-cli.ts";
 import { BENCHES, benchRepo, claudeThat, done, inBenches, keptIn, linesIn, oneTask, promptOf, secondsIn, textIn, writeSuite } from "./suite-shared.ts";
 
 /** What hive bench prints last once all of its trials have ended. */
-const lastLine = (checkout: string, id: string) => `${id} has ended. What it kept is in ${path.join(checkout, ".git/hive-bench", id)}. hive bench show ${id} prints the comparison, once hive has that command.`;
+const lastLine = (checkout: string, id: string) => `${id} has ended. What it kept is in ${path.join(checkout, ".git/hive-bench", id)}. hive bench show ${id} prints its figures.`;
 
 test("hive bench runs each task of a suite as often as --runs says through the space's factory and the candidate, one at a time, each in a repo of its own at the task's commit and up to the step of stop-before, keeps what each did, and leaves nothing else", (t) => {
   setEnv(t, "TZ", "Pacific/Kiritimati"); // 14 hours ahead of UTC.

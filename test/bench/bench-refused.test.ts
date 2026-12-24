@@ -148,7 +148,7 @@ for (const [what, put, says] of IN_THE_WAY) {
 }
 
 /** Each row is a command line that hive bench can't take. */
-const WRONG: string[][] = [[], ["a", "b"], ["a", "--runs", "0"], ["a", "--runs", "1.5"], ["a", "--runs"], ["a", "--runs", "2", "--runs", "3"], ["a", "--at-once", "two"], ["a", "--candidate", "--runs", "2"], ["a", "--candidate", "b", "--candidate", "c"], ["a", "--task"], ["a", "--fast"], ["--runs", "2"]];
+const WRONG: string[][] = [[], ["a", "b"], ["a", "--runs", "0"], ["a", "--runs", "1.5"], ["a", "--runs"], ["a", "--runs", "2", "--runs", "3"], ["a", "--at-once", "two"], ["a", "--candidate", "--runs", "2"], ["a", "--candidate", "b", "--candidate", "c"], ["a", "--task"], ["a", "--fast"], ["--runs", "2"], ["show", "a", "b"], ["show", "--jsn"], ["show", "--json", "--json"]];
 test("hive bench prints the usage for a command line that it can't take, and exits with 2", (t) => {
   const { checkout } = benchRepo(t);
   for (const args of WRONG) {

@@ -25,7 +25,7 @@ import { forgetPlace } from "../git/place.ts";
 import { wrongWith } from "../git/worktree.ts";
 import { servicesDown } from "../services/services.ts";
 import { benchesFolder } from "./folder.ts";
-import { recordIn, wentBy } from "./record.ts";
+import { nameOf, recordIn, wentBy } from "./record.ts";
 import type { Side, TrialLine } from "./record.ts";
 import type { Ready } from "./suite.ts";
 import { makeTrialRepo, removeTrialRepo } from "./trial-repo.ts";
@@ -36,7 +36,7 @@ interface Trial {
   side: Side;
   factory: string;
   n: number;
-  /** Such as `lab-123-as-is-1`, which no other trial of the benchmark has. */
+  /** What nameOf gives for it. */
   name: string;
 }
 
@@ -96,7 +96,7 @@ export async function runBench(real: string, ready: Ready, { runs, atOnce }: { r
       throw error;
     }
 
-    const trials = Array.from({ length: runs }, (_, i) => i + 1).flatMap((n) => tasks.flatMap((task) => (Object.keys(factories) as Side[]).map((side): Trial => ({ task, side, factory: factories[side]!, n, name: `${task.slug}-${side}-${n}` }))));
+    const trials = Array.from({ length: runs }, (_, i) => i + 1).flatMap((n) => tasks.flatMap((task) => (Object.keys(factories) as Side[]).map((side): Trial => ({ task, side, factory: factories[side]!, n, name: nameOf({ task: task.slug, side, n }) }))));
     const left = [...trials];
     const underWay = new Set<UnderWay>();
     let ended = 0;

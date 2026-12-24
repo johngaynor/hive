@@ -4,6 +4,7 @@
 13.7 test/bench/bench-refused.test.ts
 19.0 test/bench/bench-stopped.test.ts
 39.0 test/bench/bench.test.ts
+0.7 test/bench/show.test.ts
 13.3 test/bench/trial-repo.test.ts
 5.3 test/card/card.test.ts
 23.1 test/card/cli-breakdown.test.ts

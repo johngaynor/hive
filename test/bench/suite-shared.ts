@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFile
 import { homedir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
+import type { Side, TrialLine } from "../../src/bench/record.ts";
 import { readLog } from "../../src/card/log.ts";
 import { git } from "../../src/git/git.ts";
 import { answered, clonedRepo, commands, fakeClaude, inSpace, setEnv } from "../fake-claude.ts";
@@ -88,6 +89,12 @@ export function secondsIn(checkout: string, id: string, name: string): { seconds
   const sum = (entries: typeof ended) => entries.reduce((all, { seconds }) => all + seconds!, 0);
   return { seconds: sum(ended), of: (step) => sum(ended.filter((entry) => entry.step === step)) };
 }
+
+/** A line of trials.jsonl: the run `n` of the task on that side, which got done for 10 dollars in 40 minutes with no step sending it back, none asking and its tests passing, but for what `more` says. */
+export const trialOf = (task: string, side: Side, n = 1, more: Partial<TrialLine> = {}): TrialLine => ({ task, side, factory: `/factories/${side}`, n, ended: "done", cost: 10, seconds: 2400, steps: {}, sentBack: 0, asks: 0, testsPassed: true, ...more });
+
+/** The text of a file with one JSON object on each line. */
+export const asLines = (objects: object[]): string => objects.map((one) => `${JSON.stringify(one)}\n`).join("");
 
 /** The names of the benchmarks that hive kept something of in the git folder of `checkout`. */
 export function keptIn(checkout: string): string[] {

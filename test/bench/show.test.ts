@@ -1,0 +1,275 @@
+// What hive bench show makes of the text of a trials.jsonl, on made-up trials whose figures are known. What the command
+// prints as a whole, and what it refuses, is in test/cli.test.ts.
+// Starts hive: none
+import assert from "node:assert/strict";
+import { homedir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import type { Kept, TrialLine } from "../../src/bench/record.ts";
+import { figuresOf, table } from "../../src/bench/show.ts";
+import type { Figures } from "../../src/bench/show.ts";
+import { DEFAULT } from "../fake-claude.ts";
+import { asLines, trialOf } from "./suite-shared.ts";
+
+const [START, END] = ["2026-12-20T00:00:00.000Z", "2026-12-20T15:00:00.000Z"];
+
+/** `n` tasks, called t01 and so on. */
+const named = (n: number): string[] => Array.from({ length: n }, (_, i) => `t${String(i + 1).padStart(2, "0")}`);
+
+/** The figures of a benchmark with a candidate that ran each of `tasks` once and ended after 15 hours, but for what `more` says. */
+function figures(trials: TrialLine[], tasks: string[], more: Partial<Kept> = {}): Figures {
+  const factories = { "as-is": "/factories/as-is", candidate: "/factories/candidate" };
+  return figuresOf({ id: "a-bench", time: START, suite: "/suites/try-it", factories, tasks, runs: 1, end: { ended: "done", time: END }, trials: asLines(trials), sentBackByReview: ({ task }) => assert.fail(`the log of ${task} is read`), ...more });
+}
+
+/** A trial of each of `tasks` on both sides, with what `more` gives for its place among them. */
+const both = (tasks: string[], asIs: (i: number) => Partial<TrialLine>, candidate: (i: number) => Partial<TrialLine>): TrialLine[] =>
+  tasks.flatMap((task, i) => [trialOf(task, "as-is", 1, asIs(i)), trialOf(task, "candidate", 1, candidate(i))]);
+
+/** The line of the table that starts with `start`. */
+function lineOf(shown: Figures, start: string): string {
+  const text = table(shown);
+  return text.split("\n").find((line) => line.startsWith(start)) ?? assert.fail(`no line starts with ${start}:\n${text}`);
+}
+
+/** The lines under the table. */
+const under = (shown: Figures): string[] => table(shown).split("\n\n")[2]!.split("\n");
+
+const NO_CANDIDATE: Partial<Kept> = { factories: { "as-is": "/factories/as-is" } };
+
+test("a task's runs are averaged before the tasks, and each row counts what it says of a trial", () => {
+  const steps = (cost: number) => ({ build: { cost: 1, seconds: 1 }, review: { cost, seconds: 1 } });
+  const trials = [
+    // A mean over the three trials would be 5 dollars, 25 minutes, 2 send-backs and a third each.
+    trialOf("one", "as-is", 1, { cost: 2, seconds: 600, steps: steps(1), sentBack: 3, testsPassed: false }),
+    trialOf("one", "as-is", 2, { cost: 4, seconds: 1200, steps: steps(2), sentBack: 5, asks: 2 }),
+    trialOf("two", "as-is", 1, { cost: 9, seconds: 2700, steps: { build: { cost: 9, seconds: 2700 } }, testsPassed: false }),
+  ];
+  const logs: Record<string, number> = { "one 1": 1, "one 2": 5 }; // Two of the three send-backs of the first trial are another step's.
+  const { rows } = figures(trials, ["one", "two"], { ...NO_CANDIDATE, sentBackByReview: ({ task, n }) => logs[`${task} ${n}`]! });
+  assert.deepEqual(rows, {
+    dollars: { "as-is": 6 },
+    reviewDollars: { "as-is": 1.5 },
+    minutes: { "as-is": 30 },
+    sentBackByReview: { "as-is": 1.5 },
+    asked: { "as-is": 0.25 },
+    testsPassed: { "as-is": 0.25 },
+  });
+});
+
+test("a trial that ended as asked counts as one that asked, though its log has no ask, as with a gate", () => {
+  const { rows } = figures([trialOf("one", "as-is", 1, { ended: "asked" }), trialOf("two", "as-is")], ["one", "two"], NO_CANDIDATE);
+  assert.deepEqual(rows.asked, { "as-is": 0.5 });
+});
+
+test("a trial whose tests weren't run, or whose log can't be read, is left out of only that row, which says over how many tasks its difference is", () => {
+  const tasks = ["one", "two", "three"];
+  const trials = both(tasks, (i) => ({ cost: 10, sentBack: i === 0 ? 1 : 0, testsPassed: i === 1 ? null : false }), (i) => ({ cost: i === 1 ? 4 : 10 }));
+  const shown = figures(trials, tasks, { sentBackByReview: () => null });
+  assert.deepEqual(shown.rows.testsPassed, { "as-is": 0, candidate: 1, tasks: 2, difference: 1, better: 2, worse: 0, same: 0, p: 0.5 });
+  assert.deepEqual(shown.rows.sentBackByReview, { "as-is": 0, candidate: 0, tasks: 2, difference: 0, range: [0, 0] });
+  assert.equal(shown.rows.dollars!["as-is"], 10);
+  assert.deepEqual([(shown.rows.dollars as { tasks: number }).tasks, shown.leftOut], [3, 0]);
+  assert.equal(lineOf(shown, "Tests"), "Tests passed at the end      0%       100%     2 better, 0 worse, 0 the same, p = 0.50, over 2 tasks");
+  assert.equal(lineOf(shown, "Sent"), "Sent back by review        0.00       0.00     0.00 a trial (0.00 to 0.00), over 2 tasks");
+});
+
+test("dollars and minutes differ by the percent of the two means, and not by the mean of each task's percent", () => {
+  const [asIs, candidate] = [[10, 2], [5, 2]];
+  const trials = both(["one", "two"], (i) => ({ cost: asIs[i]!, seconds: candidate[i]! * 600 }), (i) => ({ cost: candidate[i]!, seconds: asIs[i]! * 600 }));
+  const shown = figures(trials, ["one", "two"]);
+  const { dollars, minutes } = shown.rows as Record<string, { difference: number; range: number[] }>;
+  assert.deepEqual([dollars!.difference, minutes!.difference], [-0.416666667, 0.714285714]);
+  assert.match(lineOf(shown, "Dollars"), /^Dollars a trial {11}\$6\.00 {6}\$3\.50 {5}-42% \(/);
+  assert.match(lineOf(shown, "Minutes"), /^Minutes a trial {14}35 {9}60 {5}\+71% \(/);
+});
+
+test("a task with no trial on one side counts in its own side's column and in no difference, and hive says how many are left out", () => {
+  const trials = [...both(["one", "two"], () => ({ cost: 10 }), () => ({ cost: 5 })), trialOf("three", "as-is", 1, { cost: 40 })];
+  const shown = figures(trials, ["one", "two", "three", "four"]);
+  assert.deepEqual(shown.rows.dollars, { "as-is": 20, candidate: 5, tasks: 2, difference: -0.5, range: [-0.5, -0.5] });
+  assert.deepEqual([shown.leftOut, shown.trials, shown.planned, shown.couldShow?.tasks], [2, { "as-is": 3, candidate: 2 }, 8, 2]);
+  assert.equal(table(shown).split("\n")[0], "Suite try-it: 4 tasks, 1 run of each, through 2 factories. 5 of 8 trials.");
+  assert.equal(under(shown)[0], "2 tasks are left out of the differences, since they don't have a trial on both sides.");
+  assert.equal(under(figures(trials, ["one", "two", "three"]))[0], "1 task is left out of the differences, since it doesn't have a trial on both sides.");
+});
+
+test("with no task on both sides there is no difference, and hive says so once", () => {
+  const review = { review: { cost: 1, seconds: 1 } };
+  const shown = figures([trialOf("one", "as-is", 1, { steps: review }), trialOf("two", "candidate")], ["one", "two"]);
+  const none = { tasks: 0, difference: null };
+  assert.deepEqual(shown.rows.dollars, { "as-is": 10, candidate: 10, ...none, range: null });
+  assert.deepEqual(shown.rows.reviewDollars, { "as-is": 1, candidate: null, ...none, range: null });
+  assert.deepEqual(shown.rows.asked, { "as-is": 0, candidate: 0, ...none, better: null, worse: null, same: null, p: null });
+  assert.deepEqual([shown.couldShow, shown.leftOut], [null, 2]);
+  assert.equal(lineOf(shown, "  review"), "  review                  $1.00          -     no task on both sides");
+  assert.equal(lineOf(shown, "Asked"), "Asked you                    0%         0%     no task on both sides");
+  assert.deepEqual(under(shown), ["No task has a trial on both sides, so there is no difference to show.", "$20.00 for the trials. 1.3 hours of steps, 15 hours from start to end."]);
+});
+
+test("with a mean of 0 as it is there is no percentage, and hive says so", () => {
+  const shown = figures(both(["one"], () => ({ cost: 0 }), () => ({ cost: 3 })), ["one"]);
+  assert.deepEqual(shown.rows.dollars, { "as-is": 0, candidate: 3, tasks: 1, difference: null, range: null });
+  assert.equal(lineOf(shown, "Dollars"), "Dollars a trial           $0.00      $3.00     no percentage, since it is 0 as it is");
+});
+
+test("a range goes from the 2.5th to the 97.5th percentile of what tasks drawn again would give", () => {
+  // The mean of 16 drawn tasks is -k/16, where k is of a binomial distribution over 16 at one half, so its percentiles are known. The 5th and the 95th would be -0.69 and -0.31.
+  const tasks = named(16);
+  const shown = figures(both(tasks, (i) => ({ sentBack: i % 2 }), () => ({})), tasks, { sentBackByReview: () => 1 });
+  assert.deepEqual(shown.rows.sentBackByReview, { "as-is": 0.5, candidate: 0, tasks: 16, difference: -0.5, range: [-0.75, -0.25] });
+  assert.equal(lineOf(shown, "Sent"), "Sent back by review        0.50       0.00     -0.50 a trial (-0.75 to -0.25)");
+});
+
+/** Trials whose costs add up otherwise in the last digits when they are added in another order. */
+const uneven = (i: number) => ({ cost: 0.1 * (i + 1), seconds: 100 * (i + 1), steps: { review: { cost: 0.07 * (i + 1), seconds: 1 } } });
+
+test("the same figures on both sides give a difference of 0 and a range that holds 0, also when the candidate has them on other tasks", () => {
+  const tasks = named(9);
+  const same = figures(both(tasks, uneven, uneven), tasks);
+  const other = figures(both(tasks, uneven, (i) => uneven(8 - i)), tasks);
+  for (const name of ["dollars", "reviewDollars", "minutes", "sentBackByReview"] as const) {
+    const row = same.rows[name] as { difference: number; range: number[] };
+    assert.deepEqual([row.difference, row.range], [0, [0, 0]], name);
+  }
+  assert.equal(lineOf(same, "Dollars"), "Dollars a trial           $0.50      $0.50     0% (0% to 0%)");
+  for (const name of ["dollars", "reviewDollars", "minutes"] as const) {
+    const { difference, range: [low, high] } = other.rows[name] as { difference: number; range: [number, number] };
+    assert.equal(difference, 0, name);
+    assert.ok(low < 0 && high > 0, `${name}: ${low} to ${high}`);
+  }
+  assert.match(lineOf(other, "Dollars"), / 0% \(-\d+% to \+\d+%\)$/);
+});
+
+test("the same trials give the same figures each time, in whatever order they ended", () => {
+  const tasks = named(9);
+  const trials = both(tasks, uneven, (i) => uneven((i * 5) % 7));
+  const first = figures(trials, tasks);
+  const { range } = first.rows.dollars as { range: [number, number] };
+  assert.ok(range[0] < range[1], "the tasks differ, so another draw would give another range");
+  assert.deepEqual(figures(trials, tasks), first);
+  assert.deepEqual(figures([...trials].reverse(), tasks), first);
+});
+
+test("a difference has a sign unless it is 0, also when it rounds to 0", () => {
+  const shown = figures(both(["one"], () => ({ cost: 1000, seconds: 60_000 }), () => ({ cost: 999, seconds: 60_060 })), ["one"]);
+  assert.equal(lineOf(shown, "Dollars"), "Dollars a trial        $1000.00    $999.00     -0% (-0% to -0%)");
+  assert.equal(lineOf(shown, "Minutes"), "Minutes a trial            1000       1001     +0% (+0% to +0%)");
+});
+
+/** Each row is on how many tasks the candidate is better and on how many worse, and the p of the sign test and how it is shown, by the binomial distribution. Two more tasks are the same. */
+const SIGNS: [better: number, worse: number, p: number, shown: string][] = [
+  [8, 1, 20 / 512, "0.04"],
+  [1, 8, 20 / 512, "0.04"],
+  [5, 0, 2 / 32, "0.06"],
+  [2, 1, 1, "1.00"],
+  [0, 0, 1, "1.00"],
+];
+for (const [better, worse, p, says] of SIGNS) {
+  test(`${better} tasks better and ${worse} worse have p = ${says}, where asking less and passing more are better`, () => {
+    const tasks = named(better + worse + 2);
+    /** 1 for what the task is on the side where it is worse, and 0 on the other. */
+    const isOff = (i: number, side: "as-is" | "candidate") => (side === "as-is" ? i < better : i >= better && i < better + worse);
+    const more = (side: "as-is" | "candidate") => (i: number) => ({ asks: isOff(i, side) ? 2 : 0, testsPassed: !isOff(i, side) });
+    const shown = figures(both(tasks, more("as-is"), more("candidate")), tasks);
+    for (const name of ["asked", "testsPassed"] as const) {
+      const row = shown.rows[name] as { better: number; worse: number; same: number; p: number };
+      assert.deepEqual([row.better, row.worse, row.same], [better, worse, 2], name);
+      assert.ok(Math.abs(row.p - p) < 1e-12, `${name}: ${row.p}`);
+    }
+    assert.ok(lineOf(shown, "Asked").endsWith(`     ${better} ${better === 1 ? "task" : "tasks"} better, ${worse} worse, 2 the same, p = ${says}`), lineOf(shown, "Asked"));
+    assert.ok(lineOf(shown, "Tests").endsWith(`     ${better} better, ${worse} worse, 2 the same, p = ${says}`), lineOf(shown, "Tests"));
+  });
+}
+
+test("a task is better or worse by the share of its runs, and not by any one of them", () => {
+  const runs = (task: string, side: "as-is" | "candidate", asked: number[]) => asked.map((asks, i) => trialOf(task, side, i + 1, { asks }));
+  const trials = [...runs("less", "as-is", [1, 1]), ...runs("less", "candidate", [0, 1]), ...runs("same", "as-is", [1, 0]), ...runs("same", "candidate", [0, 1])];
+  const { rows } = figures(trials, ["less", "same"], { runs: 2 });
+  assert.deepEqual(rows.asked, { "as-is": 0.75, candidate: 0.5, tasks: 2, difference: -0.25, better: 1, worse: 0, same: 1, p: 1 });
+});
+
+const SHOWS = "A difference shows where its range leaves out 0.";
+/** Each row is how many tasks were run, how often each, and what hive says that the set could show. */
+const COULD_SHOW: [tasks: number, runs: number, points: number, enough: boolean, says: string][] = [
+  [20, 2, 31, true, `${SHOWS} With 20 tasks run twice, a change in a rate under about 31 points can't show.`],
+  [20, 3, 26, true, `${SHOWS} With 20 tasks run 3 times, a change in a rate under about 26 points can't show.`],
+  [6, 1, 81, true, `${SHOWS} With 6 tasks run once, a change in a rate under about 81 points can't show.`],
+  [5, 1, 89, false, "5 tasks are too few to show a difference: it takes at least 6. With 5 tasks run once, a change in a rate under about 89 points can't show."],
+  [3, 2, 81, false, "3 tasks are too few to show a difference: it takes at least 6. With 3 tasks run twice, a change in a rate under about 81 points can't show."],
+  [1, 1, 198, false, "1 task is too few to show a difference: it takes at least 6. With 1 task run once, a change in a rate under about 198 points can't show."],
+];
+const runsOf = (tasks: string[], runs: number) => Array.from({ length: runs }, (_, i) => both(tasks, () => ({}), () => ({})).map((trial) => ({ ...trial, n: i + 1 }))).flat();
+for (const [n, runs, points, enough, says] of COULD_SHOW) {
+  test(`with ${n} tasks on both sides and ${runs} runs of each, a change under ${points} points can't show`, () => {
+    const shown = figures(runsOf(named(n), runs), named(n), { runs });
+    assert.deepEqual(shown.couldShow, { tasks: n, runs, points, enough });
+    assert.equal(under(shown)[0], says);
+  });
+}
+
+test("what the set could show goes by the tasks on both sides, and by the fewest runs that one of them has on a side", () => {
+  const tasks = named(20);
+  const trials = runsOf(tasks, 2);
+  const without = (gone: (trial: TrialLine) => boolean) => figures(trials.filter((trial) => !gone(trial)), tasks, { runs: 2 }).couldShow;
+  assert.deepEqual(without(({ task, side, n }) => task === "t07" && side === "candidate" && n === 2), { tasks: 20, runs: 1, points: 44, enough: true });
+  assert.deepEqual(without(({ task, side }) => task === "t07" && side === "candidate"), { tasks: 19, runs: 2, points: 32, enough: true });
+});
+
+/** Each row is the seconds of each of two trials and what each cost, how the benchmark ended, the last line, and its hours for a program. */
+const LAST: [what: string, seconds: number, cost: number, end: Kept["end"], says: string, hours: number | null][] = [
+  ["ended with all of its trials", 72_000, 50, { ended: "done", time: END }, "$100 for the trials. 40 hours of steps, 15 hours from start to end.", 15],
+  ["was stopped", 900, 0.255, { ended: "stopped", time: "2026-12-20T00:24:00.000Z" }, "$0.51 for the trials. 0.5 hours of steps, 0.4 hours until it was stopped.", 0.4],
+  ["has no line of its end", 16_200, 49.99, null, "$99.98 for the trials. 9.0 hours of steps. It hasn't ended: it still runs, or its hive was killed.", null],
+];
+for (const [what, seconds, cost, end, says, hours] of LAST) {
+  test(`the last line has the dollars, the hours of steps and how long it took, for a benchmark that ${what}`, () => {
+    const shown = figures(both(["one"], () => ({ seconds, cost }), () => ({ seconds, cost })), ["one"], { end });
+    assert.equal(under(shown).at(-1), says);
+    assert.deepEqual([shown.cost, shown.stepHours, shown.hours, shown.ended], [cost * 2, (seconds * 2) / 3600, hours, end?.ended ?? null]);
+  });
+}
+
+const EARLY = "A failed trial ended early, so it counts as cheap and quick.";
+const FAILED: Partial<TrialLine> = { ended: "failed", cost: 0, seconds: 0 };
+test("failed trials count in the rows, and a line and the figures for a program say how many there are on each side", () => {
+  const tasks = named(6);
+  const shown = figures(both(tasks, (i) => (i === 0 ? { ...FAILED, testsPassed: null } : { cost: 12 }), (i) => (i < 3 ? FAILED : { cost: 12 })), tasks);
+  assert.deepEqual(shown.failed, { "as-is": 1, candidate: 3 });
+  assert.deepEqual([shown.rows.dollars, shown.rows.minutes].map((row) => ({ ...row, range: "any" })), [
+    { "as-is": 10, candidate: 6, tasks: 6, difference: -0.4, range: "any" },
+    { "as-is": 33.333333333, candidate: 20, tasks: 6, difference: -0.4, range: "any" },
+  ]);
+  assert.equal(under(shown)[0], `Failed: 1 of 6 trials as it is, 3 of 6 through the candidate. ${EARLY}`);
+
+  const alone = figures([trialOf("one", "as-is", 1, FAILED), trialOf("two", "as-is")], ["one", "two"], NO_CANDIDATE);
+  assert.deepEqual(alone.failed, { "as-is": 1 });
+  assert.equal(under(alone)[0], `Failed: 1 of 2 trials. ${EARLY}`);
+
+  const none = figures(both(tasks, () => ({}), () => ({ ended: "asked" })), tasks);
+  assert.deepEqual(none.failed, { "as-is": 0, candidate: 0 });
+  assert.ok(!table(none).includes("Failed"), table(none));
+});
+
+/** Each row is a factory, its path, and what the table calls it. */
+const FACTORIES: [what: string, folder: string, says: string][] = [
+  ["one that hive ships", DEFAULT, "hive:default"],
+  ["one in the home folder", path.join(homedir(), "factories/cheap"), "~/factories/cheap"],
+  ["one beside the home folder", `${homedir()}-other/cheap`, `${homedir()}-other/cheap`],
+  ["one inside a factory that hive ships", path.join(DEFAULT, "nested"), path.join(DEFAULT, "nested")],
+  ["one with a line break in its path", "/factories/of\nmine", "/factories/of␊mine"],
+];
+for (const [what, folder, says] of FACTORIES) {
+  test(`the table names the suite and the factories on a line each, with ${what}`, () => {
+    const shown = figures(both(["one"], () => ({}), () => ({})), ["one"], { factories: { "as-is": folder, candidate: folder }, suite: "/suites/mine\n" });
+    assert.deepEqual(table(shown).split("\n").slice(0, 3), ["Suite mine␊: 1 task, 1 run, through 2 factories. 2 trials.", `As it is:   ${says}`, `Candidate:  ${says}`]);
+  });
+}
+
+test("a line of trials.jsonl that is damaged, or that has not all of a trial, is left out", () => {
+  const [good, other] = [trialOf("one", "as-is"), trialOf("two", "as-is", 1, { cost: 30 })];
+  const { testsPassed: _, ...without } = other;
+  const text = [JSON.stringify(good), JSON.stringify(other).slice(0, -9), "null", "7", JSON.stringify({ ...other, cost: "30" }), JSON.stringify(without), JSON.stringify({ ...other, side: "neither" }), JSON.stringify({ ...other, steps: { review: null } })].join("\n");
+  const shown = figures([], ["one", "two"], { ...NO_CANDIDATE, trials: text });
+  assert.deepEqual([shown.trials, shown.rows.dollars], [{ "as-is": 1 }, { "as-is": 10 }]);
+});
