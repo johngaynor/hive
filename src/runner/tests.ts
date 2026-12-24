@@ -140,8 +140,9 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
       if (dispatcher !== null) {
         const { shards, pins } = rulesFor(checkout, areas);
         for (const { area, machine } of pins) console.error(plain(`${area} runs on ${machine}, where the repo's hive.yaml pins it.`));
-        const split = shards === null || (areas.length > 0 && !hasMany(checkout, areas)) ? null : await shardsNow(shards, pins.length > 0);
-        const parts = partsOf(areas, pins, split);
+        const rest = restOf(areas, pins);
+        const split = shards === null || rest === null || (rest.areas.length > 0 && !hasMany(checkout, rest)) ? null : await shardsNow(shards, pins.length > 0);
+        const parts = partsOf(rest, pins, split);
         if (parts.length > 1) {
           const joined = await testInParts(dispatcher, checkout, queue, parts, split, { areas, first, card });
           if (joined !== null) return joined; // Each part was counted by itself.
@@ -179,8 +180,8 @@ const holds = (outer: string, inner: string) => outer === inner || inner.startsW
 /**
  * How the repo's hive.yaml on origin's default branch has a run of `areas` of
  * `checkout` go, or of all the tests with none: into how many shards it can be
- * split, or null for none, as for a run of some areas that has a pinned one, and
- * the pinned areas that it runs, by themselves or in a folder that holds them.
+ * split, or null for none, and the pinned areas that it runs, by themselves or in
+ * a folder that holds them.
  * When hive can't tell, or the repo's just test takes no areas, so that a pinned
  * one can't be a run of its own, there are none, and it says why.
  */
@@ -198,7 +199,7 @@ function rulesFor(checkout: string, areas: string[]): { shards: number | null; p
   const pins = Object.entries(rules.testOn)
     .map(([area, machine]) => ({ area: bare(area), machine }))
     .filter(({ area }) => isAll || areas.some((asked) => holds(bare(asked), area)));
-  const shards = isAll || pins.length === 0 ? rules.shards : null;
+  const { shards } = rules;
   if (!isAll || pins.length === 0) return { shards, pins }; // Whether it takes the areas that were asked for is known already.
   try {
     if (takesAreas(checkout)) return { shards, pins };
@@ -209,20 +210,39 @@ function rulesFor(checkout: string, areas: string[]): { shards: number | null; p
   return { shards, pins: [] };
 }
 
+/** What a run has beside its pinned areas. */
+interface Rest {
+  /** The areas that it runs, or none for all of them. */
+  areas: string[];
+  /** The pinned areas, which it leaves out. */
+  without: string[];
+}
+
+/** What a run of `areas`, or of all the tests with none, has beside `pins`: the areas that none of them holds. It is null when only pinned areas were asked for, since a rest with no areas would be all the tests. */
+function restOf(areas: string[], pins: Pin[]): Rest | null {
+  const rest = areas.filter((asked) => !pins.some(({ area }) => holds(area, bare(asked))));
+  return areas.length > 0 && rest.length === 0 ? null : { areas: rest, without: pins.map(({ area }) => area) };
+}
+
+/** How hive test begins to say why a run isn't split, or why the rest of it isn't, when it has pinned areas too. */
+const asOne = (hasPins: boolean) => `The ${hasPins ? "other " : ""}tests run as one, since`;
+
 /**
- * Whether `areas` have so many tests that a run of them is to go in shards, by the
- * newest run of them that passed as one, since hive learns how many a run has only
- * once it has started. When hive can't tell, they haven't, and it says why.
+ * Whether the areas of a rest have so many tests that it is to go in shards, by the
+ * newest run of them that passed as one and left the same areas out, since hive
+ * learns how many a run has only once it has started. When hive can't tell, they
+ * haven't, and it says why.
  */
-function hasMany(checkout: string, areas: string[]): boolean {
+function hasMany(checkout: string, { areas, without }: Rest): boolean {
+  const hasPins = without.length > 0;
   let tests: number | null;
   try {
-    tests = testsBefore(checkout, areas);
+    tests = testsBefore(checkout, areas, without);
   } catch (error) {
-    console.error(plain(`The tests run as one, since hive can't read how many tests these areas had: ${saidBy(error)}`));
+    console.error(plain(`${asOne(hasPins)} hive can't read how many tests these areas had: ${saidBy(error)}`));
     return false;
   }
-  if (tests === null) console.error("The tests run as one, since hive has counted no run of these areas that passed as one and reported its tests, so it can't tell how many they have.");
+  if (tests === null) console.error(`${asOne(hasPins)} hive has counted no run of these areas ${hasPins ? "without the pinned ones " : ""}that passed as one and reported its tests, so it can't tell how many they have.`);
   return tests !== null && tests >= TESTS_TO_SPLIT;
 }
 
@@ -241,13 +261,12 @@ interface Part {
 }
 
 /**
- * The runs that a run of `areas`, or of all the tests with none, goes as: one for
- * each of `pins`, and then the rest, in shards when there is a `split`, each with
- * the areas that were asked for. Areas with a pinned one have no `split`, as
- * rulesFor says. There is no rest when only pinned areas were asked for. The rest
- * leaves out all that is pinned, and so does a pinned area with another one inside it.
+ * The runs that a run goes as: one for each of `pins`, and then the `rest`, when
+ * there is one, in shards when there is a `split`, each with the areas of the rest.
+ * The rest leaves out all that is pinned, and a pinned area leaves out each other
+ * one inside it.
  */
-function partsOf(areas: string[], pins: Pin[], split: Split | null): Part[] {
+function partsOf(rest: Rest | null, pins: Pin[], split: Split | null): Part[] {
   const orNone = (names: string[]) => (names.length > 0 ? names : undefined);
   const pinned = pins.map(({ area, machine }): Part => ({
     name: area,
@@ -255,10 +274,10 @@ function partsOf(areas: string[], pins: Pin[], split: Split | null): Part[] {
     pinned: machine,
     without: orNone(pins.map((other) => other.area).filter((other) => other !== area && holds(area, other))),
   }));
-  const without = orNone(pins.map(({ area }) => area));
-  if (split !== null) return [...pinned, ...Array.from({ length: split.n }, (_, i): Part => ({ name: `Shard ${i + 1} of ${split.n}`, areas: orNone(areas), shard: `${i + 1}/${split.n}`, without }))];
-  const rest = areas.filter((asked) => !pins.some(({ area }) => holds(area, bare(asked))));
-  return areas.length === 0 || rest.length > 0 ? [...pinned, { name: "The other tests", areas: orNone(rest), without }] : pinned;
+  if (rest === null) return pinned;
+  const others = { areas: orNone(rest.areas), without: orNone(rest.without) };
+  if (split === null) return [...pinned, { name: "The other tests", ...others }];
+  return [...pinned, ...Array.from({ length: split.n }, (_, i): Part => ({ name: `Shard ${i + 1} of ${split.n}`, shard: `${i + 1}/${split.n}`, ...others }))];
 }
 
 /** Into how many shards a run goes, and why that many, as hive test says it. */
@@ -282,23 +301,23 @@ interface Split {
  * aren't counted here, so one of them or a shard may wait for a machine.
  */
 async function shardsNow(testShards: number, hasPins: boolean): Promise<Split | null> {
-  const asOne = `The ${hasPins ? "other " : ""}tests run as one, since`;
+  const why = asOne(hasPins);
   let stands: Stands | null;
   try {
     stands = await standsHere();
   } catch (error) {
-    console.error(plain(`${asOne} the dispatcher can't say which machines are free: ${saidBy(error)}`));
+    console.error(plain(`${why} the dispatcher can't say which machines are free: ${saidBy(error)}`));
     return null;
   }
   if (stands === null) return null;
   const waiting = stands.waiting - (stands.pinned ?? 0);
   if (waiting > 0) {
-    console.error(`${asOne} ${waiting === 1 ? "1 run waits" : `${waiting} runs wait`} for a machine.`);
+    console.error(`${why} ${waiting === 1 ? "1 run waits" : `${waiting} runs wait`} for a machine.`);
     return null;
   }
   const free = stands.machines.filter(({ state }) => state === "idle").length - (stands.renting?.spare ?? 0);
   if (free < 2) {
-    console.error(`${asOne} fewer than 2 machines are free.`);
+    console.error(`${why} fewer than 2 machines are free.`);
     return null;
   }
   const most = stands.level === "max" ? Math.max(testShards, SHARDS_AT_MAX) : testShards;

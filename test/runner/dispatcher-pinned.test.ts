@@ -10,7 +10,7 @@ import path from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { standsHere } from "../../src/runner/stands.ts";
-import { AGAIN, LOST, NAMED, PINNED_AREA, SAYS_WITHOUT, WAITS, cardAt, dispatchHere, dispatcherIn, hasBegun, hiveTest, isGoing, letEnd, otherComputer, ownHome, pinnedRepo, pinsTo, portOf, runsOn, startTest, startWorker, startedBy, statuses, test, tokenOf, until, withoutIn } from "../dispatching.ts";
+import { AGAIN, LOST, NAMED, PINNED_AREA, SAYS_SHARD, SAYS_WITHOUT, WAITS, bothIdle, cardAt, countedBefore, dispatchHere, dispatcherIn, hasBegun, hiveTest, isGoing, letEnd, otherComputer, ownHome, pinnedRepo, pinsTo, portOf, repoWithFile, runsOn, shardsIn, startTest, startWorker, startedBy, statuses, test, tokenOf, until, withoutIn } from "../dispatching.ts";
 import type { Computer, Dispatching, Named } from "../dispatching.ts";
 import { remember } from "../leftovers.ts";
 import { BACK, FAILS, REASON, nameThisMac, put, ranOn, startAll, stop, untilAsked } from "./dispatcher-shared.ts";
@@ -75,6 +75,35 @@ test("a run of the folder that holds a pinned area goes as two, the pinned one o
   assert.deepEqual([home, mini.home].flatMap(withoutIn).sort(), [pinned, `herdr: ${PINNED_AREA}`]);
   assert.deepEqual(statuses(home), ["passed", "passed"]);
 });
+
+/** Each row is the earlier run of the areas herdr, runner and card that hive has counted, which passed as one: how many tests it had, and the areas that it left out. Then the TEST_SHARD of each run that the rest goes as, and what hive test says of that. */
+const REST: [what: string, tests: number, without: string[] | undefined, shards: string[], says: string[]][] = [
+  ["had 499 tests without the pinned area", 499, [PINNED_AREA], ["none"], []],
+  ["had 500 tests without the pinned area", 500, [PINNED_AREA], ["1/2", "2/2"], ["The tests run as 2 shards, as the repo's hive.yaml says, and what they print shows once all have ended."]],
+  ["had 500 tests with the pinned area", 500, undefined, ["none"], ["The other tests run as one, since hive has counted no run of these areas without the pinned ones that passed as one and reported its tests, so it can't tell how many they have."]],
+];
+
+for (const [what, tests, without, shards, says] of REST) {
+  test(`with test-shards: 2 and 2 idle machines, a run of areas that hold a pinned one, and that ${what}, hands that in once, only to its machine, and the rest as ${shards.length === 1 ? "one" : "2 shards"}, which leaves it out`, async (t) => {
+    const dispatcher = await dispatcherWith(t, `${SAYS_SHARD}\n${SAYS_WITHOUT}`);
+    const { home } = dispatcher;
+    const mini = await joins(t, dispatcher, "mini");
+    countedBefore(["herdr", "runner", "card"], tests, without);
+    const { checkout } = repoWithFile(t, 2, "mini");
+    await until("both machines are idle", bothIdle);
+    const { status, stdout, stderr } = hiveTest(checkout, "herdr", "runner", "card");
+    assert.equal(status, 0, stdout + stderr);
+    assert.ok(stderr.startsWith(pinsTo("mini")), stderr);
+    assert.deepEqual(stderr.match(/^The (other )?tests run as .*$/gm) ?? [], says);
+    const pinned = `${PINNED_AREA}: none`;
+    assert.ok(withoutIn(mini.home).includes(pinned), "the pinned one ran on mini");
+    assert.deepEqual([home, mini.home].flatMap(withoutIn).sort(), [pinned, ...shards.map(() => `herdr runner card: ${PINNED_AREA}`)].sort());
+    assert.deepEqual([home, mini.home].flatMap(shardsIn).sort(), ["none", ...shards].sort(), "the pinned one is no shard");
+    assert.deepEqual(statuses(home), ["passed", ...shards.map(() => "passed")]);
+    const heading = `${PINNED_AREA} on mini:\n`;
+    assert.ok(stdout.startsWith(heading) && stdout.split(heading).length === 2, `it is printed once, before the rest: ${stdout}`);
+  });
+}
 
 test("a run of all the tests has its pinned area start on its machine, which is free and in the lowest tier, and the rest on another that is free", async (t) => {
   const dispatcher = await dispatcherWith(t, `${SAYS_WITHOUT}\n${NAMED}`, { tiers: "2 mini\n" });

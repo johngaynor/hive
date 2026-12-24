@@ -118,15 +118,15 @@ export function usesOn(machine: string, most: number): Use[] {
 
 /**
  * How many tests `areas` had in the newest run of them that passed as one, in the
- * repo that `checkout` is of, or null when there is none. The areas can be in any
- * order. A run of them with an area left out is another run, and one that didn't
- * report its tests is passed over, as is each shard. It throws when the runs can't
- * be read.
+ * repo that `checkout` is of, or null when there is none, where a run of them left
+ * out the areas `without`. Both can be in any order. A run of them that left out
+ * none of those, or others, is another run, and one that didn't report its tests is
+ * passed over, as is each shard. It throws when the runs can't be read.
  */
-export function testsBefore(checkout: string, areas: string[]): number | null {
+export function testsBefore(checkout: string, areas: string[], without: string[] = []): number | null {
   const repo = repoOf(checkout);
-  const asked = setOf(areas);
-  const before = readUses().filter((use) => use.repo === repo && use.passed === true && use.tests !== undefined && use.shard === undefined && setOf(use.areas) === asked && setOf(use.without) === "");
+  const [asked, leftOut] = [setOf(areas), setOf(without)];
+  const before = readUses().filter((use) => use.repo === repo && use.passed === true && use.tests !== undefined && use.shard === undefined && setOf(use.areas) === asked && setOf(use.without) === leftOut);
   return before.sort((a, b) => Date.parse(b.time) - Date.parse(a.time))[0]?.tests ?? null;
 }
 

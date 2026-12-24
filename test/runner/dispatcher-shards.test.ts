@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
-import { NAMED, SAYS_SHARD, SAYS_WITHOUT, WAITS, cardAt, didFor, dispatchHere, firstIn, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownHome, portOf, repoWithFile, shardsIn, startDispatcher, startTest, startUnfit, startWorker, startedBy, statuses, tokenOf, uses, withoutIn } from "../dispatching.ts";
+import { NAMED, SAYS_SHARD, SAYS_WITHOUT, WAITS, bothIdle, cardAt, countedBefore, didFor, dispatchHere, firstIn, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownHome, portOf, repoWithFile, shardsIn, startDispatcher, startTest, startUnfit, startWorker, startedBy, statuses, tokenOf, uses, withoutIn } from "../dispatching.ts";
 import { hiveFolder, save } from "../../src/files.ts";
 import { OWN, dispatcherFile } from "../../src/runner/reach.ts";
 import { standsHere } from "../../src/runner/stands.ts";
@@ -15,11 +15,6 @@ import { setEnv, until } from "../fake-claude.ts";
 import { NONE_FOR_LONG, clock } from "../fake-machines.ts";
 import { remember } from "../leftovers.ts";
 import { MINUTE, ofRoutine, startAll, test } from "./dispatcher-shared.ts";
-
-/** Writes hive's history of the runs that it has counted, with one of `areas` that passed as one with that many tests. The repo is named as clonedRepo names its folder. */
-function countedBefore(areas: string[], tests: number): void {
-  save(path.join(hiveFolder(), "compute.jsonl"), `${JSON.stringify({ time: "2026-12-20T10:00:00.000Z", repo: "repo", seconds: 600, cpu: 900, passed: true, tests, areas })}\n`);
-}
 
 /** Each row is a run that goes as one, as it did before shards: whether its repo's hive.yaml on origin splits the tests, the areas that it runs, whether it is a routine's, and whether a dispatcher runs. The last two are in a repo that pins an area too, which does nothing to them. */
 const AS_ONE: [what: string, shards: number | undefined, areas: string[], routine: boolean, dispatcher: boolean][] = [
@@ -172,8 +167,6 @@ async function twoMachines(t: TestContext): Promise<string[]> {
   await until("mini takes runs", () => said().includes("mini: takes runs.\n"));
   return [home, mini.home];
 }
-
-const bothIdle = async () => (await standsHere())!.machines.filter(({ state }) => state === "idle").length === 2;
 
 const IN_2 = "The tests run as 2 shards, as the repo's hive.yaml says, and what they print shows once all have ended.";
 
