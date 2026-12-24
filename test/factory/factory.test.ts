@@ -943,6 +943,9 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string][] =
     withLevels(`an MCP server ${where} that uses a secret which is nowhere`, { [level]: { mcpServers: { docs: using("NPM_TOKEN") } } }, lacks("NPM_TOKEN")),
     withLevels(`an MCP server ${where} and the secret that it uses`, { [level]: { mcpServers: { docs: using("NPM_TOKEN") }, secrets: ["NPM_TOKEN"] } }),
   ]),
+  withLevels("a secret in a header that the worker doesn't have", { own: { mcpServers: { docs: sending("https://mcp.example.com/mcp") } } }, lacks("A")),
+  // A terminal would show the second name as the first, and plain would take its last character for part of the line break after the problem.
+  withLevels("two secrets whose names differ only in a carriage return at the end", { own: { secrets: ["A\r"], mcpServers: { docs: using("A") } } }, lacks("A"), noneUses("A␍")),
   withLevels("a worker whose secrets replace those of workerDefaults", { defaults: USES_A, own: { secrets: ["B"] } }, lacks("A"), noneUses("B")),
   withLevels("a worker whose mcpServers replace those of workerDefaults", { defaults: USES_A, own: { mcpServers: { more: using("B") } } }, lacks("B", "more"), noneUses("A")),
   withLevels("a worker whose secrets: [] clears those of workerDefaults", { defaults: USES_A, own: { secrets: [] } }, lacks("A")),
@@ -1185,7 +1188,15 @@ for (const [what, spec, worker, problem] of NOT_YET) {
 
 /** What is wrong with a server that the schema refuses is the schema's alone to say, and what is right beside it is still checked. */
 test("a factory with MCP servers that the schema refuses is told of what is wrong in the others too", (t) => {
-  const servers = { a: null, b: "docs-mcp", c: { command: 7, args: "{{A}}", env: ["{{A}}"] }, d: { url: 7, headers: { Token: 7 } }, e: { command: "docs-mcp", args: [7, "{{A}}"] } };
+  const servers = {
+    a: null,
+    b: "docs-mcp",
+    c: { command: 7, args: "{{A}}", env: ["{{A}}"] },
+    d: { url: 7, headers: { Token: "{{A}}" } },
+    e: { command: "docs-mcp", args: [7, "{{A}}"] },
+    f: { url: "http://mcp.example.com/mcp", headers: { Number: 7, Token: "{{A}}" } },
+    g: { url: "http://mcp.example.com/mcp", headers: ["{{A}}"] },
+  };
   const folder = oneStep(t, `${SPEC_HEAD}mcpServers: [docs]\nsecrets: A\n${DEFAULTS}${blueprint("to: end")}`, `mcpServers: ${JSON.stringify(servers)}\nsecrets: [7]\n`);
   assert.throws(() => readFactory(folder), (error) => {
     assert.ok(error instanceof FactoryError, String(error));
@@ -1195,9 +1206,28 @@ test("a factory with MCP servers that the schema refuses is told of what is wron
       "workers/one: it has mcpServers, which hive can't give an agent yet",
       "workers/one: it has secrets, which hive can't give an agent yet",
       "workers/one: its MCP server e has the secret A in its args, where ps would show it",
+      "workers/one: its MCP server f would send the secret A over http to mcp.example.com",
     ]);
     return true;
   });
+});
+
+/** The worker has a secret that no server uses, which would be told of a factory.yaml that its schema passes, and one in the args of a server, which is told all the same. */
+test("a factory whose factory.yaml the schema refuses isn't told what its workers come to, and a routine is told only of the schema", (t) => {
+  const folder = oneStep(t, `${SPEC_HEAD}shift: night\n${DEFAULTS}${blueprint("to: end")}`, 'secrets: [A, B]\nmcpServers: { docs: { command: docs-mcp, args: ["{{A}}"] } }\n');
+  const ofSchema = "factory.yaml: must NOT have additional properties: shift";
+  const others = [
+    "workers/one: it has mcpServers, which hive can't give an agent yet",
+    "workers/one: it has secrets, which hive can't give an agent yet",
+    "workers/one: its MCP server docs has the secret A in its args, where ps would show it",
+  ];
+  for (const [read, problems] of [[readFactory, [ofSchema, ...others]], [readRoutine, [ofSchema]]] as const) {
+    assert.throws(() => read(folder), (error) => {
+      assert.ok(error instanceof FactoryError, String(error));
+      assert.deepEqual(error.problems, problems);
+      return true;
+    });
+  }
 });
 
 const AT_TOP_LEVEL = { secrets: ["TOP"], mcpServers: { top: { command: "top-mcp", args: ["--all"], env: { TOKEN: "{{TOP}}" } } } };
@@ -1207,6 +1237,12 @@ const SETTLED: [what: string, worker: object, secrets: string[], mcpServers: obj
   ["neither key", {}, ["TOP", "DEFAULT"], { ...AT_TOP_LEVEL.mcpServers, usual: { url: "https://mcp.example.com/mcp", headers: { Token: "{{DEFAULT}}" } } }],
   ["both keys", { secrets: ["OWN"], mcpServers: { own: { command: "own-mcp" } } }, ["TOP", "OWN"], { ...AT_TOP_LEVEL.mcpServers, own: { command: "own-mcp" } }],
   ["both keys empty", { secrets: [], mcpServers: {} }, ["TOP"], AT_TOP_LEVEL.mcpServers],
+  [
+    "both keys, with values that the schema refuses,",
+    { secrets: [7, "OWN"], mcpServers: { none: null, run: { command: 7, args: [7, "--all"], env: { NUMBER: 7, TOKEN: "{{OWN}}" } }, sent: { url: 7, headers: { Number: 7, Token: "{{OWN}}" } }, lists: { command: "own-mcp", env: ["{{OWN}}"], headers: ["{{OWN}}"] } } },
+    ["TOP", "OWN"],
+    { ...AT_TOP_LEVEL.mcpServers, run: { args: ["--all"], env: { TOKEN: "{{OWN}}" } }, sent: { headers: { Token: "{{OWN}}" } }, lists: { command: "own-mcp" } },
+  ],
 ];
 for (const [what, worker, secrets, mcpServers] of SETTLED) {
   test(`a worker with ${what} comes to what the top has, and its own or else that of workerDefaults`, () => {
