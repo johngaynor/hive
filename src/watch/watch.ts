@@ -62,7 +62,7 @@ export function newWatch(checkout: string, on: Watch["on"] = {}, hive = HIVE): W
   return { repo, code, working: new Map(), apart: new Set(), stuck: new Map(), ending: false, parents: Promise.resolve(), foundParents: new Map(), todoSaid: new Map(), archiveTried: null, archiveSaid: null, repliesSaid: new Map(), statusesSaid: null, waitsSaid: new Map(), requiredSaid: null, uncheckedSaid: new Set(), stopsSaid: new Map(), movesSaid: new Map(), othersPut: new Map(), servicesSaid: null, login: null, reviewsSaid: new Set(), reviewReadSaid: new Map(), on };
 }
 
-/** Whether the checkout of the hive that runs the watch has moved to a commit with other code than the watch runs, whoever moved it and whichever repo is watched. When git can't say, it hasn't: the next pass asks again. */
+/** Whether the checkout of the hive that runs the watch has moved to a commit with other code than the watch runs, whoever moved it and whichever repo is watched. When git can't say, it hasn't: the next pass asks again. When the watch couldn't note its commit as it started, it never has. */
 export function isOutOfDate({ code }: Watch): boolean {
   return code !== null && hasChanged(code);
 }
