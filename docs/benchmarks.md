@@ -46,11 +46,11 @@ hive reads these of a suite:
 | `worker`, `stage` or `scopeMode: task` | What it measures: one worker, one step, or a whole card. It has exactly one of the three. A `stage` can also be [a step inside another, or one with steps inside it](the-factory-spec.md#steps-inside-a-step) |
 | `tasks` | Its tasks, in order, each by its file's name without `.yaml`. With none, the suite has no tasks |
 | `correctnessScorer.model` | The model that judges whether a trial is right |
-| `configurations` | The ways to run the tasks that are to be compared, each with a `name` and, in `workers`, the `model` or the `harness` that some of the factory's workers get in it. One with only a `model` runs in Claude Code |
+| `configurations` | The ways to run the tasks that are to be compared, each with a `name` and, in `workers`, the `model` or the `harness` that some of the factory's workers get in it. hive takes a worker there with only a `model` to be for Claude Code |
 
 And these of a task: `title`, `prompt`, `successCriteria`, `tags`, and the repo and commit in `startingRepoRefs` that a trial starts from. An entry there has one of two forms: `github.com:<owner>/<repo>@<commit>`, or a mapping with `codeForge`, `owner`, `repo` and `ref`. In the second, the `codeForge` can be `github` or `github.com`.
 
-Every other key, such as `description`, is left alone.
+Every other key that passes the schema, such as `description`, is left alone, but for those that [hive refuses](#what-hive-refuses), such as a `runner`.
 
 ## hive's own keys
 
@@ -73,7 +73,7 @@ What fails the spec's schemas is a problem of the factory, with the file's path,
 | When | Problem |
 | -- | -- |
 | A task in `tasks` has no file | `benchmarks/<suite>: its task <slug> has no file tasks/<slug>.yaml` |
-| `tasks/` has a file that `tasks` doesn't name. One that ends in `.yml` is never a task | `benchmarks/<suite>: tasks/<slug>.yaml isn't in its tasks` |
+| `tasks/` has a `.yaml` file that `tasks` doesn't name, or any `.yml` file, which is never a task. A file with another ending, such as `README.md`, is let be | `benchmarks/<suite>: tasks/<slug>.yaml isn't in its tasks`, or the same with `.yml` |
 | Two suites have the same `name` | `benchmarks/<suite>: its name <name> is that of benchmarks/<other> too` |
 | Two of its configurations have the same `name` | `benchmarks/<suite>: its configuration <name> is there twice` |
 | A configuration's `worker` is no worker of the factory | `benchmarks/<suite>: its configuration <name> names the worker <worker>, which isn't there` |
@@ -96,4 +96,4 @@ The two problems of `x-hive` itself have `benchmarks/<suite>/tasks/<slug>` befor
 - **A folder in `benchmarks/` with no `suite.yaml` is no suite.** Files in its `tasks/` are only checked against the schema.
 - **A routine's suites are only checked against the schemas.** hive has nothing else against them. But `hive show` and `hive expand` can't tell a routine from a factory, so they hold a routine's to these rules too.
 - **A factory that imports or extends something keeps its own suites** when [it is expanded](the-factory-spec.md#the-expanded-factory). None come from an import, and what is in an import's own `benchmarks/` is let be.
-- **A card under way goes on when its factory has one of the problems in the table,** since it may have started before hive checked them. hive then takes the factory to have no suites. A new card is refused such a factory. A file that can't be read or fails its schema stops both.
+- **A card under way goes on when its factory has one of the problems in the table,** since it may have started before hive checked them. hive then takes the factory to have no suites. A new card is refused such a factory. A file of a suite in the factory's own folder that can't be read or fails its schema stops both. But a card that started through [an expanded factory](the-factory-spec.md#the-expanded-factory) stays with that one, so what is in the factory's own folder by then doesn't matter to it.

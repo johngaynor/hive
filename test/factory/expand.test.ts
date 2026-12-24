@@ -479,7 +479,7 @@ test("an expanded factory has its own suites with their tasks, and none of its i
 const WRONG_SUITES: [what: string, files: Record<string, string>, problem: string][] = [
   ["a suite that names a runner", { [SUITE_FILE]: `${SUITE}\ncorrectnessScorer: { runner: big }` }, "benchmarks/speed correctnessScorer: it names a runner, and hive runs every agent on this computer"],
   ["a suite whose task isn't there", { [SUITE_FILE]: `${SUITE}\ntasks: [nosuch]` }, "benchmarks/speed: its task nosuch has no file tasks/nosuch.yaml"],
-  ["a file in a suite's tasks that the suite doesn't name", { [SUITE_FILE]: SUITE, "benchmarks/speed/tasks/more.yml": WHOLE_TASK }, "benchmarks/speed: tasks/more.yml isn't in its tasks"],
+  ["a file in a suite's tasks that the suite doesn't name", { [SUITE_FILE]: SUITE, "benchmarks/speed/tasks/more.yml": TASK }, "benchmarks/speed: tasks/more.yml isn't in its tasks"],
 ];
 const writeAll = (files: Record<string, string>) => (folder: string) => Object.entries(files).forEach(([file, settings]) => withSettings(file, settings)(folder));
 for (const [what, files, problem] of WRONG_SUITES) {

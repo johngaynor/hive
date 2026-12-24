@@ -1300,15 +1300,17 @@ test("readFactory gives each suite, in the order of their folders, with its task
       "",
     ].join("\n"),
     "tasks/tidy.yaml": `${TASK}tags: [small]\nx-hive: { card: LAB-123, run: "2026-12-01T09:30:00+01:00", merged: ${other}, labels: [Flow/fast, Bug] }\n`,
-    "tasks/add.yaml": `${TASK_HEAD.replace("Tidy\n", "Add\n")}startingRepoRefs: [{ codeForge: github, owner: acme, repo: web, ref: ${other} }]\n`,
+    "tasks/add.yaml": `${TASK_HEAD.replace("Tidy\n", "Add\n")}startingRepoRefs: [{ codeForge: github, owner: acme, repo: web, ref: ${other} }]\nx-hive: { run: "2026-12-01T09:30:00Z" }\n`,
   });
   writeSuite(folder, "a", { "suite.yaml": "name: By worker\nworker: other\nx-hive: { stop-before: [] }\n" });
   writeSuite(folder, "b", { "suite.yaml": "name: By stage\nstage: deep\n" });
+  writeSuite(folder, "c", { "suite.yaml": "name: By outer stage\nstage: look\n" });
   const text = { prompt: "Tidy it.", successCriteria: "It is tidy." };
   const none = { scorerModel: "", configurations: [], stopBefore: null, tasks: [] };
   assert.deepEqual(readFactory(folder).suites, [
     { ...none, slug: "a", name: "By worker", target: { worker: "other" }, stopBefore: [] },
     { ...none, slug: "b", name: "By stage", target: { stage: "deep" } },
+    { ...none, slug: "c", name: "By outer stage", target: { stage: "look" } },
     {
       slug: "speed",
       name: "Speed",
@@ -1321,7 +1323,7 @@ test("readFactory gives each suite, in the order of their folders, with its task
       stopBefore: ["deep", "look"],
       tasks: [
         { slug: "tidy", title: "Tidy", ...text, tags: ["small"], repo: { owner: "acme", repo: "api", commit: COMMIT }, card: "LAB-123", run: "2026-12-01T09:30:00+01:00", merged: other, labels: ["Flow/fast", "Bug"] },
-        { slug: "add", title: "Add", ...text, tags: [], repo: { owner: "acme", repo: "web", commit: other }, card: "", run: "", merged: "", labels: [] },
+        { slug: "add", title: "Add", ...text, tags: [], repo: { owner: "acme", repo: "web", commit: other }, card: "", run: "2026-12-01T09:30:00Z", merged: "", labels: [] },
       ],
     },
   ]);
@@ -1333,7 +1335,7 @@ const SUITED_WRONG: [what: string, files: Record<string, string>, problem: strin
   ["a task with no file", { "suite.yaml": `${SUITE}tasks: [nosuch]\n` }, "benchmarks/speed: its task nosuch has no file tasks/nosuch.yaml"],
   ["a task that names a file elsewhere", { ...suiteWith(""), "suite.yaml": `${SUITE}tasks: [tidy, ../suite]\n` }, "benchmarks/speed: its task ../suite has no file tasks/../suite.yaml"],
   ["a file that its tasks doesn't name", { ...suiteWith(""), "tasks/more.yaml": TASK }, "benchmarks/speed: tasks/more.yaml isn't in its tasks"],
-  ["a task's file that ends in .yml", { ...suiteWith(""), "tasks/more.yml": TASK }, "benchmarks/speed: tasks/more.yml isn't in its tasks"],
+  ["a task's file that ends in .yml, of which nothing else is told", { ...suiteWith(""), "tasks/more.yml": `${TASK_HEAD}x-hive: { card: 7 }\n` }, "benchmarks/speed: tasks/more.yml isn't in its tasks"],
   ["a configuration's name twice", suiteWith("configurations: [{ name: same }, { name: same }, { name: same }]\n"), "benchmarks/speed: its configuration same is there twice"],
   ["a configuration of a worker that is none", suiteWith("configurations: [{ name: cheap, workers: [{ worker: auditor, model: haiku }] }]\n"), "benchmarks/speed: its configuration cheap names the worker auditor, which isn't there"],
   ["a stage that is no step", { "suite.yaml": "name: Speed\nstage: nosuch\n" }, "benchmarks/speed: its stage nosuch is no step of the blueprint"],
@@ -1343,11 +1345,11 @@ const SUITED_WRONG: [what: string, files: Record<string, string>, problem: strin
   ["an x-hive that is no mapping", suiteWith("x-hive: [look]\n"), "benchmarks/speed: its x-hive must be a mapping"],
   ["a task with an x-hive that is no mapping", suiteWith("", "x-hive: LAB-123\n"), "benchmarks/speed/tasks/tidy: its x-hive must be a mapping"],
   ["a stop-before that names no step", suiteWith("x-hive: { stop-before: [look, nosuch] }\n"), "benchmarks/speed: x-hive.stop-before names nosuch, which is no step of the blueprint"],
-  ["a stop-before that is no list", suiteWith("x-hive: { stop-before: look }\n"), "benchmarks/speed: x-hive.stop-before isn't a list of step names"],
-  ["a task whose card is no issue's name", suiteWith("", "x-hive: { card: 123 }\n"), "benchmarks/speed/tasks/tidy: x-hive.card isn't an issue's name, such as LAB-123"],
+  ...["look", "[look, 7]"].map((steps): (typeof SUITED_WRONG)[number] => [`a stop-before that is ${steps}`, suiteWith(`x-hive: { stop-before: ${steps} }\n`), "benchmarks/speed: x-hive.stop-before isn't a list of step names"]),
+  ...["123", "fix the export", "LAB", "see LAB-123"].map((card): (typeof SUITED_WRONG)[number] => [`a task whose card is ${card}`, suiteWith("", `x-hive: { card: ${card} }\n`), "benchmarks/speed/tasks/tidy: x-hive.card isn't an issue's name, such as LAB-123"]),
   ...['"2026-12-01"', '"2026-12-01T09:30:00"', '"2026-02-30T09:30:00Z"', '"2026-12-01T25:00:00Z"', "null"].map((run): (typeof SUITED_WRONG)[number] => [`a task whose run is ${run}`, suiteWith("", `x-hive: { run: ${run} }\n`), NO_TIME]),
-  ["a task whose merged is a short commit", suiteWith("", "x-hive: { merged: 0a1b0a1 }\n"), "benchmarks/speed/tasks/tidy: x-hive.merged isn't a 40-character commit"],
-  ["a task whose labels has a number", suiteWith("", "x-hive: { labels: [Bug, 7] }\n"), "benchmarks/speed/tasks/tidy: x-hive.labels isn't a list of strings"],
+  ...["0a1b0a1", "main".repeat(10)].map((merged): (typeof SUITED_WRONG)[number] => [`a task whose merged is ${merged}`, suiteWith("", `x-hive: { merged: ${merged} }\n`), "benchmarks/speed/tasks/tidy: x-hive.merged isn't a 40-character commit"]),
+  ...["[Bug, 7]", "Bug"].map((labels): (typeof SUITED_WRONG)[number] => [`a task whose labels is ${labels}`, suiteWith("", `x-hive: { labels: ${labels} }\n`), "benchmarks/speed/tasks/tidy: x-hive.labels isn't a list of strings"]),
   ["a key that its schema doesn't have, which is told alone", { "suite.yaml": `${SUITE}seconds: 9\ntasks: [nosuch]\ncorrectnessScorer: { runner: big }\n` }, "benchmarks/speed/suite.yaml: must NOT have additional properties: seconds"],
   ["a task with a key that its schema doesn't have, which is told alone", { ...suiteWith(""), "tasks/tidy.yaml": `${TASK_HEAD}seconds: 9\nx-hive: { card: 7 }\n` }, "benchmarks/speed/tasks/tidy.yaml: must NOT have additional properties: seconds"],
 ];
