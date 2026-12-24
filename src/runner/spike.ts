@@ -12,6 +12,7 @@ import { HiveError } from "../error.ts";
 import { hiveFolder, read, save } from "../files.ts";
 import { LEVELS, levelNow } from "./level.ts";
 import { dispatcherFile } from "./reach.ts";
+import { count } from "./runs.ts";
 import { standsHere } from "./stands.ts";
 
 const MINUTE = 60_000;
@@ -38,7 +39,7 @@ export async function askForSpike(): Promise<string> {
   } catch (error) {
     throw new HiveError(`The spike can't be saved to ${file}: ${(error as Error).message}`);
   }
-  return `Asked the dispatcher to rent up to ${SPIKE} machines. The level stays ${level}, which gives each back after ${idle / MINUTE} minutes with no run.`;
+  return `Asked the dispatcher to rent up to ${SPIKE} machines. The level stays ${level}, which gives each back after ${count(idle / MINUTE, "minute")} with no run.`;
 }
 
 /** When the spike was asked for that no look has taken yet, in milliseconds since 1970, or null when there is none. It throws a HiveError when the file can't be read or has no time. */
