@@ -121,7 +121,9 @@ Several test runners can add to the same file, each with a total of its own, whi
 - **Work after the last test,** such as a coverage report, may take longer than a minute. Count it as one more test in the total, and add its `passed` or `failed` line when it is done. Or leave the total out. Either way, it has 5 minutes.
 - **Runners that go one after another** should all have their totals in the file before the first test ends. Otherwise, the first one's tests look like all there are while the next one starts.
 
-Most test runners can do it with a small reporter. hive's own is [`test/report.ts`](../test/report.ts), which [`test/run.sh`](../test/run.sh) gives to Node's. It also gives each test 2 minutes, so that one that hangs fails by its name and the others go on. Node's can't say how many tests there are before it runs them, so [`test/count.ts`](../test/count.ts) counts them first.
+Most test runners can do it with a small reporter. hive's own is [`test/report.ts`](../test/report.ts), which [`test/run.sh`](../test/run.sh) gives to Node's. It also gives each test 2 minutes, so that one that hangs fails by its name and the others go on. Node's can't say how many tests there are before it runs them, so [`test/count.ts`](../test/count.ts) counts them first. It doesn't count a test inside another one, so one of those that passes isn't reported either. One that fails is, beside the test that it is in, since only its own error says why. So is a file that fails though no test of it did, such as one that crashes. The total at the start has neither, so each of them comes with a `total 1` of its own, in the same write.
+
+Each of hive's own tests is reported as it ends, also in a file whose tests never wait for anything. Node passes on what a test reports only once the file's process gets back to its event loop, so [`test/ends.ts`](../test/ends.ts) has it do that before each test.
 
 ## The factory that hive's own tests use
 
