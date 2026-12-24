@@ -541,6 +541,10 @@ const SCORED: [what: string, shared: (factory: string) => void, local: (folder: 
   ["with a key that the spec hasn't", scorer("tone", "Tone", "scopeMode: task\ngrade: high"), TONE, { problems: [`${AT_BASE}: its scorer Tone: must NOT have additional properties: grade`] }],
   ["with a wrong value of a key", withSettings("scorers/tone/scorer.md", SCORER.replace("passingScore: 0.5", "passingScore: high")), TONE, { problems: [`${AT_BASE}: its scorer Tone passingScore: must be number`] }],
   ["with a runner, in a folder with a line break in its name", scorer("to\nne", "Tone", "scopeMode: task\nrunner: big"), TONE, { problems: [`${AT_BASE}: its scorer Tone: it names a runner, and hive runs every agent on this computer`] }],
+  ["with a runner, in a folder with a carriage return at the end of its name", scorer("tone\r", "Tone", "scopeMode: task\nrunner: big"), TONE, { problems: [`${AT_BASE}: its scorer Tone: it names a runner, and hive runs every agent on this computer`] }],
+  ["with a key that the spec hasn't, in a folder with a carriage return at the end of its name", scorer("tone\r", "Tone", "scopeMode: task\ngrade: high"), TONE, { problems: [`${AT_BASE}: its scorer Tone: must NOT have additional properties: grade`] }],
+  ["from two imports, with a runner in that of the second", inTurn(scorer("tone", "Tone"), besideIt(scorer("theirs", "Theirs", "scopeMode: task\nrunner: big"))), inTurn(TONE, fromOther("scorers: { include: [Theirs] }")), { problems: ["imports/other.yaml: its scorer Theirs: it names a runner, and hive runs every agent on this computer"] }],
+  ["beside its own at a step that isn't there", scorer("tone", "Tone"), inTurn(TONE, scorer("own", "Own", "stages: [nosuch]")), { problems: ["scorers/own: its stages has nosuch, which isn't a step"] }],
   ["that extend another", withSettings("scorers/tone/scorer.md", "name: Tone\nextends: more/tone"), TONE, { problems: [`${AT_BASE}: its scorer Tone: it extends a shared scorer, which hive can't read yet`] }],
 ];
 for (const [what, shared, local, gives] of SCORED) {
@@ -1825,6 +1829,14 @@ const WRONG: [what: string, wrong: Wrong][] = [
       shared: (factory) => { withImports(factory, { "more.yaml": `source: acme/parts@main\nscorers: { include: [Tone] }\nautomations: { include: [nightly] }\n` }); overriding("scorers/bad/scorer.md")(factory); },
       local: select,
       problems: (sha) => inner(sha, 'imports/more.yaml: its source names "main", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>'),
+    },
+  ]),
+  ...([["scorer", TONE, "scorer of that name"], ["automation", taking("{ include: [nightly] }"), "automations/nightly/automation.md"]] as const).map(([kind, select, missing]): [string, Wrong] => [
+    `selects ${kind === "scorer" ? "a scorer" : "an automation"} of an import that has none, and that can't be used for something else than its import files`,
+    {
+      shared: swapped("name: Default\n", "name: Default\nextends: more/settings\n"),
+      local: select,
+      problems: (sha) => [...inner(sha, "factory.yaml: it extends more/settings, and there is no imports/more.yaml"), `${BASE}: it selects the ${kind} ${kind === "scorer" ? "Tone" : "nightly"}, and ${IN} has no ${missing}`],
     },
   ]),
   ...([["is closed", "scorers", 0o000, "scandir", "scorers"], ["can only be listed", "scorers", 0o400, "lstat", "scorers/tone"]] as const).map(([what, file, mode, call, at]): [string, Wrong] => [

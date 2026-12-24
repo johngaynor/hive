@@ -1455,15 +1455,14 @@ function checked(plain: string, folder: string, reading: Reading, imports: Impor
     const given = readScorers(plain).scorers.flatMap(({ slug, settings }) => {
       const name = mapping(settings)?.name;
       const from = imports.find((one) => one.scorers.some((other) => other === name));
-      return from === undefined ? [] : [{ at: inOneLine(`scorers/${slug}`), as: `${from.file}: its scorer ${name}` }]; // In one line, as the problems of a FactoryError are.
+      if (from === undefined) return [];
+      const at = `scorers/${slug}`;
+      // How a problem of it can start. After a space is the key that its schema refuses. Each is put in one line with the character after the name, as the problems of a FactoryError are, since inOneLine changes a carriage return only at the very end.
+      return [`${at}/scorer.md:`, `${at}/scorer.md `, `${at}:`].map((start) => ({ start: inOneLine(start), as: `${from.file}: its scorer ${name}` }));
     });
     const told = (problem: string): string => {
-      for (const { at, as } of given) {
-        const file = `${at}/scorer.md`;
-        if (problem.startsWith(`${file}:`) || problem.startsWith(`${file} `)) return `${as}${problem.slice(file.length)}`; // After a space is the key that its schema refuses.
-        if (problem.startsWith(`${at}:`)) return `${as}${problem.slice(at.length)}`;
-      }
-      return problem;
+      const its = given.find(({ start }) => problem.startsWith(start));
+      return its === undefined ? problem : `${its.as}${problem.slice(its.start.length - 1)}`;
     };
     throw new FactoryError(folder, error.problems.map(told));
   }
