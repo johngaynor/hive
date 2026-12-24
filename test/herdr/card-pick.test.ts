@@ -18,10 +18,12 @@ const OF_API = card("a", { repo: "api" });
 const OF_WEB = card("a", { repo: "web" });
 const missing = (name: string) => [{ name, why: "It is broken." }];
 
-/** Has the panel read this, as main.js tells it. */
-function reads(at: object): void {
+/** Has the panel read this, as main.js tells it, and gives how many redraws the look at the pick asked for. */
+function reads(at: object): number {
+  const cx = context();
   world.kept["hive-seen"] = at;
-  lookAtPick(at, context());
+  lookAtPick(at, cx);
+  return cx.notified;
 }
 
 test("a tile reads which card is picked, as another is picked and as the pick ends, and only a click that picks one asks for a redraw", () => {
@@ -40,8 +42,7 @@ test("a tile reads which card is picked, as another is picked and as the pick en
   assert.deepEqual(click("b"), [1, "/code/b"]);
   for (const name of ["done", "gone"]) assert.deepEqual(click(name), [0, "/code/b"], "a card that ended since the tile was drawn isn't picked");
 
-  reads({ ...ONE, cards: [card("a")] });
-  assert.equal(pickedCard(), null);
+  assert.deepEqual([reads({ ...ONE, cards: [card("a")] }), pickedCard()], [0, null], "main.js asks for the redraw after a read");
   assert.deepEqual(click("a"), [1, "/code/a"]);
 });
 
