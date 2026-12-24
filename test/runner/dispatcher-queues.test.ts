@@ -4,6 +4,7 @@
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -775,22 +776,103 @@ test("tests that exit with 255, with which the worker's script says that it coul
   assert.deepEqual(rowsIn(home).map(([, how]) => how), ["failed"]);
 });
 
-test("a worker's run waits for an earlier one that still goes on in its folder, as after a worker that was killed, and one that was cut off there is cleared away", async (t) => {
+/**
+ * Goes on in the home folder that it is given, as what the tests of the run of that
+ * name left. It notes itself in the file "waits-<run>" once it waits for a TERM, and
+ * each TERM in the file "terms-<run>". With the name of another run after that, it
+ * ends once what that one left has had a TERM too. While one of the folders that come
+ * last isn't there, it notes that in the file "outlived".
+ */
+const LEFT_BY = `const { appendFileSync, existsSync, writeFileSync } = require("node:fs");
+const [, home, run, other, ...folders] = process.argv;
+process.chdir(home);
+const look = () => folders.forEach((folder) => existsSync(folder) || appendFileSync("outlived", run + " " + folder + "\\n"));
+setInterval(look, 20);
+process.on("SIGTERM", () => {
+  look();
+  appendFileSync("terms-" + run, "TERM\\n");
+  if (other !== "") setInterval(() => existsSync("terms-" + other) && process.exit(), 20);
+});
+${GOES_ON};
+writeFileSync("waits-" + run, "");
+`;
+
+/** Starts a LEFT_BY with the mark of that run, and waits until it waits for a TERM. */
+async function leftBy(home: string, run: string, other = "", folders: string[] = []): Promise<ChildProcess> {
+  const mark = `HIVE_TEST_RUN_${run.replace("-", "_")}`;
+  const left = spawn(process.execPath, ["-e", LEFT_BY, home, run, other, ...folders], { detached: true, stdio: "ignore", env: { ...process.env, [mark]: "1" } });
+  await until(`what ${run} left waits for a TERM`, () => existsSync(path.join(home, `waits-${run}`)));
+  return left;
+}
+
+/** The TERMs that the LEFT_BY of that run has had. */
+const termsOf = (home: string, run: string) => (existsSync(path.join(home, `terms-${run}`)) ? readFileSync(path.join(home, `terms-${run}`), "utf8") : "");
+
+const WAITS_FOR_ONE = "this Mac: waiting for the test runs ahead of this one: 1\n";
+
+test("a worker's run waits for an earlier one that still goes on in its folder, as after a worker that was killed, and those that were cut off there are cleared away, once all that has their marks was stopped together", async (t) => {
   const { home, said: says } = await startDispatcher(t, "echo ran");
   await until("the worker has looked", () => says().includes("this Mac: takes runs.\n"));
-  const [cutOff, ahead] = ["1000000000-0", "1000000000-1"].map((name) => path.join(home, ".hive/test-runs", name)) as [string, string];
-  const cutOffTests = path.join(home, "hive-tests/1000000000-0");
-  for (const folder of [cutOff, ahead, cutOffTests]) mkdirSync(folder, { recursive: true });
-  writeFileSync(path.join(cutOff, "holder"), "1 at some other time\n");
-  holdIn(ahead);
+  // No other test has runs of these names, since the test files run side by side, and would stop each other's processes.
+  const [one, two, goesOn] = ["1000000001-0", "1000000001-1", "1000000001-2"] as const;
+  const books = (run: string) => path.join(home, ".hive/test-runs", run);
+  const cutOff = [one, two].flatMap((run) => [books(run), path.join(home, "hive-tests", run)]);
+  for (const folder of [...cutOff, books(goesOn)]) mkdirSync(folder, { recursive: true });
+  const ends = await leftBy(home, one, two, cutOff);
+  const needsKill = await leftBy(home, two, "", cutOff);
+  const ofAhead = await leftBy(home, goesOn);
+  for (const run of [one, two]) writeFileSync(path.join(books(run), "holder"), "1 at some other time\n");
+  holdIn(books(goesOn));
+
   const { said, ended } = startTest(t);
-  await until("it waits there", () => butTurns(said()) === "this Mac: waiting for the test runs ahead of this one: 1\n");
-  assert.ok(!existsSync(cutOff));
-  assert.ok(!existsSync(cutOffTests), "the folder of its tests goes too");
-  rmSync(ahead, { recursive: true });
+  await until("it waits there", () => butTurns(said()) === WAITS_FOR_ONE, 45); // One of them gets its KILL only 10 seconds after its TERM.
+  assert.deepEqual(cutOff.filter((folder) => existsSync(folder)), [], "the folders of their tests go too");
+  const howEnded = ({ exitCode, signalCode }: ChildProcess) => exitCode ?? signalCode;
+  await until("what they left has stopped", () => howEnded(ends) !== null && howEnded(needsKill) !== null, 5);
+  assert.deepEqual([howEnded(ends), howEnded(needsKill)], [0, "SIGKILL"], "the first ended by itself, since the second had its TERM meanwhile");
+  assert.deepEqual([termsOf(home, one), termsOf(home, two)], ["TERM\n", "TERM\n"]);
+  assert.ok(!existsSync(path.join(home, "outlived")), "no folder went before both had stopped");
+
+  rmSync(books(goesOn), { recursive: true });
   assert.equal(await ended, 0);
-  assert.ok(said().endsWith("ran\n"), said());
+  assert.equal(butTurns(said()), `${WAITS_FOR_ONE}ran\n`);
+  assert.deepEqual([howEnded(ofAhead), termsOf(home, goesOn)], [null, ""], "what the run that went on has started goes on");
 });
+
+/** Each row is why ps can't tell whether an earlier run goes on, what it does then at the first look at the earlier runs, and what notes the run's holder in its folder. */
+const CANT_TELL_RUN: [why: string, first: string, hold: (folder: string) => void][] = [
+  ["fails partway through what it prints", 'echo "1 Thu Jan  1 00:00:00 2026"; exit 1', holdIn],
+  ["failed as that one began, so that its holder has no start time", "", (folder) => writeFileSync(path.join(folder, "holder"), `${process.pid} \n`)],
+];
+
+for (const [why, first, hold] of CANT_TELL_RUN) {
+  test(`a worker's run waits for an earlier one that goes on, and stops nothing of it, also when ps ${why}`, async (t) => {
+    putPs(t, `if [ "$*" = "-A -o pid= -o lstart=" ]; then
+  if [ -e looked ]; then
+    : > looked-again
+  else
+    : > looked
+    ${first}
+  fi
+fi`);
+    const { home, said: says } = await startDispatcher(t, "echo ran");
+    await until("the worker has looked", () => says().includes("this Mac: takes runs.\n"));
+    const run = "1000000001-3"; // As above, no other test has a run of this name.
+    const folder = path.join(home, ".hive/test-runs", run);
+    mkdirSync(folder, { recursive: true });
+    const left = await leftBy(home, run);
+    hold(folder);
+
+    const { said, ended } = startTest(t);
+    await until("it waits there", () => butTurns(said()) === WAITS_FOR_ONE);
+    await until("it has looked again", () => existsSync(path.join(home, "looked-again")));
+    assert.ok(existsSync(folder), "its folder is still there");
+    rmSync(folder, { recursive: true });
+    assert.equal(await ended, 0);
+    assert.equal(butTurns(said()), `${WAITS_FOR_ONE}ran\n`);
+    assert.deepEqual([left.exitCode, left.signalCode, termsOf(home, run)], [null, null, ""], "what it has started goes on");
+  });
+}
 
 test("a holder that tests put in the folder of an earlier run, where they can write, holds up no later run", async (t) => {
   const { home, said: says } = await startDispatcher(t, "echo ran");

@@ -52,6 +52,15 @@
 # starts the second and ends in the middle of a look, so that this one doesn't know the
 # second, which starts the last one and ends just as the next look asks ps for the mark.
 #
+# A run whose script was killed outright, or cut off with its worker, stops nothing. So the
+# next run on this machine, or the next check of it, does that before it removes that run's
+# folders, for all such runs at once. It goes by the runs' marks alone, so all that ps doesn't
+# show with one, as above, goes on. The rest gets a TERM, and a KILL 10 seconds later. What
+# starts after the TERM gets only the KILL. It gives up 5 seconds after that, or, as above,
+# when ps fails at 20 looks in a row, and never says so. Where the tests have a user of
+# their own, each run stops all that this user still runs instead, before its own tests
+# start.
+#
 # It exits as the tests did. 255 says they didn't run, and 254 that it ended them
 # itself, as above. Tests that exit with either have failed, and it exits with 1.
 #
@@ -102,8 +111,9 @@ runs=$HOME/hive-tests
 books=$HOME/.hive/test-runs
 this_run=$(date +%s)-$$
 # The variable that the tests get, and with them all that they start, unless it is given
-# an environment without it. finish finds by it what no longer has its parent. A run that
-# the tests of another start has one of its own, so its tests have both.
+# an environment without it. finish finds by it what no longer has its parent, and
+# stop_gone, in a later run, what is left of one whose script was killed. A run that the
+# tests of another start has one of its own, so its tests have both.
 mark=HIVE_TEST_RUN_${this_run//-/_}
 own=$runs/$this_run
 book=$books/$this_run
@@ -212,20 +222,24 @@ sort_killed() {
   done
 }
 
-# The processes that have this run's mark in their environment, each in a line as in ours.
-# For this, ps tells the environment of all of the user's processes, with the keys in it.
-# So that goes to awk alone, which prints only ids and when they started. awk gets the
-# mark on stdin, or it would find itself by it. ps has each process on one line, also
+# The processes that have one of the marks "$@" in their environment, each in a line as in
+# ours. For this, ps tells the environment of all of the user's processes, with the keys in
+# it. So that goes to awk alone, which prints only ids and when they started. awk gets the
+# marks on stdin, or it would find itself by them. ps has each process on one line, also
 # where a variable has several. It leaves out the environment of some, as of macOS's own
 # programs on a Mac. Linux, told by its /proc as in measure, has another option for the
 # environment than a Mac. This fails when ps tells of no process at all.
 marked() {
   local -a all=(-E -ww -A)
   [ ! -r /proc/self/stat ] || all=(e -ww -A)
-  { echo "$mark=1"; LC_ALL=C TZ=UTC ps "${all[@]}" -o pid= -o lstart= -o args=; } | LC_ALL=C awk '
-    NR == 1 { mark = " " $0 " "; next }
-    /^ *[0-9]+ +[A-Z][a-z][a-z] +[A-Z][a-z][a-z] +[0-9]+ +[0-9]+:[0-9]+:[0-9]+ +[0-9]+ / && index($0 " ", mark) { print $1, $2, $3, $4, $5, $6 }
-    END { exit (NR < 2) }'
+  { printf '%s=1\n' "$@"; echo =; LC_ALL=C TZ=UTC ps "${all[@]}" -o pid= -o lstart= -o args=; } | LC_ALL=C awk '
+    !given && $0 == "=" { given = 1; next }
+    !given { marks[" " $0 " "]; next }
+    { any = 1 }
+    /^ *[0-9]+ +[A-Z][a-z][a-z] +[A-Z][a-z][a-z] +[0-9]+ +[0-9]+:[0-9]+:[0-9]+ +[0-9]+ / {
+      for (mark in marks) if (index($0 " ", mark)) { print $1, $2, $3, $4, $5, $6; next }
+    }
+    END { exit !any }'
 }
 
 # Runs the command $1 in the login shell that the tests get. sudo gives them none of
@@ -331,7 +345,7 @@ finish() {
       # start of a look gets no signal from then on, since its id may be used again.
       [ -z "$job" ] || kill -0 -- "-$job" || job=
       sees=yes
-      found=$(marked) || sees=
+      found=$(marked "$mark") || sees=
       [ -z "$found" ] || ours=${ours:+$ours$nl}$found
       was=$ours
       look || sees=
@@ -391,17 +405,78 @@ holder() {
   echo "$1 $(LC_ALL=C TZ=UTC ps -o lstart= -p "$1" 2> /dev/null)"
 }
 
+# Stops what the tests of the runs called "$@" have left running, whose scripts have gone
+# and so didn't do it. Only the runs' marks still tell what that is. The first look that
+# finds any sends a TERM to all that it found, and what starts later gets none. From 10
+# seconds after that, each look sends a KILL to all that it finds. It does this for all of
+# these runs at once, since a check of the machine has 30 seconds in all. This takes about
+# 20 of them at most while ps is quick.
+#
+# It ends once two looks in a row have found none, since a process can start another and
+# end in the middle of one. It gives up, and says nothing of it, 5 seconds after the first
+# KILL, or once ps has failed at 20 looks in a row. Those between the TERM and when the
+# KILL is due don't count for that, and no look in which ps failed has found none.
+stop_gone() {
+  local run found looked end= since= none=0 blind=0
+  local -a marks=()
+  for run in "$@"; do marks+=("HIVE_TEST_RUN_${run//-/_}"); done
+  while true; do
+    looked=$SECONDS
+    if found=$(marked "${marks[@]}"); then
+      blind=0
+      if [ -n "$found" ]; then none=0; else none=$((none + 1)); fi
+      [ "$none" -lt 2 ] || return 0
+    elif [ -z "$end" ] || [ "$looked" -ge "$end" ]; then
+      blind=$((blind + 1))
+      [ "$blind" -lt 20 ] || return 0
+    fi
+    if [ -n "$found" ] && [ -z "$end" ]; then
+      signal TERM "$found"
+      end=$((SECONDS + 11)) # As in finish, SECONDS counts whole ones, so the first may be a short one.
+    elif [ -n "$found" ] && [ "$looked" -ge "$end" ]; then
+      signal KILL "$found"
+      since=${since:-$SECONDS}
+    fi
+    [ -z "$since" ] || [ $((looked - since)) -lt 5 ] || return 0
+    sleep 0.1
+  done
+}
+
 # Counts the runs that came before this one, whose folders in $books sort first.
 # One whose process has gone, as after a power cut, is cleared away, with the
-# folder of its tests. What is in $runs counts for nothing, since tests can write it.
+# folder of its tests, once what it left running has been stopped. Where the tests have a
+# user of their own, each run stops all of that user's instead, before its tests start.
+# What is in $runs counts for nothing, since tests can write it.
+#
+# A run has gone only when ps says so. While ps fails, also partway through what it prints,
+# each run counts as one that goes on. One whose holder has no start time, since ps failed
+# as it began, goes by the id alone. The holders are read before ps is asked, or a run that
+# another worker starts in between would look gone.
 ahead() {
-  local LC_ALL=C run by count=0
+  local LC_ALL=C run by n holders= all= gone= count=0
+  local -a names=() cleared=()
   for run in "$books"/*; do
     [ "$run" != "$book" ] || break
-    [ -s "$run/holder" ] || continue
-    by=$(cat "$run/holder")
-    if [ "$by" = "$(holder "${by%% *}")" ]; then count=$((count + 1)); else clear_run "${run##*/}"; fi
+    by=
+    [ -s "$run/holder" ] && { read -r by < "$run/holder"; } 2> /dev/null
+    [ -n "$by" ] || continue # It may have just ended.
+    names[count]=${run##*/}
+    holders=$holders$count' '$by$nl
+    count=$((count + 1))
   done
+  if [ "$count" != 0 ] && all=$(LC_ALL=C TZ=UTC ps -A -o pid= -o lstart= 2> /dev/null); then
+    gone=$(printf '%s=\n%s\n' "$holders" "$all" | LC_ALL=C awk '
+      $1 == "=" { part = 1; next }
+      !part { id[$1] = $2; since[$1] = NF < 3 ? "" : $3 " " $4 " " $5 " " $6 " " $7; next }
+      NF { any = 1; started[$1] = $2 " " $3 " " $4 " " $5 " " $6 }
+      END { if (any) for (n in id) if (!(id[n] in started) || (since[n] != "" && since[n] != started[id[n]])) print n }')
+  fi
+  if [ -n "$gone" ]; then
+    for n in $gone; do cleared+=("${names[n]}"); done
+    [ -n "$tester" ] || stop_gone "${cleared[@]}" > /dev/null 2>&1
+    for run in "${cleared[@]}"; do clear_run "$run"; done
+    count=$((count - ${#cleared[@]}))
+  fi
   echo "$count"
 }
 
