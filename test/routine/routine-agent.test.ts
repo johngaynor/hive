@@ -157,17 +157,24 @@ const LISTS: [what: string, change: (factory: string) => void, where: RunFrom, b
     (web, api) => `\n\nThe space acme has several repos, so hive can't tell which one the list of automations is for:\n  repos/api → ${api}\n  repos/web → ${web}\nName the repo: hive do --repo <name> <automation>\n`,
   ],
 ];
+/** What hive do with no name, which printed `stdout`, says below the list of the routines. */
+const belowRoutines = (stdout: string) => stdout.slice(/^The routines, each run with [^\n]* do <routine>:(\n {2}[^\n]+)+/.exec(stdout)![0].length);
 for (const [what, change, where, below] of LISTS) {
   test(`hive do with no name, from ${where}, whose factory has ${what}, lists the routines and what there is to say of the automations`, (t) => {
     const { checkout, other, from } = ours(t, where, change);
     const { status, stdout, stderr } = hive(from, "do");
     assert.deepEqual([status, stderr], [0, ""]);
-    const routines = /^The routines, each run with [^\n]* do <routine>:(\n {2}[^\n]+)+/.exec(stdout)![0];
-    const rest = stdout.slice(routines.length);
+    const rest = belowRoutines(stdout);
     if (typeof below === "function") assert.equal(rest, below(checkout, other ?? ""));
     else assert.match(rest, below);
   });
 }
+
+test("hive do with no name, in a repo whose space names the default factory that hive ships, lists its automation update-readme below the routines", (t) => {
+  const { status, stdout, stderr } = hive(clonedRepo(t).checkout, "do");
+  assert.deepEqual([status, stderr], [0, ""]);
+  assert.equal(belowRoutines(stdout), `\n\nThe automations of the factory default, each started with node ${CLI} do <automation>:\n  update-readme   Update README\n`);
+});
 
 test("hive do with no name, in a repo that no space has, lists the routines and says why it tells of no automation", (t) => {
   const { status, stdout, stderr } = hive(clonedRepo(t, { space: false }).checkout, "do");

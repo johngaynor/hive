@@ -697,9 +697,10 @@ A factory, or a routine, can name shared parts in a git repo, in an import file:
 
 ```yaml
 # imports/base.yaml
-source: johngaynor/hive-factories@193dabeb82da4a2763b23407ccb3518cd37cb168
+source: johngaynor/hive-factories@05fe88847b0b2edbb4a51aa8763b74bbb9ea6899
 path: factories/default
 bundles: [default]
+automations: { include: [update-readme] }
 ```
 
 - **`source`**, which it must have, is the repo and the commit: the text `[<host>:]<owner>/<repo>@<sha>`, or the mapping `{ owner, repo, ref }`.
@@ -1181,10 +1182,10 @@ A worker's `extends` has the same four too, as in `workers/reviewer: it extends 
 
 ## Changing hive's own factories
 
-`factories/default` and `factories/docs` in hive's checkout each hold only a `factory.yaml`, which extends, and an `imports/base.yaml`, which names a commit of [`johngaynor/hive-factories`](https://github.com/johngaynor/hive-factories). The steps, the workers and the prompts are there, in the folders of the same names, and so are the tests of what the prompts say. Each of the two import files selects by the [bundle](#bundles) of its factory's name, `default` or `docs`, which the manifest in the folder there lists. A change to one takes two pull requests:
+`factories/default` and `factories/docs` in hive's checkout each hold only a `factory.yaml`, which extends, and an `imports/base.yaml`, which names a commit of [`johngaynor/hive-factories`](https://github.com/johngaynor/hive-factories). The steps, the workers and the prompts are there, in the folders of the same names, and so are the tests of what the prompts say. Each of the two import files selects by the [bundle](#bundles) of its factory's name, `default` or `docs`, which the manifest in the folder there lists. That of `default` also selects [the automation `update-readme`](routines.md#an-automation-of-a-factory) by its name. A change to one takes two pull requests:
 
 1. **One in `hive-factories`,** with the change and its tests. A worker that it adds also goes in that bundle of the manifest there, or hive's factory doesn't import it. The one blueprint that the bundle can name is that of its own folder, since [hive refuses any other](#the-expanded-factory). Once it has merged, no card of hive's goes another way yet.
-2. **One in hive,** which puts the 40-character SHA of the merged commit in `source` of both import files. `test/factory/factory.test.ts` fails when the two name different commits.
+2. **One in hive,** which puts the 40-character SHA of the merged commit in `source` of both import files. An automation that the first adds also needs its name in `automations` of the import file of its factory here, or hive's factory doesn't have it, since [no bundle can bring one](#bundles). `test/factory/factory.test.ts` fails when the two name different commits.
 
 - **A card that starts after the second has merged,** and hive's checkout has it, goes through the changed factory, unless a card that started before leads to it. A card under way [stays with the folder that it started with](#the-expanded-factory), and so do its sub-issues and what its merge starts, also when they start later.
 - **The second merges by itself for now,** once its checks pass, since `automerge-except` is commented out in hive's `hive.yaml`. Once `factories/` is listed there again, [it waits for you to merge it](merging-without-you.md#merging-without-you).

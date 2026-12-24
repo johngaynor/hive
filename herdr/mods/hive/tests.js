@@ -1,7 +1,8 @@
 // What the parts of the panel share of the machines that run tests: how each stands,
 // with how far its run is, how many runs wait for one, and how busy each is. Also what
-// several of them draw of a machine: its light, and the bar of its run, with what
-// failed and the count, which the list Agents has of a card's tests too.
+// several of them draw of a machine: its light, and for a row of its run the shard's
+// tag, its name, and the bar, with what failed and the count, which the list Agents
+// has of a card's tests too.
 //
 // How they stand is from tests.ts, which the tile Test runs, of runs-tile.js, has
 // readTests here run. While a dispatcher runs on this computer, tests.ts has its
@@ -16,6 +17,7 @@ import { PathBuilder, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { appHome, exec, setShared, shared } from "herdr";
 import { keepReadings } from "./cells.js";
+import { short } from "./readings.js";
 
 const STANDS = "hive-machines";
 const READINGS = "hive-readings";
@@ -36,7 +38,7 @@ function keep(said) {
   if (JSON.stringify(now) !== JSON.stringify(shared(READINGS))) setShared(READINGS, now); // It has every part of Herdr drawn again.
 }
 
-/** The machines and how each stands, this computer first, for the bar's Machines widget, the head row and the tiles Fleet and Needs you. None until that is known, or when the dispatcher can't say. */
+/** The machines and how each stands, this computer first, for the bar's Machines widget, the head row, the tiles Fleet and Needs you and the list Agents. None until that is known, or when the dispatcher can't say. */
 export function machines() {
   return shared(STANDS) ?? [];
 }
@@ -97,9 +99,9 @@ export function dropHereReading() {
   if (hereReadings() !== null) tellHereReadings({ ...hereReadings(), now: null });
 }
 
-/** How a machine stands, as the bar and the tile Fleet have it, with how far its run is for the bar's Machines widget. One that is switched off and has no run is `off`. While a dispatcher runs, each has `isOff`, also while it has a run, and `tier`. For the tile Fleet, a run of a shard has `shard`, and a rented machine `rented`, as tests.ts has them. For the tile Needs you, each has `isRented`, but not when the dispatcher doesn't say it. */
-const stands = ({ name, state, text, more, since, id = null, tests = null, isOff, tier, shard, rented, isRented }) => ({
-  name, state, text, more, since, id, tests,
+/** How a machine stands, as the bar and the tile Fleet have it, with how far its run is for the bar's Machines widget. One that is switched off and has no run is `off`. While a dispatcher runs, each has `isOff`, also while it has a run, and `tier`. For the tile Fleet, a run of a shard has `shard`, and a rented machine `rented`, as tests.ts has them. For the tile Needs you, each has `isRented`, but not when the dispatcher doesn't say it. For the list Agents, a run has `checkout`, and `about` when the total of its tests is an estimate. */
+const stands = ({ name, state, text, more, since, id = null, tests = null, about, checkout, isOff, tier, shard, rented, isRented }) => ({
+  name, state, text, more, since, id, tests, ...(about ? { about } : {}), ...(checkout ? { checkout } : {}),
   ...(typeof isOff === "boolean" ? { isOff } : {}), ...(typeof tier === "number" ? { tier } : {}), ...(shard ? { shard } : {}), ...(rented ? { rented } : {}),
   ...(typeof isRented === "boolean" ? { isRented } : {}),
 });
@@ -203,6 +205,22 @@ export function bar(t, tests) {
   const track = h_flex().flex_1().h(4).rounded(2).overflow_hidden().bg(t.surface);
   if (tests === null || tests.all === null) return track.child(div().size_full().opacity(0.5).child(paint(STRIPES, t.accent)));
   return track.child(div().h_full().w(`${tests.all === 0 ? 0 : (100 * tests.ended) / tests.all}%`).rounded(2).bg(t.accent));
+}
+
+/** The tag of the `shard` that a run is, such as 1/3, or null when it is none, which is "". The tile Test runs and a card's row in the list Agents place it, and the two below. */
+export function shardTag(t, id, shard) {
+  if (shard === "") return null;
+  return div().id(id).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).tooltip(`Shard ${shard.replace("/", " of ")}`).child(shard);
+}
+
+/** The name of a run's machine, cut to `width`, with the whole of it in its tooltip. */
+export function machineName(t, id, name, width) {
+  return div().id(id).flex_none().w(width).truncate().text_size(11).text_color(t.muted).tooltip(name).child(short(name));
+}
+
+/** How wide the column is that the names of these machines share: the longest one fits in it, up to a limit. */
+export function namesWidth(names) {
+  return Math.min(84, Math.max(54, ...names.map((name) => 7 * short(name).length)));
 }
 
 /** What a row has of how far a run is, each part by itself, for the tile Test runs and a card's row in the list Agents to place: the bar in a box called `id`, what failed, or null when nothing did, and the count, which is the text `count`. */

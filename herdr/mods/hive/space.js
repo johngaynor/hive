@@ -51,11 +51,11 @@
 // goes on showing.
 import { div } from "gpui-kit";
 import { Input, InputState, h_flex, v_flex } from "gpui-base";
-import { appHome, checking, exec, window } from "herdr";
+import { checking, window } from "herdr";
 import { panel } from "./boxes.js";
 import { BLINK_MS, button } from "./dropdown.js";
 import { ChatStarter, changeButton, fixButton, newSpaceButton } from "./space-chat.js";
-import { ELSEWHERE, LOOKING, NO_SPACE, click, clicked, clickedIn, factoryDrawn, knownHere, tellSpaceRead, unreadLine, where } from "./space-read.js";
+import { ELSEWHERE, LOOKING, NO_SPACE, click, clicked, clickedIn, factoryDrawn, knownHere, saidBy, tellSpaceRead, unreadLine, where } from "./space-read.js";
 import { tag } from "./switch.js";
 import { asks, v3Shows } from "./v3-view.js";
 import { ONE_UNREAD, spaceWatch } from "./watching.js";
@@ -203,17 +203,6 @@ export function folderIn(typed) {
 export function linkIn(typed, link) {
   const to = typed.trim();
   return to === "" || to === link ? null : to;
-}
-
-/** What the mod's `script` prints when it is given `args`, run with the `options` of exec, if any, or `{ problem }` with why it failed. */
-async function saidBy(script, args, ...options) {
-  try {
-    const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/${script}`, ...args], ...options);
-    if (code !== 0) throw new Error(stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`);
-    return JSON.parse(stdout);
-  } catch (error) {
-    return { problem: error.message };
-  }
 }
 
 /** What hive says of the change that `of` names, by its space and the folder, the link, the factory or the kind of the design with the link `to` set for it, if any, as it makes it when `applies`, and otherwise only looks at it. */
