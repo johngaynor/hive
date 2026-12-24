@@ -24,9 +24,9 @@ interface Stopped {
   atEnd: boolean;
   /** Whether it waits for the human's answer, as when a judge graded its step before the step's gate asked. */
   asks: boolean;
-  /** Whether it is a benchmark's trial that ends before another step runs, so that none is left to take an answer. */
-  endsNext: boolean;
-  /** How it had ended by then, when it is a benchmark's trial whose last step was done, or failed, just before that, or null. */
+  /** Whether it is a benchmark's trial that no answer is for, so that it can only be gone on with as it is: one that ends before another step runs, or one at a gate, where hive answers in the human's place or ends it. */
+  onlyResumes: boolean;
+  /** How it had ended by then, when it is a benchmark's trial whose last step was done, failed or asked something just before that, or null. */
   ended: NonNullable<Trial["ended"]> | null;
   /** What is wrong with its run, which something other than hive changed or removed as the card ran, so that it can't go on, or null when nothing is. */
   changed: string | null;
@@ -47,14 +47,16 @@ export async function stopCard(checkout: string): Promise<Stopped> {
   if (!isAtEnd(checkout)) return stoppedMidway(checkout);
   holdOf(checkout).put();
   if (isLocked(checkout)) await stopRunning(checkout); // The watch took it up just before the hold was there to see.
-  return isAtEnd(checkout) ? { atEnd: true, asks: false, endsNext: false, ended: null, changed: null, mayMerge: await findAndKeep(checkout, () => readRun(checkout)!.started) } : stoppedMidway(checkout);
+  return isAtEnd(checkout) ? { atEnd: true, asks: false, onlyResumes: false, ended: null, changed: null, mayMerge: await findAndKeep(checkout, () => readRun(checkout)!.started) } : stoppedMidway(checkout);
 }
 
 /** How the card in `checkout` stands, which was stopped and isn't known to be at its end. When something other than hive changed its run, its pull request is kept unmerged. */
 async function stoppedMidway(checkout: string): Promise<Stopped> {
   const { ended, changed } = nowIn(checkout);
   const place = placeOf(checkout);
-  return { atEnd: false, asks: place?.gate !== undefined, endsNext: place?.endsNext === true, ended, changed, mayMerge: changed === null ? null : await findAndKeep(checkout) };
+  const atGate = place?.gate !== undefined;
+  const isTrial = place?.isTrial === true;
+  return { atEnd: false, asks: atGate && !isTrial, onlyResumes: place?.endsNext === true || (atGate && isTrial), ended, changed, mayMerge: changed === null ? null : await findAndKeep(checkout) };
 }
 
 /** How the run in `checkout` has ended, when it is a benchmark's trial that has, and what is wrong with it, when something other than hive changed or removed it. Each is null when that isn't so. What else may be wrong with it is for hive resume to say. */
@@ -109,13 +111,13 @@ function isAtEnd(checkout: string): boolean {
   return place?.next === END && place.gate === undefined && place.slices === undefined && !place.endsNext;
 }
 
-/** Where the card in `checkout` goes next, and whether it is a benchmark's trial that ends there, or null when its factory or its run can't be read, or something else changed the run. */
-function placeOf(checkout: string): (ReturnType<typeof position> & { endsNext: boolean }) | null {
+/** Where the card in `checkout` goes next, whether it is a benchmark's trial, and whether that ends there, or null when its factory or its run can't be read, or something else changed the run. */
+function placeOf(checkout: string): (ReturnType<typeof position> & { isTrial: boolean; endsNext: boolean }) | null {
   try {
     const run = readRun(checkout)!;
     const factory = factoryFor(run);
     const place = position(factory, run);
-    return { ...place, endsNext: endsTrial(factory, run, place.next) };
+    return { ...place, isTrial: run.trial !== undefined, endsNext: endsTrial(factory, run, place.next) };
   } catch (error) {
     if (error instanceof HiveError) return null;
     throw error;

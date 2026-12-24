@@ -12,6 +12,9 @@ import type { IssueName } from "../trackers/tracker.ts";
 /** How often one step may run, or the watch may send a card back, without getting anywhere, so that a card that keeps going round stops by itself. */
 export const MOST_TIMES = 5;
 
+/** How often hive may answer in the human's place in one benchmark's trial, at gates and at questions together. */
+export const MOST_ANSWERS = 2;
+
 /** How often one step may send a card back to the same earlier step before it asks the human, since their last word or the watch's last send-back, as lastWord has it. */
 const MOST_SEND_BACKS = 3;
 

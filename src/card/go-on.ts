@@ -52,7 +52,7 @@ export const repliesTo = ({ handoffs }: Run): string[] => (handoffs.at(-1)!.need
 export const TO_ANSWER = "To see what it asks, or to answer it";
 
 /** Says that a benchmark's trial has ended as `ended`, which nothing takes further then. */
-export const trialEnded = (ended: NonNullable<Trial["ended"]>): string => `This trial has ended${ended === "failed" ? " as failed" : ""}, so none of its steps runs again.`;
+export const trialEnded = (ended: NonNullable<Trial["ended"]>): string => `This trial has ended${ended === "done" ? "" : ` as ${ended}`}, so none of its steps runs again.`;
 
 /** Says that a card or a routine that was started apart goes on, and where to read how. */
 export function runsOn({ file, after, routine }: Kept): string {
@@ -70,10 +70,10 @@ export async function runSteps(factory: Factory, run: Run, tell: Tell): Promise<
     const last = run.handoffs.at(-1);
     // Between two steps, as while a judge grades the one that is done, the next hasn't started.
     const between = last !== undefined && last.note === undefined && last.next === next && startedAfter !== run.handoffs.length;
-    if (gate !== undefined) tell.complain(`\nStopped after ${last!.step} handed off, and the card waits for your answer. ${TO_ANSWER}:\n${tell.commands(run.folder, "resume", ...repliesTo(run))}`);
+    if (gate !== undefined && run.trial === undefined) tell.complain(`\nStopped after ${last!.step} handed off, and the card waits for your answer. ${TO_ANSWER}:\n${tell.commands(run.folder, "resume", ...repliesTo(run))}`);
     else if (slices !== undefined && run.trial === undefined) tell.complain(`\nStopped before its sub-issues were made. To go on with it, as it was or with what to do differently:\n${tell.commands(run.folder, ...STUCK)}`);
-    // At its end, or before a step that its trial ends before, it has no step left to take an answer. A trial makes no sub-issues.
-    else if (next === END || endsTrial(factory, run, next)) tell.complain(`\nStopped after ${last!.step} was done. To go on with it:\n${tell.commands(run.folder, "resume")}`);
+    // At its end, or before a step that its trial ends before, it has no step left to take an answer. A trial makes no sub-issues, and at a gate it waits for no answer, since hive answers there or ends it.
+    else if (gate !== undefined || next === END || endsTrial(factory, run, next)) tell.complain(`\nStopped after ${last!.step} was done. To go on with it:\n${tell.commands(run.folder, "resume")}`);
     else if (between) tell.complain(`\nStopped after ${last.step} was done, before the next step, ${next}, started. To go on with ${next}, as it is or with what to do differently:\n${tell.commands(run.folder, ...STUCK)}`);
     else tell.complain(`\nStopped before ${next} was done. To run it again, as it was or with what to do differently:\n${tell.commands(run.folder, ...STUCK)}`);
     servicesDown(run.folder); // runCard's own finally doesn't run, since hive ends here.

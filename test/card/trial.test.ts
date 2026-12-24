@@ -15,7 +15,7 @@ import { flakyPairs } from "../../src/card/log-summary.ts";
 import { linesOf, logOf, logTests, readLog } from "../../src/card/log.ts";
 import { position } from "../../src/card/position.ts";
 import { readRun } from "../../src/card/run-file.ts";
-import type { CaseCard, Run } from "../../src/card/run-types.ts";
+import type { CaseCard, Run, Trial } from "../../src/card/run-types.ts";
 import { runCard } from "../../src/card/run.ts";
 import { sourceOf } from "../../src/card/source.ts";
 import { startCard } from "../../src/card/start.ts";
@@ -26,7 +26,7 @@ import { read } from "../../src/files.ts";
 import { git } from "../../src/git/git.ts";
 import { until } from "../dispatching.ts";
 import { nested } from "../factory/nested-shared.ts";
-import { FACTORY, answered, clonedRepo, commands, copyOfFactory, fakeClaude, fakeGhIssues, fakeLinear, setEnv, swap } from "../fake-claude.ts";
+import { FACTORY, answered, clonedRepo, commands, copyOfFactory, fakeClaude, fakeGhIssues, fakeLinear, newRun, setEnv, swap } from "../fake-claude.ts";
 import { fresh, sentOf, startNotifier, textOf } from "../notify/notifier-shared.ts";
 
 /** A past card of the issue LAB-12, as hive wrote its text, with another line of a link below. */
@@ -64,7 +64,7 @@ const ASKED_NOTHING = { linear: 0, gh: 0 };
 
 /** A step's answer that it is done, with what `answered` doesn't type in `more`, and what its session has cost by then. */
 const done = (handoff: string, next?: string, { session = "main", cost = 0, ...more }: { session?: string; cost?: number; findings?: object[] } = {}) => answered(session, { status: "done", handoff, ...(next !== undefined && { next }), ...more }, cost);
-const asks = (cards?: CaseCard[]) => answered("main", { status: "needs-human", handoff: "Which orders?", ...(cards !== undefined && { cards }) });
+const asks = (more: { cards?: CaseCard[]; recommends?: boolean } = {}) => answered("main", { status: "needs-human", handoff: "Which orders?", ...more });
 
 test("a trial goes through a factory's steps up to the one its list names, in a repo in no space, and only its own log and run say so", async (t) => {
   const { telegram } = fresh(t);
@@ -148,56 +148,126 @@ for (const [name, refused] of FOR_ONE) {
 }
 
 const FAST = ["Flow/fast"];
+const APPROVE = ["Flow/approve-plan"];
 const PULL = "Opened https://github.com/acme/api/pull/7.";
+const PLANNED = done("The plan.");
+const BUILT = done("Built.");
+/** A question whose plain yes takes what the step recommends. */
+const RECOMMENDS = asks({ recommends: true });
 
-/** Each row is a factory, the card's labels, the steps to end before, what the steps answer, those that run, how the run stops, and the gate that it waits at, if any. */
-const ENDINGS: [what: string, factory: (t: TestContext) => string, labels: string[], stopBefore: string[], answers: string[], steps: string[], stop: "end" | "failed" | "gate", gate?: string][] = [
-  ["ends before the step that is in its list", () => FACTORY, FAST, ["pr"], [done("Built."), done(PULL, END)], ["fast"], "end"],
-  ["ends before the steps inside the one that is in its list", (t) => nested(copyOfFactory(t)), [], ["ship"], [done("Triaged."), done("Built.")], ["triage"], "end"],
-  ["with an empty list goes on to the factory's end", () => FACTORY, FAST, [], [done("Built."), done(PULL, END)], ["fast", "pr"], "end"],
-  ["ends as failed at a step that fails", () => FACTORY, [], ["pr"], [answered("main", { status: "failed", handoff: "It can't be planned." })], ["plan"], "failed"],
-  ["waits at a step that asks", () => FACTORY, [], ["pr"], [asks()], ["plan"], "gate", "needs-human"],
-  ["waits at a gate, also when the next step is in its list", () => FACTORY, ["Flow/approve-plan"], ["build"], [done("The plan."), done("Built.")], ["plan"], "gate", "approve-plan"],
+interface Ending {
+  what: string;
+  /** Its factory, when that isn't the test factory. */
+  factory?: (t: TestContext) => string;
+  labels?: string[];
+  stopBefore: string[];
+  /** What the steps answer, in turn. */
+  outputs: string[];
+  stop: "end" | "failed" | "gate";
+  /** Each step that runs, with what hive answers it. */
+  ran: [step: string, ...answers: string[]][];
+  /** How many of the log's lines say that a step asked. */
+  questions?: number;
+  /** What the run says of the answers that hive gave. */
+  answered?: Trial["answered"];
+  /** What it asked as it ended, when it ended at that. */
+  gate?: string;
+}
+const ENDINGS: Ending[] = [
+  { what: "ends before the step that is in its list", labels: FAST, stopBefore: ["pr"], outputs: [BUILT, done(PULL, END)], stop: "end", ran: [["fast"]] },
+  { what: "ends before the steps inside the one that is in its list", factory: (t) => nested(copyOfFactory(t)), stopBefore: ["ship"], outputs: [done("Triaged."), BUILT], stop: "end", ran: [["triage"]] },
+  { what: "with an empty list goes on to the factory's end", labels: FAST, stopBefore: [], outputs: [BUILT, done(PULL, END)], stop: "end", ran: [["fast"], ["pr"]] },
+  { what: "ends as failed at a step that fails", stopBefore: ["pr"], outputs: [answered("main", { status: "failed", handoff: "It can't be planned." })], stop: "failed", ran: [["plan"]] },
+  { what: "ends as asked at a question for which the step recommends nothing", stopBefore: ["pr"], outputs: [asks(), PLANNED], stop: "gate", ran: [["plan"]], questions: 1,gate: "needs-human" },
+  { what: "gets hive's yes to what a step recommends, and goes on", stopBefore: ["review"], outputs: [RECOMMENDS, PLANNED, BUILT], stop: "end", ran: [["plan", "yes"], ["plan"], ["build"]], questions: 1,answered: [{ after: 1, gate: "needs-human" }] },
+  { what: "gets hive's approval at a gate, and goes on", labels: APPROVE, stopBefore: ["review"], outputs: [PLANNED, BUILT], stop: "end", ran: [["plan", "approve"], ["build"]], answered: [{ after: 1, gate: "approve-plan" }] },
+  { what: "gets hive's approval at a gate before a step in its list, and ends there", labels: APPROVE, stopBefore: ["build"], outputs: [PLANNED, BUILT], stop: "end", ran: [["plan", "approve"]], answered: [{ after: 1, gate: "approve-plan" }] },
+  {
+    what: "gets hive's approval at the 4th time that review sends it back to build, and goes on",
+    stopBefore: ["qa"],
+    outputs: [PLANNED, ...Array.from({ length: 4 }, () => [BUILT, done("No test.", "build", { session: "reviewer" })]).flat(), BUILT, done("All met.", "qa", { session: "reviewer" })],
+    stop: "end",
+    ran: [["plan"], ["build"], ["review"], ["build"], ["review"], ["build"], ["review"], ["build"], ["review", "approve"], ["build"], ["review"]],
+    answered: [{ after: 9, gate: "send-back" }],
+  },
+  {
+    what: "ends as asked at a third ask that is a question, also when the step recommends something",
+    labels: APPROVE,
+    stopBefore: ["pr"],
+    outputs: [RECOMMENDS, PLANNED, RECOMMENDS, BUILT],
+    stop: "gate",
+    ran: [["plan", "yes"], ["plan", "approve"], ["build"]],
+    questions: 2,
+    answered: [{ after: 1, gate: "needs-human" }, { after: 2, gate: "approve-plan" }],
+    gate: "needs-human",
+  },
+  {
+    what: "ends as asked at a third ask that is a gate, also when the next step is in its list",
+    labels: APPROVE,
+    stopBefore: ["build"],
+    outputs: [RECOMMENDS, RECOMMENDS, PLANNED, BUILT],
+    stop: "gate",
+    ran: [["plan", "yes"], ["plan", "yes"], ["plan"]],
+    questions: 2,
+    answered: [{ after: 1, gate: "needs-human" }, { after: 2, gate: "needs-human" }],
+    gate: "approve-plan",
+  },
 ];
-for (const [what, factoryOf, labels, stopBefore, answers, steps, stop, gate] of ENDINGS) {
+/** What hive says of a trial that has ended, by how its run stopped. */
+const SAID = {
+  end: "said: \nThis trial has ended, so none of its steps runs again.",
+  failed: "failed: \nThis trial has ended as failed, so none of its steps runs again.",
+  gate: "failed: \nThis trial has ended as asked, so none of its steps runs again.",
+};
+for (const { what, factory: factoryOf = () => FACTORY, labels = [], stopBefore, outputs, stop, ran, questions = 0, answered, gate } of ENDINGS) {
   test(`a trial ${what}, with no event and no request, and so again when it is run again`, async (t) => {
     rmSync(EVENTS, { recursive: true, force: true });
     const { real, repo } = trialRepo(t);
-    const claude = fakeClaude(t, answers);
+    const claude = fakeClaude(t, outputs);
     const asked = trackers(t);
     const run = started({ repo, real, factory: factoryOf(t), labels, stopBefore });
     const factory = readFactory(run.factory);
     for (const time of ["first", "second"]) {
       assert.equal(await runCard(factory, readRun(run.folder)!), stop, `the ${time} time`);
       const saved = readRun(run.folder)!;
-      assert.deepEqual(saved.handoffs.map(({ step }) => step), steps, `the ${time} time`);
-      assert.equal(saved.trial!.ended, { end: "done", failed: "failed", gate: undefined }[stop]);
-      if (stop === "gate") assert.equal(position(factory, saved).gate?.name, gate);
+      assert.deepEqual(saved.handoffs.map(({ step, answers }) => [step, ...answers]), ran, `the ${time} time`);
+      assert.equal(saved.trial!.ended, { end: "done", failed: "failed", gate: "asked" }[stop]);
+      assert.deepEqual(saved.trial!.answered, answered);
+      assert.equal(position(factory, saved).gate?.name, gate);
     }
-    if (stop !== "gate") {
-      const told: string[] = [];
-      const nothing = () => {};
-      const tell: Tell = { say: (text) => told.push(`said: ${text}`), complain: nothing, fail: (text) => told.push(`failed: ${text}`), commands: (_folder, ...own) => own.join("\n"), doing: nothing, handoff: nothing, apart: () => 0, hive: "hive" };
-      await goOn(factory, readRun(run.folder)!, tell); // As hive resume does.
-      assert.deepEqual(told, [stop === "end" ? "said: \nThis trial has ended, so none of its steps runs again." : "failed: \nThis trial has ended as failed, so none of its steps runs again."]);
-    }
-    assert.equal(claude.calls().length, steps.length);
+    const told: string[] = [];
+    const nothing = () => {};
+    const tell: Tell = { say: (text) => told.push(`said: ${text}`), complain: nothing, fail: (text) => told.push(`failed: ${text}`), commands: (_folder, ...own) => own.join("\n"), doing: nothing, handoff: nothing, apart: () => 0, hive: "hive" };
+    await goOn(factory, readRun(run.folder)!, tell); // As hive resume does.
+    assert.deepEqual(told, [SAID[stop]]);
+    assert.equal(claude.calls().length, ran.length);
+    assert.equal(linesOf(run, readLog(logOf(repo))).filter(({ event }) => event === "needs-human").length, questions);
     assert.equal(read(EVENTS), null, "there is no events file");
     assert.deepEqual(asked(), ASKED_NOTHING);
   });
 }
 
+test("a card that is no trial waits at a question also when the step recommends something, and hive answers nothing for it", async (t) => {
+  const claude = fakeClaude(t, [RECOMMENDS, PLANNED]);
+  const factory = readFactory(FACTORY);
+  assert.equal(await runCard(factory, newRun("A card", claude.folder)), "gate");
+  assert.equal(await runCard(factory, readRun(claude.folder)!), "gate", "it still waits when it is run again");
+  assert.equal(claude.calls().length, 1);
+  assert.deepEqual(readRun(claude.folder)!.handoffs.map(({ step, answers }) => [step, answers]), [["plan", []]]);
+});
+
 const TIMER: CaseCard = { title: "Fix the timer test", text: "It timed out on CI.", case: "test/timer.test.ts > the timer ends" };
 
 /** Each place for issues that a repo's hive.yaml can name. */
 for (const place of ["LAB", "github"]) {
-  test(`with issues: ${place} in hive.yaml, the card that a step of a trial gives stays in its hand-off, and the trial asks`, async (t) => {
+  test(`with issues: ${place} in hive.yaml, the card that a step of a trial gives stays in its hand-off, and the trial ends as asked`, async (t) => {
     const { real, repo } = trialRepo(t, `issues: ${place}\n`);
-    fakeClaude(t, [done("Built."), asks([TIMER])]);
+    fakeClaude(t, [BUILT, asks({ cards: [TIMER] })]);
     const asked = trackers(t);
     const run = started({ repo, real, labels: FAST });
     assert.equal(await runCard(readFactory(run.factory), run), "gate");
     assert.deepEqual(asked(), ASKED_NOTHING);
+    assert.equal(readRun(run.folder)!.trial!.ended, "asked");
     const { step, cards, text } = readRun(run.folder)!.handoffs.at(-1)!;
     assert.equal(step, "pr");
     assert.deepEqual(cards, [{ ...TIMER, put: { printed: true } }]);
