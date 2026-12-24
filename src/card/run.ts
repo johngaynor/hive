@@ -16,7 +16,7 @@ import { servicesDown, splitAppLine } from "../services/services.ts";
 import { commitIn, scoreStep, scoreTask, scorersOf, taskScorersOf } from "./score.ts";
 import { cardsShown, isSeenTo, runStep } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
-import { MOST_TIMES, QUESTION, endsTrial, isFinished, isUnscored, keepsServices, position, ranTooOften, waitsFor } from "./position.ts";
+import { MOST_ANSWERS, MOST_TIMES, QUESTION, endsTrial, isFinished, isUnscored, keepsServices, position, ranTooOften, waitsFor } from "./position.ts";
 import { holdOf, saveRun } from "./run-file.ts";
 import type { CardPut, CardStart, CaseCard, Handoff, Run, Trial } from "./run-types.ts";
 import type { IssueName } from "../trackers/tracker.ts";
@@ -24,7 +24,7 @@ import { worktreesOf, wrongWith } from "../git/worktree.ts";
 import type { SessionError } from "../agent/claude.ts";
 import { stoppedText } from "../agent/resets.ts";
 
-/** Why a run stopped: it reached the end, the card is to be broken down, a step failed, a human is asked, it keeps going round, or the human stopped it between two steps. */
+/** Why a run stopped: it reached the end, the card is to be broken down, a step failed, a human is asked, or would be if it weren't a benchmark's trial, which then ends, it keeps going round, or the human stopped it between two steps. */
 export type Stop = "end" | "sliced" | "failed" | "gate" | "looping" | "stopped";
 
 /**
@@ -75,6 +75,10 @@ async function goOn(factory: Factory, run: Run, on: NonNullable<Parameters<typeo
     // What a hive that was stopped meanwhile left, so that the question has the links, and whether the card waits for its issues is known.
     if (run.handoffs.at(-1)?.cards?.some((card) => !isSeenTo(card))) await putCards(factory, run, on.startCard);
     const { next, gate, slices } = position(factory, run);
+    if (gate !== undefined && run.trial !== undefined) {
+      if (!answerInTrial(factory, run, run.trial, gate)) return endTrial(run, run.trial, "asked");
+      continue;
+    }
     if (gate !== undefined) {
       const last = run.handoffs.at(-1)!;
       // A gate that was asked about already, as before a resume, isn't asked about again.
@@ -146,6 +150,21 @@ async function goOn(factory: Factory, run: Run, on: NonNullable<Parameters<typeo
   }
 }
 
+/**
+ * Answers in the human's place at `gate`, where `trial`, which is of `run`, has
+ * got to: yes to what a step recommends, and approve at any other gate. Gives
+ * back false, with nothing answered, at a question for which the step recommends
+ * nothing, and once hive has answered as often as it may in one trial.
+ */
+function answerInTrial(factory: Factory, run: Run, trial: Trial, gate: Gate): boolean {
+  const { answered = [] } = trial;
+  const isQuestion = gate === QUESTION;
+  if (answered.length >= MOST_ANSWERS || (isQuestion && run.handoffs.at(-1)!.recommends !== true)) return false;
+  trial.answered = [...answered, { after: run.handoffs.length, gate: gate.name }];
+  answerGate(factory, run, isQuestion ? "yes" : "approve"); // It saves the run, with both.
+  return true;
+}
+
 /** Saves that `trial`, which is of `run`, has ended, and how, and gives back why the run stopped. */
 function endTrial(run: Run, trial: Trial, ended: NonNullable<Trial["ended"]>): Stop {
   trial.ended = ended;
@@ -155,7 +174,7 @@ function endTrial(run: Run, trial: Trial, ended: NonNullable<Trial["ended"]>): S
 
 /** Why the run of a trial that has ended as `ended` says that it stopped. */
 function stopOf(ended: NonNullable<Trial["ended"]>): Stop {
-  return ended === "done" ? "end" : "failed";
+  return ({ done: "end", failed: "failed", asked: "gate" } as const)[ended];
 }
 
 /** Notes in the events file that the run waits for the human at `gate`, with what they are asked. */

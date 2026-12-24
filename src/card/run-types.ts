@@ -39,14 +39,24 @@ export interface Run {
   trial?: Trial;
 }
 
-/** What the run of a benchmark's trial has beside a card's: where it ends, and which repo it stands for. It goes through the factory's steps as a card does, but no one outside is told of it. */
+/** What the run of a benchmark's trial has beside a card's: where it ends, which repo it stands for, and what hive answered in it. It goes through the factory's steps as a card does, but no one outside is told of it. */
 export interface Trial {
   /** The steps that it ends before, by name. With one that has steps inside it, it ends before the first of those. With none, it goes on to the factory's end. */
   stopBefore: string[];
   /** The main folder of the real repo, as an absolute path. The trial's own worktree is of another repo, which was made for it. */
   repo: string;
-  /** How it ended, after which none of its steps runs again. Not there until then, as while it waits for an answer. */
-  ended?: "done" | "failed";
+  /** The answers that hive gave in the human's place, in turn. The answer itself is in its hand-off, as one of the human's is. Not there until hive gave one. */
+  answered?: Answered[];
+  /** How it ended, after which none of its steps runs again: with `asked`, at a question or a gate that hive gave no answer to. Not there until then. */
+  ended?: "done" | "failed" | "asked";
+}
+
+/** An answer that hive gave in a benchmark's trial. */
+export interface Answered {
+  /** How many hand-offs there were then. The last of them has the answer. */
+  after: number;
+  /** The name of the gate that it was given at, which is that of `QUESTION` for what a step asked. */
+  gate: string;
 }
 
 /** An update of a pull request's branch for a failed check, or for being behind, with its base merged in. It is saved before GitHub is asked, so that no commit gets a second one. */

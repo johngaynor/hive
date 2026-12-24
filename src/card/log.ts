@@ -217,25 +217,33 @@ function codeIn(checkout: string): Pick<Entry, "commit" | "uncommitted" | "tree"
   return { commit: git(checkout, "rev-parse", "HEAD"), uncommitted: changes !== "" || undefined, tree: treeIn(checkout) };
 }
 
+/** The tree of all that `checkout` has now, as treeOf gives it, or undefined when it can't be made. */
+function treeIn(checkout: string): string | undefined {
+  try {
+    return treeOf(checkout);
+  } catch {
+    return undefined; // The tests run all the same, and the line only says less.
+  }
+}
+
 /**
  * The hash of the tree of all that `checkout` has now, as a commit of all its
- * changes and new files would have it, or undefined when it can't be made. It
- * is staged in a copy of the checkout's index, which keeps git from hashing again
- * what hasn't changed, so that the checkout's own index and files are left alone.
- * Each process has its own copy, since a routine's runs can start at once.
+ * changes and new files would have it. It throws git's error when it can't be
+ * made, as when a file can't be read. It is staged in a copy of the checkout's
+ * index, which keeps git from hashing again what hasn't changed, so that the
+ * checkout's own index and files are left alone. Each process has its own copy,
+ * since a routine's runs can start at once.
  * This add starts a git status inside each submodule and each repo that is staged.
  * With --no-optional-locks, that one doesn't write the index there, which could
  * run a hook that the config there sets, whose name hive doesn't know.
  */
-function treeIn(checkout: string): string | undefined {
+export function treeOf(checkout: string): string {
   const index = fileOf(checkout, `hive-tree-index-${process.pid}`);
   try {
     const own = fileOf(checkout, "index");
     if (existsSync(own)) copyFileSync(own, index);
     gitIndexed(checkout, index, "--no-optional-locks", "add", "--all", "--", ":/");
     return gitIndexed(checkout, index, "write-tree");
-  } catch {
-    return undefined; // The tests run all the same, and the line only says less.
   } finally {
     rmSync(index, { force: true });
     rmSync(`${index}.lock`, { force: true });
