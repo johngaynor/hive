@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { ChangedRun, isTrialByRecord, readRun, recordOf, saveRun, unprovenRun } from "../../src/card/run-file.ts";
+import { ChangedRun, isTrialByRecord, readRun, recordOf, saveRun, trialRepoOf, unprovenRun } from "../../src/card/run-file.ts";
 import { HiveError } from "../../src/error.ts";
 import { fileOf, git } from "../../src/git/git.ts";
 import { dropWorktree, makeWorktree } from "../../src/git/worktree.ts";
@@ -86,14 +86,18 @@ for (const [what, spoil] of UNREADABLE) {
   });
 }
 
-const TRIAL = { stopBefore: ["build"], repo: "/repo" };
+const TRIAL = { stopBefore: ["build"], repo: "/code/re\npo" };
 
-/** Each row is a run that hive saved, whether it is a benchmark's trial, what is done to it then, if anything, and whether hive can tell afterwards that it is one. */
+/** Where hive keeps its record of the run in `file`. */
+const recordAt = (file: string) => path.join(homedir(), ".hive/saved-runs", createHash("sha256").update(realpathSync.native(path.dirname(file))).digest("hex"));
+
+/** Each row is a run that hive saved, whether it is a benchmark's trial, what is done to it then, if anything, and whether hive can tell afterwards that it is one, and of which repo. */
 const BY_RECORD: [what: string, isTrial: boolean, act: (file: string, t: TestContext) => void, tells: boolean][] = [
   ["a trial", true, () => {}, true],
   ["a trial whose run something else changed to be a card's", true, (file) => writeFileSync(file, JSON.stringify(newRun("A card", "/repo"))), true],
   ["a trial whose run something else removed", true, (file) => rmSync(file), true],
   ["a trial, while the folder of hive's records can't be read", true, (_, t) => spoilRecords(t), false],
+  ["a trial whose record is cut off in the line that says so", true, (file) => writeFileSync(recordAt(file), readFileSync(recordAt(file), "utf8").trimEnd().slice(0, -3)), false],
   ["a card", false, () => {}, false],
   ["a card whose run something else changed to be a trial's", false, (file) => writeFileSync(file, JSON.stringify({ ...newRun("A card", "/repo"), trial: TRIAL })), false],
 ];
@@ -103,6 +107,7 @@ for (const [what, isTrial, act, tells] of BY_RECORD) {
     if (isTrial) saveRun({ ...run, trial: TRIAL });
     act(file, t);
     assert.equal(isTrialByRecord(folder), tells);
+    assert.equal(trialRepoOf(folder), tells ? TRIAL.repo : null);
   });
 }
 
@@ -119,7 +124,7 @@ for (const [what, spoil, why] of UNKEPT) {
   test(`a save says so when ${what}, and leaves the run as it was`, (t) => {
     const { run, file } = saved(t);
     const before = readFileSync(file, "utf8");
-    const record = path.join(homedir(), ".hive/saved-runs", createHash("sha256").update(realpathSync.native(path.dirname(file))).digest("hex"));
+    const record = recordAt(file);
     spoil(record, t);
     assert.throws(
       () => saveRun({ ...run, card: "Another" }),

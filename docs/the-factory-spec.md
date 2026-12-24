@@ -446,7 +446,7 @@ Beside what that table has, and what `scorer.schema.json` refuses, these are pro
 
 ### Benchmark suites
 
-hive reads the suites in the `benchmarks/` of a factory that cards go through, each with its tasks, and runs none yet. Beside what the table above has, it refuses what breaks the rules that the spec has only in words, such as a task with no file, and what is wrong with hive's own keys there. [Benchmarks](benchmarks.md) has all of these problems, and what hive reads. A routine's suites are only checked against their schemas.
+hive reads the suites in the `benchmarks/` of a factory that cards go through, each with its tasks, and [`hive bench`](benchmarks.md#running-a-suite) runs the tasks of one that measures a whole card. Beside what the table above has, it refuses what breaks the rules that the spec has only in words, such as a task with no file, and what is wrong with hive's own keys there. [Benchmarks](benchmarks.md) has all of these problems, and what hive reads. A routine's suites are only checked against their schemas.
 
 ### Files that hive only checks
 

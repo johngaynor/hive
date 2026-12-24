@@ -13,6 +13,7 @@ import { homedir, networkInterfaces, totalmem } from "node:os";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { stringify } from "yaml";
+import { trialAt } from "../bench/folder.ts";
 import { HiveError } from "../error.ts";
 import { HOST, addressFile } from "../runner/reach.ts";
 import type { StepServices } from "../factory/factory.ts";
@@ -321,9 +322,16 @@ interface ServiceUp {
   url?: string;
 }
 
-/** The Compose project of the card in `folder`, named by its worktree's folder, so that no two cards share one. */
+/**
+ * The Compose project of the card in `folder`, named by its worktree's folder,
+ * so that no two cards share one. All trials of a task have worktrees of the
+ * same name, so that of a benchmark's trial is named by the trial and its
+ * benchmark, with only what Compose takes in a name.
+ */
 function projectOf(folder: string): string {
-  return `hive-${path.basename(folder)}`;
+  const trial = trialAt(folder);
+  if (trial === null) return `hive-${path.basename(folder)}`;
+  return `hive-bench-${trial.id}-${trial.name}`.toLowerCase().replace(/[^a-z0-9_-]/g, "-");
 }
 
 /**
@@ -493,14 +501,18 @@ export function publishedPorts(said: string): (name: string, inside: number, hos
  * where the app is on the tailnet. It runs no Docker
  * when none are, which that file shows, also of a hive that has ended since.
  * It never throws, and keeps the file when Docker fails, so that a later try
- * still knows to bring them down.
+ * still knows to bring them down. Gives Docker's reason then, with the command
+ * that does it by hand, and null when none are up any more.
  */
-export function servicesDown(folder: string): void {
-  if (!upIn.has(folder) && !existsSync(path.join(folder, SERVICES_FILE))) return;
-  if (!docker(folder, ["compose", "-p", projectOf(folder), "down", "-v"]).ok) return;
+export function servicesDown(folder: string): { why: string; command: string } | null {
+  if (!upIn.has(folder) && !existsSync(path.join(folder, SERVICES_FILE))) return null;
+  const args = ["compose", "-p", projectOf(folder), "down", "-v"];
+  const down = docker(folder, args);
+  if (!down.ok) return { why: down.said || "Docker said nothing of why.", command: `docker ${args.join(" ")}` };
   upIn.delete(folder);
   dropAddresses(folder);
   dropApp(folder);
+  return null;
 }
 
 /** Takes away the note of where the app is on the tailnet, for the card in `folder`. It never throws, as when the worktree is gone, which takes the note with it. */

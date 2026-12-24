@@ -1,5 +1,9 @@
 1.0 test/agent/subagents.test.ts
 30.8 test/bench/add.test.ts
+27.9 test/bench/bench-ended.test.ts
+13.7 test/bench/bench-refused.test.ts
+19.0 test/bench/bench-stopped.test.ts
+39.0 test/bench/bench.test.ts
 13.3 test/bench/trial-repo.test.ts
 5.3 test/card/card.test.ts
 23.1 test/card/cli-breakdown.test.ts
@@ -146,7 +150,7 @@
 72.5 test/runner/dispatcher-goes-back.test.ts
 75.6 test/runner/dispatcher-pinned.test.ts
 25.7 test/runner/dispatcher-purge.test.ts
-33.9 test/runner/dispatcher-queues.test.ts
+254.0 test/runner/dispatcher-queues.test.ts
 35.8 test/runner/dispatcher-refuses-partly.test.ts
 56.4 test/runner/dispatcher-refuses.test.ts
 17.3 test/runner/dispatcher-restart-itself.test.ts
@@ -197,8 +201,8 @@
 34.1 test/runner/tests-part-dispatcher.test.ts
 5.8 test/runner/tests-part.test.ts
 17.7 test/runner/tests-saved.test.ts
-27.2 test/runner/tests-wont-end-dispatcher.test.ts
-33.9 test/runner/tests-wont-end.test.ts
+104.8 test/runner/tests-wont-end-dispatcher.test.ts
+78.6 test/runner/tests-wont-end.test.ts
 18.7 test/runner/tests.test.ts
 0.2 test/runner/tiers.test.ts
 65.5 test/runner/worker-answered.test.ts
