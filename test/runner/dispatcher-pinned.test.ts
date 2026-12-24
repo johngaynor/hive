@@ -78,7 +78,7 @@ test("a run of the folder that holds a pinned area goes as two, the pinned one o
 
 /** What hive test says when the rest goes as 2 shards, and when no earlier run of it counts. */
 const IN_2 = "The tests run as 2 shards, as the repo's hive.yaml says, and what they print shows once all have ended.";
-const NONE_COUNTED = "The other tests run as one, since hive has counted no run of these areas that left out exactly the pinned ones, passed as one and reported its tests, so it can't tell how many they have.";
+const NONE_COUNTED = "The other tests run as one, since hive has counted no run of these areas that left out exactly the pinned ones, passed and reported its tests, so it can't tell how many they have.";
 
 /** Each row is the areas that hive test is given, and those of them that the rest has. Then the earlier run of the rest's areas that hive has counted, which passed as one: how many tests it had, and the areas that it left out. Then the TEST_SHARD of each run that the rest goes as, and what hive test says of that. */
 const REST: [what: string, asked: string[], rest: string[], tests: number, without: string[] | undefined, shards: string[], says: string[]][] = [

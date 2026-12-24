@@ -34,6 +34,8 @@ export interface Use {
   areas?: string[] | undefined;
   /** Which shard it was, such as 2/4, of a run of `areas`, or of all the tests with none. A run that went as one has none, nor has a shard from before hive kept this. */
   shard?: string | undefined;
+  /** The id of the split run that it was a shard of. The shards of one run have the same, and those of two runs never do. A run that was no shard has none, nor has a shard from before hive kept this, which counts as part of no run. */
+  split?: string | undefined;
   /** The areas that its tests left out, since each is pinned to a machine and was handed in as a run of its own. A run that left none out has none. */
   without?: string[] | undefined;
 }
@@ -117,17 +119,31 @@ export function usesOn(machine: string, most: number): Use[] {
 }
 
 /**
- * How many tests `areas` had in the newest run of them that passed as one, in the
- * repo that `checkout` is of, or null when there is none, where a run of them left
- * out the areas `without`. Both can be in any order. A run of them that left out
- * none of those, or others, is another run, and one that didn't report its tests is
- * passed over, as is each shard. It throws when the runs can't be read.
+ * How many tests `areas` had in the newest run of them that passed and left out the
+ * areas `without`, in the repo that `checkout` is of, or null when there is none.
+ * Both can be in any order. That of a split run is the sum of its shards, and it
+ * ended when the last of them did. One with a shard that failed or has no line
+ * didn't pass, and a shard with no id is part of no run. A run of the areas that
+ * left out none of those, or others, is another run, and one that didn't report its
+ * tests is passed over. It throws when the runs can't be read.
  */
 export function testsBefore(checkout: string, areas: string[], without: string[] = []): number | null {
   const repo = repoOf(checkout);
   const [asked, leftOut] = [setOf(areas), setOf(without)];
-  const before = readUses().filter((use) => use.repo === repo && use.passed === true && use.tests !== undefined && use.shard === undefined && setOf(use.areas) === asked && setOf(use.without) === leftOut);
-  return before.sort((a, b) => Date.parse(b.time) - Date.parse(a.time))[0]?.tests ?? null;
+  const lines = readUses().filter((use) => use.repo === repo && setOf(use.areas) === asked && setOf(use.without) === leftOut);
+  const asOne = lines.filter(({ shard }) => shard === undefined).map((use) => [use]);
+  const split = Map.groupBy(lines.filter((use) => use.shard !== undefined && use.split !== undefined), (use) => use.split);
+  const before = [...asOne, ...[...split.values()].filter(hasEachShard)]
+    .filter((run) => run.every(({ passed }) => passed === true))
+    .map((run) => ({ ended: Math.max(...run.map(({ time }) => Date.parse(time))), tests: run.reduce((sum, { tests = 0 }) => sum + tests, 0) }))
+    .filter(({ tests }) => tests > 0);
+  return before.sort((a, b) => b.ended - a.ended)[0]?.tests ?? null;
+}
+
+/** Whether the lines of a split run are all of its shards, from 1/n to n/n, each once. */
+function hasEachShard(run: Use[]): boolean {
+  const shards = new Set(run.map(({ shard }) => shard));
+  return run.every((_, i) => shards.has(`${i + 1}/${run.length}`));
 }
 
 /** The areas as one text, which is the same for the same ones in any order, and also with a / at the end of one. */
@@ -159,10 +175,10 @@ export function readUses(): Use[] {
 
 /** Whether a line has all that a run has, each of the right kind. A damaged one can still be JSON. */
 function isUse(line: unknown): line is Use {
-  const { time, repo, on, waited, seconds, cpu, passed, tests, card, areas, shard, without } = (line ?? {}) as Partial<Record<keyof Use, unknown>>;
+  const { time, repo, on, waited, seconds, cpu, passed, tests, card, areas, shard, split, without } = (line ?? {}) as Partial<Record<keyof Use, unknown>>;
   return typeof time === "string" && !Number.isNaN(Date.parse(time)) && typeof repo === "string" && (on === undefined || typeof on === "string") && Number.isFinite(seconds) && Number.isFinite(cpu)
     && (waited === undefined || Number.isFinite(waited)) && (passed === undefined || typeof passed === "boolean") && (tests === undefined || Number.isFinite(tests)) && (card === undefined || isCard(card))
-    && [areas, without].every((names) => names === undefined || (Array.isArray(names) && names.every((area) => typeof area === "string"))) && (shard === undefined || typeof shard === "string");
+    && [areas, without].every((names) => names === undefined || (Array.isArray(names) && names.every((area) => typeof area === "string"))) && [shard, split].every((text) => text === undefined || typeof text === "string");
 }
 
 function isCard(card: unknown): card is Use["card"] {

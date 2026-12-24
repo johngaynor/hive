@@ -116,9 +116,10 @@ const API = {
   designs: [{ kind: "system", link: `${LINK}?with=${"a-long-end-".repeat(8)}`, saved: "2026-12-19 16:46 UTC" }, { kind: "prototypes", link: LINK }],
 };
 const UNNAMED = { ...API, designs: [{ kind: "system" }, { kind: "prototypes" }] };
-const UNREADABLE = { ...API, designs: [{ kind: "system", link: LINK, problem: "EACCES: permission denied, scandir '/Users/you/.hive/spaces/api/design/system'" }, { kind: "prototypes", link: LINK }] };
+const NOT_FOR = [{ name: "docs", why: "/Users/you/.hive/spaces/api/factories/small is for acme/api, not for acme/docs" }, { name: "web", why: "/Users/you/.hive/spaces/api/factories/small is for acme/api, not for the repo in /Users/you/code/web, which has no remote on GitHub" }];
+const UNREADABLE = { ...API, notFor: NOT_FOR, designs: [{ kind: "system", link: LINK, problem: "EACCES: permission denied, scandir '/Users/you/.hive/spaces/api/design/system'" }, { kind: "prototypes", link: LINK }] };
 const BROKEN = {
-  repos: BROKEN_LINKS,
+  repos: BROKEN_LINKS, notFor: NOT_FOR.slice(0, 1),
   name: "web", folder: "/Users/you/.hive/spaces/web", label: "Space/web", claudeMd: false,
   problem: "/Users/you/.hive/spaces/web/hive.yaml names the factory nosuch, which neither the space nor hive has",
   factories: [factory("small", "space", { problems: ["factory.yaml: name: isn't a string", "steps.build: names the agent nosuch, which isn't there"] }), ...HIVES.map((each) => ({ ...each, used: false }))],
@@ -497,13 +498,15 @@ function spaceSection(t, id, { name, shownName = name, folder, shownFolder = fol
 /** A factory as hive.yaml names it, with whose it is, so that one of hive's that the space has its own of by that name can be used too. */
 const named = ({ whose, name }) => `${whose}:${name}`;
 
-/** The factory in use or why there is none, the rows of the factories, and the look at one of them, under its row, or under them all when that row is gone meanwhile, so that why it couldn't be used can still be read. `shows` is the folder of the factory that the tile Factory draws, or null, and `draws` what a click on a row calls. */
-function factorySection(t, id, { uses, problem, factories }, edit, { shows, draws }) {
+/** The factory in use or why there is none, in red why each repo that its factory isn't for starts no card, the rows of the factories, and the look at one of them, under its row, or under them all when that row is gone meanwhile, so that why it couldn't be used can still be read. `shows` is the folder of the factory that the tile Factory draws, or null, and `draws` what a click on a row calls. */
+function factorySection(t, id, { uses, problem, notFor = [], factories }, edit, { shows, draws }) {
   const { look } = edit;
+  const reasons = [...new Set(notFor.map(({ why }) => why))]; // A repo with two links has the same one twice.
   const lost = look?.factory !== undefined && !factories.some((each) => named(each) === look.factory);
   return panel(t, `${id}-factories`)
     .child(title("Factory"))
     .child(problem === undefined ? div().id(`${id}-uses`).text_color(t.foreground).child(uses) : div().id(`${id}-problem`).text_color(t.ansi1).child(problem))
+    .children(reasons.map((why, i) => div().id(`${id}-not-for-${i}`).text_color(t.ansi1).child(why)))
     .child(v_flex().w_full().gap(2).children(factories.map((each, i) => row(t, `${id}-factory-${i}`, each, `${id}-look`, edit, each.folder === shows, draws))))
     .when(lost, (el) => el.child(lookPart(t, `${id}-look`, edit)));
 }

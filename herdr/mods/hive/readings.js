@@ -72,6 +72,18 @@ export function verdictOf(rows, update) {
   return unsure ? { count: 0, level: "problem", text: "can't tell" } : { count: 0, level: "ok", text: "all fine" };
 }
 
+/**
+ * The median of the times, which of an even number is the mean of the two in the middle, or null with none.
+ * @param {number[]} times
+ * @returns {number | null}
+ */
+export function median(times) {
+  if (times.length === 0) return null;
+  const sorted = [...times].sort((a, b) => a - b);
+  const half = sorted.length / 2;
+  return (sorted[Math.ceil(half) - 1] + sorted[Math.floor(half)]) / 2;
+}
+
 /** 7h 53m, 6d 4h, 23d. */
 export function upFor(seconds) {
   const minutes = Math.floor(seconds / 60);

@@ -80,6 +80,9 @@ for (const [what, parts, fails, forAgent] of SHARDED) {
     const counted = parts.map((n) => ({ ...NAMES[n]!.counted, ...(isPinned && n !== "pinned" ? { without: [PINNED_AREA] } : {}), tests: fails.includes(n) ? 2 : 1 }));
     const inOrder = (all: object[]) => all.map((one) => JSON.stringify(Object.entries(one).sort())).sort();
     assert.deepEqual(inOrder(uses().map((use) => Object.fromEntries(Object.entries(use).filter(([name]) => ["areas", "shard", "without", "tests"].includes(name))))), inOrder(counted), "each part is counted by itself, in the order they ended");
+    const ids = (isShard: boolean) => [...new Set(uses().filter(({ shard }) => (shard !== undefined) === isShard).map(({ split }) => typeof split))];
+    assert.deepEqual([ids(true), ids(false)], [isSplit ? ["string"] : [], isSplit && !isPinned ? [] : ["undefined"]], "only a shard has the id of a split run");
+    if (isSplit) assert.equal(new Set(uses().flatMap(({ split }) => split ?? [])).size, 1, "the shards have the same one");
   });
 }
 
