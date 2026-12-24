@@ -49,9 +49,12 @@ export function button(t, id, label, tip, click, first = false) {
     : box.cursor_pointer().tooltip(tip).hover((s) => s.bg(t.hover)).on_click(click));
 }
 
-/** The button that opens `link` in the browser, or nothing when there is none. It comes from the card's run, and anything but a web page could open an app. */
+/** Whether `link`, which can be missing, is a web page. A card's links come from its run, and anything else could open an app. */
+export const isWebPage = (link) => /^https?:\/\//.test(link ?? "");
+
+/** The button that opens `link` in the browser, or nothing when it is no web page. */
 export function linkButton(t, id, label, tip, link, first = false) {
-  return /^https?:\/\//.test(link ?? "") ? [button(t, id, label, tip, (_event, cx) => cx.open_url(link), first)] : [];
+  return isWebPage(link) ?[button(t, id, label, tip, (_event, cx) => cx.open_url(link), first)] : [];
 }
 
 /** The same for the card's issue, which says `linear` when it is one of Linear's. */
