@@ -5,9 +5,9 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { compute, usesOf } from "../../src/runner/compute.ts";
+import { compute, testsBefore, usesOf } from "../../src/runner/compute.ts";
 import type { Use } from "../../src/runner/compute.ts";
-import "../fake-claude.ts"; // For a home folder of its own.
+import { clonedRepo } from "../fake-claude.ts"; // Which also gives this file a home folder of its own.
 
 const CLI = path.join(import.meta.dirname, "../../src/cli.ts");
 const FILE = path.join(homedir(), ".hive/compute.jsonl");
@@ -92,3 +92,36 @@ test("the runs of a repo leave out each damaged line, also one that is JSON, and
   ].join("\n"));
   assert.deepEqual(usesOf("api", 5).map((use) => JSON.parse(JSON.stringify(use))), [used(30), used(1, ended)]);
 });
+
+/** A run of the areas runner and card that passed as one. Each row below has a second one, a day later unless it says when. */
+const PASSED = { time: "2026-12-20T10:00:00.000Z", repo: "repo", seconds: 60, cpu: 90, passed: true, tests: 510, areas: ["runner", "card"] };
+const LATER = { ...PASSED, time: "2026-12-21T10:00:00.000Z", tests: 7 };
+
+/** Each row is the second line of the history, whether it counts for a run of the areas card and runner, and whether that goes by it when it is the only line. */
+const BEFORE: [what: string, line: object, counts: boolean, alone: boolean][] = [
+  ["a later run of the same areas", LATER, true, true],
+  ["a later run of the same areas in another order, one with a / at its end and one twice", { ...LATER, areas: ["card/", "runner", "card"] }, true, true],
+  ["an earlier run that stands later in the file", { ...LATER, time: "2026-12-19T10:00:00.000Z" }, false, true],
+  ["a shard", { ...LATER, shard: "1/2" }, false, false],
+  ["a run that failed", { ...LATER, passed: false }, false, false],
+  ["a run that reported no number of tests", { ...LATER, tests: undefined }, false, false],
+  ["a run of another repo", { ...LATER, repo: "api" }, false, false],
+  ["a run of one of the areas", { ...LATER, areas: ["card"] }, false, false],
+  ["a run of the areas and another", { ...LATER, areas: ["card", "runner", "watch"] }, false, false],
+  ["a run of as many areas, one of them another", { ...LATER, areas: ["card", "watch"] }, false, false],
+  ["a run of all the tests", { ...LATER, areas: undefined }, false, false],
+  ["a run that left an area out", { ...LATER, without: ["card/deep"] }, false, false],
+];
+
+for (const [what, line, counts, alone] of BEFORE) {
+  test(`how many tests some areas had last goes by ${counts ? "" : "the other run, and not by "}${what}`, (t) => {
+    const { checkout } = clonedRepo(t);
+    mkdirSync(path.dirname(FILE), { recursive: true });
+    const has = (...lines: object[]) => {
+      writeFileSync(FILE, lines.map((one) => `${JSON.stringify(one)}\n`).join(""));
+      return testsBefore(checkout, ["card", "runner"]);
+    };
+    assert.equal(has(PASSED, line), counts ? 7 : 510);
+    assert.equal(has(line), alone ? 7 : null, "as the only line");
+  });
+}

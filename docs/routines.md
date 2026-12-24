@@ -240,6 +240,19 @@ blueprint:
       to: end
 ```
 
+Beside it, `automations/flaky-tests/automation.md` says in the spec's form which step the routine runs and what starts it:
+
+```
+---
+displayName: Flaky tests
+stage: judge
+triggers:
+  - provider: hive
+    event: do
+---
+Find the flaky tests of this repo.
+```
+
 - **The `blueprint` has one step,** which the agent does. hive refuses a routine with none or more than one, or whose step has a gate, `x-web`, `x-may` or [steps inside it](the-factory-spec.md#steps-inside-a-step). It also refuses one whose step has `x-services`, `x-keep-services`, `x-tests` or `x-findings`, or whose start has an edge with `x-label`, whatever the value, also `none` or `false`. Only a card's factory has a use for those, and they do nothing in a routine, as the problem says: `factory.yaml judge: it has x-services, which does nothing in a routine`. A routine that imports something, or that has a skill, or a problem with an automation or with [a file that hive only checks](the-factory-spec.md#files-that-hive-only-checks), in its own folder, can be told [another problem first](#a-routine-that-extends-an-import).
 - **`repositories` is empty,** since a routine works in the repo that it is started in. hive [refuses a routine with an entry there](the-factory-spec.md#the-repos-that-a-factory-and-its-workers-name): `factory.yaml: it has repositories, and a routine works in the repo that it is started in`.
 - **`workers/judge/worker.md`** says who the agent is, as in a factory. The routine's one worker has `workerRole: foreman`, since hive refuses a routine without [exactly one foreman, which is its blueprint's `worker`](the-factory-spec.md#the-foreman):
@@ -257,7 +270,7 @@ blueprint:
 - **`x-subagents: true`** on the step lets the agent start [subagents](step-keys.md#letting-a-step-start-subagents), as it does on a factory's step, and as [`doc-promises`](#routines) and `dead-code` have it. They can do no more than the agent: only read, and run `hive test`. With `false`, or without the key, the agent can start none, and hive refuses a routine where it is anything else.
 - **`x-pulls`** is hive's own key too, at the top of `factory.yaml`, beside `name`, as in `x-pulls: 100`. hive then gives the agent the descriptions of that many of the repo's last merged pull requests, as files, as [`lessons`](#routines) has them, and tells it where they are. It is a whole number from 1 to 1000. Leave it out for a routine that reads none.
 - **`x-uses`** is hive's own key too, beside `x-pulls`, as in `x-uses: 30`. hive then gives the agent the repo's runs of the tests that ended in that many days, as [`test-analysis`](#routines) has them, and tells it where they are. It is a whole number of days from 1 to 365. Leave it out for a routine that reads none. Only a routine can have `x-pulls` or `x-uses`: a factory that cards go through [can't be used](the-factory-spec.md#what-hive-refuses-of-020) with either.
-- **`automations/<name>/automation.md`** is not needed. It makes the routine a stage and an automation of the spec. One that is on has to name the routine's one step as its `stage`, and to have hive's own trigger, `provider: hive` with `event: do`, and no other. [What hive refuses of 0.2.0](the-factory-spec.md#what-hive-refuses-of-020) has such a file, and the problem for each that hive refuses. hive only checks the file, and does nothing else with it:
+- **`automations/<name>/automation.md`** makes the routine a stage and an automation of the spec. Each of hive's own routines has one, under the routine's name, but a routine can be used without. One that is on has to name the routine's one step as its `stage`, and to have hive's own trigger, `provider: hive` with `event: do`, and no other. [What hive refuses of 0.2.0](the-factory-spec.md#what-hive-refuses-of-020) has such a file, and the problem for each that hive refuses. hive only checks the file, and does nothing else with it:
   - `hive do` and the Routines tab still find a routine by its folder, and go by that name, not the automation's.
   - `enabled: false` doesn't keep the routine from running. It only has hive let any trigger and any `stage` be, as long as the settings pass [the spec's schema](the-factory-spec.md#the-schemas).
   - The text below the settings isn't given to the agent, which gets the step's prompt.

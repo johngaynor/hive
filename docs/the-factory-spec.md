@@ -209,7 +209,7 @@ A worker's `spawnableBy` lists the workers that may spawn it. The spec doesn't a
 | `workers/@<alias>/`, also in an import | A folder | `workers/@<alias>/<name>: it overrides an imported worker in place, which hive can't read yet. Write workers/<name>/worker.md with extends: <alias>/<name>`, one for each |
 | `automations/@<alias>/`, `runners/@<alias>/`, `scorers/@<alias>/` or `routers/@<alias>/`, in the own folder of a factory or a routine | Any file or folder, also an automation with `enabled: false` | `automations/@<alias>/<name>: it overrides an imported automation in place, which hive can't read yet`, or the same with `runner`, `scorer` or `router`, one for each |
 
-**An automation that is on is refused when it promises a start that hive can't give.** In the spec, an automation starts work on a schedule, an event or a webhook. hive starts nothing on any of these, so you would wait for a nightly run that never comes. In a factory that cards go through, that is every automation that is on. [A routine](routines.md) runs when you start it, so it can have this one, as `flaky-tests` would in `automations/flaky-tests/automation.md`:
+**An automation that is on is refused when it promises a start that hive can't give.** In the spec, an automation starts work on a schedule, an event or a webhook. hive starts nothing on any of these, so you would wait for a nightly run that never comes. In a factory that cards go through, that is every automation that is on. [A routine](routines.md) runs when you start it, so it can have this one, as `flaky-tests` has in `automations/flaky-tests/automation.md`:
 
 ```
 ---

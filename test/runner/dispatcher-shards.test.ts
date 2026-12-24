@@ -3,7 +3,7 @@
 // a shard that ends early, or a stop, ends the others.
 
 import assert from "node:assert/strict";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
@@ -16,10 +16,16 @@ import { NONE_FOR_LONG, clock } from "../fake-machines.ts";
 import { remember } from "../leftovers.ts";
 import { MINUTE, ofRoutine, startAll, test } from "./dispatcher-shared.ts";
 
+/** Writes hive's history of the runs that it has counted, with one of `areas` that passed as one with that many tests. The repo is named as clonedRepo names its folder. */
+function countedBefore(areas: string[], tests: number): void {
+  save(path.join(hiveFolder(), "compute.jsonl"), `${JSON.stringify({ time: "2026-12-20T10:00:00.000Z", repo: "repo", seconds: 600, cpu: 900, passed: true, tests, areas })}\n`);
+}
+
 /** Each row is a run that goes as one, as it did before shards: whether its repo's hive.yaml on origin splits the tests, the areas that it runs, whether it is a routine's, and whether a dispatcher runs. The last two are in a repo that pins an area too, which does nothing to them. */
 const AS_ONE: [what: string, shards: number | undefined, areas: string[], routine: boolean, dispatcher: boolean][] = [
   ["a run of a repo with no test-shards", undefined, [], false, true],
   ["a run of some areas", 3, ["tests"], false, true],
+  ["a run of some areas of a repo with no test-shards", undefined, ["tests"], false, true],
   ["a routine's run", 3, [], true, true],
   ["a run with no dispatcher", 3, [], false, false],
 ];
@@ -37,6 +43,7 @@ for (const [what, shards, areas, routine, dispatcher] of AS_ONE) {
     assert.deepEqual([shardsIn(home), withoutIn(home)], [["none"], [`${areas.join(" ") || "all"}: none`]]);
     if (dispatcher) assert.deepEqual(statuses(home), ["passed"]);
     assert.deepEqual(uses().map((use) => "shard" in use), [false], "it is counted once, and not as a shard");
+    if (shards === undefined) assert.doesNotMatch(stderr, /The tests run as/, "nothing is said of shards in a repo that has none");
   });
 }
 
@@ -65,9 +72,10 @@ for (const [what, at, shards, areas, others, marks] of MARKED) {
   });
 }
 
-/** Each row is a run: how many shards its repo's hive.yaml splits the tests into, the areas that it runs, the names of the free workers beside the dispatcher's own, and the areas and shard that the dispatcher says of each machine that runs it. */
+/** Each row is a run: how many shards its repo's hive.yaml splits the tests into, the areas that it runs, which had 500 tests before when it goes in shards, the names of the free workers beside the dispatcher's own, and the areas and shard that the dispatcher says of each machine that runs it. */
 const SAYS_OF_RUN: [what: string, shards: number | undefined, areas: string[], others: string[], says: [areas: string[], shard: string][]][] = [
   ["a shard", 2, [], ["mini"], [[[], "1/2"], [[], "2/2"]]],
+  ["a shard of some areas", 2, ["runner", "card"], ["mini"], [[["runner", "card"], "1/2"], [["runner", "card"], "2/2"]]],
   ["a run of some areas", 2, ["tests"], [], [[["tests"], ""]]],
   ["a run of all the tests as one", undefined, [], [], [[[], ""]]],
 ];
@@ -82,6 +90,7 @@ for (const [what, shards, areas, others, says] of SAYS_OF_RUN) {
     })];
     for (const name of others) await until(`${name} takes runs`, () => said().includes(`${name}: takes runs.\n`));
     const { folder } = cardAt(t, "a", shards);
+    if (areas.length > 0 && says.length > 1) countedBefore(areas, 500);
     const run = startTest(t, folder, ...areas);
     await until("a runs on each machine", () => homes.every((one) => hasBegun(one, "a")));
     const busy = (await standsHere())!.machines.filter(({ state }) => state === "busy");
@@ -101,16 +110,18 @@ else
 ${NAMED}
 fi`;
 
-/** Each row is how the machines stand when hive test asks, in a repo with test-shards: 3: the names of the free workers beside the dispatcher's own, how many runs wait, the TEST_SHARD of each run that the run goes as, and what hive test says of that. */
-const SPLITS: [what: string, others: string[], waiting: number, shards: string[], says: string][] = [
+/** Each row is how the machines stand when hive test asks, in a repo with test-shards: 3: the names of the free workers beside the dispatcher's own, how many runs wait, the TEST_SHARD of each run that the run goes as, what hive test says of that, and the areas that it is given, which had 500 tests before, or none for all the tests. */
+const SPLITS: [what: string, others: string[], waiting: number, shards: string[], says: string, ...areas: string[]][] = [
   ["3 workers are free, it goes as 3 shards side by side", ["mini", "studio"], 0, ["1/3", "2/3", "3/3"], "The tests run as 3 shards, as the repo's hive.yaml says, and what they print shows once all have ended."],
   ["2 workers are free, it goes as 2 shards side by side", ["mini"], 0, ["1/2", "2/2"], "The tests run as 2 shards, one for each machine that is free, and what they print shows once all have ended."],
   ["only the dispatcher's own worker is free, it goes as one", [], 0, ["none"], "The tests run as one, since fewer than 2 machines are free."],
   ["1 run waits for a machine, it goes as one", [], 1, ["none"], "The tests run as one, since 1 run waits for a machine."],
   ["2 runs wait for a machine, it goes as one", [], 2, ["none"], "The tests run as one, since 2 runs wait for a machine."],
+  ["a run is of some areas and only the dispatcher's own worker is free, it goes as one", [], 0, ["none"], "The tests run as one, since fewer than 2 machines are free.", "runner", "card"],
+  ["a run is of some areas and 1 run waits for a machine, it goes as one", [], 1, ["none"], "The tests run as one, since 1 run waits for a machine.", "runner", "card"],
 ];
 
-for (const [what, others, waiting, shards, says] of SPLITS) {
+for (const [what, others, waiting, shards, says, ...areas] of SPLITS) {
   test(`with test-shards: 3, when ${what}, each run of it in the queue has its TEST_SHARD, and hive test says so and gives one result with the sum of their tests`, async (t) => {
     const { home, said } = await startDispatcher(t, SHARD_WAITS_OR_NAMED);
     const computers = others.map((name) => {
@@ -122,7 +133,9 @@ for (const [what, others, waiting, shards, says] of SPLITS) {
     const homes = [home, ...computers.map((computer) => computer.home)];
     const before = waiting === 0 ? [] : await startAll(t, home, ["a", "b", "c"].slice(0, waiting + 1));
     const { repo, folder } = cardAt(t, "t", 3);
-    const run = startTest(t, folder);
+    if (areas.length > 0) countedBefore(areas, 500);
+    const earlier = uses().length;
+    const run = startTest(t, folder, ...areas);
     const kinds = shards.length > 1 ? `${shards.length} shards` : "one";
     await until(`hive test says that the tests run as ${kinds}`, () => run.said().includes("The tests run as "));
     if (shards.length > 1) await until("each worker runs a shard at once", () => homes.every((one) => shardsIn(one).length === 1));
@@ -137,7 +150,7 @@ for (const [what, others, waiting, shards, says] of SPLITS) {
     assert.deepEqual(statuses(home), [...before, ...shards].map(() => "passed"), "each shard reached the queue as a run of its own");
     assert.deepEqual(logOf(repo).map(({ event, tests }) => [event, tests]), [["started", undefined], ["passed", shards.length]]);
     if (waiting > 0) return; // The runs before it are counted, and named, as its are.
-    assert.deepEqual(uses().map(({ shard = "none", tests, passed }) => [shard, tests, passed]).sort(), shards.map((shard) => [shard, 1, true]), "each shard is counted by itself, and marked as one");
+    assert.deepEqual(uses().slice(earlier).map(({ shard = "none", tests, passed }) => [shard, tests, passed]).sort(), shards.map((shard) => [shard, 1, true]), "each shard is counted by itself, and marked as one");
     const started = didFor(home, "a-card").filter((line) => line.includes("Started on"));
     const each = shards.length > 1 ? shards.map((shard) => `a-card: Started on X (shard ${shard.replace("/", " of ")})`) : ["a-card: Started on X"];
     assert.deepEqual(started.map((line) => line.replace(/ on (this Mac|mini|studio)\b/, " on X")).sort(), each);
@@ -147,6 +160,63 @@ for (const [what, others, waiting, shards, says] of SPLITS) {
     for (const shard of shards) assert.ok(printed.includes(`printed by ${shard}\n`), printed);
   });
 }
+
+/** Tests that say which shard they are and of which areas, and report one test that passed. */
+const SAYS_BOTH = `${SAYS_SHARD}; echo passed >> "$HIVE_TESTS_REPORT"; ${SAYS_WITHOUT}`;
+
+/** Starts a dispatcher whose tests are SAYS_BOTH, with mini as a second machine, and gives back the home folder of each. */
+async function twoMachines(t: TestContext): Promise<string[]> {
+  const { home, said } = await startDispatcher(t, SAYS_BOTH);
+  const mini = otherComputer(t, tokenOf(home));
+  startWorker(mini, portOf(home), "mini");
+  await until("mini takes runs", () => said().includes("mini: takes runs.\n"));
+  return [home, mini.home];
+}
+
+const bothIdle = async () => (await standsHere())!.machines.filter(({ state }) => state === "idle").length === 2;
+
+const IN_2 = "The tests run as 2 shards, as the repo's hive.yaml says, and what they print shows once all have ended.";
+
+/** Each row is the history that hive has before a run of the areas runner and card while 2 machines are idle: how many tests a run of them that passed as one had, or what is at the path of the history in place of that. Then how hive test is given the areas, the TEST_SHARD of each run that it goes as, and what it says of that. */
+const PARTIAL: [what: string, before: number | "nothing" | "a folder", areas: string[], shards: string[], says: string[]][] = [
+  ["had 499 tests", 499, ["runner", "card"], ["none"], []],
+  ["had 500 tests", 500, ["runner", "card"], ["1/2", "2/2"], [IN_2]],
+  ["had 500 tests when they were given in another order", 500, ["card/", "runner"], ["1/2", "2/2"], [IN_2]],
+  ["have no earlier run", "nothing", ["runner", "card"], ["none"], ["The tests run as one, since hive has counted no run of these areas that passed as one and reported its tests, so it can't tell how many they have."]],
+  ["have a history that can't be read", "a folder", ["runner", "card"], ["none"], ["The tests run as one, since hive can't read how many tests these areas had: EISDIR: illegal operation on a directory, read"]],
+];
+
+for (const [what, before, areas, shards, says] of PARTIAL) {
+  test(`with test-shards: 2 and 2 idle machines, a run of areas that ${what} goes as ${shards.length === 1 ? "one" : "2 shards, each with the areas and its TEST_SHARD"}, and hive test says ${says.length === 0 ? "nothing of it" : "so"}`, async (t) => {
+    const homes = await twoMachines(t);
+    if (typeof before === "number") countedBefore(["runner", "card"], before);
+    else if (before === "a folder") mkdirSync(path.join(hiveFolder(), "compute.jsonl"));
+    const { checkout } = repoWithFile(t, 2);
+    const earlier = before === "a folder" ? 0 : uses().length;
+    await until("both machines are idle", bothIdle);
+    const { status, stdout, stderr } = hiveTest(checkout, ...areas);
+    assert.equal(status, 0, stdout + stderr);
+    assert.deepEqual(stderr.match(/^The tests run as .*$/gm) ?? [], says);
+    assert.deepEqual(homes.flatMap(shardsIn).sort(), shards);
+    assert.deepEqual(homes.flatMap(withoutIn), shards.map(() => `${areas.join(" ")}: none`));
+    if (before === "a folder") return; // No line can be added to it.
+    assert.deepEqual(uses().slice(earlier).map(({ areas, shard = "none" }) => [areas, shard]).sort((a, b) => String(a[1]).localeCompare(String(b[1]))), shards.map((shard) => [areas, shard]));
+  });
+}
+
+test("after a run of some areas went as shards, the next run of them does too, though each shard had fewer than 500 tests", async (t) => {
+  const homes = await twoMachines(t);
+  countedBefore(["runner", "card"], 500);
+  const { checkout } = repoWithFile(t, 2);
+  for (const lines of [3, 5]) {
+    await until("both machines are idle", bothIdle);
+    const { status, stdout, stderr } = hiveTest(checkout, "runner", "card");
+    assert.equal(status, 0, stdout + stderr);
+    assert.ok(stderr.includes(IN_2), stderr);
+    assert.deepEqual([uses().length, uses().at(-1)!.tests], [lines, 1], "each shard has a line, with its own one test");
+  }
+  assert.deepEqual(homes.flatMap(shardsIn).sort(), ["1/2", "1/2", "2/2", "2/2"]);
+});
 
 /** Tests that report one of their two, and then report nothing more, and don't end. */
 const STUCK = 'printf "total 2\\nstarted a.test.ts\\npassed one\\n" >> "$HIVE_TESTS_REPORT"; touch "$HOME/waits"; sleep 1000';

@@ -136,9 +136,16 @@ const FACTORIES: [what: string, make: (t: TestContext) => string][] = [
   ["a factory that imports nothing", copyOfFactory],
   ["a factory that imports", (t) => strictOf(t).folder],
 ];
-/** Each row is a routine that can be used, whose one step is find. */
+/** A copy of the routine dead-code without its automation, which only a routine can have and which names its step. */
+function withoutAutomation(t: TestContext): string {
+  const folder = path.join(tempFolder(t), "own");
+  cpSync(DEAD_CODE, folder, { recursive: true });
+  rmSync(path.join(folder, "automations"), { recursive: true });
+  return folder;
+}
+/** Each row is a routine that can be used, whose one step is find, and which has no automation. */
 const ROUTINES: [what: string, make: (t: TestContext) => string][] = [
-  ["a routine that imports nothing", (t) => { const folder = path.join(tempFolder(t), "own"); cpSync(DEAD_CODE, folder, { recursive: true }); return folder; }],
+  ["a routine that imports nothing", withoutAutomation],
   ["a routine that imports", (t) => sharedRoutine(t).folder],
 ];
 /** Each of both, with how hive reads it. */
@@ -396,8 +403,7 @@ const INSIDE_ROUTINE: [what: string, worker: string, keys: string, start: string
 const looking = (worker: string, keys: string, start: string) => `blueprint: { worker: finder, start: { to: look }, stages: { look: { worker: ${worker}, to: end${keys}, start: { to: ${start} }, stages: { read: { worker: finder, prompt: Read., to: end } } } } }\n`;
 for (const [what, worker, keys, start, ...problems] of INSIDE_ROUTINE) {
   test(`a routine that imports nothing, with an automation with a schedule and steps inside its step, which has ${what}, gets no advice on those steps`, (t) => {
-    const folder = path.join(tempFolder(t), "own");
-    cpSync(DEAD_CODE, folder, { recursive: true });
+    const folder = withoutAutomation(t);
     writeWorker(folder, "other", "description: Helps.", "You help.");
     writeFileSync(path.join(folder, "factory.yaml"), `schemaVersion: "0.2.0"\nname: Own\nrepositories: []\nworkerDefaults: { model: opus }\n${looking(worker, keys, start)}`);
     automation("nightly", SCHEDULE)(folder);
@@ -1920,6 +1926,7 @@ const SETTLED_BY: [what: string, top: object, shared: (folder: string) => void, 
     HIGH,
     (folder, sha, own) => {
       cpSync(own, folder, { recursive: true });
+      rmSync(path.join(folder, "automations"), { recursive: true, force: true }); // The routine has one, which is refused where this is read as a factory.
       withImports(folder, { "base.yaml": `source: acme/parts@${sha}\n` });
     },
   ],

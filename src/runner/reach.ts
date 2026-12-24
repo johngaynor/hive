@@ -67,7 +67,7 @@ export const PINNED = "x-pinned";
 /** The header that is `yes` in what a dispatcher that knows TEST_WITHOUT answers to hive test, and that has the areas that the tests of a run are to leave out when it goes to a worker, as AREAS has those that it is of. */
 export const WITHOUT = "x-without";
 
-/** The header that has the shard of a run that goes to a worker, such as 2/4, or nothing for all the tests. */
+/** The header that has the shard of a run that goes to a worker, such as 2/4, or nothing when it is no shard. */
 export const SHARD = "x-shard";
 
 /** What a shard looks like, such as 2/4, with no more in it, since worker.sh puts it in the command that runs the tests. */
@@ -364,7 +364,7 @@ export interface WorkerState {
   tests?: Tally | undefined;
   /** The areas of the tests that its run is of, or none when it is of them all. It is left out when it isn't busy, and by a dispatcher of an older hive. */
   areas?: string[] | undefined;
-  /** The shard of all the tests that its run is, such as 2/4, or "" when it is no shard. It is left out as `areas` is. */
+  /** The shard of `areas`, or of all the tests with none, that its run is, such as 2/4, or "" when it is no shard. It is left out as `areas` is. */
   shard?: string | undefined;
 }
 

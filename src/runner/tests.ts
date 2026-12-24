@@ -17,7 +17,7 @@ import { setTimeout } from "node:timers/promises";
 import { headOf } from "../card/card.ts";
 import { fileFlaky } from "../card/flaky.ts";
 import { HIVE } from "../git/code.ts";
-import { countUse } from "./compute.ts";
+import { countUse, testsBefore } from "./compute.ts";
 import type { Use } from "./compute.ts";
 import { HiveError, saidBy } from "../error.ts";
 import { factoryFor } from "../card/run-factory.ts";
@@ -58,8 +58,11 @@ const LOOK = 1000;
 /** What is said of a run that the dispatcher has no worker free for. */
 const WAITING = "Waiting for this run's turn.";
 
-/** Into how many shards a run of all the tests goes at most while the dispatcher rents at the level max, in a repo whose test-shards is lower. docs/tests.md names it too. */
+/** Into how many shards a run goes at most while the dispatcher rents at the level max, in a repo whose test-shards is lower. docs/tests.md names it too. */
 const SHARDS_AT_MAX = 8;
+
+/** How many tests a run of some areas has at least to go in shards. One with fewer ends soon on one machine. docs/tests.md names it too. */
+const TESTS_TO_SPLIT = 500;
 
 /** The file in git's own folder that has what the tests print while an agent's run goes on. */
 const OUTPUT = "hive-tests-output.txt";
@@ -84,9 +87,9 @@ exit $code`;
  * that failed, the tests that did come last. While a dispatcher runs on this
  * computer, they go through that, and as shards, as testInParts says, when the
  * repo's hive.yaml on origin's default branch has test-shards, the run is of
- * all of them and the dispatcher's machines are free for them, as shardsNow
- * says. Each area of the run that test-on there pins goes as a run of its own,
- * only to the machine that it is pinned to, and the rest leaves it out, as
+ * all of them, or of areas with many tests, as hasMany says, and the
+ * dispatcher's machines are free for them, as shardsNow says. Each area of the
+ * run that test-on there pins goes as a run of its own, only to the machine that it is pinned to, and the rest leaves it out, as
  * partsOf says. Otherwise they run here at once, on a Mac in
  * hive's sandbox, as on a worker, and in the checkout of hive that runs this
  * not at all. At a step whose services are up, they always run here, outside
@@ -137,7 +140,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
       if (dispatcher !== null) {
         const { shards, pins } = rulesFor(checkout, areas);
         for (const { area, machine } of pins) console.error(plain(`${area} runs on ${machine}, where the repo's hive.yaml pins it.`));
-        const split = shards === null ? null : await shardsNow(shards, pins.length > 0);
+        const split = shards === null || (areas.length > 0 && !hasMany(checkout, areas)) ? null : await shardsNow(shards, pins.length > 0);
         const parts = partsOf(areas, pins, split);
         if (parts.length > 1) {
           const joined = await testInParts(dispatcher, checkout, queue, parts, split, { areas, first, card });
@@ -175,11 +178,11 @@ const holds = (outer: string, inner: string) => outer === inner || inner.startsW
 
 /**
  * How the repo's hive.yaml on origin's default branch has a run of `areas` of
- * `checkout` go, or of all the tests with none: into how many shards it is split,
- * or null for none, as only a run of all of them can be, and the pinned areas that
- * it runs, by themselves or in a folder that holds them. When hive can't tell, or
- * the repo's just test takes no areas, so that a pinned one can't be a run of its
- * own, there are none, and it says why.
+ * `checkout` go, or of all the tests with none: into how many shards it can be
+ * split, or null for none, as for a run of some areas that has a pinned one, and
+ * the pinned areas that it runs, by themselves or in a folder that holds them.
+ * When hive can't tell, or the repo's just test takes no areas, so that a pinned
+ * one can't be a run of its own, there are none, and it says why.
  */
 function rulesFor(checkout: string, areas: string[]): { shards: number | null; pins: Pin[] } {
   const isAll = areas.length === 0;
@@ -188,14 +191,14 @@ function rulesFor(checkout: string, areas: string[]): { shards: number | null; p
   try {
     rules = readTestRules(checkout);
   } catch (error) {
-    if (isAll) console.error(plain(`The tests run as one, since hive can't tell whether to run them in shards: ${saidBy(error)}`));
+    console.error(plain(`The tests run as one, since hive can't tell whether to run them in shards: ${saidBy(error)}`));
     noPins(saidBy(error));
     return { shards: null, pins: [] };
   }
-  const shards = isAll ? rules.shards : null;
   const pins = Object.entries(rules.testOn)
     .map(([area, machine]) => ({ area: bare(area), machine }))
     .filter(({ area }) => isAll || areas.some((asked) => holds(bare(asked), area)));
+  const shards = isAll || pins.length === 0 ? rules.shards : null;
   if (!isAll || pins.length === 0) return { shards, pins }; // Whether it takes the areas that were asked for is known already.
   try {
     if (takesAreas(checkout)) return { shards, pins };
@@ -206,13 +209,30 @@ function rulesFor(checkout: string, areas: string[]): { shards: number | null; p
   return { shards, pins: [] };
 }
 
+/**
+ * Whether `areas` have so many tests that a run of them is to go in shards, by the
+ * newest run of them that passed as one, since hive learns how many a run has only
+ * once it has started. When hive can't tell, they haven't, and it says why.
+ */
+function hasMany(checkout: string, areas: string[]): boolean {
+  let tests: number | null;
+  try {
+    tests = testsBefore(checkout, areas);
+  } catch (error) {
+    console.error(plain(`The tests run as one, since hive can't read how many tests these areas had: ${saidBy(error)}`));
+    return false;
+  }
+  if (tests === null) console.error("The tests run as one, since hive has counted no run of these areas that passed as one and reported its tests, so it can't tell how many they have.");
+  return tests !== null && tests >= TESTS_TO_SPLIT;
+}
+
 /** A run that hive test hands in to the dispatcher, by itself or as one of several that make up the run that was asked for. */
 interface Part {
   /** What hive test calls it as it ends, and over what it printed, where a pinned one's machine follows. */
   name: string;
   /** The areas that it runs, or undefined for all of them. */
   areas?: string[] | undefined;
-  /** Which shard of all the tests it is, such as 2/4. */
+  /** Which shard it is, such as 2/4, of those areas, or of all the tests. */
   shard?: string | undefined;
   /** The areas that it leaves out, since each is another part. */
   without?: string[] | undefined;
@@ -222,9 +242,10 @@ interface Part {
 
 /**
  * The runs that a run of `areas`, or of all the tests with none, goes as: one for
- * each of `pins`, and then the rest, in shards when there is a `split`. There is
- * no rest when only pinned areas were asked for. The rest leaves out all that is
- * pinned, and so does a pinned area with another one inside it.
+ * each of `pins`, and then the rest, in shards when there is a `split`, each with
+ * the areas that were asked for. Areas with a pinned one have no `split`, as
+ * rulesFor says. There is no rest when only pinned areas were asked for. The rest
+ * leaves out all that is pinned, and so does a pinned area with another one inside it.
  */
 function partsOf(areas: string[], pins: Pin[], split: Split | null): Part[] {
   const orNone = (names: string[]) => (names.length > 0 ? names : undefined);
@@ -235,7 +256,7 @@ function partsOf(areas: string[], pins: Pin[], split: Split | null): Part[] {
     without: orNone(pins.map((other) => other.area).filter((other) => other !== area && holds(area, other))),
   }));
   const without = orNone(pins.map(({ area }) => area));
-  if (split !== null) return [...pinned, ...Array.from({ length: split.n }, (_, i): Part => ({ name: `Shard ${i + 1} of ${split.n}`, shard: `${i + 1}/${split.n}`, without }))];
+  if (split !== null) return [...pinned, ...Array.from({ length: split.n }, (_, i): Part => ({ name: `Shard ${i + 1} of ${split.n}`, areas: orNone(areas), shard: `${i + 1}/${split.n}`, without }))];
   const rest = areas.filter((asked) => !pins.some(({ area }) => holds(area, bare(asked))));
   return areas.length === 0 || rest.length > 0 ? [...pinned, { name: "The other tests", areas: orNone(rest), without }] : pinned;
 }
@@ -247,8 +268,8 @@ interface Split {
 }
 
 /**
- * Into how many shards a run of all the tests goes now, when `testShards` is the
- * test-shards of the repo's hive.yaml, or null for one run. It asks the dispatcher
+ * Into how many shards a run of all the tests, or of areas with many, goes now,
+ * when `testShards` is the test-shards of the repo's hive.yaml, or null for one run. It asks the dispatcher
  * how its machines stand, just before the run is handed in. The run goes as one,
  * and it says why, when a run waits for a machine, when fewer than 2 machines are
  * idle, or when the dispatcher can't say. Otherwise it goes as one shard for each
@@ -786,7 +807,7 @@ function noteIfPossible(folder: string, doing: string): void {
 interface Own {
   out?: number | undefined;
   areas?: string[] | undefined;
-  /** For a shard of a run of all the tests through the dispatcher: which it is, such as 2/4. */
+  /** For a shard of a run through the dispatcher: which it is, such as 2/4, of `areas`, or of all the tests. */
   shard?: string | undefined;
   /** For a run through the dispatcher: the areas that its tests are to leave out, since each is pinned and is a run of its own. */
   without?: string[] | undefined;

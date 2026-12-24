@@ -32,7 +32,7 @@ export interface Use {
   card?: { id: string | null; title: string } | undefined;
   /** The areas of the tests that ran, when that wasn't all of them. */
   areas?: string[] | undefined;
-  /** Which shard of a run of all the tests it was, such as 2/4. A run that went as one has none, nor has a shard from before hive kept this. */
+  /** Which shard it was, such as 2/4, of a run of `areas`, or of all the tests with none. A run that went as one has none, nor has a shard from before hive kept this. */
   shard?: string | undefined;
   /** The areas that its tests left out, since each is pinned to a machine and was handed in as a run of its own. A run that left none out has none. */
   without?: string[] | undefined;
@@ -48,7 +48,7 @@ const PERIODS: [name: string, days: number][] = [["today", 1], ["7 days", 7], ["
 
 /** Counts a run of the tests of `checkout`. */
 export function countUse(checkout: string, run: Omit<Use, "time" | "repo">): void {
-  const use: Use = { time: new Date().toISOString(), repo: path.basename(worktreesOf(checkout).repo), ...run };
+  const use: Use = { time: new Date().toISOString(), repo: repoOf(checkout), ...run };
   try {
     hiveFolder();
   } catch {
@@ -114,6 +114,30 @@ export function usesOn(machine: string, most: number): Use[] {
     .filter(isIts)
     .sort((a, b) => Date.parse(b.time) - Date.parse(a.time))
     .slice(0, most);
+}
+
+/**
+ * How many tests `areas` had in the newest run of them that passed as one, in the
+ * repo that `checkout` is of, or null when there is none. The areas can be in any
+ * order. A run of them with an area left out is another run, and one that didn't
+ * report its tests is passed over, as is each shard. It throws when the runs can't
+ * be read.
+ */
+export function testsBefore(checkout: string, areas: string[]): number | null {
+  const repo = repoOf(checkout);
+  const asked = setOf(areas);
+  const before = readUses().filter((use) => use.repo === repo && use.passed === true && use.tests !== undefined && use.shard === undefined && setOf(use.areas) === asked && setOf(use.without) === "");
+  return before.sort((a, b) => Date.parse(b.time) - Date.parse(a.time))[0]?.tests ?? null;
+}
+
+/** The areas as one text, which is the same for the same ones in any order, and also with a / at the end of one. */
+function setOf(areas: string[] = []): string {
+  return [...new Set(areas.map((area) => area.replace(/\/+$/, "")))].sort().join(" ");
+}
+
+/** The name of the main folder of the repo that `checkout` is of, as in Use. */
+function repoOf(checkout: string): string {
+  return path.basename(worktreesOf(checkout).repo);
 }
 
 /** The machine that a run was on, as in Use, or nothing when that is this computer, also when the run is stored under the name that it has now, which is `own`. */
