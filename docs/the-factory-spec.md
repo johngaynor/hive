@@ -572,16 +572,15 @@ A factory, or a routine, can name shared parts in a git repo, in an import file:
 
 ```yaml
 # imports/base.yaml
-source: johngaynor/hive-factories@131a6e04ef01c287967a0470a55a9cf48b05b907
+source: johngaynor/hive-factories@193dabeb82da4a2763b23407ccb3518cd37cb168
 path: factories/default
-blueprints: { include: [default] }
-workers: { include: [foreman, reviewer] }
+bundles: [default]
 ```
 
 - **`source`**, which it must have, is the repo and the commit: the text `[<host>:]<owner>/<repo>@<sha>`, or the mapping `{ owner, repo, ref }`.
 - **`path`** is a folder in the repo, from its root, when the shared parts aren't at the root.
-- **`blueprints`, `workers` and [`settings`](#shared-settings)** say which to take, each as `{ include: [...], exclude: [...] }`. `exclude` takes names out of those in `include`.
 - **`bundles`** names groups of parts that the source has put together, as [Bundles](#bundles) says.
+- **`blueprints`, `workers` and [`settings`](#shared-settings)** say which to take by name, in place of `bundles` or beside it, each as `{ include: [...], exclude: [...] }`, such as `workers: { include: [foreman, reviewer] }`. `exclude` takes names out of those in `include`.
 
 **The source has to name a commit, by its 40-character SHA.** What a factory imports tells agents what to do, and a branch or a tag can be moved to another commit without a change to the factory. hive refuses these too, each as a problem of the factory, listed with all its others. `<file>` is the import file, such as `imports/base.yaml`:
 
@@ -1046,9 +1045,9 @@ A worker's `extends` has the same four too, as in `workers/reviewer: it extends 
 
 ## Changing hive's own factories
 
-`factories/default` and `factories/docs` in hive's checkout each hold only a `factory.yaml`, which extends, and an `imports/base.yaml`, which names a commit of [`johngaynor/hive-factories`](https://github.com/johngaynor/hive-factories). The steps, the workers and the prompts are there, in the folders of the same names, and so are the tests of what the prompts say. A change to one takes two pull requests:
+`factories/default` and `factories/docs` in hive's checkout each hold only a `factory.yaml`, which extends, and an `imports/base.yaml`, which names a commit of [`johngaynor/hive-factories`](https://github.com/johngaynor/hive-factories). The steps, the workers and the prompts are there, in the folders of the same names, and so are the tests of what the prompts say. Each of the two import files selects by the [bundle](#bundles) of its factory's name, `default` or `docs`, which the manifest in the folder there lists. A change to one takes two pull requests:
 
-1. **One in `hive-factories`,** with the change and its tests. Once it has merged, no card of hive's goes another way yet.
+1. **One in `hive-factories`,** with the change and its tests. A worker that it adds also goes in that bundle of the manifest there, or hive's factory doesn't import it. The one blueprint that the bundle can name is that of its own folder, since [hive refuses any other](#the-expanded-factory). Once it has merged, no card of hive's goes another way yet.
 2. **One in hive,** which puts the 40-character SHA of the merged commit in `source` of both import files. `test/factory/factory.test.ts` fails when the two name different commits.
 
 - **A card that starts after the second has merged,** and hive's checkout has it, goes through the changed factory, unless a card that started before leads to it. A card under way [stays with the folder that it started with](#the-expanded-factory), and so do its sub-issues and what its merge starts, also when they start later.
