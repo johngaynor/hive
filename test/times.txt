@@ -142,7 +142,7 @@
 72.5 test/runner/dispatcher-goes-back.test.ts
 75.6 test/runner/dispatcher-pinned.test.ts
 25.7 test/runner/dispatcher-purge.test.ts
-33.9 test/runner/dispatcher-queues.test.ts
+91.5 test/runner/dispatcher-queues.test.ts
 35.8 test/runner/dispatcher-refuses-partly.test.ts
 56.4 test/runner/dispatcher-refuses.test.ts
 17.3 test/runner/dispatcher-restart-itself.test.ts

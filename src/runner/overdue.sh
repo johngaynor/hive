@@ -78,13 +78,15 @@ processes() {
 # another one, outside the group that just test is in. So a process there with
 # such a parent is the run's too, unless it was there before. One that left for
 # a group of its own is only known when a look saw it, or its group, before its
-# parent ended, so this has to look often.
+# parent ended, so this has to look often. When ps tells of no process at all, as
+# when no more can start, this fails and leaves ours as it is.
 look() {
   seen=$({ printf '%s\n' "$ours" = "$there" =; processes; } | LC_ALL=C awk -v shell="$shell" -v own="$group" '
     $1 == "=" { part++; next }
     NF < 2 { next }
     part == 0 { known[$0]; next }
     part == 1 { before[$0]; next }
+    { any = 1 }
     $1 <= 1 || $4 ~ /^Z/ { next }
     { parent[$1] = $2; group[$1] = $3; key[$1] = $1 " " $5 " " $6 " " $7 " " $8 " " $9 }
     function is_ours(pid) {
@@ -93,7 +95,7 @@ look() {
       return !(key[pid] in before) && !(parent[pid] in group && group[parent[pid]] == own)
     }
     END {
-      if (own == "") exit 1
+      if (own == "" || !any) exit 1
       do {
         more = 0
         for (pid in key) if (pid != shell && !(pid in ours) && is_ours(pid)) {
@@ -103,7 +105,6 @@ look() {
         }
       } while (more)
       for (pid in ours) print key[pid]
-      exit NR == 0
     }') && ours=$seen
 }
 

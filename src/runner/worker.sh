@@ -29,9 +29,17 @@
 # their parent, for which it looks once a second, and by the mark that the tests
 # and all that they start have in their environment, HIVE_TEST_RUN_ and the name
 # of the run. At the end it goes on looking for both until it finds none, for 5
-# seconds after the first KILL at most. What starts meanwhile gets its TERM once its
-# parent has ended. When ps can't tell what runs, it says so. What may be missed once
-# its parent has ended is a process whose environment ps doesn't show with the mark:
+# seconds after the first KILL at most. Of what starts after the first TERM, only what
+# is in a group of its own gets a TERM too, and only once its parent has ended. It says
+# so when ps can't tell what runs, and when something can't be stopped, such as what
+# runs as another user. Two ends go another way:
+# - When the tests are overdue, stop_run of overdue.sh first stops all that is known by
+#   its parent, with a TERM at once, also for what starts meanwhile, and a KILL 2 seconds
+#   later.
+# - Where the tests have a user of their own, as below, all that this user runs gets one
+#   TERM, and what is still there 10 seconds later, or has started since, a KILL.
+# What may be missed once its parent has ended, but where the tests have a user of their
+# own, is a process whose environment ps doesn't show with the mark:
 # - one that was started with an environment made from nothing;
 # - on a Mac, a program of macOS's own, such as /bin/sleep;
 # - on Linux, one that keeps others from reading its environment, such as ssh-agent;
@@ -139,20 +147,35 @@ run() {
   wait $!
 }
 
-# Those of the lines $1, which are as in ours, whose processes aren't in the tests'
-# own group, which gets its signal as a whole. Two would be one too many for tests
-# that take the second to mean that they are to end at once. With alone as $2, only
-# those whose parent has ended. One that is there has had its TERM, and may have
-# started the process to clean up, as a server that drops its database does.
+# Those of ours that are to get a signal by their own ids, as lines like in ours. It
+# leaves out those in the tests' own group, which gets its signal as a whole, and those
+# in told. Two would be one too many for tests that take the second to mean that they are
+# to end at once. One that isn't in ran, so that it may have started since the first TERM,
+# is there only once its parent has ended. Before that, its parent has had its TERM, and
+# may have started it to clean up, as a server that drops its database does. This fails
+# when ps tells of no process at all.
 elsewhere() {
-  [ -n "$1" ] || return 0
-  { echo "$1"; echo =; [ "${2-}" != alone ] || echo "$ours"; echo =; processes; } | LC_ALL=C awk -v own="$group" -v shell="$shell" -v alone="${2-}" '
-    BEGIN { if (alone != "") parents[shell] }
+  [ -n "$ours" ] || return 0
+  { printf '%s\n' "$ours" = "$ran" = "$told" =; processes; } | LC_ALL=C awk -v own="$group" -v shell="$shell" '
+    BEGIN { parents[shell] }
     $1 == "=" { part++; next }
-    part == 0 { given[$0]; next }
-    part == 1 { parents[$1]; next }
-    { key = $1 " " $5 " " $6 " " $7 " " $8 " " $9 }
-    key in given && $3 != own && !($2 in parents) { print key }'
+    part == 0 { given[$0]; parents[$1]; next }
+    part == 1 { ran[$0]; next }
+    part == 2 { told[$0]; next }
+    { any = 1; key = $1 " " $5 " " $6 " " $7 " " $8 " " $9 }
+    key in given && !(key in told) && $3 != own && (key in ran || !($2 in parents)) { print key }
+    END { exit !any }'
+}
+
+# Sends the signal $1 to each process of the lines $2, and first to the process group
+# $3, when it is given one. It starts no other process for that, which could fail just
+# then, or those would count as told and never get it.
+signal() {
+  local line IFS=$nl
+  local -a to=()
+  [ -z "${3-}" ] || to=("-$3")
+  for line in $2; do to+=("${line%% *}"); done
+  [ "${#to[@]}" = 0 ] || kill "-$1" -- "${to[@]}"
 }
 
 # The processes that have this run's mark in their environment, each in a line as in ours.
@@ -243,41 +266,60 @@ finish() {
     group=$job
     ours=$(cat "$book/ours" 2> /dev/null)
     # Tests get 10 seconds to stop. What they left running goes too, since their folder does.
-    # The seconds are whole ones, so the first may be a short one.
-    end=$((SECONDS + 11))
-    told=none # The lines of those that have had their TERM, below one that is like none of them.
-    blind=0 # How many looks in a row have been told of no process at all, as when ps can't start.
+    # Both of these are by SECONDS, which counts whole ones, so the first may be a short one.
+    end= # When the KILL comes, which is known once the first TERM has gone out, however long the look before it took.
+    last= # When this gives up, which is known once the first KILL has gone out.
+    ran= # The lines of ours at the first TERM.
+    told= # The lines of those outside the tests' own group that have had their TERM.
+    blind=0 # How many looks in a row weren't told of any process, as when ps can't start.
     while true; do
+      # What this look is for, by the time before it, so that what the last one finds still runs then.
+      if [ -z "$end" ]; then phase=first
+      elif [ "$SECONDS" -lt "$end" ]; then phase=late
+      elif [ -z "$last" ] || [ "$SECONDS" -lt "$last" ]; then phase=kill
+      else phase=over
+      fi
       # What still runs may start more until it has ended, so this looks until it finds
       # none, and once more after the tests' own group has gone. It goes by found too,
       # since what marked saw can start another and end before look asks ps anew.
       gone=
       kill -0 -- "-$job" || gone=yes
-      known=$ours
-      if found=$(marked); then blind=0; else blind=$((blind + 1)); fi
+      sees=yes
+      found=$(marked) || sees=
       [ -z "$found" ] || ours=${ours:+$ours$nl}$found
-      look
-      # A look that was told of nothing hasn't found that none is left, so it is tried 20 times, over 2 seconds or more.
-      [ "$blind" = 0 ] || [ -n "$ours" ] || ours=$known
+      look || sees=
+      [ "$phase" = late ] || ran=$ours told= # The first TERM and each KILL go to all of them.
+      new=$(elsewhere) || sees=
+      if [ -n "$sees" ]; then blind=0; else blind=$((blind + 1)); fi
+      # A look that wasn't told what runs hasn't found that none is left, so it is tried 20 times, over 2 seconds or more.
       [ -z "$gone" ] || [ -n "$found$ours" ] || { [ "$blind" -gt 0 ] && [ "$blind" -lt 20 ]; } || break
-      if [ "$SECONDS" -ge $((end + 5)) ]; then
-        break # As when what is left runs as another user.
-      elif [ "$SECONDS" -ge "$end" ]; then
-        kill -KILL -- "-$job" $(elsewhere "$ours" | ids) # At each look from now on, since one may have started another meanwhile.
-      elif [ "$told" = none ]; then
-        kill -TERM -- "-$job" $(elsewhere "$ours" | ids)
-        told=$told$nl${ours:-none}
-      else
-        new=$(elsewhere "$(printf '%s\n' "$ours" | grep -vxF "$told")" alone)
-        [ -z "$new" ] || kill -TERM $(printf '%s\n' "$new" | ids)
-        told=$told${new:+$nl$new}
-      fi
+      case $phase in
+        first)
+          # What has no mark is known only while its parent is there, so no parent gets its TERM before a look, or 20 that failed.
+          if [ "$blind" = 0 ] || [ "$blind" -ge 20 ]; then
+            signal TERM "$new" "$job"
+            told=$new
+            end=$((SECONDS + 11))
+          fi ;;
+        late)
+          signal TERM "$new"
+          told=$told$nl$new ;;
+        kill)
+          signal KILL "$new" "$job" # At each look from now on, since one may have started another meanwhile.
+          last=${last:-$((SECONDS + 5))} ;;
+        over) break ;;
+      esac
       sleep 0.1
     done
     trap "" PIPE # Or a message with no one left to read it would end this here.
-    [ "$blind" = 0 ] || echo "$name: ps can't tell what the tests left running, so some of it may go on" >&6
+    if [ "$blind" != 0 ]; then
+      echo "$name: ps can't tell what the tests left running, so some of it may go on" >&6
+    elif [ -n "$ours" ]; then
+      # As when it runs as another user, or starts new processes faster than each look finds them.
+      echo "$name: what the tests left running can't be stopped, which is process" $(printf '%s\n' "$ours" | ids) >&6
+    fi
   fi
-  [ -z "$job" ] || kill -KILL -- "-$job" $(elsewhere "$ours" | ids)
+  [ -z "$job" ] || kill -KILL -- "-$job"
   clear_run "$this_run"
 }
 
