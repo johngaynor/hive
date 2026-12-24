@@ -291,7 +291,7 @@ for (const view of ["compute", "routines"]) test(`${view} shows again after a vi
   await headRow();
   const { answer } = world;
   world.answer = (what: string, asked: object) => (what === "layout.select" ? undefined : answer(what, asked));
-  world.layout = layoutOf("hive-v3");
+  await (await headRow()).get("view-layout-v3").click({}, context());
   assert.equal(byId(world.layout, "v3-views").active, "v3-overview");
   world.runs = [];
   const ids = await headRow();
