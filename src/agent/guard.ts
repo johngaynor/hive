@@ -1753,7 +1753,7 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
     if (expands && /^[*?[{$`<>]/.test(text)) return `${badWord ?? WRITTEN_OUT}.`;
     // An option whose name the shell makes up, which could be `--output`, as `--out{put,}=x` is.
     if (WRITES.includes(sub.text) && expands && /^-(-[^=]*)?[*?[{$`]/.test(text)) return `${WRITTEN_OUT}.`;
-    // A word that can be a path. After a `--`, one that starts with a `-` is still read as an option below too, since the `--` can be the value of the option before it, as in `git diff -S -- --output=x`.
+    // A word that can be a path. After a `--`, one that starts with a `-` is still read as an option below too, so that `--output=x` is refused there without the guard having to tell whether that `--` ends git's options.
     if (dashed || text === "-" || !text.startsWith("-")) {
       // Each path of `hash-object`, which reads it whatever it is.
       if (sub.text === "hash-object" && barred(args[i])) return `${badFile}.`;
