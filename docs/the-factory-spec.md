@@ -207,7 +207,7 @@ A worker's `spawnableBy` lists the workers that may spawn it. The spec doesn't a
 | The same | A `stage` that isn't the routine's one step | `automations/<name>: its stage is "look", and it must be "judge", the routine's one step` |
 | `automations/<name>/automation.md`, in the own folder of a factory or a routine | What fails `automation.schema.json`, also with `enabled: false` | `automations/<name>/automation.md`, and then what is wrong, as in `automations/nightly/automation.md: must NOT have additional properties: shift` |
 
-**An automation that is on is refused when it promises a start that hive can't give.** In the spec, an automation starts work on a schedule, an event or a webhook. hive starts nothing on any of these, so you would wait for a nightly run that never comes. In a factory that cards go through, that is every automation that is on. [A routine](routines.md) runs when you start it, so it can have this one, as `flaky-tests` would in `automations/flaky-tests/automation.md`:
+**An automation that is on is refused when it promises a start that hive can't give.** In the spec, an automation starts work on a schedule, an event or a webhook. hive starts nothing on any of these, so you would wait for a nightly run that never comes. In a factory that cards go through, that is every automation that is on. [A routine](routines.md) runs when you start it, so it can have this one, as `flaky-tests` has in `automations/flaky-tests/automation.md`:
 
 ```
 ---
