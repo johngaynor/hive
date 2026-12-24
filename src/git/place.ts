@@ -2,8 +2,10 @@
 // go on there once the worktree leads to others. Whoever can write the
 // worktree's .git could otherwise have hive's git, which runs outside every
 // sandbox, obey the settings of a git folder of their own. The notes are in
-// ~/.hive, where nothing in a sandbox can write. This only reads files, and
-// starts no git.
+// ~/.hive, where nothing in a sandbox can write. A commondir in a repo's own git
+// folder has git obey other settings too. None is to be there, so this refuses
+// to go on in the repo's main folder while there is one, with no note of it. This
+// only reads files, and starts no git.
 
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
@@ -76,6 +78,11 @@ export function forgetPlace(folder: string): void {
  * note, whatever .git is on the way there, since git passes by one that it can't
  * use. A worktree with no note is let be, and gets none. So is a folder that
  * can't be entered, where no git can start either.
+ *
+ * Throws a HiveError that is no NoGitThere, which stands for a worktree, when
+ * `folder` is in a repo's main folder whose git folder has a commondir. For this
+ * it goes by the nearest .git upwards that leads to a git folder, as usedIn says,
+ * and by none above that, nor by one in or above a folder with a note.
  */
 export function checkPlace(folder: string): void {
   let at: string;
@@ -85,6 +92,7 @@ export function checkPlace(folder: string): void {
   } catch {
     return;
   }
+  let used: string | null = null;
   for (; ; at = path.dirname(at)) {
     const place = notedIn(at);
     if (place !== null) {
@@ -92,8 +100,37 @@ export function checkPlace(folder: string): void {
       if (astray !== null) throw new NoGitThere(refusal(place, astray), at);
       return;
     }
+    if (used === null) {
+      used = usedIn(at);
+      if (used !== null && isOwn(at, used) && hasCommonDir(used)) throw new HiveError(commonDirRefusal(at, used));
+    }
     if (path.dirname(at) === at) return;
   }
+}
+
+/** The git folder, as its real path, that the .git of `folder` is or leads to, or null when there is none with a HEAD, or it can't be looked into. Git passes by such a .git, or fails at it. HEAD may be a link to a branch that has no file, which git takes too, so where it leads doesn't count. */
+function usedIn(folder: string): string | null {
+  return tried(() => {
+    const gitDir = real(gitDirOf(folder));
+    lstatSync(path.join(gitDir, "HEAD"));
+    return gitDir;
+  });
+}
+
+/** Whether `gitDir`, the git folder that the .git of `folder` is or leads to, is a repo's own, and not that of a worktree, which git makes in the `worktrees` of the repo's own. A .git that is itself a folder is the repo's own whatever `folder` is called. */
+function isOwn(folder: string, gitDir: string): boolean {
+  return lstatSync(path.join(folder, ".git"), { throwIfNoEntry: false })?.isDirectory() === true || path.basename(path.dirname(gitDir)) !== "worktrees";
+}
+
+/** Whether the git folder `gitDir` has anything called commondir, also a link that leads nowhere. It isn't opened, since a read of a pipe may never end. */
+function hasCommonDir(gitDir: string): boolean {
+  return lstatSync(path.join(gitDir, "commondir"), { throwIfNoEntry: false }) !== undefined;
+}
+
+/** What to say of a repo's main folder whose git folder has a commondir, on one line, and with nothing of what that holds. A .git that is a file can name a folder of any name. */
+function commonDirRefusal(folder: string, gitDir: string): string {
+  const shared = signed(gitDir);
+  return `hive runs no git in ${signed(folder)}, since the git folder of its repo, ${shared}, has a commondir, and git would obey the settings of the folder that this names. Only the git folder of a worktree is to have one. Look at what made it, and then remove ${shared}/commondir.`;
 }
 
 /** Throws a NoListing when git can't go through the worktrees of the repo that `folder` is in, as it does to list them, to make or remove one, to delete a branch and to fetch. It looks at each of them, with a note or without. */
@@ -202,8 +239,12 @@ const LONGEST = 300;
 function shown(to: string): string {
   const whole = [...to];
   const cut = whole.length > LONGEST ? `${whole.slice(0, LONGEST).join("")}…` : to;
-  const signs = cut.replace(/[\t\n\r]/g, (mark) => String.fromCharCode(0x2400 + mark.charCodeAt(0))).replace(/[\u2028\u2029]/g, "�"); // plain leaves these.
-  return `"${plain(signs).replace(/["\\]/g, "\\$&")}"`; // Without a \ before each \ too, one before a quote would seem to end the path there.
+  return `"${signed(cut).replace(/["\\]/g, "\\$&")}"`; // Without a \ before each \ too, one before a quote would seem to end the path there.
+}
+
+/** The text on one line, with a sign for each control character and line break. */
+function signed(text: string): string {
+  return plain(text.replace(/[\t\n\r]/g, (mark) => String.fromCharCode(0x2400 + mark.charCodeAt(0))).replace(/[\u2028\u2029]/g, "�")); // plain leaves these.
 }
 
 /**

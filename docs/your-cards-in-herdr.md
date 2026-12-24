@@ -328,7 +328,7 @@ The newest 100 of the dispatcher's lines are kept, so they are still there when 
 - **The space's folder is itself in a git checkout,** as when you keep `~/.hive` in git. That checkout is then the repo of the folder.
 - **hive can't use the space,** since it can't follow one of its links or read its `repos/`, as said below. With no terminal in a repo, the panel says why.
 
-A terminal in a worktree in which [hive runs no git](what-an-agent-can-do.md#what-an-agent-can-do), since its `.git` leads elsewhere than hive noted, is passed over, and the panel goes by the next of these. With no other, it has no cards, and says why.
+A terminal in a worktree or a main folder in which [hive runs no git](what-an-agent-can-do.md#what-an-agent-can-do), since the worktree's `.git` leads elsewhere than hive noted, or the repo's own git folder has a `commondir`, is passed over, and the panel goes by the next of these. With no other, it has no cards, and says why.
 
 **In the folder of a space with several repos, Needs you and Agents have the cards of all of them,** wherever the Herdr space's terminals are, but for the two cases above. They are in the same order as one repo's, whichever repo each is in. In Agents, which is told next, that is by status and then the newest first, and each has a tag with its repo's name before its title. That is the name of the repo's link in the space's `repos/`, and the search there finds it too. Whatever else here goes by the cards of the repo you are in, such as the counts at the top, Pipeline and the combs of the hive, goes by the cards of all of them there.
 
@@ -348,7 +348,7 @@ A terminal in a worktree in which [hive runs no git](what-an-agent-can-do.md#wha
 
 To have the panel of one of the repos, open a Herdr space whose folder is that repo's. A terminal in the repo doesn't change a panel that is for the whole space. With no terminal in a repo, a space whose one repo is linked twice has no cards, and says why, also when it has other repos that git can't open.
 
-**When the cards of one of several repos can't be read, Needs you and Agents still have those of the others,** and over them a line in red names that repo and says why, such as `Couldn't read the cards of web: fatal: detected dubious ownership …`. So does a repo that git can't open, and a link to a worktree in which [hive runs no git](what-an-agent-can-do.md#what-an-agent-can-do). When only one other is left, the panel is as that of a space with one repo, and has that line only with no terminal in a repo. A link with no repo behind it gets no such line.
+**When the cards of one of several repos can't be read, Needs you and Agents still have those of the others,** and over them a line in red names that repo and says why, such as `Couldn't read the cards of web: fatal: detected dubious ownership …`. So does a repo that git can't open, and a link to a worktree or a main folder in which [hive runs no git](what-an-agent-can-do.md#what-an-agent-can-do). When only one other is left, the panel is as that of a space with one repo, and has that line only with no terminal in a repo. A link with no repo behind it gets no such line.
 
 One link that hive can't follow, such as one that leads to itself or into a folder that you may not search, stops it from using the space at all. With no terminal in a repo, Needs you and Agents then have no cards of any of its repos, and say only why: `hive can't read your spaces, …`. With one, they have the cards of that repo, and say nothing of the space. The same goes for a `repos/` that hive can't read.
 

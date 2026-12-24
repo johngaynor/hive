@@ -212,6 +212,12 @@ const UNTOLD: [why: string, set: (t: TestContext, space: string, repos: Repo[]) 
     1,
   ],
   [
+    "the git folder of one repo has a commondir",
+    (_, __, [, one]) => writeFileSync(path.join(one!.checkout, ".git/commondir"), ""),
+    (_, [, one]) => `hive can't open these repos of the space acme, so it starts a watch for none:\n  ${one!.name}: hive runs no git in ${one!.checkout}, since the git folder of its repo, ${one!.checkout}/.git, has a commondir, and git would obey the settings of the folder that this names. Only the git folder of a worktree is to have one. Look at what made it, and then remove ${one!.checkout}/.git/commondir.\n`,
+    1,
+  ],
+  [
     "a third link of the space leads to a worktree whose .git is gone",
     (t, space) => linkLost(t, path.join(space, "repos/web")),
     (space) => `hive can't open these repos of the space acme, so it starts a watch for none:\n  web: ${whyRefused(path.join(space, "repos/web"))}\n`,

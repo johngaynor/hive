@@ -10,7 +10,7 @@ import { HiveError } from "../error.ts";
 import { read } from "../files.ts";
 import { checkListing, checkPlace } from "./place.ts";
 
-/** The checkout that `folder` is in, or null when it isn't in one. Throws, as git does, when it is in a worktree whose .git was replaced. */
+/** The checkout that `folder` is in, or null when it isn't in one. Throws, as git does, when it is in a worktree whose .git was replaced, or in a main folder whose git folder has a commondir. */
 export function checkoutOf(folder: string): string | null {
   try {
     return git(folder, "rev-parse", "--show-toplevel");
@@ -112,8 +112,9 @@ function withoutHooks(printed: string): string[] {
  * or at what a pull request changes, is to have --ignore-submodules=dirty, which
  * still sees a submodule at another commit, whatever the repo's settings say,
  * but starts no git inside it, and so sees no edits there. In a worktree that
- * hive made and that no longer leads to its own git folders, it starts no git, and
- * throws a HiveError, as checkPlace says. So does each function here that runs git.
+ * hive made and that no longer leads to its own git folders, and in a main folder
+ * whose git folder has a commondir, it starts no git, and throws a HiveError, as
+ * checkPlace says. So does each function here that runs git.
  * A git that lists, makes or removes a worktree, deletes a branch or fetches goes
  * through all of the repo's worktrees. While one of them keeps it from that, it
  * isn't started either, as checkListing says.
@@ -207,7 +208,7 @@ function gitWith(folder: string, env: Record<string, string>, args: string[], ti
   return gitRaw(folder, { env, timeout }, ...args).trim();
 }
 
-/** Whether a git command succeeds. One that a signal ended, as by Ctrl-C, or that hive didn't start, since the worktree's .git was replaced, gave no answer, so that is an error and not a no. */
+/** Whether a git command succeeds. One that a signal ended, as by Ctrl-C, or that hive didn't start, as where the worktree's .git was replaced, gave no answer, so that is an error and not a no. */
 export function works(folder: string, ...args: string[]): boolean {
   try {
     git(folder, ...args);

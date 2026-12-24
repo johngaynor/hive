@@ -281,7 +281,7 @@ function graphql(query: string, variables: Record<string, string | undefined> = 
   return ["api", "graphql", "--hostname=github.com", ...Object.entries({ query, ...variables }).flatMap(([name, value]) => (value === undefined ? [] : ["-f", `${name}=${value}`]))];
 }
 
-/** Runs gh in the folder that hive is run in, to do what `what` says. When it can't, the error says so, and ends with `hint`. gh may run git there, so in a worktree that no longer leads to its own git folders it isn't started, and checkPlace says why. */
+/** Runs gh in the folder that hive is run in, to do what `what` says. When it can't, the error says so, and ends with `hint`. gh may run git there, so in a worktree that no longer leads to its own git folders, or in a main folder whose git folder has a commondir, it isn't started, and checkPlace says why. */
 function gh(what: string, hint: string, ...args: string[]): string {
   checkPlace(".");
   try {
