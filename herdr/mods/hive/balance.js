@@ -23,23 +23,27 @@
 // which hive rents machines, over how many it rents at most or until when it holds. A
 // click on it opens the menu of level-menu.js, which hands a pick over through seen.js.
 // This tile, which stays, looks for one and sets that level from now on, or Max for 10
-// minutes, through level.ts, as hive rent level does. The tile then reads again at
-// once. Why it was refused shows in red under the dropdown, until the next set or a
-// later read of the level.
+// minutes, through level.ts, as hive rent level does. Under the dropdown is Spike,
+// which rents up to 32 machines once through spike.ts, as hive rent spike does, and
+// leaves the level as it is. It is dimmed at a level at which that is of no use. Only
+// one of the two scripts runs at a time, and the tile then reads again at once. Why
+// one was refused shows in red under Spike, until the next set or spike or a later
+// read of the level, and that a spike worked shows there until a later read.
 //
 // balance.ts reads that from the lines that the dispatcher keeps, a line a minute,
 // and from its file of the level, and balance-chart.js works out the charts. The tile
-// reads once a minute, only while hive-v3 is on, and after each set. Its frame is that
-// of the other tiles, from tile.js.
+// reads once a minute, only while hive-v3 is on, and after each set and spike. Its
+// frame is that of the other tiles, from tile.js.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { appHome, checking, exec } from "herdr";
+import { appHome, checking, exec, window } from "herdr";
 import { VIEWS, balanceChart } from "./balance-chart.js";
 import { timeOf } from "./chart.js";
-import { WAITING, control, face } from "./dropdown.js";
+import { BLINK_MS, WAITING, button, control, face } from "./dropdown.js";
 import { isV3 } from "./layout.js";
 import { CHOICES, openLevelMenu } from "./level-menu.js";
 import { pickedLevel, tellPickedLevel } from "./seen.js";
+import { v3Shows } from "./v3-view.js";
 
 const MINUTE = 60_000;
 /** How often it looks for a level that was picked in the menu. */
@@ -63,6 +67,10 @@ const SCALER_GAP = 12;
 const WORDS_TOP = 4;
 /** How setting a level stands at first: level.ts doesn't run, and there is no reason why it failed. */
 const AT_REST = { busy: false, why: null };
+/** How a spike stands at first: spike.ts doesn't run, and there is neither a reason why the last one was refused nor one that has just `worked`. While it runs, the square of Spike is `faint` for half of each blink. */
+const NO_SPIKE = { busy: false, faint: false, why: null, worked: false };
+/** Why a spike is of no use at a level, by its name. Any other takes one. */
+const USELESS = { off: "Off gives each machine back at once. Set a level first.", max: "Max holds 32 machines already." };
 
 /** The view that shows, by its name in VIEWS. */
 let chosen = "2h";
@@ -74,10 +82,13 @@ function choose(view, cx) {
   cx.notify();
 }
 
-/** Has level.ts set the level, for that time or with none from now on, and gives back why it couldn't, or null. autoscaler-tile.js has it too. */
-async function setTo(level, ...time) {
+/** Why a spike can't be asked for while that level holds, as balance.ts has it, or null when it can. */
+const whyNoSpike = (holds) => (holds ? USELESS[holds.level] ?? null : "The level can't be read.");
+
+/** Has `script` do what it is for, level.ts with a level and a time or none, or spike.ts, and gives back why it couldn't, or null. autoscaler-tile.js has the like for level.ts. */
+async function have(script, ...args) {
   try {
-    const { code, stderr } = await exec("node", [`${appHome()}/mods/hive/level.ts`, level, ...time]);
+    const { code, stderr } = await exec("node", [`${appHome()}/mods/hive/${script}`, ...args]);
     return code === 0 ? null : stderr.trim() || `node ended with ${code}`;
   } catch (error) {
     return error.message;
@@ -103,7 +114,9 @@ export class BalanceTile {
   on = false;
   /** How setting a level stands: whether level.ts runs, and why the last set failed, or null. */
   set = AT_REST;
-  /** How many sets have ended. A read that began before the last of them did may have the old level. */
+  /** How a spike stands, as NO_SPIKE has it. */
+  spike = NO_SPIKE;
+  /** How many sets and spikes have ended. A read that began before the last of them did may have the old level. */
   sets = 0;
 
   constructor(cx) {
@@ -111,7 +124,15 @@ export class BalanceTile {
     if (pickedLevel() !== null) tellPickedLevel(null); // Herdr keeps it over a restart, when it would set a level that was picked long ago.
     cx.timer.every(MINUTE, (cx) => this.look(cx, true));
     cx.timer.every(PICK_MS, (cx) => this.takePick(cx));
+    cx.timer.every(BLINK_MS, (cx) => this.blink(cx));
     this.look(cx, false);
+  }
+
+  /** Turns the square of Spike faint or back, only while spike.ts runs and the tile can be seen, since a redraw draws the whole window again. */
+  blink(cx) {
+    if (!this.spike.busy || !isV3() || !v3Shows("overview") || window()?.visible === false) return;
+    this.spike = { ...this.spike, faint: !this.spike.faint };
+    cx.notify();
   }
 
   /** Sets the level that was picked in the menu since it last looked, if one was. */
@@ -132,46 +153,64 @@ export class BalanceTile {
     if (this.on && (timed || !wasOn)) this.read(cx);
   }
 
-  /** One that `followsSet` leaves why the set failed, which would else be gone before anyone could read it. Any other takes that away once it has the level. */
-  read(cx, followsSet = false) {
+  /** One that `follows` a set or a spike leaves why that failed, or that the spike worked, which would else be gone before anyone could read it. Any other takes away that it worked, and why it failed once it has the level. */
+  read(cx, follows = false) {
     if (this.busy) return;
     this.busy = true;
     const { sets } = this;
     cx.spawn(async (cx) => {
       const data = await take("balance.ts");
-      if (sets !== this.sets) return; // The read that the set started goes on in its place.
-      const isOver = this.set.why !== null && !followsSet && Boolean(data?.level);
+      if (sets !== this.sets) return; // The read that the set or the spike started goes on in its place.
+      const hasFailed = this.set.why !== null || this.spike.why !== null;
+      const isOver = !follows && (this.spike.worked || (hasFailed && Boolean(data?.level)));
       const isNew = JSON.stringify(data) !== JSON.stringify(this.data);
       this.data = data;
       this.busy = false;
-      if (isOver) this.set = AT_REST;
+      if (isOver) [this.set, this.spike] = [AT_REST, NO_SPIKE]; // Neither runs, since the start of each takes away what the last one left.
       if (isNew || isOver) cx.notify(); // A redraw draws the whole window again.
     });
   }
 
-  /** Sets that level, for that time or with none from now on, once at a time, and then reads again at once. It looks here too whether it may, since a pick can come from a menu that was opened before the level changed or a set began. */
+  /** Sets that level, for that time or with none from now on, once at a time, and then reads again at once. It looks here too whether it may, since a pick can come from a menu that was opened before the level changed or a set or a spike began. */
   apply(cx, level, ...time) {
-    if (this.set.busy || level === this.data?.level?.level) return;
-    this.set = { busy: true, why: null };
+    if (this.set.busy || this.spike.busy || level === this.data?.level?.level) return;
+    [this.set, this.spike] = [{ busy: true, why: null }, NO_SPIKE];
     cx.notify();
     cx.spawn(async (cx) => {
-      const why = await setTo(level, ...time);
+      const why = await have("level.ts", level, ...time);
       this.set = { busy: false, why };
-      this.sets += 1;
-      this.busy = false;
-      this.read(cx, true);
-      cx.notify();
+      this.readAfter(cx);
     });
   }
 
-  /** Opens the menu of the levels, but not while one is being set. It looks here too, since a click can come before the dropdown is drawn as dimmed. */
+  /** Asks for a spike, once at a time, and then reads again at once. It looks here too whether it may, since a click can come before Spike is drawn as dimmed. */
+  askForSpike(cx) {
+    if (this.set.busy || this.spike.busy || whyNoSpike(this.data?.level) !== null) return;
+    [this.set, this.spike] = [AT_REST, { ...NO_SPIKE, busy: true }];
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const why = await have("spike.ts");
+      this.spike = { ...NO_SPIKE, why, worked: why === null };
+      this.readAfter(cx);
+    });
+  }
+
+  /** Reads at once after a set or a spike, in place of a read that goes on. */
+  readAfter(cx) {
+    this.sets += 1;
+    this.busy = false;
+    this.read(cx, true);
+    cx.notify();
+  }
+
+  /** Opens the menu of the levels, but not while one is being set or a spike runs. It looks here too, since a click can come before the dropdown is drawn as dimmed. */
   openMenu() {
-    if (!this.set.busy) openLevelMenu(this.data?.level?.level ?? null);
+    if (!this.set.busy && !this.spike.busy) openLevelMenu(this.data?.level?.level ?? null);
   }
 
   draw(t, _narrow, _width, _height, cx) {
     this.look(cx, false);
-    return tile(t, "balance", chosen, this.data, this.set, () => this.openMenu());
+    return tile(t, "balance", chosen, this.data, this, { open: () => this.openMenu(), spike: (cx) => this.askForSpike(cx) });
   }
 }
 
@@ -183,8 +222,8 @@ function sampleOf(view, isKept, level) {
   const lines = Array.from({ length: count }, (_, i) => i).filter(isKept).map((i) => ({ time: new Date(SAMPLED - i * period).toISOString(), own: 3, rented: i % 7, running: i % 5, waiting: i % 11 }));
   return { [view]: balanceChart(lines, SAMPLED, view), level };
 }
-/** One sample, of `data` in that view, with `set` as how setting a level stands. */
-const sample = (t, name, view, data, set = AT_REST) => div().id(`balance-sample-${name}`).w(480).h(220).flex_none().child(tile(t, `balance-sample-${name}-tile`, view, data, set, () => {}));
+/** One sample, of `data` in that view, with `set` as how setting a level stands and `spike` as how a spike does. */
+const sample = (t, name, view, data, set = AT_REST, spike = NO_SPIKE) => div().id(`balance-sample-${name}`).w(480).h(220).flex_none().child(tile(t, `balance-sample-${name}-tile`, view, data, { set, spike }, { open: () => {}, spike: () => {} }));
 /** What `herdr-app check` draws, each with its view, so that a mistake in any of the states fails it: before the first read, a full chart with a level that has no end, one with gaps and a level for a while, two with few bars, while Max holds and with no level that can be read, no line at all, and lines that can't be read. Then with how setting a level stands, where that isn't as at first: while level.ts runs, and after it failed. Last no line in the 2 hours while there is one in the 8. The charts of the other views are in `moreSamples`. */
 const SAMPLES = [
   ["2h", undefined],
@@ -209,8 +248,22 @@ export function moreSamples(t) {
   return charts.map(([view, isKept]) => sample(t, view, view, sampleOf(view, isKept, { level: "moderate", most: 8, ends: null })));
 }
 
-/** `view` is the one that shows, and `data` what `take` gives, or undefined before the first read. `set` is how setting a level stands, and `open` what a click on the dropdown of the Scaler column does. */
-function tile(t, id, view, data, set, open) {
+/** Spike in each of its states, each as the level that holds, or null for none, and how a spike stands: at rest, while spike.ts runs, after it was refused and after it worked, and dimmed for each of the three reasons. They are apart from the other samples too, which have no room for them. */
+export function spikeSamples(t) {
+  const [low, off, max] = [{ level: "low", most: 5, ends: null }, { level: "off", most: 0, ends: null }, { level: "max", most: 32, ends: SAMPLED + 10 * MINUTE }];
+  return [
+    [low, {}],
+    [low, { busy: true, faint: true }],
+    [low, { why: "No dispatcher is running, so nothing was rented. Start it, then spike again." }],
+    [low, { worked: true }],
+    [off, {}],
+    [max, {}],
+    [null, {}],
+  ].map(([level, spike], i) => sample(t, `spike-${i}`, "30m", sampleOf("30m", (i) => i < 5, level), AT_REST, { ...NO_SPIKE, ...spike }));
+}
+
+/** `view` is the one that shows, and `data` what `take` gives, or undefined before the first read. `stands` has how setting a level stands, as `set`, and how a spike does, as `spike`. `on` has what a click on the dropdown of the Scaler column does, as `open`, and one on Spike, as `spike`. */
+function tile(t, id, view, data, stands, on) {
   const { span } = VIEWS[view];
   const chart = data?.[view];
   const top = (left) => h_flex().id(`${id}-head`).flex_none().w_full().gap(SCALER_GAP).items_start().child(left.flex_1().min_w(0)).child(viewSwitch(t, `${id}-view`, view));
@@ -220,7 +273,7 @@ function tile(t, id, view, data, set, open) {
   if (data?.problem !== undefined) return box.child(words(`Couldn't read the last ${span}: ${data.problem}`, t.ansi1));
   if (!chart) return box.child(words(`No dispatcher ran in the last ${span}.`, t.muted));
   return box.child(top(figures(t, view, chart)))
-    .child(h_flex().id(`${id}-body`).flex_none().w_full().gap(SCALER_GAP).items_start().child(plot(t, id, chart)).child(scaler(t, `${id}-scaler`, data.level, set, open)));
+    .child(h_flex().id(`${id}-body`).flex_none().w_full().gap(SCALER_GAP).items_start().child(plot(t, id, chart)).child(scaler(t, `${id}-scaler`, data.level, stands, on)));
 }
 
 /** The switch between the views, with the one that shows marked. Only the others take a click. */
@@ -268,23 +321,29 @@ function plot(t, id, { bars, marks, times }) {
       }))));
 }
 
-/** The Scaler column: the dropdown with the level that holds, or a dash, over what that level does, or why the last set failed. `holds` is that level as balance.ts has it, or null when it can't be read. A click on the dropdown runs `open`. While level.ts runs, it is dimmed and takes none. */
-function scaler(t, id, holds, { busy, why }, open) {
+/** The Scaler column: the dropdown with the level that holds, or a dash, over Spike, over what that level does, why the last set or spike failed, or that a spike worked. `holds` is that level as balance.ts has it, or null when it can't be read. While level.ts or spike.ts runs, the dropdown is dimmed, and neither it nor Spike takes a click. */
+function scaler(t, id, holds, { set, spike }, on) {
+  const busy = set.busy || spike.busy;
+  const why = set.why ?? spike.why;
+  const useless = whyNoSpike(holds);
   const word = CHOICES.find(([level]) => level === holds?.level)?.[1] ?? "–";
   const dropdown = control(t, `${id}-level`).w_full().text_size(11)
     .when(busy, (el) => el.opacity(WAITING))
-    .when(!busy, (el) => el.cursor_pointer().on_click(() => open()))
+    .when(!busy, (el) => el.cursor_pointer().on_click(() => on.open()))
     .child(face(`${id}-level`).w_full().when(!busy, (el) => el.hover((s) => s.bg(t.hover)))
       .child(div().flex_1().min_w(0).font_medium().child(word))
       .child(svg("mods/hive/chevron.svg").flex_none().size(10).text_color(t.muted)));
+  const rents = button(t, `${id}-spike`, spike.busy ? "Spiking…" : "Spike", { busy: spike.busy, faint: spike.faint, fills: true }, busy || useless !== null ? undefined : on.spike).text_size(11)
+    .when(useless !== null && !spike.busy, (el) => el.tooltip(useless));
   const caption = div().id(`${id}-caption`).text_size(10);
   return v_flex().id(id).flex_none().w(SCALER).gap(4)
     .child(div().text_size(11).text_color(t.muted).child("Scaler"))
     .child(dropdown)
-    .child(why === null ? caption.text_color(t.dim).child(captionOf(holds)) : caption.w_full().truncate().text_color(t.ansi1).tooltip(why).child(why));
+    .child(rents)
+    .child(why === null ? caption.text_color(t.dim).child(spike.worked ? "Spiked to 32" : captionOf(holds)) : caption.w_full().truncate().text_color(t.ansi1).tooltip(why).child(why));
 }
 
-/** What is under the dropdown, but for why a set failed. */
+/** What is under Spike, but for how a set or a spike ended. */
 function captionOf(holds) {
   if (holds === null) return "No level set";
   return holds.ends === null ? `up to ${holds.most} rented` : `until ${timeOf(holds.ends)}`;
