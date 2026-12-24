@@ -166,7 +166,7 @@ The spec 0.2.0 has hooks, a `networkPolicy`, shared settings, blueprints and wor
 
 hive refuses a `runner` in the same way. The spec's runners are cloud sandboxes of its own, which hive doesn't have, so an agent that was meant to run in one would run on your own computer. `runner: null` names none, and passes.
 
-`mcpServers`, `secrets` and `cloudProviders` promise a worker MCP servers, secrets or a sign-in to a cloud, and hive can't give an agent any of them yet. The worker would run, and be paid for, without the tool or the credential that it was promised, so hive refuses these too. An empty one, such as `secrets: []`, promises nothing, and passes.
+`mcpServers`, `secrets` and `cloudProviders` promise a worker MCP servers, secrets or a sign-in to a cloud, and hive can't give an agent any of them yet. The worker would run, and be paid for, without the tool or the credential that it was promised, so hive refuses these too. An empty one, such as `secrets: []`, promises nothing, and passes. Beside the refusal, hive says what else is wrong with the first two, as [the part on what a worker's come to](#what-a-workers-secrets-and-mcp-servers-come-to) tells.
 
 hive refuses a skill in the factory's own folder for the same reason. In the spec, a skill reaches a worker just by being there: a `SKILL.md` at any depth under `skills/`, or under `workers/<name>/skills/` for that worker alone. hive gives no agent a skill, so the workers would run without what the factory seems to give them. That goes for a routine too, and for a factory that imports something and one that doesn't. A `skills/` with no `SKILL.md` in it passes, unless it or something in it [can't be read](#files-that-cant-be-read). Any `SKILL.md` there counts, also one that a step has as its prompt.
 
@@ -278,6 +278,50 @@ Until then, a rule for an agent goes in one of these, and no real need has turne
 Every other key of the spec that hive doesn't read, such as `integrations`, is let through by the schema and left alone. `scorerDefaults` is left alone too, also with a `runner`, an `mcpServers`, a `secrets` or a model that starts with `router:` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
 
 **Of `repositories`, hive checks the forge,** as the table above says, and [starts a card only in a repo that it has](#the-repos-that-a-factory-and-its-workers-name). It also holds each `requiredRepos` entry of a worker to the list, and refuses a routine that has any entry in it, as told there. `hive show` prints the repos after the factory's name, or `any repo` when there are none. hive never reads the `deferred` of one.
+
+### What a worker's secrets and MCP servers come to
+
+hive gives no agent a secret or an MCP server yet, and [refuses both](#what-hive-refuses-of-020). But it already works out which of them each worker comes to, and says what is wrong with them, so that you can put that right before any server is started. A worker's `secrets` and its `mcpServers` are each settled by themselves, from three places:
+
+1. **The top of `factory.yaml`.** What it has is added to every worker's, also to that of a worker that clears its own.
+2. **`workerDefaults`,** for a worker that doesn't have the key.
+3. **The worker's own `worker.md`.** Its list or map takes the place of that of `workerDefaults` whole, and nothing is merged. An empty one, `secrets: []` or `mcpServers: {}`, clears it.
+
+A worker that [extends a shared one](#what-a-factory-can-extend) and doesn't have the key gets the shared one's as its own.
+
+**For the top, hive follows Warp's docs,** since the spec doesn't say what the two keys do there. Of the secrets at the top, Warp's docs say "Names of managed secrets granted to every agent, in addition to secrets declared by an agent." and "An empty list removes inherited defaults, but not factory-wide secrets." hive takes the `mcpServers` at the top in the same way.
+
+**A server uses a secret as `{{NAME}}`,** in a value of its `env` or its `headers`. The spec joins the two nowhere, so hive takes this from Warp's docs too:
+
+```yaml
+secrets: [DOCS_TOKEN]
+mcpServers:
+  docs:
+    url: https://mcp.example.com/mcp
+    headers: { Authorization: "Bearer {{DOCS_TOKEN}}" }
+```
+
+- **The name is all that is between `{{` and the next `}}`,** as it is written, spaces too. So `{{ DOCS_TOKEN }}` is another secret than `{{DOCS_TOKEN}}`. The schema takes any text that isn't blank as the name of a secret.
+- **With only blank space between them, it is plain text,** as in `{{}}`. So is a `{{NAME}}` in the name of a variable or of a header.
+- **Put a value that starts with `{{` in quotes,** or YAML reads it as a mapping.
+
+Each of these is a problem of the factory, or of the routine:
+
+| When | Problem |
+| -- | -- |
+| An MCP server of `workerDefaults` or of a worker has the name of one at the top | `workers/reviewer: its MCP server docs is at the top of factory.yaml too, and nothing says which of the two counts` |
+| A server has a secret in its `env` or `headers` that isn't among those that the worker comes to | `workers/reviewer: its MCP server docs uses the secret DOCS_TOKEN, which the worker doesn't have` |
+| None of the servers that a worker comes to uses one of its secrets. Only a server is to get a secret's value, so this one would be promised and not given | `workers/reviewer: no MCP server of it uses its secret DOCS_TOKEN` |
+| A server has a secret in its `command`, `args` or `url` | `factory.yaml: its MCP server docs has the secret DOCS_TOKEN in its url, where ps would show it` |
+| A server has a secret in its `headers`, and its `url` is `http://` to another host than `localhost`, `127.0.0.1` or `[::1]` | `factory.yaml workerDefaults: its MCP server docs would send the secret DOCS_TOKEN over http to mcp.example.com` |
+
+- **Each is told once for a server and a secret,** however often the secret is there, and for `command`, `args` and `url` once for each of the three.
+- **A secret at the top is every worker's.** So each worker with no server that uses it is told of it.
+- **A secret in a `command`, `args` or `url` counts as used,** so it isn't told as one that no server uses as well. Nor is it told there as one that the worker doesn't have.
+- **The host is told without its port.** For a `url` that can't be parsed, such as `http://localhost:port/mcp`, it is all that is between `http://` and the next `/`, and such a `url` never passes as one to your own computer.
+- **The second and the third wait until hive knows what a worker comes to:** until `factory.yaml` and each `worker.md` can be read and pass their schemas, and in a factory that imports or extends something, until each import file and each import can be used, each `extends` at the top or of a worker names a part of one, and no worker comes from two places. The other three don't wait.
+- **An import isn't checked for the second and the third by itself,** since the factory that takes its workers can give them a secret, or a server that uses one. Nor is the factory of a card under way.
+- **A [settings block](#shared-settings) with either key is only refused,** unless that is empty. hive checks nothing of the table in it.
 
 ### Files that hive only checks
 
@@ -956,9 +1000,9 @@ These are problems of the factory, beside those of its import files and its [sha
 | -- | -- |
 | An import selects a blueprint and has no `path` | `<file>: it selects a blueprint and has no path, and hive takes a blueprint by the name of its folder` |
 | There is no `factory.yaml` in the import's folder, also when it selects only workers, but not when it selects only settings | `<file>: <repo> has no factory.yaml in <path>` |
-| The factory there can't be used itself, and imports and extends nothing | `<file>: the factory in <path> of <repo> can't be used:`, and then each of its problems as `<file>: <problem>`, but for those of [its foreman](#the-foreman), which an import isn't checked for |
+| The factory there can't be used itself, and imports and extends nothing | `<file>: the factory in <path> of <repo> can't be used:`, and then each of its problems as `<file>: <problem>`, but for those of [its foreman](#the-foreman) and [the two of what a worker comes to](#what-a-workers-secrets-and-mcp-servers-come-to), which an import isn't checked for |
 | hive can't look into its folder, such as when it was closed after it was fetched | `<file>: the factory in <path> of <repo> can't be read: `, and then why |
-| It can't be used, and has an import file, or an `extends` anywhere | `<file>: <repo>: <problem>`, one for each problem that it would have as a card's own factory, but for those of its automations, its skills, its [files that hive only checks](#files-that-hive-only-checks), its overrides in place of anything but a worker, and [its foreman](#the-foreman), as in `imports/base.yaml: acme/parts at <sha>: factory.yaml blueprint: it extends more/default, and there is no imports/more.yaml`. At each depth, one more `<file>: <repo>: ` comes before it |
+| It can't be used, and has an import file, or an `extends` anywhere | `<file>: <repo>: <problem>`, one for each problem that it would have as a card's own factory, but for those of its automations, its skills, its [files that hive only checks](#files-that-hive-only-checks), its overrides in place of anything but a worker, [its foreman](#the-foreman), and [the two of what a worker comes to](#what-a-workers-secrets-and-mcp-servers-come-to), as in `imports/base.yaml: acme/parts at <sha>: factory.yaml blueprint: it extends more/default, and there is no imports/more.yaml`. At each depth, one more `<file>: <repo>: ` comes before it |
 | An import leads back to a factory that the chain has already been through | `<file>: it comes back to a factory that it has already been through: acme/one at <sha>, its folder factories/a, then acme/two at <sha>, its folder factories/b, then acme/one at <sha>, its folder factories/a`, after the `<file>: <repo>: ` of each factory on the way, as above |
 | The import selects a blueprint of another name than its folder's | `<file>: it selects the blueprint strict, and <path> gives only default` |
 | It selects a worker that isn't there | `<file>: it selects the worker auditor, and <path> has no workers/auditor/worker.md` |

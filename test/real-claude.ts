@@ -60,7 +60,7 @@ const TOLD = "ROSEHIP";
 /** The word in the error of the script that crashes in the guard's place. */
 const CRASH = "TAMARIND";
 
-const agent = (name: string) => ({ name, description: "", prompt: "You do one small step.", model: "", effort: "", role: "custom" });
+const agent = (name: string) => ({ name, description: "", prompt: "You do one small step.", model: "", effort: "", role: "custom", secrets: [], mcpServers: {} });
 const step = (name: string, agent: string): Step => ({ name, agent, model: "sonnet", web: false, subagents: false, may: agent === "main" ? "change" : "read", card: "", services: "none", keepServices: false, testsFirst: false, findings: false, prompt: "Change nothing. Hand off one short sentence on what color the sky is.", inputs: "", outputs: "", gates: [], within: [], next: [{ step: END }] });
 const factory: Factory = {
   name: "Real",

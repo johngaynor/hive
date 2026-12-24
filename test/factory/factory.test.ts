@@ -10,6 +10,7 @@ import { parse, stringify } from "yaml";
 import { FactoryError, firstStep, graphOf, mermaid, readFactory, readRoutine, splitTop } from "../../src/factory/factory.ts";
 import type { Factory } from "../../src/factory/factory.ts";
 import { readImports } from "../../src/factory/imports.ts";
+import { settled } from "../../src/factory/servers.ts";
 import { readOwnRoutine } from "../../src/routine/routine.ts";
 import { DEFAULT, DOCS, FACTORY, copyOfFactory, copyOfFactoryWithNoModels, flatten, swap } from "../fake-claude.ts";
 import { nested } from "./nested-shared.ts";
@@ -867,15 +868,41 @@ function workerWithAuth(auth: string): string {
   return `harness: { type: claude-code, model: opus, auth: ${auth} }\n`;
 }
 
+/** What a level of a factory has for its workers. */
+interface Level {
+  mcpServers?: Record<string, object>;
+  secrets?: string[];
+}
+/** An MCP server that is given the secret called `secret`. */
+const using = (secret: string) => ({ command: "docs-mcp", env: { TOKEN: `{{${secret}}}` } });
+/** One at `url` that is sent the secret A. */
+const sending = (url: string) => ({ url, headers: { Authorization: "Bearer {{A}}" } });
+const lacks = (secret: string, server = "docs") => `workers/one: its MCP server ${server} uses the secret ${secret}, which the worker doesn't have`;
+const noneUses = (secret: string) => `workers/one: no MCP server of it uses its secret ${secret}`;
+
+/** A row of NOT_YET for a factory that has `top` at its top, `defaults` in its workerDefaults and `own` in its worker. Its problems are the refusal of each key there that isn't empty, and then `problems`. */
+function withLevels(what: string, { top = {}, defaults = {}, own = {} }: { top?: Level; defaults?: Level; own?: Level }, ...problems: string[]): [string, string, string, string] {
+  const lines = (level: Level) => Object.entries(level).map(([key, value]) => `${key}: ${JSON.stringify(value)}\n`).join("");
+  const refused = Object.entries({ "factory.yaml": top, "factory.yaml workerDefaults": defaults, "workers/one": own }).flatMap(([where, level]) =>
+    (["mcpServers", "secrets"] as const).filter((key) => Object.keys(level[key] ?? {}).length > 0).map((key) => `${where}: it has ${key}, which hive can't give an agent yet`),
+  );
+  return [what, `${SPEC_HEAD}${lines(top)}workerDefaults: ${JSON.stringify({ model: "opus", ...defaults })}\n${blueprint("to: end")}`, lines(own), [...refused, ...problems].join("\n")];
+}
+const LEVELS: [where: string, level: "top" | "defaults" | "own"][] = [["at its top", "top"], ["in workerDefaults", "defaults"], ["in a worker", "own"]];
+/** A level with the secret A, and a server that uses it. */
+const USES_A: Level = { secrets: ["A"], mcpServers: { docs: using("A") } };
+
 /**
- * Each row is a one-step factory that the schemas of OFS 0.2.0 pass, by its
- * factory.yaml and the top of its worker one's worker.md, and the problems that
- * hive gives for it, one on each line, since it reads only that version, carries
- * out none of what the version adds, has no runners or model routers, works with
- * no forge but GitHub, holds each `requiredRepos` to the factory's
- * `repositories`, and refuses an `x-` key that it doesn't know where it reads its
- * own, one of its own where it doesn't read that one, and a `spawnableBy`, which
- * only the spec's text rules out beside a blueprint.
+ * Each row is a one-step factory by its factory.yaml and the top of its worker
+ * one's worker.md, and the problems that hive gives for it, one on each line. The
+ * schemas of OFS 0.2.0 pass it, but for one whose name says otherwise. hive reads
+ * only that version, carries out none of what the version adds, has no runners or
+ * model routers, works with no forge but GitHub, and holds each `requiredRepos` to
+ * the factory's `repositories`. It refuses an `x-` key that it doesn't know where
+ * it reads its own, one of its own where it doesn't read that one, and a
+ * `spawnableBy`, which only the spec's text rules out beside a blueprint. And it
+ * says what is wrong with the secrets and the MCP servers that a worker comes to,
+ * beside refusing both.
  */
 const NOT_YET: [what: string, spec: string, worker: string, problem: string][] = [
   ['schemaVersion "0.1"', `${SPEC_HEAD.replace('"0.2.0"', '"0.1"')}${DEFAULTS}${blueprint("to: end")}`, "", 'factory.yaml: its schemaVersion is "0.1", and hive reads only "0.2.0", so change it to "0.2.0"'],
@@ -891,11 +918,72 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string][] =
     `spawnableBy: ${names}\n`,
     "workers/one: it has spawnableBy, which the spec doesn't allow beside a blueprint",
   ]),
-  ...[["mcpServers", MCP_SERVERS], ["secrets", SECRETS]].flatMap(([key, value]): [string, string, string, string][] => [
-    [key!, `${SPEC_HEAD}${key}: ${value}\n${DEFAULTS}${blueprint("to: end")}`, "", `factory.yaml: it has ${key}, which hive can't give an agent yet`],
-    [`${key} in workerDefaults`, `${SPEC_HEAD}workerDefaults: { model: opus, ${key}: ${value} }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: it has ${key}, which hive can't give an agent yet`],
-    [`${key} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `${key}: ${value}\n`, `workers/one: it has ${key}, which hive can't give an agent yet`],
+  ...[["mcpServers", MCP_SERVERS, ""], ["secrets", SECRETS, `\n${noneUses("NPM_TOKEN")}`]].flatMap(([key, value, more]): [string, string, string, string][] => [
+    [key!, `${SPEC_HEAD}${key}: ${value}\n${DEFAULTS}${blueprint("to: end")}`, "", `factory.yaml: it has ${key}, which hive can't give an agent yet${more}`],
+    [`${key} in workerDefaults`, `${SPEC_HEAD}workerDefaults: { model: opus, ${key}: ${value} }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: it has ${key}, which hive can't give an agent yet${more}`],
+    [`${key} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `${key}: ${value}\n`, `workers/one: it has ${key}, which hive can't give an agent yet${more}`],
   ]),
+  ...LEVELS.flatMap(([where, level]) => [
+    withLevels(`an MCP server ${where} that uses a secret which is nowhere`, { [level]: { mcpServers: { docs: using("NPM_TOKEN") } } }, lacks("NPM_TOKEN")),
+    withLevels(`an MCP server ${where} and the secret that it uses`, { [level]: { mcpServers: { docs: using("NPM_TOKEN") }, secrets: ["NPM_TOKEN"] } }),
+  ]),
+  withLevels("a worker whose secrets replace those of workerDefaults", { defaults: USES_A, own: { secrets: ["B"] } }, lacks("A"), noneUses("B")),
+  withLevels("a worker whose mcpServers replace those of workerDefaults", { defaults: USES_A, own: { mcpServers: { more: using("B") } } }, lacks("B", "more"), noneUses("A")),
+  withLevels("a worker whose secrets: [] clears those of workerDefaults", { defaults: USES_A, own: { secrets: [] } }, lacks("A")),
+  withLevels("a worker whose mcpServers: {} clears those of workerDefaults", { defaults: USES_A, own: { mcpServers: {} } }, noneUses("A")),
+  withLevels(
+    "a secret and an MCP server at its top, and a worker that clears those of workerDefaults",
+    { top: { secrets: ["B"], mcpServers: { docs: using("A") } }, defaults: { secrets: ["A"], mcpServers: { more: using("B") } }, own: { secrets: [], mcpServers: {} } },
+    lacks("A"),
+    noneUses("B"),
+  ),
+  withLevels(
+    "a secret and an MCP server at its top, and others in a worker",
+    { top: { secrets: ["A"], mcpServers: { docs: using("C") } }, own: { secrets: ["B"], mcpServers: { more: using("D") } } },
+    lacks("C"),
+    lacks("D", "more"),
+    noneUses("A"),
+    noneUses("B"),
+  ),
+  withLevels("one secret both at its top and in a worker", { top: { secrets: ["A"] }, own: { secrets: ["A"] } }, noneUses("A")),
+  // The two servers use different secrets, so that one that hid the other would leave a secret that none uses.
+  ...([["defaults", "factory.yaml workerDefaults"], ["own", "workers/one"]] as const).map(([level, where]) =>
+    withLevels(
+      `one name for an MCP server at its top and one of ${where}`,
+      { top: USES_A, [level]: { secrets: ["B"], mcpServers: { docs: using("B") } } },
+      `${where}: its MCP server docs is at the top of factory.yaml too, and nothing says which of the two counts`,
+    ),
+  ),
+  withLevels("a secret in the command of an MCP server", { top: { secrets: ["A"], mcpServers: { docs: { command: "docs-{{A}}" } } } }, "factory.yaml: its MCP server docs has the secret A in its command, where ps would show it"),
+  withLevels(
+    "a secret twice in the args of an MCP server",
+    { defaults: { secrets: ["A"], mcpServers: { docs: { command: "docs-mcp", args: ["--token", "{{A}}", "--again={{A}}"] } } } },
+    "factory.yaml workerDefaults: its MCP server docs has the secret A in its args, where ps would show it",
+  ),
+  withLevels("a secret in the url of an MCP server", { own: { secrets: ["A"], mcpServers: { docs: { url: "https://mcp.example.com/{{A}}/mcp" } } } }, "workers/one: its MCP server docs has the secret A in its url, where ps would show it"),
+  ...([
+    ["http://mcp.example.com:8080/mcp", "top", "factory.yaml", "mcp.example.com"],
+    ["http://localhost@mcp.example.com/mcp", "defaults", "factory.yaml workerDefaults", "mcp.example.com"],
+    [" HTTP://mcp.example.com/mcp", "own", "workers/one", "mcp.example.com"],
+    ["http://localhost:port/mcp", "own", "workers/one", "localhost:port"], // No URL, since its port is no number.
+  ] as const).map(([url, level, where, host]) =>
+    withLevels(`a secret in a header to ${JSON.stringify(url)}`, { [level]: { secrets: ["A"], mcpServers: { docs: sending(url) } } }, `${where}: its MCP server docs would send the secret A over http to ${host}`),
+  ),
+  withLevels("a secret in a header to this computer and one over https", {
+    own: { secrets: ["A"], mcpServers: { a: sending("http://localhost:3000/mcp"), b: sending("http://127.0.0.1:3000/mcp"), c: sending("http://[::1]:3000/mcp"), d: sending("https://mcp.example.com/mcp") } },
+  }),
+  withLevels(
+    "a secret with a space in its name, and texts that are no secret",
+    { own: { secrets: ["NPM TOKEN"], mcpServers: { docs: { command: "docs-mcp", env: { TOKEN: "{{NPM TOKEN}}", BOTH: "{{NPM TOKEN}}:{{OTHER}}", NONE: "{{}}", BLANK: "{{ }}", "{{NAME}}": "plain", SPACED: "{{ NPM TOKEN }}" } } } } },
+    lacks("OTHER"),
+    lacks(" NPM TOKEN "),
+  ),
+  [
+    "a worker that its schema refuses, whose secrets are then not settled",
+    `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`,
+    "secrets: [A]\nshift: night\n",
+    "workers/one/worker.md: must NOT have additional properties: shift\nworkers/one: it has secrets, which hive can't give an agent yet",
+  ],
   ["cloudProviders", `${SPEC_HEAD}cloudProviders: { aws: { roleArn: "arn:aws:iam::123456789012:role/worker" } }\n${DEFAULTS}${blueprint("to: end")}`, "", "factory.yaml: it has cloudProviders, which hive can't give an agent yet"],
   ...["{ source: environment }", "{ source: secret, secretName: CLAUDE_KEY }"].flatMap((auth): [string, string, string, string][] => [
     [`harness.auth: ${auth} in workerDefaults`, `${headWithAuth(auth)}${blueprint("to: end")}`, "", `factory.yaml workerDefaults: ${NO_AUTH}`],
@@ -1076,6 +1164,37 @@ for (const [what, spec, worker, problem] of NOT_YET) {
         return true;
       });
     }
+  });
+}
+
+/** What is wrong with a server that the schema refuses is the schema's alone to say, and what is right beside it is still checked. */
+test("a factory with MCP servers that the schema refuses is told of what is wrong in the others too", (t) => {
+  const servers = { a: null, b: "docs-mcp", c: { command: 7, args: "{{A}}", env: ["{{A}}"] }, d: { url: 7, headers: { Token: 7 } }, e: { command: "docs-mcp", args: [7, "{{A}}"] } };
+  const folder = oneStep(t, `${SPEC_HEAD}mcpServers: [docs]\nsecrets: A\n${DEFAULTS}${blueprint("to: end")}`, `mcpServers: ${JSON.stringify(servers)}\nsecrets: [7]\n`);
+  assert.throws(() => readFactory(folder), (error) => {
+    assert.ok(error instanceof FactoryError, String(error));
+    const ofSchema = /^(factory\.yaml|workers\/one\/worker\.md) (mcpServers|secrets)/;
+    assert.deepEqual(error.problems.filter((problem) => !ofSchema.test(problem)), [
+      "factory.yaml: it has mcpServers, which hive can't give an agent yet",
+      "workers/one: it has mcpServers, which hive can't give an agent yet",
+      "workers/one: it has secrets, which hive can't give an agent yet",
+      "workers/one: its MCP server e has the secret A in its args, where ps would show it",
+    ]);
+    return true;
+  });
+});
+
+const AT_TOP_LEVEL = { secrets: ["TOP"], mcpServers: { top: { command: "top-mcp", args: ["--all"], env: { TOKEN: "{{TOP}}" } } } };
+const BY_DEFAULT = { secrets: ["DEFAULT", "TOP"], mcpServers: { usual: { url: "https://mcp.example.com/mcp", headers: { Token: "{{DEFAULT}}" }, "x-note": "Ours." } } };
+/** Each row is the settings of a worker, and the secrets and the MCP servers that it comes to in a factory with AT_TOP_LEVEL at its top and BY_DEFAULT in its workerDefaults. */
+const SETTLED: [what: string, worker: object, secrets: string[], mcpServers: object][] = [
+  ["neither key", {}, ["TOP", "DEFAULT"], { ...AT_TOP_LEVEL.mcpServers, usual: { url: "https://mcp.example.com/mcp", headers: { Token: "{{DEFAULT}}" } } }],
+  ["both keys", { secrets: ["OWN"], mcpServers: { own: { command: "own-mcp" } } }, ["TOP", "OWN"], { ...AT_TOP_LEVEL.mcpServers, own: { command: "own-mcp" } }],
+  ["both keys empty", { secrets: [], mcpServers: {} }, ["TOP"], AT_TOP_LEVEL.mcpServers],
+];
+for (const [what, worker, secrets, mcpServers] of SETTLED) {
+  test(`a worker with ${what} comes to what the top has, and its own or else that of workerDefaults`, () => {
+    assert.deepEqual(settled({ top: AT_TOP_LEVEL, defaults: BY_DEFAULT, worker }), { secrets, mcpServers });
   });
 }
 
