@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { ChangedRun, readRun, recordOf, saveRun, unprovenRun } from "../../src/card/run-file.ts";
+import { ChangedRun, isTrialByRecord, readRun, recordOf, saveRun, unprovenRun } from "../../src/card/run-file.ts";
 import { HiveError } from "../../src/error.ts";
 import { fileOf, git } from "../../src/git/git.ts";
 import { dropWorktree, makeWorktree } from "../../src/git/worktree.ts";
@@ -83,6 +83,26 @@ for (const [what, spoil] of UNREADABLE) {
     assert.equal(unprovenRun(folder), null);
     recordOf(folder).drop();
     assert.throws(() => readRun(folder), (error) => !(error instanceof ChangedRun) && error instanceof HiveError && error.message.startsWith(`The run in ${file} can't be read`));
+  });
+}
+
+const TRIAL = { stopBefore: ["build"], repo: "/repo" };
+
+/** Each row is a run that hive saved, whether it is a benchmark's trial, what is done to it then, if anything, and whether hive can tell afterwards that it is one. */
+const BY_RECORD: [what: string, isTrial: boolean, act: (file: string, t: TestContext) => void, tells: boolean][] = [
+  ["a trial", true, () => {}, true],
+  ["a trial whose run something else changed to be a card's", true, (file) => writeFileSync(file, JSON.stringify(newRun("A card", "/repo"))), true],
+  ["a trial whose run something else removed", true, (file) => rmSync(file), true],
+  ["a trial, while the folder of hive's records can't be read", true, (_, t) => spoilRecords(t), false],
+  ["a card", false, () => {}, false],
+  ["a card whose run something else changed to be a trial's", false, (file) => writeFileSync(file, JSON.stringify({ ...newRun("A card", "/repo"), trial: TRIAL })), false],
+];
+for (const [what, isTrial, act, tells] of BY_RECORD) {
+  test(`hive's record ${tells ? "says" : "doesn't say"} that it is a trial, of ${what}`, (t) => {
+    const { folder, run, file } = saved(t);
+    if (isTrial) saveRun({ ...run, trial: TRIAL });
+    act(file, t);
+    assert.equal(isTrialByRecord(folder), tells);
   });
 }
 

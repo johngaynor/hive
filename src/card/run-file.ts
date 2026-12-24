@@ -26,9 +26,10 @@ export class ChangedRun extends HiveError {}
  * which may be forged. With no record, the run goes first, since nobody can
  * vouch for what was there before. The record also says which folder the run is
  * of, and that only once the run is there, so a run that isn't there though the
- * record names its folder was removed. Throws a HiveError when the record can't
- * be read or written, and leaves the run as it was then. So the new record is
- * written beside its place before the run is, and only put there afterwards.
+ * record names its folder was removed. It says of a benchmark's trial that it is
+ * one, for when the run can't be gone by. Throws a HiveError when the record
+ * can't be read or written, and leaves the run as it was then. So the new record
+ * is written beside its place before the run is, and only put there afterwards.
  */
 export function saveRun(run: Run): void {
   const file = fileOf(run.folder);
@@ -40,7 +41,7 @@ export function saveRun(run: Run): void {
     hiveFolder(RECORDS);
     if (before !== null) save(record, [...before, hashOf(text)].join("\n"));
     rmSync(newOf(record), { force: true }); // One that a save left which was cut off could be written also in a folder where nothing can be renamed.
-    writeOwn(newOf(record), [hashOf(text), identity].join("\n"));
+    writeOwn(newOf(record), [hashOf(text), identity, ...(run.trial === undefined ? [] : [TRIAL])].join("\n"));
   });
   save(file, text);
   keeping(file, record, () => renameSync(newOf(record), record));
@@ -85,7 +86,10 @@ function recordFile(file: string): string {
   return path.join(homedir(), ".hive", RECORDS, hashOf(realpathSync.native(path.dirname(file))));
 }
 
-/** The lines of `record`, or null when there is no record: the hashes of the texts that hive may have saved last, and the identity of the folder that it saved one in. */
+/** The line of a record that says that the run is of a benchmark's trial. */
+const TRIAL = "trial";
+
+/** The lines of `record`, or null when there is no record: the hashes of the texts that hive may have saved last, the identity of the folder that it saved one in, and TRIAL when that one is of a trial. */
 function recorded(record: string): string[] | null {
   return read(record)?.split("\n") ?? null;
 }
@@ -129,6 +133,16 @@ function hashOf(text: string): string {
 /** The run kept in `checkout`, or null when none was started there. Throws a ChangedRun when something other than hive changed it, or removed it. One with no record is taken as it is. */
 export function readRun(checkout: string): Run | null {
   return readRunIn(fileOf(checkout), checkout);
+}
+
+/** Whether the run that hive last saved in `checkout` is of a benchmark's trial. It goes by hive's record, so it holds also once something else changed or removed the run. With no record, or one that can't be read, hive can't tell, and it says no. */
+export function isTrialByRecord(checkout: string): boolean {
+  try {
+    return recordedOf(fileOf(checkout))?.includes(TRIAL) ?? false;
+  } catch (error) {
+    if (error instanceof ChangedRun) return false;
+    throw error;
+  }
 }
 
 /** What the run in `checkout` says of its card, whether hive saved it so or not, or null when there is none or it can't be read. It is only for stopping a card, and never for going on with one or merging it. */

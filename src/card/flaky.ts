@@ -24,11 +24,13 @@ import { SpacesUnread, issueLabels } from "../space/space.ts";
  * has, where hive reads its labels, since the repo's watch starts it from Todo by
  * them. It gets none of them when the repo is in no space or in more than one,
  * nor when the spaces can't be read, which it says on stderr.
- * It files nothing when that run makes none flaky, when those named no test, or
- * when the repo's hive.yaml names no place for issues. When filing fails, it says
- * why once on stderr and files no more. It never throws.
+ * It files nothing when that run makes none flaky, when those named no test, when
+ * the repo's hive.yaml names no place for issues, or when `run` is a benchmark's
+ * trial. When filing fails, it says why once on stderr and files no more. It never
+ * throws.
  */
 export async function fileFlaky(checkout: string, run: Run): Promise<void> {
+  if (run.trial !== undefined) return;
   try {
     const lines = linesOf(run, readLog(logOf(checkout)));
     const last = lines.findLast(({ step, event }) => step.endsWith("/tests") && (event === "passed" || event === "failed"));
