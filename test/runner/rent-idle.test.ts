@@ -17,10 +17,12 @@ const NO_DISPATCHER = "No dispatcher is running, so this counts once one runs.\n
 const REFUSED = "hive rent idle takes a whole number of minutes from 1 to 60 with m, as in 5m.\n";
 const NO_IDLE = "~/.hive/dispatcher/rent-idle has no idle time that hive knows. Set one with hive rent idle <time>, as in hive rent idle 1m.\n";
 
-/** Each row is the file of the idle time, or null for none, or "a folder" in its place, whether a dispatcher runs, what is given after idle, how the command ends, what it says, on stdout when it ends with 0 and else on stderr, and the file then. The test's home folder is ~ in what it says. */
-const SAYS: [what: string, file: string | null, dispatcher: boolean, given: string[], status: number, says: string, then: string | null][] = [
+/** Each row is the file of the idle time, or null for none, or "a folder" in its place, whether a dispatcher runs, or 500 for one that can't answer, or "older" for one of an older hive, what is given after idle, how the command ends, what it says, on stdout when it ends with 0 and else on stderr, and the file then. The test's home folder is ~ in what it says. */
+const SAYS: [what: string, file: string | null, dispatcher: boolean | 500 | "older", given: string[], status: number, says: string, then: string | null][] = [
   ["5m sets 5 minutes", null, true, ["5m"], 0, after("5 minutes"), "5\n"],
   ["1m sets 1 minute, with no dispatcher", "5\n", false, ["1m"], 0, after("1 minute") + NO_DISPATCHER, "1\n"],
+  ["5m sets 5 minutes with a dispatcher that can't answer, and says so", "1\n", 500, ["5m"], 0, `${after("5 minutes")}The dispatcher didn't say how its machines stand. It answered with 500.\n`, "5\n"],
+  ["5m sets 5 minutes with a dispatcher of an older hive, and says so", "1\n", "older", ["5m"], 0, `${after("5 minutes")}The dispatcher is of an older hive, so it doesn't go by the level. Stop it, then start it again.\n`, "5\n"],
   ["60m sets the longest time", null, true, ["60m"], 0, after("60 minutes"), "60\n"],
   ["5m replaces a file that can't be understood", "soon\n", true, ["5m"], 0, after("5 minutes"), "5\n"],
   ["alone says the time that is set, and nothing of the dispatcher", "5\n", false, [], 0, after("5 minutes"), "5\n"],
@@ -34,8 +36,8 @@ const SAYS: [what: string, file: string | null, dispatcher: boolean, given: stri
 
 for (const [what, file, dispatcher, given, status, says, then] of SAYS) {
   test(`hive rent idle ${what}`, async (t) => {
-    if (dispatcher) await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [], waiting: [], renting: { rented: 0, why: null } })));
-    else ownHome(t, "exit 0");
+    if (dispatcher === false) ownHome(t, "exit 0");
+    else await fakeDispatcher(t, (to) => to.writeHead(dispatcher === 500 ? 500 : 200).end(JSON.stringify({ workers: [], waiting: [], ...(dispatcher === "older" ? {} : { renting: { rented: 0, why: null } }) })));
     const at = dispatcherFile("rent-idle");
     mkdirSync(path.dirname(at), { recursive: true });
     if (file === "a folder") mkdirSync(at);

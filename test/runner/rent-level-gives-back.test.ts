@@ -310,17 +310,6 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     },
   ],
   [
-    "with an idle time of 5 minutes, a machine is given back after 5 minutes with no run, and not after 1",
-    "low",
-    async ({ cloud, look, works }) => {
-      setIdleFile("5\n");
-      cloud.add("rent-1");
-      await works("ubuntu@rent-1");
-      for (const ms of [MINUTE, 4 * MINUTE - LOOK]) assert.deepEqual(await look(ms), []);
-      assert.deepEqual(await look(), ["rent-1"]);
-    },
-  ],
-  [
     "an idle time that is set while the dispatcher runs counts at its next look, whether it is longer or shorter",
     "low",
     async ({ cloud, look, works }) => {
@@ -349,16 +338,21 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     },
   ]),
   [
-    "a file of the idle time that can't be understood any more leaves it at the 5 minutes that it was",
+    "with an idle time of 5 minutes, a machine is given back after 5 minutes and not after 1, also when the file can't be understood any more, and why is said each time that it no longer can",
     "low",
-    async ({ cloud, look, works }) => {
-      setIdleFile("5\n");
+    async ({ cloud, here, look, works }) => {
+      const file = setIdleFile("5\n");
+      const said = () => here.said().split(`${file} has no idle time that hive knows. Set one with hive rent idle <time>, as in hive rent idle 1m.\n`).length - 1;
       cloud.add("rent-1");
       await works("ubuntu@rent-1");
-      assert.deepEqual(await look(MINUTE), []);
+      assert.deepEqual([await look(MINUTE), said()], [[], 0]);
       setIdleFile("soon\n");
-      assert.deepEqual(await look(4 * MINUTE - LOOK), []);
-      assert.deepEqual(await look(), ["rent-1"]);
+      assert.deepEqual([await look(), said()], [[], 1]);
+      setIdleFile("5\n");
+      assert.deepEqual([await look(), said()], [[], 1]);
+      setIdleFile("soon\n");
+      assert.deepEqual([await look(4 * MINUTE - 3 * LOOK), said()], [[], 2]);
+      assert.deepEqual([await look(), said()], [["rent-1"], 2]);
     },
   ],
   [

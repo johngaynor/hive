@@ -435,9 +435,9 @@ It says `A rented machine is given back after 5 minutes with no run, at the leve
 
 - **It is one time for `low`, `moderate` and `aggressive`,** and also for the spare of `aggressive`, which is given back that long after the last run ended. `max` still gives none back for being idle, and `off` gives each back as soon as it has no run.
 - **The time is a whole number of minutes from 1 to 60 with `m`.** Any other is refused with `hive rent idle takes a whole number of minutes from 1 to 60 with m, as in 5m.`, and the time stays as it was.
-- **It counts from the dispatcher's next look,** up to 15 seconds later, also for machines that have no run by then. With no dispatcher running, it counts once one runs, and the command says so.
+- **It counts from the dispatcher's next look,** also for machines that have no run by then. That is up to 15 seconds later, or once the look that goes on is over, which takes longer while it launches machines. With no dispatcher running, it counts once one runs, and `hive rent idle 5m` says so.
 - **It is kept in `~/.hive/dispatcher/rent-idle`,** as the number of minutes, such as `5`, so it holds when the dispatcher starts again.
-- **When that file can't be read or has no such number in it,** the dispatcher says why once and keeps the time that it had, which is 1 minute when it has just started. `hive rent idle` alone says why and ends with 1. `hive rent level` and [`hive rent spike`](#rent-a-spike) still work, but say `after the idle time with no run` and why. To put it right, set a time, which replaces the file.
+- **When that file can't be read or has no such number in it,** the dispatcher says why once and keeps the time that it had, which is 1 minute when it has just started. `hive rent idle` alone says why and ends with 1. `hive rent level` and [`hive rent spike`](#rent-a-spike) still work, but at `low`, `moderate` and `aggressive` they say `after the idle time with no run` and why. To put it right, set a time, which replaces the file. When it can't be replaced, such as with a folder in its place, the command ends with 1 and says `The idle time can't be saved to` with its path and why. Remove the folder then, and set the time again.
 
 ## Rent a spike
 
