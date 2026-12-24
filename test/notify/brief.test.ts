@@ -56,7 +56,7 @@ test("the brief of one card counts it by its status, and has a line for it only 
   }
 });
 
-test("Needs you lists the cards by status as the Dashboard does, then the newest first, by the issue's name where the card has one", () => {
+test("Needs you lists the cards by status as the panel does, then the newest first, by the issue's name where the card has one", () => {
   const cards = [card("See PR", "e", 5), card("Asking", "d", 1), card("Working", "w", 9), card("Asking", "c", 3), card("Stuck", "a", 1, "LAB-7"), card("Approve?", "b", 2), card("No PR", "n", 2)];
   assert.deepEqual(briefOf(cards, ONE, null, NOW).split("\n"), [
     agents(1, 4, 2),
@@ -160,7 +160,7 @@ const UNKNOWN_RUN: [state: Stand["state"], during: string, after: string][] = [
   ["unreachable", "0 of 2 busy", "0 of 2 busy"],
 ];
 for (const [state, during, after] of UNKNOWN_RUN) {
-  test(`Tests has ${during} while this computer, which the dispatcher has as ${state}, has a run that it doesn't know of, as the Tests section does`, async (t) => {
+  test(`Tests has ${during} while this computer, which the dispatcher has as ${state}, has a run that it doesn't know of, as the Test runs tile does`, async (t) => {
     const workers = [{ name: OWN, state, why: null, since: 5, checkout: null }, { name: "mini", state: "idle", why: null, since: 5, checkout: null }];
     await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers, waiting: [] })));
     const line = async () => briefOf([], ONE, await testsOf(), NOW).split("\n").find((one) => one.startsWith("Tests: "));

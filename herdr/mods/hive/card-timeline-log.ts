@@ -1,7 +1,7 @@
 // Prints what the tile Card timeline of the layout hive-v3 goes by, as JSON: as `lines`,
 // those that the log has of the newest run of one card, and as `pid` the process of the
 // hive that runs it, or as `problem` why the log can't be read. card-timeline.js makes the
-// rows of the table from the two.
+// chart and the rows of the table from the two.
 //
 // It is given the main folder of the card's repo, the card's name and the folder of its
 // worktree. It changes nothing.

@@ -207,7 +207,7 @@ async function editedTo(telegram: FakeTelegram, notifier: Notifier, folder: stri
 }
 
 for (const way of WAYS) {
-  test(`${way.name} runs the Dashboard's command in the card's worktree, and the message says what was sent`, async (t) => {
+  test(`${way.name} runs the panel's command in the card's worktree, and the message says what was sent`, async (t) => {
     const { telegram, notifier, card, sent, act } = await sentFor(t, way);
     act(PAIRED);
     const edited = await editedTo(telegram, notifier, card.folder);
@@ -233,7 +233,7 @@ for (const way of WAYS) {
   });
 }
 
-test("Yes on a message already sent still runs the Dashboard's command once every event is switched off", async (t) => {
+test("Yes on a message already sent still runs the panel's command once every event is switched off", async (t) => {
   const way = WAYS.find(({ does }) => "button" in does && does.button === "Yes")!;
   const { telegram, notifier, card, sent, act } = await sentFor(t, way);
   writeNotify("");
@@ -266,7 +266,7 @@ test("a Stop sent as a card worked doesn't stop it once a step has handed off an
 });
 
 test("a press whose card still stands as it did, but whose command refuses, runs nothing, and the message says what the command said", async (t) => {
-  // A card whose breakdown isn't finished: the Dashboard offers Resume, and hive resume fails, since GitHub refuses to read its issue.
+  // A card whose breakdown isn't finished: the panel offers Resume, and hive resume fails, since GitHub refuses to read its issue.
   const resume = WAYS.find(({ name }) => name.startsWith("Resume"))!;
   const broken: Way = {
     ...resume,

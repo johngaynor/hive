@@ -9,8 +9,6 @@
 
 /** The statuses of a card that needs you, in the order of the rows of the tile Needs you. The tile Pipeline goes by them too. */
 export const NEEDS = ["Asking", "Approve?", "Stuck", "See PR", "No PR"];
-/** The statuses of a card that needs you with no question to answer. */
-const ALSO = ["See PR", "No PR", "Stuck"];
 
 /** The card as it shows. One whose answer or resume is on its way is as good as running, though the panel has yet to read it so. `sent` is a map, with the text of each answer by its key, or null for a resume. */
 export function shownAs(card, sent) {
@@ -46,26 +44,6 @@ export function mayResume(card, sent) {
 /** Whether the stuck `card` can be told `text`, which is what to do differently. */
 export function mayTell(card, sent, text) {
   return Boolean(card.answer) && !isSent(card, sent) && text.trim() !== "";
-}
-
-/**
- * What needs you: the questions in `cards`, the cards that wait for you with
- * no question, and `needs`, which is what the watch says needs you that isn't a
- * card. `count` is all of them, less the cards whose answer or resume is on its
- * way, by the keys in `sent`. A card of an older panel has no `resume` or `link`,
- * and a watch of one, like no watch at all, has no `needs`.
- */
-export function needing(cards, sent, needs = []) {
-  const questions = cards.filter(({ asks }) => asks);
-  const also = cards.filter(({ asks, status }) => !asks && ALSO.includes(status));
-  return { questions, also, needs, count: [...questions, ...also].filter((card) => !isSent(card, sent)).length + needs.length };
-}
-
-/** The questions and the other cards as the Dashboard has them, with the one in `folder` taken out as `first`, or null when it is none of them. */
-export function withFirst({ questions, also, needs }, folder) {
-  const first = [...questions, ...also].find((card) => card.folder === folder) ?? null;
-  const rest = (cards) => cards.filter((card) => card !== first);
-  return { first, questions: rest(questions), also: rest(also), needs };
 }
 
 /** Whether `text` can be sent as the answer to what the card asks. */

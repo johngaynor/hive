@@ -43,7 +43,7 @@ async function tile(seen: object) {
   fakeHerdr();
   newWorld({ props: { part: "services-tile" }, kept: { "hive-seen": seen } });
   const Hive = (await import("../../herdr/mods/hive/main.js")).default;
-  /** A view of the tile of its own, as Herdr makes one each time that the layout is switched to. */
+  /** A view of the tile of its own, as Herdr makes one each time that it loads the layout. */
   const made = () => {
     const view: any = new Hive();
     const cx = context();
@@ -107,7 +107,7 @@ const ICONS: [what: string, seen: object, icons: [color: string, tip: string][]]
   ["are those of a space with several repos, one of which has no watch", { repo: null, watch: null, watches: WATCHES, did: [], didUnread: [], dispatcher: { running: RUNS }, notifier: OFF }, [["blocked", "Watch: no watch for web"], ["ansi2", "Dispatcher: Running. Since 14:02, outside Herdr"], ["dim", "Notifier: Off. The bot's chats are read by nothing until it runs."]]],
 ];
 for (const [what, seen, icons] of ICONS) {
-  test(`the Services tile has the three icons, in the sidebar's colours and with its tooltips, while the services ${what}`, async () => {
+  test(`the Services tile has the three icons, each with its colour and tooltip, while the services ${what}`, async () => {
     const { ids } = (await tile(seen)).draw();
     const drawn = ["watch", "dispatcher", "notifier"].map((name) => ids.get(`${name}-icon`));
     assert.deepEqual(drawn.map(({ color, tip }) => [color, tip]), icons);

@@ -389,7 +389,7 @@ const herdrSpace = (id: string, more: object = {}) => ({ id, name: id, active: t
 /** What main.js tells of the Herdr space `space`, whose repo's space has `label`. */
 const told = (space: string, label: string | null, more: object = {}) => ({ "hive-seen": { space, label, cards: [], ...more } });
 
-const layoutOf = (name: string) => JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", `herdr/layouts/${name}.json`), "utf8"));
+const layoutOf = () => JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", "herdr/layouts/hive-v3.json"), "utf8"));
 /** Has V3 show a view, as a click on it in the switch does. It is there once `tile` was called. */
 let showView: (view: string) => void;
 /** The node `id` in `node`, or undefined. */
@@ -402,9 +402,8 @@ const herdrDoes = (what: string, asked: { child: string }) => {
 /** The tile in V3's Settings, in Herdr's space s1, with what `more` changes of the world. What it says is without its title. */
 async function tile(more: object = {}) {
   fakeHerdr();
-  newWorld({ layout: layoutOf("hive-v3"), spaces: [herdrSpace("s1")], kept: told("s1", "Space/acme"), ...more });
+  newWorld({ layout: layoutOf(), spaces: [herdrSpace("s1")], kept: told("s1", "Space/acme"), ...more });
   world.answer = herdrDoes;
-  await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it, since it and dashboard.js import each other.
   const { SettingsSpaceTile }: any = await import("../../herdr/mods/hive/settings-space-tile.js");
   ({ pickV3View: showView } = (await import("../../herdr/mods/hive/v3-view.js")) as any);
   showView("settings");
@@ -618,7 +617,6 @@ const LINKS_TYPED: [typed: string, link: string | undefined, to: string | null][
 ];
 test("Set takes the link in the box without the blanks around it, and nothing when that is blank or the link that is set", async () => {
   fakeHerdr();
-  await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it.
   const { linkIn }: any = await import("../../herdr/mods/hive/space.js");
   for (const [typed, link, to] of LINKS_TYPED) assert.equal(linkIn(typed, link), to, JSON.stringify([typed, link]));
 });
@@ -696,26 +694,21 @@ test("the Space tile reads every 5 seconds, but not while the window can't be se
   assert.equal(world.asked.length, 3);
 });
 
-const toVibe = () => void (world.layout = layoutOf("hive"));
-/** Each row is what shows in place of Settings, how you go there, and how you come back. Settings is still the chosen view while Vibe is on. */
-const ELSEWHERE: [what: string, leave: () => void, back: () => void][] = [
-  ["Overview", () => showView("overview"), () => showView("settings")],
-  ["Compute", () => showView("compute"), () => showView("settings")],
-  ["Vibe", toVibe, () => ((world.layout = layoutOf("hive-v3")), showView("settings"))],
-];
-for (const [what, leave, back] of ELSEWHERE) {
+/** The views that show in place of Settings. */
+const ELSEWHERE = ["overview", "compute"];
+for (const view of ELSEWHERE) {
   for (const drawnThere of [true, false]) {
-    test(`the Space tile stops reading once ${what} shows in place of Settings, ${drawnThere ? "also when Herdr draws it there" : "with no draw of it there"}, and reads at once when Settings shows again`, async () => {
+    test(`the Space tile stops reading once ${view} shows in place of Settings, ${drawnThere ? "also when Herdr draws it there" : "with no draw of it there"}, and reads at once when Settings shows again`, async () => {
       const it = await choosing();
       it.tick();
       assert.equal(it.reads(), 2, "Settings shows");
       await it.endLast(using("default"));
-      leave();
+      showView(view);
       if (drawnThere) it.see();
       it.tick();
       it.tick();
       assert.equal(it.reads(), 2);
-      back();
+      showView("settings");
       it.see();
       assert.equal(it.reads(), 3);
     });
@@ -1200,11 +1193,11 @@ test("while a change is applied in the Space tile, no button of the factories, t
   world.visible = false;
   assert.equal(blink(), 0);
   world.visible = true;
-  for (const [what, leave, back] of ELSEWHERE) {
-    leave();
-    assert.equal(blink(), 0, what);
-    back();
-    assert.equal(blink(), 1, `back from ${what}`);
+  for (const view of ELSEWHERE) {
+    showView(view);
+    assert.equal(blink(), 0, view);
+    showView("settings");
+    assert.equal(blink(), 1, `back from ${view}`);
   }
   await it.endLast(change("hive:docs", true));
   assert.equal(blink(), 0);
@@ -1482,7 +1475,6 @@ for (const flags of [[], ["--apply"]]) {
 const TYPED: [typed: string, folder: string | null][] = [["", null], ["   ", null], ["\t ", null], [" ~/code/web ", "~/code/web"], ["/code/my web", "/code/my web"]];
 test("Add takes what is typed without the spaces around it, and nothing when it is blank", async () => {
   fakeHerdr();
-  await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it.
   const { folderIn }: any = await import("../../herdr/mods/hive/space.js");
   for (const [typed, folder] of TYPED) assert.equal(folderIn(typed), folder, JSON.stringify(typed));
 });
@@ -1792,11 +1784,11 @@ test("the square of a button at work blinks only while repo.ts runs and the tile
   world.visible = false;
   assert.equal(blink(), 0);
   world.visible = true;
-  for (const [what, leave, back] of ELSEWHERE) {
-    leave();
-    assert.equal(blink(), 0, what);
-    back();
-    assert.equal(blink(), 1, `back from ${what}`);
+  for (const view of ELSEWHERE) {
+    showView(view);
+    assert.equal(blink(), 0, view);
+    showView("settings");
+    assert.equal(blink(), 1, `back from ${view}`);
   }
   await it.answer(says(WOULD));
   assert.equal(blink(), 0);

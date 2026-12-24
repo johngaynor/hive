@@ -6,7 +6,7 @@
 import { div } from "gpui-kit";
 import { Input, h_flex, v_flex } from "gpui-base";
 import { closeOverlay, openOverlay, props } from "herdr";
-import { noCardsNote, unreadRepos } from "./agents.js";
+import { noCardsNote, unreadRepos } from "./card-list.js";
 import { button } from "./dialog.js";
 import { seen, tellToSend, toSend, unsent } from "./seen.js";
 import { sharedFailures, unsentLine } from "./sending.js";

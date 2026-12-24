@@ -1,4 +1,4 @@
-// What the Routines tab says of each routine that ended, as cards.ts gives them,
+// What the view Routines says of each routine that ended, as cards.ts gives them,
 // and of the report of one that left one. It imports nothing of Herdr's, so that
 // the tests can run it.
 import { whenOf } from "./watching.js";

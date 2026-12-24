@@ -153,15 +153,6 @@ for (const [what, teams] of SET) {
   });
 }
 
-test("a Test runs tile that is made while Vibe is on leaves the machines and the queue that the Tests section shares", async () => {
-  fakeHerdr();
-  const machines = [machine("mini-0", "busy")];
-  newWorld({ layout: JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", "herdr/layouts/hive.json"), "utf8")), kept: { "hive-machines": machines, "hive-waiting": 2 } });
-  const { RunsTile }: any = await import("../../herdr/mods/hive/runs-tile.js");
-  new RunsTile(context());
-  assert.deepEqual([world.kept["hive-machines"], world.kept["hive-waiting"]], [machines, 2]);
-});
-
 const IDLE = [card("pull-open", "On PR"), card("done", "Finished")];
 const BUSY = [card("stuck", "Stuck"), card("works", "Working")];
 const SEVERAL = { repo: null, repos: [{ name: "api", folder: "/code/api" }, { name: "web", folder: "/code/web" }], unread: [{ name: "web", why: "It is broken." }] };
@@ -208,7 +199,7 @@ for (const [what, kept, ends, expected] of KNOWN) {
   });
 }
 
-test("in hive-v3, with too little room for the head row, the space around the counts goes first, then the counts from the right end, and what is at the left end keeps its own, with no layout button after the counts", async () => {
+test("in hive-v3, with too little room for the head row, the space around the counts goes first, then the counts from the right end, and what is at the left end keeps its own, with nothing after the counts", async () => {
   await v3({}, ZERO);
   const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
   const row = new ViewsHead().draw(THEME);
@@ -219,5 +210,4 @@ test("in hive-v3, with too little room for the head row, the space around the co
   assert.equal(box.elementId, "v3-counts");
   assert.deepEqual([box.leastWide, box.clips, "fixed" in box, "grows" in box, "centred" in box, "wraps" in box], [0, true, false, false, false, false], "it gives up its room, and cuts off what is at its right end");
   assert.deepEqual(box.kids.map(({ elementId, fixed }: any) => [elementId, fixed]), NAMES.map((name) => [`v3-count-${name}`, true]), "no count is squeezed");
-  assert.deepEqual(["view-layout-vibe", "view-layout-v3"].filter((id) => drawn(row).ids.has(id)), []);
 });

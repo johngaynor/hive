@@ -19,7 +19,7 @@ import { setEnv } from "../fake-claude.ts";
 import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
 
 const ROOT = path.join(import.meta.dirname, "../..");
-const layoutOf = (name: string) => JSON.parse(readFileSync(path.join(ROOT, `herdr/layouts/${name}.json`), "utf8"));
+const layoutOf = () => JSON.parse(readFileSync(path.join(ROOT, "herdr/layouts/hive-v3.json"), "utf8"));
 
 /** The tile's views, in the order of its switch: what that calls each, its time in words, and how many bars it has. */
 const VIEWS = {
@@ -114,7 +114,7 @@ const SCALER: [text: string, color: string][] = [["Scaler", "muted"], ["Moderate
 /** The tile as the layout hive-v3 has it, in a world of its own, in which Herdr has `kept` what was shared before. */
 async function tile(kept: object = {}) {
   fakeHerdr();
-  newWorld({ layout: layoutOf("hive-v3"), props: { part: "balance" }, kept });
+  newWorld({ layout: layoutOf(), props: { part: "balance" }, kept });
   const Hive = (await import("../../herdr/mods/hive/main.js")).default;
   const start = context();
   const view: any = new Hive();
@@ -204,7 +204,7 @@ function isMarked(choice: any): boolean {
 
 test("the Test balance tile shows the last 2 hours when Herdr starts, before any click on its switch", async () => {
   fakeHerdr();
-  newWorld({ layout: layoutOf("hive-v3") });
+  newWorld({ layout: layoutOf() });
   const file: string = "../../herdr/mods/hive/balance.js?as-herdr-starts"; // Loaded anew, since the other tests click the switch of the one that main.js has.
   const { BalanceTile } = await import(file);
   const start = context();
@@ -246,19 +246,15 @@ test("a click on a choice of the Test balance tile's switch that isn't marked sh
   assert.deepEqual([world.asked.length, start.later.notified], [asked, drawnAgain], "nothing was read");
 });
 
-test("the Test balance tile keeps the view that was chosen while it is drawn again, after a visit to Vibe, and when Herdr makes the tile anew", async (t) => {
+test("the Test balance tile keeps the view that was chosen while it is drawn again, once it has read again, and when Herdr makes the tile anew", async (t) => {
   const { see, answer, show, timer } = await tile();
   await answer(says(SAID));
   show(t, "8h");
   const marked = (drawnNow: ReturnType<typeof see>) => drawnNow.ids.get("balance-view").kids.filter(isMarked).map(textOf);
   assert.deepEqual([marked(see()), marked(see())], [["8 h"], ["8 h"]]);
-  world.layout = layoutOf("hive");
   timer.tick(context());
-  see();
-  world.layout = layoutOf("hive-v3");
-  assert.deepEqual(marked(see()), ["8 h"]);
   await answer(says(SAID));
-  assert.deepEqual(marked(see()), ["8 h"], "also once it has read again");
+  assert.deepEqual(marked(see()), ["8 h"], "it has read again");
   assert.deepEqual(marked((await tile()).see()), ["8 h"], "a new tile");
 });
 
@@ -719,14 +715,12 @@ test("the square before Spiking… blinks while spike.ts runs and the tile can b
   world.visible = false;
   assert.equal(blink(), 0, "the window is hidden");
   world.visible = true;
-  const compute = layoutOf("hive-v3");
+  const compute = layoutOf();
   const find = (node: any): any => (node.id === "v3-views" ? node : (node.children ?? []).map(find).find(Boolean));
   find(compute).active = "v3-compute";
-  for (const layout of [compute, layoutOf("hive")]) {
-    world.layout = layout;
-    assert.equal(blink(), 0, "another view shows");
-  }
-  world.layout = layoutOf("hive-v3");
+  world.layout = compute;
+  assert.equal(blink(), 0, "another view shows");
+  world.layout = layoutOf();
   assert.deepEqual(blinks(), [1, 1]);
   await it.endLast(DONE);
   assert.equal(blink(), 0);
@@ -829,7 +823,7 @@ for (const view of EVERY) test(`the Test balance tile's bars go up for the machi
   assert.deepEqual([...["balance-up", "balance-down", "balance-times"].map((id) => ids.get(id).spans), ids.get("balance-places").whole], [true, true, true, true], "the bars fill the chart's width, which is that of the times");
 });
 
-test("the Test balance tile reads as it starts and once a minute, only while hive-v3 is on, and at once when it is on again", async () => {
+test("the Test balance tile reads as it starts and once a minute, one read at a time", async () => {
   const { see, answer, start, timer } = await tile();
   const tick = () => timer.tick(context());
   assert.deepEqual(start.timers.map(({ ms }: { ms: number }) => ms), [60_000, 300, 440], "the second looks for a pick and the third is for the square of Spike, and neither reads");
@@ -842,16 +836,6 @@ test("the Test balance tile reads as it starts and once a minute, only while hiv
   assert.equal(world.asked.length, 1, "it only draws again");
   tick();
   assert.equal(world.asked.length, 2);
-  await answer(says(SAID));
-  world.layout = layoutOf("hive");
-  tick();
-  see();
-  tick();
-  assert.equal(world.asked.length, 2, "Vibe is on");
-  world.layout = layoutOf("hive-v3");
-  see();
-  see();
-  assert.equal(world.asked.length, 3, "hive-v3 is on again");
 });
 
 test("the Test balance tile is drawn again only when what it read has changed", async () => {

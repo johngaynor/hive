@@ -93,14 +93,5 @@ export function upFor(seconds) {
   return hours % 24 === 0 ? `${hours / 24}d` : `${Math.floor(hours / 24)}d ${hours % 24}h`;
 }
 
-/** 12s, 4m, 2h, 3d. Nothing when no one knows since when. */
-export function age(since, now = Date.now()) {
-  if (since === null) return "";
-  const seconds = Math.max(0, Math.floor((now - since) / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
-  return seconds < 86_400 ? `${Math.floor(seconds / 3600)}h` : `${Math.floor(seconds / 86_400)}d`;
-}
-
 /** Without the account that you@mini.local starts with. */
 export const short = (name) => name.split("@").at(-1);

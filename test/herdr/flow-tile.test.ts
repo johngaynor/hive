@@ -179,7 +179,7 @@ test("the Flow tile reads every 60 seconds only while Cards shows and the window
   assert.equal(world.asked.length, 2, "a minute later");
   await answer(ALL);
   const cards = { layout: world.layout, visible: true };
-  for (const [i, away] of [{ layout: layoutOf("hive-v3", "overview") }, { layout: layoutOf("hive") }, { visible: false }].entries()) {
+  for (const [i, away] of [{ layout: layoutOf("hive-v3", "overview") }, { visible: false }].entries()) {
     Object.assign(world, away);
     tick();
     see();

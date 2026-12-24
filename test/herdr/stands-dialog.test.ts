@@ -21,7 +21,6 @@ const noPr = (more: object = {}) => seePr({ id: null, status: "No PR", text: "en
 async function dialog(cards: object[], seen: object = { repo: "/code/api", space: "s1", cards }) {
   newWorld({ props: { part: "stands", folder: FOLDER, overlay: "o1" }, kept: { "hive-seen": seen } });
   fakeHerdr();
-  await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it, since it and dashboard.js import each other.
   const { StandsDialog }: any = await import("../../herdr/mods/hive/stands-dialog.js");
   const cx = context();
   const view = new StandsDialog(cx);
