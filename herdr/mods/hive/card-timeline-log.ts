@@ -16,8 +16,9 @@ import { read } from "../../../src/files.ts";
 /** What the tile needs of a line of the log, and whether that line sent the card back to an earlier step. */
 export type TimelineLine = { [key in "time" | "step" | "event" | "seconds" | "cost" | "next" | "why"]: Entry[key] } & { sentBack: true | undefined };
 
-/** The events of a card's step. A line with another can't be read, also one of a step's tests, which get no row. */
+/** The events of a card's step, and those of a step's tests. A line with another can't be read. */
 const EVENTS: unknown[] = ["started", "done", "needs-human", "failed", "crashed", "killed"] satisfies Entry["event"][];
+const TESTS_EVENTS: unknown[] = ["started", "passed", "failed"] satisfies Entry["event"][];
 
 /**
  * The lines of the newest run of the card called `card`, in the log's order, without those
@@ -53,11 +54,11 @@ function pidOf(worktree: string): number | null {
   }
 }
 
-/** Whether `line` is one on a card's run with all that the rows go by. A routine's has no card. */
+/** Whether `line` is one on a card's run with all that the rows and the chart go by. A routine's has no card. */
 function isWhole(line: unknown): line is Entry & { card: string; run: string } {
   if (typeof line !== "object" || line === null) return false;
   const { time, card, run, step, event } = line as Partial<Entry>;
-  return typeof time === "string" && !Number.isNaN(Date.parse(time)) && [card, run, step].every((one) => typeof one === "string") && EVENTS.includes(event);
+  return typeof time === "string" && !Number.isNaN(Date.parse(time)) && [card, run, step].every((one) => typeof one === "string") && (step!.endsWith("/tests") ? TESTS_EVENTS : EVENTS).includes(event);
 }
 
 const textIn = (value: unknown) => (typeof value === "string" ? value : undefined);

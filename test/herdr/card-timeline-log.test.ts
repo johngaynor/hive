@@ -20,7 +20,7 @@ const given = (step: string, event: string, more: object = {}) => ({ time: "2026
 const textOf = (...lines: object[]) => lines.map((one) => `${JSON.stringify(one)}\n`).join("");
 const logIn = (checkout: string) => path.join(checkout, ".git/hive-log.jsonl");
 
-test("the reader of Card timeline gives the lines of the newest run of the card, with its send-backs marked, and skips those that can't be read", (t) => {
+test("the reader of Card timeline gives the lines of the newest run of the card, those of its tests too, with its send-backs marked, and skips those that can't be read", (t) => {
   const { checkout } = clonedRepo(t, { space: false });
   assert.deepEqual(readTimeline(checkout, "a", checkout), { pid: null, lines: [] }, "with no log yet");
   const { card: _, ...routines } = line("flaky-tests/tests", "passed");
@@ -30,6 +30,7 @@ test("the reader of Card timeline gives the lines of the newest run of the card,
     `{"time":"2026-12-2\nnull\n7\n${textOf(...lost)}`,
     textOf(line("review", "started", { card: "b", run: "2026-12-24T09:00:00.000Z" }), routines, line("review", "done", { next: "build", seconds: 9 })),
     textOf(line("old", "started", { run: OLD }), line("build", "crashed", { why: "It broke.", seconds: 1 }), line("build", "crashed", { why: 5, next: {} })),
+    textOf(line("build/tests", "started"), line("build/tests", "passed", { seconds: 5, tests: 3 }), line("build/tests", "started"), line("build/tests", "failed", { seconds: 6 }), line("build/tests", "done"), line("build", "passed")),
     '{"time":"20',
   ].join(""));
   assert.deepEqual(JSON.parse(JSON.stringify(readTimeline(checkout, "a", checkout))), { // As the tile gets it, without what a line doesn't have.
@@ -40,6 +41,10 @@ test("the reader of Card timeline gives the lines of the newest run of the card,
       given("review", "done", { next: "build", seconds: 9, sentBack: true }),
       given("build", "crashed", { why: "It broke.", seconds: 1 }),
       given("build", "crashed"),
+      given("build/tests", "started"),
+      given("build/tests", "passed", { seconds: 5 }),
+      given("build/tests", "started"),
+      given("build/tests", "failed", { seconds: 6 }),
     ],
   });
   assert.deepEqual(readTimeline(checkout, "c", checkout), { pid: null, lines: [] }, "a card with no line");
