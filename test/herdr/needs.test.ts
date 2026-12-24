@@ -722,8 +722,11 @@ test("each row of the tile Needs you has a chat icon just before how long its ca
   ]));
 });
 
-/** Each row is a card, as `card` is given it, and the first message of the chat that a click on the chat icon of its row starts. */
-const FIRST: [what: string, its: Parameters<typeof card>, first: string][] = [
+/** A Herdr space on the folder of a hive space, which is no repo's folder and has no repo's name. */
+const ACME = { ...API, name: "acme", folder: "/spaces/acme" };
+
+/** Each row is a card, as `card` is given it, the first message of the chat that a click on the chat icon of its row starts, and what the read of its cards has beside them, when that isn't one repo. */
+const FIRST: [what: string, its: Parameters<typeof card>, first: string, of?: object][] = [
   ["a stuck card with an issue", ["sort-the-orders", "Stuck", 8, { id: "LAB-131", title: "Sort the orders by date", folder: "/code/api-worktrees/sort-the-orders" }],
     "Look into the card LAB-131: Sort the orders by date, which is Stuck at the step build for 8m, in /code/api-worktrees/sort-the-orders."],
   ["a card with no issue", ["fix-it", "Approve?", 120, { at: 0, asks: { key: "q1" } }],
@@ -733,13 +736,13 @@ const FIRST: [what: string, its: Parameters<typeof card>, first: string][] = [
   ["a card that is past its steps", ["page-through", "No PR", 0, { id: "LAB-125", at: 4, repo: null }],
     "Look into the card LAB-125: About page-through, which is No PR for 0m, in /code/page-through."],
   ["a card in a space with several repos", ["show-a-total", "See PR", 185, { id: "LAB-126", title: "Show an order's total", at: 4, folder: "/code/api-worktrees/show-a-total", repo: "api" }],
-    "Look into the card LAB-126: Show an order's total, which is See PR for 3h, in /code/api-worktrees/show-a-total, of the repo api."],
+    "Look into the card LAB-126: Show an order's total, which is See PR for 3h, in /code/api-worktrees/show-a-total, of the repo api.", { repo: null, repos: REPOS, noRepo: NO_REPO }],
 ];
-for (const [what, its, first] of FIRST) {
+for (const [what, its, first, of = { repo: "/code/api" }] of FIRST) {
   test(`a click on the chat icon of ${what} in the tile Needs you starts one chat in the folder of the Herdr space, whose first message says which card it is and how it stands`, async () => {
     const asked = card(...its);
-    const { again } = await tile({ repo: "/code/api", cards: [asked, card("other", "Stuck")] });
-    world.spaces = [API];
+    const { again } = await tile({ ...of, cards: [asked, card("other", "Stuck")] });
+    world.spaces = [ACME];
     const click = (folder: string) => again().get(`needs-chat-${folder}`).click({}, context());
     const before = world.asked.length;
     click(asked.folder);
@@ -749,9 +752,9 @@ for (const [what, its, first] of FIRST) {
     await endReads(before);
     assert.equal(world.hcs.length, 1);
     const [args] = world.hcs[0];
-    assert.deepEqual(args.slice(4, 8), ["--cwd", "/code/api", "--label", "hive.chat=/code/api"]);
+    assert.deepEqual(args.slice(4, 8), ["--cwd", "/spaces/acme", "--label", "hive.chat=/spaces/acme"]);
     assert.deepEqual(args.slice(-2), [first, ""], "its first message, and no account's folder");
-    assert.deepEqual(world.kept["hive-chats"], { "/code/api": "t1" }, "it is picked in the Chat section");
+    assert.deepEqual(world.kept["hive-chats"], { "/spaces/acme": "t1" }, "it is picked in the Chat section");
   });
 }
 
