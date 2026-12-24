@@ -170,12 +170,15 @@ async function twoMachines(t: TestContext): Promise<string[]> {
 
 const IN_2 = "The tests run as 2 shards, as the repo's hive.yaml says, and what they print shows once all have ended.";
 
-/** Each row is the history that hive has before a run of the areas runner and card while 2 machines are idle: how many tests a run of them that passed as one had, or what is at the path of the history in place of that. Then how hive test is given the areas, the TEST_SHARD of each run that it goes as, and what it says of that. */
-const PARTIAL: [what: string, before: number | "nothing" | "a folder", areas: string[], shards: string[], says: string[]][] = [
+const NONE_COUNTED = "The tests run as one, since hive has counted no run of these areas that left out no area, passed as one and reported its tests, so it can't tell how many they have.";
+
+/** Each row is the history that hive has before a run of the areas runner and card while 2 machines are idle: how many tests a run of them that passed as one had, or what is there in place of that: 500 in a run that left an area out, no history, or a folder at its path. Then how hive test is given the areas, the TEST_SHARD of each run that it goes as, and what it says of that. */
+const PARTIAL: [what: string, before: number | "500 with an area left out" | "nothing" | "a folder", areas: string[], shards: string[], says: string[]][] = [
   ["had 499 tests", 499, ["runner", "card"], ["none"], []],
   ["had 500 tests", 500, ["runner", "card"], ["1/2", "2/2"], [IN_2]],
   ["had 500 tests when they were given in another order", 500, ["card/", "runner"], ["1/2", "2/2"], [IN_2]],
-  ["have no earlier run", "nothing", ["runner", "card"], ["none"], ["The tests run as one, since hive has counted no run of these areas that passed as one and reported its tests, so it can't tell how many they have."]],
+  ["have no earlier run", "nothing", ["runner", "card"], ["none"], [NONE_COUNTED]],
+  ["had 500 tests in a run that left an area out, and in no other,", "500 with an area left out", ["runner", "card"], ["none"], [NONE_COUNTED]],
   ["have a history that can't be read", "a folder", ["runner", "card"], ["none"], ["The tests run as one, since hive can't read how many tests these areas had: EISDIR: illegal operation on a directory, read"]],
 ];
 
@@ -183,6 +186,7 @@ for (const [what, before, areas, shards, says] of PARTIAL) {
   test(`with test-shards: 2 and 2 idle machines, a run of areas that ${what} goes as ${shards.length === 1 ? "one" : "2 shards, each with the areas and its TEST_SHARD"}, and hive test says ${says.length === 0 ? "nothing of it" : "so"}`, async (t) => {
     const homes = await twoMachines(t);
     if (typeof before === "number") countedBefore(["runner", "card"], before);
+    else if (before === "500 with an area left out") countedBefore(["runner", "card"], 500, ["herdr/mod-check"]);
     else if (before === "a folder") mkdirSync(path.join(hiveFolder(), "compute.jsonl"));
     const { checkout } = repoWithFile(t, 2);
     const earlier = before === "a folder" ? 0 : uses().length;

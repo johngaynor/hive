@@ -242,7 +242,7 @@ function hasMany(checkout: string, { areas, without }: Rest): boolean {
     console.error(plain(`${asOne(hasPins)} hive can't read how many tests these areas had: ${saidBy(error)}`));
     return false;
   }
-  if (tests === null) console.error(`${asOne(hasPins)} hive has counted no run of these areas ${hasPins ? "without the pinned ones " : ""}that passed as one and reported its tests, so it can't tell how many they have.`);
+  if (tests === null) console.error(`${asOne(hasPins)} hive has counted no run of these areas that left out ${hasPins ? "exactly the pinned ones" : "no area"}, passed as one and reported its tests, so it can't tell how many they have.`);
   return tests !== null && tests >= TESTS_TO_SPLIT;
 }
 
