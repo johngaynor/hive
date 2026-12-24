@@ -22,7 +22,9 @@ In the folder of a space with several repos, name the one that the routine is fo
 hive do --repo web flaky-tests
 ```
 
-In Herdr, [the view Routines](your-cards-in-herdr.md#the-view-routines) does the same with no terminal: in the folder of such a space, it has a row for each routine of each repo, whose Start runs that command.
+`hive do` also starts [an automation of the factory](#an-automation-of-a-factory) that the repo's cards go through, and lists those below the routines.
+
+In Herdr, [the view Routines](your-cards-in-herdr.md#the-view-routines) does the same for a routine with no terminal: in the folder of such a space, it has a row for each routine of each repo, whose Start runs that command.
 
 The agent of `flaky-tests` runs the tests 10 times, and starts all 10 runs at once. [With a dispatcher](tests.md#taking-turns-with-the-tests), they take turns with the runs of your cards. Without one, they go one after another. The report starts with what hive itself counted, and how each run ended and on which machine:
 
@@ -253,7 +255,7 @@ triggers:
 Find the flaky tests of this repo.
 ```
 
-- **The `blueprint` has one step,** which the agent does. hive refuses a routine with none or more than one, or whose step has a gate, `x-web`, `x-may` or [steps inside it](the-factory-spec.md#steps-inside-a-step). It also refuses one whose step has `x-services`, `x-keep-services`, `x-tests` or `x-findings`, or whose start has an edge with `x-label`, whatever the value, also `none` or `false`. Only a card's factory has a use for those, and they do nothing in a routine, as the problem says: `factory.yaml judge: it has x-services, which does nothing in a routine`. A routine that imports something, or that has a skill, or a problem with an automation or with [a file that hive only checks](the-factory-spec.md#files-that-hive-only-checks), in its own folder, can be told [another problem first](#a-routine-that-extends-an-import).
+- **The `blueprint` has one step,** which the agent does. hive refuses a routine with none or more than one, or whose step has a gate, `x-web`, `x-may` or [steps inside it](the-factory-spec.md#steps-inside-a-step). It also refuses one whose step has `x-services`, `x-keep-services`, `x-without-app`, `x-tests` or `x-findings`, or whose start has an edge with `x-label`, whatever the value, also `none` or `false`. Only a card's factory has a use for those, and they do nothing in a routine, as the problem says: `factory.yaml judge: it has x-services, which does nothing in a routine`. A routine that imports something, or that has a skill, or a problem with an automation or with [a file that hive only checks](the-factory-spec.md#files-that-hive-only-checks), in its own folder, can be told [another problem first](#a-routine-that-extends-an-import).
 - **`repositories` is empty,** since a routine works in the repo that it is started in. hive [refuses a routine with an entry there](the-factory-spec.md#the-repos-that-a-factory-and-its-workers-name): `factory.yaml: it has repositories, and a routine works in the repo that it is started in`.
 - **`workers/judge/worker.md`** says who the agent is, as in a factory. The routine's one worker has `workerRole: foreman`, since hive refuses a routine without [exactly one foreman, which is its blueprint's `worker`](the-factory-spec.md#the-foreman):
 
@@ -318,7 +320,7 @@ workerRole: foreman
 - **The step comes as the import has it,** with its prompt file and hive's own keys on it, such as `x-model`, `x-card` and `x-subagents`. The routine goes by the name of its own folder, as in `hive do my-dead-code`, and so do its report and its card.
 - **`staffing`, `workers` and `gateOverrides` work as they do in a factory,** and so does a worker of its own that extends a shared one. A problem with any of them, or with the import, is told in the same words too.
 - **A routine can take its `workerDefaults` from [a shared settings block](the-factory-spec.md#shared-settings) too,** with `extends` at the top of its `factory.yaml`, by the same rules as a factory.
-- **What a routine can't have is refused when it comes from the import too:** more than one step, [steps inside its step](the-factory-spec.md#steps-inside-a-step), a gate, `x-web`, `x-may`, `x-services`, `x-keep-services`, `x-tests`, `x-findings`, an `x-label` on an edge of the start, an `x-test-runs`, or an `x-pulls` or `x-uses` that is out of its range. So a routine's step can't [extend a blueprint](the-factory-spec.md#a-step-that-extends) either, since it then has steps inside it. A gate that `gateOverrides` takes out is no problem, and nor is an `x-pulls` or `x-uses` that the routine has a value of its own for.
+- **What a routine can't have is refused when it comes from the import too:** more than one step, [steps inside its step](the-factory-spec.md#steps-inside-a-step), a gate, `x-web`, `x-may`, `x-services`, `x-keep-services`, `x-without-app`, `x-tests`, `x-findings`, an `x-label` on an edge of the start, an `x-test-runs`, or an `x-pulls` or `x-uses` that is out of its range. So a routine's step can't [extend a blueprint](the-factory-spec.md#a-step-that-extends) either, since it then has steps inside it. A gate that `gateOverrides` takes out is no problem, and nor is an `x-pulls` or `x-uses` that the routine has a value of its own for.
 - **A routine that imports something is first checked as a factory is,** and so is what it imports. So when one of the keys that do nothing in a routine has a value that a factory can't have either, as `x-tests: false`, or when the only edge of the start has an `x-label`, hive refuses the routine with the factory's problem alone, such as `its x-tests can only be first, not false`. It says that the key does nothing in a routine only once that is put right and the key is still there. Take the key out instead. That goes for a key in the import and for one in the routine's own `factory.yaml`.
 - **An automation goes in the routine's own folder,** since an import's own automations don't come with its blueprint. Its `stage` names the step that comes from the import, which is `find` here. hive checks that last, once it can read the plain routine.
 - **A routine with [a skill, or an automation with any problem but the step that its `stage` names, in its own folder](the-factory-spec.md#what-hive-refuses-of-020) isn't told of such a key either,** whatever the key's value, and whether the routine imports something or not. [A file that hive only checks](the-factory-spec.md#files-that-hive-only-checks), such as a runner, does the same when it fails its schema. hive lists the skill, the automation or the file, and says that the key does nothing in a routine only once that is put right. One that imports nothing is told beside it what a factory would be, such as `its x-tests can only be first, not false`: take that key out too. But it isn't told what a factory would be of a step for having [steps inside it](the-factory-spec.md#steps-inside-a-step), such as to put its `x-tests` on one of those, since a routine can't have them. A file or folder of any of these that [can't be read](the-factory-spec.md#files-that-cant-be-read) does the same, and so does [an override in place](the-factory-spec.md#what-hive-refuses-of-020) of an automation, a runner, a scorer or a router.
@@ -327,3 +329,52 @@ workerRole: foreman
 - **An import that can't be fetched keeps only its own routine from running.** `hive do` still lists the others, and says below them why that one can't be used, as it does of any routine that can't be read. While GitHub gives no answer, the list can take [about a minute and a half for each such import](the-factory-spec.md#fetching-them).
 - **A run goes on as it began** when the routine's files change meanwhile. The change counts for the next run.
 - **`hive expand routines/my-dead-code` prints [the plain routine](the-factory-spec.md#the-expanded-factory)** that comes of it.
+
+## An automation of a factory
+
+The factory that a repo's cards go through can have work that you start by hand, again and again, such as an update of the dependencies. Each is an automation: a file `automations/<name>/automation.md` in the factory's folder, with the step that it starts at and what is to be done. This one is `automations/tidy-notes/automation.md`:
+
+```markdown
+---
+displayName: Tidy the notes
+stage: build
+triggers:
+  - provider: hive
+    event: do
+---
+Tidy the notes
+
+Take out each note in `docs/notes/` that is about something that is gone.
+```
+
+`hive do tidy-notes` starts a card from it, in a repo whose [space names the factory](spaces.md#spaces). In the folder of a space with several repos, name the repo, as in `hive do --repo web tidy-notes`.
+
+- **It is a card, and no routine.** It gets a branch and a worktree, goes through the factory's steps from its `stage` on, and has no report. `hive do` prints what `hive run "<text>"` prints of a card, and ends as that does.
+- **The text of the card is all that is below the settings,** as it is written. Its first line names the card, its branch and its worktree. hive makes no issue for the card. As with a text given to `hive run`, one that starts as the card of an issue does, with its name and title and then a line `Link: ` to it, is taken for that issue's card.
+- **The card starts at the `stage`,** whatever step a card with no labels starts at. When that step has [steps inside it](the-factory-spec.md#steps-inside-a-step), it starts at the one that the step's own start gives a card with no labels.
+- **It can't be started again while its card has its worktree,** as with the same text given to `hive run` twice.
+- **A factory can also take automations from an import,** which [the import file selects](the-factory-spec.md#imports). They start in the same way.
+- **What is wrong with an automation keeps every card from starting through the factory,** until it is put right. [What hive refuses of 0.2.0](the-factory-spec.md#what-hive-refuses-of-020) lists the problems.
+
+**With no name, `hive do` lists the automations that are on below the routines,** each with its `displayName`:
+
+```
+The automations of the factory small, each started with hive do <automation>:
+  tidy-notes   Tidy the notes
+```
+
+When there are none, there is only the list of the routines. When hive can't tell, it says why below that list, such as that the repo is in no space, that its factory can't be used, or that the space has several repos. Outside a checkout and a space's folder, it lists only the routines.
+
+hive starts nothing, and exits with 1, when:
+
+| When | What it says |
+| -- | -- |
+| Neither a routine nor an automation has the name | `There is no routine or automation nope.`, and then the list. In the folder of a space with several repos, with no `--repo`, it says this of any name that no routine has, and below the list that the repo has to be named |
+| No routine has the name, and hive can't tell which automations there are, since the factory can't be used or the repo is in no space | `There is no routine nope, and hive can't tell whether an automation is called that:`, then why, and then the list of the routines |
+| Both have it, also when the automation is off | `flaky-tests is both a routine and an automation of the factory small. Rename one of them.` |
+| The automation is off | `The automation tidy-notes is off: its automation.md has enabled: false.` |
+| It has nothing below its settings | `The automation tidy-notes has no text below its settings, so there is nothing to do.` |
+
+To tell whether both have the name, `hive do` reads the factory for a routine too, and [fetches what that imports](the-factory-spec.md#fetching-them) if it isn't fetched yet. When the factory can't be read, or the repo is in no space, the routine runs all the same.
+
+[The view Routines in Herdr](your-cards-in-herdr.md#the-view-routines) has only the routines.
