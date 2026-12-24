@@ -3,12 +3,13 @@
 // machines cost together for an hour, how many runs wait, how many rented machines
 // have a run and are idle, and why a rent was refused, what each level does, and
 // what the scaler did, with why, as JSON. autoscaler-tile.js draws it. It goes by
-// the level's file, the dispatcher, scaler.jsonl and LEVELS alone, and never asks
-// AWS.
+// the files of the level and the idle time, the dispatcher, scaler.jsonl and LEVELS
+// alone, and never asks AWS.
 
 import { HiveError, saidBy } from "../../../src/error.ts";
 import { plain } from "../../../src/plain.ts";
-import { LEVELS, holdsAt, readLevels } from "../../../src/runner/level.ts";
+import { idleNow } from "../../../src/runner/idle.ts";
+import { LEVELS, holdsAt, idleOf, readLevels } from "../../../src/runner/level.ts";
 import type { Level } from "../../../src/runner/level.ts";
 import { momentOf } from "../../../src/runner/prices.ts";
 import { readScaled } from "../../../src/runner/scaler-log.ts";
@@ -41,7 +42,7 @@ interface Running {
 /** Whether a dispatcher runs, and how things stand there. */
 type Dispatcher = { state: "off" } | Running;
 
-/** What a level does, in words: what a machine is rented for, how many are at most, and how long one has no run before it is given back. One that `needsTime` can't be set from now on. */
+/** What a level does, in words: what a machine is rented for, how many are at most, and how long one has no run before it is given back, or a dash when that can't be told. One that `needsTime` can't be set from now on. */
 interface LevelRow {
   level: string;
   rents: string;
@@ -68,9 +69,9 @@ export interface Autoscaler {
   did: { lines: Did[]; problem?: string };
 }
 
-/** What each level does, in words, with off first and the others in the order that they are given in. */
-export function levelRows({ off, ...others }: typeof LEVELS): LevelRow[] {
-  return Object.entries({ off, ...others }).map(([level, figures]) => ({ level, rents: rentsFor(figures), most: String(figures.most), idle: idleFor(figures.idle), needsTime: figures.holds }));
+/** What each level does, in words, with off first and the others in the order that they are given in. `idleSet` is the idle time that the user set, or null when it can't be told. */
+export function levelRows({ off, ...others }: typeof LEVELS, idleSet: number | null): LevelRow[] {
+  return Object.entries({ off, ...others }).map(([level, figures]) => ({ level, rents: rentsFor(figures), most: String(figures.most), idle: idleFor(idleOf(figures, idleSet)), needsTime: figures.holds }));
 }
 
 const minutes = (ms: number) => `${ms / 60_000} min`;
@@ -82,7 +83,8 @@ function rentsFor({ most, spares, wait, burst, holds }: (typeof LEVELS)[Level]):
   return spares === 0 ? runs : `${runs}, plus ${spares} ${spares === 1 ? "spare" : "spares"}`;
 }
 
-function idleFor(idle: number): string {
+function idleFor(idle: number | null): string {
+  if (idle === null) return "–";
   if (idle === 0) return "at once";
   return idle === Infinity ? "never" : minutes(idle);
 }
@@ -135,7 +137,7 @@ async function autoscaler(): Promise<Autoscaler> {
     unless(levelHere(), (problem) => ({ level: null, problem })),
     unless(dispatcherHere(), (problem) => ({ state: "unknown" as const, problem })),
   ]);
-  return { levels: levelRows(LEVELS), level, dispatcher, did: didHere() };
+  return { levels: levelRows(LEVELS, idleNow().idle), level, dispatcher, did: didHere() };
 }
 
 // Each text shows control characters as signs, as all that hive prints in a terminal does.

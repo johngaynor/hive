@@ -1,5 +1,6 @@
 // The hive rent commands, for the machines that are rented at AWS.
 
+import { idleText, setIdle } from "../runner/idle.ts";
 import { giveBack, rentMachines, rentedText } from "../runner/instances.ts";
 import { levelText, rentedByHand, setLevel } from "../runner/level.ts";
 import { profileText, removeProfile, setProfile } from "../runner/profile.ts";
@@ -33,6 +34,11 @@ export async function rentDown(which: string): Promise<void> {
 /** hive rent level: sets the level at which the dispatcher rents by itself, for that `time` when there is one, or with no `level` says which it is, until when, and how many machines are rented. */
 export async function rentLevel(level?: string, time?: string): Promise<void> {
   say(level === undefined ? await levelText() : await setLevel(level, time));
+}
+
+/** hive rent idle: sets how long a rented machine has no run before the dispatcher gives it back, or with no `time` says how long that is. */
+export async function rentIdle(time?: string): Promise<void> {
+  say(time === undefined ? idleText() : await setIdle(time));
 }
 
 /** hive rent spike: asks the dispatcher to rent machines once, until as many are rented as max holds, and leaves the level as it is. */

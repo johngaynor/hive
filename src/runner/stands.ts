@@ -7,7 +7,7 @@ import { hostname } from "node:os";
 import path from "node:path";
 import { HiveError } from "../error.ts";
 import { OWN, ask, bare, dispatcherFile, dispatcherHere, ownNameOrOwn } from "./reach.ts";
-import type { Dispatcher, State, WorkerState } from "./reach.ts";
+import type { Dispatcher, RentingState, State, WorkerState } from "./reach.ts";
 
 /** How long the dispatcher has to answer, in milliseconds. */
 const LIMIT = 5000;
@@ -71,6 +71,19 @@ export async function standsHere(limit = LIMIT): Promise<Stands | null> {
   if (status === 404) throw new HiveError("The dispatcher is of an older hive, so it can't say which machines run the tests. Stop it, then start it again.");
   if (status !== 200) throw new HiveError(`The dispatcher didn't say how its machines stand. It answered with ${status}.`);
   return standsIn(JSON.parse(said) as State);
+}
+
+/** What the dispatcher says of how it rents, and what the user is to know when none goes by the level and the idle time. */
+export async function asked(): Promise<{ note: string[]; renting?: RentingState }> {
+  try {
+    const stands = await standsHere();
+    if (stands === null) return { note: ["No dispatcher is running, so this counts once one runs."] };
+    if (stands.renting === undefined) return { note: ["The dispatcher is of an older hive, so it doesn't go by the level. Stop it, then start it again."] };
+    return { note: [], renting: stands.renting };
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+    return { note: [error.message] };
+  }
 }
 
 /** The machines of the dispatcher on the computer whose hostname is `host`, and which is shown as `name`. A worker that was started there too has that hostname, and is no other machine: it only counts when it alone has a run. */
