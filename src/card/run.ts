@@ -13,6 +13,7 @@ import { END } from "../factory/factory.ts";
 import type { Factory, Gate, Step } from "../factory/factory.ts";
 import { logStep } from "./log.ts";
 import { servicesDown, splitAppLine } from "../services/services.ts";
+import { commitIn, scoreStep, scorersOf } from "./score.ts";
 import { cardsShown, isSeenTo, runStep } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
 import { MOST_TIMES, QUESTION, isFinished, keepsServices, position, ranTooOften, waitsFor } from "./position.ts";
@@ -101,12 +102,15 @@ async function goOn(factory: Factory, run: Run, on: NonNullable<Parameters<typeo
     const step = factory.steps[next]!;
     on.start?.(step);
     ran = true;
+    const scorers = scorersOf(factory, next);
+    const waitingAs = (who: string) => (wait: LimitWait) => noteCardEvent("limit-wait", run, () => ({ summary: `${who} waits for ${limitWaitText(wait)}` }));
     let handoff: Handoff;
+    let from: string | null = null;
     try {
       handoff = await logStep(run, next, async () => {
         try {
-          const waiting = (wait: LimitWait) => noteCardEvent("limit-wait", run, () => ({ summary: `${next} waits for ${limitWaitText(wait)}` }));
-          return await runStep(factory, step, run, { doing: on.doing, waiting });
+          if (scorers.length > 0) from = commitIn(run.folder);
+          return await runStep(factory, step, run, { doing: on.doing, waiting: waitingAs(next) });
         } catch (error) {
           await hearInterrupt(); // A step that was interrupted didn't crash, so the log isn't to say so.
           throw error;
@@ -128,6 +132,7 @@ async function goOn(factory: Factory, run: Run, on: NonNullable<Parameters<typeo
       noteCardEvent("failed", run, () => ({ summary: `${next} failed: ${firstLine(handoff.text)}` }));
       return "failed";
     }
+    await scoreStep(scorers, run, handoff, from, { doing: on.doing, waiting: waitingAs(`the judge of ${next}`) });
   }
 }
 
