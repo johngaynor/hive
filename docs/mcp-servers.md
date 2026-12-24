@@ -23,7 +23,7 @@ docs, for the worker reviewer: not approved
 
 - **Each worker has the servers that it comes to,** as [the factory spec's doc](the-factory-spec.md#what-a-workers-secrets-and-mcp-servers-come-to) says. So one at the top of `factory.yaml` is listed once for every worker. What an import or its settings give a worker is listed too, and hive fetches the import for that when it hasn't yet.
 - **The list is short.** It leaves out a server's `env` and `headers`, and all of its `url` but the host, with the port when that isn't the usual one. `hive mcp allow` prints the whole entry.
-- **It leaves out the servers that hive gives no worker:** those of [scorers](the-factory-spec.md#scorers), and those at the top of an import's `factory.yaml` or of a [settings block](the-factory-spec.md#shared-settings).
+- **It leaves out the servers that hive gives no worker:** those of [scorers](the-factory-spec.md#scorers), those in an import's `factory.yaml`, at its top or in its `workerDefaults`, and those at the top of a [settings block](the-factory-spec.md#shared-settings).
 - **Of a factory with none, it says** `<folder> gives no worker an MCP server.`
 - **Anything else that is wrong with the factory comes first.** Each of the three commands takes a factory that hive refuses only for its `mcpServers` or `secrets`. With any other problem, such as a server that uses a secret which the worker doesn't have, it says `<folder> can't be used:`, lists each one, changes no approval and exits with 1.
 
@@ -47,7 +47,8 @@ Approved docs, for the worker reviewer:
 - **It approves what it prints, and doesn't ask first.** The factory can have changed since you listed its servers, so go by what is printed here. When that isn't what you want, run `hive mcp forget`.
 - **It approves every entry of that name.** Two workers can have different servers under one name. Each entry is printed once, with the workers that have it.
 - **A secret is shown as the factory writes it,** as `{{DOCS_TOKEN}}`, and named under `secrets`. hive reads no secret's value here. A value that the factory writes out itself, without `{{…}}`, is no secret to hive, and is printed as it is.
-- **A character that you couldn't see is printed by its code,** such as `\u202e`, which would turn the text after it around.
+- **A character that isn't in ASCII is printed by its code,** in the list too. So `é` is `\u00e9`. Some such characters don't show, and `\u202e` turns the text after it around. Others look like a letter that they aren't, as the Cyrillic `\u0430` looks like an `a`.
+- **When it can't record one of several entries,** it says so with exit code 1, after those that it approved before that one. Those stay approved. `hive mcp forget` does the same.
 - **A name that no worker's server has is refused,** with the names that there are, and with exit code 1. `hive mcp forget` does the same.
 
 `hive mcp forget factories/strict docs` says `docs, for the worker reviewer, is no longer approved.`, or that it wasn't approved. It takes out the approval only of what the factory has now. When you approved an entry that has changed since, its approval stays, and counts again once a factory has that entry again. To take such a one back, delete its file.
@@ -73,7 +74,7 @@ Approved docs, for the worker reviewer:
 
 No agent of a card or a routine may run `hive mcp`, not even to list the servers, since only you approve one.
 
-- **[hive's hook](what-an-agent-can-do.md#what-an-agent-can-do) refuses it** before it runs, also after `&&` or inside `sh -c`: `No agent may run hive mcp, since only the human approves an MCP server. Ask them to run it.` Where a variable or a brace could make the `mcp` of it, as in `hive $X allow …`, the hook refuses that too.
+- **[hive's hook](what-an-agent-can-do.md#what-an-agent-can-do) refuses it** before it runs, also after `&&` or inside `sh -c`, and where a variable or a brace could make the `mcp` of it, as in `hive $X allow …`. The refusal says `No agent may run hive mcp, since only the human approves an MCP server. Ask them to run it.`
 - **The hook doesn't see every command,** as that doc says of git, such as one in a script that a shell reads from a file. The sandbox holds there: no command in it can read or write `~/.hive`, where the approvals are.
 - **What runs outside the sandbox isn't held by either,** such as the tests that `hive test` runs on a computer without `sandbox-exec`, as that doc says too. So run hive only in repos you trust.
 - **[A chat in Herdr](your-cards-in-herdr.md#your-cards-in-herdr) isn't an agent of a card.** It is plain Claude Code, without the hook, so it can run `hive mcp` when you let it.

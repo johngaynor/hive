@@ -3408,8 +3408,13 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   }
   for (const after of NOT_AREAS) assert.equal(await guardWhy(args, folder, { command: `hive test ${after}` }), `Run the tests as ${TEST_FORM}.`, `hive test ${after} is refused with how to run the tests`);
   assert.ok((await guardWhy(args, folder, { command: "hive test watch/*" })).includes(`: ${TEST_FORM}; `), "a name with a * is refused with the forms that are taken");
-  for (const command of ["hive mcp allow f docs", "hive mcp forget f docs", "hive mcp f"]) assert.equal(await guardWhy(args, folder, { command }), "No agent may run hive mcp, since only the human approves an MCP server. Ask them to run it.", `${command} is refused with who may run it`);
-  assert.match(await guardWhy(args, folder, { command: "X=mcp; hive $X allow f docs" }), /^Run this on its own, by its plain name, with no variable set before it/, "a hive command that the guard can't be sure of is refused with how to write it");
+  const onlyHuman = "No agent may run hive mcp, since only the human approves an MCP server. Ask them to run it.";
+  for (const command of ["hive mcp allow f docs", "hive mcp forget f docs", "hive mcp f", "cd .. && hive mcp f"]) assert.equal(await guardWhy(args, folder, { command }), onlyHuman, `${command} is refused with who may run it`);
+  for (const command of ["X=mcp; hive $X allow f docs", "sh -c 'hive mcp allow f docs'", "nice hive mcp allow f docs", "echo $(hive mcp f)", "hive test && hive mcp f"]) {
+    const why = await guardWhy(args, folder, { command });
+    assert.match(why, /^Run this on its own, by its plain name, with no variable set before it/, `${command}, whose name the guard can't be sure of or which has another command, is refused with how to write it`);
+    assert.ok(why.endsWith(` ${onlyHuman}`), `${command} is refused with who may run hive mcp too: ${why}`);
+  }
   for (const command of OTHER_REPO) assert.match(await guardWhy(args, folder, { command }), /could pick another repo/, `${command} is refused with why`);
   assert.match(await guardWhy(args, folder, { command: "git commit -F ../outside.txt" }), /`-m/, "a refusal says what to use instead");
   assert.match(await guardWhy(args, folder, { command: "git commit -nm x" }), /^Commit without `--no-verify` or `-n`.* fix what a hook names/, "a commit that skips the hooks is refused with what to do instead");

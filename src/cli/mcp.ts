@@ -28,23 +28,36 @@ export function mcpText(folder: string): string {
         command === undefined ? `  reaches ${hostOf(url)}` : `  runs ${[command, ...args].map(asWord).join(" ")}`,
         `  gets ${secrets.length === 0 ? "no secret" : `the ${secrets.length === 1 ? "secret" : "secrets"} ${listed(secrets)}`}`,
       ];
-      return lines.map(inOneLine).join("\n");
+      return lines.map(asLine).join("\n");
     })
     .join("\n\n");
 }
 
 /** Records the entry of each MCP server called `name` in the factory in `folder` as approved, and gives what was approved, whole. */
 export function mcpAllow(folder: string, name: string): string {
-  const entries = entriesCalled(folder, name);
-  for (const { entry } of entries) allow(entry);
-  return entries.map(({ entry, workers }) => `${inOneLine(`Approved ${name}, for ${named(workers)}:`)}\n${whole(entry)}`).join("\n\n");
+  return oneByOne(entriesCalled(folder, name), "\n\n", ({ entry, workers }) => {
+    allow(entry);
+    return `${asLine(`Approved ${name}, for ${named(workers)}:`)}\n${inAscii(JSON.stringify(entry, null, 2))}`;
+  });
 }
 
 /** Takes out the approval of the entry of each MCP server called `name` in the factory in `folder`, and says of each whether it had one. */
 export function mcpForget(folder: string, name: string): string {
-  return entriesCalled(folder, name)
-    .map(({ hash, workers }) => inOneLine(`${name}, for ${named(workers)}, ${forget(hash) ? "is no longer approved" : "wasn't approved"}.`))
-    .join("\n");
+  return oneByOne(entriesCalled(folder, name), "\n", ({ hash, workers }) => asLine(`${name}, for ${named(workers)}, ${forget(hash) ? "is no longer approved" : "wasn't approved"}.`));
+}
+
+/** What `act` says of each of `entries` as it changes its approval, one after the other, with `between` between them. When it fails at one, the HiveError starts with what it said of those before, since that stays done. */
+function oneByOne<Entry>(entries: Entry[], between: string, act: (entry: Entry) => string): string {
+  const said: string[] = [];
+  for (const entry of entries) {
+    try {
+      said.push(act(entry));
+    } catch (error) {
+      if (said.length === 0 || !(error instanceof HiveError)) throw error;
+      throw new HiveError(`${said.join(between)}\n\n${error.message}`);
+    }
+  }
+  return said.join(between);
 }
 
 /** Each different entry of the MCP servers called `name` in the factory in `folder`, with its hash and the workers that have it. It throws a HiveError when there is none. */
@@ -60,12 +73,14 @@ function entriesCalled(folder: string, name: string): { hash: string; entry: Mcp
   }
   if (found.size > 0) return [...found.values()];
   const names = [...new Set(all.map(({ entry }) => entry.name))];
-  throw new HiveError(`${folder} gives no worker an MCP server called ${name}. ${inOneLine(`It gives them ${names.length === 0 ? "none" : listed(names)}.`)}`);
+  throw new HiveError(`${folder} gives no worker an MCP server called ${name}. ${asLine(`It gives them ${names.length === 0 ? "none" : listed(names)}.`)}`);
 }
 
-/** The entry as JSON, with the control and format characters that JSON leaves as they are, such as one that turns the text after it around, by their codes too. A terminal would hide them or act on them, and `plain` has one sign for several. */
-const whole = (entry: McpEntry) =>
-  JSON.stringify(entry, null, 2).replace(/[\u007f-\u009f\u2028\u2029\p{Cf}]/gu, (character) => character.split("").map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`).join(""));
+/** The text with each character that isn't in ASCII, and delete, by its code, as JSON can write it. Some of these don't show, turn the text after them around or look like another letter, so an entry could look like one that it isn't. Other control characters are left for `plain`. */
+const inAscii = (text: string) => text.replace(/[^\0-~]/g, (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
+/** One line with names and words from a factory in it. */
+const asLine = (text: string) => inOneLine(inAscii(text));
 
 const named = (workers: string[]) => `the ${workers.length === 1 ? "worker" : "workers"} ${listed(workers)}`;
 

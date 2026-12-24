@@ -1529,12 +1529,17 @@ test("hive mcp shows a word that a shell would take apart in quotes, a line brea
   ].join("\n"));
 });
 
-test("hive mcp allow prints each character that a terminal would act on or not show as JSON writes it by its code, so that no two entries look the same", (t) => {
-  const word = "a\u001b\u007f\u0085\u009b\u200b\u202e\u2028\u{e0001}é";
-  const { folder } = withServers(t, { reviewer: { mcpServers: { docs: { command: "docs-mcp", args: [word] } } } });
-  const allowed = printed(hive(folder, "mcp", "allow", folder, "docs"));
-  assert.ok(allowed.includes('\n    "a\\u001b\\u007f\\u0085\\u009b\\u200b\\u202e\\u2028\\udb40\\udc01é"\n'), allowed);
-  assert.deepEqual(JSON.parse(allowed.slice(allowed.indexOf("{"))), { name: "docs", command: "docs-mcp", args: [word], secrets: [] });
+test("the hive mcp commands print each character that isn't in ASCII by its code, so that one that doesn't show, that turns the text around or that looks like another makes no entry look like another", (t) => {
+  const name = "docs\u202e";
+  const word = "a\u007f\u0085\u009b\u00a0\u034f\u200b\u2028\u3164\ufe0f\u{e0001}\u0430"; // The last one is a Cyrillic letter that looks like the first.
+  const code = "a\\u007f\\u0085\\u009b\\u00a0\\u034f\\u200b\\u2028\\u3164\\ufe0f\\udb40\\udc01\\u0430";
+  const { folder } = withServers(t, { reviewer: { mcpServers: { [name]: { command: word, args: ["\u001b"] } } } });
+  assert.equal(printed(hive(folder, "mcp", folder)), `docs\\u202e, for the worker reviewer: not approved\n  runs '${code}' '␛'\n  gets no secret\n`);
+  const allowed = printed(hive(folder, "mcp", "allow", folder, name));
+  assert.equal(allowed, `Approved docs\\u202e, for the worker reviewer:\n{\n  "name": "docs\\u202e",\n  "command": "${code}",\n  "args": [\n    "\\u001b"\n  ],\n  "secrets": []\n}\n`);
+  assert.deepEqual(JSON.parse(allowed.slice(allowed.indexOf("{"))), { name, command: word, args: ["\u001b"], secrets: [] });
+  assert.equal(hive(folder, "mcp", "allow", folder, "docs").stderr, `${folder} gives no worker an MCP server called docs. It gives them docs\\u202e.\n`);
+  assert.equal(printed(hive(folder, "mcp", "forget", folder, name)), "docs\\u202e, for the worker reviewer, is no longer approved.\n");
 });
 
 const RUNS_DOCS = { command: "docs-mcp", args: ["--all", "--safe"], env: { TOKEN: "{{A}}", LEVEL: "info" } };
@@ -1630,6 +1635,26 @@ for (const [what, breaks, mends] of BROKEN_APPROVALS) {
     }
   });
 }
+
+test("when hive mcp allow or forget fails at the second entry of a name, it says with exit 1 what it did for the first, which stays done", (t) => {
+  const { folder, approvals } = withServers(t, { foreman: { mcpServers: { docs: { command: "docs-mcp" } } }, reviewer: { mcpServers: { docs: { url: "https://mcp.example.com/mcp" } } } });
+  printed(hive(folder, "mcp", "allow", folder, "docs"));
+  const files = kept(approvals).map((name) => path.join(approvals, name));
+  const second = files.find((file) => readFileSync(file, "utf8").includes('"url"'))!;
+  const first = files.find((file) => file !== second)!;
+  rmSync(first);
+  rmSync(second);
+  mkdirSync(second);
+  for (const [command, done, fails, isThere] of [
+    ["allow", 'Approved docs, for the worker foreman:\n{\n  "name": "docs",\n  "command": "docs-mcp",\n  "secrets": []\n}', "hive can't approve an MCP server, since it can't write", true],
+    ["forget", "docs, for the worker foreman, is no longer approved.", "hive can't take back the approval of an MCP server, since it can't remove", false],
+  ] as const) {
+    const { status, stdout, stderr } = hive(folder, "mcp", command, folder, "docs");
+    assert.deepEqual([status, stdout], [1, ""], stderr);
+    assert.ok(stderr.startsWith(`${done}\n\n${fails} ${second}: `), stderr);
+    assert.equal(existsSync(first), isThere);
+  }
+});
 
 test("hive mcp lists the servers that workers have from an import and its settings block, hive show still refuses that factory in the same words, and a new commit of the import with other args isn't approved", (t) => {
   const files = (...args: string[]) => ({ mcpServers: { files: { command: "files-mcp", args } } });

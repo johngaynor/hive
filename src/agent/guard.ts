@@ -41,6 +41,7 @@ const FETCH_FORM = "`git fetch origin`, exactly";
 const pushForm = (branch: string | undefined) => (branch === undefined ? "no push, since this session may push no branch" : `\`git push -u origin ${branch}\`, never forced and to no other branch`);
 const GH_FORM = "`gh` with `pr create`, `pr edit`, `pr view`, `pr list`, `pr checks`, `pr diff`, `run view`, `run list`, `issue view` or `issue list`, with its body only as text or on stdin, as in `--body-file - <<'EOF'`";
 const ON_ITS_OWN = "on its own, by its plain name, with no variable set before it, no redirection and nothing else in the command";
+const NO_MCP = "No agent may run hive mcp, since only the human approves an MCP server. Ask them to run it.";
 
 /** A gh flag: its long name, its short one or "", and whether it takes a value. */
 type Flag = [long: string, short: string, value: boolean];
@@ -3427,9 +3428,9 @@ function judgeReading(tokens: Token[], place: Place, cwd: string, couldSet: bool
   if (budget < 0) return { deny: TOO_MANY };
   if (found === undefined && !nested) return null;
   if (found === "security") return { deny: "The keychain is out of an agent's reach." };
-  if (found === "mcp") return { deny: "No agent may run hive mcp, since only the human approves an MCP server. Ask them to run it." };
+  if (found === "mcp") return { deny: NO_MCP };
   const forms = `These run outside the sandbox only ${ON_ITS_OWN}: ${TEST_FORM}; ${FETCH_FORM}; ${pushForm(place.push)}; and ${GH_FORM}.`;
-  const alone = { deny: `Run this ${ON_ITS_OWN}. ${forms}` };
+  const alone = { deny: `Run this ${ON_ITS_OWN}. ${forms} ${NO_MCP}` }; // It may be a hive mcp that is hidden in another command, which is refused on its own too.
   if (nested || found === "hidden" || parts.length !== 1 || tokens.some((token) => token.kind === "op")) return alone;
   const part = parts[0]!;
   const words = wordsOf(part);
