@@ -30,19 +30,28 @@ test("a count that can't be saved doesn't end the tests that a dispatcher has", 
   assert.deepEqual([status, stdout], [0, "to the end\n"]);
 });
 
-test("the count of an earlier run is gone before the checkout is packed for the next one", async (t) => {
-  await startDispatcher(t, 'echo passed >> "$HIVE_TESTS_REPORT"');
-  fakeGh(t);
-  const { checkout } = repoWithFile(t);
-  const card = makeWorktree(checkout, "A card");
-  saveRun(newRun("A card", card.folder));
-  t.after(lockRun(card.folder)!);
-  assert.equal(hiveTest(card.folder).status, 0);
-  const folder = commands(t, { tar: 'touch "$(dirname "$0")/packs"; exec sleep 1000' });
-  spawn(process.execPath, [CLI, "test"], { cwd: card.folder, stdio: "ignore" });
-  await until("it packs", () => existsSync(path.join(folder, "packs")));
-  assert.match((await pass(newWatch(checkout)))[0]!.text, /^plan is waiting to run the tests, since \d\d:\d\d$/);
-});
+/** Each row is what the next run does before its tests, and which command of it stands still there, by its program and by words that it has, if not each does. */
+const BEFORE: [what: string, program: string, words: string][] = [
+  ["it is logged, for which hive looks at the checkout's changes", "git", " status "],
+  ["the checkout is packed for it", "tar", ""],
+];
+for (const [what, program, words] of BEFORE) {
+  test(`the count of an earlier run is gone as the next one starts, before ${what}`, async (t) => {
+    await startDispatcher(t, 'echo passed >> "$HIVE_TESTS_REPORT"');
+    fakeGh(t);
+    const { checkout } = repoWithFile(t);
+    const card = makeWorktree(checkout, "A card");
+    saveRun(newRun("A card", card.folder));
+    t.after(lockRun(card.folder)!);
+    assert.equal(hiveTest(card.folder).status, 0);
+    // Only in the next run, since the watch below runs git too.
+    const { PATH } = process.env;
+    const folder = commands(t, { [program]: `case "$STANDS_STILL $*" in "yes "*"${words}"*) touch "$(dirname "$0")/stands"; exec sleep 1000 ;; esac\nPATH="${PATH}" exec ${program} "$@"` });
+    spawn(process.execPath, [CLI, "test"], { cwd: card.folder, stdio: "ignore", env: { ...process.env, STANDS_STILL: "yes" } });
+    await until("it stands still there", () => existsSync(path.join(folder, "stands")));
+    assert.match((await pass(newWatch(checkout)))[0]!.text, /^plan is waiting to run the tests, since \d\d:\d\d$/);
+  });
+}
 
 /** A command that keeps a processor busy for half a second, in a process that another one waits for. */
 const BUSY = `sh -c '"${process.execPath}" -e "while (Object.values(process.cpuUsage()).reduce((a, b) => a + b) < 500_000);"; true'`;

@@ -10,6 +10,9 @@
 // The line of a working card starts with a small beating bee for each subagent
 // that its agent has open, up to 3.
 //
+// While hive runs a working card's tests, how far they are is a bar under its line,
+// with what failed and the count, which its line then doesn't have.
+//
 // A card whose app, a command service, is up on this Mac's tailnet address has
 // Open app, which opens its URL there in the browser, as cards.ts reads it.
 //
@@ -24,6 +27,7 @@ import { COLORS, money, stepBars, stepsTip } from "./card-look.js";
 import { found, lineOf } from "./find.js";
 import { MONO, numberWidth } from "./issues.js";
 import { small, tag } from "./switch.js";
+import { progressParts } from "./tests.js";
 import { age } from "./watching.js";
 
 /** How long `hive stop` gets. It gives up by itself after about 20 seconds, and says why, so this is well over that. */
@@ -40,7 +44,9 @@ const stops = (key) => ({ key, command: ["node", "cli.ts", "stop"] });
 export const CARDS = [
   { id: "LAB-131", title: "Sort the orders by date", name: "sort-the-orders", status: "Stuck", text: "build failed: There is no orders table.", at: 1, cost: 0.4, resume: { key: "r1", command: ["node", "cli.ts", "resume"] } },
   { id: "LAB-123", title: "Export orders as CSV", name: "export-orders", status: "Asking", text: "plan asks: Should the file have a header line?", at: 0, cost: null, model: "fable" },
-  { id: null, title: "Add a --json flag", name: "add-a-json-flag", status: "Working", text: "build, running the tests: 143 of about 185, 1 failed · 2 subagents", at: 1, cost: 12.345, model: "sonnet", subagents: 2, stop: stops("s1") },
+  { id: null, title: "Add a --json flag", name: "add-a-json-flag", status: "Working", text: "build, running the tests: 143 of 185, 1 failed · 2 subagents", tests: { ended: 143, failed: 1, all: 185, about: false, line: "build, running the tests · 2 subagents" }, at: 1, cost: 12.345, model: "sonnet", subagents: 2, stop: stops("s1") },
+  { id: "LAB-134", title: "Import the orders", name: "import-the-orders", status: "Working", text: "build, running the tests on mini: 41 of about 96", tests: { ended: 41, failed: 0, all: 96, about: true, line: "build, running the tests on mini" }, at: 1, cost: 3.6, stop: stops("s6") },
+  { id: "LAB-135", title: "Archive old orders", name: "archive-old-orders", status: "Working", text: "review, running the tests on this Mac: 87 so far, none since 14:12", tests: { ended: 87, failed: 0, all: null, about: true, line: "review, running the tests on this Mac, none since 14:12" }, at: 2, cost: 5.1, stop: stops("s7") },
   { id: "LAB-132", title: "Count the orders", name: "count-the-orders", status: "Working", text: "plan", at: 0, cost: null, stop: stops("s2") },
   { id: "LAB-133", title: "Merge two orders", name: "merge-two-orders", status: "Working", text: "review, 3 subagents: Read for defects, Read for security, Read for tests", at: 2, cost: 4.2, subagents: 3, stop: stops("s3"), app: { name: "web", url: "http://100.64.0.1:56009" } },
   { id: "LAB-125", title: "Page through the orders", name: "page-through", status: "No PR", text: "ended after review, with no pull request", at: 4, cost: 3.1 },
@@ -52,7 +58,7 @@ export const CARDS = [
   { id: null, title: "cut-off", name: "cut-off", status: "Stuck", text: "its start was cut off, and it has no run. Clear it away to start the card again", steps: [], at: 0, cost: null },
   { id: null, title: "Round the prices", name: "round-the-prices", status: "Working", text: "review, 1 of 3 subagents left: Read for tests", at: 2, cost: 2.5, subagents: 1, stop: stops("s4") },
   { id: null, title: "Compare the couriers", name: "compare-the-couriers", status: "Working", text: "plan, 5 subagents: Read the rates, Read the limits, Read the zones, Read the returns, Read the reviews", at: 0, cost: 1.8, subagents: 5, stop: stops("s5") },
-].map((card) => ({ steps: STEPS, folder: `/code/api-worktrees/${card.name}`, since: 0, pid: null, model: "", link: null, resume: null, stop: null, app: null, subagents: 0, ...card }));
+].map((card) => ({ steps: STEPS, folder: `/code/api-worktrees/${card.name}`, since: 0, pid: null, model: "", link: null, resume: null, stop: null, app: null, subagents: 0, tests: null, ...card }));
 /** One of them is being stopped, and one couldn't be. */
 export const PRESSES = new Map([["s2", { pid: null }], ["s3", { pid: null, ended: 1, why: "The hive that ran this card was stopped, but its agent is still at work. Wait until it ends, or stop it with:\n  kill 41" }]]);
 
@@ -120,8 +126,9 @@ export function unreadNote({ repo, problem, noRepo }) {
 
 /** `idWidth` is how wide the column of the cards' numbers is, as numberWidth gives it, so that each number shows whole and the titles line up, which give up room to it. It is 0, with no column, when no card has a number. `withSteps` whether there is room for the steps. `presses` has those of Stop, and `stop` is what a click on it does. */
 function row(t, card, idWidth, withSteps, { presses, stop }) {
-  const { id, title, folder, status, since, steps, at, cost, app, repo } = card;
+  const { id, title, folder, status, since, steps, at, cost, app, repo, tests = null } = card; // Just after an update of the panel, a card can still have no tests.
   const text = lineOf(card);
+  const line = tests === null ? text : lineOf({ ...card, text: tests.line });
   const color = t[COLORS[status]];
   const { can, why } = stopOf(card, presses);
   const bees = status === "Working" ? Math.min(card.subagents ?? 0, MOST_BEES) : 0; // Just after an update of the panel, a card can still have no number.
@@ -133,7 +140,8 @@ function row(t, card, idWidth, withSteps, { presses, stop }) {
         .child(div().id(`title-${folder}`).flex_1().min_w(0).truncate().text_size(13).text_color(t.muted).tooltip(title).child(title)))
       .child(h_flex().w_full().gap(6).items_start()
         .when(bees > 0, (el) => el.child(h_flex().flex_none().gap(2).children(Array.from({ length: bees }, () => beeIn("bee-beat.gif", BEE).relative().flex_none()))))
-        .child(div().id(`text-${folder}`).flex_1().min_w(0).max_h(30).overflow_hidden().text_size(11).line_height(1.35).text_color(t.muted).tooltip(text).child(text)))
+        .child(div().id(`text-${folder}`).flex_1().min_w(0).max_h(30).overflow_hidden().text_size(11).line_height(1.35).text_color(t.muted).tooltip(text).child(line)))
+      .when(tests !== null, (el) => el.child(testsRow(t, folder, tests)))
       .when(why !== null, (el) => el.child(div().text_size(11).line_height(1.35).text_color(t.ansi1).child(why))))
     .when(withSteps && steps.length > 0, (el) => el.child(h_flex().id(`steps-${folder}`).flex_none().gap(3).items_center().tooltip(stepsTip(steps, at))
       .children(stepBars(t, steps, at, color))))
@@ -146,4 +154,12 @@ function row(t, card, idWidth, withSteps, { presses, stop }) {
     .child(v_flex().flex_none().w(46).items_end().text_size(11).text_color(t.dim)
       .child(div().child(age(since)))
       .when(cost !== null, (el) => el.child(div().id(`cost-${folder}`).tooltip("What its steps have cost so far, as Claude Code works it out").child(money(cost)))));
+}
+
+/** How far the `tests` of the card in `folder` are, as cards.ts gives it: the bar, what failed and the count, which has a ~ before an estimated total. With none ended and no total known, it has no count. What doesn't fit wraps. */
+function testsRow(t, folder, tests) {
+  const { ended, all, about } = tests;
+  const count = all !== null ? `${ended}/${about ? "~" : ""}${all}` : ended === 0 ? "" : String(ended);
+  const { bar, failed, count: counted } = progressParts(t, `tests-bar-${folder}`, tests, count);
+  return h_flex().id(`tests-${folder}`).w_full().flex_wrap().gap_x(8).items_center().text_size(11).children([bar, ...(failed === null ? [] : [failed]), counted]);
 }
