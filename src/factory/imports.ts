@@ -4,7 +4,9 @@
 // What is fetched can be a factory with import files of its own, so here is also
 // what keeps such a chain safe to follow: that it doesn't come back to where it
 // has been, and that no import file in it is a link. fetchAll follows one to its
-// end, only to fetch it and say what is in it, and expand.ts to expand it.
+// end, only to fetch it and say what is in it, and expand.ts to expand it. An
+// import can also select by bundles, which the source's export manifest names, so
+// what it selects then is known only once it is fetched. withBundles sees to that.
 
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -12,6 +14,7 @@ import { saidBy } from "../error.ts";
 import { hiveFolder } from "../files.ts";
 import { git, gitUnasked } from "../git/git.ts";
 import { patiently } from "../git/origin.ts";
+import { inOneLine } from "../plain.ts";
 import { isMissing, readFile } from "./read.ts";
 import type { Reader } from "./read.ts";
 import { mapping, readYaml } from "./schema.ts";
@@ -35,9 +38,25 @@ export interface Import {
   workers: string[];
   /** The same for settings blocks. */
   settings: string[];
+  /** The bundles that it selects by too, when it does. What these name is in the lists above only once withBundles has taken it from the source's manifest. */
+  bundles?: Bundles;
+}
+
+/** The lists of an Import, which are also the kinds of part that hive takes from a bundle. */
+type Listed = "blueprints" | "workers" | "settings";
+
+interface Bundles {
+  names: string[];
+  /** What each kind's own `exclude` takes out, also of what the bundles name. */
+  exclude: Record<Listed, string[]>;
+  /** What the bundles brought of these, less what is excluded, once it is taken. */
+  brought?: { blueprints: string[]; workers: string[] };
 }
 
 const FOLDER = "imports";
+
+/** The export manifest of a shared source, in the folder that an import is about. */
+export const MANIFEST = "warp-factory-component-exports.yaml";
 
 /** The one host that hive fetches from. */
 const HOST = "github.com";
@@ -51,7 +70,7 @@ const KEPT = ["warp", "team"];
 /** The kinds of part that an import can select, and that hive can't read yet. */
 const UNREAD = ["runners", "automations", "scorers", "routers", "skills"];
 
-/** Reads the import files of the factory or routine in `folder`, by alias, each once, with `read`. `imports` has each with nothing wrong, and `problems` all that is wrong with the others. */
+/** Reads the import files of the factory or routine in `folder`, by alias, each once, with `read`. `imports` has each with nothing wrong, and `problems` all that is wrong with the others. It fetches nothing, so what bundles name is still missing, as withBundles puts it there. */
 export function readImports(folder: string, read: Reader = readFile): { imports: Import[]; problems: string[] } {
   let names: string[];
   try {
@@ -75,6 +94,97 @@ export function readImports(folder: string, read: Reader = readFile): { imports:
     problems.push(...one.problems);
   }
   return { imports, problems };
+}
+
+/**
+ * `read`, what readImports gives, with what the bundles of each import name in its
+ * lists. It fetches each import that has some and isn't fetched yet, unless `fetch`
+ * is false, and touches no other. One whose bundles can't be taken is left out of
+ * `imports`, with why in `problems`.
+ */
+export function withBundles(read: { imports: Import[]; problems: string[] }, fetch = true): { imports: Import[]; problems: string[] } {
+  const imports: Import[] = [];
+  const problems = [...read.problems];
+  for (const one of read.imports) {
+    if (one.bundles === undefined) {
+      imports.push(one);
+      continue;
+    }
+    const fetched = fetchImport(one, fetch);
+    const taken = "problem" in fetched ? { problems: [fetched.problem] } : unbundled(one, fetched.folder);
+    if ("problems" in taken) problems.push(...taken.problems);
+    else imports.push(taken);
+  }
+  return { imports, problems };
+}
+
+/** Whether `one` selects by bundles that withBundles hasn't taken yet, so that its lists may lack names. */
+export function isBundled(one: Import): boolean {
+  return one.bundles !== undefined && one.bundles.brought === undefined;
+}
+
+/** `one` with what its bundles name in its lists, by the manifest in `folder`, that of its commit, or all that is wrong with these. It gives back `one` itself when it has no bundles. */
+function unbundled(one: Import, folder: string): Import | { problems: string[] } {
+  const { file, bundles } = one;
+  if (bundles === undefined) return one;
+  const repo = `${one.owner}/${one.repo} at ${one.commit}`;
+  const ofManifest = `${file}: the manifest of ${repo}`;
+  const root = path.join(folder, folderOf(one));
+  try {
+    // By the names in the folder, since a Mac finds a file by its name in other capitals too.
+    if (!readdirSync(root).includes(MANIFEST)) return { problems: [`${file}: ${repo} has no ${MANIFEST}, and it selects the ${counted("bundle", bundles.names)}`] };
+    const link = linkTo(root, MANIFEST);
+    if (link !== null) return { problems: linkProblems(one, [link]) };
+  } catch (error) {
+    return { problems: [`${ofManifest}: ${MANIFEST}: it can't be read: ${(error as Error).message}`] }; // Such as when its folder was closed since it was fetched.
+  }
+  const bytes = readFile(path.join(root, MANIFEST));
+  if (bytes === null || "why" in bytes) return { problems: [`${ofManifest}: ${MANIFEST}: it can't be read: ${bytes === null ? "it was just deleted" : bytes.why}`] };
+  const { data, problems: ofFile } = readYaml(bytes.toString(), MANIFEST, "component-exports.schema.json");
+  if (ofFile.length > 0) return { problems: ofFile.map((problem) => `${ofManifest}: ${problem}`) };
+
+  const all = mapping(mapping(data)?.bundles) ?? {};
+  const problems: string[] = [];
+  const named: Record<string, string[]>[] = [];
+  for (const name of bundles.names) {
+    if (!Object.hasOwn(all, name)) {
+      problems.push(`${ofManifest} has no bundle ${name}`);
+      continue;
+    }
+    const bundle = all[name] as Record<string, string[]>;
+    problems.push(...UNREAD.filter((kind) => (bundle[kind] ?? []).length > 0).map((kind) => `${file}: its bundle ${name} has ${kind}, which hive can't read yet`));
+    named.push(bundle);
+  }
+  if (problems.length > 0) return { problems };
+  const brought = (kind: Listed) => [...new Set(named.flatMap((bundle) => bundle[kind] ?? []))].filter((name) => !bundles.exclude[kind].includes(name));
+  const [blueprints, workers, settings] = [brought("blueprints"), brought("workers"), brought("settings")];
+  const both = (theirs: string[], own: string[]) => [...new Set([...theirs, ...own])];
+  return {
+    ...one,
+    blueprints: both(blueprints, one.blueprints),
+    workers: both(workers, one.workers),
+    settings: both(settings, one.settings),
+    bundles: { ...bundles, brought: { blueprints, workers } },
+  };
+}
+
+/** What the line of an import says of its bundles, once they are taken: their names, and the blueprints and workers that they brought. The settings that they brought are told with the import's others. */
+function saidOfBundles({ bundles }: Import): string {
+  if (bundles?.brought === undefined) return "";
+  const { blueprints, workers } = bundles.brought;
+  const parts = [...(blueprints.length === 0 ? [] : [`the ${counted("blueprint", blueprints)}`]), ...(workers.length === 0 ? [] : [`the ${counted("worker", workers)}`])];
+  const brings = parts.length === 0 ? "" : `, which ${bundles.names.length === 1 ? "brings" : "bring"} ${parts.join(" and ")}`;
+  return `, with the ${counted("bundle", bundles.names)}${brings}`;
+}
+
+/** `names` after what each is, such as `workers foreman and reviewer`. */
+function counted(what: string, names: string[]): string {
+  return `${what}${names.length === 1 ? "" : "s"} ${listed(names)}`;
+}
+
+/** `names`, of which there is at least one, as a problem lists them: `a`, `a and b`, or `a, b and c`. */
+export function listed(names: string[]): string {
+  return names.length === 1 ? names[0]! : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
 /** The alias of the import file called `name` in imports/, or null for a file that is none. */
@@ -139,26 +249,33 @@ export function unreadable(one: Import, error: Error): string {
 /**
  * Fetches each import of the factory or routine in `folder` that isn't fetched
  * yet, and those of the factories that they lead to, at any depth. An import that
- * selects only settings leads to none. `lines` says where each is and which
- * settings it selects, with those of an inner factory right after the import that
- * leads to it, and `problems` is all that is wrong. It fetches none of the imports of a
- * factory with a problem in its own import files, or with one that comes back to
- * a factory of `chain`, the imports that led to `folder`, from the outermost on.
- * It reads nothing but import files.
+ * selects only settings leads to none. `lines` says where each is, by which bundles
+ * it selects and which settings, with those of an inner factory right after the
+ * import that leads to it, and `problems` is all that is wrong. Each of both is one
+ * line, whatever is in a name from a shared repo. It fetches none of
+ * the imports of a factory with a problem in its own import files, or with one that
+ * comes back to a factory of `chain`, the imports that led to `folder`, from the
+ * outermost on. It reads nothing but import files, and the manifest of an import
+ * that selects by bundles.
  */
 export function fetchAll(folder: string, chain: Import[] = []): { lines: string[]; problems: string[] } {
   const { imports, problems: ofFiles } = readImports(folder);
   const problems = [...ofFiles, ...loopsOf(imports, chain)];
   const lines: string[] = [];
-  if (problems.length > 0) return { lines, problems };
-  for (const one of imports) {
-    const fetched = fetchImport(one);
+  if (problems.length > 0) return { lines, problems: problems.map(inOneLine) };
+  for (const read of imports) {
+    const fetched = fetchImport(read);
     if ("problem" in fetched) {
       problems.push(fetched.problem);
       continue;
     }
+    const one = unbundled(read, fetched.folder);
+    if ("problems" in one) {
+      problems.push(...one.problems);
+      continue;
+    }
     const settings = one.settings.length === 0 ? "" : `, with the settings ${one.settings.join(" and ")}`;
-    lines.push(inOneLine(`${one.file}: ${said(one)}${settings}, in ${fetched.folder}`));
+    lines.push(inOneLine(`${one.file}: ${said(one)}${saidOfBundles(one)}${settings}, in ${fetched.folder}`));
     if (isOnlySettings(one)) continue; // Before the links, since none of the import files there is read.
     const root = path.join(fetched.folder, folderOf(one));
     let links: string[];
@@ -176,12 +293,7 @@ export function fetchAll(folder: string, chain: Import[] = []): { lines: string[
     lines.push(...inner.lines.map((line) => `${leadTo(one)}${line}`));
     problems.push(...inner.problems.map((problem) => `${leadTo(one)}${problem}`));
   }
-  return { lines, problems };
-}
-
-/** The text with a visible sign in place of each line break and tab, which plain leaves. The schema lets a path and the name of a settings block have them, and what follows one would pass for a line of hive's own. */
-function inOneLine(text: string): string {
-  return text.replaceAll("\n", "␊").replaceAll("\t", "␉");
+  return { lines, problems: problems.map(inOneLine) };
 }
 
 /** Whether `one` selects settings and neither blueprints nor workers, so that hive reads no factory in its folder. */
@@ -224,17 +336,23 @@ function readImport(folder: string, file: string, alias: string, reader: Reader)
     if (ref === null) problems.push(`${file}: its source names no commit, ${only}`);
     else if (!/^[0-9a-f]{40}$/.test(ref)) problems.push(`${file}: its source names ${JSON.stringify(ref)}, ${only}`);
   }
-  if (Object.hasOwn(spec, "bundles")) problems.push(`${file}: it has bundles, which hive can't read yet`);
   for (const kind of UNREAD) if (Object.hasOwn(spec, kind)) problems.push(`${file}: it selects ${kind}, which hive can't read yet`);
   if (source === null || problems.length > 0) return { problems };
   const { host, owner, repo, ref } = source;
   const [blueprints, workers, settings] = [selected(spec.blueprints), selected(spec.workers), selected(spec.settings)];
-  return { found: { alias, file, host, owner, repo, commit: ref!, ...(spec.path === undefined ? {} : { path: spec.path as string }), blueprints, workers, settings }, problems };
+  const bundles = spec.bundles === undefined ? {} : { bundles: { names: spec.bundles as string[], exclude: { blueprints: excluded(spec.blueprints), workers: excluded(spec.workers), settings: excluded(spec.settings) } } };
+  return { found: { alias, file, host, owner, repo, commit: ref!, ...(spec.path === undefined ? {} : { path: spec.path as string }), blueprints, workers, settings, ...bundles }, problems };
+}
+
+/** The names that one kind of part's selector, once its schema has passed it, excludes. */
+function excluded(selector: unknown): string[] {
+  return (selector as { exclude?: string[] } | undefined)?.exclude ?? [];
 }
 
 /** The names that one kind of part's selector, once its schema has passed it, includes and doesn't exclude, each once. */
 function selected(selector: unknown): string[] {
-  const { include = [], exclude = [] } = (selector ?? {}) as { include?: string[]; exclude?: string[] };
+  const { include = [] } = (selector ?? {}) as { include?: string[] };
+  const exclude = excluded(selector);
   return [...new Set(include)].filter((name) => !exclude.includes(name));
 }
 
