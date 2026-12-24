@@ -1600,7 +1600,7 @@ const READS: Record<string, { long: [name: string, value: boolean][]; short: str
 /** The commands of git that write what they print to a file with `--output`, and that read a file for the order of a diff with `-O`. */
 const WRITES = ["diff", "log", "show"];
 
-/** The commands of git without `paths` in READS, and not in WRITES, that have options whose value is the next word. After such an option, zsh could make a value and an option of a glob in brackets, as of `(+m|-F)`. */
+/** The commands of git, beside those with `paths` in READS and those in WRITES, that are refused with an unquoted `(` after one of their words. They have options whose value is the next word, where zsh could make a value and an option of a glob in brackets, as of `(+m|-F)`. `add` and `rm` have such options too and aren't here, so `git add --chmod (+x|--pathspec-from-file) ../outside.txt` isn't refused. */
 const TAKES_VALUES = ["checkout", "restore", "commit", "merge"];
 
 /** The commands of git with `paths` in READS that take a `-` as the name of a file, and not as stdin, and the options of other commands that do, each after its command. */
@@ -1625,11 +1625,11 @@ const ALONE = "Run that git on its own, with no other command before it, which c
 const GREP_IN_WORKTREE = "git grep searches only the card's worktree here: search it with plain `git grep`, without `--no-index`, or other files with `grep -r`";
 const FILE_IN_WORKTREE = `git reads only a file in the card's folder here: name one inside it, as in \`git grep -f patterns.txt\`, or give it on stdin, as in \`git grep -f - <<'EOF'\`. ${ALONE}, unless the file is on stdin`;
 const NO_STDIN_PATHS = "hive can't see the paths that `--stdin-paths` takes: name them as words, as in `git hash-object src/a.ts`";
-const SPELLED_OUT = "Write each option of git out, with no variable, substitution or glob in its name, since the shell could make another option of it. Put a value with one in quotes and right after its option, with a `=` between them for a long option, as in `git commit -m\"$MESSAGE\"`, `git commit --message=\"$MESSAGE\"`, `git grep -e\"$WORD\"` or `git blame -L\"$FROM,$TO\"`, and start a path with `./`, as in `./\"$FILE\"`. A list, such as `\"$@\"` or `\"${LIST[@]}\"`, isn't taken in quotes either, since the shell makes several words of it";
+const SPELLED_OUT = "Write each option of git out, with no variable, substitution or glob in its name or alone as its value, since the shell could make other words of it, such as another option or command. Put a value with one in quotes and right after its option, with a `=` between them for a long option, as in `git commit -m\"$MESSAGE\"`, `git commit --message=\"$MESSAGE\"`, `git grep -e\"$WORD\"` or `git blame -L\"$FROM,$TO\"`, and start a path with `./`, as in `./\"$FILE\"`. Give no list, such as `\"$@\"` or `\"${LIST[@]}\"`, in quotes either, since the shell can make several words of it there too";
 const NO_OUTPUT = "git writes its output to no file here: leave out `--output`, and read what git prints";
 const ORDER_IN_WORKTREE = `git reads a file for the order of a diff only in the card's folder: give \`-O\` a relative path inside it, as in \`git diff -Oorder.txt\`. ${ALONE}`;
 const WRITTEN_OUT = "Write each word out where git could take it as an option: a path with a folder or a name first, as in `./*.ts` or `src/*.ts`, a commit by its name or hash, and an option by its full name, with no variable or substitution in its place";
-const NO_BRACKET = "Write each word of this git out, with no `(` right after one, since zsh reads a glob there, and can run a command for it or make an option of it. Put a `(` that is only text in quotes";
+const NO_BRACKET = "Write each word of this git out, with no `(` right after one, since zsh reads a glob there, and can run a command for it or make other words of it, such as an option or git's command. Put a `(` that is only text in quotes";
 const HASHED = `git hash-object reads only a file in the card's folder here: name each one as it is, as in \`git hash-object src/a.ts\`, with no variable, substitution, wildcard or braces in it, in quotes too, or give its text on stdin, as in \`git hash-object --stdin <<'EOF'\`. ${ALONE}, unless the text is on stdin. Put the value of an option right after it, in quotes, as in \`git hash-object --path="$FILE" src/a.ts\``;
 /** What to do in place of FILE_IN_WORKTREE, and of SPELLED_OUT and WRITTEN_OUT, for the commands that wouldn't take what those advise. */
 const ADVICE: Record<string, { file?: string; word?: string }> = {
@@ -1723,7 +1723,7 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
     const text = rest[at]!.text;
     if (ELSEWHERE.some((option) => text.startsWith(option))) return `${PLAIN_GIT}.`;
     const takesNext = TAKES_NEXT.includes(text);
-    if (takesNext && globsOptions(rest[at + 1])) return `${SPELLED_OUT}.`; // Whatever the command is, since the glob could make another word the command.
+    if (takesNext && rest[at + 1]?.globs) return `${SPELLED_OUT}.`; // Whatever the command is and the glob starts with, since git's command could be among the words that the shell makes of it, as of `commi*` with files named `commi` and `commit`.
     at += takesNext ? 2 : 1;
   }
   const sub = rest[at];
