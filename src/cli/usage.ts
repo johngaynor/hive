@@ -187,6 +187,13 @@ export const USAGE = `Usage:
                               Linear issue, LAB-123 or a link, the commit that its newest run started from and the one that it was merged as.
                               It adds the task to the suite's suite.yaml, whose comments and other keys stay as they were, and says what
                               to check by hand. Each check is made first, and a refusal changes no file
+  hive bench <suite folder> [--candidate <factory>] [--runs <n>] [--task <slug>]... [--at-once <n>]
+                              Run each task of the benchmark suite in that folder as a trial, a past card of the repo you are in that goes
+                              through the factory again that the repo's space names, and with --candidate through the one in that folder too.
+                              Each trial is in a repo of its own, runs all the tests at its end, and opens no pull request.
+                              --runs is how often each task runs through each factory, and --at-once how many trials run at the same time,
+                              each 1 by itself. --task runs only that task, and can be given several times. It first says how many trials
+                              there are and about what they cost. What each did is kept in hive-bench/ in git's folder of the repo
   hive services               List the local services that the repo's hive.yaml names, each with its recipe, port and what it depends on,
                               then print the Compose file that hive would run for them in this checkout, where Docker picks each host port
   hive install watch <repo or space folder>...

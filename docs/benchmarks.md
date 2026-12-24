@@ -1,6 +1,6 @@
 # Benchmarks
 
-A benchmark suite says how to measure a factory: by running past cards through it again, and judging what comes out. **hive reads the suites of a factory that cards go through and checks them, and runs none yet.** So a suite that is wrong is refused as soon as hive reads the factory, and one that is right does nothing so far.
+A benchmark suite says how to measure a factory: by running past cards through it again, and judging what comes out. **hive checks the suites of a factory whenever it reads the factory for cards, so a suite that is wrong is refused then, and [`hive bench`](#running-a-suite) runs the tasks of one that measures whole cards.** It keeps what each run did, cost and took. It doesn't judge yet whether what came out is right.
 
 Two words are the Open Factory Spec's. A **task** is one past card as a file. A **trial** is one run of one task through one factory. The trial that [the log](the-log.md#judging-the-reviews-readers) tells of is another thing: that of the readers of the review step.
 
@@ -93,6 +93,99 @@ It makes every check first, and a refusal changes no file and exits with 1. It r
 - a task that is there already, as a file or in `tasks`
 - a `suite.yaml` in which it can't tell where to add the task, such as one that is all in braces
 
+## Running a suite
+
+`hive bench <suite folder>` runs each task of a suite as a trial, through the factory that the cards of the repo you are in go through. With `--candidate`, it runs each through another factory too, so that you see what a change to a factory does before any real card goes through it. Run it in the repo that the tasks are of:
+
+```sh
+hive bench ~/factories/shop/benchmarks/speed --candidate ~/factories/shop-cheap --runs 2
+```
+
+| Flag | What it does |
+| -- | -- |
+| `--candidate <factory>` | Runs each task as often through the factory in that folder |
+| `--runs <n>` | How often each task runs through each factory. It is 1 when not given |
+| `--task <slug>` | Runs only that task. It can be given several times |
+| `--at-once <n>` | How many trials run at the same time. It is 1 when not given |
+
+**Each trial runs the real agents, and costs about what a card does.** hive first prints how many there are and about what they cost, and starts them without asking, so stop it with Ctrl-C when that is too much:
+
+```
+2 tasks, 2 runs each, 2 factories: 8 trials, about $86.40 by the mean of this repo's 12 runs of cards.
+lab-123, as it is, run 1 of 2: done, $10.80, 41 minutes, tests passed
+lab-123, candidate, run 1 of 2: asked, $4.05, 18 minutes, tests failed
+```
+
+- **The cost is a guess from [the log](the-log.md) of the real repo:** the number of trials times what a run of a card cost there on average, with its judges. A run with no cost in the log doesn't count. When none has one, or the log can't be read, hive says so and gives no cost.
+- **The factory as it is** is the one that the repo's space names, as for [`hive run <card>`](spaces.md#spaces). The suite can be in that one, in the candidate or in any other. The candidate needs no space.
+- **The order** is run by run, then task by task as the suite has them, and as it is before the candidate.
+- **Change neither factory until it has ended.** Each trial reads its factory anew as it starts, so the later ones would go through the changed one. The suite is read only once.
+- **It ends with the benchmark's id,** which is the time of its start in UTC and the suite's folder, as in `20261224T041500Z-speed`, and with the folder of [what it kept](#what-hive-keeps-of-a-benchmark). It also names `hive bench show <id>` for the comparison. hive has no such command yet, so read what is in the folder. It exits with 0 also when trials failed.
+
+Each trial works in [a repo of its own](#a-trials-repo), in `~/hive-bench/<id>/<task>-<side>-<n>`, at the commit that its task starts from, and ends before the steps in the suite's `stop-before`. [How a trial's card runs](#how-a-trials-card-runs) says what it does there. Then:
+
+1. hive keeps what it did, as below, and brings down its services.
+2. **It runs all the tests once on what the trial left,** committed or not, as `hive test` does with no areas. They are no part of the trial's cost or time. The repo's services aren't up for them, so in a repo whose tests need its services they fail, whatever the trial did. [`hive compute`](tests.md#what-the-tests-use) counts each run of the tests in a trial, also those of its steps, in the real repo's row.
+3. It adds the trial's line and removes its repo. What it can't remove, it names as the benchmark ends, and that is yours to remove.
+
+**A trial that can't start, or that stops with no end, counts as `failed`, and the others go on.** So does one at a step that crashed. The line says why.
+
+**A session that reaches a usage limit waits until that resets,** [as a card's does](what-an-agent-can-do.md#what-an-agent-can-do), and its trial waits with it, which can be days at a weekly limit. `hive bench` prints nothing of the wait.
+
+### What hive keeps of a benchmark
+
+All of it is in git's folder of the real repo, the `.git` of its main folder, where no commit has it, and nothing removes it.
+
+**`hive-bench.jsonl` has a line as each benchmark starts,** with its `time`, `id`, `suite`, `factories` (`as-is` and, with one, `candidate`), `tasks` and `runs`. It has another as the benchmark ends, with its `time`, `id` and `ended`, which is `done`, or `stopped` when you stopped it before all trials had ended. A benchmark whose hive was killed has no second line.
+
+**`hive-bench/<id>/trials.jsonl` has a line for each trial that ended:**
+
+| Key | What it is |
+| -- | -- |
+| `task`, `side`, `n` | The task, `as-is` or `candidate`, and which run of the two it is, from 1 |
+| `factory` | The factory's own folder |
+| `ended` | `done`, `asked` or `failed`, as [the trial ended](#how-a-trials-card-runs) |
+| `why` | Why it failed, only when no step said that it failed: the card couldn't start, a step crashed, or one ran too often |
+| `cost`, `seconds` | What all its steps cost, in US dollars, and how long they took |
+| `steps` | The `cost` and `seconds` of each step, over all its runs |
+| `sentBack`, `asks` | How often a step sent the card back, and how often one asked, also when hive answered. Both are counted as [`hive log`](the-log.md) counts them |
+| `testsPassed` | Whether the tests passed on what it left, or `null` when they weren't run, as when the card couldn't start, or couldn't be, as when the dispatcher refused them. hive then says that `tests.txt` has why |
+
+The cost and the time of the factory's scorers aren't in these.
+
+**`hive-bench/<id>/<task>-<side>-<n>/` has what the trial did,** unless its card couldn't start:
+
+| File | What it is |
+| -- | -- |
+| `hive-log.jsonl` | The trial's log |
+| `hive-run.json` | Its run, with each step's hand-off |
+| `change.patch` | All that it changed since the task's commit, committed or not, but what git ignores. `git apply` makes the same change in a checkout of that commit |
+| `tests.txt` | What the tests printed |
+
+When hive can't keep one of these or the line, it says so and goes on.
+
+### Stopping a benchmark
+
+**Ctrl-C stops all of it.** No other trial starts, and no other step. The agents and the tests at work hear it too, and once they have ended, hive removes their trials' repos and keeps nothing of them. What the trials before them did stays. It exits with 130, and with 0 when all had ended by then. No command goes on with a benchmark that was stopped.
+
+- **`hive stop` in the worktree of a trial that is at one of its steps does the same,** and not only for that trial, since one hive runs them all. Once a trial has ended, as while hive brings its services down or runs the tests on what it left, `hive stop` there only says that there is nothing to stop, and the benchmark goes on. `hive stop` looks at that right before it interrupts the benchmark, so only a trial that ends in that very moment has all of it stopped. A trial whose step crashed, or ran too often, counts as at a step until its services are down.
+- **After a second Ctrl-C, or a `kill`, hive ends at once** and removes nothing. Then `~/hive-bench/<id>` is yours to remove, and so are the services of a trial there. Look first whether an agent is still at work in it.
+
+### What it refuses to run
+
+It makes these checks first, and a refusal starts no trial, makes nothing and exits with 1. It fetches the newest commit of the default branch of `origin`, and those that the tasks start from, when the repo doesn't have them, to no branch. It refuses:
+
+- a folder that isn't a suite of a factory, or whose factory fails [hive's checks](#what-hive-refuses)
+- a suite with `worker`, `stage` or `configurations`, one with no tasks, and one with no `stop-before`, since a trial would then go on to the step that opens the pull request
+- a `--task` that the suite doesn't have
+- a task of another repo than the one on GitHub that `origin` leads to, or one whose commit isn't there after the fetch either
+- a task whose commit isn't on the default branch of `origin`, such as one of a pull request that is still open. A trial takes the repo's hooks and the `commands` in its `hive.yaml` [from its own default branch](#a-trials-repo), which is that commit, so they have to be ones that were merged. It also refuses one when it can't tell, as when git fails, or in a shallow clone, whose history ends early. There it says how to bring in the rest
+- a repo that [no card would start in](spaces.md#spaces), such as one in no space
+- a candidate that cards couldn't go through, or that is [for other repos](the-factory-spec.md#the-repos-that-a-factory-and-its-workers-name)
+- a factory, as it is or the candidate, that has none of the steps in `stop-before`. One that has some of them is enough
+
+It exits with 1 too when it can't make its folders, as when one of the same id is there. A command line that isn't as the usage says prints the usage and exits with 2.
+
 ## hive's own keys
 
 These are under `x-hive`, which the spec leaves to each runtime. None of them has a flat form, as [the keys of a step](step-keys.md#the-same-keys-under-x-hive) have.
@@ -141,7 +234,7 @@ The two problems of `x-hive` itself have `benchmarks/<suite>/tasks/<slug>` befor
 
 ## A trial's repo
 
-A trial is to work in a throwaway repo of its own, and not in the real one. A push there reaches only a folder on disk, unless your own git settings send it elsewhere, and the commit that fixed the card isn't there to find. hive has the code that makes and removes such a repo, and no command calls it yet. `makeTrialRepo` in [`src/bench/trial-repo.ts`](../src/bench/trial-repo.ts) makes one from a checkout of the real repo and the commit that the card started from. It makes a folder with two others in it:
+A trial works in a throwaway repo of its own, and not in the real one. A push there reaches only a folder on disk, unless your own git settings send it elsewhere, and the commit that fixed the card isn't there to find. `makeTrialRepo` in [`src/bench/trial-repo.ts`](../src/bench/trial-repo.ts) makes one from a checkout of the real repo and the commit that the card started from. It makes a folder with two others in it:
 
 - **`origin.git`** is a bare repo with one branch, at that commit. The branch has the name of the default branch of the real repo's origin, and is the default branch here too.
 - **`repo`** is a clone of `origin.git` with that branch checked out. Its only remote is `origin`, which leads to `origin.git`.
@@ -156,11 +249,11 @@ What is so of both:
 
 **The real repo stays as it was,** with its branches, worktrees, remotes and refs. hive asks its origin what the default branch is called, and fetches nothing.
 
-**hive makes them under `~/hive-bench`,** by the folder that the code that calls `makeTrialRepo` is to give it. No code calls it yet, and it makes one in whatever folder it is given. They don't go under `~/.hive`, where hive keeps its own files, since [an agent's commands can't read that](what-an-agent-can-do.md#what-an-agent-can-do), and a trial's agents have to work in the trial's repo.
+**[`hive bench`](#running-a-suite) has them made under `~/hive-bench`,** since `makeTrialRepo` makes one in whatever folder it is given. They don't go under `~/.hive`, where hive keeps its own files, since [an agent's commands can't read that](what-an-agent-can-do.md#what-an-agent-can-do), and a trial's agents have to work in the trial's repo.
 
 **hive makes none in these cases,** and says why. It removes what it had made of the folder by then, and says so when it can't. A folder that was there before stays as it was, and one above it that hive made stays too. When hive itself is stopped partway, such as by a kill, it removes nothing, and what it had made is yours to remove.
 
-- The commit isn't given by its 40-character hash, in small letters or capitals, or the checkout doesn't have it. hive doesn't fetch it.
+- The commit isn't given by its 40-character hash, in small letters or capitals, or the checkout doesn't have it. `makeTrialRepo` doesn't fetch it, and `hive bench` has done so before.
 - git finds no checkout there, as in a folder that is in no repo, or in a bare repo.
 - The repo is a partial clone, as by `git clone --filter=blob:none`, since git would fetch what that left out.
 - The repo has no remote called `origin`, or that can't be reached or has no default branch.
@@ -171,7 +264,7 @@ What is so of both:
 
 ## How a trial's card runs
 
-A trial takes a task's card through a factory's steps, as any card goes through them, but in [the trial's repo](#a-trials-repo) and up to a step that is named, and hive tells no one outside of it. hive has the code for this, and no command starts a trial yet. `startTrial` in [`src/card/trial.ts`](../src/card/trial.ts) starts one, and the code that calls it has the steps run. It is given:
+A trial takes a task's card through a factory's steps, as any card goes through them, but in [the trial's repo](#a-trials-repo) and up to a step that is named, and hive tells no one outside of it. [`hive bench`](#running-a-suite) starts one with `startTrial` in [`src/card/trial.ts`](../src/card/trial.ts), and then has its steps run. `startTrial` is given:
 
 - the `repo` folder of the trial's repo, and the main folder of the real one
 - the factory's folder
@@ -192,8 +285,8 @@ How it ends is kept with its run:
 
 - **Once it has ended, none of its steps runs again,** also not with `hive resume` or `hive answer` in its worktree.
 - **A gate after the last step asks first,** and the trial ends as `done` only once that is approved.
-- **It stops as a card does when a step crashes or when it keeps going round.** It hasn't ended then.
-- **`hive stop` in its worktree stops it as it does a card,** until `hive resume`. When the trial has ended, also as `hive stop` was at it, it says that instead. It looks for no pull request, also when [something else changed the trial's run](what-an-agent-can-do.md#what-an-agent-can-do), since a trial has none.
+- **It stops as a card does when a step crashes or when it keeps going round.** Its run hasn't ended then, and `hive bench` counts it as `failed`.
+- **`hive stop` in its worktree stops it as it does a card,** and with it [the whole benchmark](#stopping-a-benchmark), which then removes the trial. When the trial has ended, also as `hive stop` was at it, it says that instead. It looks for no pull request, also when [something else changed the trial's run](what-an-agent-can-do.md#what-an-agent-can-do), since a trial has none.
 - **[The factory's scorers](the-factory-spec.md#scorers) grade it as they do a card.** So one with `scopeMode: task` grades it at the factory's end, before the trial ends, and not when it ends before a step, since the card hasn't been through all its steps then.
 
 What a trial leaves out:
@@ -205,12 +298,9 @@ What a trial leaves out:
 
 **Its steps' agents get no `git push`, `gh pr create` or `gh pr edit`, and their commands in the sandbox can't read the real repo.** Nor are they given the `CLAUDE.md`, the designs or the other repos of a space that the real repo is in. [What a trial's agents get](what-an-agent-can-do.md#what-a-trials-agents-get) says more, also of the ways to the real repo that stay open. So a step that is to reach GitHub, such as `pr`, belongs among those to stop before.
 
-**Its services come up [as a card's do](step-keys.md#bringing-up-a-steps-services),** which leaves two gaps in a repo whose `hive.yaml` names services:
+**Its services come up [as a card's do](step-keys.md#bringing-up-a-steps-services),** and take [a slot](step-keys.md#how-many-cards-have-their-services-up-at-once) as a card's do. Each trial has a Compose project of its own, `hive-bench-<id>-<task>-<side>-<n>`, in small letters and with a `-` for each character that Compose doesn't take in a name. So two tasks whose names differ only in such a character, as `a.b` and `a b` do, would share one when they run at once. hive brings the services down once the trial has stopped, also those that a last step keeps up with `x-keep-services: true`. When Docker can't, `hive bench` says why, and gives the command that does it, since they take up a slot until they are gone.
 
-- **Two trials of one task that run at once share a Compose project,** since hive calls it by the worktree's folder, which has the same name in both. One then replaces or brings down the services of the other.
-- **Services that a last step keeps up stay up,** as with `x-keep-services: true`, when the trial goes to the factory's end. No watch brings them down. While the trial's worktree is there, a card that needs their slot does, and after that it is yours to do.
-
-**Its log is that of the trial's repo,** the file `hive-log.jsonl` in the `.git` folder of `repo`, with each step's time and cost, the findings and the scores. The real repo's log gets no line, and `removeTrialRepo` removes the trial's with the rest.
+**Its log is that of the trial's repo,** the file `hive-log.jsonl` in the `.git` folder of `repo`, with each step's time and cost, the findings and the scores. The real repo's log gets no line. `hive bench` [keeps a copy](#what-hive-keeps-of-a-benchmark) before the trial's repo goes.
 
 ### What stands in for you in a trial
 
@@ -227,4 +317,4 @@ A trial doesn't wait for you. hive answers in your place, **at most twice in one
 - **hive's own gate counts too,** which asks before a step sends the card back to the same earlier step a 4th time. That is counted since the last answer, hive's or yours, or since you last ran `hive resume` on the trial while nothing in it asked.
 - **The log has the same lines as a card's.** Each time that a step asks, it has a `needs-human` line, whether hive answered or not. A gate has no line of its own, in a trial or in a card.
 - **The run says which answers hive gave,** in `answered` of its `trial`: for each, how many hand-offs there were then, and the gate's name, which is `needs-human` for what a step asked and `send-back` for hive's own gate. The answer itself is with the hand-off that it was given to.
-- **An answer of yours doesn't count,** such as one that you give with `hive answer` in the worktree of a trial that `hive stop` stopped.
+- **An answer of yours doesn't count,** such as one that you give with `hive answer` in the worktree of a trial whose hive was killed.

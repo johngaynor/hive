@@ -34,7 +34,7 @@ export interface Factory {
   suites: Suite[];
 }
 
-/** A benchmark suite: past cards to run through a factory again, and to grade. hive runs none yet. */
+/** A benchmark suite: past cards to run through a factory again, and to grade. */
 export interface Suite {
   /** The name of its folder. */
   slug: string;

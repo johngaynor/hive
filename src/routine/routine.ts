@@ -283,7 +283,7 @@ hive has read the last ${count(pulls, "merged pull request")} of the repo from G
 /** What an agent is told of the runs of the tests that it is given, `lines` of them from the last `days`. */
 const usesGiven = (lines: number, days: number) => `# The runs of the tests
 
-hive has put the repo's runs of the tests that ended in the last ${count(days, "day")}, as this computer counted them, in \`${USES_FOLDER}/${USES_FILE}\` in this folder, the oldest first, a JSON line each. ${lines === 0 ? "There were none, so the file is empty." : `It has ${count(lines, "line")}, from the last ${count(days, "day")}.`} Git ignores that folder. Each line has:
+hive has put the repo's runs of the tests that ended in the last ${count(days, "day")}, as this computer counted them, but for those in the trials of a benchmark, in \`${USES_FOLDER}/${USES_FILE}\` in this folder, the oldest first, a JSON line each. ${lines === 0 ? "There were no such runs, so the file is empty." : `It has ${count(lines, "line")}, from the last ${count(days, "day")}.`} Git ignores that folder. Each line has:
 
 - \`time\`: when the run ended, in UTC.
 - \`repo\`: the name of the repo's main folder.

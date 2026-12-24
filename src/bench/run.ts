@@ -1,0 +1,323 @@
+// Runs the tasks of a suite as trials for hive bench, each in a repo of its own
+// under ~/hive-bench, all in this one process, and keeps what each did in git's
+// folder of the real repo. The agents and the tests are in this process's group,
+// so that a Ctrl-C reaches them all, and then nothing more starts, what was under
+// way is thrown away, and no trial's repo is left.
+
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { closeSync, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import path from "node:path";
+import { setTimeout } from "node:timers/promises";
+import { logOf, treeOf } from "../card/log.ts";
+import { MOST_TIMES, position } from "../card/position.ts";
+import { moveRun } from "../card/run-factory.ts";
+import { agentIn, recordOf } from "../card/run-file.ts";
+import type { Run } from "../card/run-types.ts";
+import { runCard } from "../card/run.ts";
+import { hearInterrupt, whenKilled } from "../card/stop.ts";
+import { startTrial } from "../card/trial.ts";
+import { HiveError, saidBy } from "../error.ts";
+import type { Task } from "../factory/factory.ts";
+import { openOwn, read, writeOwn } from "../files.ts";
+import { gitRaw } from "../git/git.ts";
+import { forgetPlace } from "../git/place.ts";
+import { wrongWith } from "../git/worktree.ts";
+import { servicesDown } from "../services/services.ts";
+import { benchesFolder } from "./folder.ts";
+import { recordIn, wentBy } from "./record.ts";
+import type { Side, TrialLine } from "./record.ts";
+import type { Ready } from "./suite.ts";
+import { makeTrialRepo, removeTrialRepo } from "./trial-repo.ts";
+
+/** A trial to run: the run `n` of the task through the factory of `side`. */
+interface Trial {
+  task: Task;
+  side: Side;
+  factory: string;
+  n: number;
+  /** Such as `lab-123-as-is-1`, which no other trial of the benchmark has. */
+  name: string;
+}
+
+/** A trial that is under way, by what there is of it to stop and to remove. */
+interface UnderWay {
+  /** The folder of its repo. */
+  folder: string;
+  /** Its card's run, with what lets go of it and what drops hive's record of it, once it has started. */
+  card?: { run: Run; free: () => void; drop: () => void };
+  /** Whether the tests are running on what it left. */
+  isTested: boolean;
+}
+
+/** How a benchmark ended. */
+export interface Ended {
+  id: string;
+  /** The folder of what hive kept of its trials. */
+  folder: string;
+  /** How many of its trials ended, each with its line. */
+  ended: number;
+  /** How many trials there were to run. */
+  of: number;
+}
+
+/** How long nothing may be at work after an interrupt before hive waits for no trial any more, in milliseconds. A trial ends sooner than that by itself, but for one that waits for something else than its agent or its tests, such as a slot for its services. */
+const QUIET = 1000;
+
+/** How long an agent that has heard the interrupt gets to end before it is interrupted again, in milliseconds. */
+const PATIENCE = 10_000;
+
+/**
+ * Runs each task of `ready` `runs` times on each side, `atOnce` trials at the
+ * same time, in the real repo whose main folder is `real`: run by run, then task
+ * by task, and as it is before the candidate. It tells `on` of each trial's line
+ * once that is kept, and of what went wrong beside the trials themselves. It
+ * throws a HiveError, and has started no trial, when it can't make the folders or
+ * note the start. After an interrupt, those under way have no line, and fewer
+ * trials ended than there were.
+ */
+export async function runBench(real: string, ready: Ready, { runs, atOnce }: { runs: number; atOnce: number }, on: { ended: (line: TrialLine) => void; trouble: (text: string) => void }): Promise<Ended> {
+  const stop = new AbortController();
+  const interrupted = () => stop.abort();
+  process.once("SIGINT", interrupted); // Only once, so that a second Ctrl-C ends hive as it does by itself.
+  try {
+    const { slug, folder: suite, tasks, factories } = ready;
+    const id = `${new Date().toISOString().replace(/\.\d+Z$/, "Z").replace(/[-:]/g, "")}-${slug}`;
+    const record = recordIn(real, id);
+    const repos = path.join(benchesFolder(), id);
+    makeFolder(repos);
+    const made = [repos]; // Only what this benchmark made is removed again.
+    try {
+      makeFolder(record.folder);
+      made.push(record.folder);
+      record.started({ suite, factories, tasks: tasks.map((task) => task.slug), runs });
+    } catch (error) {
+      for (const folder of made) rmSync(folder, { recursive: true, force: true });
+      throw error;
+    }
+
+    const trials = Array.from({ length: runs }, (_, i) => i + 1).flatMap((n) => tasks.flatMap((task) => (Object.keys(factories) as Side[]).map((side): Trial => ({ task, side, factory: factories[side]!, n, name: `${task.slug}-${side}-${n}` }))));
+    const left = [...trials];
+    const underWay = new Set<UnderWay>();
+    let ended = 0;
+    const work = async () => {
+      for (let trial = stop.signal.aborted ? undefined : left.shift(); trial !== undefined; trial = stop.signal.aborted ? undefined : left.shift()) {
+        const here: UnderWay = { folder: path.join(repos, trial.name), isTested: false };
+        underWay.add(here);
+        const line = await runTrial(real, trial, ready.stopBefore, here, path.join(record.folder, trial.name), stop, on.trouble);
+        clear(here, on.trouble);
+        underWay.delete(here);
+        if (line === null) break;
+        attempt(on.trouble, () => record.trial(line));
+        ended++;
+        on.ended(line);
+      }
+    };
+    await Promise.race([Promise.all(Array.from({ length: Math.min(atOnce, trials.length) }, work)), quiet(stop.signal, underWay)]);
+
+    // Those that still wait for something else than an agent or their tests, once the benchmark was stopped.
+    for (const one of underWay) {
+      clear(one, on.trouble);
+      dropped(path.join(record.folder, path.basename(one.folder)));
+    }
+    try {
+      rmSync(repos, { recursive: true, force: true, maxRetries: 3 });
+    } catch (error) {
+      on.trouble(`hive couldn't remove all of ${repos}, so remove it yourself: ${saidBy(error)}`);
+    }
+    attempt(on.trouble, () => record.ended(ended === trials.length ? "done" : "stopped"));
+    return { id, folder: record.folder, ended, of: trials.length };
+  } finally {
+    process.off("SIGINT", interrupted);
+  }
+}
+
+/** Makes `folder` with those above it, for only the user to open. Throws a HiveError when it can't, or when it is there already. */
+function makeFolder(folder: string): void {
+  try {
+    mkdirSync(path.dirname(folder), { recursive: true, mode: 0o700 });
+    mkdirSync(folder, { mode: 0o700 });
+  } catch (error) {
+    throw new HiveError(`hive couldn't make the folder ${folder}: ${saidBy(error)}`);
+  }
+}
+
+/** Does `act`, and tells `trouble` why when that fails, since the other trials go on. */
+function attempt(trouble: (text: string) => void, act: () => void): void {
+  try {
+    act();
+  } catch (error) {
+    trouble(wrongWith(error));
+  }
+}
+
+/**
+ * Runs the trial in the folder of `here` until it stops, keeps what it did in
+ * `kept`, and runs the tests on what it left. Gives its line, or null when the
+ * benchmark was stopped meanwhile, and then nothing of it is kept. A `hive stop`
+ * in its worktree aborts `stop`, as Ctrl-C does. It never throws, and leaves the
+ * trial's repo there.
+ */
+async function runTrial(real: string, { task, side, factory, n, name }: Trial, stopBefore: string[], here: UnderWay, kept: string, stop: AbortController, trouble: (text: string) => void): Promise<TrialLine | null> {
+  /** Whether the benchmark was stopped, also by an interrupt that hive is about to hear, which ended a git or an agent of the trial's. */
+  const isStopped = async () => {
+    await hearInterrupt();
+    return stop.signal.aborted;
+  };
+  let why: string | undefined;
+  let log: string | undefined;
+  try {
+    const { repo } = makeTrialRepo(real, task.repo.commit, here.folder);
+    log = logOf(repo);
+    const { run, free } = startTrial({ repo, factory, prompt: task.prompt, labels: task.labels, stopBefore, real });
+    here.card = { run, free, drop: () => {} }; // Before the next, which runs git, so that the run is let go of also when that fails.
+    here.card.drop = recordOf(run.folder).drop;
+    const steps = moveRun(run);
+    const how = await runCard(steps, run, {
+      start: () => {
+        if (stop.signal.aborted) throw new HiveError("the benchmark was stopped");
+      },
+    });
+    if (how === "stopped") stop.abort();
+    if (how === "looping") why = `${position(steps, run).next} has run ${MOST_TIMES} times with no answer in between, so the trial stopped`;
+  } catch (error) {
+    why = wrongWith(error);
+  }
+  if (await isStopped()) return null;
+
+  const { card } = here;
+  let text = "";
+  let testsPassed: boolean | null = null;
+  if (card !== undefined) {
+    const troubles: string[] = [];
+    const { run } = card;
+    card.free(); // First, so that the tests are no step's, and hive test logs nothing of them.
+    text = keep(kept, run, log!, task.repo.commit, (what, error) => troubles.push(`hive couldn't keep ${what} of ${name} (${saidBy(error)})`));
+    servicesDown(run.folder);
+    if (await isStopped()) return dropped(kept); // An interrupt can be all that went wrong until here.
+    for (const one of troubles) trouble(one);
+    let untested: string | undefined;
+    try {
+      here.isTested = true;
+      if (existsSync(run.folder)) testsPassed = await testsPass(run.folder, path.join(kept, "tests.txt"));
+    } catch (error) {
+      untested = `hive couldn't run the tests of ${name}${error instanceof HiveError ? `. ${error.message}` : `: ${saidBy(error)}`}`;
+    } finally {
+      here.isTested = false;
+    }
+    if (await isStopped()) return dropped(kept);
+    if (untested !== undefined) trouble(untested);
+  }
+  return { task: task.slug, side, factory, n, ended: why === undefined ? card!.run.trial!.ended! : "failed", ...(why !== undefined && { why }), ...wentBy(text), testsPassed };
+}
+
+/** Takes away what was kept of a trial whose benchmark was stopped. */
+function dropped(kept: string): null {
+  attempt(() => {}, () => rmSync(kept, { recursive: true, force: true })); // One that is left has no line in trials.jsonl, and so counts for nothing.
+  return null;
+}
+
+/**
+ * Keeps in the folder `kept` what the trial of `run` did: its log, the run
+ * itself, and all that it changed since `commit`, committed or not, but what git
+ * ignores. Gives the text of the log. When one of them fails, it tells `failed`
+ * which, with why, and keeps the others.
+ */
+function keep(kept: string, run: Run, log: string, commit: string, failed: (what: string, error: unknown) => void): string {
+  const part = (what: string, act: () => void) => {
+    try {
+      act();
+    } catch (error) {
+      failed(what, error);
+    }
+  };
+  let text = "";
+  part("the folder", () => mkdirSync(kept, { mode: 0o700 }));
+  part("the change", () => {
+    const patch = path.join(kept, "change.patch");
+    const tree = treeOf(run.folder);
+    writeOwn(patch, ""); // Here first, so that only the user can read it. git writes it itself, since not all that it writes is UTF-8, and there is no most that it can.
+    gitRaw(run.folder, {}, "diff-tree", "-p", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", `--output=${patch}`, commit, tree);
+  });
+  part("the log", () => {
+    text = read(log) ?? ""; // With no step started, there is none.
+    writeOwn(path.join(kept, "hive-log.jsonl"), text);
+  });
+  part("the run", () => writeOwn(path.join(kept, "hive-run.json"), `${JSON.stringify(run, null, 2)}\n`));
+  return text;
+}
+
+/** Runs all the tests in `folder` once, as hive test does there, with what they print in the file `output`, and gives back whether they passed. Throws a HiveError when they couldn't be run, as when the dispatcher refuses them. They run in this process's group, so an interrupt reaches them, and they end when hive is killed. */
+async function testsPass(folder: string, output: string): Promise<boolean> {
+  const to = openOwn(output, "w");
+  try {
+    const tests = spawn(process.execPath, [...process.execArgv, process.argv[1]!, "test"], { cwd: folder, stdio: ["ignore", to, to, "ipc"] });
+    let ran = false as boolean; // Or TypeScript takes it for false for good.
+    tests.once("message", () => (ran = true)); // hive test says so only once the tests have run to an end.
+    const over = whenKilled((signal) => tests.kill(signal));
+    try {
+      const [code] = (await once(tests, "close")) as [number | null]; // Not its exit, which can come before what it said.
+      if (!ran) throw new HiveError(`Why is in ${output}`);
+      return code === 0;
+    } finally {
+      over();
+    }
+  } finally {
+    closeSync(to);
+  }
+}
+
+/**
+ * Lets go of a trial that has stopped, and removes its repo with all that hive
+ * noted of it elsewhere. It never throws. It tells `trouble` of services that
+ * Docker can't bring down, since nothing knows of them once the repo is gone. What
+ * can't be removed stays in its folder, and is told of once all trials have ended.
+ * The worktree goes in one move, and only then is the run let go of, since a hive
+ * stop there waits for that, and could run no git in one that is half removed.
+ */
+function clear({ folder, card }: UnderWay, trouble: (text: string) => void): void {
+  const left = card === undefined ? null : servicesDown(card.run.folder);
+  if (left !== null) trouble(`hive couldn't bring down the services of ${path.basename(folder)}: ${left.why}\nThey take up a service slot until they are gone. To bring them down:\n  ${left.command}`);
+  const attempts = [
+    () => card && renameSync(card.run.folder, `${card.run.folder}.removed`), // Beside it, where it is still kept from the agents of other trials.
+    () => card?.free(),
+    () => removeTrialRepo(folder),
+    () => card?.drop(),
+    () => card && forgetPlace(card.run.folder),
+  ];
+  for (const act of attempts) attempt(() => {}, act);
+}
+
+/**
+ * Waits until the benchmark is stopped, and then until no agent and no tests of
+ * the trials in `underWay` have been at work for QUIET. An agent that started too
+ * late to hear the interrupt is given one, and so is one that hasn't ended by it
+ * after PATIENCE.
+ */
+async function quiet(stopped: AbortSignal, underWay: Set<UnderWay>): Promise<void> {
+  if (!stopped.aborted) await once(stopped, "abort");
+  const at = Date.now();
+  /** The agents that were at work when the interrupt came, which have heard it, and those that hive has interrupted itself. */
+  const heard = new Set(agentsOf(underWay));
+  const told = new Set<number>();
+  for (let last = Date.now(); Date.now() - last < QUIET; await setTimeout(100)) {
+    const agents = agentsOf(underWay);
+    if (agents.length > 0 || [...underWay].some(({ isTested }) => isTested)) last = Date.now();
+    for (const agent of agents) {
+      if (told.has(agent) || (heard.has(agent) && Date.now() - at < PATIENCE)) continue;
+      told.add(agent);
+      attempt(() => {}, () => process.kill(agent, "SIGINT")); // It may have ended just now.
+    }
+  }
+}
+
+/** The agents at work in the trials, by their processes. One whose worktree is going has none. */
+function agentsOf(underWay: Set<UnderWay>): number[] {
+  return [...underWay].flatMap(({ card }) => {
+    try {
+      return card === undefined ? [] : (agentIn(card.run.folder) ?? []);
+    } catch {
+      return [];
+    }
+  });
+}

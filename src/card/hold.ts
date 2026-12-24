@@ -32,6 +32,8 @@ interface Stopped {
   changed: string | null;
   /** Why GitHub may still merge the pull request of a card at its end, or of one whose run was changed, by itself, or null when it doesn't. */
   mayMerge: string | null;
+  /** Whether it was a benchmark's trial whose worktree has gone from its place, since the hive bench that ran it stopped with it. That hive bench removes the trial's repo, and may not be done with that yet. */
+  isGone: boolean;
 }
 
 /** Stops the card in `checkout`, or holds it when it is at its end. Throws a HiveError with the reason when it can do neither. One whose run something else changed is stopped too while it runs. Its pull request is kept unmerged, whether it runs or not, and when it doesn't, the reason says what is wrong. */
@@ -43,11 +45,11 @@ export async function stopCard(checkout: string): Promise<Stopped> {
       throw error instanceof ChangedRun ? new HiveError(changedAnd(error, await findAndKeep(checkout))) : error;
     }
   }
-  if (!isWaiting(checkout)) await stopRunning(checkout);
+  if (!isWaiting(checkout) && (await stopRunning(checkout))) return { atEnd: false, asks: false, onlyResumes: false, ended: null, changed: null, mayMerge: null, isGone: true };
   if (!isAtEnd(checkout)) return stoppedMidway(checkout);
   holdOf(checkout).put();
   if (isLocked(checkout)) await stopRunning(checkout); // The watch took it up just before the hold was there to see.
-  return isAtEnd(checkout) ? { atEnd: true, asks: false, onlyResumes: false, ended: null, changed: null, mayMerge: await findAndKeep(checkout, () => readRun(checkout)!.started) } : stoppedMidway(checkout);
+  return isAtEnd(checkout) ? { atEnd: true, asks: false, onlyResumes: false, ended: null, changed: null, mayMerge: await findAndKeep(checkout, () => readRun(checkout)!.started), isGone: false } : stoppedMidway(checkout);
 }
 
 /** How the card in `checkout` stands, which was stopped and isn't known to be at its end. When something other than hive changed its run, its pull request is kept unmerged. */
@@ -56,7 +58,7 @@ async function stoppedMidway(checkout: string): Promise<Stopped> {
   const place = placeOf(checkout);
   const atGate = place?.gate !== undefined;
   const isTrial = place?.isTrial === true;
-  return { atEnd: false, asks: atGate && !isTrial, onlyResumes: place?.endsNext === true || (atGate && isTrial), ended, changed, mayMerge: changed === null ? null : await findAndKeep(checkout) };
+  return { atEnd: false, asks: atGate && !isTrial, onlyResumes: place?.endsNext === true || (atGate && isTrial), ended, changed, mayMerge: changed === null ? null : await findAndKeep(checkout), isGone: false };
 }
 
 /** How the run in `checkout` has ended, when it is a benchmark's trial that has, and what is wrong with it, when something other than hive changed or removed it. Each is null when that isn't so. What else may be wrong with it is for hive resume to say. */
@@ -91,12 +93,13 @@ export async function stopFromLinear(checkout: string): Promise<boolean> {
   return true;
 }
 
-/** Stops what runs the card. When that has let go of it by itself meanwhile, as the watch does after a moment, a card at its end is still there to hold, and a benchmark's trial may have ended. */
-async function stopRunning(checkout: string): Promise<void> {
+/** Stops what runs the card. When that has let go of it by itself meanwhile, as the watch does after a moment, a card at its end is still there to hold, and a benchmark's trial may have ended. Gives back whether its worktree has gone with the stop, as stopRun says. */
+async function stopRunning(checkout: string): Promise<boolean> {
   try {
-    await stopRun(checkout);
+    return await stopRun(checkout);
   } catch (error) {
     if (!existsSync(checkout) || isLocked(checkout) || (!isAtEnd(checkout) && nowIn(checkout).ended === null)) throw error;
+    return false;
   }
 }
 
