@@ -5,8 +5,9 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { linked, startHint } from "./card.ts";
 import { sourceOf } from "./source.ts";
-import { ALLOWED, ALLOWED_NO_PUSH, TESTS, runSession } from "../agent/claude.ts";
+import { TESTS, allowedAt, runSession } from "../agent/claude.ts";
 import type { SessionSpec } from "../agent/claude.ts";
+import { hiddenFrom } from "../bench/trial-repo.ts";
 import { COMMANDS_FILE, readRepo } from "../repo/commands.ts";
 import { DESIGN_FOLDER, artboardFiles, artboardPrompt, copyDesigns, copyKeptDesign, copyOwnDesign, designLinks, designPrompt, designReviewPrompt, keptDesignPrompt, keptLinks, linksOfNamed, repoDesignPrompt, splitDesignLinks } from "../repo/design.ts";
 import { designsOf } from "../repo/designs-of.ts";
@@ -31,7 +32,7 @@ export function isSeenTo({ put }: CaseCard): boolean {
 export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing, waiting }: Pick<SessionSpec, "doing" | "waiting"> = {}): Promise<Handoff> {
   // Only the gates that ask in this run count, for what the agent is told and whether its brief is kept, and only the ways that its card's labels leave it.
   const step: Step = { ...inSpec, gates: gatesOf(inSpec, run), next: nextOf(inSpec, run) };
-  const { card, issue, folder, handoffs, told } = run;
+  const { card, issue, folder, handoffs, told, trial } = run;
   const agent = factory.agents[step.agent]!;
   const isMain = step.agent === factory.mainAgent;
   // Once a later step has begun on the card, there is work that breaking it down would leave behind. A step that only a label leads to comes before that.
@@ -44,8 +45,8 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
     keepOnly(folder, wanted);
     return skippedStep(step.name, nextOf({ next: [step.withoutApp.way] }, run)[0]!.step);
   }
-  // The main agent may push the card's branch at a step that may change, and never the default one. Only the main agent's step can be one.
-  const branch = step.may === "change" && latest !== undefined ? git(folder, "branch", "--show-current") : "";
+  // The main agent may push the card's branch at a step that may change, and never the default one. Only the main agent's step can be one. In a benchmark's trial it may push nothing.
+  const branch = step.may === "change" && latest !== undefined && trial === undefined ? git(folder, "branch", "--show-current") : "";
   const push = branch === "" || branch === latest?.branch ? undefined : branch;
   const outer = sharedWithin(inSpec);
   // A step that hive skipped has no session, so the one before it counts.
@@ -90,7 +91,7 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
   const commit = !isMain && works(folder, "rev-parse", "--verify", "--quiet", "HEAD") ? { commit: git(folder, "rev-parse", "HEAD") } : {};
   const others = otherReposOf(folder);
   // A step that may only read is told what any other agent's is, though the main agent's carries its session on.
-  const rights = step.may === "read" ? OTHER_AGENTS : mainAgent(step.may === "change");
+  const rights = step.may === "read" ? OTHER_AGENTS : mainAgent(step.may, trial !== undefined);
   const reads = others.length === 0 ? rights : rights.replace(READ_OUTSIDE[0], READ_OUTSIDE[1]);
   const otherRepos = otherReposPrompt(others);
   const { id, cost, answer } = await runSession({
@@ -106,6 +107,7 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
     subagents: step.subagents,
     commands,
     push,
+    trial: trial && { hidden: hiddenFrom(folder, trial.repo) }, // Only now, after any wait for a slot, since other trials may have been made meanwhile.
     services: up.length > 0,
     settings,
     others: others.map(({ folder }) => folder),
@@ -252,15 +254,18 @@ function quoted(commands: string[]): string {
 /** What an agent that may run the tests is told of them. */
 const THE_TESTS = `\`${TESTS}\` runs all of the repo's tests, and can take long. When the tests report as they end, hive ends a run as failed once none has reported for 5 minutes, or when it still goes on a minute after the last one, and says why and which processes it stopped. A run through \`hive dispatcher\` is also ended, as failed, once it has gone on for 1 hour. Its wait in the queue doesn't count, and has no limit.`;
 
-/** What the main agent is told of the sandbox, and of the forms that the guard takes outside it. */
-const SANDBOX = `Your commands run in a sandbox, where they can't read the user's keys or reach the network. Only these run outside it, each on its own and only in these forms: \`${TESTS}\`, with \`--changed\`, names of areas or none; \`git fetch origin\`; \`git push -u origin <the card's branch>\`, never forced and to no other branch; and \`gh\` with its body as text or on stdin, as in \`--body-file - <<'EOF'\`, never from a file. Any other form of them is refused.`;
+/** What the main agent is told of the sandbox, and of the forms that the guard takes outside it, which in a trial, where it can't push or open a pull request, are fewer. */
+function sandbox(inTrial: boolean): string {
+  const publishing = `\`git push -u origin <the card's branch>\`, never forced and to no other branch; and \`gh\` with its body as text or on stdin, as in \`--body-file - <<'EOF'\`, never from a file`;
+  return `Your commands run in a sandbox, where they can't read the user's keys or reach the network. Only these run outside it, each on its own and only in these forms: \`${TESTS}\`, with \`--changed\`, names of areas or none; \`git fetch origin\`; ${inTrial ? "and `gh` with the commands above" : publishing}. Any other form of them is refused.`;
+}
 
 // What these say an agent may do is what claude.ts allows it. A test compares the two.
-/** What the main agent may do, at a step where it may commit and push or at one where it may not. */
-function mainAgent(push: boolean): string {
-  const { exact, withAny } = push ? ALLOWED : ALLOWED_NO_PUSH;
-  const onStdin = push ? ", or pass the text on stdin, as with `gh pr create --body-file - <<'EOF'`" : "";
-  return `${NO_ONE} You may read and change files in this folder. You may run these exactly as they are here: ${quoted(exact)}; these with any arguments: ${quoted(withAny)}; and commands that only read. ${push ? `${SANDBOX} ` : ""}${THE_TESTS} After a run in which tests failed, wherever it ran, those come last in what it prints, each with its file and error when the repo reports them. Only a run that was ended after 1 hour doesn't list them. Never change how the repo runs its tests, such as its \`test\` script, to run fewer of them. To run fewer tests, name areas, as in \`${TESTS} <area> <area>\`. The repo's instructions say what an area is. When hive refuses areas, it says why. Then run \`${TESTS}\` with none, which runs all the tests. Any other command that changes something is refused, unless you are told that this repo allows it. That goes for the rest of git and gh too, such as \`git config\`, \`git -c\` and \`gh pr merge\`. These are always refused:
+/** What the main agent may do, at a step where it may commit and push or at one where it may not, in a benchmark's trial, where it may commit and not push, or in a card that is none. */
+function mainAgent(may: "change" | "edit", inTrial: boolean): string {
+  const { exact, withAny } = allowedAt(may, inTrial);
+  const onStdin = may === "change" && !inTrial ? ", or pass the text on stdin, as with `gh pr create --body-file - <<'EOF'`" : "";
+  return `${NO_ONE} You may read and change files in this folder. You may run these exactly as they are here: ${quoted(exact)}; these with any arguments: ${quoted(withAny)}; and commands that only read. ${may === "change" ? `${sandbox(inTrial)} ` : ""}${THE_TESTS} After a run in which tests failed, wherever it ran, those come last in what it prints, each with its file and error when the repo reports them. Only a run that was ended after 1 hour doesn't list them. Never change how the repo runs its tests, such as its \`test\` script, to run fewer of them. To run fewer tests, name areas, as in \`${TESTS} <area> <area>\`. The repo's instructions say what an area is. When hive refuses areas, it says why. Then run \`${TESTS}\` with none, which runs all the tests. Any other command that changes something is refused, unless you are told that this repo allows it. That goes for the rest of git and gh too, such as \`git config\`, \`git -c\` and \`gh pr merge\`. These are always refused:
 
 - A script inside a command, as with \`python3 -\`, \`node -e\` or a heredoc that a shell runs: use the Edit and Write tools.
 - A file written outside this folder, \`/tmp\` included: write it in this folder${onStdin}.

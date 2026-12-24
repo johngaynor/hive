@@ -39,7 +39,7 @@ export interface SessionSpec {
   message: string;
   /** The shape its answer must have, as a JSON Schema. Claude Code holds it to this. */
   answer: object;
-  /** What it may do beside reading: change files and run what ALLOWED has, change files and run what ALLOWED_NO_PUSH has, run the tests, or nothing. */
+  /** What it may do beside reading: change files and run what allowedAt gives for `change` or for `edit`, run the tests, or nothing. */
   may: "change" | "edit" | "test" | "read";
   /** Whether it may search the web and read pages. */
   web: boolean;
@@ -49,6 +49,8 @@ export interface SessionSpec {
   commands: string[];
   /** The card's branch, the one branch that it may push. It may push none without one. */
   push?: string | undefined;
+  /** Given for a session in a benchmark's trial, which may open and edit no pull request: the folders that no command of it may read, as hiddenFrom gives them. Whoever gives it gives no `push`. */
+  trial?: { hidden: string[] } | undefined;
   /** Whether the repo's services are up for the step, so that its commands may connect to localhost. */
   services?: boolean | undefined;
   /** The repo's own settings for Claude Code, from its default branch. */
@@ -410,12 +412,13 @@ function gitEnv(folder: string, { shared }: GitFolders): NodeJS.ProcessEnv {
 /**
  * Runs before each of the agent's commands, and refuses those that would run
  * outside the sandbox in a form that isn't safe. It is told where the session
- * works, with its git folders, and the branch that it may push. When it crashes,
- * can't start or takes too long, `onFailure` has Claude Code refuse the command,
- * from v2.1.295. An older one runs it.
+ * works, with its git folders, the branch that it may push, and whether it may
+ * open and edit no pull request, as in a trial, since the repo's own list could
+ * allow that. When it crashes, can't start or takes too long, `onFailure` has
+ * Claude Code refuse the command, from v2.1.295. An older one runs it.
  */
-function guard({ folder, push }: SessionSpec, { own, shared }: GitFolders): object {
-  const args = [path.join(import.meta.dirname, "guard.ts"), `--folder=${folder}`, `--git-dir=${own}`, `--common-dir=${shared}`, ...(push === undefined ? [] : [`--push=${push}`])];
+function guard({ folder, push, trial }: SessionSpec, { own, shared }: GitFolders): object {
+  const args = [path.join(import.meta.dirname, "guard.ts"), `--folder=${folder}`, `--git-dir=${own}`, `--common-dir=${shared}`, ...(push === undefined ? [] : [`--push=${push}`]), ...(trial === undefined ? [] : ["--no-pull-requests"])];
   const command = [process.execPath, ...args].map((arg) => `'${arg.replaceAll("'", `'\\''`)}'`).join(" ");
   return { matcher: "Bash|Monitor", hooks: [{ type: "command", command, onFailure: "block" }] };
 }
@@ -475,15 +478,15 @@ const pathsIn = (list: unknown) => (Array.isArray(list) ? list.filter((entry): e
  * sign-in run outside it, and only in the forms that the guard takes. The repo's
  * own settings can only add paths that may not be read or written. The other
  * repos of the card's space can't be written, and what SHIELDED has in them
- * can't be read. The session's folder of skills can't be written either.
+ * can't be read. The session's folder of skills can't be written either. In a
+ * trial, the folders that are hidden from it can't be read.
  */
-function sandboxOf(repo: unknown, { folder, may, push, services, others = [], skills }: SessionSpec, { own, shared }: GitFolders): Settings {
+function sandboxOf(repo: unknown, { folder, may, push, trial, services, others = [], skills }: SessionSpec, { own, shared }: GitFolders): Settings {
   const { denyRead, denyWrite } = Object((Object(repo) as Settings).filesystem) as Settings;
   // A step that may not push (`edit`) has the tests and the gh commands that only read, and no git that needs a sign-in. Its other commands are refused by Claude Code's rules.
   const tests = may === "change" || may === "edit" ? [TESTS, `${TESTS} *`] : may === "test" ? [TESTS] : [];
   const git = may === "change" ? ["git fetch origin", ...(push === undefined ? [] : ["", " -u", " --set-upstream"].map((flag) => `git push${flag} origin ${push}`))] : [];
-  const mayRun = may === "change" ? ALLOWED : ALLOWED_NO_PUSH;
-  const gh = may === "change" || may === "edit" ? GH_COMMANDS.filter((command) => mayRun.withAny.includes(`gh ${command}`)).map((command) => `gh ${command} *`) : [];
+  const gh = may === "change" || may === "edit" ? GH_COMMANDS.filter((command) => allowedAt(may, trial !== undefined).withAny.includes(`gh ${command}`)).map((command) => `gh ${command} *`) : [];
   const worktrees = worktreesIn(path.join(shared, "worktrees"));
   return {
     enabled: true,
@@ -493,7 +496,7 @@ function sandboxOf(repo: unknown, { folder, may, push, services, others = [], sk
     excludedCommands: [...tests, ...git, ...gh],
     ...(services === true ? { network: { allowLocalBinding: true } } : {}),
     filesystem: {
-      denyRead: [...hidden(), ...pathsIn(denyRead), ...others.flatMap(shieldedIn)],
+      denyRead: [...hidden(), ...pathsIn(denyRead), ...others.flatMap(shieldedIn), ...(trial?.hidden ?? [])],
       allowWrite: [shared], // For commits. Claude Code allows the folder itself.
       // What would have git run a program, outside the sandbox when it fetches or pushes, or when hive runs it: its settings and hooks, and what says where git finds them.
       // What is of submodules, of other worktrees and of hive too, such as a card's run.
@@ -591,7 +594,7 @@ function notOfTheCard(own: string, shared: string, worktrees: string[]): string[
  * merge and the GitHub sign-in. None of those is blocked by name, since that
  * would go before a repo's own list, which may allow one.
  */
-export const ALLOWED = {
+const ALLOWED = {
   /** Each exactly as it is here. Any other git branch could delete another card's. */
   exact: ["git branch --show-current"],
   /** Each with any arguments. Tests run only through hive, which marks and logs them, and knows where to run them. It takes only the names of areas, refusing one with a part between its slashes that isn't a plain name, or --changed alone. */
@@ -605,8 +608,23 @@ export const ALLOWED = {
 /** Those of ALLOWED that commit, push, open a pull request, or change the repo or its index on the way there. */
 const PUSHING = ["git add", "git commit", "git fetch", "git merge", "git push", "git checkout", "git mv", "gh pr create", "gh pr edit"];
 
+/** Those of ALLOWED that push, or open or edit a pull request. */
+const PUBLISHING = ["git push", "gh pr create", "gh pr edit"];
+
+/** ALLOWED without these. */
+const allowedBut = (left: string[]): typeof ALLOWED => ({ ...ALLOWED, withAny: ALLOWED.withAny.filter((command) => !left.includes(command)) });
+
 /** What an agent that may change files, but not commit or push them, can run beside commands that only read. */
-export const ALLOWED_NO_PUSH: typeof ALLOWED = { ...ALLOWED, withAny: ALLOWED.withAny.filter((command) => !PUSHING.includes(command)) };
+const ALLOWED_NO_PUSH = allowedBut(PUSHING);
+
+/** What an agent in a benchmark's trial that may change files and commit them can run beside commands that only read. */
+const ALLOWED_IN_TRIAL = allowedBut(PUBLISHING);
+
+/** What an agent that may change files can run beside commands that only read, by what its step may do and whether it is in a benchmark's trial. */
+export function allowedAt(may: "change" | "edit", inTrial: boolean): typeof ALLOWED {
+  if (may === "edit") return ALLOWED_NO_PUSH;
+  return inTrial ? ALLOWED_IN_TRIAL : ALLOWED;
+}
 
 /** The rules for Bash that let an agent run these. */
 function rulesFor({ exact, withAny }: typeof ALLOWED): string[] {
@@ -668,10 +686,10 @@ const SUBAGENT_TOOLS = ["Agent", "Workflow", "Skill"];
 const SEARCH_TOOLS = ["Grep", "Glob"];
 
 function sessionArgs(spec: SessionSpec, folders: GitFolders): string[] {
-  const { resume, model, effort, prompt, answer, may, web, subagents, commands, settings: repo, skills } = spec;
+  const { resume, model, effort, prompt, answer, may, trial, web, subagents, commands, settings: repo, skills } = spec;
   const settings = sessionSettings(repo, spec, folders);
-  const always = { change: rulesFor(ALLOWED), edit: rulesFor(ALLOWED_NO_PUSH), test: [TESTS], read: [] };
-  const allowed = [...[...always[may], ...commands].map((command) => `Bash(${command})`), ...(web ? WEB_TOOLS : [])];
+  const always = may === "change" || may === "edit" ? rulesFor(allowedAt(may, trial !== undefined)) : may === "test" ? [TESTS] : [];
+  const allowed = [...[...always, ...commands].map((command) => `Bash(${command})`), ...(web ? WEB_TOOLS : [])];
   const mayEdit = may === "change" || may === "edit";
   // No agent may schedule a wakeup: its session would stay open after it hands off, and a later turn would come after its answer.
   // The web tools are refused by name too, since Claude Code lets WebFetch read some documentation sites that nobody allowed.

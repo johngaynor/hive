@@ -11,7 +11,9 @@
 //
 // It is given the session's folder, the git folder that the folder had as the
 // session began, and the card's branch when it may push one, as `--folder=`,
-// `--git-dir=` and `--push=`. It prints nothing for a command that it has no
+// `--git-dir=` and `--push=`. With `--no-pull-requests`, as in a benchmark's
+// trial, it refuses `gh pr create` and `gh pr edit` in every form, also when the
+// repo's own list allows one. It prints nothing for a command that it has no
 // word on. Otherwise it prints a refusal, or, for gh with its body on stdin or
 // with a body of many lines, the same command on one line, with that body in a
 // file of its own in ~/.hive/bodies. Claude Code keeps a command of many lines
@@ -31,6 +33,8 @@ import type { GitPlace } from "../git/place.ts";
 interface Place extends GitPlace {
   /** The card's branch, the one branch that the session may push. */
   push?: string | undefined;
+  /** Whether it may open and edit no pull request, as in a benchmark's trial. */
+  noPulls: boolean;
 }
 
 /** What the guard says of a command: refuse it with why, run a gh command in its place with these words and the body in a file, or nothing. */
@@ -39,7 +43,8 @@ type Verdict = { deny: string } | { gh: string[]; body: string } | null;
 const TEST_FORM = "`hive test`, with only `--changed`, names of areas or nothing after it";
 const FETCH_FORM = "`git fetch origin`, exactly";
 const pushForm = (branch: string | undefined) => (branch === undefined ? "no push, since this session may push no branch" : `\`git push -u origin ${branch}\`, never forced and to no other branch`);
-const GH_FORM = "`gh` with `pr create`, `pr edit`, `pr view`, `pr list`, `pr checks`, `pr diff`, `run view`, `run list`, `issue view` or `issue list`, with its body only as text or on stdin, as in `--body-file - <<'EOF'`";
+const GH_READS_FORM = "`pr view`, `pr list`, `pr checks`, `pr diff`, `run view`, `run list`, `issue view` or `issue list`";
+const ghForm = (noPulls: boolean) => (noPulls ? `\`gh\` with ${GH_READS_FORM}` : `\`gh\` with \`pr create\`, \`pr edit\`, ${GH_READS_FORM}, with its body only as text or on stdin, as in \`--body-file - <<'EOF'\``);
 const ON_ITS_OWN = "on its own, by its plain name, with no variable set before it, no redirection and nothing else in the command";
 
 /** A gh flag: its long name, its short one or "", and whether it takes a value. */
@@ -3435,7 +3440,7 @@ function judgeReading(tokens: Token[], place: Place, cwd: string, couldSet: bool
   if (budget < 0) return { deny: TOO_MANY };
   if (found === undefined && !nested) return null;
   if (found === "security") return { deny: "The keychain is out of an agent's reach." };
-  const forms = `These run outside the sandbox only ${ON_ITS_OWN}: ${TEST_FORM}; ${FETCH_FORM}; ${pushForm(place.push)}; and ${GH_FORM}.`;
+  const forms = `These run outside the sandbox only ${ON_ITS_OWN}: ${TEST_FORM}; ${FETCH_FORM}; ${pushForm(place.push)}; and ${ghForm(place.noPulls)}.`;
   const alone = { deny: `Run this ${ON_ITS_OWN}. ${forms}` };
   if (nested || found === "hidden" || parts.length !== 1 || tokens.some((token) => token.kind === "op")) return alone;
   const part = parts[0]!;
@@ -3445,10 +3450,12 @@ function judgeReading(tokens: Token[], place: Place, cwd: string, couldSet: bool
   if (words.some((word) => word.expands || isAssignment(word)) || program.quoted || program.text.includes("/")) return alone;
   const texts = words.map((word) => word.text);
   if (found === "gh") {
+    const sub = texts.slice(1, 3).join(" ");
+    if (place.noPulls && (sub === "pr create" || sub === "pr edit")) return { deny: "This session may open and edit no pull request. Commit your work, and say in your answer what a pull request would." };
+    if (place.noPulls && redirs.length > 0) return { deny: `A gh command takes no redirection. ${forms}` }; // None of the others takes a body.
     const heredoc = redirs.length === 1 && redirs[0]!.text === "<<" ? (redirs[0]!.heredoc ?? null) : null;
     if (redirs.length > (heredoc === null ? 0 : 1)) return { deny: `A gh command takes no redirection but a heredoc for its body, as in \`--body-file - <<'EOF'\`. ${forms}` };
     if (heredoc !== null && !heredoc.quoted) return { deny: "Quote the word that ends the heredoc, as in `<<'EOF'`, so that its text is taken as it is." };
-    const sub = texts.slice(1, 3).join(" ");
     if (!(sub in GH)) return { deny: `This gh command isn't one that an agent may run. ${forms}` };
     const args = ghArgs(sub, texts.slice(3), heredoc === null ? null : heredoc.body);
     if (typeof args === "string") return { deny: `${args[0]!.toUpperCase()}${args.slice(1)}.` };
@@ -3473,7 +3480,7 @@ function judgeReading(tokens: Token[], place: Place, cwd: string, couldSet: bool
 /** The place, from the hook's arguments. */
 function placeFrom(args: string[]): Place {
   const given = (name: string) => args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
-  return { folder: given("folder") ?? "", gitDir: given("git-dir") ?? "", commonDir: given("common-dir") ?? "", push: given("push") };
+  return { folder: given("folder") ?? "", gitDir: given("git-dir") ?? "", commonDir: given("common-dir") ?? "", push: given("push"), noPulls: args.includes("--no-pull-requests") };
 }
 
 /** Whether this file is what node was asked to run, as by Claude Code, and not one that is imported. */

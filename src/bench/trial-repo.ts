@@ -3,13 +3,15 @@
 // the commit that the card started from and that commit's ancestors. So a push
 // there reaches only a folder on disk, unless the settings of whoever runs it
 // send it elsewhere, and the commit that fixed the card isn't there to find. A
-// worktree of the real repo would share its commits and remotes.
+// worktree of the real repo would share its commits and remotes. It also says
+// which folders the trial's agents are to be kept from, where that commit is.
 
-import { lstatSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
 import { HiveError, saidBy } from "../error.ts";
 import { checkoutOf, gitRaw, works } from "../git/git.ts";
 import { askOrigin, hasOrigin, isHere } from "../git/origin.ts";
+import { besides, worktreesOf } from "../git/worktree.ts";
 
 /** A trial's repo, by the absolute paths of the two folders that it is. */
 export interface TrialRepo {
@@ -118,6 +120,47 @@ function makeFolder(folder: string): void {
 
 function couldNotMake(folder: string, error: unknown): HiveError {
   return new HiveError(`Couldn't make a trial's repo in ${folder}: ${saidBy(error)}`);
+}
+
+/**
+ * The folders that no command of an agent may read in the trial whose worktree
+ * is `folder`, by their absolute paths: the main folder of the real repo, `real`,
+ * and the one that holds its worktrees, since the commit that fixed the card is
+ * there, and then the folder of each other trial that is beside this one's now,
+ * by name, since that one may have the card done. The real repo's two are given
+ * also when they aren't there. A link is given with where it leads too, in case
+ * the sandbox doesn't follow it. What can't be looked into beside the trial is
+ * passed over, since no command could read it either. Throws a HiveError when it
+ * can't tell which trials there are, or when the trial is in one of the real
+ * repo's two, since its agents could then read nothing of their own.
+ */
+export function hiddenFrom(folder: string, real: string): string[] {
+  const own = path.dirname(worktreesOf(folder).repo);
+  const beside = path.dirname(own);
+  /** Whether this trial's folder is `other`, or somewhere in it. */
+  const isIn = (other: string) => `${own}${path.sep}`.startsWith(`${other}${path.sep}`);
+  let names: string[];
+  try {
+    names = readdirSync(beside);
+  } catch (error) {
+    throw new HiveError(`hive can't read which trials are in ${beside}: ${saidBy(error)}`);
+  }
+  const withReal = (all: string[]) => all.flatMap((one) => [one, realOf(one)]);
+  const reals = withReal([real, besides(real), besides(realOf(real))]);
+  const holder = reals.find(isIn);
+  if (holder !== undefined) throw new HiveError(`hive can't keep ${holder} from the agents of the trial in ${own}, which is in it. Make the trial's repo somewhere else.`);
+  // makeTrialRepo makes the origin.git first, so a trial that is still being made has it too.
+  const others = names.sort().map((name) => path.join(beside, name)).filter((other) => existsSync(within(other).origin) && !isIn(realOf(other)));
+  return [...new Set([...reals, ...withReal(others)])];
+}
+
+/** Where a folder really is, or its path as given when that can't be told, as when nothing is there. */
+function realOf(folder: string): string {
+  try {
+    return realpathSync(folder);
+  } catch {
+    return folder;
+  }
 }
 
 /** Removes the trial's repo in `folder`, with all that is in that folder. Throws a HiveError when the folder doesn't hold one, and then removes nothing, or when it can't remove all of it. */
