@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { routinesOf } from "../../herdr/mods/hive/cards.ts";
@@ -210,13 +211,13 @@ for (const [what, isThere, ends] of IMPORTING) {
 /** Each row is what hive do is given that is no routine, how it ends, and what it says before the list. */
 const LISTED: [args: string[], status: number, says: string][] = [
   [[], 0, ""],
-  [["nope"], 1, "There is no routine nope.\n"],
-  [["../../factories/default"], 1, "There is no routine ../../factories/default.\n"],
+  [["nope"], 1, "There is no routine or automation nope.\n"],
+  [["../../factories/default"], 1, "There is no routine or automation ../../factories/default.\n"],
 ];
 
 for (const [args, expected, says] of LISTED) {
   test(`hive do ${args.join(" ") || "with no name"} lists the routines`, () => {
-    const { status, stdout, stderr } = hive(import.meta.dirname, "do", ...args);
+    const { status, stdout, stderr } = hive(tmpdir(), "do", ...args); // In no checkout, so that there is nothing to say of automations.
     const [said, other] = expected === 0 ? [stdout, stderr] : [stderr, stdout];
     assert.deepEqual([status, other], [expected, ""]);
     assert.ok(said.startsWith(`${says}The routines, each run with node ${CLI} do <routine>:\n`), said);
