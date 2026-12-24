@@ -3,13 +3,15 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { appendLine } from "../../src/card/log.ts";
+import type { TestContext } from "node:test";
+import { appendLine, readLog } from "../../src/card/log.ts";
 import type { Handoff } from "../../src/card/run-types.ts";
 import { git } from "../../src/git/git.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { besidesStatuses, copyOfFactory, didOf, ghPull, linearWith } from "../fake-claude.ts";
-import { AFTER, BRANCH, CLOSES_PARENT, CONFLICT, FIRST, LOGIN, NEXT, asks, chain, family, folderOf, handoff, idle, opened, readsBlocked, sentBack, startsIn, watched } from "../fake-watch.ts";
+import { TASK, judged, withTarget } from "../fake-scorer.ts";
+import { AFTER, BRANCH, CLOSES_PARENT, CONFLICT, FIRST, LOGIN, NEXT, URL, asks, chain, family, folderOf, handoff, idle, opened, readsBlocked, sentBack, startsIn, watched } from "../fake-watch.ts";
 
 test("a watch that is stopped between closing a parent and starting what that blocked leaves it to the next one", async (t) => {
   const { checkout, folder, watch, said, lines, calls, go } = family(t, { more: [AFTER] });
@@ -164,6 +166,41 @@ for (const [what, handoffs, step, byWatch, killed] of LEFT_PARTWAY) {
     assert.deepEqual(calls().map(({ cwd }) => cwd), [folder]);
   });
 }
+
+/** A card at its end whose hive ended before the judge of the whole card started. The human started it. */
+function unscored(t: TestContext) {
+  const card = watched(t, [{ ...opened, unscored: true }], [judged("good")]);
+  saveRun({ ...readRun(card.folder)!, factory: withTarget(copyOfFactory(t), "whole", TASK) });
+  card.gh.set({ [BRANCH]: ghPull() });
+  const scores = () => readLog(path.join(card.checkout, ".git/hive-log.jsonl")).map(({ step, event, scope, round }) => [step, event, scope, round]);
+  return { ...card, scores };
+}
+
+test("a card at its end whose hive ended before its judge started is scored by the next watch that isn't stopped, once, before its pull request is seen to", async (t) => {
+  const { checkout, calls, scores } = unscored(t);
+  const stop = new AbortController();
+  stop.abort();
+  const [stopped] = await pass(newWatch(checkout), stop.signal);
+  assert.deepEqual([stopped!.text, stopped!.needsYou, calls().length], ["ended after pr, and the next watch has it scored", false, 0]);
+  const watch = newWatch(checkout);
+  const [first] = await pass(watch);
+  assert.deepEqual([first!.text, first!.needsYou], ["pr has ended, and no step is at work", false]);
+  await idle(watch);
+  for (let passes = 0; passes < 2; passes++) {
+    assert.deepEqual((await pass(watch)).map(({ text }) => text), [`ready to merge, ${URL}`]);
+    await idle(watch);
+    assert.deepEqual(scores(), [["pr/score", "started", "task", 1], ["pr/score", "scored", "task", 1]]);
+  }
+  assert.equal(calls().length, 1);
+});
+
+test("a card whose judge the watch couldn't have started has its pull request seen to with no score", async (t) => {
+  const { folder, watch, calls } = unscored(t);
+  watch.stuck.set(folder, "its hive ended");
+  assert.deepEqual((await pass(watch)).map(({ text }) => text), [`ready to merge, ${URL}`]);
+  await idle(watch);
+  assert.equal(calls().length, 0);
+});
 
 test("a card whose factory can't be read needs you",async (t) => {
   const { folder, gh, watch } = watched(t, [opened]);

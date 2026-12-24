@@ -74,6 +74,12 @@ export async function readLabelled(text: string): Promise<Card | null> {
   return found === null ? null : cardToStart(found, () => false);
 }
 
+/** The issue that `given` is the link or the name of, and the text of its card without the line with its link, also when it is closed or blocked, for a card that has been built. It is only for an issue in a tracker whose labels hive reads, and anything else gives null. */
+export async function readPast(given: string): Promise<{ issue: Issue; text: string } | null> {
+  const found = await lookUp(given.trim(), TRACKERS.filter(({ readsLabels }) => readsLabels), true);
+  return found === null ? null : { issue: found.issue, text: cardOf(found.issue, false) };
+}
+
 /** The card of an issue that was found. It throws a NotACard as readCard says. */
 function cardToStart({ tracker, issue: read }: { tracker: Tracker; issue: Issue }, stillBlocks: (blocker: IssueName) => boolean): Card {
   const issue = withCanceled(read, stillBlocks);
@@ -513,11 +519,11 @@ function isMadeOf(slices: Slice[], id: string): boolean {
 
 const LINK = /^https?:\/\/\S+$/i;
 
-/** The issue that has `given` as its link or its name, or null when none of `trackers` knows `given` as either. */
-async function lookUp(given: string, trackers = TRACKERS): Promise<{ tracker: Tracker; issue: Issue } | null> {
+/** The issue that has `given` as its link or its name, or null when none of `trackers` knows `given` as either. `isIssue` is as in the tracker's readNamed. */
+async function lookUp(given: string, trackers = TRACKERS, isIssue = false): Promise<{ tracker: Tracker; issue: Issue } | null> {
   const isLink = LINK.test(given);
   for (const tracker of isLink && !URL.canParse(given) ? [] : trackers) {
-    const issue = await (isLink ? tracker.read(new URL(given)) : tracker.readNamed(given));
+    const issue = await (isLink ? tracker.read(new URL(given)) : tracker.readNamed(given, isIssue));
     if (issue !== null) return { tracker, issue };
   }
   return null;
@@ -531,8 +537,9 @@ async function findIssue(given: string): Promise<{ tracker: Tracker; issue: Issu
   throw new HiveError(`hive can't read a card from ${given}. It can from a link to an issue, such as:\n${examples}\nFor anything else, paste the card's text in place of the link.`);
 }
 
-function cardOf({ name, title, link, description, parent }: Issue): string {
-  const card = `${name} ${title}\n\nLink: ${link}\n\n${description}`.trim();
+/** The text of an issue's card, with the line that has its link unless `withLink` is false. */
+function cardOf({ name, title, link, description, parent }: Issue, withLink = true): string {
+  const card = `${name} ${title}\n\n${withLink ? `Link: ${link}\n\n` : ""}${description}`.trim();
   if (parent === null) return card;
   const about = `This card is one part of ${linked(parent)}. Do only what the card asks. The other parts are cards of their own.`;
   const context = parent.description.trim() === "" ? "" : ` Below is what ${parent.name} says, to show what the card is for.\n\n${parent.description}`;

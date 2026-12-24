@@ -2,7 +2,7 @@
 
 A benchmark suite says how to measure a factory: by running past cards through it again, and judging what comes out. **hive reads the suites of a factory that cards go through and checks them, and runs none yet.** So a suite that is wrong is refused as soon as hive reads the factory, and one that is right does nothing so far.
 
-Two words are the Open Factory Spec's. A **task** is one past card as a file. A **trial** is one run of one task through one factory.
+Two words are the Open Factory Spec's. A **task** is one past card as a file. A **trial** is one run of one task through one factory. The trial that [the log](the-log.md#judging-the-reviews-readers) tells of is another thing: that of the readers of the review step.
 
 ## A suite and its tasks
 
@@ -52,6 +52,47 @@ And these of a task: `title`, `prompt`, `successCriteria`, `tags`, and the repo 
 
 Every other key that passes the schema, such as `description`, is left alone, but for those that [hive refuses](#what-hive-refuses), such as a `runner`.
 
+## Making a task from a past card
+
+`hive bench add <suite folder> <issue>` makes a task from a card that has merged. Run it in the repo that the card was of, on the computer that ran the card, since it reads [the log](the-log.md) there. The folder has to have a `suite.yaml` already, and the issue is a Linear one, by its name or its link. It can be closed or archived:
+
+```sh
+hive bench add ~/factories/shop/benchmarks/speed LAB-123
+```
+
+It writes `tasks/lab-123.yaml` in that folder, and puts `lab-123` at the end of `tasks` in the `suite.yaml`, whose comments and other keys stay as they were. The task has:
+
+| Key | What it gets |
+| -- | -- |
+| `title` | The issue's title |
+| `prompt` | The card's text as `hive run` makes it from the issue, without the line `Link:` |
+| `successCriteria` | The list right under the line `**Done when:**` of the issue's text. With no such list, it is the whole `prompt`, and the command says so |
+| `startingRepoRefs` | The repo on GitHub that `origin` leads to, at the newest commit on its default branch from before the card's newest run began |
+| `x-hive` | [hive's own keys](#hives-own-keys): the issue's name, when that run began, the newest commit on the default branch with `(LAB-123)` in its subject, and the issue's labels |
+| `tags` | The three kinds below |
+
+Both commits are of the default branch's first-parent line, so not of a branch that was merged into it with its own commits.
+
+| Tag | When |
+| -- | -- |
+| `feat`, `fix` or `chore` | The merged commit's subject starts with it. With any other start, such as `docs:`, there is no such tag, and the command says so |
+| `small`, `medium` or `large` | The merged commit added and removed fewer than 150 lines together, fewer than 500, or more. A binary file counts as none |
+| `sent-back` | In the card's newest run, the step `review` sent it back to an earlier step |
+| `asked` | In that run, a step asked the human |
+| `clean` | Neither of those two |
+
+**Check two things by hand,** which the command names as it ends. The issue's text is as it is now, and may have changed since the run. And the commit that a trial starts from goes by the time of the run, so see that it is the one that the card started from.
+
+It makes every check first, and a refusal changes no file and exits with 1. It refuses:
+
+- an issue that hive can't read, one that has sub-issues, also when it was built as a card itself, and one with the label `Flow/research`
+- a log that isn't there or can't be read, a card with no run in it, or with no commit on the default branch that has its name in the subject
+- a run with no commit from before it, or one that began after the card had merged, since a trial would then start with the work done
+- a repo with no `origin`, or with one that isn't on github.com
+- a folder with no `suite.yaml`, or with one that can't be read or written, or that fails its schema, but for a `tasks:` with no value, which gets the task
+- a task that is there already, as a file or in `tasks`
+- a `suite.yaml` in which it can't tell where to add the task, such as one that is all in braces
+
 ## hive's own keys
 
 These are under `x-hive`, which the spec leaves to each runtime. None of them has a flat form, as [the keys of a step](step-keys.md#the-same-keys-under-x-hive) have.
@@ -97,3 +138,33 @@ The two problems of `x-hive` itself have `benchmarks/<suite>/tasks/<slug>` befor
 - **A routine's suites are only checked against the schemas.** hive has nothing else against them. But `hive show` and `hive expand` can't tell a routine from a factory, so they hold a routine's to these rules too.
 - **A factory that imports or extends something keeps its own suites** when [it is expanded](the-factory-spec.md#the-expanded-factory). None come from an import, and what is in an import's own `benchmarks/` is let be.
 - **A card under way goes on when its factory has one of the problems in the table,** since it may have started before hive checked them. hive then takes the factory to have no suites. A new card is refused such a factory. A file of a suite in the factory's own folder that can't be read or fails its schema stops both. But a card that started through [an expanded factory](the-factory-spec.md#the-expanded-factory) stays with that one, so what is in the factory's own folder by then doesn't matter to it.
+
+## A trial's repo
+
+A trial is to work in a throwaway repo of its own, and not in the real one. A push there reaches only a folder on disk, unless your own git settings send it elsewhere, and the commit that fixed the card isn't there to find. hive has the code that makes and removes such a repo, and no command calls it yet. `makeTrialRepo` in [`src/bench/trial-repo.ts`](../src/bench/trial-repo.ts) makes one from a checkout of the real repo and the commit that the card started from. It makes a folder with two others in it:
+
+- **`origin.git`** is a bare repo with one branch, at that commit. The branch has the name of the default branch of the real repo's origin, and is the default branch here too.
+- **`repo`** is a clone of `origin.git` with that branch checked out. Its only remote is `origin`, which leads to `origin.git`.
+
+What is so of both:
+
+- **They hold that commit and its ancestors, and nothing newer.** They have no tag and no other branch of the real repo, and they read no object from it, since git copies into them all that they hold.
+- **hive gives them no remote that leads to GitHub or to the real repo.** So `gh` finds no GitHub repo by the remotes there.
+- **hive makes them the same whatever your own git settings are,** in git's config, its attributes files or its `GIT_` variables, such as another name for a clone's remote, other line ends, a hook that refuses a push, or a filter. So a file that Git LFS keeps is only its pointer in `repo`.
+- **A git command that runs in them later takes your settings again.** So a hook of yours can then refuse a push from `repo`. A `url.<base>.insteadOf` or `url.<base>.pushInsteadOf` of yours for a path that `origin.git` is under has `git remote -v` show another address for `origin`, and sends the push there.
+- **Only you can open the folder that they are in.**
+
+**The real repo stays as it was,** with its branches, worktrees, remotes and refs. hive asks its origin what the default branch is called, and fetches nothing.
+
+**hive makes them under `~/hive-bench`,** by the folder that the code that calls `makeTrialRepo` is to give it. No code calls it yet, and it makes one in whatever folder it is given. They don't go under `~/.hive`, where hive keeps its own files, since [an agent's commands can't read that](what-an-agent-can-do.md#what-an-agent-can-do), and a trial's agents have to work in the trial's repo.
+
+**hive makes none in these cases,** and says why. It removes what it had made of the folder by then, and says so when it can't. A folder that was there before stays as it was, and one above it that hive made stays too. When hive itself is stopped partway, such as by a kill, it removes nothing, and what it had made is yours to remove.
+
+- The commit isn't given by its 40-character hash, in small letters or capitals, or the checkout doesn't have it. hive doesn't fetch it.
+- git finds no checkout there, as in a folder that is in no repo, or in a bare repo.
+- The repo is a partial clone, as by `git clone --filter=blob:none`, since git would fetch what that left out.
+- The repo has no remote called `origin`, or that can't be reached or has no default branch.
+- There is something at the folder's path already, or the folder can't be made.
+- git can't make one of the two. That is so when the repo is a shallow clone, as by `git clone --depth=1`, since git refuses the push from it.
+
+**`removeTrialRepo` removes the folder with all that is in it.** It refuses, and removes nothing, when the folder doesn't hold both `origin.git` and `repo`, or when one of the three is a link or a file. When it can't remove all of it, such as when a folder in it can't be written, it says why, and what is left is yours to remove.

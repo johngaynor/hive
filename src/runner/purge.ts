@@ -13,7 +13,7 @@ import type { CancelledRun, Purged } from "./reach.ts";
 const LIMIT = 10_000;
 
 /** Why nothing is purged or cancelled when no dispatcher runs. */
-export const NO_DISPATCHER = "No dispatcher runs on this computer, so there is nothing to purge.";
+const NO_DISPATCHER = "No dispatcher runs on this computer, so no run can be cancelled.";
 
 /** Asks the dispatcher of this computer for `route`, and gives back its answer, which is JSON. It throws a HiveError when none runs, or it can't be asked, or it refuses, with `what` for what it was to do, such as "cancel a run". `gone` is what to say when it answers with 410, on a route that does. */
 async function askHere(route: string, query: Record<string, string>, what: string, limit: number, gone?: string): Promise<unknown> {
