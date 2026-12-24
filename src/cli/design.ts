@@ -8,7 +8,7 @@ import { worktreesOf } from "../git/worktree.ts";
 import { DESIGN_KINDS, isSaved, makeOwnDesignFolder, ownDesignFiles, recordSaved, savedDesign, spaceNamed, whenSaved } from "../repo/design.ts";
 import type { DesignKind, NamedDesign, NamedDesigns } from "../repo/design.ts";
 import { designsOf } from "../repo/designs-of.ts";
-import { spaceDesigns } from "../space/space.ts";
+import { openedRepos, spaceDesigns } from "../space/space.ts";
 import type { SpaceOfRepos } from "../space/space.ts";
 import { checkout, pickedRepo, severalHere } from "./out.ts";
 
@@ -23,11 +23,12 @@ export function design(): string {
   return [`The designs named for ${repo}:`, ...designLines(designs), designNote()].join("\n");
 }
 
-/** What hive design says of the designs of a space with more than one repo, from its folder: those that the space's hive.yaml names, and where to find those that each repo names for itself. */
+/** What hive design says of the designs of a space with more than one repo, from its folder: those that the space's hive.yaml names, and where to find those that each repo names for itself, or why a repo can't be opened. */
 function spaceDesign({ space, repos }: SpaceOfRepos): string {
   const file = path.join(space, "hive.yaml");
   const designs = spaceNamed(space, spaceDesigns(space), {});
-  const each = repos.map(({ name, main }) => `  ${name}: ${main}`).join("\n");
+  const closed = openedRepos(space).closed.map(({ name, why }) => `  ${name}: hive can't open this repo: ${why}`);
+  const each = [...repos.map(({ name, main }) => `  ${name}: ${main}`), ...closed].join("\n");
   if (DESIGN_KINDS.every((kind) => designs[kind] === undefined)) {
     return `The hive.yaml of the space ${space}, ${file}, names no design. Name one under design there, as system or prototypes, with its link on claude.ai, for all of the space's repos. A repo can also name its own in its hive.yaml, which wins there over the space's. To list those, run hive design in its repo:\n${each}`;
   }

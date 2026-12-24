@@ -16,7 +16,7 @@ import { expanded } from "../src/factory/expand.ts";
 import { readFactory } from "../src/factory/factory.ts";
 import { readImports } from "../src/factory/imports.ts";
 import { worktreesOf } from "../src/git/worktree.ts";
-import { DEFAULT, DOCS, KEY, answered, clonedRepo, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, flatten, ghIssue, inSpace, linearIssue, linkSecondRepo, modeOf, setEnv, standInForLinear, swap, withoutApp } from "./fake-claude.ts";
+import { DEFAULT, DOCS, KEY, answered, clonedRepo, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, flatten, ghIssue, inSpace, linearIssue, linkSecondRepo, modeOf, setEnv, standInForLinear, swap, whyRefused, withoutApp } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import { importing, sharedDefault, strict, withImports } from "./factory/imports-shared.ts";
 import { AUDITED, DEEP, BY_LABEL as INNER_BY_LABEL, nested } from "./factory/nested-shared.ts";
@@ -826,6 +826,24 @@ for (const [what, where, name, card, worktree] of WITH_REPO) {
   });
 }
 
+test("hive run --repo, in a worktree of the repo of that name, starts the card while the repo's own git folder has a commondir that names a folder, and none while it is an empty file", (t) => {
+  const claude = fakeClaude(t, [asks]);
+  const { checkout, own, from } = acme(t, "a worktree in a space with two repos");
+  const commondir = path.join(checkout, ".git/commondir");
+  writeFileSync(commondir, `${clonedRepo(t, { space: false }).checkout}/.git\n`);
+  const folder = path.join(`${checkout}-worktrees`, "a-card");
+  const started = hive(from, "run", "--repo", own, "A card");
+  assert.equal(started.status, 0, started.stderr);
+  assert.ok(started.stdout.startsWith(`The card runs in ${folder}, on the branch card/a-card, through the space acme's factory default.\n`), started.stdout);
+  assert.deepEqual(claude.calls().map(({ cwd }) => cwd), [folder]);
+
+  writeFileSync(commondir, "");
+  const { status, stdout, stderr } = hive(from, "run", "--repo", own, "Another card");
+  assert.deepEqual([status, stdout], [1, ""]);
+  assert.ok(stderr.endsWith(`has a commondir that names no folder or can't be read. Only the git folder of a worktree is to have one. Look at what made it, and then remove ${commondir}.\n`), stderr);
+  assert.equal(claude.calls().length, 1);
+});
+
 /** Each row is where hive run is refused, its arguments, by the name of the repo's first link, how often Linear is asked, and what hive says, by that name and the main folders of the repo and of api. LAB-12 has the label Repo/api. */
 const REPO_REFUSED: [what: string, where: RunFrom, args: (own: string) => string[], reads: number, says: (own: string, checkout: string, api: string) => string][] = [
   ["text and no --repo", "the folder of a space with two repos", () => ["A card"], 0, (own, checkout, api) => `The space acme has several repos, so hive can't tell which one this card is for:\n  repos/api → ${api}\n  repos/${own} → ${checkout}\nName the repo: hive run --repo <name> "<card>"`],
@@ -1206,6 +1224,20 @@ for (const [what, yaml, saved, recorded, told, spaceSays, runsIn = "checkout"] o
         assert.equal(stdout.split(bySpace.overrides).length - 1, 1, "the repo's link is told only as overridden");
       } else assert.ok(!said.split(/\n  \S/)[0]!.includes("overrides"), `nothing is overridden: ${said}`);
     }
+  });
+}
+
+for (const [what, designs] of [["names a design", `design:\n  system: ${SYSTEM}\n`], ["names none", ""]] as const) {
+  test(`hive design, in the folder of a space that ${what} and has two repos and one whose git folder has a commondir, says after the two why it can't open the third`, (t) => {
+    const { checkout } = clonedRepo(t, { space: false });
+    const space = inSpace(t, checkout, { file: `factory: default\n${designs}` });
+    const [api] = linkSecondRepo(t, space, checkout);
+    const web = clonedRepo(t, { space: false }).checkout;
+    symlinkSync(web, path.join(space, "repos/web"));
+    writeFileSync(path.join(web, ".git/commondir"), "");
+    const { status, stdout, stderr } = hive(space, "design");
+    assert.equal(status, 0, stderr);
+    assert.ok(stdout.endsWith(` run hive design in its repo:\n  api: ${api}\n  ${path.basename(path.dirname(checkout))}: ${checkout}\n  web: hive can't open this repo: ${whyRefused(web)}\n`), stdout);
   });
 }
 

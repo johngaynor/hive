@@ -355,7 +355,7 @@ async function sendBrief(service: Notifier, token: string, chat: string, on: Tol
   let text: string;
   let listed: Card[] = [];
   try {
-    const repos = reposOfSpaces();
+    const repos = reposOfSpaces((line) => on.says(line));
     // Before the cards, which are read with a git that holds up this process: no answer could be taken in meanwhile, so the dispatcher's 5 seconds could run out though it had answered.
     const stands = await tests;
     const cards = await cardsOfRepos(repos, (line) => on.says(line));

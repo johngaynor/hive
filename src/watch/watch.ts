@@ -33,6 +33,7 @@
 
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
+import { HiveError } from "../error.ts";
 import { HIVE, codeIn, hasChanged } from "../git/code.ts";
 import { checkoutOf } from "../git/git.ts";
 import { noteDid } from "../card/log.ts";
@@ -54,8 +55,18 @@ import { worktreesOf } from "../git/worktree.ts";
 /** `hive` is the folder of the hive that runs the watch. */
 export function newWatch(checkout: string, on: Watch["on"] = {}, hive = HIVE): Watch {
   const { repo } = worktreesOf(checkout);
-  const code = checkoutOf(hive) === repo ? codeIn(hive) : null;
+  const code = isFrom(hive, repo) ? codeIn(hive) : null;
   return { repo, code, working: new Map(), apart: new Set(), stuck: new Map(), ending: false, parents: Promise.resolve(), foundParents: new Map(), todoSaid: new Map(), archiveTried: null, archiveSaid: null, repliesSaid: new Map(), statusesSaid: null, waitsSaid: new Map(), requiredSaid: null, uncheckedSaid: new Set(), stopsSaid: new Map(), movesSaid: new Map(), othersPut: new Map(), servicesSaid: null, login: null, reviewsSaid: new Set(), reviewReadSaid: new Map(), on };
+}
+
+/** Whether the hive in the folder `hive` runs from the main folder `repo`. Where hive refuses to run git in its own checkout, it doesn't: a watch of `repo` itself has failed before this, and that of another repo is not to. */
+function isFrom(hive: string, repo: string): boolean {
+  try {
+    return checkoutOf(hive) === repo;
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+    return false;
+  }
 }
 
 /** Whether the repo's main folder has moved to a commit with other code than the watch runs, whoever moved it. When git can't say, it hasn't: the next pass asks again. */

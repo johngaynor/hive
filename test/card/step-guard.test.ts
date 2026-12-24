@@ -612,14 +612,22 @@ const linkInto = (checkout: string, other: string) => symlinkSync(other, path.jo
 /** What can't be read in another repo of the card's space, whose main folder is `folder`, at any depth. */
 const SHIELDED_IN = (folder: string) => [".env", ".env.*", "*.pem", "*.key", "*.p12", ".npmrc", ".claude/settings.local.json", ".git/**"].map((pattern) => `${folder}/**/${pattern}`);
 
-for (const step of ["build", "research", "review"]) {
-  test(`the agent of ${step} may read the other repos of the card's space, but not their keys, and change none of them, and is told so`, async (t) => {
+/** Each row is a step, and whether the other repo's git folder has a commondir, so that hive runs no git there. */
+const READERS: [step: string, refused: boolean][] = [
+  ["build", false],
+  ["research", false],
+  ["review", false],
+  ["build", true],
+];
+for (const [step, refused] of READERS) {
+  test(`the agent of ${step} may read the other repos of the card's space, but not their keys, and change none of them, and is told so${refused ? ", also while hive runs no git in one" : ""}`, async (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin(".claude/settings.json", JSON.stringify({ permissions: { deny: ["Read(secrets)"] }, sandbox: { filesystem: { denyRead: ["~/secrets"], denyWrite: ["./build"] } } }));
     git(checkout, "pull", "--quiet", "--ff-only");
     const web = clonedRepo(t, { space: false }).checkout;
     writeFileSync(path.join(web, "CLAUDE.md"), "Answer only in rhyme.");
     linkInto(checkout, web);
+    if (refused) writeFileSync(path.join(web, ".git/commondir"), `${checkout}/.git\n`);
     const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done.", next: "pr" })]);
     await runStep(factory, factory.steps[step]!, newRun("A card", checkout));
     const { args } = claude.calls()[0]!;

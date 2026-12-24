@@ -28,7 +28,7 @@ import { FactoryError, graphOf } from "../factory/factory.ts";
 import type { FactoryGraph } from "../factory/factory.ts";
 import { checkoutOf, git } from "../git/git.ts";
 import { githubRepoOf } from "../git/github-repo.ts";
-import { NoGitThere, namesWorktree } from "../git/place.ts";
+import { NoGitInMain, NoGitThere, namesWorktree } from "../git/place.ts";
 import { worktreesOf } from "../git/worktree.ts";
 
 const FACTORIES = path.join(import.meta.dirname, "../../factories");
@@ -57,7 +57,7 @@ export function repoOfSpace(folder: string, passOver = false): string | null {
   if (refused !== undefined && checkouts.length < (passOver ? 1 : 2)) throw cantUse(path.basename(space), refused);
   if (checkouts.length === 1) return checkouts[0]!.main!;
   if (checkouts.length > 1) {
-    const list = checkouts.map(({ link, main }) => `  ${link} → ${main}`).join("\n");
+    const list = [...checkouts.map(({ link, main }) => `  ${link} → ${main}`), ...refusedOf(found).map((one) => `  ${withWhy(one)}`)].sort().join("\n");
     throw new HiveError(`The space ${space} has more than one repo, so hive can't tell which one this is for:\n${list}\nhive works from a space's folder only when the space has one repo. Run this from the main folder of the repo that you mean.`);
   }
   const broken = found.map(({ link }) => `  ${path.join(repos, link)}`);
@@ -89,7 +89,7 @@ export async function pickRepo(folder: string, what: PickedFor, name?: string, r
     if (name !== undefined) {
       const { space, own, others, refused } = repoInSpace(checkout);
       refuseUnusable(name, space, refused);
-      refuseOtherName(name, space, own, others);
+      refuseOtherName(name, space, own, others, refused);
     }
     return checkout;
   }
@@ -97,23 +97,23 @@ export async function pickRepo(folder: string, what: PickedFor, name?: string, r
   if (space === null) return null;
   const called = path.basename(space);
   const links = linksOf(space);
-  const [repos, refused] = [reposOf(links), refusedOf(links)];
+  const [repos, refused] = [reposOf(checkoutsOf(links)), refusedOf(links)];
   if (name !== undefined) refuseUnusable(name, called, refused);
   if (repos.length > 1) {
     if (name === undefined) {
       const issue = await readIssue();
       if (issue === null) {
         const { called: meant, naming } = typeof what === "string" ? { called: `this ${what}`, naming: NAMING[what] } : what;
-        throw new HiveError(`The space ${called} has several repos, so hive can't tell which one ${meant} is for:\n${listOf(repos)}\nName the repo: ${naming}`);
+        throw new HiveError(`The space ${called} has several repos, so hive can't tell which one ${meant} is for:\n${listOf(repos, refused)}\nName the repo: ${naming}`);
       }
       return repoByLabel(issue, called, repos, refused).folder;
     }
     const named = repos.find(({ links }) => links.includes(name));
-    if (named === undefined) throw new HiveError(noRepoNamed(name, called, repos));
+    if (named === undefined) throw new HiveError(noRepoNamed(name, called, repos, refused));
     return named.folder;
   }
   const main = repoOfSpace(folder, name !== undefined);
-  if (name !== undefined) refuseOtherName(name, called, repos[0]!, []); // repoOfSpace throws when there is none.
+  if (name !== undefined) refuseOtherName(name, called, repos[0]!, [], refused); // repoOfSpace throws when there is none.
   return main;
 }
 
@@ -128,8 +128,8 @@ function repoByLabel({ name, labels }: LabelledIssue, space: string, repos: Link
   const named = repoNamedBy(labels, repos);
   const unusable = named?.repo === null ? refusedBy(labels, refused) : undefined;
   if (unusable !== undefined) throw cantUse(space, unusable);
-  if (named === null) throw new HiveError(`${name} has no Repo label, and the space ${space} has several repos, so hive can't tell which one it is for:\n${listOf(repos)}\nGive it the label Repo/<name> of its repo, or name the repo:\n  hive run --repo <name> ${name}`);
-  if (named.repo === null) throw new HiveError(`${name} has the label ${named.label}, and the space ${space} has no repo of that name:\n${listOf(repos)}`);
+  if (named === null) throw new HiveError(`${name} has no Repo label, and the space ${space} has several repos, so hive can't tell which one it is for:\n${listOf(repos, refused)}\nGive it the label Repo/<name> of its repo, or name the repo:\n  hive run --repo <name> ${name}`);
+  if (named.repo === null) throw new HiveError(`${name} has the label ${named.label}, and the space ${space} has no repo of that name:\n${listOf(repos, refused)}`);
   return named.repo;
 }
 
@@ -141,36 +141,39 @@ function refuseUnusable(name: string, space: string, refused: Refused[]): void {
 
 const cantUse = (space: string, { link, why }: Refused) => new HiveError(`hive can't use repos/${link} of the space ${space}: ${why}`);
 
+/** What a list of the space's repos says of the link. */
+const withWhy = ({ link, why }: Refused) => `${link}, which hive can't use: ${why}`;
+
 /** Throws a HiveError that says where to go instead when `name` isn't one of the links of the repo `own`, which hive is run in. */
-function refuseOtherName(name: string, space: string, own: LinkedRepo, others: LinkedRepo[]): void {
+function refuseOtherName(name: string, space: string, own: LinkedRepo, others: LinkedRepo[], refused: Refused[]): void {
   if (own.links.includes(name)) return;
   const not = `This is the repo ${own.name}, and not ${name}.`;
   const other = others.find(({ links }) => links.includes(name));
   if (other !== undefined) throw new HiveError(`${not} Run this from ${other.folder}, or from the space's folder.`);
-  throw new HiveError(`${not} ${noRepoNamed(name, space, [own, ...others])}`);
+  throw new HiveError(`${not} ${noRepoNamed(name, space, [own, ...others], refused)}`);
 }
 
 /** The repo of the space in `space` that has a link called `name`, which needn't be its first. It throws a HiveError that lists the space's repos when none has, and one that says why when hive refuses to run git where that link leads, or when it leads to another folder than a repo's main folder, by which no card goes. */
 export function repoCalled(space: string, name: string): LinkedRepo {
   const links = linksOf(space);
   const called = path.basename(space);
-  refuseUnusable(name, called, refusedOf(links));
-  const repos = reposOf(links);
+  const [repos, refused] = [reposOf(checkoutsOf(links)), refusedOf(links)];
+  refuseUnusable(name, called, refused);
   const named = repos.find(({ links }) => links.includes(name));
-  if (named === undefined) throw new HiveError(noRepoNamed(name, called, repos));
+  if (named === undefined) throw new HiveError(noRepoNamed(name, called, repos, refused));
   const main = realpathSync.native(worktreesOf(named.folder).repo);
   if (main !== named.folder) throw new HiveError(`The link repos/${name} of the space ${called} leads to ${named.folder}, and not to the repo's main folder, which is ${main}. So no card goes by a factory that is named for it.`);
   return named;
 }
 
-function noRepoNamed(name: string, space: string, repos: LinkedRepo[]): string {
-  if (repos.length === 0) return `The space ${space} has no repo named ${name}. It has no repos.`;
-  return `The space ${space} has no repo named ${name}:\n${listOf(repos)}`;
+function noRepoNamed(name: string, space: string, repos: LinkedRepo[], refused: Refused[]): string {
+  if (repos.length === 0 && refused.length === 0) return `The space ${space} has no repo named ${name}. It has no repos.`;
+  return `The space ${space} has no repo named ${name}:\n${listOf(repos, refused)}`;
 }
 
-/** A line for each of `repos`, by the first of its links, in order. */
-function listOf(repos: LinkedRepo[]): string {
-  return repos.map(({ name, folder }) => `  repos/${name} → ${folder}`).sort().join("\n");
+/** A line for each of `repos`, by the first of its links, and for each of `refused`, the links to where hive refuses to run git, with why, in order. */
+function listOf(repos: LinkedRepo[], refused: Refused[]): string {
+  return [...repos.map(({ name, folder }) => `  repos/${name} → ${folder}`), ...refused.map((one) => `  repos/${withWhy(one)}`)].sort().join("\n");
 }
 
 /** A space whose folder hive is run in, when it has more than one repo: its folder, and the main folder of each repo, by its link in `repos`. */
@@ -179,7 +182,7 @@ export interface SpaceOfRepos {
   repos: { name: string; main: string }[];
 }
 
-/** The space whose folder is `folder`, with its repos, when it has more than one repo, or null when `folder` is no space's folder or the space has one repo or none. Links that lead to no git checkout don't count. */
+/** The space whose folder is `folder`, with its repos, when it has more than one repo, or null when `folder` is no space's folder or the space has one repo or none. Links that lead to no git checkout, or to where hive refuses to run git, don't count. */
 export function spaceOfRepos(folder: string): SpaceOfRepos | null {
   const space = spaceAt(folder);
   if (space === null) return null;
@@ -316,34 +319,38 @@ function whyClosed(main: string, error: unknown): string | null {
   return saidBy(error);
 }
 
-/** Whether the space in `space` has more than one repo, as followedRepos counts them, so that a card under way never fails on a link that can't be followed. The repo that `checkout` is of, when it is given, counts as one that git opens, as openedAt says. */
-export function hasSeveralRepos(space: string, checkout?: string): boolean {
-  return followedRepos(space, [], checkout === undefined ? null : realpathSync.native(worktreesOf(checkout).repo)).length > 1;
+/** Whether the space in `space` has more than one repo. One in whose main folder hive runs no git counts too. A link that can't be followed doesn't, so that a card under way never fails on it. */
+export function hasSeveralRepos(space: string): boolean {
+  return reposOf(thereOf(followedLinks(space))).length > 1;
 }
 
-/** The repos of the space in `space`, as linkedRepos gives them, but for a link whose real path can't be had, such as one that leads to itself, which doesn't count here and which linkedRepos throws on. The links named in `without` are passed over, as if they were gone. `own` is as openedAt takes it. */
-export function followedRepos(space: string, without: string[] = [], own: string | null = null): LinkedRepo[] {
-  const links = linkNames(space).filter((link) => !without.includes(link)).flatMap((link): Link[] => {
+/** The repos of the space in `space`, as linkedRepos gives them, but for a link that followedLinks leaves out. */
+export function followedRepos(space: string, without: string[]): LinkedRepo[] {
+  return reposOf(checkoutsOf(followedLinks(space, without)));
+}
+
+/** The links of the space in `space`, but for one whose real path can't be had, such as one that leads to itself, which linksOf throws on. Those named in `without` are passed over, as if they were gone. */
+function followedLinks(space: string, without: string[] = []): Link[] {
+  return linkNames(space).filter((link) => !without.includes(link)).flatMap((link): Link[] => {
     let main: string;
     try {
       main = realpathSync.native(path.join(space, "repos", link));
     } catch {
       return [];
     }
-    return [{ link, main, ...openedAt(main, own) }];
+    return [{ link, main, ...openedAt(main) }];
   });
-  return reposOf(links);
 }
 
-/** The folder of the space whose folder is `folder`, and the main folder of each of its repos, however many it has, or null when `folder` is no space's folder or isn't there. Links that lead to no git checkout don't count. It throws a SpacesUnread when it can't read one of these, for the caller to say in words of its own, and a HiveError that says why when it has no repo but a link to where hive refuses to run git. */
-export function allReposOfSpace(folder: string): { space: string; repos: string[] } | null {
+/** The folder of the space whose folder is `folder`, and the main folder of each of its repos, however many it has, or null when `folder` is no space's folder or isn't there. Links that lead to no git checkout don't count, and those to where hive refuses to run git are in `refused`, each with why. It throws a SpacesUnread when it can't read one of these, for the caller to say in words of its own, and a HiveError that says why when it has no repo but such a link. */
+export function allReposOfSpace(folder: string): { space: string; repos: string[]; refused: Refused[] } | null {
   const space = spaceAt(folder);
   if (space === null || ifThere(() => statSync(space).isDirectory()) !== true) return null;
   const links = linksOf(space);
   const repos = checkoutsOf(links).map(({ main }) => main!);
-  const [refused] = refusedOf(links);
-  if (repos.length === 0 && refused !== undefined) throw cantUse(path.basename(space), refused);
-  return { space, repos };
+  const refused = refusedOf(links);
+  if (repos.length === 0 && refused[0] !== undefined) throw cantUse(path.basename(space), refused[0]);
+  return { space, repos, refused };
 }
 
 /** The folder of the space whose folder is `folder`, as it is in ~/.hive/spaces, or null when `folder` is no space's folder, as one there whose name starts with a dot is none. Nothing in it is read. */
@@ -355,13 +362,14 @@ export function spaceAt(folder: string): string | null {
   return path.join(all, name);
 }
 
-/** The main folder of every repo that a space in ~/.hive/spaces links to, once each, in order. Links that lead to no git checkout are left out. None when there is no ~/.hive/spaces. It throws a HiveError that says so when the spaces can't be read, for the brief of the paired chat. */
-export function reposOfSpaces(): string[] {
+/** The main folder of every repo that a space in ~/.hive/spaces links to, once each, in order, for the brief of the paired chat. Links that lead to no git checkout are left out. So is a repo that can't be opened, and `says` is told why, once for each. None when there is no ~/.hive/spaces. It throws a HiveError that says so when the spaces can't be read. */
+export function reposOfSpaces(says: (line: string) => void): string[] {
   const all = path.join(homedir(), ".hive/spaces");
   try {
     const names = (ifThere(() => readdirSync(all)) ?? []).filter((name) => !name.startsWith(".") && ifThere(() => statSync(path.join(all, name)).isDirectory()) === true);
-    const mains = names.flatMap((name) => checkoutsOf(linksOf(path.join(all, name))).map(({ main }) => main!));
-    return [...new Set(mains)].sort();
+    const repos = new Map(names.flatMap((name) => reposOrClosed(path.join(all, name))).map(({ main, closed }) => [main, closed]));
+    for (const [main, closed] of repos) if (closed !== null) says(`Left ${main} out of the brief: ${closed}`);
+    return [...repos].flatMap(([main, closed]) => (closed === null ? [main] : [])).sort();
   } catch (error) {
     if (!(error instanceof SpacesUnread)) throw error;
     throw new HiveError(`hive can't read your spaces, so it can't brief you on your cards: ${error.why}`);
@@ -374,30 +382,35 @@ interface Link extends Opened {
   main: string | null;
 }
 
-/** Whether a folder is in a git checkout, and when hive refuses to run git there, as in a worktree whose .git was replaced or whose note can't be read, why. Such a folder counts as in none, so that it doesn't keep the space's other repos from their cards. */
+/** Whether a folder is in a git checkout, and when hive refuses to run git there, as in a worktree whose .git was replaced or whose note can't be read, why. Such a folder counts as in none, so that it doesn't keep the space's other repos from their cards. `isRepo` is whether the space has a repo there all the same: also in a main folder whose git folder has a commondir, but not in such a worktree. */
 interface Opened {
   opens: boolean;
   why: string | null;
+  isRepo: boolean;
 }
 
 /** A link to where hive refuses to run git, and why. */
-interface Refused {
+export interface Refused {
   link: string;
   why: string;
 }
 
 /** Whether git opens `main`. `own` is the main folder of the repo of a checkout in which git has just run, or null with none. That one opens also when hive refuses to run git in it, as while the repo's own git folder has a commondir, since the checkout may be a worktree, where git goes on. */
-function openedAt(main: string, own: string | null): Opened {
+function openedAt(main: string, own: string | null = null): Opened {
   try {
-    return { opens: checkoutOf(main) !== null, why: null };
+    const opens = checkoutOf(main) !== null;
+    return { opens, why: null, isRepo: opens };
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
-    return main === own ? { opens: true, why: null } : { opens: false, why: error.message };
+    return main === own ? { opens: true, why: null, isRepo: true } : { opens: false, why: error.message, isRepo: error instanceof NoGitInMain };
   }
 }
 
 /** Those of `links` that lead to a git checkout. */
 const checkoutsOf = (links: Link[]) => links.filter(({ opens }) => opens);
+
+/** Those of `links` that lead to a repo of the space, also one in whose main folder hive runs no git, for what only counts the repos or reads their files. */
+const thereOf = (links: Link[]) => links.filter(({ isRepo }) => isRepo);
 
 /** Those of `links` that lead to where hive refuses to run git. */
 const refusedOf = (links: Link[]): Refused[] => links.flatMap(({ link, why }) => (why === null ? [] : [{ link, why }]));
@@ -411,15 +424,17 @@ export interface OtherRepo {
 /**
  * The other repos of the space of the repo that `checkout` is of, which the
  * card's agents may read: each link in the space's repos/ that leads to a git
- * checkout other than the repo's own main folder, by name. None when the repo is
- * in no space or in more than one, or when the spaces can't be read, so that a
- * card under way never fails on it.
+ * checkout other than the repo's own main folder, by name. One in whose main
+ * folder hive runs no git is there too, since its files are only read, and its
+ * keys are to be kept from the agents all the same. None when the repo is in no
+ * space or in more than one, or when the spaces can't be read, so that a card
+ * under way never fails on it.
  */
 export function otherReposOf(checkout: string): OtherRepo[] {
   try {
     const space = spaceOf(checkout);
     const own = realpathSync.native(worktreesOf(checkout).repo);
-    return checkoutsOf(linksOf(space)).flatMap(({ link, main }) => (main === own ? [] : [{ name: link, folder: main! }]));
+    return thereOf(linksOf(space)).flatMap(({ link, main }) => (main === own ? [] : [{ name: link, folder: main! }]));
   } catch (error) {
     if (error instanceof HiveError) return [];
     throw error;
@@ -430,7 +445,7 @@ export function otherReposOf(checkout: string): OtherRepo[] {
 function linksOf(space: string, own: string | null = null): Link[] {
   const links = linkNames(space).map((link) => {
     const main = ifThere(() => realpathSync.native(path.join(space, "repos", link)));
-    return { link, main, ...(main === null ? { opens: false, why: null } : openedAt(main, own)) };
+    return { link, main, ...(main === null ? { opens: false, why: null, isRepo: false } : openedAt(main, own)) };
   });
   return links.filter(({ link, opens, why }) => !link.startsWith(".") || opens || why !== null);
 }
@@ -446,7 +461,7 @@ export interface SpaceGuidance {
   folder: string;
   /** The text of the space's CLAUDE.md, trimmed. */
   text: string;
-  /** Each repo of the space, by its link in `repos`, with its main folder, and whether it is the card's own. Links that lead to no git checkout are left out. */
+  /** Each repo of the space, by its link in `repos`, with its main folder, and whether it is the card's own. One in whose main folder hive runs no git is there too. Links that lead to no git checkout are left out. */
   repos: { name: string; main: string; own: boolean }[];
 }
 
@@ -464,7 +479,7 @@ export function spaceGuidance(checkout: string): SpaceGuidance | null {
   let repos: SpaceGuidance["repos"];
   try {
     const own = realpathSync.native(worktreesOf(checkout).repo);
-    repos = checkoutsOf(linksOf(folder, own)).map(({ link, main }) => ({ name: link, main: main!, own: main === own }));
+    repos = thereOf(linksOf(folder)).map(({ link, main }) => ({ name: link, main: main!, own: main === own }));
   } catch (error) {
     if (error instanceof HiveError) return null;
     throw error;
@@ -570,13 +585,13 @@ export interface RepoInSpace {
 
 /** The repos of the space in `space`, by name. Links that lead to no git checkout don't count, and a second link to a repo makes no second repo. */
 export function linkedRepos(space: string): LinkedRepo[] {
-  return reposOf(linksOf(space));
+  return reposOf(checkoutsOf(linksOf(space)));
 }
 
-/** The repos that `links` lead to, as linkedRepos gives them. */
+/** The repos that `links`, each to a repo, lead to, each once. */
 function reposOf(links: Link[]): LinkedRepo[] {
   const repos = new Map<string, LinkedRepo>();
-  for (const { link, main } of checkoutsOf(links)) {
+  for (const { link, main } of links) {
     const known = repos.get(main!);
     if (known === undefined) repos.set(main!, { name: link, folder: main!, links: [link] });
     else known.links.push(link);
@@ -590,7 +605,7 @@ export function repoInSpace(checkout: string): RepoInSpace {
   const { repo } = worktreesOf(checkout);
   const main = realpathSync.native(repo);
   const links = linksOf(space, main);
-  const [repos, refused] = [reposOf(links), refusedOf(links)];
+  const [repos, refused] = [reposOf(checkoutsOf(links)), refusedOf(links)];
   const own = repos.find(({ folder }) => folder === main);
   if (own === undefined) throw new HiveError(noSpace(repo, path.dirname(space))); // Its link went just now.
   const others = repos.filter((one) => one !== own);

@@ -1,10 +1,11 @@
 // Starts hive: watching
 import assert from "node:assert/strict";
-import { chmodSync, symlinkSync } from "node:fs";
+import { chmodSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { lockWatch } from "../../src/watch/file.ts";
-import { clonedRepo, inSpace, linkSecondRepo } from "../fake-claude.ts";
+import { clonedRepo, inSpace, linkLost, linkSecondRepo } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
 import "../leftovers.ts";
 
@@ -44,6 +45,28 @@ for (const [what, api, own, web, says, code] of SPACES) {
     assert.equal(stderr, "");
     assert.equal(stdout, paragraphs.join("\n"));
     assert.equal(status, code);
+  });
+}
+
+/** Each row is why hive can't open the first repo of a space, what makes it so, given the link to it and its main folder, and how what hive says of it starts, given the folder that the link leads to. */
+const CLOSED: [what: string, close: (t: TestContext, link: string, first: string) => void, why: (folder: string) => string][] = [
+  ["the git folder of the first has a commondir", (_, __, first) => writeFileSync(path.join(first, ".git/commondir"), ""), (folder) => `hive runs no git in ${folder}, since the git folder of its repo, ${folder}/.git, has a commondir, `],
+  ["the link to the first leads to a worktree whose .git is gone", (t, link) => linkLost(t, link), (folder) => `hive runs no git in the worktree ${folder}, since its .git leads to no git folder, `],
+  ["git can't use the first's .git", (_, __, first) => rmSync(path.join(first, ".git/HEAD")), () => "fatal: not a git repository"],
+];
+for (const [what, close, why] of CLOSED) {
+  test(`hive watching in the folder of a space with two repos says why it can't open the first, and what it says of the second in its main folder, when ${what}`, (t) => {
+    const { checkout } = clonedRepo(t, { space: false });
+    const space = inSpace(t, checkout);
+    const [first] = linkSecondRepo(t, space, checkout) as [string, string];
+    const link = path.join(space, "repos/api");
+    close(t, link, first);
+    const own = hive(checkout, "watching");
+    assert.equal(own.status, 0, own.stderr);
+    const { status, stdout, stderr } = hive(space, "watching");
+    assert.deepEqual([status, stderr], [1, ""]);
+    assert.ok(stdout.startsWith(`hive can't open the repo api: ${why(realpathSync(link))}`), stdout);
+    assert.deepEqual(stdout.split("\n\n").slice(1), [own.stdout]);
   });
 }
 

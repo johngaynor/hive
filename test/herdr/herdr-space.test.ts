@@ -596,6 +596,7 @@ const UNREAD: [what: string, make: (t: TestContext, api: string) => void, why: R
     true,
   ],
   ["whose .git is damaged", (_, api) => rmSync(path.join(api, ".git/HEAD")), /^fatal: not a git repository/, false],
+  ["whose git folder has a commondir", (_, api) => writeFileSync(path.join(api, ".git/commondir"), ""), /^hive runs no git in .*, since the git folder of its repo, .*\/\.git, has a commondir, /, false],
   ["that git refuses to open, as for its owner", (t, api) => failGit(t, api, "", "fatal: detected \u001b[31mdubious ownership"), /^fatal: detected ␛\[31mdubious ownership$/, false],
 ];
 for (const [what, make, why, opens, watched, lost] of UNREAD) {

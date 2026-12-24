@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
@@ -15,7 +15,7 @@ import { clock } from "../../src/agent/resets.ts";
 import { END } from "../../src/factory/factory.ts";
 import { lockWatch, saveSeen } from "../../src/watch/file.ts";
 import { CLI, LIMIT, dispatchHere, ownHome, test } from "../dispatching.ts";
-import { PLAN_GATE, answered, clonedRepo, copyOfFactory, fakeClaude, newRun, ownSpaceFolder, setEnv, swap, until } from "../fake-claude.ts";
+import { PLAN_GATE, answered, clonedRepo, copyOfFactory, fakeClaude, linkLost, newRun, ownSpaceFolder, setEnv, swap, until, whyRefused } from "../fake-claude.ts";
 import { FACTORY, asks } from "../fake-cli.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { fakeTelegram } from "../fake-telegram.ts";
@@ -238,6 +238,24 @@ test("the brief counts the cards of every space's repos and lists those that nee
     "ask-me: Ask me, asks a question",
   ]);
   assert.equal(await notifier.stop(), 130);
+});
+
+test("the brief leaves out a repo that hive runs no git in, though a card there waits for you, and the notifier's output says why, once for each", async (t) => {
+  const telegram = fresh(t);
+  const [first, second] = [clonedRepo(t).checkout, clonedRepo(t).checkout];
+  cardIn(first, "Ask me", QUESTION);
+  cardIn(second, "Gate me", PLANNED, gated(t));
+  writeFileSync(path.join(first, ".git/commondir"), "");
+  const repos = path.join(ownSpaceFolder(second), "repos");
+  symlinkSync(first, path.join(repos, "again"));
+  linkLost(t, path.join(repos, "lost"));
+  const notifier = await startNotifier(t, telegram);
+  const brief = await briefed(telegram);
+  assert.deepEqual(textOf(brief).split("\n").filter((line) => line.startsWith("Agents: ") || line.includes("-me: ")), ["Agents: 0 working, 1 wait for you, 0 stuck or failed", "gate-me: Gate me, waits at a gate to approve"]);
+  assert.equal(await notifier.stop(), 130);
+  const left = notifier.said().split("\n").filter((line) => line.includes(" out of the brief: "));
+  const lost = realpathSync(path.join(repos, "lost"));
+  assert.deepEqual(left.sort(), [first, lost].map((folder) => `Left ${folder} out of the brief: ${whyRefused(folder)}`).sort());
 });
 
 test("Usage has a line for each Claude account, the usual one first: its weekly figure, – for one that has started again since, or why it has none", async (t) => {

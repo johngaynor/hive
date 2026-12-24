@@ -33,7 +33,7 @@ import { readOwnRoutine, routines } from "../routine/routine.ts";
 import { readRepo } from "../repo/commands.ts";
 import { readForCards } from "../factory/expand.ts";
 import type { Routine } from "../factory/factory.ts";
-import { factoryOf, linkedRepos, repoInSpace, reposToWatch, severalOrClosed, spaceAt, spaceLabel, spaceOf, whoseFactory, whyNotFor } from "../space/space.ts";
+import { factoryOf, repoInSpace, reposToWatch, severalOrClosed, spaceAt, spaceLabel, spaceOf, whoseFactory, whyNotFor } from "../space/space.ts";
 import type { PickedFor, SpaceOfRepos } from "../space/space.ts";
 import { TRACKERS } from "../trackers/index.ts";
 import { leftOpen } from "../watch/close.ts";
@@ -258,12 +258,13 @@ export async function log(repo?: string): Promise<string> {
 
 /** Says how the watch stands of the repo of the checkout this is in, or, in the folder of a space with several repos, of each of them, as a paragraph each. There, a repo for which that fails has the reason as its paragraph, and hive exits with 1. */
 export function watching(): string {
-  const several = severalHere();
-  const repos = several === null ? [] : linkedRepos(several.space);
-  if (repos.length < 2) return watchingOf(checkout()); // One repo that is linked twice is refused there.
-  const paragraphs = repos.map(({ folder }) => {
+  const several = checkoutOf(process.cwd()) === null ? severalOrClosed(process.cwd()) : null; // Not severalHere, which leaves out a repo that can't be opened.
+  if (several === null) return watchingOf(checkout()); // One repo that is linked twice is refused there.
+  if (several.repos.some(({ closed }) => closed !== null)) process.exitCode = 1;
+  const paragraphs = several.repos.map(({ name, main, closed }) => {
+    if (closed !== null) return `hive can't open the repo ${name}: ${closed}`;
     try {
-      return watchingOf(folder);
+      return watchingOf(main);
     } catch (error) {
       process.exitCode = 1;
       return wrongWith(error);

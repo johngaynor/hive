@@ -21,6 +21,7 @@ import { HOST, addressFile, addressIn, dispatcherOf, isName, mayNotEncrypt, noti
 import { setTier } from "../runner/tiers.ts";
 import { keepAwake, sandboxNote, work } from "../runner/worker.ts";
 import { SpacesUnread, allReposOfSpace } from "../space/space.ts";
+import type { Refused } from "../space/space.ts";
 import { endWhenRented, installWorker, uninstallWorker } from "../systemd.ts";
 import { HIVE, complain, fail, say } from "./out.ts";
 
@@ -242,19 +243,22 @@ export async function removeKind(kind: Kind): Promise<void> {
   say(goesOn ? `The ${kind} doesn't start by itself any more. One that launchd didn't start still runs, and goes on.` : `The ${kind} has stopped, and doesn't start by itself any more.`);
 }
 
-/** Has a watch start at login for the repo of each folder, and for every repo of the space of each that is a space's folder, or for none when one of them can't have it. */
+/** Has a watch start at login for the repo of each folder, and for every repo of the space of each that is a space's folder, or for none when one of them can't have it. A repo of a space that hive refuses to run git in is passed over, and it says why. */
 export function addWatches(folders: string[]): void {
-  const spaces = new Set<string>();
+  const spaces = new Map<string, Refused[]>();
   const named = folders.flatMap((folder) => {
     const its = checkoutOf(folder) === null ? spaceIn(folder, "Nothing is installed") : null;
     if (its === null) return [folder];
     if (its.repos.length === 0) throw new HiveError(`Nothing is installed, since the space ${its.space} has no repo.`);
-    spaces.add(its.space);
+    spaces.set(its.space, its.refused);
     return its.repos;
   });
   const repos = reposOf(named, "Nothing is installed", "the watch runs there");
   const logs = installWatches(repos);
-  const later = [...spaces].map((space) => `\nA repo that is added to the space ${path.basename(space)} later gets no watch by this. Run this again then.`).join("");
+  const later = [...spaces].map(([space, refused]) => {
+    const passedOver = refused.map(({ link, why }) => `\nThe repo of repos/${link} of the space ${path.basename(space)} gets no watch by this, since hive can't use that link: ${why} Run this again after that.`);
+    return `\nA repo that is added to the space ${path.basename(space)} later gets no watch by this. Run this again then.${passedOver.join("")}`;
+  }).join("");
   say(`From the next login on, a watch starts at each login for each of these repos. What it says goes to the file after it:\n${repos.map((repo, i) => `  ${repo}: ${logs[i]}`).join("\n")}\nNone was started now. To start one before that, run ${HIVE} watch in the repo. To have them start at login no more:\n  ${HIVE} uninstall watch ${repos.map((repo) => `"${repo}"`).join(" ")}${later}`);
 }
 
@@ -268,24 +272,31 @@ function spaceIn(folder: string, so: string): ReturnType<typeof allReposOfSpace>
   }
 }
 
-/** Has no watch start at login any more for the repo of each folder, and for every repo that has one of the space of each that is a space's folder, or for any when there is no folder. */
+/** Has no watch start at login any more for the repo of each folder, and for every repo that has one of the space of each that is a space's folder, or for any when there is no folder. A repo of a space that hive refuses to run git in is passed over, and it says why. */
 export function removeWatches(folders: string[]): void {
-  const repos = [...new Set(folders.flatMap(watchedBy))];
+  const found = folders.map(watchedBy);
+  const repos = [...new Set(found.flatMap(({ watched }) => watched))];
+  const passedOver = [...new Set(found.flatMap(({ passedOver }) => passedOver))];
   uninstallWatches(repos); // With no repo it removes every watch, so watchedBy never gives none.
-  say(`${repos.length === 0 ? "No watch starts at login any more." : `No watch starts at login any more for:\n${repos.map((repo) => `  ${repo}`).join("\n")}`}\nOne that runs now goes on until you stop it.`);
+  say([
+    repos.length === 0 ? "No watch starts at login any more." : `No watch starts at login any more for:\n${repos.map((repo) => `  ${repo}`).join("\n")}`,
+    "One that runs now goes on until you stop it.",
+    ...passedOver,
+  ].join("\n"));
 }
 
-/** The main folders of the repos whose watches hive uninstall watch removes for `folder`, which are never none: its repo's, or for a space's folder those of the space's repos that have a watch. It throws when the space has no such repo. */
-function watchedBy(folder: string): string[] {
+/** What hive uninstall watch removes for `folder`: in `watched` the main folders of the repos whose watches go, which are never none: its repo's, or for a space's folder those of the space's repos that have a watch. `passedOver` has a sentence on each link of the space to where hive refuses to run git. It throws when the space has no repo with a watch that it can remove. */
+function watchedBy(folder: string): { watched: string[]; passedOver: string[] } {
   const repo = mainFolderOf(folder);
-  if (repo !== null) return [repo];
+  if (repo !== null) return { watched: [repo], passedOver: [] };
   const gone = path.resolve(folder); // A repo's folder may have gone since, and its watch goes also when the spaces can't be read.
   const its = hasWatch(gone) ? null : spaceIn(folder, "Nothing is removed");
-  if (its === null) return [gone];
+  if (its === null) return { watched: [gone], passedOver: [] };
   if (its.repos.length === 0) throw new HiveError(`Nothing is removed, since the space ${its.space} has no repo.`);
+  const passedOver = its.refused.map(({ link, why }) => `If the repo of repos/${link} of the space ${path.basename(its.space)} has a watch, it still starts at login, since hive can't use that link: ${why} Run this again after that.`);
   const watched = its.repos.map((one) => mainFolderOf(one) ?? one).filter(hasWatch);
-  if (watched.length === 0) throw new HiveError(`No watch is installed for any repo of the space ${its.space}, so nothing is removed.`);
-  return watched;
+  if (watched.length === 0) throw new HiveError([`No watch is installed for any ${passedOver.length === 0 ? "" : "other "}repo of the space ${its.space}, so nothing is removed.`, ...passedOver].join(" "));
+  return { watched, passedOver };
 }
 
 /** The main folder of the repo of each folder, each once. When one has none that is a checkout, it throws with `so`, which is what comes of that, and `needs`, which is why it has to be one. */
