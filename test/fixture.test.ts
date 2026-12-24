@@ -79,6 +79,11 @@ for (const [what, files, list, wrong] of MADE_UP) {
   });
 }
 
+test("the test factory has each of hive's keys under x-hive, and none flat", () => {
+  const keys = readFileSync(path.join(FACTORY, "factory.yaml"), "utf8").match(/(?<![\w-])x-[\w-]+(?=["']?\s*:)/g) ?? [];
+  assert.deepEqual(keys.filter((key) => key !== "x-hive"), []);
+});
+
 test("the test factory can be used, and has the steps, workers, gates, starts and edges that hive's tests count on", () => {
   const factory = readFactory(FACTORY);
   assert.equal(factory.mainAgent, "foreman");

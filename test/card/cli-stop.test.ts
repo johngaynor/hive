@@ -107,7 +107,7 @@ const STOPPED_BY: [how: string, holds: boolean, stop: (folder: string, pid: numb
 
 for (const [how, holds, stop] of STOPPED_BY) test(`${how} ${holds ? "holds the card" : "puts no hold on the card"}, brings down the services that the step it stops had up, with their volumes, and removes the file that says where they were`, async (t) => {
   const factory = copyOfFactory(t);
-  swap(factory, "factory.yaml", "x-services: none\n", "x-services: data\n");
+  swap(factory, "factory.yaml", "services: none\n", "services: data\n");
   const { checkout, commitToOrigin } = clonedRepo(t);
   commitToOrigin("hive.yaml", SERVICES_YAML);
   const docker = fakeDocker(t);
