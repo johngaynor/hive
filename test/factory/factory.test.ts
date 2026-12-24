@@ -912,7 +912,7 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string][] =
     [`${key} in workerDefaults`, `${SPEC_HEAD}workerDefaults: { model: opus, ${key}: ${value} }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: it has ${key}, which hive can't give an agent yet`],
     [`${key} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `${key}: ${value}\n`, `workers/one: it has ${key}, which hive can't give an agent yet`],
   ]),
-  ["cloudProviders", `${SPEC_HEAD}cloudProviders: { aws: { roleArn: "arn:aws:iam::123456789012:role/worker" } }\n${DEFAULTS}${blueprint("to: end")}`, "", "factory.yaml: it has cloudProviders, which hive can't give an agent yet"],
+  ["cloudProviders", `${SPEC_HEAD}cloudProviders: { aws: { roleArn: "arn:aws:iam::123456789012:role/worker" } }\n${DEFAULTS}${blueprint("to: end")}`, "", "factory.yaml: it has cloudProviders, which hive gives no agent, since hive issues no identity for a cloud to trust"],
   ...["{ source: environment }", "{ source: secret, secretName: CLAUDE_KEY }"].flatMap((auth): [string, string, string, string][] => [
     [`harness.auth: ${auth} in workerDefaults`, `${headWithAuth(auth)}${blueprint("to: end")}`, "", `factory.yaml workerDefaults: ${NO_AUTH}`],
     [`harness.auth: ${auth} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, workerWithAuth(auth), `workers/one: ${NO_AUTH}`],

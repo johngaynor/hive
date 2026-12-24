@@ -1011,12 +1011,15 @@ const hasPolicy = (from: Read): boolean => has(from, "networkPolicy") && from?.n
 const isRouter = (model: unknown): boolean => typeof model === "string" && model.startsWith("router:");
 const hasRouter = (from: Read): boolean => isRouter(from?.model) || isRouter(mapping(from?.harness)?.model);
 
-/** A problem for each of `keys` that `from` has and that isn't empty. The schema may have refused the file, so a value that is no list or mapping is left to its problem. */
+/** Whether `from` has `key` and it isn't empty. The schema may have refused the file, so a value that is no list or mapping is left to its problem. */
+const hasSome = (from: Read, key: string): boolean => {
+  const value = from?.[key];
+  return Object.keys(Array.isArray(value) ? value : (mapping(value) ?? {})).length > 0;
+};
+
+/** A problem for each of `keys` that `from` has and that isn't empty. */
 function promised(from: Read, where: string, ...keys: string[]): string[] {
-  return keys.filter((key) => {
-    const value = from?.[key];
-    return Object.keys(Array.isArray(value) ? value : (mapping(value) ?? {})).length > 0;
-  }).map((key) => `${where}: it has ${key}, which hive can't give an agent yet`);
+  return keys.filter((key) => hasSome(from, key)).map((key) => `${where}: it has ${key}, which hive can't give an agent yet`);
 }
 
 /** The part of what notYet finds that a settings block can have too, at the top of `spec`, a factory.yaml or such a block, and in its `workerDefaults`. `where` is what the problems start with, such as `factory.yaml`. */
@@ -1031,7 +1034,8 @@ export function notYetAtTop(spec: unknown, where: string): string[] {
     ...(defaults?.runner != null ? [`${inDefaults}: ${RUNNER}`] : []),
     ...(hasRouter(defaults) ? [`${inDefaults}: its model ${ROUTER}`] : []),
     ...(hasPolicy(top) ? [`${where}: ${POLICY}`] : []),
-    ...promised(top, where, "mcpServers", "secrets", "cloudProviders"),
+    ...promised(top, where, "mcpServers", "secrets"),
+    ...(hasSome(top, "cloudProviders") ? [`${where}: it has cloudProviders, which hive gives no agent, since hive issues no identity for a cloud to trust`] : []),
     ...promised(defaults, inDefaults, "mcpServers", "secrets"),
     ...misplacedKeys(defaults ?? {}, inDefaults, "it"),
     ...(has(top, "agentDefaults") ? [`${where}: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults`] : []),
@@ -1050,7 +1054,9 @@ export function notYetAtTop(spec: unknown, where: string): string[] {
  * computer. A `networkPolicy`, `harness.auth` or `runner` that is null sets
  * nothing, so it passes. `mcpServers`, `secrets` and `cloudProviders` are refused
  * too, since a worker would run without the tool or the credential that they
- * promise it, but not when they are empty, which promises nothing. `agentDefaults`
+ * promise it, but not when they are empty, which promises nothing. The first two
+ * hive can't give an agent yet, while `cloudProviders` is refused by decision,
+ * since hive issues no identity that a cloud could trust. `agentDefaults`
  * is refused too, since hive reads only `workerDefaults`. So is a forge other than
  * GitHub, for a repo or in `codeForges`, since hive works with GitHub alone, and a
  * card would find that out only partway. So is a model that names a shared router,
