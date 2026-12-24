@@ -998,7 +998,8 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string, sco
     ["http://mcp.example.com:8080/mcp", "top", "factory.yaml", "mcp.example.com"],
     ["http://localhost@mcp.example.com/mcp", "defaults", "factory.yaml workerDefaults", "mcp.example.com"],
     [" HTTP://mcp.example.com/mcp", "own", "workers/one", "mcp.example.com"],
-    ["http://localhost:port/mcp", "own", "workers/one", "localhost:port"], // No URL, since its port is no number.
+    ["http://localhost:port/mcp", "own", "workers/one", "a url that hive can't parse"], // Its port is no number.
+    ["http://docs:hunter2@mcp.example.com:port/mcp", "top", "factory.yaml", "a url that hive can't parse"], // Nor is the password in it told.
   ] as const).map(([url, level, where, host]) =>
     withLevels(`a secret in a header to ${JSON.stringify(url)}`, { [level]: { secrets: ["A"], mcpServers: { docs: sending(url) } } }, `${where}: its MCP server docs would send the secret A over http to ${host}`),
   ),

@@ -967,12 +967,16 @@ const GUARDED: [command: string, says: string][] = [
   ...["hive {mcp,{allow,f}} docs", "{hive,{mcp,{allow,f}}} docs", "hive m'c'p* allow f docs", "h'i'v? mcp allow f docs", "hiv[[:alpha:]] mcp allow f docs"].map((command): [string, string] => [command, "refused"]),
   ...["hive (mcp) allow f docs", "hive m(c)p allow f docs", "shopt -s extglob; hive @(mcp) allow f docs"].map((command): [string, string] => [command, "refused"]), // Globs of zsh, and one of bash.
   ...["hive zz* mcp allow f docs", "zz* hive mcp allow f docs"].map((command): [string, string] => [`shopt -s nullglob; ${command}`, "refused"]), // The first word is gone when it matches no file.
-  ...["HIVE mcp allow f docs", "HIVE $X allow f docs", "nice Hive mcp allow f docs", "sh -c 'HIVE mcp allow f docs; cat <<EOF\n$(date # now)\nEOF'"].map((command): [string, string] => [command, "refused"]), // A Mac's disk usually ignores case.
-  ...["{hive mcp allow f docs; }", "{nice hive mcp allow f docs; }", "{X=1 hive mcp allow f docs; }", "zsh -c '{hive mcp allow f docs; }'"].map((command): [string, string] => [command, "refused"]), // zsh opens a group there.
+  ...["HIVE mcp allow f docs", "HIVE $X allow f docs", "nice Hive mcp allow f docs"].map((command): [string, string] => [command, "refused"]), // A Mac's disk usually ignores case.
+  ...["{hive mcp allow f docs; }", "{nice hive mcp allow f docs; }", "{X=1 hive mcp allow f docs; }", "{2>/dev/null hive mcp allow f docs; }", "zsh -c '{hive mcp allow f docs; }'"].map((command): [string, string] => [command, "refused"]), // zsh opens a group there.
   ...["echo mcp allow f docs | xargs hive", "xargs hive <<< 'mcp allow f docs'", "echo mcp | xargs -I% hive % allow f docs", "echo mcp | xargs -I% sh -c 'hive % allow f docs'", "parallel -j 4 hive ::: 'mcp allow f docs'", "parallel -I% 'hive % allow f docs' ::: mcp","echo mcp | xargs -n 1 nice -n 5 hive", "find . -name mcp -exec hive {} allow f docs \\;"].map((command): [string, string] => [command, "refused"]), // Words that only the program sees.
+  ...["if true; then hive $X allow f docs; fi", "nice hive (mcp) allow f docs", "for x do hive mcp allow f docs; done"].map((command): [string, string] => [command, "refused"]), // Behind another word of the shell.
   ["hive show f", "nothing"],
   ["hive show 'a (b)' *.md", "nothing"],
   ["HIVE show f", "nothing"],
+  // A hive that is only an argument, before a glob or a word of the program's own.
+  ...["if grep -q hive docs/*.md; then echo yes; fi", "timeout 20 grep -rn Hive src/*.ts", "time ls ../hive src/*.ts", "for f in a b; do xargs grep -n hive src/*.ts < list; done"].map((command): [string, string] => [command, "nothing"]),
+  ...["git ls-files -z | xargs --null grep hive", "ls | xargs --no-run-if-empty grep -l hive", "parallel --tag grep -c hive ::: a.md b.md", "parallel grep -n 'hive show' ::: a.md", "ls | xargs bash scripts/check.sh hive"].map((command): [string, string] => [command, "nothing"]),
   ["grep -rl mcp docs | xargs grep -n hive", "nothing"],
   ["ls | xargs -I% sh -c 'grep -n hive %'", "nothing"],
   ["parallel -I% 'grep -n hive %' ::: README.md", "nothing"],

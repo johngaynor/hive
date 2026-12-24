@@ -1474,17 +1474,29 @@ function opened(word: Word): Word {
   return bare === word ? word : { ...bare, expands: /[$`*?[~]/.test(bare.raw) || hasEquals(bare) }; // The `{` alone made it one that expands.
 }
 
+/** Where a hive is the program that is run, among the words of a command, as `programsIn` has it. In `bash check.sh hive` it is only a word of the script's. One behind a program of WORDS_FROM_ELSEWHERE that isn't the first word is left to `givesHiveWords`, which is given the words from that program on. */
+function hivesIn(words: Word[]): number[] {
+  return programsIn(words, isHive).filter((at) => {
+    const before = words.slice(0, at);
+    const given = before.slice(before.findLastIndex((word) => SHELLS.has(nameOf(word))) + 1);
+    const isOfScript = given.length < at && given.some(({ text }) => !text.startsWith("-")) && !given.some(({ text }) => text === ";" || text === "+");
+    return !isOfScript && !before.slice(1).some((word) => WORDS_FROM_ELSEWHERE.has(nameOf(word)));
+  });
+}
+
 /** Whether the words, which start with a program of WORDS_FROM_ELSEWHERE called `name`, have it run a hive, itself or by a shell. It can give that hive words that aren't in the command, and `mcp` could be one. Each place where its command could start spends the budget. */
 function givesHiveWords(name: string, run: Word[]): boolean {
   if (!run.some(({ text }) => /hive/i.test(text))) return false;
+  const texts = givenIn(run).map(({ text }) => text);
   for (const at of name === "find" ? [0] : commandStarts(run, 1)) {
-    budget -= run.length - at;
+    const words = run.slice(at);
+    const text = words.map((word) => word.text).join(" ");
+    budget -= text.length;
     if (budget < 0) return true; // judge() refuses the command then.
-    if (programsIn(run.slice(at), isHive).length > 0) return true;
+    if (name === "parallel") texts.push(text); // It joins its words, as JOINS_WORDS says.
+    else if (hivesIn(words).length > 0) return true;
   }
-  // parallel also takes a word with spaces in it for a whole command, as in `parallel -I% 'hive % f'`.
-  const texts = [...givenIn(run), ...(name === "parallel" ? run.filter((word) => /\s/.test(word.text)) : [])].map(({ text }) => text);
-  return texts.flatMap((text) => readingsOf(text)).some((tokens) => tokens !== null && commandsIn(tokens).some((part) => programsIn(wordsOf(part), isHive).length > 0));
+  return texts.flatMap((text) => readingsOf(text)).some((tokens) => tokens !== null && commandsIn(tokens).some((part) => hivesIn(wordsOf(part)).length > 0));
 }
 
 /** What the command in the tokens is, or null when it is none that the guard has a word on. `from` is where it comes from: the agent's `own` command, a `command` within it, or a `piece` of text, as `isGuarded` has it. */
@@ -1494,7 +1506,8 @@ function kindOf(part: Token[], from: "own" | "command" | "piece"): Kind | null {
   let start = 0;
   while (written[start]?.raw === "{") start++;
   const words = written.map((word, at) => (at === start ? opened(word) : word));
-  const first = words.findIndex((word, at) => at >= start && !isAssignment(word));
+  // The `2` that `opened` leaves of `{2>x hive mcp f; }` is only a descriptor.
+  const first = words.findIndex((word, at) => at >= start && !isAssignment(word) && !(word !== written[at] && /^\d+$/.test(word.raw)));
   if (first < 0) return null;
   const program = words[first]!;
   // The agent's own shell leaves a `{fd}` as it is, where it takes none for a descriptor. In a command within, csh would make `{git}` into `git`, and xargs or find put a name in place of it.
@@ -1515,7 +1528,7 @@ function kindOf(part: Token[], from: "own" | "command" | "piece"): Kind | null {
     const given = textOf(name, run.slice(1));
     for (const text of runBy(run)) if (isGuarded(text, piece || !(JOINS_WORDS.has(name) || text === given))) return "hidden";
     if (hereStrings(part).some(({ text }) => isGuarded(text, piece || !runsStdin(words)))) return "hidden";
-    if (gitsIn(run).some((at) => kindOf(run.slice(at), piece ? "piece" : "command") !== null)) return "hidden";
+    if ([...gitsIn(run), ...hivesIn(run)].some((at) => kindOf(run.slice(at), piece ? "piece" : "command") !== null)) return "hidden";
     // What a shell behind the program is given to run is a command, and no piece, as in `nice zsh -c '- git push'`.
     return !piece && givenIn(run).some(({ text }) => isGuarded(text)) ? "hidden" : null;
   }
@@ -1525,12 +1538,18 @@ function kindOf(part: Token[], from: "own" | "command" | "piece"): Kind | null {
     return kindOf(command, from === "piece" ? "piece" : "command") !== null ? "hidden" : null;
   }
   const rest = words.slice(first + 1);
+  if (name === "for") { // Its command can come right after its variable, as in `for x do hive mcp f; done` or `for x { hive mcp f; }`.
+    const opens = rest.findIndex((word) => word.raw === "do" || word.raw === "{");
+    return opens >= 0 && kindOf(rest.slice(opens + 1), from) !== null ? "hidden" : null;
+  }
   if (name === "security") return "security";
   if (name === "gh") return "gh";
   if (isHive(name)) {
     const sub = rest[0];
     if (name === "hive" && sub?.text === "test") return "test";
     if (sub?.text === "mcp") return "mcp";
+    // A piece can start at a hive that is only an argument, as that of `if grep -q hive docs/*.md; then`, and `hivesIn` finds one that is run.
+    if (from === "piece") return null;
     // Whatever the shell puts in place of the first word could be `mcp`, or nothing, so that the next word is the first. A `(` after either word can be a glob that matches a file called `mcp`, as in `hive (mcp)` or `hive m(c)p`.
     return program.cut || sub?.expands || sub?.cut ? "hidden" : null;
   }
@@ -1907,7 +1926,7 @@ function* runBy(run: Word[]): Generator<string> {
   for (let at = 0; at < texts.length; at++) {
     const text = texts[at]!;
     const name = path.basename(text.replace(/^=/, "")); // Quoted or not, since it is read again unquoted.
-    if (GUARDED.includes(name) || isHive(name) || !/^[\w@%+=:,./-]+$/.test(text) || isAssignment(words[at]!) || SETS.test(text) || WORDS_FROM_ELSEWHERE.has(name) || MOVES.has(name) || isOtherShell(name)) {
+    if (GUARDED.includes(name) || !/^[\w@%+=:,./-]+$/.test(text) || isAssignment(words[at]!) || SETS.test(text) || WORDS_FROM_ELSEWHERE.has(name) || MOVES.has(name) || isOtherShell(name)) {
       const unquoted = texts.slice(at).join(" ");
       yield unquoted;
       const written = words.slice(at).map((word) => word.raw).join(" ");
@@ -2084,7 +2103,10 @@ function shellAt(words: Word[], at: number): { command?: Word | undefined; stdin
   return { stdin: stdin || next === undefined || mayVanish(next) || namesStdin(next) };
 }
 
-/** Where the command of an `xargs` or a `parallel` whose words start at `from` could start. An option could have its value attached or in the next word, as `-Eend` and `-0n 4` do, so both readings count. */
+/** The long options of `xargs` and `parallel` that take no value, of those in common use. */
+const TAKE_NONE = new Set(["--null", "--no-run-if-empty", "--verbose", "--interactive", "--exit", "--open-tty", "--tag", "--keep-order", "--line-buffer", "--dry-run", "--bar", "--progress", "--eta", "--pipe", "--will-cite"]);
+
+/** Where the command of an `xargs` or a `parallel` whose words start at `from` could start. An option that isn't known to take no value could have its value attached or in the next word, as `-Eend` and `-0n 4` do, so both readings count. */
 function* commandStarts(words: Word[], from: number): Generator<number> {
   const starts = new Set([from]); // Where a word is that could be an option or the command, in no order but never before the one that adds it.
   for (const i of starts) {
@@ -2093,7 +2115,7 @@ function* commandStarts(words: Word[], from: number): Generator<number> {
     if (text.startsWith("-")) {
       const takesNext = /^-[a-zA-Z0-9]*[EIJLRSPadnsjNC]$/.test(text); // The last three are parallel's.
       if (!takesNext || text.length > 2) starts.add(i + 1);
-      if (takesNext || /^--[^=]+$/.test(text)) starts.add(i + 2);
+      if (takesNext || (/^--[^=]+$/.test(text) && !TAKE_NONE.has(text))) starts.add(i + 2);
     } else yield i;
   }
 }
@@ -3263,7 +3285,7 @@ function isGuarded(command: string, piece = false): boolean {
 function guards(command: string, piece: boolean): boolean {
   try {
     return readingsOf(command, piece).some((tokens) => {
-      if (tokens === null) return (piece ? mentions : couldRun)(command.replace(/\bhive\b/gi, "hive"), GUARDED); // As `isHive` has it.
+      if (tokens === null) return (piece ? mentions : couldRun)(command, GUARDED);
       if ([...innerOf(tokens), ...onStdin(tokens).map(({ text }) => text)].some((inner) => isGuarded(inner, piece))) return true;
       return commandsIn(tokens).some((part) => kindOf(part, piece ? "piece" : "command") !== null);
     });

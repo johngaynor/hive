@@ -123,10 +123,9 @@ function namedIn(texts: string[]): string[] {
   return [...new Set(names)].filter((name) => name.trim() !== "");
 }
 
-/** The host that `url` goes to over plain http, or undefined for one of HERE and for any other url. For one that can't be parsed, it is what is written there, so that this one isn't passed over. */
+/** The host that `url` goes to over plain http, or undefined for one of HERE and for any other url. One that can't be parsed isn't passed over, and nothing of it is given, as `hostOf` has it. */
 function plainHost(url: string): string | undefined {
-  const [, written] = /^http:\/\/([^/]+)/i.exec(url.trim()) ?? [];
-  if (written === undefined) return undefined;
-  const host = URL.parse(url.trim())?.hostname ?? written;
+  if (!/^http:\/\/[^/]/i.test(url.trim())) return undefined;
+  const host = URL.parse(url.trim())?.hostname ?? "a url that hive can't parse";
   return HERE.includes(host) ? undefined : host;
 }
