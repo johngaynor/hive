@@ -53,6 +53,14 @@ for (const [what, change, own, outOfDate] of CHANGES) {
   });
 }
 
+test("a watch of another repo starts and goes on while hive runs no git in the checkout of its own code", async (t) => {
+  const [{ checkout }, own] = [clonedRepo(t), clonedRepo(t).checkout];
+  writeFileSync(path.join(own, ".git/commondir"), "");
+  const watch = newWatch(checkout, {}, own);
+  assert.deepEqual(await pass(watch), []);
+  assert.equal(isOutOfDate(watch), false);
+});
+
 /** Each row is a git command that asks whether main is up to date, where a failure means no. */
 for (const command of ["cat-file -e", "merge-base --is-ancestor"]) {
   test(`a git ${command} that a signal ended isn't taken as main being behind`, async (t) => {

@@ -18,7 +18,7 @@ import { watchOf } from "../src/watch/file.ts";
 import { makeWorktree } from "../src/git/worktree.ts";
 import { CLI, LIMIT, LOST, NAMED, WAITS, dispatcherIn, hasBegun, isGoing, leadNames, letEnd, otherComputer, portOf, rowsIn, runsOn, sandboxMark, startDispatcher, startNamed, startedBy, tokenOf } from "./dispatching.ts";
 import type { Computer } from "./dispatching.ts";
-import { TAKES_AREAS, clonedRepo, fakeGh, ghPull, newRun, setEnv, until } from "./fake-claude.ts";
+import { TAKES_AREAS, clonedRepo, fakeGh, ghPull, newRun, setEnv, until, whyRefused } from "./fake-claude.ts";
 import { STOPS, workingClaude } from "./fake-cli.ts";
 import { fakeTelegram } from "./fake-telegram.ts";
 import { remember } from "./leftovers.ts";
@@ -505,6 +505,36 @@ test("hive uninstall watch with a space's folder removes the watch of each of th
   const gone = mini.hive("uninstall", "watch", outside);
   undo();
   assert.deepEqual([gone.status, gone.stderr], [0, ""]);
+  assert.deepEqual(installedOn(mini), []);
+});
+
+test("hive install watch and hive uninstall watch with a space's folder say which of its repos they pass over, since hive runs no git there, and why", async (t) => {
+  const [web, api] = [clonedRepo(t).checkout, clonedRepo(t).checkout];
+  const mini = mac(t);
+  const space = withSpace(mini, { web, api });
+  const worktree = makeWorktree(web, "A card").folder;
+  const commondir = path.join(web, ".git/commondir");
+  writeFileSync(commondir, "");
+  const why = whyRefused(web);
+  const added = mini.hive("install", "watch", space, space);
+  assert.deepEqual([added.status, added.stderr], [0, ""]);
+  assert.equal(added.stdout, `${saysOfWatches(mini, [api])}A repo that is added to the space acme later gets no watch by this. Run this again then.\nrepos/web of the space acme is passed over, since hive can't use that link: ${why} Run this again after that, unless its repo has a watch by then.\n`);
+
+  rmSync(commondir);
+  assert.equal(mini.hive("install", "watch", web).status, 0);
+  writeFileSync(commondir, "");
+  const kept = `repos/web of the space acme is passed over, since hive can't use that link: ${why} If its repo still has a watch then, run this again.\n`;
+  const removed = mini.hive("uninstall", "watch", space);
+  assert.deepEqual([removed.status, removed.stderr], [0, ""]);
+  assert.equal(removed.stdout, `No watch starts at login any more for:\n  ${api}\nOne that runs now goes on until you stop it.\n${kept}`);
+  const none = mini.hive("uninstall", "watch", space);
+  assert.deepEqual([none.status, none.stdout, none.stderr], [1, "", `No watch is installed for any other repo of the space ${space}, so nothing is removed. ${kept}`]);
+  saysOfWatches(mini, [web]);
+
+  assert.equal(mini.hive("install", "watch", api).status, 0);
+  const both = mini.hive("uninstall", "watch", space, worktree); // git works in the worktree, so by it the watch of web goes.
+  assert.deepEqual([both.status, both.stderr], [0, ""]);
+  assert.equal(both.stdout, `No watch starts at login any more for:\n  ${api}\n  ${web}\nOne that runs now goes on until you stop it.\n${kept}`);
   assert.deepEqual(installedOn(mini), []);
 });
 

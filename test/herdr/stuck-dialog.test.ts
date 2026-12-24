@@ -42,6 +42,8 @@ const NO_SPACES = { noRepo: "hive can't read your spaces, so it can't tell: EACC
 /** What cards.ts gives when hive runs no git in the worktree in `folder`, since its .git leads elsewhere, or is gone, as it is while hive clears the worktree away. */
 const replaced = (folder = FOLDER) => ({ noRepo: `hive runs no git in the worktree ${folder}, since its .git leads to "/x", and should lead to /y.`, noGitIn: { folder, gone: false } });
 const GONE = { noRepo: `hive runs no git in the worktree ${FOLDER}, since its .git leads to no git folder, and should lead to /y.`, noGitIn: { folder: FOLDER, gone: true } };
+/** What cards.ts gives when hive runs no git in the main folder `folder`, since the repo's own git folder has a commondir. */
+const noGitInMain = (folder: string) => ({ noRepo: `hive runs no git in ${folder}, since the git folder of its repo, ${folder}/.git, has a commondir.`, noGitIn: { folder, gone: false, main: true } });
 
 /** V3 with these cards, whose tile Needs you is drawn, and the dialog of the card in /code/sort over it. `more` is as `reads` takes it. */
 async function v3(cards: object[], more: object = {}) {
@@ -306,6 +308,8 @@ const STOPS: [what: string, first: object, cards: object[], then: object, says: 
   ["is of another space of hive's than the panel's, with one repo, beside one of the same name that can't be read", SEVERAL, [], { repo: "/code/docs", labels: ["Space/t"], hiveSpace: spaceAt("t"), unread: [{ name: "web", why: CLOSED }] }, ELSEWHERE],
   ["is in a worktree that hive runs no git in now", {}, [], { ...NONE, hiveSpace: null, ...replaced() }, replaced().noRepo],
   ["is read no more, since the only terminal is in another worktree, which hive runs no git in", {}, [], { ...NONE, hiveSpace: null, ...replaced("/code/sort-2") }, ELSEWHERE],
+  ["is read no more, since the only terminal is in its repo's main folder, which hive runs no git in", {}, [], { ...NONE, hiveSpace: null, ...noGitInMain("/code/api") }, noGitInMain("/code/api").noRepo],
+  ["is read no more, since the only terminal is in another repo's main folder, which hive runs no git in", {}, [], { ...NONE, hiveSpace: null, ...noGitInMain("/code/web") }, ELSEWHERE],
   ["is read no more, since hive can't read its spaces", SEVERAL, [], { ...NONE, hiveSpace: null, ...NO_SPACES }, NO_SPACES.noRepo],
   ["is read no more, since no terminal is in a repo", {}, [], { ...NONE, hiveSpace: null, noRepo: null }, "Open a terminal in a repo to see its cards."],
   ["runs, and is of the one repo that git still opens", SEVERAL, [working()], { unread: [{ name: "api", why: CLOSED }], repo: "/code/web" }, "The card is no longer stuck. It is Working: build"],
@@ -405,6 +409,7 @@ const BEFORE: [what: string, at: object, says: string, then?: object][] = [
   ["may be in either of two repos that git can't open", { unread: ["docs", "web"].map((name) => ({ name, why: CLOSED })) }, `Couldn't read the cards of docs: ${CLOSED}\nCouldn't read the cards of web: ${CLOSED}`],
   ["was in a space that couldn't be used any more", { ...NONE, noRepo: NO_LINK }, NO_LINK],
   ["is in a worktree that hive ran no git in any more", { ...NONE, hiveSpace: null, ...replaced() }, replaced().noRepo],
+  ["may be of the repo whose main folder hive ran no git in any more", { ...NONE, hiveSpace: null, ...noGitInMain("/code/web") }, noGitInMain("/code/web").noRepo],
   ["went from a repo, with a terminal in another space's folder, which then can't be used,", { hiveSpace: spaceAt("t") }, ELSEWHERE, BAD_T],
 ];
 for (const [what, at, note, then] of BEFORE) {

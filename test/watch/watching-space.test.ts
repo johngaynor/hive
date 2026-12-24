@@ -1,10 +1,12 @@
 // Starts hive: watching
 import assert from "node:assert/strict";
-import { chmodSync, symlinkSync } from "node:fs";
+import { chmodSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { git } from "../../src/git/git.ts";
 import { lockWatch } from "../../src/watch/file.ts";
-import { clonedRepo, inSpace, linkSecondRepo } from "../fake-claude.ts";
+import { clonedRepo, inSpace, linkLost, linkSecondRepo, whyBare } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
 import "../leftovers.ts";
 
@@ -13,6 +15,14 @@ const RUNS = "A hive watch runs for <repo>, and starts each issue in Todo of the
 const NONE = "No hive watch runs for <repo>, ";
 const UNUSABLE = "hive.yaml on origin's default branch can't be used:\n";
 
+/** Makes a folder in `folder` whose .git leads to a new bare repo in it, and gives it back. */
+function bareProject(folder: string): string {
+  const project = path.join(folder, "project");
+  git(folder, "init", "--quiet", "--bare", "project/.bare");
+  writeFileSync(path.join(project, ".git"), "gitdir: ./.bare\n");
+  return project;
+}
+
 /** Each row is a space of two repos: what its first repo by name, api, and its second have, as whether a watch runs for it and what its hive.yaml says, where a third link, web, leads, given the first's main folder, or null when there is none, how each one's paragraph starts, and the exit code. */
 const SPACES: [what: string, api: [runs: boolean, yaml: string], own: [runs: boolean, yaml: string], web: ((first: string) => string) | null, says: [string, string], code: number][] = [
   ["a watch runs for both", [true, "issues: LAB\n"], [true, "issues: LAB\n"], null, [RUNS, RUNS], 0],
@@ -20,6 +30,7 @@ const SPACES: [what: string, api: [runs: boolean, yaml: string], own: [runs: boo
   ["a watch runs for both and the first is linked again after the second", [true, "issues: LAB\n"], [true, "issues: LAB\n"], (first) => first, [RUNS, RUNS], 0],
   ["a third link leads to a folder that is gone", [true, "issues: LAB\n"], [false, "issues: LAB\n"], (first) => path.join(first, "gone"), [RUNS, NONE], 0],
   ["a third link leads to a folder that is no checkout", [true, "issues: LAB\n"], [false, "issues: LAB\n"], (first) => path.dirname(first), [RUNS, NONE], 0],
+  ["a third link leads to a folder whose .git leads to a bare repo", [true, "issues: LAB\n"], [false, "issues: LAB\n"], (first) => bareProject(path.dirname(first)), [RUNS, NONE], 0],
   ["the hive.yaml of the first can't be used", [true, "issues: [\n"], [true, "issues: LAB\n"], null, [UNUSABLE, RUNS], 1],
 ];
 for (const [what, api, own, web, says, code] of SPACES) {
@@ -44,6 +55,29 @@ for (const [what, api, own, web, says, code] of SPACES) {
     assert.equal(stderr, "");
     assert.equal(stdout, paragraphs.join("\n"));
     assert.equal(status, code);
+  });
+}
+
+/** Each row is why hive can't open the first repo of a space, what makes it so, given the link to it and its main folder, and how what hive says of it starts, given the folder that the link leads to. */
+const CLOSED: [what: string, close: (t: TestContext, link: string, first: string) => void, why: (folder: string) => string][] = [
+  ["the git folder of the first has a commondir", (_, __, first) => writeFileSync(path.join(first, ".git/commondir"), ""), (folder) => `hive runs no git in ${folder}, since the git folder of its repo, ${folder}/.git, has a commondir, `],
+  ["the link to the first leads to a worktree whose .git is gone", (t, link) => linkLost(t, link), (folder) => `hive runs no git in the worktree ${folder}, since its .git leads to no git folder, `],
+  ["git can't use the first's .git", (_, __, first) => rmSync(path.join(first, ".git/HEAD")), () => "fatal: not a git repository"],
+  ["the first has files, and core.bare is on in its config", (_, __, first) => git(first, "config", "core.bare", "true"), (folder) => whyBare(folder)],
+];
+for (const [what, close, why] of CLOSED) {
+  test(`hive watching in the folder of a space with two repos says why it can't open the first, and what it says of the second in its main folder, when ${what}`, (t) => {
+    const { checkout } = clonedRepo(t, { space: false });
+    const space = inSpace(t, checkout);
+    const [first] = linkSecondRepo(t, space, checkout) as [string, string];
+    const link = path.join(space, "repos/api");
+    close(t, link, first);
+    const own = hive(checkout, "watching");
+    assert.equal(own.status, 0, own.stderr);
+    const { status, stdout, stderr } = hive(space, "watching");
+    assert.deepEqual([status, stderr], [1, ""]);
+    assert.ok(stdout.startsWith(`hive can't open the repo api: ${why(realpathSync(link))}`), stdout);
+    assert.deepEqual(stdout.split("\n\n").slice(1), [own.stdout]);
   });
 }
 
