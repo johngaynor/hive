@@ -152,14 +152,17 @@ for (const [what, run, counts, without] of BEFORE) {
 /** A run that went as one and ended on that day of the month. */
 const onDay = (day: number, seconds: number) => ({ ...PASSED, time: `2026-12-${day}T10:00:00.000Z`, seconds });
 
-const FIVE = [onDay(15, 1100), onDay(14, 630), onDay(13, 640), onDay(12, 620), onDay(11, 650)];
+/** Five runs whose newest stands last. The one in the middle by its seconds is in the middle neither by its time nor in the file. */
+const FIVE = [onDay(14, 1100), onDay(13, 620), onDay(12, 650), onDay(11, 630), onDay(15, 640)];
 
 /** Each row is the lines of the history, and the seconds that a run goes by then. */
 const MEDIANS: [what: string, lines: object[], seconds: number][] = [
   ["5 runs is the one in the middle", FIVE, 640],
-  ["6 runs is that of the newest 5, wherever the oldest stands in the file", [...FIVE.slice(0, 2), onDay(10, 5000), ...FIVE.slice(2)], 640],
+  // By the oldest 5, the first 5 or the last 5 of the file it would be 630, and by all 6 it would be 635.
+  ["6 runs is that of the newest 5, wherever the oldest stands in the file", [...FIVE.slice(0, 1), onDay(10, 100), ...FIVE.slice(1)], 640],
   ["4 runs is the mean of the two in the middle", [onDay(14, 900), onDay(13, 100), onDay(12, 401), onDay(11, 200)], 300.5],
-  ["two split runs that overlap has each with its own shards", [shardOf("a", "1/2", 40), shardOf("b", "1/2", 140, 1), shardOf("a", "2/2", 60, 2), shardOf("b", "2/2", 160, 3)], 200],
+  // The split ones took 100 and 300. With the shards of one given to the other they would take 200 each, and the median would be 200. With neither counted, it would be 400.
+  ["one run that went as one and two split runs that overlap has each split one with its own shards", [onDay(14, 400), shardOf("a", "1/2", 40), shardOf("b", "1/2", 140, 1), shardOf("a", "2/2", 60, 2), shardOf("b", "2/2", 160, 3)], 300],
   ["6 runs has a split one among the newest by its last shard, though its first ended before all the others", [shardOf("a", "1/2", 40, 0, { time: "2026-12-09T10:00:00.000Z" }), shardOf("a", "2/2", 60), onDay(14, 200), onDay(13, 300), onDay(12, 400), onDay(11, 500), onDay(10, 600)], 300],
 ];
 

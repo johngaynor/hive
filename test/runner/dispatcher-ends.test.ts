@@ -273,7 +273,8 @@ const SMALLEST: [seconds: number | number[], testShards: number, free: number, s
   [149, 32, 8, 1, null, { level: "low" }],
   [150, 32, 8, 2, BY_TIME, { level: "low" }],
   [630, 32, 8, 6, BY_TIME, { level: "low" }],
-  [[1100, 630, 640, 620, 650, 5000], 32, 8, 6, BY_TIME, { level: "low" }],
+  [[1100, 640, 650, 620, 630], 32, 8, 6, BY_TIME, { level: "low" }], // The newest alone would give 11, and the mean 7.
+  [[200, 900, 800, 300, 250, 5000], 32, 8, 3, BY_TIME, { level: "low" }], // The newest 5 give 300 seconds. The oldest 5 would give 800, and all 6 would give 550.
   [630, 32, 3, 3, BY_MACHINES, { level: "low" }],
   [630, 4, 8, 4, BY_FILE, { level: "low" }],
   [630, 4, 8, 4, BY_FILE, { level: "max" }],

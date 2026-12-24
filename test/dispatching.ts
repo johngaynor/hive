@@ -78,7 +78,7 @@ export const uses = () => {
 export function countedBefore(seconds: number | number[], areas: string[] = [], without: string[] = [], tests = 500): void {
   const orNone = (names: string[]) => (names.length > 0 ? names : undefined);
   const lines = [seconds].flat().map((took, i) => JSON.stringify({ time: `2026-12-${20 - i}T10:00:00.000Z`, repo: "repo", seconds: took, cpu: 900, passed: true, tests, areas: orNone(areas), without: orNone(without) }));
-  save(path.join(hiveFolder(), "compute.jsonl"), `${lines.join("\n")}\n`);
+  save(path.join(hiveFolder(), "compute.jsonl"), `${lines.reverse().join("\n")}\n`); // The oldest first, as hive adds them.
 }
 
 /** Whether the dispatcher says that its two machines are idle. */
