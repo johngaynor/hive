@@ -55,6 +55,7 @@ To see how often each step ran, how long it took and what it cost, run `hive log
 build: 41 runs, 512 minutes, $63.10
 build/tests: 77 runs, 230 minutes, 41 of them waiting, $0.00
 plan: 40 runs, 118 minutes, $21.45
+plan/score: 40 runs, 31 minutes, $3.60
 pr: 36 runs, 74 minutes, $9.30
 qa: 37 runs, 88 minutes, $14.76
 review: 44 runs, 96 minutes, $18.02
@@ -70,6 +71,11 @@ Findings: 7, on 4 cards
   Found first by reviewer: 2 Important, on 1 card
   Found first by reviewer: 2 Not met, on 2 cards
   Found first by tests: 1 Minor, on 1 card
+Scores: 38, on 36 cards
+  Plan quality: 31 of 38 passed, 82%, 29 of 36 in round 1
+    under base 2431b93: 12 of 18 passed
+    under base 9f0c2aa: 19 of 20 passed
+  Judges that crashed: 2, on 2 cards
 Asked the human: 9 times, on 7 cards
 Test runs that failed: 14, on 8 cards
 Flaky runs: 3, on 2 cards
@@ -77,13 +83,19 @@ Flaky runs: 3, on 2 cards
 
 The tests of a step say how many of their minutes they waited in line for a machine, from the `waited` of the lines that have it. With no `waited` on any of a step's lines, its line has no such part.
 
-The lines after the steps count the times that a card was sent back to an earlier step, the findings that the steps logged, the steps that ended `needs-human`, the runs of the tests that ended `failed`, and the flaky runs, each with how many cards they were on.
+The lines after the steps count the times that a card was sent back to an earlier step, the findings that the steps logged, the scores that judges gave, the steps that ended `needs-human`, the runs of the tests that ended `failed`, and the flaky runs, each with how many cards they were on.
 
 `Sent back from` has a line for each pair of steps where a card was sent back from the one to the other, whatever the factory calls its steps. A `done` line counts when the same run of the card first finished the step in `next` before it first finished the step that it leaves. So the way forward again after a send-back, such as from build to review, doesn't count. The largest count comes first, and those with the same count go by the names of the two steps, in the order of the alphabet. When no card was sent back, there is the one line `Sent back to an earlier step: 0 times, on 0 cards`. The log doesn't say which order a factory's steps have, so for a card that skipped steps at first and was sent to one of them later, as `Flow/fast` does in the default factory when pr sends a card to review, a later move forward can count too.
 
 `Findings` counts every item of every line's `findings`, whatever its step, and the cards of those lines. Under it is a line for each kind, a kind being a grade with a class, compared with no regard to case and shown as it was first logged, with how many there were. The kinds go by count, largest first, and those with the same count by grade and then class, in the order of the alphabet. At most 10 are shown, and a last line such as `  and 3 more kinds` says how many more there are. A line with no `findings`, as an older hive wrote, counts as none, as does an item without a string `grade` and `class`. With no finding, the line is `Findings: 0`, with no kinds under it.
 
 After the kinds comes a line for each finder and grade, from the findings' `by`, with how many findings it was first to find and on how many cards. Finders and grades are compared and shown as kinds are, and the lines go by finder and then grade, in the order of the alphabet. A card can be in several of these lines, so their cards don't add up. A finding with no `by`, or with one that is blank or isn't text, is in none of them, and still counts in the lines above. When no finding has a `by`, there are no such lines.
+
+`Scores` counts [the scores that judges gave](#the-score-of-a-step), which are the `scored` lines, and the cards of those lines. With no score, there is no such line, nor any of those under it:
+
+- **Each scorer has a line,** by its name, in the order of the alphabet with capitals first. It says how many of its scores passed, by their `passed`, that as a percentage, rounded, and how many of those with `round` 1 passed. Names that differ only in their capitals are two scorers. A line break or a tab in a name shows as a sign, such as `␊`. A scorer of several steps, or of several factories that have one of that name, has one line for all of them. A score from before hive kept the `round` counts, but not in round 1.
+- **Under it is a line for each import commit that its scores were under,** from their `imports`, with the import file's name, the first 7 characters of the commit and how many of the scores under it passed. They go by the import file's name, and those of one file by which commit has a score of that scorer in the log first. So an older version of an imported factory usually comes above a newer one. It comes below when the scorer's first score under the newer one was logged before its first under the older one, such as when a card that started later was scored sooner. A score under two import files counts in a line of each, and one with no `imports` is in none.
+- **`Judges that crashed` counts the `crashed` lines of judges,** which are in none of the lines above it. It is there only when there are both a score and such a judge. A judge that was killed isn't counted here.
 
 In all of these lines, two runs of a card count as two cards, and a routine's runs of the tests count as runs but are on no card. With no flaky run, the last line is `Flaky runs: 0`. With no log yet, it says that nothing is logged. A line that it can't read, such as one cut off when the power went, is skipped, and a note at the end says how many were.
 
@@ -124,7 +136,7 @@ The second line ends in one of these ways:
 
 The line doesn't say why the judge chose its label. `hive run` prints that as the judge ends, as in `Plan quality gives plan the label approve: It names who it is for.`
 
-`hive log` sums up the judges of a step in a line of their own, such as `plan/score: 12 runs, 9 minutes, $1.08`, with those that crashed or were stopped. The judges of whole cards count in the line of the step that led to the end. Their time and cost aren't in the line of the step. What Herdr shows of a card, such as its cost and its timeline, leaves its judges out too.
+`hive log` sums up the judges of a step in a line of their own, such as `plan/score: 12 runs, 9 minutes, $1.08`, with those that crashed or were stopped. The judges of whole cards count in the line of the step that led to the end. Their time and cost aren't in the line of the step. It also says how many scores of each scorer passed, under `Scores`, as [the log](#the-log) shows. What Herdr shows of a card, such as its cost and its timeline, leaves its judges out too.
 
 ## Judging the review's readers
 
