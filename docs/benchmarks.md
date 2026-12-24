@@ -202,7 +202,7 @@ What a trial leaves out:
 - **It writes no event** to [the events file](the-events-file.md#the-events-file), so the notifier sends nothing.
 - **hive files no issue from it,** also when `issues` in the repo's `hive.yaml` names a place. [The cards that a step gives](routines.md#where-the-pr-steps-cards-go) stay in its hand-off, and the trial waits for an answer. A [flaky test](the-log.md#the-log) of a trial is filed nowhere.
 
-**Its steps' agents get no `git push`, `gh pr create` or `gh pr edit`, and nothing of a space, and their commands in the sandbox can't read the real repo.** [What a trial's agents get](what-an-agent-can-do.md#what-a-trials-agents-get) says more, also of the ways that this leaves open to an agent that means harm. So a step that is to reach GitHub, such as `pr`, belongs among those to stop before.
+**Its steps' agents get no `git push`, `gh pr create` or `gh pr edit`, and their commands in the sandbox can't read the real repo.** Nor are they given the `CLAUDE.md`, the designs or the other repos of a space that the real repo is in. [What a trial's agents get](what-an-agent-can-do.md#what-a-trials-agents-get) says more, also of the ways to the real repo that stay open. So a step that is to reach GitHub, such as `pr`, belongs among those to stop before.
 
 **Its services come up [as a card's do](step-keys.md#bringing-up-a-steps-services),** which leaves two gaps in a repo whose `hive.yaml` names services:
 
