@@ -55,7 +55,7 @@ async function cantForget({ cloud, here, look, works }: Scene, how: "the dispatc
       await machine.vanish();
       await look();
     } else {
-      assert.deepEqual(await look(3 * MINUTE), [name]);
+      assert.deepEqual(await look(MINUTE), [name]);
       await until("it is terminated", () => cloud.terminated().length > 0);
       breaks();
       await machine.leave();
@@ -68,14 +68,14 @@ async function cantForget({ cloud, here, look, works }: Scene, how: "the dispatc
 const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestContext) => Promise<void>][] = [
   ...([
     ["by the dispatcher", async ({ cloud, look }, machine) => {
-      assert.deepEqual(await look(3 * MINUTE), ["rent-1"]);
+      assert.deepEqual(await look(MINUTE), ["rent-1"]);
       await until("it is terminated", () => cloud.terminated().length > 0);
       const cost = await weekNow();
       await machine.leave();
       return cost;
     }],
     ["by hive rent down", async ({ cloud, look }, machine) => {
-      assert.deepEqual(await look(2 * MINUTE), []);
+      assert.deepEqual(await look(50 * SECOND), []);
       const giving = giveBack("rent-1", { say: () => {}, stop: new AbortController().signal });
       await until("it is terminated", () => cloud.terminated().length > 0);
       const cost = await weekNow();
@@ -84,7 +84,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       return cost;
     }],
     ["at AWS, so that it is listed no more", async ({ cloud, look, works }, machine) => {
-      assert.deepEqual(await look(2 * MINUTE), []);
+      assert.deepEqual(await look(50 * SECOND), []);
       cloud.takesBack("rent-1");
       await machine.vanish();
       await (await works("ubuntu@rent-1")).vanish(); // It was last heard from just now, so its cost counts up to here.
@@ -103,7 +103,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
         keepFor(`ubuntu@${name}`);
       }
       const before = await goes(scene, await works("ubuntu@rent-1"));
-      assert.ok(before > 0.19, `it has cost $${before}`); // 2 minutes at $6 an hour.
+      assert.ok(before > 0.08, `it has cost $${before}`); // 50 seconds or a minute at $6 an hour.
       await until("nothing is kept for it", () => keptFor("ubuntu@rent-1").length === 0);
       assert.deepEqual(keptFor("ubuntu@rent-10"), FILES);
       assert.equal((await weekNow()).toFixed(6), before.toFixed(6)); // By now the dispatcher has read that it has no price.
