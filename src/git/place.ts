@@ -236,6 +236,11 @@ function gitDirOf(folder: string): string {
   return from(folder, lineOf(dotGit, "gitdir: "));
 }
 
+/** Whether the .git of `folder` leads to the git folder of a worktree, which has a commondir where a repo's own has none. False when that can't be told, as when that git folder is gone. */
+export function namesWorktree(folder: string): boolean {
+  return tried(() => (lstatSync(path.join(gitDirOf(folder), "commondir")), folder)) !== null;
+}
+
 /** The shared git folder that the git folder `gitDir`, a real path, names. A repo's own names none, and is that itself. */
 function commonDirOf(gitDir: string): string {
   const file = path.join(gitDir, "commondir");

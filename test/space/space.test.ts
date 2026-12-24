@@ -17,7 +17,7 @@ import { makeWorktree } from "../../src/git/worktree.ts";
 import { NOTHING_LOGGED } from "../../src/card/log-summary.ts";
 import { readRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";
-import { DEFAULT, DOCS, clonedRepo, commands, fakeClaude, inSpace, linkSecondRepo, ownSpaceFolder, setEnv, swap } from "../fake-claude.ts";
+import { DEFAULT, DOCS, clonedRepo, commands, fakeClaude, inSpace, linkLost, linkSecondRepo, ownSpaceFolder, setEnv, swap } from "../fake-claude.ts";
 import { FACTORY, asks, hive } from "../fake-cli.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
 import { unfetchShipped } from "../factory/shipped-shared.ts";
@@ -858,6 +858,24 @@ const NOT_FOR: [what: string, file: string, isFor: string, make: (t: TestContext
   ["git can't list the worktrees of the repo that its factory is for", "factory: small\n", "api", (t, _repos, _web, api) => gitFails(t, api, "worktree list"), "  Uses the space acme's factory small\n", ["web"]],
   ["git can't open the repo that its factory is for", "factory: small\n", "api", (_t, _repos, _web, api) => rmSync(path.join(api, ".git/HEAD")), "  Uses the space acme's factory small\n", ["web"]],
   [
+    "the folder of the repo that its factory is for can't be entered",
+    "factory: small\n",
+    "api",
+    (t, repos, _web, api) => {
+      const closed = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-"))); // One of its own, since what removes api runs before a t.after here could open it again.
+      cpSync(api, closed, { recursive: true });
+      chmodSync(closed, 0o000);
+      t.after(() => {
+        chmodSync(closed, 0o755);
+        rmSync(closed, { recursive: true });
+      });
+      rmSync(path.join(repos, "api"));
+      symlinkSync(closed, path.join(repos, "api"));
+    },
+    "  Uses the space acme's factory small\n",
+    ["web"],
+  ],
+  [
     "the link to the repo that its factory is for leads nowhere",
     "factory: small\n",
     "api",
@@ -931,7 +949,76 @@ const NOT_FOR: [what: string, file: string, isFor: string, make: (t: TestContext
     "  Uses the space acme's factory small\n",
     ["web"],
   ],
+  ...(
+    [
+      ["where a card's worktree was, and its .git is a link to its git folder", (_, web) => makeWorktree(web, "A card").folder, "link"],
+      ["inside a worktree whose .git was replaced, and its .git is a link to its git folder", (t) => path.join(replacedWorktree(t), "inner"), "link"],
+      ["inside a worktree whose .git was replaced, and its .git is a file that names its git folder", (t) => path.join(replacedWorktree(t), "inner"), "file"],
+    ] as [where: string, place: (t: TestContext, web: string) => string, dotGit: "link" | "file"][]
+  ).map(([where, place, dotGit]): (typeof NOT_FOR)[number] => [
+    `the repo that its factory is for is ${where}`,
+    "factory: small\n",
+    "api",
+    (t, repos, web, api) => {
+      const folder = place(t, web);
+      rmSync(folder, { recursive: true, force: true });
+      mkdirSync(folder);
+      const [own, gitDir] = [path.join(folder, ".git"), path.join(api, ".git")];
+      if (dotGit === "link") symlinkSync(gitDir, own);
+      else writeFileSync(own, `gitdir: ${gitDir}\n`);
+      rmSync(path.join(repos, "api"));
+      symlinkSync(folder, path.join(repos, "api"));
+    },
+    "  Uses the space acme's factory small\n",
+    ["web"],
+  ]),
   // No card goes by the other links in these, so they don't keep hive from saying that its factory is for none.
+  ...(
+    [
+      [
+        "a worktree that hive didn't make, inside one whose .git was replaced",
+        (t, repos, web) => {
+          const inner = path.join(replacedWorktree(t), "inner");
+          git(web, "worktree", "add", "--quiet", "--detach", inner);
+          symlinkSync(inner, path.join(repos, "tree"));
+        },
+      ],
+      ["a card's worktree whose .git is gone", (t, repos) => linkLost(t, path.join(repos, "tree"))],
+      [
+        "a worktree that git can't open",
+        (t, repos, web) => {
+          const { folder } = makeWorktree(web, "A card");
+          symlinkSync(folder, path.join(repos, "tree"));
+          gitFails(t, folder, "rev-parse --show-toplevel");
+        },
+      ],
+      [
+        "a worktree in which git can't list the worktrees",
+        (t, repos, web) => {
+          const { folder } = makeWorktree(web, "A card");
+          symlinkSync(folder, path.join(repos, "tree"));
+          gitFails(t, folder, "worktree list");
+        },
+      ],
+      [
+        "a folder inside a checkout in which git can't list the worktrees",
+        (t, repos, web) => {
+          const inside = path.join(web, "inside");
+          mkdirSync(inside);
+          symlinkSync(inside, path.join(repos, "inside"));
+          gitFails(t, inside, "worktree list");
+        },
+      ],
+    ] as [to: string, make: (typeof NOT_FOR)[number][3]][]
+  ).map(([to, make]): (typeof NOT_FOR)[number] => [
+    `its factory is for neither repo, beside a link to ${to}`,
+    "factory: small\n",
+    "app",
+    make,
+    "  Uses the space acme's factory small\n",
+    [],
+    ["No card of it starts:", ["api", "web"]],
+  ]),
   [
     "its factory is for neither repo, beside a link to a card's worktree and one to a folder inside a checkout",
     "factory: small\n",

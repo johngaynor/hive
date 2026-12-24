@@ -16,6 +16,7 @@
 // text, with the space's name and folder and each repo's, read as each step starts.
 
 import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import type { Stats } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { parse } from "yaml";
@@ -27,7 +28,7 @@ import { FactoryError, graphOf } from "../factory/factory.ts";
 import type { FactoryGraph } from "../factory/factory.ts";
 import { checkoutOf, git } from "../git/git.ts";
 import { githubRepoOf } from "../git/github-repo.ts";
-import { NoGitThere } from "../git/place.ts";
+import { NoGitThere, namesWorktree } from "../git/place.ts";
 import { worktreesOf } from "../git/worktree.ts";
 
 const FACTORIES = path.join(import.meta.dirname, "../../factories");
@@ -235,23 +236,29 @@ function reposOrClosed(space: string): RepoOrClosed[] {
   return repos;
 }
 
-/** Whether git opens the repo in `main`, and why not, as `closed`, when there is one that it can't open. `inWorktree` is whether hive runs no git there since `main` is a worktree, or a folder of one, and no repo's main folder, as isInWorktree tells. */
-function triedAt(main: string): { opens: boolean; closed: string | null; inWorktree: boolean } {
+/** Whether git opens the repo in `main`, and why not, as `closed`, when there is one that it can't open. `mayBeRepo` is whether `main` may be a repo's main folder all the same, as mayBeMain tells. */
+function triedAt(main: string): { opens: boolean; closed: string | null; mayBeRepo: boolean } {
   try {
     git(main, "rev-parse", "--show-toplevel");
-    return { opens: true, closed: null, inWorktree: false };
+    return { opens: true, closed: null, mayBeRepo: true };
   } catch (error) {
-    return { opens: false, closed: whyClosed(main, error), inWorktree: error instanceof NoGitThere && isInWorktree(main, error) };
+    return { opens: false, closed: whyClosed(main, error), mayBeRepo: mayBeMain(main, error) };
   }
 }
 
-/** Whether `main`, in which hive runs no git for `refused`, is the worktree that hive noted, or a folder of it. It isn't when a repo may have its main folder there: one that was made where the worktree was, whose .git is a folder, or one inside the worktree, which has a .git of its own. */
-function isInWorktree(main: string, refused: NoGitThere): boolean {
-  const own = lstatSync(path.join(main, ".git"), { throwIfNoEntry: false });
-  return own === undefined || (refused.folder === main && !own.isDirectory());
+/** Whether `folder`, where git failed with `error` or hive ran none, may be a repo's main folder, going only by its files. It is none without a .git of its own, or when that leads to the git folder of a worktree. Nor is it when it is the worktree that hive noted and refused to run git in, unless its .git is a folder or a link, as of a repo made where the worktree was: a worktree's own is a file. It may be one when its .git can't be looked at. */
+function mayBeMain(folder: string, error: unknown): boolean {
+  let own: Stats | undefined;
+  try {
+    own = lstatSync(path.join(folder, ".git"), { throwIfNoEntry: false });
+  } catch {
+    return true;
+  }
+  if (own === undefined || namesWorktree(folder)) return false;
+  return !(error instanceof NoGitThere && error.folder === folder && !own.isDirectory() && !own.isSymbolicLink());
 }
 
-/** A link in the `repos` of a space, by name, with the main folder of its repo, or why it can't be used, with the folder that it leads to, or null when it can't be followed there. `mayBeRepo` is whether it may be meant for a repo's main folder all the same: not when it leads to a folder or file that is no git checkout, or to a worktree in which hive runs no git or a folder of one, as isInWorktree tells. */
+/** A link in the `repos` of a space, by name, with the main folder of its repo, or why it can't be used, with the folder that it leads to, or null when it can't be followed there. `mayBeRepo` is whether it may be meant for a repo's main folder all the same: not when it leads to a folder or file that is no git checkout, or to one that is surely no main folder, such as a worktree, as mayBeMain tells. */
 export type LinkOrWhy = { name: string; main: string; why: null } | { name: string; main: string | null; why: string; mayBeRepo: boolean };
 
 /** Each link in the `repos` of the space in `space`, in order, also a second one to the same repo, and one that can't be used, which leaves the others as they are. One whose name starts with a dot is left out when it leads to no repo, so that a stray .DS_Store counts for nothing. It throws a SpacesUnread when it can't read `repos` itself. */
@@ -273,8 +280,8 @@ export function eachLink(space: string): LinkOrWhy[] {
       }
       return none(null, `It leads to ${missingAt(path.isAbsolute(target) ? target : `${path.dirname(link)}/${target}`)}, which isn't there`);
     }
-    const { opens, closed, inWorktree } = triedAt(main);
-    if (closed !== null) return [{ name, main, why: closed, mayBeRepo: !inWorktree }];
+    const { opens, closed, mayBeRepo } = triedAt(main);
+    if (closed !== null) return [{ name, main, why: closed, mayBeRepo }];
     return opens ? [{ name, main, why: null }] : none(main, `It leads to ${main}, which is no git checkout`);
   });
 }
@@ -833,7 +840,7 @@ function whichNotFor(space: string, own: FoundFactory, byRepo: (FoundFactory & {
 /** A link in a space's repos/, by name, with the main folder of its repo. `opens` is false when there may be a repo there that hive can't read, with the folder that the link leads to, or null when it can't be followed. */
 type MainLink = { name: string; main: string; opens: true } | { name: string; main: string | null; opens: false };
 
-/** Each link in the repos/ of the space in `space`, in order. One by which no card goes is left out: one to another folder of a repo, such as a worktree, or to a folder or file that is no git checkout. So is one to a worktree in which hive runs no git, but not one to a repo in which it runs none, as isInWorktree tells them apart. None when repos/ can't be read. */
+/** Each link in the repos/ of the space in `space`, in order. One by which no card goes is left out: one to another folder of a repo, such as a worktree, or to a folder or file that is no git checkout. So is one to such a folder in which git fails or hive runs none, but not one to what may be a repo's main folder there, as mayBeMain tells them apart. None when repos/ can't be read. */
 function mainsOf(space: string): MainLink[] {
   let links: LinkOrWhy[];
   try {
@@ -847,8 +854,8 @@ function mainsOf(space: string): MainLink[] {
     if (link.why !== null) return link.mayBeRepo ? [{ name, main, opens: false }] : [];
     try {
       return mainOf(link.main) === main ? [{ name, main: link.main, opens: true }] : [];
-    } catch {
-      return [{ name, main, opens: false }]; // git can't use its own .git, or can't list its worktrees.
+    } catch (error) {
+      return mayBeMain(link.main, error) ? [{ name, main, opens: false }] : []; // git can't use its own .git, or can't list its worktrees.
     }
   });
 }
