@@ -188,6 +188,11 @@ for (const [what, issue, opens] of ISSUES) {
 }
 
 const STOP = { key: "/trees/a", command: ["node", "cli.ts", "stop"] };
+/** Ends the first `hive stop` as one that failed. */
+async function failStop() {
+  world.reads[world.asked.findIndex(([, args]: [string, string[]]) => args.includes("stop"))]({ code: 1, stdout: "", stderr: "Its agent\u001b is still at work.\n" });
+  await new Promise(setImmediate);
+}
 
 test("Stop in the Card timeline tile runs hive stop in the card's folder once, and says why under the head row of that card alone when it fails, and can then be pressed again", async (t) => {
   // The same hive runs both, as a watch does, so only the key of its stop tells whose a press is.
@@ -211,8 +216,7 @@ test("Stop in the Card timeline tile runs hive stop in the card's folder once, a
   assert.deepEqual(its(button(), "click", "alpha"), [null, 0.6], "it is dimmed");
   assert.deepEqual([stops(), why()], [[ONCE], undefined]);
 
-  world.reads[world.asked.findIndex(([, args]: [string, string[]]) => args.includes("stop"))]({ code: 1, stdout: "", stderr: "Its agent\u001b is still at work.\n" });
-  await new Promise(setImmediate);
+  await failStop();
   assert.equal(cx.later.notified, 1, "the end of hive stop draws the tile again");
   assert.deepEqual(says(), [...HEAD_A, ["Issue", "foreground"], ["Stop", "foreground"], ["Its agent␛ is still at work.", "ansi1"], ["Looking…", "muted"]]);
   picks("b");
@@ -223,22 +227,25 @@ test("Stop in the Card timeline tile runs hive stop in the card's folder once, a
   assert.deepEqual([stops(), why(), its(button(), "click")], [[ONCE, ONCE], undefined, [null]]);
 });
 
-/** A card that can be stopped, and in each row what the panel reads after it. */
+/** A card that can be stopped, and in each row what the panel reads after a press of Stop, and whether the tile then says why that failed. */
 const STOPPABLE = { ...A, issue: LINK, stop: STOP };
-const NO_STOP: [what: string, reads: object][] = [
-  ["its answer is on its way", { ...API, cards: [{ ...STOPPABLE, status: "Asking", pid: null, asks: { key: "q1" } }] }],
-  ["the panel no longer has the card, as in another space", { ...API, space: "s2", repo: "/code/web", cards: [] }],
-  ["the panel couldn't read the cards, and has those of an earlier read", { ...API, cards: [STOPPABLE], problem: "it broke" }],
+const NO_STOP: [what: string, reads: object, says: boolean][] = [
+  ["its answer is on its way", { ...API, cards: [{ ...STOPPABLE, status: "Asking", pid: null, asks: { key: "q1" } }] }, false],
+  ["the panel no longer has the card, as in another space", { ...API, space: "s2", repo: "/code/web", cards: [] }, true],
+  ["the panel couldn't read the cards, and has those of an earlier read", { ...API, cards: [STOPPABLE], problem: "it broke" }, true],
 ];
-for (const [what, reads] of NO_STOP) {
-  test(`the Card timeline tile keeps Issue and has no Stop while ${what}`, async (t) => {
+for (const [what, reads, says] of NO_STOP) {
+  test(`the Card timeline tile keeps Issue and has no Stop while ${what}, and ${says ? "still says" : "doesn't say"} why a stop failed`, async (t) => {
     const { see } = await timeline(t, { seen: { ...API, cards: [STOPPABLE] }, pick: "a" });
-    const buttons = () => ["issue", "stop"].filter((name) => see().ids.has(`card-timeline-${name}`));
-    assert.deepEqual(buttons(), ["issue", "stop"]);
+    const has = () => ["issue", "stop", "stop-why"].filter((name) => see().ids.has(`card-timeline-${name}`));
+    assert.deepEqual(has(), ["issue", "stop"]);
+    see().ids.get("card-timeline-stop").click({}, context());
     world.kept["hive-seen"] = reads;
-    assert.deepEqual(buttons(), ["issue"]);
+    assert.deepEqual(has(), ["issue"], "while hive stop runs");
+    await failStop();
+    assert.deepEqual(has(), says ? ["issue", "stop-why"] : ["issue"]);
     world.kept["hive-seen"] = { ...API, cards: [STOPPABLE] };
-    assert.deepEqual(buttons(), ["issue", "stop"], "once the panel reads the card as running again");
+    assert.deepEqual(has(), ["issue", "stop", "stop-why"], "once the panel reads the card as running again");
   });
 }
 
