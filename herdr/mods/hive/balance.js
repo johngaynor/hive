@@ -88,8 +88,8 @@ function choose(view, cx) {
 /** Why a spike can't be asked for while that level holds, as balance.ts has it, or null when it can. */
 const whyNoSpike = (holds) => (holds ? USELESS[holds.level] ?? null : "The level can't be read.");
 
-/** Has `script` do what it is for, level.ts with a level and a time or none, or spike.ts, and gives back why it couldn't, or null. autoscaler-tile.js has the like for level.ts. */
-async function have(script, ...args) {
+/** Has `script` do what it is for, level.ts with a level and a time or none, or spike.ts, and gives back why it couldn't, or null. runs-tile.js has cancel-run.ts cancel a run with it too, and autoscaler-tile.js has the like for level.ts. */
+export async function have(script, ...args) {
   try {
     const { code, stderr } = await exec("node", [`${appHome()}/mods/hive/${script}`, ...args]);
     return code === 0 ? null : stderr.trim() || `node ended with ${code}`;
