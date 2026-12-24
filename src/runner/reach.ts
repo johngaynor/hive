@@ -341,6 +341,11 @@ export interface Purged {
   cancelled: { name: string; runs: number }[];
 }
 
+/** What the dispatcher answers to `POST /cancel`, as JSON: the name of the run that it cancelled, as Purged has it. Only hive on its own computer can ask for it. */
+export interface CancelledRun {
+  name: string;
+}
+
 /** A worker, with one that has gone until it asks again or the dispatcher ends. */
 export interface WorkerState {
   name: string;

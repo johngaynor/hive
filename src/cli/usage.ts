@@ -74,6 +74,11 @@ export const USAGE = `Usage:
                               Cancel every run that the dispatcher has, waiting or running.
                               With --waiting, cancel only the runs that wait, and each running run goes on to its end.
                               Each hive test that it cancels ends as failed, and says to run the tests again
+  hive dispatcher cancel <number>
+                              Cancel the run with that number, waiting or running, and leave the runs of every other hive test as they are.
+                              The number is the run's id in ~/.hive/dispatcher/runs.db.
+                              Its hive test ends as failed, and says not to run the tests again.
+                              When the run is a shard or a pinned area, that hive test cancels its other runs too
   hive worker <address> [<name>]
                               On another computer, run what the dispatcher at that address has waiting too, one at a time, until you stop it.
                               The name is what ssh knows this computer by, when that isn't its hostname
@@ -125,6 +130,11 @@ export const USAGE = `Usage:
                               The level stays, and gives each back once it is idle. At off and at max it is refused
   hive rent profile <name>    Have hive ask AWS with that profile of the aws command from now on, also the dispatcher that runs,
                               once AWS has answered with it. With one whose key doesn't expire, hive still rents when your sign-in ends
+  hive rent profile --make    Say what the next command would make at AWS, with which sign-in and in which region, and make nothing.
+                              When the profile hive-rent works already, have hive ask AWS with it, as the next command does then too
+  hive rent profile --make --yes
+                              Make the IAM user hive-rent at AWS, with the policy that hive needs to rent and an access key that doesn't expire,
+                              save the key in the profile hive-rent of the aws command, over one that doesn't work, and have hive ask AWS with it
   hive rent profile           Say with what hive asks AWS: the profile that you set, or this computer's own sign-in
   hive rent profile --none    Have hive ask AWS with this computer's own sign-in again
   hive rent usage             Say for how many hours the rented machines were up and had a run, what they cost, and how much of that

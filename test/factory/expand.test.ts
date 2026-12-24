@@ -402,9 +402,11 @@ const withSettings = (file: string, settings: string) => (folder: string) => {
 
 const RUNNER = "platform: { linux: { dockerImage: ubuntu } }";
 const TASK = "title: Tidy\nprompt: Tidy it.\nsuccessCriteria: It is tidy.";
-/** Each row is a file of a kind that hive only checks against its schema, settings that pass that, and a line with a key that the schema doesn't have. */
+const SCORER_FILE = "scorers/tone/scorer.md";
+const SCORER = "name: Tone\nscopeMode: task\nlabels: [{ value: good, score: 1 }, { value: bad, score: 0 }]\npassingScore: 0.5";
+/** Each row is a scorer's file, or one of a kind that hive only checks against its schema, settings that pass that, and a line with a key that the schema doesn't have. */
 const CHECKED: [file: string, settings: string, unknown: string][] = [
-  ["scorers/tone/scorer.md", "name: Tone\nscopeMode: task\nlabels: [{ value: good, score: 1 }, { value: bad, score: 0 }]\npassingScore: 0.5", "grade: high"],
+  [SCORER_FILE, SCORER, "grade: high"],
   ["runners/big.yaml", RUNNER, "cpu: 4"],
   ["runners/big.yml", RUNNER, "cpu: 4"],
   ["webhooks/deploys.yaml", "secretName: DEPLOYS", "url: here"],
@@ -423,7 +425,10 @@ for (const [file, settings, unknown] of CHECKED) {
       const plain = expanded(folder);
       withSettings(file, settings)(folder);
       read(folder);
-      assert.equal(expanded(folder), plain, "the same as without it");
+      // An expanded factory has its own scorers, which are the only ones of these that hive reads.
+      const isKept = file === SCORER_FILE && plain !== folder;
+      if (isKept) assert.deepEqual(filesIn(expanded(folder)), [...filesIn(plain), file].sort());
+      else assert.equal(expanded(folder), plain, "the same as without it");
       withSettings(file, `${settings}\n${unknown}`)(folder);
       assert.throws(() => read(folder), (error) => {
         assert.ok(error instanceof FactoryError, String(error));
@@ -432,6 +437,65 @@ for (const [file, settings, unknown] of CHECKED) {
       });
     });
   }
+}
+
+test("an expanded factory has its own scorers and scorerDefaults, and none of its import's", (t) => {
+  const { folder } = strictOf(t, (factory) => {
+    withSettings("scorers/theirs/scorer.md", `${SCORER.replace("Tone", "Theirs")}\nrunner: big`)(factory);
+    withKeys("scorerDefaults: { model: opus, runner: big }")(factory);
+  });
+  assert.deepEqual(readForCards(folder).factory.scorers, []);
+  withKeys("scorerDefaults: { model: haiku }")(folder);
+  withSettings(SCORER_FILE, SCORER.replace("scopeMode: task", "stages: [plan]"))(folder);
+  const { plain, factory } = readForCards(folder);
+  assert.notEqual(plain, folder);
+  const labels = [{ value: "good", score: 1 }, { value: "bad", score: 0 }];
+  assert.deepEqual(factory.scorers, [{ name: "Tone", target: { stages: ["plan"] }, labels, passingScore: 0.5, samplingRate: 100, model: "haiku", rubric: "Grade it." }]);
+  withSettings(SCORER_FILE, SCORER)(folder);
+  assert.notEqual(expanded(folder), plain, "a change to a scorer counts, though the factory is on record");
+  assert.deepEqual(readForCards(folder).factory.scorers[0]!.target, { scopeMode: "task" });
+});
+
+/** The settings of a scorer that its schema passes, and that breaks a rule of a factory's scorers and asks for what hive can't give. */
+const WRONG_SCORER = `${SCORER.replace("scopeMode: task", "stages: [nosuch]")}\nrunner: big`;
+for (const [owner, own] of ROUTINES) {
+  test(`${owner} can have a scorer and a scorerDefaults that a factory can't, and as a factory it is refused, also when it is on record`, (t) => {
+    const folder = own(t);
+    withKeys("scorerDefaults: { runner: big }")(folder);
+    withSettings(SCORER_FILE, WRONG_SCORER)(folder);
+    const elsewhere = "it names a runner, and hive runs every agent on this computer";
+    const problems = [`factory.yaml scorerDefaults: ${elsewhere}`, `scorers/tone: ${elsewhere}`];
+    const asFactory = () => problemsIn(() => readForCards(folder));
+    assert.deepEqual(asFactory(), problems);
+    readOwnRoutine(folder);
+    assert.deepEqual(asFactory(), problems);
+  });
+}
+
+for (const [owner, own] of FACTORIES) {
+  test(`hive show refuses ${owner} and has a scorer of a step that it hasn't, and shows it as before with one of a step that it has`, (t) => {
+    const folder = own(t);
+    const show = () => { const { status, stdout, stderr } = hive(folder, "show", folder); return { status, stdout, stderr }; };
+    const without = show();
+    assert.equal(without.status, 0);
+    withSettings(SCORER_FILE, SCORER.replace("scopeMode: task", "stages: [nosuch]"))(folder);
+    assert.deepEqual(show(), { status: 1, stdout: "", stderr: `${folder} can't be used:\n- scorers/tone: its stages has nosuch, which isn't a step\n` });
+    withSettings(SCORER_FILE, SCORER.replace("scopeMode: task", "stages: [plan]"))(folder);
+    assert.deepEqual(show(), without);
+  });
+}
+
+for (const [owner, own] of FACTORIES) {
+  test(`a card under way through ${owner} goes on with no scorers when one asks for what hive can't give or breaks a rule`, (t) => {
+    const folder = own(t);
+    const underWay = () => readFactory(expanded(folder, { anyForeman: true }), { anyForeman: true }).scorers.map(({ name }) => name);
+    withSettings(SCORER_FILE, SCORER)(folder);
+    assert.deepEqual(underWay(), ["Tone"]);
+    for (const settings of [`${SCORER}\nrunner: big`, SCORER.replace("scopeMode: task", "stages: [nosuch]")]) {
+      withSettings(SCORER_FILE, settings)(folder);
+      assert.deepEqual(underWay(), []);
+    }
+  });
 }
 
 test("a routine with an automation that hive do starts and two with a wrong stage is told of both of those", (t) => {
@@ -474,6 +538,19 @@ const CHECKED_FOLDERS: typeof AUTOMATIONS = [
   ["a scorer.md that is a folder", (folder) => void mkdirSync(path.join(folder, "scorers/tone/scorer.md"), { recursive: true }), "scorers/tone/scorer.md: it can't be read: EISDIR"],
   ["a runners that is closed", closing("runners/big.yaml", "runners"), "runners: it can't be read: EACCES"],
   ["a scorers that is a file", (folder) => writeFileSync(path.join(folder, "scorers"), ""), "scorers: it can't be read: ENOTDIR"],
+  ["a scorers that is a link to nothing", (folder) => symlinkSync("nowhere", path.join(folder, "scorers")), "scorers: it can't be read: ENOENT"],
+  ["a scorers that is closed", closing(SCORER_FILE, "scorers"), "scorers: it can't be read: EACCES"],
+  ["a scorer.md that is closed", closing(SCORER_FILE, SCORER_FILE), `${SCORER_FILE}: it can't be read: EACCES`],
+  ["a scorer.md that is a link to nothing", (folder) => { mkdirSync(path.join(folder, "scorers/tone"), { recursive: true }); symlinkSync("nowhere", path.join(folder, SCORER_FILE)); }, `${SCORER_FILE}: it can't be read: ENOENT`],
+  [
+    "a scorer.md with no lines of ---",
+    (folder) => { mkdirSync(path.join(folder, "scorers/tone"), { recursive: true }); writeFileSync(path.join(folder, SCORER_FILE), "Grade it.\n"); },
+    ...["workers", "stages", "scopeMode"].map((key) => `${SCORER_FILE}: must have required property '${key}'`),
+    `${SCORER_FILE}: must match exactly one schema in oneOf`,
+    ...["labels", "passingScore", "name"].map((key) => `${SCORER_FILE}: must have required property '${key}'`),
+  ],
+  ["a README.md in its scorers", withSettings("scorers/README.md", "grade: high")],
+  ["a scorer's folder with no scorer.md", withSettings("scorers/tone/notes.md", "grade: high")],
   ["a benchmarks that is a link to nothing", (folder) => symlinkSync("nowhere", path.join(folder, "benchmarks")), "benchmarks: it can't be read: ENOENT"],
   ["a suite whose tasks is closed", closing("benchmarks/speed/tasks/tidy.yaml", "benchmarks/speed/tasks"), "benchmarks/speed/tasks: it can't be read: EACCES"],
   ["a suite whose folder is closed", closing("benchmarks/speed/suite.yaml", "benchmarks/speed"), "benchmarks/speed/suite.yaml: it can't be read: EACCES", "benchmarks/speed/tasks: it can't be read: EACCES"],
@@ -485,7 +562,7 @@ const CHECKED_FOLDERS: typeof AUTOMATIONS = [
 ];
 for (const row of CHECKED_FOLDERS) triedWith(...row);
 
-for (const file of [NIGHTLY, "automations", "scorers/tone/scorer.md", "runners"]) {
+for (const file of [NIGHTLY, "automations", "runners", "scorers", "scorers/notes.md", "scorers/@more/scorer.md"]) {
   test(`an expanded factory with a prompt of its import's in ${file} is read as it is, as when a card's sub-issues start with it`, (t) => {
     const { folder } = strictOf(t, (factory) => {
       mkdirSync(path.dirname(path.join(factory, file)), { recursive: true });
@@ -1557,6 +1634,34 @@ const wrapped = (more = "") => (folder: string) =>
 /** Gives the factory a blueprint of `worker` with `stages`, which starts at look. */
 const stepping = (stages: string, worker = "foreman") => write("factory.yaml", extending().replace(/^blueprint.*$/m, () => `blueprint: { worker: ${worker}, start: { to: look }, stages: { ${stages} } }`));
 
+/** Whether the disk takes a name in any case, as a Mac's does. */
+const ANY_CASE = existsSync(import.meta.filename.toUpperCase());
+/** Each row is a factory with a prompt file that has the name of the folder of another step's prompt, in other capitals, and the two steps with their prompts. */
+const PROMPTS_APART: [what: string, make: (t: TestContext) => string, prompts: Record<string, string>][] = [
+  [
+    "whose import's blueprint",
+    (t) => strictOf(t, (factory) => {
+      write("Docs", "Plan it.\n")(factory);
+      mkdirSync(path.join(factory, "docs"));
+      write("docs/build.md", "Build it.\n")(factory);
+      planIs("Docs")(factory);
+      swapped("prompt: { file: stages/build.md }", "prompt: { file: docs/build.md }")(factory);
+    }).folder,
+    { plan: "Plan it.", build: "Build it." },
+  ],
+  [
+    "with a step that extends a blueprint which",
+    (t) => stepOf(t, around(CHECKS_STEP), { change: (factories) => madeOf(path.join(factories, "checks"), checks("read", "Stages"), { Stages: "Read it." }, []) }),
+    { read: "Read it.", count: "Count it." },
+  ],
+];
+for (const [what, make, prompts] of PROMPTS_APART) {
+  test(`a factory ${what} has a prompt file called as another prompt's folder, in other capitals, can be used where a disk tells the two apart`, { skip: ANY_CASE && "this disk takes the two names for one" }, (t) => {
+    const { steps } = readFactory(expanded(make(t)));
+    assert.deepEqual(Object.fromEntries(Object.keys(prompts).map((name) => [name, steps[name]!.prompt])), prompts);
+  });
+}
+
 const WRONG: [what: string, wrong: Wrong][] = [
   // What hive checks of the import, in the order of the card's table.
   ["selects a blueprint with no path", { local: (folder, sha) => void withImports(folder, { "base.yaml": importing(sha).replace(/^path.*\n/m, "") }), problems: () => [`${BASE}: it selects a blueprint and has no path, and hive takes a blueprint by the name of its folder`] }],
@@ -1998,7 +2103,28 @@ const WRONG: [what: string, wrong: Wrong][] = [
       problems: () => inPlace(file),
     },
   ]),
-  ["has a prompt of its own that is an import file", { local: ownBlueprint(planIs(BASE)), problems: () => inPlace(BASE) }],
+  ["imports a prompt that is a scorer.md", { shared: (factory) => { withSettings(SCORER_FILE, SCORER)(factory); planIs(SCORER_FILE)(factory); }, problems: () => inPlace(SCORER_FILE) }],
+  [
+    "imports a prompt in a folder called scorer.md",
+    { shared: (factory) => { withSettings(`${SCORER_FILE}/plan.md`, "")(factory); planIs(`${SCORER_FILE}/plan.md`)(factory); }, problems: () => inPlace(`${SCORER_FILE}/plan.md`) },
+  ],
+  ...([
+    ["scorers", "a scorer", withSettings(SCORER_FILE, SCORER)],
+    ["Scorers", "a scorer", withSettings(SCORER_FILE, SCORER)],
+    ["scorers/tone", "a scorer of that name", withSettings(SCORER_FILE, SCORER)],
+    ["workers/helper", "a worker of that name", (folder) => writeWorker(folder, "helper", "description: Helps.", "You help.")],
+  ] as [string, string, (folder: string) => void][]).map(([file, what, local]): [string, Wrong] => [
+    `has ${what} and imports a prompt that is a file called ${file}`,
+    { shared: (factory) => { mkdirSync(path.dirname(path.join(factory, file)), { recursive: true }); write(file, "Plan it.\n")(factory); planIs(file)(factory); }, local, problems: () => inPlace(file) },
+  ]),
+  [
+    "has a scorer with a runner and imports a worker that isn't there",
+    {
+      local: (folder, sha) => { withSettings(SCORER_FILE, `${SCORER}\nrunner: big`)(folder); imports("default", "foreman, reviewer, auditor")(folder, sha); },
+      problems: (sha) => ["scorers/tone: it names a runner, and hive runs every agent on this computer", `${BASE}: it selects the worker auditor, and ${IN} has no workers/auditor/worker.md`],
+    },
+  ],
+  ["has a prompt of its own that is an import file",{ local: ownBlueprint(planIs(BASE)), problems: () => inPlace(BASE) }],
   ["has a prompt of its own that is a folder", { local: ownBlueprint(asFolder("stages/plan.md")), problems: () => [`factory.yaml plan: its prompt stages/plan.md ${IS_FOLDER}`] }],
   ["has a prompt of its own that isn't there", { local: ownBlueprint((folder) => rmSync(path.join(folder, "stages/plan.md"))), problems: () => ["factory.yaml plan: its prompt stages/plan.md doesn't exist"] }],
   // Steps inside a step.
