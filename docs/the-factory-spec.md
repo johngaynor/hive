@@ -313,7 +313,7 @@ hive gives no agent a skill yet, and still says what is wrong with each one in t
 
 **Four keys are refused for what Claude Code would do with them,** whatever they hold:
 
-- **`allowed-tools`** names tools that the agent could use without asking once it uses the skill. But [Claude Code allows an agent no command that hive doesn't allow](what-an-agent-can-do.md#what-an-agent-can-do), and a skill may not change that.
+- **`allowed-tools`** names tools that the agent could use without asking once it uses the skill. But [what an agent may run](what-an-agent-can-do.md#what-an-agent-can-do) is for hive to say, and a skill may not add to that.
 - **`hooks`** names commands that run at an event. Claude Code runs a hook outside the sandbox, with all your rights, so hive refuses them here as [in `factory.yaml` and in a `worker.md`](#what-hive-refuses-of-020).
 - **`context`** set to `fork` runs the skill in a subagent, and **`agent`** says which kind. A step's agent may start none unless the step has [`x-subagents`](step-keys.md#letting-a-step-start-subagents).
 
