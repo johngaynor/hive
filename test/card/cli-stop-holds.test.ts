@@ -11,7 +11,7 @@ import { cardsOf } from "../../herdr/mods/hive/cards.ts";
 import { END } from "../../src/factory/factory.ts";
 import { readLog } from "../../src/card/log.ts";
 import { fileOf, git } from "../../src/git/git.ts";
-import { ChangedRun, holdOf, isLocked, lockRun, outputOf, readRun, runnerOf, saveRun } from "../../src/card/run-file.ts";
+import { ChangedRun, handRun, holdOf, isLocked, lockRun, outputOf, readRun, runnerOf, saveRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
@@ -122,6 +122,22 @@ for (const [how, status, handoff, hasServices, says] of ENDS_MEANWHILE) {
     assert.equal(isLocked(folder), false);
   });
 }
+
+test("hive stop interrupts nothing when the hive that it found has let go of the card by then and goes on, as a hive bench does of a trial that has ended", async (t) => {
+  const { folder } = makeWorktree(clonedRepo(t).checkout, "A card");
+  saveRun(newRun("A card", folder));
+  const hiveBench = spawn("sleep", ["1000"], { stdio: "ignore", detached: true }); // In a process group of its own, as in a terminal.
+  t.after(() => hiveBench.kill("SIGKILL"));
+  const over = once(hiveBench, "exit");
+  handRun(folder, hiveBench.pid!);
+  // hive stop looks for the hold once it has seen who runs the card, and the run is let go of just then.
+  commands(t, { git: `case "$*" in *hive-stopped*) rm -f "${fileOf(folder, "hive-run.lock")}" ;; esac\nPATH="${process.env.PATH}" exec git "$@"` });
+  const { status, stdout, stderr } = hive(folder, "stop");
+  assert.deepEqual([status, stdout, stderr], [1, "", "This card isn't running, so there is nothing to stop.\n"]);
+  assert.equal(holdOf(folder).isOn(), false);
+  hiveBench.kill("SIGTERM");
+  assert.deepEqual(await over, [null, "SIGTERM"], "it had no interrupt before");
+});
 
 test("hive stop of a trial whose run something else has changed as it ran says what is wrong with it, and nothing of a pull request, since a trial has none", async (t) => {
   const { started, ended } = workingClaude(t);

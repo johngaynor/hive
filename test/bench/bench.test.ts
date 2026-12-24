@@ -41,7 +41,7 @@ echo changed >> base.txt
 printf 'a\\000\\377b' > new.bin`,
     `echo "end $PWD" >> "${box}/claude.log"`,
   );
-  commands(t, { just: `${TAKES_AREAS}echo "$* in $PWD: $(tail -n 1 base.txt)" >> "${box}/just.log"` });
+  commands(t, { just: `${TAKES_AREAS}echo "$* in $PWD: $(tail -n 1 base.txt)" | tee -a "${box}/just.log"\necho "a warning" >&2` });
   const refs = () => [git(checkout, "for-each-ref"), git(checkout, "worktree", "list", "--porcelain")];
   const before = refs();
 
@@ -95,6 +95,8 @@ printf 'a\\000\\377b' > new.bin`,
     const run = JSON.parse(readFileSync(path.join(kept, "hive-run.json"), "utf8")) as { factory: string; trial: object };
     assert.equal(run.factory, side === "as-is" ? factory : candidate);
     assert.deepEqual(run.trial, { stopBefore: ["pr"], repo: checkout, ended: "done" });
+    const tests = textIn(path.join(kept, "tests.txt")).split("\n");
+    for (const line of [`test in ${worktreeOf({ task, name })}: changed`, "a warning"]) assert.ok(tests.includes(line), `tests.txt has what the tests of ${name} printed: ${line}`);
     const applied = path.join(box, `applied-${name}`);
     git(box, "clone", "--quiet", origin, applied);
     git(applied, "checkout", "--quiet", task === "one" ? one : two);
@@ -139,25 +141,27 @@ echo "$(ls "${box}/at-work" | wc -l) $(ls ../../.. | wc -l)" >> "${box}/seen"`,
   assert.match(stdout, /^3 tasks, 1 run each, 1 factory: 3 trials\. /);
 });
 
-/** Each row is what an agent does as it ends, as a shell script with the folder of what hive keeps in $kept, what hive says that it couldn't do, the files that it keeps of the trial all the same, and how the trial's line ends. */
-const SPOILT: [what: string, script: string, says: RegExp, kept: string[], line: RegExp][] = [
-  ["left a file that can't be read", "echo made > made.txt && chmod 000 made.txt", /^hive couldn't keep the change of one-as-is-1 \([^]*made\.txt[^]*Permission denied/, ["hive-log.jsonl", "hive-run.json", "tests.txt"], /: done, \$1\.00, under 1 minute, tests passed$/],
-  ["took its worktree away", 'rm -rf "$PWD"', /^hive couldn't keep the change of one-as-is-1 \(/, ["hive-log.jsonl", "hive-run.json"], /: failed, \$1\.00, under 1 minute, tests not run\. \S/],
-  ["put a folder in the way of trials.jsonl", 'mkdir "$kept/trials.jsonl"', /^hive couldn't add this line to \S+\/trials\.jsonl: EISDIR[^\n]*\n\{"task":"one",.*\}\n$/, ["change.patch", "hive-log.jsonl", "hive-run.json", "tests.txt"], /: done, \$1\.00, under 1 minute, tests passed$/],
-  ["left a lock that has hive test refuse to run", `printf %s '${holder(process.pid)}' > "$(git rev-parse --git-path hive-tests.lock)"`, /^hive couldn't run the tests of one-as-is-1\. Why is in \S+\/one-as-is-1\/tests\.txt\n$/, ["change.patch", "hive-log.jsonl", "hive-run.json", "tests.txt"], /: done, \$1\.00, under 1 minute, tests not run$/],
+/** Each row is what an agent does as it ends, as a shell script with the folder of what hive keeps in $kept, what hive says that it couldn't do, the files that it keeps of the trial all the same, how the trial's line ends, and a line of tests.txt, or null when there is none. */
+const SPOILT: [what: string, script: string, says: RegExp, kept: string[], line: RegExp, tests: RegExp | null][] = [
+  ["left a file that can't be read", "echo made > made.txt && chmod 000 made.txt", /^hive couldn't keep the change of one-as-is-1 \([^]*made\.txt[^]*Permission denied/, ["hive-log.jsonl", "hive-run.json", "tests.txt"], /: done, \$1\.00, under 1 minute, tests passed$/, /^all is well$/m],
+  ["took its worktree away", 'rm -rf "$PWD"', /^hive couldn't keep the change of one-as-is-1 \(/, ["hive-log.jsonl", "hive-run.json"], /: failed, \$1\.00, under 1 minute, tests not run\. \S/, null],
+  ["put a folder in the way of trials.jsonl", 'mkdir "$kept/trials.jsonl"', /^hive couldn't add this line to \S+\/trials\.jsonl: EISDIR[^\n]*\n\{"task":"one",.*\}\n$/, ["change.patch", "hive-log.jsonl", "hive-run.json", "tests.txt"], /: done, \$1\.00, under 1 minute, tests passed$/, /^all is well$/m],
+  ["left a lock that has hive test refuse to run", `printf %s '${holder(process.pid)}' > "$(git rev-parse --git-path hive-tests.lock)"`, /^hive couldn't run the tests of one-as-is-1\. Why is in \S+\/one-as-is-1\/tests\.txt\n$/, ["change.patch", "hive-log.jsonl", "hive-run.json", "tests.txt"], /: done, \$1\.00, under 1 minute, tests not run$/, /^The tests are running in this checkout already\./m],
 ];
-for (const [what, script, says, files, line] of SPOILT) {
+for (const [what, script, says, files, line, tests] of SPOILT) {
   test(`when an agent ${what}, hive bench says what it couldn't do, and keeps the rest`, (t) => {
     const repo = benchRepo(t);
     const { checkout } = repo;
     claudeThat(t, [done(1)], "", `kept=$(echo "${checkout}/.git/hive-bench/"*)\n${script}`);
-    commands(t, { just: TAKES_AREAS });
+    commands(t, { just: `${TAKES_AREAS}echo "all is well"` });
     const { status, stdout, stderr } = hive(checkout, "bench", oneTask(repo));
     assert.match(stderr, says);
     assert.equal(status, 0);
     assert.match(stdout.split("\n")[1]!, line);
     const [id] = keptIn(checkout);
-    assert.deepEqual(readdirSync(path.join(checkout, ".git/hive-bench", id!, "one-as-is-1")).sort(), files);
+    const kept = path.join(checkout, ".git/hive-bench", id!, "one-as-is-1");
+    assert.deepEqual(readdirSync(kept).sort(), files);
+    if (tests !== null) assert.match(textIn(path.join(kept, "tests.txt")), tests);
     assert.deepEqual(inBenches(), []);
   });
 }

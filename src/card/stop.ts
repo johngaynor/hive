@@ -16,12 +16,20 @@ import { watchOf } from "../watch/file.ts";
 /** How long a hive and its agent get to end. Herdr's panel gives the watches of a space with several repos as long. */
 const MOST_SECONDS = 20;
 
-/** Sends SIGINT to the process group that `pid` is in, so that the sessions it runs hear it too. It throws when there is no such process. */
-function interrupt(pid: number): void {
-  process.kill(-groupOf(pid), "SIGINT");
+/**
+ * Sends SIGINT to the process group of `pid`, the hive that runs the card in
+ * `checkout`, so that the sessions it runs hear it too. It looks right before
+ * whether that hive still runs the card, and throws when it doesn't: it may have
+ * let go of it and gone on with others, as a hive bench does of a trial that has
+ * ended. It also throws when there is no such process.
+ */
+function interrupt(checkout: string, pid: number): void {
+  const group = groupOf(pid);
+  if (runnerOf(checkout) !== pid) throw notRunning(checkout);
+  process.kill(-group, "SIGINT");
 }
 
-/** Interrupts each of `pids` as `interrupt` does, but a process group that several of them are in only once, since a second interrupt ends a watch without waiting for its sessions. Gives why, in one line, for each that it couldn't. */
+/** Interrupts each of `pids`, with the sessions that it runs, but a process group that several of them are in only once, since a second interrupt ends a watch without waiting for its sessions. Gives why, in one line, for each that it couldn't. */
 export function interruptEach(pids: number[]): Map<number, string> {
   const groups = new Map<number, number[]>();
   const failed = new Map<number, string>();
@@ -90,10 +98,11 @@ function endBy(signal: NodeJS.Signals): void {
  * The watch itself has a card only for a moment, such as before it hands it to
  * that hive, and is never interrupted, since it and its other cards go on. A
  * watch of an older hive ran the steps itself, so there it is only the agent.
- * `by` is where the stop came from. Gives back whether the worktree has gone with
- * the stop, as that of a benchmark's trial does, since the hive bench that runs it
- * stops the whole benchmark then and removes the trial. Throws a HiveError with the
- * reason when it can't.
+ * `by` is where the stop came from. Gives back whether the worktree has gone from
+ * its place with the stop, as that of a benchmark's trial does, since the hive
+ * bench that runs it stops the whole benchmark then. That hive bench may still be
+ * at work on removing the trial's repo. Throws a HiveError with the reason when it
+ * can't.
  */
 export async function stopRun(checkout: string, by: StoppedBy = "you"): Promise<boolean> {
   const pid = runnerOf(checkout);
@@ -105,7 +114,7 @@ export async function stopRun(checkout: string, by: StoppedBy = "you"): Promise<
   try {
     hold.put(by); // First, so that the watch neither goes on to the next step nor sends the card back meanwhile.
     if (byWatch) stopAgent();
-    else interrupt(pid);
+    else interrupt(checkout, pid);
   } catch (error) {
     if (!wasOn) hold.lift();
     const gone = await goneMeanwhile(checkout); // Before any git, which can't run in a worktree that has gone.

@@ -125,7 +125,7 @@ lab-123, candidate, run 1 of 2: asked, $4.05, 18 minutes, tests failed
 Each trial works in [a repo of its own](#a-trials-repo), in `~/hive-bench/<id>/<task>-<side>-<n>`, at the commit that its task starts from, and ends before the steps in the suite's `stop-before`. [How a trial's card runs](#how-a-trials-card-runs) says what it does there. Then:
 
 1. hive keeps what it did, as below, and brings down its services.
-2. **It runs all the tests once on what the trial left,** committed or not, as `hive test` does with no areas. They are no part of the trial's cost or time. The repo's services aren't up for them, so in a repo whose tests need its services they fail, whatever the trial did.
+2. **It runs all the tests once on what the trial left,** committed or not, as `hive test` does with no areas. They are no part of the trial's cost or time. This run and those of the trial's steps count in [`hive compute`](tests.md#what-the-tests-use) under the real repo's name. The repo's services aren't up for them, so in a repo whose tests need its services they fail, whatever the trial did.
 3. It adds the trial's line and removes its repo. What it can't remove, it names as the benchmark ends, and that is yours to remove.
 
 **A trial that can't start, or that stops with no end, counts as `failed`, and the others go on.** So does one at a step that crashed. The line says why.
@@ -173,12 +173,13 @@ When hive can't keep one of these or the line, it says so and goes on.
 
 ### What it refuses to run
 
-It makes these checks first, and a refusal starts no trial, makes nothing and exits with 1. A commit that a task starts from and the repo doesn't have is fetched from `origin`, to no branch. It refuses:
+It makes these checks first, and a refusal starts no trial, makes nothing and exits with 1. It fetches the newest commit of the default branch of `origin`, and those that the tasks start from, when the repo doesn't have them, to no branch. It refuses:
 
 - a folder that isn't a suite of a factory, or whose factory fails [hive's checks](#what-hive-refuses)
 - a suite with `worker`, `stage` or `configurations`, one with no tasks, and one with no `stop-before`, since a trial would then go on to the step that opens the pull request
 - a `--task` that the suite doesn't have
 - a task of another repo than the one on GitHub that `origin` leads to, or one whose commit isn't there after the fetch either
+- a task whose commit isn't on the default branch of `origin`, such as one of a pull request that is still open. A trial takes the repo's hooks and the `commands` in its `hive.yaml` [from its own default branch](#a-trials-repo), which is that commit, so they have to be ones that were merged. In a shallow clone, whose history ends early, hive can't see that an older commit was merged, and refuses it too
 - a repo that [no card would start in](spaces.md#spaces), such as one in no space
 - a candidate that cards couldn't go through, or that is [for other repos](the-factory-spec.md#the-repos-that-a-factory-and-its-workers-name)
 - a factory, as it is or the candidate, that has none of the steps in `stop-before`. One that has some of them is enough

@@ -1,14 +1,15 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { parse } from "yaml";
 import { git } from "../../src/git/git.ts";
 import { parseHiveFile } from "../../src/repo/commands.ts";
 import { RECIPES, composeFile, isData, publishedPorts, serviceAddresses, serviceLines, servicesDown, servicesFor } from "../../src/services/services.ts";
-import { fakeDocker } from "../fake-claude.ts"; // Also for a home folder of its own, with a ~/.hive/address of its own.
+import { fakeDocker, setEnv } from "../fake-claude.ts"; // Also for a home folder of its own, with a ~/.hive/address of its own.
 
 /** The card's example: a database, and an app that waits for it. */
 const EXAMPLE = "services:\n  db: {recipe: postgres}\n  web: {recipe: command, command: npm run dev, port: 3000, health: /, depends_on: [db]}\n";
@@ -24,28 +25,39 @@ test("postgres and redis are data services, and command isn't", () => {
   );
 });
 
-/** Each worktree of a card called lab-1-a-card, from the home folder, with the Compose project that its services are in. */
+/** Each worktree of a card called lab-1-a-card, from the folder that has a repo's worktrees or a benchmark's trials, with the Compose project that its services are in. */
 const PROJECTS: [worktree: string, project: string][] = [
   ["shop-worktrees/lab-1-a-card", "hive-lab-1-a-card"],
-  ["hive-bench/20261224T041500Z-My cards.v2/lab-1-as-is-1/repo-worktrees/lab-1-a-card", "hive-bench-20261224t041500z-my-cards-v2-lab-1-as-is-1"],
-  ["hive-bench/20261224T041500Z-My cards.v2/lab-1-as-is-2/repo-worktrees/lab-1-a-card", "hive-bench-20261224t041500z-my-cards-v2-lab-1-as-is-2"],
+  ["benches/20261224T041500Z-My cards.v2/lab-1-as-is-1/repo-worktrees/lab-1-a-card", "hive-bench-20261224t041500z-my-cards-v2-lab-1-as-is-1"],
+  ["benches/20261224T041500Z-My cards.v2/lab-1-as-is-2/repo-worktrees/lab-1-a-card", "hive-bench-20261224t041500z-my-cards-v2-lab-1-as-is-2"],
 ];
 
-test("a card's services are in a Compose project called by its worktree, and those of each trial of a benchmark in one called by the trial, with only what Compose takes in a name", (t) => {
-  const docker = fakeDocker(t);
-  const { services } = parseHiveFile("services:\n  db: {recipe: postgres}\n");
-  t.after(() => ["shop-worktrees", "hive-bench"].forEach((name) => rmSync(path.join(homedir(), name), { recursive: true, force: true })));
-  const folders = PROJECTS.map(([worktree]) => path.join(homedir(), worktree));
-  for (const folder of folders) {
-    mkdirSync(folder, { recursive: true });
-    git(folder, "init", "--quiet");
-    servicesFor(folder, services, ["db"]);
-  }
-  for (const folder of folders) servicesDown(folder);
-  const called = (what: string) => docker.calls().filter((call) => call.includes(` ${what} `)).map((call) => /^compose -p (\S+) /.exec(call)?.[1]);
-  const projects = PROJECTS.map(([, project]) => project);
-  assert.deepEqual([called("up"), called("down")], [projects, projects]);
-});
+/** Each row is how ~/hive-bench is reached, what sets it so, given an empty folder, and where the benchmarks then really are, as git gives a worktree. */
+const REACHED: [how: string, set: (t: TestContext, box: string) => string][] = [
+  ["by its own path", (t, box) => (setEnv(t, "HOME", box), path.join(box, "hive-bench"))],
+  ["by a link at ~/hive-bench", (t, box) => (setEnv(t, "HOME", path.join(box, "home")), mkdirSync(path.join(box, "home")), symlinkSync(path.join(box, "elsewhere"), path.join(box, "home/hive-bench")), path.join(box, "elsewhere"))],
+  ["by a home folder that is a link", (t, box) => (setEnv(t, "HOME", path.join(box, "link")), mkdirSync(path.join(box, "home")), symlinkSync(path.join(box, "home"), path.join(box, "link")), path.join(box, "home/hive-bench"))],
+];
+
+for (const [how, set] of REACHED) {
+  test(`a card's services are in a Compose project called by its worktree, and those of each trial of a benchmark in one called by the trial, with only what Compose takes in a name, when ~/hive-bench is reached ${how}`, (t) => {
+    const box = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+    t.after(() => rmSync(box, { recursive: true }));
+    const docker = fakeDocker(t);
+    const { services } = parseHiveFile("services:\n  db: {recipe: postgres}\n");
+    const benches = set(t, box);
+    const folders = PROJECTS.map(([worktree]) => (worktree.startsWith("benches/") ? path.join(benches, worktree.slice("benches/".length)) : path.join(box, worktree)));
+    for (const folder of folders) {
+      mkdirSync(folder, { recursive: true });
+      git(folder, "init", "--quiet");
+      servicesFor(folder, services, ["db"]);
+    }
+    for (const folder of folders) servicesDown(folder);
+    const called = (what: string) => docker.calls().filter((call) => call.includes(` ${what} `)).map((call) => /^compose -p (\S+) /.exec(call)?.[1]);
+    const projects = PROJECTS.map(([, project]) => project);
+    assert.deepEqual([called("up"), called("down")], [projects, projects]);
+  });
+}
 
 test("the Compose file leaves each host port to Docker, checks each service's health, and starts a service once those it depends on are healthy", () => {
   const { services } = parseHiveFile(EXAMPLE);

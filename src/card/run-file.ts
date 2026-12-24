@@ -155,6 +155,16 @@ export function unprovenRun(checkout: string): Pick<Run, "card" | "started" | "h
   }
 }
 
+/** The main folder of the real repo that the benchmark's trial in `checkout` is of, as its run says, whether hive saved it so or not, or null when there is no run, it can't be read or it is of no trial. It is only for the name that the trial's runs of the tests are counted under. */
+export function trialRepoOf(checkout: string): string | null {
+  try {
+    const { trial } = JSON.parse(textOf(fileOf(checkout))) as Run;
+    return typeof trial?.repo === "string" ? trial.repo : null;
+  } catch {
+    return null;
+  }
+}
+
 /** How often the run and its record are read before they are said to differ. Each time that they do since hive was saving the run, that save has ended meanwhile. */
 const MOST_READS = 5;
 

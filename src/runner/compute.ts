@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import path from "node:path";
 import { appendLine, linesIn, readLines } from "../card/log.ts";
+import { trialRepoOf } from "../card/run-file.ts";
 import { OWN, bare, isOwnName, ownName } from "./reach.ts";
 import { hiveFolder } from "../files.ts";
 import { worktreesOf } from "../git/worktree.ts";
@@ -14,7 +15,7 @@ import { worktreesOf } from "../git/worktree.ts";
 export interface Use {
   /** When it ended, in UTC. */
   time: string;
-  /** The name of the repo's main folder. */
+  /** The name of the repo's main folder. For a benchmark's trial, that is the real repo's. */
   repo: string;
   /** The other machine that it ran on. With none, it ran here. */
   on?: string | undefined;
@@ -193,9 +194,9 @@ function setOf(areas: string[] = []): string {
   return [...new Set(areas.map((area) => area.replace(/\/+$/, "")))].sort().join(" ");
 }
 
-/** The name of the main folder of the repo that `checkout` is of, as in Use. */
+/** The name of the main folder of the repo that `checkout` is of, as in Use. A benchmark's trial is in a repo of its own, whose main folder is called the same in every trial, so it goes by the real repo that its run names. */
 function repoOf(checkout: string): string {
-  return path.basename(worktreesOf(checkout).repo);
+  return path.basename(trialRepoOf(checkout) ?? worktreesOf(checkout).repo);
 }
 
 /** The machine that a run was on, as in Use, or nothing when that is this computer, also when the run is stored under the name that it has now, which is `own`. */

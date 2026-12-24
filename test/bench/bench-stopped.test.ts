@@ -11,7 +11,7 @@ import { readServicesWait } from "../../src/services/wait.ts";
 import { SERVICES_YAML, TAKES_AREAS, commands, fakeClaude, fakeDocker, until } from "../fake-claude.ts";
 import { CLI, hive, workingClaude } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";
-import { BENCHES, benchRepo, done, inBenches, keptIn, linesIn, oneTask } from "./suite-shared.ts";
+import { BENCHES, benchRepo, done, inBenches, keptIn, linesIn, oneTask, textIn } from "./suite-shared.ts";
 
 interface Stopping {
   what: string;
@@ -35,7 +35,7 @@ const STOPPING: Stopping[] = [
     set: AT_AGENT,
     stop: (_, worktree) => {
       const { status, stdout, stderr } = hive(worktree, "stop");
-      assert.deepEqual([status, stdout, stderr], [0, "The whole benchmark that this trial is of was stopped with it, and the trial's repo is gone.\n", ""]);
+      assert.deepEqual([status, stdout, stderr], [0, "The whole benchmark that this trial is of was stopped with it. Its hive bench removes the trials' repos, and says so when it can't.\n", ""]);
     },
     nth: 1,
   },
@@ -67,8 +67,9 @@ for (const { what, set, stop, files = {}, nth } of STOPPING) {
     const { checkout, commitToOrigin } = repo;
     for (const [name, text] of Object.entries(files)) commitToOrigin(name, text);
     const suite = oneTask(repo);
-    commands(t, { just: TAKES_AREAS });
-    const isThere = set(t, path.dirname(checkout));
+    const box = path.dirname(checkout);
+    commands(t, { just: TAKES_AREAS, git: `case " $* " in *" clone "*) echo "$*" >> "${box}/clones" ;; esac\nPATH="${process.env.PATH}" exec git "$@"` });
+    const isThere = set(t, box);
     // It has a process group of its own, as in a terminal, or the interrupt would reach these tests.
     const running = spawn(process.execPath, [CLI, "bench", suite, "--runs", "3"], { cwd: checkout, stdio: ["ignore", "ignore", "pipe"], detached: true });
     let said = "";
@@ -81,6 +82,7 @@ for (const { what, set, stop, files = {}, nth } of STOPPING) {
     stop(running.pid!, worktree());
     const [code] = (await closed) as [number | null];
     assert.equal(code, 130, said);
+    assert.equal(textIn(path.join(box, "clones")).trim().split("\n").length, nth, "each trial that starts has a clone made for it, and none came after the one that was stopped");
     const [id, ...others] = keptIn(checkout);
     assert.deepEqual(others, []);
     const ended = Array.from({ length: nth - 1 }, (_, i) => i + 1);

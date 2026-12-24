@@ -1,14 +1,17 @@
 // Starts hive: compute
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { compute, secondsBefore, unevenBefore, usesOf } from "../../src/runner/compute.ts";
+import { saveRun } from "../../src/card/run-file.ts";
+import { fileOf } from "../../src/git/git.ts";
+import { makeWorktree } from "../../src/git/worktree.ts";
+import { compute, countUse, readUses, secondsBefore, unevenBefore, usesOf } from "../../src/runner/compute.ts";
 import type { Use } from "../../src/runner/compute.ts";
-import { clonedRepo } from "../fake-claude.ts"; // Which also gives this file a home folder of its own.
+import { clonedRepo, newRun } from "../fake-claude.ts"; // Which also gives this file a home folder of its own.
 
 const CLI = path.join(import.meta.dirname, "../../src/cli.ts");
 const FILE = path.join(homedir(), ".hive/compute.jsonl");
@@ -146,6 +149,26 @@ for (const [what, run, counts, without] of BEFORE) {
     const lines = [run].flat();
     assert.equal(tookBefore(t, [{ ...PASSED, without }, ...lines], without), counts ? 300 : 500);
     assert.equal(tookBefore(t, lines, without), counts ? 100 : null, "as the only run");
+  });
+}
+
+/** Each row is what a benchmark's trial has for its run, and the name of the repo that its runs of the tests count under. The trial's own repo is called repo. */
+const TRIALS: [what: string, spoil: (file: string) => void, repo: string][] = [
+  ["by its run", () => {}, "shop"],
+  ["also when something else changed its run", (file) => writeFileSync(file, readFileSync(file, "utf8").replace("A card", "Another card")), "shop"],
+  ["and those of one whose run is gone under its own repo", (file) => rmSync(file), "repo"],
+];
+
+for (const [what, spoil, repo] of TRIALS) {
+  test(`the runs of a benchmark's trial count under the real repo's name, ${what}`, (t) => {
+    const { folder } = makeWorktree(clonedRepo(t).checkout, "A card");
+    saveRun({ ...newRun("A card", folder), trial: { stopBefore: [], repo: "/code/shop" } });
+    spoil(fileOf(folder));
+    mkdirSync(path.dirname(FILE), { recursive: true });
+    writeFileSync(FILE, ["shop", "repo"].map((name, i) => `${JSON.stringify({ ...PASSED, areas: undefined, repo: name, seconds: 100 + i })}\n`).join(""));
+    assert.equal(secondsBefore(folder, []), repo === "shop" ? 100 : 101);
+    countUse(folder, { seconds: 5, cpu: 9 });
+    assert.deepEqual(readUses().map((use) => use.repo), ["shop", "repo", repo]);
   });
 }
 

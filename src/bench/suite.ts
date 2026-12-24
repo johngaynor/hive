@@ -9,7 +9,9 @@ import { readForCards } from "../factory/expand.ts";
 import type { Factory, Task } from "../factory/factory.ts";
 import { listed } from "../factory/imports.ts";
 import { originRepoOf } from "../git/github-repo.ts";
-import { bringIn, hasOrigin, isHere } from "../git/origin.ts";
+import { works } from "../git/git.ts";
+import { bringIn, hasOrigin, isHere, latestOf } from "../git/origin.ts";
+import type { Latest } from "../git/origin.ts";
 import { inOneLine } from "../plain.ts";
 import { factoryOf, whyNotFor } from "../space/space.ts";
 import type { Benchmark } from "./record.ts";
@@ -34,8 +36,9 @@ const ON_PULL = "a trial has to stop before the step that opens the pull request
  * when it names none, to run in the real repo whose main folder is `real`, as it
  * is and with the factory in `candidate`, if any. Both folders are taken from
  * where hive is run. It throws a HiveError that says why when it can't be run.
- * It changes nothing in the real repo, but that it fetches the commits that the
- * tasks start from and the repo doesn't have, to no branch.
+ * It changes nothing in the real repo, but that it fetches the newest commit of
+ * origin's default branch and those that the tasks start from, when the repo
+ * doesn't have them, to no branch.
  */
 export function readyToRun(real: string, folder: string, only: string[], candidate?: string): Ready {
   const own = path.resolve(folder);
@@ -61,7 +64,8 @@ export function readyToRun(real: string, folder: string, only: string[], candida
     if (why !== null) throw new HiveError(why);
     refuseEndless(other, factory, stopBefore);
   }
-  for (const task of tasks) fetchStart(real, task); // Last, since it can ask GitHub.
+  const latest = latestOf(real); // Last, with what follows, since these ask GitHub.
+  for (const task of tasks) fetchStart(real, task, latest);
   return { slug, folder: own, tasks, stopBefore, factories: { "as-is": asIs, ...(other !== undefined && { candidate: other }) } };
 }
 
@@ -81,14 +85,23 @@ function refuseEndless(folder: string, { steps }: Factory, stopBefore: string[])
   throw new HiveError(`${folder} has none of the steps that the suite's x-hive.stop-before names, ${listed(stopBefore.map(inOneLine))}, and ${ON_PULL}.`);
 }
 
-/** Has the commit that the task starts from in the real repo, or throws a HiveError. */
-function fetchStart(real: string, { slug, repo: { commit } }: Task): void {
-  let why = "git brought in no such commit";
+/**
+ * Has the commit that the task starts from in the real repo, or throws a
+ * HiveError. It also throws one when that commit isn't part of `latest`, the
+ * newest of origin's default branch. In a trial's repo the task's commit is the
+ * default branch, which hive takes the repo's hooks and the commands of its
+ * hive.yaml from, and nobody may have looked at those of a commit that isn't merged.
+ */
+function fetchStart(real: string, { slug, repo: { commit } }: Task, latest: Latest): void {
+  const starts = `The task ${inOneLine(slug)} starts from ${commit}, which`;
+  let why: string | null = null;
   try {
     bringIn(real, { commit }, "it");
-    if (isHere(real, commit)) return;
+    if (!isHere(real, commit)) why = "git brought in no such commit";
   } catch (error) {
     why = saidBy(error);
   }
-  throw new HiveError(`The task ${inOneLine(slug)} starts from ${commit}, which this repo doesn't have, also not after a fetch: ${why}`);
+  if (why !== null) throw new HiveError(`${starts} this repo doesn't have, also not after a fetch: ${why}`);
+  if (works(real, "merge-base", "--is-ancestor", commit, latest.commit)) return;
+  throw new HiveError(`${starts} isn't on origin's default branch, ${inOneLine(latest.branch)}, as far as this repo's history goes. A trial takes the repo's hooks and commands from that commit, so it has to be merged.`);
 }

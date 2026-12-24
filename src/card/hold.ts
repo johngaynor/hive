@@ -32,7 +32,7 @@ interface Stopped {
   changed: string | null;
   /** Why GitHub may still merge the pull request of a card at its end, or of one whose run was changed, by itself, or null when it doesn't. */
   mayMerge: string | null;
-  /** Whether it was a benchmark's trial whose repo is gone now, since the hive bench that ran it stopped with it. */
+  /** Whether it was a benchmark's trial whose worktree has gone from its place, since the hive bench that ran it stopped with it. That hive bench removes the trial's repo, and may not be done with that yet. */
   isGone: boolean;
 }
 

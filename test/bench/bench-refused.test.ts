@@ -17,6 +17,11 @@ const HASH = "0a1b".repeat(10);
 const ONLY = "hive bench runs only a suite with scopeMode: task and no configurations yet\n";
 const NO_STOP = "the suite has no x-hive.stop-before, and a trial has to stop before the step that opens the pull request\n";
 
+const UNMERGED = /^The task one starts from [0-9a-f]{40}, which isn't on origin's default branch, main, as far as this repo's history goes\. A trial takes the repo's hooks and commands from that commit, so it has to be merged\.\n$/;
+
+/** Makes a commit on top of main in the repo in `folder`, on no branch, and gives back its hash. */
+const unmerged = (folder: string) => git(folder, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit-tree", "main^{tree}", "-p", "main", "-m", "Not merged");
+
 /** Another factory, with steps triage, ship with build and check inside it, and release. */
 const other = (t: TestContext) => nested(copyOfFactory(t));
 
@@ -46,6 +51,37 @@ const REFUSED: [what: string, make: (repo: Repo, t: TestContext) => string[], sa
   ["a repo with no origin", (repo) => (git(repo.checkout, "remote", "remove", "origin"), [oneTask(repo)]), () => "The task one is of acme/shop, and this repo has no remote called origin.\n"],
   // The factory has ship only as a step with others inside it, which is enough to stop before, so that the commit is looked for.
   ["a task whose commit origin doesn't have either", ({ suite, factory }) => (nested(factory), writeSuite(suite, { one: { commit: HASH } }, SUITE.replace("[pr]", "[ship]")), [suite]), () => new RegExp(`^The task one starts from ${HASH}, which this repo doesn't have, also not after a fetch: GitHub couldn't be asked for it: .*not our ref ${HASH}`)],
+  ["a task whose commit is in the checkout and hasn't been merged", ({ suite, checkout }) => (writeSuite(suite, { one: { commit: unmerged(checkout) } }), [suite]), () => UNMERGED],
+  [
+    "a task whose commit is on another branch of origin",
+    ({ suite, origin }) => {
+      const commit = unmerged(origin);
+      git(origin, "update-ref", "refs/heads/card/a-card", commit);
+      writeSuite(suite, { one: { commit } });
+      return [suite];
+    },
+    () => UNMERGED,
+  ],
+  [
+    "a task whose commit was merged before the history of a shallow clone begins",
+    ({ suite, checkout, commitToOrigin }) => {
+      const [merged, newest] = [commitToOrigin(), commitToOrigin()];
+      git(checkout, "fetch", "--quiet", "origin");
+      writeFileSync(path.join(checkout, ".git/shallow"), `${newest}\n`); // As git clone --depth=1 has it.
+      writeSuite(suite, { one: { commit: merged } });
+      return [suite];
+    },
+    () => UNMERGED,
+  ],
+  [
+    "a repo whose origin has gone",
+    (repo) => {
+      const suite = oneTask(repo);
+      rmSync(repo.origin, { recursive: true });
+      return [suite];
+    },
+    () => /^GitHub couldn't be asked for the repo's default branch: /,
+  ],
   ["a repo in no space", (repo) => (rmSync(path.join(repo.factory, "../../repos", path.basename(path.dirname(repo.checkout)))), [oneTask(repo)]), () => /is in no space, so hive can't tell which factory its cards go through/],
   ["a candidate that is no factory", (repo) => [oneTask(repo), "--candidate", repo.checkout], ({ checkout }) => new RegExp(`^${checkout} can't be used:\n- `)],
   [
