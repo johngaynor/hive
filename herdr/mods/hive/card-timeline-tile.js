@@ -1,8 +1,11 @@
 // The tile Card timeline of the layout hive-v3, at the bottom left of its view Cards: what
 // the card that is picked in the tile Pipeline has done so far. Its name, title, status and
-// steps are over a table with a row for each time that a step of its newest run started,
-// the newest first, and one for each time that it waited for you. card-timeline.js works
-// the rows out.
+// steps are over a chart of its newest run up to now, and that is over a table with a row
+// for each time that a step of the run started, the newest first, and one for each time that
+// it waited for you. The chart has a lane for each step, with a bar for each time that it
+// worked and a dashed one for each time that it waited for you. card-timeline.js works out
+// the rows and where each thing in the chart goes, in pixels, so there is no chart until
+// Herdr has said how wide the tile is.
 //
 // The card is as main.js last read it. The lines of its log this tile reads itself, with
 // card-timeline-log.ts, which also says whether a hive runs the card, so that the two are of
@@ -16,14 +19,15 @@
 //
 // The names and the text of the log are as others wrote them, and are drawn with signs for
 // their control characters.
-import { div } from "gpui-kit";
+import { PathBuilder, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
 import { COLORS } from "./agents.js";
 import { shownAs } from "./answers.js";
 import { take as run } from "./balance.js";
 import { pickedCard } from "./card-pick.js";
-import { rowsOf } from "./card-timeline.js";
+import { chartOf, rowsOf } from "./card-timeline.js";
+import { timeOf } from "./chart.js";
 import { plain } from "./plain.js";
 import { Reads } from "./reads.js";
 import { DASH } from "./scaling-chart.js";
@@ -50,6 +54,32 @@ const CHIP = 18;
 const FILL = 0.2;
 /** How strong the accent is behind the row of a step that runs, as in the design. */
 const TINT = 0.06;
+/** What is beside the lanes of the chart, from the tile's left edge to its right: the frame's border and padding, the steps' names, the gap after them, the room at the right, and the frame's again. */
+const FRAME = 13;
+const NAMES = 60;
+const NAMES_GAP = 10;
+const RIGHT = 8;
+/** The height of the times below the lanes, and the width of one, in which it has its middle. */
+const TIMES = 14;
+const TIME = 40;
+/** The room free above and below a bar in its lane, and after its end, so that two bars don't touch. */
+const APART = 1;
+/** How round a bar is, and the room beside its words, as in the design. */
+const ROUND = 4;
+const BESIDE = 5;
+/** The size of the words in the chart, and of the times, and the line height at which no letter of a name or of the words is cut off. */
+const WORDS = 10;
+const SMALL = 9;
+const LINE = 1.25;
+/** How strong the accent is in the bar of a step that worked: the design system's opacity of a second series. */
+const WORKED = 0.5;
+/** How thick the lines between bars are, the dashes of one where the card was sent back, and how thick the line at now is, as in the design. */
+const THICK = 1.5;
+const DASHES = [3, 3];
+/** How wide the mark is where a step began that was stopped. */
+const STOPPED = 3;
+/** How big a colour of the legend is, as in the design. */
+const KEY = { width: 12, height: 8 };
 /** The colour of each word under Ended. */
 const ENDS = { running: "accent", done: "foreground", "sent back": "ansi1", "asked you": "blocked", "waited for you": "blocked", failed: "ansi1", crashed: "ansi1", killed: "ansi1", stopped: "muted" };
 
@@ -89,17 +119,21 @@ export class CardTimelineTile extends Reads {
     if (this.reading && (!isSame || stateOf(this.picked) !== state)) await this.take(cx); // Reads has left out the read that was due meanwhile.
   }
 
-  /** What is under the head row: the `rows` of the table, or `problem`, why there are none, or null before the first read. */
-  shown() {
+  /** What is under the head row: the `rows` of the table, with the time of now that the chart says, as `at`, when there are any, or `problem`, why there are none, or null before the first read. The places in the chart are left out, since those change with every second. */
+  shown(now = Date.now()) {
     if (this.picked === null || this.data === undefined) return null;
-    return this.data.problem === undefined ? { rows: rowsOf(this.data, this.data.lines, Date.now()) } : { problem: this.data.problem };
+    if (this.data.problem !== undefined) return { problem: this.data.problem };
+    const rows = rowsOf(this.data, this.data.lines, now);
+    return rows.length === 0 ? { rows } : { rows, at: timeOf(now) };
   }
 
-  draw(t, _narrow, _width, _height, cx) {
+  draw(t, _narrow, width, _height, cx) {
     this.lookAtPick(cx, false);
-    const shown = this.shown();
+    const now = Date.now();
+    const shown = this.shown(now);
     this.drawn = JSON.stringify(shown);
-    return tile(t, this.picked?.card ?? null, shown);
+    const card = this.picked?.card ?? null;
+    return tile(t, card, shown, shown?.rows === undefined ? null : chartIn(width, card, this.data, now));
   }
 }
 
@@ -118,14 +152,17 @@ const keyOf = (picked) => (picked === null || picked.main === null ? null : JSON
 /** Tells when a hive has taken the card of a pick up or let go of it, or its run has logged something, by what main.js read of it. */
 const stateOf = (picked) => (picked === null ? null : JSON.stringify([picked.card.pid, picked.card.since]));
 
-/** `card` is the picked one, or null, and `shown` what is under its head row, as `shown` of CardTimelineTile gives it. */
-function tile(t, card, shown) {
+/** The chart of `card` in a tile that is `width` wide, from what card-timeline-log.ts `read`, as chartOf gives it. */
+const chartIn = (width, card, read, now) => chartOf(read, card.steps, read.lines, now, width - 2 * FRAME - NAMES - NAMES_GAP - RIGHT);
+
+/** `card` is the picked one, or null, `shown` what is under its head row, as `shown` of CardTimelineTile gives it, and `chart` what chartOf does. */
+function tile(t, card, shown, chart = null) {
   if (card === null) {
     return frame(t).gap(GAP)
       .child(div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child("Card timeline"))
       .child(div().flex_none().w_full().child("Pick a card in Pipeline."));
   }
-  return frame(t).gap(GAP).child(head(t, card)).children(under(t, shown));
+  return frame(t).gap(GAP).child(head(t, card)).children(chart === null ? [] : overTime(t, chart)).children(under(t, shown));
 }
 
 /** The card's name, its title, its status and its steps. */
@@ -148,7 +185,61 @@ function chip(t, step, from) {
   return box.text_color(t.foreground).child(div().absolute().top(0).left(0).size_full().rounded(4).bg(t.foreground).opacity(FILL)).child(step);
 }
 
-/** What is under the head row: the table, or why there is none. */
+/** The title of the chart with its legend, and the chart: the steps' names at the left of their lanes, what each did in its lane, and the times below. */
+function overTime(t, { width, height, lanes, bars, waits, stops, joins, marks, now }) {
+  const at = (left, top, wide, high) => div().absolute().left(left).top(top).w(wide).h(high);
+  /** A box for the bar in its lane, with nothing in it. */
+  const box = (kind, { lane, left, width }, i) => at(left, lanes[lane].top + APART, Math.max(APART, width - APART), lanes[lane].high - 2 * APART).id(`card-timeline-${kind}-${i}`).rounded(ROUND).overflow_hidden();
+  const words = (text, color) => h_flex().relative().size_full().px(BESIDE).items_center().text_size(WORDS).line_height(LINE).font_semibold().text_color(color).child(div().min_w(0).truncate().child(text));
+  return [
+    heading(t, "Its steps over time").id("card-timeline-title-of-chart").child(legend(t)),
+    h_flex().id("card-timeline-chart").flex_none().w_full().gap(NAMES_GAP).items_start()
+      .child(div().relative().flex_none().w(NAMES).h(height).children(lanes.map(({ top, high, ...its }, i) => {
+        const step = plain(its.step);
+        return h_flex().id(`card-timeline-lane-${i}`).absolute().left(0).top(top).w(NAMES).h(high).justify_end().items_center().text_size(Math.min(11, high - 2)).line_height(LINE).font_semibold().text_color(t.foreground).tooltip(step)
+          .child(div().min_w(0).truncate().child(step));
+      })))
+      .child(div().relative().flex_none().w(width).h(height + TIMES)
+        .children(lanes.map(({ top, high }) => at(0, top + 3 * APART, width, high - 6 * APART).rounded(ROUND).bg(t.surface)))
+        .children(marks.map(({ left }) => at(left, lanes[0].top, 1, height - lanes[0].top).bg(t.border)))
+        .children(joins.map(({ points, isBack }, i) => line(points, { width, height }, isBack ? t.ansi1 : t.dim, isBack).id(`card-timeline-join-${i}`)))
+        .children(bars.map((bar, i) => box("bar", bar, i)
+          .child(div().absolute().top(0).left(0).size_full().rounded(ROUND).bg(t.accent).opacity(bar.runs ? 1 : WORKED)) // Apart from the words, since only it is thinned.
+          .when(bar.words !== "", (el) => el.child(words(bar.words, bar.runs ? t.background : t.foreground)))))
+        .children(waits.map((wait, i) => box("wait", wait, i).border_1().border_dashed().border_color(t.blocked)
+          .when(wait.words !== "", (el) => el.child(words(wait.words, t.blocked)))))
+        .children(stops.map(({ lane, left }, i) => at(left, lanes[lane].top + APART, STOPPED, lanes[lane].high - 2 * APART).id(`card-timeline-stop-${i}`).bg(t.muted)))
+        .child(at(width, 0, THICK, height).id("card-timeline-now-line").bg(t.accent))
+        .child(h_flex().id("card-timeline-now").absolute().left(0).top(0).w(width - 4).h(lanes[0].top).justify_end().items_center().font_family(MONO).text_size(SMALL).line_height(1).font_semibold().text_color(t.accent).child(`now ${now}`))
+        .children(marks.map((mark, i) => {
+          const time = h_flex().id(`card-timeline-mark-${i}`).absolute().top(height).h(TIMES).items_center().font_family(MONO).text_size(SMALL).text_color(t.dim).child(mark.words);
+          return i === marks.length - 1 ? time.right(0) : time.left(mark.left - TIME / 2).w(TIME).justify_center();
+        }))),
+  ];
+}
+
+/** What each kind of bar and the red line are. */
+function legend(t) {
+  const { width, height } = KEY;
+  const color = () => div().relative().flex_none().w(width).h(height);
+  const keys = [
+    ["a step worked", color().rounded(2).bg(t.accent).opacity(WORKED)],
+    ["working now", color().rounded(2).bg(t.accent)],
+    ["waited for you", color().rounded(2).border_1().border_dashed().border_color(t.blocked)],
+    ["sent back", color().child(line([[0, height / 2], [width, height / 2]], KEY, t.ansi1, true))],
+  ];
+  return h_flex().id("card-timeline-legend").flex_none().gap(12).children(keys.map(([words, key]) => h_flex().flex_none().gap(5).items_center().child(key).child(words)));
+}
+
+/** A thin line through `points`, over the whole of the element that it goes in, which is `width` by `height`. */
+function line([first, ...rest], { width, height }, color, isDashed) {
+  const place = ([x, y]) => [`${(100 * x) / width}%`, `${(100 * y) / height}%`];
+  const path = rest.reduce((path, point) => path.line_to(...place(point)), PathBuilder.stroke(THICK).move_to(...place(first)));
+  // Herdr's own window takes the name here, so the kit's goes by this one.
+  return div().absolute().left(0).top(0).w(width).h(height).child(globalThis.window.paint_path((isDashed ? path.dash_array(DASHES) : path).build(), color).size_full());
+}
+
+/** What is under the head row and the chart: the table, or why there is none. */
 function under(t, shown) {
   const words = (text) => div().flex_none().w_full().child(text);
   if (shown === null) return [words("Looking…")];
@@ -187,7 +278,7 @@ function table(t, rows) {
   ];
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: no card picked, a card before the first read, with a row of each kind, with no line in the log and with a log that can't be read. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: no card picked, a card before the first read, with a chart and a row of each kind, with a chart in a narrow tile, with no line in the log and with a log that can't be read. */
 const CARD = { id: "LAB-140", title: "Rate-limit the export", name: "rate-limit-the-export", status: "Working", steps: ["plan", "build", "review", "qa", "pr"], at: 3 };
 const row = (at, step, took, cost, ended, then = "") => ({ at, step, took, cost, ended, then });
 const ROWS = [
@@ -203,14 +294,31 @@ const ROWS = [
   row("12:49", DASH, "12m", DASH, "waited for you"),
   row("12:40", "plan", "9m", "$0.42", "asked you"),
 ];
+/** The moment at which the samples are drawn, and a line of the log from so many minutes before it. */
+const SAMPLED = 1_798_000_000_000;
+const logged = (ago, step, event, more = {}) => ({ time: new Date(SAMPLED - ago * 60_000).toISOString(), step, event, ...more });
+/** What card-timeline-log.ts gives of a run with each kind of bar and of line between two, a step that was stopped, and one that isn't among the card's. */
+const READ = {
+  pid: 7,
+  lines: [
+    logged(102, "plan", "started"), logged(93, "plan", "needs-human", { seconds: 540 }), logged(81, "plan", "started"), logged(78, "plan", "done", { seconds: 180 }),
+    logged(78, "build", "started"), logged(72, "build", "started"), logged(50, "build", "done", { seconds: 1320 }), logged(50, "review", "started"), logged(42, "review", "done", { seconds: 480, sentBack: true }),
+    logged(42, "build", "started"), logged(30, "build", "crashed", { seconds: 720 }), logged(28, "lint", "started"), logged(22, "lint", "done", { seconds: 360 }), logged(22, "qa", "started"),
+  ],
+};
+/** One that waits for the human now, of a card with more steps than get the full height. */
+const WAITS = { pid: null, lines: [logged(9, "step-1", "started"), logged(6, "step-1", "needs-human", { seconds: 180 })] };
+const MANY = Array.from({ length: 9 }, (_, i) => `step-${i + 1}`);
+/** Each is the card, what is under its head row, and for a chart what is read and how wide the tile is, if not as wide as the others. */
 const SAMPLES = [
   [null, null],
   [CARD, null],
-  [CARD, { rows: ROWS }],
+  [CARD, { rows: ROWS }, READ],
+  [{ ...CARD, status: "Asking", steps: MANY, at: 0 }, { rows: ROWS.slice(-2) }, WAITS, 480],
   [{ ...CARD, id: null, status: "Stuck", steps: [], at: 0 }, { rows: [] }],
   [{ ...CARD, status: "See PR", at: 5 }, { problem: "EISDIR: illegal operation on a directory, read" }],
 ];
 
 export function samples(t) {
-  return SAMPLES.map(([card, shown], i) => div().id(`card-timeline-tile-sample-${i}`).w(1200).h(400).flex_none().child(tile(t, card, shown)));
+  return SAMPLES.map(([card, shown, read, width = 1200], i) => div().id(`card-timeline-tile-sample-${i}`).w(width).h(400).flex_none().child(tile(t, card, shown, read === undefined ? null : chartIn(width, card, read, SAMPLED))));
 }
