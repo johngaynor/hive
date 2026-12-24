@@ -88,6 +88,7 @@ commands:
   design: [src/cli/design.ts, src/repo/design.ts, src/repo/commands.ts]
   design saved: [src/cli/design.ts, src/repo/design.ts, src/repo/commands.ts]
   design card: [src/cli/design.ts, src/repo/design.ts, src/repo/commands.ts, src/space/space.ts]
+  bench add: [src/cli/bench.ts, src/bench/add.ts]
   services: [src/cli/services.ts, src/services/services.ts, src/repo/commands.ts]
   carry-on: [src/cli/cards.ts, src/card/go-on.ts, src/card/issue-start.ts, src/card/detach.ts, src/card/run.ts, src/card/run-file.ts, src/card/run-factory.ts, src/card/breakdown.ts, src/factory/factory.ts]
 
@@ -99,6 +100,7 @@ starts-cli:
   - test/dispatching.ts
   - test/fake-claude.ts
   - test/partway.ts
+  - test/stopped.ts
   - test/last-part.ts
   - test/runner/dispatcher-restart-shared.ts
   - test/routine/routine-shared.ts

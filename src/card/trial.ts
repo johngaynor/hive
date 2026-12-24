@@ -29,5 +29,5 @@ export interface TrialStart {
  */
 export function startTrial({ repo, factory, prompt, labels, stopBefore, real }: TrialStart): ReturnType<typeof startCard> {
   const card = prompt.split("\n").filter((line) => !line.startsWith("Link:")).join("\n");
-  return startCard(repo, factory, { card, labels }, false, undefined, { stopBefore, repo: path.resolve(real) });
+  return startCard(repo, factory, { card, labels }, false, undefined, undefined, { stopBefore, repo: path.resolve(real) });
 }

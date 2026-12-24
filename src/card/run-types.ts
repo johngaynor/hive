@@ -10,6 +10,8 @@ export interface Run {
   factory: string;
   /** The factory's own folder, as an absolute path, when it imports what it is made of, so that `factory` is the folder that it was expanded into. hive says whose factory it is by this. A run through a factory that extends nothing has none. */
   from?: string;
+  /** The full SHA that each import file of the factory's own folder named as the card started, by the file's alias, so that its scores say which version it went through. A sub-issue, and what a merge starts, has those of the card that led to it. Not there when the factory had no import file, or for a run saved before hive kept them. */
+  imports?: Record<string, string>;
   /** What the human wants done. */
   card: string;
   /** The link to the issue it came from, when that can be broken down into sub-issues. */
@@ -95,6 +97,8 @@ export interface Handoff {
   findings?: Finding[];
   /** That hive skipped the step, by its `x-without-app`, since none of the services that it would bring up runs a command. No agent ran, so it has no session, no cost and no commit, and it doesn't count where hive looks for a step that ran. Not there for a step that ran. */
   skipped?: true;
+  /** That it hands on to the end, and the factory's scorers of a whole card haven't been run for that yet. It goes as they start, so that going on with a card that is at its end scores nothing again. */
+  unscored?: true;
   /** The Claude Code session that ran it. Only a step that was skipped has none. */
   session?: string;
   /** What that session had cost by then, in US dollars, with the steps it ran before. */

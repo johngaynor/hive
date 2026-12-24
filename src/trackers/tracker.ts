@@ -12,8 +12,8 @@ export interface Tracker {
   readsLabels: boolean;
   /** Reads the issue that `link` leads to, or gives null when it isn't a link to one of this tracker's. Throws a HiveError that says what to do when the issue can't be read. */
   read(link: URL): Promise<Issue> | null;
-  /** Reads the issue that this tracker calls `name`, or gives null when that isn't what it calls one. Throws as read does. */
-  readNamed(name: string): Promise<Issue> | null;
+  /** Reads the issue that this tracker calls `name`, or gives null when that isn't what it calls one. Throws as read does. Without `isIssue`, `name` can also be a card's own text that only looks like a name, and the error may say what to do then. */
+  readNamed(name: string, isIssue?: boolean): Promise<Issue> | null;
   /** Makes a sub-issue of `parent`. Where the tracker reads labels, as readsLabels says, it gets each of `labels`, such as `Space/hive` and `Repo/hive`, that there is. */
   addSubIssue(parent: Issue, title: string, text: string, labels: string[]): Promise<IssueName>;
   /** Whether `name` can be what a repo calls one of its places, such as the key of a team. It asks no one whether there is such a place. */

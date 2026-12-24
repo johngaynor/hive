@@ -15,7 +15,8 @@ import { lockWatch } from "../../src/watch/file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import type { Watch } from "../../src/watch/types.ts";
 import { cardName, makeWorktree } from "../../src/git/worktree.ts";
-import { clonedRepo, closing, didOf, fakeGh, fakeLinear, fromChat, ghLink, ghPull, newRun, readsStatuses, statusAnswer, until } from "../fake-claude.ts";
+import { TASK, judged, withTarget } from "../fake-scorer.ts";
+import { clonedRepo, closing, copyOfFactory, didOf, fakeGh, fakeLinear, fromChat, ghLink, ghPull, newRun, readsStatuses, statusAnswer, until } from "../fake-claude.ts";
 import { FACTORY, workingClaude } from "../fake-cli.ts";
 import { BRANCH, CONFLICT, NOTE, ON, SLICE, TURN_OFF, URL, detach, didFor, fromIssue, handoff, idle, opened, runFile, sentBack, watched } from "../fake-watch.ts";
 import { remember } from "../leftovers.ts";
@@ -68,9 +69,9 @@ function statusLinear(t: TestContext, types: Record<string, string>, failing = 0
   return { types, reads, requests, changes, asked: () => asked };
 }
 
-/** A card from LAB-12 that has got as far as `handoffs`, and a watch on its repo. `said` is what the watches say in the terminal. */
-function fromLinear(t: TestContext, handoffs: Handoff[]) {
-  const card = watched(t, handoffs);
+/** A card from LAB-12 that has got as far as `handoffs`, and a watch on its repo. `claude` is as for watched. `said` is what the watches say in the terminal. */
+function fromLinear(t: TestContext, handoffs: Handoff[], claude?: string[]) {
+  const card = watched(t, handoffs, claude);
   saveRun({ ...readRun(card.folder)!, card: CARD });
   const said: string[] = [];
   const listen = (watch: Watch) => {
@@ -314,6 +315,19 @@ for (const [what, last, replies, text, ran] of STOOD) {
     else assert.deepEqual(readRun(folder)!.handoffs[0]!.answers, replies);
   });
 }
+
+test("a card at its end that Linear stopped before its judge started is scored once its issue is in Todo", async (t) => {
+  const { folder, gh, calls, watch } = fromLinear(t, [{ ...opened, unscored: true }], [judged("good")]);
+  saveRun({ ...readRun(folder)!, factory: withTarget(copyOfFactory(t), "whole", TASK) });
+  const { types } = statusLinear(t, { "LAB-12": "canceled" });
+  gh.set({ [BRANCH]: ghPull() });
+  for (const [type, text, judges] of [["canceled", ENDED, 0], ["unstarted", "pr has ended, and no step is at work", 1], ["started", READY, 1]] as const) {
+    types["LAB-12"] = type;
+    assert.deepEqual((await pass(watch)).map((status) => status.text), [text], type);
+    await idle(watch);
+    assert.equal(calls().length, judges, type);
+  }
+});
 
 const OTHERS = "LAB-12: Stays stopped, since someone other than the owner of hive's Linear key moved its issue to Todo";
 const UNNAMED = "LAB-12: Stays stopped, since Linear doesn't say who moved its issue to Todo";

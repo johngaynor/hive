@@ -11,9 +11,9 @@ import { isStartedElsewhere, startCard } from "./start.ts";
 import { worktreesOf, wrongWith } from "../git/worktree.ts";
 import { factoryOf, whoseFactory } from "../space/space.ts";
 
-/** Starts the card in the repo that `from` is of, says where it runs and through whose factory with `tell`, moves its issue, and does `work` on its run while that is kept to this hive. `own` is the factory's own folder when `factory` is what that was expanded into. */
-export async function begin(from: string, factory: string, card: Card, work: (run: Run) => Promise<void>, tell: (line: string) => void, own?: string): Promise<void> {
-  const { run, branch, free } = startCard(from, factory, card, false, own);
+/** Starts the card in the repo that `from` is of, says where it runs and through whose factory with `tell`, moves its issue, and does `work` on its run while that is kept to this hive. `own` is the factory's own folder when `factory` is what that was expanded into, and `imports` then has the SHAs that its import files named. */
+export async function begin(from: string, factory: string, card: Card, work: (run: Run) => Promise<void>, tell: (line: string) => void, own?: string, imports?: Run["imports"]): Promise<void> {
+  const { run, branch, free } = startCard(from, factory, card, false, own, imports);
   try {
     tell(`The card runs in ${run.folder}, on the branch ${branch}, through ${whoseFactory(run.from ?? run.factory)}.`);
     if (card.begin !== undefined) tell(await card.begin()); // Only now, so that a card that doesn't start moves nothing.
