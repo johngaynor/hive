@@ -13,7 +13,7 @@ import { logTests } from "../../src/card/log.ts";
 import { git } from "../../src/git/git.ts";
 import { END, readFactory } from "../../src/factory/factory.ts";
 import { answerGate, runCard } from "../../src/card/run.ts";
-import { MOST_TIMES, approves, position } from "../../src/card/position.ts";
+import { MOST_TIMES, approves, position, ranTooOften } from "../../src/card/position.ts";
 import type { StartCard } from "../../src/card/run.ts";
 import { cardsShown } from "../../src/card/step.ts";
 import { startCard } from "../../src/card/start.ts";
@@ -325,6 +325,9 @@ test("what the watch saw sends a finished card back to its last step, which has 
 
 const handoff = (step: string, next: string | null, more: Partial<Handoff> = {}): Handoff => ({ step, text: `What ${step} said.`, next, session: "main", answers: [], ...more });
 
+/** The hand-off of a step that hive skipped, which has no session. */
+const skipped = (step: string, next: string, more: Partial<Handoff> = {}): Handoff => ({ step, text: `hive skipped ${step}.`, next, skipped: true, answers: [], ...more });
+
 /** The test factory with a step after pr that only the reviewer runs, and that can't push. */
 const checked: Factory = {
   ...factory,
@@ -343,6 +346,8 @@ const SENT_BACK: [what: string, factory: Factory, handoffs: Handoff[], step: str
   ["a factory whose last step is the reviewer's", checked, [handoff("review", "pr"), handoff("pr", "check"), handoff("check", END, NOTE)], "pr"],
   ["a factory whose last step is the main agent's with x-may: edit", edited, [handoff("review", "pr"), handoff("pr", "tidy"), handoff("tidy", END, NOTE)], "pr"],
   ["a factory where no step of the main agent that pushes ran", checked, [handoff("review", END, NOTE)], "review"],
+  ["a factory whose last step that pushes was skipped", checked, [handoff("build", "review"), handoff("review", "pr"), skipped("pr", "check"), handoff("check", END, NOTE)], "build"],
+  ["a factory where the one step that pushes was skipped", checked, [handoff("review", "pr"), skipped("pr", END, NOTE)], "review"],
 ];
 for (const [what, from, handoffs, step] of SENT_BACK) {
   test(`what the watch saw sends a card back to the last step of the main agent with x-may: change, in ${what}`, () => {
@@ -369,6 +374,15 @@ for (const [what, between] of COUNTS_AGAIN) {
     assert.equal(position(factory, { ...newRun("A card", "."), handoffs }).gate?.prompt, ASKS_FIRST, "hive asks at send-back 4");
   });
 }
+
+test("a step that hive skipped still counts where it stops a card that goes round: at the send-back after the third, and at the step's sixth run", () => {
+  const round = [skipped("qa", "pr"), skipped("pr", "qa")];
+  const gateAfter = (rounds: number) => position(factory, { ...newRun("A card", "."), handoffs: Array.from({ length: rounds }, () => round).flat() }).gate;
+  assert.equal(gateAfter(3), undefined);
+  assert.equal(gateAfter(4)?.prompt, "pr has sent this card back to qa 3 times with no word from you in between, and sends it back again. Approve to have qa go on with it, or say what to do instead.");
+  const mayNot = (times: number) => ranTooOften({ ...newRun("A card", "."), handoffs: Array.from({ length: times }, () => skipped("qa", "qa")) }, "qa");
+  assert.deepEqual([mayNot(MOST_TIMES - 1), mayNot(MOST_TIMES)], [false, true]);
+});
 
 /** Each row is how a card got stuck, its hand-offs, the step it is stuck at, and whether that one crashes first. */
 const STUCK: [what: string, handoffs: Handoff[], step: string, crashes: boolean][] = [
@@ -485,6 +499,28 @@ test("a step that needs the same services as the one before leaves them up, one 
   assert.deepEqual(seen, [[], ["up db cache"], ["up db cache"], ["up db cache", "down"]], "as each step starts, what the one before had is still as it was");
   assert.deepEqual(upsAndDowns(docker.calls()), ["up db cache", "down", "up db cache web", "down"]);
 });
+
+/** Each row is the x-services of build and of the skipped qa after it, and what docker was asked as pr, which wants the data, starts. */
+const AROUND_SKIPPED: [what: string, build: StepServices, qa: StepServices, atPr: string[], inAll: string[]][] = [
+  ["the same services as the one before leaves them up", "data", "data", ["up db cache"], ["up db cache", "down"]],
+  ["others brings them down and none up", "all", "data", ["up db cache web", "down"], ["up db cache web", "down", "up db cache", "down"]],
+  ["none brings them down", "data", "none", ["up db cache", "down"], ["up db cache", "down", "up db cache", "down"]],
+];
+for (const [what, wanted, qa, atPr, inAll] of AROUND_SKIPPED) {
+  test(`a skipped step that wants ${what}`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    commitToOrigin("hive.yaml", SERVICES_YAML);
+    const docker = fakeDocker(t);
+    const claude = fakeClaude(t, [plan, build, answered("review", { status: "done", handoff: "All met.", next: "qa" }), asks]);
+    const served = withServices({ build: wanted, review: wanted, qa, pr: "data" });
+    served.steps.qa!.withoutApp = { stage: "pr", way: { step: "pr" } };
+    let seen: string[] = [];
+    const run = newRun("A card", checkout);
+    assert.equal(await runCard(served, run, { start: ({ name }) => void (name === "pr" && (seen = upsAndDowns(docker.calls()))) }), "gate");
+    assert.deepEqual([run.handoffs.map(({ step }) => step), claude.calls().length], [["plan", "build", "review", "qa", "pr"], 4]);
+    assert.deepEqual([seen, upsAndDowns(docker.calls())], [atPr, inAll]);
+  });
+}
 
 /** Each row is a card that no step is left to run for, and why an answer to it is refused. */
 const REFUSED: [what: string, last: Handoff, why: RegExp][] = [

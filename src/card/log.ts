@@ -38,6 +38,8 @@ export interface Entry {
   seconds?: number;
   /** What the step cost, in US dollars, as Claude Code works it out. */
   cost?: number | undefined;
+  /** Whether hive skipped the step, by its `x-without-app`, on its done line. That line has no session and no cost. */
+  skipped?: true | undefined;
   /** The Claude Code session that ran it. */
   session?: string | undefined;
   /** The grade and class of each finding that a step with `x-findings` gave as it ended, and who found it first when it said so, in their order. With none, it gave none, or the step can't give them, or the line is from before hive kept them. */
@@ -85,9 +87,9 @@ export async function logStep(run: Run, step: string, work: () => Promise<Handof
   });
   try {
     const handoff = await work();
-    const { next, needsHuman, session, sessionCost, findings } = handoff;
+    const { next, needsHuman, skipped, session, sessionCost, findings } = handoff;
     const event = needsHuman ? "needs-human" : next === null ? "failed" : "done";
-    write({ event, next: next ?? undefined, seconds: seconds(), cost: stepCost(file, session, sessionCost), session, findings });
+    write({ event, next: next ?? undefined, seconds: seconds(), cost: stepCost(file, session, sessionCost), skipped, session, findings });
     return handoff;
   } catch (error) {
     if (hold.isOn()) throw error; // The human stopped it, so it didn't crash.

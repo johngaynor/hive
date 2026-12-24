@@ -9,12 +9,15 @@ import { parse } from "yaml";
 import { readLimitWait } from "../../src/agent/limit-wait.ts";
 import type { LimitWait } from "../../src/agent/limit-wait.ts";
 import { clock as resetClock } from "../../src/agent/resets.ts";
+import { readFactory } from "../../src/factory/factory.ts";
 import type { StepServices } from "../../src/factory/factory.ts";
+import type { Handoff } from "../../src/card/run-types.ts";
 import { cardsShown, runStep } from "../../src/card/step.ts";
 import { HiveError } from "../../src/error.ts";
 import { fileOf, git } from "../../src/git/git.ts";
 import { servicesDown, stackDown } from "../../src/services/services.ts";
-import { SERVICES_YAML, answered, clonedRepo, commands, event, fakeClaude, fakeDocker, newRun, until } from "../fake-claude.ts";
+import { SERVICES_YAML, answered, clonedRepo, commands, copyOfFactory, event, fakeClaude, fakeDocker, newRun, until, withoutApp } from "../fake-claude.ts";
+import { BY_LABEL, NESTED, nested } from "../factory/nested-shared.ts";
 import { contentOf, describeTarget, factory, linkTo, settingsIn, timer } from "./step-shared.ts";
 import type { Target } from "./step-shared.ts";
 
@@ -218,19 +221,21 @@ for (const [step, wanted, address, gives, line] of APP_LINES) {
   });
 }
 
-/** Each row is a step's x-services that can't be had, what docker fails with, if it is asked, and what the step fails with. */
-const NO_SERVICES: [what: string, wanted: StepServices, fails: { when: string; says: string } | undefined, error: RegExp, downs: boolean][] = [
+/** Each row is a step's x-services that can't be had, what docker fails with, if it is asked, what the step fails with, whether what came up is brought down, and the step's x-without-app, if it has one. */
+const NO_SERVICES: [what: string, wanted: StepServices, fails: { when: string; says: string } | undefined, error: RegExp, downs: boolean, withoutApp?: string][] = [
   ["names a service the repo doesn't have", ["db", "queue"], undefined, /needs the service queue, which the repo's hive\.yaml doesn't name\. It names only db, cache, web\./, false],
   ["has a stack that doesn't come up healthy", "data", { when: " up ", says: "container db is unhealthy" }, /The services db, cache didn't come up healthy:\ncontainer db is unhealthy/, true],
+  ["has x-without-app and misspells its one service", ["wbe"], undefined, /needs the service wbe, which the repo's hive\.yaml doesn't name\. It names only db, cache, web\./, false, "build"],
 ];
 
-for (const [what, wanted, fails, error, downs] of NO_SERVICES) {
+for (const [what, wanted, fails, error, downs, stage] of NO_SERVICES) {
   test(`a step that ${what} fails with why before its agent starts, and leaves nothing up`, async (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("hive.yaml", SERVICES_YAML);
     const docker = fakeDocker(t, fails);
     const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Planned." })]);
-    await assert.rejects(runStep(factory, { ...factory.steps.plan!, services: wanted }, newRun("A card", checkout)), error);
+    const step = { ...factory.steps.plan!, services: wanted, ...(stage !== undefined && { withoutApp: { stage, way: { step: stage } } }) };
+    await assert.rejects(runStep(factory, step, newRun("A card", checkout)), error);
     assert.equal(claude.calls().length, 0);
     assert.equal(docker.calls().at(-1), downs ? `compose -p hive-${path.basename(checkout)} down -v` : undefined);
     assert.equal(existsSync(path.join(checkout, ".hive-services.env")), false);
@@ -251,11 +256,58 @@ for (const [what, yaml, step] of NO_DOCKER) {
     const docker = fakeDocker(t, { when: "", says: "Docker isn't running" });
     const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
     await runStep(factory, factory.steps[step]!, newRun("A card", checkout));
-    assert.deepEqual(docker.calls(), []);
+    assert.equal(docker.wasAsked(), false);
     assert.equal(existsSync(path.join(checkout, ".hive-services.env")), false);
     const prompt = claude.calls()[0]!.args.find((arg) => arg.startsWith("--append-system-prompt="))!;
     assert.ok(!prompt.includes("The repo's services"), prompt);
     assert.equal("network" in settingsIn(claude.calls()[0]!.args).sandbox, false);
+  });
+}
+
+const SKIPPED: Handoff = { step: "qa", text: "hive skipped qa: none of the services that it would bring up runs a command, so there is no app to try.", next: "pr", needsHuman: false, skipped: true, answers: [] };
+
+/** Each row is what the repo's hive.yaml has, the x-services of qa, which has x-without-app, and what docker is asked to bring up, or null when hive skips the step. */
+const WITHOUT_APP: [what: string, yaml: string | null, wanted: StepServices, ups: string | null][] = [
+  ["a repo with no services", null, "all", null],
+  ["a repo that names only a postgres service", "services:\n  db: { recipe: postgres }\n", "all", null],
+  ["a repo that names an app, at a step that wants only data", SERVICES_YAML, "data", null],
+  ["a repo that names an app, at a step that wants all", SERVICES_YAML, "all", "db cache web"],
+  ["a repo that names an app, at a step that names it", SERVICES_YAML, ["web"], "db web"],
+];
+
+for (const [what, yaml, wanted, ups] of WITHOUT_APP) {
+  test(`in ${what}, a step with x-without-app ${ups === null ? "is skipped: no agent runs and Docker isn't asked" : "runs its agent, which isn't told that the step ran when it was skipped before"}`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    if (yaml !== null) commitToOrigin("hive.yaml", yaml);
+    const docker = fakeDocker(t);
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Tried it.", next: "build" })]);
+    const its = readFactory(withoutApp(t));
+    const handoff = await runStep(its, { ...its.steps.qa!, services: wanted }, { ...newRun("A card", checkout), handoffs: [SKIPPED] });
+    if (ups === null) {
+      assert.deepEqual(handoff, SKIPPED);
+      assert.deepEqual([docker.wasAsked(), claude.calls()], [false, []]);
+      return;
+    }
+    assert.deepEqual([handoff.text, handoff.next, handoff.session, handoff.skipped], ["Tried it.", "build", "s1", undefined]);
+    assert.ok(docker.calls()[0]!.endsWith(` up --wait ${ups}`), docker.calls()[0]);
+    assert.doesNotMatch(claude.calls()[0]!.message, /This step has run/);
+  });
+}
+
+const TO_SHIP = BY_LABEL.replace("prompt: Triage it.,", "prompt: Triage it., x-without-app: ship,");
+/** Each row is a blueprint with steps inside a step, the step of it that has x-without-app, the card's labels, and the step that it goes on to. */
+const SKIPPED_NESTED: [what: string, blueprint: string, name: string, labels: string[], step: string][] = [
+  ["whose x-without-app names a step with steps inside it", TO_SHIP, "triage", [], "plan"],
+  ["whose x-without-app names a step with steps inside it", TO_SHIP, "triage", ["Flow/fast"], "fast"],
+  ["inside a step, whose x-without-app names one beside it", NESTED.replace("prompt: Build it.,", "prompt: Build it., x-without-app: check,"), "build", [], "check"],
+];
+for (const [what, blueprint, name, labels, step] of SKIPPED_NESTED) {
+  test(`a skipped step ${what} goes to ${step} there, for a card with ${labels.join() || "no labels"}`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const claude = fakeClaude(t, []);
+    const its = readFactory(nested(copyOfFactory(t), blueprint));
+    const { next, skipped } = await runStep(its, its.steps[name]!, { ...newRun("A card", checkout), labels });
+    assert.deepEqual([next, skipped, claude.calls().length], [step, true, 0]);
   });
 }
 

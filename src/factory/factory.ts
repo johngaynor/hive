@@ -63,6 +63,8 @@ export interface Step {
   services: StepServices;
   /** Whether a run that ends after it leaves the card's services up while its pull request is open, for the human to try. */
   keepServices: boolean;
+  /** Where a card goes, with no agent run, when none of the services that the step would bring up runs a command, so that there is no app to try: the stage that `x-without-app` names, as it is written, and the way there, which can lead into that stage. Not there without the key. */
+  withoutApp?: { stage: string; way: Next };
   /** Whether the runs of the tests that `hive test` hands in to the dispatcher at it go out before every run that isn't so marked, but for one that is pinned to a machine there, which `x-tests: first` asks. */
   testsFirst: boolean;
   /** Whether its agent gives the grade and class of each of its findings, which its end line in the log keeps. */
@@ -273,7 +275,7 @@ export function readFactory(folder: string, { ofRoutine = false, anyForeman = fa
     if (Object.hasOwn(stage, "x-push")) problems.push(`${where}: x-push is gone: write x-may: edit on a step inside it in place of x-push: false, and take out x-push: true`);
     checkLabels(stage.start.to, `${where} start`);
   };
-  /** The step called `stageName`, which has none inside it. Where a card goes from it, and what it is in, is settled once every step is read, so `next` and `within` are empty. */
+  /** The step called `stageName`, which has none inside it. Where a card goes from it, and what it is in, is settled once every step is read, so `next` and `within` are empty, and the way of `withoutApp` is only the stage's name. */
   const readStep = (stageName: string, stage: OfsStage): Step => {
     const where = `${SPEC} ${stageName}`;
     /** The stage's setting for `key`, or `without` when it has none. */
@@ -303,6 +305,14 @@ export function readFactory(folder: string, { ofRoutine = false, anyForeman = fa
       problems.push(`${where}: its ${asMay} can only be read for a step of ${stage.worker}, since only ${blueprint.worker}, the blueprint's worker, may change files`);
     }
     const keepServices = isOn("x-keep-services");
+    const noApp = settingOf(stage, "x-without-app");
+    const withoutApp = typeof noApp?.value === "string" ? noApp.value : "";
+    if (noApp !== undefined) {
+      // END is no stage's name, since OFS keeps it for itself.
+      if (withoutApp.trim() === "" || withoutApp === END) problems.push(`${where}: its ${noApp.as} must be the name of a stage that it leads to`);
+      else if (!edges(stage.to).some(({ step }) => step === withoutApp)) problems.push(`${where}: its ${noApp.as} is ${JSON.stringify(withoutApp)}, and the step doesn't lead there`);
+      if (Object.keys(stage.gates ?? {}).length > 0) problems.push(`${where}: it has ${noApp.as} and a gate, and a step that hive skips can't ask you`);
+    }
     const card = settingOf(stage, "x-card");
     if (card !== undefined && (typeof card.value !== "string" || card.value.trim() === "")) problems.push(`${where}: its ${card.as} must be the name of a label`);
     const { as: asServices, value: named } = setting("x-services", undefined);
@@ -320,6 +330,7 @@ export function readFactory(folder: string, { ofRoutine = false, anyForeman = fa
       card: String(card?.value ?? ""),
       services: services ?? "none",
       keepServices,
+      ...(noApp === undefined ? {} : { withoutApp: { stage: withoutApp, way: { step: withoutApp } } }),
       testsFirst: tests?.value === TESTS_FIRST,
       findings,
       prompt: readPrompt(folder, stage.prompt, where, problems),
@@ -355,6 +366,7 @@ export function readFactory(folder: string, { ofRoutine = false, anyForeman = fa
     const scope = scopeOf.get(step.name)!;
     step.within = outersOf(scope);
     step.next = ways(scope, edges(scope.stages[step.name]!.to));
+    if (step.withoutApp !== undefined) step.withoutApp.way = firstIn(scope, step.withoutApp.stage);
   }
   const { step: first, labelled = [] } = startOf(blueprint);
   return {
@@ -826,6 +838,8 @@ interface OfsStage {
   "x-services"?: unknown;
   /** And this one: whether a run that ends after the stage leaves the card's services up while its pull request is open. It doesn't when the key isn't there. */
   "x-keep-services"?: unknown;
+  /** And this one: the stage, of those in `to`, that a card goes on to with no agent run when none of the services that this one would bring up runs a command. The agent always runs when the key isn't there. */
+  "x-without-app"?: unknown;
   /** And this one: `first` when the runs of the tests that the stage hands in go out before the others that wait, but for those that are pinned to a machine there. They take their turn as any others when the key isn't there. */
   "x-tests"?: unknown;
   /** And this one: whether the stage's agent gives the grade and class of each of its findings, for the log. It doesn't when the key isn't there. */
@@ -844,7 +858,7 @@ function isOuter(stage: OfsStage): stage is OuterStage {
 }
 
 /** hive's own keys of a stage, which all say something of the agent that does it, or of what comes right after that. */
-const LEAF_KEYS = ["x-model","x-web", "x-subagents", "x-may", "x-card", "x-services", "x-keep-services", "x-tests", "x-findings"];
+const LEAF_KEYS = ["x-model","x-web", "x-subagents", "x-may", "x-card", "x-services", "x-keep-services", "x-without-app", "x-tests", "x-findings"];
 
 /** Each stage of `blueprint`, which may not have passed its schema, by its name, followed by those inside it, at any depth. `at` is where it is in the blueprint, as a problem of the schema has that, such as `stages.ship.stages.build`. What is no mapping is left out. */
 export function stagesIn(blueprint: unknown): { name: string; at: string; stage: Record<string, unknown> }[] {
@@ -900,7 +914,7 @@ const MOST_USES = 365;
 export const ROUTINE_KEYS = [PULLS, USES, TEST_RUNS];
 
 /** hive's own keys of a stage that only a card's factory has a use for. A routine whose step has one is refused, whatever its value. */
-const CARD_KEYS = ["x-services", "x-keep-services", "x-tests", "x-findings"];
+const CARD_KEYS = ["x-services", "x-keep-services", "x-without-app", "x-tests", "x-findings"];
 
 /** hive's own key on an edge of a start, the blueprint's or one inside a step, for the label of the cards that take it, and on a gate, for that of the cards that it asks. */
 export const LABEL = "x-label";
