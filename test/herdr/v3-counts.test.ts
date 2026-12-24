@@ -208,17 +208,16 @@ for (const [what, kept, ends, expected] of KNOWN) {
   });
 }
 
-test("in hive-v3, with too little room for the head row, the space around the counts goes first, then the counts from the right end, and what is at both ends keeps its own", async () => {
-  const { draw } = await v3({}, ZERO);
-  const { ids } = draw("views");
+test("in hive-v3, with too little room for the head row, the space around the counts goes first, then the counts from the right end, and what is at the left end keeps its own, with no layout button after the counts", async () => {
+  await v3({}, ZERO);
   const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
-  const [logo, selector, toggle, left, box, right, end, ...more] = new ViewsHead().draw(THEME).kids;
+  const row = new ViewsHead().draw(THEME);
+  const [logo, selector, toggle, left, box, right, ...more] = row.kids;
   assert.equal(more.length, 0);
   assert.deepEqual([logo, selector, toggle].map(({ elementId, fixed }) => [elementId, fixed]), [["v3-logo", true], ["space-selector", true], ["v3-switch", true]]);
   for (const space of [left, right]) assert.deepEqual([space.grows, space.kids], [true, []], "as much on both sides, so that the counts are in the middle");
   assert.equal(box.elementId, "v3-counts");
   assert.deepEqual([box.leastWide, box.clips, "fixed" in box, "grows" in box, "centred" in box, "wraps" in box], [0, true, false, false, false, false], "it gives up its room, and cuts off what is at its right end");
   assert.deepEqual(box.kids.map(({ elementId, fixed }: any) => [elementId, fixed]), NAMES.map((name) => [`v3-count-${name}`, true]), "no count is squeezed");
-  assert.equal(end.fixed, true);
-  assert.deepEqual(["view-layout-vibe", "view-layout-v3"].filter((id) => !drawn(end).ids.has(id) || !ids.has(id)), []);
+  assert.deepEqual(["view-layout-vibe", "view-layout-v3"].filter((id) => drawn(row).ids.has(id)), []);
 });

@@ -7,9 +7,9 @@ test *areas: setup
     npm run typecheck
     npm test -- {{areas}}
 
-# Show your cards in Herdr: link the hive panel and its layouts, hive and hive-v3, into its folder, and remove the link to a layout that hive no longer has.
+# Show your cards in Herdr: link the hive panel and its layout, hive-v3, into its folder, and remove the links to the layouts before it, hive and hive-v2.
 herdr home=(home_directory() / ".config/herdr-app"):
     ln -sfn "{{justfile_directory()}}/herdr/mods/hive" "{{home}}/mods/hive"
-    ln -sfn "{{justfile_directory()}}/herdr/layouts/hive.json" "{{home}}/layouts/hive.json"
     ln -sfn "{{justfile_directory()}}/herdr/layouts/hive-v3.json" "{{home}}/layouts/hive-v3.json"
+    rm -f "{{home}}/layouts/hive.json"
     rm -f "{{home}}/layouts/hive-v2.json"
