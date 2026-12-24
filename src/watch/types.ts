@@ -63,6 +63,8 @@ export interface Watch {
   othersPut: Map<string, string>;
   /** Why the service stacks that no card needs couldn't be looked for or brought down last, so that it isn't said again on every pass, or null once they can be. */
   servicesSaid: string | null;
+  /** Whether it has said that hive has changed and that it can't start itself again, so that it isn't said again on every pass. */
+  staysSaid: boolean;
   /** The login of the account that gh is signed in as, once GitHub has said it, since only a review by that account sends a card back. */
   login: string | null;
   /** Each review that asks for changes by another account, by GitHub's id of it, once it is said that it sends nothing back, so that it isn't said again on every pass. */

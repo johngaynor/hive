@@ -1,12 +1,12 @@
 // Starts hive: carry-on
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { readDid } from "../../src/card/log.ts";
 import { git } from "../../src/git/git.ts";
-import { isOutOfDate, newWatch, pass } from "../../src/watch/watch.ts";
+import { isOutOfDate, keepWatch, newWatch, pass } from "../../src/watch/watch.ts";
 import { clonedRepo, cutOffGit, didOf } from "../fake-claude.ts";
 import { commitOn } from "../fake-watch.ts";
 
@@ -86,6 +86,96 @@ for (const [why, hiveIn] of UNTOLD) {
     const watch = newWatch(checkout, {}, hiveIn(t));
     assert.deepEqual(await pass(watch), []);
     assert.equal(isOutOfDate(watch), false);
+  });
+}
+
+/** Each row is why hive can't tell any more whether its own code has changed, and what makes it so in the checkout of that, which gives back what undoes it. */
+const UNTOLD_LATER: [why: string, spoil: (checkout: string) => () => void][] = [
+  [
+    "hive has come to run no git in the checkout of its own code",
+    (checkout) => {
+      const commondir = path.join(checkout, ".git/commondir");
+      writeFileSync(commondir, "");
+      return () => rmSync(commondir);
+    },
+  ],
+  [
+    "git has come to fail in the checkout of hive's own code",
+    (checkout) => {
+      const [gitDir, away] = [path.join(checkout, ".git"), path.join(checkout, "away")];
+      renameSync(gitDir, away);
+      return () => renameSync(away, gitDir);
+    },
+  ],
+];
+
+for (const [why, spoil] of UNTOLD_LATER) {
+  test(`a watch of another repo goes on while ${why}, and is out of date once that is put right`, async (t) => {
+    const [hives, { checkout }] = [clonedRepo(t), clonedRepo(t)];
+    const watch = newWatch(checkout, {}, hives.checkout);
+    hives.commitToOrigin("src/a.ts");
+    pull(hives);
+    const undo = spoil(hives.checkout);
+    assert.deepEqual(await pass(watch), []);
+    assert.equal(isOutOfDate(watch), false);
+    undo();
+    assert.equal(isOutOfDate(watch), true);
+  });
+}
+
+/** Each row is a repo in whose main folder git finds no checkout, what makes it and gives back a checkout of it to start the watch from, and what makes it so only once the watch runs, if that is so. */
+const NO_CHECKOUT: [what: string, make: (cloned: Cloned) => string, later?: (checkout: string) => void][] = [
+  [
+    "a bare repo",
+    ({ origin, checkout }) => {
+      const [bare, worktree] = [`${checkout}-bare.git`, `${checkout}-by-hand`];
+      git(path.dirname(checkout), "clone", "--quiet", "--bare", origin, bare);
+      git(bare, "worktree", "add", "--quiet", "--detach", worktree);
+      return worktree;
+    },
+  ],
+  [
+    "a repo whose git folder is kept elsewhere",
+    ({ origin, checkout }) => {
+      git(path.dirname(checkout), "clone", "--quiet", `--separate-git-dir=${checkout}-git`, origin, `${checkout}-files`);
+      return `${checkout}-files`;
+    },
+  ],
+  ["a repo with files whose core.bare comes on as it runs", ({ checkout }) => checkout, (checkout) => git(checkout, "config", "core.bare", "true")],
+];
+
+for (const [what, make, later] of NO_CHECKOUT) {
+  test(`the watch of ${what} goes on when hive changes, since the new code couldn't start there, and says so once`, async (t) => {
+    const hives = clonedRepo(t);
+    const said: string[] = [];
+    const checkout = make(clonedRepo(t));
+    const watch = newWatch(checkout, { chained: (text) => said.push(text), outOfDate: () => said.push("starts again") }, hives.checkout);
+    const stop = new AbortController();
+    let looks = 0;
+    const again = await keepWatch(
+      watch,
+      () => {
+        looks++;
+        if (looks === 1) {
+          later?.(checkout);
+          hives.commitToOrigin("src/a.ts");
+          pull(hives);
+          // As a card whose step has just ended, so that the next look comes at once.
+          watch.working.set("a-card", Promise.resolve());
+          watch.apart.add("a-card");
+        } else {
+          watch.working.delete("a-card");
+          stop.abort();
+        }
+      },
+      stop.signal,
+    );
+    assert.deepEqual([again, looks, isOutOfDate(watch)], [false, 2, true]);
+    assert.deepEqual(said, [
+      `hive itself has changed, but the watch can't start itself again, since the new code would start in ${watch.repo}, where git finds no checkout. It goes on with the code that it has. To have the new code, stop it and start it again from a checkout of the repo.`,
+    ]);
+    const notes = ["The watch started", "hive itself has changed, but the watch can't start itself again, since git finds no checkout in the repo's main folder", "The watch stopped"];
+    assert.deepEqual(didOf(watch.repo), notes.map((text) => `${path.basename(watch.repo)}: ${text}`));
   });
 }
 
