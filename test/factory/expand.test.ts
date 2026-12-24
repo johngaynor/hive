@@ -2083,7 +2083,8 @@ const SETTINGS_WRONG: [what: string, shared: (folder: string) => void, problems:
     () => [
       NO_HOOKS,
       "it has a networkPolicy, which hive can't carry out yet",
-      ...["mcpServers", "secrets", "cloudProviders"].map(notGiven),
+      ...["mcpServers", "secrets"].map(notGiven),
+      "it has cloudProviders, which hive gives no agent, since hive issues no identity for a cloud to trust",
       "agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults",
     ].map((problem) => `${BLOCK}: ${problem}`),
   ],

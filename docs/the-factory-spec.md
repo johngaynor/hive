@@ -166,7 +166,7 @@ The spec 0.2.0 has hooks, a `networkPolicy`, shared settings, blueprints and wor
 
 hive refuses a `runner` in the same way. The spec's runners are cloud sandboxes of its own, which hive doesn't have, so an agent that was meant to run in one would run on your own computer. `runner: null` names none, and passes.
 
-`mcpServers`, `secrets` and `cloudProviders` promise a worker MCP servers, secrets or a sign-in to a cloud, and hive can't give an agent any of them yet. The worker would run, and be paid for, without the tool or the credential that it was promised, so hive refuses these too. An empty one, such as `secrets: []`, promises nothing, and passes.
+`mcpServers`, `secrets` and `cloudProviders` promise a worker MCP servers, secrets or a sign-in to a cloud. hive can't give an agent the first two yet, and it refuses `cloudProviders` by decision, as told below. With any of the three, the worker would run, and be paid for, without the tool or the credential that it was promised, so hive refuses these too. An empty one, such as `secrets: []`, promises nothing, and passes.
 
 hive refuses a skill in the factory's own folder for the same reason. In the spec, a skill reaches a worker just by being there: a `SKILL.md` at any depth under `skills/`, or under `workers/<name>/skills/` for that worker alone. hive gives no agent a skill, so the workers would run without what the factory seems to give them. That goes for a routine too, and for a factory that imports something and one that doesn't. A `skills/` with no `SKILL.md` in it passes, unless it or something in it [can't be read](#files-that-cant-be-read). Any `SKILL.md` there counts, also one that a step has as its prompt.
 
@@ -184,7 +184,8 @@ A worker's `spawnableBy` lists the workers that may spawn it. The spec doesn't a
 | `factory.yaml`, in `workerDefaults` | `hooks`, also an empty list | `factory.yaml workerDefaults: it has hooks, which hive can't run yet` |
 | `workers/<name>/worker.md` | `hooks`, also an empty list | `workers/<name>: it has hooks, which hive can't run yet` |
 | `workers/<name>/worker.md` | `spawnableBy`, also an empty list | `workers/<name>: it has spawnableBy, which the spec doesn't allow beside a blueprint` |
-| `factory.yaml` | `mcpServers`, `secrets` or `cloudProviders`, unless it is empty | `factory.yaml: it has mcpServers, which hive can't give an agent yet`, one for each |
+| `factory.yaml` | `mcpServers` or `secrets`, unless it is empty | `factory.yaml: it has mcpServers, which hive can't give an agent yet`, one for each |
+| `factory.yaml` | `cloudProviders`, unless it is empty | `factory.yaml: it has cloudProviders, which hive gives no agent, since hive issues no identity for a cloud to trust` |
 | `factory.yaml`, in `workerDefaults` | `mcpServers` or `secrets`, unless it is empty | `factory.yaml workerDefaults: it has mcpServers, which hive can't give an agent yet`, one for each |
 | `workers/<name>/worker.md` | `mcpServers` or `secrets`, unless it is empty | `workers/<name>: it has secrets, which hive can't give an agent yet`, one for each |
 | `factory.yaml`, in `workerDefaults` | `harness.auth`, but not `null` | `factory.yaml workerDefaults: its harness has auth, which hive can't carry out yet` |
@@ -268,6 +269,8 @@ Until then, a rule for an agent goes in one of these, and no real need has turne
 - **A step's `x-` keys,** such as [`x-may`](step-keys.md#what-a-steps-agent-may-do), for what the agent of that step may do.
 - **hive's guard,** `src/agent/guard.ts`, which checks the commands of every agent. A new rule there is a change to hive.
 - **The repo's own `.claude/settings.json`,** from the default branch on GitHub. Its hooks run outside the sandbox too, so one that runs a script in the worktree can run what the agent made of it, as [What an agent can do](what-an-agent-can-do.md#what-an-agent-can-do) says.
+
+**hive refuses `cloudProviders` by decision too,** and not because the work is still to be done. The key is identity federation: the runtime issues a short-lived OIDC token for each run, and an AWS role or a GCP pool that trusts that issuer takes the token as a sign-in. hive is a program on your computer and issues nothing, so there is no issuer for a cloud to trust. `cloudProviders: {}` names no cloud, so it passes.
 
 **A factory can't say who pays for a run.** Which account or API key hive's agents are billed to is yours to set, as [the README](../README.md#hive) says, and a factory's author may not pick it for you. So hive refuses `harness.auth` with `source: environment` and with `source: secret` alike. `auth: null` sets nothing, so it passes.
 
