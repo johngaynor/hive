@@ -1,10 +1,10 @@
 // Starts hive: none
-// The rows of the table in the tile Card timeline of hive-v3, and the places in its chart,
-// from the lines of a card's run. card-timeline-log.test.ts has which lines these are, and
-// card-timeline-tile.test.ts how the two are drawn.
+// The rows of the table in the tile Card timeline of hive-v3, the figures over it and the
+// places in its chart, from the lines of a card's run. card-timeline-log.test.ts has which
+// lines these are, and card-timeline-tile.test.ts how the three are drawn.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chartOf, rowsOf } from "../../herdr/mods/hive/card-timeline.js";
+import { chartOf, figuresOf, rowsOf } from "../../herdr/mods/hive/card-timeline.js";
 
 /** That time of the day by the local clock, as the rows have it. */
 const at = (hour: number, minute: number) => new Date(2026, 11, 23, hour, minute);
@@ -133,3 +133,32 @@ test("there is no chart with no step in the lines, or with no room or no known w
   const none = (lines: object[], width: number) => chartOf({ pid: 7 }, ["plan"], lines as typeof PLANNED, NOW, width);
   assert.deepEqual([none([], 500), none([line(14, 0, "plan/tests", "started")], 500), none(PLANNED, 39), none(PLANNED, Infinity)], [null, null, null, null]);
 });
+
+const CARD = { model: "sonnet", cost: 5.584, steps: ["plan", "build", "review"], at: 1 };
+const [COST, ON_NOW] = ["$5.58", "sonnet · build"];
+/** Each row is a run, what its card has other than CARD, its lines, and the figures: in all, waited for you, sent back, cost and on now. */
+const SUMS: [what: string, more: { model?: string; cost?: number | null; steps?: string[]; at?: number }, lines: ReturnType<typeof line>[], figures: string[] | null][] = [
+  ["with no line", {}, [], null],
+  ["with a wait that was answered, before tests that started", {}, [...ASKED, line(12, 50, "plan/tests", "started"), ...PLANNED], ["1h 42m", "12m", "0", COST, ON_NOW]],
+  ["with a wait that was answered and one that goes on, of half a minute more than their minutes each", {}, [
+    line(13, 0, "plan", "started"), line(13, 10, "plan", "needs-human", { time: new Date(2026, 11, 23, 13, 10, 30).toISOString() }),
+    line(13, 20, "plan", "started"), line(14, 0, "plan", "needs-human", { time: new Date(2026, 11, 23, 14, 0, 30).toISOString() }),
+  ], ["1h 22m", "31m", "0", COST, ON_NOW]],
+  ["that was sent back once", {}, [...PLANNED, line(13, 32, "review", "started"), line(13, 40, "review", "done", { next: "build", sentBack: true })], ["1h 21m", "0m", "1", COST, ON_NOW]],
+  ["that was sent back twice", {}, [
+    ...PLANNED, line(13, 40, "review", "done", { next: "build", sentBack: true }), line(13, 50, "build", "done", { next: "review" }), line(14, 0, "review", "done", { next: "build", sentBack: true }),
+  ], ["1h 21m", "0m", "2", COST, ON_NOW]],
+  ["whose first line is the end of a step, since that of its start can't be read", {}, [line(13, 4, "plan", "done", { next: "build" }), line(13, 10, "build", "started")], ["1h 18m", "0m", "0", COST, ON_NOW]],
+  ["whose card has no cost", { cost: null }, PLANNED, ["1h 21m", "0m", "0", "–", ON_NOW]],
+  ["whose card cost nothing", { cost: 0 }, PLANNED, ["1h 21m", "0m", "0", "$0.00", ON_NOW]],
+  ["whose card has no steps, as when what hive keeps of its run can't be read", { model: "", cost: null, steps: [], at: 0 }, PLANNED, ["1h 21m", "0m", "0", "–", "–"]],
+  ["whose card has no model", { model: "" }, PLANNED, ["1h 21m", "0m", "0", COST, "build"]],
+  ["whose card is past all its steps", { at: 3 }, PLANNED, ["1h 21m", "0m", "0", COST, "–"]],
+  ["that started later than now, as when the clock was set back", {}, [line(14, 30, "plan", "started"), line(14, 31, "plan", "needs-human")], ["0m", "0m", "0", COST, ON_NOW]],
+];
+for (const [what, more, lines, figures] of SUMS) {
+  test(`the figures of a run ${what} are how long it took, how long it waited, how often it was sent back, its cost and what it is on`, () => {
+    const its = figuresOf({ ...CARD, ...more }, lines, NOW);
+    assert.deepEqual(its && [its.inAll, its.waited, its.sentBack, its.cost, its.onNow], figures);
+  });
+}

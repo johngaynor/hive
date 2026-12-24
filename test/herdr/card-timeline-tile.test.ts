@@ -1,7 +1,8 @@
 // Starts hive: none
 // The tile Card timeline of hive-v3's Cards: what it draws of the picked card and of what
-// card-timeline-log.ts prints, and when it reads. card-timeline.test.ts has what the rows
-// of its table and the places in its chart are, and card-timeline-log.test.ts what is read.
+// card-timeline-log.ts prints, and when it reads. card-timeline.test.ts has what the figures,
+// the rows of its table and the places in its chart are, and card-timeline-log.test.ts what
+// is read.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -23,8 +24,8 @@ function layoutOf(name: string, view?: string) {
 }
 
 const card = (name: string, more: object = {}) => ({ id: null, title: `About ${name}`, name, folder: `/trees/${name}`, status: "Working", text: "", since: NOW, steps: ["plan", "build", "review"], at: 1, factory: "/f", pid: 7, asks: null, resume: null, answer: null, stop: null, repo: null, ...more });
-const A = card("a", { id: "LAB-140", title: "Rate-limit\u001b the export" });
-const B = card("b", { status: "Asking", at: 0, pid: null });
+const A = card("a", { id: "LAB-140", title: "Rate-limit\u001b the export", model: "son\u001bnet", cost: 5.584 });
+const B = card("b", { status: "Asking", at: 0, pid: null, model: "", cost: null });
 const API = { space: "s1", repo: "/code/api", repos: null, across: null, unread: [], cards: [A, B] };
 const REPOS = ["api", "web"].map((name) => ({ name, folder: `/code/${name}` }));
 const ACROSS = { ...API, repo: null, repos: REPOS, across: { repos: REPOS }, cards: [{ ...A, repo: "web" }] };
@@ -89,6 +90,11 @@ type Said = [text: string, color: string];
 const NOTHING_PICKED: Said[] = [["Card timeline", "foreground"], ["Pick a card in Pipeline.", "muted"]];
 const HEAD_A: Said[] = [["LAB-140", "muted"], ["Rate-limit␛ the export", "foreground"], ["Working", "working"], ["plan", "foreground"], ["build", "background"], ["review", "dim"]];
 const HEAD_B: Said[] = [["b", "muted"], ["About b", "foreground"], ["Asking", "blocked"], ["plan", "background"], ["build", "dim"], ["review", "dim"]];
+/** What the figures say, each over its words. */
+const figures = (inAll: string, waited: string, sentBack: string, cost: string, onNow: string): Said[] => [
+  [inAll, "foreground"], ["in all", "muted"], [waited, "blocked"], ["waited for you", "muted"], [sentBack, "ansi1"], ["sent back", "muted"],
+  [cost, cost === "–" ? "dim" : "foreground"], ["cost", "muted"], [onNow, "accent"], ["on now", "muted"],
+];
 const COLUMNS: Said[] = ["Each step, newest first", "At", "Step", "Took", "Cost", "Ended", "Then"].map((text) => [text, "dim"]);
 /** What a row says, whose Ended is in the colour `color`. */
 const row = (at: string, step: string, took: string, cost: string, ended: string, color: string, then?: string): Said[] => [
@@ -97,7 +103,7 @@ const row = (at: string, step: string, took: string, cost: string, ended: string
 /** Those attributes of the element, or null for one that it wasn't given, since any name that isn't there reads as a method of the kit's. */
 const its = (el: any, ...names: string[]) => names.map((name) => (name in el ? el[name] : null));
 
-test("the Card timeline tile says to pick a card, and after a click on one in Pipeline shows its name, title, status and steps over a table of its steps, the newest first", async (t) => {
+test("the Card timeline tile says to pick a card, and after a click on one in Pipeline shows its name, title, status and steps over the figures of its run and a table of its steps, the newest first",async (t) => {
   const { make, see, says, asked, answer } = await timeline(t);
   assert.deepEqual([says(), asked()], [NOTHING_PICKED, []]);
   const { edge, corner, fill, whole } = see().ids.get("tile");
@@ -111,6 +117,7 @@ test("the Card timeline tile says to pick a card, and after a click on one in Pi
   await answer(prints({ lines: LINES }));
   assert.deepEqual(says(), [
     ...HEAD_A,
+    ...figures("1h 42m", "12m", "1", "$5.58", "son␛net · build"),
     ...COLUMNS,
     ...row("14:00", "build", "22m", "–", "running", "accent"),
     ...row("13:07", "build", "2m", "$2.00", "sent back", "ansi1", "to plan"),
@@ -121,6 +128,8 @@ test("the Card timeline tile says to pick a card, and after a click on one in Pi
     ...row("12:40", "plan", "9m", "$1.00", "asked you", "blocked"),
   ]);
   const { ids } = see();
+  const sums = ids.get("card-timeline-figures");
+  assert.deepEqual([...its(sums, "fixed", "wraps"), ...sums.kids.map(({ kids: [first] }: any) => first.textSize)], [true, true, 18, 18, 18, 18, 18], "none is cut in a narrow tile");
   assert.deepEqual(its(ids.get("card-timeline-then-3"), "cut", "tip"), [true, "The API␛\n  gave no answer"]);
   assert.deepEqual(its(ids.get("card-timeline-step-4"), "cut", "tip"), [true, "plan"]);
   const tints = Array.from({ length: 7 }, (_, i) => ids.get(`card-timeline-row-${i}`)).map(({ holds, kids: [first] }) => (its(first, "apartFromFlow")[0] ? [holds, ...its(first, "whole", "fill", "alpha")] : null));
@@ -132,8 +141,8 @@ test("the Card timeline tile says to pick a card, and after a click on one in Pi
   assert.deepEqual(its(behind.kids[0], "fill", "alpha", "apartFromFlow", "whole"), ["foreground", 0.2, true, true], "one behind it is filled");
 });
 
-/** The parts of the tile that have a chart and a table, from the top down. */
-const PARTS = ["card-timeline-head", "card-timeline-title-of-chart", "card-timeline-chart", "card-timeline-columns", "card-timeline-rows"];
+/** The parts of the tile that have figures, a chart and a table, from the top down. */
+const PARTS = ["card-timeline-head", "card-timeline-figures","card-timeline-title-of-chart", "card-timeline-chart", "card-timeline-columns", "card-timeline-rows"];
 /** Those of them that are there, in the order they are drawn. */
 const partsOf = (ids: Map<string, any>) => ids.get("tile").kids.flatMap((kid: any) => (PARTS.includes(kid.elementId) ? [kid.elementId] : []));
 
@@ -271,9 +280,9 @@ test("the chart of the Card timeline tile moves on with the time, with the same 
   assert.deepEqual([last().says, last().high], [["9m · now", "now 14:32"], 53], "in the lane of the next step");
 });
 
-test("the Card timeline tile is drawn again for the time of now also when no row changes with it", async (t) => {
+test("the Card timeline tile is drawn again for the time of now also when no row or figure changes with it", async (t) => {
   const { see, answer, tick } = await timeline(t, { pick: "a", width: WIDE });
-  const lines = LINES.slice(2, 4);
+  const lines = [line(at(-12, 1), "plan", "started"), line(at(-12, 4), "plan", "done", { seconds: 180, next: "build" })]; // Over a day ago, so that "in all" says 1d for hours.
   see();
   await answer(prints({ pid: null, lines }));
   see();
@@ -288,13 +297,14 @@ test("the Card timeline tile is drawn again for the time of now also when no row
 const DRAWN: [what: string, seen: object, asked: string[], said: object | null, texts: Said[]][] = [
   ["before the first read", API, asks("a"), null, [...HEAD_A, ["Looking…", "muted"]]],
   ["with no line of the card", API, asks("a"), prints({ lines: [] }), [...HEAD_A, ["Nothing is logged for this card yet.", "muted"]]],
+  ["with only the end of a step, which has no row", API, asks("a"), prints({ lines: [line(at(13, 4), "plan", "done", { seconds: 180, next: "build" })] }), [...HEAD_A, ...figures("1h 18m", "0m", "0", "$5.58", "son␛net · build"), ...COLUMNS]],
   ["when the log can't be read", API, asks("a"), prints({ problem: "EISDIR: a\u001b directory" }), [...HEAD_A, ["Couldn't read the log: EISDIR: a␛ directory", "ansi1"]]],
   ["when card-timeline-log.ts fails", API, asks("a"), { code: 1, stdout: "", stderr: "file:///x.ts:1\n\nError: it broke\n    at read" }, [...HEAD_A, ["Couldn't read the log: it broke", "ansi1"]]],
   ["in a space with several repos", ACROSS, asks("a", "/code/web"), prints({ lines: [] }), [...HEAD_A, ["Nothing is logged for this card yet.", "muted"]]],
   ["when the cards of a space couldn't be read last", { ...ACROSS, repos: undefined, problem: "it broke" }, asks("a", "/code/web"), prints({ lines: [] }), [...HEAD_A, ["Nothing is logged for this card yet.", "muted"]]],
   ["of a card whose answer is on its way", { ...API, cards: [{ ...A, status: "Asking", pid: null, asks: { key: "q1" } }] }, asks("a"), prints({ lines: [] }), [...HEAD_A, ["Nothing is logged for this card yet.", "muted"]]],
   ["of a stuck card whose resume is on its way", { ...API, cards: [{ ...A, status: "Stuck", pid: null, resume: { key: "r1" } }] }, asks("a"), prints({ lines: [] }), [...HEAD_A, ["Nothing is logged for this card yet.", "muted"]]],
-  ["of a card whose name and steps have control characters", { ...API, cards: [{ ...A, id: "L\u001bAB", steps: ["pl\u001ban"], at: 0 }] }, asks("a"), prints({ lines: [line(at(14, 0), "pl\u001ban", "started")] }), [["L␛AB", "muted"], ...HEAD_A.slice(1, 3), ["pl␛an", "background"], ...COLUMNS, ...row("14:00", "pl␛an", "22m", "–", "running", "accent")]],
+  ["of a card whose name and steps have control characters", { ...API, cards: [{ ...A, id: "L\u001bAB", steps: ["pl\u001ban"], at: 0 }] }, asks("a"), prints({ lines: [line(at(14, 0), "pl\u001ban", "started")] }), [["L␛AB", "muted"], ...HEAD_A.slice(1, 3), ["pl␛an", "background"], ...figures("22m", "0m", "0", "$5.58", "son␛net · pl␛an"), ...COLUMNS, ...row("14:00", "pl␛an", "22m", "–", "running", "accent")]],
   ["of a card with no steps", { ...API, cards: [{ ...A, steps: [], at: 0 }] }, asks("a"), prints({ lines: [] }), [...HEAD_A.slice(0, 3), ["Nothing is logged for this card yet.", "muted"]]],
   ["of a card past its last step", { ...API, cards: [{ ...A, status: "See PR", at: 3 }] }, asks("a"), prints({ lines: [] }), [...HEAD_A.slice(0, 2), ["See PR", "blocked"], ...["plan", "build", "review"].map((step): Said => [step, "foreground"]), ["Nothing is logged for this card yet.", "muted"]]],
 ];
@@ -352,7 +362,7 @@ test("the Card timeline tile reads at once when a card is picked, and then every
 test("the Card timeline tile reads at once when the panel finds that a hive has let go of the card or taken it up, and says that a step was stopped only by a read of the log that knows it", async (t) => {
   const { says, asked, answer, tick } = await timeline(t, { pick: "a" });
   const LAST = LINES.slice(-1);
-  const rowsSaid = () => says().slice(HEAD_A.length + COLUMNS.length);
+  const rowsSaid = () => says().slice(HEAD_A.length + figures("", "", "", "", "").length + COLUMNS.length);
   const finds = (more: object) => (world.kept["hive-seen"] = { ...API, cards: [{ ...A, ...more }, B] });
   const running = row("14:00", "build", "22m", "–", "running", "accent");
   const asking = [...row("14:10", "–", "12m", "–", "waited for you", "blocked"), ...row("14:00", "build", "10m", "–", "asked you", "blocked")];
@@ -392,7 +402,7 @@ test("what the Card timeline tile read of one card never shows for another, also
   await answer(prints({ lines: LINES }));
   assert.deepEqual([says(), asked()], [looking, [asks("a"), asks("b")]]);
   await answer(prints({ lines: LINES.slice(0, 2) }));
-  assert.deepEqual(says().slice(HEAD_B.length + COLUMNS.length), [...row("12:49", "–", "1h 33m", "–", "waited for you", "blocked"), ...row("12:40", "plan", "9m", "$1.00", "asked you", "blocked")]);
+  assert.deepEqual(says(), [...HEAD_B, ...figures("1h 42m", "1h 33m", "0", "–", "plan"), ...COLUMNS, ...row("12:49", "–", "1h 33m", "–", "waited for you", "blocked"), ...row("12:40", "plan", "9m", "$1.00", "asked you", "blocked")]);
   picks("a");
   assert.deepEqual([says(), asked().slice(2)], [[...HEAD_A, ["Looking…", "muted"]], [asks("a")]]);
 });
@@ -423,7 +433,7 @@ test("a picked card that the panel no longer has among its cards, as in another 
   tick();
   assert.deepEqual(asked(), [asks("a"), asks("a")]);
   await answer(prints({ lines: LINES.slice(-1) }));
-  assert.deepEqual(says(), [...HEAD_A, ...COLUMNS, ...row("14:00", "build", "22m", "–", "running", "accent")]);
+  assert.deepEqual(says(), [...HEAD_A, ...figures("22m", "0m", "0", "$5.58", "son␛net · build"), ...COLUMNS, ...row("14:00", "build", "22m", "–", "running", "accent")]);
 
   const anew = make("card-timeline");
   const saysAnew = () => anew.see().texts.map(({ text, color }) => [text, color]);

@@ -1,11 +1,11 @@
 // The tile Card timeline of the layout hive-v3, at the bottom left of its view Cards: what
 // the card that is picked in the tile Pipeline has done so far. Its name, title, status and
-// steps are over a chart of its newest run up to now, and that is over a table with a row
-// for each time that a step of the run started, the newest first, and one for each time that
-// it waited for you. The chart has a lane for each step, with a bar for each time that it
-// worked and a dashed one for each time that it waited for you. card-timeline.js works out
-// the rows and where each thing in the chart goes, in pixels, so there is no chart until
-// Herdr has said how wide the tile is.
+// steps are over five figures that sum up its newest run, those over a chart of that run up
+// to now, and that is over a table with a row for each time that a step of the run started,
+// the newest first, and one for each time that it waited for you. The chart has a lane for
+// each step, with a bar for each time that it worked and a dashed one for each time that it
+// waited for you. card-timeline.js works out the figures, the rows and where each thing in
+// the chart goes, in pixels, so there is no chart until Herdr has said how wide the tile is.
 //
 // The card is as main.js last read it. The lines of its log this tile reads itself, with
 // card-timeline-log.ts, which also says whether a hive runs the card, so that the two are of
@@ -26,12 +26,12 @@ import { COLORS } from "./agents.js";
 import { shownAs } from "./answers.js";
 import { take as run } from "./balance.js";
 import { pickedCard } from "./card-pick.js";
-import { chartOf, rowsOf } from "./card-timeline.js";
+import { chartOf, figuresOf, rowsOf } from "./card-timeline.js";
 import { timeOf } from "./chart.js";
 import { plain } from "./plain.js";
 import { Reads } from "./reads.js";
 import { DASH } from "./scaling-chart.js";
-import { heading } from "./scaling-tile.js";
+import { figure, heading } from "./scaling-tile.js";
 import { seen, sent } from "./seen.js";
 import { frame } from "./tile.js";
 import { v3View } from "./v3-view.js";
@@ -41,6 +41,9 @@ const MONO = "JetBrains Mono";
 /** The room between the parts of the tile, and between the columns of the table, as in the design. */
 const GAP = 9;
 const COLUMNS_GAP = 10;
+/** The size of the figures over the table, and the room between them, as in the design. */
+const SUM = 18;
+const SUMS_GAP = 18;
 /** The widths of the columns before Then, which has the rest. Those of Step, Took and Cost are wider than in the design, so that longer names and 23h 59m fit. */
 const AT = 40;
 const STEP = 84;
@@ -120,12 +123,14 @@ export class CardTimelineTile extends Reads {
     if (this.reading && (!isSame || stateOf(this.picked) !== state)) await this.take(cx); // Reads has left out the read that was due meanwhile.
   }
 
-  /** What is under the head row: the `rows` of the table, with the time of now that the chart says, as `at`, when there are any, or `problem`, why there are none, or null before the first read. The places in the chart are left out, since those change with every second. */
+  /** What is under the head row: the `figures`, or null with no line in the log, and the `rows` of the table, with the time of now that the chart says, as `at`, when there are any, or `problem`, why there are neither, or null before the first read. The places in the chart are left out, since those change with every second. */
   shown(now = Date.now()) {
     if (this.picked === null || this.data === undefined) return null;
-    if (this.data.problem !== undefined) return { problem: this.data.problem };
-    const rows = rowsOf(this.data, this.data.lines, now);
-    return rows.length === 0 ? { rows } : { rows, at: timeOf(now) };
+    const { problem, lines } = this.data;
+    if (problem !== undefined) return { problem };
+    const figures = figuresOf(this.picked.card, lines, now);
+    const rows = rowsOf(this.data, lines, now);
+    return rows.length === 0 ? { figures, rows } : { figures, rows, at: timeOf(now) };
   }
 
   draw(t, _narrow, width, _height, cx) {
@@ -163,7 +168,7 @@ function tile(t, card, shown, chart = null) {
       .child(div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child("Card timeline"))
       .child(div().flex_none().w_full().child("Pick a card in Pipeline."));
   }
-  return frame(t).gap(GAP).child(head(t, card)).children(chart === null ? [] : overTime(t, chart)).children(under(t, shown));
+  return frame(t).gap(GAP).child(head(t, card)).children(under(t, shown, chart));
 }
 
 /** The card's name, its title, its status and its steps. */
@@ -240,13 +245,23 @@ function line([first, ...rest], { width, height }, color, isDashed) {
   return div().absolute().left(0).top(0).w(width).h(height).child(globalThis.window.paint_path((isDashed ? path.dash_array(DASHES) : path).build(), color).size_full());
 }
 
-/** What is under the head row and the chart: the table, or why there is none. */
-function under(t, shown) {
+/** The figures of the run, each over its words. In a narrow tile those that don't fit go to a second line, so that none is cut to look like another number. */
+function sums(t, { inAll, waited, sentBack, cost, onNow }) {
+  return h_flex().id("card-timeline-figures").flex_none().w_full().flex_wrap().gap(SUMS_GAP).items_end()
+    .child(figure(t, inAll, t.foreground, "in all", SUM))
+    .child(figure(t, waited, t.blocked, "waited for you", SUM))
+    .child(figure(t, sentBack, t.ansi1, "sent back", SUM))
+    .child(figure(t, cost, t.foreground, "cost", SUM))
+    .child(figure(t, plain(onNow), t.accent, "on now", SUM));
+}
+
+/** What is under the head row: the figures, the `chart` when there is one and the table, or why there are none. */
+function under(t, shown, chart) {
   const words = (text) => div().flex_none().w_full().child(text);
   if (shown === null) return [words("Looking…")];
   if (shown.problem !== undefined) return [words(plain(`Couldn't read the log: ${shown.problem}`)).text_color(t.ansi1)];
-  if (shown.rows.length === 0) return [words("Nothing is logged for this card yet.")];
-  return table(t, shown.rows);
+  if (shown.figures === null) return [words("Nothing is logged for this card yet.")];
+  return [sums(t, shown.figures), ...(chart === null ? [] : overTime(t, chart)), ...table(t, shown.rows)];
 }
 
 /** The table, whose rows scroll when they don't all fit. */
@@ -279,7 +294,7 @@ function table(t, rows) {
   ];
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: no card picked, a card before the first read, with a chart and a row of each kind, with a chart in a narrow tile, with no line in the log and with a log that can't be read. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: no card picked, a card before the first read, with all the figures, a chart and a row of each kind, with a chart in a narrow tile, past its last step with no cost, with no line in the log and with a log that can't be read. */
 const CARD = { id: "LAB-140", title: "Rate-limit the export", name: "rate-limit-the-export", status: "Working", steps: ["plan", "build", "review", "qa", "pr"], at: 3 };
 const row = (at, step, took, cost, ended, then = "") => ({ at, step, took, cost, ended, then });
 const ROWS = [
@@ -314,9 +329,10 @@ const MANY = Array.from({ length: 9 }, (_, i) => `step-${i + 1}`);
 const SAMPLES = [
   [null, null],
   [CARD, null],
-  [CARD, { rows: ROWS }, READ],
-  [{ ...CARD, status: "Asking", steps: MANY, at: 0 }, { rows: ROWS.slice(-2) }, WAITS, 480],
-  [{ ...CARD, id: null, status: "Stuck", steps: [], at: 0 }, { rows: [] }],
+  [CARD, { figures: { inAll: "1h 42m", waited: "12m", sentBack: "1", cost: "$5.58", onNow: "sonnet · qa" }, rows: ROWS }, READ],
+  [{ ...CARD, status: "Asking", steps: MANY, at: 0 }, { figures: { inAll: "9m", waited: "6m", sentBack: "0", cost: DASH, onNow: "step-1" }, rows: ROWS.slice(-2) }, WAITS, 480],
+  [{ ...CARD, status: "On PR", at: 5 }, { figures: { inAll: "2d 3h", waited: "0m", sentBack: "0", cost: DASH, onNow: DASH }, rows: ROWS.slice(-3) }],
+  [{ ...CARD, id: null, status: "Stuck", steps: [], at: 0 }, { figures: null, rows: [] }],
   [{ ...CARD, status: "See PR", at: 5 }, { problem: "EISDIR: illegal operation on a directory, read" }],
 ];
 
