@@ -226,7 +226,9 @@ for (const [what, run, outside] of SANDBOXES) {
     // A worktree's git folder is named after it. A routine's is gone by now, so git can't be asked.
     const own = cwd === checkout ? shared : path.join(shared, "worktrees", path.basename(cwd));
     const settings = [path.join(shared, "config"), path.join(shared, "hooks")];
-    const where = [...["*", "another", "linked"].flatMap((name) => pointersIn(path.join(shared, "worktrees", name))), ...pointersIn(elsewhere), ...pointersIn(own), ...(own === shared ? [] : [path.join(cwd, ".git")])];
+    // The main folder's too, but for its commondir off a Mac, where the sandbox could make an empty one, on which git there fails.
+    const mains = pointersIn(shared).filter((file) => process.platform === "darwin" || path.basename(file) !== "commondir");
+    const where = [...["*", "another", "linked"].flatMap((name) => pointersIn(path.join(shared, "worktrees", name))), ...pointersIn(elsewhere), ...pointersIn(own), ...(own === shared ? [] : [...mains, path.join(cwd, ".git")])];
     const others = [path.join(shared, "worktrees/another"), path.join(shared, "worktrees/linked"), elsewhere];
     const fixed = [...settings, ...where, ...NOT_THE_CARDS.map((name) => path.join(shared, name)), ...(own === shared ? [] : [path.join(own, "modules")]), ...others];
     assert.deepEqual(denyWrite.slice(0, fixed.length), fixed, "nor git's settings and hooks, nor what says where git finds them, in any worktree, nor the submodules' git folders, hive's own files or another worktree's git folder, with another card's by its full name, and a linked one's also where the link leads");
@@ -274,6 +276,35 @@ for (const [what, make] of WORKTREES) {
     assert.deepEqual(denyWrite.filter((file) => path.dirname(file) === worktrees), [path.join(worktrees, "another"), path.join(worktrees, "car")], "the others are named, and no link to its own is");
     const own = realpathSync(path.join(worktrees, "card"));
     assert.deepEqual(denyWrite.filter((file) => existsSync(file) && `${own}/`.startsWith(`${realpathSync(file)}/`)), [], "nor is its own, or a folder that holds it, by any path");
+  });
+}
+
+/** Each row is a system that hive runs on, a state of the shared git folder's `worktrees` and what makes it so, and which of the files that pointersIn gives for the shared git folder a session in a card's worktree keeps from commands there. */
+const MAIN_POINTERS: [platform: NodeJS.Platform, what: string, make: (worktrees: string) => void, kept: string[]][] = [
+  ["darwin", "", () => {}, ["commondir", "gitdir", "config.worktree"]],
+  ["linux", "", () => {}, ["gitdir", "config.worktree"]],
+  ["linux", ", where worktrees has a link to that folder,", (worktrees) => symlinkSync(path.dirname(worktrees), path.join(worktrees, "up")), ["gitdir", "config.worktree"]],
+];
+
+for (const [platform, what, make, kept] of MAIN_POINTERS) {
+  test(`of the commondir, gitdir and config.worktree of the shared git folder, a session in a card's worktree on ${platform}${what} keeps only ${kept.join(", ")} from commands, and one in the main checkout all three`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const folder = path.join(path.dirname(checkout), "card");
+    git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
+    const shared = path.join(checkout, ".git");
+    make(path.join(shared, "worktrees"));
+    const before = Object.getOwnPropertyDescriptor(process, "platform")!;
+    t.after(() => Object.defineProperty(process, "platform", before));
+    Object.defineProperty(process, "platform", { ...before, value: platform });
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." }), answered("s2", { status: "done", handoff: "Done." })]);
+    for (const where of [folder, checkout]) await runSession({ folder: where, model: "", effort: "", prompt: "", message: "Do it.", answer: {}, may: "change", web: false, subagents: false, commands: [], settings: {} });
+    /** The names of these files of the shared git folder that the session's list has, by whatever path, each once. */
+    const names = ({ args }: { args: string[] }) => {
+      const { denyWrite } = settingsIn(args).sandbox.filesystem as { denyWrite: string[] };
+      const inShared = denyWrite.filter((file) => existsSync(path.dirname(file)) && realpathSync(path.dirname(file)) === realpathSync(shared)).map((file) => path.basename(file));
+      return pointersIn(shared).map((file) => path.basename(file)).filter((name) => inShared.includes(name));
+    };
+    assert.deepEqual(claude.calls().map(names), [kept, ["commondir", "gitdir", "config.worktree"]]);
   });
 }
 
