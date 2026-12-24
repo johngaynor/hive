@@ -1448,69 +1448,119 @@ const isHive = (name: string) => name.toLowerCase() === "hive";
 /** A `[…]` of a glob, where its `lastIndex` is. A `]` that is the first in it, or that closes a class such as `[:alpha:]`, doesn't end it. */
 const BRACKET = /\[[!^]?(?:\[([:.=])[^[\]]*\1\]|[\s\S])(?:\[([:.=])[^[\]]*\2\]|[^\]])*\]/y;
 
-/** Where each `{` in the text is closed, by where it is. One with others in it, as in `{a,{b,c}}`, is closed after those. */
-function bracesOf(text: string): Map<number, number> {
-  const ends = new Map<number, number>();
-  const open: number[] = [];
+/** The word as the shell reads its globs and braces, without its quotes, as in `g'i'*`. What they or a `\` keep as it is is no glob or brace, so there each character that no program's name has is a `\0`. */
+const globText = (raw: string) =>
+  raw.replace(/'([^']*)'|"((?:[^"\\]|\\[\s\S])*)"|\\([\s\S])/g, (_all, single?: string, double?: string, escaped?: string) => (single ?? double ?? escaped!).replace(/\\\n/g, "").replace(/[^\w/-]/g, "\0"));
+
+/** Each `{` of a `globText` that is closed in it, by where it is: where that is, after any others in it, as in `{a,{b,c}}`, and whether it only stands around others, with no `,` or `..` of its own, as in `{a:{b:.c}}`. */
+function bracesOf(text: string): Map<number, { end: number; around: boolean }> {
+  const closed = new Map<number, { end: number; around: boolean }>();
+  const open: { at: number; holds: boolean; lists: boolean }[] = [];
   for (let i = 0; i < text.length; i++) {
-    if (text[i] === "{") open.push(i);
-    else if (text[i] === "}" && open.length > 0) ends.set(open.pop()!, i);
+    const last = open.at(-1);
+    if (text[i] === "{") {
+      if (last !== undefined) last.holds = true;
+      open.push({ at: i, holds: false, lists: false });
+    } else if (last === undefined) continue;
+    else if (text[i] === "," || text.startsWith("..", i)) last.lists = true;
+    else if (text[i] === "}") {
+      open.pop();
+      closed.set(last.at, { end: i, around: last.holds && !last.lists });
+    }
   }
-  return ends;
+  return closed;
 }
 
-/** Whether a word that the shell changes, by a glob or a brace, could become one of `names`, with or without a folder before it. One with a variable or a substitution could become anything, and so could a `[…]` or a `{…}` in it. */
-function couldBe(written: string, names: string[]): boolean {
+/** Whether the name, which has no capitals, fits the parts: a `*` stands for any text, a `?` for any character, and each other part for itself, in capitals or not. It goes through them once, so that many `*` take no longer than other parts, which a regular expression would try in every way. */
+function fits(parts: string[], name: string): boolean {
+  let ends = [0]; // Where in the name the parts so far could end, in order.
+  for (const part of parts) {
+    if (part === "*") ends = Array.from({ length: name.length - ends[0]! + 1 }, (_, i) => ends[0]! + i);
+    else ends = ends.filter((at) => at < name.length && (part === "?" || part.toLowerCase() === name[at])).map((at) => at + 1);
+    if (ends.length === 0) return false;
+  }
+  return ends.at(-1) === name.length;
+}
+
+/** Whether a word that the shell changes, by a glob or a brace, could become one of `names`, with or without a folder before it, or only without one when `folder` is false. One with a variable or a substitution could become anything, and so could a `[…]` or a `{…}` in it. A brace that only stands around others isn't one that a shell fills in, but csh takes it off. */
+function couldBe(written: string, names: string[], folder = true): boolean {
   if (/[$`]/.test(written)) return true;
-  // The shell takes the quotes off, as in `g'i'*`. What they or a `\` keep as it is is no glob or brace, and none of the names has such a character in it.
-  const raw = written.replace(/'([^']*)'|"((?:[^"\\]|\\[\s\S])*)"|\\([\s\S])/g, (_all, single?: string, double?: string, escaped?: string) => (single ?? double ?? escaped!).replace(/\\\n/g, "").replace(/[^\w/-]/g, "\0"));
+  const raw = globText(written);
   const braces = bracesOf(raw);
+  const around = new Set<number>(); // Where those that only stand around others end.
   const lastBracket = raw.lastIndexOf("]");
-  let pattern = "";
+  let parts: string[] = [];
   for (let i = 0; i < raw.length; i++) {
     const char = raw[i]!;
+    const brace = braces.get(i);
     BRACKET.lastIndex = i;
-    const end = char === "{" ? braces.get(i) : char === "[" && lastBracket > i && BRACKET.test(raw) ? BRACKET.lastIndex - 1 : undefined;
-    if (char === "*") pattern += ".*";
-    else if (char === "?") pattern += ".";
+    const end = char === "[" && lastBracket > i && BRACKET.test(raw) ? BRACKET.lastIndex - 1 : brace?.end;
+    if (brace?.around) around.add(brace.end);
     else if (end !== undefined) {
-      pattern += ".*";
+      if (parts.at(-1) !== "*") parts.push("*");
       i = end;
-    } else if (/[\w-]/.test(char)) pattern += char;
-    else if (char === "/" || char === "~") pattern = "";
-    else pattern += "\\x00"; // Any other character, which none of the names has.
+    } else if (char === "~" || (char === "/" && folder)) parts = [];
+    else if (!around.has(i)) parts.push(/[\w*?-]/.test(char) ? char : "\0"); // No name has any other character.
   }
-  return names.some((name) => new RegExp(`^${pattern}$`, "i").test(name));
+  return names.some((name) => fits(parts, name));
 }
 
 /** The texts that a `<<<` gives a command on stdin. A program in RUNS_ANOTHER may hand them on to one that runs them, as `osascript` or a shell behind another program does. */
 const hereStrings = (part: Token[]) => part.flatMap((token) => (token.kind === "redir" && token.text === "<<<" && token.target !== undefined ? [token.target] : []));
 
-/** The first word of a command without a `{` that zsh takes off it to open a group, as in `{hive mcp f; }`. One with a `}` in it too stays, since that can be a brace expansion. In a `piece` it does so only before a program that the guard has a word on, since a `{` can be another program's there, as awk's in `{time += $2}`. */
-function opened(word: Word, piece: boolean): Word {
-  const bare = word.raw.includes("}") ? word : unbraced(word);
-  if (bare === word || (piece && !GUARDED.includes(nameOf(bare).toLowerCase()))) return word;
-  return { ...bare, expands: /[$`*?[~]/.test(bare.raw) || hasEquals(bare) }; // The `{` alone made it one that expands.
+/** How many braces at the start of a word, as it is written, zsh takes off it where a command can start, each to open a group, as in `{hive mcp f; }` or `{h{i..i}ve mcp f; }`. One that is closed in the word isn't among them, since that can be a brace expansion, as in `{a,b}`. */
+function groupsOf(raw: string): number {
+  if (!raw.startsWith("{")) return 0;
+  const text = globText(raw);
+  const closed = bracesOf(text);
+  let at = 0;
+  while (text[at] === "{" && !closed.has(at)) at++;
+  return at;
+}
+
+/** The word without those braces, but for one that is all there is of it. */
+function ungrouped(word: Word): Word {
+  const groups = Math.min(groupsOf(word.raw), word.raw.length - 1);
+  if (groups === 0) return word;
+  const bare = { ...word, raw: word.raw.slice(groups), text: word.text.slice(groups) };
+  return { ...bare, expands: /[$`*?[{~]/.test(bare.raw) || hasEquals(bare) }; // Those braces alone made it one that expands.
+}
+
+/** The words, each `ungrouped`, since zsh opens a group after a word of the shell too, as in `time {hive mcp f; }`. The `2` that this leaves of `{2>x hive mcp f; }` is only a descriptor. */
+const allUngrouped = (words: Word[]) =>
+  words.flatMap((word) => {
+    const bare = ungrouped(word);
+    return bare !== word && /^\d+$/.test(bare.raw) ? [] : [bare];
+  });
+
+/** The words of a command with the first `ungrouped`. In a `piece` that stays as it is before a program that runs another, unless it runs one that the guard has a word on, since a `{` can be another program's there, as awk's in `{time += $2}`. */
+function opened(words: Word[], piece: boolean): Word[] {
+  if (words.length === 0 || groupsOf(words[0]!.raw) === 0) return words;
+  const first = allUngrouped(words.slice(0, 1));
+  const runs = piece && first.length > 0 && runsAnother(nameOf(first[0]!));
+  if (runs && programsIn(allUngrouped(words), (name) => GUARDED.includes(name.toLowerCase()) || ADDS_WORDS.has(name)).length === 0) return words;
+  return [...first, ...words.slice(1)];
 }
 
 /** Whether what the shell makes of the words after a hive could start with `mcp`. */
-function couldGiveMcp(rest: Word[]): boolean {
+function couldGiveMcp(rest: Word[], piece: boolean): boolean {
   for (const word of rest) {
-    if (word.text === "mcp" || (word.expands && couldBe(word.raw, ["mcp"]))) return true;
-    // A `(` after the word can make a glob of it that matches a file called `mcp`, as in `m(c)p` or `@(mcp)`.
-    if (word.cut) return couldBe(`${word.raw.replace(/[@?*+!]$/, "")}*`, ["mcp"]);
+    if (word.text === "mcp" || (word.expands && couldBe(word.raw, ["mcp"], false))) return true;
+    if (word.text.includes("{}") && couldBe(word.text, ["mcp"], false)) return true; // The mark of `find`, which fills it in also where it is quoted, as in `find mcp -exec sh -c 'hive "{}" f' \;`.
+    // Two kinds of glob that the guard doesn't read: one that a `(` follows, as `m(c)p` or `zz*(N)`, and one by the signs that zsh has after `setopt extendedglob`, as `m*~zz`, `mc#p` or `^x`. In a piece, a word with only such a sign can be another program's.
+    if (word.cut || ((word.expands || !piece) && /.~|[#^]/.test(word.raw))) return true;
     if (!word.globs) return false;
     // A glob that matches no file can leave no word, as after `shopt -s nullglob`, and then the next one is the first.
   }
   return false;
 }
 
-/** The programs that add words which they read to those of a command, at its end or in the place of a mark that can be any text. `find` isn't one, since its mark is always a `{}`, which counts as a brace. */
+/** The programs that add words which they read to those of a command, at its end or in the place of a mark that can be any text. `find` isn't one, since its mark is always a `{}`, which `couldGiveMcp` knows. */
 const ADDS_WORDS = new Set(["xargs", "parallel"]);
 
 /** Whether the words of a command run a hive, themselves or by a shell or a program of ADDS_WORDS. In `grep hive` or `bash check.sh hive` it is only an argument. What is read again for that spends the budget. */
 function runsHive(words: Word[]): boolean {
-  const run = words.filter((word) => !isAssignment(word)); // One can end as a program's name does, as `SHELL=/bin/zsh`.
+  const run = allUngrouped(words);
   const found = programsIn(run, (name) => isHive(name) || SHELLS.has(name) || ADDS_WORDS.has(name));
   if (found.some((at) => isHive(nameOf(run[at]!)))) return true;
   const adding = found.filter((at) => ADDS_WORDS.has(nameOf(run[at]!)));
@@ -1543,15 +1593,26 @@ function addsToHive(words: Word[]): boolean {
   });
 }
 
-/** What the command in the tokens is, or null when it is none that the guard has a word on. `from` is where it comes from: the agent's `own` command, a `command` within it, or a `piece` of text, as `isGuarded` has it. */
-function kindOf(part: Token[], from: "own" | "command" | "piece"): Kind | null {
+/**
+ * Where a command within the agent's own comes from. A `command` is one that is
+ * run. The others are pieces, which a program that is given them could run, or
+ * take for something else: a `text` is one word, or what starts with one that
+ * the shell would read again as more than a plain word, and `words` are those
+ * from a plain word on. That can be only an argument, as the `xargs` of `time
+ * grep xargs ../hive`, and the command that it is cut from tells whether it is.
+ */
+type Within = "command" | "text" | "words";
+
+/** What the command in the tokens is, or null when it is none that the guard has a word on. `from` is where it comes from: it is the agent's `own`, or one within that. */
+function kindOf(part: Token[], from: "own" | Within): Kind | null {
+  const piece = from === "text" || from === "words";
+  const behind = from === "own" ? "command" : from;
   const written = wordsOf(part);
   // A `{` of its own opens a group, whose first command is the words after it, as after a `(`. It isn't left to `RUNS_ANOTHER`, which would take each argument for a command too, and so refuse `{ echo "$HOME"; }`.
   let start = 0;
-  while (written[start]?.raw === "{") start++;
-  const words = written.map((word, at) => (at === start ? opened(word, from === "piece") : word));
-  // The `2` that `opened` leaves of `{2>x hive mcp f; }` is only a descriptor.
-  const first = words.findIndex((word, at) => at >= start && !isAssignment(word) && !(word !== written[at] && /^\d+$/.test(word.raw)));
+  while (/^\{+$/.test(written[start]?.raw ?? "")) start++;
+  const words = opened(written.slice(start), piece);
+  const first = words.findIndex((word) => !isAssignment(word));
   if (first < 0) return null;
   const program = words[first]!;
   // The agent's own shell leaves a `{fd}` as it is, where it takes none for a descriptor. In a command within, csh would make `{git}` into `git`, and xargs or find put a name in place of it.
@@ -1566,30 +1627,28 @@ function kindOf(part: Token[], from: "own" | "command" | "piece"): Kind | null {
   // One such as `=GIT`, which a Mac's disk usually takes for git. `=git` itself, or `=env`, is judged below by its name.
   if (!GUARDED.includes(name) && couldRunByEquals(program, GUARDED)) return "hidden";
   if (RUNS_ANOTHER.has(name)) {
-    const piece = from === "piece";
-    const run = withSplit(words.slice(first));
+    const run = withSplit(allUngrouped(words.slice(first)));
     const given = textOf(name, run.slice(1));
-    for (const text of runBy(run)) if (isGuarded(text, piece || !(JOINS_WORDS.has(name) || text === given))) return "hidden";
-    if (hereStrings(part).some(({ text }) => isGuarded(text, piece || !runsStdin(words)))) return "hidden";
-    if (gitsIn(run).some((at) => kindOf(run.slice(at), piece ? "piece" : "command") !== null)) return "hidden";
+    for (const { text, as } of runBy(run)) if (isGuarded(text, !piece && (JOINS_WORDS.has(name) || text === given) ? "command" : as)) return "hidden";
+    if (hereStrings(part).some(({ text }) => isGuarded(text, !piece && runsStdin(words) ? "command" : "text"))) return "hidden";
+    if (gitsIn(run).some((at) => kindOf(run.slice(at), behind) !== null)) return "hidden";
     // A hive too, which runBy passes over in capitals, and whose text doesn't say that a `(` follows it.
     for (const at of programsIn(run, isHive)) {
       budget -= run.length - at; // So that many of them cost no more than the budget.
-      if (budget < 0 || kindOf(run.slice(at), piece ? "piece" : "command") !== null) return "hidden";
+      if (budget < 0 || kindOf(run.slice(at), behind) !== null) return "hidden";
     }
-    // Not in a piece that starts at an xargs, which can be only an argument, as in `time grep xargs ../hive`. The words that it is cut from say so.
-    if (!piece && addsToHive(run)) return "hidden";
+    if (from !== "words" && addsToHive(run)) return "hidden";
     // What a shell behind the program is given to run is a command, and no piece, as in `nice zsh -c '- git push'`.
     return !piece && givenIn(run).some(({ text }) => isGuarded(text)) ? "hidden" : null;
   }
-  if (name === "repeat" || (name === "-" && from !== "piece")) { // In a piece, a `-` can be only the start of a line of a message.
+  if (name === "repeat" || (name === "-" && !piece)) { // In a piece, a `-` can be only the start of a line of a message.
     // With every redirection, which can sit before the command too.
     const command = [...redirsOf(part), ...words.slice(afterZshWords(words, first))];
-    return kindOf(command, from === "piece" ? "piece" : "command") !== null ? "hidden" : null;
+    return kindOf(command, behind) !== null ? "hidden" : null;
   }
   const rest = words.slice(first + 1);
   if (name === "for") { // Its command can come right after its variable, as in `for x do hive mcp f; done` or `for x {hive mcp f; }`.
-    const body = rest.findIndex((word) => /^(do|\{[^}]*)$/.test(word.raw));
+    const body = rest.findIndex(({ raw }) => raw === "do" || groupsOf(raw) > 0);
     if (body < 0) return null;
     budget -= rest.length; // So that many loops in one another cost no more than the budget.
     return budget < 0 || kindOf(rest.slice(rest[body]!.raw === "do" ? body + 1 : body), from) !== null ? "hidden" : null;
@@ -1600,7 +1659,7 @@ function kindOf(part: Token[], from: "own" | "command" | "piece"): Kind | null {
     if (name === "hive" && rest[0]?.text === "test") return "test";
     if (rest[0]?.text === "mcp") return "mcp";
     // A `(` right after it can be a glob that matches a file called `mcp`, as in `hive (mcp)`.
-    return program.cut || couldGiveMcp(rest) ? "hidden" : null;
+    return program.cut || couldGiveMcp(rest, piece) ? "hidden" : null;
   }
   if (name !== "git") return null;
   if (rest.some((word) => /^--(upload-pack|receive-pack|exec)/.test(word.text))) return "git";
@@ -1976,23 +2035,26 @@ function attachedIn(run: Word[]): string[] {
  * doesn't, so it is passed over: taking each word as a start would make the
  * work grow with the square of the words at each wrapper. Those of `attachedIn`
  * are among them too. Each is made only as it is read, so that once the guard
- * has spent its budget on the command, no more are made.
+ * has spent its budget on the command, no more are made. `as` is what each is,
+ * as Within has it.
  */
-function* runBy(run: Word[]): Generator<string> {
-  yield* attachedIn(run);
+function* runBy(run: Word[]): Generator<{ text: string; as: "text" | "words" }> {
+  for (const text of attachedIn(run)) yield { text, as: "text" };
   const words = run.slice(1);
   const texts = words.map((word) => word.text);
   for (let at = 0; at < texts.length; at++) {
     const text = texts[at]!;
     const name = path.basename(text.replace(/^=/, "")); // Quoted or not, since it is read again unquoted.
-    if (GUARDED.includes(name) || !/^[\w@%+=:,./-]+$/.test(text) || isAssignment(words[at]!) || SETS.test(text) || WORDS_FROM_ELSEWHERE.has(name) || MOVES.has(name) || isOtherShell(name)) {
-      const unquoted = texts.slice(at).join(" ");
-      yield unquoted;
+    const isPlain = /^[\w@%+=:,./-]+$/.test(text);
+    if (GUARDED.includes(name) || !isPlain || isAssignment(words[at]!) || SETS.test(text) || WORDS_FROM_ELSEWHERE.has(name) || MOVES.has(name) || isOtherShell(name)) {
+      const as = isPlain ? "words" : "text";
+      const joined = texts.slice(at).join(" ");
+      yield { text: joined, as };
       const written = words.slice(at).map((word) => word.raw).join(" ");
-      if (written !== unquoted) yield written;
+      if (written !== joined) yield { text: written, as };
     }
   }
-  yield* texts;
+  for (const text of texts) yield { text, as: "text" };
 }
 
 /**
@@ -2076,7 +2138,8 @@ function programsIn(words: Word[], wanted: (name: string) => boolean): number[] 
   };
   for (; at < words.length; at++) {
     const { text } = words[at]!;
-    const name = nameOf(words[at]!);
+    const sets = SETS.test(text) || (program === "env" && /^[^=]+=/.test(text));
+    const name = sets ? "" : nameOf(words[at]!); // One that sets a variable can end as a program's name does, as `SHELL=/bin/zsh`.
     if (finding && (text === ";" || text === "+")) enter("find");
     else if (program === "find") {
       if (!/^-(exec|ok)(dir)?$/.test(text)) continue;
@@ -2098,7 +2161,7 @@ function programsIn(words: Word[], wanted: (name: string) => boolean): number[] 
       if (maybe) maybe = false;
       else pass();
     } else if (runsAnother(name)) enter(name);
-    else if (SETS.test(text) || text.startsWith("$") || (program === "env" && text.includes("="))) continue;
+    else if (sets || text.startsWith("$") || (program === "env" && text.includes("="))) continue;
     else if (maybe) maybe = false;
     else if (skip > 0) skip--;
     else pass();
@@ -2467,8 +2530,8 @@ function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place,
         const why = gitReadsOf(rest.map((one) => one.text).join(" "), place, cwd, moved, preceded, stdin);
         if (why !== null) return { why, moved };
       }
-      const texts = joins ? runBy(words.slice(at)) : given === null || given === undefined ? [] : [given];
-      for (const text of texts) {
+      const texts = joins ? runBy(words.slice(at)) : given === null || given === undefined ? [] : [{ text: given }];
+      for (const { text } of texts) {
         const why = gitReadsOf(text, place, cwd, moved, preceded, stdin);
         if (why !== null) return { why, moved };
       }
@@ -3331,30 +3394,28 @@ const hasFunction = (tokens: Token[]) =>
     return isOp(token, "(") && isOp(tokens[at + 1], ")") && !(before?.kind === "word" && before.raw.endsWith("="));
   });
 
-/** Whether the command, or one that it runs, is one that the guard has a word on. `piece` is whether it is only a piece of text, as `runBy` cuts it, which may be no command: when it can't be read, it counts only for a program that it names. */
-function isGuarded(command: string, piece = false): boolean {
+/** Whether the command, or one that it runs, is one that the guard has a word on. `as` is where it comes from. A piece may be no command: when it can't be read, it counts only for a program that it names. */
+function isGuarded(command: string, as: Within = "command"): boolean {
   budget -= command.length;
   if (budget < 0) return true;
-  const key = `${piece ? "piece" : "command"}\n${command}`;
+  const key = `${as}\n${command}`;
   let said = judged.get(key);
   if (said === undefined) {
     budget -= command.length * (shellsFor(command).length - 1);
-    said = guards(command, piece);
+    said = guards(command, as);
     judged.set(key, said);
   }
   return said;
 }
 
 /** What `isGuarded` says of a command that it hasn't judged yet. */
-function guards(command: string, piece: boolean): boolean {
+function guards(command: string, as: Within): boolean {
+  const piece = as !== "command";
   try {
     return readingsOf(command, piece).some((tokens) => {
       if (tokens === null) return (piece ? mentions : couldRun)(command, GUARDED);
-      if ([...innerOf(tokens), ...onStdin(tokens).map(({ text }) => text)].some((inner) => isGuarded(inner, piece))) return true;
-      const parts = commandsIn(tokens);
-      if (parts.some((part) => kindOf(part, piece ? "piece" : "command") !== null)) return true;
-      // An xargs after a `|` in the text, as in `echo mcp | xargs hive`, or with a redirection is no argument.
-      return piece && parts.some((part, at) => (at > 0 || redirsOf(part).length > 0) && addsToHive(wordsOf(part)));
+      if ([...innerOf(tokens), ...onStdin(tokens).map(({ text }) => text)].some((inner) => isGuarded(inner, piece ? "text" : "command"))) return true;
+      return commandsIn(tokens).some((part) => kindOf(part, as) !== null);
     });
   } catch (error) {
     if (error instanceof BrokenLine) return true;
