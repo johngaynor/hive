@@ -4,6 +4,11 @@
 // for each time that a step of that run started, the newest first, and one for each time
 // that it waited for you. card-timeline.js works the figures and the rows out.
 //
+// At the right of the head row are Issue, which opens the card's issue in the browser, and
+// Stop, which runs `hive stop` in the card's folder, as Stop in Agents does. What that says
+// when it fails is under the head row. Each is there only for a card that has it, and Stop
+// only while the card is from the panel's last read, and that read didn't fail.
+//
 // The card is as main.js last read it. The lines of its log this tile reads itself, with
 // card-timeline-log.ts, which also says whether a hive runs the card, so that the two are of
 // the same time. It reads at once when a card is picked, when Cards can be seen again, and
@@ -19,16 +24,18 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
-import { COLORS } from "./agents.js";
-import { shownAs } from "./answers.js";
+import { COLORS, stopCard } from "./agents.js";
+import { shownAs, stopOf } from "./answers.js";
 import { take as run } from "./balance.js";
 import { pickedCard } from "./card-pick.js";
 import { figuresOf, rowsOf } from "./card-timeline.js";
+import { isWebPage } from "./dialog.js";
 import { plain } from "./plain.js";
 import { Reads } from "./reads.js";
 import { DASH } from "./scaling-chart.js";
 import { figure, heading } from "./scaling-tile.js";
 import { seen, sent } from "./seen.js";
+import { small } from "./switch.js";
 import { frame } from "./tile.js";
 import { v3View } from "./v3-view.js";
 
@@ -63,6 +70,8 @@ export class CardTimelineTile extends Reads {
   data = undefined;
   /** What was last drawn under the head row, to tell whether a read changes it. */
   drawn = undefined;
+  /** The presses of Stop, as stopOf in answers.js has them, also those on cards picked before. */
+  presses = new Map();
 
   constructor(cx) {
     super();
@@ -105,17 +114,17 @@ export class CardTimelineTile extends Reads {
     this.lookAtPick(cx, false);
     const shown = this.shown();
     this.drawn = JSON.stringify(shown);
-    return tile(t, this.picked?.card ?? null, shown);
+    return tile(t, this.picked, shown, this.presses);
   }
 }
 
-/** The card in `folder`, which is picked, as the lists show it by what was `answered`, with the main folder of its repo as `main`, from `at`, what the panel last read. When that hasn't the card, it is as `before` when that is of the same card, or null, as with no card picked. */
+/** The card in `folder`, which is picked, as the lists show it by what was `answered`, with the main folder of its repo as `main`, from `at`, what the panel last read. When that hasn't the card, it is as `before` when that is of the same card, or null, as with no card picked. `isFresh` is whether the last read has the card and didn't fail. */
 function pickOf(folder, at, answered, before) {
   if (folder === null) return null;
   const card = at.cards?.find((one) => one.folder === folder);
-  if (card === undefined) return before?.card.folder === folder ? before : null;
+  if (card === undefined) return before?.card.folder === folder ? { ...before, isFresh: false } : null;
   const main = at.repo ?? (at.repos ?? at.across?.repos)?.find(({ name }) => name === card.repo)?.folder ?? null; // After a read that failed there are no `repos`.
-  return { main, card: shownAs(card, new Map(Object.entries(answered))) };
+  return { main, card: shownAs(card, new Map(Object.entries(answered))), isFresh: !at.problem }; // After a read that failed the cards are those of the one before.
 }
 
 /** Tells the log and the card of a pick from others, or null with no pick or no repo to read. */
@@ -124,21 +133,36 @@ const keyOf = (picked) => (picked === null || picked.main === null ? null : JSON
 /** Tells when a hive has taken the card of a pick up or let go of it, or its run has logged something, by what main.js read of it. */
 const stateOf = (picked) => (picked === null ? null : JSON.stringify([picked.card.pid, picked.card.since]));
 
-/** `card` is the picked one, or null, and `shown` what is under its head row, as `shown` of CardTimelineTile gives it. */
-function tile(t, card, shown) {
-  if (card === null) {
+/** `picked` is the picked card, as pickOf gives it, or null, `shown` what is under its head row, as `shown` of CardTimelineTile gives it, and `presses` those of Stop. Why a stop failed shows also while Stop doesn't. */
+function tile(t, picked, shown, presses) {
+  if (picked === null) {
     return frame(t).gap(GAP)
       .child(div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child("Card timeline"))
       .child(div().flex_none().w_full().child("Pick a card in Pipeline."));
   }
-  return frame(t).gap(GAP).child(head(t, card)).children(under(t, shown));
+  const { card } = picked;
+  const { can, why } = stopOf(card, presses);
+  return frame(t).gap(GAP)
+    .child(h_flex().id("card-timeline-head").flex_none().w_full().gap(10).items_center()
+      .child(about(t, card))
+      .child(buttons(t, picked, can, presses)))
+    .when(why !== null, (el) => el.child(div().id("card-timeline-stop-why").flex_none().w_full().text_color(t.ansi1).child(plain(why))))
+    .children(under(t, shown));
 }
 
-/** The card's name, its title, its status and its steps. */
-function head(t, { id, name, status, steps, at, ...its }) {
+/** Issue, for a card whose issue has a web page, and Stop, for one that can be stopped, dimmed unless it `can` be pressed now. A card that isn't fresh has no Stop: it may have ended its steps since, and `hive stop` would then hold it back from merging. */
+function buttons(t, { card, isFresh }, can, presses) {
+  const { issue, stop } = card;
+  return h_flex().flex_none().gap(6).items_center().text_size(11).font_medium()
+    .when(isWebPage(issue), (el) => el.child(small(t, "card-timeline-issue", "Issue", "Open its issue in the browser", (_event, cx) => cx.open_url(issue))))
+    .when(Boolean(stop) && isFresh, (el) => el.child(small(t, "card-timeline-stop", "Stop", ...(can ? ["Stop it, as hive stop does", (_event, cx) => stopCard(card, presses, cx)] : []))));
+}
+
+/** The card's name, its title, its status and its steps, in the room that the buttons leave. Where that is too little, the title gives up its own first, and then the steps are cut off from the right. */
+function about(t, { id, name, status, steps, at, ...its }) {
   const title = plain(its.title);
   const color = t[COLORS[status]];
-  return h_flex().id("card-timeline-head").flex_none().w_full().gap(10).items_center()
+  return h_flex().flex_1().min_w(0).overflow_hidden().gap(10).items_center()
     .child(div().flex_none().font_family(MONO).text_size(11).text_color(t.muted).child(plain(id ?? name)))
     .child(div().id("card-timeline-title").min_w(0).truncate().text_size(14).font_semibold().text_color(t.foreground).tooltip(title).child(title))
     .child(h_flex().id("card-timeline-status").flex_none().h(STATUS).px(8).items_center().rounded(5).border_1().border_color(color).text_size(11).font_semibold().text_color(color).child(status))
@@ -203,8 +227,10 @@ function table(t, rows) {
   ];
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: no card picked, a card before the first read, with all the figures and a row of each kind, past its last step with no cost, with no line in the log and with a log that can't be read. */
-const CARD = { id: "LAB-140", title: "Rate-limit the export", name: "rate-limit-the-export", status: "Working", steps: ["plan", "build", "review", "qa", "pr"], at: 3 };
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: no card picked, a card before the first read, with all the figures and a row of each kind, past its last step with no cost, with no line in the log and with a log that can't be read, and one with Issue and Stop, which can be pressed, is being stopped and couldn't be. */
+const CARD = { id: "LAB-140", title: "Rate-limit the export", name: "rate-limit-the-export", status: "Working", steps: ["plan", "build", "review", "qa", "pr"], at: 3, pid: null, since: 0 };
+const stoppable = (key) => ({ ...CARD, issue: "https://linear.app/acme/issue/LAB-140", stop: { key, command: ["node", "cli.ts", "stop"] } });
+const PRESSES = new Map([["s2", { pid: null }], ["s3", { pid: null, ended: 1, why: "Its agent is still at work. Wait until it ends, or stop it with:\n  kill 41" }]]);
 const row = (at, step, took, cost, ended, then = "") => ({ at, step, took, cost, ended, then });
 const ROWS = [
   row("14:00", "qa", "22m", DASH, "running"),
@@ -226,8 +252,9 @@ const SAMPLES = [
   [{ ...CARD, status: "On PR", at: 5 }, { figures: { inAll: "2d 3h", waited: "0m", sentBack: "0", cost: DASH, onNow: DASH }, rows: ROWS.slice(-3) }],
   [{ ...CARD, id: null, status: "Stuck", steps: [], at: 0 }, { figures: null, rows: [] }],
   [{ ...CARD, status: "See PR", at: 5 }, { problem: "EISDIR: illegal operation on a directory, read" }],
+  ...["s1", "s2", "s3"].map((key) => [stoppable(key), { figures: null, rows: [] }]),
 ];
 
 export function samples(t) {
-  return SAMPLES.map(([card, shown], i) => div().id(`card-timeline-tile-sample-${i}`).w(1200).h(400).flex_none().child(tile(t, card, shown)));
+  return SAMPLES.map(([card, shown], i) => div().id(`card-timeline-tile-sample-${i}`).w(1200).h(400).flex_none().child(tile(t, card && { card, isFresh: true }, shown, PRESSES)));
 }
