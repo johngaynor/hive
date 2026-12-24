@@ -1,6 +1,6 @@
 // Starts hive: watch, carry-on
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -9,7 +9,8 @@ import type { Handoff } from "../../src/card/run-types.ts";
 import { read } from "../../src/files.ts";
 import { fileOf, git } from "../../src/git/git.ts";
 import { holder } from "../../src/lock.ts";
-import { lockRun, outputOf, readRun, saveRun } from "../../src/card/run-file.ts";
+import { END } from "../../src/factory/factory.ts";
+import { carriedIn, lockRun, outputOf, readRun, saveRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { event, ghPull, leaveSpace, linearWith, until } from "../fake-claude.ts";
 import { BRANCH, CONFLICT, DONE, NEXT, REVIEWED, asks, chain, didFor, fixed, folderOf, handoff, idle, sliced, slicing, waitingClaude, watched } from "../fake-watch.ts";
@@ -191,6 +192,21 @@ test("what a card's agent says and does is kept in the card's hive-output.txt, a
     assert.ok(kept.includes(`\n  ${line}\n`), `its file has ${JSON.stringify(kept)}`);
     assert.ok(!printed.includes(line), `the watch printed ${JSON.stringify(printed)}`);
   }
+});
+
+test("a watch prints how to look at the session of each hand-off that no watch has told of, but for a step that an older hive skipped, which has none", async (t) => {
+  const skipped: Handoff = { step: "qa", text: "hive skipped qa.", next: "pr", skipped: true, answers: [] };
+  const { checkout, folder, gh, calls } = watched(t, [handoff("review", "qa"), skipped, handoff("pr", END)]);
+  gh.set({ [BRANCH]: ghPull({}) });
+  carriedIn(folder).begin({ pid: spawnSync("true").pid, told: 1 }); // The hive of the watch before, which has ended.
+  const { first, said } = watchApart(checkout);
+  await until("the watch prints the last hand-off", () => readFileSync(said, "utf8").includes("pr is done. To see how it went: claude --resume main\n"), 30);
+  remember();
+  first.kill("SIGKILL");
+  await once(first, "exit");
+  const printed = readFileSync(said, "utf8");
+  assert.ok(printed.includes("\n## a-card: qa\n\nhive skipped qa.\n\nqa is done.\n\n## a-card: pr\n"), JSON.stringify(printed));
+  assert.equal(calls().length, 0);
 });
 
 test("a card that a merge started says why its session ended, until another hive has run it",async (t) => {

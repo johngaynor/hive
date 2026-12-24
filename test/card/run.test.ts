@@ -445,16 +445,25 @@ for (const [what, yaml] of NAMED) {
   });
 }
 
-test("a saved run whose last step an older hive skipped is read, and goes on in the main agent's session", async (t) => {
-  const claude = fakeClaude(t, [pr]);
-  saveRun({ ...newRun("A card", claude.folder), handoffs: [handoff("plan", "build"), handoff("build", "review"), handoff("review", "qa", { session: "review-1" }), skipped("qa", "pr")] });
-  const run = readRun(claude.folder)!;
-  assert.equal(await runCard(factory, run), "end");
-  assert.deepEqual(run.handoffs.map(({ step }) => step), ["plan", "build", "review", "qa", "pr"]);
-  const { args, message } = claude.calls()[0]!;
-  assert.ok(args.includes("--resume=main"), "a skipped step has no session to carry on");
-  assert.ok(message.includes("## 4. qa\n\nhive skipped qa."), message);
-});
+/** Each row is where a saved run is whose qa an older hive skipped, its hand-offs since then, what the sessions answer that this hive then runs, and the steps that they run. */
+const HAD_SKIPPED: [where: string, since: Handoff[], answers: string[], steps: string[]][] = [
+  ["that goes on right after it", [], [pr], ["pr"]],
+  ["that has come round to it again", [handoff("pr", "review"), handoff("review", "qa", { session: "review-2" })], [answered("main", { status: "done", handoff: "Tried it.", next: "pr" }), pr], ["qa", "pr"]],
+];
+for (const [where, since, answers, steps] of HAD_SKIPPED) {
+  test(`a saved run with a step that an older hive skipped, ${where}, is read, and goes on in the main agent's session, which isn't told that the step ran`, async (t) => {
+    const claude = fakeClaude(t, answers);
+    const before = [handoff("plan", "build"), handoff("build", "review"), handoff("review", "qa", { session: "review-1" }), skipped("qa", "pr"), ...since];
+    saveRun({ ...newRun("A card", claude.folder), handoffs: before });
+    const run = readRun(claude.folder)!;
+    assert.equal(await runCard(factory, run), "end");
+    assert.deepEqual(run.handoffs.slice(before.length).map(({ step }) => step), steps);
+    const { args, message } = claude.calls()[0]!;
+    assert.ok(args.includes("--resume=main"), "a skipped step has no session to carry on");
+    assert.ok(message.includes("## 4. qa\n\nhive skipped qa."), message);
+    assert.doesNotMatch(message, /This step has run/);
+  });
+}
 
 /** Each row is a card that no step is left to run for, and why an answer to it is refused. */
 const REFUSED: [what: string, last: Handoff, why: RegExp][] = [
@@ -888,19 +897,20 @@ for (const [what, between, comments] of AGAIN) {
   });
 }
 
-/** Each row is what a hand-off has after its cards: nothing, or the line that an older hive ended a reviewer's with, for where the app was on the tailnet, which stays last. */
-const AFTER_CARDS: [what: string, tail: string][] = [
-  ["", ""],
-  [", with an older hive's line of where the app is last,", "\n\nRunning on the tailnet: web at http://[::1]:56009"],
+/** Each row is a hand-off's text, given its cards as hive shows them: the cards at its end, or before the line that an older hive ended a reviewer's with, for where the app was on the tailnet, which stays last. Or a text that doesn't have them so, which stays as it is. */
+const WITH_CARDS: [what: string, text: (cards: string) => string][] = [
+  ["", (cards) => `${OWN}${cards}`],
+  [", with an older hive's line of where the app is last,", (cards) => `${OWN}${cards}\n\nRunning on the tailnet: web at http://[::1]:56009`],
+  [", which its text doesn't have as this hive shows them,", () => `${OWN}\n\nTwo cards, shown some other way.`],
 ];
 
-for (const [what, tail] of AFTER_CARDS) {
+for (const [what, textWith] of WITH_CARDS) {
   test(`a hive that was stopped before it had put all of a hand-off's cards${what} in issues puts the rest before it waits for them, and none again`, async (t) => {
     const checkout = repoWith(t, "issues: LAB\n");
     const changes = trackerLinear(t);
     const issue = { id: "id-7", name: "LAB-7", title: TIMER.title, link: linearLink(7) };
     const cards: CaseCard[] = [{ ...TIMER, put: { issue, how: "made", labelled: true, readsLabels: true } }, { ...CLOCK }];
-    const text = `${OWN}${cardsShown(cards, "Flow/fast")}${tail}`;
+    const text = textWith(cardsShown(cards, "Flow/fast"));
     const run: Run = { ...newRun(LINEAR_CARD, checkout), start: "pr", handoffs: [{ step: "pr", text, next: null, needsHuman: true, cards, session: "main", answers: [] }] };
     saveRun(run);
 
@@ -910,7 +920,7 @@ for (const [what, tail] of AFTER_CARDS) {
     assert.deepEqual(question, [], "nothing is asked");
     assert.deepEqual(blocksIn(changes()), ["id-12 by id-7", "id-12 by id-21"], "the card's issue is blocked by both, once both are put");
     const kept = readRun(checkout)!.handoffs.at(-1)!;
-    assert.equal(kept.text, `${OWN}\n\n${madeShown("Card 1 of 2", TIMER.title, "LAB-7", linearLink(7))}\n\n${madeShown("Card 2 of 2", CLOCK.title, "LAB-21", linearLink(21))}${tail}`);
+    assert.equal(kept.text, textWith(`\n\n${madeShown("Card 1 of 2", TIMER.title, "LAB-7", linearLink(7))}\n\n${madeShown("Card 2 of 2", CLOCK.title, "LAB-21", linearLink(21))}`));
   });
 }
 
