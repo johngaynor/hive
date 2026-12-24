@@ -74,6 +74,10 @@ export const USAGE = `Usage:
                               Cancel every run that the dispatcher has, waiting or running.
                               With --waiting, cancel only the runs that wait, and each running run goes on to its end.
                               Each hive test that it cancels ends as failed, and says to run the tests again
+  hive dispatcher cancel <number>
+                              Cancel the run with that number, waiting or running, and leave every other run as it is.
+                              The number is the run's id in ~/.hive/dispatcher/runs.db.
+                              Its hive test ends as failed, and says not to run the tests again
   hive worker <address> [<name>]
                               On another computer, run what the dispatcher at that address has waiting too, one at a time, until you stop it.
                               The name is what ssh knows this computer by, when that isn't its hostname
