@@ -1,6 +1,6 @@
 // Starts hive: none
 // The panel's script for Stop, herdr/mods/hive/stop.ts, given several processes at
-// once, as the sidebar's Services gives it the watches of a space. test/card and
+// once, as the services' button gives it the watches of a space. test/card and
 // test/routine have what it does to one.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";

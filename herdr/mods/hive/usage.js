@@ -1,19 +1,17 @@
-// What the Usage section last read of the Claude accounts, which it shares so
-// that the settings can show every account, and what both say of an account.
-// Also the account that the section shows, which is picked in the settings and
-// kept by its name, so that Herdr has it still when it starts again.
-// It is a file of its own since limits.js imports settings.js, which would else
-// have to import limits.js back. It also runs limits.ts, for the Usage section,
-// for the bar's Usage widget in a layout with no such section, and for the block at the
-// left of the head row in hive-v3, which has no Usage section.
+// What was last read of the Claude accounts, with how much of each one's limits is
+// used, which is shared so that the settings, the bar's Usage widget and the head row
+// can show it, and what they say of an account. Also the account that the head row
+// shows, which is picked in the settings and kept by its name, so that Herdr has it
+// still when it starts again, and the organization's API spend. The block at the left
+// of the head row, which main.js draws, runs limits.ts here for all of them.
 import { appHome, exec, setShared, shared } from "herdr";
 import { Reads } from "./reads.js";
 
-/** How often the limits are read, as the Usage section does. */
+/** How often the limits are read. */
 export const LIMITS_MS = 2 * 60_000;
 
 /** What limits.ts prints: the billing, the agents' account, the API key and the accounts with their limits. It throws an Error that says why when limits.ts couldn't run. */
-export async function readLimits() {
+async function readLimits() {
   const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/limits.ts`]);
   if (code !== 0) throw new Error(stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`);
   return JSON.parse(stdout);
@@ -24,9 +22,9 @@ const PICK = "hive-usage-pick";
 /** From how much used a limit is in each colour, in percent. */
 const WARNING = 75;
 const CRITICAL = 90;
-export const NO_LIMITS = "None: signed out, or on an API key.";
+const NO_LIMITS = "None: signed out, or on an API key.";
 
-/** The accounts as limits.ts gave them when the Usage section, or the part that reads in its place, last read them in this run of Herdr, or null before that. Herdr keeps shared values when it starts again, so that part clears it when it starts. */
+/** The accounts as limits.ts gave them when they were last read in this run of Herdr, or null before that. Herdr keeps shared values when it starts again, so main.js clears it as it starts. */
 export function usage() {
   return shared(USAGE) ?? null;
 }
@@ -35,9 +33,9 @@ export function tellUsage(accounts) {
   if (JSON.stringify(accounts) !== JSON.stringify(usage())) setShared(USAGE, accounts); // It has every part of Herdr drawn again.
 }
 
-/** The reads of the limits by a part of the panel that isn't the Usage section, while no such section reads them, as when a layout with none comes on, or the bar or its Usage is switched on. */
+/** The reads of the limits. */
 export class UsageReads extends Reads {
-  /** Has limits.ts read the limits, and shares the accounts that it read, as the Usage section does. */
+  /** Has limits.ts read the limits, and shares the accounts that it read. */
   async take(cx) {
     let accounts;
     try {

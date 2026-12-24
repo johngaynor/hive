@@ -35,15 +35,14 @@
 //
 // balance.ts reads that from the lines that the dispatcher keeps, a line a minute,
 // and from its file of the level, and balance-chart.js works out the charts. The tile
-// reads once a minute, only while hive-v3 is on, and after each set and spike. Its
-// frame is that of the other tiles, from tile.js.
+// reads once a minute, and after each set and spike. Its frame is that of the other
+// tiles, from tile.js.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, window } from "herdr";
 import { VIEWS, balanceChart } from "./balance-chart.js";
 import { timeOf } from "./chart.js";
 import { BLINK_MS, WAITING, button, control, face } from "./dropdown.js";
-import { isV3 } from "./layout.js";
 import { CHOICES, openLevelMenu } from "./level-menu.js";
 import { pickedLevel, tellPickedLevel } from "./seen.js";
 import { v3Shows } from "./v3-view.js";
@@ -114,8 +113,6 @@ export class BalanceTile {
   /** What balance.ts last said: the chart of each view, or null for one with no line of its time, and the level. It is null as a whole when there is no line of the 8 hours, `{ problem }` when they can't be read, and undefined before the first read. */
   data = undefined;
   busy = false;
-  /** Whether hive-v3 was on when last looked. */
-  on = false;
   /** How setting a level stands: whether level.ts runs, and why the last set failed, or null. */
   set = AT_REST;
   /** How a spike stands, as NO_SPIKE has it. */
@@ -126,15 +123,15 @@ export class BalanceTile {
   constructor(cx) {
     if (checking()) return;
     if (pickedLevel() !== null) tellPickedLevel(null); // Herdr keeps it over a restart, when it would set a level that was picked long ago.
-    cx.timer.every(MINUTE, (cx) => this.look(cx, true));
+    cx.timer.every(MINUTE, (cx) => this.read(cx));
     cx.timer.every(PICK_MS, (cx) => this.takePick(cx));
     cx.timer.every(BLINK_MS, (cx) => this.blink(cx));
-    this.look(cx, false);
+    this.read(cx);
   }
 
   /** Turns the square of Spike faint or back, only while spike.ts runs and the tile can be seen, since a redraw draws the whole window again. */
   blink(cx) {
-    if (!this.spike.busy || !isV3() || !v3Shows("overview") || window()?.visible === false) return;
+    if (!this.spike.busy || !v3Shows("overview") || window()?.visible === false) return;
     this.spike = { ...this.spike, faint: !this.spike.faint };
     cx.notify();
   }
@@ -148,13 +145,6 @@ export class BalanceTile {
     if (choice === undefined) return;
     const [level, , ...time] = choice;
     this.apply(cx, level, ...time);
-  }
-
-  /** Reads while hive-v3 is on: on the timer, or else at once when it has just come on. */
-  look(cx, timed) {
-    const wasOn = this.on;
-    this.on = isV3();
-    if (this.on && (timed || !wasOn)) this.read(cx);
   }
 
   /** One that `follows` a set or a spike leaves why that failed, or that the spike worked, which would else be gone before anyone could read it. Any other takes away that it worked, and why it failed once it has the level. */
@@ -212,8 +202,7 @@ export class BalanceTile {
     if (!this.set.busy && !this.spike.busy) openLevelMenu(this.data?.level?.level ?? null);
   }
 
-  draw(t, _narrow, _width, _height, cx) {
-    this.look(cx, false);
+  draw(t) {
     return tile(t, "balance", chosen, this.data, this, { open: () => this.openMenu(), spike: (cx) => this.askForSpike(cx) });
   }
 }

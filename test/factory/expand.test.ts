@@ -164,7 +164,7 @@ const NO_SUCH_STAGE = 'its stage is "look", and the blueprint has no such stage'
 const NEEDS_STAGE = "it has no stage, and hive starts an automation of a factory only at a stage";
 const NO_STAGE = 'it has no stage, and it must be "find", the routine\'s one step';
 const OTHER_STAGE = 'its stage is "look", and it must be "find", the routine\'s one step';
-/** The trigger that hive do and Start in the Routines tab stand for, and one of the spec's for a schedule. */
+/** The trigger that hive do and Start in Herdr's view Routines stand for, and one of the spec's for a schedule. */
 const DO = "{ provider: hive, event: do }";
 const CRON = '{ provider: schedule, event: cron_fired, schedule: { cron: "0 6 * * 1" } }';
 const NO_TRIGGERS = `${NIGHTLY}: must have required property 'triggers'`;

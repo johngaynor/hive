@@ -3,7 +3,7 @@
 import { panes, setShared, shared, terminals } from "herdr";
 
 const KEY = "hive-seen";
-/** What was answered in the Dashboard, or in a dialog of hive-v3, by the key of its question or of the stuck card, for the other sections to show too. A resume has null in place of a text. */
+/** What was answered in a dialog of hive-v3, by the key of its question or of the stuck card, for the other sections to show too. A resume has null in place of a text. */
 const SENT = "hive-answers";
 /** The tabs that those answers run in, for tabs.js to close once they have done. */
 const TABS = "hive-answer-tabs";
@@ -72,9 +72,9 @@ const PRESSES ="hive-watch-presses";
 
 /**
  * When Start was last pressed, by the repo of the watch, by the folder of a space with several repos, or as `dispatcher` or `notifier`, and
- * Stop, by watching.js's keyOf, with why it failed if it did. The sidebar's Services section
- * and the bar's Services widget go by these for the watches of such a space,
- * wherever they were pressed, the settings for the notifier, and so does Stop on the routines of the Routines tab. Its Start keeps its own.
+ * Stop, by watching.js's keyOf, with why it failed if it did. The button of
+ * the bar's Services widget goes by these for the watches of such a space, also in a bar
+ * that Herdr has made anew since, the settings for the notifier, and so does Stop on the routines of the view Routines. Its Start keeps its own.
  * watching.js says for how long each counts, so nothing has to clear them.
  */
 export function presses() {

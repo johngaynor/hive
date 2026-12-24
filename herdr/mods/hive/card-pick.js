@@ -1,5 +1,5 @@
 // The card that is picked in the layout hive-v3, by a click on it in the tile Pipeline,
-// which frames it. Any tile can read it here, and be told when it changes.
+// which frames it. Any tile can read it here.
 //
 // It is kept only here, so it lasts while Herdr runs, also when a tile is made anew.
 // Herdr would keep it over a restart with setShared.
@@ -14,24 +14,16 @@ import { seen } from "./seen.js";
 
 /** The picked card, or null: its `folder`, which no other card has, the id of the Herdr `space` that it was picked in, the main folder of its repo, as `repo`, or null when that isn't known, and the repo's `name` in a space with several repos, or null in one with one. The last two are as the card was last read. */
 let picked = null;
-/** What to call when the pick changes. */
-const listeners = new Set();
 
 /** The folder of the picked card, or null with none. */
 export const pickedCard = () => picked?.folder ?? null;
-
-/** Has `listener` called whenever another card is picked or the pick ends, with the folder of the picked card, or null, and the `cx` of the call that changed it. Gives what stops that. */
-export function onPick(listener) {
-  listeners.add(listener);
-  return () => void listeners.delete(listener);
-}
 
 /** Picks the card in that folder, unless it is no longer under way, as when it has ended since the tile was drawn. */
 export function pickCard(folder, cx) {
   const at = seen();
   const card = at.cards?.find((one) => one.folder === folder);
   if (card === undefined || !isUnderWay(card) || folder === pickedCard()) return;
-  change(pickOf(card, at), cx);
+  picked = pickOf(card, at);
   cx.notify();
 }
 
@@ -39,7 +31,7 @@ export function pickCard(folder, cx) {
 export function lookAtPick(at, cx) {
   if (picked === null || at.problem || at.space !== picked.space) return;
   const card = at.cards?.find(({ folder }) => folder === picked.folder);
-  if (card === undefined ? hasReadOf(at, picked) : !isUnderWay(card)) change(null, cx);
+  if (card === undefined ? hasReadOf(at, picked) : !isUnderWay(card)) picked = null;
   else if (card !== undefined) picked = pickOf(card, at); // The space can have got a second repo meanwhile.
 }
 
@@ -54,9 +46,4 @@ function hasReadOf({ repo, repos, unread, closed }, { folder, repo: its, name })
   // By its main folder when the card had no name for it, since the space had one repo then.
   const now = repos?.find((one) => (name === null ? one.folder === its : one.name === name));
   return now !== undefined && !unread?.some((one) => one.name === now.name);
-}
-
-function change(pick, cx) {
-  picked = pick;
-  for (const listener of [...listeners]) listener(pickedCard(), cx);
 }

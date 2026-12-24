@@ -1,11 +1,10 @@
 // Starts hive: none
 // Which combs and cells of the hive scene show for the cards and the rented machines, how
-// they rise and sink, which bees there are, how big its strip is drawn in a tile, which
-// layout it has in a room and how big, and that its shapes are the same pixels once they
-// are joined into paths.
+// they rise and sink, which bees there are, how big its strip is drawn in a tile, and
+// that its shapes are the same pixels once they are joined into paths.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { LAYOUTS, SLOT, cloudsOf, combsOf, rentedCount, roomOf, stripOf } from "../../herdr/mods/hive/combs.js";
+import { SLOT, cloudsOf, combsOf, rentedCount, stripOf } from "../../herdr/mods/hive/combs.js";
 import { beeShapes, bubbleShapes, cellShapes, cellsOf, cloudShapes, combShapes, hiveShapes, layersOf, outlineOf } from "../../herdr/mods/hive/hive-art.js";
 import { CLOUDS, Moving, beesOf, blinkOf, flyingAt, risen } from "../../herdr/mods/hive/moving.js";
 
@@ -224,7 +223,7 @@ for (const [what, looks, at, cloud, core, cells] of CLOUD_HEIGHTS) {
   });
 }
 
-test("the cells of a comb on a cloud are closer together, by the scale of the layout", () => {
+test("the cells of a comb on a cloud are closer together, by the scale of the strip", () => {
   const [comb] = risen(cloudsOf(rented(1)).combs, CLOUDS);
   assert.deepEqual(SLOT.map((place) => comb!.cells[place]!).map(({ x, y }) => [x - 24, y - 75]), [[-6, 5], [6, 5], [-12, 0], [12, 0], [-6, -6], [6, -6]]);
 });
@@ -270,9 +269,9 @@ test("a bee flies in the hive scene for each rented machine that runs tests, and
 });
 
 /** Where the bee with this id is over 60 seconds, 50 times in each, in the scene with these combs, or null while it is in the hive. */
-function waysIn(id: string, combs: any[], layout: any = LAYOUTS.strip) {
+function waysIn(id: string, combs: any[]) {
   const bee = beesOf(combs).find((bee) => bee.id === id);
-  return Array.from({ length: 3000 }, (_, i) => flyingAt(bee as any, i / 50, layout));
+  return Array.from({ length: 3000 }, (_, i) => flyingAt(bee as any, i / 50));
 }
 /** The same with this many cards of a status. */
 const ways = (id: string, count: number, status: string) => waysIn(id, risen(combsOf(some(count, status), {}).combs));
@@ -330,49 +329,6 @@ test("the two bees around the hive fly round its top in the hive scene, each on 
   }
 });
 
-/**
- * Each row is one of the design's other two layouts, and where things are in it, in the
- * design's pixels and worked out from its numbers: the combs on the floor, by their column
- * and row, the clouds, the first cell of the first comb and of the first cloud, the
- * middle of the way of the bees around the hive, whose door is 22 to its left and 46 down,
- * and how high the arc of a bee to the first cloud is. To the first cell it is 0.7 of that.
- */
-const PLACED: [name: "panel" | "square", combs: string[], clouds: string[], cell: [number, number], small: [number, number], home: [number, number], arc: number][] = [
-  ["panel", ["-4,4", "4,-6", "4,4", "-4,-6", "-8,-2", "8,-2", "-8,6", "8,6"], [
-    "27,87", "707,87", "27,130", "707,130", "27,44", "707,44", "27,173", "707,173",
-    "74,101", "660,101", "74,144", "660,144", "74,58", "660,58", "74,187", "660,187",
-    "121,87", "613,87", "121,130", "613,130", "121,44", "613,44", "121,173", "613,173",
-  ], [268, 164], [20, 93], [367, 72], 30],
-  ["square", ["-4,8", "4,-8", "4,8", "-4,-8", "0,14", "0,-12", "-4,0", "4,0"], [
-    "30,198", "472,198", "30,254", "472,254", "30,142", "472,142", "30,310", "472,310", "30,86", "472,86", "30,366", "472,366",
-    "77,220", "425,220", "77,276", "425,276", "77,164", "425,164", "77,332", "425,332", "77,108", "425,108", "77,388", "425,388",
-  ], [152, 322], [23, 203], [251, 192], 34],
-];
-for (const [name, combs, clouds, cell, small, [homeX, homeY], arc] of PLACED) {
-  test(`in the ${name}, the combs, the clouds and the bees of the hive scene are where the design has them`, () => {
-    const layout = LAYOUTS[name];
-    const [floor, sky] = [new Moving(), new Moving(CLOUDS)];
-    floor.look(combsOf(cards(48), {}).combs, 0);
-    sky.look(cloudsOf(rented(24)).combs, 0);
-    const [onFloor, onClouds] = [floor.at(0, layout), sky.at(0, layout)];
-    assert.deepEqual([onFloor.map(({ at }) => at.join()), onClouds.map(({ at }) => at.join())], [combs, clouds]);
-    assert.deepEqual([onFloor, onClouds].map(([comb]) => [comb!.cells[SLOT[0]!]!.x, comb!.cells[SLOT[0]!]!.y]), [cell, small]);
-
-    const home = waysIn("home-0", onFloor, layout);
-    assert.deepEqual([spread(home, "x"), spread(home, "y")], [[homeX - 54, homeX + 54], [homeY - 18, homeY + 18]]);
-    const door = [homeX - 22, homeY + 46] as const;
-    const [cloudX, cloudY] = clouds[0]!.split(",").map(Number) as [number, number];
-    const flights = [
-      [waysIn("0", onFloor, layout), [cell[0], cell[1] - 18], arc * 0.7],
-      [waysIn("cloud-0", risen(cloudsOf(RUN).combs, CLOUDS, layout), layout), [cloudX, cloudY - 10], arc],
-    ] as const;
-    for (const [all, top, high] of flights) {
-      for (const [x, y] of [door, [top[0], top[1] - 3]] as const) assert.ok(all.some((way) => way !== null && Math.hypot(way.x - x, way.y - y) <= 3), `a bee gets to ${x}, ${y}`);
-      fliesOver(all, door, top, high);
-    }
-  });
-}
-
 /** Each row is a cell's kind, and what blinks on it over 6 seconds. */
 const BLINKS: [kind: string, blinks: (string | null)[]][] = [["work", [null, "pulse"]], ["stuck", ["bright", "dim"]], ["core", ["off", "on"]], ["ask", [null]], ["merge", [null]], ["nopr", [null]], ["empty", [null]]];
 test("the working and the stuck cells and the light of a core blink in the hive scene, and no other cell does", () => {
@@ -392,23 +348,6 @@ const WIDTHS: [width: number, size: number, left: number, height: number][] = [
 ];
 for (const [width, size, left, height] of WIDTHS) {
   test(`the strip in a tile ${width} wide has pixels of ${size}, in the middle, and the tile is ${height} high`, () => assert.deepEqual(stripOf(width), { size, left, height }));
-}
-
-/** Each row is a room, the layout that the Hive view of Vibe takes in it, how big each of its pixels is drawn, and where its corner is, which is outside the room where the scene is cut off. */
-const ROOMS: [what: string, width: number, height: number, name: string, size: number, left: number, top: number][] = [
-  ["one that the panel just fits at 2", 1468, 420, "panel", 2, 0, 0],
-  ["one that is a pixel too narrow for that, where the strip fits as big", 1467, 420, "panel", 1.5, 183, 53],
-  ["one where the strip would be bigger only at a size that isn't whole or half", 1100, 300, "panel", 1, 183, 45],
-  ["a low and wide one", 1600, 300, "strip", 2, 66, 14],
-  ["a high one", 803, 900, "square", 1.5, 26, 105],
-  ["one that the panel just fits at 1, and the strip as big", 734, 210, "panel", 1, 0, 0],
-  ["one that only the square fits at 1", 733, 460, "square", 1, 116, 0],
-  ["a narrow and high one that none fits at 1", 480, 900, "square", 1, -10, 220],
-  ["a low one that none fits at 1", 700, 150, "strip", 1, -17, 7],
-  ["a small one, where the panel and the strip would fit as big", 300, 100, "panel", 1, -217, -55],
-];
-for (const [what, width, height, name, size, left, top] of ROOMS) {
-  test(`the Hive view takes the ${name} with pixels of ${size}, in the middle, in ${what}, ${width} by ${height}`, () => assert.deepEqual(roomOf(width, height), { name, size, left, top }));
 }
 
 type Shape = { color: string; top: number; spans: [number, number][] };

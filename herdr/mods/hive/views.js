@@ -1,110 +1,56 @@
-// The row of tabs over the right side, which switches between the Dashboard, the only
-// one that is a word, and the views that have an icon. The All spaces view, which
-// all-spaces.js draws, is a part of the stack too, but has no tab or icon here. The row looks like the row of
-// chats, which chat.js draws. Near its end are the buttons Vibe and V3,
-// which switch the layout, as layout.js does it, the one that is on lit. V3's row has none, so nothing there leads back.
-// At its end are four icons, in this order: the two arrows show the Routines tab,
-// the next one shows your terminals, the bee shows the Hive view, which pixel.js draws,
-// and the gear switches to V3 with its view Settings showing, which settings.js draws. No icon
-// has a count. The Routines icon needs none, since no routine needs anything from you.
+// The head row over the whole window. The switch in it picks one of the views Overview,
+// Cards, Compute, Settings and Routines, as v3-view.js has them. They are at the right,
+// and the tile Needs you and Chat are at the left of every one, so the switch changes
+// only the right side.
 //
-// The right side is narrow in Vibe, between Chat and the Agents panel. When the row
-// doesn't fit, the word gives up its room first, and scrolls sideways in what the
-// buttons and the icons leave. Where even those don't fit, the end of the row, with the
-// gear, is cut off.
-//
-// The layout has it above the stack with the five, so it is there in all of
-// them. It reads which one shows from the layout each time it is drawn, since a
-// click elsewhere can change that too.
-//
-// The layout hive-v3 has its own views in place of these, Overview, Cards, Compute, Settings and Routines, as v3-view.js
-// has them. Of Vibe's, only the Routines tab is there too, as that last one, and it isn't asked for with `show`. They are at the right, and the tile Needs you and Chat are at the left of every
-// one, so the switch between them changes only the right side. Its row, which is over the whole window, has at the left the word hive with the
-// version of hive beside it, the space selector, which space-menu.js draws, and a switch
-// between those views, and no layout buttons and no gear. Before
+// At the left of the row is the word hive with the version of hive beside it, then the
+// space selector, which space-menu.js draws, and the switch. Before
 // the version is first read, and when a look can't read it, only the word is there, until a
 // look can. After the switch, in the middle of what is left, are six counts: how many cards need you, as the tile Needs you has
 // it, how many are working, how many machines are rented, in a pill with what they cost
 // together for an hour, how many machines run tests out of those that can, as the tile
 // Test runs has it, with how many runs wait, how much of the weekly limit is used, of the
-// account that Vibe's Usage section shows: the one picked in the settings, or else the first,
+// account that is picked in the settings, or else the first,
 // and what all rented machines cost today.
 // They are from what other parts read and share, so nothing is read for them here. One that
 // isn't known is a dash. When the row doesn't fit, the counts are cut off from the right end,
 // and the rest keeps its room.
-import { div, image, svg } from "gpui-kit";
+import { div, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { layout, run } from "herdr";
-import { needing } from "./answers.js";
-import { find, tabBox } from "./chat.js";
 import { dollars } from "./fleet.js";
 import { rentedTotals } from "./head-rented.js";
 import { MONO } from "./issues.js";
-import { CHOICES, hasLayout, isV3, layoutOn, switchLayout } from "./layout.js";
 import { UNKNOWN, figureOf, needsOf } from "./needs.js";
 import { workingCount } from "./pieces.js";
 import { seen, sent } from "./seen.js";
 import { activeName, spaceSelector } from "./space-menu.js";
 import { machines, waiting } from "./tests.js";
 import { row as limitRow, shown as accountShown, usage } from "./usage.js";
-import { V3_VIEWS, applyV3View, chooseV3View, pickV3View, v3View } from "./v3-view.js";
+import { V3_VIEWS, applyV3View, pickV3View, v3View } from "./v3-view.js";
 import { WORD, pixelsOf, versionBeside } from "./wordmark.js";
 
-const STACK = "right-body";
-/** How wide the word hive is in the row of hive-v3. */
+/** How wide the word hive is in the row. */
 const LOGO = 72;
-/** The part of the stack of each view whose tab is a word, and that word. The All spaces view, `all-spaces`, has neither a word nor an icon. The others have an icon each: `routines`, the terminals, which are `work`, and the Hive view, which is `pixel`. */
-const VIEWS = { dashboard: "Dashboard" };
-
-/** The part of the stack that shows. */
-export const shown = () => find(layout(), STACK)?.active;
-
-/** How often a view was asked for, so that one can tell that it was opened again. */
-export let asked = 0;
-
-/** Has Vibe's stack show `view`. V3 doesn't have that stack, and pickV3View picks its views, so it asks for none there. */
-export function show(view) {
-  if (isV3()) return;
-  asked += 1;
-  if (shown() !== view) run("layout.select", { stack: STACK, child: view });
-}
-
-/** From Vibe, switches to V3 with its view Settings showing. When Herdr doesn't have V3's layout, it only says so, and V3's view stays the one that was chosen. */
-async function toSettings() {
-  if (!hasLayout("v3")) return;
-  chooseV3View("settings");
-  await switchLayout("v3");
-}
 
 export class ViewsHead {
   draw(t) {
-    const on = layoutOn();
-    if (on === "v3") {
-      applyV3View();
-      const counts = countsOf(t, { at: seen(), answers: sent(), rows: machines(), waits: waiting(), account: accountShown(usage() ?? []), rented: rentedTotals() });
-      return bareHead(t, seen().version, activeName(), v3View(), counts);
-    }
-    const answered = new Set(Object.keys(sent()));
-    const { cards = [], watch } = seen();
-    return head(t, shown(), needing(cards, answered, watch?.needs).count, on);
+    applyV3View();
+    const counts = countsOf(t, { at: seen(), answers: sent(), rows: machines(), waits: waiting(), account: accountShown(usage() ?? []), rented: rentedTotals() });
+    return head(t, seen().version, activeName(), v3View(), counts);
   }
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: each view shown, with a count on the Dashboard's tab and with none, and the row of hive-v3 with a space, with one whose name is too long for the selector, and with none active, with each of its views shown, with a version and with none, and with its counts known, not known, and with too little room for them. They are few, since the check stops a drawing that takes too long. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: the row with a space, with one whose name is too long for the selector, and with none active, with each of its views shown, with a version and with none, and with its counts known, not known, and with too little room for them. They are few, since the check stops a drawing that takes too long. */
 export function samples(t) {
-  const states = [["dashboard", 0], ["routines", 1], ["work", 0], ["pixel", 0]];
   const cards = ["Asking", "Stuck", "Working"].map((status, i) => ({ name: `card-${i}`, folder: `/code/card-${i}`, status, since: 0, asks: null, resume: null }));
   const known = { at: { repo: "/code/api", cards }, answers: {}, rows: ["busy", "idle", "off"].map((state) => ({ state })), waits: 1, account: { limits: { weekly: { used: 56, resets: "Mon 6am", resetsAt: Infinity } } }, rented: { count: 3, hour: 0.68, today: 4.2 } };
   const unknown = { at: {}, answers: {}, rows: [], waits: 0, account: undefined, rented: null };
-  const v3 = [["10.23.456789", "api", "overview", known, 1200], [null, "a-space-with-a-name-that-is-too-long-for-the-selector", "compute", known, 760], [null, null, "overview", unknown, 1200], [null, "api", "settings", known, 1200], [null, "api", "cards", known, 1200], [null, "api", "routines", known, 1200]];
-  return [
-    ...states.map(([view, waiting]) => div().id(`views-sample-${view}`).h(40).flex_none().child(head(t, view, waiting, "vibe"))),
-    ...v3.map(([version, space, view, read, width], i) => div().id(`views-sample-v3-layout-${i}`).w(width).h(40).flex_none().child(bareHead(t, version, space, view, countsOf(t, read)))),
-  ];
+  const rows = [["10.23.456789", "api", "overview", known, 1200], [null, "a-space-with-a-name-that-is-too-long-for-the-selector", "compute", known, 760], [null, null, "overview", unknown, 1200], [null, "api", "settings", known, 1200], [null, "api", "cards", known, 1200], [null, "api", "routines", known, 1200]];
+  return rows.map(([version, space, view, read, width], i) => div().id(`views-sample-${i}`).w(width).h(40).flex_none().child(head(t, version, space, view, countsOf(t, read))));
 }
 
 /**
- * The counts of the head row of hive-v3, in their order, each with its id, its figure and that one's colour, and its words. The one of the rented machines also has their price for an hour, and is drawn as a pill.
+ * The counts of the head row, in their order, each with its id, its figure and that one's colour, and its words. The one of the rented machines also has their price for an hour, and is drawn as a pill.
  * `at` is what the panel last read and `answers` what was answered, as seen.js has them, `rows` the machines and `waits` how
  * many runs wait, as tests.js shares them, `account` the account picked in the settings, or else the first, undefined before the first read,
  * and `rented` what is rented, as head-rented.js shares it, or null when that isn't known.
@@ -128,13 +74,13 @@ function countsOf(t, { at, answers, rows, waits, account, rented }) {
 }
 
 /**
- * The row of hive-v3: the word hive, with `version` beside it when there is one to draw, the space selector, with `space` as the
+ * The row: the word hive, with `version` beside it when there is one to draw, the space selector, with `space` as the
  * active space's name, or null, and the switch, with `view` lit, then `counts`, as countsOf gives them, in the middle of what is
  * left.
  * The space on both sides of the counts is only what is left over, so it goes first where the row is narrow. Then
  * the box of the counts shrinks, which starts at its left, so that those at its right end are cut off.
  */
-function bareHead(t, version, space, view, counts) {
+function head(t, version, space, view, counts) {
   return h_flex().size_full().px(12).gap(16).items_center().bg(t.chrome).border_b(1).border_color(t.border).text_size(12)
     .child(logo(version))
     .child(spaceSelector(t, space))
@@ -160,7 +106,7 @@ function logo(version) {
     .children(rectangles.map((r) => div().absolute().left(r.left).top(r.top).w(r.width).h(r.height).bg(r.color))));
 }
 
-/** The switch between the views of hive-v3, which looks like the design system's Toggle: a side for each in one frame, the one that shows lit. A click on the lit one does nothing. */
+/** The switch between the views, which looks like the design system's Toggle: a side for each in one frame, the one that shows lit. A click on the lit one does nothing. */
 function viewSwitch(t, view) {
   return h_flex().id("v3-switch").flex_none().h(32).p(2).gap(2).items_center().rounded(6).border_1().border_color(t.border).bg(t.chrome)
     .children(Object.entries(V3_VIEWS).map(([name, label]) => {
@@ -170,43 +116,4 @@ function viewSwitch(t, view) {
         .on_mouse_down("left", (_event, cx) => cx.stop_propagation()).on_click(() => pickV3View(name))
         .child(label);
     }));
-}
-
-/** `waiting` is how many questions, other cards, machines and main folders need you, less the cards whose answer or resume is on its way, which the Dashboard's tab says. `on` is the layout on, whose button is lit. */
-function head(t, view, waiting, on) {
-  return h_flex().size_full().px(12).gap(16).items_center().bg(t.chrome).border_b(1).border_color(t.border).text_size(12)
-    .child(h_flex().id("view-tabs").min_w(0).h_full().gap(16).items_center().overflow_x_scroll()
-      .children(Object.keys(VIEWS).map((each) => tab(t, each, each === view, { count: each === "dashboard" ? waiting : 0, color: t.blocked }))))
-    .child(div().flex_1())
-    .child(h_flex().flex_none().gap(4)
-      .child(layoutButtons(t, on))
-      .child(icon(t, "view-routines", "cycle", "Routines", view === "routines", () => show("routines")))
-      .child(icon(t, "view-work", "terminal", "Terminals", view === "work", () => show("work")))
-      .child(icon(t, "view-pixel", "bee", "Hive", view === "pixel", () => show("pixel")))
-      .child(icon(t, "view-settings", "cog", "Settings", false, toSettings)));
-}
-
-/** The buttons Vibe and V3, one for each layout, before the icons at the end of the row. The one that is `on` is lit, as an icon is while its view shows, and a click on another switches to it at once. A click on the lit one does nothing. */
-function layoutButtons(t, on) {
-  return h_flex().flex_none().gap(4).children(Object.entries(CHOICES).map(([name, label]) => {
-    const lit = name === on;
-    return h_flex().id(`view-layout-${name}`).flex_none().h(24).px(8).items_center().justify_center().rounded(6).text_color(lit ? t.foreground : t.muted).cursor_pointer()
-      .when(lit, (el) => el.bg(t.selected)).when(!lit, (el) => el.hover((s) => s.text_color(t.foreground).bg(t.hover))).tooltip(label)
-      .on_mouse_down("left", (_event, cx) => cx.stop_propagation()).on_click(() => switchLayout(name))
-      .child(label);
-  }));
-}
-
-/** An icon at the end of the row, which is `file` with .svg after it. It is `lit` while what it shows does. A press on it is kept from the row, as on a tab. */
-function icon(t, id, file, tip, lit, click) {
-  return h_flex().id(id).flex_none().w(24).h(24).items_center().justify_center().rounded(6).text_color(lit ? t.foreground : t.muted).cursor_pointer()
-    .when(lit, (el) => el.bg(t.selected)).when(!lit, (el) => el.hover((s) => s.text_color(t.foreground).bg(t.hover))).tooltip(tip)
-    .on_mouse_down("left", (_event, cx) => cx.stop_propagation()).on_click(click).child(svg(`mods/hive/${file}.svg`).size(15));
-}
-
-/** The row also drags the window, so a press on a tab is kept from it. */
-function tab(t, view, shows, { count, color }) {
-  return tabBox(t, `view-${view}`, shows).gap(6)
-    .on_mouse_down("left", (_event, cx) => cx.stop_propagation()).on_click(() => show(view)).child(VIEWS[view])
-    .when(count > 0, (el) => el.child(div().text_color(color).child(String(count))));
 }

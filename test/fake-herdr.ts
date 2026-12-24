@@ -6,12 +6,12 @@ import { registerHooks } from "node:module";
 
 const NO_CX = "cx is no longer valid: it was captured during an earlier call and used later. Use cx.spawn or take cx from the callback arguments instead.";
 
-/** What the stand-ins keep, for a test to set and look at. `reads` has what ends each `exec`, `asked` what each was given, `hcs` what each `hc` was given, which starts a terminal "t1", `hcEnds` how each `hc` ends instead, or null, `written` what each `writeTextFile` was given, `unwritable` what that fails with, or null when it works, `runs` what Herdr was asked to do, `answer` what gives the answer of each, or null when each gives none, `kept` and `sets` what is shared, `space` the id of the active space, `tabs` the tabs in it, `spaces` all the spaces when there isn't just that one, `panes` and `terminals` those of Herdr, `layout` the layout, `layouts` the names of those that Herdr has, `posted` what each `notify` was given, `overlays` what each `openOverlay` was given, `closed` the overlays that `closeOverlay` was given, `props` those that the layout gives the block, or null for none, `visible` whether the window can be seen, `fullscreen` whether it is in full screen, `zoom` Herdr's zoom, `elements` how many elements were made, and `calls` how many builder calls were made: each element made, and each method called on one. */
+/** What the stand-ins keep, for a test to set and look at. `reads` has what ends each `exec`, `asked` what each was given, `hcs` what each `hc` was given, which starts a terminal "t1", `hcEnds` how each `hc` ends instead, or null, `written` what each `writeTextFile` was given, `unwritable` what that fails with, or null when it works, `runs` what Herdr was asked to do, `answer` what gives the answer of each, or null when each gives none, `kept` and `sets` what is shared, `space` the id of the active space, `tabs` the tabs in it, `spaces` all the spaces when there isn't just that one, `panes` and `terminals` those of Herdr, `layout` the layout, `posted` what each `notify` was given, `overlays` what each `openOverlay` was given, `closed` the overlays that `closeOverlay` was given, `props` those that the layout gives the block, or null for none, `visible` whether the window can be seen, `fullscreen` whether it is in full screen, `zoom` Herdr's zoom, `elements` how many elements were made, and `calls` how many builder calls were made: each element made, and each method called on one. */
 export const world: any = {};
 
 /** Starts a test with nothing read or kept, in the space s1, with a window that can be seen, in full screen. `more` is what differs. */
 export function newWorld(more: object = {}): void {
-  Object.assign(world, { reads: [], asked: [], hcs: [], hcEnds: null, written: [], unwritable: null, runs: [], answer: null, sets: [], kept: {}, space: "s1", tabs: [], spaces: null, panes: [], terminals: [], layout: null, layouts: ["hive", "hive-v3"], posted: [], overlays: [], closed: [], props: null, visible: true, fullscreen: true, zoom: 1, elements: 0, calls: 0 }, more);
+  Object.assign(world, { reads: [], asked: [], hcs: [], hcEnds: null, written: [], unwritable: null, runs: [], answer: null, sets: [], kept: {}, space: "s1", tabs: [], spaces: null, panes: [], terminals: [], layout: null, posted: [], overlays: [], closed: [], props: null, visible: true, fullscreen: true, zoom: 1, elements: 0, calls: 0 }, more);
 }
 
 /** `method`, counted in `world.calls` each time it is called. */
@@ -43,6 +43,7 @@ function element(): any {
     if (name === "text_color") return (color: string) => ((target.color = color), proxy);
     if (name === "text_size") return (size: number) => ((target.textSize = size), proxy);
     if (name === "font_semibold") return () => ((target.bold = true), proxy);
+    if (name === "font_bold") return () => ((target.heavy = true), proxy); // Which is bolder than font_semibold.
     if (name === "font_medium") return () => ((target.medium = true), proxy);
     if (name === "font_family") return (font: string) => ((target.font = font), proxy);
     if (name === "bg") return (color: string) => ((target.fill = color), proxy);
@@ -180,7 +181,6 @@ const STUBS: Record<string, () => object> = {
     props: () => world.props ?? {},
     settings: () => ({ zoom: world.zoom ?? 1 }),
     layout: () => world.layout,
-    layouts: () => world.layouts,
     notify: (asked: object) => `n${world.posted.push(asked)}`,
     focused: () => null,
     theme: () => THEME,
@@ -242,6 +242,15 @@ export function context() {
   const note = (ms: number, tick: (cx: object) => void) => cx.timers.push({ ms, tick });
   cx.timer = { every: note, after: note };
   return cx;
+}
+
+/** Has the reads that main.js starts besides that of the cards, of the limits and of what is rented, fail, and forgets them, right after its `init`. */
+export function onlyCards(): void {
+  for (let i = world.asked.length - 1; i >= 0; i--) {
+    if (world.asked[i][1][0].endsWith("/cards.ts")) continue;
+    world.asked.splice(i, 1);
+    world.reads.splice(i, 1)[0]({ code: 1, stdout: "", stderr: "Error: it isn't read here" });
+  }
 }
 
 /** The colours of a theme, each by its own name. */

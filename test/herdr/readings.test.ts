@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { age, readingsOf, upFor, verdictOf } from "../../herdr/mods/hive/readings.js";
+import { readingsOf, upFor, verdictOf } from "../../herdr/mods/hive/readings.js";
 
 const GB = 1024 ** 3;
 const ok = (value: unknown) => ({ value });
@@ -83,8 +83,3 @@ test("a machine whose facts couldn't be read leaves them out", () => {
 
 const UPS: [seconds: number, text: string][] = [[30, "0m"], [59 * 60, "59m"], [7 * 3600 + 53 * 60, "7h 53m"], [6 * 86400 + 4 * 3600, "6d 4h"], [23 * 86400, "23d"]];
 for (const [seconds, text] of UPS) test(`${seconds} seconds up is ${text}`, () => assert.equal(upFor(seconds), text));
-
-const NOON = new Date(2026, 0, 5, 12, 13).getTime();
-// Each row is how long ago something was, in seconds, or null when no one knows, and what is said of it.
-const AGES: [ago: number | null, text: string][] = [[null, ""], [12, "12s"], [4 * 60, "4m"], [2 * 3600, "2h"], [3 * 86400, "3d"]];
-for (const [ago, text] of AGES) test(`what was ${ago} seconds ago is "${text}" old`, () => assert.equal(age(ago === null ? null : NOON - 1000 * ago, NOON), text));

@@ -21,12 +21,12 @@ const CARDS: [what: string, more: object, text: string, fault?: boolean, link?: 
   ["whose agent gave no report", { card: null, problem: "The agent gave no report: Not logged in" }, "The agent gave no report: Not logged in", true],
 ];
 for (const [what, more, text, fault = false, link = null] of CARDS) {
-  test(`the Routines tab says of a routine ${what}: ${text}`, () => {
+  test(`the tile Routines says of a routine ${what}: ${text}`, () => {
     assert.deepEqual(endedLine({ ...ROUTINE, ...more }, NOW), { when: "14:02", counts: "7 passed, 3 failed", text, fault, link });
   });
 }
 
-test("the Routines tab says of a routine that ran no tests that it made no runs, and gives the day of one that ended on another", () => {
+test("the tile Routines says of a routine that ran no tests that it made no runs, and gives the day of one that ended on another", () => {
   const { when, counts } = endedLine({ ...ROUTINE, passed: 0, failed: 0, time: new Date(2025, 11, 14, 9, 5).toISOString() }, NOW);
   assert.deepEqual([when, counts], ["Dec 14 09:05", "no test runs"]);
 });
@@ -43,20 +43,18 @@ const CUT_SHORT: [what: string, more: object, when: string, counts: string, text
   ["that failed", { how: "failed", runs: 0, why: "The tests couldn't be run: just isn't installed" }, "14:02", "0 runs ended", "Failed, with no report: The tests couldn't be run: just isn't installed", true],
 ];
 for (const [what, more, when, counts, text, fault] of CUT_SHORT) {
-  test(`the Routines tab says of a routine ${what}: ${text}`, () => {
+  test(`the tile Routines says of a routine ${what}: ${text}`, () => {
     assert.deepEqual(endedLine({ ...CUT, ...more }, NOW), { when, counts, text, fault, link: null });
   });
 }
 
-/** The Routines tab, or with `of` the Dashboard, of what the panel read as `at`, and what a person does to it. */
-async function drawn(at: object, of: "routines" | "dashboard" = "routines") {
+/** The tile Routines, of what the panel read as `at`, and what a person does to it. */
+async function drawn(at: object) {
   newWorld({ kept: { "hive-seen": at } });
   fakeHerdr();
-  await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it, since the two import each other.
-  const { Dashboard } = await import("../../herdr/mods/hive/dashboard.js");
   const { RoutinesView } = await import("../../herdr/mods/hive/routineview.js");
-  const made: any = of === "routines" ? new RoutinesView() : new Dashboard(context());
-  const draw = () => read(made.draw(THEME));
+  const made: any = new RoutinesView();
+  const draw = () => read(read(made.draw(THEME)).ids.get("routines")); // What is under its title.
   return {
     draw,
     says: () => draw().texts.map(({ text }) => text),
@@ -71,12 +69,12 @@ async function drawn(at: object, of: "routines" | "dashboard" = "routines") {
   };
 }
 
-/** The Routines tab of a repo with these routines. */
-const routinesTab = (routines: object | undefined) => drawn({ repo: "/code/api", cards: [], watch: null, routines });
+/** The tile Routines of a repo with these routines. */
+const routinesTile = (routines: object | undefined) => drawn({ repo: "/code/api", cards: [], watch: null, routines });
 
 const ROW = `ended-${ROUTINE.id}`;
 const TEXT = "10 runs: 7 passed, 3 failed.\n\n# One flaky test\n\nIt waits for a timer.\n";
-/** Each row is how the read of a report ended, and what the Routines tab then shows of it. */
+/** Each row is how the read of a report ended, and what the tile Routines then shows of it. */
 const READS: [what: string, ended: object, shows: string][] = [
   ["whole", { code: 0, stdout: TEXT, stderr: "" }, TEXT],
   ["as gone when it was deleted", { code: 1, stdout: "", stderr: `cat: ${ROUTINE.file}: No such file or directory\n` }, "The report is gone, since it was deleted."],
@@ -84,7 +82,7 @@ const READS: [what: string, ended: object, shows: string][] = [
 ];
 for (const [what, ended, shows] of READS) {
   test(`a click on a routine shows its report ${what}, and another puts it away`, async () => {
-    const { says, click } = await routinesTab({ ended: [ROUTINE, { ...ROUTINE, id: "other", file: "/other" }] });
+    const { says, click } = await routinesTile({ ended: [ROUTINE, { ...ROUTINE, id: "other", file: "/other" }] });
     assert.ok(!says().includes(shows));
     click(ROW);
     assert.deepEqual(world.asked, [["cat", [ROUTINE.file]]]);
@@ -98,7 +96,7 @@ for (const [what, ended, shows] of READS) {
 }
 
 test("a routine with no report has a row that can't be clicked", async () => {
-  const { draw } = await routinesTab({ ended: [ROUTINE, CUT] });
+  const { draw } = await routinesTile({ ended: [ROUTINE, CUT] });
   const { ids } = draw();
   const has = (id: string) => ["click", "tip"].map((part) => part in ids.get(id)); // Any other name reads as a method of the kit's.
   assert.deepEqual(has(ROW), [true, true], "one with a report can");
@@ -106,12 +104,12 @@ test("a routine with no report has a row that can't be clicked", async () => {
 });
 
 test("a routine that ended has no Tag in a repo", async () => {
-  const { draw } = await routinesTab({ ended: [ROUTINE, CUT] });
+  const { draw } = await routinesTile({ ended: [ROUTINE, CUT] });
   assert.deepEqual([...draw().ids.keys()].filter((id) => String(id).startsWith("ended-repo-")), []);
 });
 
 test("a report that is put away before it was read stays away", async () => {
-  const { says, click } = await routinesTab({ ended: [ROUTINE] });
+  const { says, click } = await routinesTile({ ended: [ROUTINE] });
   click(ROW);
   click(ROW);
   world.reads[0]({ code: 0, stdout: TEXT, stderr: "" });
@@ -120,19 +118,11 @@ test("a report that is put away before it was read stays away", async () => {
 });
 
 test("Open issue opens the issue of a routine's card in the browser, and not its report", async () => {
-  const { draw, click } = await routinesTab({ ended: [{ ...ROUTINE, card: { what: "made", issue } }, { ...ROUTINE, id: "other" }] });
+  const { draw, click } = await routinesTile({ ended: [{ ...ROUTINE, card: { what: "made", issue } }, { ...ROUTINE, id: "other" }] });
   assert.ok(!draw().ids.has("ended-issue-other"), "there is no issue to open");
   assert.deepEqual(click(`ended-issue-${ROUTINE.id}`).opened, [LINK]);
   assert.ok(click(`ended-issue-box-${ROUTINE.id}`).cx.stopped, "the row doesn't get the click");
   assert.deepEqual(world.asked, []);
-});
-
-test("the Dashboard has no Routines, also while routines run and have ended", async () => {
-  const running = { name: "flaky-tests", pid: 7, since: NOW, ended: 4, waiting: 2 };
-  const { draw } = await drawn({ repo: "/code/api", cards: [], watch: null, routines: { running: [running], ended: [ROUTINE, CUT] } }, "dashboard");
-  const { texts, ids } = draw();
-  assert.deepEqual(texts.map(({ text }) => text).filter((text) => /Routines|flaky-tests/.test(text)), []);
-  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string" && /^(routine|ended)-/.test(id)), []);
 });
 
 /** What the panel read in the folder of a space with two repos, with these routines. */
@@ -164,14 +154,14 @@ test("in the folder of a space with two repos, a click on a routine that ended s
 });
 
 const UNREAD_LINES = ["Couldn't read the routines of admin: fatal: It is broken.", "Couldn't read the routines of web: EISDIR"];
-/** Each row is what the panel read when the routines of admin and of web can't be, and the names of the routines that the tab then has a row for. */
+/** Each row is what the panel read when the routines of admin and of web can't be, and the names of the routines that the tile then has a row for. */
 const WITH_UNREAD: [what: string, at: object, names: string[]][] = [
   ["one of the other repo runs and one has ended", across({ running: [{ name: "guard", pid: 7, since: NOW, ended: 4, waiting: 2, repo: "api" }], ended: [{ ...ROUTINE, repo: "api" }] }), ["guard", "flaky-tests"]],
   ["the other repo has none", across({}), []],
   ["git opens only the other repo, which has one", { repo: "/code/api", repos: null, cards: [], routines: { running: [], ended: [ROUTINE] } }, ["flaky-tests"]],
 ];
 for (const [what, at, names] of WITH_UNREAD) {
-  test(`the Routines tab names in red each repo of a space whose routines can't be read, and says why, when ${what}`, async () => {
+  test(`the tile Routines names in red each repo of a space whose routines can't be read, and says why, when ${what}`, async () => {
     const routines = { ...(at as { routines: object }).routines, unread: [{ name: "admin", why: "fatal: It is broken." }, { name: "web", why: "EISDIR" }] };
     const { texts } = (await drawn({ ...at, routines })).draw();
     assert.deepEqual(texts.slice(0, 2), UNREAD_LINES.map((text) => ({ text, color: "ansi1" })), "over the rows");
@@ -181,7 +171,7 @@ for (const [what, at, names] of WITH_UNREAD) {
 }
 
 const NONE = "No routine runs or has ended on this repo.";
-/** Each row is what the panel read, and what the Routines tab says with no row to show. */
+/** Each row is what the panel read, and what the tile Routines says with no row to show. */
 const EMPTY: [what: string, at: object, says: string][] = [
   ["an older cards.ts read the repo", { repo: "/code/api", cards: [] }, NONE],
   ["none runs or ended", { repo: "/code/api", cards: [], routines: { running: [], ended: [] } }, NONE],
@@ -192,7 +182,7 @@ const EMPTY: [what: string, at: object, says: string][] = [
   ["nothing is read yet", {}, "Looking for cards."],
 ];
 for (const [what, at, says] of EMPTY) {
-  test(`the Routines tab says "${says}" when ${what}`, async () => {
+  test(`the tile Routines says "${says}" when ${what}`, async () => {
     const { draw } = await drawn(at);
     assert.deepEqual(draw().texts.map(({ text }) => text), [says]);
   });

@@ -1,29 +1,24 @@
-// The Services section of the sidebar: one row with an icon for the watch of the
-// repo you are in, or for those of all the repos in the folder of a space with
-// several, one for this computer's dispatcher and one for its notifier,
-// and one button for all three. Start runs each of those that is off in a tab of
-// its own, and Stop interrupts each that runs, as Ctrl-C does. A notifier that is
-// off doesn't keep it from Stop, since only those who use Telegram need one:
-// `hive notifier` in a terminal starts it on its own then. Folded, it is only
-// the three icons, one above the other. switch.js draws the icons and the button,
-// and watching.js has what the icons say and how high this is. ServicesSwitch
-// has what the button does, and the bar's Services widget, which bar.js draws,
-// has one of its own at Regular, which does the same.
+// The three services, which are the watch of the repo you are in, or those of all the
+// repos in the folder of a space with several, this computer's dispatcher and its
+// notifier, and the one button for all three. Start runs each of those that is off in
+// a tab of its own, and Stop interrupts each that runs, as Ctrl-C does. A notifier
+// that is off doesn't keep it from Stop, since only those who use Telegram need one:
+// `hive notifier` in a terminal starts it on its own then. The button is in the bar's
+// Services widget at Regular, which bar.js draws, and a ServicesSwitch has what it does.
+// The tile Services, which services-tile.js draws, has no such button, and only takes how
+// the services stand from a ServicesSwitch of its own. watching.js has what the tile's
+// icons say, and switch.js draws them.
 //
-// main.js reads them along with the cards. The section goes only by its own
-// button, but for the watches of a space with several repos, for which it goes by
-// a press on the bar's button too, as that one does by a press here. watch.js,
-// dispatcher.js and notifier.js start and stop for both.
-import { div } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
-import { checking, run } from "herdr";
-import { ELSEWHERE, opensIn, startDispatcher, stopDispatcher } from "./dispatcher.js";
+// main.js reads them along with the cards. A ServicesSwitch goes only by the clicks on
+// its own button, but for the watches of a space with several repos, for which it goes
+// by the presses that seen.js keeps, so that the button is also dimmed in a bar that
+// Herdr has made anew since. watch.js, dispatcher.js and notifier.js start and stop them.
+import { opensIn, startDispatcher, stopDispatcher } from "./dispatcher.js";
 import { startNotifier, stopNotifier } from "./notifier.js";
 import { presses, seen, tabOf } from "./seen.js";
-import { small, statusIcon } from "./switch.js";
 import { hereName } from "./tests.js";
 import { startWatch, stopWatch, stopWatches } from "./watch.js";
-import { SOME_WATCHED, STARTS_MS, dispatcherTip, heightOf, keyOf, listed, notifierTip, tipOf, watchLine } from "./watching.js";
+import { STARTS_MS, dispatcherTip, keyOf, listed, notifierTip, tipOf, watchLine } from "./watching.js";
 
 /**
  * Each service has its `title`, its `icon`, as the name of its file without .svg, the `tip` of how it stands, and the `command` that runs it.
@@ -77,8 +72,8 @@ function one(stop) {
 
 /**
  * The watches of a space with several repos, as one of the services. Its `at` has the `watches`,
- * and the `button` that watchLine gives for them, with whether it `can` be pressed, by what was pressed
- * in the sidebar or the bar, so that both places agree. That is null when they are to be left alone, as when one can't be read.
+ * and the `button` that watchLine gives for them, with whether it `can` be pressed, by what was pressed, as seen.js keeps
+ * it, so that a bar that Herdr makes anew goes by it too. That is null when they are to be left alone, as when one can't be read.
  * `processes` has those that Stop is for.
  */
 function spaceWatches() {
@@ -103,9 +98,9 @@ function processesOf(at) {
 }
 
 /**
- * The one button for all three services, as the sidebar's Services section has
- * it, and the bar's Services widget at Regular, each with one of its own: what
- * it starts and stops, and what is on its way up or out after its clicks.
+ * The one button for all three services, which the bar's Services widget has at
+ * Regular: what it starts and stops, and what is on its way up or out after its
+ * clicks. The tile Services has one too, only for how the services stand.
  */
 export class ServicesSwitch {
   starting = new Map(); // What Start has just started, with a number for that Start, so that only its own timer ends it.
@@ -167,24 +162,6 @@ export class ServicesSwitch {
   }
 }
 
-export class ServicesSection {
-  switch = new ServicesSwitch();
-  height = null; // What the layout was last asked for, so that the first draw always asks.
-
-  draw(t, narrow) {
-    this.fit(narrow);
-    return section(t, narrow, this.switch.marked(), this.switch.clicks());
-  }
-
-  /** Herdr is asked to resize the section's block when the sidebar is folded or unfolded. */
-  fit(narrow) {
-    const height = heightOf(narrow);
-    if (height === this.height) return;
-    this.height = height;
-    if (!checking()) run("layout.resize", { id: "hive-services", px: height });
-  }
-}
-
 /** What the button says and which services a click is for, of `all` of them. It is Stop only when one of them runs and all that can be started does, but for those that are optional. It can be pressed when there is something to do, and nothing is on its way up or out. */
 function buttonOf(all) {
   const on = all.filter(({ at }) => processesOf(at).length > 0);
@@ -198,42 +175,4 @@ function tipFor(label, these) {
   const commands = listed(these.map(({ words }) => words.command));
   if (label === "Stop") return `Interrupt ${commands}, as Ctrl-C does`;
   return `Run ${commands}${these.length > 1 ? ", each" : ""} in a tab of its own`;
-}
-
-function section(t, narrow, both, clicks = {}) {
-  const box = v_flex().size_full().overflow_hidden().justify_center().bg(t.chrome).border_t(1).border_color(t.border);
-  const icons = both.map(({ words, at }) => statusIcon(t, words, at));
-  if (narrow) return box.items_center().gap(8).children(icons);
-  const { label, these, can } = buttonOf(both);
-  // It has a line height of its own, so that its one row fits in the 36px that watching.js gives it.
-  return box.px(16).py(6).line_height(1.25).text_size(11)
-    .child(h_flex().flex_none().gap(8).items_center()
-      .child(div().text_color(t.muted).child("Services"))
-      .children(icons)
-      .child(div().flex_1())
-      .child(small(t, `services-${label.toLowerCase()}`, label, ...(can ? [tipFor(label, these), (_event, cx) => clicks[label](these, cx)] : []))));
-}
-
-/** What `herdr-app check` draws, the watch, the dispatcher and then the notifier, so that a mistake in any of the states fails it. They are few, since the check stops a drawing that takes too long. */
-const [API, SINCE] = ["/code/api", new Date(2026, 0, 5, 14, 2).getTime()];
-const RUNS = { pid: 7, since: SINCE };
-/** The watches of a space with two repos, both on or both off. */
-const [ALL_ON, ALL_OFF] = [RUNS, null].map((process) => ["api", "web"].map((name) => ({ name, running: process !== null, process, why: null })));
-const SAMPLES = [
-  [null, null, null],
-  [{ repo: API }, {}, { starting: true }],
-  [{ repo: API, starting: true }, { cant: ELSEWHERE }, { cant: ELSEWHERE }],
-  [{ repo: API, running: { since: SINCE }, tab: "t1" }, { running: { since: SINCE }, tab: null }, { running: { since: SINCE }, tab: "t2" }],
-  [{ repo: null, watches: SOME_WATCHED, button: "Start", processes: [] }, {}, {}],
-  [{ repo: null, watches: ALL_OFF, button: "Start", processes: [] }, {}, {}],
-  [{ repo: null, watches: ALL_OFF, button: "Start", processes: [], starting: true }, {}, {}],
-  [{ repo: null, watches: ALL_ON, button: "Stop", processes: [RUNS] }, { running: RUNS }, {}],
-  [{ repo: null, watches: ALL_ON, button: "Stop", processes: [RUNS], stopping: true }, { running: RUNS }, {}],
-  [{ repo: null }, { problem: "node ended with 1" }, { problem: "EISDIR: illegal operation on a directory, read" }],
-];
-
-export function samples(t) {
-  const sample = ([watch, dispatcher, notifier], narrow, name) => div().id(`services-sample-${name}`).h(heightOf(narrow)).flex_none()
-    .child(section(t, narrow, [{ words: WATCH, at: watch }, { words: DISPATCHER, at: dispatcher }, { words: NOTIFIER, at: notifier }]));
-  return [...SAMPLES.map((at, i) => sample(at, false, i)), sample(SAMPLES.at(-1), true, "narrow")];
 }

@@ -1,6 +1,6 @@
-// Starts and stops `hive notifier` on this computer, for the sidebar's Services
-// section, which services.js draws, and for the bar's Services
-// widget, which bar.js draws. The settings go by what was pressed in either. There is one
+// Starts and stops `hive notifier` on this computer, for the button of the bar's
+// Services widget, which bar.js draws, through services.js. The settings go by what was
+// pressed there. There is one
 // notifier for the computer, whatever repo you are in, as there is one dispatcher,
 // so its tab opens where the dispatcher's would.
 import { run } from "herdr";

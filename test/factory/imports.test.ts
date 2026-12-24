@@ -99,7 +99,7 @@ test("each way to write a source gives its import, in the order of the aliases",
   });
 });
 
-/** Reads a routine as Herdr's Routines tab does, with no fetch. */
+/** Reads a routine as Herdr's view Routines does, with no fetch. */
 const readUnfetched = (folder: string) => readOwnRoutine(folder, { fetch: false });
 const NOT_FETCHED = `imports/base.yaml: ${SHA} of acme/parts isn't fetched yet`;
 const NO_COMMIT = `imports/base.yaml: its source names no commit, ${ONLY_A_COMMIT}`;

@@ -554,7 +554,7 @@ function placeOf(repo: string): string | null {
   return file === null ? null : parseHiveFile(file).issues;
 }
 
-/** The same, for the Routines tab, but null also when it can't be told. */
+/** The same, for the view Routines, but null also when it can't be told. */
 function issuesOf(repo: string): string | null {
   return unlessGone(() => placeOf(repo));
 }

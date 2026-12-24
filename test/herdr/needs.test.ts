@@ -87,7 +87,6 @@ async function tile(seen: object | undefined, answers: object = {}, width: numbe
   newWorld();
   fakeHerdr();
   (globalThis as any).window = { paint_path: (path: object, color: string) => ({ size_full: () => ({ kids: [], painted: color, path }) }) }; // Herdr's own.
-  await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it, since it and dashboard.js import each other.
   const { NeedsSection }: any = await import("../../herdr/mods/hive/needs.js");
   world.kept = { "hive-seen": seen, "hive-answers": answers, "hive-machines": machines };
   const cx = context();
@@ -177,30 +176,29 @@ test("the tile Needs you has the cards under way and those that need you, each r
 });
 
 const V3 = readFileSync(path.join(import.meta.dirname, "../../herdr/layouts/hive-v3.json"), "utf8");
-/** Each row is the view that Herdr shows of hive-v3, or null in Vibe, the one that was chosen there, whether the window can be seen, and whether the scene is drawn again. */
-const SEEN: [what: string, shows: string | null, chosen: string, visible: boolean, drawn: boolean][] = [
+/** Each row is the view that Herdr shows of hive-v3, the one that was picked there, whether the window can be seen, and whether the scene is drawn again. */
+const SEEN: [what: string, shows: string, chosen: string, visible: boolean, drawn: boolean][] = [
   ["while Overview shows", "overview", "overview", true, true],
   ["but not while the window is hidden", "overview", "overview", false, false],
   ["while Cards shows", "cards", "cards", true, true],
   ["while Compute shows", "compute", "compute", true, true],
   ["while Settings shows", "settings", "settings", true, true],
   ["while Compute is about to show", "overview", "compute", true, true],
-  ["but not in Vibe", null, "overview", true, false],
 ];
 for (const [what, shows, chosen, visible, drawn] of SEEN) {
   test(`the hive scene is drawn again every 62 ms, ${what}`, async () => {
     const { cx } = await tile({ repo: "/code/api", cards: [] });
-    const { chooseV3View }: any = await import("../../herdr/mods/hive/v3-view.js");
-    world.layout = shows === null ? { id: "root", children: [] } : JSON.parse(V3.replace('"active": "v3-overview"', `"active": "v3-${shows}"`));
+    const { pickV3View }: any = await import("../../herdr/mods/hive/v3-view.js");
+    world.layout = JSON.parse(V3.replace('"active": "v3-overview"', `"active": "v3-${shows}"`));
     world.visible = visible;
-    chooseV3View(chosen);
+    pickV3View(chosen);
     try {
       const { ms, tick } = cx.timers[2];
       const later = context();
       tick(later);
       assert.deepEqual([ms, later.notified], [62, drawn ? 1 : 0]);
     } finally {
-      chooseV3View("overview");
+      pickV3View("overview");
     }
   });
 }
@@ -578,7 +576,6 @@ test("the tile Needs you has an answer that wasn't sent under the hive scene, al
 const TIMES: [minutes: number, said: string][] = [[-5, "0m"], [0, "0m"], [0.9, "0m"], [8, "8m"], [59.9, "59m"], [60, "1h"], [119, "1h"], [185, "3h"], [DAY - 1, "23h"], [DAY, "1d"], [47 * 60, "1d"], [2 * DAY, "2d"]];
 test("the time in the tile Needs you is in minutes under an hour, in hours under a day, and else in days", async () => {
   fakeHerdr();
-  await import("../../herdr/mods/hive/agents.js");
   const { stoodFor }: any = await import("../../herdr/mods/hive/needs.js");
   const now = 10 * DAY * MINUTE;
   assert.deepEqual(TIMES.map(([minutes]) => [minutes, stoodFor(now - minutes * MINUTE, now)]), TIMES);
