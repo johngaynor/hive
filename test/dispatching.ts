@@ -84,8 +84,8 @@ export function countedBefore(seconds: number | number[], areas: string[] = [], 
 /** Whether the dispatcher says that its two machines are idle. */
 export const bothIdle = async () => (await standsHere())!.machines.filter(({ state }) => state === "idle").length === 2;
 
-/** A clone with a file in it, as there is in any repo with tests, and with a hive.yaml on origin that splits a run of all of them into that many shards, when it is given a number, and that pins PINNED_AREA to that machine, when it is given one. */
-export function repoWithFile(t: TestContext, shards?: number, machine?: string): { checkout: string } {
+/** A clone with a file in it, as there is in any repo with tests, and with a hive.yaml on origin that has `shards` as its test-shards, when it is given that, and that pins PINNED_AREA to that machine, when it is given one. */
+export function repoWithFile(t: TestContext, shards?: number | boolean,machine?: string): { checkout: string } {
   const { checkout, commitToOrigin } = clonedRepo(t);
   commitToOrigin("justfile");
   const says = `${shards === undefined ? "" : `test-shards: ${shards}\n`}${machine === undefined ? "" : `test-on:\n  ${PINNED_AREA}: ${machine}\n`}`;
