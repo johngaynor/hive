@@ -1350,11 +1350,11 @@ const NOT_A_FOLDER = "workers: it can't be read: ENOTDIR: not a directory, scand
 const UNREAD = "workers/reviewer/worker.md: it can't be read:";
 /** The folder that the import of `sha` is fetched into. */
 const importedAt = (sha: string) => path.join(homedir(), ".hive/sources/exact/github.com/acme/parts", sha, IN);
-/** Fetches what the factory imports, and then closes `file` of the shared factory there. */
-const closedOnceFetched = (file: string) => (folder: string, sha: string) => {
+/** Fetches what the factory imports, and then closes `file` of the shared factory there, as far as `mode` says. */
+const closedOnceFetched = (file: string, mode = 0o000) => (folder: string, sha: string) => {
   fetchImport(readImports(folder).imports[0]!);
   const shut = path.join(importedAt(sha), file);
-  chmodSync(shut, 0o000);
+  chmodSync(shut, mode);
   return shut;
 };
 const inPlace = (prompt: string) => [`factory.yaml plan: its prompt ${prompt} is where the expanded factory keeps a file of its own`];
@@ -1436,6 +1436,30 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ["imports a factory whose workers/@more is a link to a file", { shared: (factory) => { write("workers/@more", "")(factory); linked(factory, "workers/@more"); }, problems: () => isLink("workers/@more") }],
   ["imports a factory with a link to a folder in a workers/@more", { shared: (factory) => { overriding("workers/@more/reviewer")(factory); linked(factory, "workers/@more/reviewer"); }, problems: () => isLink("workers/@more/reviewer") }],
   ["imports a factory with a link to a file in a workers/@more", { shared: (factory) => { overriding("workers/@more")(factory); linked(factory, "workers/@more/notes.md"); }, problems: () => isLink("workers/@more/notes.md") }],
+  [
+    "imports a factory with a worker.md that is a link in a workers/@more that can't be listed once it is fetched",
+    {
+      shared: (factory) => { overriding("workers/@more")(factory); write("workers/@more/worker.md", "Theirs.\n")(factory); linked(factory, "workers/@more/worker.md"); },
+      local: closedOnceFetched("workers/@more", 0o300),
+      problems: () => isLink("workers/@more/worker.md"),
+    },
+  ],
+  [
+    "imports a factory with a workers/@more that can't be listed once it is fetched",
+    {
+      shared: overriding("workers/@more"),
+      local: closedOnceFetched("workers/@more", 0o300),
+      problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: workers/@more: it can't be read: EACCES: permission denied, scandir '${importedAt(sha)}/workers/@more'`],
+    },
+  ],
+  ...([["is closed", 0o000, "worker.md"], ["can only be listed", 0o400, "notes.md"]] as const).map(([what, mode, first]): [string, Wrong] => [
+    `imports a factory whose workers/@more ${what} once it is fetched`,
+    {
+      shared: overriding("workers/@more"),
+      local: closedOnceFetched("workers/@more", mode),
+      problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be read: EACCES: permission denied, lstat '${importedAt(sha)}/workers/@more/${first}'`],
+    },
+  ]),
   ["imports a factory with a link to nothing in a workers/@more", { shared: (factory) => { overriding("workers/@more")(factory); symlinkSync("nowhere", path.join(factory, "workers/@more/reviewer")); }, problems: () => isLink("workers/@more/reviewer") }],
   // Its own files, none of which is passed over for the shared one.
   ["has a file in the place of workers", { local: workersIsFile, problems: (_, folder) => [`${NOT_A_FOLDER} '${folder}/workers'`] }],

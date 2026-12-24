@@ -725,7 +725,7 @@ function readTheirs(one: Import, root: string, chain: Import[], fetch: boolean):
       if (!isAlias(name)) return isThere(path.join(root, at, "worker.md")) ? [`${at}/worker.md`] : [];
       if (linkTo(root, at) !== null) return [at];
       const inside = namesIn(path.join(root, at));
-      return "why" in inside ? [] : inside.map((each) => `${at}/${each}`); // readWorkers tells why.
+      return "why" in inside ? [`${at}/worker.md`] : inside.map((each) => `${at}/${each}`); // readWorkers reads that one also in a folder that can't be listed, and tells why it can't be.
     });
     for (const each of [...read, ...one.workers.map((name) => `workers/${name}/worker.md`)]) {
       const link = linkTo(root, each);
