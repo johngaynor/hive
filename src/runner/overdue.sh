@@ -138,8 +138,10 @@ is_overdue() {
 # ended, and when ps fails, so that whoever runs this has to try it again.
 #
 # It says and signals only what a look has just found, since an id of an earlier one
-# may be another process's by now. So while ps fails, it does neither. Once the KILL is
-# due, it gives up after 20 looks in a row that failed, and blind is 20 then.
+# may be another process's by now. So while ps fails, it does neither. It gives up once
+# 20 looks in a row have failed from when the KILL is due, with blind at 20 or more, but
+# not while that shell still runs: whoever runs this waits for it, and nothing else would
+# end it.
 stop_run() {
   look && kill -0 "$shell" && [ -n "$ours" ] || return 1
   trap "" TERM # Whoever runs this stops it once the run has ended, which is now partway.
@@ -150,7 +152,7 @@ stop_run() {
   tries=0 # The looks for the TERM, which take 2 seconds, and then 5 that worked for the KILL.
   sees=yes
   blind=0
-  while [ -n "$ours" ] && [ "$tries" -lt 25 ] && [ "$blind" -lt 20 ]; do
+  while [ -n "$ours" ] && [ "$tries" -lt 25 ] && { [ "$blind" -lt 20 ] || kill -0 "$shell"; }; do
     if [ -n "$sees" ]; then
       new=$(printf '%s\n' "$ours" | grep -vxF "$told" | ids)
       if [ -n "$new" ]; then

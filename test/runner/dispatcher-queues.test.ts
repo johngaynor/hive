@@ -522,18 +522,61 @@ fi`);
   });
 }
 
-/** Each row is what the process does that can't be stopped, its script, which notes its id in the file "keeper", and what hive test then says, which can have that id. */
-const CANT_STOP: [does: string, script: string, says: (id: string) => string][] = [
-  ["only goes on", `require("node:fs").writeFileSync(process.env.HOME + "/keeper", String(process.pid)); ${GOES_ON}`, (id) => `this Mac: what the tests left running can't be stopped, which is process ${id}\n`],
-  ["starts another in place of each that is stopped", KEEPER, () => "this Mac: what the tests left running starts new processes faster than they can be stopped, so some of it may go on\n"],
+/** Notes its id in the file "keeper", and goes on after a TERM. With a file "next", which it takes away, it starts another of itself in a session of its own, and only goes on. */
+const NEXT = `const { spawn } = require("node:child_process");
+const { renameSync, rmSync, writeFileSync } = require("node:fs");
+process.chdir(process.env.HOME);
+process.on("SIGTERM", () => {});
+writeFileSync("keeper.new", String(process.pid));
+renameSync("keeper.new", "keeper");
+const waits = setInterval(() => {
+  try {
+    rmSync("next");
+  } catch {
+    return;
+  }
+  clearInterval(waits);
+  spawn(process.execPath, [__filename], { detached: true, stdio: "ignore" });
+  ${GOES_ON};
+}, 10);
+`;
+
+/** A kill for the worker's bash that sends nothing to the process in the file "keeper", as if it were another user's, which the tests can't start. */
+const SPARES = `kill() {
+  local one
+  local -a to=()
+  for one in "$@"; do [ "$one" = "$(cat "$HOME/keeper" 2> /dev/null)" ] || to+=("$one"); done
+  builtin kill "\${to[@]}"
+}
+`;
+
+/** A kill for the worker's bash that has NEXT start another of itself just before each KILL of its own, so after the look that the KILL goes by. */
+const OUTRUNS = `kill() {
+  local id tries IFS=" "
+  id=$(cat "$HOME/keeper" 2> /dev/null)
+  if [ "$1" = -KILL ] && [ -n "$id" ] && [[ " $* " = *" $id "* ]]; then
+    : > "$HOME/next"
+    for tries in {1..200}; do
+      [ "$(cat "$HOME/keeper")" = "$id" ] || break
+      sleep 0.05
+    done
+  fi
+  builtin kill "$@"
+}
+`;
+
+/** Each row is which process that the tests left goes on, its script, which notes the id in the file "keeper", a kill for the worker's bash, and what hive test then says, which can have that id. */
+const CANT_STOP: [which: string, script: string, kill: string, says: (id: string) => string][] = [
+  ["that can't be stopped, such as one of another user,", `require("node:fs").writeFileSync(process.env.HOME + "/keeper", String(process.pid)); ${GOES_ON}`, SPARES, (id) => `this Mac: what the tests left running can't be stopped, which is process ${id}\n`],
+  ["that can't be stopped, and starts another in place of each that is,", KEEPER, SPARES, (id) => `this Mac: what the tests left running can't be stopped, which is process ${id}\n`],
+  ["that starts another each time before it is stopped", NEXT, OUTRUNS, () => "this Mac: what the tests left running starts new processes faster than they can be stopped, so some of it may go on\n"],
 ];
 
-for (const [does, script, says] of CANT_STOP) {
-  test(`a process that the tests left and that can't be stopped, such as one of another user, and that ${does}, goes on, and hive test says so`, async (t) => {
+for (const [which, script, kill, says] of CANT_STOP) {
+  test(`a process that the tests left ${which} goes on, and hive test says so with the cause`, async (t) => {
     const home = ownHome(t, `${leaves("keeper.cjs")}; until [ -s "$HOME/keeper" ]; do sleep 0.05; done; exit 3`);
     writeFileSync(path.join(home, "keeper.cjs"), script);
-    // The tests can't start one of another user, so this kill sends nothing to the one in the file "keeper".
-    putInBash(t, home, 'kill() { local one; local -a to=(); for one in "$@"; do [ "$one" = "$(cat "$HOME/keeper" 2> /dev/null)" ] || to+=("$one"); done; builtin kill "${to[@]}"; }\n');
+    putInBash(t, home, kill);
     await dispatcherIn(home);
     const { said, ended } = startTest(t);
     assert.equal(await ended, 3, said());

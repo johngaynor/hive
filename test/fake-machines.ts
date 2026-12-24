@@ -151,21 +151,19 @@ export function overdue([where, set]: Where): void {
   });
 }
 
-/** A just test of which one of two has ended, and which leaves two processes, the second of which goes on after a TERM. They don't hold its output open, or hive test wouldn't close while one goes on. It notes them in "left", and waits for a file "go", with which it stops them and passes. */
-const WAITS_FOR_GO = `printf "total 2\\npassed one\\n" >> "$HIVE_TESTS_REPORT"
+/** A just test of which one of two has ended, and which leaves two processes, the second of which goes on after a TERM. They don't hold its output open, or hive test wouldn't close while one goes on. It notes them in "left", and waits for a file "go", with which it stops them and passes. With a file "stays", it goes on after a TERM itself, as just does while its recipe goes on. */
+const WAITS_FOR_GO = `[ ! -e "$HOME/stays" ] || trap "" TERM
+printf "total 2\\npassed one\\n" >> "$HIVE_TESTS_REPORT"
 sleep 1001 > /dev/null 2>&1 & echo $! >> "$HOME/left"
 (trap "" TERM; exec sleep 1004) > /dev/null 2>&1 & echo $! >> "$HOME/left"
 touch "$HOME/waits"
 until [ -e "$HOME/go" ]; do sleep 0.05; done
 kill -KILL $(cat "$HOME/left")`;
 
-/** Goes on in the folder that it is given, where it notes itself in the file "other", and each TERM in the file "terms". With the first, ps starts to fail as the file "at-term" says, when there is one. */
-const OTHER = `const { appendFileSync, existsSync, renameSync, writeFileSync } = require("node:fs");
+/** Goes on in the folder that it is given, where it notes itself in the file "other", and each TERM in the file "terms". */
+const OTHER = `const { appendFileSync, renameSync, writeFileSync } = require("node:fs");
 process.chdir(process.argv[1]);
-process.on("SIGTERM", () => {
-  if (existsSync("at-term")) renameSync("at-term", "fails");
-  appendFileSync("terms", "TERM\\n");
-});
+process.on("SIGTERM", () => appendFileSync("terms", "TERM\\n"));
 setTimeout(() => {}, 300000);
 writeFileSync("other.new", String(process.pid));
 renameSync("other.new", "other");
@@ -176,10 +174,13 @@ renameSync("other.new", "other");
  * says, and notes each time in "failed". Until the first, it says that OTHER is
  * a child of the process in the file "parent", and started long ago, and then
  * what is true. So to hive, that is a process of the run's, which has ended by
- * then, and whose id OTHER has since.
+ * then, and whose id OTHER has since. With a file "at-term" in place of "fails",
+ * it starts to fail once hive has asked it what the processes are that it is
+ * about to send a TERM.
  */
 const LOSES_ONE = `cd "$(dirname "$0")"
 PATH="${process.env.PATH}"
+case "$*" in *"-o ruid= -o args="*) [ ! -e at-term ] || mv at-term fails ;; esac
 case "$*" in *"-o ppid= -o pgid= -o stat="* | *"-o lstart= -o args="*)
   if [ -e fails ] && [ "$(grep -c . failed)" -lt "$(cat fails)" ]; then
     echo failed >> failed
@@ -197,18 +198,23 @@ exec ps "$@"`;
 /** Each row is what happens once ps has failed as hive was to end the run, and whether hive then ends it. */
 const FAILS_FIRST: [then: string, ends: boolean][] = [["goes on until ps works again, and is ended then", true], ["passes when its tests end by themselves meanwhile", false]];
 
-/** Each row is how long ps fails from the TERM on, and how many times, which is more than hive looks in the 2 seconds until the KILL. */
-const FAILS_LATER: [long: string, looks: number][] = [["until after the KILL was due", 30], ["for good", 1_000_000]];
+/** Each row is how long ps fails from the TERM on, how many times, and whether the tests themselves go on after the TERM. hive looks 20 times until the KILL is due, and 20 more until it may give up. */
+const FAILS_LATER: [long: string, looks: number, stays: boolean][] = [
+  ["until after the KILL was due", 30, false],
+  ["until long after the KILL was due, and the tests themselves go on after the TERM", 60, true],
+  ["for good", 1_000_000, false],
+];
 
 const PS_CANT_TELL = "ps can't tell what the tests left running, so some of it may go on\n";
 
 /** Tests that hive, when ps fails as it ends a run in that place, sends no signal to an id that it hasn't just seen the run's process have. */
 export function overdueWithoutPs([where, set]: Where): void {
   /** Starts the run and OTHER, and waits until hive takes that one for the run's. `fails` has ps fail that often, at once or from the TERM on, and then the run is overdue. */
-  async function started(t: TestContext) {
+  async function started(t: TestContext, stays = false) {
     const setAhead = clock(t); // First, so that a dispatcher has it too, as it has this ps.
     const folder = commands(t, { ps: LOSES_ONE });
     const home = await set(t, WAITS_FOR_GO);
+    if (stays) writeFileSync(path.join(home, "stays"), "");
     const note = (name: string, text: string) => writeFileSync(path.join(folder, name), text);
     const noted = (name: string) => (existsSync(path.join(folder, name)) ? readFileSync(path.join(folder, name), "utf8") : "");
     note("failed", "");
@@ -232,7 +238,7 @@ export function overdueWithoutPs([where, set]: Where): void {
   for (const [then, ends] of FAILS_FIRST) test(`a run ${where} that is overdue as ps fails ${then}, and what has the id of one of its processes that has ended gets no signal`, async (t) => {
     const { process: running, said, ended, home, left, other, fails, noted, worksAgain } = await started(t);
     fails("fails", 1_000_000);
-    await until("hive has tried to end it", () => noted("failed").split("\n").length > 8); // It looks twice each time, and once a second before that.
+    await until("hive has tried to end it", () => noted("failed").split("\n").length > 8, 30); // It looks twice each time, and once a second before that.
     assert.equal(noted("terms"), "");
     assert.equal(running.exitCode, null, said());
     assert.ok(!said().includes(NONE_FOR_LONG), said());
@@ -246,16 +252,18 @@ export function overdueWithoutPs([where, set]: Where): void {
     assert.equal(noted("terms"), "");
   });
 
-  for (const [long, looks] of FAILS_LATER) test(`when ps fails ${long} from the TERM on, as hive ends a run ${where}, what has the id of one of its processes that has ended gets no KILL, and what the tests left ${looks === 30 ? "gets it once ps works again" : "may go on, which hive says"}`, async (t) => {
-    const { said, ended, left, other, fails, noted } = await started(t);
+  for (const [long, looks, stays] of FAILS_LATER) test(`when ps fails ${long}, from the TERM with which hive ends a run ${where}, the run ends, what has the id of one of its processes that has ended gets no KILL, and what the tests left ${looks === 1_000_000 ? "may go on, which hive says" : "gets it once ps works again"}`, async (t) => {
+    const { process: running, said, ended, left, other, fails, noted } = await started(t, stays);
     fails("at-term", looks);
+    await until("the run ends", () => running.exitCode !== null, 60);
     assert.notEqual(await ended, 0, said());
     assert.equal(said().split(NONE_FOR_LONG).length, 2, said());
-    assert.equal(noted("terms"), "TERM\n");
     assert.ok(isGoing(other), "it got no KILL");
-    assert.ok(noted("failed").split("\n").length > 25, "ps failed until after the KILL was due");
-    if (looks === 30) await until("what the tests left is gone", () => !left.some(isGoing));
-    assert.equal(said().split(PS_CANT_TELL).length, looks === 30 ? 1 : 2, said());
+    await until("it has noted its TERM", () => noted("terms") !== "");
+    assert.equal(noted("terms"), "TERM\n");
+    assert.ok(noted("failed").split("\n").length > Math.min(looks, 40), "ps failed until after the KILL was due");
+    if (looks < 1_000_000) await until("what the tests left is gone", () => !left.some(isGoing));
+    assert.equal(said().split(PS_CANT_TELL).length, looks < 1_000_000 ? 1 : 2, said());
   });
 }
 
