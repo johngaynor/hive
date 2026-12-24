@@ -18,7 +18,7 @@ import { startStepsCard } from "./issue-start.ts";
 import { MOST_TIMES, endsTrial, isFinished, issuesShown, position, waitsFor } from "./position.ts";
 import { runCard } from "./run.ts";
 import type { Stop } from "./run.ts";
-import type { Handoff, Run } from "./run-types.ts";
+import type { Handoff, Run, Trial } from "./run-types.ts";
 import { startedFrom } from "./start.ts";
 import { hearInterrupt } from "./stop.ts";
 
@@ -51,6 +51,9 @@ export const repliesTo = ({ handoffs }: Run): string[] => (handoffs.at(-1)!.need
 /** What the commands are for that go with a card that was stopped as it was to ask the human. Its resume only shows the question. */
 export const TO_ANSWER = "To see what it asks, or to answer it";
 
+/** Says that a benchmark's trial has ended as `ended`, which nothing takes further then. */
+export const trialEnded = (ended: NonNullable<Trial["ended"]>): string => `This trial has ended${ended === "failed" ? " as failed" : ""}, so none of its steps runs again.`;
+
 /** Says that a card or a routine that was started apart goes on, and where to read how. */
 export function runsOn({ file, after, routine }: Kept): string {
   if (routine !== undefined) return `The routine runs on by itself from here, also once this chat is closed. What it prints is kept in ${file}\nIt isn't done yet. To stop it before it is:\n  kill ${routine}`;
@@ -68,8 +71,8 @@ export async function runSteps(factory: Factory, run: Run, tell: Tell): Promise<
     // Between two steps, as while a judge grades the one that is done, the next hasn't started.
     const between = last !== undefined && last.note === undefined && last.next === next && startedAfter !== run.handoffs.length;
     if (gate !== undefined) tell.complain(`\nStopped after ${last!.step} handed off, and the card waits for your answer. ${TO_ANSWER}:\n${tell.commands(run.folder, "resume", ...repliesTo(run))}`);
-    else if (slices !== undefined) tell.complain(`\nStopped before its sub-issues were made. To go on with it, as it was or with what to do differently:\n${tell.commands(run.folder, ...STUCK)}`);
-    // At its end, or before a step that its trial ends before, it has no step left to take an answer.
+    else if (slices !== undefined && run.trial === undefined) tell.complain(`\nStopped before its sub-issues were made. To go on with it, as it was or with what to do differently:\n${tell.commands(run.folder, ...STUCK)}`);
+    // At its end, or before a step that its trial ends before, it has no step left to take an answer. A trial makes no sub-issues.
     else if (next === END || endsTrial(factory, run, next)) tell.complain(`\nStopped after ${last!.step} was done. To go on with it:\n${tell.commands(run.folder, "resume")}`);
     else if (between) tell.complain(`\nStopped after ${last.step} was done, before the next step, ${next}, started. To go on with ${next}, as it is or with what to do differently:\n${tell.commands(run.folder, ...STUCK)}`);
     else tell.complain(`\nStopped before ${next} was done. To run it again, as it was or with what to do differently:\n${tell.commands(run.folder, ...STUCK)}`);
@@ -110,8 +113,8 @@ export async function goOn(factory: Factory, run: Run, tell: Tell): Promise<void
   }
 
   // Nothing takes a trial further once it has ended, so what is said of a card below isn't so of it.
-  if (run.trial?.ended === "done") return tell.say("\nThis trial has ended, so none of its steps runs again.");
-  if (run.trial?.ended === "failed") return tell.fail("\nThis trial has ended as failed, so none of its steps runs again.");
+  const ended = run.trial?.ended;
+  if (ended !== undefined) return tell[ended === "done" ? "say" : "fail"](`\n${trialEnded(ended)}`);
   const { next, gate } = position(factory, run);
   if (stop === "gate") {
     tell.say(`\n${gate!.prompt}${gate!.when === undefined ? "" : `\nThis is asked when: ${gate!.when}`}`);
@@ -126,6 +129,7 @@ export async function goOn(factory: Factory, run: Run, tell: Tell): Promise<void
   }
   else if (stop === "sliced") await makeSubIssues(run, tell);
   else if (stop === "looping") tell.fail(`The run stops here, since ${next} has run ${MOST_TIMES} times with no word from you in between. To have it go on all the same, or with what to do differently:\n${tell.commands(run.folder, ...STUCK)}`);
+  else if (next === END) tell.fail(`\nThe run stops here. To go on with it:\n${tell.commands(run.folder, "resume")}`); // A trial that was held before its whole card was scored.
   else tell.fail(`\nThe run stops here. To run ${next} again, as it was or with what to do differently:\n${tell.commands(run.folder, ...STUCK)}`);
 }
 

@@ -8,6 +8,8 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { promisify } from "node:util";
 import type { Event } from "../../src/card/events.ts";
+import { goOn } from "../../src/card/go-on.ts";
+import type { Tell } from "../../src/card/go-on.ts";
 import { readLines, readLog } from "../../src/card/log.ts";
 import type { Entry } from "../../src/card/log.ts";
 import { logSummary } from "../../src/card/log-summary.ts";
@@ -288,10 +290,13 @@ const TRIALS: [what: string, stopBefore: string[], handoffs: Handoff[], output: 
 
 for (const [what, stopBefore, handoffs, output, judges] of TRIALS) {
   test(`a trial that ${what}`, async (t) => {
-    const claude = fakeClaude(t, [output, judged("good")]);
+    const claude = fakeClaude(t, [output, event("assistant", { type: "text", text: "Judging." }) + judged("good")]);
     const { checkout, worktree, run, factory } = cardIn(t, withTarget(copyOfFactory(t), "whole", TASK), ...handoffs);
-    assert.equal(await runCard(factory, { ...run, trial: { stopBefore, repo: "/repo" } }), "end");
-    assert.equal(readRun(worktree)!.trial!.ended, "done");
+    const ended = () => readRun(worktree)!.trial!.ended;
+    const asJudged: unknown[] = [];
+    assert.equal(await runCard(factory, { ...run, trial: { stopBefore, repo: "/repo" } }, { doing: (text) => text === "Judging." && asJudged.push(ended()) }), "end");
+    assert.deepEqual(asJudged, Array(judges).fill(undefined), "it hasn't ended while the judge is at work");
+    assert.equal(ended(), "done");
     assert.equal(claude.calls().filter(isJudge).length, judges);
     assert.equal(scoresIn(checkout).filter(({ event, scope }) => event === "scored" && scope === "task").length, judges);
   });
@@ -301,7 +306,11 @@ test("a trial that is held at the factory's end before its judge starts hasn't e
   const claude = fakeClaude(t, [event("assistant", { type: "text", text: "Opening." }) + done("It is open.", END), judged("good")]);
   const { worktree, run, factory } = cardIn(t, withTarget(copyOfFactory(t), "whole", TASK), ...TO_PR);
   const hold = holdOf(worktree);
-  assert.equal(await runCard(factory, { ...run, trial: { stopBefore: [], repo: "/repo" } }, { doing: (text) => text === "Opening." && hold.put() }), "stopped");
+  const failed: string[] = [];
+  const nothing = () => {};
+  const tell: Tell = { say: nothing, complain: nothing, fail: (message) => failed.push(message), commands: (_folder, ...own) => own.join("\n"), doing: (text) => text === "Opening." && hold.put(), handoff: nothing, apart: () => 0, hive: "hive" };
+  await goOn(factory, { ...run, trial: { stopBefore: [], repo: "/repo" } }, tell); // The interrupt that comes with a hold is late here, as on a Mac that stalls, so hive gets to say why it ends.
+  assert.deepEqual(failed, ["\nThe run stops here. To go on with it:\nresume"]);
   assert.equal(readRun(worktree)!.trial!.ended, undefined);
   assert.deepEqual(claude.calls().map(isJudge), [false]);
   hold.lift();
@@ -570,6 +579,7 @@ const STOPPED: StoppedJudge[] = [
   { how: "Ctrl-C", stop: interrupt, step: "plan", then: "the step that its trial ends before", next: "build", stopBefore: ["build"], says: TRIAL_ENDS },
   { how: "Ctrl-C", stop: interrupt, step: "plan", then: "a gate that asks", next: "build", asksFirst: true, says: ASKED },
   { how: "Ctrl-C", stop: interrupt, step: "plan", then: "a breakdown", next: END, more: { slices }, says: `\nStopped before its sub-issues were made. To go on with it, as it was or with what to do differently:\n${ways("resume", CHANGE)}` },
+  { how: "Ctrl-C", stop: interrupt, step: "plan", then: "a breakdown, which its trial makes none of", next: END, more: { slices }, stopBefore: ["build"], says: TRIAL_ENDS },
   { how: "SIGTERM", stop: (pid) => process.kill(pid, "SIGTERM"), step: "plan", then: "a next step", next: "build", ends: [null, "SIGTERM"], says: "" },
 ];
 

@@ -11,7 +11,7 @@ import { headOf, readCard, readLabelled, settleQuestion } from "../card/card.ts"
 import type { Card } from "../card/card.ts";
 import { isInChat, startApart, takeHanded } from "../card/detach.ts";
 import type { Apart } from "../card/detach.ts";
-import { STUCK, TO_ANSWER, afterwards, goOn, repliesTo, runSteps, runsOn } from "../card/go-on.ts";
+import { STUCK, TO_ANSWER, afterwards, goOn, repliesTo, runSteps, runsOn, trialEnded } from "../card/go-on.ts";
 import type { Tell } from "../card/go-on.ts";
 import { stopCard } from "../card/hold.ts";
 import { begin } from "../card/issue-start.ts";
@@ -144,9 +144,10 @@ export async function stop(): Promise<void> {
   } catch (error) {
     if (!(error instanceof ChangedRun)) throw error; // What runs such a card is stopped all the same.
   }
-  const { atEnd, asks, endsNext, changed, mayMerge } = await stopCard(folder);
+  const { atEnd, asks, endsNext, ended, changed, mayMerge } = await stopCard(folder);
   if (atEnd) say(`The card is held. No hive watch sends it back to a step or has GitHub merge it until you go on with it:\n${commands(folder, "resume")}`);
   else if (changed !== null) say(`The card has stopped. ${changed}`);
+  else if (ended !== null) say(trialEnded(ended)); // It did so after the look above.
   else if (asks) say(`The card has stopped, and waits for your answer. ${TO_ANSWER}:\n${commands(folder, "resume", ...repliesTo(readRun(folder)!))}`);
   else if (endsNext) say(`The card has stopped. To go on with it:\n${commands(folder, "resume")}`);
   else say(`The card has stopped. No hive watch runs it again until you go on with it, as it was or with what to do differently:\n${commands(folder, ...STUCK)}`);
