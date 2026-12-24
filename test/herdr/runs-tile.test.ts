@@ -259,10 +259,11 @@ async function cancelling(t: TestContext, rows: object[]) {
       const x = xOf(i, width);
       return [x.color, x.tip, "click" in x, "pointer" in x, "hovered" in x ? x.hovered({ text_color: (color: string) => color }) : null];
     })),
-    /** Clicks an X, as it was drawn then. */
-    click(x: any) {
+    /** Clicks an X, as it was drawn then: a press on it, or on `pressed`, and the click that Herdr makes of that once it is let go on `x`. */
+    click(x: any, pressed: any = x) {
       const cx = context();
       const before = world.asked.length;
+      pressed.press({}, context());
       x.click({}, cx);
       cx.open = false; // The call has returned, as it does before cancel-run.ts ends.
       return { cx, ends: world.asked.length > before ? ending() : null };
@@ -319,6 +320,20 @@ test("a click on the X of a row cancels the run of that row alone, once, and the
   await second.ends!({ code: 0, stdout: "Cancelled run 15, of b-card.\n", stderr: "" });
   it.click(it.xOf(0));
   assert.deepEqual(it.cancels(), [cancelOf("12"), cancelOf("15"), cancelOf("16")]);
+});
+
+test("a press on the X of a run cancels no other run that a read has put in that place by the time it is let go, and it cancels its own run also when the X was drawn anew meanwhile", async (t) => {
+  const it = await cancelling(t, [busy("mini-1", "a-card · build", { run: 12 })]);
+  const pressed = it.xOf(0);
+  await it.read().ends(says({ rows: [busy("mini-1", "c-card · build", { run: 16 })] }));
+  // Herdr goes by the id of what was pressed, which the X of the run 16 now has.
+  assert.equal(it.click(it.xOf(0), pressed).ends, null);
+  assert.deepEqual([it.cancels(), it.looks()], [[], atEach(LIT)]);
+
+  const again = it.xOf(0);
+  await it.read().ends(says({ rows: [busy("mini-1", "c-card · build", { run: 16, tests: { ended: 50, failed: 0, all: 92 } })] }));
+  it.click(it.xOf(0), again);
+  assert.deepEqual([it.cancels(), it.looks()], [[cancelOf("16")], atEach(DIMMED)]);
 });
 
 const GONE = "The dispatcher has no run 12. It may have ended already.";

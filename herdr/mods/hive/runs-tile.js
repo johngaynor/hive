@@ -36,6 +36,8 @@ export class RunsTile {
   busy = false;
   /** Each run whose X was clicked, by its number, since the rows move: with null while it is being cancelled, or with why it couldn't be. */
   cancels = new Map();
+  /** The run on whose X the mouse was last pressed, by its number. */
+  pressed = null;
 
   constructor(cx) {
     if (checking()) return;
@@ -68,9 +70,9 @@ export class RunsTile {
     return gone.length > 0;
   }
 
-  /** Has the dispatcher cancel the run of that number, once. It looks here too whether that was asked, since a click can come before the X is drawn as dimmed. When it worked, the X stays dimmed until a read no longer has the run. */
+  /** Has the dispatcher cancel the run of that number, once, when the mouse was pressed on its X too. Herdr goes by an X's id, which goes by its row, so a press on one run's X would else cancel the run that a read has put in that row by the time it is let go. It looks here too whether that was asked, since a click can come before the X is drawn as dimmed. When it worked, the X stays dimmed until a read no longer has the run. */
   cancel(run, cx) {
-    if (this.cancels.has(run)) return;
+    if (this.pressed !== run || this.cancels.has(run)) return;
     this.cancels.set(run, null);
     cx.notify();
     cx.spawn(async (cx) => {
@@ -82,7 +84,7 @@ export class RunsTile {
   }
 
   draw(t, _narrow, width) {
-    return tile(t, this.at, width, Date.now(), this.cancels, (run, cx) => this.cancel(run, cx));
+    return tile(t, this.at, width, Date.now(), this.cancels, { press: (run) => (this.pressed = run), click: (run, cx) => this.cancel(run, cx) });
   }
 }
 
@@ -98,8 +100,8 @@ export function ranFor(since, now) {
   return minutes < 60 ? `${minutes}m ${two(seconds % 60)}s` : `${Math.floor(minutes / 60)}h ${two(minutes % 60)}m`;
 }
 
-/** `cancels` is what RunsTile has of the runs whose X was clicked, and `cancel` what a click on an X calls, with the run's number and the click's cx. */
-function tile(t, at, width, now, cancels, cancel) {
+/** `cancels` is what RunsTile has of the runs whose X was clicked, and `onCross` what an X calls with its run's number: `press` when the mouse is pressed on it, and `click`, with the click's cx too. */
+function tile(t, at, width, now, cancels, onCross) {
   const box = frame(t).gap(8);
   const title = div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child("Test runs");
   if (at === null) return box.child(title).child("Looking…");
@@ -118,7 +120,7 @@ function tile(t, at, width, now, cancels, cancel) {
       .child(figure(t, FIGURE, "idle", [idle, t.foreground])))
     .child(runs.length === 0
       ? div().flex_1().min_h(0).child("No tests are running.")
-      : v_flex().id("runs-list").flex_1().min_h(0).pr(8).overflow_y_scrollbar().children(runs.map((run, i) => row(t, partsOf(t, run, i, nameWidth, now, cancels, cancel), i, hasCross))))
+      : v_flex().id("runs-list").flex_1().min_h(0).pr(8).overflow_y_scrollbar().children(runs.map((run, i) => row(t, partsOf(t, run, i, nameWidth, now, cancels, onCross), i, hasCross))))
     .when(at.waiting > 0, (el) => el.child(h_flex().id("runs-waiting").flex_none().flex_wrap().gap_x(8).gap_y(2).pt(6).items_center().border_t(1).border_color(t.border).text_size(11).text_color(t.blocked)
       .child(div().flex_none().size(7).rounded(4).border_1().border_color(t.blocked))
       .children(waitingParts(at).flatMap((part, i) => (i === 0 ? [part] : [div().flex_none().child("·"), part])))));
@@ -142,7 +144,7 @@ export function figure(t, size, words, ...figures) {
 }
 
 /** What a run's row has, each part by itself, for either form of the row to place. The shard, what failed and the X are null when there is none. Why the run couldn't be cancelled is in place of its text. */
-function partsOf(t, { name, text, since, tests, shard = "", run }, i, nameWidth, now, cancels, cancel) {
+function partsOf(t, { name, text, since, tests, shard = "", run }, i, nameWidth, now, cancels, onCross) {
   const failed = tests?.failed ?? 0;
   const count = tests === null ? "" : tests.all === null ? String(tests.ended) : `${tests.ended}/${tests.all}`;
   const why = cancels.get(run) ?? null;
@@ -155,16 +157,19 @@ function partsOf(t, { name, text, since, tests, shard = "", run }, i, nameWidth,
     failed: failed === 0 ? null : div().flex_none().font_semibold().text_color(t.ansi1).child(`${failed} failed`),
     count: h_flex().flex_none().min_w(50).justify_end().font_family(MONO).text_size(11).text_color(t.muted).child(count),
     time: h_flex().flex_none().min_w(48).justify_end().font_family(MONO).text_size(11).text_color(t.foreground).child(ranFor(since, now)),
-    cross: run === undefined ? null : crossOf(t, `run-${i}-cancel`, cancels.has(run) ? null : (cx) => cancel(run, cx)),
+    cross: run === undefined ? null : crossOf(t, `run-${i}-cancel`, run, cancels.has(run), onCross),
   };
 }
 
-/** The X of a row, which cancels its run, by what `click` does with the click's cx. With null it is dimmed and a click does nothing, as from a click until the run has gone. A press on it is kept from what is around it. */
-function crossOf(t, id, click) {
+/** The X of a row, which cancels its run, by what `press` and `click` do. While it `isDimmed`, as from a click until the run has gone, a click does nothing. A press on it is kept from what is around it. */
+function crossOf(t, id, run, isDimmed, { press, click }) {
   const cross = h_flex().id(id).flex_none().w(CROSS).justify_center().tooltip("Cancel this run")
-    .on_mouse_down("left", (_event, cx) => cx.stop_propagation()).child("×");
-  if (click === null) return cross.text_color(t.dim);
-  return cross.text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click((_event, cx) => click(cx));
+    .on_mouse_down("left", (_event, cx) => {
+      cx.stop_propagation();
+      press(run);
+    }).child("×");
+  if (isDimmed) return cross.text_color(t.dim);
+  return cross.text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click((_event, cx) => click(run, cx));
 }
 
 const present = (...parts) => parts.filter((part) => part !== null);
@@ -212,5 +217,5 @@ const SAMPLES = [
 ];
 
 export function samples(t) {
-  return SAMPLES.map(([at, width, cancels = []], i) => div().id(`runs-tile-sample-${i}`).w(width).h(232).flex_none().child(tile(t, at, width, NOW, new Map(cancels), () => {})));
+  return SAMPLES.map(([at, width, cancels = []], i) => div().id(`runs-tile-sample-${i}`).w(width).h(232).flex_none().child(tile(t, at, width, NOW, new Map(cancels), { press() {}, click() {} })));
 }

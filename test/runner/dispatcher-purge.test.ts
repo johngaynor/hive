@@ -12,7 +12,7 @@ import { USAGE } from "../../src/cli/usage.ts";
 import { HiveError } from "../../src/error.ts";
 import { plain } from "../../src/plain.ts";
 import { PURGED } from "../../src/runner/dispatcher.ts";
-import { NO_DISPATCHER, cancelOne, purgeRuns } from "../../src/runner/purge.ts";
+import { cancelOne, purgeRuns } from "../../src/runner/purge.ts";
 import { CLI, LIMIT, NAMED, butTurns, cardAt, countedBefore, didFor, dispatcherIn, hasBegun, isGoing, letEnd, ownHome, portOf, rowsIn, startAll, startNamed, startTest, startUnfit, startedBy, statuses, tableIn, test, until } from "../dispatching.ts";
 import type { Named, Started } from "../dispatching.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
@@ -181,6 +181,9 @@ test("hive dispatcher cancel for one shard that waits cancels that one, and its 
 test("the usage has hive dispatcher cancel right after hive dispatcher purge", async () => {
   assert.match(USAGE, /\n {2}hive dispatcher purge \[--waiting\]\n(?: {30}\S.*\n)+ {2}hive dispatcher cancel <number>\n {30}\S/);
 });
+
+/** Why neither command does anything with no dispatcher, also one that is just starting itself again, whose runs on other machines go on meanwhile. */
+const NO_DISPATCHER = "No dispatcher runs on this computer, so no run can be cancelled.";
 
 /** Each row is the arguments after hive dispatcher, whether a dispatcher runs, and what it prints and ends with. */
 const ASKED: [args: string[], dispatcher: boolean, stdout: string, stderr: string, status: number][] = [
