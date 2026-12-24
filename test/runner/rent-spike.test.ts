@@ -12,7 +12,7 @@ import { dispatcherFile } from "../../src/runner/reach.ts";
 import { CLI, LIMIT, ownHome, test } from "../dispatching.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 
-const asked = (level: string) => `Asked the dispatcher to rent up to 32 machines. The level stays ${level}, which gives each back after 3 minutes with no run.\n`;
+const asked = (level: string) => `Asked the dispatcher to rent up to 32 machines. The level stays ${level}, which gives each back after 1 minute with no run.\n`;
 const OFF = "The level is off, which gives each machine back as soon as it has no run, so a spike would rent for nothing. Set another level with hive rent level, then spike again.\n";
 const NO_DISPATCHER = "No dispatcher is running, so nothing was rented. Start it, then spike again.\n";
 const FAR = "2099-12-22T10:32:00.000Z";

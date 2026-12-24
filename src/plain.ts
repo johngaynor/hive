@@ -1,7 +1,8 @@
 // Makes text that others wrote safe to print, since a terminal acts on the
 // control characters in it, and some of those hide what was printed before.
-// Also has nth, which words a place in line the same way wherever hive says one,
-// and quoted, which makes text one word of a shell line.
+// Also has inOneLine, which does the same for line breaks and tabs, nth, which
+// words a place in line the same way wherever hive says one, and quoted, which
+// makes text one word of a shell line.
 
 /** The text with a visible sign in place of each control character but line breaks and tabs, such as `␛` for escape. */
 export function plain(text: string): string {
@@ -10,6 +11,11 @@ export function plain(text: string): string {
     if (code < 0x20) return String.fromCharCode(0x2400 + code); // Unicode has a picture of each, in the same order.
     return code === 0x7f ? "␡" : "�"; // Those after delete have no picture.
   });
+}
+
+/** The text with a visible sign in place of each line break and tab, which plain leaves. It is for a line of hive's with text in it that others wrote, such as a name in a shared repo, since what follows a line break there would pass for a line of hive's own. */
+export function inOneLine(text: string): string {
+  return text.replaceAll("\n", "␊").replaceAll("\t", "␉");
 }
 
 /** Such as 2nd. */

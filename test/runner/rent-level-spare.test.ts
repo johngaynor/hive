@@ -17,7 +17,7 @@ import type { Scene, Working } from "./rent-level-shared.ts";
 /** Each row is how things stand, the level, or null when none was set, and what happens then. */
 const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestContext) => Promise<void>][] = [
   [
-    "a spare is rented beside the machine for the one run that waits, stays while that one has the run, and is given back 3 minutes after the run ended, with the other one",
+    "a spare is rented beside the machine for the one run that waits, stays while that one has the run, and is given back a minute after the run ended, with the other one",
     "aggressive",
     async (scene) => {
       const { cloud, look, works, handsIn } = scene;
@@ -33,7 +33,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       first.passAll();
       await allEnded([run]);
       await until("rent-10001 has no run", isFree("ubuntu@rent-10001"));
-      assert.deepEqual(await look(3 * MINUTE - LOOK), []);
+      assert.deepEqual(await look(MINUTE - LOOK), []);
       assert.deepEqual(sorted(await look()), drawn(2));
       await until("both are terminated", () => cloud.terminated().length >= 2);
       assert.deepEqual(sorted(cloud.terminated()), drawn(2));
@@ -99,7 +99,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     ["since the dispatcher started, and the file of the prices can't be read", () => mkdirSync(dispatcherFile("prices")), false],
     ["after it had listed the machines", () => {}, true], // They have no price, so only that list tells of them.
   ] as [string, () => void, boolean][]).map(([what, setPrices, isListed]): (typeof SCENES)[number] => [
-    `while AWS can't be reached ${what}, the dispatcher says which machine is spare, and gives it back 3 minutes after the last run ended`,
+    `while AWS can't be reached ${what}, the dispatcher says which machine is spare, and gives it back a minute after the last run ended`,
     "aggressive",
     async ({ cloud, look, works, handsIn }) => {
       setPrices();
@@ -113,14 +113,14 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       cloud.fails("Unable to locate credentials");
       for (const ms of [LOOK, 11 * MINUTE]) assert.deepEqual(await look(ms), []);
       assert.deepEqual((await standsHere())!.renting, { rented: null, why: cantReach("Unable to locate credentials").trimEnd(), spare: 1 });
-      assert.deepEqual(await look(3 * MINUTE), []); // AWS is asked again 5 minutes after it failed, so less than the idle time after the run ends.
+      assert.deepEqual(await look(5 * MINUTE - 2 * LOOK), []); // AWS is asked again 5 minutes after it failed, so less than the idle time after the run ends.
       first.passAll();
       await allEnded([run]);
       await until("rent-1 has no run", isFree("ubuntu@rent-1"));
       cloud.fails(null);
-      assert.deepEqual(await look(2 * MINUTE), []);
+      assert.deepEqual(await look(2 * LOOK), []);
       assert.deepEqual((await standsHere())!.renting, { rented: 2, why: null }, "AWS lists the machines again");
-      assert.deepEqual(await look(MINUTE - LOOK), []);
+      assert.deepEqual(await look(), []);
       assert.deepEqual(sorted(await look()), names(2));
     },
   ]),
@@ -134,7 +134,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
         machines.push(await works(`ubuntu@${name}`));
       }
       const goesOn = cloud.holdsLists();
-      assert.deepEqual(sorted(await look(3 * MINUTE)), names(2));
+      assert.deepEqual(sorted(await look(MINUTE)), names(2));
       await handsIn("a"); // Neither is switched off yet, since that waits for AWS.
       await until("one has the run", () => machines.some(({ has }) => has() !== null));
       const stands = (await standsHere())!;

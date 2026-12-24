@@ -7,7 +7,7 @@ import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { git } from "../../src/git/git.ts";
 import { AREAS, OWN, PINNED, SHARDS as TAKES_SHARDS, WITHOUT, asText } from "../../src/runner/reach.ts";
-import { HERE, PINNED_AREA, RUNS_HERE, TAKES, WAITS, cardAt, hiveTest, logOf, otherComputer, ownHome, pinsTo, portOf, runsOn, startDispatcher, startTest, startWorker, test, tokenOf, until, uses } from "../dispatching.ts";
+import { HERE, PINNED_AREA, RUNS_HERE, TAKES, WAITS, cardAt, countedBefore, hiveTest, logOf, otherComputer, ownHome, pinsTo, portOf, runsOn, startDispatcher, startTest, startWorker, test, tokenOf, until, uses } from "../dispatching.ts";
 import type { Started } from "../dispatching.ts";
 import { clonedRepo, setEnv } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
@@ -95,7 +95,7 @@ interface HandedIn {
   to: ServerResponse;
 }
 
-/** Starts hive test of `areas`, or of all the tests, in a repo that pins `pins` to this Mac and has 2 shards when `isSplit`. The dispatcher is a fake with 2 idle machines, which notes each part that is handed in, and leaves the answer to the test. */
+/** Starts hive test of `areas`, or of all the tests, in a repo that pins `pins` to this Mac and has 2 shards when `isSplit`. The areas that aren't pinned had 500 tests before, without the pinned ones. The dispatcher is a fake with 2 idle machines, which notes each part that is handed in, and leaves the answer to the test. */
 async function handsIn(t: TestContext, pins: string[], isSplit: boolean, areas: string[]): Promise<{ handedIn: HandedIn[]; run: Started }> {
   ownHome(t, "echo printed"); // For its just. The fake has a home folder of its own.
   const handedIn: HandedIn[] = [];
@@ -107,6 +107,8 @@ async function handsIn(t: TestContext, pins: string[], isSplit: boolean, areas: 
     else if (pathname === "/state") to.writeHead(200).end(JSON.stringify({ workers: [OWN, "mini"].map((name) => ({ name, state: "idle", why: null, since: 5, checkout: null })), waiting: [] }));
     else to.writeHead(204).end(); // Any other request, such as one that cancels a run.
   });
+  const rest = areas.filter((area) => !pins.includes(area));
+  if (rest.length > 0) countedBefore(rest, 500, pins);
   const { checkout, commitToOrigin } = clonedRepo(t);
   commitToOrigin("justfile");
   commitToOrigin("hive.yaml", `${isSplit ? "test-shards: 2\n" : ""}${pins.length === 0 ? "" : `test-on:\n${pins.map((area) => `  ${area}: ${OWN}\n`).join("")}`}`);
@@ -126,6 +128,8 @@ const ORDER: [what: string, pins: string[], isSplit: boolean, areas: string[], f
   ["two pinned areas before the rest, which waits for both", [PINNED_AREA, OTHER_AREA], false, [], [PINNED_AREA, OTHER_AREA], ["rest"]],
   ["2 shards with no pinned area at once", [], true, [], ["1/2", "2/2"], []],
   ["two pinned areas that were asked for alone at once", [PINNED_AREA, OTHER_AREA], false, [PINNED_AREA, OTHER_AREA], [PINNED_AREA, OTHER_AREA], []],
+  ["two pinned areas that were asked for alone at once, and no shard, in a repo with shards", [PINNED_AREA, OTHER_AREA], true, [PINNED_AREA, OTHER_AREA], [PINNED_AREA, OTHER_AREA], []],
+  ["a pinned area before the 2 shards of the other areas that were asked for", [PINNED_AREA], true, [PINNED_AREA, "runner", "card"], [PINNED_AREA], ["1/2", "2/2"]],
 ];
 
 for (const [what, pins, isSplit, areas, first, then] of ORDER) {
@@ -144,6 +148,7 @@ for (const [what, pins, isSplit, areas, first, then] of ORDER) {
       one.to.end(asText({ code: 0 }));
     }
     assert.equal(await run.ended, 0, run.said());
+    if (areas.length > 0 && then.length === 0) assert.doesNotMatch(run.said(), /tests run as/, "with only pinned areas, nothing is said of splitting");
   });
 }
 

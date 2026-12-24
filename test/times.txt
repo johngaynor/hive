@@ -32,7 +32,7 @@
 0.4 test/docs.test.ts
 37.2 test/factory/expand.test.ts
 6.5 test/factory/factory.test.ts
-11.2 test/factory/imports.test.ts
+34.4 test/factory/imports.test.ts
 0.9 test/factory/parameters.test.ts
 10.2 test/fake-gh.test.ts
 0.5 test/fixture.test.ts
@@ -52,6 +52,9 @@
 0.6 test/herdr/balance-tile.test.ts
 0.4 test/herdr/bar.test.ts
 0.1 test/herdr/card-pick.test.ts
+0.6 test/herdr/card-timeline-log.test.ts
+0.1 test/herdr/card-timeline-tile.test.ts
+0.1 test/herdr/card-timeline.test.ts
 0.2 test/herdr/cells.test.ts
 0.8 test/herdr/chats.test.ts
 2.5 test/herdr/closing.test.ts

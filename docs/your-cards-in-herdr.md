@@ -17,7 +17,7 @@ Herdr keeps which layout is on when it restarts. So one that still has hive's ol
 **At the left of every view** is the tile **Needs you** over Chat, and the view itself is at the right. So a switch changes only the right side, and Chat keeps its open chat, its tabs and what you typed. These are the views, and what their tiles show is told further down:
 
 - **Overview** has the tiles **Test runs** and **Test balance**. Under them is a section that shows Dependencies, Issues or Agents, which is the list of your cards, beside the tiles **This Mac** and **Services**.
-- **Cards** has three tiles: **Pipeline** across the top, **Card timeline** at the bottom left, which has only its title so far, and **Flow** at the bottom right.
+- **Cards** has three tiles: **Pipeline** across the top, **Card timeline** at the bottom left and **Flow** at the bottom right.
 - **Compute** has three tiles: **Autoscaler** at the left, from top to bottom, and beside it **Fleet** over **Scaling trends**.
 - **Settings** has hive's settings, in four columns of the same width: **Space**, with the hive space that you are in, **Linear** over **Bottom bar**, **Claude**, and **Notifications**. Under them, as wide as all four, is the tile **Factory**, with a flowchart of the factory that the space uses. Linear is as high as it needs, at most half its column, and each tile scrolls when what it holds doesn't fit.
 - **Routines** is one tile with the routines that you can start, those that run, each with **Stop**, and those that ended, each with its report. [The view Routines](#the-view-routines) says what the rows say. They scroll under the tile's title when they don't all fit.
@@ -118,7 +118,7 @@ Under that, the section **Level** has a row for each level, Off, Low, Moderate, 
 
 - **Rents a machine for** says which runs a machine is rented for, such as `each run that waits 5 min, or at once when 5 wait`. Pointing at it shows the whole of it when it is cut short.
 - **Most** is how many machines are rented at most.
-- **Idle for** is how long a machine has no run before it is given back, such as `3 min`, `at once` or `never`.
+- **Idle for** is how long a machine has no run before it is given back, such as `1 min`, `at once` or `never`.
 
 The row of the level that holds is filled until you click another, and none is when the level can't be read. The rows show with no dispatcher too.
 
@@ -224,6 +224,22 @@ The dialog follows its card: when the card stands otherwise, it says how, and on
 - **When the cards can't be read, it says why,** as Agents does, over the columns with the cards that it read last. A figure of the cards under way that would be 0 is then a dash, but for a picked repo whose own cards could be read. How many merged doesn't go by that read, so it can be 0, as can how many issues wait. With no card, the columns stay, empty. Todo and Merged are always there, and the others are missing only while no factory can be told: before the first read of the cards that works, or with no card while the factories haven't been read or hive can't tell the space, when none has shown in that Herdr space before.
 - **It reads the factories as Cards comes on,** then every 60 seconds and as you go to another space, only while Cards shows and Herdr's window can be seen. Until then, for a factory that isn't in the space's list or can't be used, and when the factories can't be read, which it says with why, the columns are the steps that the cards have.
 - **It reads the medians and what merged at the same times,** and at once when the panel's repos are others than before. Until then there is no median, and a dash stands for how many merged, also in place of what it read for the space or the repos before. When they can't be read, that is so too, and Merged says why. When only the log of one repo can't be, the tile says so with why over the columns, and the medians are those of the others.
+
+**Card timeline**, at the bottom left of hive-v3's Cards, shows what the card that is picked in Pipeline has done so far, step by step. With none picked it says `Pick a card in Pipeline.`
+
+- **At its top is the card:** its issue's name, or its own when it has no issue, its title, its status in the colour that Agents has for it, and its steps. Those behind it are filled, the one that it is on is in the accent colour, and the others are hollow.
+- **Under that are five figures on the card's newest run:**
+  - **`in all`** is how long it is since the run's first line in [the log](the-log.md), up to now, also while no step runs.
+  - **`waited for you`**, in orange, is all the times together from when a step asked you something until a step started again. While none has, it counts up to now.
+  - **`sent back`**, in red, is how often a step that was done sent the card back to an earlier one, counted as `hive log` does.
+  - **`cost`** is what the card's steps have cost so far, in US dollars. It is a dash when the log has no cost for them, or when hive can't read what it keeps of the card's run.
+  - **`on now`**, in the accent colour, is the model and the step that the card is on, such as `sonnet · build`. It is only the step when the factory names no model for it, and for a card that was broken down into sub-issues, which stays on the step that broke it down. It is a dash when the card is on none of its steps, as when it is past them all, and when hive can't read what it keeps of the card's run, or its factory.
+- **Under the figures is the table Each step, newest first,** with a row for each time that a step started in the card's newest run, by [the log](the-log.md). `At` is when it started, by this computer's clock, `Took` how long it took, up to now for one that still runs, and `Cost` what it cost. A dash is one that the log doesn't have. The tests of a step have no row, and the table scrolls when its rows don't all fit.
+- **`Ended` says how the step ended:** `done`, `sent back` when it was done and sent the card back to an earlier step, counted as `hive log` does, `asked you`, `failed`, `crashed`, `killed` when its hive was killed, or `running`. `stopped` is a step with no line for its end that doesn't run any more, such as one that you stopped with `hive stop` or Ctrl-C, also after the card was resumed. It has a dash for its time and its cost.
+- **`Then` is where the card went after a step that was done,** such as `to review`, or why a step crashed. Hover it for the whole of it.
+- **A row `waited for you` is right above each step that asked you something,** with a dash as its step. `At` is when the step asked, and `Took` how long it was until a step started again, or until now while none has.
+- **It reads the log at once when you pick a card,** and then every 15 seconds, only while a card is picked, Cards shows and Herdr's window can be seen. It also reads at once when they can be seen again, and when the panel finds that the card has started or stopped running or has logged something. A line of the log that can't be read is skipped. When the log itself can't be read, the tile says why in red in place of the figures and the table, and with no line of the card it says `Nothing is logged for this card yet.`
+- **While the panel doesn't have the card,** as when you are in another space or its repo can't be read, the card stays as the panel last read it, and the log is still read. But when Herdr makes the tile anew meanwhile, as after a switch to another of Herdr's layouts and back, it says `Pick a card in Pipeline.` until the panel has the card again.
 
 **Test balance** in hive-v3 shows whether there were too many machines for the test runs of the last 30 minutes, hour, 2 hours or 8 hours, or too few:
 

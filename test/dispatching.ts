@@ -19,7 +19,9 @@ import { lineNow } from "../herdr/mods/hive/tests.ts";
 import type { Use } from "../src/runner/compute.ts";
 import { dispatch } from "../src/runner/dispatcher.ts";
 import type { Did, Entry } from "../src/card/log.ts";
+import { hiveFolder, save } from "../src/files.ts";
 import { ask } from "../src/runner/reach.ts";
+import { standsHere } from "../src/runner/stands.ts";
 import { git } from "../src/git/git.ts";
 import { lockRun, saveRun } from "../src/card/run-file.ts";
 import { readTests } from "../src/runner/tests-report.ts";
@@ -71,6 +73,14 @@ export const uses = () => {
   const file = path.join(process.env.HOME!, ".hive/compute.jsonl");
   return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Use) : [];
 };
+
+/** Writes hive's history of the runs that it has counted, with one of `areas` that passed as one with that many tests, and that left out `without`, when it is given any. The repo is named as clonedRepo names its folder. */
+export function countedBefore(areas: string[], tests: number, without?: string[]): void {
+  save(path.join(hiveFolder(), "compute.jsonl"), `${JSON.stringify({ time: "2026-12-20T10:00:00.000Z", repo: "repo", seconds: 600, cpu: 900, passed: true, tests, areas, without })}\n`);
+}
+
+/** Whether the dispatcher says that its two machines are idle. */
+export const bothIdle = async () => (await standsHere())!.machines.filter(({ state }) => state === "idle").length === 2;
 
 /** A clone with a file in it, as there is in any repo with tests, and with a hive.yaml on origin that splits a run of all of them into that many shards, when it is given a number, and that pins PINNED_AREA to that machine, when it is given one. */
 export function repoWithFile(t: TestContext, shards?: number, machine?: string): { checkout: string } {
