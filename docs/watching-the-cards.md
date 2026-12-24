@@ -171,19 +171,20 @@ It starts each one as `hive run` would, in the factory that the repo's [space](s
 
 **An issue that someone else changed after your move doesn't start either,** so what you read when you moved it is what the agent gets. That is for a change of its title or its description, after your newest move of it, or at any time when you made the issue in Todo and it was never moved. The watch says so once, as in `hive didn't start LAB-5, since someone other than the owner of hive's Linear key changed its title or description after it was moved to Todo or made there. Once you trust its text, move it to Todo anew with that account, or start it with hive run: …`, and reads the issue again only once it has changed. What you changed yourself doesn't keep it back, nor does what someone else changed before your newest move, as far as the issue's history in Linear tells them apart. So read the issue, and then move it out of Todo and back, which starts it.
 
-The history doesn't always tell them apart, since Linear can put several changes in one entry, which says only when the first and the last of them came. When in doubt, hive leaves the issue:
+The history doesn't always tell them apart, since Linear can put several changes in one entry, which says only when the first and the last of them came. hive goes by these rules:
 
 - **When a change came:** it counts as after your move when it is in the same entry as that move, in one whose last change came no earlier than the first change in the entry of your move, or in one whose time can't be read.
-- **Whose it was:** a change of the description counts as someone else's when Linear names anyone but you for it, or as whose entry it is.
+- **Whose a change of the description is:** it counts as someone else's when Linear names anyone but you for it, or as whose entry it is.
+- **Whose a change of the title is:** it counts as that of whoever Linear names as whose entry it is, since hive has nothing else to go by. So one that someone else made counts as yours if Linear has it in an entry of yours.
 
-So an issue can stay left though no one else changed its text after your move, and the line then says all the same that someone did. These are examples:
+So an issue can stay left though no one else changed its text after your newest move, and the line then says all the same that someone did. These are examples:
 
-- **You move it out of Todo and back quickly,** and Linear makes one entry of the two moves, so that hive goes by an earlier time than that of your move back.
+- **You move it out of Todo and back quickly, and someone else changes its text between the two moves,** and Linear makes one entry of your moves, so that hive goes by the time of the first.
 - **You change something else of it, someone else changes its text, and then you move it,** and Linear makes one entry of your two changes.
-- **Someone else changes its text just before you move it,** and Linear has that in the entry of your move.
+- **Someone else changes its description just before you move it,** and Linear has that in the entry of your move.
 - **Someone else changes its text before your move and something else of it after,** and Linear makes one entry of their two changes.
 
-`hive run` starts such an issue. So does another move out of Todo and back, once Linear makes a new entry of the move back: wait some minutes before each of the two moves.
+`hive run` starts such an issue. So does another move out of Todo and back, once Linear makes a new entry of the move back: wait some minutes before each of the two moves. When hive can't read the time of someone else's change, no move helps, and only `hive run` starts the issue.
 
 When Linear names no one for such a change, the watch doesn't start the issue either, says `Linear doesn't say who changed its title or description after it was moved to Todo or made there` as why, and asks again on each pass. The same holds for what a merge starts, which tries once here too. The line says to move the issue to Todo also in a repo whose `hive.yaml` names no team in `issues`, where a move to Todo starts nothing: start it with `hive run` there. The watch doesn't check who wrote or changed the text of the issue's parent, which reaches the agent too, so read that as well.
 
