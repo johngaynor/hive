@@ -2,7 +2,7 @@
 // The This Mac tile of the layout hive-v3, drawn from what the test says that
 // machine.ts printed, and read by the fake's timers.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -150,27 +150,129 @@ for (const [share, ink, faint] of [[74, "foreground", "muted"], [75, "blocked", 
   });
 }
 
-// Each row is a Mac, or null before it was read, the verdict, its colour, and that of the light.
-const VERDICTS: [what: string, data: object | null, text: string, color: string, light: string][] = [
-  ["that is fine", mac(), "all fine", "dim", "done"],
-  ["with a reading to watch", mac({ cpu: ok(80) }), "1 to watch", "blocked", "blocked"],
-  ["with an update ready", mac({ update: ok("27.2") }), "1 to watch", "blocked", "blocked"],
-  ["with a critical reading", mac({ disk: disk(95) }), "1 to do", "ansi1", "ansi1"],
-  ["whose GPU can't be read", mac({ gpu: { problem: "no" } }), "can't tell", "dim", "dim"],
-  ["whose updates can't be checked", mac({ update: NO }), "can't tell", "dim", "dim"],
-  ["that can't be read at all", NO, "can't tell", "dim", "dim"],
-  ["that wasn't read yet", null,"reading…", "dim", "dim"],
+/** How the chat icon is drawn: its colour, that under the pointer, or null when that is no other, whether it has a hand over it and takes a click, and its tooltip. */
+const lookOf = (icon: any) => [icon.color, "hovered" in icon ? icon.hovered({ text_color: (color: string) => color }) : null, "pointer" in icon, "click" in icon, icon.tip];
+
+// Each row is a Mac, or null before it was read, the verdict, its colour, that of the light, and what the chat icon says in place of the verdict, or null when the verdict is words.
+const VERDICTS: [what: string, data: object | null, text: string, color: string, light: string, tip: string | null][] = [
+  ["that is fine", mac(), "all fine", "dim", "done", null],
+  ["with a reading to watch", mac({ cpu: ok(80) }), "1 to watch", "blocked", "blocked", "1 to watch: CPU is at 80%. Look into it in a chat"],
+  ["with an update ready", mac({ update: ok("27.2") }), "1 to watch", "blocked", "blocked", "1 to watch: macOS 27.2 is ready to install. Look into it in a chat"],
+  ["with a critical reading", mac({ disk: disk(95) }), "1 to do", "ansi1", "ansi1", "1 to do: DISK is at 95%. Look into it in a chat"],
+  ["whose GPU can't be read", mac({ gpu: { problem: "no" } }), "can't tell", "dim", "dim", null],
+  ["whose updates can't be checked", mac({ update: NO }), "can't tell", "dim", "dim", null],
+  ["that can't be read at all", NO, "can't tell", "dim", "dim", null],
+  ["that wasn't read yet", null, "reading…", "dim", "dim", null],
 ];
-for (const [what, data, text, color, light] of VERDICTS) {
-  test(`the head says ${text} of a Mac ${what}`, async (t) => {
+for (const [what, data, text, color, light, tip] of VERDICTS) {
+  test(`the head says ${text} of a Mac ${what}, ${tip === null ? "in words" : "with a chat icon, which says what is counted when you point at it"}`, async (t) => {
     const { answer, draw } = await start(t);
     if (data !== null) await answer(data);
     const found = draw();
-    assert.deepEqual(drawn(found.ids.get("mac-tile-verdict")).texts, [{ text, color }]);
     assert.equal(found.ids.get("mac-tile-light").fill, light);
+    if (tip === null) {
+      assert.deepEqual(drawn(found.ids.get("mac-tile-verdict")).texts, [{ text, color }]);
+      assert.equal(found.ids.has("mac-tile-chat"), false);
+    } else {
+      const icon = found.ids.get("mac-tile-chat");
+      assert.ok(icon !== undefined, "the head has the icon");
+      assert.deepEqual(lookOf(icon), [color, "foreground", true, true, tip]);
+      assert.deepEqual(icon.kids.map((kid: any) => [kid.file, kid.side, "color" in kid]), [["mods/hive/chat.svg", 13, false]], "it has the colour of its box, also under the pointer");
+      assert.ok(existsSync(path.join(import.meta.dirname, "../../herdr/mods/hive/chat.svg")));
+      assert.equal(found.ids.has("mac-tile-verdict"), false);
+    }
     if (data === null) assert.deepEqual(["cpu", "memory", "disk"].map((cell) => [words(found, `mac-tile-${cell}-share`)[0], "tip" in found.ids.get(`mac-tile-${cell}`)]), Array(3).fill(["–", false]));
   });
 }
+
+/** The Herdr space that the chats below start in. */
+const API = { id: "s1", name: "api", active: true, folder: "/code/api", tabs: [] };
+
+/** Has what a chat reads before it starts end, for each read from the one numbered `from` on: that of its hive space with none, and that of its account with claude's own. */
+async function endReads(from: number) {
+  for (const [i, [, [file]]] of world.asked.slice(from).entries()) world.reads[from + i](file.endsWith("/cards.ts") ? { code: 1, stdout: "", stderr: "" } : { code: 0, stdout: "null\n", stderr: "" });
+  await new Promise(setImmediate);
+}
+
+// Each row is a Mac, and the first message of the chat that a click on the icon then starts.
+const FIRST: [what: string, data: object, first: string][] = [
+  ["with a reading past its limit", mac({ cpu: ok(80) }),
+    "Look into this Mac, Mac mini · M4 Pro · 12 cores: CPU is at 80%. Its readings: CPU 80% on 12 cores, GPU 6% on 16 GPU cores, MEM 21.1 GB of 48 GB, pressure normal, SWAP 0 GB none in use, DISK 41% 582 GB free of 994."],
+  ["with an update ready", mac({ update: ok("27.2") }),
+    "Look into this Mac, Mac mini · M4 Pro · 12 cores: macOS 27.2 is ready to install. Its readings: CPU 34% on 12 cores, GPU 6% on 16 GPU cores, MEM 21.1 GB of 48 GB, pressure normal, SWAP 0 GB none in use, DISK 41% 582 GB free of 994."],
+  ["with two readings past their limits", mac({ cpu: ok(80), disk: disk(95) }),
+    "Look into this Mac, Mac mini · M4 Pro · 12 cores: CPU is at 80%, DISK is at 95%. Its readings: CPU 80% on 12 cores, GPU 6% on 16 GPU cores, MEM 21.1 GB of 48 GB, pressure normal, SWAP 0 GB none in use, DISK 95% 50 GB free of 1000."],
+  ["with a reading past its limit and one that couldn't be taken", mac({ cpu: ok(80), gpu: NO }),
+    "Look into this Mac, Mac mini · M4 Pro · 12 cores: CPU is at 80%. Its readings: CPU 80% on 12 cores, GPU – no luck, MEM 21.1 GB of 48 GB, pressure normal, SWAP 0 GB none in use, DISK 41% 582 GB free of 994."],
+];
+for (const [what, data, first] of FIRST) {
+  test(`a click on the chat icon of a Mac ${what} starts one chat in the folder of the Herdr space, whose first message has the readings`, async (t) => {
+    const { answer, draw } = await start(t, { spaces: [API] });
+    await answer(data);
+    const icon = () => draw().ids.get("mac-tile-chat");
+    const cx = context();
+    icon().press({}, cx);
+    assert.deepEqual([icon().pressButton, cx.stopped], ["left", true], "a press on it is kept from what is around it");
+
+    const before = world.asked.length;
+    icon().click({}, context());
+    icon().click({}, context());
+    assert.deepEqual(world.asked.slice(before).map(([, [file]]: [string, string[]]) => path.basename(file!)), ["cards.ts", "chat-account.ts"], "the second click, while the chat starts, starts none");
+    await endReads(before);
+    assert.equal(world.hcs.length, 1);
+    const [args] = world.hcs[0];
+    assert.deepEqual(args.slice(4, 8), ["--cwd", "/code/api", "--label", "hive.chat=/code/api"]);
+    assert.deepEqual(args.slice(-2), [first, ""], "its first message, and no account's folder");
+    assert.deepEqual(world.kept["hive-chats"], { "/code/api": "t1" }, "it is picked in the Chat section");
+  });
+}
+
+// Each row is why no chat can start, the Herdr spaces that there are then, and how the icon's tooltip ends.
+for (const [what, spaces, why] of [
+  ["with no Herdr space open", [{ ...API, active: false }], "Open a space to chat in it."],
+  ["in a Herdr space on another computer", [{ ...API, machine: "you@mini-1" }], "Chats run only on this computer, and this space is on another one."],
+] as [string, object[], string][]) {
+  test(`${what}, the chat icon is dimmed, says why when you point at it, and takes no click`, async (t) => {
+    const { answer, draw } = await start(t, { spaces: [API] });
+    await answer(mac({ cpu: ok(80) }));
+    const icon = () => draw().ids.get("mac-tile-chat");
+    assert.deepEqual(lookOf(icon()), ["blocked", "foreground", true, true, "1 to watch: CPU is at 80%. Look into it in a chat"], "before that, a click starts a chat");
+    world.spaces = spaces;
+    assert.deepEqual(lookOf(icon()), ["dim", null, false, false, `1 to watch: CPU is at 80%. ${why}`]);
+    const cx = context();
+    icon().press({}, cx);
+    assert.deepEqual([icon().pressButton, cx.stopped], ["left", true], "a press on it is still kept from what is around it");
+  });
+}
+
+test("when the chat can't start, the head says why in red in place of what the Mac is, also once all is fine, until a chat starts", async (t) => {
+  const { answer, rounds, draw } = await start(t, { spaces: [API], hcEnds: { code: 1, stdout: "", stderr: "no room\nend a chat first\n" } });
+  const click = async () => {
+    const before = world.asked.length;
+    draw().ids.get("mac-tile-chat").click({}, context());
+    await endReads(before);
+  };
+  const says = () => {
+    const box = draw().ids.get("mac-tile-spec");
+    return [drawn(box).texts, box.tip, box.cut];
+  };
+  const spec = "Mac mini · M4 Pro · 12 cores";
+  await answer(mac({ cpu: ok(80) }));
+  assert.deepEqual(says(), [[{ text: spec, color: undefined }], spec, true]);
+  await click();
+  const failed = [[{ text: "Couldn't start a chat: no room end a chat first", color: "ansi1" }], "Couldn't start a chat: no room\nend a chat first", true];
+  assert.deepEqual(says(), failed, "on one line, and as it is in its tooltip");
+
+  await rounds(1, mac());
+  assert.equal(draw().ids.has("mac-tile-chat"), false);
+  assert.deepEqual(says(), failed);
+
+  await rounds(1, mac({ cpu: ok(80) }));
+  world.hcEnds = null;
+  await click();
+  assert.equal(world.hcs.length, 2);
+  assert.deepEqual(says(), [[{ text: spec, color: undefined }], spec, true]);
+});
 
 const FULL = { cpu: ["CPU", "4 of 12 cores", "34%", "2 min ago", "now"], memory: ["MEMORY", "21/48 GB", "44%", "pressure normal", "now"], disk: ["DISK", "582 GB free", "41%", "412 GB used"] };
 const NONE = { cpu: ["CPU", "–", "2 min ago", "now"], memory: ["MEMORY", "–", "now"], disk: ["DISK", "–"] };

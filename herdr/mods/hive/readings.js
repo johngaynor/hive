@@ -1,9 +1,11 @@
 // What the panel says of a machine. For the tile This Mac of hive-v3 that is its
-// five readings, with their figures and limits, and the verdict that counts those
-// past a limit and a ready update. The names and the times here are what other
+// five readings, with their figures and limits, the verdict that counts those
+// past a limit and a ready update, what it counts, in words, and the first message
+// of the chat that looks into that. The names and the times here are what other
 // parts use too.
 // It imports nothing of Herdr's, so that the tests can run it. machine.ts takes
-// the readings, and mac-tile.js draws three of them, CPU, MEM and DISK, and the verdict.
+// the readings, and mac-tile.js draws three of them, CPU, MEM and DISK, and the
+// verdict, and starts the chat.
 //
 // `data` is what machine.ts prints, or `{ problem }` when it couldn't run at
 // all, or null before it has. A reading is `{ value }` or `{ problem }`, and one
@@ -64,12 +66,43 @@ function reading(name, tried, make) {
  * It is `can't tell` when nothing is past a limit but something couldn't be read.
  */
 export function verdictOf(rows, update) {
-  const past = rows.filter(({ level }) => level === "warning" || level === "critical");
-  const count = past.length + (typeof update?.value === "string" ? 1 : 0);
+  const past = rows.filter(isPast);
+  const count = past.length + (isReady(update) ? 1 : 0);
   if (count > 0) return past.some(({ level }) => level === "critical") ? { count, level: "critical", text: `${count} to do` } : { count, level: "warning", text: `${count} to watch` };
   if (rows.every(({ level }) => level === "pending")) return { count: 0, level: "pending", text: "reading…" };
   const unsure = rows.some(({ level }) => level === "problem") || update?.problem !== undefined;
   return unsure ? { count: 0, level: "problem", text: "can't tell" } : { count: 0, level: "ok", text: "all fine" };
+}
+
+const isPast = ({ level }) => level === "warning" || level === "critical";
+const isReady = (update) => typeof update?.value === "string";
+
+/**
+ * What the verdict counts, in words, such as `CPU is at 80%, macOS 27.2 is ready to install`: the
+ * readings past a limit, and then a ready update. machine.ts gives an update of macOS by its version
+ * alone, and any other with its name first.
+ */
+export function pastOf(rows, update) {
+  const past = rows.filter(isPast).map(({ name, share }) => `${name} is at ${percent(share)}`);
+  if (isReady(update)) past.push(`${/^\d/.test(update.value) ? "macOS " : ""}${update.value} is ready to install`);
+  return past.join(", ");
+}
+
+/**
+ * The first message of a chat that looks into a Mac whose verdict counts something: what is counted,
+ * and then all five readings, with the pressure on the memory when macOS said it. `spec` is what the
+ * head says the Mac is, or "".
+ * @param {any} data
+ * @param {string} spec
+ */
+export function lookInto(data, spec) {
+  const rows = readingsOf(data);
+  const pressure = data.mem?.value?.pressure;
+  const readings = rows.flatMap(({ name, figure, of }) => {
+    const said = [name, figure, of].filter((part) => part !== "").join(" ");
+    return name === "MEM" && pressure !== undefined ? [said, `pressure ${pressure}`] : [said];
+  });
+  return `Look into this Mac${spec === "" ? "" : `, ${spec}`}: ${pastOf(rows, data.update)}. Its readings: ${readings.join(", ")}.`;
 }
 
 /**

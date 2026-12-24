@@ -5,6 +5,12 @@
 // that is ready, which the tile doesn't show. It says nothing of test runs, also
 // while a dispatcher runs and this Mac can't run its tests.
 //
+// A verdict that counts something is a chat icon in place of its words. Pointed at,
+// it says what is counted, and a click starts a chat in the Herdr space you are in,
+// through space-chat.js, whose first message has that and all five readings, so that
+// it can look into why. When the chat can't start, the head says why in place of what
+// this Mac is, until one does.
+//
 // The tile reads by itself, whether or not the bottom bar is on. It keeps the bars
 // of its two charts itself too: one for each read, every 5 seconds, and the newest 24
 // of them, so that a chart is the last 2 minutes.
@@ -19,7 +25,9 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, window } from "herdr";
-import { levelOf, readingsOf, verdictOf } from "./readings.js";
+import { ELSEWHERE, NO_SPACE } from "./chat.js";
+import { levelOf, lookInto, pastOf, readingsOf, verdictOf } from "./readings.js";
+import { ChatStarter } from "./space-chat.js";
 
 /** How often this Mac is read. Each of those rounds has one place in the charts. */
 const READ_MS = 5000;
@@ -59,6 +67,8 @@ export class MacTile {
   at = -Infinity;
   /** How often it has started anew, so that a read from before that counts for nothing. */
   starts = 0;
+  /** Starts the chat of a click on the chat icon. */
+  chats = new ChatStarter();
 
   constructor(cx) {
     if (checking()) return;
@@ -116,11 +126,11 @@ export class MacTile {
 
   draw(t, _narrow, _width, _height, cx) {
     this.look(cx, false);
-    return tile(t, "mac-tile", this.data, this.bars);
+    return tile(t, "mac-tile", this.data, this.bars, this.chats.here());
   }
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: a Mac at ease with full charts, one past its limits, and one with readings that couldn't be taken. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: a Mac at ease with full charts, one past its limits, one with readings that couldn't be taken, and one with an update ready, by itself, with no Herdr space to chat in, and after a chat that couldn't start. */
 export function samples(t) {
   const ok = (value) => ({ value });
   const fine = {
@@ -130,8 +140,13 @@ export function samples(t) {
   const high = { ...fine, cpu: ok(92), mem: ok({ used: 38 * GB, total: 48 * GB, pressure: "warning" }), disk: ok({ total: 994e9, free: 60e9 }) };
   const broken = { ...fine, cpu: { problem: "no reading" }, disk: { problem: "macOS didn't say how big the disk is" } };
   const bars = Array.from({ length: KEPT }, (_, i) => ({ cpu: 38 + i, memory: 42 - (i % 5) }));
-  const cases = [[fine, bars], [high, [...bars.slice(0, 4), { cpu: 80, memory: 76 }, { cpu: 92, memory: 79 }]], [broken, [...bars.slice(0, 2), { cpu: null, memory: 44 }]]];
-  return cases.map(([data, bars], i) => div().id(`mac-tile-sample-${i}`).w(420).h(158).flex_none().child(tile(t, `mac-tile-sample-${i}-view`, data, bars)));
+  const chat = { folder: "/code/api", away: false, problem: null, change: () => {} };
+  const ready = { ...fine, update: ok("27.2") };
+  const cases = [
+    [fine, bars, chat], [high, [...bars.slice(0, 4), { cpu: 80, memory: 76 }, { cpu: 92, memory: 79 }], chat], [broken, [...bars.slice(0, 2), { cpu: null, memory: 44 }], chat],
+    [ready, bars, chat], [ready, bars, { ...chat, folder: null }], [ready, bars, { ...chat, problem: "Couldn't start a chat: no room" }],
+  ];
+  return cases.map(([data, bars, chat], i) => div().id(`mac-tile-sample-${i}`).w(420).h(158).flex_none().child(tile(t, `mac-tile-sample-${i}-view`, data, bars, chat)));
 }
 
 /** The three readings that the tile has cells for, as readings.js has them. */
@@ -149,14 +164,15 @@ const shareOf = ({ level, share }) => (level === "problem" || level === "pending
 /** Herdr has no name of its own for a warning. The colour of what needs you is the same orange. */
 const inkOf = (t, level) => ({ ok: t.foreground, warning: t.blocked, critical: t.ansi1 })[level] ?? t.dim;
 
-function tile(t, id, data, bars) {
+/** The tile, where `chat` is what ChatStarter's `here` gives. */
+function tile(t, id, data, bars, chat) {
   const { cpu, memory, disk } = rowsOf(data);
   // A reading that couldn't be taken has no value, nor has any before the first read.
   const [use, mem, volume] = [data?.cpu?.value, data?.mem?.value, data?.disk?.value];
   const cores = data?.cores ?? null;
   const chartOf = (key) => chart(t, `${id}-${key}-chart`, bars.map((bar) => bar[key]), KEPT, HIGH);
   return v_flex().id(id).size_full().overflow_hidden().rounded(8).border_1().border_color(t.border).p(10).gap(6).bg(t.background).text_size(12).text_color(t.muted)
-    .child(head(t, id, data))
+    .child(head(t, id, data, chat))
     .child(h_flex().id(`${id}-cells`).flex_1().min_h(0).items_stretch().gap(6)
       .child(cell(t, `${id}-cpu`, "CPU", cpu, use === undefined || cores === null ? "" : `${Math.round((use * cores) / 100)} of ${cores} cores`)
         .child(chartOf("cpu"))
@@ -170,18 +186,31 @@ function tile(t, id, data, bars) {
           .child(line(10, t.muted).child(div().flex_1().min_w(0).truncate().child(`${Math.round((volume.total - volume.free) / DISK_GB)} GB used`))))));
 }
 
-/** What the Mac is, and at the right a light and the verdict on its readings, in the words of readings.js and the colour of its level. The light is green when all is fine. */
-function head(t, id, data) {
-  const { level, text } = verdictOf(readingsOf(data), data?.update);
+/** What the Mac is, or in red why the last chat couldn't start, and at the right a light and the verdict on its readings in the colour of its level: the chat icon when it counts something, and otherwise the words of readings.js. The light is green when all is fine. */
+function head(t, id, data, chat) {
+  const rows = readingsOf(data);
+  const { count, level, text } = verdictOf(rows, data?.update);
   const ink = level === "ok" ? t.dim : inkOf(t, level);
   const spec = [data?.model, data?.chip, data?.cores ? `${data.cores} cores` : ""].filter(Boolean).join(" · ");
+  const says = chat.problem ?? spec;
   return h_flex().id(`${id}-head`).flex_none().h(16).gap(7).items_center()
     .child(svg("mods/hive/mini.svg").flex_none().size(15).text_color(t.foreground))
     .child(div().flex_none().font_semibold().text_color(t.foreground).child("This Mac"))
-    .child(div().id(`${id}-spec`).flex_1().min_w(0).truncate().text_size(11).when(spec !== "", (el) => el.tooltip(spec).child(spec)))
+    .child(div().id(`${id}-spec`).flex_1().min_w(0).truncate().text_size(11)
+      .when(chat.problem !== null, (el) => el.text_color(t.ansi1))
+      .when(says !== "", (el) => el.tooltip(says).child(says.replaceAll("\n", " "))))
     .child(h_flex().flex_none().gap(5).items_center().text_size(11)
       .child(div().id(`${id}-light`).flex_none().size(7).rounded(3.5).bg(level === "ok" ? t.done : ink))
-      .child(div().id(`${id}-verdict`).text_color(ink).child(text)));
+      .child(count === 0 ? div().id(`${id}-verdict`).text_color(ink).child(text) : chatIcon(t, `${id}-chat`, ink, `${text}: ${pastOf(rows, data.update)}`, chat, lookInto(data, spec))));
+}
+
+/** The icon that stands for a verdict that counts something, in its colour, `ink`. A click starts a chat in the Herdr space's folder with `first` as its first message. Pointed at, it says what is counted, `counted`, and what a click does. With no Herdr space here to show the chat in, it is dimmed, says why in place of that, and a click does nothing. A press on it is kept from what is around it. */
+function chatIcon(t, id, ink, counted, { folder, away, change }, first) {
+  const icon = div().id(id).flex_none()
+    .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+    .child(svg("mods/hive/chat.svg").flex_none().size(13));
+  if (folder === null) return icon.text_color(t.dim).tooltip(`${counted}. ${away ? ELSEWHERE : NO_SPACE}`);
+  return icon.text_color(ink).cursor_pointer().hover((s) => s.text_color(t.foreground)).tooltip(`${counted}. Look into it in a chat`).on_click((_event, cx) => change(folder, cx, first));
 }
 
 /** A cell, with its name, its figure at the top right and its share. What is put in it after that is at its bottom. One that couldn't be read says why when it is hovered. */
