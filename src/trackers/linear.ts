@@ -323,7 +323,7 @@ const STARTS_IN = ["unstarted", "started"];
  * quick moves. Who made the issue doesn't count either.
  */
 async function moverOf(id: string): Promise<Mover> {
-  const read = await historyOf(id, "Todo", ["unstarted"]);
+  const read = await historyOf(id, `say who moved ${id} to Todo`, ["unstarted"]);
   if (read === null) return null;
   const [newest] = read.moves;
   return newest?.toState?.type !== "unstarted" ? "unnamed" : whoIs(newest.actor, read.owner);
@@ -337,7 +337,7 @@ async function moverOf(id: string): Promise<Mover> {
  * changes in one.
  */
 async function putterOf(id: string): Promise<PutThere | null> {
-  const read = await historyOf(id, "its status", STARTS_IN);
+  const read = await historyOf(id, `say who moved ${id} to its status and who changed its text since`, STARTS_IN);
   if (read === null) return null;
   const { owner, entries } = read;
   const status = read.state.name ?? "its status";
@@ -381,16 +381,16 @@ type Entry = {
 /**
  * The history of the issue `id`, with all its entries and those that are moves,
  * each the newest first, its status, who made it and who owns hive's key, or null
- * when its status isn't of one of `types`. `status` names where it is for a
+ * when its status isn't of one of `types`. `what` is what it is read for, for a
  * message.
  */
-async function historyOf(id: string, status: string, types: string[]): Promise<{ owner: string; state: { name?: string; type: string }; creator: { id: string } | null | undefined; entries: Entry[]; moves: Entry[] } | null> {
+async function historyOf(id: string, what: string, types: string[]): Promise<{ owner: string; state: { name?: string; type: string }; creator: { id: string } | null | undefined; entries: Entry[]; moves: Entry[] } | null> {
   type Page = { viewer: { id: string }; issue: { state: { name?: string; type: string }; creator?: { id: string } | null; history: { nodes: Entry[]; pageInfo: { hasNextPage: boolean; endCursor: string } } } };
   const entries: Entry[] = [];
   let found: Page;
   let after: string | undefined; // The first page has no cursor.
   do {
-    found = await ask<Page>(`say who moved ${id} to ${status}`, canSee, HISTORY, { id, after });
+    found = await ask<Page>(what, canSee, HISTORY, { id, after });
     if (!types.includes(found.issue.state.type)) return null;
     entries.push(...found.issue.history.nodes);
     after = found.issue.history.pageInfo.hasNextPage ? found.issue.history.pageInfo.endCursor : undefined;

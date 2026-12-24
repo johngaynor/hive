@@ -212,8 +212,8 @@ const UNREAD: [what: string, tracker: Chained, fails: RegExp, says: RegExp, did:
     "who put an issue in In Progress",
     LINEAR,
     /history\([^]*"id":"LAB-13"/,
-    /^hive couldn't read who moved LAB-13 to its status or made it there, so it didn't start it\. Once you have checked who did, start it with hive run: https:\/\/linear\.app\/acme\/issue\/LAB-13\nLinear couldn't say who moved LAB-13 to its status: It is down\./,
-    "Who moved it to its status or made it there couldn't be read, so it wasn't started: Linear couldn't say who moved LAB-13 to its status: It is down.",
+    /^hive couldn't read who moved LAB-13 to its status or made it there and who changed its text since, so it didn't start it\. Once you have checked who did, start it with hive run: https:\/\/linear\.app\/acme\/issue\/LAB-13\nLinear couldn't say who moved LAB-13 to its status and who changed its text since: It is down\./,
+    "Who moved it to its status or made it there and who changed its text since couldn't be read, so it wasn't started: Linear couldn't say who moved LAB-13 to its status and who changed its text since: It is down.",
   ],
   [
     "who wrote a GitHub issue",

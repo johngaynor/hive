@@ -532,8 +532,8 @@ test("when who put an issue in Todo can't be read, the watch doesn't start it, s
   await pass(watch);
   await pass(watch);
   assert.equal(said.length, 1, said.join("\n"));
-  assert.match(said[0]!, /^hive couldn't read who moved LAB-5 to its status or made it there, so it didn't start it, and tries again on the next pass:\nLinear couldn't say who moved LAB-5 to its status: It is down\./);
-  assert.deepEqual(didFor(checkout, "LAB-5"), ["LAB-5: Who moved it to its status or made it there couldn't be read, so it wasn't started: Linear couldn't say who moved LAB-5 to its status: It is down."]);
+  assert.match(said[0]!, /^hive couldn't read who moved LAB-5 to its status or made it there and who changed its text since, so it didn't start it, and tries again on the next pass:\nLinear couldn't say who moved LAB-5 to its status and who changed its text since: It is down\./);
+  assert.deepEqual(didFor(checkout, "LAB-5"), ["LAB-5: Who moved it to its status or made it there and who changed its text since couldn't be read, so it wasn't started: Linear couldn't say who moved LAB-5 to its status and who changed its text since: It is down."]);
   assert.deepEqual(worktreesOf(checkout).worktrees, []);
   await pass(watch);
   await idle(watch);

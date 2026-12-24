@@ -292,7 +292,7 @@ async function startIssue(watch: Watch, { factory, from }: Pick<Run, "factory" |
         if (await halted()) return "halted";
         const why = wrongWith(error);
         const byText = asked.goesBy === "text";
-        const did = (it: string) => (byText ? `wrote ${it} and who edited it last` : `moved ${it} to its status or made it there`);
+        const did = (it: string) => (byText ? `wrote ${it} and who edited it last` : `moved ${it} to its status or made it there and who changed its text since`);
         const text = `Who ${did("it")} couldn't be read, so it wasn't started: ${firstLine(why)}`;
         // Only Todo finds an issue again on the next pass. What else leads to one tries once.
         const then = once ? ", and tries again on the next pass:" : `. Once you have checked who did, start it with${byText ? ": hive run" : " hive run:"} ${issue.link}`;
