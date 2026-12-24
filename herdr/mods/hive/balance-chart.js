@@ -47,12 +47,14 @@ const LEAST = 4;
  * rented machines the newest line has, `mean` the mean of all the lines of the view's
  * time, and `waited` for how many minutes runs waited in it, added up over the runs, as
  * each line counts for one minute. A run in shards is one there, and only while no
- * machine has any of its shards.
+ * machine has any of its shards. `inShards` is how many percent of the runs on machines
+ * were shards, over all the lines of the view's time that have `shards`, which older
+ * ones lack. It is a whole number, or null when none of those lines has a run.
  *
- * @param {{ time: string, own: number, rented: number, running: number, waiting: number }[]} lines
+ * @param {{ time: string, own: number, rented: number, running: number, shards?: number, waiting: number }[]} lines
  * @param {number} now
  * @param {keyof typeof VIEWS} view
- * @returns {{ bars: ({ running: number, ownIdle: number, rentedIdle: number, waiting: number, tip: string } | null)[], marks: string[], times: string[], rented: number, mean: string, waited: number } | null}
+ * @returns {{ bars: ({ running: number, ownIdle: number, rentedIdle: number, waiting: number, tip: string } | null)[], marks: string[], times: string[], rented: number, mean: string, waited: number, inShards: number | null } | null}
  */
 export function balanceChart(lines, now, view) {
   const { period, count, apart } = VIEWS[view];
@@ -71,6 +73,8 @@ export function balanceChart(lines, now, view) {
   const share = (/** @type {number} */ many) => (100 * many) / scale;
   /** @param {(line: typeof newest) => number} figure */
   const sum = (figure) => its.reduce((total, line) => total + figure(line), 0);
+  /** The runs of the lines that say how many of them were shards. */
+  const runs = sum(({ running, shards }) => (shards === undefined ? 0 : running));
   return {
     bars: last.map((line, i) => {
       if (line === null) return null;
@@ -89,6 +93,7 @@ export function balanceChart(lines, now, view) {
     rented: newest.rented,
     mean: (sum(({ rented }) => rented) / its.length).toFixed(1),
     waited: sum(({ waiting }) => waiting),
+    inShards: runs === 0 ? null : Math.round((100 * sum(({ shards = 0 }) => shards)) / runs),
   };
 }
 
