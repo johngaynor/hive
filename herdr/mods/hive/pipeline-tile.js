@@ -71,6 +71,8 @@ const BAR_GAP = 6;
 const FAINT = 0.7;
 /** How strong the tint of the picked card is, as the design has it. */
 const TINT = 0.13;
+/** The opacity of the fill that sets the column Merged apart from the steps, as the design has it. */
+const FILL = 0.016;
 
 /** The folder of the factory that shows, by the id of the Herdr space, and the name of the repo that is picked, or null for all, by keyOf. */
 const kept = { factories: new Map(), repos: new Map() };
@@ -284,7 +286,9 @@ function column(t, { step, cards, needs }, time, known, now, picked) {
 
 /** The last column: the cards that merged today, as mergedToday gives them, how many as `count` says it, and why they can't be read, if so, as `problem`. */
 function mergedColumn(t, merged, count, problem) {
-  return columnBox(t, "pipeline-merged")
+  return columnBox(t, "pipeline-merged").relative()
+    // The fill is apart from what is in the column, since only it is thinned.
+    .child(div().id("pipeline-merged-tint").absolute().top(0).left(0).size_full().rounded(8).bg(t.foreground).opacity(FILL))
     .child(h_flex().flex_none().w_full().gap(6).items_baseline()
       .child(div().min_w(0).truncate().font_semibold().text_color(t.muted).child("Merged"))
       .child(div().flex_none().font_family(MONO).text_size(COUNT).line_height(1).font_semibold().text_color(t.dim).child(count)))

@@ -77,13 +77,33 @@ test("the reader of Pipeline gives the cards of the given repos that merged, by 
     [{ time: "today" }, null],
     [{ card: undefined }, null],
   ];
-  events(t, `${textOf(null, 7)}{"time":"2026\n${textOf(...LINES.map(([more]) => merged(api, more)), merged(web))}{"id`);
+  events(t, `${textOf(null, 7)}{"time":"2026\n${textOf(...LINES.map(([more], i) => merged(api, { pull: `https://github.com/acme/api/pull/${i}`, ...more })), merged(web))}{"id`);
   const time = at(NOW, 0.1);
   assert.deepEqual(readPipeline([api, web], NOW).merged, [
     ...LINES.flatMap(([, read]) => (read === null ? [] : [{ repo: api, time, ...read }])),
     { repo: web, time, name: "lab-12-a-card", title: "A card" },
   ]);
   assert.deepEqual(readPipeline([web], NOW).merged.map(({ repo }) => repo), [web]);
+});
+
+test("the reader of Pipeline gives a merge that the events file has several times once, as of its first line, and each merge of a card that was started again", (t) => {
+  const [api, web] = [repoOf(t), repoOf(t)];
+  const pull = (number: number) => ({ pull: `https://github.com/acme/api/pull/${number}` });
+  /** Each row is a line, by its repo, how many days ago it was written and what else it has, and whether it counts. */
+  const LINES: [what: string, repo: string, ago: number, more: object, counts: boolean][] = [
+    ["merged yesterday", api, 1.1, { card: "kept", ...pull(1) }, true],
+    ["merged today", api, 0.3, { card: "again", ...pull(2) }, true],
+    ["the one of yesterday again", api, 0.2, { card: "kept", ...pull(1) }, false],
+    ["the one of today again", api, 0.19, { card: "again", ...pull(2) }, false],
+    ["and once more", api, 0.18, { card: "again", ...pull(2) }, false],
+    ["another pull request of a card of that name", api, 0.17, { card: "again", ...pull(3) }, true],
+    ["a card of that name in another repo", web, 0.16, { card: "again", ...pull(2) }, true],
+    ["one with no link", api, 0.15, { card: "bare" }, true],
+    ["that one again", api, 0.14, { card: "bare" }, false],
+  ];
+  events(t, textOf(...LINES.map(([, repo, ago, more]) => merged(repo, { time: at(NOW, ago), ...more }))));
+  const read = readPipeline([api, web], NOW).merged.map(({ time }) => time);
+  assert.deepEqual(LINES.filter(([, , ago]) => read.includes(at(NOW, ago))).map(([what]) => what), LINES.filter(([, , , , counts]) => counts).map(([what]) => what));
 });
 
 test("pipeline-reads.ts prints what it read of the repos that it is given, and fails with why when the events file can't be read", (t) => {

@@ -117,7 +117,12 @@ test("the Pipeline tile has its head row, a column as wide as the others for eac
   assert.deepEqual(STEPS.map((step) => words(ids.get(`pipeline-step-${step}`).kids[0])), [["plan", "0"], ["build", "3", "2 need you"], ["review", "0"], ["pr", "1"]]);
   assert.deepEqual(cardsOf(its, "build"), ["asking", "stuck", "working"]);
   assert.deepEqual(cardsOf(its, "pr"), ["on-pr"]);
-  assert.deepEqual([words(ids.get("pipeline-pile")), ids.get("pipeline-pile").kids[0].fill], [["build is where cards pile up", "3 cards"], "ansi1"]);
+  assert.deepEqual(words(ids.get("pipeline-foot")), ["build is where cards pile up", "3 cards", "the bar under each step is its median time, over the last 7 days"]);
+  assert.equal(ids.get("pipeline-pile").kids[0].fill, "ansi1");
+
+  /** The columns that have a ground of their own, which is a faint tint behind what is in them and moves nothing. */
+  const grounds = ids.get("pipeline-columns").kids.flatMap(({ elementId, holds, kids: [first] }: any) => (first.apartFromFlow === true ? [[elementId, holds, first.whole, first.fill, first.alpha]] : []));
+  assert.deepEqual(grounds, [["pipeline-merged", true, true, "foreground", 0.016]], "only Merged, as in the design");
 });
 
 test("a card in the Pipeline tile has a light in its status's colour, which is hollow only while it works, its title on two lines at most, its name, its time and its text, and a frame in that colour only when it needs you", async (t) => {
@@ -174,7 +179,7 @@ test("40 cards on one step of the Pipeline tile scroll by themselves under the n
   const [head, time, list, ...more] = its.ids.get("pipeline-step-build").kids;
   assert.deepEqual([words(head), head.fixed, time.fixed, more], [["build", "40"], true, true, []]);
   assert.deepEqual([list.scrollsY, list.grows, list.leastHigh, list.kids.length], [true, true, 0, 40]);
-  assert.ok(list.kids.every(({ fixed }: any) => fixed), "none is squeezed");
+  assert.ok(list.kids.every(({ fixed }: any) => fixed === true),"none is squeezed");
   assert.deepEqual([its.ids.get("pipeline-columns").leastHigh, its.ids.get("pipeline-step-build").leastHigh], [0, 0], "nor is the tile made higher");
 });
 
@@ -204,12 +209,12 @@ const unparsed = (text: string): string => {
     return (error as Error).message;
   }
 };
-/** Each row is what the panel read, how factories.ts ended, the two counts, what the tile says over the columns, and each column with its count. */
+/** Each row is what the panel read, how factories.ts ended, the two counts, what the tile says over the columns, and each column with its count. Those with no columns have no repo whose logs could be read. */
 const NOTES: [what: string, seen: object | undefined, said: object, counts: string, notes: object[], columns: string[]][] = [
   ["nothing read yet", undefined, LISTED, "– –", [{ text: "Looking for cards.", color: "muted" }], []],
   ["a first read that failed", { repo: null, label: null, cards: [], problem: "node ended with 1" }, LISTED, "– –", [FAILED], []],
   ["a read that failed after one that worked", { repo: "/code/api", cards: ONE, problem: "node ended with 1" }, LISTED, "1 –", [FAILED], COLUMNS],
-  ["a repo of several that can't be read", { repo: null, repos: REPOS, cards: ONE, unread: [{ name: "web", why: "It is broken." }] }, LISTED, "1 –", [{ text: "Couldn't read the cards of web: It is broken.", color: "ansi1" }], COLUMNS],
+  ["a repo of several that can't be read", { repo: null, repos: REPOS, across: { folder: "/spaces/acme", repos: REPOS }, cards: ONE, unread: [{ name: "web", why: "It is broken." }] }, LISTED, "1 –", [{ text: "Couldn't read the cards of web: It is broken.", color: "ansi1" }], COLUMNS],
   ["no repo", { repo: null, label: null, cards: [], noRepo: null }, LISTED, "– –", [{ text: "Open a terminal in a repo to see its cards.", color: "muted" }], []],
   ["no card", { repo: "/code/api", cards: [] }, LISTED, "0 0", [], STEPS.map((step) => `${step} 0`)],
   ["factories that can't be read", { repo: "/code/api", cards: [card("short", "Working", 0, 0, { steps: ["plan", "pr"] })] }, FAILS, "1 0", [{ text: "Couldn't read the factories: it broke", color: "ansi1" }], ["plan 1", "pr 0"]],
@@ -226,6 +231,7 @@ for (const [what, seen, said, counts, notes, columns] of NOTES) {
     assert.deepEqual(between.flatMap((note: any) => drawn(note).texts), notes);
     assert.equal(ids.get("tile").kids.at(-2).elementId, "pipeline-columns");
     assert.deepEqual(words(ids.get("pipeline-columns").kids.at(-1)), ["Merged", "–", "today"], "that column is there all the same");
+    assert.equal(scripts().filter((one) => one === "pipeline-reads.ts").length, columns.length > 0 ? 1 : 0, "with no repo it reads no logs, which would say that nothing has merged");
     assert.deepEqual(steps(its).map((step) => words(ids.get(`pipeline-step-${step}`).kids[0]).join(" ")), columns);
   });
 }
@@ -257,9 +263,9 @@ test("the Pipeline tile reads the factories, and the medians and what merged, as
   assert.deepEqual(reads(), [2, 2]);
   await endBoth();
 
-  its.tell({ repo: "/code/web", cards: [] }, "pipeline-elsewhere");
+  its.tell({ repo: "/code/api", cards: [] }, "pipeline-elsewhere");
   its.draw();
-  assert.deepEqual(reads(), [3, 3], "in another space");
+  assert.deepEqual(reads(), [3, 3], "in another space, on the same repo");
   await endBoth();
 
   world.visible = false;
@@ -310,8 +316,7 @@ test("the Pipeline tile has the median of each step over a bar, and none for a s
   const now = its.draw();
   const { ids } = now;
   assert.deepEqual(STEPS.map((step) => timeOf(now, step)), [["median 5m", `${(100 * 300) / 2250}%`], ["median 37m", "100%"], [null], [null]]);
-  const heights = STEPS.map((step) => ids.get(`pipeline-step-${step}-time`)).concat(ids.get("pipeline-merged-time")).map(({ high, fixed }: any) => [high, fixed]);
-  assert.equal(new Set(heights.map(String)).size, 1,"the cards of all columns start level");
+  for (const id of [...STEPS.map((step) => `pipeline-step-${step}-time`), "pipeline-merged-time"]) assert.deepEqual([ids.get(id).high, ids.get(id).fixed], [23, true], `${id}: the cards of all columns start level`);
   assert.equal(ids.get("pipeline-step-review-time").kids.length, 0);
 
   const column = ids.get("pipeline-columns").kids.at(-1);
@@ -328,20 +333,16 @@ test("the Pipeline tile has the median of each step over a bar, and none for a s
   assert.deepEqual([timeOf(its.draw(), "write"), mergedOf(its.draw())], [["median 1d", "100%"], ["About LAB-3", "LAB-3", "17:30"]]);
 });
 
-test("the foot row of the Pipeline tile has where cards pile up at its left, and what the bars are at its right", async (t) => {
-  const { ids } = (await pipeline(t, { repo: "/code/api", cards: EACH })).draw();
-  assert.deepEqual(words(ids.get("pipeline-foot")), ["build is where cards pile up", "3 cards", "the bar under each step is its median time, over the last 7 days"]);
-});
-
 /** Each row is how pipeline-reads.ts ended, the medians of plan and build, what is said over the columns, the count of merged cards in the head row and what is in the column Merged. */
 const READS: [what: string, said: object, times: unknown[][], notes: object[], count: string, merged: { text: string; color?: string }[]][] = [
   ["nothing in the logs and nothing merged", figures({}), [[null], [null]], [], "0", []],
-  ["figures that can't be read", FAILS, [[null], [null]], [], "–", [{ text: "Couldn't read the medians and what merged: it broke", color: "ansi1" }]],
-  ["the log of one repo that can't be read", figures({ lines: [ended("api", "plan", 60)], unread: [{ repo: "/code/web", why: "EISDIR: \u001bread" }] }), [["median 1m", "100%"], [null]], [{ text: "Couldn't read the log of web: EISDIR: ␛read", color: "ansi1" }], "0", []],
+  ["figures that can't be read", { ...FAILS, stderr: "Error: it \u001bbroke\n" }, [[null], [null]], [], "–", [{ text: "Couldn't read the medians and what merged: it ␛broke", color: "ansi1" }]],
+  ["the log of one repo that can't be read", figures({ lines: [ended("api", "plan", 60)], unread: [{ repo: "/code/web", why: "EISDIR: \u001bread" }] }), [["median 1m", "100%"], [null]], [{ text: "Couldn't read the log of site: EISDIR: ␛read", color: "ansi1" }], "0", []],
 ];
 for (const [what, said, times, notes, count, merged] of READS) {
   test(`the Pipeline tile, with ${what}, keeps its columns and says so`, async (t) => {
-    const its = await pipeline(t, SEVERAL, LISTED, { figures: LOGS });
+    const repos = [REPOS[0], { name: "site", folder: "/code/web" }]; // A link can have another name than the folder that it leads to.
+    const its = await pipeline(t, { ...SEVERAL, repos, across: { folder: ACME, repos }, ...inAcme("api", "site") }, LISTED, { figures: LOGS });
     its.tick(60_000);
     await its.end(said, "pipeline-reads.ts");
     const now = its.draw();
@@ -362,13 +363,13 @@ test("the Pipeline tile shows no median and no merged card of the space or the r
   };
   its.tick(60_000);
   assert.equal(asked().length, 2);
-  its.tell({ repo: "/code/docs", cards: [] }, "pipeline-new-figures");
-  isEmpty("in the new space");
+  its.tell(SEVERAL, "pipeline-new-figures");
+  isEmpty("in the new space, on the same repos");
   assert.equal(asked().length, 2, "the read of the old one goes on");
   await its.end(LOGS, "pipeline-reads.ts");
   isEmpty("that read has ended");
-  assert.deepEqual(asked().slice(2), [["/code/docs"]]);
-  await its.end(figures({ merged: [merge("docs", "LAB-9", 1, FOLDER)], lines: [ended("docs", "plan", 120)] }), "pipeline-reads.ts");
+  assert.deepEqual(asked().slice(2), [["/code/api", "/code/web"]]);
+  await its.end(figures({ merged: [merge("web", "LAB-9", 1, FOLDER)], lines: [ended("web", "plan", 120)] }), "pipeline-reads.ts");
   assert.deepEqual([timeOf(its.draw(), "plan"), mergedOf(its.draw())], [["median 2m", "100%"], ["About LAB-9", "LAB-9", "17:59"]]);
 
   its.tell({ repo: "/code/web", cards: [] }, "pipeline-new-figures");
@@ -397,6 +398,12 @@ test("the Pipeline tile is drawn again after a read that says something new, as 
   its.tick(60_000);
   await its.end(LISTED);
   assert.equal(its.redrawn(), 1, "the read said nothing new");
+  /** Each row is what the read of the logs says next, and how often the tile has been drawn again by then. */
+  for (const [said, times] of [[figures({}), 2], [figures({}), 2], [figures({ lines: [ended("api", "plan", 60)] }), 3]] as const) {
+    await its.end(said, "pipeline-reads.ts");
+    assert.equal(its.redrawn(), times, said.stdout);
+    its.tick(60_000);
+  }
 
   assert.equal(its.tick(2000), 0, "a look alone draws nothing");
   assert.equal(its.tick(30_000), 1);

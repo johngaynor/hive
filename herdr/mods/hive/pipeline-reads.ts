@@ -1,6 +1,6 @@
 // Prints what the tile Pipeline of the layout hive-v3 has beside the cards under way, as
-// JSON: as `merged` the cards that merged, from the events file, which keeps about a week,
-// as `lines` those on steps that ended in the last 7 days, from the repos' logs, and as
+// JSON: as `merged` the cards that merged, from the events file, which keeps about a week, with
+// each merge once, as of its first line there, as `lines` those on steps that ended in the last 7 days, from the repos' logs, and as
 // `unread` the repos whose log can't be read, each with why. pipeline.js works out the
 // medians and which of the cards merged today, by the factory and the repo that are picked.
 //
@@ -42,7 +42,10 @@ export interface Line {
 
 /** What is printed, for the repos in `folders`, up to `now`. */
 export function readPipeline(folders: string[], now: number): { merged: Merge[]; lines: Line[]; unread: { repo: string; why: string }[] } {
-  const merged = linesIn<unknown>(read(path.join(hiveFolder(), EVENTS)) ?? "").flatMap((line) => mergeIn(line, folders));
+  const merges = new Map<string, Merge>();
+  for (const line of linesIn<unknown>(read(path.join(hiveFolder(), EVENTS)) ?? "")) {
+    for (const [key, merge] of mergeIn(line, folders)) if (!merges.has(key)) merges.set(key, merge);
+  }
   const lines: Line[] = [];
   const unread: { repo: string; why: string }[] = [];
   for (const repo of folders) {
@@ -53,15 +56,20 @@ export function readPipeline(folders: string[], now: number): { merged: Merge[];
       unread.push({ repo, why: saidBy(error) }); // Any error, as one from git, which isn't a HiveError.
     }
   }
-  return { merged, lines, unread };
+  return { merged: [...merges.values()], lines, unread };
 }
 
-/** The card that merged of a line of the events file, or nothing when the line is of anything else, is of no repo in `folders`, or lacks what the tile goes by. */
-function mergeIn(line: unknown, folders: string[]): Merge[] {
+/**
+ * The card that merged of a line of the events file, after what tells its merge from others, or
+ * nothing when the line is of anything else, is of no repo in `folders`, or lacks what the tile
+ * goes by. The watch can write another line on the same merge while the card's worktree is kept,
+ * after a pass on which it couldn't ask GitHub. A card that is started again has another pull request.
+ */
+function mergeIn(line: unknown, folders: string[]): [key: string, merge: Merge][] {
   if (typeof line !== "object" || line === null) return [];
-  const { time, event, repo, card, title, issue, factory } = line as Partial<Event>;
+  const { time, event, repo, card, title, issue, pull, factory } = line as Partial<Event>;
   if (event !== "merged" || !isTime(time) || typeof card !== "string" || repo === undefined || !folders.includes(repo)) return [];
-  return [{ repo, time, name: nameIn(issue) ?? card, title: typeof title === "string" ? title : card, ...(typeof factory === "string" && { factory }) }];
+  return [[JSON.stringify([repo, card, pull]), { repo, time, name: nameIn(issue) ?? card, title: typeof title === "string" ? title : card, ...(typeof factory === "string" && { factory }) }]];
 }
 
 /** The step that ended of a line of the log of `repo`, or nothing when the line is of anything else, such as the tests that a step ran, or lacks what the tile goes by. */
