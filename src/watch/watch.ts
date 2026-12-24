@@ -25,17 +25,19 @@
 // The steps of a card run in a hive of the card's own, which the watch starts
 // and follows. How far the watch got is kept with each card's run, so it can be
 // stopped at any time, and the next one goes on from there. That is also how it
-// goes on when a merge changes hive's own code: it ends, and starts again with
-// the new code, since the old may not be able to read what has come in. The
-// cards' own hives run on meanwhile, and the next watch follows them. Only when
-// the human stops the watch does it stop them too. It also notes what it did in
-// a file for the Services tile of hive-v3 in Herdr to list. Nothing here goes by that.
+// goes on when the checkout of the hive that runs it comes to a commit with
+// other code, whichever repo it watches: it ends, and starts again with the new
+// code, since the old may not be able to read what has come in, or a card that a
+// newer hive started. It can't where git finds no checkout in the repo's main
+// folder, and says so once and goes on. The cards' own hives run on meanwhile,
+// and the next watch follows them. Only when the human stops the watch does it
+// stop them too. It also notes what it did in a file for the Services tile of
+// hive-v3 in Herdr to list. Nothing here goes by that.
 
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { HiveError } from "../error.ts";
 import { HIVE, codeIn, hasChanged } from "../git/code.ts";
-import { checkoutOf } from "../git/git.ts";
+import { checkoutOf, whyHidden } from "../git/git.ts";
 import { noteDid } from "../card/log.ts";
 import { tryAgain } from "../card/run-factory.ts";
 import type { Status, Watch } from "./types.ts";
@@ -52,46 +54,57 @@ import { look, machinesNow, noteMachines, tellPanel } from "./stands.ts";
 import { startTodo } from "./starts.ts";
 import { worktreesOf } from "../git/worktree.ts";
 
-/** `hive` is the folder of the hive that runs the watch. */
+/** `hive` is the folder of the hive that runs the watch, whose code it notes whichever repo it watches. */
 export function newWatch(checkout: string, on: Watch["on"] = {}, hive = HIVE): Watch {
   const { repo } = worktreesOf(checkout);
-  const code = isFrom(hive, repo) ? codeIn(hive) : null;
-  return { repo, code, working: new Map(), apart: new Set(), stuck: new Map(), ending: false, parents: Promise.resolve(), foundParents: new Map(), todoSaid: new Map(), archiveTried: null, archiveSaid: null, repliesSaid: new Map(), statusesSaid: null, waitsSaid: new Map(), requiredSaid: null, uncheckedSaid: new Set(), stopsSaid: new Map(), movesSaid: new Map(), othersPut: new Map(), servicesSaid: null, login: null, reviewsSaid: new Set(), reviewReadSaid: new Map(), on };
-}
-
-/** Whether the hive in the folder `hive` runs from the main folder `repo`. Where hive refuses to run git in its own checkout, this says no: a watch of `repo` itself fails without it, before this or as it starts, and that of another repo is not to. */
-function isFrom(hive: string, repo: string): boolean {
+  let code: Watch["code"] = null;
   try {
-    return checkoutOf(hive) === repo;
-  } catch (error) {
-    if (!(error instanceof HiveError)) throw error;
-    return false;
-  }
+    code = codeIn(hive);
+  } catch {} // Hive runs no git there, or git can't say. The watch goes on all the same.
+  return { repo, code, working: new Map(), apart: new Set(), stuck: new Map(), ending: false, parents: Promise.resolve(), foundParents: new Map(), todoSaid: new Map(), archiveTried: null, archiveSaid: null, repliesSaid: new Map(), statusesSaid: null, waitsSaid: new Map(), requiredSaid: null, uncheckedSaid: new Set(), stopsSaid: new Map(), movesSaid: new Map(), othersPut: new Map(), servicesSaid: null, staysSaid: false, login: null, reviewsSaid: new Set(), reviewReadSaid: new Map(), on };
 }
 
-/** Whether the repo's main folder has moved to a commit with other code than the watch runs, whoever moved it. When git can't say, it hasn't: the next pass asks again. */
+/** Whether the checkout of the hive that runs the watch has moved to a commit with other code than the watch runs, whoever moved it and whichever repo is watched. When git can't say, it hasn't: the next pass asks again. When the watch couldn't note its commit as it started, it never has. */
 export function isOutOfDate({ code }: Watch): boolean {
   return code !== null && hasChanged(code);
+}
+
+/** Whether the watch is to end and start again, since it is out of date. The new code starts in the repo's main folder. Where git finds no checkout there, as in a bare repo, it would end at once, so the watch says that once and goes on. That is looked at each time, since core.bare can come on, or be put right, while the watch runs. */
+async function isToStartAgain(watch: Watch, stop: AbortSignal): Promise<boolean> {
+  if (!isOutOfDate(watch)) return false;
+  if (checkoutOf(watch.repo) !== null) return true;
+  if (watch.staysSaid) return false;
+  const hidden = whyHidden(watch.repo);
+  if (await isStopped(stop)) return false; // A Ctrl-C ends those gits too, and then they find no checkout and no cause either.
+  watch.staysSaid = true;
+  const cant = "hive itself has changed, but the watch can't start itself again, since";
+  watch.on.chained?.(
+    hidden === null
+      ? `${cant} the new code would start in ${watch.repo}, where git finds no checkout. It goes on with the code that it has. To have the new code, stop it and start it again from a checkout of the repo.`
+      : `${cant} the new code would start in the repo's main folder: ${hidden} The watch goes on with the code that it has, and starts itself again once core.bare is off.`,
+  );
+  noteDid(watch.repo, { name: path.basename(watch.repo), text: `${cant} git finds no checkout in the repo's main folder${hidden === null ? "" : ", where core.bare is on"}` });
+  return false;
 }
 
 /**
  * Makes a pass each minute, and at once when a card it sent back stops, and
  * shows how the cards stand. It goes on until `stop`, which ends the cards'
  * own hives too, and waits until they have ended. It also ends when its own code
- * has changed, and gives back whether the watch is to start again for that. The
- * cards' own hives run on then, and it waits only for what it is at itself, such
- * as a breakdown.
+ * has changed and the new code can start, as isToStartAgain tells, and gives back
+ * whether the watch is to start again for that. The cards' own hives run on then,
+ * and it waits only for what it is at itself, such as a breakdown.
  */
 export async function keepWatch(watch: Watch, show: (cards: Status[]) => void, stop: AbortSignal): Promise<boolean> {
   const repo = path.basename(watch.repo);
   noteDid(watch.repo, { name: repo, text: "The watch started" });
   let stopped: boolean;
   try {
-    while (!stop.aborted && !isOutOfDate(watch)) {
+    while (!stop.aborted && !(await isToStartAgain(watch, stop))) {
       const before = [...watch.working.values()]; // One that ends during the pass may have been looked at too early, so the next pass comes at once.
       const stands = await pass(watch, stop);
       if (!stop.aborted) show(stands);
-      if (stop.aborted || isOutOfDate(watch)) break;
+      if (stop.aborted || (await isToStartAgain(watch, stop))) break;
       await Promise.race([setTimeout(MINUTE, undefined, { signal: stop }), ...before, ...watch.working.values()]);
     }
     if (!(await isStopped(stop))) {

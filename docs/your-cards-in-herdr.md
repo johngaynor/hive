@@ -312,7 +312,7 @@ The watch's lines there are about the card, machine or repo, and say:
 - **A parent whose last open sub-issue merged, or was closed since its own did,** and that it was closed for that, or why it couldn't be read or closed.
 - **The repo's default branch,** when the main folder got the latest of it.
 - **A machine that can't run the tests,** once and not each time the watch looks, and when it can again.
-- **The watch itself,** when it started and stopped, and when it starts again because hive's own code has changed. One that was killed has no line for that.
+- **The watch itself,** when it started and stopped, and when it starts again because hive's own code has changed, or that it [can't](watching-the-cards.md#watching-the-cards). One that was killed has no line for that.
 
 The newest 100 of the watch's lines are kept, in `hive-watch.jsonl` in git's own folder, so they are still there when the watch starts again.
 
