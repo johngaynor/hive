@@ -1,16 +1,17 @@
 // The tile Needs you of the layout hive-v3, over Chat: how many cards are under
-// way, how many of them need you and why, how many machines are rented, the hive scene
-// of hive-scene.js, with a cell for each card under way and a comb on a cloud for each
-// rented machine, and a row for each card that needs you, with its steps and how long
-// it has stood so. A click on the row of a card that asks something opens the dialog
-// that ask-dialog.js draws, where you answer it, and one on that of a stuck card the
-// one that stuck-dialog.js draws, where you get it going again. One on a See PR or No PR
-// row opens the dialog that stands-dialog.js draws, on how the card stands.
+// way, how many of them need you and why, how many machines are rented, and under that
+// a row for each card that needs you, with its steps and how long it has stood so. With
+// nothing to list, it has the hive scene of hive-scene.js in place of the rows, with a
+// cell for each card under way and a comb on a cloud for each rented machine. A click
+// on the row of a card that asks something opens the dialog that ask-dialog.js draws,
+// where you answer it, and one on that of a stuck card the one that stuck-dialog.js
+// draws, where you get it going again. One on a See PR or No PR row opens the dialog
+// that stands-dialog.js draws, on how the card stands.
 //
-// The scene is drawn as big as the tile's width lets it. The tile asks Herdr to be
-// higher when that is bigger than its own size, so that the rows keep their room.
-// The scene moves, as moving.js says. So the tile is drawn again many times a second,
-// which has Herdr draw its whole window again, but only while the tile can be seen.
+// The scene is drawn as big as the tile's width lets it, and the tile asks Herdr to be
+// as high as that needs while the scene shows. The scene moves, as moving.js says. So
+// the tile is then drawn again many times a second, which has Herdr draw its whole
+// window again, but only while the tile can be seen.
 //
 // main.js reads the cards, and the tile Test runs reads the machines, which tests.js
 // shares. This draws them, and says why there are no cards in the words of card-list.js.
@@ -30,7 +31,7 @@ import { AGE_MS, COLORS, stepBars, stepsTip } from "./card-look.js";
 import { noCardsNote, unreadRepos } from "./card-list.js";
 import { NEEDS, shownAs } from "./answers.js";
 import { openAsk } from "./ask-dialog.js";
-import { LAYOUTS, cloudsOf, combsOf, rentedCount, stripOf } from "./combs.js";
+import { LAYOUTS, TILE, cloudsOf, combsOf, rentedCount, sceneOf } from "./combs.js";
 import { DARK } from "./hive-art.js";
 import { SAMPLED, SCENE_MS, paintScene } from "./hive-scene.js";
 import { MONO } from "./issues.js";
@@ -55,10 +56,13 @@ export const UNKNOWN = "–";
 const MOST_MACHINES = 32;
 /** How often it looks for an answer or a resume to send. */
 const SEND_MS = 300;
+/** The layout of the scene, by its name in LAYOUTS. */
+const LAYOUT = "panel";
 
 export class NeedsSection {
   scene = new Scene();
   height = null; // What the layout was last asked for, so that the first draw at a known width always asks, since Herdr may have kept another.
+  moves = false; // Whether the last draw showed the scene, which has to be drawn again as it moves.
 
   constructor(cx) {
     if (checking()) return;
@@ -75,21 +79,24 @@ export class NeedsSection {
       for (const answer of answers) this.sending.go(answer, cx);
     });
     cx.timer.every(SCENE_MS, (cx) => {
-      if (window()?.visible !== false) cx.notify();
+      if (this.moves && window()?.visible !== false) cx.notify();
     });
   }
 
   draw(t, _narrow, width) {
-    this.fit(width);
     const at = seen();
-    this.scene.look(at, sent(), machines());
-    return tile(t, at, { combs: this.scene.combs(), now: this.scene.now, rented: rentedCount(machines()) }, width);
+    const list = listOf(at);
+    this.moves = !list.shows;
+    this.fit(list, width);
+    this.scene.look(at, sent(), machines()); // Also while the rows show, so that the scene has the cards of now when it comes back.
+    const combs = list.shows ? [] : this.scene.combs(LAYOUTS[LAYOUT]);
+    return tile(t, list, { combs, now: this.scene.now, rented: rentedCount(machines()) }, width);
   }
 
-  /** Herdr is asked to resize the tile when its width gives the scene another size that needs it. */
-  fit(width) {
+  /** Herdr is asked to resize the tile when it needs another height: as its width gives the scene another size, and as it goes from the rows to the scene or back. */
+  fit(list, width) {
     if (!Number.isFinite(width)) return; // Herdr has yet to say how wide it is.
-    const { height } = stripOf(width);
+    const height = heightOf(list, width);
     if (height === this.height) return;
     this.height = height;
     if (!checking()) run("layout.resize", { id: "v3-needs", px: height });
@@ -114,7 +121,7 @@ export function stoodFor(since, now = Date.now()) {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
-/** What `herdr-app check` draws, so that a mistake in the tile fails it. Each is as wide as the scene at its own size needs, but the last, where the scene is cut off. */
+/** What `herdr-app check` draws, so that a mistake in the tile fails it. Each is as wide as the scene at its own size needs, but the last two, one with rows and one where the scene is cut off, and as high as the tile asks for. */
 export function samples(t) {
   const steps = ["plan", "build", "review", "pr"];
   const cards = [
@@ -128,21 +135,24 @@ export function samples(t) {
   ].map((card) => ({ steps, folder: `/code/api-worktrees/${card.name}`, since: 0, ...card }));
   const repos = [{ name: "api", folder: "/code/api" }, { name: "docs", folder: "/code/docs" }];
   const failures = { q1: { title: "Export orders as CSV", place: "/code/api", text: "Name the columns", why: "hive hasn't taken the answer. Its tab, hive: export-orders, says why." } };
+  const working = cards.filter(({ status }) => status === "Working");
   return [
     [{ repo: "/code/api", cards }],
     [{ repo: "/code/api", cards }, failures],
     [{ repo: "/code/api", cards, problem: "node ended with 1" }],
     [{ repo: "/code/api", cards: [] }],
-    [{ repo: "/code/api", cards: cards.filter(({ status }) => status === "Working") }],
+    [{ repo: "/code/api", cards: working }],
     [{ repo: "/code/api", cards: [] }, failures],
     [{ repo: null, cards: [], noRepo: NO_REPO }],
     [{ repo: null, repos, cards: [], noRepo: NO_REPO, unread: [{ name: "docs", why: "fatal: detected dubious ownership in repository at '/code/docs'" }] }],
     [{ repo: "/code/api", cards }, {}, 300],
+    [{ repo: "/code/api", cards: working }, {}, 300],
   ].map(([at, failures = {}, width = 760], i) => {
     // The first has rented machines, the second none, and of the others that isn't known.
     const machines = i > 1 ? [] : [{ name: "this Mac", state: "idle", isRented: false }, ...(i === 0 ? ["busy", "idle", "busy"] : []).map((state, i) => ({ name: `rent-${i + 1}`, state, isRented: true }))];
     const combs = [...risen(combsOf(at.cards, {}).combs), ...risen(cloudsOf(machines).combs, CLOUDS)];
-    return div().id(`needs-sample-${i}`).w(width).h(stripOf(width).height).flex_none().child(tile(t, at, { combs, now: SAMPLED, rented: rentedCount(machines) }, width, failures));
+    const list = listOf(at, failures);
+    return div().id(`needs-sample-${i}`).w(width).h(heightOf(list, width)).flex_none().child(tile(t, list, { combs, now: SAMPLED, rented: rentedCount(machines) }, width));
   });
 }
 
@@ -163,32 +173,49 @@ export function needsOf(at, answers) {
   return { cards, rows, known, figure: figureOf(rows.length, known), color: rows.length > 0 ? "blocked" : "muted" };
 }
 
-/** `at` is what the panel last read, as seen.js has it, `moment` the `combs` of its cards and of the rented machines, as `at` of Moving gives them, the time in the scene as `now`, and how many machines are `rented`, as rentedCount gives it, `width` how wide the tile is, and `failures` the answers that hive didn't get, as `unsent` there has them. Those that were sent from another place aren't shown. */
-function tile(t, at, moment, width, failures = unsent()) {
-  const lost = Object.entries(failures).filter(([, { place }]) => place === placeOf(at));
+/**
+ * What the tile has to list, and whether that is anything, as `shows`. Its rows then show, and else the hive scene does.
+ * `at` is what the panel last read, as seen.js has it, and `failures` the answers that hive didn't get, as `unsent` there
+ * has them. It gives what needsOf does, as `needs`, the note on why there are no cards, or null, whether that is a
+ * `problem`, a line for each repo that is `unread`, and the failures that are `lost`, each with its key. Those that were
+ * sent from another place aren't among them.
+ */
+function listOf(at, failures = unsent()) {
   const needs = needsOf(at, sent());
-  const { rows, known } = needs;
-  const note = noCardsNote(at);
-  const unread = unreadRepos(at);
-  const none = known && rows.length === 0;
-  const names = nameWidth(rows);
-  return frame(t).gap(8)
-    .child(head(t, needs, moment.rented))
-    .child(scene(moment, width))
-    // The notes scroll with the rows, since why a space can't be used can be longer than the tile.
-    .when(!none || lost.length > 0, (el) => el.child(v_flex().id("needs-rows").flex_1().min_h(0).pr(8).overflow_y_scrollbar()
-      .when(note !== null, (el) => el.child(line(at.problem ? t.ansi1 : t.muted, note)))
-      .children(unread.map((why) => line(t.ansi1, why)))
-      .children(lost.map(([key, failure]) => notSent(t, key, failure)))
-      .children(rows.map((card) => row(t, card, names)))));
+  const lost = Object.entries(failures).filter(([, { place }]) => place === placeOf(at));
+  return { needs, note: noCardsNote(at), problem: Boolean(at.problem), unread: unreadRepos(at), lost, shows: !needs.known || needs.rows.length > 0 || lost.length > 0 };
 }
 
-/** The hive scene with these `combs` at the time `now`, in the middle of a tile that is `width` wide, which cuts it off at both sides when it is narrower. It has only its dark before Herdr has said how wide the tile is. */
+/** How high the tile has to be for what listOf gives, when it is `width` wide. */
+const heightOf = (list, width) => (list.shows ? TILE : sceneOf(width, LAYOUTS[LAYOUT]).height);
+
+/** `list` is what listOf gives, `moment` the `combs` of the cards and of the rented machines, as `at` of Moving gives them, the time in the scene as `now`, and how many machines are `rented`, as rentedCount gives it, and `width` how wide the tile is. */
+function tile(t, list, moment, width) {
+  return frame(t).gap(8)
+    .child(head(t, list.needs, moment.rented))
+    .child(list.shows ? listed(t, list) : scene(moment, width));
+}
+
+/** What the tile lists: its notes, and a row for each card that needs you. The notes scroll with the rows, since why a space can't be used can be longer than the tile. */
+function listed(t, { needs: { rows }, note, problem, unread, lost }) {
+  const names = nameWidth(rows);
+  return v_flex().id("needs-rows").flex_1().min_h(0).pr(8).overflow_y_scrollbar()
+    .when(note !== null, (el) => el.child(line(problem ? t.ansi1 : t.muted, note)))
+    .children(unread.map((why) => line(t.ansi1, why)))
+    .children(lost.map(([key, failure]) => notSent(t, key, failure)))
+    .children(rows.map((card) => row(t, card, names)));
+}
+
+/**
+ * The hive scene with these `combs` at the time `now`, in the middle of the room that the head row leaves of a tile that is
+ * `width` wide. It is cut off at both sides when the tile is narrower, and over and under when the room is lower, as while
+ * Herdr has yet to make the tile higher. It has only its dark before Herdr has said how wide the tile is.
+ */
 function scene({ combs, now }, width) {
-  const room = div().id("needs-hive").relative().flex_none().w_full().overflow_hidden().bg(DARK);
-  if (!Number.isFinite(width)) return room.h(LAYOUTS.strip.height);
-  const { size, left } = stripOf(width);
-  return room.h(LAYOUTS.strip.height * size).child(paintScene(combs, now, size).absolute().left(left).top(0));
+  const room = v_flex().id("needs-hive").flex_1().min_h(0).w_full().overflow_hidden().justify_center().bg(DARK);
+  if (!Number.isFinite(width)) return room;
+  const { size, left } = sceneOf(width, LAYOUTS[LAYOUT]);
+  return room.child(paintScene(combs, now, size, LAYOUT).relative().left(left).flex_none());
 }
 
 /** A line in place of the rows, or above them. */

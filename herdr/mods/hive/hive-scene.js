@@ -2,8 +2,8 @@
 // under way and one on a cloud for each rented machine that is connected, a bubble over
 // each cell whose card needs you, and the bees. combs.js says which combs and cells
 // show, moving.js how high they are and where the bees fly, and hive-art.js has their
-// shapes. The tile Needs you of the layout hive-v3, in needs.js, has it as the design's
-// long strip, and draws it again many times a second.
+// shapes. The tile Needs you of the layout hive-v3, in needs.js, has it while nothing
+// needs you, and draws it again many times a second.
 //
 // Herdr has no canvas for a script. So what never moves, the floor and the cloud banks,
 // is a picture that herdr/bees.ts makes, and the rest is painted over it as paths.
@@ -40,9 +40,9 @@ function pathsOf(key, box, shapes) {
 /** How often the scene is drawn again, which is about 16 times a second, as in its design. */
 export const SCENE_MS = 62;
 
-/** The scene with these `combs`, on the floor and on clouds, as `at` of Moving gives them, at the time `now` in seconds, each of its pixels `size` big. What is in it goes by its corner, so whoever draws it makes it `absolute` or `relative`. */
-export function paintScene(combs, now, size) {
-  const layout = LAYOUTS.strip;
+/** The scene in the layout `name` of LAYOUTS, with these `combs`, on the floor and on clouds, as `at` of Moving gives them for that layout, at the time `now` in seconds, each of its pixels `size` big. What is in it goes by its corner, so whoever draws it makes it `absolute` or `relative`. */
+export function paintScene(combs, now, size, name = "panel") {
+  const layout = LAYOUTS[name];
   /** What has these shapes, in its `box` round the pixel `x`, `y`. They are built once for each `key`. */
   const paint = (x, y, box, key, shapes) => div().absolute().left((x + box.left) * size).top((y + box.top) * size).w(box.width * size).h(box.height * size)
     .children(pathsOf(key, box, shapes).map(({ color, path }) => div().absolute().left(0).top(0).size_full().child(globalThis.window.paint_path(path, color).size_full())));
@@ -85,7 +85,7 @@ export function paintScene(combs, now, size) {
       : { depth: comb.at[1], el: () => whole(`scene-cloud-${comb.index}`, cloudAt(comb)) })),
   ].sort((a, b) => a.depth - b.depth); // What stands further back is painted first.
   const bees = beesOf(combs).flatMap((bee) => {
-    const flying = flyingAt(bee, now);
+    const flying = flyingAt(bee, now, layout);
     if (flying === null) return [];
     const { x, y, flip, honey } = flying;
     return [paint(x, y, BEE_BOX, `bee ${flip} ${honey}`, () => beeShapes(flip, honey)).id(`scene-bee-${bee.id}`)];
@@ -93,7 +93,7 @@ export function paintScene(combs, now, size) {
   const bubbles = combs.flatMap(({ cells }) => cells).filter(({ kind, card }) => card > 0.8 && hasBubble(kind))
     .map(({ kind, x, y, high }) => paint(...bubbleAt(x, y - bobAt(now), Math.round(high)), BUBBLE_BOX, `bubble ${kind}`, () => bubbleShapes(kind)));
   // The picture has a clear pixel round it, which is cut off, since Herdr blends the edge of an image with whatever it keeps beside that.
-  const floor = image("mods/hive/pixel/strip.gif").absolute().left(-size).top(-size).w((layout.width + 2) * size).h((layout.height + 2) * size);
+  const floor = image(`mods/hive/pixel/${name}.gif`).absolute().left(-size).top(-size).w((layout.width + 2) * size).h((layout.height + 2) * size);
   return div().w(layout.width * size).h(layout.height * size).overflow_hidden().bg(DARK).child(floor).children(standing.map(({ el }) => el())).children(bees).children(bubbles);
 }
 
@@ -106,7 +106,7 @@ const cards = (count, statusOf) => combsOf(Array.from({ length: count }, (_, i) 
 const sampleCards = (count) => cards(count, all);
 const sample = (id, combs) => div().id(`scene-sample-${id}`).flex_none().child(paintScene(combs, SAMPLED, 1).relative());
 
-/** What `herdr-app check` draws, so that a mistake in the scene fails it: the strip with no card, with cards of every state, with as many as there are cells, and with more. */
+/** What `herdr-app check` draws, so that a mistake in the scene fails it: the scene with no card, with cards of every state, with as many as there are cells, and with more. */
 export function samples() {
   return [cards(0, all), cards(7, all), cards(48, () => "Working"), cards(60, all)].map((combs, i) => sample(i, risen(combs)));
 }
