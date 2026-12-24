@@ -56,7 +56,7 @@ const STATE = 74;
 const LOAD = 80;
 /** The bar in the columns CPU and Memory, beside the figure. */
 const TRACK = 46;
-/** From this wide the tile has all its columns at those widths. Below it, as beside the pane in a laptop's window, a row has no Up and no Per hour, which the pane has for the picked machine, and shorter bars, so that what a machine runs still has room. */
+/** From this wide the tile has all its columns at those widths, as in a window about 2865 wide. Below it, a row has no Up and no Per hour, which the pane has for the picked machine, and shorter bars, to leave more room for what a machine runs. From about 800 down, as in a window less than about 2365 wide, even that doesn't fit beside the pane, and the end of the rows is cut off. */
 const ALL_COLUMNS = 1100;
 const SHORT_LOAD = 50;
 const SHORT_TRACK = 16;
@@ -374,7 +374,7 @@ const SAMPLES = [
   [{ dispatcher: true }, [row("this Mac", "idle"), rented[1]], "all", 190, { whys: { "you@rent-9": null }, faint: true }],
   ...[[mine, { runs: RUNS }], [rented[0], { runs: [] }], [rented[2], { problem: "EACCES: permission denied, open '/Users/you/.hive/compute.jsonl'" }], [rented[1], null]].map(([one, runs]) => [{ dispatcher: true }, one === mine ? [mine] : [mine, one], "all", 335, { name: one.name, runs }]),
   ...[REFUSED, REFUSED.repeat(5), null].map((why) => [{ dispatcher: true }, [mine, rented[1]], "all", 355, { name: "you@rent-9", runs: { runs: RUNS }, whys: { "you@rent-9": why } }]),
-  [{ dispatcher: true }, [mine, rented[1]], "all", 220, { width: 894 }], // As in a window 1512 wide.
+  [{ dispatcher: true }, [mine, rented[1]], "all", 220, { width: 894 }], // Too narrow for Up and Per hour.
 ];
 
 export function samples(t) {

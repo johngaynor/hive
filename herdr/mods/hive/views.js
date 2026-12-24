@@ -18,7 +18,8 @@
 // click elsewhere can change that too.
 //
 // The layout hive-v3 has none of these views, but its own, Overview, Cards, Compute and Settings, as v3-view.js
-// has them. Its row, which is over the whole window, has at the left the word hive with the
+// has them. They are at the right, and the tile Needs you and Chat are at the left of every
+// one, so the switch between them changes only the right side. Its row, which is over the whole window, has at the left the word hive with the
 // version of hive beside it, the space selector, which space-menu.js draws, and a switch
 // between those views, and at the right the layout buttons, with V3 lit, and no gear. Before
 // the version is first read, and when a look can't read it, only the word is there, until a

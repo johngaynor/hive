@@ -2,7 +2,9 @@
 // What the tile Pipeline of the layout hive-v3 shows. How it is drawn is in pipeline-tile.test.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { factoryToShow, pipelineOf, stoodFor, usedIn } from "../../herdr/mods/hive/pipeline.js";
+import { cardsOfRepo, factoriesOf, factoryToShow, pipelineOf, repoToShow, reposOf, stoodFor, usedIn } from "../../herdr/mods/hive/pipeline.js";
+import { plain as drawnPlain } from "../../herdr/mods/hive/plain.js";
+import { plain } from "../../src/plain.ts";
 
 const MINUTE = 60_000;
 const FOLDER = "/hive/factories/main";
@@ -132,11 +134,65 @@ const SHOWN: [what: string, cards: Card[], used: string[], kept: string | null, 
   ["the one kept, though another has more cards by now", [...working(FOLDER, 1), ...working(OTHER, 2)], [], FOLDER, true, FOLDER],
   ["the one kept that the space uses, though only another has cards by now", working(OTHER, 1), [FOLDER, OTHER], FOLDER, true, FOLDER],
   ["another once the one kept is neither used nor a card's", working(OTHER, 1), [OTHER], FOLDER, true, OTHER],
+  ["the one with the most cards, and not the first by name or one that the space uses, once the one kept is gone", [...working(FOLDER, 1), ...working(OTHER, 2)], [FOLDER], "/z/gone", true, OTHER],
   ["the one kept while something isn't known, though another has the cards", working(OTHER, 1), [OTHER], FOLDER, false, FOLDER],
 ];
 for (const [what, cards, used, kept, sure, shows] of SHOWN) {
   test(`the factory that shows is ${what}`, () => assert.equal(factoryToShow(cards, used, kept, sure), shows));
 }
+
+/** Each row is the cards, the factories that the space uses, the one that shows, and the folders and names of those to choose from. */
+const CHOICES: [what: string, cards: Card[], used: string[], shows: string | null, choices: [folder: string, name: string][]][] = [
+  ["those that the space uses and those that only a card has, by name and not by path", working("/z/docs", 1), [OTHER, FOLDER], FOLDER, [["/z/docs", "docs"], [FOLDER, "main"], [OTHER, "text"]]],
+  ["one that the space uses twice and a card has only once", working(FOLDER, 2), [FOLDER, FOLDER], FOLDER, [[FOLDER, "main"]]],
+  ["not that of a finished card, nor any for a card of none", [...finished(OTHER, 1), ...working(null, 1)], [FOLDER], FOLDER, [[FOLDER, "main"]]],
+  ["two of the same name, by path", working("/z/default", 1), ["/a/default"], "/a/default", [["/a/default", "default"], ["/z/default", "default"]]],
+  ["the one that shows too, though neither the space nor a card is known to have it", working(OTHER, 1), [], FOLDER, [[FOLDER, "main"], [OTHER, "text"]]],
+  ["none when none shows", [], [], null, []],
+];
+for (const [what, cards, used, shows, choices] of CHOICES) {
+  test(`the factories to choose from are ${what}`, () => assert.deepEqual(factoriesOf(cards, used, shows).map(({ folder, name }) => [folder, name]), choices));
+}
+
+test("the panel's signs for control characters are those that hive prints", () => {
+  const all = Array.from({ length: 0x100 }, (_, code) => `a${String.fromCharCode(code)}b`).join("") + "\r\n␛é🐝";
+  assert.equal(drawnPlain(all), plain(all));
+});
+
+const API = { name: "api", folder: "/code/api" };
+const WEB = { name: "web", folder: "/code/web" };
+/** Each row is the repos as the panel read them, the one picked, those to choose from and the one that shows, which is null for all. */
+const REPOS: [what: string, repos: { name: string; folder: string }[] | null | undefined, picked: string | null, choices: string[], shows: string | null][] = [
+  ["no repos read yet", undefined, "web", [], null],
+  ["no list of them, as outside a space with several", null, "web", [], null],
+  ["one repo", [WEB], "web", [], null],
+  ["several and no pick", [API, WEB], null, ["api", "web"], null],
+  ["several and one of them picked", [API, WEB], "web", ["api", "web"], "web"],
+  ["several and a pick that is gone", [API, WEB], "docs", ["api", "web"], null],
+];
+for (const [what, repos, picked, choices, shows] of REPOS) {
+  test(`with ${what}, there are ${choices.length} repos to choose from, and ${shows ?? "all"} shows`, () => {
+    assert.deepEqual(reposOf(repos), choices);
+    assert.equal(repoToShow(reposOf(repos), picked), shows);
+  });
+}
+
+test("the counts and the columns are of the cards of the picked factory in the picked repo, or in all of them", () => {
+  const cards = [
+    card("api-main", "Working", 0, { repo: "api" }),
+    card("web-main", "Asking", 1, { repo: "web" }),
+    card("api-text", "Working", 1, { repo: "api", factory: OTHER }),
+    card("web-text", "Stuck", 1, { repo: "web", factory: OTHER }),
+  ];
+  const shownOf = (folder: string, repo: string | null) => {
+    const { under, needs, columns } = pipelineOf(cardsOfRepo(cards, repo), folder, GRAPH);
+    return [under, needs, Object.fromEntries(columns.filter(({ cards }) => cards.length > 0).map(({ step, cards }) => [step, cards.map(({ name }) => name)]))];
+  };
+  assert.deepEqual(shownOf(FOLDER, null), [2, 1, { plan: ["api-main"], build: ["web-main"] }]);
+  assert.deepEqual(shownOf(FOLDER, "web"), [1, 1, { build: ["web-main"] }]);
+  assert.deepEqual(shownOf(OTHER, null), [2, 1, { build: ["web-text", "api-text"] }]);
+  assert.deepEqual(shownOf(OTHER, "api"), [1, 0, { build: ["api-text"] }]);
+});
 
 type Named = { uses?: { folder: string }; problem?: string; unsure?: true };
 const DOCS = { name: "docs", uses: { folder: OTHER } };
