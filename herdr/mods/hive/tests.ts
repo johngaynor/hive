@@ -33,6 +33,10 @@ export interface Row {
   since: number | null;
   /** How many of its tests have ended and failed, and how many there are, or null when that isn't known. */
   tests: { ended: number; failed: number; all: number | null } | null;
+  /** Whether `all` of its tests is an estimate, by how many the last run that passed had. Left out when it isn't, or isn't known. */
+  about?: true;
+  /** The checkout whose tests it runs, by which the list Agents finds the rows of a card. Left out when it has no run, or one that left no checkout. */
+  checkout?: string;
   /** The areas of the tests that its run is of, or none when it is of them all. Left out when nothing is known of its run: by a dispatcher of an older hive, and on this computer's row when no dispatcher runs. */
   areas?: string[];
   /** The shard of `areas`, or of all the tests with none, that its run is, such as 2/4, or "" when it is no shard. Left out as `areas` is. */
@@ -124,18 +128,19 @@ function ofWhich(of?: Of): string {
 }
 
 /** What the run of the tests of `checkout` is for, and how far it is. A run by hand has no step. `isOwn` is false for a run of a worker that was started with hive worker. `tally` is what the dispatcher says of its tests, and `of` its areas and shard, which one of an older hive doesn't. */
-function runIn(checkout: string, isOwn = true, tally?: Tally, of?: Of): Pick<Row, "text" | "more" | "tests" | "id" | "areas" | "shard"> {
+function runIn(checkout: string, isOwn = true, tally?: Tally, of?: Of): Pick<Row, "text" | "more" | "tests" | "about" | "checkout" | "id" | "areas" | "shard"> {
   const name = path.basename(checkout);
-  const doing = (text: string, tests: Row["tests"], id: string | null = null) => ({ text, more: `${text}${ofWhich(of)}, in ${checkout}`, tests, ...(id === null ? {} : { id }), ...of });
+  const doing = (text: string, tests: Pick<Row, "tests" | "about">, id: string | null = null) => ({ text, more: `${text}${ofWhich(of)}, in ${checkout}`, ...tests, checkout, ...(id === null ? {} : { id }), ...of });
   try {
     const run = readRun(checkout);
-    const { ended, failed, all } = countOf(checkout, tally);
+    const { ended, failed, all, about } = countOf(checkout, tally);
     // A routine's runs share their checkout, and the count in it is only of the one on this computer's own worker. So without the dispatcher's, any other has none.
-    const tests = tally !== undefined || isOwn || routineIn(checkout) === null ? { ended, failed, all } : null;
+    const isKnown = tally !== undefined || isOwn || routineIn(checkout) === null;
+    const tests = isKnown ? { tests: { ended, failed, all }, ...(about && all !== null ? { about } : {}) } : { tests: null };
     const inStep = run !== null && isLocked(checkout);
     return doing(inStep ? `${name} · ${position(factoryFor(run, { fetch: false }), run).next}` : name, tests, inStep ? headOf(run.card).id : null); // A run by hand in a card's worktree is no step's.
   } catch {
-    return doing(name, null); // Such as a checkout that is being removed.
+    return doing(name, { tests: null }); // Such as a checkout that is being removed.
   }
 }
 

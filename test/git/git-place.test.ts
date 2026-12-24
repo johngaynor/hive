@@ -1,4 +1,4 @@
-// Starts hive: resume, stop, test, watch
+// Starts hive: log, resume, stop, test, watch
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -76,6 +76,15 @@ const REPLACED: [what: string, replace: (made: Made) => void, says: (made: Made)
   ["commondir names nothing", ({ own }) => writeFileSync(path.join(own, "commondir"), "\n"), ({ shared }) => `the commondir of its git folder leads to no git folder, and should lead to ${shared}.`],
   ["commondir names a folder that isn't there", ({ own, folder }) => writeFileSync(path.join(own, "commondir"), `${folder}/gone\n`), ({ folder, shared }) => `the commondir of its git folder leads to "${folder}/gone", and should lead to ${shared}.`],
   ["commondir goes through a link and back up", ({ own, shared, otherRepo }) => writeFileSync(path.join(own, "commondir"), `${throughLink(own, shared, otherRepo)}\n`), ({ own, shared }) => `the commondir of its git folder leads to "${own}/a/../g", and should lead to ${shared}.`],
+  [
+    "commondir has its own line, in a git folder that was moved to another repo and has a link in its place",
+    ({ own, otherRepo }) => {
+      mkdirSync(path.join(otherRepo, "worktrees"));
+      renameSync(own, path.join(otherRepo, "worktrees/a-card"));
+      symlinkSync(path.join(otherRepo, "worktrees/a-card"), own);
+    },
+    ({ shared, otherRepo }) => `the commondir of its git folder leads to "${otherRepo}/worktrees/a-card/../..", and should lead to ${shared}.`,
+  ],
   ["commondir isn't UTF-8, beside a link to the right folder that it is like", ({ own, shared }) => writeFileSync(path.join(own, "commondir"), notUtf8(own, shared)), ({ shared }) => `the commondir of its git folder can't be read as a path (it isn't UTF-8), and should lead to ${shared}.`],
   ["commondir has a NUL after the git folder of another repo", ({ own, shared, otherRepo }) => writeFileSync(path.join(own, "commondir"), `${otherRepo}\0${"/..".repeat(otherRepo.split("/").length - 1)}${shared}\n`), ({ shared }) => `the commondir of its git folder can't be read as a path (it has a NUL in it), and should lead to ${shared}.`],
   // The file may be one that whoever made the link can't read, so what it holds isn't shown.
@@ -172,7 +181,8 @@ for (const [what, replace, says] of REPLACED) {
   });
 }
 
-for (const args of [["resume"], ["stop"], ["test"], ["test", "--changed"]]) {
+// A chat that looks into a card goes by how hive log ends before each git and gh that it runs there, as herdr/mods/hive/chat.md says.
+for (const args of [["resume"], ["stop"], ["test"], ["test", "--changed"], ["log"]]) {
   test(`hive ${args.join(" ")} fails in a worktree whose .git was replaced, and starts nothing`, (t) => {
     const claude = fakeClaude(t, [asks]);
     const made = cardWorktree(t);
