@@ -247,13 +247,13 @@ const STAGES: [what: string, make: (t: TestContext) => string, settings: string,
 for (const [what, make, settings, step, problem] of STAGES) {
   test(`${what} ${problem === undefined ? `gives cards that start at ${step}` : "can't be used for cards"}`, (t) => {
     const folder = make(t);
-    const { plain, factory, automations: none } = readForCards(folder);
+    const { plain, factory, automations: none, imports } = readForCards(folder);
     assert.deepEqual(none, []);
     automation("nightly", settings)(folder);
     assert.equal(expanded(folder), plain, "a card under way goes on");
     if (problem !== undefined) return assert.deepEqual(problemsIn(() => readForCards(folder)), [`automations/nightly: ${problem}`]);
     const displayName = settings.startsWith("displayName") ? "Nightly" : "";
-    assert.deepEqual(readForCards(folder), { plain, factory, automations: [{ name: "nightly", displayName, isOn: true, step, text: "Look for what broke.\n" }] });
+    assert.deepEqual(readForCards(folder), { plain, factory, automations: [{ name: "nightly", displayName, isOn: true, step, text: "Look for what broke.\n" }], imports });
   });
 }
 

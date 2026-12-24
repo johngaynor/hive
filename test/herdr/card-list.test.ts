@@ -39,7 +39,7 @@ const BARS: [what: string, tests: { ended: number; failed: number; all: number |
   ["143 of an estimated total", { ended: 143, failed: 0, all: 185, about: true }, ": 143 of about 185", HALF, null, "143/~185"],
   ["143 of no known total, of which 2 failed", { ended: 143, failed: 2, all: null, about: true }, ": 143 so far, 2 failed", "stripes", "2 failed", "143"],
   ["87, more than the total that they report,", { ended: 87, failed: 0, all: null, about: false }, ": 87 so far", "stripes", null, "87"],
-  ["none yet of a reported total",{ ended: 0, failed: 0, all: 185, about: false }, "", "0%", null, "0/185"],
+  ["none yet of a reported total", { ended: 0, failed: 0, all: 185, about: false }, "", "0%", null, "0/185"],
   ["none yet of an estimated total", { ended: 0, failed: 0, all: 185, about: true }, "", "0%", null, "0/~185"],
   ["none yet of no known total", { ended: 0, failed: 0, all: null, about: true }, "", "stripes", null, ""],
 ];

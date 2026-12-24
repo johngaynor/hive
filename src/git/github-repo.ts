@@ -21,13 +21,7 @@ const FULL_NAME = /^[\w.-]+\/[\w.-]+$/;
  * address, which can hold a token.
  */
 export function githubRepoOf(checkout: string): string | null {
-  const repos = new Map<string, string>();
-  // Each remote has a line for fetches and then one for pushes. As for gh, the second counts only where the first isn't on GitHub.
-  for (const line of git(checkout, "remote", "--verbose").split("\n")) {
-    const [, name, address] = /^([^\t]+)\t(.*) \((?:fetch|push)\)/.exec(line) ?? [];
-    const repo = ADDRESS.exec(address ?? "")?.[1];
-    if (name !== undefined && repo !== undefined && !repos.has(name)) repos.set(name, repo);
-  }
+  const repos = remotesOf(checkout);
   if (repos.size === 0) return null;
   const names = [...FIRST.filter((name) => repos.has(name)), ...[...repos.keys()].filter((name) => !FIRST.includes(name))];
   const marks = marksOf(checkout);
@@ -35,6 +29,23 @@ export function githubRepoOf(checkout: string): string | null {
   if (marked === undefined) return repos.get(names[0]!)!;
   const mark = marks.get(marked)!;
   return FULL_NAME.test(mark) ? mark : repos.get(marked)!; // It is "base" for the remote's own repo.
+}
+
+/** The repo on GitHub, as owner/name, that the remote `origin` leads to, whatever the other remotes are, or null when that isn't on github.com or isn't there. */
+export function originRepoOf(checkout: string): string | null {
+  return remotesOf(checkout).get("origin") ?? null;
+}
+
+/** The repo of each remote that is on github.com, as owner/name, by the remote's name. */
+function remotesOf(checkout: string): Map<string, string> {
+  const repos = new Map<string, string>();
+  // Each remote has a line for fetches and then one for pushes. As for gh, the second counts only where the first isn't on GitHub.
+  for (const line of git(checkout, "remote", "--verbose").split("\n")) {
+    const [, name, address] = /^([^\t]+)\t(.*) \((?:fetch|push)\)/.exec(line) ?? [];
+    const repo = ADDRESS.exec(address ?? "")?.[1];
+    if (name !== undefined && repo !== undefined && !repos.has(name)) repos.set(name, repo);
+  }
+  return repos;
 }
 
 /** What `gh repo set-default` wrote of each remote that it marked, by the remote's name. */

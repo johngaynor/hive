@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { git } from "../../src/git/git.ts";
-import { githubRepoOf } from "../../src/git/github-repo.ts";
+import { githubRepoOf, originRepoOf } from "../../src/git/github-repo.ts";
 import { clonedRepo } from "../fake-claude.ts";
 
 const at = (repo: string) => `https://github.com/${repo}.git`;
@@ -29,6 +29,20 @@ for (const [what, remotes, settings, repo] of REMOTES) {
     for (const [name, url] of Object.entries(remotes)) git(checkout, "remote", "add", name, url);
     for (const [name, value] of Object.entries(settings)) git(checkout, "config", name, value);
     assert.equal(githubRepoOf(checkout), repo);
+  });
+}
+
+/** Each row is what a checkout has as above, and the repo on GitHub that its origin alone leads to. */
+const ORIGINS: [what: string, remotes: Record<string, string>, settings: Record<string, string>, repo: string | null][] = [
+  ["an origin on GitHub beside an upstream", { upstream: at("acme/api") }, { "remote.origin.url": at("you/api") }, "you/api"],
+  ["an origin on no GitHub beside an upstream", { upstream: at("acme/api") }, {}, null],
+];
+for (const [what, remotes, settings, repo] of ORIGINS) {
+  test(`with ${what}, its origin leads to ${repo ?? "no repo on GitHub"}`, (t) => {
+    const { checkout } = clonedRepo(t, { space: false });
+    for (const [name, url] of Object.entries(remotes)) git(checkout, "remote", "add", name, url);
+    for (const [name, value] of Object.entries(settings)) git(checkout, "config", name, value);
+    assert.equal(originRepoOf(checkout), repo);
   });
 }
 
