@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
-import { NAMED, SAYS_SHARD, SAYS_WITHOUT, WAITS, bothIdle, cardAt, countedBefore, didFor, dispatchHere, firstIn, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownHome, portOf, repoWithFile, shardsIn, startDispatcher, startTest, startUnfit, startWorker, startedBy, statuses, tokenOf, uses, withoutIn } from "../dispatching.ts";
+import { NAMED, SAYS_SHARD, SAYS_WITHOUT, WAITS, bothIdle, cardAt, countedBefore, didFor, dispatchHere, firstIn, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownHome, portOf, repoWithFile, shardsIn, startDispatcher, startTest, startUnfit, startWorker, startedBy, statuses, tableIn, tokenOf, uses, withoutIn } from "../dispatching.ts";
 import { hiveFolder, save } from "../../src/files.ts";
 import { OWN, dispatcherFile } from "../../src/runner/reach.ts";
 import { standsHere } from "../../src/runner/stands.ts";
@@ -68,6 +68,16 @@ for (const [what, at, shards, areas, others, marks] of MARKED) {
   });
 }
 
+/** The number of the run that each machine has, by the machine's name, as the dispatcher's table has them. */
+function numbersIn(home: string): Record<string, number> {
+  const table = tableIn(home, true);
+  try {
+    return Object.fromEntries(table.prepare("SELECT id, worker_id FROM runs WHERE status = 'running'").all().map(({ id, worker_id: worker }) => [String(worker), Number(id)]));
+  } finally {
+    table.close();
+  }
+}
+
 /** Each row is a run: how many shards its repo's hive.yaml splits the tests into, the areas that it runs, which took 600 seconds before when it goes in shards, the names of the free workers beside the dispatcher's own, and the areas and shard that the dispatcher says of each machine that runs it. */
 const SAYS_OF_RUN: [what: string, shards: number | undefined, areas: string[], others: string[], says: [areas: string[], shard: string][]][] = [
   ["a shard", 2, [], ["mini"], [[[], "1/2"], [[], "2/2"]]],
@@ -77,7 +87,7 @@ const SAYS_OF_RUN: [what: string, shards: number | undefined, areas: string[], o
 ];
 
 for (const [what, shards, areas, others, says] of SAYS_OF_RUN) {
-  test(`the dispatcher says the areas and the shard of ${what} on the machine that runs it`, async (t) => {
+  test(`the dispatcher says the areas, the shard and the number of ${what} on the machine that runs it`, async (t) => {
     const { home, said } = await startDispatcher(t, NAMED);
     const homes = [home, ...others.map((name) => {
       const computer = otherComputer(t, tokenOf(home));
@@ -91,6 +101,9 @@ for (const [what, shards, areas, others, says] of SAYS_OF_RUN) {
     await until("a runs on each machine", () => homes.every((one) => hasBegun(one, "a")));
     const busy = (await standsHere())!.machines.filter(({ state }) => state === "busy");
     assert.deepEqual(busy.map(({ areas, shard }) => [areas, shard]).sort((a, b) => String(a[1]).localeCompare(String(b[1]))), says);
+    const numbers = numbersIn(home);
+    assert.equal(Object.keys(numbers).length, says.length, "each machine has a run in the table");
+    assert.deepEqual(Object.fromEntries(busy.map(({ name, run }) => [name, run])), numbers);
     for (const one of homes) letEnd(one, "a");
     assert.equal(await run.ended, 0, run.said());
   });

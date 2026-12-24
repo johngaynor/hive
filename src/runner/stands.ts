@@ -12,7 +12,7 @@ import type { Dispatcher, RentingState, State, WorkerState } from "./reach.ts";
 /** How long the dispatcher has to answer, in milliseconds. */
 const LIMIT = 5000;
 
-/** A machine, with the areas and the shard of its run when the dispatcher says them. No one knows since when this computer is idle until its own worker has asked for a run. */
+/** A machine, with the areas, the shard and the number of its run when the dispatcher says them. No one knows since when this computer is idle until its own worker has asked for a run. */
 export type Stand = Omit<WorkerState, "since"> & {
   since: number | null;
   /** Whether the dispatcher's own worker stands so, and not one that was started with hive worker, on this computer or another. */
