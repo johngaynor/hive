@@ -42,6 +42,12 @@ export function position(factory: Factory, run: Run): { next: string; gate?: Gat
   return { next: last.next, gate: gatesOf(factory.steps[last.step]!, run)[last.answers.length] ?? sendBackGate(factory, run), slices: last.slices };
 }
 
+/** Whether `run` is a benchmark's trial that ends where its card would go to `next`: at the factory's end, or before a step that its list has, or one that is inside such a step. */
+export function endsTrial(factory: Factory, { trial }: Pick<Run, "trial">, next: string): boolean {
+  if (trial === undefined) return false;
+  return next === END || [next, ...factory.steps[next]!.within.map(({ name }) => name)].some((name) => trial.stopBefore.includes(name));
+}
+
 /** The gates of `step` that ask in `run`: those with no label, and those whose label its card had as it began. */
 export function gatesOf({ gates }: Pick<Step, "gates">, { labels = [] }: Pick<Run, "labels">): Gate[] {
   return gates.filter(({ label }) => label === undefined || labels.includes(label));

@@ -161,4 +161,9 @@ What a trial leaves out:
 
 **Its steps' agents may do what a card's may.** So a step that is to reach GitHub, such as `pr`, belongs among those to stop before.
 
+**Its services come up [as a card's do](step-keys.md#bringing-up-a-steps-services),** which leaves two gaps in a repo whose `hive.yaml` names services:
+
+- **Two trials of one task that run at once share a Compose project,** since hive calls it by the worktree's folder, which has the same name in both. One then replaces or brings down the services of the other.
+- **Services that a last step keeps up stay up,** as with `x-keep-services: true`, when the trial goes to the factory's end. No watch brings them down. While the trial's worktree is there, a card that needs their slot does, and after that it is yours to do.
+
 **Its log is that of the trial's repo,** the file `hive-log.jsonl` in the `.git` folder of `repo`, with each step's time and cost and the findings. The real repo's log gets no line, and `removeTrialRepo` removes the trial's with the rest.

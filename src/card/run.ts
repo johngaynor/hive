@@ -16,7 +16,7 @@ import { servicesDown, splitAppLine } from "../services/services.ts";
 import { commitIn, scoreStep, scorersOf } from "./score.ts";
 import { cardsShown, isSeenTo, runStep } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
-import { MOST_TIMES, QUESTION, isFinished, keepsServices, position, ranTooOften, waitsFor } from "./position.ts";
+import { MOST_TIMES, QUESTION, endsTrial, isFinished, keepsServices, position, ranTooOften, waitsFor } from "./position.ts";
 import { holdOf, saveRun } from "./run-file.ts";
 import type { CardPut, CardStart, CaseCard, Handoff, Run, Trial } from "./run-types.ts";
 import type { IssueName } from "../trackers/tracker.ts";
@@ -89,7 +89,7 @@ async function goOn(factory: Factory, run: Run, on: NonNullable<Parameters<typeo
       }
       return "gate";
     }
-    if (run.trial !== undefined && (next === END || isBefore(factory, run.trial, next))) return endTrial(run, run.trial, "done");
+    if (run.trial !== undefined && endsTrial(factory, run, next)) return endTrial(run, run.trial, "done");
     if (next === END) {
       await blockByWaits(run);
       return slices === undefined ? "end" : "sliced";
@@ -136,11 +136,6 @@ async function goOn(factory: Factory, run: Run, on: NonNullable<Parameters<typeo
     }
     await scoreStep(scorers, run, handoff, from, { doing: on.doing, waiting: waitingAs(`the judge of ${next}`) });
   }
-}
-
-/** Whether the trial ends before the step called `next`, since its list has that step or one that it is inside. */
-function isBefore(factory: Factory, { stopBefore }: Trial, next: string): boolean {
-  return [next, ...factory.steps[next]!.within.map(({ name }) => name)].some((name) => stopBefore.includes(name));
 }
 
 /** Saves that `trial`, which is of `run`, has ended, and how, and gives back why the run stopped. */

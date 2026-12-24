@@ -323,6 +323,7 @@ const interrupt = (pid: number) => process.kill(-pid, "SIGINT");
 const ways = (...own: string[]) => own.map((one) => `  node ${CLI} ${one}\n`).join("");
 const CHANGE = 'answer "<what to change>"';
 const NEXT = `\nStopped after plan was done, before the next step, build, started. To go on with build, as it is or with what to do differently:\n${ways("resume", CHANGE)}`;
+const TRIAL_ENDS = `\nStopped after plan was done. To go on with it:\n${ways("resume")}`;
 const ASKED = `\nStopped after plan handed off, and the card waits for your answer. To see what it asks, or to answer it:\n${ways("resume", "answer approve", CHANGE)}`;
 
 interface StoppedJudge {
@@ -339,6 +340,8 @@ interface StoppedJudge {
   more?: object;
   /** Whether a gate of plan asks every card. */
   asksFirst?: boolean;
+  /** The steps that it ends before, when it is a benchmark's trial. */
+  stopBefore?: string[];
   /** How hive ends, and all that it says as it does. */
   ends?: unknown[];
   says: string;
@@ -349,13 +352,16 @@ const STOPPED: StoppedJudge[] = [
   { how: "hive stop", stop: stopCard, step: "plan", then: "a next step", next: "build", says: NEXT, stopSays: `The card has stopped. No hive watch runs it again until you go on with it, as it was or with what to do differently:\n${ways("resume", CHANGE)}` },
   { how: "hive stop", stop: stopCard, step: "plan", then: "a gate that asks", next: "build", asksFirst: true, says: ASKED, stopSays: `The card has stopped, and waits for your answer. To see what it asks, or to answer it:\n${ways("resume", "answer approve", CHANGE)}` },
   { how: "hive stop", stop: stopCard, step: "pr", before: [handedOff("qa", "pr")], then: "the end", next: END, says: `\nStopped after pr was done. To go on with it:\n${ways("resume")}`, stopSays: `The card is held. No hive watch sends it back to a step or has GitHub merge it until you go on with it:\n${ways("resume")}` },
+  { how: "hive stop", stop: stopCard, step: "plan", then: "the step that its trial ends before", next: "build", stopBefore: ["build"], says: TRIAL_ENDS, stopSays: `The card has stopped. To go on with it:\n${ways("resume")}` },
+  { how: "hive stop", stop: stopCard, step: "pr", before: [handedOff("qa", "pr")], then: "the end of its trial", next: END, stopBefore: [], says: `\nStopped after pr was done. To go on with it:\n${ways("resume")}`, stopSays: `The card has stopped. To go on with it:\n${ways("resume")}` },
   { how: "Ctrl-C", stop: interrupt, step: "plan", then: "a next step", next: "build", says: NEXT },
+  { how: "Ctrl-C", stop: interrupt, step: "plan", then: "the step that its trial ends before", next: "build", stopBefore: ["build"], says: TRIAL_ENDS },
   { how: "Ctrl-C", stop: interrupt, step: "plan", then: "a gate that asks", next: "build", asksFirst: true, says: ASKED },
   { how: "Ctrl-C", stop: interrupt, step: "plan", then: "a breakdown", next: END, more: { slices }, says: `\nStopped before its sub-issues were made. To go on with it, as it was or with what to do differently:\n${ways("resume", CHANGE)}` },
   { how: "SIGTERM", stop: (pid) => process.kill(pid, "SIGTERM"), step: "plan", then: "a next step", next: "build", ends: [null, "SIGTERM"], says: "" },
 ];
 
-for (const { how, stop, step, before = [], then, next, more = {}, asksFirst = false, ends = [130, null], says, stopSays } of STOPPED) {
+for (const { how, stop, step, before = [], then, next, more = {}, asksFirst = false, stopBefore, ends = [130, null], says, stopSays } of STOPPED) {
   test(`a judge of ${step}, before ${then}, that ${how} stops is logged as killed, the step stays done, and hive says how to go on`, async (t) => {
     fakeGh(t); // hive stop asks it whether GitHub may still merge a card at its end.
     const claude = fakeClaude(t, [answered("main", { status: "done", handoff: "It is done.", ...more })]);
@@ -367,7 +373,7 @@ for (const { how, stop, step, before = [], then, next, more = {}, asksFirst = fa
     const folder = withScorer(copyOfFactory(t), step, step);
     if (asksFirst) swap(folder, "factory.yaml", PLAN_GATE, ASKS_ALL);
     const { checkout, worktree, run } = cardIn(t, folder, ...before);
-    saveRun(run);
+    saveRun({ ...run, ...(stopBefore === undefined ? {} : { trial: { stopBefore, repo: "/repo" } }) });
 
     // It has a process group of its own, as in a terminal, or the interrupt would reach these tests.
     const running = spawn(process.execPath, [CLI, "resume"], { cwd: worktree, stdio: ["ignore", "ignore", "pipe"], detached: true });

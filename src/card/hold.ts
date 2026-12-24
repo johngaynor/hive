@@ -10,7 +10,7 @@ import { END } from "../factory/factory.ts";
 import { readPull, turnOffAutoMerge } from "../git/pulls.ts";
 import type { Pull } from "../git/pulls.ts";
 import type { NoGitThere } from "../git/place.ts";
-import { position } from "./position.ts";
+import { endsTrial, position } from "./position.ts";
 import { stopRun } from "./stop.ts";
 import { factoryFor } from "./run-factory.ts";
 import { ChangedRun, cancellationOf, holdOf, isLocked, readRun } from "./run-file.ts";
@@ -23,6 +23,8 @@ interface Stopped {
   atEnd: boolean;
   /** Whether it waits for the human's answer, as when a judge graded its step before the step's gate asked. */
   asks: boolean;
+  /** Whether it is a benchmark's trial that ends before another step runs, so that none is left to take an answer. */
+  endsNext: boolean;
   /** What is wrong with its run, which something other than hive changed or removed as the card ran, so that it can't go on, or null when nothing is. */
   changed: string | null;
   /** Why GitHub may still merge the pull request of a card at its end, or of one whose run was changed, by itself, or null when it doesn't. */
@@ -42,13 +44,14 @@ export async function stopCard(checkout: string): Promise<Stopped> {
   if (!isAtEnd(checkout)) return stoppedMidway(checkout);
   holdOf(checkout).put();
   if (isLocked(checkout)) await stopRunning(checkout); // The watch took it up just before the hold was there to see.
-  return isAtEnd(checkout) ? { atEnd: true, asks: false, changed: null, mayMerge: await findAndKeep(checkout, () => readRun(checkout)!.started) } : stoppedMidway(checkout);
+  return isAtEnd(checkout) ? { atEnd: true, asks: false, endsNext: false, changed: null, mayMerge: await findAndKeep(checkout, () => readRun(checkout)!.started) } : stoppedMidway(checkout);
 }
 
 /** How the card in `checkout` stands, which was stopped and isn't known to be at its end. When something other than hive changed its run, its pull request is kept unmerged. */
 async function stoppedMidway(checkout: string): Promise<Stopped> {
   const changed = changeIn(checkout);
-  return { atEnd: false, asks: placeOf(checkout)?.gate !== undefined, changed, mayMerge: changed === null ? null : await findAndKeep(checkout) };
+  const place = placeOf(checkout);
+  return { atEnd: false, asks: place?.gate !== undefined, endsNext: place?.endsNext === true, changed, mayMerge: changed === null ? null : await findAndKeep(checkout) };
 }
 
 /** What is wrong with the run in `checkout`, when something other than hive changed or removed it, or null. What else may be wrong with it is for hive resume to say. */
@@ -98,17 +101,19 @@ function isWaiting(checkout: string): boolean {
   return !isLocked(checkout) && isAtEnd(checkout);
 }
 
-/** Whether the card has been through all its steps, and neither asks anything nor is to be broken down. One whose factory can't be read, or whose run something else changed, isn't known to be. */
+/** Whether the card has been through all its steps, and neither asks anything nor is to be broken down. One whose factory can't be read, or whose run something else changed, isn't known to be. A benchmark's trial never is, since it has no pull request to hold. */
 function isAtEnd(checkout: string): boolean {
   const place = placeOf(checkout);
-  return place?.next === END && place.gate === undefined && place.slices === undefined;
+  return place?.next === END && place.gate === undefined && place.slices === undefined && !place.endsNext;
 }
 
-/** Where the card in `checkout` goes next, or null when its factory or its run can't be read, or something else changed the run. */
-function placeOf(checkout: string): ReturnType<typeof position> | null {
+/** Where the card in `checkout` goes next, and whether it is a benchmark's trial that ends there, or null when its factory or its run can't be read, or something else changed the run. */
+function placeOf(checkout: string): (ReturnType<typeof position> & { endsNext: boolean }) | null {
   try {
     const run = readRun(checkout)!;
-    return position(factoryFor(run), run);
+    const factory = factoryFor(run);
+    const place = position(factory, run);
+    return { ...place, endsNext: endsTrial(factory, run, place.next) };
   } catch (error) {
     if (error instanceof HiveError) return null;
     throw error;

@@ -94,6 +94,15 @@ const UNSTOPPABLE: [where: string, folderOf: (checkout: string, t: TestContext) 
     },
     /^This card isn't running, so there is nothing to stop\.\n$/,
   ],
+  [
+    "the worktree of a benchmark's trial that has ended",
+    (checkout) => {
+      const { folder } = makeWorktree(checkout, "A card");
+      saveRun({ ...newRun("A card", folder), handoffs: [{ step: "pr", text: "The link.", next: END, session: "main", answers: [] }], trial: { stopBefore: [], repo: "/repo", ended: "done" } });
+      return folder;
+    },
+    /^This trial has ended, so there is nothing to stop\.\n$/,
+  ],
 ];
 for (const [where, folderOf, says] of UNSTOPPABLE) {
   test(`hive stop is refused in ${where}`, (t) => {

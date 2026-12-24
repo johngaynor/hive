@@ -15,7 +15,7 @@ import { headOf } from "./card.ts";
 import { keepOutput, startApart, underWay } from "./detach.ts";
 import type { Apart, Kept } from "./detach.ts";
 import { startStepsCard } from "./issue-start.ts";
-import { MOST_TIMES, isFinished, issuesShown, position, waitsFor } from "./position.ts";
+import { MOST_TIMES, endsTrial, isFinished, issuesShown, position, waitsFor } from "./position.ts";
 import { runCard } from "./run.ts";
 import type { Stop } from "./run.ts";
 import type { Handoff, Run } from "./run-types.ts";
@@ -68,8 +68,8 @@ export async function runSteps(factory: Factory, run: Run, tell: Tell): Promise<
     const between = last !== undefined && last.note === undefined && last.next === next && startedAfter !== run.handoffs.length;
     if (gate !== undefined) tell.complain(`\nStopped after ${last!.step} handed off, and the card waits for your answer. ${TO_ANSWER}:\n${tell.commands(run.folder, "resume", ...repliesTo(run))}`);
     else if (slices !== undefined) tell.complain(`\nStopped before its sub-issues were made. To go on with it, as it was or with what to do differently:\n${tell.commands(run.folder, ...STUCK)}`);
-    // At its end, it has no step left to take an answer.
-    else if (next === END) tell.complain(`\nStopped after ${last!.step} was done. To go on with it:\n${tell.commands(run.folder, "resume")}`);
+    // At its end, or before a step that its trial ends before, it has no step left to take an answer.
+    else if (next === END || endsTrial(factory, run, next)) tell.complain(`\nStopped after ${last!.step} was done. To go on with it:\n${tell.commands(run.folder, "resume")}`);
     else if (between) tell.complain(`\nStopped after ${last.step} was done, before the next step, ${next}, started. To go on with ${next}, as it is or with what to do differently:\n${tell.commands(run.folder, ...STUCK)}`);
     else tell.complain(`\nStopped before ${next} was done. To run it again, as it was or with what to do differently:\n${tell.commands(run.folder, ...STUCK)}`);
     servicesDown(run.folder); // runCard's own finally doesn't run, since hive ends here.
