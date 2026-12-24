@@ -64,9 +64,10 @@ const TIMES = 14;
 const TIME = 40;
 /** The room free above and below a bar in its lane, and after its end, so that two bars don't touch. */
 const APART = 1;
-/** How round a bar is, and the room beside its words, as in the design. */
+/** How round a bar is, and the room beside the words of a step's and of a wait's, as in the design, where those of a wait start 5 from its edge. Here 1 of that is its border. */
 const ROUND = 4;
-const BESIDE = 5;
+const BESIDE = 7;
+const BESIDE_WAIT = 4;
 /** The size of the words in the chart, and of the times, and the line height at which no letter of a name or of the words is cut off. */
 const WORDS = 10;
 const SMALL = 9;
@@ -190,13 +191,13 @@ function overTime(t, { width, height, lanes, bars, waits, stops, joins, marks, n
   const at = (left, top, wide, high) => div().absolute().left(left).top(top).w(wide).h(high);
   /** A box for the bar in its lane, with nothing in it. */
   const box = (kind, { lane, left, width }, i) => at(left, lanes[lane].top + APART, Math.max(APART, width - APART), lanes[lane].high - 2 * APART).id(`card-timeline-${kind}-${i}`).rounded(ROUND).overflow_hidden();
-  const words = (text, color) => h_flex().relative().size_full().px(BESIDE).items_center().text_size(WORDS).line_height(LINE).font_semibold().text_color(color).child(div().min_w(0).truncate().child(text));
+  const words = (text, color, beside) => h_flex().relative().size_full().pl(beside).pr(beside).items_center().text_size(WORDS).line_height(LINE).text_color(color).child(div().min_w(0).truncate().child(text));
   return [
     heading(t, "Its steps over time").id("card-timeline-title-of-chart").child(legend(t)),
     h_flex().id("card-timeline-chart").flex_none().w_full().gap(NAMES_GAP).items_start()
-      .child(div().relative().flex_none().w(NAMES).h(height).children(lanes.map(({ top, high, ...its }, i) => {
+      .child(div().relative().flex_none().w(NAMES).h(height).children(lanes.map(({ top, high, isReached, ...its }, i) => {
         const step = plain(its.step);
-        return h_flex().id(`card-timeline-lane-${i}`).absolute().left(0).top(top).w(NAMES).h(high).justify_end().items_center().text_size(Math.min(11, high - 2)).line_height(LINE).font_semibold().text_color(t.foreground).tooltip(step)
+        return h_flex().id(`card-timeline-lane-${i}`).absolute().left(0).top(top).w(NAMES).h(high).justify_end().items_center().text_size(Math.min(11, high - 2)).line_height(LINE).font_semibold().text_color(isReached ? t.foreground : t.dim).tooltip(step)
           .child(div().min_w(0).truncate().child(step));
       })))
       .child(div().relative().flex_none().w(width).h(height + TIMES)
@@ -205,12 +206,12 @@ function overTime(t, { width, height, lanes, bars, waits, stops, joins, marks, n
         .children(joins.map(({ points, isBack }, i) => line(points, { width, height }, isBack ? t.ansi1 : t.dim, isBack).id(`card-timeline-join-${i}`)))
         .children(bars.map((bar, i) => box("bar", bar, i)
           .child(div().absolute().top(0).left(0).size_full().rounded(ROUND).bg(t.accent).opacity(bar.runs ? 1 : WORKED)) // Apart from the words, since only it is thinned.
-          .when(bar.words !== "", (el) => el.child(words(bar.words, bar.runs ? t.background : t.foreground)))))
+          .when(bar.words !== "", (el) => el.child(words(bar.words, bar.runs ? t.background : t.foreground, BESIDE).font_bold()))))
         .children(waits.map((wait, i) => box("wait", wait, i).border_1().border_dashed().border_color(t.blocked)
-          .when(wait.words !== "", (el) => el.child(words(wait.words, t.blocked)))))
+          .when(wait.words !== "", (el) => el.child(words(wait.words, t.blocked, BESIDE_WAIT).font_semibold()))))
         .children(stops.map(({ lane, left }, i) => at(left, lanes[lane].top + APART, STOPPED, lanes[lane].high - 2 * APART).id(`card-timeline-stop-${i}`).bg(t.muted)))
         .child(at(width, 0, THICK, height).id("card-timeline-now-line").bg(t.accent))
-        .child(h_flex().id("card-timeline-now").absolute().left(0).top(0).w(width - 4).h(lanes[0].top).justify_end().items_center().font_family(MONO).text_size(SMALL).line_height(1).font_semibold().text_color(t.accent).child(`now ${now}`))
+        .child(h_flex().id("card-timeline-now").absolute().left(0).top(0).w(width - 4).h(lanes[0].top).justify_end().items_center().font_family(MONO).text_size(SMALL).line_height(1).font_bold().text_color(t.accent).child(`now ${now}`))
         .children(marks.map((mark, i) => {
           const time = h_flex().id(`card-timeline-mark-${i}`).absolute().top(height).h(TIMES).items_center().font_family(MONO).text_size(SMALL).text_color(t.dim).child(mark.words);
           return i === marks.length - 1 ? time.right(0) : time.left(mark.left - TIME / 2).w(TIME).justify_center();

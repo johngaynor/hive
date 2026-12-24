@@ -43,6 +43,7 @@ function element(): any {
     if (name === "text_color") return (color: string) => ((target.color = color), proxy);
     if (name === "text_size") return (size: number) => ((target.textSize = size), proxy);
     if (name === "font_semibold") return () => ((target.bold = true), proxy);
+    if (name === "font_bold") return () => ((target.heavy = true), proxy); // Which is bolder than font_semibold.
     if (name === "font_medium") return () => ((target.medium = true), proxy);
     if (name === "font_family") return (font: string) => ((target.font = font), proxy);
     if (name === "bg") return (color: string) => ((target.fill = color), proxy);

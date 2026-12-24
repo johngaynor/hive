@@ -76,7 +76,7 @@ export function rowsOf(read, lines, now) {
  * `now` at its right, or null when no step started in the lines, or there is no room or no
  * known width. All places are in pixels. `height` is without the times below.
  *
- * - `lanes` has one for each of the card's `steps`, and then for each other step in the lines.
+ * - `lanes` has one for each of the card's `steps`, and then for each other step in the lines. One `isReached` when the lines have its step.
  * - `bars` are the steps, each in the lane with that number, with its time as `words` when it is wide enough. The one that `runs` goes to now.
  * - `waits` are the times that the card waited for the human, in the lane of the step that asked, with those words that fit.
  * - `stops` are where the steps began that were stopped. Nobody knows when those ended, so they have no bar.
@@ -98,9 +98,10 @@ export function chartOf(read, steps, lines, now, width) {
   const span = now - start;
   const x = (/** @type {number} */ time) => (span === 0 ? width : (Math.min(Math.max(time - start, 0), span) * width) / span);
 
-  const names = [...new Set([...steps, ...lines.filter(isOfStep).map(({ step }) => step)])];
+  const reached = new Set(lines.filter(isOfStep).map(({ step }) => step));
+  const names = [...new Set([...steps, ...reached])];
   const high = Math.max(LANE.least, Math.min(LANE.high, LANE.all / names.length));
-  const lanes = names.map((step, i) => ({ step, top: TOP + i * high, high }));
+  const lanes = names.map((step, i) => ({ step, isReached: reached.has(step), top: TOP + i * high, high }));
 
   /** @type {(Bar & { runs: boolean })[]} */
   const bars = [];

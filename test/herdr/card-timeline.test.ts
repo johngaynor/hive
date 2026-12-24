@@ -79,6 +79,7 @@ const CHARTS: [what: string, pid: number | null, lines: ReturnType<typeof line>[
     line(14, 0, "plan", "started"), line(14, 3, "plan", "failed", { seconds: 180 }), line(14, 3, "plan", "started"), line(14, 13, "plan", "done"), line(14, 22, "build", "started"), line(14, 22, "build", "crashed", { seconds: 0 }),
   ], [["plan", 0, 30, ""], ["plan", 30, 100, ""], ["build", 218, 2, ""]], [], [[[[130, PLAN_Y], [130, BUILD_Y], [218, BUILD_Y]], false]], []],
   ["with tests, which have no bar", 7, [line(14, 0, "build", "started"), line(14, 1, "build/tests", "started")], [["build", 0, 220, "22m · now"]], [], [], [], "build"],
+  ["with a line of before the first one, as when the clock was set back", null, [...PLAN_AT_14, line(13, 50, "build", "started"), line(14, 10, "build", "done", { seconds: 1200 })], [["plan", 0, 40, "4m"], ["build", 0, 100, "20m"]], [], [[[[40, PLAN_Y], [40, BUILD_Y]], false]], []],
   ["with a line of later than now, as when the clock was set back", 7, [...PLAN_AT_14, line(14, 30, "build", "started")], [["plan", 0, 40, "4m"], ["build", 218, 2, ""]], [], [[[[40, PLAN_Y], [40, BUILD_Y], [218, BUILD_Y]], false]], [], "build"],
 ];
 for (const [what, pid, lines, bars, waits, joins, stops, running] of CHARTS) {
