@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { cardsOf } from "../../herdr/mods/hive/cards.ts";
 import { lineNow } from "../../herdr/mods/hive/tests.ts";
 import { noteInUse } from "../../src/runner/in-use.ts";
 import { logTests } from "../../src/card/log.ts";
@@ -49,8 +50,9 @@ test("the panel says whose tests this computer runs, and how far they are", asyn
   reportTests(folder, { passed: 2, failed: 1 });
 
   assert.deepEqual(await look(), ["this Mac", "busy", "a-card · plan", `a-card · plan, in ${folder}`, { ended: 3, failed: 1, all: null }]);
-  const { since } = await rowHere();
+  const { since, checkout: its } = await rowHere();
   assert.ok(since! >= before && since! <= Date.now());
+  assert.deepEqual(cardsOf([checkout]).cards.map((card) => card.folder), [its], "the list Agents finds the card's row by it");
 
   await logTests(folder, run, "plan", async () => {
     reportTests(folder, { passed: 5, failed: 0 });
