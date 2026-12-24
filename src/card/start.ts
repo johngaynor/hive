@@ -50,14 +50,17 @@ export function isStartedElsewhere(error: unknown, repo: string, name: string): 
  * next watch carries it on whenever its watch is stopped. A factory that imports
  * is expanded first, and the card stays with the folder that this gives. `from`
  * is the factory's own folder when `factory` is such a folder already, as it is
- * for a sub-issue. A card with a `start` of its own begins at that step, which the
- * factory has to have still.
+ * for a sub-issue. The run keeps the SHAs that the import files name now, or with
+ * `from`, those in `imports`, of the card that led to this one, since the folder
+ * that both go through can't tell them. A card with a `start` of its own begins at
+ * that step, which the factory has to have still.
  */
-export function startCard(checkout: string, factory: string, { card, labels, issue, start: named }: Card, byWatch = false, from?: string): Started {
+export function startCard(checkout: string, factory: string, { card, labels, issue, start: named }: Card, byWatch = false, from?: string, imports?: Run["imports"]): Started {
   refuseOthers(repoInSpace(checkout), card, labels); // Every start comes through here, so this is what keeps a repo with no space, and one that the issue isn't for, from getting a card.
-  const { plain, factory: read } = readForCards(factory); // When the factory can't be used, nothing is made.
+  const { plain, factory: read, imports: files } = readForCards(factory); // When the factory can't be used, nothing is made.
   const why = whyNotFor(from ?? factory, read.repos, checkout);
   if (why !== null) throw new HiveError(why);
+  const pins = from === undefined ? Object.fromEntries(files.map(({ alias, commit }) => [alias, commit])) : (imports ?? {});
   const own = from ?? (plain === factory ? undefined : factory);
   if (named !== undefined && !Object.hasOwn(read.steps, named)) throw new HiveError(`${path.resolve(from ?? factory)} has no step ${named} for the card to start at.`);
   const start = named ?? firstStep(read, labels);
@@ -68,7 +71,7 @@ export function startCard(checkout: string, factory: string, { card, labels, iss
   if (started === null) throw new BeingStarted("This card is being started already, in another terminal.");
   try {
     const { folder, branch } = makeWorktree(checkout, card, (latest) => designsOf(checkout, latest)); // The space's designs too, which git/worktree.ts can't read itself.
-    const run: Run = { factory: path.resolve(plain), ...(own === undefined ? {} : { from: path.resolve(own) }), card, issue, folder, started: new Date().toISOString(), start, ...(kept.length > 0 ? { labels: kept } : {}), ...(byWatch ? { byWatch } : {}), handoffs: [] };
+    const run: Run = { factory: path.resolve(plain), ...(own === undefined ? {} : { from: path.resolve(own) }), ...(Object.keys(pins).length === 0 ? {} : { imports: pins }), card, issue, folder, started: new Date().toISOString(), start, ...(kept.length > 0 ? { labels: kept } : {}), ...(byWatch ? { byWatch } : {}), handoffs: [] };
     let free: (() => void) | undefined;
     try {
       free = holdRun(folder);
@@ -83,6 +86,19 @@ export function startCard(checkout: string, factory: string, { card, labels, iss
   } finally {
     started();
   }
+}
+
+/** What `hive run` is given after the factory and the card to start one that `run` led to: the factory's own folder, when that was expanded, and the SHAs of its import files, when the run has them, as `base=<sha>&more=<sha>`. */
+export function startedFrom({ from, imports }: Pick<Run, "from" | "imports">): string[] {
+  if (from === undefined) return [];
+  return ["--from", from, ...(imports === undefined ? [] : ["--imports", new URLSearchParams(imports).toString()])];
+}
+
+/** The SHAs in `written`, as startedFrom writes them. Throws a HiveError when it is anything else. */
+export function importsIn(written: string): NonNullable<Run["imports"]> {
+  const pairs = [...new URLSearchParams(written)];
+  if (pairs.length === 0 || pairs.some(([alias, sha]) => alias === "" || !/^[0-9a-f]{40}$/.test(sha))) throw new HiveError(`--imports takes the name of each import file with the full SHA that it names, as in "base=<sha>&more=<sha>", and not ${JSON.stringify(written)}.`);
+  return Object.fromEntries(pairs);
 }
 
 /** Throws a HiveError when the `Repo/` label among `labels`, those of the issue that `card` came from, names another repo than `repo`, or none of its space. An issue with no such label is for the repo that it is started in. */
