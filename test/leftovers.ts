@@ -4,8 +4,10 @@
 // after each of its tests, before the test's own cleanup takes the folders away.
 // It is also done when a signal stops the file's process partway through a test,
 // as Ctrl-C does, since that signal doesn't reach a hive in a session of its own.
-// A process that is blocked by a command, as by spawnSync, hears the signal only
-// once that command has ended, and so ends only then.
+// A process that a command blocks, as with spawnSync, hears the signal only once
+// it is back in its event loop, as when its test next waits for something. That
+// command has to end first, and so does each other one that the test runs that
+// way before then.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
