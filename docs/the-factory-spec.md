@@ -347,7 +347,7 @@ Each of these is a problem of the factory, or of the routine:
 
 ### Scorers
 
-In the spec, a scorer grades finished work: a judge reads the work and gives it one of the scorer's labels. **hive reads the scorers of a factory that cards go through and checks them, and runs no judge yet.** So nothing is graded, and you lose a measure, and not a check, since nothing in the spec says that a scorer's result blocks or repeats a run. This one, in `scorers/tone/scorer.md`, can be used in a factory with a step `plan`:
+In the spec, a scorer grades finished work: a judge reads the work and gives it one of the scorer's labels. **hive reads the scorers of a factory that cards go through, checks them, and runs those with `stages`.** One with `workers` or `scopeMode: task` is read and checked, and not run yet, so you lose a measure there, and not a check. A score blocks and repeats nothing, since nothing in the spec says that it does. This one, in `scorers/tone/scorer.md`, grades the step `plan`:
 
 ```markdown
 ---
@@ -362,8 +362,17 @@ Is the plan written kindly?
 ```
 
 - **hive reads its** `name`, its target, which is one of `stages`, `workers` and `scopeMode: task`, its `labels`, `passingScore`, `samplingRate`, which is 100 when it has none, and `model`. The text below them is the rubric. The `name` needn't be that of the folder.
-- **Its model is its own `model`, or else that of `scorerDefaults` in `factory.yaml`.** With neither, it has none. It never comes from `workerDefaults`, as the spec says, nor from the `scorerDefaults` of [a settings block](#shared-settings), which hive leaves alone.
+- **Its model is its own `model`, or else that of `scorerDefaults` in `factory.yaml`.** With neither, Claude Code chooses. It never comes from `workerDefaults`, as the spec says, nor from the `scorerDefaults` of [a settings block](#shared-settings), which hive leaves alone.
 - **A factory that imports or extends something keeps its own scorers** when [it is expanded](#the-expanded-factory). None come from an import: an import file that selects `scorers` [is refused](#imports), and so are a scorer's `extends` and an override in `scorers/@<alias>/`, as [the table above](#what-hive-refuses-of-020) says. A scorer in an import's own folder that nobody selected is let be, and so is the import's `scorerDefaults`.
+
+This is how hive runs one with `stages`:
+
+- **A judge runs each time that a step in `stages` ends `done`,** also when the step runs again, once its hand-off is saved and before the next step starts, a gate asks you, or the card is broken down. A step that ends `needs-human` or `failed` starts none, and neither does [one that hive skipped](step-keys.md#skipping-a-step-in-a-repo-with-no-app). Several scorers of a step run one after another, in the order of their folders.
+- **`samplingRate` is the share of those times that are scored,** as a percentage. hive draws a number for each scorer each time. At 0 it draws nothing and never starts a judge, and at 100 it always does.
+- **The judge is a fresh session that only reads,** as [What an agent can do](what-an-agent-can-do.md#what-an-agent-can-do) says. It is given the rubric, the labels with their descriptions but not their scores, the card's text, the step's hand-off, the range of the commits since the step's last run began, and the log's lines on the tests that hive ran in that run. The range also holds commits that the step merged in from another branch. When the step ran before on the card, such as when it asked you something first, the judge is told so, and that what the step committed then shows in `git log`. It isn't given the step's session.
+- **It gives one of the labels, with why.** The label, its score and whether that passes go to [the log](the-log.md#the-score-of-a-step).
+- **It never stops the card.** When it fails, or gives no label of the scorer's, the log says so, and the next step runs.
+- **When you stop the card while a judge is at work, its step stays done.** `hive resume` then goes on with the next step, or shows what a gate asks. `hive answer` tells the next step what to do differently, or answers the gate.
 
 Beside what that table has, and what `scorer.schema.json` refuses, these are problems of the factory, by rules that the spec has only in words:
 

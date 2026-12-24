@@ -21,6 +21,8 @@ import type { OffBranch, Worktree } from "../git/worktree.ts";
 interface Stopped {
   /** Whether it has been through all its steps, so that only its pull request is left. */
   atEnd: boolean;
+  /** Whether it waits for the human's answer, as when a judge graded its step before the step's gate asked. */
+  asks: boolean;
   /** What is wrong with its run, which something other than hive changed or removed as the card ran, so that it can't go on, or null when nothing is. */
   changed: string | null;
   /** Why GitHub may still merge the pull request of a card at its end, or of one whose run was changed, by itself, or null when it doesn't. */
@@ -40,13 +42,13 @@ export async function stopCard(checkout: string): Promise<Stopped> {
   if (!isAtEnd(checkout)) return stoppedMidway(checkout);
   holdOf(checkout).put();
   if (isLocked(checkout)) await stopRunning(checkout); // The watch took it up just before the hold was there to see.
-  return isAtEnd(checkout) ? { atEnd: true, changed: null, mayMerge: await findAndKeep(checkout, () => readRun(checkout)!.started) } : stoppedMidway(checkout);
+  return isAtEnd(checkout) ? { atEnd: true, asks: false, changed: null, mayMerge: await findAndKeep(checkout, () => readRun(checkout)!.started) } : stoppedMidway(checkout);
 }
 
 /** How the card in `checkout` stands, which was stopped and isn't known to be at its end. When something other than hive changed its run, its pull request is kept unmerged. */
 async function stoppedMidway(checkout: string): Promise<Stopped> {
   const changed = changeIn(checkout);
-  return { atEnd: false, changed, mayMerge: changed === null ? null : await findAndKeep(checkout) };
+  return { atEnd: false, asks: placeOf(checkout)?.gate !== undefined, changed, mayMerge: changed === null ? null : await findAndKeep(checkout) };
 }
 
 /** What is wrong with the run in `checkout`, when something other than hive changed or removed it, or null. What else may be wrong with it is for hive resume to say. */
@@ -98,12 +100,17 @@ function isWaiting(checkout: string): boolean {
 
 /** Whether the card has been through all its steps, and neither asks anything nor is to be broken down. One whose factory can't be read, or whose run something else changed, isn't known to be. */
 function isAtEnd(checkout: string): boolean {
+  const place = placeOf(checkout);
+  return place?.next === END && place.gate === undefined && place.slices === undefined;
+}
+
+/** Where the card in `checkout` goes next, or null when its factory or its run can't be read, or something else changed the run. */
+function placeOf(checkout: string): ReturnType<typeof position> | null {
   try {
     const run = readRun(checkout)!;
-    const { next, gate, slices } = position(factoryFor(run), run);
-    return next === END && gate === undefined && slices === undefined;
+    return position(factoryFor(run), run);
   } catch (error) {
-    if (error instanceof HiveError) return false;
+    if (error instanceof HiveError) return null;
     throw error;
   }
 }

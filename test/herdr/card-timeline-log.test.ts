@@ -20,13 +20,14 @@ const given = (step: string, event: string, more: object = {}) => ({ time: "2026
 const textOf = (...lines: object[]) => lines.map((one) => `${JSON.stringify(one)}\n`).join("");
 const logIn = (checkout: string) => path.join(checkout, ".git/hive-log.jsonl");
 
-test("the reader of Card timeline gives the lines of the newest run of the card, those of its tests too, with its send-backs marked, and skips those that can't be read", (t) => {
+test("the reader of Card timeline gives the lines of the newest run of the card, those of its tests too, with its send-backs marked, and skips those on its scores and those that can't be read", (t) => {
   const { checkout } = clonedRepo(t, { space: false });
   assert.deepEqual(readTimeline(checkout, "a", checkout), { pid: null, lines: [] }, "with no log yet");
   const { card: _, ...routines } = line("flaky-tests/tests", "passed");
   const lost = [{ time: "yesterday" }, { run: undefined }, { run: 9 }, { step: undefined }, { event: 1 }, { event: "do\u001b[31mne" }].map((more) => line("lost", "done", more));
   writeFileSync(logIn(checkout), [
     textOf(line("build", "done", { run: OLD, next: "review" }), line("build", "started"), line("build", "done", { next: "review", seconds: 60, cost: 0.5, session: "s" })),
+    textOf(line("build/score", "started", { scorer: "Tone" }), line("build/score", "scored", { scorer: "Tone", label: "kind", seconds: 4 }), line("build/score", "started"), line("build/score", "crashed", { why: "It broke." })),
     `{"time":"2026-12-2\nnull\n7\n${textOf(...lost)}`,
     textOf(line("review", "started", { card: "b", run: "2026-12-24T09:00:00.000Z" }), routines, line("review", "done", { next: "build", seconds: 9 })),
     textOf(line("old", "started", { run: OLD }), line("build", "crashed", { why: "It broke.", seconds: 1 }), line("build", "crashed", { why: 5, next: {} })),

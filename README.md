@@ -186,7 +186,7 @@ hive stop
 ```
 
 It interrupts the hive that runs the card, waits until its agent has ended too, and says that the card has stopped. When [`hive watch`](docs/watching-the-cards.md#watching-the-cards) is running the card, only that card stops, and the watch goes on with its other cards.
-The step it was on isn't done, and `hive resume` or `hive answer` runs it again. Until then the card stays stopped: no watch runs it, also one that you start later.
+The step it was on isn't done, and `hive resume` or `hive answer` runs it again, unless [a judge was grading it](docs/the-factory-spec.md#scorers), since it is done then. Until then the card stays stopped: no watch runs it, also one that you start later.
 If the agent hasn't ended after 20 seconds, it says so, and how to stop it.
 
 `hive stop` also holds a card that has been through all its steps and waits on its pull request, such as one that you have decided against or want to look at first, or one that [waits for the issues](docs/routines.md#where-the-pr-steps-cards-go) that its failed cases were put in. No watch sends it back for a conflict or a failed check then, until `hive resume` there lifts the hold.
