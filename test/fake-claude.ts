@@ -1062,12 +1062,23 @@ export function copyOfFactory(t: TestContext): string {
 export function copyOfFactoryWithNoModels(t: TestContext): string {
   const folder = copyOfFactory(t);
   const file = path.join(folder, "factory.yaml");
-  writeFileSync(file, readFileSync(file, "utf8").replace(/^ +x-model: .*\n/gm, ""));
+  writeFileSync(file, readFileSync(file, "utf8").replace(/^ +model: .*\n/gm, ""));
+  return folder;
+}
+
+/** Has the copy of the test factory in `folder` write hive's keys flat, such as `x-may`, in place of under `x-hive`, for a test of the flat form, and gives back `folder`. All else in its factory.yaml stays as it is, the comments too. */
+export function flatten(folder: string): string {
+  const file = path.join(folder, "factory.yaml");
+  const flat = readFileSync(file, "utf8")
+    .replace(/^ {6}x-hive:\n((?: {8}.*\n)+)/gm, (_, keys: string) => keys.replace(/^ {8}/gm, "      x-"))
+    .replace(/x-hive: \{ (label: [^}]+) \}/g, "x-$1");
+  assert.doesNotMatch(flat, /x-hive:/, "every key is flat");
+  writeFileSync(file, flat);
   return folder;
 }
 
 /** The gate after plan in the test factory's factory.yaml, which asks only a card with its label, for a test to swap for one that asks every card. */
-export const PLAN_GATE = 'approve-plan: { prompt: "Approve the plan, or say what to change.", outputs: "Approved, or what to change.", when: The card has the label approve-plan of the group Flow., x-label: Flow/approve-plan }';
+export const PLAN_GATE = 'approve-plan: { prompt: "Approve the plan, or say what to change.", outputs: "Approved, or what to change.", when: The card has the label approve-plan of the group Flow., x-hive: { label: Flow/approve-plan } }';
 
 /** Puts `to` in place of the first `from` in one of the folder's files. */
 export function swap(folder: string, file: string, from: string, to: string): void {
