@@ -1,12 +1,14 @@
 // How Ctrl-C and hive stop end a hive bench that is under way.
 // Starts hive: bench, stop, test
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { promisify } from "node:util";
+import { holdOf, runnerOf } from "../../src/card/run-file.ts";
 import { readServicesWait } from "../../src/services/wait.ts";
 import { SERVICES_YAML, TAKES_AREAS, commands, fakeClaude, fakeDocker, until } from "../fake-claude.ts";
 import { CLI, hive, workingClaude } from "../fake-cli.ts";
@@ -94,3 +96,35 @@ for (const { what, set, stop, files = {}, nth } of STOPPING) {
     assert.deepEqual(inBenches(), []);
   });
 }
+
+test("hive stop in the worktree of a trial that ends once hive stop has looked at it says so, and the benchmark goes on, while its hive bench is still bringing the trial's services down", async (t) => {
+  const repo = benchRepo(t);
+  const { checkout } = repo;
+  const { started, finish } = workingClaude(t, [done(1)]);
+  // hive stop looks for the hold once it has looked at the run, and waits there until hive bench runs docker, after it saved how the trial ended. That docker goes on until hive stop has ended.
+  const here = commands(t, {
+    just: TAKES_AREAS,
+    docker: `touch "$(dirname "$0")/down"\nwhile [ -e "$0" ] && [ ! -e "$(dirname "$0")/over" ]; do sleep 0.05; done`,
+    git: `case "$STOPPING $*" in "yes "*hive-stopped*) touch "$(dirname "$0")/looked"; while [ -e "$0" ] && [ ! -e "$(dirname "$0")/down" ]; do sleep 0.05; done ;; esac\nPATH="${process.env.PATH}" exec git "$@"`,
+  });
+  const running = spawn(process.execPath, [CLI, "bench", oneTask(repo), "--runs", "2"], { cwd: checkout, stdio: ["ignore", "ignore", "pipe"], detached: true });
+  let said = "";
+  running.stderr.setEncoding("utf8").on("data", (text) => (said += text));
+  await until("the trial's agent is at work", () => existsSync(started), 60);
+  remember();
+  const closed = once(running, "close", { signal: AbortSignal.timeout(60_000) });
+  closed.catch(() => {}); // What fails before it is awaited is what there is to say.
+  const worktree = path.join(BENCHES, keptIn(checkout)[0]!, "one-as-is-1/repo-worktrees/lab-1-the-card-one");
+  writeFileSync(path.join(worktree, ".hive-services.env"), ""); // hive bench then brings them down as the trial stops.
+  const stopping = promisify(execFile)(process.execPath, [CLI, "stop"], { cwd: worktree, env: { ...process.env, STOPPING: "yes" } });
+  stopping.catch(() => {});
+  await until("hive stop has looked at the run", () => existsSync(path.join(here, "looked")));
+  finish();
+  await assert.rejects(stopping, { code: 1, stdout: "", stderr: "This trial has ended, so there is nothing to stop.\n" });
+  assert.equal(holdOf(worktree).isOn(), false);
+  assert.equal(runnerOf(worktree), running.pid, "hive bench still had the trial");
+  writeFileSync(path.join(here, "over"), "");
+  assert.deepEqual([await closed, said], [[0, null], ""]);
+  assert.deepEqual(linesIn(checkout, "hive-bench", keptIn(checkout)[0]!, "trials.jsonl").map(({ n, ended }) => [n, ended]), [[1, "done"], [2, "done"]]);
+  assert.deepEqual(inBenches(), []);
+});

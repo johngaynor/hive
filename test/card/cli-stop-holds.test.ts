@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -123,21 +124,29 @@ for (const [how, status, handoff, hasServices, says] of ENDS_MEANWHILE) {
   });
 }
 
-test("hive stop interrupts nothing when the hive that it found has let go of the card by then and goes on, as a hive bench does of a trial that has ended", async (t) => {
-  const { folder } = makeWorktree(clonedRepo(t).checkout, "A card");
-  saveRun(newRun("A card", folder));
-  const hiveBench = spawn("sleep", ["1000"], { stdio: "ignore", detached: true }); // In a process group of its own, as in a terminal.
-  t.after(() => hiveBench.kill("SIGKILL"));
-  const over = once(hiveBench, "exit");
-  handRun(folder, hiveBench.pid!);
-  // hive stop looks for the hold once it has seen who runs the card, and the run is let go of just then.
-  commands(t, { git: `case "$*" in *hive-stopped*) rm -f "${fileOf(folder, "hive-run.lock")}" ;; esac\nPATH="${process.env.PATH}" exec git "$@"` });
-  const { status, stdout, stderr } = hive(folder, "stop");
-  assert.deepEqual([status, stdout, stderr], [1, "", "This card isn't running, so there is nothing to stop.\n"]);
-  assert.equal(holdOf(folder).isOn(), false);
-  hiveBench.kill("SIGTERM");
-  assert.deepEqual(await over, [null, "SIGTERM"], "it had no interrupt before");
-});
+/** Each row is what the hive that ran a card has done with it, as a shell script given the card's folder and the file that says who runs it, once hive stop has found that hive and asks for its process group, and what hive stop then says. The hive goes on with others, as a hive bench does. */
+const LET_GO: [what: string, script: (folder: string, lock: string) => string, says: string][] = [
+  ["let go of the card", (_, lock) => `rm -f "${lock}"`, "This card isn't running, so there is nothing to stop.\n"],
+  ["let go of a benchmark's trial and moved its worktree away", (folder) => `mv "${folder}" "${folder}.removed"`, "This trial's worktree has gone meanwhile, since the trial has ended or its whole benchmark was stopped, so there is nothing left to stop.\n"],
+];
+for (const [what, script, says] of LET_GO) {
+  test(`hive stop interrupts nothing when the hive that it found has ${what} by then`, async (t) => {
+    const folder = path.join(homedir(), "hive-bench/20261224T041500Z-try-it/one-as-is-1/repo-worktrees/a-card");
+    t.after(() => rmSync(path.join(homedir(), "hive-bench"), { recursive: true, force: true }));
+    git(clonedRepo(t).checkout, "worktree", "add", "--quiet", "-b", "card/a-card", folder);
+    saveRun(newRun("A card", folder));
+    const other = spawn("sleep", ["1000"], { stdio: "ignore", detached: true }); // In a process group of its own, as in a terminal.
+    t.after(() => other.kill("SIGKILL"));
+    const over = once(other, "exit");
+    handRun(folder, other.pid!);
+    commands(t, { ps: `case "$*" in *pgid*) ${script(folder, fileOf(folder, "hive-run.lock"))} ;; esac\nPATH="${process.env.PATH}" exec ps "$@"` });
+    const { status, stdout, stderr } = hive(folder, "stop");
+    assert.deepEqual([status, stdout, stderr], [1, "", says]);
+    if (existsSync(folder)) assert.equal(holdOf(folder).isOn(), false);
+    other.kill("SIGTERM");
+    assert.deepEqual(await over, [null, "SIGTERM"], "it had no interrupt before");
+  });
+}
 
 test("hive stop of a trial whose run something else has changed as it ran says what is wrong with it, and nothing of a pull request, since a trial has none", async (t) => {
   const { started, ended } = workingClaude(t);

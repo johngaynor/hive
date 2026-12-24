@@ -8,7 +8,7 @@ import { existsSync } from "node:fs";
 import { setTimeout } from "node:timers/promises";
 import { trialAt } from "../bench/folder.ts";
 import { HiveError } from "../error.ts";
-import { agentIn, agentLeftIn, holdOf, runnerOf } from "./run-file.ts";
+import { agentIn, agentLeftIn, holdOf, readRun, runnerOf } from "./run-file.ts";
 import type { StoppedBy } from "./run-file.ts";
 import { servicesDown } from "../services/services.ts";
 import { watchOf } from "../watch/file.ts";
@@ -19,14 +19,32 @@ const MOST_SECONDS = 20;
 /**
  * Sends SIGINT to the process group of `pid`, the hive that runs the card in
  * `checkout`, so that the sessions it runs hear it too. It looks right before
- * whether that hive still runs the card, and throws when it doesn't: it may have
- * let go of it and gone on with others, as a hive bench does of a trial that has
- * ended. It also throws when there is no such process.
+ * whether that is still to be done, and throws a HiveError when it isn't. That
+ * hive may have let go of the card. Or it is a hive bench whose trial has ended:
+ * it has that for a while yet, such as to bring its services down, and goes on
+ * with the others. It throws another error when there is no such process, or when
+ * the worktree has gone.
  */
 function interrupt(checkout: string, pid: number): void {
   const group = groupOf(pid);
   if (runnerOf(checkout) !== pid) throw notRunning(checkout);
+  if (trialAt(checkout) !== null && hasEnded(checkout)) throw trialOver(); // Last, since a trial's end is saved before it is let go of.
   process.kill(-group, "SIGINT");
+}
+
+/** Whether the run in `checkout` is of a benchmark's trial that has ended. One that can't be read, or that something other than hive changed, isn't known to have, so what runs it is stopped all the same. */
+function hasEnded(checkout: string): boolean {
+  try {
+    return readRun(checkout)?.trial?.ended !== undefined;
+  } catch (error) {
+    if (error instanceof HiveError) return false;
+    throw error;
+  }
+}
+
+/** Says that a benchmark's trial has ended, so that nothing of it is stopped. */
+export function trialOver(): HiveError {
+  return new HiveError("This trial has ended, so there is nothing to stop.");
 }
 
 /** Interrupts each of `pids`, with the sessions that it runs, but a process group that several of them are in only once, since a second interrupt ends a watch without waiting for its sessions. Gives why, in one line, for each that it couldn't. */
@@ -119,6 +137,7 @@ export async function stopRun(checkout: string, by: StoppedBy = "you"): Promise<
     if (!wasOn) hold.lift();
     const gone = await goneMeanwhile(checkout); // Before any git, which can't run in a worktree that has gone.
     if (gone !== null) throw gone;
+    if (error instanceof HiveError) throw error;
     if (runnerOf(checkout) !== pid) throw notRunning(checkout); // It ended by itself just now.
     throw new HiveError(`This card couldn't be stopped: ${(error as Error).message.split("\n")[0]}`);
   }
@@ -145,11 +164,12 @@ export async function stopRun(checkout: string, by: StoppedBy = "you"): Promise<
   }
 }
 
-/** Says that the worktree `checkout` has gone, as when the watch cleared the card away while it was being stopped, or gives null when it is still there. */
+/** Says that the worktree `checkout` has gone, as when the watch cleared the card away while it was being stopped, or a hive bench its trial, or gives null when it is still there. */
 async function goneMeanwhile(checkout: string): Promise<HiveError | null> {
   await setTimeout(100); // Git may be only partway through removing the worktree.
   if (existsSync(checkout)) return null;
-  return new HiveError("This card's worktree has gone meanwhile, as when its pull request has merged, so there is nothing left to stop.");
+  const how = trialAt(checkout) === null ? "This card's worktree has gone meanwhile, as when its pull request has merged" : "This trial's worktree has gone meanwhile, since the trial has ended or its whole benchmark was stopped";
+  return new HiveError(`${how}, so there is nothing left to stop.`);
 }
 
 /** Gives a function that interrupts the agent at work in `checkout`, if there is one, and each agent only once. It leaves the agent's process group alone, which is that of the hive that runs it. */

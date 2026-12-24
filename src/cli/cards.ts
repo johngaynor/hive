@@ -22,7 +22,7 @@ import { moveRun } from "../card/run-factory.ts";
 import type { Handoff, Run } from "../card/run-types.ts";
 import { answerGate, resumeRun } from "../card/run.ts";
 import { holdRun, importsIn } from "../card/start.ts";
-import { hearInterrupt } from "../card/stop.ts";
+import { hearInterrupt, trialOver } from "../card/stop.ts";
 import { HiveError } from "../error.ts";
 import { startAgain } from "../git/code.ts";
 import { checkoutOf } from "../git/git.ts";
@@ -140,7 +140,7 @@ export async function carryOn(): Promise<void> {
 export async function stop(): Promise<void> {
   const folder = cardCheckout();
   try {
-    if (runHere().trial?.ended !== undefined) throw new HiveError("This trial has ended, so there is nothing to stop.");
+    if (runHere().trial?.ended !== undefined) throw trialOver();
   } catch (error) {
     if (!(error instanceof ChangedRun)) throw error; // What runs such a card is stopped all the same.
   }

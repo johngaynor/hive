@@ -7,7 +7,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { git } from "../../src/git/git.ts";
 import { nested } from "../factory/nested-shared.ts";
-import { copyOfFactory, fakeClaude, swap } from "../fake-claude.ts";
+import { commands, copyOfFactory, fakeClaude, swap } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
 import { BENCHES, SUITE, benchRepo, done, inBenches, linesIn, oneTask, writeSuite } from "./suite-shared.ts";
 
@@ -17,7 +17,9 @@ const HASH = "0a1b".repeat(10);
 const ONLY = "hive bench runs only a suite with scopeMode: task and no configurations yet\n";
 const NO_STOP = "the suite has no x-hive.stop-before, and a trial has to stop before the step that opens the pull request\n";
 
-const UNMERGED = /^The task one starts from [0-9a-f]{40}, which isn't on origin's default branch, main, as far as this repo's history goes\. A trial takes the repo's hooks and commands from that commit, so it has to be merged\.\n$/;
+const UNMERGED = /^The task one starts from [0-9a-f]{40}, which isn't on origin's default branch, main\. A trial takes the repo's hooks and commands from that commit, so it has to be merged\.\n$/;
+const SHALLOW = /^hive can't tell whether the commit that the task one starts from, [0-9a-f]{40}, is on origin's default branch, main, since this repo is a shallow clone\. To bring in the rest of its history:\n {2}git fetch --unshallow origin\n$/;
+const UNTOLD = /^git can't tell whether the commit that the task one starts from, [0-9a-f]{40}, is on origin's default branch, main: fatal: bad object\n$/;
 
 /** Makes a commit on top of main in the repo in `folder`, on no branch, and gives back its hash. */
 const unmerged = (folder: string) => git(folder, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit-tree", "main^{tree}", "-p", "main", "-m", "Not merged");
@@ -71,7 +73,15 @@ const REFUSED: [what: string, make: (repo: Repo, t: TestContext) => string[], sa
       writeSuite(suite, { one: { commit: merged } });
       return [suite];
     },
-    () => UNMERGED,
+    () => SHALLOW,
+  ],
+  [
+    "a task whose commit git can't place, as when an object of the repo is damaged",
+    (repo, t) => {
+      commands(t, { git: `case "$*" in *--is-ancestor*) echo "fatal: bad object" >&2; exit 128 ;; esac\nPATH="${process.env.PATH}" exec git "$@"` });
+      return [oneTask(repo)];
+    },
+    () => UNTOLD,
   ],
   [
     "a repo whose origin has gone",

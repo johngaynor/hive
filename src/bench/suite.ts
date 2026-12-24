@@ -9,7 +9,7 @@ import { readForCards } from "../factory/expand.ts";
 import type { Factory, Task } from "../factory/factory.ts";
 import { listed } from "../factory/imports.ts";
 import { originRepoOf } from "../git/github-repo.ts";
-import { works } from "../git/git.ts";
+import { git } from "../git/git.ts";
 import { bringIn, hasOrigin, isHere, latestOf } from "../git/origin.ts";
 import type { Latest } from "../git/origin.ts";
 import { inOneLine } from "../plain.ts";
@@ -65,7 +65,10 @@ export function readyToRun(real: string, folder: string, only: string[], candida
     refuseEndless(other, factory, stopBefore);
   }
   const latest = latestOf(real); // Last, with what follows, since these ask GitHub.
-  for (const task of tasks) fetchStart(real, task, latest);
+  for (const task of tasks) {
+    fetchStart(real, task);
+    refuseUnmerged(real, task, latest);
+  }
   return { slug, folder: own, tasks, stopBefore, factories: { "as-is": asIs, ...(other !== undefined && { candidate: other }) } };
 }
 
@@ -85,23 +88,34 @@ function refuseEndless(folder: string, { steps }: Factory, stopBefore: string[])
   throw new HiveError(`${folder} has none of the steps that the suite's x-hive.stop-before names, ${listed(stopBefore.map(inOneLine))}, and ${ON_PULL}.`);
 }
 
-/**
- * Has the commit that the task starts from in the real repo, or throws a
- * HiveError. It also throws one when that commit isn't part of `latest`, the
- * newest of origin's default branch. In a trial's repo the task's commit is the
- * default branch, which hive takes the repo's hooks and the commands of its
- * hive.yaml from, and nobody may have looked at those of a commit that isn't merged.
- */
-function fetchStart(real: string, { slug, repo: { commit } }: Task, latest: Latest): void {
-  const starts = `The task ${inOneLine(slug)} starts from ${commit}, which`;
-  let why: string | null = null;
+/** Has the commit that the task starts from in the real repo, or throws a HiveError. */
+function fetchStart(real: string, { slug, repo: { commit } }: Task): void {
+  let why = "git brought in no such commit";
   try {
     bringIn(real, { commit }, "it");
-    if (!isHere(real, commit)) why = "git brought in no such commit";
+    if (isHere(real, commit)) return;
   } catch (error) {
     why = saidBy(error);
   }
-  if (why !== null) throw new HiveError(`${starts} this repo doesn't have, also not after a fetch: ${why}`);
-  if (works(real, "merge-base", "--is-ancestor", commit, latest.commit)) return;
-  throw new HiveError(`${starts} isn't on origin's default branch, ${inOneLine(latest.branch)}, as far as this repo's history goes. A trial takes the repo's hooks and commands from that commit, so it has to be merged.`);
+  throw new HiveError(`The task ${inOneLine(slug)} starts from ${commit}, which this repo doesn't have, also not after a fetch: ${why}`);
+}
+
+/**
+ * Throws a HiveError when the commit that the task starts from isn't part of
+ * `latest`, the newest of origin's default branch, or when that can't be told.
+ * In a trial's repo the task's commit is the default branch, which hive takes the
+ * repo's hooks and the commands of its hive.yaml from, and nobody may have looked
+ * at those of a commit that isn't merged. The real repo has both commits.
+ */
+function refuseUnmerged(real: string, { slug, repo: { commit } }: Task, latest: Latest): void {
+  const [task, branch] = [inOneLine(slug), `origin's default branch, ${inOneLine(latest.branch)}`];
+  const untold = `can't tell whether the commit that the task ${task} starts from, ${commit}, is on ${branch}`;
+  try {
+    git(real, "merge-base", "--is-ancestor", commit, latest.commit);
+    return;
+  } catch (error) {
+    if ((error as { status?: number | null }).status !== 1) throw new HiveError(`git ${untold}: ${saidBy(error)}`); // Any other status is a failure.
+  }
+  if (git(real, "rev-parse", "--is-shallow-repository") === "true") throw new HiveError(`hive ${untold}, since this repo is a shallow clone. To bring in the rest of its history:\n  git fetch --unshallow origin`);
+  throw new HiveError(`The task ${task} starts from ${commit}, which isn't on ${branch}. A trial takes the repo's hooks and commands from that commit, so it has to be merged.`);
 }

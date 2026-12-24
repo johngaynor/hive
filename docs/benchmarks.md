@@ -168,7 +168,7 @@ When hive can't keep one of these or the line, it says so and goes on.
 
 **Ctrl-C stops all of it.** No other trial starts, and no other step. The agents and the tests at work hear it too, and once they have ended, hive removes their trials' repos and keeps nothing of them. What the trials before them did stays. It exits with 130, and with 0 when all had ended by then. No command goes on with a benchmark that was stopped.
 
-- **`hive stop` in the worktree of a trial that is at one of its steps does the same,** and not only for that trial, since one hive runs them all. While hive runs the tests on what a trial left, `hive stop` there only says that there is nothing to stop, and the benchmark goes on.
+- **`hive stop` in the worktree of a trial that is at one of its steps does the same,** and not only for that trial, since one hive runs them all. Once a trial has ended, as while hive brings its services down or runs the tests on what it left, `hive stop` there only says that there is nothing to stop, and the benchmark goes on. `hive stop` looks at that right before it interrupts the benchmark, so only a trial that ends in that very moment has all of it stopped. A trial whose step crashed, or ran too often, counts as at a step until its services are down.
 - **After a second Ctrl-C, or a `kill`, hive ends at once** and removes nothing. Then `~/hive-bench/<id>` is yours to remove, and so are the services of a trial there. Look first whether an agent is still at work in it.
 
 ### What it refuses to run
@@ -179,7 +179,7 @@ It makes these checks first, and a refusal starts no trial, makes nothing and ex
 - a suite with `worker`, `stage` or `configurations`, one with no tasks, and one with no `stop-before`, since a trial would then go on to the step that opens the pull request
 - a `--task` that the suite doesn't have
 - a task of another repo than the one on GitHub that `origin` leads to, or one whose commit isn't there after the fetch either
-- a task whose commit isn't on the default branch of `origin`, such as one of a pull request that is still open. A trial takes the repo's hooks and the `commands` in its `hive.yaml` [from its own default branch](#a-trials-repo), which is that commit, so they have to be ones that were merged. In a shallow clone, whose history ends early, hive can't see that an older commit was merged, and refuses it too
+- a task whose commit isn't on the default branch of `origin`, such as one of a pull request that is still open. A trial takes the repo's hooks and the `commands` in its `hive.yaml` [from its own default branch](#a-trials-repo), which is that commit, so they have to be ones that were merged. It also refuses one when it can't tell, as when git fails, or in a shallow clone, whose history ends early. There it says how to bring in the rest
 - a repo that [no card would start in](spaces.md#spaces), such as one in no space
 - a candidate that cards couldn't go through, or that is [for other repos](the-factory-spec.md#the-repos-that-a-factory-and-its-workers-name)
 - a factory, as it is or the candidate, that has none of the steps in `stop-before`. One that has some of them is enough
