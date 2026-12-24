@@ -174,11 +174,12 @@ test("four", () => { throw "only text"; });
 test("five", async (t) => { await t.test("a part of five", () => {}); });
 test("six", async (t) => { await t.test("a part of six", () => { throw new Error("no part"); }); });`;
 
-/** Each row is a test file, in the order that node starts them, what it holds, and what it adds to the report for each test. The one that waits is before the one that crashes, and runs until that has ended, so that Node gets to what that says late. */
+/** Each row is a test file, in the order that node starts them, what it holds, and what it adds to the report for each test. One that the total at the start leaves out has a total of its own with it: a test inside another one that failed, and a file that failed though its tests passed. The file that waits is before the one that crashes, and runs until that has ended, so that Node gets to what that says late. */
 const FILES: [name: string, text: string, reports: (string | RegExp)[]][] = [
   ["a-first.test.ts", WAITS, ["passed waits"]],
-  ["b-second.test.ts", MIXED, ["passed one", "failed two\n  test/b-second.test.ts:3\n  no\n  \n  failed to say more", "passed three", "failed four\n  test/b-second.test.ts:5\n  only text", "passed five", "failed a part of six\n  test/b-second.test.ts:7\n  no part", "failed six\n  test/b-second.test.ts:7\n  1 subtest failed"]],
+  ["b-second.test.ts", MIXED, ["passed one", "failed two\n  test/b-second.test.ts:3\n  no\n  \n  failed to say more", "passed three", "failed four\n  test/b-second.test.ts:5\n  only text", "passed five", "total 1\nfailed a part of six\n  test/b-second.test.ts:7\n  no part", "failed six\n  test/b-second.test.ts:7\n  1 subtest failed"]],
   ["c-crashes.test.ts", 'import "./gone.ts";', [/^failed test\/c-crashes\.test\.ts\n  test\/c-crashes\.test\.ts:1\n  test failed\n(?!.*^ +at )(  .*\n)*.*Cannot find module '.*gone\.ts'/ms]],
+  ["d-late.test.ts", 'import { test } from "node:test";\ntest("throws late", () => void setTimeout(() => { throw new Error("late"); }, 10));', ["passed throws late", "total 1\nfailed test/d-late.test.ts\n  test/d-late.test.ts:1\n  test failed"]],
 ];
 
 test("hive's own tests report how many there are, then each one that has ended, with the file and error of one that failed, and a file that crashed, and each file as it starts and ends", (t) => {
@@ -192,16 +193,18 @@ test("hive's own tests report how many there are, then each one that has ended, 
   const { status, stdout, stderr } = node(path.join(import.meta.dirname, "count.ts"), "test/**/*.test.ts");
   assert.deepEqual([status, stdout, stderr], [0, "", ""]);
   const tests = FILES.flatMap(([, , reports]) => reports);
-  const before = `passed before\ntotal ${tests.length - 1}\n`; // Without the part of six, which is reported only since it failed.
+  const before = `passed before\ntotal ${tests.filter((one) => !String(one).startsWith("total 1\n")).length}\n`;
   assert.equal(readFileSync(report, "utf8"), before);
   // Two files at a time, so that the third has to wait for one to end.
   assert.equal(node("--test", "--test-concurrency=2", `--test-reporter=${path.join(import.meta.dirname, "report.ts")}`, "--test-reporter-destination=stdout", "test/*.test.ts").stdout, "");
   const text = readFileSync(report, "utf8");
   assert.ok(text.startsWith(before) && text.endsWith("\n"), text);
-  const reported = text.slice(before.length, -1).split(/\n(?! {2})/); // Each test, and each file as it starts and ends, with the lines below it.
+  const reported = text.slice(before.length, -1).split(/(?<!^total 1)\n(?! {2})/m); // Each test, with the total of its own above it, and each file as it starts and ends, with the lines below it.
   const files = FILES.flatMap(([name]) => [`started test/${name}`, `ended test/${name}`]);
   assert.equal(reported.length, tests.length + files.length, text);
   for (const expected of [...tests, ...files]) assert.ok(reported.some((one) => (typeof expected === "string" ? one === expected : expected.test(one))), `${expected} isn't in:\n${text}`);
+  const totals = [...text.matchAll(/^total (\d+)$/gm)].map(([, total]) => Number(total));
+  assert.equal(text.match(/^(passed|failed) /gm)!.length - 1, totals.reduce((sum, total) => sum + total), `without the one before, the count ends at the total:\n${text}`);
   for (const [name] of FILES) assert.ok(reported.indexOf(`started test/${name}`) < reported.indexOf(`ended test/${name}`), `${name} ends before it starts:\n${text}`);
   // The tests of a file come in between, in their order. A file that crashed is reported after its end, once Node gets to it.
   for (const [name, , reports] of FILES.slice(0, 2)) {
