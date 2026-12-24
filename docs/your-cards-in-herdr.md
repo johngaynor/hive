@@ -118,7 +118,7 @@ Under that, the section **Level** has a row for each level, Off, Low, Moderate, 
 
 - **Rents a machine for** says which runs a machine is rented for, such as `each run that waits 5 min, or at once when 5 wait`. Pointing at it shows the whole of it when it is cut short.
 - **Most** is how many machines are rented at most.
-- **Idle for** is how long a machine has no run before it is given back, such as `1 min`, `at once` or `never`.
+- **Idle for** is how long a machine has no run before it is given back, such as `1 min`, `at once` or `never`. At Low, Moderate and Aggressive, it is the time that [`hive rent idle`](rented-machines.md#set-how-long-a-machine-has-no-run-before-it-is-given-back) sets, or a dash when its file can't be read or has no such time in it.
 
 The row of the level that holds is filled until you click another, and none is when the level can't be read. The rows show with no dispatcher too.
 
@@ -228,7 +228,9 @@ The dialog follows its card: when the card stands otherwise, it says how, and on
 **Card timeline**, at the bottom left of hive-v3's Cards, shows what the card that is picked in Pipeline has done so far, step by step. With none picked it says `Pick a card in Pipeline.`
 
 - **At its top is the card:** its issue's name, or its own when it has no issue, its title, its status in the colour that Agents has for it, and its steps. Those behind it are filled, the one that it is on is in the accent colour, and the others are hollow.
-- **Under that are five figures on the card's newest run:**
+- **Issue, at the right of that, opens the card's issue in the browser.** It is missing when the card has no link to one, or a link that isn't a web page.
+- **Stop, beside it, stops the card.** It runs `hive stop` in the card's folder, on the first click and with no confirmation, as Stop in Agents does. It is dimmed until that has ended, and can't be pressed again meanwhile. When `hive stop` is refused or fails, the tile says why in red under the card, in that command's words, and Stop can be pressed again. Stop is missing when the card isn't running, while an answer or a resume is on its way, and while the panel doesn't have the card or couldn't read the cards last, since the card may have ended meanwhile. In those last two cases the tile still says why a stop failed.
+- **Under the card are five figures on the card's newest run:**
   - **`in all`** is how long it is since the run's first line in [the log](the-log.md), up to now, also while no step runs.
   - **`waited for you`**, in orange, is all the times together from when a step asked you something until a step started again. While none has, it counts up to now.
   - **`sent back`**, in red, is how often a step that was done sent the card back to an earlier one, counted as `hive log` does.
@@ -239,7 +241,7 @@ The dialog follows its card: when the card stands otherwise, it says how, and on
 - **`Then` is where the card went after a step that was done,** such as `to review`, or why a step crashed. Hover it for the whole of it.
 - **A row `waited for you` is right above each step that asked you something,** with a dash as its step. `At` is when the step asked, and `Took` how long it was until a step started again, or until now while none has.
 - **It reads the log at once when you pick a card,** and then every 15 seconds, only while a card is picked, Cards shows and Herdr's window can be seen. It also reads at once when they can be seen again, and when the panel finds that the card has started or stopped running or has logged something. A line of the log that can't be read is skipped. When the log itself can't be read, the tile says why in red in place of the figures and the table, and with no line of the card it says `Nothing is logged for this card yet.`
-- **While the panel doesn't have the card,** as when you are in another space or its repo can't be read, the card stays as the panel last read it, and the log is still read. But when Herdr makes the tile anew meanwhile, as after a switch to another of Herdr's layouts and back, it says `Pick a card in Pipeline.` until the panel has the card again.
+- **While the panel doesn't have the card,** as when you are in another space or its repo can't be read, the card stays as the panel last read it, but without Stop, with why a stop failed if one did, and the log is still read. But when Herdr makes the tile anew meanwhile, as after a switch to another of Herdr's layouts and back, it says `Pick a card in Pipeline.` until the panel has the card again.
 
 **Test balance** in hive-v3 shows whether there were too many machines for the test runs of the last 30 minutes, hour, 2 hours or 8 hours, or too few:
 

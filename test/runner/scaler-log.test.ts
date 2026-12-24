@@ -211,6 +211,13 @@ const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void
     ["is idle for a minute at moderate", "moderate", "idle for 1 min, with no run waiting", async ({ look }) => {
       assert.deepEqual(await look(MINUTE), ["rent-1"]);
     }],
+    ["is idle for the 5 minutes that are set, which are 1 again before its worker goes,", "low", "idle for 5 min, with no run waiting", async ({ cloud, look }) => {
+      writeFileSync(dispatcherFile("rent-idle"), "5\n");
+      assert.deepEqual(await look(5 * MINUTE), ["rent-1"]);
+      await until("it is terminated", () => cloud.terminated().length > 0);
+      writeFileSync(dispatcherFile("rent-idle"), "1\n");
+      assert.deepEqual(await look(), ["rent-1"], "its worker is still there, and the dispatcher has read the new time");
+    }],
     ["is idle for a minute at low, and whose worker goes only once the level is off,", "low", IDLE_AT_LOW, async ({ cloud, look }) => {
       assert.deepEqual(await look(MINUTE), ["rent-1"]);
       await until("it is terminated", () => cloud.terminated().length > 0);

@@ -325,10 +325,12 @@ The sign-in, or the profile's user, needs these permissions, as a policy. The la
 | Level | A machine is rented for | A run waits before a machine is rented | Most machines | No run before it is given back |
 |---|---|---|---|---|
 | `max` | nothing: all 32 are rented at once | | 32 | never, while the level holds |
-| `aggressive` | each waiting run, plus 1 spare | no time | 32 | 1 minute |
-| `moderate` | each waiting run | 5 minutes, or none when 5 or more runs wait | 8 | 1 minute |
-| `low` | each waiting run | 10 minutes | 5 | 1 minute |
+| `aggressive` | each waiting run, plus 1 spare | no time | 32 | the idle time |
+| `moderate` | each waiting run | 5 minutes, or none when 5 or more runs wait | 8 | the idle time |
+| `low` | each waiting run | 10 minutes | 5 | the idle time |
 | `off` | nothing | | 0 | none: it is given back at once |
+
+The idle time is 1 minute until you [set another](#set-how-long-a-machine-has-no-run-before-it-is-given-back).
 
 At every level, a machine stays while a run waits that it could take, as the rules further down say.
 
@@ -337,7 +339,7 @@ At every level, a machine stays while a run waits that it could take, as the rul
 **The spare of `aggressive` is one rented machine with no run, beyond those for the waiting runs,** so that the next run starts at once:
 
 - **It is there while a run waits or a rented machine has one,** and isn't given back for being idle meanwhile. When it takes a run, the dispatcher rents another one.
-- **It is given back 1 minute after the last of those runs ended,** if no other run has come by then.
+- **It is given back once the idle time has passed since the last of those runs ended,** if no other run has come by then. That is 1 minute until you set another.
 - **The cap counts it.** With 32 machines that all have a run, there is no spare.
 - **It doesn't count as a free machine when a run is split into [shards](tests.md#taking-turns-with-the-tests).**
 
@@ -397,8 +399,8 @@ The cap counts every machine with the tag `hive-rent=yes` that is pending or run
 
 **These rules hold for machines that you rented by hand too,** but only for those with the tag `hive-rent=yes`:
 
-- **A machine is given back once it has been connected with no run for the level's time.** At `max`, that is never. At `off`, that is as soon as it has no run. One that is still starting is waited for, and one that has connected or ended a run has a minute to ask for the next. The spare of `aggressive` stays for longer, as said above.
-- **No machine is given back while a run waits that it could take,** at any level. A machine could take a run when it is connected, switched on, not held and can run tests, and the run isn't one that couldn't be started there, or that [went back from there](tests.md#running-the-tests-on-other-machines) and is to go to another machine. The time with no run then starts anew. So at `low`, the machine is given back no less than 1 minute after the last such run was taken, also when another machine took it.
+- **A machine is given back once it has been connected with no run for the level's time.** At `low`, `moderate` and `aggressive`, that is [the idle time](#set-how-long-a-machine-has-no-run-before-it-is-given-back), which is 1 minute until you set another. At `max`, that is never. At `off`, that is as soon as it has no run. One that is still starting is waited for, and one that has connected or ended a run has a minute to ask for the next. The spare of `aggressive` stays for longer, as said above.
+- **No machine is given back while a run waits that it could take,** at any level. A machine could take a run when it is connected, switched on, not held and can run tests, and the run isn't one that couldn't be started there, or that [went back from there](tests.md#running-the-tests-on-other-machines) and is to go to another machine. The time with no run then starts anew. So at `low`, the machine is given back no sooner than the idle time after the last such run was taken, also when another machine took it.
 - **A machine that says it can't run tests has a minute to put that right while a run waits,** also at `off`, since its worker looks again every few seconds. After that, or with no run waiting, it is given back by the level's time. One that is switched off or held doesn't get that minute.
 - **A machine with no worker connected for 10 minutes is terminated,** counted from its launch, from when the dispatcher started, from when its computer last woke up or from when the machine's worker was last there, whichever is latest. The dispatcher then says `No worker on rent-48213 was connected for 10 minutes, so its machine was terminated.`
 
@@ -421,6 +423,22 @@ The cap counts every machine with the tag `hive-rent=yes` that is pending or run
 
 **A dispatcher that [starts by itself](tests.md#a-dispatcher-that-starts-by-itself) has the `PATH` of your login shell,** so `aws` has to be on that.
 
+## Set how long a machine has no run before it is given back
+
+`hive rent idle 5m` has the dispatcher give a rented machine back after 5 minutes with no run. A longer time costs more, and a machine is there more often when the next run starts:
+
+```sh
+hive rent idle 5m
+```
+
+It says `A rented machine is given back after 5 minutes with no run, at the levels low, moderate and aggressive.` `hive rent idle` alone says the time that holds, which is 1 minute until you set another.
+
+- **It is one time for `low`, `moderate` and `aggressive`,** and also for the spare of `aggressive`, which is given back that long after the last run ended. `max` still gives none back for being idle, and `off` gives each back as soon as it has no run.
+- **The time is a whole number of minutes from 1 to 60 with `m`.** Any other is refused with `hive rent idle takes a whole number of minutes from 1 to 60 with m, as in 5m.`, and the time stays as it was.
+- **It counts from the dispatcher's next look,** also for machines that have no run by then. That is up to 15 seconds later, or once the look that goes on is over, which takes longer while it launches machines. With no dispatcher running, it counts once one runs, and `hive rent idle 5m` says so.
+- **It is kept in `~/.hive/dispatcher/rent-idle`,** as the number of minutes, such as `5`, so it holds when the dispatcher starts again.
+- **When that file can't be read or has no such number in it,** the dispatcher says why once and keeps the time that it had, which is 1 minute when it has just started. `hive rent idle` alone says why and ends with 1. `hive rent level` and [`hive rent spike`](#rent-a-spike) still work, but at `low`, `moderate` and `aggressive` they say `after the idle time with no run` and why. To put it right, set a time, which replaces the file. When it can't be replaced, such as with a folder in its place, the command ends with 1 and says `The idle time can't be saved to` with its path and why. Remove the folder then, and set the time again.
+
 ## Rent a spike
 
 `hive rent spike` gets you through a burst of test runs. It has the dispatcher rent machines once, until 32 are rented in all, and leaves [the level](#let-hive-rent-by-itself) as it is:
@@ -429,7 +447,7 @@ The cap counts every machine with the tag `hive-rent=yes` that is pending or run
 hive rent spike
 ```
 
-It says `Asked the dispatcher to rent up to 32 machines. The level stays low, which gives each back after 1 minute with no run.`, with the level that holds.
+It says `Asked the dispatcher to rent up to 32 machines. The level stays low, which gives each back after 1 minute with no run.`, with the level and [the idle time](#set-how-long-a-machine-has-no-run-before-it-is-given-back) that hold.
 
 In [Herdr](your-cards-in-herdr.md#your-cards-in-herdr), the button **Spike** of hive-v3's Test balance, under the dropdown with the level, does the same with a click.
 
@@ -442,7 +460,7 @@ In [Herdr](your-cards-in-herdr.md#your-cards-in-herdr), the button **Spike** of 
 - **Why AWS refused a machine of a spike** is in what the dispatcher prints, once for each reason, and in [`scaler.jsonl`](#see-what-the-dispatcher-rented-and-gave-back-and-why), for each machine. `hive rent level` doesn't say it, since it has only what keeps the level from renting.
 - **When you set the level to `off` while the machines are being launched,** no more are.
 
-**The level gives the machines back by [its own rules](#let-hive-rent-by-itself),** as any other rented machine. At `low`, `moderate` and `aggressive`, each goes once it has been connected with no run for 1 minute, and none goes while a run waits that it could take. None is given back for being over the level's most, and the level itself rents no more until fewer than that are rented. After a change of the level, each goes by the new one.
+**The level gives the machines back by [its own rules](#let-hive-rent-by-itself),** as any other rented machine. At `low`, `moderate` and `aggressive`, each goes once it has been connected with no run for the idle time, which is 1 minute until you set another, and none goes while a run waits that it could take. None is given back for being over the level's most, and the level itself rents no more until fewer than that are rented. After a change of the level, each goes by the new one.
 
 **It is refused, ends with 1 and asks for nothing** in these cases:
 
@@ -510,7 +528,7 @@ The dispatcher also adds a line for each machine that it gives back, once the ma
 
 `time` is when the giving back was over, in UTC. That is once the machine's worker has gone too, for which the dispatcher waits 2 minutes at most after the instance is terminated. `why` is one of these, by the level that held when the dispatcher decided it:
 
-- **`idle for 1 min, with no run waiting`:** it had no run for the level's time, which is 1 minute at `low`, `moderate` and `aggressive`, and no run waited that it could take. After a change to any level but `off`, a machine goes by the new level's time, and the line has that one.
+- **`idle for 1 min, with no run waiting`:** it had no run for [the idle time](#set-how-long-a-machine-has-no-run-before-it-is-given-back) of `low`, `moderate` and `aggressive`, and no run waited that it could take. The line has the idle time that held when the dispatcher decided it, such as `idle for 5 min`. After a change to any level but `off`, a machine goes by the new level's time, and the line has that one.
 - **`the level went to off, and it had no run`:** the level was `off`. A machine that you rented by hand while it was `off` already has this one too.
 - **`no worker was connected for 10 min`:** its worker never connected, or left. It is the same at every level, also at `off`.
 
