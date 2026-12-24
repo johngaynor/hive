@@ -404,7 +404,13 @@ const RUNNER = "platform: { linux: { dockerImage: ubuntu } }";
 const TASK = "title: Tidy\nprompt: Tidy it.\nsuccessCriteria: It is tidy.";
 const SCORER_FILE = "scorers/tone/scorer.md";
 const SCORER = "name: Tone\nscopeMode: task\nlabels: [{ value: good, score: 1 }, { value: bad, score: 0 }]\npassingScore: 0.5";
-/** Each row is a scorer's file, or one of a kind that hive only checks against its schema, settings that pass that, and a line with a key that the schema doesn't have. */
+const SUITE_FILE = "benchmarks/speed/suite.yaml";
+const SUITE = "name: Speed\nscopeMode: task";
+const TASK_FILE = "benchmarks/speed/tasks/tidy.yaml";
+const COMMIT = "0a1b".repeat(10);
+/** TASK with what a suite's task needs besides its schema. */
+const WHOLE_TASK = `${TASK}\nstartingRepoRefs: [github.com:acme/api@${COMMIT}]`;
+/** Each row is a scorer's or a suite's file, or one of a kind that hive only checks against its schema, settings that pass that, and a line with a key that the schema doesn't have. */
 const CHECKED: [file: string, settings: string, unknown: string][] = [
   [SCORER_FILE, SCORER, "grade: high"],
   ["runners/big.yaml", RUNNER, "cpu: 4"],
@@ -413,8 +419,8 @@ const CHECKED: [file: string, settings: string, unknown: string][] = [
   ["webhooks/deploys.yml", "secretName: DEPLOYS", "url: here"],
   ["settings/house.yaml", "description: Ours.\nworkerDefaults: { model: opus }", "blueprint: none"],
   ["settings/house.yml", "description: Ours.\nworkerDefaults: { model: opus }", "blueprint: none"],
-  ["benchmarks/speed/suite.yaml", "name: Speed\nscopeMode: task", "seconds: 9"],
-  ["benchmarks/speed/tasks/tidy.yaml", TASK, "seconds: 9"],
+  [SUITE_FILE, SUITE, "seconds: 9"],
+  [TASK_FILE, TASK, "seconds: 9"],
   ["benchmarks/speed/tasks/tidy.yml", TASK, "seconds: 9"],
   ["warp-factory-component-exports.yaml", 'schemaVersion: "0.2.0"', "parts: all"],
 ];
@@ -425,8 +431,8 @@ for (const [file, settings, unknown] of CHECKED) {
       const plain = expanded(folder);
       withSettings(file, settings)(folder);
       read(folder);
-      // An expanded factory has its own scorers, which are the only ones of these that hive reads.
-      const isKept = file === SCORER_FILE && plain !== folder;
+      // An expanded factory has its own scorers and suites, which are the only ones of these that hive reads. A task in a folder with no suite.yaml is in no suite.
+      const isKept = [SCORER_FILE, SUITE_FILE].includes(file) && plain !== folder;
       if (isKept) assert.deepEqual(filesIn(expanded(folder)), [...filesIn(plain), file].sort());
       else assert.equal(expanded(folder), plain, "the same as without it");
       withSettings(file, `${settings}\n${unknown}`)(folder);
@@ -456,6 +462,49 @@ test("an expanded factory has its own scorers and scorerDefaults, and none of it
   assert.deepEqual(readForCards(folder).factory.scorers[0]!.target, { scopeMode: "task" });
 });
 
+test("an expanded factory has its own suites with their tasks, and none of its import's", (t) => {
+  const { folder } = strictOf(t, withSettings("benchmarks/theirs/suite.yaml", "name: Theirs\nscopeMode: task\ntasks: [nosuch]\ncorrectnessScorer: { runner: big }"));
+  assert.deepEqual(readForCards(folder).factory.suites, []);
+  withSettings(SUITE_FILE, `${SUITE}\ntasks: [tidy]\nx-hive: { stop-before: [plan] }`)(folder);
+  withSettings(TASK_FILE, WHOLE_TASK)(folder);
+  const { plain, factory } = readForCards(folder);
+  assert.notEqual(plain, folder);
+  const task = { slug: "tidy", title: "Tidy", prompt: "Tidy it.", successCriteria: "It is tidy.", tags: [], repo: { owner: "acme", repo: "api", commit: COMMIT }, card: "", run: "", merged: "", labels: [] };
+  assert.deepEqual(factory.suites, [{ slug: "speed", name: "Speed", target: { scopeMode: "task" }, scorerModel: "", configurations: [], stopBefore: ["plan"], tasks: [task] }]);
+  withSettings(TASK_FILE, `${WHOLE_TASK}\nx-hive: { card: LAB-1 }`)(folder);
+  assert.deepEqual(readForCards(folder).factory.suites[0]!.tasks, [{ ...task, card: "LAB-1" }], "a change to a task counts, though the factory is on record");
+});
+
+/** Each row is the files of a suite that a factory is refused for, though their schemas pass them, and the problem. */
+const WRONG_SUITES: [what: string, files: Record<string, string>, problem: string][] = [
+  ["a suite that names a runner", { [SUITE_FILE]: `${SUITE}\ncorrectnessScorer: { runner: big }` }, "benchmarks/speed correctnessScorer: it names a runner, and hive runs every agent on this computer"],
+  ["a suite whose task isn't there", { [SUITE_FILE]: `${SUITE}\ntasks: [nosuch]` }, "benchmarks/speed: its task nosuch has no file tasks/nosuch.yaml"],
+  ["a file in a suite's tasks that the suite doesn't name", { [SUITE_FILE]: SUITE, "benchmarks/speed/tasks/more.yml": TASK }, "benchmarks/speed: tasks/more.yml isn't in its tasks"],
+];
+const writeAll = (files: Record<string, string>) => (folder: string) => Object.entries(files).forEach(([file, settings]) => withSettings(file, settings)(folder));
+for (const [what, files, problem] of WRONG_SUITES) {
+  for (const [owner, own] of ROUTINES) {
+    test(`${owner} can have ${what}, and as a factory it is refused, also when it is on record`, (t) => {
+      const folder = own(t);
+      writeAll(files)(folder);
+      const asFactory = () => problemsIn(() => readForCards(folder));
+      assert.deepEqual(asFactory(), [problem]);
+      readOwnRoutine(folder);
+      assert.deepEqual(asFactory(), [problem]);
+    });
+  }
+  for (const [owner, own] of FACTORIES) {
+    test(`a card under way through ${owner} goes on with no suites when it has ${what}`, (t) => {
+      const folder = own(t);
+      const underWay = () => readFactory(expanded(folder, { anyForeman: true }), { anyForeman: true }).suites.map(({ name }) => name);
+      withSettings(SUITE_FILE, SUITE)(folder);
+      assert.deepEqual(underWay(), ["Speed"]);
+      writeAll(files)(folder);
+      assert.deepEqual(underWay(), []);
+    });
+  }
+}
+
 /** The settings of a scorer that its schema passes, and that breaks a rule of a factory's scorers and asks for what hive can't give. */
 const WRONG_SCORER = `${SCORER.replace("scopeMode: task", "stages: [nosuch]")}\nrunner: big`;
 for (const [owner, own] of ROUTINES) {
@@ -472,17 +521,24 @@ for (const [owner, own] of ROUTINES) {
   });
 }
 
-for (const [owner, own] of FACTORIES) {
-  test(`hive show refuses ${owner} and has a scorer of a step that it hasn't, and shows it as before with one of a step that it has`, (t) => {
-    const folder = own(t);
-    const show = () => { const { status, stdout, stderr } = hive(folder, "show", folder); return { status, stdout, stderr }; };
-    const without = show();
-    assert.equal(without.status, 0);
-    withSettings(SCORER_FILE, SCORER.replace("scopeMode: task", "stages: [nosuch]"))(folder);
-    assert.deepEqual(show(), { status: 1, stdout: "", stderr: `${folder} can't be used:\n- scorers/tone: its stages has nosuch, which isn't a step\n` });
-    withSettings(SCORER_FILE, SCORER.replace("scopeMode: task", "stages: [plan]"))(folder);
-    assert.deepEqual(show(), without);
-  });
+/** Each row is a file with settings that hive show refuses a factory for, the problem, and settings that it takes. */
+const SHOWN_WITH: [what: string, file: string, wrong: string, problem: string, right: string][] = [
+  ["a scorer of a step that it hasn't", SCORER_FILE, SCORER.replace("scopeMode: task", "stages: [nosuch]"), "scorers/tone: its stages has nosuch, which isn't a step", SCORER.replace("scopeMode: task", "stages: [plan]")],
+  ["a suite with a task that isn't there", SUITE_FILE, `${SUITE}\ntasks: [nosuch]`, "benchmarks/speed: its task nosuch has no file tasks/nosuch.yaml", `${SUITE}\ntasks: []`],
+];
+for (const [what, file, wrong, problem, right] of SHOWN_WITH) {
+  for (const [owner, own] of FACTORIES) {
+    test(`hive show refuses ${owner} and has ${what}, and shows it as before once that is right`, (t) => {
+      const folder = own(t);
+      const show = () => { const { status, stdout, stderr } = hive(folder, "show", folder); return { status, stdout, stderr }; };
+      const without = show();
+      assert.equal(without.status, 0);
+      withSettings(file, wrong)(folder);
+      assert.deepEqual(show(), { status: 1, stdout: "", stderr: `${folder} can't be used:\n- ${problem}\n` });
+      withSettings(file, right)(folder);
+      assert.deepEqual(show(), without);
+    });
+  }
 }
 
 for (const [owner, own] of FACTORIES) {
@@ -673,6 +729,14 @@ const CHECKED_FOLDERS: typeof AUTOMATIONS = [
   ["a benchmarks that is a link to nothing", (folder) => symlinkSync("nowhere", path.join(folder, "benchmarks")), "benchmarks: it can't be read: ENOENT"],
   ["a suite whose tasks is closed", closing("benchmarks/speed/tasks/tidy.yaml", "benchmarks/speed/tasks"), "benchmarks/speed/tasks: it can't be read: EACCES"],
   ["a suite whose folder is closed", closing("benchmarks/speed/suite.yaml", "benchmarks/speed"), "benchmarks/speed/suite.yaml: it can't be read: EACCES", "benchmarks/speed/tasks: it can't be read: EACCES"],
+  ["a benchmarks that is a file", (folder) => writeFileSync(path.join(folder, "benchmarks"), ""), "benchmarks: it can't be read: ENOTDIR"],
+  ["a suite whose tasks is a file", (folder) => { withSettings(SUITE_FILE, SUITE)(folder); writeFileSync(path.join(folder, "benchmarks/speed/tasks"), ""); }, "benchmarks/speed/tasks: it can't be read: ENOTDIR"],
+  [
+    "a suite whose tasks is closed, which isn't told of each task",
+    (folder) => { withSettings(SUITE_FILE, `${SUITE}\ntasks: [tidy]`)(folder); return closing(TASK_FILE, "benchmarks/speed/tasks")(folder); },
+    "benchmarks/speed/tasks: it can't be read: EACCES",
+  ],
+  ["a task that is closed", (folder) => { withSettings(SUITE_FILE, `${SUITE}\ntasks: [tidy]`)(folder); return closing(TASK_FILE, TASK_FILE)(folder); }, `${TASK_FILE}: it can't be read: EACCES`],
   ["a README.md in its runners", withSettings("runners/README.md", "cpu: 4")],
   ["a README.md in its benchmarks", withSettings("benchmarks/README.md", "seconds: 9")],
   ["a suite.yml, which isn't a suite.yaml,", withSettings("benchmarks/speed/suite.yml", "seconds: 9")],
@@ -681,7 +745,7 @@ const CHECKED_FOLDERS: typeof AUTOMATIONS = [
 ];
 for (const row of CHECKED_FOLDERS) triedWith(...row);
 
-for (const file of [NIGHTLY, "automations", "runners", "scorers", "scorers/notes.md", "scorers/@more/scorer.md"]) {
+for (const file of [NIGHTLY, "automations", "runners", "scorers", "scorers/notes.md", "scorers/@more/scorer.md", "benchmarks", "benchmarks/speed", "benchmarks/speed/tasks/plan.md"]) {
   test(`an expanded factory with a prompt of its import's in ${file} is read as it is, as when a card's sub-issues start with it`, (t) => {
     const { folder } = strictOf(t, (factory) => {
       mkdirSync(path.dirname(path.join(factory, file)), { recursive: true });
@@ -2260,7 +2324,13 @@ const WRONG: [what: string, wrong: Wrong][] = [
     "imports a prompt in a folder called scorer.md",
     { shared: (factory) => { withSettings(`${SCORER_FILE}/plan.md`, "")(factory); planIs(`${SCORER_FILE}/plan.md`)(factory); }, problems: () => inPlace(`${SCORER_FILE}/plan.md`) },
   ],
+  ...[SUITE_FILE, TASK_FILE, "benchmarks/speed/tasks/tidy.yml", `${SUITE_FILE}/plan.md`, `${TASK_FILE}/plan.md`].map((file): [string, Wrong] => [
+    `imports a prompt that is ${file}`,
+    { shared: (factory) => { withSettings(file, "Plan it.")(factory); planIs(file)(factory); }, problems: () => inPlace(file) },
+  ]),
   ...([
+    ["benchmarks", "a suite", withSettings(SUITE_FILE, SUITE)],
+    ["benchmarks/speed/tasks", "a suite with a task", (folder) => { withSettings(SUITE_FILE, `${SUITE}\ntasks: [tidy]`)(folder); withSettings(TASK_FILE, WHOLE_TASK)(folder); }],
     ["scorers", "a scorer", withSettings(SCORER_FILE, SCORER)],
     ["Scorers", "a scorer", withSettings(SCORER_FILE, SCORER)],
     ["scorers/tone", "a scorer of that name", withSettings(SCORER_FILE, SCORER)],
