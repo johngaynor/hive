@@ -242,6 +242,7 @@ const BAD: [what: string, text: string, problem: string][] = [
   ["test shards that are text", 'test-shards: "yes"', `${NO_SHARDS} "yes"`],
   ["a part of a test shard", "test-shards: 2.5", `${NO_SHARDS} 2.5`],
   ["fewer than no test shards", "test-shards: -2", `${NO_SHARDS} -2`],
+  ["test shards with no value", "test-shards:", `${NO_SHARDS} null`],
   ["a test-on that is text", "test-on: this Mac", `${NO_MAP} "this Mac"`],
   ["a test-on that is a list", "test-on: [herdr/mod-check]", `${NO_MAP} ["herdr/mod-check"]`],
   ["a test-on with no value", "test-on:", `${NO_MAP} null`],
