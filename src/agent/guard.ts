@@ -1600,8 +1600,8 @@ const READS: Record<string, { long: [name: string, value: boolean][]; short: str
 /** The commands of git that write what they print to a file with `--output`, and that read a file for the order of a diff with `-O`. */
 const WRITES = ["diff", "log", "show"];
 
-/** The commands of git, beside those with `paths` in READS and those in WRITES, that are refused with an unquoted `(` after one of their words. They have options whose value is the next word, where zsh could make a value and an option of a glob in brackets, as of `(+m|-F)`. `add` and `rm` have such options too and aren't here, so `git add --chmod (+x|--pathspec-from-file) ../outside.txt` isn't refused. */
-const TAKES_VALUES = ["checkout", "restore", "commit", "merge"];
+/** The commands of git, beside those with `paths` in READS and those in WRITES, that are refused with an unquoted `(` after one of their words. zsh reads a glob there, of which it could make an option, as of `(+m|-F)`, and the words from the `(` on aren't seen as git's here. That goes for `add` and `rm` too, but they aren't in the list, so `git add --chmod (+x|--pathspec-from-file) ../outside.txt` and `git rm gone(N) --pathspec-from-file=../outside.txt` aren't refused. */
+const NO_BRACKET_IN = ["checkout", "restore", "commit", "merge"];
 
 /** The commands of git with `paths` in READS that take a `-` as the name of a file, and not as stdin, and the options of other commands that do, each after its command. */
 const DASH_IS_A_FILE = new Set(["ls-files", "hash-object", "blame ignore-revs-file", "blame S"]);
@@ -1734,7 +1734,7 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
   if (sub.expands) return couldBe(sub.raw, Object.keys(READS)) ? `${PLAIN_GIT}, with its command by its plain name.` : null;
   if (reads === undefined) return null;
   // The words after the brackets are git's too, and would be taken for another command's.
-  if ((reads.paths !== undefined || WRITES.includes(sub.text) || TAKES_VALUES.includes(sub.text)) && rest.some((word) => word.cut)) return `${NO_BRACKET}.`;
+  if ((reads.paths !== undefined || WRITES.includes(sub.text) || NO_BRACKET_IN.includes(sub.text)) && rest.some((word) => word.cut)) return `${NO_BRACKET}.`;
   const why = (long: string) => {
     if (long === "pathspec-from-file") return `${NO_PATHSPEC_FILE}.`;
     if (long === "no-index") return sub.text === "grep" ? `${GREP_IN_WORKTREE}.` : `${IN_WORKTREE}, without \`--no-index\`.`;

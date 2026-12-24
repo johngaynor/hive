@@ -1140,9 +1140,12 @@ const GUARDED: [command: string, says: string][] = [
   ["git commit -m $(echo x -n)", "nothing"],
   ['set -- x -n; git commit -m "$@"', "nothing"],
   ["git --namespace $X -m x", "nothing"],
-  // a bracket for add and rm, or right after git,
+  // what comes from a bracket on for add and rm, a bracket right after git or in the name of its command,
   ["git add --chmod (+x|--pathspec-from-file) ../outside.txt", "nothing"],
+  ["git rm (--pathspec-from-file|x) ../outside.txt", "nothing"],
+  ["git add gone(N) --pathspec-from-file=../outside.txt", "nothing"],
   ["git (commit|x) -F ../outside.txt", "nothing"],
+  ["git --no-pager commi(t|x) -F ../outside.txt", "nothing"],
   // and the name of an option before git's command that the shell makes up.
   ["git -* core.hooksPath=x commit -m x", "nothing"],
   ["git -$X core.hooksPath=x commit -m x", "nothing"],
