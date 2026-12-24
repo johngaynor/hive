@@ -6,7 +6,8 @@
 //
 // At the right of the head row are Issue, which opens the card's issue in the browser, and
 // Stop, which runs `hive stop` in the card's folder, as Stop in Agents does. What that says
-// when it fails is under the head row. Each is there only for a card that has it.
+// when it fails is under the head row. Each is there only for a card that has it, and Stop
+// only while the card is from the panel's last read, and that read didn't fail.
 //
 // The card is as main.js last read it. The lines of its log this tile reads itself, with
 // card-timeline-log.ts, which also says whether a hive runs the card, so that the two are of
@@ -117,13 +118,14 @@ export class CardTimelineTile extends Reads {
   }
 }
 
-/** The card in `folder`, which is picked, as the lists show it by what was `answered`, with the main folder of its repo as `main`, from `at`, what the panel last read. When that hasn't the card, it is as `before` when that is of the same card, or null, as with no card picked. */
+/** The card in `folder`, which is picked, as the lists show it by what was `answered`, with the main folder of its repo as `main`, from `at`, what the panel last read. When that hasn't the card, it is as `before` when that is of the same card, or null, as with no card picked. A card from an earlier read than the last has no `stop`: it may have ended its steps since, and `hive stop` would then hold it back from merging. */
 function pickOf(folder, at, answered, before) {
   if (folder === null) return null;
   const card = at.cards?.find((one) => one.folder === folder);
-  if (card === undefined) return before?.card.folder === folder ? before : null;
+  if (card === undefined) return before?.card.folder === folder ? { ...before, card: { ...before.card, stop: null } } : null;
   const main = at.repo ?? (at.repos ?? at.across?.repos)?.find(({ name }) => name === card.repo)?.folder ?? null; // After a read that failed there are no `repos`.
-  return { main, card: shownAs(card, new Map(Object.entries(answered))) };
+  const shown = shownAs(card, new Map(Object.entries(answered)));
+  return { main, card: at.problem ? { ...shown, stop: null } : shown }; // After a read that failed the cards are those of the one before.
 }
 
 /** Tells the log and the card of a pick from others, or null with no pick or no repo to read. */
@@ -151,7 +153,7 @@ function tile(t, card, shown, presses) {
 /** Issue, for a card whose issue has a web page, and Stop, for one that can be stopped, dimmed unless it `can` be pressed now. */
 function buttons(t, card, can, presses) {
   const { issue, stop } = card;
-  return h_flex().flex_none().gap(6).items_center()
+  return h_flex().flex_none().gap(6).items_center().text_size(11).font_medium()
     .when(isWebPage(issue), (el) => el.child(small(t, "card-timeline-issue", "Issue", "Open its issue in the browser", (_event, cx) => cx.open_url(issue))))
     .when(Boolean(stop), (el) => el.child(small(t, "card-timeline-stop", "Stop", ...(can ? ["Stop it, as hive stop does", (_event, cx) => stopCard(card, presses, cx)] : []))));
 }

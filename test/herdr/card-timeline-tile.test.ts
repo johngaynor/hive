@@ -173,6 +173,7 @@ const LINK = "https://linear.app/acme/issue/LAB-140";
 /** Each row is the link of the card's issue, and the pages that a click on Issue opens, or null when the button is missing. */
 const ISSUES: [what: string, issue: string | null, opens: string[] | null][] = [
   ["a web page", LINK, [LINK]],
+  ["a web page on plain http", "http://tracker.local/140", ["http://tracker.local/140"]],
   ["missing", null, null],
   ["no web page", "file:///Applications/Calculator.app", null],
 ];
@@ -189,7 +190,9 @@ for (const [what, issue, opens] of ISSUES) {
 const STOP = { key: "/trees/a", command: ["node", "cli.ts", "stop"] };
 
 test("Stop in the Card timeline tile runs hive stop in the card's folder once, and says why under the head row of that card alone when it fails, and can then be pressed again", async (t) => {
-  const { see, picks } = await timeline(t, { seen: { ...API, cards: [{ ...A, issue: LINK, stop: STOP }, B] }, pick: "a" });
+  // The same hive runs both, as a watch does, so only the key of its stop tells whose a press is.
+  const other = { ...B, status: "Working", pid: A.pid, stop: { ...STOP, key: "/trees/b" } };
+  const { see, says, picks } = await timeline(t, { seen: { ...API, cards: [{ ...A, issue: LINK, stop: STOP }, other] }, pick: "a" });
   const button = () => see().ids.get("card-timeline-stop");
   const why = () => see().ids.get("card-timeline-stop-why");
   const stops = () => world.asked.filter(([, args]: [string, string[]]) => args.includes("stop")).map(([file, args, { cwd }]: any[]) => [file, args, cwd]);
@@ -198,6 +201,7 @@ test("Stop in the Card timeline tile runs hive stop in the card's folder once, a
   const [about, buttons] = row.kids;
   assert.deepEqual(drawn(buttons).texts.map(({ text }) => text), ["Issue", "Stop"]);
   assert.deepEqual([its(about, "grows", "leastWide", "clips"), its(buttons, "fixed")], [[true, 0, true], [true]], "in a narrow tile the buttons keep their room");
+  assert.deepEqual(its(buttons, "textSize", "medium"), [11, true], "as the design system has a small Button");
 
   const before = button();
   const cx = context();
@@ -210,23 +214,31 @@ test("Stop in the Card timeline tile runs hive stop in the card's folder once, a
   world.reads[world.asked.findIndex(([, args]: [string, string[]]) => args.includes("stop"))]({ code: 1, stdout: "", stderr: "Its agent\u001b is still at work.\n" });
   await new Promise(setImmediate);
   assert.equal(cx.later.notified, 1, "the end of hive stop draws the tile again");
-  assert.deepEqual(drawn(why()).texts, [{ text: "Its agent␛ is still at work.", color: "ansi1" }]);
+  assert.deepEqual(says(), [...HEAD_A, ["Issue", "foreground"], ["Stop", "foreground"], ["Its agent␛ is still at work.", "ansi1"], ["Looking…", "muted"]]);
   picks("b");
-  assert.deepEqual([why(), button()], [undefined, undefined], "nothing of it shows for another card");
+  assert.deepEqual([why(), its(button(), "alpha"), "click" in button()], [undefined, [null], true], "another card has none of it, and can be stopped");
   picks("a");
   assert.notEqual(why(), undefined);
   button().click({}, context());
   assert.deepEqual([stops(), why(), its(button(), "click")], [[ONCE, ONCE], undefined, [null]]);
 });
 
-for (const [what, more] of [
-  ["that can't be stopped", { stop: null }],
-  ["whose answer is on its way", { status: "Asking", pid: null, asks: { key: "q1" }, stop: STOP }],
-] as const) {
-  test(`the Card timeline tile has no Stop for a card ${what}`, async (t) => {
-    const { see } = await timeline(t, { seen: { ...API, cards: [{ ...A, issue: LINK, ...more }] }, pick: "a" });
-    const { ids } = see();
-    assert.deepEqual([ids.has("card-timeline-issue"), ids.has("card-timeline-stop")], [true, false]);
+/** A card that can be stopped, and in each row what the panel reads after it. */
+const STOPPABLE = { ...A, issue: LINK, stop: STOP };
+const NO_STOP: [what: string, reads: object][] = [
+  ["its answer is on its way", { ...API, cards: [{ ...STOPPABLE, status: "Asking", pid: null, asks: { key: "q1" } }] }],
+  ["the panel no longer has the card, as in another space", { ...API, space: "s2", repo: "/code/web", cards: [] }],
+  ["the panel couldn't read the cards, and has those of an earlier read", { ...API, cards: [STOPPABLE], problem: "it broke" }],
+];
+for (const [what, reads] of NO_STOP) {
+  test(`the Card timeline tile keeps Issue and has no Stop while ${what}`, async (t) => {
+    const { see } = await timeline(t, { seen: { ...API, cards: [STOPPABLE] }, pick: "a" });
+    const buttons = () => ["issue", "stop"].filter((name) => see().ids.has(`card-timeline-${name}`));
+    assert.deepEqual(buttons(), ["issue", "stop"]);
+    world.kept["hive-seen"] = reads;
+    assert.deepEqual(buttons(), ["issue"]);
+    world.kept["hive-seen"] = { ...API, cards: [STOPPABLE] };
+    assert.deepEqual(buttons(), ["issue", "stop"], "once the panel reads the card as running again");
   });
 }
 
