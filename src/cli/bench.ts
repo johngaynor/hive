@@ -13,7 +13,7 @@ import { readyToRun } from "../bench/suite.ts";
 import type { Ready } from "../bench/suite.ts";
 import { saidBy } from "../error.ts";
 import { worktreesOf } from "../git/worktree.ts";
-import { inOneLine } from "../plain.ts";
+import { inOneLine, quoted } from "../plain.ts";
 import { count } from "../runner/runs.ts";
 import { checkout, complain, fail, say } from "./out.ts";
 import { USAGE } from "./usage.ts";
@@ -50,9 +50,14 @@ export async function benchRun(args: string[]): Promise<void> {
   const ready = readyToRun(real, asked.folder, asked.tasks, asked.candidate);
   say(ahead(real, ready, asked.runs));
   const { id, folder, ended, of } = await runBench(real, ready, asked, { ended: (line) => say(trialShown(line, asked.runs)), trouble: complain });
-  if (ended === of) return say(`${id} has ended. What it kept is in ${folder}. hive bench show ${id} prints its figures.`);
-  complain(`${id} was stopped, when ${ended} of its ${count(of, "trial")} had ended.`);
+  if (ended === of) return say(`${inOneLine(id)} has ended. What it kept is in ${inOneLine(folder)}. ${showing(id)}`);
+  complain(`${inOneLine(id)} was stopped, when ${ended} of its ${count(of, "trial")} had ended.`);
   process.exit(130); // At once, since a trial that was stopped can still be waiting for something.
+}
+
+/** Says which command prints the figures of the benchmark `id`, which has just ended. The id ends in the name of the suite's folder, which can hold anything, so it is quoted. With a control character in it, which hive prints as a sign, the command would have another id, so then hive names the one that needs none. */
+function showing(id: string): string {
+  return /\p{Cc}/u.test(id) ? "hive bench show prints the figures of this repo's newest benchmark." : `hive bench show ${quoted(id)} prints its figures.`;
 }
 
 /** Prints how the candidate of the benchmark that `args` names did against the factory as it is, or of the newest when they name none: as a table, or with --json for a program. */

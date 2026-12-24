@@ -136,11 +136,12 @@ for (const [what, put, says] of IN_THE_WAY) {
     t.after(() => rmSync(BENCHES, { recursive: true, force: true }));
     const repo = benchRepo(t);
     const claude = fakeClaude(t, [done(1)]);
-    const suite = oneTask(repo);
+    const suite = oneTask(repo, SUITE, path.join(path.dirname(repo.suite), "my\nsuite"));
     const folder = path.join(repo.checkout, ".git");
     put(folder);
     const { status, stderr } = hive(repo.checkout, "bench", suite);
     assert.ok(stderr.startsWith(says(folder)), stderr);
+    assert.ok(!stderr.includes("my\nsuite"), stderr);
     assert.equal(status, 1);
     assert.equal(claude.calls().length, 0);
     for (const made of [BENCHES, path.join(folder, "hive-bench")]) assert.deepEqual(statSync(made, { throwIfNoEntry: false })?.isDirectory() ? readdirSync(made) : [], [], made);

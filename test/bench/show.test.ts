@@ -76,9 +76,9 @@ test("a trial whose tests weren't run, or whose log can't be read, is left out o
   assert.deepEqual([(shown.rows.dollars as { tasks: number }).tasks, shown.leftOut, shown.withoutLog], [3, 0, { "as-is": 2, candidate: 0 }]);
   assert.equal(lineOf(shown, "Tests"), "Tests passed at the end      0%       100%     2 better, 0 worse, 0 the same, p = 0.50, over 2 tasks");
   assert.equal(lineOf(shown, "Sent"), "Sent back by review        4.00       1.00     -3.00 a trial (-3.00 to -3.00), over 1 task");
-  assert.equal(under(shown)[0], "Sent back by review is without 2 trials, whose kept logs are gone or can't be read in full.");
+  assert.equal(under(shown)[0], "Sent back by review is without 2 trials, since hive finds no log of them that agrees with trials.jsonl.");
   const one = figures(trials, tasks, { sentBackByReview: ({ task, side }) => (side === "candidate" && task === "two" ? null : 0) });
-  assert.equal(under(one)[0], "Sent back by review is without 1 trial, whose kept log is gone or can't be read in full.");
+  assert.equal(under(one)[0], "Sent back by review is without 1 trial, since hive finds no log of it that agrees with trials.jsonl.");
 });
 
 test("a trial with no step that ended was sent back by none, though hive has no log of it", () => {
@@ -120,8 +120,8 @@ test("a task with no trial on one side counts in its own side's column and in no
   assert.deepEqual(shown.rows.dollars, { "as-is": 20, candidate: 5, tasks: 2, difference: -0.5, range: [-0.5, -0.5] });
   assert.deepEqual([shown.leftOut, shown.trials, shown.planned, shown.couldShow?.tasks], [2, { "as-is": 3, candidate: 2 }, 8, 2]);
   assert.equal(table(shown).split("\n")[0], "Suite try-it: 4 tasks, 1 run of each, through 2 factories. 5 of 8 trials.");
-  assert.equal(under(shown)[0], "2 tasks are left out of the differences, since they don't have a trial on both sides.");
-  assert.equal(under(figures(trials, ["one", "two", "three"]))[0], "1 task is left out of the differences, since it doesn't have a trial on both sides.");
+  assert.equal(under(shown)[0], "2 tasks are left out of the differences, since hive finds no trial of them on one side or both.");
+  assert.equal(under(figures(trials, ["one", "two", "three"]))[0], "1 task is left out of the differences, since hive finds no trial of it on one side or both.");
 });
 
 test("with no task on both sides there is no difference, and hive says so once", () => {
@@ -134,7 +134,7 @@ test("with no task on both sides there is no difference, and hive says so once",
   assert.deepEqual([shown.couldShow, shown.leftOut], [null, 2]);
   assert.equal(lineOf(shown, "  review"), "  review                  $1.00          -     no task with a figure on both sides");
   assert.equal(lineOf(shown, "Asked"), "Asked you                    0%         0%     no task with a figure on both sides");
-  assert.deepEqual(under(shown), ["No task has a trial on both sides, so there is no difference to show.", "$20.00 for the trials. 1.3 hours of steps, 15 hours from start to end."]);
+  assert.deepEqual(under(shown), ["hive finds no task with a trial on both sides, so there is no difference to show.", "$20.00 for the trials. 1.3 hours of steps, 15 hours from start to end."]);
 });
 
 test("when the tasks on both sides have 0 as it is, there is no percentage, and hive says so, also when another task has more", () => {
@@ -153,18 +153,20 @@ test("a range goes from the 2.5th to the 97.5th percentile of what tasks drawn a
 });
 
 /** Trials whose costs add up otherwise in the last digits when they are added in another order. */
-const uneven = (i: number) => ({ cost: 0.1 * (i + 1), seconds: 100 * (i + 1), steps: { review: { cost: 0.07 * (i + 1), seconds: 1 } } });
+const uneven = (i: number) => ({ cost: 0.1 * (i + 1), seconds: 100 * (i + 1), steps: { review: { cost: 0.07 * (i + 1), seconds: 1 } }, sentBack: i % 4 });
 
 test("the same figures on both sides give a difference of 0 and a range that holds 0, also when the candidate has them on other tasks", () => {
   const tasks = named(9);
-  const same = figures(both(tasks, uneven, uneven), tasks);
-  const other = figures(both(tasks, uneven, (i) => uneven(8 - i)), tasks);
+  const allByReview: Partial<Kept> = { sentBackByReview: ({ sentBack }) => sentBack };
+  const same = figures(both(tasks, uneven, uneven), tasks, allByReview);
+  const other = figures(both(tasks, uneven, (i) => uneven(8 - i)), tasks, allByReview);
+  assert.equal(same.rows.sentBackByReview!["as-is"], 1.333333333);
   for (const name of ["dollars", "reviewDollars", "minutes", "sentBackByReview"] as const) {
     const row = same.rows[name] as { difference: number; range: number[] };
     assert.deepEqual([row.difference, row.range], [0, [0, 0]], name);
   }
   assert.equal(lineOf(same, "Dollars"), "Dollars a trial           $0.50      $0.50     0% (0% to 0%)");
-  for (const name of ["dollars", "reviewDollars", "minutes"] as const) {
+  for (const name of ["dollars", "reviewDollars", "minutes", "sentBackByReview"] as const) {
     const { difference, range: [low, high] } = other.rows[name] as { difference: number; range: [number, number] };
     assert.equal(difference, 0, name);
     assert.ok(low < 0 && high > 0, `${name}: ${low} to ${high}`);
@@ -239,13 +241,19 @@ for (const [n, runs, points, enough, says] of COULD_SHOW) {
   });
 }
 
-test("what the set could show goes by the tasks on both sides, and by the fewest runs that one of them has on a side", () => {
-  const tasks = named(20);
-  const trials = runsOf(tasks, 2);
-  const without = (gone: (trial: TrialLine) => boolean) => figures(trials.filter((trial) => !gone(trial)), tasks, { runs: 2 }).couldShow;
-  assert.deepEqual(without(({ task, side, n }) => task === "t07" && side === "candidate" && n === 2), { tasks: 20, runs: 1, points: 44, enough: true });
-  assert.deepEqual(without(({ task, side }) => task === "t07" && side === "candidate"), { tasks: 19, runs: 2, points: 32, enough: true });
-});
+/** Each row is which trials of the task t07 aren't there, of 20 tasks run twice, and what the set could show without them. */
+const WITHOUT: [what: string, gone: (trial: TrialLine) => boolean, shows: object][] = [
+  ["a run through the candidate", ({ side, n }) => side === "candidate" && n === 2, { tasks: 20, runs: 1, points: 44, enough: true }],
+  ["a run as it is", ({ side, n }) => side === "as-is" && n === 2, { tasks: 20, runs: 1, points: 44, enough: true }],
+  ["both runs through the candidate and one as it is", ({ side, n }) => side === "candidate" || n === 2, { tasks: 19, runs: 2, points: 32, enough: true }],
+];
+for (const [what, gone, shows] of WITHOUT) {
+  test(`what the set could show goes by the tasks on both sides, and by the fewest runs that one of them has on a side, without ${what} of a task`, () => {
+    const tasks = named(20);
+    const trials = runsOf(tasks, 2).filter((trial) => trial.task !== "t07" || !gone(trial));
+    assert.deepEqual(figures(trials, tasks, { runs: 2 }).couldShow, shows);
+  });
+}
 
 /** Each row is the seconds of each of two trials and what each cost, how the benchmark ended, the last line, and its hours for a program. */
 const LAST: [what: string, seconds: number, cost: number, end: Kept["end"], says: string, hours: number | null][] = [

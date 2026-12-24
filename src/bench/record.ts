@@ -6,6 +6,7 @@
 // also reads what the repo's log says of steps and costs.
 
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { asksIn, entryIn, sendBacks } from "../card/log-summary.ts";
 import { linesIn, logOf, stepsIn } from "../card/log.ts";
 import type { Entry } from "../card/log.ts";
@@ -78,8 +79,8 @@ export interface Kept extends Benchmark {
   skipped: number;
   /** The text of its trials.jsonl, which is empty when it has none. */
   trials: string;
-  /** How often the step review sent that trial back to an earlier one, by the log that hive kept of the trial, or null when that is gone, can't be read, or hasn't all the send-backs that the trial's line counts. */
-  sentBackByReview: (trial: Which & Pick<TrialLine, "sentBack">) => number | null;
+  /** How often the step review sent that trial back to an earlier one, by the log that hive kept of the trial, or null when that is gone, can't be read, or doesn't agree with the trial's line on what each step took and how often one sent it back. */
+  sentBackByReview: (trial: TrialLine) => number | null;
 }
 
 /** Which trial of its benchmark one is. */
@@ -129,8 +130,11 @@ export function keptBench(checkout: string, id?: string): Kept {
   const sentBackByReview: Kept["sentBackByReview"] = (trial) => {
     try {
       const log = read(path.join(folder, nameOf(trial), "hive-log.jsonl"));
-      const sent = sendBacks(entriesIn(log ?? ""));
-      return log === null || sent.length !== trial.sentBack ? null : sent.filter(({ entry }) => entry.step === "review").length;
+      if (log === null) return null;
+      const { steps, sentBack } = wentBy(log);
+      // By the steps too, since a log that is empty or was cut off can have as many send-backs as the line, such as none.
+      if (sentBack !== trial.sentBack || !isDeepStrictEqual(steps, trial.steps)) return null;
+      return sendBacks(entriesIn(log)).filter(({ entry }) => entry.step === "review").length;
     } catch {
       return null;
     }
@@ -149,12 +153,12 @@ export function skippedShown(skipped: number, file: string): string[] {
   return skipped === 0 ? [] : [`${count(skipped, "line")} of ${file} couldn't be read, and ${skipped === 1 ? "was" : "were"} skipped.`];
 }
 
-/** The text of a file that hive keeps, or nothing when it isn't there. It throws a HiveError when it can't be read. */
+/** The text of a file that hive keeps, or nothing when it isn't there. It throws a HiveError when it can't be read, on one line whatever the benchmark's id has in it, which the file's path has too. */
 function textOf(file: string): string {
   try {
     return read(file) ?? "";
   } catch (error) {
-    throw new HiveError(`hive can't read ${file}: ${saidBy(error)}`);
+    throw new HiveError(inOneLine(`hive can't read ${file}: ${saidBy(error)}`));
   }
 }
 
@@ -182,7 +186,7 @@ function add(file: string, line: object): void {
   try {
     writeOwn(file, `${JSON.stringify(line)}\n`, "a"); // In one write, since several benchmarks may be at it at once.
   } catch (error) {
-    throw new HiveError(`hive couldn't add this line to ${file}: ${saidBy(error)}\n${JSON.stringify(line)}`);
+    throw new HiveError(`${inOneLine(`hive couldn't add this line to ${file}: ${saidBy(error)}`)}\n${JSON.stringify(line)}`);
   }
 }
 

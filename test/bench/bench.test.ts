@@ -2,20 +2,22 @@
 // bench-ended.test.ts, what it refuses in bench-refused.test.ts, and how it is stopped in bench-stopped.test.ts.
 // Starts hive: bench, test
 import assert from "node:assert/strict";
-import { chmodSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { recordIn } from "../../src/bench/record.ts";
 import { readLog } from "../../src/card/log.ts";
 import { git, works } from "../../src/git/git.ts";
 import { holder } from "../../src/lock.ts";
 import { readUses } from "../../src/runner/compute.ts";
 import { SERVICES_YAML, TAKES_AREAS, commands, copyOfFactory, fakeClaude, fakeDocker, setEnv } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
-import { BENCHES, benchRepo, claudeThat, done, inBenches, keptIn, linesIn, oneTask, promptOf, secondsIn, textIn, writeSuite } from "./suite-shared.ts";
+import { BENCHES, benchRepo, claudeThat, done, inBenches, keptIn, linesIn, oneTask, promptOf, secondsIn, textIn, trialOf, writeSuite } from "./suite-shared.ts";
 
 /** What hive bench prints last once all of its trials have ended. */
-const lastLine = (checkout: string, id: string) => `${id} has ended. What it kept is in ${path.join(checkout, ".git/hive-bench", id)}. hive bench show ${id} prints its figures.`;
+const lastLine = (checkout: string, id: string) => `${id} has ended. What it kept is in ${path.join(checkout, ".git/hive-bench", id)}. hive bench show '${id}' prints its figures.`;
 
 test("hive bench runs each task of a suite as often as --runs says through the space's factory and the candidate, one at a time, each in a repo of its own at the task's commit and up to the step of stop-before, keeps what each did, and leaves nothing else", (t) => {
   setEnv(t, "TZ", "Pacific/Kiritimati"); // 14 hours ahead of UTC.
@@ -167,6 +169,46 @@ for (const [what, script, says, files, line, tests] of SPOILT) {
     assert.deepEqual(inBenches(), []);
   });
 }
+
+test("a shell gives hive the whole id from the command that hive bench prints last, and runs nothing in it, whatever the suite's folder is called", (t) => {
+  const { checkout, commitToOrigin, suite } = benchRepo(t);
+  const own = path.join(path.dirname(suite), "it's $(touch made)");
+  writeSuite(own, { one: { commit: commitToOrigin("hive.yaml", "commands: 5\n") } }); // hive starts no card there, so that the trial ends at once.
+  const { status, stdout, stderr } = hive(checkout, "bench", own);
+  assert.deepEqual([status, stderr], [0, ""]);
+  const [id] = keptIn(checkout);
+  assert.ok(id!.endsWith("Z-it's $(touch made)"), id);
+  const [, command] = /\. (hive bench show .*) prints its figures\.\n$/.exec(stdout) ?? assert.fail(stdout);
+  const box = path.dirname(checkout);
+  assert.equal(execFileSync("sh", ["-c", `hive() { printf '%s\\n' "$@"; }\n${command}`], { cwd: box, encoding: "utf8" }), `bench\nshow\n${id}\n`);
+  assert.equal(existsSync(path.join(box, "made")), false);
+});
+
+test("hive bench prints a line break in the names of a suite's folder and of its task as a sign, and then no command with the id", (t) => {
+  const { checkout, commitToOrigin, suite } = benchRepo(t);
+  const own = path.join(path.dirname(suite), "my\nsuite");
+  writeSuite(own, { "on\ne": { commit: commitToOrigin("hive.yaml", "commands: 5\n") } });
+  const { status, stdout, stderr } = hive(checkout, "bench", own);
+  assert.deepEqual([status, stderr], [0, ""]);
+  const id = keptIn(checkout)[0]!.replace("\n", "␊");
+  const [, trial, ...last] = stdout.split("\n");
+  assert.match(trial!, /^on␊e, as it is, run 1 of 1: failed, /);
+  assert.deepEqual(last, [`${id} has ended. What it kept is in ${path.join(checkout, ".git/hive-bench", id)}. hive bench show prints the figures of this repo's newest benchmark.`, ""]);
+});
+
+test("a line that hive can't add to trials.jsonl is told of with the file and why on one line, whatever the id holds", (t) => {
+  const { checkout } = benchRepo(t);
+  const line = trialOf("one", "as-is");
+  assert.throws(
+    () => recordIn(checkout, "my\nbench").trial(line), // Its folder isn't there.
+    ({ message }: Error) => {
+      const [said, ...rest] = message.split("\n");
+      assert.match(said!, /^hive couldn't add this line to \S+\/hive-bench\/my␊bench\/trials\.jsonl: ENOENT.*\/my␊bench\//);
+      assert.deepEqual(rest, [JSON.stringify(line)]);
+      return true;
+    },
+  );
+});
 
 test("a trial's repo that hive can't remove is told of at the end, and the other trials go on", (t) => {
   const repo = benchRepo(t);

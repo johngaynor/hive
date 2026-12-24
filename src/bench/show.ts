@@ -57,17 +57,17 @@ export interface Figures extends Benchmark {
   trials: BySide;
   failed: BySide;
   endedAsked: BySide;
-  /** How many of them aren't in sentBackByReview, since hive can't tell from their logs. */
+  /** How many of them aren't in sentBackByReview, since hive finds no log of them that agrees with their line. */
   withoutLog: BySide;
   /** How many trials there were to run, of both sides together. */
   planned: number;
-  /** How many of the tasks don't have a trial on both sides, or 0 with no candidate. */
+  /** How many of the tasks hive finds no trial of on one side or both, or 0 with no candidate. */
   leftOut: number;
   /** How many lines of hive-bench.jsonl and of trials.jsonl couldn't be read. */
   skipped: { benchmarks: number; trials: number };
   /** Without reviewDollars when no trial has a step called review. */
   rows: Partial<Record<RowName, Row>>;
-  /** How small a change in a rate the tasks on both sides could still show, in points, with the fewest runs that one of them has on a side, and whether there are enough of them to show any difference. Null with no candidate or no such task. */
+  /** How many tasks have a trial on both sides, the fewest runs that one of them has on a side, about how large a change in a rate so many can show, in points as couldShow works them out, and whether there are enough of them to show any difference. Null with no candidate or no such task. */
   couldShow: { tasks: number; runs: number; points: number; enough: boolean } | null;
   /** What all the trials cost, in US dollars. */
   cost: number;
@@ -117,7 +117,7 @@ export function figuresOf(kept: Kept): Figures {
   const trials = good.sort((a, b) => (a.task < b.task ? -1 : a.task > b.task ? 1 : a.n - b.n));
   const skips = { benchmarks: kept.skipped, trials: skipped };
   if (trials.length === 0) throw new HiveError([`hive finds no trial of ${inOneLine(id)} that ended, so there is nothing to show.`, ...skipsShown(skips)].join(" "));
-  // By the log also when no step sent the trial back. Otherwise, only trials that were sent back would be missing where logs are gone, and the mean would be too low. One with no step that ended may have no log, as when its card couldn't start.
+  // By the log also when no step sent the trial back. Otherwise, only trials that were sent back would be missing where logs are gone or damaged, and the mean would be too low. One with no step that ended may have no log, as when its card couldn't start.
   const byReview = new Map(trials.map((trial) => [trial, Object.keys(trial.steps).length === 0 ? 0 : kept.sentBackByReview(trial)]));
   const compares = factories.candidate !== undefined;
   const bySide = (among: TrialLine[]): BySide => {
@@ -247,7 +247,7 @@ function signTest(better: number, worse: number): number {
   return Math.min(1, 2 * upTo);
 }
 
-/** What `tasks` tasks on both sides with `runs` runs of each could show: a change that is really there is seen in 80% of benchmarks, at the usual 5%, once it is as large as this, for a rate of about a half. */
+/** About what `tasks` tasks on both sides with `runs` runs of each could show. The points are how large a change in a rate of about a half has to be for a test that takes every trial as independent to see it in 80% of benchmarks, at the usual 5%. The sign test here goes by task, so it can miss a change of that size more often, most of all with few tasks. */
 function couldShow(tasks: number, runs: number): NonNullable<Figures["couldShow"]> {
   return { tasks, runs, points: Math.round(100 * 2.802 * Math.sqrt(0.5 / (runs * tasks))), enough: tasks >= FEWEST };
 }
@@ -321,10 +321,10 @@ function endedShown({ trials, failed, endedAsked }: Figures): string[] {
   ];
 }
 
-/** A line on how many trials aren't in the row of the send-backs, when any aren't. */
+/** A line on how many trials aren't in the row of the send-backs, when any aren't. It says only what hive finds, since a log may be gone, damaged, or one that hive couldn't keep. */
 function withoutLogShown({ withoutLog }: Figures): string[] {
-  const gone = withoutLog["as-is"] + (withoutLog.candidate ?? 0);
-  return gone === 0 ? [] : [`${ROWS.sentBackByReview.label} is without ${count(gone, "trial")}, whose kept ${gone === 1 ? "log is" : "logs are"} gone or can't be read in full.`];
+  const without = withoutLog["as-is"] + (withoutLog.candidate ?? 0);
+  return without === 0 ? [] : [`${ROWS.sentBackByReview.label} is without ${count(without, "trial")}, since hive finds no log of ${without === 1 ? "it" : "them"} that agrees with trials.jsonl.`];
 }
 
 /** A line for each file that hive skipped lines of. */
@@ -332,15 +332,15 @@ function skipsShown({ benchmarks, trials }: Figures["skipped"]): string[] {
   return [...skippedShown(benchmarks, "hive-bench.jsonl"), ...skippedShown(trials, "trials.jsonl")];
 }
 
-/** The lines on which tasks are in no difference, and on what the others could show. */
+/** The lines on which tasks are in no difference, and on what the others could show. They say only what hive finds, since a trial that ran may have no line that can be read. */
 function couldShowShown({ factories, leftOut, couldShow }: Figures): string[] {
   if (factories.candidate === undefined) return [];
-  if (couldShow === null) return ["No task has a trial on both sides, so there is no difference to show."];
+  if (couldShow === null) return ["hive finds no task with a trial on both sides, so there is no difference to show."];
   const { tasks, runs, points, enough } = couldShow;
   const often = runs === 1 ? "once" : runs === 2 ? "twice" : `${runs} times`;
   const what = enough ? "A difference shows where its range leaves out 0." : `${count(tasks, "task")} ${tasks === 1 ? "is" : "are"} too few to show a difference: it takes at least ${FEWEST}.`;
   return [
-    ...(leftOut === 0 ? [] : [`${count(leftOut, "task")} ${leftOut === 1 ? "is" : "are"} left out of the differences, since ${leftOut === 1 ? "it doesn't" : "they don't"} have a trial on both sides.`]),
+    ...(leftOut === 0 ? [] : [`${count(leftOut, "task")} ${leftOut === 1 ? "is" : "are"} left out of the differences, since hive finds no trial of ${leftOut === 1 ? "it" : "them"} on one side or both.`]),
     `${what} With ${count(tasks, "task")} run ${often}, a change in a rate under about ${points} points can't show.`,
   ];
 }

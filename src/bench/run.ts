@@ -23,6 +23,7 @@ import { openOwn, read, writeOwn } from "../files.ts";
 import { gitRaw } from "../git/git.ts";
 import { forgetPlace } from "../git/place.ts";
 import { wrongWith } from "../git/worktree.ts";
+import { inOneLine } from "../plain.ts";
 import { servicesDown } from "../services/services.ts";
 import { benchesFolder } from "./folder.ts";
 import { nameOf, recordIn, wentBy } from "./record.ts";
@@ -123,7 +124,7 @@ export async function runBench(real: string, ready: Ready, { runs, atOnce }: { r
     try {
       rmSync(repos, { recursive: true, force: true, maxRetries: 3 });
     } catch (error) {
-      on.trouble(`hive couldn't remove all of ${repos}, so remove it yourself: ${saidBy(error)}`);
+      on.trouble(inOneLine(`hive couldn't remove all of ${repos}, so remove it yourself: ${saidBy(error)}`));
     }
     attempt(on.trouble, () => record.ended(ended === trials.length ? "done" : "stopped"));
     return { id, folder: record.folder, ended, of: trials.length };
@@ -138,7 +139,7 @@ function makeFolder(folder: string): void {
     mkdirSync(path.dirname(folder), { recursive: true, mode: 0o700 });
     mkdirSync(folder, { mode: 0o700 });
   } catch (error) {
-    throw new HiveError(`hive couldn't make the folder ${folder}: ${saidBy(error)}`);
+    throw new HiveError(inOneLine(`hive couldn't make the folder ${folder}: ${saidBy(error)}`)); // The id in its path ends in the name of the suite's folder, which can have a line break.
   }
 }
 
