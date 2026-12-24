@@ -35,7 +35,7 @@ import { underWayThrough } from "../../src/space/edit.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { sharedDefault, sharedRoutine, strict } from "../factory/imports-shared.ts";
 import { BY_LABEL, nested } from "../factory/nested-shared.ts";
-import { PLAN_GATE, all, clonedRepo, commands, copyOfFactory, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, setEnv, spoilRecords } from "../fake-claude.ts";
+import { PLAN_GATE, all, clonedRepo, commands, copyOfFactory, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, setEnv, spoilRecords, whyRefused } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { BROKEN, CAN, DO, HUNDRED, cardAt, ends, handoff, holding, printed, record, routineAt, worker } from "./herdr-shared.ts";
 
@@ -834,6 +834,24 @@ for (const [what, replace, text, gone] of REPLACED) {
     }
   });
 }
+
+test("with a terminal in a main folder whose git folder has a commondir, the panel goes on to the next folder, and with no other says why it has no cards, as from a worktree of the repo", (t) => {
+  const { checkout } = clonedRepo(t);
+  const { folder } = cardAt(checkout, "A card", []);
+  const next = clonedRepo(t).checkout;
+  const below = path.join(checkout, "below");
+  mkdirSync(below);
+  const read = (...folders: string[]) => {
+    const { repo, noRepo, noGitIn, cards } = printed<ReturnType<typeof cardsOf>>(...folders);
+    return { repo, noRepo, noGitIn, cards };
+  };
+  writeFileSync(path.join(checkout, ".git/commondir"), "");
+  assert.deepEqual(read(checkout, next), { repo: next, noRepo: null, noGitIn: null, cards: [] });
+  for (const folders of [[checkout], [checkout, ""], [below]]) {
+    assert.deepEqual(read(...folders), { repo: null, noRepo: whyRefused(checkout), noGitIn: { folder: checkout, gone: false, main: true }, cards: [] });
+  }
+  assert.throws(() => cardsOf([folder]), { message: whyRefused(checkout) }, "git runs in the worktree, but the repo's cards are read from its main folder");
+});
 
 test("with no folder at all, the panel is for no repo, and not for that of the folder that hive runs in", () => {
   assert.deepEqual(cardsOf([""]), cardsOf([]));

@@ -9,7 +9,8 @@ import type { TestContext } from "node:test";
 import { expanded } from "../../src/factory/expand.ts";
 import { graphOf, readFactory } from "../../src/factory/factory.ts";
 import { readImports } from "../../src/factory/imports.ts";
-import { allReposOfSpace, factoryOf, hasSeveralRepos, otherReposOf, pickRepo, repoInSpace, repoOfIssue, repoOfSpace, reposOfSpaces, reposToWatch, spaceGuidance, spaceOf, whoseFactory, whyNotHere } from "../../src/space/space.ts";
+import { designsOf } from "../../src/repo/designs-of.ts";
+import { allReposOfSpace, factoryOf, hasSeveralRepos, issueLabels, otherReposOf, pickRepo, repoInSpace, repoOfIssue, repoOfSpace, reposOfSpaces, reposToWatch, spaceGuidance, spaceOf, whoseFactory, whyNotHere } from "../../src/space/space.ts";
 import { startCard } from "../../src/card/start.ts";
 import { HiveError } from "../../src/error.ts";
 import { git } from "../../src/git/git.ts";
@@ -17,7 +18,7 @@ import { makeWorktree } from "../../src/git/worktree.ts";
 import { NOTHING_LOGGED } from "../../src/card/log-summary.ts";
 import { readRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";
-import { DEFAULT, DOCS, clonedRepo, commands, fakeClaude, inSpace, linkLost, linkSecondRepo, ownSpaceFolder, setEnv, swap } from "../fake-claude.ts";
+import { DEFAULT, DOCS, clonedRepo, commands, fakeClaude, inSpace, linkLost, linkSecondRepo, ownSpaceFolder, setEnv, swap, whyRefused } from "../fake-claude.ts";
 import { FACTORY, asks, hive } from "../fake-cli.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
 import { unfetchShipped } from "../factory/shipped-shared.ts";
@@ -1287,6 +1288,28 @@ test("a link to a worktree whose .git was replaced keeps the space's other repos
   assert.match(whyNotHere(repoOfIssue(["Repo/web"], repo), repo)!, /^it has the label Repo\/web, whose repo hive can't use: hive runs no git in the worktree /);
   assert.throws(() => startCard(checkout, DEFAULT, { card: "A card", labels: ["Repo/web"] }), /The card has the label Repo\/web, whose repo hive can't use: hive runs no git in the worktree /);
 });
+
+for (const count of [1, 2]) {
+  test(`in a worktree, all that hive says of its repo in a space with ${count === 1 ? "one repo" : "two repos"} stays as it was once hive runs no git in the repo's main folder`, async (t) => {
+    const [ofSpace, ofRepo] = ["system", "repo-system"].map((name) => `design:\n  system: https://claude.ai/design/p/abc/artifact/${name}\n`);
+    const { checkout, commitToOrigin } = clonedRepo(t, { space: false });
+    const space = inSpace(t, checkout, { file: `factory: default\n${ofSpace}` });
+    if (count === 2) linkSecondRepo(t, space, checkout);
+    commitToOrigin("hive.yaml", ofRepo);
+    writeFileSync(path.join(space, "CLAUDE.md"), "How they relate.");
+    const { folder } = makeWorktree(checkout, "A card");
+    const own = path.basename(path.dirname(checkout));
+    const said = async () => ({ repo: repoInSpace(folder), labels: issueLabels(folder), guidance: spaceGuidance(folder), others: otherReposOf(folder), designs: designsOf(folder), picked: await pickRepo(folder, "card", own) });
+    const before = await said();
+    assert.deepEqual([before.repo.refused, before.labels, before.designs.system?.from, before.picked], [[], count === 1 ? ["Space/acme"] : ["Space/acme", `Repo/${own}`], count === 1 ? "space" : "repo", folder]);
+    assert.deepEqual(before.guidance?.repos.filter((one) => one.own).map(({ main }) => main), [checkout]);
+    for (const text of [`${clonedRepo(t, { space: false }).checkout}/.git\n`, ""]) {
+      writeFileSync(path.join(checkout, ".git/commondir"), text);
+      assert.throws(() => repoInSpace(checkout), new HiveError(whyRefused(checkout)));
+      assert.deepEqual(await said(), before);
+    }
+  });
+}
 
 test("reposOfSpaces gives the main folder of each repo that any space links to, once each, and leaves out a link that leads to no checkout and a repo in no space", (t) => {
   const [first, second] = [clonedRepo(t).checkout, clonedRepo(t).checkout];

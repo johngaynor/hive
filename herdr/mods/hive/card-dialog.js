@@ -104,12 +104,17 @@ export class Followed {
     const note = noCardsNote(at);
     if (at.repo && at.repo !== home) return whys.length > 0 ? whys.join("\n") : elsewhere;
     if (at.repo || listed) return whys.length > 0 ? whys.join("\n") : (note ?? "The card is gone.");
-    const other = at.hiveSpace ? !here : Boolean(at.noGitIn) && at.noGitIn.folder !== folder;
+    const other = at.hiveSpace ? !here : Boolean(at.noGitIn) && !this.mayBeIn(at.noGitIn);
     if (other) return elsewhere;
     // Of a card's own repo, git's reason says it all. Else why there is no repo is said too.
     const all = known !== null && whys.length > 0 ? whys : [...whys, ...(note === null ? [] : [note])];
     if (all.length > 0) return all.join("\n");
     return home === null ? "The card is gone." : elsewhere; // Its repo is no longer in the space.
+  }
+
+  /** Whether the folder that hive runs no git in is the card's worktree or, as `main`, may be the main folder of its repo. */
+  mayBeIn({ folder, main }) {
+    return main ? this.home === null || this.home === folder : this.folder === folder;
   }
 }
 

@@ -316,13 +316,13 @@ function whyClosed(main: string, error: unknown): string | null {
   return saidBy(error);
 }
 
-/** Whether the space in `space` has more than one repo, as followedRepos counts them, so that a card under way never fails on a link that can't be followed. */
-export function hasSeveralRepos(space: string): boolean {
-  return followedRepos(space).length > 1;
+/** Whether the space in `space` has more than one repo, as followedRepos counts them, so that a card under way never fails on a link that can't be followed. The repo that `checkout` is of, when it is given, counts as one that git opens, as openedAt says. */
+export function hasSeveralRepos(space: string, checkout?: string): boolean {
+  return followedRepos(space, [], checkout === undefined ? null : realpathSync.native(worktreesOf(checkout).repo)).length > 1;
 }
 
-/** The repos of the space in `space`, as linkedRepos gives them, but for a link whose real path can't be had, such as one that leads to itself, which doesn't count here and which linkedRepos throws on. The links named in `without` are passed over, as if they were gone. */
-export function followedRepos(space: string, without: string[] = []): LinkedRepo[] {
+/** The repos of the space in `space`, as linkedRepos gives them, but for a link whose real path can't be had, such as one that leads to itself, which doesn't count here and which linkedRepos throws on. The links named in `without` are passed over, as if they were gone. `own` is as openedAt takes it. */
+export function followedRepos(space: string, without: string[] = [], own: string | null = null): LinkedRepo[] {
   const links = linkNames(space).filter((link) => !without.includes(link)).flatMap((link): Link[] => {
     let main: string;
     try {
@@ -330,7 +330,7 @@ export function followedRepos(space: string, without: string[] = []): LinkedRepo
     } catch {
       return [];
     }
-    return [{ link, main, ...openedAt(main) }];
+    return [{ link, main, ...openedAt(main, own) }];
   });
   return reposOf(links);
 }
@@ -386,12 +386,13 @@ interface Refused {
   why: string;
 }
 
-function openedAt(main: string): Opened {
+/** Whether git opens `main`. `own` is the main folder of the repo of a checkout in which git has just run, or null with none. That one opens also when hive refuses to run git in it, as while the repo's own git folder has a commondir, since the checkout may be a worktree, where git goes on. */
+function openedAt(main: string, own: string | null): Opened {
   try {
     return { opens: checkoutOf(main) !== null, why: null };
   } catch (error) {
-    if (error instanceof HiveError) return { opens: false, why: error.message };
-    throw error;
+    if (!(error instanceof HiveError)) throw error;
+    return main === own ? { opens: true, why: null } : { opens: false, why: error.message };
   }
 }
 
@@ -425,11 +426,11 @@ export function otherReposOf(checkout: string): OtherRepo[] {
   }
 }
 
-/** Each link in the `repos` of the space in `space`. One whose name starts with a dot is left out unless it leads to a git checkout, as .dotfiles may, or to where hive refuses to run git, so that a stray .DS_Store counts for nothing. */
-function linksOf(space: string): Link[] {
+/** Each link in the `repos` of the space in `space`. One whose name starts with a dot is left out unless it leads to a git checkout, as .dotfiles may, or to where hive refuses to run git, so that a stray .DS_Store counts for nothing. `own` is as openedAt takes it. */
+function linksOf(space: string, own: string | null = null): Link[] {
   const links = linkNames(space).map((link) => {
     const main = ifThere(() => realpathSync.native(path.join(space, "repos", link)));
-    return { link, main, ...(main === null ? { opens: false, why: null } : openedAt(main)) };
+    return { link, main, ...(main === null ? { opens: false, why: null } : openedAt(main, own)) };
   });
   return links.filter(({ link, opens, why }) => !link.startsWith(".") || opens || why !== null);
 }
@@ -463,7 +464,7 @@ export function spaceGuidance(checkout: string): SpaceGuidance | null {
   let repos: SpaceGuidance["repos"];
   try {
     const own = realpathSync.native(worktreesOf(checkout).repo);
-    repos = checkoutsOf(linksOf(folder)).map(({ link, main }) => ({ name: link, main: main!, own: main === own }));
+    repos = checkoutsOf(linksOf(folder, own)).map(({ link, main }) => ({ name: link, main: main!, own: main === own }));
   } catch (error) {
     if (error instanceof HiveError) return null;
     throw error;
@@ -587,9 +588,9 @@ function reposOf(links: Link[]): LinkedRepo[] {
 export function repoInSpace(checkout: string): RepoInSpace {
   const space = spaceOf(checkout);
   const { repo } = worktreesOf(checkout);
-  const links = linksOf(space);
-  const [repos, refused] = [reposOf(links), refusedOf(links)];
   const main = realpathSync.native(repo);
+  const links = linksOf(space, main);
+  const [repos, refused] = [reposOf(links), refusedOf(links)];
   const own = repos.find(({ folder }) => folder === main);
   if (own === undefined) throw new HiveError(noSpace(repo, path.dirname(space))); // Its link went just now.
   const others = repos.filter((one) => one !== own);

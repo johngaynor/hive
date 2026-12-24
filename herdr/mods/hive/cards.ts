@@ -27,7 +27,7 @@ import { factoryFor } from "../../../src/card/run-factory.ts";
 import { linesOf, readDidOrThrow, readDispatched, stepsLogged } from "../../../src/card/log.ts";
 import type { Did, Entry } from "../../../src/card/log.ts";
 import { hasOrigin, readAt } from "../../../src/git/origin.ts";
-import { NoGitThere } from "../../../src/git/place.ts";
+import { NoGitInMain, NoGitThere } from "../../../src/git/place.ts";
 import { progressOf } from "../../../src/runner/progress.ts";
 import { dispatcherOf, notifierOf } from "../../../src/runner/reach.ts";
 import { MOST_TIMES, isFinished, issuesShown, nextOf, position, ranTooOften, sentFor, waitsFor } from "../../../src/card/position.ts";
@@ -268,9 +268,9 @@ export interface Dispatcher {
  * The label is null when the repo is in no space or in several, so that the panel can't tell which issues are its own. `space` is the first of the folders that is a space's folder, by the name that it has on the disk, as the labels have it, or null when none is. When hive can't tell whether a folder is one, since it can't open ~/.hive, say, that counts as one too, and `spaceUnsure` is true.
  * `reposIn` has the names of the repos that git opens of each space whose folder is among the folders, by that folder, named as `space` is, whichever folder decides. One that hive can't use isn't there, so a repo is surely gone from a space only when the space is there without it. When the last folder decides for all, only its space is there.
  * `labels` has the labels of the spaces that the cards are or may be of, in order: with one repo, of each space that it is in, and of each where hive can't tell, since it can't list its links or follow one of them, and with those of a space with several, of that space. `allLabels` says whether these are all of them. It is false with several repos, as each may be in other spaces too, with none, and while hive can't list its spaces, when only the spaces among the folders are looked at. `namesIn` has, with one repo, by each of these labels, the names that the repo has in that space, those of the links that lead to it, or null when hive can't tell them all. With several repos each card has its repo's name itself, so it is empty, as with none.
- * `noGitIn` is the worktree that `noRepo` says hive runs no git in, and whether that has no .git at all, as while hive clears it away. It is null when `noRepo` says anything else.
+ * `noGitIn` is the worktree or the main folder that `noRepo` says hive runs no git in, as `folder`, with `main` true for a main folder, and as `gone` whether a worktree has no .git at all, as while hive clears it away. It is null when `noRepo` says anything else.
  */
-export function cardsOf(folders: string[]): { repo: string | null; label: string | null; labels: string[]; allLabels: boolean; namesIn: Record<string, string[] | null>; cards: Card[]; closed: string[]; watch: Watch | null; space: string | null; spaceUnsure: boolean; reposIn: Record<string, string[]>; noRepo: string | null; noGitIn: { folder: string; gone: boolean } | null; repos: OtherRepo[] | null; across: Across | null; unread: UnreadRepo[]; watches: RepoWatch[] | null; did: RepoDid[] | null; didUnread: UnreadRepo[] | null } {
+export function cardsOf(folders: string[]): { repo: string | null; label: string | null; labels: string[]; allLabels: boolean; namesIn: Record<string, string[] | null>; cards: Card[]; closed: string[]; watch: Watch | null; space: string | null; spaceUnsure: boolean; reposIn: Record<string, string[]>; noRepo: string | null; noGitIn: NoGitIn | null; repos: OtherRepo[] | null; across: Across | null; unread: UnreadRepo[]; watches: RepoWatch[] | null; did: RepoDid[] | null; didUnread: UnreadRepo[] | null } {
   const own = folders.at(-1) ?? "";
   folders = folders.filter((folder) => folder !== "");
   const spaces = folders.map(oneRepoOf);
@@ -307,7 +307,20 @@ export function cardsOf(folders: string[]): { repo: string | null; label: string
   }
   const [first] = refused;
   if (first === undefined) return { ...none, noRepo: null };
-  return { ...none, noRepo: plain(first.message), noGitIn: first instanceof NoGitThere ? { folder: first.folder, gone: first.gone } : null };
+  return { ...none, noRepo: plain(first.message), noGitIn: noGitInOf(first) };
+}
+
+/** The folder that hive runs no git in, as cardsOf gives it. */
+interface NoGitIn {
+  folder: string;
+  gone: boolean;
+  main?: true;
+}
+
+/** The folder that `error` says hive runs no git in, or null when it says anything else. */
+function noGitInOf(error: HiveError): NoGitIn | null {
+  if (error instanceof NoGitThere) return { folder: error.folder, gone: error.gone };
+  return error instanceof NoGitInMain ? { folder: error.folder, gone: false, main: true } : null;
 }
 
 /** Whether hive can tell if `folder` is a space's folder. */
