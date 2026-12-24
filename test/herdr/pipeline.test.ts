@@ -2,7 +2,7 @@
 // What the tile Pipeline of the layout hive-v3 shows. How it is drawn is in pipeline-tile.test.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cardsOfRepo, factoriesOf, factoryToShow, mergedToday, pipelineOf, repoToShow, reposOf, stoodFor, timesOf, usedIn } from "../../herdr/mods/hive/pipeline.js";
+import { cardsOfRepo, factoriesOf, factoryToShow, mergedToday, pipelineOf, repoToShow, reposOf, stoodFor, timesOf, todoOf, usedIn } from "../../herdr/mods/hive/pipeline.js";
 import { plain as drawnPlain } from "../../herdr/mods/hive/plain.js";
 import { plain } from "../../src/plain.ts";
 
@@ -235,6 +235,48 @@ test("the cards merged today are those since midnight by the local time, the new
   assert.deepEqual(namesOf(null, null), ["newest", "text", "old-hive", "first"], "no factory can be told");
   assert.deepEqual(namesOf(FOLDER, null, new Date(2026, 11, 24).getTime()), [], "the next day has begun");
 });
+
+const TODO = { name: "Todo", type: "unstarted", position: 1 };
+const READY = { name: "Ready", type: "unstarted", position: 2 };
+const STARTED = { name: "In Progress", type: "started", position: 3 };
+const BACKLOG = { name: "Backlog", type: "backlog", position: 0 };
+/** An open issue as issues.ts gives it, which the issues `blockers` block, open or closed. */
+const issue = (id: string, state: typeof TODO, blockers: string[] = [], more: object = {}) => ({ id, identifier: `LAB-${id}`, title: `About ${id}`, state, parent: null as { id: string } | null, labels: ["Space/acme"], blockers: blockers.map((id) => ({ id })), ...more });
+/** The issues as `state` of issues.js gives them: the space's own as `list`, and those with the ones of another space as `all`. */
+const read = (list: ReturnType<typeof issue>[], repos: { name: string; links: string[] }[] | null = null, others: ReturnType<typeof issue>[] = []) => ({ list, all: [...others, ...list], repos, problem: null, unread: [] });
+
+test("the issues that wait to start are those in a status of the type unstarted, in the order of the Issues list, each with the first open issue that blocks it", () => {
+  const list = [
+    issue("9", READY),
+    issue("8", TODO, ["closed", "3", "9"]),
+    issue("7", BACKLOG),
+    issue("6", TODO, ["closed"]),
+    issue("5", TODO, ["elsewhere"]),
+    issue("4", TODO, [], { parent: { id: "3" } }),
+    issue("3", STARTED),
+  ];
+  const { known, issues } = todoOf(read(list, null, [issue("elsewhere", TODO, [], { labels: ["Space/web"] })]), null); // It would be in the column too, but for its space.
+  assert.equal(known, true);
+  assert.deepEqual(issues, [
+    { id: "4", name: "LAB-4", title: "About 4", status: "Todo", waitsFor: null }, // Under its parent, which is started.
+    { id: "8", name: "LAB-8", title: "About 8", status: "Todo", waitsFor: "LAB-3" },
+    { id: "6", name: "LAB-6", title: "About 6", status: "Todo", waitsFor: null },
+    { id: "5", name: "LAB-5", title: "About 5", status: "Todo", waitsFor: "LAB-elsewhere" },
+    { id: "9", name: "LAB-9", title: "About 9", status: "Ready", waitsFor: null },
+  ]);
+});
+
+/** Each row is the repo that is picked, or null for all, and the issues that wait to start there. */
+const WAITING: [repo: string | null, ids: string[]][] = [[null, ["5", "4", "3", "2", "1"]], ["api", ["5", "3"]], ["web", ["4", "1"]], ["docs", []]];
+for (const [repo, ids] of WAITING) {
+  test(`with ${repo ?? "all repos"} picked, the issues that wait to start are ${ids.length} of 5`, () => {
+    const labelled = (id: string, ...labels: string[]) => issue(id, TODO, [], { labels });
+    // api is linked as api-too as well, and 2, which has no label of a repo, is the parent of 1.
+    const list = [labelled("5", "Repo/api"), labelled("4", "Repo/web"), labelled("3", "Repo/api-too"), labelled("2"), { ...labelled("1", "Repo/web"), parent: { id: "2" } }];
+    const repos = [{ name: "api", links: ["api", "api-too"] }, { name: "web", links: ["web"] }, { name: "docs", links: ["docs"] }];
+    assert.deepEqual(todoOf(read(list, repos), repo).issues.map(({ id }) => id), ids);
+  });
+}
 
 type Named = { uses?: { folder: string }; problem?: string; unsure?: true };
 const DOCS = { name: "docs", uses: { folder: OTHER } };
