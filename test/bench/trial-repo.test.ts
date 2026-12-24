@@ -1,6 +1,6 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -9,7 +9,7 @@ import { HiveError } from "../../src/error.ts";
 import { fileOf, git, works } from "../../src/git/git.ts";
 import { clonedRepo, commitAll, modeOf, setEnv } from "../fake-claude.ts";
 
-/** The real repo of these tests, whose origin has the commits a, b and c in that order on its default branch, trunk. The checkout has them all, on a branch still called main, and a tag of a. */
+/** The real repo of these tests, whose origin has the commits a, b, c and d in that order on its default branch, trunk. The checkout has them all but d, on a branch still called main, and a tag of a. */
 interface Real {
   /** The folder that holds the others, where a trial's repo can be made too. */
   root: string;
@@ -18,6 +18,8 @@ interface Real {
   a: string;
   b: string;
   c: string;
+  /** The commit that only a fetch would bring into the checkout. */
+  d: string;
 }
 
 function realRepo(t: TestContext): Real {
@@ -28,32 +30,53 @@ function realRepo(t: TestContext): Real {
   const other = path.join(root, "other"); // What commitToOrigin commits in.
   writeFileSync(path.join(other, ".gitattributes"), "*.txt filter=held\n"); // Such a filter does nothing until someone's settings say what it runs.
   git(other, "add", ".gitattributes");
-  const b = commitToOrigin("b.txt", "B");
-  const c = commitToOrigin("c.txt", "C");
+  const b = commitToOrigin("b.txt", "B\n");
+  const c = commitToOrigin("c.txt", "C\n");
   git(checkout, "pull", "--quiet", "--ff-only");
   git(checkout, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "tag.gpgSign=false", "tag", "--annotate", "--message=One", "v1", a);
+  const d = commitToOrigin("d.txt", "D\n");
   git(origin, "branch", "--move", "main", "trunk");
-  return { root, origin, checkout, a, b, c };
+  return { root, origin, checkout, a, b, c, d };
 }
 
-/** Each file in `folder`, at any depth, with its text, or null when there is no such folder. */
-function heldIn(folder: string): [file: string, text: string][] | null {
-  if (!existsSync(folder)) return null;
-  const files = readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name));
-  return files.sort().map((file) => [path.relative(folder, file), readFileSync(file, "utf8")]);
+/** What is at a path: null for nothing, the text of a file, where a link leads, or what is at each name in a folder. */
+type Held = null | string | { [name: string]: Held };
+
+function heldAt(at: string): Held {
+  const there = lstatSync(at, { throwIfNoEntry: false });
+  if (there === undefined) return null;
+  if (there.isSymbolicLink()) return `leads to ${readlinkSync(at)}`;
+  if (!there.isDirectory()) return readFileSync(at, "utf8");
+  return Object.fromEntries(readdirSync(at).sort().map((name) => [name, heldAt(path.join(at, name))]));
 }
+
+/** Makes the folders `names` in `folder`, each with a file in it. */
+function fill(folder: string, ...names: string[]): void {
+  for (const name of names) {
+    mkdirSync(path.join(folder, name), { recursive: true });
+    writeFileSync(path.join(folder, name, "HEAD"), "Mine");
+  }
+}
+
+/** Why a test that closes a folder is left out for root, or false for anyone else. */
+const AS_ROOT = process.getuid?.() === 0 && "root can open and write every folder";
 
 type Sets = (t: TestContext, real: Real) => void;
 
-/** Puts `text` in the human's own git settings. */
-const own = (text: (root: string) => string): Sets => (t, { root }) => {
+/** Puts `text` in the human's own git settings, or in those of the computer, which `variable` then names. */
+const own = (text: (root: string) => string, variable = "GIT_CONFIG_GLOBAL"): Sets => (t, { root }) => {
   const file = path.join(root, "gitconfig");
   writeFileSync(file, text(root));
-  setEnv(t, "GIT_CONFIG_GLOBAL", file);
+  setEnv(t, variable, file);
 };
 
 /** Puts `text` in the settings of the real repo. */
 const inRepo = (text: string): Sets => (_t, { checkout }) => appendFileSync(path.join(checkout, ".git/config"), text);
+
+/** Sets environment variables, such as those that give git a setting. */
+const inEnv = (variables: Record<string, string>): Sets => (t) => {
+  for (const [name, value] of Object.entries(variables)) setEnv(t, name, value);
+};
 
 /** Puts a hook that refuses every push in the folder `hooks`. */
 function refuseIn(hooks: string): void {
@@ -61,27 +84,48 @@ function refuseIn(hooks: string): void {
   writeFileSync(path.join(hooks, "pre-receive"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
 }
 
-/** Each row is what the human has set, and how. By each but the first, git would make another repo than it is to be, or none. */
-const SETTINGS: [what: string, set: Sets][] = [
-  ["nothing", () => {}],
-  ["another name for a clone's remote and for a new repo's branch", own(() => "[clone]\n\tdefaultRemoteName = upstream\n[init]\n\tdefaultBranch = other\n")],
-  ["a template for new repos with a hook that refuses", (t, real) => (refuseIn(path.join(real.root, "template/hooks")), own((root) => `[init]\n\ttemplateDir = ${root}/template\n`)(t, real))],
-  ["a folder of hooks with one that refuses", (t, real) => (refuseIn(path.join(real.root, "hooks")), own((root) => `[core]\n\thooksPath = ${root}/hooks\n`)(t, real))],
-  ["a filter that fails, as Git LFS's does without its files", own(() => '[filter "held"]\n\tclean = cat\n\tsmudge = false\n\trequired = true\n')],
-  ["SHA-256 for new repos", (t) => setEnv(t, "GIT_DEFAULT_HASH", "sha256")],
-  ["tags to go along with a push", inRepo("[push]\n\tfollowTags = true\n")],
-  ["a push to be signed", inRepo("[push]\n\tgpgSign = true\n")],
-  ["an option that a push gives its server", inRepo("[push]\n\tpushOption = ci.skip\n")],
+/** Where git takes settings from that a row sets, which are taken away again before the repo is looked at, so that it shows as it was made. */
+const SOURCES = ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "XDG_CONFIG_HOME"];
+
+/** Each row is how a trial's repo is made, what the human has set then, and how the commit's hash is given when that isn't as git prints it. By each setting, git would make another repo than it is to be, or none. */
+const MADE: [when: string, set: Sets, given?: (hash: string) => string][] = [
+  ["with nothing of the human's set", () => {}],
+  ["at a commit whose hash is given in capitals", () => {}, (hash) => hash.toUpperCase()],
+  ["though the human's settings have another name for a clone's remote and for a new repo's branch", own(() => "[clone]\n\tdefaultRemoteName = upstream\n[init]\n\tdefaultBranch = other\n")],
+  ["though the human's settings have a template for new repos with a hook that refuses", (t, real) => (refuseIn(path.join(real.root, "template/hooks")), own((root) => `[init]\n\ttemplateDir = ${root}/template\n`)(t, real))],
+  ["though the environment has a template for new repos with a hook that refuses", (t, real) => (refuseIn(path.join(real.root, "template/hooks")), setEnv(t, "GIT_TEMPLATE_DIR", path.join(real.root, "template")))],
+  ["though the human's settings have a folder of hooks with one that refuses", (t, real) => (refuseIn(path.join(real.root, "hooks")), own((root) => `[core]\n\thooksPath = ${root}/hooks\n`)(t, real))],
+  ["though the human's settings have a filter that fails, as Git LFS's does without its files", own(() => '[filter "held"]\n\tclean = cat\n\tsmudge = false\n\trequired = true\n')],
+  ["though the human's settings have a push to that folder go elsewhere", own((root) => `[url "${root}/elsewhere/"]\n\tinsteadOf = ${root}/bench/\n`)],
+  ["though the human's settings have only a push to that folder go elsewhere", own((root) => `[url "${root}/elsewhere/"]\n\tpushInsteadOf = ${root}/bench/\n`)],
+  ["though the human's settings have git reach no repo by its path", (t, real) => {
+    setEnv(t, "GIT_ALLOW_PROTOCOL", undefined); // The tests' own, which git takes over what its settings say.
+    git(real.checkout, "remote", "set-url", "origin", `ext::git %s ${real.origin}`); // So that hive can still ask it, as it can GitHub.
+    own(() => '[protocol "file"]\n\tallow = never\n[protocol "ext"]\n\tallow = always\n')(t, real);
+  }],
+  ["though the human's attributes file has files checked out with other line ends", (t, { root }) => {
+    mkdirSync(path.join(root, "config/git"), { recursive: true });
+    writeFileSync(path.join(root, "config/git/attributes"), "*.txt text eol=crlf\n");
+    setEnv(t, "XDG_CONFIG_HOME", path.join(root, "config"));
+  }],
+  ["though the computer's settings have files checked out with other line ends", own(() => "[core]\n\tautocrlf = true\n", "GIT_CONFIG_SYSTEM")],
+  ["though numbered settings in the environment have files checked out with other line ends", inEnv({ GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.autocrlf", GIT_CONFIG_VALUE_0: "true" })],
+  ["though the settings that git -c hands on have files checked out with other line ends", inEnv({ GIT_CONFIG_PARAMETERS: "'core.autocrlf=true'" })],
+  ["though new repos are to have SHA-256", inEnv({ GIT_DEFAULT_HASH: "sha256" })],
+  ["though the real repo's settings have tags go along with a push", inRepo("[push]\n\tfollowTags = true\n")],
+  ["though the real repo's settings have a push signed", inRepo("[push]\n\tgpgSign = true\n")],
+  ["though the real repo's settings have a push give its server an option", inRepo("[push]\n\tpushOption = ci.skip\n")],
 ];
 
-for (const [what, set] of SETTINGS) {
-  test(`a trial's repo is a clone whose origin has only the commit and its ancestors, when the human's git settings have ${what}`, (t) => {
+for (const [when, set, given = (hash: string) => hash] of MADE) {
+  test(`a trial's repo is a clone whose origin has only the commit and its ancestors, ${when}`, (t) => {
     const real = realRepo(t);
     const { root, origin, checkout, a, b, c } = real;
     set(t, real);
 
     const folder = path.join(root, "bench/trial");
-    const made = makeTrialRepo(checkout, b, folder);
+    const made = makeTrialRepo(checkout, given(b), folder);
+    for (const name of SOURCES) setEnv(t, name, undefined);
     assert.deepEqual(made, { origin: path.join(folder, "origin.git"), repo: path.join(folder, "repo") });
     assert.deepEqual([path.dirname(folder), folder].map(modeOf), [0o700, 0o700], "only the user can open it, or the folder that was made for it");
 
@@ -89,11 +133,13 @@ for (const [what, set] of SETTINGS) {
     assert.equal(git(made.origin, "symbolic-ref", "HEAD"), "refs/heads/trunk");
     assert.equal(git(made.origin, "for-each-ref", "--format=%(refname) %(objectname)"), `refs/heads/trunk ${b}`, "it has no other branch and no tag");
     assert.equal(git(made.origin, "remote"), "");
+    assert.equal(existsSync(path.join(made.origin, "hooks/pre-receive")), false, "it has no hook of the human's");
 
     assert.equal(git(made.repo, "branch", "--show-current"), "trunk");
     assert.equal(git(made.repo, "rev-parse", "HEAD"), b);
     assert.equal(git(made.repo, "status", "--porcelain"), "");
     assert.deepEqual(readdirSync(made.repo).sort(), [".git", ".gitattributes", "b.txt"], "it has the files of the commit, and none of the one after it");
+    assert.equal(readFileSync(path.join(made.repo, "b.txt"), "utf8"), "B\n", "each file is as the commit has it");
     assert.equal(git(made.repo, "remote"), "origin");
     assert.equal(git(made.repo, "remote", "get-url", "--all", "origin"), made.origin);
     assert.equal(git(made.repo, "remote", "get-url", "--push", "--all", "origin"), made.origin);
@@ -109,16 +155,20 @@ for (const [what, set] of SETTINGS) {
   });
 }
 
-test("the real repo is as it was after a trial's repo is made and removed, by a path from the current folder too", (t) => {
-  const { root, checkout, b } = realRepo(t);
-  const state = () => [["for-each-ref"], ["worktree", "list", "--porcelain"], ["remote", "--verbose"], ["config", "--local", "--list"]].map((args) => git(checkout, ...args));
+test("the real repo, and another trial's, are as they were after a trial's repo is made and removed, by a path from the current folder too", (t) => {
+  const { root, checkout, b, d } = realRepo(t);
+  const bench = path.join(root, "bench");
+  fill(bench, "other");
+  const said = [["for-each-ref"], ["worktree", "list", "--porcelain"], ["remote", "--verbose"], ["config", "--local", "--list"]];
+  const state = () => ({ said: said.map((args) => git(checkout, ...args)), hasFetched: works(checkout, "cat-file", "-e", d), other: heldAt(path.join(bench, "other")) });
   const before = state();
-  const folder = path.join(root, "bench/trial");
+  assert.equal(before.hasFetched, false);
+  const folder = path.join(bench, "trial");
   const given = path.relative(process.cwd(), folder);
   assert.equal(makeTrialRepo(checkout, b, given).repo, path.join(folder, "repo"));
   assert.deepEqual(state(), before);
   removeTrialRepo(given);
-  assert.equal(existsSync(folder), false);
+  assert.deepEqual(readdirSync(bench), ["other"]);
   assert.deepEqual(state(), before);
 });
 
@@ -143,11 +193,9 @@ interface Given {
   folder: string;
 }
 
-const NOWHERE = "0123456789abcdef0123456789abcdef01234567";
-
-/** Each row is why no trial's repo is made, what makes it so, which gives back what makeTrialRepo is given in place of what works, and what hive says. */
-const REFUSED: [why: string, spoil: (real: Real, folder: string) => Partial<Given>, says: (given: Given) => string][] = [
-  ["the repo doesn't have the commit", () => ({ commit: NOWHERE }), ({ checkout }) => `git finds no commit ${NOWHERE} in the repo in ${checkout}.`],
+/** Each row is why no trial's repo is made, what makes it so, which gives back what makeTrialRepo is given in place of what works, what hive says, and whether that is so for anyone but root. The folder is to be made in one that holds another trial's. */
+const REFUSED: [why: string, spoil: (real: Real, folder: string) => Partial<Given>, says: (given: Given) => string, notForRoot?: true][] = [
+  ["only the repo's origin has the commit", ({ d }) => ({ commit: d }), ({ checkout, commit }) => `git finds no commit ${commit} in the repo in ${checkout}.`],
   ["the commit is given by a branch's name", () => ({ commit: "main" }), () => "main isn't the 40-character hash of a commit."],
   ["the checkout is in no git repo", ({ root }) => ({ checkout: root }), ({ checkout }) => `git finds no checkout of a repo in ${checkout}.`],
   ["the repo is bare, with no checkout", ({ origin }) => ({ checkout: origin }), ({ checkout }) => `git finds no checkout of a repo in ${checkout}.`],
@@ -178,13 +226,24 @@ const REFUSED: [why: string, spoil: (real: Real, folder: string) => Partial<Give
   ],
   [
     "the folder is there already",
-    (_real, folder) => (mkdirSync(folder, { recursive: true }), writeFileSync(path.join(folder, "notes.txt"), "Mine"), {}),
+    (_real, folder) => (mkdirSync(folder), writeFileSync(path.join(folder, "notes.txt"), "Mine"), {}),
+    ({ folder }) => `There is something at ${folder} already, so no trial's repo is made there.`,
+  ],
+  [
+    "a link that leads nowhere is where the folder should be",
+    ({ root }, folder) => (symlinkSync(path.join(root, "gone"), folder), {}),
     ({ folder }) => `There is something at ${folder} already, so no trial's repo is made there.`,
   ],
   [
     "a file is where the folder above it should be",
-    (_real, folder) => (writeFileSync(path.dirname(folder), "A file"), {}),
+    (_real, folder) => (rmSync(path.dirname(folder), { recursive: true }), writeFileSync(path.dirname(folder), "A file"), {}),
     ({ folder }) => `Couldn't make a trial's repo in ${folder}: `,
+  ],
+  [
+    "the folder above it can't be written",
+    (_real, folder) => (chmodSync(path.dirname(folder), 0o500), {}),
+    ({ folder }) => `Couldn't make a trial's repo in ${folder}: `,
+    true,
   ],
   [
     "the repo is a shallow clone, which git doesn't push from",
@@ -197,43 +256,73 @@ const REFUSED: [why: string, spoil: (real: Real, folder: string) => Partial<Give
   ],
 ];
 
-for (const [why, spoil, says] of REFUSED) {
-  test(`when ${why}, hive makes no trial's repo, says so and leaves nothing of its own in the folder`, (t) => {
+for (const [why, spoil, says, notForRoot] of REFUSED) {
+  test(`when ${why}, hive makes no trial's repo, says so, fetches nothing and leaves nothing of its own`, { skip: notForRoot && AS_ROOT }, (t) => {
     const real = realRepo(t);
-    const folder = path.join(real.root, "bench/trial");
+    const bench = path.join(real.root, "bench");
+    fill(bench, "other");
+    const folder = path.join(bench, "trial");
     const given: Given = { checkout: real.checkout, commit: real.b, folder, ...spoil(real, folder) };
-    const before = heldIn(folder);
-    assert.throws(
-      () => makeTrialRepo(given.checkout, given.commit, given.folder),
-      (error) => {
-        assert.ok(error instanceof HiveError);
-        const said = says(given);
-        if (said.endsWith(": ")) assert.ok(error.message.startsWith(said) && error.message.length > said.length, error.message); // What git or the system says after it differs.
-        else assert.equal(error.message, said);
-        return true;
-      },
-    );
-    assert.deepEqual(heldIn(folder), before);
+    try {
+      const before = heldAt(bench);
+      assert.throws(
+        () => makeTrialRepo(given.checkout, given.commit, given.folder),
+        (error) => {
+          assert.ok(error instanceof HiveError);
+          const said = says(given);
+          if (said.endsWith(": ")) assert.ok(error.message.startsWith(said) && error.message.length > said.length, error.message); // What git or the system says after it differs.
+          else assert.equal(error.message, said);
+          return true;
+        },
+      );
+      assert.deepEqual(heldAt(bench), before);
+      assert.equal(works(real.checkout, "cat-file", "-e", real.d), false);
+    } finally {
+      if (existsSync(bench)) chmodSync(bench, 0o700); // So that the test's folder can be removed.
+    }
   });
 }
 
+test("when hive can't remove what it had made of a trial's repo either, it says so after why it couldn't make it", { skip: AS_ROOT }, (t) => {
+  const { root, checkout, b } = realRepo(t);
+  const folder = path.join(root, "trial");
+  const stuck = path.join(folder, "stuck");
+  // hive asks origin once the folder is there, so what answers for origin can put something in it that can't be removed.
+  const script = path.join(root, "upload-pack.sh");
+  writeFileSync(script, `#!/bin/sh\nmkdir -p "${stuck}/in"\nchmod 500 "${stuck}"\necho 'No such repo' >&2\nexit 128\n`, { mode: 0o755 });
+  git(checkout, "config", "remote.origin.uploadpack", script);
+  try {
+    assert.throws(
+      () => makeTrialRepo(checkout, b, folder),
+      (error) => {
+        assert.ok(error instanceof HiveError);
+        assert.ok(error.message.startsWith("GitHub couldn't be asked for the repo's default branch: "), error.message);
+        const left = `\nhive couldn't remove what it had made of it either, so remove ${folder} yourself: `;
+        assert.ok(error.message.includes(left) && !error.message.endsWith(left), error.message);
+        return true;
+      },
+    );
+    assert.ok(existsSync(stuck), "it is still there, as hive says");
+  } finally {
+    if (existsSync(stuck)) chmodSync(stuck, 0o700); // So that the test's folder can be removed.
+  }
+});
+
 const NOT_ONE = " doesn't hold a trial's repo, which has both origin.git and repo in it, so nothing is removed.";
 
-/** Makes the folders `names` in `folder`, each with a file in it. */
-function fill(folder: string, ...names: string[]): void {
-  for (const name of names) {
-    mkdirSync(path.join(folder, name), { recursive: true });
-    writeFileSync(path.join(folder, name, "HEAD"), "Mine");
-  }
-}
+/** Puts at `name` in `folder` a link to a folder of that name in `elsewhere`, which has a file in it. */
+const linkTo = (folder: string, elsewhere: string, name: string) => (fill(elsewhere, name), symlinkSync(path.join(elsewhere, name), path.join(folder, name)));
 
 /** Each row is a folder that hive refuses to remove as a trial's repo, and what makes it at `folder`, with a folder `elsewhere` to use that isn't there yet. */
 const KEPT: [what: string, make: (folder: string, elsewhere: string) => void][] = [
   ["a folder that isn't there", () => {}],
   ["a folder with only origin.git", (folder) => fill(folder, "origin.git")],
   ["a folder with only repo", (folder) => fill(folder, "repo")],
+  ["a folder whose origin.git is a file", (folder) => (fill(folder, "repo"), writeFileSync(path.join(folder, "origin.git"), "A file"))],
   ["a folder whose repo is a file", (folder) => (fill(folder, "origin.git"), writeFileSync(path.join(folder, "repo"), "A file"))],
-  ["a folder whose repo is a link to a folder elsewhere", (folder, elsewhere) => (fill(folder, "origin.git"), fill(elsewhere, "repo"), symlinkSync(path.join(elsewhere, "repo"), path.join(folder, "repo")))],
+  ["a folder whose origin.git is a link to a folder elsewhere", (folder, elsewhere) => (fill(folder, "repo"), linkTo(folder, elsewhere, "origin.git"))],
+  ["a folder whose repo is a link to a folder elsewhere", (folder, elsewhere) => (fill(folder, "origin.git"), linkTo(folder, elsewhere, "repo"))],
+  ["a file", (folder) => writeFileSync(folder, "A file")],
   ["a link to a trial's repo", (folder, elsewhere) => (fill(elsewhere, "origin.git", "repo"), symlinkSync(elsewhere, folder))],
 ];
 
@@ -242,7 +331,7 @@ for (const [what, make] of KEPT) {
     const { root } = realRepo(t);
     const [folder, elsewhere] = [path.join(root, "trial"), path.join(root, "elsewhere")];
     make(folder, elsewhere);
-    const state = () => [heldIn(folder), heldIn(elsewhere)];
+    const state = () => [heldAt(folder), heldAt(elsewhere)];
     const before = state();
     assert.throws(() => removeTrialRepo(`${folder}/`), (error) => error instanceof HiveError && error.message === `${folder}${NOT_ONE}`);
     assert.deepEqual(state(), before);
@@ -256,7 +345,7 @@ const STUCK: [what: string, shut: string, mode: number][] = [
 ];
 
 for (const [what, shut, mode] of STUCK) {
-  test(`hive says why when it can't remove a trial's repo that ${what}`, { skip: process.getuid?.() === 0 && "root can remove every folder" }, (t) => {
+  test(`hive says why when it can't remove a trial's repo that ${what}`, { skip: AS_ROOT }, (t) => {
     const folder = path.join(realRepo(t).root, "trial");
     fill(folder, "origin.git", "repo");
     const at = path.join(folder, shut);

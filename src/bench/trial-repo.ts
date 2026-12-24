@@ -7,7 +7,7 @@
 import { lstatSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { HiveError, saidBy } from "../error.ts";
-import { checkoutOf, git, gitRaw, works } from "../git/git.ts";
+import { checkoutOf, gitRaw, works } from "../git/git.ts";
 import { askOrigin, hasOrigin, isHere } from "../git/origin.ts";
 
 /** A trial's repo, by the absolute paths of the two folders that it is. */
@@ -18,8 +18,26 @@ export interface TrialRepo {
   repo: string;
 }
 
-/** The environment of a git that takes neither the human's own settings nor the computer's. Those could have it run a hook that refuses the push, or a filter such as Git LFS's, which fails without the files that only the real remote has. */
-const NO_SETTINGS = { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+/**
+ * The environment of a git that takes neither the human's own settings nor the
+ * computer's, from git's config, its attributes files or the environment. Those
+ * could have it run a hook that refuses the push, write files with other line
+ * ends than the commit has, or run a filter such as Git LFS's, which fails
+ * without the files that only the real remote has.
+ */
+const NO_SETTINGS = {
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_ATTR_NOSYSTEM: "1",
+  // The settings that hive's own environment gives, whose place these take. git reads the human's attributes file unless a setting names another.
+  GIT_CONFIG_PARAMETERS: "",
+  GIT_CONFIG_COUNT: "1",
+  GIT_CONFIG_KEY_0: "core.attributesFile",
+  GIT_CONFIG_VALUE_0: "/dev/null",
+};
+
+/** The variable that has git read the path of a trial's origin.git for a setting. */
+const TO = "HIVE_TRIAL_ORIGIN";
 
 /** What takes in a push to a folder, as a shell runs it. git gives it nothing of the -c options of the git that pushes, and so nothing of what turns hooks off there. */
 const RECEIVE = `${Object.entries(NO_SETTINGS).map(([name, value]) => `${name}=${value}`).join(" ")} git-receive-pack`;
@@ -31,14 +49,15 @@ function within(folder: string): TrialRepo {
 
 /**
  * Makes a trial's repo in `folder`, which isn't there yet, at `commit`, a hash of
- * 40 characters that the real repo of `checkout` has. It asks the real repo's
- * origin what its default branch is called, and changes nothing in the real repo.
- * When it can't make all of it, it throws a HiveError and leaves no `folder`, but
- * for one that was there before, which it leaves as it was. The folders above it
- * that it made stay.
+ * 40 characters, in small letters or capitals, that the real repo of `checkout`
+ * has. It asks the real repo's origin what its default branch is called, and
+ * changes nothing in the real repo. When it can't make all of it, it throws a
+ * HiveError and leaves no `folder`, but for one that was there before, which it
+ * leaves as it was. The error says so when it can't remove what it had made. The
+ * folders above it that it made stay.
  */
 export function makeTrialRepo(checkout: string, commit: string, folder: string): TrialRepo {
-  if (!/^[0-9a-f]{40}$/.test(commit)) throw new HiveError(`${commit} isn't the 40-character hash of a commit.`);
+  if (!/^[0-9a-f]{40}$/i.test(commit)) throw new HiveError(`${commit} isn't the 40-character hash of a commit.`);
   if (checkoutOf(checkout) === null) throw new HiveError(`git finds no checkout of a repo in ${checkout}.`); // Also when there is a repo, such as a bare one.
   if (isPartial(checkout)) throw new HiveError(`The repo in ${checkout} is a partial clone, and git would fetch what it left out. Give a checkout that was cloned in full.`);
   if (!isHere(checkout, commit)) throw new HiveError(`git finds no commit ${commit} in the repo in ${checkout}.`);
@@ -51,16 +70,18 @@ export function makeTrialRepo(checkout: string, commit: string, folder: string):
     const { branch } = askOrigin(checkout);
     // The commit's hash is a SHA-1, whatever git makes new repos with by itself.
     gitRaw(own, { env: NO_SETTINGS }, "init", "--quiet", "--bare", "--template=", "--object-format=sha1", `--initial-branch=${branch}`, origin);
-    // This git takes the real repo's settings, which could have it send tags along, push submodules to their own remotes, or want a signature or an option that a folder doesn't take.
-    git(checkout, "-c", "push.pushOption=", "push", "--quiet", "--no-follow-tags", "--no-recurse-submodules", "--no-signed", `--receive-pack=${RECEIVE}`, origin, `${commit}:refs/heads/${branch}`);
+    // This git takes the settings of the real repo, the human and the computer. They could have it push to another place than this folder or to no folder at all, send tags along, push submodules to their own remotes, or want a signature or an option that a folder doesn't take. Of the rules for where a push goes, git takes the one for the longest start of the path, which is the whole path here.
+    const here = ["insteadOf", "pushInsteadOf"].map((rule) => `--config-env=url.${origin}.${rule}=${TO}`);
+    gitRaw(checkout, { env: { [TO]: origin } }, ...here, "-c", "protocol.file.allow=always", "-c", "push.pushOption=", "push", "--quiet", "--no-follow-tags", "--no-recurse-submodules", "--no-signed", `--receive-pack=${RECEIVE}`, origin, `${commit.toLowerCase()}:refs/heads/${branch}`);
     gitRaw(own, { env: NO_SETTINGS }, "clone", "--quiet", "--template=", "--origin", "origin", origin, repo);
   } catch (error) {
+    const why = error instanceof HiveError ? error : couldNotMake(own, error);
     try {
       rmSync(own, { recursive: true, force: true, maxRetries: 3 });
-    } catch {
-      // Why the repo couldn't be made is what there is to say.
+    } catch (left) {
+      throw new HiveError(`${why.message}\nhive couldn't remove what it had made of it either, so remove ${own} yourself: ${saidBy(left)}`);
     }
-    throw error instanceof HiveError ? error : couldNotMake(own, error);
+    throw why;
   }
   return { origin, repo };
 }
