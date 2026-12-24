@@ -1,13 +1,16 @@
 // What the tiles Space and Factory of V3's view Settings share: which space to read,
 // what the tile Space, which space.js fills, last read of it, and which factory was
 // clicked there, for the tile Factory, which factory-tile.js draws, to draw it.
-// Only the tile Space reads. It is a file of its own so that the tile Factory needs
-// nothing of how the space is read and changed.
+// Of these two, only the tile Space reads. It is a file of its own so that the tile
+// Factory needs nothing of how the space is read and changed.
+//
+// The tile Test runs has the folder for its chats about a run read here too, with
+// chatFolder, since what the tile Space last read may be old or of another space.
 //
 // Herdr keeps shared values over a restart, when an old read would pass for the one
 // now, so the tile Space forgets both each time it is made anew.
-import { setShared, shared, spaces } from "herdr";
-import { here as chatHere } from "./chat.js";
+import { appHome, exec, setShared, shared, spaces } from "herdr";
+import { READ_MS, here as chatHere } from "./chat.js";
 import { seen } from "./seen.js";
 import { current } from "./space-chat.js";
 
@@ -30,6 +33,24 @@ export function where() {
   const name = current();
   if (name === null && problem) return { id, ask: null, problem };
   return { id, ask: [name ?? "", folder ?? ""] };
+}
+
+/** What the mod's `script` prints when it is given `args`, run with the `options` of exec, if any, or `{ problem }` with why it failed. */
+export async function saidBy(script, args, ...options) {
+  try {
+    const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/${script}`, ...args], ...options);
+    if (code !== 0) throw new Error(stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`);
+    return JSON.parse(stdout);
+  } catch (error) {
+    return { problem: error.message };
+  }
+}
+
+/** The folder that a chat starts in when it goes by where you are: that of the hive space you are in, or in none `own`, the folder of the Herdr space. Where `where` can't say what to ask, hive goes by `own` alone. Throws an Error with hive's reason when it can't tell which space it is. */
+export async function chatFolder(own) {
+  const { space, problem } = await saidBy("space.ts", where().ask ?? ["", own], { timeout: READ_MS });
+  if (problem !== undefined) throw new Error(problem);
+  return space?.folder ?? own;
 }
 
 /** What the tile Space last knew: the `space` as space.ts prints it, null in none, or undefined before it was read, why the last read failed, as `problem`, if it did, and the id of the Herdr space that both are of, as `of`. Null before the first read. */
