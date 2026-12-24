@@ -1212,7 +1212,7 @@ test("a factory with MCP servers that the schema refuses is told of what is wron
   });
 });
 
-/** The worker has a secret that no server uses, which would be told of a factory.yaml that its schema passes, and one in the args of a server, which is told all the same. */
+/** The worker has a secret that no server uses, which would be told if the schema passed factory.yaml, and one in the args of a server, which a factory is told of all the same. */
 test("a factory whose factory.yaml the schema refuses isn't told what its workers come to, and a routine is told only of the schema", (t) => {
   const folder = oneStep(t, `${SPEC_HEAD}shift: night\n${DEFAULTS}${blueprint("to: end")}`, 'secrets: [A, B]\nmcpServers: { docs: { command: docs-mcp, args: ["{{A}}"] } }\n');
   const ofSchema = "factory.yaml: must NOT have additional properties: shift";
