@@ -8,8 +8,8 @@
 // in the folder of the Herdr space you are in, whose first message says that you
 // want a new hive space, so that it makes one with hive space new.
 //
-// ChatStarter starts these chats, and that of the chat icon of the tile This Mac,
-// which mac-tile.js draws.
+// ChatStarter starts these chats, that of the chat icon of the tile This Mac, which
+// mac-tile.js draws, and those about a run of the tile Test runs, of runs-tile.js.
 import { h_flex } from "gpui-base";
 import { ELSEWHERE, NO_SPACE, here as chatHere, startChat } from "./chat.js";
 import { seen } from "./seen.js";
@@ -27,26 +27,26 @@ export function current() {
   return typeof label === "string" && label.startsWith(SPACE) ? label.slice(SPACE.length) : null;
 }
 
-/** Starts the chats of a tile, one at a time: those of Change…, Fix in chat and New space… in the tile Space, and that of the chat icon in the tile This Mac. Each of the two tiles has its own. */
+/** Starts the chats of a tile, one at a time: those of Change…, Fix in chat and New space… in the tile Space, that of the chat icon in the tile This Mac, and those of the chat icons on the runs in the tile Test runs. Each of the three tiles has its own. */
 export class ChatStarter {
   /** Whether a chat is starting, and why the last one couldn't, or null. */
   starting = false;
   problem = null;
 
-  /** What the buttons, and the chat icon, need in the Herdr space you are in: its folder, or null, whether it is on another computer, why the last chat couldn't start, or null, and what a click calls with the chat's folder, the click's cx and the chat's first message, if any. */
+  /** What the buttons, and the chat icons, need in the Herdr space you are in: its folder, or null, whether it is on another computer, why the last chat couldn't start, or null, and what a click calls with the chat's folder, as `start` takes it, the click's cx and the chat's first message, if any. */
   here() {
     const { folder, away } = chatHere();
     return { folder, away, problem: this.problem, change: (space, cx, first) => this.start(folder, space, cx, first) };
   }
 
-  /** Starts a chat in the folder `space`, of a hive space, or for New space… and the chat icon the Herdr space's own, picked in the Chat section of the Herdr space whose folder is `at`, with `first` as its first message, if any. A click while one starts does nothing. */
+  /** Starts a chat in the folder `space`, of a hive space, or for New space… and the chat icon of This Mac the Herdr space's own, picked in the Chat section of the Herdr space whose folder is `at`, with `first` as its first message, if any. `space` can also be a function that reads which folder that is, and throws an Error with why no chat can start. A click while one starts, or while that is read, does nothing. */
   start(at, space, cx, first) {
     if (this.starting) return;
     this.starting = true;
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        await startChat(at, space, first);
+        await startChat(at, typeof space === "function" ? await space() : space, first);
         this.problem = null;
       } catch (error) {
         this.problem = `Couldn't start a chat: ${error.message}`;

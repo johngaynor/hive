@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
+import { readTests } from "../../src/runner/tests-report.ts";
 import { AGAIN, HERE, LOST, NAMED, RESTARTED, SAYS_SHARD, WAITS, cardAt, countedBefore, dispatcherIn, hasBegun, letEnd, portOf, runsOn, shardsIn, startDispatcher, startTest, startUnfit, statuses, uses } from "../dispatching.ts";
 import { remember } from "../leftovers.ts";
 import { finish, keepAllBusy, test, until } from "./dispatcher-restart-shared.ts";
@@ -39,6 +40,7 @@ for (const [how, end] of ENDS) {
     end(dispatcher.pid!);
     for (const { name, said } of runs) await until(`${name} waits for the dispatcher`, () => said().endsWith(LOST));
     for (const { doing } of runs) assert.equal(doing(), "waiting for the dispatcher");
+    assert.deepEqual(runs.map(({ checkout }) => readTests(checkout)?.areas), [["tests", "step"], [], ["queue"]], "or the last run of all the tests would pass for how many a run of some areas has");
     await ended;
     const stopped = at();
     await until("b's tests go on", () => at() > stopped + 5);
