@@ -33,6 +33,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { stringify } from "yaml";
 import { hiveFolder, writeOwn } from "../files.ts";
+import { inOneLine } from "../plain.ts";
 import { FactoryError, LABEL, LEADS, OURS, ROUTINE_KEYS, SPEC, isAlias, nameOf, notYet, notYetAtTop, notYetOfScorers, overridesInPlace, readFactory, readScorers, readSpec, readWorkers, settingOf, splitTop, stagesIn, stepAt, wrongEffort } from "./factory.ts";
 import type { Factory, Setting, Worker } from "./factory.ts";
 import { MANIFEST, fetchImport, folderOf, importLinks, isBundled, isOnlySettings, leadTo, linkProblems, linkTo, listed, loopsOf, readImports, unreadable, whereOf, withBundles } from "./imports.ts";
@@ -114,9 +115,6 @@ interface Shared {
   /** What each of the import's settings blocks that is extended comes to, by its name, and undefined for one that comes to none. */
   workerDefaults: Map<string, unknown>;
 }
-
-/** What a problem of each imported scorer of an expanded factory starts with, by the scorer's folder in scorers/ there, which its user needn't have: the import file and the scorer's name. */
-type ToldAs = Map<string, string>;
 
 /** A blueprint with the files that its prompts are in, by their paths from its factory's folder. */
 interface Prompted {
@@ -247,14 +245,7 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading:
   // Before the bundles of an import are taken, since that needs what is fetched, and what is on record needs none of it. Only files with nothing wrong are ever put on record, so what is checked below can't be wrong for them either.
   const record = recordOf(files);
   const known = [ofSpec, ofWorkers, prompts.problems, ofFiles.problems, unused, twice, loops].some((each) => each.length > 0) ? null : folderIn(record);
-  if (known !== null) {
-    try {
-      return checked(known, folder, reading);
-    } catch (error) {
-      // Such as one that a card under way put on record with a wrong scorer. Which import that is from is known only once it is expanded again.
-      if (!(error instanceof FactoryError) || !ofFiles.imports.some((one) => one.scorers.length > 0)) throw error;
-    }
-  }
+  if (known !== null) return checked(known, folder, reading, ofFiles.imports);
 
   const read = loops.length > 0 ? ofFiles : withBundles(ofFiles, fetch); // Nothing more is fetched for a chain that has no end.
   const settings = extendsSettings ? followSettings(spec.extends, read) : [];
@@ -339,11 +330,11 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading:
   const workerDefaults = Object.hasOwn(spec, "workerDefaults") ? spec.workerDefaults : fromSettings.findLast((given) => given != null); // The spec doesn't say how several blocks combine, so that a later one's take the place of an earlier one's is hive's own reading.
   if (workerDefaults === undefined) throw new FactoryError(folder, [`${SPEC}: neither it nor the settings that it extends has workerDefaults`]);
   const plain = result(own, workerDefaults, changed, whole?.theirs.keys ?? new Map(), merging, shared);
-  const toldAs = addScorers(plain, shared);
+  addScorers(plain, shared);
   const inTheWay = promptsInTheWay(folder, changed?.blueprint ?? {}, plain);
   if (inTheWay.length > 0) throw new FactoryError(folder, inTheWay);
   try {
-    return keep(plain, folder, record, reading, toldAs);
+    return keep(plain, folder, record, reading, read.imports);
   } catch (error) {
     if (!isOfFiles(error)) throw error;
     throw new FactoryError(folder, [`hive can't keep the expanded factory in ~/.hive/${EXPANDED}: ${error.message}`]);
@@ -916,12 +907,13 @@ function readTheirs(one: Import, root: string, chain: Import[], fetch: boolean):
     const isGiven = its.imports.some((other) => other.automations.includes(name));
     if (isGiven && !areKnown) return [];
     const bytes = isGiven ? readFile(path.join(from, at)) : listsName(path.join(root, "automations"), name) ? readFile(path.join(root, at)) : null;
+    if (bytes === null && its.problems.length > 0) return []; // An import file of the import's that can't be used may select it, and why it can't be is told already.
     if (bytes === null) return [`it selects the automation ${name}, and ${where} has no ${at}`];
     if ("why" in bytes) return [`${at}: it can't be read: ${bytes.why}`];
     automations.set(at, bytes);
     return [];
   });
-  const { scorers, problems: ofScorers } = selectedScorers(one, root, from, its.imports, areKnown);
+  const { scorers, problems: ofScorers } = selectedScorers(one, root, from, its, areKnown);
   const problems = [
     ...unusable,
     ...wrong(
@@ -946,13 +938,15 @@ function readTheirs(one: Import, root: string, chain: Import[], fetch: boolean):
  * Each scorer that `one` selects, by its name, as Shared has it, and what is wrong
  * with finding them, each as the end of a problem of `one`. `root` is the import's
  * folder, where no scorer.md is a link, and `from` the folder that it was expanded
- * into, or `root` too when it wasn't. One that `imports`, the import's own, select
- * is only in `from`, which has no others, and is passed over unless `areKnown`,
- * since the import has problems then that are told already. The import's own have no
- * other check here than that none has the name of such a one. When a scorer isn't
- * there, each scorer.md whose name can't be told is a problem too.
+ * into, or `root` too when it wasn't. One that the import's own import files, which
+ * `its` has, select is only in `from`, which has no others, and is passed over unless
+ * `areKnown`, since the import has problems then that are told already. So is one
+ * that isn't in `root` when an import file there has a problem, since that one may
+ * select it. The import's own have no other check here than that none has the name of
+ * one that these select. When a scorer isn't there, each scorer.md whose name can't be
+ * told is a problem too.
  */
-function selectedScorers(one: Import, root: string, from: string, imports: Import[], areKnown: boolean): { scorers: Shared["scorers"]; problems: string[] } {
+function selectedScorers(one: Import, root: string, from: string, its: ReturnType<typeof readImports>, areKnown: boolean): { scorers: Shared["scorers"]; problems: string[] } {
   const scorers: Shared["scorers"] = new Map();
   if (one.scorers.length === 0) return { scorers, problems: [] };
   const where = whereOf(one);
@@ -964,7 +958,7 @@ function selectedScorers(one: Import, root: string, from: string, imports: Impor
   const given = from === root ? [] : read(from);
   let isMissing = false;
   const problems = one.scorers.flatMap((name): string[] => {
-    const giver = imports.find((other) => other.scorers.includes(name));
+    const giver = its.imports.find((other) => other.scorers.includes(name));
     if (giver !== undefined && !areKnown) return [];
     const ofOwn = own.filter((scorer) => scorer.name === name);
     if (giver !== undefined && ofOwn.length > 0) return ofOwn.map(({ slug }) => `${one.owner}/${one.repo} at ${one.commit}: scorers/${slug}: ${giver.file} selects a scorer of its name, ${name}, too`);
@@ -972,6 +966,7 @@ function selectedScorers(one: Import, root: string, from: string, imports: Impor
     if (found.length > 1) return [`it selects the scorer ${name}, and ${where} has it in ${listed(found.map(({ slug }) => `scorers/${slug}`))}`];
     const [{ slug, bytes } = { slug: "", bytes: undefined }] = found;
     if (bytes === undefined) {
+      if (its.problems.length > 0) return [];
       isMissing = true;
       return [`it selects the scorer ${name}, and ${where} has no scorer of that name`];
     }
@@ -1353,18 +1348,12 @@ function result(own: Own, workerDefaults: unknown, changed: Prompted | null, key
   return files;
 }
 
-/** Puts each scorer that the imports of `shared` give in `files`, those of the plain factory with all else in it, and gives what each is told as. Its folder is called as in the import, or that with a number when a scorer or a prompt that is there already has the name, since two of different names can be in folders of one name. */
-function addScorers(files: Files, shared: Map<Import, Shared>): ToldAs {
-  const toldAs: ToldAs = new Map();
-  for (const [one, { scorers }] of shared) {
-    for (const [name, { slug, bytes }] of scorers) {
-      const inScorers = [...files.keys()].filter((file) => folded(file).startsWith("scorers/")).map((file) => file.slice(file.indexOf("/") + 1));
-      const free = freeName(slug, inScorers);
-      files.set(`scorers/${free}/scorer.md`, bytes);
-      toldAs.set(free, `${one.file}: its scorer ${name}`);
-    }
+/** Puts each scorer that the imports of `shared` give in `files`, those of the plain factory with all else in it. Its folder is called as in the import, or that with a number when a scorer or a prompt that is there already has the name, since two of different names can be in folders of one name. */
+function addScorers(files: Files, shared: Map<Import, Shared>): void {
+  for (const { slug, bytes } of [...shared.values()].flatMap(({ scorers }) => [...scorers.values()])) {
+    const inScorers = [...files.keys()].filter((file) => folded(file).startsWith("scorers/")).map((file) => file.slice(file.indexOf("/") + 1));
+    files.set(`scorers/${freeName(slug, inScorers)}/scorer.md`, bytes);
   }
-  return toldAs;
 }
 
 /** The worker.md of `local`, which extends `shared`: each setting of its own in place of the shared one's, and `prompt`, which withOwn gives for the two. */
@@ -1406,21 +1395,21 @@ function folderIn(record: string): string | null {
   }
 }
 
-/** Puts `files` in the folder of their hash, whole or not at all, unless it is there already, and notes it in `record`. Throws a FactoryError for `folder`, the factory's own, when hive can't use what they make, as readFactory finds when it is told `reading`. `toldAs` is as for checked. */
-function keep(files: Files, folder: string, record: string, reading: Reading, toldAs: ToldAs): string {
+/** Puts `files` in the folder of their hash, whole or not at all, unless it is there already, and notes it in `record`. Throws a FactoryError for `folder`, the factory's own, when hive can't use what they make, as readFactory finds when it is told `reading`. `imports` is as for checked. */
+function keep(files: Files, folder: string, record: string, reading: Reading, imports: Import[]): string {
   const all = hiveFolder(EXPANDED);
   const hash = hashOf(files);
   const plain = path.join(all, hash);
   const partial = mkdtempSync(path.join(all, `${hash}.`));
   try {
-    if (isFolder(plain)) checked(plain, folder, reading, toldAs);
+    if (isFolder(plain)) checked(plain, folder, reading, imports);
     else {
       const writing = path.join(partial, "factory");
       for (const [name, bytes] of files) {
         mkdirSync(path.dirname(path.join(writing, name)), { recursive: true });
         writeFileSync(path.join(writing, name), bytes);
       }
-      checked(writing, folder, reading, toldAs);
+      checked(writing, folder, reading, imports);
       try {
         renameSync(writing, plain);
       } catch (error) {
@@ -1439,23 +1428,28 @@ function keep(files: Files, folder: string, record: string, reading: Reading, to
   }
 }
 
-/** Gives back `plain`, an expanded factory, once readFactory has read it. What is wrong with it is told of `folder`, the factory that it comes from. `reading` is what readFactory is told, so a plain one that was kept for a routine, an import or a card under way is still checked in full when the factory of a new card comes to the same one. A problem of a scorer in `toldAs` is told as that says, and not by the scorer's folder. */
-function checked(plain: string, folder: string, reading: Reading, toldAs: ToldAs = new Map()): string {
-  const told = (problem: string): string => {
-    for (const [slug, as] of toldAs) {
-      const at = `scorers/${slug}`;
-      const file = `${at}/scorer.md`;
-      if (problem.startsWith(`${file}:`) || problem.startsWith(`${file} `)) return `${as}${problem.slice(file.length)}`; // After a space is the key that its schema refuses.
-      if (problem.startsWith(`${at}:`)) return `${as}${problem.slice(at.length)}`;
-    }
-    return problem;
-  };
+/** Gives back `plain`, an expanded factory, once readFactory has read it. What is wrong with it is told of `folder`, the factory that it comes from. `reading` is what readFactory is told, so a plain one that was kept for a routine, an import or a card under way is still checked in full when the factory of a new card comes to the same one. A problem of a scorer that one of `imports`, those of `folder`, selects is told by the import file and the scorer's name, since `folder` needn't have the scorer's folder in `plain`. No other scorer there has that name, or it wouldn't have been expanded. */
+function checked(plain: string, folder: string, reading: Reading, imports: Import[]): string {
   try {
     readFactory(plain, reading);
+    return plain;
   } catch (error) {
-    throw error instanceof FactoryError ? new FactoryError(folder, error.problems.map(told)) : error;
+    if (!(error instanceof FactoryError)) throw error;
+    const given = readScorers(plain).scorers.flatMap(({ slug, settings }) => {
+      const name = mapping(settings)?.name;
+      const from = imports.find((one) => one.scorers.some((other) => other === name));
+      return from === undefined ? [] : [{ at: inOneLine(`scorers/${slug}`), as: `${from.file}: its scorer ${name}` }]; // In one line, as the problems of a FactoryError are.
+    });
+    const told = (problem: string): string => {
+      for (const { at, as } of given) {
+        const file = `${at}/scorer.md`;
+        if (problem.startsWith(`${file}:`) || problem.startsWith(`${file} `)) return `${as}${problem.slice(file.length)}`; // After a space is the key that its schema refuses.
+        if (problem.startsWith(`${at}:`)) return `${as}${problem.slice(at.length)}`;
+      }
+      return problem;
+    };
+    throw new FactoryError(folder, error.problems.map(told));
   }
-  return plain;
 }
 
 function isFolder(file: string): boolean {
