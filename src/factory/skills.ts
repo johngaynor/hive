@@ -32,7 +32,7 @@ interface Way {
   above: string[];
   /** The folder of the nearest skill that it is in, or null. */
   outer: string | null;
-  /** Whether a link led there, so that its skills aren't checked. */
+  /** Whether a link led there, so that its skills aren't checked, nor the links in their folders told. */
   isBehindLink: boolean;
 }
 
@@ -66,8 +66,8 @@ export function skillsOf(folder: string, worker: string): Skill[] {
  * `skills` or `workers/<name>/skills`, and what is wrong there. There is a problem
  * for each skill at any depth, for each folder that can't be read, `at` too, and
  * for each other thing that can't be looked at, such as a link to nothing. Not in
- * `skills` is one that is inside another, that is a link or behind one, or that
- * another before it has the name of.
+ * `skills` is one that is inside another, that has a SKILL.md or a folder that is a
+ * link, that a link at `at` or below leads to, or whose name one before it has.
  */
 export function readSkills(folder: string, at: string): { skills: Skill[]; problems: string[] } {
   const found = isLink(path.join(folder, at)) ? followed(folder, at, []) : walked(folder, at, { above: [], outer: null, isBehindLink: false });
@@ -102,15 +102,14 @@ function walked(folder: string, at: string, { above, outer, isBehindLink }: Way)
   const isSkill = names.includes(SKILL) && !isFolder(path.join(here, SKILL)); // Meant as one, also when it can't be read.
   const own = isSkill ? ownOf(folder, at, { above, outer, isBehindLink }) : { skills: [], problems: [] };
   const found: Found = { ...own, hasAny: isSkill };
-  const isChecked = isSkill && above.length > 0 && !isBehindLink;
-  const way: Way = { above: [...above, real], outer: isChecked ? at : outer, isBehindLink };
+  const way: Way = { above: [...above, real], outer: isSkill && above.length > 0 ? at : outer, isBehindLink };
   for (const name of names) {
     if (isSkill && name === SKILL) continue;
     const below = `${at}/${name}`;
     const file = path.join(folder, below);
     const isLinked = isLink(file);
     if (isLinked && way.outer !== null) {
-      found.problems.push(`${below}: it is a link`);
+      if (!isBehindLink) found.problems.push(`${below}: it is a link`);
       continue;
     }
     try {
@@ -144,7 +143,7 @@ function readTop(folder: string, file: string): { name: string | null; problems:
   const bytes = readFile(path.join(folder, file));
   if (bytes === null || "why" in bytes) return { name: null, problems: [`${file}: it can't be read: ${bytes === null ? "it was just deleted" : bytes.why}`] };
   const parts = splitTop(bytes.toString());
-  const { data, problems: ofYaml } = parts === null ? { data: null, problems: [] } : parseYaml(parts.top, file);
+  const { data, problems: ofYaml } = parts === null ? { data: null, problems: [] } : parseYaml(`\n${parts.top}`, file); // With a line in the place of the first ---, so that a line that a problem names is that of the file.
   if (ofYaml.length > 0) return { name: null, problems: ofYaml };
   const top = mapping(data);
   if (top === null) return { name: null, problems: [`${file}: it has no frontmatter`] };
@@ -161,7 +160,8 @@ function readTop(folder: string, file: string): { name: string | null; problems:
 /** What is wrong with `name`, that of the skill in a folder called `folder`. `isName` is whether it keeps the rules for one. */
 function nameProblems(name: unknown, isName: boolean, folder: string): string[] {
   if (name === null) return ["it has no name"];
-  const its = `its name ${JSON.stringify(name)}`; // As JSON, so that a number isn't told as the text that it looks like.
+  // As JSON, so that a number isn't told as the text that it looks like. What is in a list or a mapping isn't shown, since YAML lets one hold itself, which JSON can't.
+  const its = `its name ${typeof name === "object" ? (Array.isArray(name) ? "[…]" : "{…}") : JSON.stringify(name)}`;
   return [
     ...(isName ? [] : [`${its} is no skill's name, which has 1 to ${NAME_MOST} of a-z, 0-9 and -, with no - first, last or twice in a row`]),
     ...(typeof name !== "string" || name === folder ? [] : [`${its} is not its folder's, ${JSON.stringify(folder)}`]),

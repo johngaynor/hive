@@ -295,7 +295,7 @@ hive gives no agent a skill yet, and still says what is wrong with each one in t
 | `hooks` | `<at>/SKILL.md: it has hooks, which would run commands outside the sandbox` |
 | `context` or `agent` | `<at>/SKILL.md: it has context, which would start a subagent`, one for each |
 | Any other key but `name`, `description`, `license`, `compatibility` and `metadata` | `<at>/SKILL.md: it has model, which hive takes in no skill`, one for each |
-| A link at any depth in the skill's folder, or one that leads to the skill | `<path>: it is a link` |
+| A link at any depth in the skill's folder, or one that is that folder, is on the way to it in `skills/`, or is `skills` itself | `<path>: it is a link` |
 | A `SKILL.md` right in `skills/` | `skills/SKILL.md: a skill is a folder in skills/`, or the same with `workers/<name>/skills` |
 | A `SKILL.md` in the folder of another skill, at any depth | `<at>/SKILL.md: it is inside the skill skills/tidy`, with the nearest one around it |
 | Two skills of one name in `skills/`, or in those of one worker, such as in `skills/a/` and `skills/b/` | `skills/a/tidy and skills/b/tidy: two skills have the name tidy`. With more, each later one is told with the first |
@@ -309,7 +309,8 @@ hive gives no agent a skill yet, and still says what is wrong with each one in t
 **The five keys that pass grant an agent nothing.** hive names every other key, so that a misspelt one, or one that Claude Code would pass over, doesn't go unseen. It checks no value of `license`, `compatibility` and `metadata`, nor the text below the frontmatter, nor the files beside the `SKILL.md`, but for links.
 
 - **A worker sees the factory-wide skills and its own,** and its own takes the place of a factory-wide one of the same name, for that worker alone. So the same name in `skills/` and in a worker's is no problem.
-- **hive doesn't look behind a link in a skill's folder.** Outside of one it does, and names the link only when it leads to a skill. That skill has the refusal, and hive checks nothing else of it.
+- **hive doesn't look behind a link in a skill's folder.** Elsewhere in `skills/` it does, and names the link only when it leads to a skill. That skill has the refusal, and hive checks neither its `SKILL.md` nor the links in its folder.
+- **A worker's own folder can be a link,** and `workers` too. hive reads the skills there as any others, and doesn't name the link.
 - **A `SKILL.md` that [can't be read](#files-that-cant-be-read), or whose frontmatter isn't YAML, has only that problem of its frontmatter.**
 
 ### Files that hive only checks
@@ -474,7 +475,7 @@ When hive reads a factory, or a routine, a file of it that is there and can't be
 | The folder `scorers`, `runners`, `routers`, `webhooks`, `settings` or `benchmarks`, or the `tasks` of a suite, but not an import's | `runners: it can't be read: ` or `benchmarks/<suite-slug>/tasks: it can't be read: ` |
 | Any other [file that hive only checks](#files-that-hive-only-checks), but not an import's | `runners/<name>.yaml: it can't be read: `, with the file's own path. A suite whose folder is closed has this problem for its `suite.yaml`, and the one above for its `tasks` |
 | The folder `skills`, or a worker's, but not an import's | `skills: it can't be read: ` or `workers/<name>/skills: it can't be read: `. A worker whose `worker.md` can't be read either has only the problem of that |
-| A folder at any depth in one of these, or a link there that leads nowhere, whatever its name | `skills/<path>: it can't be read: `, or the same after `workers/<name>/`. A `SKILL.md` that is such a link makes its folder [a skill](#what-hive-refuses-of-020) all the same. That link, and any other in a skill's folder, is told as [a link](#what-hive-asks-of-a-skill) instead |
+| A folder at any depth in one of these, or a link there that leads nowhere, whatever its name | `skills/<path>: it can't be read: `, or the same after `workers/<name>/`. A `SKILL.md` that is such a link makes its folder [a skill](#what-hive-refuses-of-020) all the same. That link, and any other in a skill's folder, has no such problem, and [what hive asks of a skill](#what-hive-asks-of-a-skill) says what is told of it |
 | The `SKILL.md` of a skill, but not an import's, nor one behind a link | `skills/<skill>/SKILL.md: it can't be read: `, or the same after `workers/<name>/`, beside [the refusal of the skill](#what-hive-refuses-of-020) |
 
 An `automation.md` whose settings aren't YAML is a problem too: `automations/<name>/automation.md: `, and then why. So is any other [file that hive only checks](#files-that-hive-only-checks) and that isn't YAML, as in `runners/<name>.yaml: `, and then why, and a `SKILL.md` whose frontmatter isn't YAML, as in `skills/<skill>/SKILL.md: `, and then why.

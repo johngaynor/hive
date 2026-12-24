@@ -2193,10 +2193,12 @@ const BESIDE: [what: string, change: (folder: string) => string | void, problems
     ["no frontmatter", skillFile("skills/tidy", "Tidy it.\n"), "it has no frontmatter"],
     ["a list as its frontmatter", skillWith("skills/tidy", "- name: tidy"), "it has no frontmatter"],
     ["an empty frontmatter", skillWith("skills/tidy"), "it has no name", "it has no description"],
-    ["a frontmatter that isn't YAML", skillWith("skills/tidy", "name: tidy", "description: 'Tidies."), "Missing closing 'quote at line 3, column 1:"],
+    ["a frontmatter that isn't YAML", skillWith("skills/tidy", "name: tidy", "description: 'Tidies."), "Missing closing 'quote at line 4, column 1:"],
     ["no name", skillWith("skills/tidy", DESCRIBED), "it has no name"],
     ["a name of null", skillWith("skills/tidy", "name: null", DESCRIBED), "it has no name"],
     ["a name that is a number", skillWith("skills/tidy", "name: 7", DESCRIBED), badName("7")],
+    ["a name that is a list with itself in it", skillWith("skills/tidy", "name: &a [*a]", DESCRIBED), badName("[…]")],
+    ["a name that is a mapping", skillWith("skills/tidy", "name: { first: tidy }", DESCRIBED), badName("{…}")],
     ["the name of another folder", skillWith("skills/tidy", "name: look", DESCRIBED), 'its name "look" is not its folder\'s, "tidy"'],
     ["a name that is neither right nor its folder's", skillWith("skills/tidy", "name: Look", DESCRIBED), badName('"Look"'), 'its name "Look" is not its folder\'s, "tidy"'],
     ["no description", skillWith("skills/tidy", "name: tidy"), "it has no description"],
@@ -2259,9 +2261,25 @@ const BESIDE: [what: string, change: (folder: string) => string | void, problems
     ],
   ],
   [
-    "a skill that is a link to a folder elsewhere, with problems and a link of its own",
-    (folder) => { skillWith("more/tidy", "hooks: {}")(folder); symlinkSync("SKILL.md", path.join(folder, "more/tidy/same.md")); mkdirSync(path.join(folder, "skills")); symlinkSync("../more/tidy", path.join(folder, "skills/tidy")); },
+    "a skill that is a link to a folder elsewhere, with problems, and links to a file, to nothing and to another skill, of its own",
+    (folder) => {
+      skillWith("more/tidy", "hooks: {}")(folder);
+      withSkills("more/look")(folder);
+      for (const [to, at] of [["SKILL.md", "same.md"], ["nowhere", "gone"], ["../look", "look"]] as const) symlinkSync(to, path.join(folder, "more/tidy", at));
+      mkdirSync(path.join(folder, "skills"));
+      symlinkSync("../more/tidy", path.join(folder, "skills/tidy"));
+    },
     () => ["skills/tidy: it is a link", ...noSkill("skills/tidy")],
+  ],
+  [
+    "a skill of a worker whose own folder is a link, which is no problem",
+    (folder) => { withSkills("more/other/skills/tidy")(folder); mkdirSync(path.join(folder, "workers"), { recursive: true }); symlinkSync("../more/other", path.join(folder, "workers/other")); },
+    () => noSkill("workers/other/skills/tidy"),
+  ],
+  [
+    "a SKILL.md right in its skills that is a link",
+    (folder) => { mkdirSync(path.join(folder, "skills")); symlinkSync("nowhere", path.join(folder, "skills/SKILL.md")); },
+    () => [...noSkill("skills"), "skills/SKILL.md: a skill is a folder in skills/"],
   ],
   [
     "a link on the way to a skill",
