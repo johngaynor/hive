@@ -41,6 +41,7 @@ Each key but the two retired ones can also be written [under `x-hive`](#the-same
 | [`x-findings`](#asking-a-step-for-its-findings) | A step | `true` or `false` | `false` | A scorer, in part: it grades finished work, in a file of its own | The findings are in no log. They move no card in hive either |
 | [`x-services`](#bringing-up-a-steps-services) | A step | `none`, `data`, `all`, or a list of the services' names | `none` | None. A runner's `setupCommands` is nearest, and hive refuses a runner | Quality: no stack comes up, so qa has nothing to try and review runs no tests |
 | [`x-keep-services`](#bringing-up-a-steps-services) | A step | `true` or `false` | `false` | None | A convenience is lost: no stack stays up while the pull request waits |
+| [`x-without-app`](#skipping-a-step-in-a-repo-with-no-app) | A step with no gate | The name of a stage that the step's `to` names | The step's agent always runs | None | Cost only: an agent starts to find that there is no app to try |
 | [`x-tests`](tests.md#taking-turns-with-the-tests) | A step | Only `first` | The step's runs of the tests take their turn | None. It is about hive's own queue | Nothing: there is no such queue |
 | [`x-card`](routines.md#what-a-routine-does-and-keeps) | A step | The name of a label | The agent gives no card | None | No card is filed for a flaky test |
 | [`x-pulls`](routines.md#what-a-routine-does-and-keeps) | The top of a routine | A whole number from 1 to 1000 | The agent is given no pull requests | None | The agent isn't given the merged pull requests |
@@ -48,7 +49,7 @@ Each key but the two retired ones can also be written [under `x-hive`](#the-same
 | [`x-push`](#what-a-steps-agent-may-do), retired | A step, once | None: hive refuses it, and says to write `x-may` | Nothing changes | None | Nothing |
 | [`x-test-runs`](routines.md#what-a-routine-does-and-keeps), retired | The top of a routine, once | None: hive refuses it, since the step's prompt says how many runs to make | Nothing changes | None | Nothing |
 
-A [routine's](routines.md#routines) step takes `x-model`, `x-subagents` and `x-card` as a factory's does. hive refuses `x-may`, `x-web: true` and any gate there. It also refuses `x-findings`, `x-services`, `x-keep-services` and `x-tests` there, and an `x-label` on an edge of a routine's start, whatever the value, since [they do nothing in a routine](routines.md#routines).
+A [routine's](routines.md#routines) step takes `x-model`, `x-subagents` and `x-card` as a factory's does. hive refuses `x-may`, `x-web: true` and any gate there. It also refuses `x-findings`, `x-services`, `x-keep-services`, `x-without-app` and `x-tests` there, and an `x-label` on an edge of a routine's start, whatever the value, since [they do nothing in a routine](routines.md#routines).
 
 ### The same keys under x-hive
 
@@ -56,7 +57,7 @@ The spec says that a runtime's own settings should go under one key with the run
 
 | Where | Keys of `x-hive` | The flat keys they stand for |
 | -- | -- | -- |
-| A step, also one inside a step | `may`, `web`, `model`, `subagents`, `findings`, `services`, `keep-services`, `tests`, `card` | `x-may`, `x-web`, `x-model`, `x-subagents`, `x-findings`, `x-services`, `x-keep-services`, `x-tests`, `x-card` |
+| A step, also one inside a step | `may`, `web`, `model`, `subagents`, `findings`, `services`, `keep-services`, `without-app`, `tests`, `card` | `x-may`, `x-web`, `x-model`, `x-subagents`, `x-findings`, `x-services`, `x-keep-services`, `x-without-app`, `x-tests`, `x-card` |
 | An edge of a start, and a gate | `label` | `x-label` |
 | The top of a routine's `factory.yaml` | `pulls`, `uses` | `x-pulls`, `x-uses` |
 
@@ -215,6 +216,32 @@ Each card's stack takes memory, so hive caps how many cards on one Mac have one 
 - **A step that needs services, on a card whose stack isn't up, waits before its stack comes up** while every slot is taken, and while macOS says that memory pressure, `kern.memorystatus_vm_pressure_level`, is at warning or critical. Cards wait in line in the order that they began to wait, and the first one starts as soon as a slot is free and pressure is normal. It has its place in the line until its stack is up, so that the next one can't take its slot meanwhile. A card whose hive has ended keeps no place. When Docker can't say what is up, no card waits, and bringing the stack up fails with what Docker said.
 - **A kept stack never makes a card wait.** When the card first in line finds every slot taken and memory pressure normal, and a slot is held by a kept stack, one whose card no hive runs and whose run ended after a step with [`x-keep-services: true`](#bringing-up-a-steps-services), hive brings down the kept stack whose run ended longest ago, as `docker compose -p <name> down -v` does, with its volumes and `.hive-services.env`, and the card goes on at once. The Services tile of hive-v3 lists it by the card whose stack came down, such as `LAB-12: Brought down its services, hive-lab-12-sort-the-orders, so that LAB-14 could have its slot`. A stack of a card that a hive runs is never brought down this way. A kept stack whose card's factory has come to extend an import that isn't fetched yet stays up until something else has fetched that, such as a pass of the watch, and the card waits meanwhile. With no kept stack holding a slot, the card waits in line as above, and it waits for memory pressure as before, whatever stacks are kept.
 - **The watch and the Herdr panel show where a card that waits stands,** as they show `waiting to run the tests, 2nd in line`. `waiting for services, next in line` and `waiting for services, 2nd in line` mean that every slot is taken, or that cards ahead in line wait too. `waiting for services, memory pressure is high` means that the card is first in line and a slot is free, but macOS says that memory is short. In Herdr the card reads `build, waiting for services, next in line`, and the watch says `build is waiting for services, next in line, since 14:02`.
+
+## Skipping a step in a repo with no app
+
+A step that tries the card's change in the running app has nothing to do in a repo that has no app. It can say where a card goes then, as `without-app` under `x-hive`, or flat as `x-without-app`, and hive runs no agent for it:
+
+```yaml
+qa:
+  worker: foreman
+  x-hive:
+    services: all
+    without-app: pr
+  to:
+    - { stage: pr, when: Every item was seen to work. }
+    - { stage: build, when: An item didn't work. }
+```
+
+As the step is about to start, hive takes [the services that it would bring up](#bringing-up-a-steps-services): those of its `x-services`, with the ones they depend on. When none of them has the recipe `command`, hive skips the step. So it does in a repo whose `hive.yaml` names no services, in one that names only `postgres` or `redis`, and at a step whose `x-services` leaves the app out, as `data` does. When one of them has that recipe, the agent runs as at any other step. None of hive's own factories has the key.
+
+- **A skipped step starts no session and brings up no service.** It takes no [service slot](#how-many-cards-have-their-services-up-at-once) either. Services that are up from the step before stay up when the skipped step wants the same ones, and are brought down when it wants others or none.
+- **It hands off as done,** with the text `hive skipped qa: none of the services that it would bring up runs a command, so there is no app to try.`, and the card goes on to the stage that the key names, whatever its labels. When that stage has steps inside it, its own `start` says at which of them the card comes in, [by a label](#starting-at-another-step-by-a-label) too.
+- **It doesn't count as a step that ran.** The main agent's next step carries on the session of its last step that had one. [The watch](watching-the-cards.md#watching-the-cards) sends a pull request's trouble back to the last step that could push and wasn't skipped, and a skipped review is no review. But hive still counts it where it stops a card that keeps going round.
+- **[The log](the-log.md#the-log) has it,** with `"skipped": true` on its `done` line, and `hive log` counts it as a run that cost nothing.
+- **A misspelt service still fails the step.** A list in `x-services` that names a service that `hive.yaml` doesn't is told as at any other step, and doesn't skip it.
+- **The value is the name of a stage in the step's own `to`.** `end` is no stage, so it can't be that, and a step with a gate can't have the key, since a skipped step can't ask you. [What hive says of each](the-factory-spec.md#what-hive-refuses-of-020) is with the factory's other problems.
+
+`hive show` says `runs no agent in a repo with no app for it: then pr` under each step that has the key.
 
 ## Starting at another step by a label
 

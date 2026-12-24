@@ -4,8 +4,8 @@
 // the card or the routine on, so that it has one hive throughout. Once a card is
 // broken down, each sub-issue that nothing blocks gets a hive of its own, which
 // runs on when the one that broke the card down has ended, and when its terminal
-// is closed. So does a card that hive do starts, wherever it was run. There, the
-// second hive takes up a run that the first one has made.
+// is closed. So does a card that a routine ends in, wherever hive do was run.
+// There, the second hive takes up a run that the first one has made.
 //
 // Each time, the new hive has a session and a process group of its own. The one
 // that started it only waits until the card or the routine is under way, and says
