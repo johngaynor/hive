@@ -40,8 +40,8 @@ const asParent = ({ closing: { name } }: Closed): Part => ({ name, since: "is cl
  * it. One that its labels don't give to this repo of the space is left, as
  * startIssue says, where its tracker reads labels. One that its status parks,
  * such as in the backlog, is left there: a move to Todo starts it. One that
- * someone other than the owner of hive's key put in its status is left too, as
- * startIssue says. One that can't be started doesn't keep the others from it.
+ * someone other than the owner of hive's key put in its status, or changed the
+ * text of since, is left too, as startIssue says. One that can't be started doesn't keep the others from it.
  * Gives back
  * false when the watch was stopped meanwhile, so that the next watch does the
  * rest: it goes on from what has a card by then.
@@ -97,8 +97,9 @@ const FROM_TODO: Cause = { since: "it is in Todo", after: "from Todo", free: "no
  * one for another repo, and says once why it doesn't start one that is for none
  * of them, or that has no Repo label where the space has several repos. Of those
  * it starts only one that
- * the owner of hive's key put in Todo, as startIssue says. One that someone else
- * put there isn't read again until it changes. Each is
+ * the owner of hive's key put in Todo, and that no one else changed the text of
+ * since, as startIssue says. One that someone else put there or changed isn't
+ * read again until it changes. Each is
  * started in the factory that the repo's space names by then, and none is when
  * that can't be told or isn't for the repo. Before it reads the list, it has
  * the tracker make the space's label, and the repo's where the space has several,
@@ -169,7 +170,7 @@ async function startTodo(watch: Watch, asks: () => Asks, stop?: AbortSignal): Pr
       !isBlocked(issue) &&
       !hasCard(watch.repo, issue.name) &&
       (issue.parent === null || (!isBlocked(issue.parent) && !hasCard(watch.repo, issue.parent.name))) &&
-      !watch.othersPut.has(issue.name), // Someone else put it there, and it hasn't changed since.
+      !watch.othersPut.has(issue.name), // Someone else put it there or changed its text, and it hasn't changed since the watch saw that.
   );
   for (const issue of free) {
     if (!issue.labels.includes(spaces)) {
