@@ -147,15 +147,17 @@ for (const [what, rows, parts, last, tags, names] of PARTS) {
   });
 }
 
-/** Each row is what tests.ts prints while the card has the one bar all the same. */
+/** Each row is what tests.ts prints, after it had 2 machines at the card's tests, while the card has the one bar. */
 const ONE_BAR: [when: string, printed: object][] = [
   ["only one machine runs a part of them", machines(idle("this Mac"), at("mini-1", "2/3", { ended: 5, failed: 2, all: 60 }))],
   ["the machines are all at the tests of other cards", machines(at("this Mac", "1/2", { ended: 5, failed: 2, all: 60 }, OTHERS), at("mini-1", "2/2", { ended: 6, failed: 2, all: 60 }, OTHERS))],
   ["the dispatcher can't say how its machines stand", { problem: "The dispatcher gave no answer in 5 seconds." }],
 ];
 for (const [when, printed] of ONE_BAR) {
-  test(`a card whose tests run has one bar, of its own count, with no tag and no name, when ${when}`, async () => {
+  test(`a card whose tests run has one bar again, of its own count, with no tag and no name, when ${when}`, async () => {
     const { draw } = await agents(working(LINE, { tests: { ended: 143, failed: 1, all: 185, about: true, line: LINE } }));
+    await stand(machines(...shards(2)));
+    assert.ok(draw().ids.has(`tests-${FOLDER}-1`), "2 machines had a row each");
     await stand(printed);
     const { ids } = draw();
     const row = ids.get(`tests-${FOLDER}`);
