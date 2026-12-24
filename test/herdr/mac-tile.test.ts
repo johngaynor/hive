@@ -206,7 +206,7 @@ const FIRST: [what: string, data: object, first: string][] = [
     "Look into this Mac, Mac mini · M4 Pro · 12 cores: CPU is at 80%. Its readings: CPU 80% on 12 cores, GPU – no luck, MEM 21.1 GB of 48 GB, pressure normal, SWAP 0 GB none in use, DISK 41% 582 GB free of 994."],
 ];
 for (const [what, data, first] of FIRST) {
-  test(`a click on the chat icon of a Mac ${what} starts one chat in the folder of the Herdr space, whose first message has the readings`, async (t) => {
+  test(`a click on the chat icon of a Mac ${what} starts one chat in the folder of the Herdr space, whose first message has the readings, and a click once it has started starts another`, async (t) => {
     const { answer, draw } = await start(t, { spaces: [API] });
     await answer(data);
     const icon = () => draw().ids.get("mac-tile-chat");
@@ -224,6 +224,11 @@ for (const [what, data, first] of FIRST) {
     assert.deepEqual(args.slice(4, 8), ["--cwd", "/code/api", "--label", "hive.chat=/code/api"]);
     assert.deepEqual(args.slice(-2), [first, ""], "its first message, and no account's folder");
     assert.deepEqual(world.kept["hive-chats"], { "/code/api": "t1" }, "it is picked in the Chat section");
+
+    const after = world.asked.length;
+    icon().click({}, context());
+    await endReads(after);
+    assert.equal(world.hcs.length, 2, "once it has started, a click starts another");
   });
 }
 
@@ -245,34 +250,45 @@ for (const [what, spaces, why] of [
   });
 }
 
-test("when the chat can't start, the head says why in red in place of what the Mac is, also once all is fine, until a chat starts", async (t) => {
-  const { answer, rounds, draw } = await start(t, { spaces: [API], hcEnds: { code: 1, stdout: "", stderr: "no room\nend a chat first\n" } });
-  const click = async () => {
-    const before = world.asked.length;
-    draw().ids.get("mac-tile-chat").click({}, context());
-    await endReads(before);
-  };
-  const says = () => {
-    const box = draw().ids.get("mac-tile-spec");
-    return [drawn(box).texts, box.tip, box.cut];
-  };
-  const spec = "Mac mini · M4 Pro · 12 cores";
-  await answer(mac({ cpu: ok(80) }));
-  assert.deepEqual(says(), [[{ text: spec, color: undefined }], spec, true]);
-  await click();
-  const failed = [[{ text: "Couldn't start a chat: no room end a chat first", color: "ansi1" }], "Couldn't start a chat: no room\nend a chat first", true];
-  assert.deepEqual(says(), failed, "on one line, and as it is in its tooltip");
+// Each row is a Mac, what is known of what it is, and what the head says of that, or null for nothing.
+for (const [what, known, spec] of [
+  ["of which all is known", {}, "Mac mini · M4 Pro · 12 cores"],
+  ["with no known model, chip or cores", { model: null, chip: null, cores: null }, null],
+] as [string, object, string | null][]) {
+  test(`when the chat of a Mac ${what} can't start, the head says why in red in place of what the Mac is, whatever is read of it since, until a chat starts`, async (t) => {
+    const { answer, round, rounds, draw } = await start(t, { spaces: [API], hcEnds: { code: 1, stdout: "", stderr: "no room\nend a chat first\n" } });
+    const click = async () => {
+      const before = world.asked.length;
+      draw().ids.get("mac-tile-chat").click({}, context());
+      await endReads(before);
+    };
+    const says = () => {
+      const box = draw().ids.get("mac-tile-spec");
+      return [drawn(box).texts, "tip" in box ? box.tip : null, box.cut];
+    };
+    const usual = [spec === null ? [] : [{ text: spec, color: undefined }], spec, true];
+    await answer(mac({ ...known, cpu: ok(80) }));
+    assert.deepEqual(says(), usual);
+    await click();
+    const failed = [[{ text: "Couldn't start a chat: no room end a chat first", color: "ansi1" }], "Couldn't start a chat: no room\nend a chat first", true];
+    assert.deepEqual(says(), failed, "on one line, and as it is in its tooltip");
 
-  await rounds(1, mac());
-  assert.equal(draw().ids.has("mac-tile-chat"), false);
-  assert.deepEqual(says(), failed);
+    /** What the verdict says, in words, now that nothing is counted. */
+    const verdict = () => words(draw(), "mac-tile-verdict");
+    await rounds(1, mac(known));
+    assert.deepEqual([verdict(), says()], [["all fine"], failed]);
+    await rounds(1, NO);
+    assert.deepEqual([verdict(), says()], [["can't tell"], failed], "a Mac that can't be read at all");
+    round(61_000);
+    assert.deepEqual([verdict(), says()], [["reading…"], failed], "a Mac that has slept, and wasn't read since");
 
-  await rounds(1, mac({ cpu: ok(80) }));
-  world.hcEnds = null;
-  await click();
-  assert.equal(world.hcs.length, 2);
-  assert.deepEqual(says(), [[{ text: spec, color: undefined }], spec, true]);
-});
+    await answer(mac({ ...known, cpu: ok(80) }));
+    world.hcEnds = null;
+    await click();
+    assert.equal(world.hcs.length, 2);
+    assert.deepEqual(says(), usual);
+  });
+}
 
 const FULL = { cpu: ["CPU", "4 of 12 cores", "34%", "2 min ago", "now"], memory: ["MEMORY", "21/48 GB", "44%", "pressure normal", "now"], disk: ["DISK", "582 GB free", "41%", "412 GB used"] };
 const NONE = { cpu: ["CPU", "–", "2 min ago", "now"], memory: ["MEMORY", "–", "now"], disk: ["DISK", "–"] };

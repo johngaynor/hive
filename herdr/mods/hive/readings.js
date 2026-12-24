@@ -79,8 +79,10 @@ const isReady = (update) => typeof update?.value === "string";
 
 /**
  * What the verdict counts, in words, such as `CPU is at 80%, macOS 27.2 is ready to install`: the
- * readings past a limit, and then a ready update. machine.ts gives an update of macOS by its version
- * alone, and any other with its name first.
+ * readings past a limit, and then a ready update. One that starts with a digit is taken for a bare
+ * version, and gets `macOS ` before it: machine.ts gives an update of macOS so, and also one that macOS
+ * gave no name for. Any other is left as it is, such as `Safari 27.2`, or `macOS Tahoe`, which is how
+ * machine.ts gives one of macOS with no version.
  */
 export function pastOf(rows, update) {
   const past = rows.filter(isPast).map(({ name, share }) => `${name} is at ${percent(share)}`);

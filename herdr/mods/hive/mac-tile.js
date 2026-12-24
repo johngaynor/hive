@@ -2,7 +2,7 @@
 // how it stands, over three cells in one row, CPU, Memory and Disk. machine.ts
 // takes the readings, and readings.js says what they mean. The verdict goes by
 // those readings alone: it counts those past a limit, also the GPU's, and an update
-// that is ready, which the tile doesn't show. It says nothing of test runs, also
+// that is ready, which the tile has no cell for. It says nothing of test runs, also
 // while a dispatcher runs and this Mac can't run its tests.
 //
 // A verdict that counts something is a chat icon in place of its words. Pointed at,
