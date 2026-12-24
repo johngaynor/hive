@@ -696,10 +696,19 @@ const endsInLook = (ends: string, jumps: string) => `case "$*" in
     fi ;;
 esac`;
 
-/** A sleep for the worker's bash, after which the seconds that this counts are 12 more when there is a file "jump", as when the machine was asleep. That is longer than each time that the worker waits for as a run ends. It names the real one by its path, since with "command" the worker's counter ended after its first sleep on a Mac. */
+/**
+ * A sleep for the worker's bash, after which the seconds that this counts are as
+ * many as before, but 60 more when there is a file "jump", as when the machine was
+ * asleep. That is far longer than each time that the worker waits for as a run
+ * ends, and without a jump none of those passes, also when the machine stalls. It
+ * names the real sleep by its path, since with "command" the worker's counter
+ * ended after its first one on a Mac.
+ */
 const JUMPS = `sleep() {
+  clock=\${clock:-$SECONDS}
   /bin/sleep "$@"
-  [ ! -e "$HOME/jump" ] || { rm "$HOME/jump"; SECONDS=$((SECONDS + 12)); }
+  [ ! -e "$HOME/jump" ] || { rm "$HOME/jump"; clock=$((clock + 60)); }
+  SECONDS=$clock
 }
 `;
 

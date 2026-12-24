@@ -48,6 +48,9 @@
 # - on a Mac, a program of macOS's own, such as /bin/sleep;
 # - on Linux, one that keeps others from reading its environment, such as ssh-agent;
 # - one that writes over its environment to change its title in ps, as nginx does.
+# So may one that has the mark, when two others in a row end at the wrong moment: the first
+# starts the second and ends in the middle of a look, so that this one doesn't know the
+# second, which starts the last one and ends just as the next look asks ps for the mark.
 #
 # It exits as the tests did. 255 says they didn't run, and 254 that it ended them
 # itself, as above. Tests that exit with either have failed, and it exits with 1.
