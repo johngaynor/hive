@@ -642,37 +642,57 @@ for (const [what, local, shared, gives] of MERGED) {
 
 const NPM = 'mcpServers: { npm: { command: npm-mcp, env: { TOKEN: "{{NPM_TOKEN}}" } } }';
 const NOT_GIVEN = "which hive can't give an agent yet";
+/** Has the workerDefaults of a factory that extends have the secret NPM_TOKEN. */
+const withSecret = (folder: string) => swap(folder, "factory.yaml", "workerDefaults: {", "workerDefaults: { secrets: [NPM_TOKEN],");
+/** The refusals of that secret, and of the MCP server that the factory's own reviewer has. */
+const REFUSED = [`factory.yaml workerDefaults: it has secrets, ${NOT_GIVEN}`, `workers/reviewer: it has mcpServers, ${NOT_GIVEN}`];
 /**
  * Each row is a factory with the secret NPM_TOKEN in its workerDefaults, whose own
- * reviewer has an MCP server that uses it: the settings of the shared reviewer, the
- * other settings of its own one, and the problems that come after the refusal of
- * that secret and that server, by the commit of the import. What a worker comes to
- * is told only where that is known, so in the first alone.
+ * reviewer has an MCP server that uses it: the other settings of that reviewer, the
+ * problems, by the commit of the import, what else is changed in the factory, and
+ * the settings of the shared reviewer, where these don't only clear the secrets.
+ * What a worker comes to is told only where that is known, so in the first alone.
  */
-const SECRETS_OF: [what: string, shared: string, own: string, problems: (sha: string) => string[]][] = [
+const SECRETS_OF: [what: string, own: string, problems: (sha: string) => string[], change?: (folder: string) => void, shared?: string][] = [
   [
-    "extends a shared one that clears the secrets",
-    "secrets: []",
+    "a worker that extends a shared one which clears the secrets",
     "extends: base/reviewer",
-    () => ["workers/reviewer: its MCP server npm uses the secret NPM_TOKEN, which the worker doesn't have", "workers/foreman: no MCP server of it uses its secret NPM_TOKEN"],
+    () => [...REFUSED, "workers/reviewer: its MCP server npm uses the secret NPM_TOKEN, which the worker doesn't have", "workers/foreman: no MCP server of it uses its secret NPM_TOKEN"],
   ],
   [
-    "extends a shared one with a secret, whose import is refused for that alone",
+    "a worker that clears its secrets and extends a shared one with a secret, for which its import is refused",
+    "extends: base/reviewer\nsecrets: []",
+    (sha) => [...REFUSED, `${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: workers/reviewer: it has secrets, ${NOT_GIVEN}`],
+    undefined,
     "secrets: [OTHER]",
-    "extends: base/reviewer",
-    (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: workers/reviewer: it has secrets, ${NOT_GIVEN}`],
   ],
-  ["extends a shared one that its import doesn't select", "secrets: []", "extends: base/other", () => [`workers/reviewer: it extends base/other, and ${BASE} doesn't select the worker other`]],
-  ["has the name of a shared one and doesn't extend it", "secrets: []", "secrets: []", () => [`workers/reviewer: ${BASE} selects a worker of that name too`]],
+  ["a worker that extends one which its import doesn't select", "extends: base/other", () => [...REFUSED, `workers/reviewer: it extends base/other, and ${BASE} doesn't select the worker other`]],
+  ["a worker of a shared one's name that doesn't extend it", "secrets: []", () => [...REFUSED, `workers/reviewer: ${BASE} selects a worker of that name too`]],
+  ["a worker that its schema refuses", "extends: base/reviewer\nshift: night", () => ["workers/reviewer/worker.md: must NOT have additional properties: shift", ...REFUSED]],
+  ["an override of a worker in place", "extends: base/reviewer", () => [...noOverride("foreman"), ...REFUSED], overriding("workers/@base/foreman")],
+  ["a factory.yaml that its schema refuses", "extends: base/reviewer", () => ["factory.yaml: must NOT have additional properties: shift", ...REFUSED], withKeys("shift: night")],
+  ["an extends at its top that names nothing", "extends: base/reviewer", () => [...REFUSED, `factory.yaml: it extends base/none, and ${BASE} doesn't select the settings none`], withKeys("extends: base/none")],
+  [
+    "an import file with a problem",
+    "extends: base/reviewer",
+    () => [...REFUSED, 'imports/more.yaml: its source names "main", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>'],
+    (folder) => void withImports(folder, { "more.yaml": importing("main") }),
+  ],
 ];
-for (const [what, shared, own, problems] of SECRETS_OF) {
-  test(`a factory with a secret in workerDefaults, and a worker with an MCP server that uses it which ${what}, is told what that comes to`, (t) => {
+for (const [what, own, problems, change, shared = "secrets: []"] of SECRETS_OF) {
+  test(`a factory with a secret in workerDefaults, an MCP server of a worker that uses it, and ${what} is told what a worker comes to only where that is known`, (t) => {
     const { folder, sha } = strictOf(t, (factory) => writeWorker(factory, "reviewer", `workerRole: review\n${shared}`, "Theirs."));
-    swap(folder, "factory.yaml", "workerDefaults: {", "workerDefaults: { secrets: [NPM_TOKEN],");
+    withSecret(folder);
     writeWorker(folder, "reviewer", `${own}\n${NPM}`, "");
-    assert.deepEqual(problemsIn(() => expanded(folder)), [`factory.yaml workerDefaults: it has secrets, ${NOT_GIVEN}`, `workers/reviewer: it has mcpServers, ${NOT_GIVEN}`, ...problems(sha)]);
+    change?.(folder);
+    assert.deepEqual(problemsIn(() => expanded(folder)), problems(sha));
   });
 }
+
+test("an import that itself extends another and has a secret is refused for that, and isn't told that no server uses it", (t) => {
+  const { folder, second } = chainOf(t, withSecret);
+  assert.deepEqual(problemsIn(() => expanded(folder)), inner(second, REFUSED[0]!));
+});
 
 /** Gives a factory the repo acme/web, and a reviewer that requires it. */
 const requiringWeb = (factory: string) => {

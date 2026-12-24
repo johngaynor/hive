@@ -319,7 +319,7 @@ Each of these is a problem of the factory, or of the routine:
 - **A secret at the top is every worker's.** So each worker with no server that uses it is told of it.
 - **A secret in a `command`, `args` or `url` counts as used,** so it isn't told as one that no server uses as well. Nor is it told there as one that the worker doesn't have.
 - **The host is told without its port.** For a `url` that can't be parsed, such as `http://localhost:port/mcp`, it is all that is between `http://` and the next `/`, and such a `url` never passes as one to your own computer.
-- **The second and the third wait until hive knows what a worker comes to:** until `factory.yaml` and each `worker.md` can be read and pass their schemas, and in a factory that imports or extends something, until each import file and each import can be used, each `extends` at the top or of a worker names a part of one, and no worker comes from two places. The other three don't wait.
+- **The second and the third wait until hive knows what a worker comes to:** until `factory.yaml` and all of `workers` can be read and pass their schemas, with no [override in place](#what-hive-refuses-of-020) there, and in a factory that imports or extends something, until each import file and each import can be used, each `extends` at the top or of a worker names a part of one, and no worker comes from two places. The other three don't wait.
 - **An import isn't checked for the second and the third by itself,** since the factory that takes its workers can give them a secret, or a server that uses one. Nor is the factory of a card under way.
 - **A [settings block](#shared-settings) with either key is only refused,** unless that is empty. hive checks nothing of the table in it.
 

@@ -188,7 +188,7 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading:
   const changing = extendsBlueprint ? changesOf(blueprint, "blueprint", "blueprint") : null;
   const steps = stepsThatExtend.map(({ name, at, stage }) => ({ name, at, extended: follow(stage.extends, "blueprint", read), ...changesOf(stage, name, `blueprint.${at}`) }));
   const extending = new Map(workers.filter(extendsWorker).map((worker) => [worker.name, follow((worker.settings as { extends?: unknown }).extends, "worker", read)]));
-  const twice = takenTwice(read.imports, workers, extending);
+  const ofTwoPlaces = takenTwice(read.imports, workers, extending);
   const problems = [
     ...steps.reduce((left, { at, extended }) => without(left, `${SPEC} blueprint.${at}.extends`, extended), without(settings.reduce((left, extended) => without(left, `${SPEC} extends`, extended), ofSpec), `${SPEC} blueprint.extends`, taken)),
     ...[...extending].reduce((left, [name, extended]) => without(left, `workers/${name}/worker.md extends`, extended), ofWorkers),
@@ -202,7 +202,7 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading:
     ...[...extending].flatMap(([name, extended]) => (extended !== null && "problem" in extended ? [`workers/${name}: ${extended.problem}`] : [])),
     ...read.problems,
     ...loops,
-    ...twice,
+    ...ofTwoPlaces,
     ...unused,
   ];
   if (loops.length > 0) throw new FactoryError(folder, problems); // Before anything more is fetched for a chain that has no end.
@@ -253,7 +253,7 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading:
   const fromSettings = settings.map((extended) => (extended === null || "problem" in extended ? undefined : shared.get(extended.from)?.workerDefaults.get(extended.name)));
   const workerDefaults = Object.hasOwn(spec, "workerDefaults") ? spec.workerDefaults : fromSettings.findLast((given) => given != null); // The spec doesn't say how several blocks combine, so that a later one's take the place of an earlier one's is hive's own reading.
   // readFactory finds this in the plain factory, but with a problem above, such as the refusal of a secret, there is none. So it is told here too, where nothing keeps what each worker comes to from being known.
-  const isKnown = [ofSpec, ofWorkers, read.problems, twice].every((each) => each.length === 0) && [...settings, ...extending.values()].every((extended) => extended !== null && "from" in extended) && read.imports.every((one) => shared.has(one));
+  const isKnown = [ofSpec, ofWorkers, read.problems, ofTwoPlaces].every((each) => each.length === 0) && [...settings, ...extending.values()].every((extended) => extended !== null && "from" in extended) && read.imports.every((one) => shared.has(one));
   if (isKnown && !reading.anyForeman) {
     for (const [one, theirs] of shared) for (const name of one.workers) if (!settingsOf.has(name)) settingsOf.set(name, theirs.workers.get(name)?.settings);
     problems.push(...[...settingsOf].flatMap(([name, worker]) => settledProblems(`workers/${name}`, { top: spec, defaults: workerDefaults, worker })));
