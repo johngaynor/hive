@@ -84,8 +84,8 @@ exit $code`;
  * have ended when an agent runs them, and gives back the exit code. After a run
  * that failed, the tests that did come last. While a dispatcher runs on this
  * computer, they go through that, and as shards, as testInParts says, when the
- * repo's hive.yaml on origin's default branch has test-shards, they took long
- * enough before, as shardsWanted says, and the dispatcher's machines are free
+ * test-shards in the repo's hive.yaml on origin's default branch is true or a
+ * number, they took long enough before, as shardsWanted says, and the dispatcher's machines are free
  * for them, as shardsNow says. Each area of the
  * run that test-on there pins goes as a run of its own, only to the machine that it is pinned to, and the rest leaves it out, as
  * partsOf says. Otherwise they run here at once, on a Mac in
@@ -179,7 +179,8 @@ const holds = (outer: string, inner: string) => outer === inner || inner.startsW
 /**
  * How the repo's hive.yaml on origin's default branch has a run of `areas` of
  * `checkout` go, or of all the tests with none: into how many shards it can be
- * split at most, or null when it can't be, and the pinned areas that it runs, by
+ * split at most, which is Infinity when the file sets no most, or null when it
+ * can't be split, and the pinned areas that it runs, by
  * themselves or in a folder that holds them. When hive can't tell, or the repo's
  * just test takes no areas, so that a pinned one can't be a run of its own, there
  * are none, and it says why.
@@ -290,9 +291,9 @@ interface Split {
 
 /**
  * Into how many shards a run goes now that is best split into `wanted`, 2 or more,
- * as shardsWanted has it, when `testShards` is the test-shards of the repo's
- * hive.yaml. It asks the dispatcher how its machines stand, just before the run is
- * handed in. The run goes as one, and it says why, when a run waits for a machine,
+ * as shardsWanted has it, when `testShards` is the most that the repo's hive.yaml
+ * gives, or Infinity when that sets no most. It asks the dispatcher how its
+ * machines stand, just before the run is handed in. The run goes as one, and it says why, when a run waits for a machine,
  * when fewer than 2 machines are idle, or when the dispatcher can't say. Otherwise
  * it goes as the smallest of `wanted`, `testShards` and the number of idle machines,
  * and the first of those that is the smallest is why. The level that the dispatcher
