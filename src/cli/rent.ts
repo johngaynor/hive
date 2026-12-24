@@ -3,6 +3,7 @@
 import { idleText, setIdle } from "../runner/idle.ts";
 import { giveBack, rentMachines, rentedText } from "../runner/instances.ts";
 import { levelText, rentedByHand, setLevel } from "../runner/level.ts";
+import { makeProfile } from "../runner/make-profile.ts";
 import { profileText, removeProfile, setProfile } from "../runner/profile.ts";
 import { usageText } from "../runner/rent-usage.ts";
 import { askForSpike } from "../runner/spike.ts";
@@ -50,6 +51,11 @@ export async function rentSpike(): Promise<void> {
 export async function rentProfile(name?: string): Promise<void> {
   if (name === undefined) say(profileText());
   else say(name === "--none" ? removeProfile() : await setProfile(name));
+}
+
+/** hive rent profile --make: makes the AWS user, key and profile that hive then asks AWS with, or says what it would make unless `isSure`, which --yes is for. */
+export async function rentProfileMake(isSure: boolean): Promise<void> {
+  await makeProfile(isSure, say);
 }
 
 /** hive rent usage: says how much of their time the rented machines had a run, and what the time with none cost. */

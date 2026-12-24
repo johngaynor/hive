@@ -287,6 +287,31 @@ It breaks off no run. The dispatcher gives the machine no new runs, as with [`hi
 
 To make a profile that doesn't expire:
 
+```sh
+hive rent profile --make
+hive rent profile --make --yes
+```
+
+The first makes nothing. It says in which AWS account, with which sign-in and with which region the second would make the profile. The second makes the IAM user `hive-rent`, gives it only the policy at the end of this section, which is called `hive-rent` too, and makes an access key for it. It saves the key in the profile `hive-rent` on this computer, and then does what `hive rent profile hive-rent` does. So run it on the dispatcher's computer.
+
+- **It needs a sign-in that may make IAM users.** It uses this computer's own, also when you have named a profile. That sign-in can end afterwards, since hive then asks AWS with the new profile.
+- **The key is kept in `~/.aws/credentials`,** as any key of `aws configure` is. hive never prints the secret key, and keeps it in no file of its own. The key doesn't expire, so anyone who can read that file can rent machines on your account.
+- **The profile gets the region of your own sign-in:** the one in `AWS_REGION`, or else in `AWS_DEFAULT_REGION`, or else the one that `aws configure get region` prints. It has to be the one that has your launch templates. With none, the command makes nothing and says how to set one.
+- **A new key takes some seconds to work,** so hive tries it for up to 30 seconds. When it still doesn't work, the user and the key stay, and the command ends with 1 and says to run `hive rent profile hive-rent` in a minute.
+- **You can run it again.** When the profile `hive-rent` works already, it only names it, also without `--yes`. Otherwise it goes on from what is there. It never deletes anything. So when the user has an access key that this computer's profile doesn't work with, it makes no other, and says how to delete that one.
+- **When AWS refuses a step,** such as for want of `iam:CreateUser`, the command ends with 1 and says why, as in `hive couldn't make the IAM user hive-rent: <what aws said, in one line>.` What it made before stays.
+
+To take it all back, delete the key, the policy and the user with a sign-in that may, and have hive use this computer's own sign-in again. `aws iam list-access-keys --user-name hive-rent` says the key's ID:
+
+```sh
+aws iam delete-access-key --user-name hive-rent --access-key-id <id>
+aws iam delete-user-policy --user-name hive-rent --policy-name hive-rent
+aws iam delete-user --user-name hive-rent
+hive rent profile --none
+```
+
+Or make such a profile by hand:
+
 1. At AWS, make an IAM user for hive, and give it only the policy at the end of this section.
 2. Make an access key for that user.
 3. Save the key on the dispatcher's computer with `aws configure --profile hive-rent`. When it asks for a region, give the one that has your launch templates, since hive gives `aws` no region.

@@ -77,20 +77,28 @@ export function profileMark(): string | null {
   }
 }
 
-/** Runs aws with these arguments and that `profile`, which is the one that the user set unless another is given, without blocking this process, and gives back the JSON that it answers with. It throws a NoAws when there is no aws, an AwsError when aws fails, gives no answer within `limit` or is ended by `stop`, an UnreadableAnswer when its answer isn't JSON, and an UnreadableProfile when the profile that was set can't be read. */
-export async function aws(args: string[], limit = LIMIT, stop?: AbortSignal, profile = profileSet()): Promise<unknown> {
-  let said: string;
+/** What an AwsError has as said when aws failed with nothing on stderr. */
+export const SILENT = "aws failed and said nothing";
+
+/** Runs aws with just these arguments and that `profile`, which is the one that the user set unless another is given, or this computer's own sign-in for null, without blocking this process, and gives back the text that it prints. It throws a NoAws when there is no aws, an AwsError when aws fails, gives no answer within `limit` or is ended by `stop`, and an UnreadableProfile when the profile that was set can't be read. No error has the arguments, since one can be a secret, unless aws itself said them. */
+export async function awsText(args: string[], limit = LIMIT, stop?: AbortSignal, profile = profileSet()): Promise<string> {
   try {
     // An empty AWS_PAGER is no pager. Version 1 of aws refuses --no-cli-pager.
     const env = { ...process.env, AWS_PAGER: "", ...(profile === null ? {} : { AWS_PROFILE: profile }) };
-    said = (await promisify(execFile)("aws", [...args, "--output", "json"], { env, timeout: limit, killSignal: "SIGKILL", maxBuffer: Infinity, ...(stop === undefined ? {} : { signal: stop }) })).stdout;
+    return (await promisify(execFile)("aws", args, { env, timeout: limit, killSignal: "SIGKILL", maxBuffer: Infinity, ...(stop === undefined ? {} : { signal: stop }) })).stdout;
   } catch (error) {
     const { code, killed } = error as { code?: unknown; killed?: boolean };
     if (code === "ABORT_ERR") throw new AwsError("aws was stopped before it answered", true, profile);
     if (code === "ENOENT") throw new NoAws();
     if (killed === true) throw new AwsError(`aws gave no answer in ${limit / 1000} seconds`, true, profile);
-    throw new AwsError(saidBy(error).replace(/\s+/g, " ").replace(/\.$/, ""), false, profile);
+    const said = saidBy(error);
+    throw new AwsError(said.startsWith("Command failed: ") ? SILENT : said.replace(/\s+/g, " ").replace(/\.$/, ""), false, profile); // Node's own words for it, which have the arguments.
   }
+}
+
+/** Runs aws as awsText does, and gives back the JSON that it answers with. It throws as awsText does, and an UnreadableAnswer when its answer isn't JSON. */
+export async function aws(args: string[], limit = LIMIT, stop?: AbortSignal, profile = profileSet()): Promise<unknown> {
+  const said = await awsText([...args, "--output", "json"], limit, stop, profile);
   try {
     return JSON.parse(said);
   } catch {
