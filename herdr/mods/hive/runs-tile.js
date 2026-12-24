@@ -26,7 +26,7 @@ import { ELSEWHERE, NO_SPACE } from "./chat.js";
 import { short } from "./readings.js";
 import { ChatStarter } from "./space-chat.js";
 import { chatFolder } from "./space-read.js";
-import { bar, forgetMachines, readTests } from "./tests.js";
+import { forgetMachines, progressParts, readTests } from "./tests.js";
 import { frame } from "./tile.js";
 
 const READ_MS = 2000;
@@ -188,7 +188,6 @@ export function figure(t, size, words, ...figures) {
 /** What a run's row has, each part by itself, for either form of the row to place. The shard, what failed, the chat icon and the X are null when there is none. Why the run couldn't be cancelled is in place of its text, or else why no chat about it could start. */
 function partsOf(t, row, i, nameWidth, now, { cancels, unstarted, chat }, on) {
   const { name, text, since, tests, shard = "", run } = row;
-  const failed = tests?.failed ?? 0;
   const count = tests === null ? "" : tests.all === null ? String(tests.ended) : `${tests.ended}/${tests.all}`;
   const time = ranFor(since, now);
   const why = cancels.get(run) ?? (unstarted !== null && unstarted.run === run ? unstarted.why : null);
@@ -197,9 +196,7 @@ function partsOf(t, row, i, nameWidth, now, { cancels, unstarted, chat }, on) {
     text: div().id(`run-${i}-text`).truncate().font_semibold().text_color(why === null ? t.foreground : t.ansi1).tooltip(says).child(says.replaceAll("\n", " ")),
     shard: shard === "" ? null : div().id(`run-${i}-shard`).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).tooltip(`Shard ${shard.replace("/", " of ")}`).child(shard),
     name: div().id(`run-${i}-name`).flex_none().w(nameWidth).truncate().text_size(11).text_color(t.muted).tooltip(name).child(short(name)),
-    bar: h_flex().id(`run-${i}-bar`).flex_1().min_w(24).child(bar(t, tests)),
-    failed: failed === 0 ? null : div().flex_none().font_semibold().text_color(t.ansi1).child(`${failed} failed`),
-    count: h_flex().flex_none().min_w(50).justify_end().font_family(MONO).text_size(11).text_color(t.muted).child(count),
+    ...progressParts(t, `run-${i}-bar`, tests, count),
     time: h_flex().flex_none().min_w(48).justify_end().font_family(MONO).text_size(11).text_color(t.foreground).child(time),
     icon: run === undefined ? null : iconOf(t, `run-${i}-chat`, chat, () => on.press(run), (cx) => on.ask(run, firstOf(row, time), cx)),
     cross: run === undefined ? null : markOf(t, `run-${i}-cancel`, "×", "Cancel this run", () => on.press(run), cancels.has(run) ? null : (cx) => on.cancel(run, cx)), // Dimmed from a click until the run has gone.
