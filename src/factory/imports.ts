@@ -158,8 +158,8 @@ export function fetchAll(folder: string, chain: Import[] = []): { lines: string[
       continue;
     }
     const settings = one.settings.length === 0 ? "" : `, with the settings ${one.settings.join(" and ")}`;
-    lines.push(`${one.file}: ${said(one)}${settings}, in ${fetched.folder}`);
-    if (isOnlySettings(one)) continue;
+    lines.push(inOneLine(`${one.file}: ${said(one)}${settings}, in ${fetched.folder}`));
+    if (isOnlySettings(one)) continue; // Before the links, since none of the import files there is read.
     const root = path.join(fetched.folder, folderOf(one));
     let links: string[];
     try {
@@ -177,6 +177,11 @@ export function fetchAll(folder: string, chain: Import[] = []): { lines: string[
     problems.push(...inner.problems.map((problem) => `${leadTo(one)}${problem}`));
   }
   return { lines, problems };
+}
+
+/** The text with a visible sign in place of each line break and tab, which plain leaves. The schema lets a path and the name of a settings block have them, and what follows one would pass for a line of hive's own. */
+function inOneLine(text: string): string {
+  return text.replaceAll("\n", "␊").replaceAll("\t", "␉");
 }
 
 /** Whether `one` selects settings and neither blueprints nor workers, so that hive reads no factory in its folder. */

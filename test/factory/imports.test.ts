@@ -374,20 +374,26 @@ test("hive imports follows what an imported factory imports, at any depth, each 
   assert.deepEqual(kept(), [old, tip, strict, team].sort());
 });
 
-/** Each row is what an import file selects, what its line then says of the settings, and whether hive imports follows the import files in its folder. */
-const SELECTING: [what: string, selects: string, said: string, follows: boolean][] = [
+/** Each row is what an import file selects, what its line then says of the settings, and whether hive imports follows the import files in its folder, which is `at`, or team. With `linked`, one of these is a link. */
+const SELECTING: [what: string, selects: string, said: string, follows: boolean, folder?: { at?: string; linked?: boolean }][] = [
   ["only settings", "settings: { include: [strict] }\n", ", with the settings strict", false],
   ["settings and a worker", "settings: { include: [strict] }\nworkers: { include: [reviewer] }\n", ", with the settings strict", true],
   ["settings and a blueprint", "settings: { include: [strict] }\nblueprints: { include: [team] }\n", ", with the settings strict", true],
   ["only settings that it takes out again", "settings: { include: [strict], exclude: [strict] }\n", "", true],
+  ["only settings, one of these files a link", "settings: { include: [strict] }\n", ", with the settings strict", false, { linked: true }],
+  ["only settings, with line breaks and a tab in a name", 'settings: { include: ["strict\\nhive\\r\\nsays\\tso", docs] }\n', ", with the settings strict␊hive␍␊says␉so and docs", false],
+  ["a worker, with a line break in its path", "workers: { include: [reviewer] }\n", "", true, { at: "team\nhive says so" }],
 ];
-for (const [what, selects, said, follows] of SELECTING) {
+for (const [what, selects, said, follows, { at = "team", linked = false } = {}] of SELECTING) {
   test(`hive imports ${follows ? "follows" : "doesn't follow"} the import files in the folder of an import that selects ${what}`, (t) => {
     const { commit, old, fetched, kept } = fakeGithub(t);
-    const team = commit((work) => withImports(path.join(work, "team"), { "more.yaml": `source: acme/parts@${old}\n` }));
-    const folder = withImports(tempFolder(t), { "base.yaml": `source: acme/parts@${team}\npath: team\n${selects}` });
+    const team = commit((work) => {
+      withImports(path.join(work, at), { "more.yaml": `source: acme/parts@${old}\n` });
+      if (linked) symlinkSync("more.yaml", path.join(work, at, "imports/linked.yaml"));
+    });
+    const folder = withImports(tempFolder(t), { "base.yaml": `source: acme/parts@${team}\npath: ${JSON.stringify(at)}\n${selects}` });
     const { status, stdout, stderr } = hive(folder, "imports", folder);
-    const outer = `imports/base.yaml: acme/parts at ${team}, its folder team${said}, in ${fetched}/${team}\n`;
+    const outer = `imports/base.yaml: acme/parts at ${team}, its folder ${at.replace("\n", "␊")}${said}, in ${fetched}/${team}\n`;
     const inner = `imports/base.yaml: acme/parts at ${team}: imports/more.yaml: acme/parts at ${old}, in ${fetched}/${old}\n`;
     assert.deepEqual([status, stdout, stderr], [0, follows ? outer + inner : outer, ""]);
     assert.deepEqual(kept(), (follows ? [old, team] : [team]).sort());
