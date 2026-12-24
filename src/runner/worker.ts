@@ -507,7 +507,7 @@ interface Work {
   files: Buffer;
   /** The areas of the tests to run, or none for all of them. */
   areas: string[];
-  /** The shard of all the tests to run, such as 2/4, or "" for no shard. */
+  /** The shard to run of `areas`, or of all the tests with none, such as 2/4, or "" for no shard. */
   shard: string;
   /** The areas that the tests are to leave out, or none. */
   without: string[];

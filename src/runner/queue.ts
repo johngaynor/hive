@@ -25,7 +25,7 @@ export interface Left {
   checkout: string | null;
   /** The areas of the tests that it is of, or none when it is of them all. */
   areas: string[];
-  /** The shard of all the tests that it is, such as 2/4, or "" when it is no shard. */
+  /** The shard of `areas`, or of all the tests with none, that it is, such as 2/4, or "" when it is no shard. */
   shard: string;
   /** The areas that its tests are to leave out, since each is pinned to a machine and is a run of its own, or none. */
   without: string[];
@@ -38,7 +38,7 @@ export interface Left {
 }
 
 export interface Queue {
-  /** Puts a run at the end of the agent's queue, of all the tests or only of `areas`, or of the `shard` of all of them, and gives back its id. Each shard is a run of its own. A run that is `first` goes out before every run that waits and isn't, also once it has gone back in the queue. `pinned` is as in Left. Such a run goes out before every one that isn't pinned, but `next` doesn't look at which machine it is pinned to: its `except` is to have the run when another machine asks. `without` is as in Left too. */
+  /** Puts a run at the end of the agent's queue, of all the tests or only of `areas`, or of the `shard` of either, and gives back its id. Each shard is a run of its own. A run that is `first` goes out before every run that waits and isn't, also once it has gone back in the queue. `pinned` is as in Left. Such a run goes out before every one that isn't pinned, but `next` doesn't look at which machine it is pinned to: its `except` is to have the run when another machine asks. `without` is as in Left too. */
   add: (agent: string, checkout?: string, areas?: string[], shard?: string, first?: boolean, pinned?: string, without?: string[]) => number;
   /** Gives `worker` a run that is pinned while one waits, the oldest of those that are first or else of them all. Otherwise it gives one that is first while one waits, or else any, and of those the oldest run of the queue whose turn it is. It gives the run's id, or null when none waits but for those in `except`. It is running from then on. `process`, `take` and `tools` are as in Left. */
   next: (worker: string, except?: number[], process?: string, take?: string, tools?: string) => number | null;

@@ -135,7 +135,7 @@ interface Run {
   name?: string;
   /** The areas of the tests that it is of, or none when it is of them all. */
   areas: string[];
-  /** The shard of all the tests that it is, such as 2/4, or "" when it is no shard. */
+  /** The shard of `areas`, or of all the tests with none, that it is, such as 2/4, or "" when it is no shard. */
   shard: string;
   /** The areas that its tests are to leave out, since each is pinned to a machine and is a run of its own, or none. */
   without: string[];
