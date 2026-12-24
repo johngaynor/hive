@@ -208,7 +208,7 @@ function partsOf(t, row, i, nameWidth, now, { cancels, unstarted, chat }, on) {
 
 /** The icon of a row that starts a chat about its run. With no Herdr space here to show the chat in, it is dimmed and says why when pointed at. */
 function iconOf(t, id, { folder, away }, press, click) {
-  const icon = svg("mods/hive/chat.svg").flex_none().size(ICON); // It has the colour of the mark that it is in.
+  const icon = svg("mods/hive/run-chat.svg").flex_none().size(ICON); // It has the colour of the mark that it is in.
   if (folder === null) return markOf(t, id, icon, away ? ELSEWHERE : NO_SPACE, press, null);
   return markOf(t, id, icon, "Look into this run in a chat", press, click);
 }
