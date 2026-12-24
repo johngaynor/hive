@@ -85,8 +85,8 @@ const CHARTS: [what: string, pid: number | null, lines: ReturnType<typeof line>[
   ], [["build", 0, 220, "22m"]], [], [], [], undefined, [["build", 10, 30, "failed", "3m"], ["build", 50, 50, "passed", "5m"]]],
   ["with tests that were stopped and then run again", 7, [line(14, 0, "build", "started"), line(14, 1, "build/tests", "started"), line(14, 5, "build/tests", "started")],
     [["build", 0, 220, "22m · now"]], [], [], [], "build", [["build", 10, null, "stopped", ""], ["build", 50, 170, "running", "17m"]]],
-  ["with tests that were stopped, in a step that ended and in the next one after that began", 7, [line(14, 0, "plan", "started"), line(14, 1, "plan/tests", "started"), line(14, 4, "plan", "done", { seconds: 240 }), line(14, 4, "build", "started"), line(14, 6, "plan/tests", "started")],
-    [["plan", 0, 40, "4m"], ["build", 40, 180, "18m · now"]], [], [[[[40, PLAN_Y], [40, BUILD_Y]], false]], [], "build", [["plan", 10, null, "stopped", ""], ["plan", 60, null, "stopped", ""]]],
+  ["with tests that were stopped, of a step that has ended while the next one runs", 7, [line(14, 0, "plan", "started"), line(14, 4, "plan", "done", { seconds: 240 }), line(14, 4, "build", "started"), line(14, 6, "plan/tests", "started")],
+    [["plan", 0, 40, "4m"], ["build", 40, 180, "18m · now"]], [], [[[[40, PLAN_Y], [40, BUILD_Y]], false]], [], "build", [["plan", 60, null, "stopped", ""]]],
   ["with tests that were stopped with their step, since no hive runs the card", null, [line(14, 0, "build", "started"), line(14, 1, "build/tests", "started")], [], [], [], [["build", 0]], undefined, [["build", 10, null, "stopped", ""]]],
   ["with tests from before their step was stopped and resumed", 7, [line(14, 0, "build", "started"), line(14, 1, "build/tests", "started"), line(14, 12, "build", "started")],
     [["build", 120, 100, "10m · now"]], [], [], [["build", 0]], "build", [["build", 10, null, "stopped", ""]]],
@@ -99,7 +99,7 @@ const CHARTS: [what: string, pid: number | null, lines: ReturnType<typeof line>[
   ["with a line of later than now, as when the clock was set back", 7, [...PLAN_AT_14, line(14, 30, "build", "started")], [["plan", 0, 40, "4m"], ["build", 218, 2, ""]], [], [[[[40, PLAN_Y], [40, BUILD_Y], [218, BUILD_Y]], false]], [], "build"],
 ];
 for (const [what, pid, lines, bars, waits, joins, stops, running, tests = []] of CHARTS) {
-  test(`the chart of a run ${what} has a bar for each step, each wait and each run of the tests, the first two joined in their order, up to now`, () => {
+  test(`the chart of a run ${what} has each step, each wait and each run of the tests in its place, with the bars of the first two joined in their order, up to now`, () => {
     const chart = chartFrom(at(14, 0), pid, lines);
     const nameOf = (lane: number) => chart.lanes[lane]!.step;
     const placed = (list: { lane: number; left: number; width: number; words: string }[]) => list.map(({ lane, left, width, words }) => [nameOf(lane), left, width, words]);

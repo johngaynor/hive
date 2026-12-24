@@ -99,6 +99,8 @@ const UNDER = THIN.below - APART + THIN.high;
 const WENT = { passed: "ansi2", failed: "ansi1", running: "foreground", stopped: "muted" };
 /** How big a colour of the legend is, as in the design. */
 const KEY = { width: 12, height: 8 };
+/** The room between the lines of the legend, and over it, where it wraps. */
+const KEYS_GAP = 4;
 /** The colour of each word under Ended. */
 const ENDS = { running: "accent", done: "foreground", "sent back": "ansi1", "asked you": "blocked", "waited for you": "blocked", failed: "ansi1", crashed: "ansi1", killed: "ansi1", stopped: "muted" };
 
@@ -230,7 +232,7 @@ function overTime(t, { width, height, lanes, bars, waits, stops, tests, joins, m
   const box = (kind, { lane, left, width }, i) => at(left, lanes[lane].top + APART, Math.max(APART, width - APART), lanes[lane].high - 2 * APART).id(`card-timeline-${kind}-${i}`).rounded(ROUND).overflow_hidden();
   const words = (text, color, beside) => h_flex().relative().size_full().pl(beside).pr(beside).items_center().text_size(WORDS).line_height(LINE).text_color(color).child(div().min_w(0).truncate().child(text));
   return [
-    heading(t, "Its steps over time").id("card-timeline-title-of-chart").child(legend(t)),
+    heading(t, "Its steps over time").id("card-timeline-title-of-chart").flex_wrap().gap_y(KEYS_GAP).child(legend(t)),
     h_flex().id("card-timeline-chart").flex_none().w_full().gap(NAMES_GAP).items_start()
       .child(div().relative().flex_none().w(NAMES).h(height).children(lanes.map(({ top, high, isReached, ...its }, i) => {
         const step = plain(its.step);
@@ -262,7 +264,7 @@ function overTime(t, { width, height, lanes, bars, waits, stops, tests, joins, m
   ];
 }
 
-/** What each kind of bar is, and that red is also where the card was sent back. */
+/** What the colours of the bars are, and that red is also where the card was sent back. In a narrow tile it goes under the title, and onto more lines, so that no key is cut off. */
 function legend(t) {
   const { width, height } = KEY;
   const color = () => div().flex_none().w(width).h(height).rounded(2);
@@ -273,7 +275,7 @@ function legend(t) {
     ["tests passed", color().bg(t[WENT.passed])],
     ["tests failed, or sent back", color().bg(t[WENT.failed])],
   ];
-  return h_flex().id("card-timeline-legend").flex_none().gap(12).children(keys.map(([words, key]) => h_flex().flex_none().gap(5).items_center().child(key).child(words)));
+  return h_flex().id("card-timeline-legend").min_w(0).flex_wrap().gap_x(12).gap_y(KEYS_GAP).children(keys.map(([words, key]) => h_flex().flex_none().gap(5).items_center().child(key).child(words)));
 }
 
 /** A thin line through `points`, over the whole of the element that it goes in, which is `width` by `height`. */

@@ -178,7 +178,15 @@ function lineIn(el: any) {
   return [painted, ...its(path, "dashes"), path.through.map(([x, y]: [string, string]) => [part(x, el.wide), part(y, el.high)])];
 }
 
-test("the legend of the chart in the Card timeline tile has each kind of bar and of line as the chart draws it", async (t) => {
+test("the legend of the chart in the Card timeline tile goes under the chart's title where there is no room beside it, and onto more lines, so that no key is cut off", async (t) => {
+  const ids = await charted(t);
+  assert.deepEqual(its(ids.get("card-timeline-title-of-chart"), "wraps"), [true]);
+  const legend = ids.get("card-timeline-legend");
+  assert.deepEqual(its(legend, "wraps", "fixed", "leastWide"), [true, null, 0], "it gets no wider than the tile");
+  assert.ok(legend.kids.every((key: any) => its(key, "fixed")[0]), "a key goes to the next line as a whole");
+});
+
+test("the legend of the chart in the Card timeline tile has the colours of a step's bar, of a wait, and of tests that passed and failed, with red for a send-back too", async (t) => {
   const ids = await charted(t);
   assert.deepEqual(wordsIn(ids.get("card-timeline-title-of-chart")), ["Its steps over time", "a step worked", "working now", "waited for you", "tests passed", "tests failed, or sent back"]);
   const keys = ids.get("card-timeline-legend").kids.map(({ kids: [key] }: any) => its(key, "fill", "alpha", "edge", "edgeDashed", "wide", "high", "corner"));
@@ -188,7 +196,7 @@ test("the legend of the chart in the Card timeline tile has each kind of bar and
   ]);
 });
 
-test("the Card timeline tile draws each run of the tests as a thin bar under the bar of its step, in a colour and with a tooltip that say how it went", async (t) => {
+test("the Card timeline tile draws each run of the tests under the bar of its step, as a thin bar or, when it was stopped, a short mark, in a colour and with a tooltip that say how it went", async (t) => {
   const { see, answer } = await timeline(t, { pick: "a", width: WIDE });
   see();
   await answer(prints({ lines: [
