@@ -43,7 +43,7 @@ async function tile(seen: object) {
   fakeHerdr();
   newWorld({ props: { part: "services-tile" }, kept: { "hive-seen": seen } });
   const Hive = (await import("../../herdr/mods/hive/main.js")).default;
-  /** A view of the tile of its own, as Herdr makes one each time that the layout is switched to. */
+  /** A view of the tile of its own, as Herdr makes one each time that it loads the layout. */
   const made = () => {
     const view: any = new Hive();
     const cx = context();

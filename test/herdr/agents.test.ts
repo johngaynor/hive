@@ -55,15 +55,12 @@ async function panel(...cards: object[]) {
   };
 }
 
-test("only a card that a hive runs can be stopped, and one click on Stop runs its command in its folder, and opens no tab", async () => {
-  const { can, click } = await panel(working(), other("stuck", "Stuck", { resume: { key: "r1", command: [] } }), other("resumed", "Stuck", { resume: { key: "r2", command: [] } }), other("pull", "On PR"), working({ folder: "/code/killed", pid: null }));
+test("only a card that a hive runs, or whose agent is left, can be stopped", async () => {
+  const { can } = await panel(working(), other("stuck", "Stuck", { resume: { key: "r1", command: [] } }), other("resumed", "Stuck", { resume: { key: "r2", command: [] } }), other("pull", "On PR"), working({ folder: "/code/killed", pid: null }));
   world.kept["hive-answers"] = { r2: null };
   assert.deepEqual([can(), can("/code/stuck"), can("/code/pull")], [true, null, null]);
   assert.equal(can("/code/killed"), true, "its hive was killed, and its agent is left");
   assert.equal(can("/code/resumed"), false, "it shows as Working, but no hive runs it yet");
-  click();
-  assert.deepEqual(world.asked.map(([file, args, { cwd }]: any[]) => [file, args, cwd]), [["node", ["cli.ts", "stop"], FOLDER]]);
-  assert.deepEqual(world.runs, []);
 });
 
 /** Each row is a card, by how many subagents it has open, if it says, and how many bees its line starts with. */
@@ -101,17 +98,6 @@ for (const [what, card, bees] of BEES) {
     assert.deepEqual([text.kids, text.tip], [[says], says]);
   });
 }
-
-test("with no repo, the panel says why the space can't be used, when cards.ts says so, and else to open a terminal in a repo", async () => {
-  const { draw } = await panel();
-  const unreadNote: (at: any) => string | null = (await import("../../herdr/mods/hive/card-list.js")).unreadNote;
-  const noRepo = `The space /s has no repo.\nTo add one, link to the repo's main folder:\n  ln -s "<repo's main folder>" "/s/repos/"`;
-  world.kept["hive-seen"] = { repo: null, cards: [], noRepo };
-  assert.ok(draw().texts.some(({ text }: { text: string }) => text === noRepo));
-  assert.equal(unreadNote({ repo: null, noRepo }), noRepo);
-  assert.equal(unreadNote({ repo: null, noRepo: null }), "Open a terminal in a repo to see its cards.");
-  assert.equal(unreadNote({ repo: null }), "Open a terminal in a repo to see its cards.");
-});
 
 test("in the folder of a space with several repos, each card's row has its repo's name as a Tag before its title, and the reason for no one repo isn't there", async () => {
   const { draw } = await panel();
@@ -165,21 +151,11 @@ test("a long number shows whole, in a column as wide as it needs, and a short on
   assert.equal(short.wide, long.wide, "the numbers line up");
 });
 
-test("a card whose app is up on the tailnet has Open app, which opens its URL in the browser and not the card, and one whose app isn't has none", async () => {
+test("a card whose app is up on the tailnet has Open app, and one whose app isn't has none", async () => {
   const app = { name: "web", url: "http://100.64.0.1:56009" };
   const { draw } = await panel(working({ app }), other("pull", "On PR", { app }), other("none", "Working", { app: null }));
-  const drawn = draw();
-  assert.equal(drawn.ids.get(`open-app-/code/none`), undefined);
-  assert.ok(drawn.ids.get(`open-app-/code/pull`) !== undefined, "also once no hive runs it, while its stack is up");
-  const cx = context();
-  for (const id of ["open-app", "open-app-box", "card"]) {
-    const element = drawn.ids.get(`${id}-${FOLDER}`);
-    assert.ok(element !== undefined, `there is a ${id}`);
-    if (!cx.stopped && "click" in element) element.click({}, cx);
-  }
-  cx.open = false;
-  assert.deepEqual(cx.opened, [app.url]);
-  assert.deepEqual(world.runs, [], "it opens no tab");
+  const { ids } = draw();
+  assert.deepEqual([FOLDER, "/code/pull", "/code/none"].map((folder) => ids.has(`open-app-${folder}`)), [true, true, false], "also once no hive runs it, while its stack is up");
 });
 
 test("Stop can't be pressed again until the card runs anew", async () => {

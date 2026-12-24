@@ -1,8 +1,6 @@
-// Starts and stops `hive watch` for the repo you are in, for the tile Services,
-// which services-tile.js draws, and for the bar's Services widget, which bar.js
-// draws, both through services.js. Both also do so for every repo of a space with several,
-// noted by the space's folder, and there each goes by what was pressed in the
-// other too.
+// Starts and stops `hive watch` for the repo you are in, for the button of the bar's
+// Services widget, which bar.js draws, through services.js. It also does so for every
+// repo of a space with several, noted by the space's folder.
 import { run } from "herdr";
 import { noteStart, stopEachNoted, stopNoted } from "./switch.js";
 

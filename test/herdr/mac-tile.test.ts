@@ -247,11 +247,18 @@ for (const bar of [false, true]) {
   });
 }
 
-test("after more than a minute with no round, as when the Mac slept, the charts start anew", async (t) => {
-  const { answer, round, draw } = await start(t);
+test("after more than a minute with no round, as when the Mac slept, the charts start anew, and a read that began before that and ends after it counts for nothing", async (t) => {
+  const { answer, round, asked, draw } = await start(t);
   await answer(mac({ cpu: ok(50) }));
+  round();
+  const [before] = world.reads.slice(-1);
   round(61_000);
-  assert.deepEqual([words(draw(), "mac-tile-cpu-share"), bars(draw(), "cpu")], [["–"], []]);
+  assert.equal(asked(), 3, "it reads at once, though the read before still runs");
+  const stands = () => [words(draw(), "mac-tile-cpu-share"), bars(draw(), "cpu")];
+  assert.deepEqual(stands(), [["–"], []]);
+  before({ code: 0, stdout: JSON.stringify(mac({ cpu: ok(70) })), stderr: "" });
+  await new Promise(setImmediate);
+  assert.deepEqual(stands(), [["–"], []]);
   await answer(mac());
   assert.deepEqual(bars(draw(), "cpu"), [["34%", "foreground", 1]]);
 });

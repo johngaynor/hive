@@ -95,7 +95,7 @@ async function fleet(t: TestContext, said: object | null, { view = "compute", ke
         pick("All");
       });
     },
-    /** Another view of the tile, as Herdr makes one each time that the layout is switched to. */
+    /** Another view of the tile, as Herdr makes one each time that it loads the layout. */
     again() {
       const { view } = part("v3-fleet-tile");
       return drawn(view.render(context()));

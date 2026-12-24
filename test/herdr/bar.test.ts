@@ -160,6 +160,30 @@ for (const [what, seen, word, does] of BUTTONS) {
   });
 }
 
+/** Each row is the button, whether the watches of both repos run before the press, and for how long the press counts. */
+const PRESSED: [word: "Start" | "Stop", on: boolean, counts: number][] = [
+  ["Start", false, 10_000],
+  ["Stop", true, 20_000],
+];
+for (const [word, on, counts] of PRESSED) {
+  test(`at Regular, in the folder of a space with several repos, a ${word} for their watches also dims the button of a bar that Herdr makes anew, for ${counts / 1000} seconds`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: NOW });
+    newWorld({ kept: { "hive-bar": true, "hive-bar-size": "regular", "hive-bar-off": ["machines", "wifi"], "hive-seen": inSpace(on, on) } });
+    fakeHerdr();
+    const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
+    const buttonOf = (bar: any) => drawn(bar.draw(THEME)).ids.get(`bar-services-${word.toLowerCase()}`);
+    const pressed = new BarSection(context());
+    assert.ok("click" in buttonOf(new BarSection(context())), "before the press");
+    buttonOf(pressed).click({}, context());
+    const anew = new BarSection(context());
+    assert.deepEqual([pressed, anew].map((bar) => "click" in buttonOf(bar)), [false, false]);
+    t.mock.timers.setTime(NOW + counts - 1);
+    assert.equal("click" in buttonOf(anew), false);
+    t.mock.timers.setTime(NOW + counts);
+    assert.deepEqual([pressed, anew].map((bar) => "click" in buttonOf(bar)), [false, true], "the one that was pressed goes by its own click for longer");
+  });
+}
+
 test("with every widget switched off, the bar draws none, reads no Wi-Fi and no limits, and still shows", async () => {
   newWorld({ kept: { "hive-bar": true, "hive-bar-off": ["services", "machines", "wifi", "usage"], "hive-seen": SEEN[1]![1] } });
   fakeHerdr();

@@ -10,7 +10,7 @@ import { BLINKED, mark } from "./dropdown.js";
 import { presses, tellPresses } from "./seen.js";
 import { keyOf, spaceWatch } from "./watching.js";
 
-/** Notes that `of` was told to start, for the tile Services, the bar's Services widget and the settings: the repo of a watch, the folder of a space with several repos, `dispatcher` or `notifier`. */
+/** Notes that `of` was told to start, for the bar's Services widget and the settings: the repo of a watch, the folder of a space with several repos, `dispatcher` or `notifier`. */
 export function noteStart(of) {
   const { starts, stops } = presses();
   tellPresses({ starts: { ...starts, [of]: Date.now() }, stops });
@@ -73,7 +73,6 @@ function look(t, at) {
   }
   if (at.repo === null) return { color: t.dim, word: "No repo" };
   if (at.running) return { color: t.ansi2, word: "Running" };
-  if (at.starting) return { color: t.ansi3, word: "Starting…" };
   return { color: t.dim, word: "Off" };
 }
 

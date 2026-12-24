@@ -149,34 +149,15 @@ test("the machines, one that is switched off among them, how many runs wait and 
   assert.deepEqual([machines(), waiting(), standing()], [[], 0, { problem: "The dispatcher gave no answer in 5 seconds." }], "none waits while the dispatcher can't say");
 });
 
-test("a name that this computer gets, changes or loses is shared with the other parts of Herdr at the next look, also while there are no rows, and a look that failed as a whole says nothing of it", async (t) => {
+test("a look that failed as a whole leaves the name that this computer has, which bar.test.ts has the other looks change", async (t) => {
   await tile(t, null);
   const { hereName, readTests } = await shared();
-  const PROBLEM = "The dispatcher gave no answer in 5 seconds.";
-  const alone = (name: string) => ({ dispatcher: false, waiting: 0, rows: [row(name, "idle")] });
-  const both = (name: string) => ({ dispatcher: true, waiting: 0, rows: [row(name, "idle"), row("mini", "idle")] });
-  /** What tests.ts says at each look, each after the one before it. */
-  const LOOKS: { name: string | null; [more: string]: unknown }[] = [
-    { name: null, problem: PROBLEM },
-    { name: "studio", problem: PROBLEM },
-    { name: null, ...alone("this Mac") },
-    { name: "studio", ...alone("studio") },
-    { name: "john-ms-m5m", ...both("john-ms-m5m") },
-    { name: "studio", problem: PROBLEM },
-    { name: null, problem: PROBLEM },
-    { name: "studio", problem: PROBLEM },
-  ];
-  const look = async (ended: object) => {
+  for (const ended of [{ code: 0, stdout: JSON.stringify({ name: "studio", dispatcher: false, waiting: 0, rows: [row("studio", "idle")] }), stderr: "" }, { code: 1, stdout: "", stderr: "" }]) {
     const ends = readTests();
     world.reads.at(-1)(ended);
     await ends;
-  };
-  for (const said of LOOKS) {
-    await look({ code: 0, stdout: JSON.stringify(said), stderr: "" });
-    assert.equal(hereName(), said.name);
+    assert.equal(hereName(), "studio");
   }
-  await look({ code: 1, stdout: "", stderr: "" });
-  assert.equal(hereName(), "studio");
 });
 
 /** What the tooltip of a part says for one run, and for more. */

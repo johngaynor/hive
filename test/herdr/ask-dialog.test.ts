@@ -66,7 +66,7 @@ async function v3(cards: object[], kept: object = {}, first: object = {}) {
       world.props = { ...world.props, folder };
       dialog = new AskDialog(context());
     },
-    /** Herdr restarts, or V3 is switched to: the tile is made anew, and what the one before had under way never ends. */
+    /** Herdr restarts: the tile is made anew, and what the one before had under way never ends. */
     restarts: () => {
       world.reads = [];
       spawned.length = 0;

@@ -1,6 +1,6 @@
 // What the icons of the tile Services say when hovered, how the watches stand for
-// its button, and what the settings say of the notifier. It imports nothing of
-// Herdr's, so that the tests can run it.
+// the button of the bar's Services widget, and what the settings say of the notifier.
+// It imports nothing of Herdr's, so that the tests can run it.
 
 /** What cards.ts says of the folder of a space with several repos, for the samples that `herdr-app check` draws. */
 export const NO_REPO = "The space /Users/you/.hive/spaces/acme has more than one repo, so hive can't tell which one this is for:\n  api → /code/api\n  web → /code/web\nhive works from a space's folder only when the space has one repo. Run this from the main folder of the repo that you mean.";
@@ -9,9 +9,9 @@ export const NO_REPO = "The space /Users/you/.hive/spaces/acme has more than one
 export const SOME_WATCHED = [{ name: "api", running: true, process: { pid: 7, since: new Date(2026, 0, 5, 14, 2).getTime() }, why: null }, { name: "web", running: false, process: null, why: null }];
 export const ONE_UNREAD = [...SOME_WATCHED, { name: "docs", running: null, process: null, why: "EISDIR: illegal operation on a directory, read" }];
 
-/** How long Start reads as starting at most, in the tile Services, the bar's Services widget and the settings. The panel sees what was started within five seconds. */
+/** How long a Start counts as starting at most, which dims the button of the bar's Services widget, and which the settings say of the notifier. The panel sees what was started within five seconds. */
 export const STARTS_MS = 10_000;
-/** How long a Stop counts as pressed. After that, Stop on a routine in the view Routines can be pressed again, the settings say that a notifier hasn't stopped yet, and for the watches of a space with several repos, a press on the button of the tile Services no longer dims the bar's, nor the other way round. The button that was pressed stays dimmed until what it stopped has ended. */
+/** How long a Stop counts as pressed. After that, Stop on a routine in the view Routines can be pressed again, the settings say that a notifier hasn't stopped yet, and for the watches of a space with several repos, it no longer dims the button of a bar that Herdr has made anew since. The button that was pressed stays dimmed until what it stopped has ended. */
 export const STOPS_MS = 20_000;
 
 /** Tells a watch, a dispatcher or a routine from any other, as its pid and when it started, since a pid comes again. */

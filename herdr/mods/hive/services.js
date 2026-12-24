@@ -3,15 +3,16 @@
 // notifier, and the one button for all three. Start runs each of those that is off in
 // a tab of its own, and Stop interrupts each that runs, as Ctrl-C does. A notifier
 // that is off doesn't keep it from Stop, since only those who use Telegram need one:
-// `hive notifier` in a terminal starts it on its own then. The tile Services, which
-// services-tile.js draws, and the bar's Services widget at Regular, which bar.js draws,
-// have a ServicesSwitch each, which has what the button does. watching.js has what
-// their icons say, and switch.js draws those of the tile.
+// `hive notifier` in a terminal starts it on its own then. The button is in the bar's
+// Services widget at Regular, which bar.js draws, and a ServicesSwitch has what it does.
+// The tile Services, which services-tile.js draws, has no such button, and only takes how
+// the services stand from a ServicesSwitch of its own. watching.js has what the tile's
+// icons say, and switch.js draws them.
 //
-// main.js reads them along with the cards. Each switch goes only by its own
-// button, but for the watches of a space with several repos, for which it goes by
-// a press on the other's too. watch.js, dispatcher.js and notifier.js start and stop
-// for both.
+// main.js reads them along with the cards. A ServicesSwitch goes only by the clicks on
+// its own button, but for the watches of a space with several repos, for which it goes
+// by the presses that seen.js keeps, so that the button is also dimmed in a bar that
+// Herdr has made anew since. watch.js, dispatcher.js and notifier.js start and stop them.
 import { opensIn, startDispatcher, stopDispatcher } from "./dispatcher.js";
 import { startNotifier, stopNotifier } from "./notifier.js";
 import { presses, seen, tabOf } from "./seen.js";
@@ -71,8 +72,8 @@ function one(stop) {
 
 /**
  * The watches of a space with several repos, as one of the services. Its `at` has the `watches`,
- * and the `button` that watchLine gives for them, with whether it `can` be pressed, by what was pressed
- * in the tile Services or the bar, so that both places agree. That is null when they are to be left alone, as when one can't be read.
+ * and the `button` that watchLine gives for them, with whether it `can` be pressed, by what was pressed, as seen.js keeps
+ * it, so that a bar that Herdr makes anew goes by it too. That is null when they are to be left alone, as when one can't be read.
  * `processes` has those that Stop is for.
  */
 function spaceWatches() {
@@ -97,9 +98,9 @@ function processesOf(at) {
 }
 
 /**
- * The one button for all three services, as the tile Services has
- * it, and the bar's Services widget at Regular, each with one of its own: what
- * it starts and stops, and what is on its way up or out after its clicks.
+ * The one button for all three services, which the bar's Services widget has at
+ * Regular: what it starts and stops, and what is on its way up or out after its
+ * clicks. The tile Services has one too, only for how the services stand.
  */
 export class ServicesSwitch {
   starting = new Map(); // What Start has just started, with a number for that Start, so that only its own timer ends it.

@@ -994,7 +994,7 @@ const NOTES: [what: string, seen: object, search: string, says: { text: string; 
   ["nothing is read yet", {}, "", [{ text: "Looking for cards.", color: "muted" }], 0],
   ["a later look failed", { repo: "/code/api", cards: [RUNS()], problem: "node ended with 1" }, "", [{ text: "Couldn't read the cards: node ended with 1", color: "ansi1" }], 1],
   ["the cards of some repos of the space couldn't be read", { ...SPACE_OF_TWO, cards: [RUNS()], unread: [{ name: "web", why: "EACCES" }, { name: "docs", why: "no git" }] }, "", [{ text: "Couldn't read the cards of web: EACCES", color: "ansi1" }, { text: "Couldn't read the cards of docs: no git", color: "ansi1" }], 1],
-  ["there is no repo", { repo: null, cards: [] }, "", [{ text: "Open a terminal in a repo to see its cards.", color: "muted" }], 0],
+  ["there is no repo", { repo: null, cards: [], noRepo: null },"", [{ text: "Open a terminal in a repo to see its cards.", color: "muted" }], 0],
   ["the space has no repo", { repo: null, cards: [], noRepo: "The space /s has no repo." }, "", [{ text: "The space /s has no repo.", color: "muted" }], 0],
 ];
 for (const [what, seen, words, says, rows] of NOTES) {

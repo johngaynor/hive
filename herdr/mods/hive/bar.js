@@ -22,8 +22,7 @@
 // some run, and a red diamond when one can't be read, with a tooltip unless all run. At
 // Regular it has two lines: the watch with when it last looked, and the
 // dispatcher and the notifier, with "· off" for one that is off. Beside them is
-// the Start or Stop button that the tile Services has, which
-// services.js's ServicesSwitch works.
+// one Start or Stop button for all three, which services.js's ServicesSwitch works.
 //
 // Machines has each machine, this computer first, with its CPU / memory, each
 // figure coloured by its level, as cells.js works it out. At Thin each
@@ -164,7 +163,7 @@ export function applyBar() {
 }
 
 export class BarSection {
-  switch = new ServicesSwitch(); // The Services widget's button at Regular, which has its own clicks, as that of the tile Services does.
+  switch = new ServicesSwitch(); // What the Services widget's button does at Regular.
   /** This Mac's Wi-Fi and the last measured test, for the Wi-Fi widget. */
   wifi = new WifiReads();
   /** This computer's readings, while the bar reads them itself for Machines, and whether a read is running, or the other machines are being asked. */
