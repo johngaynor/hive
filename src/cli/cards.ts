@@ -319,7 +319,8 @@ function keptRun(): Run {
   return run;
 }
 
-function printHandoff({ step, text, next, needsHuman, session }: Handoff, card = ""): void {
+function printHandoff({ step, text, next, needsHuman, skipped, session }: Handoff, card = ""): void {
   say(`\n## ${card}${step}\n\n${text}\n`);
-  say(`${step} ${needsHuman ? "needs you" : next === null ? "failed" : "is done"}. To see how it went: claude --resume ${session}`);
+  // A step that hive skipped has no session to look at.
+  say(`${step} ${needsHuman ? "needs you" : next === null ? "failed" : "is done"}.${skipped ? "" : ` To see how it went: claude --resume ${session}`}`);
 }

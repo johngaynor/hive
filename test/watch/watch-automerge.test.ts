@@ -154,6 +154,16 @@ interface Since {
 /** Each row is what comes of a card once its a.txt is committed, why its pull request then waits for the human, which is null when it merges by itself, and whether auto-merge is on. */
 const SINCE: [what: string, change: (card: Since) => void, waits: string | RegExp | null, on?: boolean][] = [
   ["nothing since the review", ({ folder }) => reviewAt(folder), null],
+  [
+    "a review step that hive skipped since the review",
+    ({ folder }) => {
+      reviewAt(folder);
+      const run = readRun(folder)!;
+      run.handoffs.splice(-1, 0, { step: "review", text: "hive skipped review.", next: "pr", skipped: true, answers: [] });
+      saveRun(run);
+    },
+    null,
+  ],
   ["a merge of main since the review", ({ folder }) => (reviewAt(folder), mergeIn(folder)), null],
   ["two merges of main since the review", ({ folder, commitToOrigin }) => (reviewAt(folder), mergeIn(folder), commitToOrigin("b.txt"), mergeIn(folder)), null],
   ["a commit since the review", ({ folder }) => (reviewAt(folder), commitFiles(folder, "b.txt")), UNREVIEWED],

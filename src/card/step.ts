@@ -17,7 +17,7 @@ import { git, ignoreFolder, works } from "../git/git.ts";
 import type { CardStart, CaseCard, Finding, Handoff, Run, Slice, Told } from "./run-types.ts";
 import { freeKeptSlot } from "./kept.ts";
 import { gatesOf, nextOf, stayIn } from "./position.ts";
-import { appLine, servicesFor, servicesPrompt, takeSlot, wantedServices } from "../services/services.ts";
+import { appLine, hasApp, keepOnly, servicesFor, servicesPrompt, takeSlot, wantedServices } from "../services/services.ts";
 import { otherReposOf, spaceGuidance } from "../space/space.ts";
 import type { OtherRepo, SpaceGuidance } from "../space/space.ts";
 import type { IssueName } from "../trackers/tracker.ts";
@@ -27,7 +27,7 @@ export function isSeenTo({ put }: CaseCard): boolean {
   return put !== undefined && !("how" in put && put.how === "made" && put.start === undefined);
 }
 
-/** Runs `step` next in `run`, tells `doing` what its agent does, and `waiting` when its session starts to wait for a usage limit. The main agent carries on the session of its last step, unless that was another step and had the web. So does the worker of a step with steps inside it, at its own steps right there, from when the card came into that step. Any other agent starts a fresh one. */
+/** Runs `step` next in `run`, tells `doing` what its agent does, and `waiting` when its session starts to wait for a usage limit. The main agent carries on the session of its last step, unless that was another step and had the web. So does the worker of a step with steps inside it, at its own steps right there, from when the card came into that step. Any other agent starts a fresh one. A step with `x-without-app` runs no agent when none of the services that it would bring up runs a command, and hands the card on. */
 export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing, waiting }: Pick<SessionSpec, "doing" | "waiting"> = {}): Promise<Handoff> {
   // Only the gates that ask in this run count, for what the agent is told and whether its brief is kept, and only the ways that its card's labels leave it.
   const step: Step = { ...inSpec, gates: gatesOf(inSpec, run), next: nextOf(inSpec, run) };
@@ -39,15 +39,21 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
   const canSlice = issue !== undefined && step.name === factory.first && handoffs.every((handoff) => starts.includes(handoff.step));
   const latest = hasOrigin(folder) ? latestOf(folder) : undefined;
   const { commands, settings, services } = readRepo(folder, latest);
+  const wanted = wantedServices(services, step.services);
+  if (step.withoutApp !== undefined && !hasApp(services, wanted)) {
+    keepOnly(folder, wanted);
+    return skippedStep(step.name, nextOf({ next: [step.withoutApp.way] }, run)[0]!.step);
+  }
   // The main agent may push the card's branch at a step that may change, and never the default one. Only the main agent's step can be one.
   const branch = step.may === "change" && latest !== undefined ? git(folder, "branch", "--show-current") : "";
   const push = branch === "" || branch === latest?.branch ? undefined : branch;
   const outer = sharedWithin(inSpec);
+  // A step that hive skipped has no session, so the one before it counts.
   const last = isMain
-    ? handoffs.findLast((handoff) => factory.steps[handoff.step]!.agent === factory.mainAgent)
+    ? handoffs.findLast((handoff) => !handoff.skipped && factory.steps[handoff.step]!.agent === factory.mainAgent)
     : outer === undefined
       ? undefined
-      : stayIn(factory, run, outer).findLast((handoff) => sharedWithin(factory.steps[handoff.step]!) === outer);
+      : stayIn(factory, run, outer).findLast((handoff) => !handoff.skipped && sharedWithin(factory.steps[handoff.step]!) === outer);
   // What a web page said stays in the session that read it, and out of the one that writes and pushes code.
   const before = last !== undefined && last.step !== step.name && factory.steps[last.step]!.web ? undefined : last;
   // A session that is carried on keeps the model it had, so going back to Claude Code's own choice has to be asked for.
@@ -69,9 +75,7 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
   const repoDesigns = repoDesignPrompt(folder, named);
   // Only a reviewer checks the change against the designs, by its role, since a factory names its steps as it likes.
   const designReview = agent.role === REVIEW_ROLE ? designReviewPrompt(design, artboardFiles(prototypes)) : "";
-  // Last before the session, since what is up stays so until the run stops or a step needs others.
-  const wanted = wantedServices(services, step.services);
-  // A card whose stack isn't up waits for a slot first, and holds its place until its stack is up, when its containers count instead. A stack kept for a pull request gives up its slot instead.
+  // Last before the session, since what is up stays so until the run stops or a step needs others. A card whose stack isn't up waits for a slot first, and holds its place until its stack is up, when its containers count instead. A stack kept for a pull request gives up its slot instead.
   const leave = wanted.length === 0 ? () => {} : await takeSlot(folder, (up) => freeKeptSlot(run, up));
   let up: ReturnType<typeof servicesFor>;
   try {
@@ -131,6 +135,11 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
   // The step runs again after that, and its agent sees what it handed off, so this tells it. The first line is what the watch shows.
   if (wrong !== null) return { ...ended, next: null, text: `hive can't make the slices that ${step.name} gave: ${wrong}.\n\n${ended.text}` };
   return { ...ended, next: END, slices: tidied };
+}
+
+/** The hand-off of the step called `name` when no agent ran, since there is no app to try, and the card goes on to `next`. */
+function skippedStep(name: string, next: string): Handoff {
+  return { step: name, text: `hive skipped ${name}: none of the services that it would bring up runs a command, so there is no app to try.`, next, needsHuman: false, skipped: true, answers: [] };
 }
 
 /** The most lines that a brief keeps. */
@@ -396,7 +405,7 @@ ${card}`,
     }
   }
   parts.push(`# The ${step.name} step`);
-  const times = handoffs.filter((handoff) => handoff.step === step.name).length;
+  const times = handoffs.filter((handoff) => handoff.step === step.name && !handoff.skipped).length;
   if (times > 0) parts.push(`This step has run ${times === 1 ? "once" : `${times} times`} on this card already.`);
   const last = handoffs.at(-1);
   if (last?.note?.review !== undefined) {

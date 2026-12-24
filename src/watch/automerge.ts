@@ -184,17 +184,18 @@ function whyYours(repo: string, run: Run, { base, commit }: Pull, latest: Latest
  * Why a pull request whose newest commit is `commit` has something that no
  * reviewer saw, or an empty text when it hasn't. A review is a step whose
  * worker has OFS's `workerRole: review`, and what the last of them to be done had
- * before it is what was seen. Clean merges of the default branch since then
- * change nothing of the card's. In a factory with no such worker, nothing is
- * ever reviewed, so there this keeps nothing from merging. All of that is what
- * the run says, so one that hive has no record of saving comes first.
+ * before it is what was seen. One that hive skipped saw nothing, so it doesn't
+ * count. Clean merges of the default branch since then change nothing of the
+ * card's. In a factory with no such worker, nothing is ever reviewed, so there
+ * this keeps nothing from merging. All of that is what the run says, so one that
+ * hive has no record of saving comes first.
  */
 function whyUnreviewed(repo: string, run: Run, commit: string, latest: Latest): string {
   if (!recordOf(run.folder).isThere()) return "hive has no record that it saved this run, so it waits for you to merge it";
   const { steps, agents } = factoryFor(run);
   const isReview = (step: string) => agents[steps[step]!.agent]!.role === REVIEW_ROLE;
   if (!Object.keys(steps).some(isReview)) return "";
-  const seen = run.handoffs.findLast(({ step, next }) => next !== null && isReview(step))?.commit;
+  const seen = run.handoffs.findLast(({ step, next, skipped }) => next !== null && !skipped && isReview(step))?.commit;
   if (seen === undefined) return "hive has no record of which commit was reviewed, so it waits for you to merge it";
   return onlyMergedSince(repo, latest, seen, commit) ? "" : "its newest commit wasn't reviewed, so it waits for you to merge it";
 }
