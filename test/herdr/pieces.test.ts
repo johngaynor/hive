@@ -28,11 +28,11 @@ for (const [what, cards, sent, working] of COUNTS) {
   test(`with ${what}, ${working} count as working`, () => assert.equal(workingCount(cards, sent), working));
 }
 
-test("the only picture of the hive scene is the floor of its strip, twice the size of the strip and the edge round it, and still", () => {
-  assert.deepEqual(readdirSync(GIFS), ["strip.gif"]);
-  const gif = readFileSync(path.join(GIFS, "strip.gif"));
-  assert.deepEqual([gif.toString("latin1", 0, 6), gif.readUInt16LE(6), gif.readUInt16LE(8)], ["GIF89a", 2 * (734 + 2), 2 * (136 + 2)]);
-  assert.equal(framesOf("strip").length, 1, "it stands still");
+test("the only picture of the hive scene is the floor of its layout panel, twice the size of the panel and the edge round it, and still", () => {
+  assert.deepEqual(readdirSync(GIFS), ["panel.gif"]);
+  const gif = readFileSync(path.join(GIFS, "panel.gif"));
+  assert.deepEqual([gif.toString("latin1", 0, 6), gif.readUInt16LE(6), gif.readUInt16LE(8)], ["GIF89a", 2 * (734 + 2), 2 * (210 + 2)]);
+  assert.equal(framesOf("panel").length, 1, "it stands still");
 });
 
 test("bees.ts makes the floor of the hive scene and the bee that beats its wings, byte for byte as in the repo, and nothing else", async () => {
@@ -47,7 +47,7 @@ test("bees.ts makes the floor of the hive scene and the bee that beats its wings
     const before = new Set(files());
     await promisify(execFile)(process.execPath, [path.join(copy, "herdr/bees.ts")]);
     const made = files().filter((name) => !before.has(name)).sort();
-    assert.deepEqual(made, ["bee-beat.gif", "pixel/strip.gif"]);
+    assert.deepEqual(made, ["bee-beat.gif", "pixel/panel.gif"]);
     for (const name of made) assert.ok(readFileSync(path.join(mod, name)).equals(readFileSync(path.join(HERDR, "mods/hive", name))), `${name} is as in the repo`);
   } finally {
     rmSync(copy, { recursive: true, force: true });
