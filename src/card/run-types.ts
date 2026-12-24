@@ -81,8 +81,10 @@ export interface Handoff {
   cards?: CaseCard[];
   /** The grade and class of each finding that it gave, and who found it first when it said so, in their order, at a step with `x-findings`. Its end line in the log keeps them. Not there when it gave none. */
   findings?: Finding[];
-  /** The Claude Code session that ran it. */
-  session: string;
+  /** That hive skipped the step, by its `x-without-app`, since none of the services that it would bring up runs a command. No agent ran, so it has no session, no cost and no commit, and it doesn't count where hive looks for a step that ran. Not there for a step that ran. */
+  skipped?: true;
+  /** The Claude Code session that ran it. Only a step that was skipped has none. */
+  session?: string;
   /** What that session had cost by then, in US dollars, with the steps it ran before. */
   sessionCost?: number;
   /** The newest commit in the worktree as the step began, when its agent isn't the factory's main one. The watch takes that as what was reviewed. A hand-off saved before hive kept this has none. */

@@ -50,15 +50,17 @@ export function isStartedElsewhere(error: unknown, repo: string, name: string): 
  * next watch carries it on whenever its watch is stopped. A factory that imports
  * is expanded first, and the card stays with the folder that this gives. `from`
  * is the factory's own folder when `factory` is such a folder already, as it is
- * for a sub-issue.
+ * for a sub-issue. A card with a `start` of its own begins at that step, which the
+ * factory has to have still.
  */
-export function startCard(checkout: string, factory: string, { card, labels, issue }: Card, byWatch = false, from?: string): Started {
+export function startCard(checkout: string, factory: string, { card, labels, issue, start: named }: Card, byWatch = false, from?: string): Started {
   refuseOthers(repoInSpace(checkout), card, labels); // Every start comes through here, so this is what keeps a repo with no space, and one that the issue isn't for, from getting a card.
   const { plain, factory: read } = readForCards(factory); // When the factory can't be used, nothing is made.
   const why = whyNotFor(from ?? factory, read.repos, checkout);
   if (why !== null) throw new HiveError(why);
   const own = from ?? (plain === factory ? undefined : factory);
-  const start = firstStep(read, labels);
+  if (named !== undefined && !Object.hasOwn(read.steps, named)) throw new HiveError(`${path.resolve(from ?? factory)} has no step ${named} for the card to start at.`);
+  const start = named ?? firstStep(read, labels);
   // The labels that its gates and the starts inside its steps ask for are settled now too, as the start is, so that a later change of label moves nothing.
   const kept = keptLabels(read, labels);
   // Until the run is saved, the watch and Herdr would take the worktree for one whose start was cut off.

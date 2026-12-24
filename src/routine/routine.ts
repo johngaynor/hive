@@ -51,7 +51,7 @@ export function routines(): string[] {
  * name its one step, which is known only once the plain one is read.
  */
 export function readOwnRoutine(folder: string, { fetch = true }: { fetch?: boolean } = {}): Routine {
-  const plain = expanded(folder, { fetch, ofRoutine: true, ownTrigger: true });
+  const plain = expanded(folder, { fetch, ofRoutine: true });
   let routine: Routine;
   try {
     routine = { ...readRoutine(plain), name: path.basename(folder) };

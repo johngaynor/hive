@@ -742,7 +742,7 @@ function whyStopped(run: Run, entry: Entry | undefined, { next, gate, slices }: 
   const key = [run.folder, run.started, run.handoffs.length, since].join(" ");
   const resume = { key, command: [...HIVE, "resume"], step: slices === undefined ? next : null };
   const answer = { key, command: [...HIVE, "answer"] };
-  const said = last === undefined ? null : { step: last.step, text: last.text, session: last.session };
+  const said = last === undefined ? null : { step: last.step, text: last.text, session: last.session ?? null };
   const stuck = (text: string): Stand => ({ status: "Stuck", text, resume, answer, said });
   if (gate !== undefined) {
     const { step, text, needsHuman, answers, brief = null } = last!;

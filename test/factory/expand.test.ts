@@ -16,7 +16,7 @@ import { readOwnRoutine } from "../../src/routine/routine.ts";
 import { copyOfFactory, flatten, setEnv, swap } from "../fake-claude.ts";
 import { FACTORY, hive } from "../fake-cli.ts";
 import { DEAD_CODE, extending, importing, sharedDefault, sharedRepo, sharedRoutine, strict, tempFolder, withImports, writeWorker } from "./imports-shared.ts";
-import { NESTED, nested } from "./nested-shared.ts";
+import { DEEP, NESTED, nested } from "./nested-shared.ts";
 
 /** The folders in ~/.hive/expanded, those that a factory is being written into too. */
 function kept(): string[] {
@@ -136,7 +136,7 @@ const FACTORIES: [what: string, make: (t: TestContext) => string][] = [
   ["a factory that imports nothing", copyOfFactory],
   ["a factory that imports", (t) => strictOf(t).folder],
 ];
-/** A copy of the routine dead-code without its automation, which only a routine can have and which names its step. */
+/** A copy of the routine dead-code without its automation, which names its step. */
 function withoutAutomation(t: TestContext): string {
   const folder = path.join(tempFolder(t), "own");
   cpSync(DEAD_CODE, folder, { recursive: true });
@@ -155,11 +155,13 @@ const OWNERS: [what: string, make: (t: TestContext) => string, read: (folder: st
 ];
 
 const NIGHTLY = "automations/nightly/automation.md";
-const isOn = (name: string) => `automations/${name}: it has triggers, which hive can't carry out yet`;
-/** What is told of the automation nightly of a routine for `what`. */
-const notStarted = (what: string) => `automations/nightly: ${what}, and hive starts only a routine from an automation, with provider "hive" and event "do"`;
-/** What is told of a routine's automation nightly with SCHEDULE. */
-const SCHEDULED = notStarted('it has a trigger with provider "schedule" and event "cron_fired"');
+/** What is told of the automation called `name` for `what`. */
+const notStarted = (what: string, name = "nightly") => `automations/${name}: ${what}, and hive starts an automation only by hand, with provider "hive" and event "do"`;
+/** What is told of the automation called `name` with SCHEDULE. */
+const isOn = (name: string) => notStarted('it has a trigger with provider "schedule" and event "cron_fired"', name);
+const SCHEDULED = isOn("nightly");
+const NO_SUCH_STAGE = 'its stage is "look", and the blueprint has no such stage';
+const NEEDS_STAGE = "it has no stage, and hive starts an automation of a factory only at a stage";
 const NO_STAGE = 'it has no stage, and it must be "find", the routine\'s one step';
 const OTHER_STAGE = 'its stage is "look", and it must be "find", the routine\'s one step';
 /** The trigger that hive do and Start in Herdr's view Routines stand for, and one of the spec's for a schedule. */
@@ -176,10 +178,14 @@ const shutting = (at: string) => (folder: string) => {
 
 /** Each row is what a factory has in its own automations, how it gets that, which gives what it closed, and the start of each problem, with none when it can be used. */
 const AUTOMATIONS: [what: string, make: (folder: string) => string | void, ...starts: string[]][] = [
-  ["an automation with no settings", automation("nightly", null), NO_TRIGGERS, isOn("nightly")],
+  ["an automation with no settings", automation("nightly", null), NO_TRIGGERS, notStarted("it has no trigger")],
   ["an automation with no enabled", automation("nightly", SCHEDULE), isOn("nightly")],
   ["an automation with enabled: true", automation("nightly", `enabled: true\n${SCHEDULE}`), isOn("nightly")],
-  ["an automation that only a routine can have", automation("nightly", `stage: plan\ntriggers: [${DO}]`), isOn("nightly")],
+  ["an automation that hive do starts", automation("nightly", `stage: build\ntriggers: [${DO}]`)],
+  ["an automation with a schedule beside the right trigger", automation("nightly", `stage: build\ntriggers: [${DO}, ${CRON}]`), SCHEDULED],
+  ["an automation with a stage and no triggers", automation("nightly", "stage: build"), NO_TRIGGERS, notStarted("it has no trigger")],
+  ["an automation with an empty triggers", automation("nightly", "stage: build\ntriggers: []"), `${NIGHTLY} triggers: must NOT have fewer than 1 items`, notStarted("it has no trigger")],
+  ["an automation with the right trigger, but not in a list", automation("nightly", `stage: build\ntriggers: ${DO}`), `${NIGHTLY} triggers: must be array`, notStarted("its triggers aren't a list")],
   ["an automation whose enabled is a text", automation("nightly", `enabled: "false"\n${SCHEDULE}`), `${NIGHTLY} enabled: must be boolean`, isOn("nightly")],
   ["two automations that are on and one that is off", (folder) => { for (const [name, settings] of [["weekly", SCHEDULE], ["off", `enabled: false\n${SCHEDULE}`], ["nightly", SCHEDULE]] as const) automation(name, settings)(folder); }, isOn("nightly"), isOn("weekly")],
   ["an automation with enabled: false", automation("nightly", `enabled: false\n${SCHEDULE}`)],
@@ -217,6 +223,129 @@ function triedWith(...[what, make, ...starts]: (typeof AUTOMATIONS)[number]): vo
     });
   }
 }
+
+/** Each row is a card's factory, the settings of its automation nightly, and either the step that hive do starts it at or what is told of its stage. */
+const STAGES: [what: string, make: (t: TestContext) => string, settings: string, step: string | null, problem?: string][] = [
+  ...FACTORIES.flatMap(([owner, own]): (typeof STAGES) => [
+    [`${owner} and has an automation at a step`, own, `displayName: Nightly\nstage: build\ntriggers: [${DO}]`, "build"],
+    [`${owner} and has an automation that names a worker and no stage`, own, `worker: foreman\ntriggers: [${DO}]`, null, NEEDS_STAGE],
+    [`${owner} and has an automation at a stage that it hasn't`, own, `stage: look\ntriggers: [${DO}]`, null, NO_SUCH_STAGE],
+  ]),
+  ["a factory with an automation at a step with steps inside it", (t) => nested(copyOfFactory(t)), `stage: ship\ntriggers: [${DO}]`, "build"],
+  ["a factory with an automation at a step inside another", (t) => nested(copyOfFactory(t)), `stage: check\ntriggers: [${DO}]`, "check"],
+  ["a factory with an automation at a step whose own start goes by labels, at two depths,", (t) => nested(copyOfFactory(t), DEEP), `stage: ship\ntriggers: [${DO}]`, "plan"],
+  ["a factory with an automation at a step inside one inside another", (t) => nested(copyOfFactory(t), DEEP), `stage: make\ntriggers: [${DO}]`, "walk"],
+];
+for (const [what, make, settings, step, problem] of STAGES) {
+  test(`${what} ${problem === undefined ? `gives cards that start at ${step}` : "can't be used for cards"}`, (t) => {
+    const folder = make(t);
+    const { plain, factory, automations: none } = readForCards(folder);
+    assert.deepEqual(none, []);
+    automation("nightly", settings)(folder);
+    assert.equal(expanded(folder), plain, "a card under way goes on");
+    if (problem !== undefined) return assert.deepEqual(problemsIn(() => readForCards(folder)), [`automations/nightly: ${problem}`]);
+    const displayName = settings.startsWith("displayName") ? "Nightly" : "";
+    assert.deepEqual(readForCards(folder), { plain, factory, automations: [{ name: "nightly", displayName, isOn: true, step, text: "Look for what broke.\n" }] });
+  });
+}
+
+/** Has imports/base.yaml of a factory select automations too, as `selector` says. */
+const taking = (selector: string) => (folder: string) => appendFileSync(path.join(folder, "imports/base.yaml"), `automations: ${selector}\n`);
+const RIGHT_ONE = `stage: build\ntriggers: [${DO}]`;
+const AT_BASE = "imports/base.yaml";
+/** Each row is the automations that a factory imports: how the shared factory gets them, what the own folder has, and the names of the factory's automations or its problems, with <own> for that folder. What the own folder gets gives what it closed. */
+const TAKEN: [what: string, shared: (factory: string) => void, local: (folder: string, sha: string) => string | void, gives: string[] | { problems: string[] }][] = [
+  ["that its import file selects", automation("nightly", RIGHT_ONE), taking("{ include: [nightly] }"), ["nightly"]],
+  ["that its import file selects, beside its own", automation("nightly", RIGHT_ONE), (folder) => { taking("{ include: [nightly] }")(folder); automation("early", RIGHT_ONE)(folder); }, ["early", "nightly"]],
+  ["of which its import file excludes one", (factory) => { for (const name of ["nightly", "weekly"]) automation(name, RIGHT_ONE)(factory); }, taking("{ include: [nightly, weekly], exclude: [weekly] }"), ["nightly"]],
+  ["that aren't selected, with a schedule", automation("nightly", SCHEDULE), () => {}, []],
+  ["that its import doesn't have", automation("Nightly", RIGHT_ONE), taking("{ include: [nightly] }"), { problems: [`${AT_BASE}: it selects the automation nightly, and factories/default has no ${NIGHTLY}`] }],
+  ["of which its import has only the folder", (factory) => overriding("automations/nightly")(factory), taking("{ include: [nightly] }"), { problems: [`${AT_BASE}: it selects the automation nightly, and factories/default has no ${NIGHTLY}`] }],
+  ["of which its import has a folder in the place of the file", overriding(NIGHTLY), taking("{ include: [nightly] }"), { problems: [`${AT_BASE}: ${NIGHTLY}: it can't be read: EISDIR: illegal operation on a directory, read`] }],
+  [
+    "while its own are in a folder that is closed",
+    automation("nightly", RIGHT_ONE),
+    (folder) => { taking("{ include: [nightly] }")(folder); return shutting("automations")(folder); },
+    { problems: ["automations: it can't be read: EACCES: permission denied, scandir '<own>/automations'"] },
+  ],
+  [
+    "that are a link in its import",
+    (factory) => { automation("nightly", RIGHT_ONE)(factory); renameSync(path.join(factory, "automations/nightly"), path.join(factory, "../nightly")); symlinkSync("../../nightly", path.join(factory, "automations/nightly")); },
+    taking("{ include: [nightly] }"),
+    { problems: [`${AT_BASE}: automations/nightly in factories/default is a link, and hive takes only files`] },
+  ],
+  ["of a name that it has itself", automation("nightly", RIGHT_ONE), (folder) => { taking("{ include: [nightly] }")(folder); automation("nightly", RIGHT_ONE)(folder); }, { problems: ["automations/nightly: the import base gives an automation of that name too"] }],
+  ["of a name that it has itself in other capitals", automation("nightly", RIGHT_ONE), (folder) => { taking("{ include: [nightly] }")(folder); automation("Nightly", RIGHT_ONE)(folder); }, { problems: ["automations/Nightly: the import base gives an automation of that name too"] }],
+  [
+    "that two import files select",
+    automation("nightly", RIGHT_ONE),
+    (folder, sha) => { taking("{ include: [nightly] }")(folder); withImports(folder, { "other.yaml": `source: acme/parts@${sha}\npath: factories/default\nautomations: { include: [nightly] }\n` }); },
+    { problems: [`imports/other.yaml: it selects the automation nightly, which ${AT_BASE} selects too`] },
+  ],
+  ["with a schedule", automation("nightly", SCHEDULE), taking("{ include: [nightly] }"), { problems: [`${AT_BASE}: ${SCHEDULED}`] }],
+  ["with a stage that the factory hasn't", automation("nightly", `stage: look\ntriggers: [${DO}]`), taking("{ include: [nightly] }"), { problems: [`${AT_BASE}: automations/nightly: ${NO_SUCH_STAGE}`] }],
+  ["with no stage", automation("nightly", `triggers: [${DO}]`), taking("{ include: [nightly] }"), { problems: [`${AT_BASE}: automations/nightly: ${NEEDS_STAGE}`] }],
+  ["with a key that the spec hasn't", automation("nightly", `enabled: false\n${SCHEDULE}\nshift: night`), taking("{ include: [nightly] }"), { problems: [`${AT_BASE}: ${NIGHTLY}: must NOT have additional properties: shift`] }],
+  [
+    "in whose place the import has a step's prompt",
+    (factory) => { automation("nightly", RIGHT_ONE)(factory); swap(factory, "factory.yaml", "prompt: { file: stages/plan.md }", `prompt: { file: ${NIGHTLY} }`); },
+    taking("{ include: [nightly] }"),
+    { problems: [`${AT_BASE}: it selects the automation nightly, and a step has its prompt where the expanded factory keeps that`] },
+  ],
+];
+for (const [what, shared, local, gives] of TAKEN) {
+  test(`a factory that imports automations ${what} ${Array.isArray(gives) ? "has those that it takes" : "can't be used for cards"}`, (t) => {
+    const { folder, sha } = strictOf(t, shared);
+    readForCards(folder); // Without them it can be used.
+    const shut = local(folder, sha);
+    try {
+      // Twice, so that what is on record by then is read too.
+      for (const time of ["first", "second"]) {
+        if (!Array.isArray(gives)) assert.deepEqual(problemsIn(() => readForCards(folder)).map((problem) => problem.replace(folder, "<own>")), gives.problems, time);
+        else assert.deepEqual(readForCards(folder).automations.map(({ name, step, text }) => [name, step, text]), gives.map((name) => [name, "build", "Look for what broke.\n"]), time);
+      }
+    } finally {
+      if (typeof shut === "string") chmodSync(shut, 0o700); // So that it can be cleared away.
+    }
+  });
+}
+
+test("a factory whose imported automation is on record is refused once it gets one of that name itself", (t) => {
+  const { folder } = strictOf(t, automation("nightly", RIGHT_ONE));
+  taking("{ include: [nightly] }")(folder);
+  readForCards(folder);
+  automation("nightly", RIGHT_ONE)(folder);
+  assert.deepEqual(problemsIn(() => readForCards(folder)), ["automations/nightly: the import base gives an automation of that name too"]);
+});
+
+test("a factory takes an automation that its import takes from another, and not a prompt that is in the place of one there", (t) => {
+  const { sha: first, ...shared } = sharedDefault(t, (factory) => { automation("nightly", RIGHT_ONE)(factory); swap(factory, "factory.yaml", "prompt: { file: stages/plan.md }", "prompt: { file: automations/plan/automation.md }"); automation("plan", RIGHT_ONE)(factory); });
+  const second = shared.commit((work) => taking("{ include: [nightly] }")(strict(path.join(work, "factories/strict"), first)));
+  const folder = over(path.join(tempFolder(t), "outer"), second, "strict");
+  const alone = readFileSync(path.join(folder, "imports/base.yaml"), "utf8");
+  taking("{ include: [nightly] }")(folder);
+  assert.deepEqual(readForCards(folder).automations.map(({ name, step }) => [name, step]), [["nightly", "build"]]);
+  writeFileSync(path.join(folder, "imports/base.yaml"), alone);
+  taking("{ include: [plan] }")(folder);
+  assert.deepEqual(problemsIn(() => readForCards(folder)), [`${AT_BASE}: it selects the automation plan, and factories/strict has no automations/plan/automation.md`]);
+});
+
+test("a factory can't take the blueprint of an import that has an automation of the name of one that it selects, though the factory takes neither", (t) => {
+  const { sha: first, ...shared } = sharedDefault(t, automation("nightly", RIGHT_ONE));
+  const inner = (work: string) => path.join(work, "factories/strict");
+  const right = shared.commit((work) => taking("{ include: [nightly] }")(strict(inner(work), first)));
+  const wrong = shared.commit((work) => automation("nightly", RIGHT_ONE)(inner(work)));
+  assert.deepEqual(readForCards(over(path.join(tempFolder(t), "outer"), right, "strict")).automations, []);
+  assert.deepEqual(problemsIn(() => readForCards(over(path.join(tempFolder(t), "outer"), wrong, "strict"))), [`${AT_BASE}: acme/parts at ${wrong}: automations/nightly: the import base gives an automation of that name too`]);
+});
+
+test("what is wrong with the stage of an automation is told beside a key that only a routine has and what is wrong with an imported automation", (t) => {
+  const { folder } = strictOf(t, automation("nightly", SCHEDULE));
+  taking("{ include: [nightly] }")(folder);
+  automation("early", `stage: look\ntriggers: [${DO}]`)(folder);
+  swap(folder, "factory.yaml", "repositories: []", "repositories: []\nx-pulls: 5");
+  assert.deepEqual(problemsIn(() => readForCards(folder)), ["factory.yaml: it has x-pulls, and only a routine has that key", `automations/early: ${NO_SUCH_STAGE}`, `${AT_BASE}: ${SCHEDULED}`]);
+});
 
 /** Each row is a routine's automation nightly, as the settings at its top, and what is told of it, with nothing when the routine can be used. */
 const ROUTINE_AUTOMATIONS: [what: string, settings: string, ...problems: string[]][] = [
@@ -1983,7 +2112,7 @@ const SETTLED_BY: [what: string, top: object, shared: (folder: string) => void, 
     HIGH,
     (folder, sha, own) => {
       cpSync(own, folder, { recursive: true });
-      rmSync(path.join(folder, "automations"), { recursive: true, force: true }); // The routine has one, which is refused where this is read as a factory.
+      rmSync(path.join(folder, "automations"), { recursive: true, force: true }); // The routine has one, which names a step of its own.
       withImports(folder, { "base.yaml": `source: acme/parts@${sha}\n` });
     },
   ],
@@ -2137,7 +2266,8 @@ const SETTINGS_WRONG: [what: string, shared: (folder: string) => void, problems:
     () => [
       NO_HOOKS,
       "it has a networkPolicy, which hive can't carry out yet",
-      ...["mcpServers", "secrets", "cloudProviders"].map(notGiven),
+      ...["mcpServers", "secrets"].map(notGiven),
+      "it has cloudProviders, which hive gives no agent, since hive issues no identity for a cloud to trust",
       "agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults",
     ].map((problem) => `${BLOCK}: ${problem}`),
   ],

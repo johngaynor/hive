@@ -69,6 +69,8 @@ export interface Step {
   services: StepServices;
   /** Whether a run that ends after it leaves the card's services up while its pull request is open, for the human to try. */
   keepServices: boolean;
+  /** Where a card goes, with no agent run, when none of the services that the step would bring up runs a command, so that there is no app to try: the stage that `x-without-app` names, as it is written, and the way there, which can lead into that stage. Not there without the key. */
+  withoutApp?: { stage: string; way: Next };
   /** Whether the runs of the tests that `hive test` hands in to the dispatcher at it go out before every run that isn't so marked, but for one that is pinned to a machine there, which `x-tests: first` asks. */
   testsFirst: boolean;
   /** Whether its agent gives the grade and class of each of its findings, which its end line in the log keeps. */
@@ -286,7 +288,7 @@ export function readFactory(folder: string, { ofRoutine = false, anyForeman = fa
     if (Object.hasOwn(stage, "x-push")) problems.push(`${where}: x-push is gone: write x-may: edit on a step inside it in place of x-push: false, and take out x-push: true`);
     checkLabels(stage.start.to, `${where} start`);
   };
-  /** The step called `stageName`, which has none inside it. Where a card goes from it, and what it is in, is settled once every step is read, so `next` and `within` are empty. */
+  /** The step called `stageName`, which has none inside it. Where a card goes from it, and what it is in, is settled once every step is read, so `next` and `within` are empty, and the way of `withoutApp` is only the stage's name. */
   const readStep = (stageName: string, stage: OfsStage): Step => {
     const where = `${SPEC} ${stageName}`;
     /** The stage's setting for `key`, or `without` when it has none. */
@@ -316,6 +318,14 @@ export function readFactory(folder: string, { ofRoutine = false, anyForeman = fa
       problems.push(`${where}: its ${asMay} can only be read for a step of ${stage.worker}, since only ${blueprint.worker}, the blueprint's worker, may change files`);
     }
     const keepServices = isOn("x-keep-services");
+    const noApp = settingOf(stage, "x-without-app");
+    const withoutApp = typeof noApp?.value === "string" ? noApp.value : "";
+    if (noApp !== undefined) {
+      // END is no stage's name, since OFS keeps it for itself.
+      if (withoutApp.trim() === "" || withoutApp === END) problems.push(`${where}: its ${noApp.as} must be the name of a stage that it leads to`);
+      else if (!edges(stage.to).some(({ step }) => step === withoutApp)) problems.push(`${where}: its ${noApp.as} is ${JSON.stringify(withoutApp)}, and the step doesn't lead there`);
+      if (Object.keys(stage.gates ?? {}).length > 0) problems.push(`${where}: it has ${noApp.as} and a gate, and a step that hive skips can't ask you`);
+    }
     const card = settingOf(stage, "x-card");
     if (card !== undefined && (typeof card.value !== "string" || card.value.trim() === "")) problems.push(`${where}: its ${card.as} must be the name of a label`);
     const { as: asServices, value: named } = setting("x-services", undefined);
@@ -333,6 +343,7 @@ export function readFactory(folder: string, { ofRoutine = false, anyForeman = fa
       card: String(card?.value ?? ""),
       services: services ?? "none",
       keepServices,
+      ...(noApp === undefined ? {} : { withoutApp: { stage: withoutApp, way: { step: withoutApp } } }),
       testsFirst: tests?.value === TESTS_FIRST,
       findings,
       prompt: readPrompt(folder, stage.prompt, where, problems),
@@ -368,6 +379,7 @@ export function readFactory(folder: string, { ofRoutine = false, anyForeman = fa
     const scope = scopeOf.get(step.name)!;
     step.within = outersOf(scope);
     step.next = ways(scope, edges(scope.stages[step.name]!.to));
+    if (step.withoutApp !== undefined) step.withoutApp.way = firstIn(scope, step.withoutApp.stage);
   }
   const { step: first, labelled = [] } = startOf(blueprint);
   return {
@@ -417,6 +429,19 @@ function reachesEnd(stages: Record<string, OfsStage>, starts: Next[]): boolean {
 function firstIn(scope: Scope, name: string): Next {
   const stage = scope.stages[name]!;
   return isOuter(stage) ? startOf({ ...stage, name, around: scope }) : { step: name };
+}
+
+/** The step that a card with no labels comes to when it starts at the stage called `name` of `blueprint`, at any depth: that one, or where the start inside it leads. It is null when there is no such stage. `blueprint` is that of a factory that readFactory has read with no problem. */
+export function stepAt(blueprint: unknown, name: string): string | null {
+  const find = (scope: Scope): string | null => {
+    if (Object.hasOwn(scope.stages, name)) return firstIn(scope, name).step;
+    for (const [outer, stage] of Object.entries(scope.stages)) {
+      const step = isOuter(stage) ? find({ ...stage, name: outer, around: scope }) : null;
+      if (step !== null) return step;
+    }
+    return null;
+  };
+  return find(blueprint as Scope);
 }
 
 /** Where the start of `scope` leads, with a card's labels in the order of its edges, and the edge without one last. A labelled edge to a step whose own start has labels gives a way for each of those, which needs them both. */
@@ -826,6 +851,8 @@ interface OfsStage {
   "x-services"?: unknown;
   /** And this one: whether a run that ends after the stage leaves the card's services up while its pull request is open. It doesn't when the key isn't there. */
   "x-keep-services"?: unknown;
+  /** And this one: the stage, of those in `to`, that a card goes on to with no agent run when none of the services that this one would bring up runs a command. The agent always runs when the key isn't there. */
+  "x-without-app"?: unknown;
   /** And this one: `first` when the runs of the tests that the stage hands in go out before the others that wait, but for those that are pinned to a machine there. They take their turn as any others when the key isn't there. */
   "x-tests"?: unknown;
   /** And this one: whether the stage's agent gives the grade and class of each of its findings, for the log. It doesn't when the key isn't there. */
@@ -844,7 +871,7 @@ function isOuter(stage: OfsStage): stage is OuterStage {
 }
 
 /** hive's own keys of a stage, which all say something of the agent that does it, or of what comes right after that. */
-const LEAF_KEYS = ["x-model","x-web", "x-subagents", "x-may", "x-card", "x-services", "x-keep-services", "x-tests", "x-findings"];
+const LEAF_KEYS = ["x-model","x-web", "x-subagents", "x-may", "x-card", "x-services", "x-keep-services", "x-without-app", "x-tests", "x-findings"];
 
 /** Each stage of `blueprint`, which may not have passed its schema, by its name, followed by those inside it, at any depth. `at` is where it is in the blueprint, as a problem of the schema has that, such as `stages.ship.stages.build`. What is no mapping is left out. */
 export function stagesIn(blueprint: unknown): { name: string; at: string; stage: Record<string, unknown> }[] {
@@ -900,7 +927,7 @@ const MOST_USES = 365;
 export const ROUTINE_KEYS = [PULLS, USES, TEST_RUNS];
 
 /** hive's own keys of a stage that only a card's factory has a use for. A routine whose step has one is refused, whatever its value. */
-const CARD_KEYS = ["x-services", "x-keep-services", "x-tests", "x-findings"];
+const CARD_KEYS = ["x-services", "x-keep-services", "x-without-app", "x-tests", "x-findings"];
 
 /** hive's own key on an edge of a start, the blueprint's or one inside a step, for the label of the cards that take it, and on a gate, for that of the cards that it asks. */
 export const LABEL = "x-label";
@@ -997,12 +1024,15 @@ const hasPolicy = (from: Read): boolean => has(from, "networkPolicy") && from?.n
 const isRouter = (model: unknown): boolean => typeof model === "string" && model.startsWith("router:");
 const hasRouter = (from: Read): boolean => isRouter(from?.model) || isRouter(mapping(from?.harness)?.model);
 
-/** A problem for each of `keys` that `from` has and that isn't empty. The schema may have refused the file, so a value that is no list or mapping is left to its problem. */
+/** Whether `from` has `key` and it isn't empty. The schema may have refused the file, so a value that is no list or mapping is left to its problem. */
+const hasSome = (from: Read, key: string): boolean => {
+  const value = from?.[key];
+  return Object.keys(Array.isArray(value) ? value : (mapping(value) ?? {})).length > 0;
+};
+
+/** A problem for each of `keys` that `from` has and that isn't empty. */
 function promised(from: Read, where: string, ...keys: string[]): string[] {
-  return keys.filter((key) => {
-    const value = from?.[key];
-    return Object.keys(Array.isArray(value) ? value : (mapping(value) ?? {})).length > 0;
-  }).map((key) => `${where}: it has ${key}, which hive can't give an agent yet`);
+  return keys.filter((key) => hasSome(from, key)).map((key) => `${where}: it has ${key}, which hive can't give an agent yet`);
 }
 
 /** The part of what notYet finds that a settings block can have too, at the top of `spec`, a factory.yaml or such a block, and in its `workerDefaults`. `where` is what the problems start with, such as `factory.yaml`. */
@@ -1017,7 +1047,8 @@ export function notYetAtTop(spec: unknown, where: string): string[] {
     ...(defaults?.runner != null ? [`${inDefaults}: ${RUNNER}`] : []),
     ...(hasRouter(defaults) ? [`${inDefaults}: its model ${ROUTER}`] : []),
     ...(hasPolicy(top) ? [`${where}: ${POLICY}`] : []),
-    ...promised(top, where, "mcpServers", "secrets", "cloudProviders"),
+    ...promised(top, where, "mcpServers", "secrets"),
+    ...(hasSome(top, "cloudProviders") ? [`${where}: it has cloudProviders, which hive gives no agent, since hive issues no identity for a cloud to trust`] : []),
     ...promised(defaults, inDefaults, "mcpServers", "secrets"),
     ...misplacedKeys(defaults ?? {}, inDefaults, "it"),
     ...(has(top, "agentDefaults") ? [`${where}: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults`] : []),
@@ -1036,10 +1067,12 @@ export function notYetAtTop(spec: unknown, where: string): string[] {
  * computer. A `networkPolicy`, `harness.auth` or `runner` that is null sets
  * nothing, so it passes. `mcpServers`, `secrets` and `cloudProviders` are refused
  * too, since a worker would run without the tool or the credential that they
- * promise it, but not when they are empty, which promises nothing. After every
- * such refusal comes what levelProblems finds wrong with the MCP servers of
- * factory.yaml, its `workerDefaults` and the workers as they are written, so that
- * their author hears of it before hive can start one. `agentDefaults`
+ * promise it, but not when they are empty, which promises nothing. The first two
+ * hive can't give an agent yet, while `cloudProviders` is refused by decision,
+ * since hive issues no identity that a cloud could trust. After every such refusal
+ * comes what levelProblems finds wrong with the MCP servers of factory.yaml, its
+ * `workerDefaults` and the workers as they are written, so that their author hears
+ * of it before hive can start one. `agentDefaults`
  * is refused too, since hive reads only `workerDefaults`. So is a forge other than
  * GitHub, for a repo or in `codeForges`, since hive works with GitHub alone, and a
  * card would find that out only partway. So is a model that names a shared router,

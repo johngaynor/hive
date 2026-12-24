@@ -16,18 +16,19 @@ import { expanded } from "../src/factory/expand.ts";
 import { readFactory } from "../src/factory/factory.ts";
 import { readImports } from "../src/factory/imports.ts";
 import { worktreesOf } from "../src/git/worktree.ts";
-import { DEFAULT, DOCS, KEY, answered, clonedRepo, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, flatten, ghIssue, inSpace, linearIssue, linkSecondRepo, modeOf, setEnv, standInForLinear, swap } from "./fake-claude.ts";
+import { DEFAULT, DOCS, KEY, answered, clonedRepo, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, flatten, ghIssue, inSpace, linearIssue, linkSecondRepo, modeOf, setEnv, standInForLinear, swap, withoutApp } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import { importing, sharedDefault, strict, withImports } from "./factory/imports-shared.ts";
 import { AUDITED, DEEP, BY_LABEL as INNER_BY_LABEL, nested } from "./factory/nested-shared.ts";
 import { unfetchShipped } from "./factory/shipped-shared.ts";
 import "./leftovers.ts";
 
-test("show prints where a card starts, by its label, the gate that asks only a card with its label, the model of each step that has one, its own or its agent's, which can use the web, which may only read or not push, the services that each brings up, and which keeps them up while its pull request is open", (t) => {
+test("show prints where a card starts, by its label, the gate that asks only a card with its label, the model of each step that has one, its own or its agent's, which can use the web, which may only read or not push, the services that each brings up, which keeps them up while its pull request is open, and which runs no agent in a repo with no app", (t) => {
   const folder = copyOfFactoryWithNoModels(t);
   swap(folder, "factory.yaml", "to: build\n", "to: build\n      x-model: opus\n      x-web: true\n");
   swap(folder, "factory.yaml", "to: review\n", "to: review\n      x-web: false\n");
   swap(folder, "factory.yaml", "services: none\n", "services: [db, cache]\n");
+  swap(folder, "factory.yaml", "keep-services: true ", "without-app: review\n        keep-services: true ");
   swap(folder, "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nmodel: sonnet");
   const { status, stdout, stderr } = hive(folder, "show", folder);
   assert.equal(status, 0, stderr);
@@ -38,8 +39,30 @@ test("show prints where a card starts, by its label, the gate that asks only a c
   assert.ok(stdout.includes("\nbuild (foreman, the main agent)\n  brings up services: data\n  then review\n"), stdout);
   assert.ok(stdout.includes("\nreview (reviewer, a fresh session)\n  runs on sonnet\n  may only read\n  brings up services: all\n"), stdout);
   assert.equal(stdout.match(/\n  may /g)?.length, 2, "only the steps with x-may: edit or read say so");
-  assert.ok(stdout.includes("\npr (foreman, the main agent)\n  brings up services: all\n  keeps its services up while its pull request is open\n  then end: "), stdout);
-  assert.equal(stdout.match(/keeps its services up/g)?.length, 1, "only the step with the key says so");
+  assert.ok(stdout.includes("\npr (foreman, the main agent)\n  brings up services: all\n  keeps its services up while its pull request is open\n  runs no agent in a repo with no app for it: then review\n  then end: "), stdout);
+  for (const line of [/keeps its services up/g, /runs no agent/g]) assert.equal(stdout.match(line)?.length, 1, "only the step with the key says so");
+});
+
+test("a step with x-without-app runs no agent in a repo that names no service, and the card goes on to pr in the session of build", (t) => {
+  const done = (session: string, next?: string) => answered(session, { status: "done", handoff: `From ${session}.`, ...(next === undefined ? {} : { next }) });
+  const claude = fakeClaude(t, [done("main"), done("main"), done("reviewer", "qa"), done("main", "end")]);
+  const { checkout } = clonedRepo(t);
+  const { status, stdout, stderr } = hive(checkout, "run", withoutApp(t), "A card");
+  assert.equal(status, 0, stderr);
+  const { handoffs } = readRun(path.join(`${checkout}-worktrees`, "a-card"))!;
+  assert.deepEqual(handoffs.map(({ step, next, session }) => [step, next, session]), [
+    ["plan", "build", "main"],
+    ["build", "review", "main"],
+    ["review", "qa", "reviewer"],
+    ["qa", "pr", undefined],
+    ["pr", "end", "main"],
+  ]);
+  const calls = claude.calls();
+  assert.deepEqual(calls.map(({ message }) => /# The (\w+) step/.exec(message)?.[1]), ["plan", "build", "review", "pr"]);
+  assert.deepEqual(calls.map(({ args }) => args.find((arg) => arg.startsWith("--resume="))), [undefined, "--resume=main", undefined, "--resume=main"]);
+  const text = "hive skipped qa: none of the services that it would bring up runs a command, so there is no app to try.";
+  assert.ok(stdout.includes(`\n## qa\n\n${text}\n\nqa is done.\n`), stdout);
+  assert.ok(calls[3]!.message.includes(text), "the next step is told of it as of any other");
 });
 
 test("show prints the effort of each step whose worker has one, and nothing about it under the others", (t) => {
@@ -57,7 +80,7 @@ const UNREAD_KEYS: [what: string, from: string, to: string, problem: string][] =
     "a misspelt x-may",
     "x-may: edit ",
     "x-mya: edit ",
-    "factory.yaml research: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-services, x-keep-services, x-tests and x-findings, each flat or under x-hive",
+    "factory.yaml research: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-services, x-keep-services, x-without-app, x-tests and x-findings, each flat or under x-hive",
   ],
   [
     "x-label on an edge from one step to another",
@@ -262,11 +285,11 @@ test("a card goes through the steps inside a step and then the one after it, and
   assert.deepEqual(log.filter(({ event }) => event !== "started").map(({ step, event }) => [step, event]), [["triage", "done"], ["build", "done"], ["check", "needs-human"], ["check", "done"], ["release", "done"]]);
 });
 
-test("show says which label leads to which step inside a step, and --mermaid draws it", (t) => {
-  const folder = nested(copyOfFactory(t), INNER_BY_LABEL.replace("Triage it., to: ship", "Triage it., to: [{ stage: ship, when: It is clear. }, { stage: end, when: It is not. }]").replace("Release it., to: end", "Release it., to: ship"));
+test("show says which label leads to which step inside a step, and names the step around them for x-without-app, and --mermaid draws it", (t) => {
+  const folder = nested(copyOfFactory(t), INNER_BY_LABEL.replace("Triage it., to: ship", "Triage it., x-without-app: ship, to: [{ stage: ship, when: It is clear. }, { stage: end, when: It is not. }]").replace("Release it., to: end", "Release it., to: ship"));
   const { status, stdout, stderr } = hive(folder, "show", folder);
   assert.equal(status, 0, stderr);
-  assert.ok(stdout.includes("\ntriage (lead, the main agent)\n  runs on opus\n  then fast, for a card with the label Flow/fast: It is clear.\n  then plan: It is clear.\n  then end: It is not.\n"), stdout);
+  assert.ok(stdout.includes("\ntriage (lead, the main agent)\n  runs on opus\n  runs no agent in a repo with no app for it: then ship\n  then fast, for a card with the label Flow/fast: It is clear.\n  then plan: It is clear.\n  then end: It is not.\n"), stdout);
   assert.ok(stdout.endsWith("\nrelease (lead, the main agent)\n  runs on opus\n  then fast, for a card with the label Flow/fast\n  then plan\n"), stdout);
 
   const drawn = hive(folder, "show", nested(folder, INNER_BY_LABEL), "--mermaid");
