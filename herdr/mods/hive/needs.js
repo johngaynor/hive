@@ -8,6 +8,11 @@
 // draws, where you get it going again. One on a See PR or No PR row opens the dialog
 // that stands-dialog.js draws, on how the card stands.
 //
+// Each row also has a chat icon. A click on it starts a chat in the Herdr space you
+// are in, through space-chat.js, whose first message says which card it is and how it
+// stands, so that it can look into why. When the chat can't start, a line over the
+// rows says why, until one does.
+//
 // The scene is drawn as big as the tile's width lets it, and the tile asks Herdr to be
 // as high as that needs while the scene shows. The scene moves, as moving.js says. So
 // the tile is then drawn again many times a second, which has Herdr draw its whole
@@ -38,6 +43,7 @@ import { MONO } from "./issues.js";
 import { CLOUDS, Scene, risen } from "./moving.js";
 import { seen, sent, tellToSend, tellUnsent, toSend, unsent } from "./seen.js";
 import { Sending, letGo, placeOf, sharedFailures, unsentLine } from "./sending.js";
+import { ChatStarter, chatIcon } from "./space-chat.js";
 import { openStands } from "./stands-dialog.js";
 import { openStuck } from "./stuck-dialog.js";
 import { machines } from "./tests.js";
@@ -63,6 +69,7 @@ export class NeedsSection {
   scene = new Scene();
   height = null; // What the layout was last asked for, so that the first draw at a known width always asks, since Herdr may have kept another.
   moves = false; // Whether the last draw showed the scene, which has to be drawn again as it moves.
+  chats = new ChatStarter(); // Starts the chat of a click on the chat icon of a row.
 
   constructor(cx) {
     if (checking()) return;
@@ -90,7 +97,7 @@ export class NeedsSection {
     this.fit(list, width);
     this.scene.look(at, sent(), machines()); // Also while the rows show, so that the scene has the cards of now when it comes back.
     const combs = list.shows ? [] : this.scene.combs(LAYOUTS[LAYOUT]);
-    return tile(t, list, { combs, now: this.scene.now, rented: rentedCount(machines()) }, width);
+    return tile(t, list, { combs, now: this.scene.now, rented: rentedCount(machines()) }, this.chats.here(), width);
   }
 
   /** Herdr is asked to resize the tile when it needs another height: as its width gives the scene another size, and as it goes from the rows to the scene or back. */
@@ -121,6 +128,12 @@ export function stoodFor(since, now = Date.now()) {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
+/** The first message of the chat that looks into a card, on one line: which card it is, how it stands and for how long, as its row says that, and its worktree. It names no step for a card that has none or is past them all, and the repo only in a space with several, since only its cards have one. */
+export function lookIntoCard({ id, name, title, folder, repo, status, since, steps, at }) {
+  const step = steps[at] === undefined ? "" : ` at the step ${steps[at]}`;
+  return `Look into the card ${id ?? name}: ${title}, which is ${status}${step} for ${stoodFor(since)}, in ${folder}${repo ? `, of the repo ${repo}` : ""}.`;
+}
+
 /** What `herdr-app check` draws, so that a mistake in the tile fails it. Each is as wide as the scene at its own size needs, but the last two, one with rows and one where the scene is cut off, and as high as the tile asks for. */
 export function samples(t) {
   const steps = ["plan", "build", "review", "pr"];
@@ -136,6 +149,7 @@ export function samples(t) {
   const repos = [{ name: "api", folder: "/code/api" }, { name: "docs", folder: "/code/docs" }];
   const failures = { q1: { title: "Export orders as CSV", place: "/code/api", text: "Name the columns", why: "hive hasn't taken the answer. Its tab, hive: export-orders, says why." } };
   const working = cards.filter(({ status }) => status === "Working");
+  const chat = { folder: "/code/api", away: false, problem: null, change: () => {} };
   return [
     [{ repo: "/code/api", cards }],
     [{ repo: "/code/api", cards }, failures],
@@ -145,14 +159,16 @@ export function samples(t) {
     [{ repo: "/code/api", cards: [] }, failures],
     [{ repo: null, cards: [], noRepo: NO_REPO }],
     [{ repo: null, repos, cards: [], noRepo: NO_REPO, unread: [{ name: "docs", why: "fatal: detected dubious ownership in repository at '/code/docs'" }] }],
+    [{ repo: "/code/api", cards }, {}, 760, { ...chat, folder: null }],
+    [{ repo: "/code/api", cards }, {}, 760, { ...chat, problem: "Couldn't start a chat: no room" }],
     [{ repo: "/code/api", cards }, {}, 300],
     [{ repo: "/code/api", cards: working }, {}, 300],
-  ].map(([at, failures = {}, width = 760], i) => {
+  ].map(([at, failures = {}, width = 760, chats = chat], i) => {
     // The first has rented machines, the second none, and of the others that isn't known.
     const machines = i > 1 ? [] : [{ name: "this Mac", state: "idle", isRented: false }, ...(i === 0 ? ["busy", "idle", "busy"] : []).map((state, i) => ({ name: `rent-${i + 1}`, state, isRented: true }))];
     const combs = [...risen(combsOf(at.cards, {}).combs), ...risen(cloudsOf(machines).combs, CLOUDS)];
     const list = listOf(at, failures);
-    return div().id(`needs-sample-${i}`).w(width).h(heightOf(list, width)).flex_none().child(tile(t, list, { combs, now: SAMPLED, rented: rentedCount(machines) }, width));
+    return div().id(`needs-sample-${i}`).w(width).h(heightOf(list, width)).flex_none().child(tile(t, list, { combs, now: SAMPLED, rented: rentedCount(machines) }, chats, width));
   });
 }
 
@@ -189,21 +205,22 @@ function listOf(at, failures = unsent()) {
 /** How high the tile is asked to be for what listOf gives, when it is `width` wide. */
 const heightOf = (list, width) => (list.shows ? TILE : sceneOf(width, LAYOUTS[LAYOUT]).height);
 
-/** `list` is what listOf gives, `moment` the `combs` of the cards and of the rented machines, as `at` of Moving gives them, the time in the scene as `now`, and how many machines are `rented`, as rentedCount gives it, and `width` how wide the tile is. */
-function tile(t, list, moment, width) {
+/** `list` is what listOf gives, `moment` the `combs` of the cards and of the rented machines, as `at` of Moving gives them, the time in the scene as `now`, and how many machines are `rented`, as rentedCount gives it, `chat` what ChatStarter's `here` gives, and `width` how wide the tile is. */
+function tile(t, list, moment, chat, width) {
   return frame(t).gap(8)
     .child(head(t, list.needs, moment.rented))
-    .child(list.shows ? listed(t, list) : scene(moment, width));
+    .child(list.shows ? listed(t, list, chat) : scene(moment, width));
 }
 
-/** What the tile lists: its notes, and a row for each card that needs you. The notes scroll with the rows, since why a space can't be used can be longer than the tile. */
-function listed(t, { needs: { rows }, note, problem, unread, lost }) {
+/** What the tile lists: its notes, and a row for each card that needs you. The notes scroll with the rows, since why a space can't be used can be longer than the tile. Why the last chat couldn't start is there only with a row, whose chat icon can start the next one. */
+function listed(t, { needs: { rows }, note, problem, unread, lost }, chat) {
   const names = nameWidth(rows);
   return v_flex().id("needs-rows").flex_1().min_h(0).pr(8).overflow_y_scrollbar()
     .when(note !== null, (el) => el.child(line(problem ? t.ansi1 : t.muted, note)))
     .children(unread.map((why) => line(t.ansi1, why)))
     .children(lost.map(([key, failure]) => notSent(t, key, failure)))
-    .children(rows.map((card) => row(t, card, names)));
+    .when(chat.problem !== null && rows.length > 0, (el) => el.child(line(t.ansi1, chat.problem)))
+    .children(rows.map((card) => row(t, card, names, chat)));
 }
 
 /**
@@ -279,7 +296,7 @@ function textWidth(text) {
   return Math.ceil(12 * shares.reduce((sum, share) => sum + share, 0)) + 2;
 }
 
-function row(t, card, width) {
+function row(t, card, width, chat) {
   const { id, name, title, folder, status, since, steps, at, asks } = card;
   const color = t[COLORS[status]];
   const open = asks ? openAsk : status === "Stuck" ? openStuck : ["See PR", "No PR"].includes(status) ? openStands : null;
@@ -291,5 +308,6 @@ function row(t, card, width) {
     .child(div().id(`needs-title-${folder}`).flex_1().min_w(0).truncate().font_semibold().text_color(t.foreground).tooltip(title).child(title))
     .when(steps.length > 0, (el) => el.child(h_flex().id(`needs-steps-${folder}`).flex_none().gap(3).items_center().tooltip(stepsTip(steps, at))
       .children(stepBars(t, steps, at, color))))
+    .child(chatIcon(t, `needs-chat-${folder}`, t.muted, chat, lookIntoCard(card), "Look into this card in a chat"))
     .child(h_flex().flex_none().w(28).justify_end().font_family(MONO).text_size(11).text_color(t.muted).child(stoodFor(since)));
 }
