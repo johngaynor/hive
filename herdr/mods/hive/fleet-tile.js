@@ -58,7 +58,7 @@ const STATE = 74;
 const LOAD = 80;
 /** The bar in the columns CPU and Memory, beside the figure. */
 const TRACK = 46;
-/** From this wide the tile has all its columns at those widths, as in a window about 2290 wide. Below it, a row has no Up and no Per hour, which the pane has for the picked machine, and shorter bars, to leave more room for what a machine runs. From about 453 down, as in a window less than about 1790 wide, even that doesn't fit, and the end of the rows is cut off. */
+/** From this wide the tile has all its columns at those widths, as in a window about 2290 wide. Below it, a row has no Up and no Per hour, which the pane has for the picked machine in its line Up, cut short where it doesn't fit, with all of it in the tooltip, and shorter bars, to leave more room for what a machine runs. From about 453 down, as in a window less than about 1790 wide, even that doesn't fit, and the end of the rows is cut off. */
 const ALL_COLUMNS = 754;
 const SHORT_LOAD = 50;
 const SHORT_TRACK = 16;

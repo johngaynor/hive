@@ -130,6 +130,8 @@ function lookOf(made: any, cx: any): number {
 const kept = async () => ((await import("../../herdr/mods/hive/fleet-reads.js")) as any).fleetHistory();
 /** What the element was given for each of the keys, with null for one that it wasn't given, which the stand-in kit takes for a method. */
 const set = (el: any, ...keys: string[]) => keys.map((key) => (key in el ? el[key] : null));
+/** The keys for how high a row makes what is in it: as high as itself, or as high as each is, halfway down or at the top. */
+const ACROSS = ["stretched", "middled", "fromStart"];
 const words = (tree: any) => drawn(tree).texts.map(({ text, color }) => `${text}:${color}`);
 /** The scripts that were run, by their names. */
 const scripts = (): string[] => world.asked.map(([, [script]]: [string, [string]]) => path.basename(script));
@@ -560,7 +562,7 @@ test("a click on a row of the Fleet tile picks its machine: that row alone is ma
   const isUnder = () => {
     const { stacked, kids } = draw().ids.get("tile");
     assert.deepEqual([stacked, kids.map((kid: any) => kid.elementId)], ["down", ["fleet-head", "fleet-filters", "fleet-columns", "fleet-list", "fleet-picked"]]);
-    assert.deepEqual(set(pane(), "spans", "fixed", "edge", "padTop", "wide", "padLeft"), [true, true, "border", 10, null, null]);
+    assert.deepEqual(set(pane(), "spans", "fixed", "edge", "edgeTop", "padTop", "wide", "edgeLeft", "padLeft"), [true, true, "border", 1, 10, null, null, null]);
   };
   isUnder();
 
@@ -571,7 +573,11 @@ test("a click on a row of the Fleet tile picks its machine: that row alone is ma
   const [, body, ...more] = pane().kids;
   assert.deepEqual([pane().apart, more.length, body.stacked, body.high, body.fixed, body.apart], [8, 0, "across", 112, true, 16]);
   /** Of the 1000, 26 are the frame's and 32 the gaps'. The first column has 1.25 parts of 3.25 of the rest, and the other two share what it leaves. */
-  assert.deepEqual(body.kids.map((kid: any) => set(kid, "wide", "fixed", "grows", "edge", "padLeft")), [[362, true, null, null, null], [null, null, true, "border", 16], [null, null, true, "border", 16]]);
+  assert.deepEqual(body.kids.map((kid: any) => set(kid, "wide", "fixed", "grows", "edge", "edgeLeft", "padLeft", "leastWide", "centred")), [
+    [362, true, null, null, null, null, 0, true],
+    [null, null, true, "border", 1, 16, 0, true],
+    [null, null, true, "border", 1, 16, 0, null],
+  ], "none is made wider by what it holds, and the cells and the lines are halfway down");
   assert.deepEqual(body.kids.map((kid: any) => ["fleet-picked-cells", "fleet-picked-line-0", "fleet-picked-runs"].filter((id) => drawn(kid).ids.has(id))), [["fleet-picked-cells"], ["fleet-picked-line-0"], ["fleet-picked-runs"]]);
   widen(Infinity); // As before Herdr has said how wide the tile is.
   assert.deepEqual(pane().kids[1].kids.map((kid: any) => set(kid, "wide", "grows")), Array(3).fill([null, true]));
@@ -682,6 +688,8 @@ test("the pane of the Fleet tile has a cell each for the picked machine's CPU an
     bars: [[[12, "20%", "muted", 0.7], [14, "95%", "ansi1", 1]], [[12, "74%", "muted", 0.7], [14, "83%", "blocked", 1]]],
   });
   assert.deepEqual(words(it.draw().ids.get("fleet-yours-1-cpu")), ["95%:ansi1"], "as in its row");
+  const parts = it.draw().ids.get("fleet-picked-head").kids;
+  assert.equal(parts.findIndex((el: any) => "grows" in el), parts.length - 1, "what is high is beside the state, before the room that is left");
 
   for (const seconds of [285, 330, 359]) {
     at(seconds);
@@ -734,7 +742,9 @@ test("the pane of the Fleet tile lists the runs of the picked machine under Its 
   });
   const list = ids.get("fleet-picked-runs");
   assert.deepEqual([list.scrollsY, list.grows, list.leastHigh, list.kids.length], [true, true, 0, RUNS.length], "it is as high as the room that is left");
-  const [heading, last, ...more] = ids.get("fleet-picked-body").kids.at(-1).kids;
+  const body = ids.get("fleet-picked-body");
+  const [heading, last, ...more] = body.kids.at(-1).kids;
+  assert.deepEqual([set(body, ...ACROSS), body.kids.at(-1).leastHigh], [[true, null, null], 0], "the column is as high as the row, not as its runs");
   assert.deepEqual([words(heading), heading.fixed, last === list, more.length], [["Its runs:dim"], true, true, 0], "what is over it stays");
   it.click(1);
   assert.equal(it.list().length, 3 * RUNS.length, "a new read of the same machine leaves them until it ends");
@@ -1243,9 +1253,10 @@ for (const [what, ended, why] of FAILED) {
     const body = ids.get("fleet-picked-body");
     assert.deepEqual([body.high, body.fixed], [112, true]);
     const [, middle, last] = body.kids;
+    assert.deepEqual([set(body, ...ACROSS), middle.leastHigh, last.leastHigh], [[true, null, null], 0, 0], "the columns are as high as the row, not as what they hold");
     const lines = ids.get("fleet-picked-lines");
     assert.deepEqual([middle.kids.length, middle.kids[0] === lines, "centred" in middle], [1, true, false], "it begins at the top, so that its start can be scrolled to");
-    assert.deepEqual([lines.scrollsY, lines.grows, lines.leastHigh], [true, true, 0], "the middle column is as high as the row, and scrolls");
+    assert.deepEqual([lines.scrollsY, lines.grows, lines.leastHigh], [true, true, 0], "the lines and the reason take the height of the column, and scroll");
     assert.ok(drawn(lines.kids[0]).ids.has("fleet-picked-line-0"));
     assert.equal(lines.kids.at(-1), ids.get("fleet-picked-failed"), "the reason is under the lines");
     const list = ids.get("fleet-picked-runs");
