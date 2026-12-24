@@ -137,11 +137,39 @@ test("a card in the Pipeline tile has a light in its status's colour, which is h
     assert.deepEqual([lightOf(ids, name), box.edge, box.fill, words(box)], [name === "working" ? `${light}, hollow` : light, frame, "chrome", says], name);
     const line = ids.get(`pipeline-text-/code/${name}`);
     assert.deepEqual([line?.color ?? null, line?.tip ?? null], [text, text === null ? null : says.at(-1)], name);
-    assert.ok(!("click" in box), "a click does nothing yet");
   }
   assert.equal(ids.get("pipeline-light-/code/stuck").tip, "Stuck", "the state isn't told by the colour alone");
   const title = ids.get("pipeline-title-/code/stuck");
   assert.deepEqual([title.mostHigh, title.clips, title.tip], [30, true, LONG]);
+});
+
+test("a click on a card in the Pipeline tile picks it and frames it in the accent, also one that needs you, and a click on another moves the pick there, which a tile made anew still has", async (t) => {
+  const its = await pipeline(t, { repo: "/code/api", cards: [card("pick-works", "Working", 1), card("pick-asks", "Asking", 1)] }); // No other test has these cards, since the pick outlasts this one.
+  /** The colour of each card's frame. Only a card framed in the accent has a tint of it, as in the design, and that is behind its words and moves nothing. */
+  const edges = ({ ids }: Drawn) => ["pick-works", "pick-asks"].map((name) => {
+    const { edge, holds, kids } = ids.get(`pipeline-card-/code/${name}`);
+    const tint = ids.get(`pipeline-tint-/code/${name}`);
+    assert.equal(tint !== undefined, edge === "accent", name);
+    if (tint !== undefined) assert.deepEqual([kids[0] === tint, holds, tint.apartFromFlow, tint.whole, tint.fill, tint.alpha], [true, true, true, true, "accent", 0.13]);
+    return edge;
+  });
+  const click = (name: string): number => {
+    const cx = context();
+    its.draw().ids.get(`pipeline-card-/code/${name}`).click({}, cx);
+    return cx.notified;
+  };
+  assert.deepEqual(edges(its.draw()), ["border", "blocked"], "none is picked at the start");
+  assert.equal(its.draw().ids.get("pipeline-card-/code/pick-works").pointer, true);
+  assert.equal(click("pick-works"), 1);
+  assert.deepEqual(edges(its.draw()), ["accent", "blocked"]);
+  assert.equal(click("pick-asks"), 1);
+  assert.deepEqual(edges(its.draw()), ["border", "accent"]);
+  assert.equal(lightOf(its.draw().ids, "pick-asks"), "blocked", "its light still says that it needs you");
+
+  const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+  const again: any = new Hive();
+  again.init({}, context());
+  assert.deepEqual(edges(drawn(again.render(context()))), ["border", "accent"]);
 });
 
 test("40 cards on one step of the Pipeline tile scroll by themselves under the name of the step", async (t) => {

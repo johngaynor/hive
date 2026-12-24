@@ -19,7 +19,7 @@ const PILE = 3;
  */
 
 /** @param {{ status: string }} card */
-const isUnderWay = ({ status }) => status !== "Finished";
+export const isUnderWay = ({ status }) => status !== "Finished";
 /**
  * Whether a card, as `shownAs` of answers.js gives it, needs you.
  * @param {{ status: string }} card
