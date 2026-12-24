@@ -210,12 +210,12 @@ for (const [args, awsOf, calls, text = "hive-rent\n"] of COMMANDS) {
   });
 }
 
-for (const args of [["hive-rent", "more"], ["--none", "more"]]) {
-  test(`${["hive rent profile", ...args].join(" ")} prints the usage, which has the three forms of the command, and changes nothing`, async (t) => {
+for (const args of [["hive-rent", "more"], ["--none", "more"], ["--make", "more"], ["more", "--make"], ["--yes"], ["--make", "--yes", "more"], ["--make", "--make"], ["--make", ""]]) {
+  test(`hive rent profile with ${JSON.stringify(args)} prints the usage, which has each form of the command, and changes nothing`, async (t) => {
     begin(t, "older\n");
     const calls = fakeAws(t, ONE);
     assert.deepEqual(await rent("profile", ...args), { status: 2, stdout: "", stderr: `${USAGE}\n` });
-    for (const form of [/\n  hive rent profile <name> +\S/, /\n  hive rent profile {2,}\S/, /\n  hive rent profile --none +\S/]) assert.match(USAGE, form);
+    for (const form of [/\n  hive rent profile <name> +\S/, /\n  hive rent profile {2,}\S/, /\n  hive rent profile --none +\S/, /\n  hive rent profile --make +\S/, /\n  hive rent profile --make --yes\n +\S/]) assert.match(USAGE, form);
     assert.deepEqual([calls(), saved()], [[], "older\n"]);
   });
 }
