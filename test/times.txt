@@ -21,6 +21,7 @@
 1.7 test/card/run-factory.test.ts
 1.8 test/card/run-file.test.ts
 62.2 test/card/run.test.ts
+31.6 test/card/score.test.ts
 17.2 test/card/step-accounts.test.ts
 6.0 test/card/step-card-design.test.ts
 11.8 test/card/step-guard.test.ts

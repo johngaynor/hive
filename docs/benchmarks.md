@@ -1,15 +1,106 @@
 # Benchmarks
 
-A benchmark runs past cards again through a factory, to measure how well the factory does. hive can't do that yet. What it has so far is the code that makes and removes the repo that a past card is to be run in, and no command calls that yet.
+A benchmark suite says how to measure a factory: by running past cards through it again, and judging what comes out. **hive reads the suites of a factory that cards go through and checks them, and runs none yet.** So a suite that is wrong is refused as soon as hive reads the factory, and one that is right does nothing so far.
 
-Two words here are those of the [Open Factory Spec](https://github.com/warpdotdev/open-factory-spec)'s benchmarks:
+Two words are the Open Factory Spec's. A **task** is one past card as a file. A **trial** is one run of one task through one factory. The trial that [the log](the-log.md#judging-the-reviews-readers) tells of is another thing: that of the readers of the review step.
 
-- **A task** is one past card, as a file.
-- **A trial** is one run of one task through one factory. The trial that [the log](the-log.md#judging-the-reviews-readers) tells of is another thing: that of the readers of the review step.
+## A suite and its tasks
+
+A suite is a folder in the factory's `benchmarks/` with a `suite.yaml`. Its tasks are the files in its `tasks/`. This one is `benchmarks/speed/suite.yaml`, for a factory with a step `pr`:
+
+```yaml
+name: Speed
+scopeMode: task
+tasks: [export-orders]
+correctnessScorer: { model: opus }
+configurations:
+  - name: as-is
+  - name: cheap
+    workers:
+      - { worker: foreman, model: haiku }
+x-hive:
+  stop-before: [pr]
+```
+
+And this is its one task, `benchmarks/speed/tasks/export-orders.yaml`:
+
+```yaml
+title: Export orders as CSV
+prompt: Managers keep asking for the raw order list. Let them download it.
+successCriteria: A manager can download every order as a CSV, and nobody else can.
+tags: [small]
+startingRepoRefs:
+  - github.com:acme/shop@131a6e04ef01c287967a0470a55a9cf48b05b907
+x-hive:
+  card: LAB-123
+  run: "2026-12-01T09:30:00Z"
+  merged: 0a1b0a1b0a1b0a1b0a1b0a1b0a1b0a1b0a1b0a1b
+  labels: [Flow/fast]
+```
+
+hive reads these of a suite:
+
+| Key | What it says |
+| -- | -- |
+| `name` | What to call the suite. It needn't be the name of its folder |
+| `worker`, `stage` or `scopeMode: task` | What it measures: one worker, one step, or a whole card. It has exactly one of the three. A `stage` can also be [a step inside another, or one with steps inside it](the-factory-spec.md#steps-inside-a-step) |
+| `tasks` | Its tasks, in order, each by its file's name without `.yaml`. With none, the suite has no tasks |
+| `correctnessScorer.model` | The model that judges whether a trial is right |
+| `configurations` | The ways to run the tasks that are to be compared, each with a `name` and, in `workers`, the `model` or the `harness` that some of the factory's workers get in it. hive takes a worker there with only a `model` to be for Claude Code |
+
+And these of a task: `title`, `prompt`, `successCriteria`, `tags`, and the repo and commit in `startingRepoRefs` that a trial starts from. An entry there has one of two forms: `github.com:<owner>/<repo>@<commit>`, or a mapping with `codeForge`, `owner`, `repo` and `ref`. In the second, the `codeForge` can be `github` or `github.com`.
+
+Every other key that passes the schema, such as `description`, is left alone, but for those that [hive refuses](#what-hive-refuses), such as a `runner`.
+
+## hive's own keys
+
+These are under `x-hive`, which the spec leaves to each runtime. None of them has a flat form, as [the keys of a step](step-keys.md#the-same-keys-under-x-hive) have.
+
+| In | Key | What it is |
+| -- | -- | -- |
+| A suite | `stop-before` | A list of steps, by their names, that a trial stops before |
+| A task | `card` | The name of the issue that the task was made from, such as `LAB-123` |
+| A task | `run` | When the card's run began: a date and a time in ISO 8601, with `Z` or an offset |
+| A task | `merged` | The commit that the card was merged as, in its 40 characters. Put one that has only digits in quotes, or YAML reads it as a number |
+| A task | `labels` | The labels that the card had, as a list of strings |
+
+hive looks at no `x-hive` anywhere else in these files, such as on a configuration, nor at a flat `x-` key.
+
+## What hive refuses
+
+What fails the spec's schemas is a problem of the factory, with the file's path, as in `benchmarks/speed/suite.yaml: must NOT have additional properties: seconds`. hive tells nothing more of what is in such a file. The rest are the rules that the spec has only in words, what hive couldn't carry out, and what is wrong with its own keys. `<suite>` is the suite's folder, and `<slug>` is a task's file without its ending.
+
+| When | Problem |
+| -- | -- |
+| A task in `tasks` has no file | `benchmarks/<suite>: its task <slug> has no file tasks/<slug>.yaml` |
+| `tasks/` has a `.yaml` file that `tasks` doesn't name, or any `.yml` file, which is never a task. A file with another ending, such as `README.md`, is let be | `benchmarks/<suite>: tasks/<slug>.yaml isn't in its tasks`, or the same with `.yml` |
+| Two suites have the same `name` | `benchmarks/<suite>: its name <name> is that of benchmarks/<other> too` |
+| Two of its configurations have the same `name` | `benchmarks/<suite>: its configuration <name> is there twice` |
+| A configuration's `worker` is no worker of the factory | `benchmarks/<suite>: its configuration <name> names the worker <worker>, which isn't there` |
+| Its `stage` is no step | `benchmarks/<suite>: its stage <stage> is no step of the blueprint` |
+| Its `worker` is no worker of the factory | `benchmarks/<suite>: its worker <worker> isn't there` |
+| Its `correctnessScorer` has a `runner` | `benchmarks/<suite> correctnessScorer: it names a runner, and hive runs every agent on this computer` |
+| The `model` there starts with `router:` | `benchmarks/<suite> correctnessScorer: its model is a router, which hive can't read yet` |
+| A configuration has a `model` or `harness.model` that starts with `router:` | `benchmarks/<suite> configuration <name>: its model is a router, which hive can't read yet` |
+| A configuration has a `harness` with an `auth` that isn't `null` | `benchmarks/<suite> configuration <name>: its harness has auth, which hive can't carry out yet` |
+| A task has no `startingRepoRefs`, or more than one entry there | `benchmarks/<suite>/tasks/<slug>: it has 2 startingRepoRefs, and hive starts a trial from exactly one` |
+| The repo of a task isn't on GitHub | `benchmarks/<suite>/tasks/<slug>: its repo is on gitlab.com, and hive starts a trial only from github.com` |
+| An `x-hive` is no mapping | `benchmarks/<suite>: its x-hive must be a mapping` |
+| It has a key that hive doesn't know there | `benchmarks/<suite>: x-hive has <key>, which hive doesn't know` |
+| `stop-before` names no step | `benchmarks/<suite>: x-hive.stop-before names <step>, which is no step of the blueprint` |
+| One of hive's keys has a value of the wrong form | `benchmarks/<suite>/tasks/<slug>: x-hive.merged isn't a 40-character commit`, or for the others `a list of step names`, `an issue's name, such as LAB-123`, `a time in ISO 8601, such as 2026-12-01T09:30:00Z` and `a list of strings` |
+
+The two problems of `x-hive` itself have `benchmarks/<suite>/tasks/<slug>` before them for a task.
+
+- **What hive couldn't carry out holds back the rest,** as [the same does elsewhere in a factory](the-factory-spec.md#what-hive-refuses-of-020). So a suite with a `runner` is told of that first, and of a task with no file once the runner is gone.
+- **A folder in `benchmarks/` with no `suite.yaml` is no suite.** Files in its `tasks/` are only checked against the schema.
+- **A routine's suites are only checked against the schemas.** hive has nothing else against them. But `hive show` and `hive expand` can't tell a routine from a factory, so they hold a routine's to these rules too.
+- **A factory that imports or extends something keeps its own suites** when [it is expanded](the-factory-spec.md#the-expanded-factory). None come from an import, and what is in an import's own `benchmarks/` is let be.
+- **A card under way goes on when its factory has one of the problems in the table,** since it may have started before hive checked them. hive then takes the factory to have no suites. A new card is refused such a factory. A file of a suite in the factory's own folder that can't be read or fails its schema stops both. But a card that started through [an expanded factory](the-factory-spec.md#the-expanded-factory) stays with that one, so what is in the factory's own folder by then doesn't matter to it.
 
 ## A trial's repo
 
-A trial is to work in a throwaway repo of its own, and not in the real one. A push there reaches only a folder on disk, unless your own git settings send it elsewhere, and the commit that fixed the card isn't there to find. `makeTrialRepo` in [`src/bench/trial-repo.ts`](../src/bench/trial-repo.ts) makes one from a checkout of the real repo and the commit that the card started from. It makes a folder with two others in it:
+A trial is to work in a throwaway repo of its own, and not in the real one. A push there reaches only a folder on disk, unless your own git settings send it elsewhere, and the commit that fixed the card isn't there to find. hive has the code that makes and removes such a repo, and no command calls it yet. `makeTrialRepo` in [`src/bench/trial-repo.ts`](../src/bench/trial-repo.ts) makes one from a checkout of the real repo and the commit that the card started from. It makes a folder with two others in it:
 
 - **`origin.git`** is a bare repo with one branch, at that commit. The branch has the name of the default branch of the real repo's origin, and is the default branch here too.
 - **`repo`** is a clone of `origin.git` with that branch checked out. Its only remote is `origin`, which leads to `origin.git`.

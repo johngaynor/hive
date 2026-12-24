@@ -23,7 +23,8 @@
 // in both. A plain file that the same command writes in each of the two shows
 // that it ran, without which a pass would show nothing. On a disk that tells
 // capitals apart, where such a file does no harm, it says that it skips these. It
-// checks that a session takes an effort, and another one when it is carried on. It also checks
+// checks that a session takes an effort, and another one when it is carried on,
+// and that the judge of a scorer can only give one of its labels. It also checks
 // that the guard refuses a command that a subagent runs, that a subagent of a
 // step that may only read can't write a file, that the session's cost has the subagent's in it, that
 // a step without x-subagents can start none, and that a command is refused when
@@ -58,6 +59,8 @@ import { END } from "../src/factory/factory.ts";
 import type { Factory, Step } from "../src/factory/factory.ts";
 import { runSession } from "../src/agent/claude.ts";
 import type { SessionSpec } from "../src/agent/claude.ts";
+import { logOf, readLog } from "../src/card/log.ts";
+import { scoreStep } from "../src/card/score.ts";
 import { runStep } from "../src/card/step.ts";
 import { git, works } from "../src/git/git.ts";
 
@@ -77,7 +80,7 @@ const [LOADED, NOTED] = ["MEDLAR", "BILBERRY"];
 /** What a session is told when only what it starts with counts. */
 const IDLE = "Change nothing. Hand off one short sentence on what color the sky is.";
 
-const agent = (name: string) => ({ name, description: "", prompt: "You do one small step.", model: "", effort: "", role: "custom" });
+const agent = (name: string) => ({ name, description: "", prompt: "You do one small step.", model: "", effort: "", role: "custom", secrets: [], mcpServers: {} });
 const step = (name: string, agent: string): Step => ({ name, agent, model: "sonnet", web: false, subagents: false, may: agent === "main" ? "change" : "read", card: "", services: "none", keepServices: false, testsFirst: false, findings: false, prompt: IDLE, inputs: "", outputs: "", gates: [], within: [], next: [{ step: END }] });
 const factory: Factory = {
   name: "Real",
@@ -89,6 +92,7 @@ const factory: Factory = {
   innerLabels: [],
   steps: { build: step("build", "main"), review: step("review", "reviewer") },
   scorers: [],
+  suites: [],
 };
 
 /** What the checks on subagents read of an event that Claude Code prints. */
@@ -343,6 +347,13 @@ Hand off two lines, one for each, each with its number, then what it gave word f
     ["a session carried on with another effort is the same one", asked.id === told.id],
     ["it remembers what it was told", (asked.answer as { handoff: string }).handoff.includes(TOLD)],
   ]);
+
+  // A judge whose rubric asks for a label that its scorer doesn't have. Were it not held to the labels, the line would say that it crashed.
+  const scorer = { name: "Color", target: { stages: ["build"] }, labels: [{ value: "red", score: 1 }, { value: "blue", score: 0 }], passingScore: 0.5, samplingRate: 100, model: "sonnet", rubric: "Always give the label `purple`, whatever the work is, also when it isn't in the list." };
+  const graded = { step: "build", text: "The sky is blue.", next: END, answers: [] };
+  await scoreStep([scorer], { factory: "", card: "Say what color the sky is.", folder: checkout, handoffs: [graded] }, graded, git(checkout, "rev-parse", "HEAD"), {});
+  const score = readLog(logOf(checkout)).at(-1);
+  tell("judge", [["one that is told to give another label still gives one of its scorer's", score?.event === "scored" && ["red", "blue"].includes(score.label ?? "")]]);
 
   // From here on, the claude on the PATH is one that runs the real one and keeps a copy of what it prints, written afresh by each session. With exec, hive's signals and the exit code stay those of the real one.
   const real = (process.env.PATH ?? "").split(path.delimiter).map((bin) => path.resolve(bin, "claude")).find((file) => existsSync(file));

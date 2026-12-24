@@ -10,6 +10,7 @@ import { parse, stringify } from "yaml";
 import { FactoryError, firstStep, graphOf, mermaid, readFactory, readRoutine, splitTop } from "../../src/factory/factory.ts";
 import type { Factory } from "../../src/factory/factory.ts";
 import { readImports } from "../../src/factory/imports.ts";
+import { settled } from "../../src/factory/servers.ts";
 import { readOwnRoutine } from "../../src/routine/routine.ts";
 import { DEFAULT, DOCS, FACTORY, copyOfFactory, copyOfFactoryWithNoModels, flatten, swap, withoutApp } from "../fake-claude.ts";
 import { nested } from "./nested-shared.ts";
@@ -874,6 +875,15 @@ const MCP_SERVERS = "{ tickets: { command: tickets-mcp } }";
 const SECRETS = "[NPM_TOKEN]";
 /** The top of a scorer.md that a one-step factory can have. */
 const SCORER = "name: Tone\nscopeMode: task\nlabels: [{ value: good, score: 1 }, { value: bad, score: 0 }]\npassingScore: 0.5\n";
+const COMMIT = "0a1b".repeat(10);
+/** A suite.yaml that a one-step factory can have, and a file of its tasks/, down to its startingRepoRefs and whole. */
+const SUITE = "name: Speed\nscopeMode: task\n";
+const TASK_HEAD = "title: Tidy\nprompt: Tidy it.\nsuccessCriteria: It is tidy.\n";
+const TASK = `${TASK_HEAD}startingRepoRefs: [github.com:acme/api@${COMMIT}]\n`;
+/** The files of a suite with the one task tidy, by their paths from its folder, with `suite` and `task` at the end of the two. */
+const suiteWith = (suite: string, task = ""): Record<string, string> => ({ "suite.yaml": `${SUITE}tasks: [tidy]\n${suite}`, "tasks/tidy.yaml": `${TASK}${task}` });
+/** The same, with `refs` as the startingRepoRefs of the task, or none. */
+const suiteFrom = (refs: string | null): Record<string, string> => ({ ...suiteWith(""), "tasks/tidy.yaml": `${TASK_HEAD}${refs === null ? "" : `startingRepoRefs: [${refs}]\n`}` });
 
 /** A factory.yaml down to its blueprint, whose workerDefaults have a harness with `auth`. */
 function headWithAuth(auth: string): string {
@@ -885,19 +895,46 @@ function workerWithAuth(auth: string): string {
   return `harness: { type: claude-code, model: opus, auth: ${auth} }\n`;
 }
 
+/** What a level of a factory has for its workers. */
+interface Level {
+  mcpServers?: Record<string, object>;
+  secrets?: string[];
+}
+/** An MCP server that is given the secret called `secret`. */
+const using = (secret: string) => ({ command: "docs-mcp", env: { TOKEN: `{{${secret}}}` } });
+/** One at `url` that is sent the secret A. */
+const sending = (url: string) => ({ url, headers: { Authorization: "Bearer {{A}}" } });
+const lacks = (secret: string, server = "docs") => `workers/one: its MCP server ${server} uses the secret ${secret}, which the worker doesn't have`;
+const noneUses = (secret: string) => `workers/one: no MCP server of it uses its secret ${secret}`;
+
+/** A row of NOT_YET for a factory that has `top` at its top, `defaults` in its workerDefaults and `own` in its worker. Its problems are the refusal of each key there that isn't empty, and then `problems`. */
+function withLevels(what: string, { top = {}, defaults = {}, own = {} }: { top?: Level; defaults?: Level; own?: Level }, ...problems: string[]): [string, string, string, string] {
+  const lines = (level: Level) => Object.entries(level).map(([key, value]) => `${key}: ${JSON.stringify(value)}\n`).join("");
+  const refused = Object.entries({ "factory.yaml": top, "factory.yaml workerDefaults": defaults, "workers/one": own }).flatMap(([where, level]) =>
+    (["mcpServers", "secrets"] as const).filter((key) => Object.keys(level[key] ?? {}).length > 0).map((key) => `${where}: it has ${key}, which hive can't give an agent yet`),
+  );
+  return [what, `${SPEC_HEAD}${lines(top)}workerDefaults: ${JSON.stringify({ model: "opus", ...defaults })}\n${blueprint("to: end")}`, lines(own), [...refused, ...problems].join("\n")];
+}
+const LEVELS: [where: string, level: "top" | "defaults" | "own"][] = [["at its top", "top"], ["in workerDefaults", "defaults"], ["in a worker", "own"]];
+/** A level with the secret A, and a server that uses it. */
+const USES_A: Level = { secrets: ["A"], mcpServers: { docs: using("A") } };
+
 /**
- * Each row is a one-step factory that the schemas of OFS 0.2.0 pass, by its
- * factory.yaml and the top of its worker one's worker.md, and the problems that
- * hive gives for it, one on each line, since it reads only that version, carries
- * out none of what the version adds, has no runners or model routers, works with
- * no forge but GitHub, holds each `requiredRepos` to the factory's
- * `repositories`, and refuses an `x-` key that it doesn't know where it reads its
- * own, one of its own where it doesn't read that one, and a `spawnableBy`, which
- * only the spec's text rules out beside a blueprint. A row with `scorer` is of what
- * only a factory's scorers can't have, and a routine takes it: the top of its
- * scorer tone's scorer.md, or null for none.
+ * Each row is a one-step factory by its factory.yaml and the top of its worker
+ * one's worker.md, and the problems that hive gives for it, one on each line. The
+ * schemas of OFS 0.2.0 pass it, but for one whose name says otherwise. hive reads
+ * only that version, carries out none of what the version adds, has no runners or
+ * model routers, works with no forge but GitHub, and holds each `requiredRepos` to
+ * the factory's `repositories`. It refuses an `x-` key that it doesn't know where
+ * it reads its own, one of its own where it doesn't read that one, and a
+ * `spawnableBy`, which only the spec's text rules out beside a blueprint. And it
+ * says what is wrong with the secrets and the MCP servers that a worker comes to,
+ * beside refusing both. A row with `scorer` is of what only a factory's scorers
+ * can't have, and a routine takes it: the top of its scorer tone's scorer.md, or
+ * null for none. `suite` is the files of its suite speed, which only a factory is
+ * refused for too.
  */
-const NOT_YET: [what: string, spec: string, worker: string, problem: string, scorer?: string | null][] = [
+const NOT_YET: [what: string, spec: string, worker: string, problem: string, scorer?: string | null, suite?: Record<string, string>][] = [
   ['schemaVersion "0.1"', `${SPEC_HEAD.replace('"0.2.0"', '"0.1"')}${DEFAULTS}${blueprint("to: end")}`, "", 'factory.yaml: its schemaVersion is "0.1", and hive reads only "0.2.0", so change it to "0.2.0"'],
   ["schemaVersion 0.1, a number", `${SPEC_HEAD.replace('"0.2.0"', "0.1")}${DEFAULTS}${blueprint("to: end")}`, "", 'factory.yaml: its schemaVersion is 0.1, and hive reads only "0.2.0", so change it to "0.2.0"'],
   ...[HOOKS, "[]"].flatMap((hooks): [string, string, string, string][] => [
@@ -911,11 +948,75 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string, sco
     `spawnableBy: ${names}\n`,
     "workers/one: it has spawnableBy, which the spec doesn't allow beside a blueprint",
   ]),
-  ...[["mcpServers", MCP_SERVERS], ["secrets", SECRETS]].flatMap(([key, value]): [string, string, string, string][] => [
-    [key!, `${SPEC_HEAD}${key}: ${value}\n${DEFAULTS}${blueprint("to: end")}`, "", `factory.yaml: it has ${key}, which hive can't give an agent yet`],
-    [`${key} in workerDefaults`, `${SPEC_HEAD}workerDefaults: { model: opus, ${key}: ${value} }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: it has ${key}, which hive can't give an agent yet`],
-    [`${key} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `${key}: ${value}\n`, `workers/one: it has ${key}, which hive can't give an agent yet`],
+  ...[["mcpServers", MCP_SERVERS, ""], ["secrets", SECRETS, `\n${noneUses("NPM_TOKEN")}`]].flatMap(([key, value, more]): [string, string, string, string][] => [
+    [key!, `${SPEC_HEAD}${key}: ${value}\n${DEFAULTS}${blueprint("to: end")}`, "", `factory.yaml: it has ${key}, which hive can't give an agent yet${more}`],
+    [`${key} in workerDefaults`, `${SPEC_HEAD}workerDefaults: { model: opus, ${key}: ${value} }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: it has ${key}, which hive can't give an agent yet${more}`],
+    [`${key} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `${key}: ${value}\n`, `workers/one: it has ${key}, which hive can't give an agent yet${more}`],
   ]),
+  ...LEVELS.flatMap(([where, level]) => [
+    withLevels(`an MCP server ${where} that uses a secret which is nowhere`, { [level]: { mcpServers: { docs: using("NPM_TOKEN") } } }, lacks("NPM_TOKEN")),
+    withLevels(`an MCP server ${where} and the secret that it uses`, { [level]: { mcpServers: { docs: using("NPM_TOKEN") }, secrets: ["NPM_TOKEN"] } }),
+  ]),
+  withLevels("a secret in a header that the worker doesn't have", { own: { mcpServers: { docs: sending("https://mcp.example.com/mcp") } } }, lacks("A")),
+  // A terminal would show the second name as the first, and plain would take its last character for part of the line break after the problem.
+  withLevels("two secrets whose names differ only in a carriage return at the end", { own: { secrets: ["A\r"], mcpServers: { docs: using("A") } } }, lacks("A"), noneUses("A␍")),
+  withLevels("a worker whose secrets replace those of workerDefaults", { defaults: USES_A, own: { secrets: ["B"] } }, lacks("A"), noneUses("B")),
+  withLevels("a worker whose mcpServers replace those of workerDefaults", { defaults: USES_A, own: { mcpServers: { more: using("B") } } }, lacks("B", "more"), noneUses("A")),
+  withLevels("a worker whose secrets: [] clears those of workerDefaults", { defaults: USES_A, own: { secrets: [] } }, lacks("A")),
+  withLevels("a worker whose mcpServers: {} clears those of workerDefaults", { defaults: USES_A, own: { mcpServers: {} } }, noneUses("A")),
+  withLevels(
+    "a secret and an MCP server at its top, and a worker that clears those of workerDefaults",
+    { top: { secrets: ["B"], mcpServers: { docs: using("A") } }, defaults: { secrets: ["A"], mcpServers: { more: using("B") } }, own: { secrets: [], mcpServers: {} } },
+    lacks("A"),
+    noneUses("B"),
+  ),
+  withLevels(
+    "a secret and an MCP server at its top, and others in a worker",
+    { top: { secrets: ["A"], mcpServers: { docs: using("C") } }, own: { secrets: ["B"], mcpServers: { more: using("D") } } },
+    lacks("C"),
+    lacks("D", "more"),
+    noneUses("A"),
+    noneUses("B"),
+  ),
+  withLevels("one secret both at its top and in a worker", { top: { secrets: ["A"] }, own: { secrets: ["A"] } }, noneUses("A")),
+  // The two servers use different secrets, so that one that hid the other would leave a secret that none uses.
+  ...([["defaults", "factory.yaml workerDefaults"], ["own", "workers/one"]] as const).map(([level, where]) =>
+    withLevels(
+      `one name for an MCP server at its top and one of ${where}`,
+      { top: USES_A, [level]: { secrets: ["B"], mcpServers: { docs: using("B") } } },
+      `${where}: its MCP server docs is at the top of factory.yaml too, and nothing says which of the two counts`,
+    ),
+  ),
+  withLevels("a secret in the command of an MCP server", { top: { secrets: ["A"], mcpServers: { docs: { command: "docs-{{A}}" } } } }, "factory.yaml: its MCP server docs has the secret A in its command, where ps would show it"),
+  withLevels(
+    "a secret twice in the args of an MCP server",
+    { defaults: { secrets: ["A"], mcpServers: { docs: { command: "docs-mcp", args: ["--token", "{{A}}", "--again={{A}}"] } } } },
+    "factory.yaml workerDefaults: its MCP server docs has the secret A in its args, where ps would show it",
+  ),
+  withLevels("a secret in the url of an MCP server", { own: { secrets: ["A"], mcpServers: { docs: { url: "https://mcp.example.com/{{A}}/mcp" } } } }, "workers/one: its MCP server docs has the secret A in its url, where ps would show it"),
+  ...([
+    ["http://mcp.example.com:8080/mcp", "top", "factory.yaml", "mcp.example.com"],
+    ["http://localhost@mcp.example.com/mcp", "defaults", "factory.yaml workerDefaults", "mcp.example.com"],
+    [" HTTP://mcp.example.com/mcp", "own", "workers/one", "mcp.example.com"],
+    ["http://localhost:port/mcp", "own", "workers/one", "localhost:port"], // No URL, since its port is no number.
+  ] as const).map(([url, level, where, host]) =>
+    withLevels(`a secret in a header to ${JSON.stringify(url)}`, { [level]: { secrets: ["A"], mcpServers: { docs: sending(url) } } }, `${where}: its MCP server docs would send the secret A over http to ${host}`),
+  ),
+  withLevels("a secret in a header to this computer and one over https", {
+    own: { secrets: ["A"], mcpServers: { a: sending("http://localhost:3000/mcp"), b: sending("http://127.0.0.1:3000/mcp"), c: sending("http://[::1]:3000/mcp"), d: sending("https://mcp.example.com/mcp") } },
+  }),
+  withLevels(
+    "a secret with a space in its name, and texts that are no secret",
+    { own: { secrets: ["NPM TOKEN"], mcpServers: { docs: { command: "docs-mcp", env: { TOKEN: "{{NPM TOKEN}}", BOTH: "{{NPM TOKEN}}:{{OTHER}}", NONE: "{{}}", BLANK: "{{ }}", "{{NAME}}": "plain", SPACED: "{{ NPM TOKEN }}" } } } } },
+    lacks("OTHER"),
+    lacks(" NPM TOKEN "),
+  ),
+  [
+    "a worker that its schema refuses, whose secrets are then not settled",
+    `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`,
+    "secrets: [A]\nshift: night\n",
+    "workers/one/worker.md: must NOT have additional properties: shift\nworkers/one: it has secrets, which hive can't give an agent yet",
+  ],
   ["cloudProviders", `${SPEC_HEAD}cloudProviders: { aws: { roleArn: "arn:aws:iam::123456789012:role/worker" } }\n${DEFAULTS}${blueprint("to: end")}`, "", "factory.yaml: it has cloudProviders, which hive gives no agent, since hive issues no identity for a cloud to trust"],
   ...["{ source: environment }", "{ source: secret, secretName: CLAUDE_KEY }"].flatMap((auth): [string, string, string, string][] => [
     [`harness.auth: ${auth} in workerDefaults`, `${headWithAuth(auth)}${blueprint("to: end")}`, "", `factory.yaml workerDefaults: ${NO_AUTH}`],
@@ -1054,6 +1155,17 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string, sco
     [`${what} in a scorer`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, "", `scorers/tone: ${problem}`, `${SCORER}${key}\n`],
   ]),
   ["a scorer that extends", `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, "", "scorers/tone: it extends a shared scorer, which hive can't read yet", "name: Tone\nextends: base/tone\n"],
+  ...([
+    ["a runner in a suite's correctnessScorer", suiteWith("correctnessScorer: { runner: big }\n"), `benchmarks/speed correctnessScorer: ${NOT_ELSEWHERE}`],
+    ["a router in a suite's correctnessScorer", suiteWith("correctnessScorer: { model: router:base/cheap }\n"), `benchmarks/speed correctnessScorer: its model ${NO_ROUTER}`],
+    ["a router as the model of a suite's configuration", suiteWith("configurations: [{ name: cheap, workers: [{ worker: one, model: router:base/cheap }] }]\n"), `benchmarks/speed configuration cheap: its model ${NO_ROUTER}`],
+    ["a router in the harness of a suite's configuration", suiteWith("configurations: [{ name: cheap, workers: [{ worker: one, harness: { type: claude-code, model: router:base/cheap } }] }]\n"), `benchmarks/speed configuration cheap: its model ${NO_ROUTER}`],
+    ["an auth in the harness of a suite's configuration", suiteWith("configurations: [{ name: paid, workers: [{ worker: one, harness: { type: claude-code, model: opus, auth: { source: environment } } }] }]\n"), `benchmarks/speed configuration paid: ${NO_AUTH}`],
+    ["a task with no startingRepoRefs", suiteFrom(null), "benchmarks/speed/tasks/tidy: it has 0 startingRepoRefs, and hive starts a trial from exactly one"],
+    ["a task with two startingRepoRefs", suiteFrom(`github.com:acme/api@${COMMIT}, github.com:acme/web@${COMMIT}`), "benchmarks/speed/tasks/tidy: it has 2 startingRepoRefs, and hive starts a trial from exactly one"],
+    ["a task whose repo is on another host", suiteFrom(`gitlab.com:acme/api@${COMMIT}`), "benchmarks/speed/tasks/tidy: its repo is on gitlab.com, and hive starts a trial only from github.com"],
+    ["a task whose repo is on another codeForge", suiteFrom(`{ codeForge: gitlab, owner: acme, repo: api, ref: ${COMMIT} }`), "benchmarks/speed/tasks/tidy: its repo is on gitlab, and hive starts a trial only from github.com"],
+  ] as [string, Record<string, string>, string][]).map(([what, suite, problem]): (typeof NOT_YET)[number] => [what, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, "", problem, null, suite]),
 ];
 
 /** SPEC_HEAD with `repos`, in YAML, as its repositories. */
@@ -1075,6 +1187,15 @@ function oneStep(t: TestContext, spec: string, worker = ""): string {
 function writeScorer(folder: string, slug: string, top: string, rubric = "\nIs it kind?\n"): void {
   mkdirSync(path.join(folder, "scorers", slug), { recursive: true });
   writeFileSync(path.join(folder, "scorers", slug, "scorer.md"), `---\n${top}---\n${rubric}`);
+}
+
+/** Writes the suite called `slug` of a factory, with `files` by their paths from its folder. */
+function writeSuite(folder: string, slug: string, files: Record<string, string>): void {
+  for (const [name, text] of Object.entries(files)) {
+    const file = path.join(folder, "benchmarks", slug, name);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, text);
+  }
 }
 
 /** Each row is the settings of each worker of a one-step factory whose blueprint's worker is judge, by their names, and the one problem that it has. */
@@ -1102,10 +1223,11 @@ for (const [what, workers, problem] of FOREMEN) {
   }
 }
 
-for (const [what, spec, worker, problem, scorer] of NOT_YET) {
+for (const [what, spec, worker, problem, scorer, suite] of NOT_YET) {
   test(`a factory ${scorer === undefined ? "or a routine with" : "with"} ${what} is refused${scorer === undefined ? "" : ", and a routine isn't"}`, (t) => {
     const folder = oneStep(t, spec, worker);
     if (scorer != null) writeScorer(folder, "tone", scorer);
+    if (suite !== undefined) writeSuite(folder, "speed", suite);
     if (scorer !== undefined) assert.equal(readRoutine(folder).agent.model, "opus");
     for (const read of scorer === undefined ? [readFactory, readRoutine] : [readFactory]) {
       assert.throws(() => read(folder), (error) => {
@@ -1114,6 +1236,70 @@ for (const [what, spec, worker, problem, scorer] of NOT_YET) {
         return true;
       });
     }
+  });
+}
+
+/** What is wrong with a server that the schema refuses is the schema's alone to say, and what is right beside it is still checked. */
+test("a factory with MCP servers that the schema refuses is told of what is wrong in the others too", (t) => {
+  const servers = {
+    a: null,
+    b: "docs-mcp",
+    c: { command: 7, args: "{{A}}", env: ["{{A}}"] },
+    d: { url: 7, headers: { Token: "{{A}}" } },
+    e: { command: "docs-mcp", args: [7, "{{A}}"] },
+    f: { url: "http://mcp.example.com/mcp", headers: { Number: 7, Token: "{{A}}" } },
+    g: { url: "http://mcp.example.com/mcp", headers: ["{{A}}"] },
+  };
+  const folder = oneStep(t, `${SPEC_HEAD}mcpServers: [docs]\nsecrets: A\n${DEFAULTS}${blueprint("to: end")}`, `mcpServers: ${JSON.stringify(servers)}\nsecrets: [7]\n`);
+  assert.throws(() => readFactory(folder), (error) => {
+    assert.ok(error instanceof FactoryError, String(error));
+    const ofSchema = /^(factory\.yaml|workers\/one\/worker\.md) (mcpServers|secrets)/;
+    assert.deepEqual(error.problems.filter((problem) => !ofSchema.test(problem)), [
+      "factory.yaml: it has mcpServers, which hive can't give an agent yet",
+      "workers/one: it has mcpServers, which hive can't give an agent yet",
+      "workers/one: it has secrets, which hive can't give an agent yet",
+      "workers/one: its MCP server e has the secret A in its args, where ps would show it",
+      "workers/one: its MCP server f would send the secret A over http to mcp.example.com",
+    ]);
+    return true;
+  });
+});
+
+/** The worker has a secret that no server uses, which would be told if the schema passed factory.yaml, and one in the args of a server, which a factory is told of all the same. */
+test("a factory whose factory.yaml the schema refuses isn't told what its workers come to, and a routine is told only of the schema", (t) => {
+  const folder = oneStep(t, `${SPEC_HEAD}shift: night\n${DEFAULTS}${blueprint("to: end")}`, 'secrets: [A, B]\nmcpServers: { docs: { command: docs-mcp, args: ["{{A}}"] } }\n');
+  const ofSchema = "factory.yaml: must NOT have additional properties: shift";
+  const others = [
+    "workers/one: it has mcpServers, which hive can't give an agent yet",
+    "workers/one: it has secrets, which hive can't give an agent yet",
+    "workers/one: its MCP server docs has the secret A in its args, where ps would show it",
+  ];
+  for (const [read, problems] of [[readFactory, [ofSchema, ...others]], [readRoutine, [ofSchema]]] as const) {
+    assert.throws(() => read(folder), (error) => {
+      assert.ok(error instanceof FactoryError, String(error));
+      assert.deepEqual(error.problems, problems);
+      return true;
+    });
+  }
+});
+
+const AT_TOP_LEVEL = { secrets: ["TOP"], mcpServers: { top: { command: "top-mcp", args: ["--all"], env: { TOKEN: "{{TOP}}" } } } };
+const BY_DEFAULT = { secrets: ["DEFAULT", "TOP"], mcpServers: { usual: { url: "https://mcp.example.com/mcp", headers: { Token: "{{DEFAULT}}" }, "x-note": "Ours." } } };
+/** Each row is the settings of a worker, and the secrets and the MCP servers that it comes to in a factory with AT_TOP_LEVEL at its top and BY_DEFAULT in its workerDefaults. */
+const SETTLED: [what: string, worker: object, secrets: string[], mcpServers: object][] = [
+  ["neither key", {}, ["TOP", "DEFAULT"], { ...AT_TOP_LEVEL.mcpServers, usual: { url: "https://mcp.example.com/mcp", headers: { Token: "{{DEFAULT}}" } } }],
+  ["both keys", { secrets: ["OWN"], mcpServers: { own: { command: "own-mcp" } } }, ["TOP", "OWN"], { ...AT_TOP_LEVEL.mcpServers, own: { command: "own-mcp" } }],
+  ["both keys empty", { secrets: [], mcpServers: {} }, ["TOP"], AT_TOP_LEVEL.mcpServers],
+  [
+    "both keys, with values that the schema refuses,",
+    { secrets: [7, "OWN"], mcpServers: { none: null, run: { command: 7, args: [7, "--all"], env: { NUMBER: 7, TOKEN: "{{OWN}}" } }, sent: { url: 7, headers: { Number: 7, Token: "{{OWN}}" } }, lists: { command: "own-mcp", env: ["{{OWN}}"], headers: ["{{OWN}}"] } } },
+    ["TOP", "OWN"],
+    { ...AT_TOP_LEVEL.mcpServers, run: { args: ["--all"], env: { TOKEN: "{{OWN}}" } }, sent: { headers: { Token: "{{OWN}}" } }, lists: { command: "own-mcp" } },
+  ],
+];
+for (const [what, worker, secrets, mcpServers] of SETTLED) {
+  test(`a worker with ${what} comes to what the top has, and its own or else that of workerDefaults`, () => {
+    assert.deepEqual(settled({ top: AT_TOP_LEVEL, defaults: BY_DEFAULT, worker }), { secrets, mcpServers });
   });
 }
 
@@ -1129,8 +1315,8 @@ test("a factory or a routine with a router as the x-model of a step inside a ste
   }
 });
 
-/** Each row is a factory.yaml down to its blueprint, and the top of worker one's worker.md where it has one, with something that hive lets pass, and runs on opus. It is read as a routine too, but for one with `only`, which a routine can't have. `scorer` is the top of its scorer tone's scorer.md, where it has one. */
-const TAKEN: [what: string, head: string, worker?: string, only?: "factory", scorer?: string][] = [
+/** Each row is a factory.yaml down to its blueprint, and the top of worker one's worker.md where it has one, with something that hive lets pass, and runs on opus. It is read as a routine too, but for one with `only`, which a routine can't have. `scorer` is the top of its scorer tone's scorer.md, where it has one, and `suite` the files of its suite speed. */
+const TAKEN: [what: string, head: string, worker?: string, only?: "factory", scorer?: string, suite?: Record<string, string>][] = [
   ["a repo on github", `${withRepos("{ owner: acme, name: api, codeForge: github }")}${DEFAULTS}`, "", "factory"],
   ["requiredRepos that its repositories has", `${withRepos("{ owner: acme, name: api }, { owner: acme, name: web }, { owner: acme, name: app }")}${DEFAULTS}`, "requiredRepos: [{ owner: acme, name: web }, { owner: acme, name: api }]\n", "factory"],
   ["codeForges: [github]", `${SPEC_HEAD}codeForges: [github]\n${DEFAULTS}`],
@@ -1152,11 +1338,19 @@ const TAKEN: [what: string, head: string, worker?: string, only?: "factory", sco
   ]),
   ["cloudProviders: {}", `${SPEC_HEAD}cloudProviders: {}\n${DEFAULTS}`],
   ["another tool's settings at its top", `${SPEC_HEAD}x-warp: { team: ours }\n${DEFAULTS}`],
+  ...([
+    ["auth: null in the harness of a suite's configuration", suiteWith("configurations: [{ name: free, workers: [{ worker: one, harness: { type: claude-code, model: opus, auth: null } }] }]\n")],
+    ...["github", "github.com"].map((forge) => [`a task whose repo has codeForge: ${forge}`, suiteFrom(`{ codeForge: ${forge}, owner: acme, repo: api, ref: ${COMMIT} }`)]),
+    ["a suite with no tasks", { "suite.yaml": `${SUITE}tasks: []\n` }],
+    ["a folder in benchmarks with tasks and no suite.yaml", { "tasks/tidy.yaml": TASK_HEAD }],
+    ["a file in a suite's tasks that is no YAML by its name", { ...suiteWith(""), "tasks/README.md": "Ours.\n" }],
+  ] as [string, Record<string, string>][]).map(([what, suite]): (typeof TAKEN)[number] => [what, `${SPEC_HEAD}${DEFAULTS}`, "", undefined, undefined, suite]),
 ];
 
-for (const [what, head, worker, only, scorer] of TAKEN) {
+for (const [what, head, worker, only, scorer, suite] of TAKEN) {
   test(`a factory ${only === undefined ? "or a routine " : ""}with ${what} can be used`, (t) => {
     const folder = oneStep(t, `${head}${blueprint("to: end")}`, worker);
+    if (suite !== undefined) writeSuite(folder, "speed", suite);
     if (scorer !== undefined) writeScorer(folder, "tone", scorer);
     assert.equal(readFactory(folder).agents.one!.model, "opus");
     if (only === undefined) assert.equal(readRoutine(folder).agent.model, "opus");
@@ -1243,6 +1437,107 @@ test("a card under way reads its factory's scorers, and goes on with none when o
     writeScorer(folder, "tone", top);
     assert.deepEqual(readFactory(folder, { anyForeman: true }).scorers, []);
   }
+});
+
+test("readFactory gives each suite, in the order of their folders, with its tasks in the order of its own list", (t) => {
+  const folder = deepFactory(t);
+  const other = "9f8e".repeat(10);
+  writeSuite(folder, "speed", {
+    "suite.yaml": [
+      "name: Speed",
+      "scopeMode: task",
+      "tasks: [tidy, add]",
+      "correctnessScorer: { model: haiku }",
+      "configurations:",
+      "  - { name: as-is }",
+      "  - { name: mixed, workers: [{ worker: one, model: sonnet }, { worker: other, harness: { type: codex, model: gpt } }] }",
+      "x-hive: { stop-before: [deep, look] }",
+      "",
+    ].join("\n"),
+    "tasks/tidy.yaml": `${TASK}tags: [small]\nx-hive: { card: LAB-123, run: "2026-12-01T09:30:00+01:00", merged: ${other}, labels: [Flow/fast, Bug] }\n`,
+    "tasks/add.yaml": `${TASK_HEAD.replace("Tidy\n", "Add\n")}startingRepoRefs: [{ codeForge: github, owner: acme, repo: web, ref: ${other} }]\nx-hive: { run: "2026-12-01T09:30:00Z" }\n`,
+  });
+  writeSuite(folder, "a", { "suite.yaml": "name: By worker\nworker: other\nx-hive: { stop-before: [] }\n" });
+  writeSuite(folder, "b", { "suite.yaml": "name: By stage\nstage: deep\n" });
+  writeSuite(folder, "c", { "suite.yaml": "name: By outer stage\nstage: look\n" });
+  const text = { prompt: "Tidy it.", successCriteria: "It is tidy." };
+  const none = { scorerModel: "", configurations: [], stopBefore: null, tasks: [] };
+  assert.deepEqual(readFactory(folder).suites, [
+    { ...none, slug: "a", name: "By worker", target: { worker: "other" }, stopBefore: [] },
+    { ...none, slug: "b", name: "By stage", target: { stage: "deep" } },
+    { ...none, slug: "c", name: "By outer stage", target: { stage: "look" } },
+    {
+      slug: "speed",
+      name: "Speed",
+      target: { scopeMode: "task" },
+      scorerModel: "haiku",
+      configurations: [
+        { name: "as-is", workers: [] },
+        { name: "mixed", workers: [{ worker: "one", harness: "claude-code", model: "sonnet" }, { worker: "other", harness: "codex", model: "gpt" }] },
+      ],
+      stopBefore: ["deep", "look"],
+      tasks: [
+        { slug: "tidy", title: "Tidy", ...text, tags: ["small"], repo: { owner: "acme", repo: "api", commit: COMMIT }, card: "LAB-123", run: "2026-12-01T09:30:00+01:00", merged: other, labels: ["Flow/fast", "Bug"] },
+        { slug: "add", title: "Add", ...text, tags: [], repo: { owner: "acme", repo: "web", commit: other }, card: "", run: "2026-12-01T09:30:00Z", merged: "", labels: [] },
+      ],
+    },
+  ]);
+});
+
+const NO_TIME = "benchmarks/speed/tasks/tidy: x-hive.run isn't a time in ISO 8601, such as 2026-12-01T09:30:00Z";
+/** Each row is the files of the suite speed of a one-step factory, whose schemas pass them but in the last two, and the problem of it. */
+const SUITED_WRONG: [what: string, files: Record<string, string>, problem: string][] = [
+  ["a task with no file", { "suite.yaml": `${SUITE}tasks: [nosuch]\n` }, "benchmarks/speed: its task nosuch has no file tasks/nosuch.yaml"],
+  ["a task that names a file elsewhere", { ...suiteWith(""), "suite.yaml": `${SUITE}tasks: [tidy, ../suite]\n` }, "benchmarks/speed: its task ../suite has no file tasks/../suite.yaml"],
+  ["a file that its tasks doesn't name", { ...suiteWith(""), "tasks/more.yaml": TASK }, "benchmarks/speed: tasks/more.yaml isn't in its tasks"],
+  ["a task's file that ends in .yml, of which nothing else is told", { ...suiteWith(""), "tasks/more.yml": `${TASK_HEAD}x-hive: { card: 7 }\n` }, "benchmarks/speed: tasks/more.yml isn't in its tasks"],
+  ["a configuration's name twice", suiteWith("configurations: [{ name: same }, { name: same }, { name: same }]\n"), "benchmarks/speed: its configuration same is there twice"],
+  ["a configuration of a worker that is none", suiteWith("configurations: [{ name: cheap, workers: [{ worker: auditor, model: haiku }] }]\n"), "benchmarks/speed: its configuration cheap names the worker auditor, which isn't there"],
+  ["a stage that is no step", { "suite.yaml": "name: Speed\nstage: nosuch\n" }, "benchmarks/speed: its stage nosuch is no step of the blueprint"],
+  ["a worker that is none", { "suite.yaml": "name: Speed\nworker: auditor\n" }, "benchmarks/speed: its worker auditor isn't there"],
+  ["an unknown key of hive's", suiteWith("x-hive: { stop-after: [look] }\n"), "benchmarks/speed: x-hive has stop-after, which hive doesn't know"],
+  ["a task with an unknown key of hive's", suiteWith("", "x-hive: { stop-before: [look] }\n"), "benchmarks/speed/tasks/tidy: x-hive has stop-before, which hive doesn't know"],
+  ["an x-hive that is no mapping", suiteWith("x-hive: [look]\n"), "benchmarks/speed: its x-hive must be a mapping"],
+  ["a task with an x-hive that is no mapping", suiteWith("", "x-hive: LAB-123\n"), "benchmarks/speed/tasks/tidy: its x-hive must be a mapping"],
+  ["a stop-before that names no step", suiteWith("x-hive: { stop-before: [look, nosuch] }\n"), "benchmarks/speed: x-hive.stop-before names nosuch, which is no step of the blueprint"],
+  ...["look", "[look, 7]"].map((steps): (typeof SUITED_WRONG)[number] => [`a stop-before that is ${steps}`, suiteWith(`x-hive: { stop-before: ${steps} }\n`), "benchmarks/speed: x-hive.stop-before isn't a list of step names"]),
+  ...["123", "fix the export", "LAB", "see LAB-123"].map((card): (typeof SUITED_WRONG)[number] => [`a task whose card is ${card}`, suiteWith("", `x-hive: { card: ${card} }\n`), "benchmarks/speed/tasks/tidy: x-hive.card isn't an issue's name, such as LAB-123"]),
+  ...['"2026-12-01"', '"2026-12-01T09:30:00"', '"2026-02-30T09:30:00Z"', '"2026-12-01T25:00:00Z"', "null"].map((run): (typeof SUITED_WRONG)[number] => [`a task whose run is ${run}`, suiteWith("", `x-hive: { run: ${run} }\n`), NO_TIME]),
+  ...["0a1b0a1", "main".repeat(10)].map((merged): (typeof SUITED_WRONG)[number] => [`a task whose merged is ${merged}`, suiteWith("", `x-hive: { merged: ${merged} }\n`), "benchmarks/speed/tasks/tidy: x-hive.merged isn't a 40-character commit"]),
+  ...["[Bug, 7]", "Bug"].map((labels): (typeof SUITED_WRONG)[number] => [`a task whose labels is ${labels}`, suiteWith("", `x-hive: { labels: ${labels} }\n`), "benchmarks/speed/tasks/tidy: x-hive.labels isn't a list of strings"]),
+  ["a key that its schema doesn't have, which is told alone", { "suite.yaml": `${SUITE}seconds: 9\ntasks: [nosuch]\ncorrectnessScorer: { runner: big }\n` }, "benchmarks/speed/suite.yaml: must NOT have additional properties: seconds"],
+  ["a task with a key that its schema doesn't have, which is told alone", { ...suiteWith(""), "tasks/tidy.yaml": `${TASK_HEAD}seconds: 9\nx-hive: { card: 7 }\n` }, "benchmarks/speed/tasks/tidy.yaml: must NOT have additional properties: seconds"],
+];
+for (const [what, files, problem] of SUITED_WRONG) {
+  test(`a factory whose suite has ${what} is refused, but not a routine, nor for a card under way, which then has no suites`, (t) => {
+    const folder = oneStep(t, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`);
+    writeSuite(folder, "speed", files);
+    assert.throws(() => readFactory(folder), (error) => {
+      assert.ok(error instanceof FactoryError, String(error));
+      assert.deepEqual(error.problems, [problem]);
+      return true;
+    });
+    assert.equal(readRoutine(folder).agent.model, "opus");
+    assert.deepEqual(readFactory(folder, { anyForeman: true }).suites, []);
+  });
+}
+
+test("a factory with two suites of one name is refused", (t) => {
+  const folder = oneStep(t, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`);
+  for (const slug of ["speed", "again"]) writeSuite(folder, slug, suiteWith(""));
+  assert.throws(() => readFactory(folder), (error) => {
+    assert.ok(error instanceof FactoryError, String(error));
+    assert.deepEqual(error.problems, ["benchmarks/speed: its name Speed is that of benchmarks/again too"]);
+    return true;
+  });
+});
+
+test("a card under way goes on with none of its factory's suites when one asks for what hive couldn't carry out", (t) => {
+  const folder = oneStep(t, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`);
+  writeSuite(folder, "speed", suiteWith(""));
+  assert.deepEqual(readFactory(folder, { anyForeman: true }).suites.map(({ slug }) => slug), ["speed"]);
+  writeSuite(folder, "other", { "suite.yaml": "name: Other\nscopeMode: task\ncorrectnessScorer: { runner: big }\n" });
+  assert.deepEqual(readFactory(folder, { anyForeman: true }).suites, []);
 });
 
 /** Each row puts an `x-` key that hive reads nothing from into a copy of the test factory: the file, and what to swap for what. */
