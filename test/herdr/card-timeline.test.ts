@@ -51,7 +51,7 @@ for (const [what, pid, lines, rows] of RUNS) {
 const CARD = { model: "sonnet", cost: 5.584, steps: ["plan", "build", "review"], at: 1 };
 const [COST, ON_NOW] = ["$5.58", "sonnet · build"];
 /** Each row is a run, what its card has other than CARD, its lines, and the figures: in all, waited for you, sent back, cost and on now. */
-const SUMS: [what: string, more: Partial<typeof CARD> | { cost: null }, lines: ReturnType<typeof line>[], figures: string[] | null][] = [
+const SUMS: [what: string, more: { model?: string; cost?: number | null; steps?: string[]; at?: number }, lines: ReturnType<typeof line>[], figures: string[] | null][] = [
   ["with no line", {}, [], null],
   ["with a wait that was answered, before tests that started", {}, [...ASKED, line(12, 50, "plan/tests", "started"), ...PLANNED], ["1h 42m", "12m", "0", COST, ON_NOW]],
   ["with a wait that was answered and one that goes on, of half a minute more than their minutes each", {}, [
@@ -59,7 +59,13 @@ const SUMS: [what: string, more: Partial<typeof CARD> | { cost: null }, lines: R
     line(13, 20, "plan", "started"), line(14, 0, "plan", "needs-human", { time: new Date(2026, 11, 23, 14, 0, 30).toISOString() }),
   ], ["1h 22m", "31m", "0", COST, ON_NOW]],
   ["that was sent back once", {}, [...PLANNED, line(13, 32, "review", "started"), line(13, 40, "review", "done", { next: "build", sentBack: true })], ["1h 21m", "0m", "1", COST, ON_NOW]],
+  ["that was sent back twice", {}, [
+    ...PLANNED, line(13, 40, "review", "done", { next: "build", sentBack: true }), line(13, 50, "build", "done", { next: "review" }), line(14, 0, "review", "done", { next: "build", sentBack: true }),
+  ], ["1h 21m", "0m", "2", COST, ON_NOW]],
+  ["whose first line is the end of a step, since that of its start can't be read", {}, [line(13, 4, "plan", "done", { next: "build" }), line(13, 10, "build", "started")], ["1h 18m", "0m", "0", COST, ON_NOW]],
   ["whose card has no cost", { cost: null }, PLANNED, ["1h 21m", "0m", "0", "–", ON_NOW]],
+  ["whose card cost nothing", { cost: 0 }, PLANNED, ["1h 21m", "0m", "0", "$0.00", ON_NOW]],
+  ["whose card has no steps, as when what hive keeps of its run can't be read", { model: "", cost: null, steps: [], at: 0 }, PLANNED, ["1h 21m", "0m", "0", "–", "–"]],
   ["whose card has no model", { model: "" }, PLANNED, ["1h 21m", "0m", "0", COST, "build"]],
   ["whose card is past all its steps", { at: 3 }, PLANNED, ["1h 21m", "0m", "0", COST, "–"]],
   ["that started later than now, as when the clock was set back", {}, [line(14, 30, "plan", "started"), line(14, 31, "plan", "needs-human")], ["0m", "0m", "0", COST, ON_NOW]],

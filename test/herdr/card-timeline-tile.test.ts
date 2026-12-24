@@ -148,6 +148,7 @@ test("a table of 60 rows in the Card timeline tile has them all, and scrolls", a
 const DRAWN: [what: string, seen: object, asked: string[], said: object | null, texts: Said[]][] = [
   ["before the first read", API, asks("a"), null, [...HEAD_A, ["Looking…", "muted"]]],
   ["with no line of the card", API, asks("a"), prints({ lines: [] }), [...HEAD_A, ["Nothing is logged for this card yet.", "muted"]]],
+  ["with only the end of a step, which has no row", API, asks("a"), prints({ lines: [line(at(13, 4), "plan", "done", { seconds: 180, next: "build" })] }), [...HEAD_A, ...figures("1h 18m", "0m", "0", "$5.58", "son␛net · build"), ...COLUMNS]],
   ["when the log can't be read", API, asks("a"), prints({ problem: "EISDIR: a\u001b directory" }), [...HEAD_A, ["Couldn't read the log: EISDIR: a␛ directory", "ansi1"]]],
   ["when card-timeline-log.ts fails", API, asks("a"), { code: 1, stdout: "", stderr: "file:///x.ts:1\n\nError: it broke\n    at read" }, [...HEAD_A, ["Couldn't read the log: it broke", "ansi1"]]],
   ["in a space with several repos", ACROSS, asks("a", "/code/web"), prints({ lines: [] }), [...HEAD_A, ["Nothing is logged for this card yet.", "muted"]]],

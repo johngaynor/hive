@@ -42,8 +42,9 @@ export function rowsOf({ pid }, lines, now) {
 /**
  * The figures of the card's run up to `now`, or null when it has no line: how long it is
  * since the first line, how long it waited for you in all its waits, those of the rows, how
- * often it was sent back, what it cost, and the model and the step that the card is on. A
- * cost that isn't known is a dash, and so is the step of a card that is past all of them.
+ * often it was sent back, what it cost, and the model and the step that the card is on, or
+ * only the step without a model. A cost that isn't known is a dash, and so is the step of a
+ * card that is on none of its `steps`, as when it is past them all or cards.ts gives none.
  * @param {{ model: string, cost: number | null, steps: string[], at: number }} card
  * @param {Line[]} lines
  * @param {number} now
