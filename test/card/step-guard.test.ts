@@ -696,10 +696,11 @@ const SKILLED: [what: string, given: Pick<SessionSpec, "skills" | "resume" | "ot
 for (const [what, given, flags, rules, folders] of SKILLED) {
   test(`a session that is given ${what} ${given.skills === undefined ? "loads none" : "loads that folder, which it may read and not change"}`, async (t) => {
     const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
-    await runSession({ folder: claude.folder, model: "", effort: "", prompt: "", message: "Do it.", answer: {}, may: "change", web: false, subagents: false, commands: [], settings: { disableSkillShellExecution: false }, ...given });
+    await runSession({ folder: claude.folder, model: "", effort: "", prompt: "", message: "Do it.", answer: {}, may: "change", web: false, subagents: true, commands: [], settings: { disableSkillShellExecution: false }, ...given });
     const { args } = claude.calls()[0]!;
     assert.deepEqual(args.filter((arg) => /^--(resume|plugin-dir)\b/.test(arg)), flags);
     assert.ok(args.includes("--setting-sources="), "nor does it load the skills of the repo or of whoever runs hive");
+    assert.ok(!args.some((arg) => arg.startsWith("--disallowedTools=") && arg.includes("Skill")), "it isn't refused the tool that loads a skill, as one that may start no subagents is");
     const { permissions, sandbox, disableSkillShellExecution } = settingsIn(args);
     assert.equal(disableSkillShellExecution, true, "the setting against commands in a skill's text is on, whatever the repo's settings say");
     assert.deepEqual(permissions, { deny: [...SECRETS, ...rules], ...(folders.length === 0 ? {} : { additionalDirectories: folders }) }, "the file tools may read each folder, and change nothing in it");
