@@ -1,15 +1,15 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { makeTrialRepo, removeTrialRepo } from "../../src/bench/trial-repo.ts";
 import { HiveError } from "../../src/error.ts";
 import { fileOf, git, works } from "../../src/git/git.ts";
-import { clonedRepo, modeOf, setEnv } from "../fake-claude.ts";
+import { clonedRepo, commitAll, modeOf, setEnv } from "../fake-claude.ts";
 
-/** The real repo of these tests, whose origin has the commits a, b and c in that order on its default branch, trunk. The checkout has them all, on a branch still called main. */
+/** The real repo of these tests, whose origin has the commits a, b and c in that order on its default branch, trunk. The checkout has them all, on a branch still called main, and a tag of a. */
 interface Real {
   /** The folder that holds the others, where a trial's repo can be made too. */
   root: string;
@@ -21,17 +21,20 @@ interface Real {
 }
 
 function realRepo(t: TestContext): Real {
+  setEnv(t, "GIT_DEFAULT_HASH", "sha1"); // So that a hash has 40 characters, whatever git's own default is.
   const { origin, checkout, commitToOrigin } = clonedRepo(t, { space: false });
+  const root = path.dirname(checkout);
   const a = git(checkout, "rev-parse", "HEAD");
+  const other = path.join(root, "other"); // What commitToOrigin commits in.
+  writeFileSync(path.join(other, ".gitattributes"), "*.txt filter=held\n"); // Such a filter does nothing until someone's settings say what it runs.
+  git(other, "add", ".gitattributes");
   const b = commitToOrigin("b.txt", "B");
   const c = commitToOrigin("c.txt", "C");
   git(checkout, "pull", "--quiet", "--ff-only");
+  git(checkout, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "tag.gpgSign=false", "tag", "--annotate", "--message=One", "v1", a);
   git(origin, "branch", "--move", "main", "trunk");
-  return { root: path.dirname(checkout), origin, checkout, a, b, c };
+  return { root, origin, checkout, a, b, c };
 }
-
-/** Settings of the human's that would give the trial's repo other names, send tags along or have the push fail. */
-const SETTINGS = "[clone]\n\tdefaultRemoteName = upstream\n[init]\n\tdefaultBranch = other\n[push]\n\tfollowTags = true\n\tgpgSign = true\n";
 
 /** Each file in `folder`, at any depth, with its text, or null when there is no such folder. */
 function heldIn(folder: string): [file: string, text: string][] | null {
@@ -40,40 +43,71 @@ function heldIn(folder: string): [file: string, text: string][] | null {
   return files.sort().map((file) => [path.relative(folder, file), readFileSync(file, "utf8")]);
 }
 
-test("a trial's repo is a clone whose origin has only the commit and its ancestors, whatever the human's git settings say", (t) => {
-  const { root, origin, checkout, a, b, c } = realRepo(t);
-  git(checkout, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "tag.gpgSign=false", "tag", "--annotate", "--message=One", "v1", a);
-  const settings = path.join(root, "gitconfig");
-  writeFileSync(settings, SETTINGS);
-  setEnv(t, "GIT_CONFIG_GLOBAL", settings);
+type Sets = (t: TestContext, real: Real) => void;
 
-  const folder = path.join(root, "bench/trial");
-  const made = makeTrialRepo(checkout, b, folder);
-  assert.deepEqual(made, { origin: path.join(folder, "origin.git"), repo: path.join(folder, "repo") });
-  assert.deepEqual([path.dirname(folder), folder].map(modeOf), [0o700, 0o700], "only the user can open it, or the folder that was made for it");
+/** Puts `text` in the human's own git settings. */
+const own = (text: (root: string) => string): Sets => (t, { root }) => {
+  const file = path.join(root, "gitconfig");
+  writeFileSync(file, text(root));
+  setEnv(t, "GIT_CONFIG_GLOBAL", file);
+};
 
-  assert.equal(git(made.origin, "rev-parse", "--is-bare-repository"), "true");
-  assert.equal(git(made.origin, "symbolic-ref", "HEAD"), "refs/heads/trunk");
-  assert.equal(git(made.origin, "for-each-ref", "--format=%(refname) %(objectname)"), `refs/heads/trunk ${b}`, "it has no other branch and no tag");
-  assert.equal(git(made.origin, "remote"), "");
+/** Puts `text` in the settings of the real repo. */
+const inRepo = (text: string): Sets => (_t, { checkout }) => appendFileSync(path.join(checkout, ".git/config"), text);
 
-  assert.equal(git(made.repo, "branch", "--show-current"), "trunk");
-  assert.equal(git(made.repo, "rev-parse", "HEAD"), b);
-  assert.equal(git(made.repo, "status", "--porcelain"), "");
-  assert.deepEqual(readdirSync(made.repo).sort(), [".git", "b.txt"], "it has the files of the commit, and none of the one after it");
-  assert.equal(git(made.repo, "remote"), "origin");
-  assert.equal(git(made.repo, "remote", "get-url", "--all", "origin"), made.origin);
-  assert.equal(git(made.repo, "remote", "get-url", "--push", "--all", "origin"), made.origin);
+/** Puts a hook that refuses every push in the folder `hooks`. */
+function refuseIn(hooks: string): void {
+  mkdirSync(hooks, { recursive: true });
+  writeFileSync(path.join(hooks, "pre-receive"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+}
 
-  for (const one of [made.origin, made.repo]) {
-    assert.deepEqual(git(one, "rev-list", "--all").split("\n"), [b, a], `the commits of ${one}`);
-    assert.ok(works(one, "cat-file", "-e", b));
-    assert.equal(works(one, "cat-file", "-e", c), false, `${one} doesn't have the commit after it`);
-    assert.equal(existsSync(fileOf(one, "objects/info/alternates")), false, `${one} reads no objects of another repo`);
-    const config = git(one, "config", "--local", "--list");
-    for (const elsewhere of [checkout, origin, "github.com"]) assert.ok(!config.includes(elsewhere), `the config of ${one} names ${elsewhere}: ${config}`);
-  }
-});
+/** Each row is what the human has set, and how. By each but the first, git would make another repo than it is to be, or none. */
+const SETTINGS: [what: string, set: Sets][] = [
+  ["nothing", () => {}],
+  ["another name for a clone's remote and for a new repo's branch", own(() => "[clone]\n\tdefaultRemoteName = upstream\n[init]\n\tdefaultBranch = other\n")],
+  ["a template for new repos with a hook that refuses", (t, real) => (refuseIn(path.join(real.root, "template/hooks")), own((root) => `[init]\n\ttemplateDir = ${root}/template\n`)(t, real))],
+  ["a folder of hooks with one that refuses", (t, real) => (refuseIn(path.join(real.root, "hooks")), own((root) => `[core]\n\thooksPath = ${root}/hooks\n`)(t, real))],
+  ["a filter that fails, as Git LFS's does without its files", own(() => '[filter "held"]\n\tclean = cat\n\tsmudge = false\n\trequired = true\n')],
+  ["SHA-256 for new repos", (t) => setEnv(t, "GIT_DEFAULT_HASH", "sha256")],
+  ["tags to go along with a push", inRepo("[push]\n\tfollowTags = true\n")],
+  ["a push to be signed", inRepo("[push]\n\tgpgSign = true\n")],
+  ["an option that a push gives its server", inRepo("[push]\n\tpushOption = ci.skip\n")],
+];
+
+for (const [what, set] of SETTINGS) {
+  test(`a trial's repo is a clone whose origin has only the commit and its ancestors, when the human's git settings have ${what}`, (t) => {
+    const real = realRepo(t);
+    const { root, origin, checkout, a, b, c } = real;
+    set(t, real);
+
+    const folder = path.join(root, "bench/trial");
+    const made = makeTrialRepo(checkout, b, folder);
+    assert.deepEqual(made, { origin: path.join(folder, "origin.git"), repo: path.join(folder, "repo") });
+    assert.deepEqual([path.dirname(folder), folder].map(modeOf), [0o700, 0o700], "only the user can open it, or the folder that was made for it");
+
+    assert.equal(git(made.origin, "rev-parse", "--is-bare-repository"), "true");
+    assert.equal(git(made.origin, "symbolic-ref", "HEAD"), "refs/heads/trunk");
+    assert.equal(git(made.origin, "for-each-ref", "--format=%(refname) %(objectname)"), `refs/heads/trunk ${b}`, "it has no other branch and no tag");
+    assert.equal(git(made.origin, "remote"), "");
+
+    assert.equal(git(made.repo, "branch", "--show-current"), "trunk");
+    assert.equal(git(made.repo, "rev-parse", "HEAD"), b);
+    assert.equal(git(made.repo, "status", "--porcelain"), "");
+    assert.deepEqual(readdirSync(made.repo).sort(), [".git", ".gitattributes", "b.txt"], "it has the files of the commit, and none of the one after it");
+    assert.equal(git(made.repo, "remote"), "origin");
+    assert.equal(git(made.repo, "remote", "get-url", "--all", "origin"), made.origin);
+    assert.equal(git(made.repo, "remote", "get-url", "--push", "--all", "origin"), made.origin);
+
+    for (const one of [made.origin, made.repo]) {
+      assert.deepEqual(git(one, "rev-list", "--all").split("\n"), [b, a], `the commits of ${one}`);
+      assert.ok(works(one, "cat-file", "-e", b));
+      assert.equal(works(one, "cat-file", "-e", c), false, `${one} doesn't have the commit after it`);
+      assert.equal(existsSync(fileOf(one, "objects/info/alternates")), false, `${one} reads no objects of another repo`);
+      const config = git(one, "config", "--local", "--list");
+      for (const elsewhere of [checkout, origin, "github.com"]) assert.ok(!config.includes(elsewhere), `the config of ${one} names ${elsewhere}: ${config}`);
+    }
+  });
+}
 
 test("the real repo is as it was after a trial's repo is made and removed, by a path from the current folder too", (t) => {
   const { root, checkout, b } = realRepo(t);
@@ -88,6 +122,20 @@ test("the real repo is as it was after a trial's repo is made and removed, by a 
   assert.deepEqual(state(), before);
 });
 
+test("a submodule's commits go nowhere as a trial's repo is made, though the repo's settings have a push take them along", (t) => {
+  const { root, checkout } = realRepo(t);
+  const library = clonedRepo(t, { space: false }).origin;
+  git(checkout, "submodule", "--quiet", "add", library, "lib");
+  writeFileSync(path.join(checkout, "lib/new.txt"), "Not pushed");
+  commitAll(path.join(checkout, "lib"));
+  commitAll(checkout);
+  git(checkout, "config", "push.recurseSubmodules", "on-demand");
+  const before = git(library, "for-each-ref");
+  const { repo } = makeTrialRepo(checkout, git(checkout, "rev-parse", "HEAD"), path.join(root, "trial"));
+  assert.equal(git(library, "for-each-ref"), before);
+  assert.equal(git(repo, "rev-parse", "HEAD"), git(checkout, "rev-parse", "HEAD"));
+});
+
 /** What makeTrialRepo is given. */
 interface Given {
   checkout: string;
@@ -99,9 +147,20 @@ const NOWHERE = "0123456789abcdef0123456789abcdef01234567";
 
 /** Each row is why no trial's repo is made, what makes it so, which gives back what makeTrialRepo is given in place of what works, and what hive says. */
 const REFUSED: [why: string, spoil: (real: Real, folder: string) => Partial<Given>, says: (given: Given) => string][] = [
-  ["the repo doesn't have the commit", () => ({ commit: NOWHERE }), ({ checkout }) => `The repo in ${checkout} has no commit ${NOWHERE}.`],
+  ["the repo doesn't have the commit", () => ({ commit: NOWHERE }), ({ checkout }) => `git finds no commit ${NOWHERE} in the repo in ${checkout}.`],
   ["the commit is given by a branch's name", () => ({ commit: "main" }), () => "main isn't the 40-character hash of a commit."],
-  ["the checkout is in no git repo", ({ root }) => ({ checkout: root }), ({ checkout }) => `There is no git repo in ${checkout}.`],
+  ["the checkout is in no git repo", ({ root }) => ({ checkout: root }), ({ checkout }) => `git finds no checkout of a repo in ${checkout}.`],
+  ["the repo is bare, with no checkout", ({ origin }) => ({ checkout: origin }), ({ checkout }) => `git finds no checkout of a repo in ${checkout}.`],
+  [
+    "the repo is a partial clone, which git would fetch into",
+    ({ root, origin }) => {
+      const checkout = path.join(root, "partial");
+      git(origin, "config", "uploadpack.allowFilter", "true");
+      git(root, "clone", "--quiet", "--filter=blob:none", `file://${origin}`, checkout);
+      return { checkout };
+    },
+    ({ checkout }) => `The repo in ${checkout} is a partial clone, and git would fetch what it left out. Give a checkout that was cloned in full.`,
+  ],
   [
     "the repo has no origin",
     ({ checkout }) => (git(checkout, "remote", "remove", "origin"), {}),
@@ -111,6 +170,11 @@ const REFUSED: [why: string, spoil: (real: Real, folder: string) => Partial<Give
     "the repo's origin is out of reach",
     ({ checkout }) => (git(checkout, "remote", "set-url", "origin", `${checkout}-gone`), {}),
     () => "GitHub couldn't be asked for the repo's default branch: ",
+  ],
+  [
+    "the repo's origin has no default branch",
+    ({ origin }) => (git(origin, "symbolic-ref", "HEAD", "refs/heads/gone"), {}),
+    () => "The repo's origin has no default branch with a commit on it. Set one on GitHub.",
   ],
   [
     "the folder is there already",

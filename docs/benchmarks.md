@@ -16,19 +16,22 @@ A trial is to work in a throwaway repo of its own, and not in the real one. A pu
 
 What is so of both:
 
-- **They hold that commit and its ancestors, and nothing newer.** They have no tag and no other branch of the real repo, and they read no object from it, since each has its own copy.
+- **They hold that commit and its ancestors, and nothing newer.** They have no tag and no other branch of the real repo, and they read no object from it, since git copies into them all that they hold.
 - **No remote of theirs leads to GitHub or to the real repo.** So `gh` finds no GitHub repo by the remotes there.
+- **Your own git settings change nothing in them,** such as another name for a clone's remote, a hook that refuses a push, or a filter. So a file that Git LFS keeps is only its pointer in `repo`.
 - **Only you can open the folder that they are in.**
 
 **The real repo stays as it was,** with its branches, worktrees, remotes and refs. hive asks its origin what the default branch is called, and fetches nothing.
 
-**hive makes them under `~/hive-bench`,** and not under `~/.hive`, where it keeps its own files: [an agent's commands can't read `~/.hive`](what-an-agent-can-do.md#what-an-agent-can-do), and a trial's agents have to work in the trial's repo. The code that calls `makeTrialRepo` gives it the folder, and nothing picks a name under `~/hive-bench` yet.
+**hive makes them under `~/hive-bench`,** by the folder that the code that calls `makeTrialRepo` is to give it. No code calls it yet, and it makes one in whatever folder it is given. They don't go under `~/.hive`, where hive keeps its own files, since [an agent's commands can't read that](what-an-agent-can-do.md#what-an-agent-can-do), and a trial's agents have to work in the trial's repo.
 
 **hive makes none in these cases,** and says why. Nothing is left of the folder then, but for one that was there before, which stays as it was. A folder above it that hive made stays too.
 
 - The commit isn't given by its 40-character hash, or the checkout doesn't have it. hive doesn't fetch it.
-- The checkout is in no git repo, the repo has no remote called `origin`, or that can't be asked for its default branch.
+- git finds no checkout there, as in a folder that is in no repo, or in a bare repo.
+- The repo is a partial clone, as by `git clone --filter=blob:none`, since git would fetch what that left out.
+- The repo has no remote called `origin`, or that can't be reached or has no default branch.
 - There is something at the folder's path already, or the folder can't be made.
-- git can't make one of the two. That is so when the checkout is a shallow clone that lacks some of the commit's ancestors, since git refuses the push from it.
+- git can't make one of the two. That is so when the repo is a shallow clone, as by `git clone --depth=1`, since git refuses the push from it.
 
 **`removeTrialRepo` removes the folder with all that is in it.** It refuses, and removes nothing, when the folder doesn't hold both `origin.git` and `repo`, or when one of the three is a link or a file. When it can't remove all of it, such as when a folder in it can't be written, it says why, and what is left is yours to remove.

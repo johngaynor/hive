@@ -7,7 +7,7 @@
 import { lstatSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { HiveError, saidBy } from "../error.ts";
-import { checkoutOf, git } from "../git/git.ts";
+import { checkoutOf, git, gitRaw, works } from "../git/git.ts";
 import { askOrigin, hasOrigin, isHere } from "../git/origin.ts";
 
 /** A trial's repo, by the absolute paths of the two folders that it is. */
@@ -17,6 +17,12 @@ export interface TrialRepo {
   /** The clone of it that the trial works in. */
   repo: string;
 }
+
+/** The environment of a git that takes neither the human's own settings nor the computer's. Those could have it run a hook that refuses the push, or a filter such as Git LFS's, which fails without the files that only the real remote has. */
+const NO_SETTINGS = { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+
+/** What takes in a push to a folder, as a shell runs it. git gives it nothing of the -c options of the git that pushes, and so nothing of what turns hooks off there. */
+const RECEIVE = `${Object.entries(NO_SETTINGS).map(([name, value]) => `${name}=${value}`).join(" ")} git-receive-pack`;
 
 /** The folders of the trial's repo that is in `folder`, an absolute path. */
 function within(folder: string): TrialRepo {
@@ -33,8 +39,9 @@ function within(folder: string): TrialRepo {
  */
 export function makeTrialRepo(checkout: string, commit: string, folder: string): TrialRepo {
   if (!/^[0-9a-f]{40}$/.test(commit)) throw new HiveError(`${commit} isn't the 40-character hash of a commit.`);
-  if (checkoutOf(checkout) === null) throw new HiveError(`There is no git repo in ${checkout}.`);
-  if (!isHere(checkout, commit)) throw new HiveError(`The repo in ${checkout} has no commit ${commit}.`);
+  if (checkoutOf(checkout) === null) throw new HiveError(`git finds no checkout of a repo in ${checkout}.`); // Also when there is a repo, such as a bare one.
+  if (isPartial(checkout)) throw new HiveError(`The repo in ${checkout} is a partial clone, and git would fetch what it left out. Give a checkout that was cloned in full.`);
+  if (!isHere(checkout, commit)) throw new HiveError(`git finds no commit ${commit} in the repo in ${checkout}.`);
   if (!hasOrigin(checkout)) throw new HiveError(`The repo in ${checkout} has no remote called origin, which says what its default branch is called.`);
 
   const own = path.resolve(folder); // git runs in other folders than this process does.
@@ -42,11 +49,11 @@ export function makeTrialRepo(checkout: string, commit: string, folder: string):
   const { origin, repo } = within(own);
   try {
     const { branch } = askOrigin(checkout);
-    // With no template, no hook of the human's gets in.
-    git(own, "init", "--quiet", "--bare", "--template=", `--initial-branch=${branch}`, origin);
-    // The human's settings could have a push take tags along, push submodules to their real remotes, or want a signature that a folder can't take.
-    git(checkout, "push", "--quiet", "--no-follow-tags", "--no-recurse-submodules", "--no-signed", origin, `${commit}:refs/heads/${branch}`);
-    git(own, "clone", "--quiet", "--template=", "--origin", "origin", origin, repo);
+    // The commit's hash is a SHA-1, whatever git makes new repos with by itself.
+    gitRaw(own, { env: NO_SETTINGS }, "init", "--quiet", "--bare", "--template=", "--object-format=sha1", `--initial-branch=${branch}`, origin);
+    // This git takes the real repo's settings, which could have it send tags along, push submodules to their own remotes, or want a signature or an option that a folder doesn't take.
+    git(checkout, "-c", "push.pushOption=", "push", "--quiet", "--no-follow-tags", "--no-recurse-submodules", "--no-signed", `--receive-pack=${RECEIVE}`, origin, `${commit}:refs/heads/${branch}`);
+    gitRaw(own, { env: NO_SETTINGS }, "clone", "--quiet", "--template=", "--origin", "origin", origin, repo);
   } catch (error) {
     try {
       rmSync(own, { recursive: true, force: true, maxRetries: 3 });
@@ -56,6 +63,11 @@ export function makeTrialRepo(checkout: string, commit: string, folder: string):
     throw error instanceof HiveError ? error : couldNotMake(own, error);
   }
   return { origin, repo };
+}
+
+/** Whether the repo was cloned with only some of its objects, as by --filter=blob:none. git fetches one that is missing as soon as it is asked for it. */
+function isPartial(checkout: string): boolean {
+  return works(checkout, "config", "--get-regexp", "^(remote\\..*\\.promisor|extensions\\.partialclone)$");
 }
 
 /** Makes `folder`, and those above it that are missing, for only the user to open, since other users of the computer aren't to read the code. */
