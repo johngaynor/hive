@@ -823,11 +823,14 @@ const earlier = (n: number) => `100000000${n}-${process.pid}`;
 /** The folder in which hive keeps what it notes of that run. */
 const bookOf = (home: string, run: string) => path.join(home, ".hive/test-runs", run);
 
-/** Makes the folders of a run whose script has gone, and gives them back. */
-function cutOffIn(home: string, run: string): string[] {
-  const folders = [bookOf(home, run), path.join(home, "hive-tests", run)];
+/** The folder of that run's tests. */
+const testsOf = (home: string, run: string) => path.join(home, "hive-tests", run);
+
+/** Makes the folders of a run whose script has gone, and gives them back. By the holder that it has when none is given, another process has the script's id by now. */
+function cutOffIn(home: string, run: string, holder = "1 at some other time\n"): string[] {
+  const folders = [bookOf(home, run), testsOf(home, run)];
   for (const folder of folders) mkdirSync(folder, { recursive: true });
-  writeFileSync(path.join(bookOf(home, run), "holder"), "1 at some other time\n");
+  writeFileSync(path.join(bookOf(home, run), "holder"), holder);
   return folders;
 }
 
@@ -836,6 +839,9 @@ function goesOnIn(home: string, run: string, hold = holdIn): void {
   mkdirSync(bookOf(home, run), { recursive: true });
   hold(bookOf(home, run));
 }
+
+/** Removes that folder, as the run does as it ends. */
+const endsIn = (home: string, run: string) => rmSync(bookOf(home, run), { recursive: true });
 
 const WAITS_FOR_ONE = "this Mac: waiting for the test runs ahead of this one: 1\n";
 
@@ -860,90 +866,202 @@ test("a worker's run waits for an earlier one that still goes on in its folder, 
   assert.deepEqual([one, two, `${two}-late`].map((run) => termsOf(home, run)), ["TERM\n", "TERM\n", ""], "what started after the TERM got only the KILL");
   assert.ok(!existsSync(path.join(home, "outlived")), "no folder went before all of it had stopped");
 
-  rmSync(bookOf(home, goesOn), { recursive: true });
+  endsIn(home, goesOn);
   assert.equal(await ended, 0);
   assert.equal(butTurns(said()), `${WAITS_FOR_ONE}ran\n`);
   assert.deepEqual([howEnded(ofAhead), termsOf(home, goesOn)], [null, ""], "what the run that went on has started goes on");
 });
 
-/** What a ps does at the first two looks for the marks of a run that was cut off: it fails partway through what it prints, before a process with the mark. */
-const TWICE_PARTWAY = `if [ ! -e twice ]; then
-  if [ -e once ]; then : > twice; else : > once; fi
-  echo "1 Thu Jan  1 00:00:00 2026 init"
-  exit 1
-fi`;
+test("what the tests of a run go on with once its script was killed outright is stopped by the next run, before that removes the run's folders", async (t) => {
+  const { home } = await startDispatcher(t, `[ ! -e "$HOME/again" ] || { echo ran; exit 0; }; exec "${process.execPath}" "$HOME/left-by.cjs" killed killed "$PWD"`);
+  writeFileSync(path.join(home, "left-by.cjs"), LEFT_BY);
+  const killed = startTest(t);
+  await until("its tests go on", () => existsSync(path.join(home, "waits-killed")), 30);
+  const left = startedBy(home, "waits-killed");
+  const run = readdirSync(path.join(home, ".hive/test-runs"))[0]!;
+  const folders = [bookOf(home, run), testsOf(home, run)];
+  remember();
+  process.kill(Number(readFileSync(path.join(bookOf(home, run), "holder"), "utf8").split(" ")[0]), "SIGKILL");
+  assert.equal(await killed.ended, 1, killed.said());
+  assert.ok(isGoing(left), "it goes on");
+  assert.deepEqual(folders.filter((folder) => !existsSync(folder)), [], "the run has removed none of its folders");
 
-/** Each row is what becomes of what a run that was cut off has left, whether the worker's check of its machine finds it, before any run does, what ps does at each look for the run's mark, a kill for the worker's bash, how the process then ended, or null, and the file that shows that the row went as it says. */
-const LEFT_BY_CUT_OFF: [what: string, isCheck: boolean, ps: string, kill: string, ends: number | null, shows: string][] = [
-  ["is stopped by the worker as it checks its machine", true, "", "", 0, "left-by.cjs"],
-  ["is stopped, also when ps fails partway through what it prints at the first two looks", false, TWICE_PARTWAY, "", 0, "twice"],
-  ["goes on when ps fails at each look", false, `: > failed; ${FAILS}`, "", null, "failed"],
-  ["goes on when it can't be stopped", false, ": > jump", SPARES + JUMPS, null, "killed"],
-];
-
-for (const [what, isCheck, ps, kill, ends, shows] of LEFT_BY_CUT_OFF) {
-  test(`what a run that was cut off has left ${what}, its folders go after that, and hive test says nothing of it`, async (t) => {
-    const run = earlier(1);
-    putPs(t, `case "$*" in ${FOR_MARK}) if [ -e ".hive/test-runs/${run}" ]; then
-${ps || ":"}
-fi ;; esac`);
-    const home = ownHome(t, "echo ran");
-    if (kill !== "") putInBash(t, home, kill);
-    const leave = async () => {
-      const folders = cutOffIn(home, run);
-      const left = await leftBy(home, run, run, ends === null ? [] : folders);
-      writeFileSync(path.join(home, "keeper"), `${left.pid}\n`); // For SPARES.
-      return { folders, left };
-    };
-    const before = isCheck ? await leave() : null;
-    const { said: says } = await dispatcherIn(home);
-    await until("the worker has looked", () => says().includes("this Mac: takes runs.\n"), 30);
-    if (before !== null) assert.deepEqual(before.folders.filter((folder) => existsSync(folder)), [], "the check has cleared them away");
-    const { folders, left } = before ?? (await leave());
-
-    const { said, ended } = startTest(t);
-    assert.equal(await ended, 0, said());
-    assert.equal(butTurns(said()), "ran\n");
-    assert.deepEqual(folders.filter((folder) => existsSync(folder)), []);
-    if (ends !== null) await until("it has ended", () => howEnded(left) !== null, 5);
-    assert.deepEqual([howEnded(left), termsOf(home, run)], [ends, ends === null ? "" : "TERM\n"]);
-    assert.ok(!existsSync(path.join(home, "outlived")), "no folder went before it had stopped");
-    assert.ok(existsSync(path.join(home, shows)), "it went as this row says");
-  });
-}
-
-test("an earlier run that ends while what another one left is being stopped isn't waited for", async (t) => {
-  const { home, said: says } = await startDispatcher(t, "echo ran");
-  await until("the worker has looked", () => says().includes("this Mac: takes runs.\n"));
-  const [cutOff, goesOn] = [earlier(1), earlier(2)];
-  cutOffIn(home, cutOff);
-  goesOnIn(home, goesOn);
-  const left = await leftBy(home, cutOff, goesOn);
+  writeFileSync(path.join(home, "again"), "");
   const { said, ended } = startTest(t);
-  await until("what the first left has had its TERM", () => termsOf(home, cutOff) !== "", 30);
-  rmSync(bookOf(home, goesOn), { recursive: true }); // As a run does as it ends.
-  writeFileSync(path.join(home, `terms-${goesOn}`), ""); // With which what the first left ends.
   assert.equal(await ended, 0, said());
   assert.equal(butTurns(said()), "ran\n");
-  assert.equal(howEnded(left), 0);
+  await until("it has stopped", () => !isGoing(left), 5);
+  assert.equal(termsOf(home, "killed"), "TERM\n");
+  assert.deepEqual(folders.filter((folder) => existsSync(folder)), []);
+  assert.ok(!existsSync(path.join(home, "outlived")), "the folder of its tests was there until then");
 });
 
-/** Each row is why ps can't tell whether an earlier run goes on, what it does then at the first look at the earlier runs, and what notes the run's holder in its folder. */
-const CANT_TELL_RUN: [why: string, first: string, hold: (folder: string) => void][] = [
-  ["fails partway through what it prints", 'echo "1 Thu Jan  1 00:00:00 2026"; exit 1', holdIn],
-  ["failed as that one began, so that its holder has no start time", "", (folder) => writeFileSync(path.join(folder, "holder"), `${process.pid} \n`)],
-];
+/** What hive test says while ps can't tell whether so many earlier runs go on. */
+const cantTellRuns = (count: number) => `this Mac: waiting for the test runs ahead of this one, since ps can't tell whether they go on: ${count}\n`;
 
-for (const [why, first, hold] of CANT_TELL_RUN) {
-  test(`a worker's run waits for an earlier one that goes on, and stops nothing of it, also when ps ${why}`, async (t) => {
-    putPs(t, `if [ "$*" = "-A -o pid= -o lstart=" ]; then
+/** A ps that does that at the first look at the earlier runs. It makes the file "looked" then, and "looked-again" at each later one. */
+const atFirstLook = (does: string) => `if [ "$*" = "-A -o pid= -o lstart=" ]; then
   if [ -e looked ]; then
     : > looked-again
   else
     : > looked
-    ${first}
+    ${does}
   fi
-fi`);
+fi`;
+
+/** What a ps does that is cut short at a look at the earlier runs, before it has told of any process of a test. */
+const CUT_SHORT = 'echo "1 Thu Jan  1 00:00:00 2026"; exit 1';
+
+/** A ps that does that at each look for the marks of the runs of CUT_OFF, until those are cleared away. */
+const atMarks = (does: string) => `case "$*" in ${FOR_MARK}) if [ -e ".hive/test-runs/${earlier(1)}" ]; then
+  ${does}
+fi ;; esac`;
+
+/** A ps that fails partway through what it prints at the first three looks for those marks. At the third, it has told of what the first run left, and not of what the second did, and makes the file "told". */
+const PARTWAY = atMarks(`if [ ! -e partly ]; then
+    echo look >> looks
+    echo "1 Thu Jan  1 00:00:00 2026 init"
+    if [ "$(grep -c . looks)" = 3 ]; then
+      PATH="${process.env.PATH}" ps "$@" | awk '/left-by[.]cjs ${earlier(1)} / { print; exit }' > partly
+      cat partly
+      [ ! -s partly ] || : > told
+    fi
+    exit 1
+  fi`);
+
+/** A ps that fails at each look from the TERM on, at more than 20 of them, until both runs' LEFT_BY have started another. Then it has the KILL be due, with JUMPS, and makes the file "failed". */
+const FAILS_UNTIL_KILL = atMarks(`if [ -e "terms-${earlier(1)}" ] && [ ! -e failed ]; then
+    echo look >> looks
+    if [ "$(grep -c . looks)" -ge 25 ] && [ -e "waits-${earlier(1)}-late" ] && [ -e "waits-${earlier(2)}-late" ]; then
+      : > failed
+      : > jump
+    fi
+    ${FAILS}
+  fi`);
+
+/** How it goes as a worker stops what two runs that were cut off have left. */
+interface CutOff {
+  /** What becomes of that. */
+  what: string;
+  /** The worker's check of its machine finds the runs, before another run does. */
+  isCheck?: true;
+  /** What their holders say, when that isn't what cutOffIn writes. */
+  holder?: string;
+  /** Their folders in .hive/test-runs can't be removed. */
+  isKept?: true;
+  ps?: string;
+  /** What the worker's bash reads first. */
+  bash?: string;
+  /** How each of the two processes ends, or null when they go on. */
+  ends: 0 | "SIGKILL" | null;
+  /** What hive test says before the run starts. */
+  says?: string;
+  /** The file that shows that it went as the row says. */
+  shows?: string;
+}
+
+const CUT_OFF: CutOff[] = [
+  { what: "is stopped by the worker as it checks its machine", isCheck: true, ends: 0 },
+  { what: "is stopped, also when their holders have no start time, and an id that no process has", holder: "99999999 \n", ends: 0 },
+  { what: "is stopped once, also when their folders can't be removed after that", isKept: true, ends: 0 },
+  { what: "is stopped once ps works, when that fails at the first look at the earlier runs", ps: atFirstLook(CUT_SHORT), ends: 0, says: cantTellRuns(2), shows: "looked-again" },
+  { what: "is stopped all at once, also when ps fails partway through what it prints at the first looks for it", ps: PARTWAY, ends: 0, shows: "told" },
+  { what: "gets its KILL, also when ps fails at more than 20 looks between the TERM and that", ps: FAILS_UNTIL_KILL, bash: JUMPS, ends: "SIGKILL", shows: "failed" },
+  { what: "goes on when ps fails at each look for it", ps: atMarks(`: > failed; ${FAILS}`), ends: null, shows: "failed" },
+  { what: "goes on when it can't be stopped", ps: atMarks(": > jump"), bash: SPARES + JUMPS, ends: null, shows: "killed" },
+];
+
+for (const { what, isCheck = false, holder, isKept = false, ps = "", bash = "", ends, says = "", shows = "left-by.cjs" } of CUT_OFF) {
+  test(`what two runs that were cut off have left ${what}, and hive test says ${says === "" ? "nothing of it" : "that ps can't tell whether they go on"}`, async (t) => {
+    putPs(t, ps);
+    const home = ownHome(t, "echo ran");
+    if (bash !== "") putInBash(t, home, bash);
+    const runs = [earlier(1), earlier(2)];
+    const there = (folders: string[]) => folders.filter((folder) => existsSync(folder));
+    const leave = async () => {
+      const folders = runs.flatMap((run) => cutOffIn(home, run, holder));
+      const left: ChildProcess[] = [];
+      for (const run of runs) left.push(await leftBy(home, run, ends === "SIGKILL" ? "" : run, ends === null ? [] : folders));
+      writeFileSync(path.join(home, "keeper"), left.map(({ pid }) => `${pid}\n`).join("")); // For SPARES.
+      return { folders, left };
+    };
+    const before = isCheck ? await leave() : null;
+    const { said: dispatcherSays } = await dispatcherIn(home);
+    await until("the worker has looked", () => dispatcherSays().includes("this Mac: takes runs.\n"), 30);
+    if (before !== null) assert.deepEqual(there(before.folders), [], "the check has cleared them away");
+    const { folders, left } = before ?? (await leave());
+    const books = runs.map((run) => bookOf(home, run));
+    if (isKept) for (const book of books) chmodSync(book, 0o500);
+
+    const { said, ended } = startTest(t);
+    const late = ends === "SIGKILL" ? runs.map((run) => `waits-${run}-late`) : [];
+    await until("each that goes on after its TERM has started another", () => late.every((name) => existsSync(path.join(home, name))), 30);
+    const others = late.map((name) => startedBy(home, name));
+    remember(...others.map(Number));
+    const code = await ended;
+    if (isKept) for (const book of books) chmodSync(book, 0o700); // So that the test's own cleanup can remove them.
+    assert.equal(code, 0, said());
+    assert.equal(isKept ? butTurns(said()).replace(/^rm: .*\n/gm, "") : butTurns(said()), `${says}ran\n`);
+    assert.deepEqual(there(folders), isKept ? books : []);
+    if (ends !== null) await until("they have ended", () => left.every((one) => howEnded(one) !== null) && !others.some(isGoing), 5);
+    assert.deepEqual(left.map(howEnded), [ends, ends]);
+    assert.deepEqual(runs.map((run) => termsOf(home, run)), Array(2).fill(ends === null ? "" : "TERM\n"));
+    assert.ok(!existsSync(path.join(home, "outlived")), "no folder went before both had stopped");
+    assert.ok(existsSync(path.join(home, shows)), "it went as this row says");
+  });
+}
+
+/** Each row is what an earlier run does while what one that was cut off has left is being stopped, what is done for that in the home folder, what hive test says before the run starts, and whether the worker's check of its machine is what stops it. */
+const MEANWHILE: [what: string, does: (home: string) => void, says: string, isCheck: boolean][] = [
+  ["ends isn't waited for", (home) => endsIn(home, earlier(2)), "", false],
+  ["is cut off too is cleared away as well, and isn't waited for", (home) => cutOffIn(home, earlier(2)), "", false],
+  ["ends as another earlier one begins isn't waited for, and that one is", (home) => (endsIn(home, earlier(2)), goesOnIn(home, earlier(3))), WAITS_FOR_ONE, false],
+  ["is cut off too is left to the next run when that is the worker's check of its machine, which has only 30 seconds", (home) => cutOffIn(home, earlier(2)), "", true],
+];
+
+for (const [what, does, says, isCheck] of MEANWHILE) {
+  test(`an earlier run that, while what another one left is being stopped, ${what}`, async (t) => {
+    const home = ownHome(t, "echo ran");
+    const [cutOff, goesOn, begins] = [earlier(1), earlier(2), earlier(3)];
+    const leave = () => {
+      cutOffIn(home, cutOff);
+      goesOnIn(home, goesOn);
+      return leftBy(home, cutOff, goesOn);
+    };
+    const before = isCheck ? await leave() : null;
+    const { said: dispatcherSays } = await dispatcherIn(home);
+    const hasLooked = () => until("the worker has looked", () => dispatcherSays().includes("this Mac: takes runs.\n"), 30);
+    if (!isCheck) await hasLooked();
+    const left = before ?? (await leave());
+    const started = isCheck ? null : startTest(t);
+    await until("what the first left has had its TERM", () => termsOf(home, cutOff) !== "", 30);
+    does(home);
+    writeFileSync(path.join(home, `terms-${goesOn}`), ""); // With which what the first left ends.
+    if (isCheck) {
+      await hasLooked();
+      assert.deepEqual([cutOff, goesOn].map((run) => existsSync(bookOf(home, run))), [false, true], "the check has cleared away only the first");
+    }
+    const { said, ended } = started ?? startTest(t);
+    if (says !== "") {
+      await until("it waits for the one that began", () => butTurns(said()) === says, 30);
+      endsIn(home, begins);
+    }
+    assert.equal(await ended, 0, said());
+    assert.equal(butTurns(said()), `${says}ran\n`);
+    assert.equal(howEnded(left), 0);
+    assert.deepEqual([cutOff, goesOn].filter((run) => existsSync(bookOf(home, run))), []);
+  });
+}
+
+/** Each row is why ps can't tell whether an earlier run goes on, what it does then at the first look at the earlier runs, what notes the run's holder in its folder, and what hive test says before it waits for that run. */
+const CANT_TELL_RUN: [why: string, first: string, hold: (folder: string) => void, says: string][] = [
+  ["fails partway through what it prints", CUT_SHORT, holdIn, cantTellRuns(1)],
+  ["failed as that one began, so that its holder has no start time", "", (folder) => writeFileSync(path.join(folder, "holder"), `${process.pid} \n`), ""],
+];
+
+for (const [why, first, hold, before] of CANT_TELL_RUN) {
+  test(`a worker's run waits for an earlier one that goes on, and stops nothing of it, also when ps ${why}`, async (t) => {
+    putPs(t, atFirstLook(first));
     const { home, said: says } = await startDispatcher(t, "echo ran");
     await until("the worker has looked", () => says().includes("this Mac: takes runs.\n"));
     const run = earlier(1);
@@ -951,12 +1069,12 @@ fi`);
     const left = await leftBy(home, run);
 
     const { said, ended } = startTest(t);
-    await until("it waits there", () => butTurns(said()) === WAITS_FOR_ONE, 30);
+    await until("it waits there", () => butTurns(said()) === before + WAITS_FOR_ONE, 30);
     await until("it has looked again", () => existsSync(path.join(home, "looked-again")));
     assert.ok(existsSync(bookOf(home, run)), "its folder is still there");
-    rmSync(bookOf(home, run), { recursive: true });
+    endsIn(home, run);
     assert.equal(await ended, 0);
-    assert.equal(butTurns(said()), `${WAITS_FOR_ONE}ran\n`);
+    assert.equal(butTurns(said()), `${before}${WAITS_FOR_ONE}ran\n`);
     assert.deepEqual([howEnded(left), termsOf(home, run)], [null, ""], "what it has started goes on");
   });
 }

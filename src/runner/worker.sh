@@ -444,49 +444,61 @@ stop_gone() {
   done
 }
 
-# Counts the runs that came before this one, whose folders in $books sort first.
-# One whose process has gone, as after a power cut, is cleared away, with the
-# folder of its tests, once what it left running has been stopped. Where the tests have a
-# user of their own, each run stops all of that user's instead, before its tests start.
-# What is in $runs counts for nothing, since tests can write it.
+# Says that this run waits for those that came before it, whose folders in $books sort first,
+# and how many they are, or nothing when there are none. One whose process has gone, as
+# after a power cut, is cleared away, with the folder of its tests, once what it left running
+# has been stopped. Where the tests have a user of their own, each run stops all of that
+# user's instead, before its tests start. What is in $runs counts for nothing, since tests
+# can write it.
 #
 # A run has gone only when ps says so. While ps fails, also partway through what it prints,
-# each run counts as one that goes on. One whose holder has no start time, since ps failed
-# as it began, goes by the id alone. The holders are read before ps is asked, or a run that
-# another worker starts in between would look gone.
+# each run counts as one that goes on, and what this says names ps as the cause. One whose
+# holder has no start time, since ps failed as it began, goes by the id alone. The holders are
+# read before ps is asked, or a run that another worker starts in between would look gone.
+#
+# To stop what is left can take a while, in which one that went on may end, another may
+# begin, and any may be cut off. So this then looks at all of them anew, but for those that it
+# has cleared away, whose folders may still be there when they can't be removed. A check of
+# the machine leaves that to the next run, since it has 30 seconds in all.
 ahead() {
-  local LC_ALL=C run by n holders= all= gone= count=0
-  local -a names=() cleared=()
-  for run in "$books"/*; do
-    [ "$run" != "$book" ] || break
-    by=
-    [ -s "$run/holder" ] && { read -r by < "$run/holder"; } 2> /dev/null
-    [ -n "$by" ] || continue # It may have just ended.
-    names[count]=${run##*/}
-    holders=$holders$count' '$by$nl
-    count=$((count + 1))
-  done
-  if [ "$count" != 0 ] && all=$(LC_ALL=C TZ=UTC ps -A -o pid= -o lstart= 2> /dev/null); then
-    gone=$(printf '%s=\n%s\n' "$holders" "$all" | LC_ALL=C awk '
+  local LC_ALL=C run by n holders all gone count unsure cleared=/
+  local -a names ended
+  while true; do
+    names=()
+    holders=
+    count=0
+    for run in "$books"/*; do
+      [ "$run" != "$book" ] || break
+      [[ $cleared != *"/${run##*/}/"* ]] || continue
+      by=
+      [ -s "$run/holder" ] && { read -r by < "$run/holder"; } 2> /dev/null
+      [ -n "$by" ] || continue # It may have just ended.
+      names[count]=${run##*/}
+      holders=$holders$count' '$by$nl
+      count=$((count + 1))
+    done
+    [ "$count" != 0 ] || return 0
+    gone=
+    unsure=
+    all=$(LC_ALL=C TZ=UTC ps -A -o pid= -o lstart= 2> /dev/null) && gone=$(printf '%s=\n%s\n' "$holders" "$all" | LC_ALL=C awk '
       $1 == "=" { part = 1; next }
       !part { id[$1] = $2; since[$1] = NF < 3 ? "" : $3 " " $4 " " $5 " " $6 " " $7; next }
       NF { any = 1; started[$1] = $2 " " $3 " " $4 " " $5 " " $6 }
-      END { if (any) for (n in id) if (!(id[n] in started) || (since[n] != "" && since[n] != started[id[n]])) print n }')
-  fi
-  if [ -n "$gone" ]; then
-    for n in $gone; do
-      cleared+=("${names[n]}")
-      unset "names[n]"
+      END {
+        if (any) for (n in id) if (!(id[n] in started) || (since[n] != "" && since[n] != started[id[n]])) print n
+        exit !any
+      }') || unsure=", since ps can't tell whether they go on"
+    [ -n "$gone" ] || break
+    ended=()
+    for n in $gone; do ended+=("${names[n]}"); done
+    [ -n "$tester" ] || stop_gone "${ended[@]}" > /dev/null 2>&1
+    for run in "${ended[@]}"; do
+      clear_run "$run"
+      cleared=$cleared$run/
     done
-    [ -n "$tester" ] || stop_gone "${cleared[@]}" > /dev/null 2>&1
-    for run in "${cleared[@]}"; do clear_run "$run"; done
-    # That can take a while, in which one that went on may have ended and removed its folder.
-    count=0
-    for run in ${names[@]+"${names[@]}"}; do # An empty array counts as unset in the bash of a Mac.
-      [ ! -s "$books/$run/holder" ] || count=$((count + 1))
-    done
-  fi
-  echo "$count"
+    [ "$what" != check ] || return 0
+  done
+  echo "waiting for the test runs ahead of this one$unsure: $count"
 }
 
 # Tests can count on git, as they can in a check on GitHub, which has one commit too.
@@ -708,10 +720,10 @@ watcher=$!
 command -v caffeinate > /dev/null && caffeinate -i -w $$ > /dev/null 2>&1 & # A Mac could fall asleep partway.
 
 # One run at a time, in the order they came, however long that takes.
-before=0
-while count=$(ahead) && [ "$count" != 0 ]; do
-  [ "$count" = "$before" ] || say "waiting for the test runs ahead of this one: $count"
-  before=$count
+before=
+while waits=$(ahead) && [ -n "$waits" ]; do
+  [ "$waits" = "$before" ] || say "$waits"
+  before=$waits
   run sleep 1
 done
 
