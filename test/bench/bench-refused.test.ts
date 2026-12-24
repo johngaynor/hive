@@ -24,13 +24,14 @@ const UNTOLD = /^git can't tell whether the commit that the task one starts from
 /** Makes a commit on top of main in the repo in `folder`, on no branch, and gives back its hash. */
 const unmerged = (folder: string) => git(folder, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit-tree", "main^{tree}", "-p", "main", "-m", "Not merged");
 
-/** Another factory, with steps triage, ship with build and check inside it, and release. */
-const other = (t: TestContext) => nested(copyOfFactory(t));
+/** Another factory, with steps triage, ship with build and check inside it, and release. Its folder has a line break in its name, which hive prints as a sign. */
+const other = (t: TestContext) => nested(path.join(copyOfFactory(t), "ot\nher"));
+const shown = (text: string) => text.replaceAll("\n", "␊");
 
 /** Each row is what hive bench refuses, how the test makes it, with what hive bench is given then, and all that it says. */
 const REFUSED: [what: string, make: (repo: Repo, t: TestContext) => string[], says: (repo: Repo, args: string[]) => string | RegExp][] = [
   ["a folder that is in no benchmarks/", ({ checkout }) => [checkout], ({ checkout }) => `${checkout} is no suite. hive bench takes the folder of a suite in the benchmarks/ of a factory.\n`],
-  ["a folder in benchmarks/ that isn't there", ({ suite }) => [suite], ({ suite }) => `${suite} is no suite. hive bench takes the folder of a suite in the benchmarks/ of a factory.\n`],
+  ["a folder in benchmarks/ that isn't there", ({ suite }) => [`${suite}\nout`], ({ suite }) => `${suite}␊out is no suite. hive bench takes the folder of a suite in the benchmarks/ of a factory.\n`],
   ["a suite in a folder that is no factory", ({ checkout }) => [path.join(path.dirname(checkout), "benchmarks/try-it")], ({ checkout }) => new RegExp(`^${path.dirname(checkout)} can't be used:\n- `)],
   ["a suite that fails hive's checks", (repo) => (writeSuite(repo.suite, { one: { commit: "short" } }), [repo.suite]), ({ factory }) => new RegExp(`^${factory} can't be used:\n- benchmarks/try-it/tasks/one\\.yaml startingRepoRefs`)],
   ["a suite with worker", (repo) => [oneTask(repo, SUITE.replace("scopeMode: task", "worker: reviewer"))], () => ONLY],
@@ -38,15 +39,15 @@ const REFUSED: [what: string, make: (repo: Repo, t: TestContext) => string[], sa
   ["a suite with configurations", (repo) => [oneTask(repo, `${SUITE}configurations: [{ name: as-is }]\n`)], () => ONLY],
   ["a suite with no stop-before", (repo) => [oneTask(repo, "name: Try\nscopeMode: task\n")], () => NO_STOP],
   ["a suite with an empty stop-before", (repo) => [oneTask(repo, SUITE.replace("[pr]", "[]"))], () => NO_STOP],
-  ["a suite with no tasks", ({ suite }) => (writeSuite(suite, {}), [suite]), () => "The suite try-it has no tasks.\n"],
+  ["a suite with no tasks", ({ suite }) => (writeSuite(`${suite}\nout`, {}), [`${suite}\nout`]), () => "The suite try-it␊out has no tasks.\n"],
   [
     "a --task that the suite doesn't have",
     ({ suite, commitToOrigin }) => {
       const commit = commitToOrigin();
-      writeSuite(suite, { one: { commit }, two: { commit }, three: { commit } });
-      return [suite, "--task", "two", "--task", "four"];
+      writeSuite(`${suite}\nout`, { one: { commit }, two: { commit }, three: { commit } });
+      return [`${suite}\nout`, "--task", "two", "--task", "fo\nur"];
     },
-    () => "The suite try-it has no task four. It has one, two and three.\n",
+    () => "The suite try-it␊out has no task fo␊ur. It has one, two and three.\n",
   ],
   ["a task of another repo", ({ suite }) => (writeSuite(suite, { one: { commit: HASH, repo: "acme/web" } }), [suite]), () => "The task one is of acme/web, and this repo's origin leads to acme/shop.\n"],
   ["a repo whose origin isn't on GitHub", (repo) => (git(repo.checkout, "config", "--unset", "remote.origin.pushurl"), [oneTask(repo)]), () => "The task one is of acme/shop, and this repo's origin isn't on github.com.\n"],
@@ -97,13 +98,13 @@ const REFUSED: [what: string, make: (repo: Repo, t: TestContext) => string[], sa
   [
     "a candidate for another repo",
     (repo, t) => {
-      const candidate = copyOfFactory(t);
+      const candidate = other(t);
       swap(candidate, "factory.yaml", "repositories: []", "repositories: [{ owner: acme, name: web }]");
       return [oneTask(repo), "--candidate", candidate];
     },
-    (_, args) => `${args.at(-1)} is for acme/web, not for acme/shop\n`,
+    (_, args) => `${shown(args.at(-1)!)} is for acme/web, not for acme/shop\n`,
   ],
-  ["a candidate with none of the steps in stop-before", (repo, t) => [oneTask(repo, SUITE.replace("[pr]", "[pr, qa]")), "--candidate", other(t)], (_, args) => `${args.at(-1)} has none of the steps that the suite's x-hive.stop-before names, pr and qa, and a trial has to stop before the step that opens the pull request.\n`],
+  ["a candidate with none of the steps in stop-before", (repo, t) => [oneTask(repo, SUITE.replace("[pr]", "[pr, qa]")), "--candidate", other(t)], (_, args) => `${shown(args.at(-1)!)} has none of the steps that the suite's x-hive.stop-before names, pr and qa, and a trial has to stop before the step that opens the pull request.\n`],
   ["a suite of another factory whose stop-before names no step of the space's", (repo, t) => [oneTask(repo, SUITE.replace("[pr]", "[ship]"), path.join(other(t), "benchmarks/try-it"))], ({ factory }) => `${factory} has none of the steps that the suite's x-hive.stop-before names, ship, and a trial has to stop before the step that opens the pull request.\n`],
 ];
 for (const [what, make, says] of REFUSED) {
@@ -136,11 +137,12 @@ for (const [what, put, says] of IN_THE_WAY) {
     t.after(() => rmSync(BENCHES, { recursive: true, force: true }));
     const repo = benchRepo(t);
     const claude = fakeClaude(t, [done(1)]);
-    const suite = oneTask(repo);
+    const suite = oneTask(repo, SUITE, path.join(path.dirname(repo.suite), "my\nsuite"));
     const folder = path.join(repo.checkout, ".git");
     put(folder);
     const { status, stderr } = hive(repo.checkout, "bench", suite);
     assert.ok(stderr.startsWith(says(folder)), stderr);
+    assert.ok(!stderr.includes("my\nsuite"), stderr);
     assert.equal(status, 1);
     assert.equal(claude.calls().length, 0);
     for (const made of [BENCHES, path.join(folder, "hive-bench")]) assert.deepEqual(statSync(made, { throwIfNoEntry: false })?.isDirectory() ? readdirSync(made) : [], [], made);
@@ -148,7 +150,7 @@ for (const [what, put, says] of IN_THE_WAY) {
 }
 
 /** Each row is a command line that hive bench can't take. */
-const WRONG: string[][] = [[], ["a", "b"], ["a", "--runs", "0"], ["a", "--runs", "1.5"], ["a", "--runs"], ["a", "--runs", "2", "--runs", "3"], ["a", "--at-once", "two"], ["a", "--candidate", "--runs", "2"], ["a", "--candidate", "b", "--candidate", "c"], ["a", "--task"], ["a", "--fast"], ["--runs", "2"]];
+const WRONG: string[][] = [[], ["a", "b"], ["a", "--runs", "0"], ["a", "--runs", "1.5"], ["a", "--runs"], ["a", "--runs", "2", "--runs", "3"], ["a", "--at-once", "two"], ["a", "--candidate", "--runs", "2"], ["a", "--candidate", "b", "--candidate", "c"], ["a", "--task"], ["a", "--fast"], ["--runs", "2"], ["show", "a", "b"], ["show", "--jsn"], ["show", "--json", "--json"]];
 test("hive bench prints the usage for a command line that it can't take, and exits with 2", (t) => {
   const { checkout } = benchRepo(t);
   for (const args of WRONG) {
