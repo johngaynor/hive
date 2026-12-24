@@ -13,7 +13,7 @@ import { FactoryError, readFactory, stagesIn } from "../../src/factory/factory.t
 import type { Factory } from "../../src/factory/factory.ts";
 import { fetchImport, readImports } from "../../src/factory/imports.ts";
 import { readOwnRoutine } from "../../src/routine/routine.ts";
-import { copyOfFactory, setEnv, swap } from "../fake-claude.ts";
+import { copyOfFactory, flatten, setEnv, swap } from "../fake-claude.ts";
 import { FACTORY, hive } from "../fake-cli.ts";
 import { DEAD_CODE, extending, importing, sharedDefault, sharedRepo, sharedRoutine, strict, tempFolder, withImports, writeWorker } from "./imports-shared.ts";
 import { DEEP, NESTED, nested } from "./nested-shared.ts";
@@ -813,7 +813,7 @@ test("a factory with a blueprint of its own can take only workers, from a repo w
 
 test("a stage's own keys of hive's come as the import has them", (t) => {
   const { folder } = strictOf(t, (factory) => {
-    const file = path.join(factory, "factory.yaml");
+    const file = path.join(flatten(factory), "factory.yaml");
     writeFileSync(file, readFileSync(file, "utf8").replace(/(\n {4}plan:\n[^]*?x-model: )opus/, "$1sonnet"));
   });
   const plain = expanded(folder);
@@ -842,10 +842,10 @@ for (const [what, written, plain] of STAFFED) {
   });
 }
 
-/** Takes `x-may` out of each stage of a factory but the one called `keep`, or only the blueprint's worker could have a stage whose x-may is edit or change. */
+/** Takes `may` out of the x-hive of each stage of a factory but the one called `keep`, or only the blueprint's worker could have a stage whose `may` is edit or change. */
 const withoutMay = (keep?: string) => (factory: string) => {
   const file = path.join(factory, "factory.yaml");
-  const text = readFileSync(file, "utf8").replace(/^ {4}(\w+):.*\n(?: {6}.*\n)+/gm, (stage, name) => (name === keep ? stage : stage.replace(/^ {6}x-may:.*\n/m, "")));
+  const text = readFileSync(file, "utf8").replace(/^ {4}(\w+):.*\n(?: {6}.*\n)+/gm, (stage, name) => (name === keep ? stage : stage.replace(/^ {8}may:.*\n/m, "")));
   writeFileSync(file, text);
 };
 
@@ -866,7 +866,7 @@ const REPLACED: [what: string, changes: object, main: string, others: Record<str
     { plan: "reviewer", review: "reviewer" },
     (factory) => {
       const file = path.join(factory, "factory.yaml");
-      writeFileSync(file, readFileSync(file, "utf8").replace(/(\n {4}plan:\n[^]*?) {6}x-may: change\n/, "$1")); // Or only the blueprint's worker could have the stage.
+      writeFileSync(file, readFileSync(file, "utf8").replace(/(\n {4}plan:\n[^]*?) {8}may: change\n/, "$1")); // Or only the blueprint's worker could have the stage.
     },
   ],
   [
@@ -946,7 +946,7 @@ const GATES: [what: string, overrides: object, gates: Gates, shared?: (factory: 
 ];
 for (const [what, gateOverrides, gates, shared] of GATES) {
   test(`a factory whose gateOverrides have ${what} expands to one with its gates so changed, and nothing else`, (t) => {
-    const { folder } = strictOf(t, shared);
+    const { folder } = strictOf(t, (factory) => { flatten(factory); shared?.(factory); });
     const before = parse(readFileSync(path.join(expanded(folder), "factory.yaml"), "utf8")).blueprint;
     writeFileSync(path.join(folder, "factory.yaml"), stringify({ ...parse(extending()), blueprint: { extends: "base/default", gateOverrides } }));
     const plain = expanded(folder);
@@ -1654,6 +1654,7 @@ const WRONG: [what: string, wrong: Wrong][] = [
   [
     "gives a step that changes files to another worker than the blueprint's",
     {
+      shared: flatten,
       local: (folder) => { writeWorker(folder, "strict", "description: Ours.", "Ours."); staffing("build: strict")(folder); },
       problems: () => ["factory.yaml build: its x-may can only be read for a step of strict, since only foreman, the blueprint's worker, may change files"],
     },
@@ -1663,6 +1664,7 @@ const WRONG: [what: string, wrong: Wrong][] = [
   [
     "makes another worker the blueprint's own, and leaves the steps that change files with the one before",
     {
+      shared: flatten,
       local: (folder) => { recast(folder, "foreman", "custom"); recast(folder, "reviewer", "foreman"); staffing("foreman: reviewer")(folder); },
       problems: () => ["research", "fast", "plan", "build", "qa", "pr"].map((stage) => `factory.yaml ${stage}: its x-may can only be read for a step of foreman, since only reviewer, the blueprint's worker, may change files`),
     },
@@ -1811,6 +1813,7 @@ const WRONG: [what: string, wrong: Wrong][] = [
   [
     "has a step that extends a blueprint whose steps change files",
     {
+      shared: flatten,
       local: (folder) => { recast(folder, "foreman", "custom"); recast(folder, "reviewer", "foreman"); stepping("look: { extends: base/default, to: end }", "reviewer")(folder); },
       problems: () => ["research", "fast", "plan", "build", "qa", "pr"].map((stage) => `factory.yaml ${stage}: its x-may can only be read for a step of foreman, since only reviewer, the blueprint's worker, may change files`),
     },
@@ -2926,7 +2929,7 @@ test("hive expand prints a gate as the factory's gateOverrides change it, and ne
 });
 
 test("hive expand prints each of hive's keys as the import has it, flat or under x-hive", (t) => {
-  const { folder } = strictOf(t, (factory) => swap(factory, "factory.yaml", "x-may: edit ", "x-hive: { may: edit } "));
+  const { folder } = strictOf(t, (factory) => swap(flatten(factory), "factory.yaml", "x-may: edit ", "x-hive: { may: edit } "));
   const { status, stdout, stderr } = hive(folder, "expand", folder);
   assert.deepEqual([status, stderr], [0, ""]);
   const { research } = parse(stdout.slice(stdout.indexOf("\n\n") + 2)).blueprint.stages;
