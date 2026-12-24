@@ -40,12 +40,13 @@ import type { Given, Piece } from "./parameters.ts";
 import { isMissing, isThere, namesIn, readFile } from "./read.ts";
 import type { Reader } from "./read.ts";
 import { mapping, readYaml } from "./schema.ts";
+import { settledProblems } from "./servers.ts";
 
 /** The folder in ~/.hive that the expanded factories are in. */
 const EXPANDED = "expanded";
 
 /** What the records go by. It has to change with what hive makes of the same files, or refuses in them, so that no record of an older hive is taken for this one's. */
-const RECORDS = "34";
+const RECORDS = "35";
 
 /** The folder of an expanded factory for the prompts of the steps that extend, unless one of its own prompts is in a folder of that name. */
 const STEP_PROMPTS = "extended";
@@ -146,9 +147,9 @@ type Extended = { from: Import; name: string } | { problem: string } | null;
  * with what readFactory finds beside that, and otherwise leaves any problem to
  * readFactory, or to readRoutine for a routine. `ofRoutine` is as for readFactory,
  * for what is told beside those, and of what `folder` expands to. What it imports
- * is read as a factory all the same, but for what is wrong with its foreman, which
- * only `folder` itself is told, and with `anyForeman`, as for readFactory, not even
- * that.
+ * is read as a factory all the same, but for what is wrong with its foreman, and
+ * with the secrets and the MCP servers that each worker comes to, which only
+ * `folder` itself is told, and with `anyForeman`, as for readFactory, not even that.
  * What stage an automation names isn't looked at, and neither is what is in one
  * that an import gives: for a routine, stageProblems tells the first, and for a
  * factory that cards go through, readForCards tells both.
@@ -249,6 +250,7 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading:
   const changing = extendsBlueprint ? changesOf(blueprint, "blueprint", "blueprint") : null;
   const steps = stepsThatExtend.map(({ name, at, stage }) => ({ name, at, extended: follow(stage.extends, "blueprint", read), ...changesOf(stage, name, `blueprint.${at}`) }));
   const extending = new Map(workers.filter(extendsWorker).map((worker) => [worker.name, follow((worker.settings as { extends?: unknown }).extends, "worker", read)]));
+  const ofTwoPlaces = takenTwice(read.imports, workers, extending);
   const problems = [
     ...steps.reduce((left, { at, extended }) => without(left, `${SPEC} blueprint.${at}.extends`, extended), without(settings.reduce((left, extended) => without(left, `${SPEC} extends`, extended), ofSpec), `${SPEC} blueprint.extends`, taken)),
     ...[...extending].reduce((left, [name, extended]) => without(left, `workers/${name}/worker.md extends`, extended), ofWorkers),
@@ -263,7 +265,7 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading:
     ...[...extending].flatMap(([name, extended]) => (extended !== null && "problem" in extended ? [`workers/${name}: ${extended.problem}`] : [])),
     ...read.problems,
     ...loops,
-    ...takenTwice(read.imports, workers, extending),
+    ...ofTwoPlaces,
     ...selectedTwice(read.imports, "automations").problems,
     ...twice,
     ...unused,
@@ -307,6 +309,8 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading:
     }
   }
   const merging = new Map<string, Buffer>();
+  /** The settings of each worker of the plain factory, first its own and then those that its imports bring. */
+  const settingsOf = new Map(workers.map(({ name, settings }) => [name, settings]));
   for (const worker of workers) {
     const extended = extending.get(worker.name);
     if (extended == null || "problem" in extended) continue;
@@ -314,13 +318,21 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading:
     if (its === undefined) continue; // What is wrong with the import is told already.
     const filled = withOwn(its, worker, `${extended.from.alias}/${extended.name}`);
     problems.push(...filled.problems);
-    merging.set(worker.name, merged(its, worker, filled.prompt));
+    const made = combined(its, worker);
+    settingsOf.set(worker.name, made);
+    merging.set(worker.name, merged(made, filled.prompt));
+  }
+  const fromSettings = settings.map((extended) => (extended === null || "problem" in extended ? undefined : shared.get(extended.from)?.workerDefaults.get(extended.name)));
+  const workerDefaults = Object.hasOwn(spec, "workerDefaults") ? spec.workerDefaults : fromSettings.findLast((given) => given != null); // The spec doesn't say how several blocks combine, so that a later one's take the place of an earlier one's is hive's own reading.
+  // readFactory finds this in the plain factory, but with a problem above, such as the refusal of a secret, there is none. So it is told here too, where nothing keeps what each worker comes to from being known.
+  const isKnown = [ofSpec, ofWorkers, read.problems, ofTwoPlaces].every((each) => each.length === 0) && [...settings, ...extending.values()].every((extended) => extended !== null && "from" in extended) && read.imports.every((one) => shared.has(one));
+  if (isKnown && !reading.anyForeman) {
+    for (const [one, theirs] of shared) for (const name of one.workers) if (!settingsOf.has(name)) settingsOf.set(name, theirs.workers.get(name)?.settings);
+    problems.push(...[...settingsOf].flatMap(([name, worker]) => settledProblems(`workers/${name}`, { top: spec, defaults: workerDefaults, worker })));
   }
   if (problems.length > 0) throw new FactoryError(folder, problems);
 
   // With no problem, each `extends` names what an import selects, each import is read, and `staffing`, `workers` and `params` name only what is there.
-  const fromSettings = settings.map((extended) => (extended === null || "problem" in extended ? undefined : shared.get(extended.from)?.workerDefaults.get(extended.name)));
-  const workerDefaults = Object.hasOwn(spec, "workerDefaults") ? spec.workerDefaults : fromSettings.findLast((given) => given != null); // The spec doesn't say how several blocks combine, so that a later one's take the place of an earlier one's is hive's own reading.
   if (workerDefaults === undefined) throw new FactoryError(folder, [`${SPEC}: neither it nor the settings that it extends has workerDefaults`]);
   const plain = result(own, workerDefaults, changed, whole?.theirs.keys ?? new Map(), merging, shared);
   const inTheWay = promptsInTheWay(folder, changed?.blueprint ?? {}, plain);
@@ -1277,8 +1289,13 @@ function result(own: Own, workerDefaults: unknown, changed: Prompted | null, key
   return files;
 }
 
-/** The worker.md of `local`, which extends `shared`: each setting of its own in place of the shared one's, and `prompt`, which withOwn gives for the two. */
-function merged(shared: Worker, local: Worker, prompt: string): Buffer {
+/** The worker.md of a worker that extends a shared one, with `settings`, which combined gives for the two, and `prompt`, which withOwn gives. */
+function merged(settings: Record<string, unknown>, prompt: string): Buffer {
+  return Buffer.from(`---\n${stringify(settings, { lineWidth: 0, aliasDuplicateObjects: false })}---\n${prompt}\n`);
+}
+
+/** The settings of `local`, which extends `shared`: each of its own in place of the shared one's. */
+function combined(shared: Worker, local: Worker): Record<string, unknown> {
   const { extends: _, params: _params, ...own } = local.settings as Record<string, unknown>;
   const theirs = { ...(shared.settings as Record<string, unknown>) };
   // A worker can have only one of the two, which both say what it runs on, so either takes the place of both.
@@ -1286,7 +1303,7 @@ function merged(shared: Worker, local: Worker, prompt: string): Buffer {
     delete theirs.model;
     delete theirs.harness;
   }
-  return Buffer.from(`---\n${stringify({ ...theirs, ...own }, { lineWidth: 0, aliasDuplicateObjects: false })}---\n${prompt}\n`);
+  return { ...theirs, ...own };
 }
 
 /** The SHA-256 of `files`, each by its path and its bytes, in the order of their paths. The length of each keeps two sets of files from reading as one. */

@@ -13,9 +13,9 @@ export function plain(text: string): string {
   });
 }
 
-/** The text with a visible sign in place of each line break and tab, which plain leaves. It is for a line of hive's with text in it that others wrote, such as a name in a shared repo, since what follows a line break there would pass for a line of hive's own. */
+/** The text with a visible sign in place of each line break and tab, which plain leaves, and of a carriage return at its end, which plain would take for part of the line break that hive puts after it. It is for a line of hive's with text in it that others wrote, such as a name in a shared repo, since what follows a line break there would pass for a line of hive's own. */
 export function inOneLine(text: string): string {
-  return text.replaceAll("\n", "␊").replaceAll("\t", "␉");
+  return text.replaceAll("\n", "␊").replaceAll("\t", "␉").replace(/\r$/, "␍");
 }
 
 /** Such as 2nd. */
