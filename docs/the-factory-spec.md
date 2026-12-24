@@ -162,7 +162,7 @@ hive reads these parts of the spec, and does something else with them than the s
 
 ## What hive refuses of 0.2.0
 
-The spec 0.2.0 has hooks, a `networkPolicy`, shared settings, blueprints and workers that a factory takes in with `extends`, and `harness.auth`, which says where a harness gets its credentials. Of these, hive carries out only a blueprint and workers, of a factory or of [a routine](routines.md#a-routine-that-extends-an-import), that [extend what it imports](#what-a-factory-can-extend), one [shared settings block](#shared-settings) for its `workerDefaults`, and in a factory also [a step that extends](#a-step-that-extends) a blueprint. A hook that went unread could be one that was meant to refuse something, and an `auth` that went unread would have you think that a run is paid for as the factory says. So hive doesn't pass over the rest: each is a problem of the factory, and the factory, or routine, can't be used. A key in the table below, a problem of the schema or its version, a `worker.md` without [its two lines of `---`](#the-schemas), or a `factory.yaml`, `workers` or `worker.md` that [can't be read](#files-that-cant-be-read) ends the read before hive checks the factory's own steps, its prompts and the parameters that these declare. What those checks find is listed only once that is put right. An automation, or [a file that hive only checks](#files-that-hive-only-checks) and that fails its schema, holds them back too in a factory or a routine that imports or extends something. In any other, its problem is listed with what they find. In a routine, a `stage` that is missing or isn't the routine's one step holds nothing back. Every other problem of an automation there, and of such a file, also holds back [the rules that only a routine has](routines.md#a-routine-that-extends-an-import), such as that it has one step and no gate. In a factory that imports or extends something, the list can still have what is wrong with an import, or with how the factory extends it, and that holds back the same checks.
+The spec 0.2.0 has hooks, a `networkPolicy`, shared settings, blueprints and workers that a factory takes in with `extends`, and `harness.auth`, which says where a harness gets its credentials. Of these, hive carries out only a blueprint and workers, of a factory or of [a routine](routines.md#a-routine-that-extends-an-import), that [extend what it imports](#what-a-factory-can-extend), [shared settings blocks](#shared-settings) for its `workerDefaults`, and in a factory also [a step that extends](#a-step-that-extends) a blueprint. A hook that went unread could be one that was meant to refuse something, and an `auth` that went unread would have you think that a run is paid for as the factory says. So hive doesn't pass over the rest: each is a problem of the factory, and the factory, or routine, can't be used. A key in the table below, a problem of the schema or its version, a `worker.md` without [its two lines of `---`](#the-schemas), or a `factory.yaml`, `workers` or `worker.md` that [can't be read](#files-that-cant-be-read) ends the read before hive checks the factory's own steps, its prompts and the parameters that these declare. What those checks find is listed only once that is put right. An automation, or [a file that hive only checks](#files-that-hive-only-checks) and that fails its schema, holds them back too in a factory or a routine that imports or extends something. In any other, its problem is listed with what they find. In a routine, a `stage` that is missing or isn't the routine's one step holds nothing back. Every other problem of an automation there, and of such a file, also holds back [the rules that only a routine has](routines.md#a-routine-that-extends-an-import), such as that it has one step and no gate. In a factory that imports or extends something, the list can still have what is wrong with an import, or with how the factory extends it, and that holds back the same checks.
 
 hive refuses a `runner` in the same way. The spec's runners are cloud sandboxes of its own, which hive doesn't have, so an agent that was meant to run in one would run on your own computer. `runner: null` names none, and passes.
 
@@ -278,7 +278,7 @@ Every other key of the spec that hive doesn't read, such as `integrations`, is l
 | -- | -- |
 | `scorers/` | In the spec, a scorer grades a sample of finished work, and nothing there says that its result blocks or repeats a run. hive scores nothing, so you lose a measure, and not a check |
 | `benchmarks/` | hive runs no benchmark, and no card or routine goes by one. So here too you lose a measure, and not a check |
-| `settings/` | A settings block takes effect only through `extends` at the top of `factory.yaml`, and hive reads one [only from an import](#shared-settings), never from the factory's own folder |
+| `settings/` | A settings block takes effect only through `extends` at the top of `factory.yaml`, or through that of a block which this leads to, and hive reads one [only from an import](#shared-settings), never from the factory's own folder |
 | `runners/` | A runner takes effect only where a `runner` names it, which hive refuses in `workerDefaults` and in a worker. A `runner` can also be named in `scorerDefaults`, which passes and runs nothing, since hive has no scorers |
 | `routers/` | A router takes effect only through a model that starts with `router:`, which hive refuses in `workerDefaults`, in a worker and as a step's `x-model` |
 | `webhooks/` | A webhook takes effect only through a trigger of an automation. hive refuses each that is on with such a trigger, and one that is off starts nothing |
@@ -300,7 +300,7 @@ Every other key of the spec that hive doesn't read, such as `integrations`, is l
 - **A file that fails its schema is a problem of the factory or routine,** which can't be used until it is put right: the file, and then what is wrong, as in `runners/big.yaml: must NOT have additional properties: cpu`.
 - **Each file is checked by itself.** hive doesn't check that a suite's `tasks` match its task files, or that `runners/big.yaml` and `runners/big.yml` are two runners of one name.
 - **A file of any other name there is let be,** such as `runners/README.md`, and so is a suite with no `suite.yaml`.
-- **An import's own files of these kinds are let be,** at any depth of imports, as its automations and skills are. The one exception is a settings block that [a factory extends](#shared-settings).
+- **An import's own files of these kinds are let be,** at any depth of imports, as its automations and skills are. The one exception is a settings block that [a factory extends](#shared-settings), itself or through another block.
 
 The automations and skills in the factory's own folder aren't among the seven: hive refuses each skill, and each automation unless it passes its schema and has `enabled: false` or is the one that a routine can have, as told above. Import files hive does read, and it refuses one that selects `runners`, `scorers` or `routers`, as [Imports](#imports) says.
 
@@ -808,13 +808,35 @@ blueprint:
     build: { worker: lead, prompt: { file: stages/build.md }, to: end }
 ```
 
-- **`workerDefaults` of the factory's own replace the block's whole.** Nothing is merged, so a factory with only a `model` there doesn't get the block's `reasoningLevel`.
+**A block can extend others of its own source,** by their plain names, and a factory can extend several, as a list. So a team can keep a base block with variants of it, and a factory can put one block over another:
+
+```yaml
+# settings/quick.yaml in acme/parts, beside strict.yaml
+extends: strict
+workerDefaults:
+  harness: { type: claude-code, model: haiku }
+```
+
+```yaml
+# factory.yaml, with imports/base.yaml selecting strict and quick
+extends: [base/strict, base/quick]
+```
+
+hive goes through these in order, and the last `workerDefaults` that it comes to count:
+
+1. The blocks that a block's own `extends` names, in the order listed, each after those that it extends itself.
+2. That block itself.
+3. The later blocks that the factory's `extends` lists, each after its own parents in the same way.
+4. The factory's own `workerDefaults`.
+
+- **Each step replaces the whole value.** Nothing is merged, so a factory with only a `model` in its `workerDefaults` doesn't get a block's `reasoningLevel`, and `quick` above has none either. A block with no `workerDefaults` changes nothing.
+- **That a later block of the factory's list wins over an earlier one is hive's own reading.** The spec doesn't say how several blocks combine.
+- **The import needn't select a block that only another block extends.** That block is a file in the same `settings/`, and is held to the same rules as one that the factory names.
 - **The file is in the `settings/` of the import's folder,** which is its `path`, or the repo's root without one. Its name ends in `.yaml`, and `.yml` doesn't count.
 - **An import that selects only settings needs no `factory.yaml` in that folder,** and hive reads no factory that is there.
 - **hive takes only the `workerDefaults` of a block.** Its `description`, `integrations`, `scorerDefaults` and any `x-` key at its top are left alone.
-- **What hive refuses in `factory.yaml`, it refuses in a block that the factory extends,** also when the factory has `workerDefaults` of its own: each key of `factory.yaml` and its `workerDefaults` in [the table above](#what-hive-refuses-of-020) that a block can have, [a `reasoningLevel` that hive can't give](step-keys.md#setting-a-workers-effort), and [one of hive's own keys](#one-of-hives-own-keys-in-the-wrong-place) in `workerDefaults`, flat or [under `x-hive`](#what-is-wrong-with-an-x-hive). The words are the same, after the block's place: `imports/base.yaml: settings strict: it has hooks, which hive can't run yet`, or `imports/base.yaml: settings strict workerDefaults: it names a runner, and hive runs every agent on this computer`.
+- **What hive refuses in `factory.yaml`, it refuses in a block that the factory extends,** itself or through another block, also when the factory has `workerDefaults` of its own: each key of `factory.yaml` and its `workerDefaults` in [the table above](#what-hive-refuses-of-020) that a block can have, [a `reasoningLevel` that hive can't give](step-keys.md#setting-a-workers-effort), and [one of hive's own keys](#one-of-hives-own-keys-in-the-wrong-place) in `workerDefaults`, flat or [under `x-hive`](#what-is-wrong-with-an-x-hive). The words are the same, after the block's place: `imports/base.yaml: settings strict: it has hooks, which hive can't run yet`, or `imports/base.yaml: settings strict workerDefaults: it names a runner, and hive runs every agent on this computer`.
 - **A block that is selected and that nothing extends isn't read,** so it can hold anything. Its file has to be there all the same, and can't be a link.
-- **For now, a factory extends only one block, and a block extends none.**
 
 `<repo>` and `<path>` are as [below](#the-expanded-factory):
 
@@ -824,14 +846,13 @@ blueprint:
 | There is no such import file | `factory.yaml: it extends base/strict, and there is no imports/base.yaml` |
 | `extends` isn't an alias and a name | `factory.yaml: it extends "strict", which must be as in <import>/<settings>` |
 | It names a part of the spec's own, under `warp/` or `team/` | `factory.yaml: it extends warp/strict, and hive has none of the spec's own parts` |
-| It lists more than one block. A list of one passes | `factory.yaml: it extends more than one settings block, which hive can't read yet` |
-| The file of a selected block isn't there, also when nothing extends it | `imports/base.yaml: <repo> has no settings/strict.yaml` |
+| The file of a selected block isn't there, also when nothing extends it, or that of a block that another one extends | `imports/base.yaml: <repo> has no settings/strict.yaml` |
 | That file, or `settings`, is a link | `imports/base.yaml: settings/strict.yaml in <path> is a link, and hive takes only files` |
 | The block can't be read, or hive can't look into the folder that it is in, which is a problem of each selected block, also of one that nothing extends | `imports/base.yaml: settings strict: it can't be read: `, and then why |
 | It isn't YAML, or fails `settings.schema.json` | `imports/base.yaml: settings strict`, and then what is wrong, as for `factory.yaml` |
 | Its `extends` has a mapping, for another source | `imports/base.yaml: settings strict: it extends a block of another source, which hive can't read yet` |
-| Its `extends` has a plain name | `imports/base.yaml: settings strict: it extends another block, which hive can't read yet` |
-| Nothing else is wrong, and neither the factory nor the block has `workerDefaults` | `factory.yaml: neither it nor the settings that it extends has workerDefaults` |
+| Blocks extend each other in a circle, which is one problem, of the first of them that hive comes to | `imports/base.yaml: settings a: it extends itself, through b`, or with more on the way, `through b and c`. For a block that names itself, `imports/base.yaml: settings a: it extends itself` |
+| Nothing else is wrong, and neither the factory nor any of the blocks has `workerDefaults` | `factory.yaml: neither it nor the settings that it extends has workerDefaults` |
 
 #### Extending a factory that extends
 
@@ -848,7 +869,7 @@ blueprint:
 
 #### The expanded factory
 
-**hive expands such a factory into a plain one,** with no `extends`, no `staffing`, no `workers` in its blueprint, no `gateOverrides`, no `params` and no `imports/`, and a card goes through that. Its `workerDefaults` are the factory's own, or else those of [the settings block](#shared-settings) that it extends. It does so for `hive run`, the watch, `hive show`, `hive factories`, `hive space new` and `hive space factory`, and for a routine, `hive do`. A factory that imports and extends nothing is read from its own folder, as ever.
+**hive expands such a factory into a plain one,** with no `extends`, no `staffing`, no `workers` in its blueprint, no `gateOverrides`, no `params` and no `imports/`, and a card goes through that. Its `workerDefaults` are the factory's own, or else those that [the settings blocks](#shared-settings) it extends come to. It does so for `hive run`, the watch, `hive show`, `hive factories`, `hive space new` and `hive space factory`, and for a routine, `hive do`. A factory that imports and extends nothing is read from its own folder, as ever.
 
 - **Each expanded factory has a folder of its own,** `~/.hive/expanded/<hash>/`, where the hash is the SHA-256 of its files. hive writes it into a folder beside that one, which gets its name only once all the files are there and hive has read them as a factory with no problem. The same files always give the same folder, and hive never changes one.
 - **What is expanded once isn't expanded again.** A `.json` file beside the folders keeps which one a factory's own files gave, so hive needs neither the network nor the fetched copy again until one of those files changes. An inner factory that imports or extends something has a folder and such a file of its own, so two factories that extend it have it expanded only once. A newer hive that refuses more, or makes something else of the same files, expands it again.
