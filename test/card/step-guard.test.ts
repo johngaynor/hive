@@ -964,6 +964,9 @@ const GUARDED: [command: string, says: string][] = [
   ["git diff -- -a/../../outside.txt README.md", "refused"],
   ["git diff -- --a/../../outside.txt README.md", "refused"],
   ["git diff --end-of-options -a/../../outside.txt README.md", "refused"],
+  // Not only the word right after it.
+  ["git diff -- README.md -a/../../outside.txt", "refused"],
+  ["git diff --end-of-options README.md -a/../../outside.txt", "refused"],
   ["git diff -- -link README.md", "refused"],
   ["git diff -- -- README.md", "refused"],
   ["cd src && git diff -- -a/../../../outside.txt -b", "refused"],
@@ -1506,6 +1509,7 @@ const GUARDED: [command: string, says: string][] = [
   ["git hash-object -- ../outside.txt", "refused"],
   ["git hash-object outside-link", "refused"],
   ["git hash-object -- -link", "refused"],
+  ["git hash-object -- README.md -link", "refused"],
   ["git hash-object --end-of-options -link", "refused"],
   // Only the first `--` ends the options, and one after it, or after `--end-of-options`, is a path.
   ["git hash-object -w -- --", "refused"],
