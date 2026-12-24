@@ -10,6 +10,7 @@ import { expanded, filesIn } from "../factory/expand.ts";
 import { SPEC, allOf, readFactory, sharedWithin } from "../factory/factory.ts";
 import type { Factory } from "../factory/factory.ts";
 import { fetchAll } from "../factory/imports.ts";
+import { inOneLine } from "../plain.ts";
 import { isMisnamed } from "../space/space.ts";
 import type { SpaceListing } from "../space/space.ts";
 import { fail, say } from "./out.ts";
@@ -31,7 +32,7 @@ export function expandedText(folder: string): string {
   const plain = expanded(folder);
   readFactory(plain); // One that extends nothing may be broken too, or not be there.
   if (plain === folder) return `${folder} extends nothing, so hive reads it as it is.`;
-  const files = filesIn(plain).map((file) => `  ${file}`);
+  const files = filesIn(plain).map((file) => `  ${inOneLine(file)}`); // Its folders and files can be named in a shared repo.
   return [`${folder} expands to ${plain}, with these files:`, ...files, "", readFileSync(path.join(plain, SPEC), "utf8").trimEnd()].join("\n");
 }
 
