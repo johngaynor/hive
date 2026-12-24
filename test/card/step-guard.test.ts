@@ -3688,7 +3688,7 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   const heredoc = " --body-file - <<'EOF'\nA body\nEOF";
   for (const command of ["gh pr create", `gh pr create --title x${heredoc}`, "gh pr create --title x > out.txt", "gh pr edit 1 --title x"]) assert.equal(await guardWhy(trial.args, trial.folder, { command }), "This session may open and edit no pull request. Say in your answer what a pull request would.", `${command} is refused in a trial with what to do instead, and not with a commit, which a session that may only read can't make`);
   for (const command of ["gh pr merge 1", "gh pr view 1 && ls", `gh pr view 1${heredoc}`]) {
-    const why = await guardWhy(trial.args, trial.folder, { command });
+    const why = (await guardWhy(trial.args, trial.folder, { command })).replace(new RegExp(` ${onlyHuman}$`), ""); // The refusal of a command with another in it ends with that too.
     assert.match(why, /no push, since this session may push no branch; and `gh` with `pr view`, `pr list`, `pr checks`, `pr diff`, `run view`, `run list`, `issue view` or `issue list`\.$/, `${command} is refused in a trial with the forms that are taken there`);
     assert.doesNotMatch(why, /pr create|pr edit|body/, `the refusal of ${command} in a trial names nothing that is refused there`);
   }
