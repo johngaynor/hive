@@ -72,6 +72,19 @@ for (const [what, text, automerge, except, commands, issues = null, design = {},
   });
 }
 
+/** Each row is a hive.yaml, and whether completed issues are archived without waiting for a day then. */
+const ARCHIVE_DONE: [text: string, archiveDone: boolean][] = [
+  ["commands: []", true],
+  ["archive-done: true", true],
+  ["archive-done: false", false],
+];
+
+for (const [text, archiveDone] of ARCHIVE_DONE) {
+  test(`with only ${text} in hive.yaml, completed issues ${archiveDone ? "don't wait" : "wait"} for a day to be archived`, () => {
+    assert.equal(parseHiveFile(text).archiveDone, archiveDone);
+  });
+}
+
 for (const [what, tamper] of TAMPERED) {
   test(`a repo's commands are those on origin's default branch, also after ${what}`, (t) => {
     const { checkout } = tamperedRepo(t, tamper);
@@ -160,6 +173,8 @@ const BAD: [what: string, text: string, problem: string][] = [
   ["a key hive doesn't know", "commands: []\ntools: [Edit]", "hive doesn't know the key tools"],
   ["an automerge that is text", "commands: []\nautomerge: yes", 'automerge has to be true or false, not "yes"'],
   ["an automerge with no value", "automerge:", "automerge has to be true or false, not null"],
+  ["an archive-done that is text", "commands: []\narchive-done: yes", 'archive-done has to be true or false, not "yes"'],
+  ["an archive-done with no value", "archive-done:", "archive-done has to be true or false, not null"],
   ["something else than a list beside automerge", "commands:\nautomerge: true", "it needs a list called commands"],
   ["an entry that isn't text", "commands: [just lint, 12]", `12 ${NOT_PLAIN}`],
   ["an empty entry", 'commands: [""]', `"" ${NOT_PLAIN}`],

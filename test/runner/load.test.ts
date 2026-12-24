@@ -28,12 +28,12 @@ function begin(t: TestContext): { home: string; at: (minute: number) => void } {
   return { home, at: (minute) => t.mock.timers.setTime(BEGAN + minute * MINUTE) };
 }
 
-type Kept = [minute: number, own: number, rented: number, running: number, waiting: number];
+type Kept = [minute: number, own: number, rented: number, running: number, shards: number | undefined, waiting: number];
 /** The lines of the file, each with its minute since BEGAN. */
-const kept = (): Kept[] => readLoads().map(({ time, own, rented, running, waiting }) => [(Date.parse(time) - BEGAN) / MINUTE, own, rented, running, waiting]);
+const kept = (): Kept[] => readLoads().map(({ time, own, rented, running, shards, waiting }) => [(Date.parse(time) - BEGAN) / MINUTE, own, rented, running, shards, waiting]);
 const minutes = () => kept().map(([minute]) => minute);
 
-const COUNTS = { own: 4, rented: 6, running: 6, waiting: 3 };
+const COUNTS = { own: 4, rented: 6, running: 6, shards: 2, waiting: 3 };
 
 /** A day, in minutes. */
 const DAY = 24 * 60;
@@ -66,7 +66,7 @@ for (const [what, looks, lines] of LOOKS) {
   });
 }
 
-test("a line of the load has the time and the four counts, only the user can read the file, and damaged lines are left out", (t) => {
+test("a line of the load has the time and the five counts, only the user can read the file, a line from before the shards were counted is kept, and damaged lines are left out", (t) => {
   const { at } = begin(t);
   const file = dispatcherFile("load.jsonl");
   assert.deepEqual(readLoads(), [], "there is no file");
@@ -74,11 +74,13 @@ test("a line of the load has the time and the four counts, only the user can rea
   const look = openLoads(assert.fail);
   at(1);
   look(Date.now(), () => COUNTS);
-  assert.equal(readFileSync(file, "utf8"), '{"time":"2026-12-22T14:16:20.000Z","own":4,"rented":6,"running":6,"waiting":3}\n');
+  assert.equal(readFileSync(file, "utf8"), '{"time":"2026-12-22T14:16:20.000Z","own":4,"rented":6,"running":6,"shards":2,"waiting":3}\n');
   assert.equal(statSync(file).mode & 0o777, 0o600);
   const lineWith = (other: object) => JSON.stringify({ time: "2026-12-22T14:17:00.000Z", ...COUNTS, ...other });
-  appendFileSync(file, ["null", "[]", "3", lineWith({ time: "then" }), lineWith({ own: "4" }), lineWith({ rented: -1 }), lineWith({ waiting: undefined }), '{"time":"2026'].join("\n"));
-  assert.deepEqual(minutes(), [1]);
+  const older = lineWith({ time: "2026-12-22T14:18:20.000Z", shards: undefined });
+  const damaged = [{ time: "then" }, { own: "4" }, { rented: -1 }, { waiting: undefined }, { shards: -1 }, { shards: 1.5 }, { shards: "2" }, { shards: null }];
+  appendFileSync(file, ["null", "[]", "3", older, ...damaged.map(lineWith), '{"time":"2026'].join("\n"));
+  assert.deepEqual(kept(), [[1, 4, 6, 6, 2, 3], [3, 4, 6, 6, undefined, 3]]);
 });
 
 test("a line of the load that can't be written is left out, and why is said once, until one could be written or the reason is another, also when the file can't be read as the dispatcher starts or once the clock was set back", (t) => {
@@ -225,26 +227,26 @@ async function dispatching(t: TestContext) {
   return { ...here, at, file, work, handIn, lineAt };
 }
 
-test("the dispatcher keeps how many own and rented machines are connected, how many runs they have and how many wait, each minute", { timeout: LIMIT }, async (t) => {
+test("the dispatcher keeps how many own and rented machines are connected, how many runs they have, how many of those are shards and how many runs wait, each minute", { timeout: LIMIT }, async (t) => {
   const { file, work, handIn, lineAt } = await dispatching(t);
   assert.equal(existsSync(dispatcherFile("load.jsonl")), false, "it started in this minute");
-  assert.deepEqual(await lineAt(1), [2, 2, 0, 0], "this Mac is an own one");
+  assert.deepEqual(await lineAt(1), [2, 2, 0, 0, 0], "this Mac is an own one");
   file("off", "this Mac\nmini\n");
-  assert.deepEqual(await lineAt(2), [1, 2, 0, 0], "a rented one that is switched off costs all the same");
+  assert.deepEqual(await lineAt(2), [1, 2, 0, 0, 0], "a rented one that is switched off costs all the same");
   for (const shard of ["1/3", "2/3", "3/3"]) await handIn("a", { shard });
-  assert.deepEqual(await lineAt(3), [1, 2, 0, 1], "the shards of one run count once while they wait");
+  assert.deepEqual(await lineAt(3), [1, 2, 0, 0, 1], "the shards of one run count once while they wait, and not yet as shards");
   await handIn("b");
-  assert.deepEqual(await lineAt(4), [1, 2, 0, 2]);
+  assert.deepEqual(await lineAt(4), [1, 2, 0, 0, 2]);
   await work("studio", true);
-  assert.deepEqual(await lineAt(5), [1, 2, 1, 1], "a machine has a shard of a, so only b waits");
+  assert.deepEqual(await lineAt(5), [1, 2, 1, 1, 1], "a machine has a shard of a, so only b waits");
   await work("mini-2", true);
-  assert.deepEqual(await lineAt(6), [1, 2, 2, 0]);
+  assert.deepEqual(await lineAt(6), [1, 2, 2, 1, 0], "b is no shard");
   file("off", "this Mac\n");
   await until("mini is on", async () => (await standsHere())!.machines.find(({ name }) => name === "mini")!.state === "idle");
   await work("mini", true);
-  assert.deepEqual(await lineAt(7), [1, 2, 3, 0], "two shards of a count as two");
+  assert.deepEqual(await lineAt(7), [1, 2, 3, 2, 0], "two shards of a count as two");
   file("prices", "60 mini\n");
-  assert.deepEqual(await lineAt(8), [2, 1, 3, 0], "mini-2 has no price any more");
+  assert.deepEqual(await lineAt(8), [2, 1, 3, 2, 0], "mini-2 has no price any more");
 });
 
 test("the dispatcher keeps no line for the time when none ran, drops the old ones as it starts, and says when it can't write one", { timeout: 2 * LIMIT }, async (t) => {

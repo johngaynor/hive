@@ -73,13 +73,13 @@ export interface Tracker {
   renameLabel?(place: string, from: string, to: string, dryRun?: boolean): Promise<"renamed" | "none">;
   /**
    * Lists the issues in such a place that the watch is to archive, which are
-   * those that were completed, however recently, or cancelled more than a day
-   * ago. One that still has an open sub-issue is left out, since hive reads the
-   * parent of that, and so is one that is archived already. It lists no more than
-   * one page, so there can be others. Throws as read does. A tracker that
-   * archives nothing leaves this out.
+   * those that were completed or cancelled more than a day ago, and with
+   * `archiveDone` also those completed since. One that still has an open
+   * sub-issue is left out, since hive reads the parent of that, and so is one
+   * that is archived already. It lists no more than one page, so there can be
+   * others. Throws as read does. A tracker that archives nothing leaves this out.
    */
-  toArchive?(place: string): Promise<IssueName[]>;
+  toArchive?(place: string, archiveDone: boolean): Promise<IssueName[]>;
   /** Archives `issue`, which deletes nothing. Throws as read does when it can't. A tracker that leaves out toArchive leaves this out too. */
   archive?(issue: IssueName): Promise<void>;
   /**

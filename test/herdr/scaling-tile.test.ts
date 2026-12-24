@@ -69,11 +69,11 @@ const keptOf = (now: number) => ({
 const MEDIAN_KEPT = { "24 hours": "49s", "7 days": "50s", "30 days": "1m 28s" };
 const SCALED_KEPT = { "24 hours": { rents: 1, refused: 0 }, "7 days": { rents: 3, refused: 0 }, "30 days": { rents: 3, refused: 1 } };
 
-test("scaling.ts prints the chart and the figures of the lines that are kept, of all repos, without a damaged one", async (t) => {
+test("scaling.ts prints the chart and the figures of the lines that are kept, of all repos, without a damaged one, and the same whether or not a line has how many runs were shards", async (t) => {
   const before = Date.now();
-  const lines = linesOf(before, [9000, 300, 20, 1]);
+  const lines = linesOf(before, [9000, 301, 22, 1]);
   const { said } = await printed(t, (file, others) => {
-    writeFileSync(file, `${textOf(lines)}{"time":"20`);
+    writeFileSync(file, `${textOf(lines.map((line, i) => (i < 2 ? line : { ...line, shards: 1 })))}{"time":"20`);
     writeFileSync(others.compute, keptOf(before).compute);
     writeFileSync(others.scaler, keptOf(before).scaler);
   });

@@ -1,10 +1,11 @@
 // Reads what a repo says of its cards: the commands that it lets their agents
 // run, beside those that hive always allows, its settings for Claude Code,
 // whether their pull requests merge by themselves, which paths keep one from
-// that, where a routine's card is made an issue, the designs on claude.ai
-// that are its cards' to read, the local services that its cards need, into
-// how many shards a run of its tests is split at most, and which test areas run
-// on one machine only.
+// that, where a routine's card is made an issue, whether completed issues are
+// archived without waiting for a day, the designs on claude.ai that are its
+// cards' to read, the local services that its cards need, into how many shards a
+// run of its tests is split at most, and which test areas run on one machine
+// only.
 // Only the files on origin's default branch count. A card's agent can change
 // those in its own worktree, and could otherwise allow itself anything before a
 // human saw it.
@@ -20,7 +21,7 @@ import { parseServices } from "../services/services.ts";
 import type { Services } from "../services/services.ts";
 import { TRACKERS } from "../trackers/index.ts";
 
-/** The file with the commands, automerge, automerge-except, issues, design, services, test-shards and test-on, at the root of the repo. */
+/** The file with the commands, automerge, automerge-except, issues, archive-done, design, services, test-shards and test-on, at the root of the repo. */
 export const COMMANDS_FILE = "hive.yaml";
 
 /** The file with the settings, by its path from there. */
@@ -126,16 +127,21 @@ function isTestOn(value: unknown): value is Record<string, string> {
   return Object.entries(value).every(([area, machine]) => AREA.test(area) && typeof machine === "string" && (machine === OWN || isName(machine)));
 }
 
+interface Archiving {
+  /** Whether the watch archives a completed issue however recently it was completed, rather than once a day has gone by. */
+  archiveDone: boolean;
+}
+
 /** What hive.yaml says, by its text, or a HiveError that lists everything wrong with it. */
-export function parseHiveFile(text: string): Automerge & Pick<Rules, "commands" | "issues" | "design" | "services" | "shards" | "testOn"> {
+export function parseHiveFile(text: string): Automerge & Archiving & Pick<Rules, "commands" | "issues" | "design" | "services" | "shards" | "testOn"> {
   let data: unknown;
   try {
     data = parse(text);
   } catch (error) {
     throw unusable(COMMANDS_FILE, [`it isn't YAML: ${(error as Error).message.split("\n")[0]}`]);
   }
-  const { automerge, "automerge-except": listed, issues, design: named, services: wanted, "test-shards": split, "test-on": pins, ...rest } = Object(data) as Record<string, unknown>;
-  const { commands = [automerge, listed, issues, named, wanted, split, pins].every((value) => value === undefined) ? undefined : [], ...others } = rest;
+  const { automerge, "automerge-except": listed, issues, "archive-done": archiveDone, design: named, services: wanted, "test-shards": split, "test-on": pins, ...rest } = Object(data) as Record<string, unknown>;
+  const { commands = [automerge, listed, issues, archiveDone, named, wanted, split, pins].every((value) => value === undefined) ? undefined : [], ...others } = rest;
   const problems = Array.isArray(data) ? [] : Object.keys(others).map((key) => `hive doesn't know the key ${key}`);
   if (automerge !== undefined && typeof automerge !== "boolean") problems.push(`automerge has to be true or false, not ${JSON.stringify(automerge)}`);
   if (listed !== undefined && !Array.isArray(listed)) problems.push(`automerge-except has to be a list, not ${JSON.stringify(listed)}`);
@@ -147,6 +153,7 @@ export function parseHiveFile(text: string): Automerge & Pick<Rules, "commands" 
   }
   const place = typeof issues === "string" && TRACKERS.some((tracker) => tracker.isPlace(issues)) ? issues : null;
   if (issues !== undefined && place === null) problems.push(`issues has to be github, or a team's key, in capitals and digits, such as LAB, not ${JSON.stringify(issues)}`);
+  if (archiveDone !== undefined && typeof archiveDone !== "boolean") problems.push(`archive-done has to be true or false, not ${JSON.stringify(archiveDone)}`);
   const design = parseDesigns(named, problems);
   const services = parseServices(wanted, problems);
   const shards = typeof split === "number" && Number.isInteger(split) && split >= 2 ? split : null;
@@ -158,7 +165,7 @@ export function parseHiveFile(text: string): Automerge & Pick<Rules, "commands" 
     if (typeof entry !== "string" || !PLAIN.test(entry)) problems.push(`${JSON.stringify(entry)} has to be one exact command, in plain words with one space between them`);
   }
   if (problems.length > 0) throw unusable(COMMANDS_FILE, problems);
-  return { commands: commands as string[], automerge: automerge === true, except, issues: place, design, services, shards, testOn };
+  return { commands: commands as string[], automerge: automerge === true, except, issues: place, archiveDone: archiveDone !== false, design, services, shards, testOn };
 }
 
 /** The settings in the file's text. Going on without those that can't be read would leave out what they refuse. */

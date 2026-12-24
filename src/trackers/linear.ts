@@ -265,13 +265,14 @@ export const linear: Tracker = {
     } while (after !== undefined);
     return found;
   },
-  /** The query asks for no others, but what is archived by mistake is out of sight, so each is checked here too. When an issue was completed isn't compared with this computer's clock, which can be behind Linear's. */
-  async toArchive(team) {
-    const { issues } = await ask<{ issues: { nodes: ClosedAnswer[] } }>(`list the closed issues of the team ${team}`, canSeeTeam, CLOSED, { team });
+  /** The query asks for no others, but what is archived by mistake is out of sight, so each is checked here too. With `archiveDone`, when an issue was completed isn't compared with this computer's clock, which can be behind Linear's. */
+  async toArchive(team, archiveDone) {
+    const { issues } = await ask<{ issues: { nodes: ClosedAnswer[] } }>(`list the closed issues of the team ${team}`, canSeeTeam, closedQuery(archiveDone), { team });
     const isLongAgo = (at: string | null) => at !== null && Date.now() - Date.parse(at) > DAY;
     return issues.nodes
       .filter(({ state, team: own, completedAt, canceledAt, children }) => {
-        const isDue = state.type === "completed" ? completedAt !== null : state.type === "canceled" && isLongAgo(canceledAt);
+        const isDoneDue = archiveDone ? completedAt !== null : isLongAgo(completedAt);
+        const isDue = state.type === "completed" ? isDoneDue : state.type === "canceled" && isLongAgo(canceledAt);
         return own.key === team && isDue && children.nodes.length === 0;
       })
       .map(({ id, identifier, title, url }) => ({ id, name: identifier, title, link: url }));
@@ -426,16 +427,16 @@ function isBlocked({ inverseRelations: { nodes } }: ToDoRelations): boolean {
 
 const DAY = 24 * 60 * 60_000;
 /**
- * A page of a team's issues that were completed, however recently, or cancelled
- * more than a day ago, each with an open sub-issue if it has one. A cancelled
- * one waits so that a card that was stopped from Linear can still be moved back
- * to Todo. Linear leaves out the archived unless asked, and takes `-P1D` as a
- * day before now. The types that aren't open are named, so that one that hive
- * doesn't know counts as open.
+ * Asks for a page of a team's issues that were completed or cancelled more than
+ * a day ago, and with `archiveDone` also those completed since, each with an open
+ * sub-issue if it has one. A cancelled one always waits, so that a card that was
+ * stopped from Linear can still be moved back to Todo. Linear leaves out the
+ * archived unless asked, and takes `-P1D` as a day before now. The types that
+ * aren't open are named, so that one that hive doesn't know counts as open.
  */
-const CLOSED = `query ($team: String!) {
+const closedQuery = (archiveDone: boolean) => `query ($team: String!) {
   issues(first: 250, filter: { team: { key: { eq: $team } }, or: [
-    { state: { type: { eq: "completed" } } }
+    { state: { type: { eq: "completed" } }${archiveDone ? "" : ', completedAt: { lt: "-P1D" }'} }
     { state: { type: { eq: "canceled" } }, canceledAt: { lt: "-P1D" } }
   ] }) {
     nodes {
