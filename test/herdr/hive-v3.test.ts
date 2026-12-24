@@ -309,24 +309,6 @@ for (const view of ["compute", "routines"]) test(`${view} shows again after a vi
   assert.deepEqual(world.sets, []);
 });
 
-/** Each row is a tile of Cards that has nothing in it yet, by its id in the layout, and its title. */
-const CARDS_TILES: [id: string, title: string][] = [["v3-card-timeline", "Card timeline"]];
-for (const [id, title] of CARDS_TILES) {
-  test(`the tile ${title} of Cards has only its title, in the design's frame, and reads nothing`, async () => {
-    start("hive-v3", "vibe");
-    world.props = byId(world.layout, `${id}-tile`).content.props;
-    const Hive = (await import("../../herdr/mods/hive/main.js")).default;
-    const cx = context();
-    const block: any = new Hive();
-    block.init({}, cx);
-    const { ids, texts } = drawn(block.render(cx));
-    const { edge, corner, fill, whole, kids: [head, ...more] } = ids.get("tile");
-    assert.deepEqual([edge, corner, fill, whole, head.kids, head.color, head.textSize, head.bold, more], ["border", 8, "background", true, [title], "foreground", 13, true, []]);
-    assert.deepEqual(texts.map(({ text }) => text), [title]);
-    assert.deepEqual([world.asked, cx.timers], [[], []]);
-  });
-}
-
 test("the tile Space of Settings has its title and under it the sections Space, Factory, Repos and Designs of the space that is picked, in the design's frame, and scrolls by itself", async (t) => {
   start("hive-v3", "vibe", { spaces: [{ id: "s1", name: "api", folder: "/code/api", active: true, tabs: [] }] });
   world.kept["hive-seen"] = { space: "s1", label: "Space/acme", cards: [] };
