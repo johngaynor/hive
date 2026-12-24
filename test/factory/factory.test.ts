@@ -14,19 +14,20 @@ import { readOwnRoutine } from "../../src/routine/routine.ts";
 import { DEFAULT, DOCS, FACTORY, copyOfFactory, copyOfFactoryWithNoModels, swap, withoutApp } from "../fake-claude.ts";
 import { nested } from "./nested-shared.ts";
 
-/** Each row is a factory that hive ships, the folder in hive-factories of the one that it extends, and what it selects there. */
-const SHIPPED: [folder: string, theirs: string, blueprints: string[], workers: string[]][] = [
-  [DEFAULT, "factories/default", ["default"], ["foreman", "reviewer"]],
-  [DOCS, "factories/docs", ["docs"], ["writer", "editor"]],
+/** Each row is a factory that hive ships, the folder in hive-factories of the one that it extends, and the one bundle that it selects by there. */
+const SHIPPED: [folder: string, theirs: string, bundle: string][] = [
+  [DEFAULT, "factories/default", "default"],
+  [DOCS, "factories/docs", "docs"],
 ];
 
 test("each factory that hive ships is a factory.yaml and one import of its own folder in hive-factories, both at the same commit", () => {
-  const commits = SHIPPED.map(([folder, theirs, blueprints, workers]) => {
+  const commits = SHIPPED.map(([folder, theirs, bundle]) => {
     assert.deepEqual(readdirSync(folder, { recursive: true }).sort(), ["factory.yaml", "imports", "imports/base.yaml"], folder);
     const { imports, problems } = readImports(folder);
     assert.deepEqual(problems, []);
     const { commit, ...rest } = imports[0]!;
-    assert.deepEqual(rest, { alias: "base", file: "imports/base.yaml", host: "github.com", owner: "johngaynor", repo: "hive-factories", path: theirs, blueprints, workers, settings: [] });
+    const none = { blueprints: [], workers: [], settings: [] };
+    assert.deepEqual(rest, { alias: "base", file: "imports/base.yaml", host: "github.com", owner: "johngaynor", repo: "hive-factories", path: theirs, ...none, bundles: { names: [bundle], exclude: none } });
     assert.match(commit, /^[0-9a-f]{40}$/);
     return commit;
   });
