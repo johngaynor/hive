@@ -253,8 +253,8 @@ for (const [what, make, settings, step, problem] of STAGES) {
 const taking = (selector: string) => (folder: string) => appendFileSync(path.join(folder, "imports/base.yaml"), `automations: ${selector}\n`);
 const RIGHT_ONE = `stage: build\ntriggers: [${DO}]`;
 const AT_BASE = "imports/base.yaml";
-/** Each row is the automations that a factory imports: how the shared factory gets them, what the own folder has, and the names of the factory's automations or its problems, with <own> for that folder. */
-const TAKEN: [what: string, shared: (factory: string) => void, local: (folder: string, sha: string) => void, gives: string[] | { problems: string[] }][] = [
+/** Each row is the automations that a factory imports: how the shared factory gets them, what the own folder has, and the names of the factory's automations or its problems, with <own> for that folder. What the own folder gets gives what it closed. */
+const TAKEN: [what: string, shared: (factory: string) => void, local: (folder: string, sha: string) => string | void, gives: string[] | { problems: string[] }][] = [
   ["that its import file selects", automation("nightly", RIGHT_ONE), taking("{ include: [nightly] }"), ["nightly"]],
   ["that its import file selects, beside its own", automation("nightly", RIGHT_ONE), (folder) => { taking("{ include: [nightly] }")(folder); automation("early", RIGHT_ONE)(folder); }, ["early", "nightly"]],
   ["of which its import file excludes one", (factory) => { for (const name of ["nightly", "weekly"]) automation(name, RIGHT_ONE)(factory); }, taking("{ include: [nightly, weekly], exclude: [weekly] }"), ["nightly"]],
@@ -263,10 +263,10 @@ const TAKEN: [what: string, shared: (factory: string) => void, local: (folder: s
   ["of which its import has only the folder", (factory) => overriding("automations/nightly")(factory), taking("{ include: [nightly] }"), { problems: [`${AT_BASE}: it selects the automation nightly, and factories/default has no ${NIGHTLY}`] }],
   ["of which its import has a folder in the place of the file", overriding(NIGHTLY), taking("{ include: [nightly] }"), { problems: [`${AT_BASE}: ${NIGHTLY}: it can't be read: EISDIR: illegal operation on a directory, read`] }],
   [
-    "while a file is in the place of its own",
+    "while its own are in a folder that is closed",
     automation("nightly", RIGHT_ONE),
-    (folder) => { taking("{ include: [nightly] }")(folder); writeFileSync(path.join(folder, "automations"), ""); },
-    { problems: ["automations: it can't be read: ENOTDIR: not a directory, scandir '<own>/automations'"] },
+    (folder) => { taking("{ include: [nightly] }")(folder); return shutting("automations")(folder); },
+    { problems: ["automations: it can't be read: EACCES: permission denied, scandir '<own>/automations'"] },
   ],
   [
     "that are a link in its import",
@@ -297,11 +297,15 @@ for (const [what, shared, local, gives] of TAKEN) {
   test(`a factory that imports automations ${what} ${Array.isArray(gives) ? "has those that it takes" : "can't be used for cards"}`, (t) => {
     const { folder, sha } = strictOf(t, shared);
     readForCards(folder); // Without them it can be used.
-    local(folder, sha);
-    // Twice, so that what is on record by then is read too.
-    for (const time of ["first", "second"]) {
-      if (!Array.isArray(gives)) assert.deepEqual(problemsIn(() => readForCards(folder)).map((problem) => problem.replace(folder, "<own>")), gives.problems, time);
-      else assert.deepEqual(readForCards(folder).automations.map(({ name, step, text }) => [name, step, text]), gives.map((name) => [name, "build", "Look for what broke.\n"]), time);
+    const shut = local(folder, sha);
+    try {
+      // Twice, so that what is on record by then is read too.
+      for (const time of ["first", "second"]) {
+        if (!Array.isArray(gives)) assert.deepEqual(problemsIn(() => readForCards(folder)).map((problem) => problem.replace(folder, "<own>")), gives.problems, time);
+        else assert.deepEqual(readForCards(folder).automations.map(({ name, step, text }) => [name, step, text]), gives.map((name) => [name, "build", "Look for what broke.\n"]), time);
+      }
+    } finally {
+      if (typeof shut === "string") chmodSync(shut, 0o700); // So that it can be cleared away.
     }
   });
 }
