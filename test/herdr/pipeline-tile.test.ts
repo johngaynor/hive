@@ -127,8 +127,8 @@ test("the Pipeline tile has its head row, a column as wide as the others for eac
   assert.equal(ids.get("pipeline-pile").kids[0].fill, "ansi1");
 
   /** The columns that have a ground of their own, which is a faint tint behind what is in them and moves nothing. */
-  const grounds = ids.get("pipeline-columns").kids.flatMap(({ elementId, holds, kids: [first] }: any) => (first.apartFromFlow === true ? [[elementId, holds, first.whole, first.fill, first.alpha]] : []));
-  assert.deepEqual(grounds, ["pipeline-todo", "pipeline-merged"].map((id) => [id, true, true, "foreground", 0.016]), "no step has one, as in the design");
+  const grounds = ids.get("pipeline-columns").kids.flatMap(({ elementId, holds, kids: [first] }: any) => (first.apartFromFlow === true ? [[elementId, holds, first.whole, first.atTop, first.atLeft, first.fill, first.alpha]] : []));
+  assert.deepEqual(grounds, ["pipeline-todo", "pipeline-merged"].map((id) => [id, true, true, 0, 0, "foreground", 0.016]), "no step has one, as in the design");
 });
 
 test("a card in the Pipeline tile has a light in its status's colour, which is hollow only while it works, its title on two lines at most, its name, its time and its text, and a frame in that colour only when it needs you", async (t) => {
@@ -367,29 +367,37 @@ test("the Pipeline tile shows no median and no merged card of the space or the r
     const now = its.draw();
     assert.deepEqual([timeOf(now, "plan"), words(now.ids.get("pipeline-merged-count"))[0], mergedOf(now)], [[null], "–", []], what);
   };
-  its.tick(60_000);
-  assert.equal(asked().length, 2);
-  its.tell(SEVERAL, "pipeline-new-figures");
-  isEmpty("in the new space, on the same repos");
-  assert.equal(asked().length, 2, "the read of the old one goes on");
-  await its.end(LOGS, "pipeline-reads.ts");
-  isEmpty("that read has ended");
-  assert.deepEqual(asked().slice(2), [["/code/api", "/code/web"]]);
-  await its.end(figures({ merged: [merge("web", "LAB-9", 1, FOLDER)], lines: [ended("web", "plan", 120)] }), "pipeline-reads.ts");
-  assert.deepEqual([timeOf(its.draw(), "plan"), mergedOf(its.draw())], [["median 2m", "100%"], ["About LAB-9", "LAB-9", "17:59"]]);
+  /** Each row is where you go while a read goes on, the repos to read there, and one of those. */
+  const MOVES: [what: string, seen: object, folders: string[], repo: string][] = [
+    ["another space on the same repos", SEVERAL, ["/code/api", "/code/web"], "web"],
+    ["another repo in the same space", { repo: "/code/docs", cards: [] }, ["/code/docs"], "docs"],
+  ];
+  for (const [what, seen, folders, repo] of MOVES) {
+    its.tick(60_000);
+    const before = asked().length;
+    its.tell(seen, "pipeline-new-figures");
+    isEmpty(what);
+    assert.equal(asked().length, before, `${what}: the read of the old one goes on`);
+    await its.end(LOGS, "pipeline-reads.ts");
+    isEmpty(`${what}: that read has ended`);
+    assert.deepEqual(asked().slice(before), [folders], what);
+    await its.end(figures({ merged: [merge(repo, "LAB-9", 1, FOLDER)], lines: [ended(repo, "plan", 120)] }), "pipeline-reads.ts");
+    assert.deepEqual([timeOf(its.draw(), "plan"), mergedOf(its.draw())], [["median 2m", "100%"], ["About LAB-9", "LAB-9", "17:59"]], what);
+  }
+  assert.equal(asked().length, 5, "one at first, and two for each move");
 
   its.tell({ repo: "/code/web", cards: [] }, "pipeline-new-figures");
-  isEmpty("another repo in the same space");
-  assert.deepEqual(asked().slice(3), [["/code/web"]]);
+  isEmpty("another repo while no read goes on");
+  assert.deepEqual(asked().slice(5), [["/code/web"]]);
   its.show("overview");
   its.tick(2000);
   its.tell({ repo: "/code/docs", cards: [] }, "pipeline-new-figures");
   its.tick(2000);
   await its.end(LOGS, "pipeline-reads.ts");
-  assert.equal(asked().length, 4, "Overview shows");
+  assert.equal(asked().length, 6, "Overview shows");
   its.show("cards");
   isEmpty("Cards is back");
-  assert.deepEqual(asked().slice(4), [["/code/docs"]]);
+  assert.deepEqual(asked().slice(6), [["/code/docs"]]);
 });
 
 test("the Pipeline tile keeps its medians and its merged cards while the cards can't be read", async (t) => {

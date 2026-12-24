@@ -100,6 +100,7 @@ test("the reader of Pipeline gives a merge that the events file has several time
     ["a card of that name in another repo", web, 0.16, { card: "again", ...pull(2) }, true],
     ["one with no link", api, 0.15, { card: "bare" }, true],
     ["that one again", api, 0.14, { card: "bare" }, false],
+    ["another card with no link", api, 0.13, { card: "bare-too" }, true],
   ];
   events(t, textOf(...LINES.map(([, repo, ago, more]) => merged(repo, { time: at(NOW, ago), ...more }))));
   const read = readPipeline([api, web], NOW).merged.map(({ time }) => time);
