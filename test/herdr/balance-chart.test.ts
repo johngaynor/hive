@@ -12,8 +12,13 @@ const NOW = new Date(2026, 11, 22, 14, 3).getTime();
 type View = Parameters<typeof balanceChart>[2];
 const near = (figure: number) => Number(figure.toFixed(6));
 
-/** Each row is the lines, and the bars that there are, by how many each is before the last, as the runs that machines have, your own idle machines, the rented idle ones, and the runs that waited. The view is that of the 8 hours where a row names none. */
-const BARS: [what: string, lines: Line[], bars: Record<number, [running: number, ownIdle: number, rentedIdle: number, waiting: number]>, view?: View][] = [
+/** Each row is the lines, and the bars that there are, by how many each is before the last, as the runs that machines have but for the shards, your own idle machines, the rented idle ones, the runs that waited, and the shards, which are 0 where a bar names none. The view is that of the 8 hours where a row names none. */
+const BARS: [what: string, lines: Line[], bars: Record<number, [others: number, ownIdle: number, rentedIdle: number, waiting: number, shards?: number]>, view?: View][] = [
+  ["the shards apart from the other runs, beside idle machines", [sharded(line(14, 1, 3, 4, 5, 1), 2)], { 0: [3, 0, 2, 1, 2] }],
+  ["only shards when all the runs are", [sharded(line(14, 1, 3, 1, 3), 3)], { 0: [0, 0, 1, 0, 3] }],
+  ["the shards of only the lines that have them", [line(13, 59, 3, 0, 2), sharded(line(14, 1, 3, 0, 2), 1)], { 0: [1, 1, 0, 0, 1], 1: [2, 1, 0, 0] }],
+  ["all the shards and fewer other runs when more runs than machines were counted", [sharded(line(14, 1, 3, 1, 6), 2)], { 0: [2, 0, 0, 0, 2] }],
+  ["no other run, and no more shards than machines, when more shards than those were counted", [sharded(line(14, 1, 3, 1, 6), 5)], { 0: [0, 0, 0, 0, 4] }],
   ["only your own machines with none rented", [line(14, 1, 3, 0, 1)], { 0: [1, 2, 0, 0] }],
   ["all of your own machines as idle with no run", [line(14, 1, 4, 0)], { 0: [0, 4, 0, 0] }],
   ["the rented machines as the first of the idle ones", [line(14, 1, 3, 2, 1)], { 0: [1, 2, 2, 0] }],
@@ -46,7 +51,8 @@ for (const [what, lines, has, view = "8h"] of BARS) {
     const { bars, marks } = balanceChart(lines, NOW, view)!;
     assert.equal(bars.length, { "30m": 30, "1h": 60, "2h": 120, "8h": 96 }[view]);
     const count = (percent: number) => near((percent * Number(marks[0])) / 100);
-    assert.deepEqual(Object.fromEntries(bars.flatMap((bar, i) => (bar === null ? [] : [[bars.length - 1 - i,[bar.running, bar.ownIdle, bar.rentedIdle, bar.waiting].map(count)]]))), has);
+    const whole = Object.fromEntries(Object.entries(has).map(([i, [others, ownIdle, rentedIdle, waiting, shards = 0]]) => [i, [others, ownIdle, rentedIdle, waiting, shards]]));
+    assert.deepEqual(Object.fromEntries(bars.flatMap((bar, i) => (bar === null ? [] : [[bars.length - 1 - i, [bar.others, bar.ownIdle, bar.rentedIdle, bar.waiting, bar.shards].map(count)]]))), whole);
   });
 }
 
@@ -70,6 +76,10 @@ const TIPS: [what: string, line: Line, tip: string, view?: View][] = [
   ["how many machines were idle while runs waited", line(6, 9, 3, 1, 3, 6), "06:05 · 3 running, 6 waiting · 4 machines up (1 rented) · 1 idle"],
   ["nothing of idle machines when there was none", line(6, 9, 0, 1, 1), "06:05 · 1 running, 0 waiting · 1 machine up (1 rented)"],
   ["all the runs that were counted when they are more than the machines", line(6, 9, 3, 1, 5, 2), "06:05 · 5 running, 2 waiting · 4 machines up (1 rented)"],
+  ["how many of the runs were shards", sharded(line(6, 9, 4, 14, 18, 1), 8), "06:05 · 18 running (8 in shards), 1 waiting · 18 machines up (14 rented)"],
+  ["how many of the runs were shards and how many machines were idle", sharded(line(6, 9, 4, 14, 16, 1), 8), "06:05 · 16 running (8 in shards), 1 waiting · 18 machines up (14 rented) · 2 idle"],
+  ["that none of the runs was a shard, when the line counts them", sharded(line(6, 9, 3, 0, 3), 0), "06:05 · 3 running (0 in shards), 0 waiting · 3 machines up (0 rented)"],
+  ["all the shards that were counted when they are more than the machines", sharded(line(6, 9, 3, 1, 6), 5), "06:05 · 6 running (5 in shards), 0 waiting · 4 machines up (1 rented)"],
   ["the bar's own minute", line(12, 4, 1, 3, 2, 0, 30), "12:04 · 2 running, 0 waiting · 4 machines up (3 rented) · 2 idle", "2h"],
   ["the bar's own minute", line(13, 4, 1, 3, 2, 0, 30), "13:04 · 2 running, 0 waiting · 4 machines up (3 rented) · 2 idle", "1h"],
   ["the bar's own minute", line(13, 34, 1, 3, 2, 0, 30), "13:34 · 2 running, 0 waiting · 4 machines up (3 rented) · 2 idle", "30m"],

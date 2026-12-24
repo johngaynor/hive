@@ -63,7 +63,7 @@ test("in hive-v3, Needs you over Chat is a column of its own at the left, outsid
   assert.equal(byId(v3, "v3-columns").divider.width, 6);
   assert.deepEqual(left.children.map(({ id }: any) => id), ["v3-needs", "chat"]);
   const views = byId(right, "v3-views");
-  assert.deepEqual(views.children.map(({ id }: any) => id), ["v3-overview", "v3-cards", "v3-compute", "v3-settings"]);
+  assert.deepEqual(views.children.map(({ id }: any) => id), ["v3-overview", "v3-cards", "v3-compute", "v3-settings", "v3-routines"]);
   const inViews = new Set(nodes(views).map(({ id }) => id));
   assert.deepEqual(nodes(left).map(({ id }) => id).filter((id) => inViews.has(id)), [], "so a switch of view leaves it as it is");
   assert.deepEqual(byId(views, "v3-flow").size, { px: 400 });
