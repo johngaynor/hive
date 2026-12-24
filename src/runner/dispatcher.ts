@@ -48,7 +48,7 @@ import { plain } from "../plain.ts";
 import { openQueue } from "./queue.ts";
 import type { End, Queue } from "./queue.ts";
 import { AREA, AREAS, DISPATCHING, HOST, IS_SHARD, LIMIT, LONGEST_LINE, MOST_WAITING, OTHER_HIVE, OWN, PINNED, PORT, PROTOCOL, SHARD, SHARDS, WITHOUT, addressFile, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, ownAddress, ownName, shownName, textsFrom, tokenHere, workerKey, workerLine } from "./reach.ts";
-import type { Line, Purged, State, WorkerState } from "./reach.ts";
+import type { CancelledRun, Line, Purged, State, WorkerState } from "./reach.ts";
 import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";
 import { readRun } from "../card/run-file.ts";
@@ -106,6 +106,9 @@ const TIMED_OUT = "The run went on for 1 hour. So hive ended it as failed, with 
 
 /** What the hive test of each run that `hive dispatcher purge` cancelled says. */
 export const PURGED = "The dispatcher's runs were purged, so this run was cancelled. Run the tests again.";
+
+/** What the hive test of a run that `hive dispatcher cancel` cancelled says. */
+export const BY_HAND = "This run was cancelled by hand, with hive dispatcher cancel. Don't run the tests again. In a step, end the step as needs-human, and say that the run of the tests was cancelled.";
 
 /** How often the dispatcher looks for such a run, in milliseconds. */
 const LOOK = 1000;
@@ -324,6 +327,8 @@ interface Desk {
   tellState: (to: ServerResponse) => void;
   /** Cancels every run, waiting or running, and says how many of each name. Each hive test is told why. */
   purge: (to: ServerResponse, query: URLSearchParams) => void;
+  /** Cancels only the run of the number that `query` has, waiting or running, and says its name. Its hive test is told why. */
+  cancel: (to: ServerResponse, query: URLSearchParams) => void;
   /** Something that calls itself by the name of a worker has no token, or a wrong one. */
   refused: (name: string, hasToken: boolean) => void;
   /** The worker that this dispatcher started has died, which `how` says after its name. */
@@ -359,7 +364,7 @@ function serve(tokens: Tokens, desk: Desk): Server {
   };
   /** Whether the request may do what its route does. `isOfRun` is whether that is about a run that was handed in, for which an older hive test sends the workers' token. */
   const isKnown = (request: IncomingMessage, pathname: string, isOfRun: boolean) => {
-    if (!/^\/(?:runs(?:\/.*)?|state|purge)$/.test(pathname)) return has(request, tokens.workers);
+    if (!/^\/(?:runs(?:\/.*)?|state|purge|cancel)$/.test(pathname)) return has(request, tokens.workers);
     return isFromHere(request) && (has(request, tokens.own) || (isOfRun && has(request, tokens.workers)));
   };
   const handle = async (request: IncomingMessage, to: ServerResponse) => {
@@ -377,6 +382,7 @@ function serve(tokens: Tokens, desk: Desk): Server {
     else if (route === "POST /leave") desk.leave(to, searchParams, isFromHere(request));
     else if (route === "GET /state") desk.tellState(to);
     else if (route === "POST /purge") desk.purge(to, searchParams);
+    else if (route === "POST /cancel") desk.cancel(to, searchParams);
     else if (what === "output") await desk.takeOutput(request, to, take!, searchParams);
     else if (what === "heartbeat") desk.heartbeat(to, take!, searchParams);
     else refuse(to, 404);
@@ -408,7 +414,10 @@ function nameOf(checkout: string): string {
 
 /** How a run ended, for those notes. `worker` is the one that had it, if any, and `last` the last line that its hive test is told. */
 function howEnded(how: End, worker?: string, last?: Line): string {
-  if (how === "cancelled") return last === undefined ? "Cancelled, since its hive test has ended" : "Cancelled, since the dispatcher's runs were purged";
+  if (how === "cancelled") {
+    if (last === undefined) return "Cancelled, since its hive test has ended";
+    return "failed" in last && last.failed === BY_HAND ? "Cancelled by hand" : "Cancelled, since the dispatcher's runs were purged";
+  }
   const on = worker === undefined ? "" : ` on ${shownName(worker)}`;
   if (how === "timed out") return `Timed out${on}, after 1 hour`;
   return `${how === "passed" ? "Passed" : "Failed"}${on}${last !== undefined && "failed" in last ? `: ${last.failed}` : ""}`;
@@ -595,9 +604,10 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     if (last === undefined) run.to?.destroy();
     run.news.emit("change");
   };
-  const cancel = (id: number) => {
+  /** Cancels the run, and stops its tests when a worker has it. With `why`, its hive test is told that, also one that comes back, since the run is kept in over then. Without it, no hive test wants the run any more. */
+  const cancel = (id: number, why?: string) => {
     const [, take] = takeOf(id) ?? [];
-    end(id, "cancelled");
+    end(id, "cancelled", why === undefined ? undefined : { failed: why });
     take?.stop();
   };
   /** Has the hive test of the run told this, by way of the log. When that can't be kept, the run has failed. */
@@ -1197,14 +1207,24 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       const counts = new Map<string, number>();
       for (const [id, run] of [...runs]) {
         if (waiting && !isWaiting(id)) continue;
-        const [, take] = takeOf(id) ?? [];
-        end(id, "cancelled", { failed: PURGED }); // Kept in over, so that its hive test reads why, also one that comes back.
-        take?.stop();
+        cancel(id, PURGED);
         counts.set(run.name!, (counts.get(run.name!) ?? 0) + 1);
       }
       settle();
       const purged: Purged = { cancelled: [...counts].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([name, runs]) => ({ name, runs })) };
       to.writeHead(200, { "content-type": "application/json", connection: "close" }).end(JSON.stringify(purged));
+    },
+    cancel: (to, query) => {
+      if (closed) return refuse(to, 503);
+      const [[key, number = ""] = [], ...more] = [...query];
+      if (key !== "run" || !/^\d+$/.test(number) || more.length > 0) return refuse(to, 400);
+      const id = Number(number);
+      const run = runs.get(id);
+      if (run === undefined) return refuse(to, 410); // Not 404, by which hive knows a dispatcher that has no such route.
+      cancel(id, BY_HAND);
+      settle();
+      const cancelled: CancelledRun = { name: run.name! };
+      to.writeHead(200, { "content-type": "application/json", connection: "close" }).end(JSON.stringify(cancelled));
     },
     refused: (name, hasToken) => {
       if (isName(name)) refuseOnce(name, hasToken ? "its token isn't this dispatcher's." : "it has no token.", false);

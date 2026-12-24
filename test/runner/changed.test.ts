@@ -238,6 +238,7 @@ test("hive's own test/changed.yaml maps each command that src/cli.ts handles, to
   }
   assert.ok(handled.has("carry-on") && handled.has("install worker") && handled.has("uninstall notifier"), [...handled].join(", "));
   assert.deepEqual([...handled].filter((one) => !(one in commands) && !(one.split(" ")[0]! in commands)), []);
+  assert.ok("dispatcher cancel" in commands, "dispatcher cancel is mapped by itself, since the modules of dispatcher aren't those that it calls");
   const missing = Object.entries(commands).flatMap(([command, modules]) => modules.filter((module) => !existsSync(path.join(HIVE, module))).map((module) => `${command}: ${module}`));
   assert.deepEqual(missing, []);
 });

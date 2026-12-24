@@ -54,6 +54,7 @@ commands:
   test: [src/cli/tests.ts, src/runner/tests.ts, src/runner/changed.ts]
   dispatcher: [src/cli/install.ts, src/runner/dispatcher.ts, src/runner/worker.ts, src/launchd.ts]
   dispatcher purge: [src/cli/install.ts, src/runner/purge.ts, src/runner/reach.ts]
+  dispatcher cancel: [src/cli/install.ts, src/runner/purge.ts, src/runner/reach.ts]
   worker: [src/cli/install.ts, src/runner/worker.ts, src/runner/reach.ts, src/git/code.ts]
   install worker: [src/cli/install.ts, src/launchd.ts, src/systemd.ts, src/runner/reach.ts]
   install dispatcher: [src/cli/install.ts, src/launchd.ts, src/runner/reach.ts]
