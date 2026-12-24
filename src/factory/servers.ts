@@ -57,13 +57,23 @@ export function levelProblems(top: Level, lower: Level[]): string[] {
 export function settledProblems(where: string, levels: Levels): string[] {
   const secrets = secretsOf(levels);
   const servers = serversOf(levels); // With both of two that have one name, which levelProblems tells of, or the secret of one would be told as used by none.
-  const lacking = servers.flatMap(([name, { env = {}, headers = {} }]) =>
-    namedIn([...Object.values(env), ...Object.values(headers)])
+  const lacking = servers.flatMap(([name, server]) =>
+    secretsGiven(server)
       .filter((secret) => !secrets.includes(secret))
       .map((secret) => `${where}: its MCP server ${name} uses the secret ${secret}, which the worker doesn't have`),
   );
   const used = new Set(servers.flatMap(([, { command = "", args = [], env = {}, url = "", headers = {} }]) => namedIn([command, ...args, ...Object.values(env), url, ...Object.values(headers)])));
   return [...new Set([...lacking, ...secrets.filter((secret) => !used.has(secret)).map((secret) => `${where}: no MCP server of it uses its secret ${secret}`)])];
+}
+
+/** The names of the secrets that a server is given, in its `env` or its `headers`, each once. */
+export function secretsGiven({ env = {}, headers = {} }: McpServer): string[] {
+  return namedIn([...Object.values(env), ...Object.values(headers)]);
+}
+
+/** The host that the `url` of a server goes to, with its port unless that is the scheme's own, or null for one that can't be parsed. Nothing of such a url is given, since any part of it could be a password. */
+export function hostOf(url: string): string | null {
+  return URL.parse(url.trim())?.host ?? null;
 }
 
 /** What a worker comes to for `key`: what the top has, and then its own, or else that of workerDefaults. Its own takes the place of that also when it is empty. */
@@ -113,10 +123,9 @@ function namedIn(texts: string[]): string[] {
   return [...new Set(names)].filter((name) => name.trim() !== "");
 }
 
-/** The host that `url` goes to over plain http, or undefined for one of HERE and for any other url. For one that can't be parsed, it is what is written there, so that this one isn't passed over. */
+/** The host that `url` goes to over plain http, or undefined for one of HERE and for any other url. One that can't be parsed isn't passed over, and nothing of it is given, as `hostOf` has it. */
 function plainHost(url: string): string | undefined {
-  const [, written] = /^http:\/\/([^/]+)/i.exec(url.trim()) ?? [];
-  if (written === undefined) return undefined;
-  const host = URL.parse(url.trim())?.hostname ?? written;
+  if (!/^http:\/\/[^/]/i.test(url.trim())) return undefined;
+  const host = URL.parse(url.trim())?.hostname ?? "a url that hive can't parse";
   return HERE.includes(host) ? undefined : host;
 }
