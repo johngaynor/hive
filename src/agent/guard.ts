@@ -1436,7 +1436,7 @@ const couldRun = (command: string, programs: string[]) =>
   });
 
 /** What a command is, of those that the guard has a word on. `hidden` is one whose name the guard can't be sure of, or one that another program runs. */
-type Kind = "fetch" | "push" | "git" | "gh" | "test" | "security" | "hidden";
+type Kind = "fetch" | "push" | "git" | "gh" | "test" | "mcp" | "security" | "hidden";
 
 /** Whether the word sets a variable for the command after it. */
 const isAssignment = (word: Word) => /^[A-Za-z_]\w*\+?=/.test(word.raw);
@@ -1496,7 +1496,12 @@ function kindOf(part: Token[], from: "own" | "command" | "piece"): Kind | null {
   const rest = words.slice(first + 1);
   if (name === "security") return "security";
   if (name === "gh") return "gh";
-  if (name === "hive") return rest[0]?.text === "test" ? "test" : null;
+  if (name === "hive") {
+    const sub = rest[0];
+    if (sub?.text === "test") return "test";
+    if (sub?.text === "mcp") return "mcp";
+    return sub?.expands && couldBe(sub.raw, ["mcp"]) ? "hidden" : null;
+  }
   if (name !== "git") return null;
   if (rest.some((word) => /^--(upload-pack|receive-pack|exec)/.test(word.text))) return "git";
   let at = 0;
@@ -3422,6 +3427,7 @@ function judgeReading(tokens: Token[], place: Place, cwd: string, couldSet: bool
   if (budget < 0) return { deny: TOO_MANY };
   if (found === undefined && !nested) return null;
   if (found === "security") return { deny: "The keychain is out of an agent's reach." };
+  if (found === "mcp") return { deny: "No agent may run hive mcp, since only the human approves an MCP server. Ask them to run it." };
   const forms = `These run outside the sandbox only ${ON_ITS_OWN}: ${TEST_FORM}; ${FETCH_FORM}; ${pushForm(place.push)}; and ${GH_FORM}.`;
   const alone = { deny: `Run this ${ON_ITS_OWN}. ${forms}` };
   if (nested || found === "hidden" || parts.length !== 1 || tokens.some((token) => token.kind === "op")) return alone;

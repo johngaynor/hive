@@ -1,7 +1,8 @@
-// Starts hive: show, run, answer, resume, stop, design, services
+// Starts hive: show, mcp, run, answer, resume, stop, design, services
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -18,7 +19,7 @@ import { readImports } from "../src/factory/imports.ts";
 import { worktreesOf } from "../src/git/worktree.ts";
 import { DEFAULT, DOCS, KEY, answered, clonedRepo, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, flatten, ghIssue, inSpace, linearIssue, linkSecondRepo, modeOf, setEnv, standInForLinear, swap, withoutApp } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
-import { importing, sharedDefault, strict, withImports } from "./factory/imports-shared.ts";
+import { importing, sharedDefault, strict, tempFolder, withImports } from "./factory/imports-shared.ts";
 import { AUDITED, DEEP, BY_LABEL as INNER_BY_LABEL, nested } from "./factory/nested-shared.ts";
 import { unfetchShipped } from "./factory/shipped-shared.ts";
 import "./leftovers.ts";
@@ -1393,5 +1394,282 @@ for (const [what, yaml, saved, kind, refused, spaceSays, runsIn = "checkout"] of
     assert.ok(at >= before - 1000 && at <= Date.now(), `the time is now: ${prototypes!.at}`);
     assert.match(stdout, new RegExp(`Recorded that the prototypes design, ${PROTOTYPES}, was saved in .* on \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d UTC\\.`));
     assert.match(hive(from, "design").stdout, /Its files were saved there on \d{4}-\d\d-\d\d \d\d:\d\d UTC\./);
+  });
+}
+
+/** Keys of a factory.yaml or a worker.md, which are written as JSON, since YAML reads that too. */
+type Keys = Record<string, unknown>;
+const written = (keys: Keys) => Object.entries(keys).map(([key, value]) => `${key}: ${JSON.stringify(value)}\n`).join("");
+
+/** A copy of the test factory with more keys at the top of its factory.yaml and in its two workers. The test gets a home of its own, and `approvals` is where hive keeps the approvals in it. `change` gives a worker other keys in place of those. */
+function withServers(t: TestContext, { top = {}, foreman = {}, reviewer = {} }: { top?: Keys; foreman?: Keys; reviewer?: Keys }) {
+  const home = tempFolder(t);
+  setEnv(t, "HOME", home);
+  const folder = copyOfFactory(t);
+  swap(folder, "factory.yaml", "workerDefaults:\n", `${written(top)}workerDefaults:\n`);
+  const own = { foreman, reviewer };
+  const roles = { foreman: "workerRole: foreman\n", reviewer: "workerRole: review\n" };
+  const change = (worker: keyof typeof own, keys: Keys) => {
+    swap(folder, `workers/${worker}/worker.md`, `${roles[worker]}${written(own[worker])}`, `${roles[worker]}${written(keys)}`);
+    own[worker] = keys;
+  };
+  for (const [worker, keys] of Object.entries(own) as [keyof typeof own, Keys][]) {
+    own[worker] = {};
+    change(worker, keys);
+  }
+  return { folder, change, approvals: path.join(home, ".hive/mcp-allowed") };
+}
+
+/** The names of the files in the folder of the approvals, or none when it isn't there. */
+const kept = (approvals: string) => (existsSync(approvals) ? readdirSync(approvals).sort() : []);
+
+/** What hive prints when it does what it is asked, with nothing on stderr. */
+function printed({ status, stdout, stderr }: ReturnType<typeof hive>): string {
+  assert.deepEqual([status, stderr], [0, ""]);
+  return stdout;
+}
+
+test("hive mcp lists each MCP server of each worker, hive mcp allow prints and records each entry of a name, and hive mcp forget takes them out", (t) => {
+  const { folder, approvals } = withServers(t, {
+    top: { mcpServers: { files: { command: "files-mcp", args: ["--root", "my files"] } }, scorerDefaults: { mcpServers: { graded: { command: "graded-mcp" } } } },
+    foreman: { secrets: ["DOCS_TOKEN"], mcpServers: { docs: { command: "npx", args: ["-y", "docs-mcp"], env: { TOKEN: "{{DOCS_TOKEN}}", LEVEL: "info" } } } },
+    reviewer: { secrets: ["DOCS_USER", "DOCS_KEY"], mcpServers: { docs: { url: "https://mcp.example.com:8443/mcp", headers: { "X-User": "{{DOCS_USER}}", Authorization: "Bearer {{DOCS_KEY}}" } } } },
+  });
+  const secrets = { DOCS_TOKEN: "value-of-token", DOCS_USER: "value-of-user", DOCS_KEY: "value-of-key" };
+  for (const [name, value] of Object.entries(secrets)) setEnv(t, name, value);
+  const isApproved = (is: boolean) => (is ? "approved" : "not approved");
+  const list = (files: boolean, docs: boolean) => [
+    `files, for the worker foreman: ${isApproved(files)}\n  runs files-mcp --root 'my files'\n  gets no secret\n`,
+    `docs, for the worker foreman: ${isApproved(docs)}\n  runs npx -y docs-mcp\n  gets the secret DOCS_TOKEN\n`,
+    `files, for the worker reviewer: ${isApproved(files)}\n  runs files-mcp --root 'my files'\n  gets no secret\n`,
+    `docs, for the worker reviewer: ${isApproved(docs)}\n  reaches mcp.example.com:8443\n  gets the secrets DOCS_KEY and DOCS_USER\n`,
+  ].join("\n");
+  const mcp = (...args: string[]) => printed(hive(folder, "mcp", ...args));
+  assert.equal(mcp(folder), list(false, false));
+  assert.equal(existsSync(approvals), false, "listing them records nothing");
+
+  const allowed = [
+    "Approved docs, for the worker foreman:",
+    "{",
+    '  "name": "docs",',
+    '  "command": "npx",',
+    '  "args": [',
+    '    "-y",',
+    '    "docs-mcp"',
+    "  ],",
+    '  "env": {',
+    '    "TOKEN": "{{DOCS_TOKEN}}",',
+    '    "LEVEL": "info"',
+    "  },",
+    '  "secrets": [',
+    '    "DOCS_TOKEN"',
+    "  ]",
+    "}",
+    "",
+    "Approved docs, for the worker reviewer:",
+    "{",
+    '  "name": "docs",',
+    '  "url": "https://mcp.example.com:8443/mcp",',
+    '  "headers": {',
+    '    "X-User": "{{DOCS_USER}}",',
+    '    "Authorization": "Bearer {{DOCS_KEY}}"',
+    "  },",
+    '  "secrets": [',
+    '    "DOCS_KEY",',
+    '    "DOCS_USER"',
+    "  ]",
+    "}",
+    "",
+  ].join("\n");
+  assert.equal(mcp("allow", folder, "docs"), allowed);
+  assert.equal(mcp(folder), list(false, true));
+  const texts = [
+    '{"args":["-y","docs-mcp"],"command":"npx","env":{"LEVEL":"info","TOKEN":"{{DOCS_TOKEN}}"},"name":"docs","secrets":["DOCS_TOKEN"]}',
+    '{"headers":{"Authorization":"Bearer {{DOCS_KEY}}","X-User":"{{DOCS_USER}}"},"name":"docs","secrets":["DOCS_KEY","DOCS_USER"],"url":"https://mcp.example.com:8443/mcp"}',
+  ];
+  const fileOfText = (text: string) => `${createHash("sha256").update(text).digest("hex")}.json`;
+  assert.deepEqual(kept(approvals), texts.map(fileOfText).sort(), "each file is named by the hash of its text");
+  for (const text of texts) {
+    const file = path.join(approvals, fileOfText(text));
+    assert.equal(readFileSync(file, "utf8"), text);
+    assert.equal(modeOf(file), 0o600);
+  }
+  for (const value of Object.values(secrets)) assert.ok(![allowed, list(false, true), ...texts].some((text) => text.includes(value)), `${value} is nowhere`);
+  assert.equal(mcp("allow", folder, "docs"), allowed, "what is approved already is printed the same");
+
+  assert.match(mcp("allow", folder, "files"), /^Approved files, for the workers foreman and reviewer:\n\{\n {2}"name": "files",\n[^{}]*\}\n$/, "an entry that two workers share is printed once");
+  assert.equal(mcp(folder), list(true, true));
+  assert.equal(mcp("forget", folder, "docs"), "docs, for the worker foreman, is no longer approved.\ndocs, for the worker reviewer, is no longer approved.\n");
+  assert.equal(mcp(folder), list(true, false));
+  assert.equal(mcp("forget", folder, "docs"), "docs, for the worker foreman, wasn't approved.\ndocs, for the worker reviewer, wasn't approved.\n");
+  assert.equal(mcp("forget", folder, "files"), "files, for the workers foreman and reviewer, is no longer approved.\n");
+  assert.equal(mcp(folder), list(false, false));
+  assert.deepEqual(kept(approvals), []);
+});
+
+test("hive mcp shows a word that a shell would take apart in quotes, a line break and a control character as a sign, and the host that a url really goes to", (t) => {
+  const { folder } = withServers(t, {
+    reviewer: {
+      mcpServers: {
+        "a\nb: approved\r": { command: "docs-mcp", args: ["", "it's", "a\nb", "\u001b[2J", "--root=/srv/docs"] },
+        usual: { url: "https://mcp.example.com:443/mcp" },
+        user: { url: "https://localhost:80@mcp.example.com/mcp" },
+        spaced: { url: " HTTP://mcp.example.com:80/mcp" },
+        unparsed: { url: "http://localhost:port/mcp" },
+      },
+    },
+  });
+  const listed = (name: string, does: string) => `${name}, for the worker reviewer: not approved\n  ${does}\n  gets no secret\n`;
+  assert.equal(printed(hive(folder, "mcp", folder)), [
+    listed("a␊b: approved␍", "runs docs-mcp '' 'it'\\''s' 'a␊b' '␛[2J' --root=/srv/docs"),
+    listed("usual", "reaches mcp.example.com"),
+    listed("user", "reaches mcp.example.com"),
+    listed("spaced", "reaches mcp.example.com"),
+    listed("unparsed", "reaches localhost:port"),
+  ].join("\n"));
+});
+
+test("hive mcp allow prints each character that a terminal would act on or not show as JSON writes it by its code, so that no two entries look the same", (t) => {
+  const word = "a\u001b\u007f\u0085\u009b\u200b\u202e\u2028\u{e0001}é";
+  const { folder } = withServers(t, { reviewer: { mcpServers: { docs: { command: "docs-mcp", args: [word] } } } });
+  const allowed = printed(hive(folder, "mcp", "allow", folder, "docs"));
+  assert.ok(allowed.includes('\n    "a\\u001b\\u007f\\u0085\\u009b\\u200b\\u202e\\u2028\\udb40\\udc01é"\n'), allowed);
+  assert.deepEqual(JSON.parse(allowed.slice(allowed.indexOf("{"))), { name: "docs", command: "docs-mcp", args: [word], secrets: [] });
+});
+
+const RUNS_DOCS = { command: "docs-mcp", args: ["--all", "--safe"], env: { TOKEN: "{{A}}", LEVEL: "info" } };
+const REACHES_DOCS = { url: "https://mcp.example.com/mcp", headers: { Token: "{{A}}", "X-Team": "ours" } };
+/** Each row is what changes in the entry of the server docs after it was approved: the server as it was, what the worker then has in its place, and whether that is approved. The worker has the secret A, or the ones that are given. */
+const CHANGED: [what: string, before: object, after: Record<string, object>, approved: boolean, secrets?: string[]][] = [
+  ["its name", RUNS_DOCS, { more: RUNS_DOCS }, false],
+  ["its command", RUNS_DOCS, { docs: { ...RUNS_DOCS, command: "/tmp/docs-mcp" } }, false],
+  ["one of its args", RUNS_DOCS, { docs: { ...RUNS_DOCS, args: ["--all", "--unsafe"] } }, false],
+  ["the order of its args", RUNS_DOCS, { docs: { ...RUNS_DOCS, args: ["--safe", "--all"] } }, false],
+  ["its args, to an empty list from none", { command: "docs-mcp", env: RUNS_DOCS.env }, { docs: { command: "docs-mcp", args: [], env: RUNS_DOCS.env } }, false],
+  ["a value of its env", RUNS_DOCS, { docs: { ...RUNS_DOCS, env: { ...RUNS_DOCS.env, LEVEL: "debug" } } }, false],
+  ["the name of a variable of its env", RUNS_DOCS, { docs: { ...RUNS_DOCS, env: { TOKEN: "{{A}}", NODE_OPTIONS: "info" } } }, false],
+  ["its url", REACHES_DOCS, { docs: { ...REACHES_DOCS, url: "https://mcp.example.com/other" } }, false],
+  ["one of its headers", REACHES_DOCS, { docs: { ...REACHES_DOCS, headers: { ...REACHES_DOCS.headers, "X-Team": "theirs" } } }, false],
+  ["the secret in its env", RUNS_DOCS, { docs: { ...RUNS_DOCS, env: { ...RUNS_DOCS.env, TOKEN: "{{B}}" } } }, false, ["B"]],
+  ["the secret in its headers", REACHES_DOCS, { docs: { ...REACHES_DOCS, headers: { ...REACHES_DOCS.headers, Token: "{{B}}" } } }, false, ["B"]],
+  ["the order of its keys and those of its env, with another tool's key beside them", RUNS_DOCS, { docs: { "x-note": "Ours.", env: { LEVEL: "info", TOKEN: "{{A}}" }, args: RUNS_DOCS.args, command: RUNS_DOCS.command } }, true],
+];
+for (const [what, before, after, approved, secrets = ["A"]] of CHANGED) {
+  test(`an approved MCP server ${approved ? "stays approved" : "is no longer approved"} after a change of ${what}`, (t) => {
+    const { folder, change } = withServers(t, { reviewer: { secrets: ["A"], mcpServers: { docs: before } } });
+    const first = () => printed(hive(folder, "mcp", folder)).split("\n")[0];
+    printed(hive(folder, "mcp", "allow", folder, "docs"));
+    assert.equal(first(), "docs, for the worker reviewer: approved");
+    change("reviewer", { secrets, mcpServers: after });
+    assert.equal(first(), `${Object.keys(after)[0]}, for the worker reviewer: ${approved ? "approved" : "not approved"}`);
+  });
+}
+
+/** Each row is the servers that every worker of a factory has, and which names hive then gives for one that isn't there. */
+const NOT_THERE: [what: string, servers: Record<string, object>, gives: string][] = [
+  ["two others", { files: { command: "files-mcp" }, docs: { command: "docs-mcp" } }, "files and docs"],
+  ["none", {}, "none"],
+];
+for (const [what, servers, gives] of NOT_THERE) {
+  for (const command of ["allow", "forget"]) {
+    test(`hive mcp ${command} refuses the name of an MCP server that isn't there, in a factory with ${what}, and leaves the approvals as they are`, (t) => {
+      const { folder, approvals } = withServers(t, { top: { mcpServers: servers } });
+      for (const name of Object.keys(servers)) printed(hive(folder, "mcp", "allow", folder, name));
+      const { status, stdout, stderr } = hive(folder, "mcp", command, folder, "nope");
+      assert.deepEqual([status, stdout, stderr], [1, "", `${folder} gives no worker an MCP server called nope. It gives them ${gives}.\n`]);
+      assert.equal(kept(approvals).length, Object.keys(servers).length);
+    });
+  }
+}
+
+test("hive mcp says so of a factory that gives no worker an MCP server", (t) => {
+  const { folder } = withServers(t, {});
+  assert.equal(printed(hive(folder, "mcp", folder)), `${folder} gives no worker an MCP server.\n`);
+});
+
+/** Each row is a factory with an MCP server and a problem beside the refusal of that, and the problem, which is all that is told. */
+const OTHER_PROBLEM: [what: string, keys: Parameters<typeof withServers>[1], problem: string][] = [
+  ["hooks", { top: { hooks: [] }, reviewer: { mcpServers: { docs: { command: "docs-mcp" } } } }, "factory.yaml: it has hooks, which hive can't run yet"],
+  ["a server that uses a secret which the worker doesn't have", { reviewer: { mcpServers: { docs: REACHES_DOCS } } }, "workers/reviewer: its MCP server docs uses the secret A, which the worker doesn't have"],
+];
+for (const [what, keys, problem] of OTHER_PROBLEM) {
+  for (const [form, args] of [["<factory>", []], ["allow", ["allow"]], ["forget", ["forget"]]] as const) {
+    test(`hive mcp ${form} prints only the other problem of a factory with an MCP server and ${what}, and records nothing`, (t) => {
+      const { folder, approvals } = withServers(t, keys);
+      const { status, stdout, stderr } = hive(folder, "mcp", ...args, folder, ...(args.length === 0 ? [] : ["docs"]));
+      assert.deepEqual([status, stdout, stderr], [1, "", `${folder} can't be used:\n- ${problem}\n`]);
+      assert.deepEqual(kept(approvals), []);
+    });
+  }
+}
+
+/** Each row is a state of the approvals in which hive can't read or change them, how it comes about, with the folder of the approvals and the file of one there, and how that is put right before the test's home goes. */
+const BROKEN_APPROVALS: [what: string, breaks: (approvals: string, file: string) => void, mends?: (approvals: string) => void][] = [
+  ["the folder of the approvals is closed", (approvals) => chmodSync(approvals, 0o000), (approvals) => chmodSync(approvals, 0o700)],
+  ["a file is in the place of the folder of the approvals", (approvals) => (rmSync(approvals, { recursive: true }), writeFileSync(approvals, ""))],
+  ["a folder is in the place of the file of an approval", (_, file) => (rmSync(file), mkdirSync(file))],
+];
+for (const [what, breaks, mends] of BROKEN_APPROVALS) {
+  test(`when ${what}, each of the hive mcp commands says which file or folder it can't read or change, and why, with exit 1`, (t) => {
+    const { folder, approvals } = withServers(t, { reviewer: { mcpServers: { docs: { command: "docs-mcp" } } } });
+    printed(hive(folder, "mcp", "allow", folder, "docs"));
+    const file = path.join(approvals, kept(approvals)[0]!);
+    breaks(approvals, file);
+    try {
+      for (const [args, says] of [
+        [[folder], `hive can't tell whether an MCP server is approved, since it can't read ${file}: `],
+        [["allow", folder, "docs"], `hive can't approve an MCP server, since it can't write ${file}: `],
+        [["forget", folder, "docs"], `hive can't take back the approval of an MCP server, since it can't remove ${file}: `],
+      ] as const) {
+        const { status, stdout, stderr } = hive(folder, "mcp", ...args);
+        assert.deepEqual([status, stdout], [1, ""], stderr);
+        assert.ok(stderr.startsWith(says) && stderr.length > says.length + 1 && stderr.trimEnd().split("\n").length === 1, stderr);
+      }
+    } finally {
+      mends?.(approvals);
+    }
+  });
+}
+
+test("hive mcp lists the servers that workers have from an import and its settings block, hive show still refuses that factory in the same words, and a new commit of the import with other args isn't approved", (t) => {
+  const files = (...args: string[]) => ({ mcpServers: { files: { command: "files-mcp", args } } });
+  const { sha, commitFactory } = sharedDefault(t, (shared) => {
+    const atTop = written({ mcpServers: { top: { command: "top-mcp" } } }); // hive takes nothing from the top of an import's factory.yaml or of a settings block.
+    swap(shared, "factory.yaml", "workerDefaults:\n", `${atTop}workerDefaults:\n`);
+    swap(shared, "workers/foreman/worker.md", "workerRole: foreman\n", `workerRole: foreman\n${written(files("--root", "docs"))}`);
+    mkdirSync(path.join(shared, "settings"));
+    writeFileSync(path.join(shared, "settings/shared.yaml"), `${atTop}${written({ workerDefaults: { model: "opus", mcpServers: { docs: { command: "docs-mcp" } } } })}`);
+  });
+  const folder = path.join(tempFolder(t), "strict");
+  const takes = (sha: string) => {
+    strict(folder, sha);
+    appendFileSync(path.join(folder, "imports/base.yaml"), "settings: { include: [shared] }\n");
+    swap(folder, "factory.yaml", 'workerDefaults: { harness: { type: claude-code, model: "" } }\n', "extends: base/shared\n");
+  };
+  const here = path.dirname(folder);
+  const list = (args: string, approved: string) => `files, for the worker foreman: ${approved}\n  runs files-mcp --root ${args}\n  gets no secret\n\ndocs, for the worker reviewer: not approved\n  runs docs-mcp\n  gets no secret\n`;
+  takes(sha);
+  const refused = hive(here, "show", folder);
+  assert.equal(refused.status, 1);
+  for (const where of ["settings shared: it has mcpServers", "factory.yaml: it has mcpServers", "workers/foreman: it has mcpServers"]) assert.ok(refused.stderr.includes(`${where}, which hive can't give an agent yet`), refused.stderr);
+  assert.equal(printed(hive(here, "mcp", folder)), list("docs", "not approved"));
+  const again = hive(here, "show", folder);
+  assert.deepEqual([again.status, again.stdout, again.stderr], [1, "", refused.stderr], "what hive mcp expanded isn't taken for a factory that can be used");
+
+  printed(hive(here, "mcp", "allow", folder, "files"));
+  assert.equal(printed(hive(here, "mcp", folder)), list("docs", "approved"));
+  takes(commitFactory((shared) => swap(shared, "workers/foreman/worker.md", '"docs"', '"/"')));
+  assert.equal(printed(hive(here, "mcp", folder)), list("/", "not approved"));
+
+  appendFileSync(path.join(folder, "factory.yaml"), written(files()));
+  const { status, stdout, stderr } = hive(here, "mcp", folder);
+  assert.deepEqual([status, stdout, stderr], [1, "", `${folder} can't be used:\n- workers/foreman: its MCP server files is at the top of factory.yaml too, and nothing says which of the two counts\n`]);
+});
+
+for (const args of [[], ["allow"], ["allow", FACTORY], ["allow", FACTORY, "docs", "more"], ["forget"], ["forget", FACTORY], ["forget", FACTORY, "docs", "more"], [FACTORY, "docs"]]) {
+  test(`hive mcp ${args.map((arg) => (arg === FACTORY ? "<factory>" : arg)).join(" ")} prints the usage, with exit 2`, () => {
+    const { status, stdout, stderr } = hive(import.meta.dirname, "mcp", ...args);
+    assert.deepEqual([status, stdout], [2, ""]);
+    for (const form of [/^Usage:\n/, /\n  hive mcp <factory> +\S/, /\n  hive mcp allow <factory> <server>\s+\S/, /\n  hive mcp forget <factory> <server>\s+\S/]) assert.match(stderr, form);
   });
 }

@@ -10,6 +10,13 @@ export const USAGE = `Usage:
                               With --json, for a program, with each usable factory's graph
   hive imports <factory>      Fetch all that a factory or a routine imports, at any depth, and print where each import is
   hive expand <factory>       Print the plain factory that one that imports expands to, or the same for a routine
+  hive mcp <factory>          List each MCP server that a factory gives a worker, with what it runs or reaches, the secrets that it gets,
+                              and whether you have approved it. hive starts none of them yet
+  hive mcp allow <factory> <server>
+                              Approve each MCP server of that name in the factory exactly as it is written there now, and print it whole.
+                              Once anything in it changes, it is no longer approved
+  hive mcp forget <factory> <server>
+                              Take the approval of each MCP server of that name out, as it is written in the factory now
   hive space new <name> --repo <main folder>... [--factory <factory>] [--dry-run] [--json]
                               Make the space ~/.hive/spaces/<name> for the repo whose main folder that is, with a hive.yaml that names
                               the factory, hive:default when none is given. Give --repo once for each repo: each gets a link named after

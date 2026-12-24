@@ -65,9 +65,9 @@ export interface Agent {
   effort: string;
   /** Its role in the factory, as OFS's `workerRole` gives it, such as `foreman` or `review`. It is `custom` where the worker gives none, as OFS says. */
   role: string;
-  /** The names of the secrets that it comes to from the top of factory.yaml, workerDefaults and its own, each once. There are none yet, since notYet refuses each. */
+  /** The names of the secrets that it comes to from the top of factory.yaml, workerDefaults and its own, each once. There are none but in a factory that was read `withServers`, since notYet refuses each. */
   secrets: string[];
-  /** The MCP servers that it comes to in the same way, by their names. There are none yet either. */
+  /** The MCP servers that it comes to in the same way, by their names. There are none but in such a factory either. */
   mcpServers: Record<string, McpServer>;
 }
 
@@ -180,19 +180,19 @@ export class FactoryError extends HiveError {
   }
 }
 
-/** Reads the factory in `folder`, or throws a FactoryError that lists every problem it has. It refuses every `extends`, and doesn't look at import files, so a factory that may import something is read from the folder that `expanded` gives for it. With `ofRoutine`, for the spec of a routine, it leaves out what is wrong with a step for having steps inside it, since readWork refuses each such step, and advice on what goes on a step inside would be wrong there. With `anyForeman`, it leaves out what is wrong with its foreman, with the secrets and the MCP servers that each worker comes to, and with its scorers, and gives no scorers when something is wrong with those. That is for a factory that another one imports, since the rules on its foreman and its workers hold for what the other one expands to, which can have a foreman of its own, or a secret that a worker's server uses, and for the factory of a card under way, which may have started before hive checked these and can't be given another. With `ofRoutine`, and with `noScorers`, for an import, it doesn't read the scorers at all: a routine has none that hive would run, and one in a shared repo can be a link to a file of the user's. */
-export function readFactory(folder: string, { ofRoutine = false, anyForeman = false, noScorers = false }: { ofRoutine?: boolean; anyForeman?: boolean; noScorers?: boolean } = {}): Factory {
+/** Reads the factory in `folder`, or throws a FactoryError that lists every problem it has. It refuses every `extends`, and doesn't look at import files, so a factory that may import something is read from the folder that `expanded` gives for it. With `ofRoutine`, for the spec of a routine, it leaves out what is wrong with a step for having steps inside it, since readWork refuses each such step, and advice on what goes on a step inside would be wrong there. With `anyForeman`, it leaves out what is wrong with its foreman, with the secrets and the MCP servers that each worker comes to, and with its scorers, and gives no scorers when something is wrong with those. That is for a factory that another one imports, since the rules on its foreman and its workers hold for what the other one expands to, which can have a foreman of its own, or a secret that a worker's server uses, and for the factory of a card under way, which may have started before hive checked these and can't be given another. With `ofRoutine`, and with `noScorers`, for an import, it doesn't read the scorers at all: a routine has none that hive would run, and one in a shared repo can be a link to a file of the user's. With `withServers`, for the hive mcp commands, it doesn't refuse `mcpServers` and `secrets`, but still tells all else that is wrong with them. */
+export function readFactory(folder: string, { ofRoutine = false, anyForeman = false, noScorers = false, withServers = false }: { ofRoutine?: boolean; anyForeman?: boolean; noScorers?: boolean; withServers?: boolean } = {}): Factory {
   const spec = readSpec(folder);
   const { workers: read, problems: ofWorkers } = readWorkers(folder);
   const workers = read ?? [];
   const { scorers: ownScorers, problems: ofScorers } = ofRoutine || noScorers ? { scorers: [], problems: [] } : readScorers(folder);
-  const scorersNotYet = ofRoutine || noScorers ? [] : notYetOfScorers(spec.data, ownScorers);
+  const scorersNotYet = ofRoutine || noScorers ? [] : notYetOfScorers(spec.data, ownScorers, withServers);
   const levelsOf = (worker: unknown) => ({ top: spec.data, defaults: mapping(spec.data)?.workerDefaults, worker });
   const isAsShaped = spec.problems.length === 0 && ofWorkers.length === 0;
   const problems = [
     ...spec.problems,
     ...ofWorkers,
-    ...notYet(spec.data, workers),
+    ...notYet(spec.data, workers, { withServers }),
     ...(anyForeman ? [] : scorersNotYet),
     ...(isAsShaped && !anyForeman ? workers.flatMap(({ name, settings }) => settledProblems(`workers/${name}`, levelsOf(settings))) : []),
   ];
@@ -1146,13 +1146,14 @@ const hasSome = (from: Read, key: string): boolean => {
   return Object.keys(Array.isArray(value) ? value : (mapping(value) ?? {})).length > 0;
 };
 
-/** A problem for each of `keys` that `from` has and that isn't empty. */
-function promised(from: Read, where: string, ...keys: string[]): string[] {
-  return keys.filter((key) => hasSome(from, key)).map((key) => `${where}: it has ${key}, which hive can't give an agent yet`);
+/** A problem for each of `mcpServers` and `secrets` that `from` has and that isn't empty, or none `withServers`, as readFactory has it. */
+function promised(from: Read, where: string, withServers: boolean): string[] {
+  if (withServers) return [];
+  return ["mcpServers", "secrets"].filter((key) => hasSome(from, key)).map((key) => `${where}: it has ${key}, which hive can't give an agent yet`);
 }
 
-/** The part of what notYet finds that a settings block can have too, at the top of `spec`, a factory.yaml or such a block, and in its `workerDefaults`. `where` is what the problems start with, such as `factory.yaml`. */
-export function notYetAtTop(spec: unknown, where: string): string[] {
+/** The part of what notYet finds that a settings block can have too, at the top of `spec`, a factory.yaml or such a block, and in its `workerDefaults`. `where` is what the problems start with, such as `factory.yaml`, and `withServers` is as for readFactory. */
+export function notYetAtTop(spec: unknown, where: string, withServers: boolean): string[] {
   const top = mapping(spec);
   const defaults = mapping(top?.workerDefaults);
   const inDefaults = `${where} workerDefaults`;
@@ -1163,20 +1164,20 @@ export function notYetAtTop(spec: unknown, where: string): string[] {
     ...(defaults?.runner != null ? [`${inDefaults}: ${RUNNER}`] : []),
     ...(hasRouter(defaults) ? [`${inDefaults}: its model ${ROUTER}`] : []),
     ...(hasPolicy(top) ? [`${where}: ${POLICY}`] : []),
-    ...promised(top, where, "mcpServers", "secrets"),
+    ...promised(top, where, withServers),
     ...(hasSome(top, "cloudProviders") ? [`${where}: it has cloudProviders, which hive gives no agent, since hive issues no identity for a cloud to trust`] : []),
-    ...promised(defaults, inDefaults, "mcpServers", "secrets"),
+    ...promised(defaults, inDefaults, withServers),
     ...misplacedKeys(defaults ?? {}, inDefaults, "it"),
     ...(has(top, "agentDefaults") ? [`${where}: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults`] : []),
   ];
 }
 
-/** What notYet is for, of `scorers` and of the scorerDefaults of `spec`, a factory.yaml: a runner, MCP servers, secrets, a router, and the shared scorer that an `extends` names. It is apart from notYet since hive runs no scorer of a routine, and of a settings block it takes no scorerDefaults, so what these ask for there promises nothing. */
-export function notYetOfScorers(spec: unknown, scorers: { slug: string; settings: unknown }[]): string[] {
+/** What notYet is for, of `scorers` and of the scorerDefaults of `spec`, a factory.yaml: a runner, MCP servers, secrets, a router, and the shared scorer that an `extends` names. It is apart from notYet since hive runs no scorer of a routine, and of a settings block it takes no scorerDefaults, so what these ask for there promises nothing. `withServers` is as for readFactory. */
+export function notYetOfScorers(spec: unknown, scorers: { slug: string; settings: unknown }[], withServers: boolean): string[] {
   const asked = (from: Read, where: string): string[] => [
     ...(from?.runner != null ? [`${where}: ${RUNNER}`] : []),
     ...(isRouter(from?.model) ? [`${where}: its model ${ROUTER}`] : []),
-    ...promised(from, where, "mcpServers", "secrets"),
+    ...promised(from, where, withServers),
   ];
   return [
     ...asked(mapping(mapping(spec)?.scorerDefaults), `${SPEC} scorerDefaults`),
@@ -1217,10 +1218,12 @@ export function notYetOfScorers(spec: unknown, scorers: { slug: string; settings
  * worker. That is checked here,
  * since those of a blueprint that extends are gone once it is expanded. With
  * `follows`, the `extends` at the top, of the blueprint, of its steps and of the
- * workers are left out, for the one that follows them.
+ * workers are left out, for the one that follows them. With `withServers`, as
+ * readFactory has it, so is the refusal of `mcpServers` and `secrets`, and what
+ * levelProblems finds stays.
  */
-export function notYet(spec: unknown, workers: { name: string; settings: unknown }[], follows = false): string[] {
-  const problems = notYetAtTop(spec, SPEC);
+export function notYet(spec: unknown, workers: { name: string; settings: unknown }[], { follows = false, withServers = false }: { follows?: boolean; withServers?: boolean } = {}): string[] {
+  const problems = notYetAtTop(spec, SPEC, withServers);
   const factory = mapping(spec);
   // What isn't as OFS shapes it has a problem from the schema already.
   const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
@@ -1253,7 +1256,7 @@ export function notYet(spec: unknown, workers: { name: string; settings: unknown
     if (hasPolicy(mapping(settings))) problems.push(`workers/${name}: ${POLICY}`);
     if (mapping(settings)?.runner != null) problems.push(`workers/${name}: ${RUNNER}`);
     if (hasRouter(mapping(settings))) problems.push(`workers/${name}: its model ${ROUTER}`);
-    problems.push(...promised(mapping(settings), `workers/${name}`, "mcpServers", "secrets"));
+    problems.push(...promised(mapping(settings), `workers/${name}`, withServers));
     problems.push(...misplacedKeys(mapping(settings) ?? {}, `workers/${name}`, "it"));
     if (!follows && has(mapping(settings), "extends")) problems.push(`workers/${name}: it extends a shared worker, which hive can't read yet`);
   }

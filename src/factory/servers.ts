@@ -57,13 +57,23 @@ export function levelProblems(top: Level, lower: Level[]): string[] {
 export function settledProblems(where: string, levels: Levels): string[] {
   const secrets = secretsOf(levels);
   const servers = serversOf(levels); // With both of two that have one name, which levelProblems tells of, or the secret of one would be told as used by none.
-  const lacking = servers.flatMap(([name, { env = {}, headers = {} }]) =>
-    namedIn([...Object.values(env), ...Object.values(headers)])
+  const lacking = servers.flatMap(([name, server]) =>
+    secretsGiven(server)
       .filter((secret) => !secrets.includes(secret))
       .map((secret) => `${where}: its MCP server ${name} uses the secret ${secret}, which the worker doesn't have`),
   );
   const used = new Set(servers.flatMap(([, { command = "", args = [], env = {}, url = "", headers = {} }]) => namedIn([command, ...args, ...Object.values(env), url, ...Object.values(headers)])));
   return [...new Set([...lacking, ...secrets.filter((secret) => !used.has(secret)).map((secret) => `${where}: no MCP server of it uses its secret ${secret}`)])];
+}
+
+/** The names of the secrets that a server is given, in its `env` or its `headers`, each once. */
+export function secretsGiven({ env = {}, headers = {} }: McpServer): string[] {
+  return namedIn([...Object.values(env), ...Object.values(headers)]);
+}
+
+/** The host that the `url` of a server goes to, with its port unless that is the scheme's own. For one that can't be parsed, it is what is written there, between the `//` and the next `/`. */
+export function hostOf(url: string): string {
+  return URL.parse(url.trim())?.host ?? url.trim().replace(/^https?:\/\/([^/]+).*$/is, "$1");
 }
 
 /** What a worker comes to for `key`: what the top has, and then its own, or else that of workerDefaults. Its own takes the place of that also when it is empty. */
