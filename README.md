@@ -107,7 +107,7 @@ echo work > ~/.hive/api-key
 To go back to the default key, put `default` there, or remove `~/.hive/api-key`, or leave it empty. With no such file, which is how hive starts, the key in `hive-anthropic` pays, with nothing to do.
 
 - **It holds for every card and routine on this computer,** from the next agent that starts. An agent that is running finishes on the key it started with. In Subscription mode the file isn't read.
-- **The file holds a name, never a key.** hive shows only the name, such as in the Usage section of [Herdr's sidebar](docs/your-cards-in-herdr.md#your-cards-in-herdr) as `Agents: API work`. Since a key is longer than 64 characters, no key can pass for a name.
+- **The file holds a name, never a key.** hive shows only the name, such as under **API keys** in [Herdr's settings](docs/your-cards-in-herdr.md#the-issues-the-settings-and-the-chat). Since a key is longer than 64 characters, no key can pass for a name.
 - **hive never falls back to another key, or to the subscription.** When the item that the file picks has no key, or something that isn't a key, the step stops before its agent starts, and says which item it is, with the command that puts a key there. When the file can't be read or holds anything but a name, it stops too, and says so without repeating what the file holds, since that could be a key. `hive resume` then goes on.
 
 **In Subscription mode, hive's agents can work on another Claude account than `claude` does.** Sign in to it in a folder of its own in `~/.hive/accounts`, with a name that is up to you:
@@ -147,7 +147,7 @@ The run goes from step to step as the spec says, and prints what each one hands 
 While a step runs, it prints a short line for each thing the agent says or does, such as a file it reads, a command it runs, or one that failed. `hive watch` leaves these out, since it runs several cards at once. For a card that it runs, they go to `hive-output.txt` in git's own folder for the card's worktree.
 A control character in anything that hive prints, such as a hand-off, a failed test or an error, shows as a sign, such as `␛` for escape, so that it can't hide text from you or set your clipboard. What tests print through [the dispatcher](docs/tests.md#taking-turns-with-the-tests) has no escape sequences but colours. Tests that run in the checkout still write to the terminal as they are.
 The run stops for you only when a step needs you, with a question and the answer it recommends.
-Its hand-off also has a brief of at most five lines: what the card set out to do, what has happened so far, and what it needs from you. A step that ends at a gate writes one too. hive keeps it with the hand-off, trimmed and cut to its first five lines that aren't empty, and [the Dashboard](docs/your-cards-in-herdr.md#your-cards-in-herdr) opens a question to it first. The question on the issue has the hand-off, not the brief, and is [cut past 20,000 characters](docs/watching-the-cards.md#a-cards-question-on-its-linear-issue).
+Its hand-off also has a brief of at most five lines: what the card set out to do, what has happened so far, and what it needs from you. A step that ends at a gate writes one too. hive keeps it with the hand-off, trimmed and cut to its first five lines that aren't empty, and [the card's dialog in Herdr](docs/your-cards-in-herdr.md#your-cards-in-herdr) opens a question to it first. The question on the issue has the hand-off, not the brief, and is [cut past 20,000 characters](docs/watching-the-cards.md#a-cards-question-on-its-linear-issue).
 Answer [in Herdr](docs/your-cards-in-herdr.md#your-cards-in-herdr) or from the card's worktree, and the step runs again with what you wrote:
 
 ```sh
@@ -172,7 +172,7 @@ hive answer "Leave the old export alone, and add a new one beside it"
 Either way, each step then has its five runs again. The steps after that one see what you wrote too.
 This is also how to go on when a step's session gave no answer, or hive was stopped in the middle of one.
 
-A session that stopped at a usage limit of the Claude account, or since the account or API key has no credit left, isn't shown as a crash like any other. The Dashboard, the watch and the `failed` event that the notifier sends say why, in place of `build stopped: …` or `build crashed: …`:
+A session that stopped at a usage limit of the Claude account, or since the account or API key has no credit left, isn't shown as a crash like any other. Herdr, the watch and the `failed` event that the notifier sends say why, in place of `build stopped: …` or `build crashed: …`:
 
 - `build stopped at the weekly limit, which resets Mon 6am`, or the 5-hour limit, when Claude Code said which limit and when it starts again. Without the time, it is `build stopped at a usage limit:` with Claude Code's own words, which tell it. `hive resume` works once the limit has started again.
 - `build stopped, since the account or API key has no credit left to pay for it:` with Claude Code's own words. `hive resume` works once there is credit again.
@@ -199,7 +199,7 @@ Ctrl-C in the terminal of the card's own `hive run` stops it too, but doesn't ke
 Each worktree keeps its own run, inside git's own folder, so nothing shows in `git status` and several cards can be in progress at once. Only you can read the files that hive writes there, and not other users of the computer. One that an older hive left is so once hive writes it again.
 Only one `hive` at a time can run a card. When hive can't tell whether one is running it already, such as when the computer can start no more processes, it starts nothing and says why.
 
-If hive is killed in the middle of a step, such as when its terminal is closed or by `kill`, it ends the step's agent too. The Dashboard and `hive watch` then say "hive was killed during plan", or whichever step it was, and `hive resume` runs the step again. When a watch starts, it does that by itself for a card that a watch started or had sent back, unless its step had failed before and you resumed it: then it waits for you.
+If hive is killed in the middle of a step, such as when its terminal is closed or by `kill`, it ends the step's agent too. Herdr and `hive watch` then say "hive was killed during plan", or whichever step it was, and `hive resume` runs the step again. When a watch starts, it does that by itself for a card that a watch started or had sent back, unless its step had failed before and you resumed it: then it waits for you.
 
 Each card that a watch runs has a hive of its own. If that one is killed, the watch lists the card under what needs you, with why, and doesn't run the step again until it is started anew. If the watch itself is killed, the steps it was running go on, and the next watch sees those cards through.
 Only a hive that has no chance to do so, as with `kill -9`, leaves its agent to go on alone. hive starts no other beside it, and tells you how to stop it.
@@ -211,7 +211,7 @@ Each subject has a doc of its own in `docs/`:
 - [Breaking a card down](docs/breaking-a-card-down.md): how the first step breaks a card into parts that are each a card of their own.
 - [Watching the cards](docs/watching-the-cards.md): `hive watch`, and what it starts, sends back, archives and stops.
 - [Merging without you](docs/merging-without-you.md): having GitHub merge a card's pull request by itself.
-- [Your cards in Herdr](docs/your-cards-in-herdr.md): hive's layout in Herdr, with the Dashboard, the chats and the settings.
+- [Your cards in Herdr](docs/your-cards-in-herdr.md): hive's layout in Herdr, with your cards, the chats and the settings.
 - [Telegram notifications](docs/telegram-notifications.md): what hive tells you in a Telegram chat, and its buttons.
 - [The tests](docs/tests.md): `hive test`, its areas and count, the dispatcher, other machines, and what the tests use.
 - [Rented machines](docs/rented-machines.md): how to rent a Linux machine, have it take test runs, and give it back.
