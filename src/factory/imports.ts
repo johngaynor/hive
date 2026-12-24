@@ -38,6 +38,8 @@ export interface Import {
   workers: string[];
   /** The same for settings blocks. */
   settings: string[];
+  /** The same for automations, which no bundle brings. */
+  automations: string[];
   /** The bundles that it selects by too, when it does. What these name is in the lists above only once withBundles has taken it from the source's manifest. */
   bundles?: Bundles;
 }
@@ -67,11 +69,11 @@ const EXACT = "exact";
 /** The aliases that OFS keeps for itself. */
 const KEPT = ["warp", "team"];
 
-/** The kinds of part that an import can select, and that hive can't read yet. */
+/** The kinds of part that a bundle can name, and that hive can't read from one yet. */
 const UNREAD = ["runners", "automations", "scorers", "routers", "skills"];
 
-/** Reads the import files of the factory or routine in `folder`, by alias, each once, with `read`. `imports` has each with nothing wrong, and `problems` all that is wrong with the others. It fetches nothing, so what bundles name is still missing, as withBundles puts it there. */
-export function readImports(folder: string, read: Reader = readFile): { imports: Import[]; problems: string[] } {
+/** Reads the import files of the factory or routine in `folder`, by alias, each once, with `read`. `imports` has each with nothing wrong, and `problems` all that is wrong with the others. It fetches nothing, so what bundles name is still missing, as withBundles puts it there. With `ofRoutine`, one that selects automations is a problem, since a routine is started by its own name. */
+export function readImports(folder: string, read: Reader = readFile, ofRoutine = false): { imports: Import[]; problems: string[] } {
   let names: string[];
   try {
     names = readdirSync(path.join(folder, FOLDER));
@@ -88,7 +90,7 @@ export function readImports(folder: string, read: Reader = readFile): { imports:
   const imports: Import[] = [];
   const problems: string[] = [];
   for (const { name, alias } of files) {
-    const one = readImport(folder, `${FOLDER}/${name}`, alias, read);
+    const one = readImport(folder, `${FOLDER}/${name}`, alias, read, ofRoutine);
     if (name.endsWith(".yml") && names.includes(`${alias}.yaml`)) one.problems.unshift(`${FOLDER}/${name}: ${FOLDER}/${alias}.yaml is the same import`);
     if (one.problems.length === 0) imports.push(one.found!);
     problems.push(...one.problems);
@@ -296,9 +298,9 @@ export function fetchAll(folder: string, chain: Import[] = []): { lines: string[
   return { lines, problems: problems.map(inOneLine) };
 }
 
-/** Whether `one` selects settings and neither blueprints nor workers, so that hive reads no factory in its folder. */
+/** Whether `one` selects settings and neither blueprints, workers nor automations, so that hive reads no factory in its folder. */
 export function isOnlySettings(one: Import): boolean {
-  return one.settings.length > 0 && one.blueprints.length === 0 && one.workers.length === 0;
+  return one.settings.length > 0 && one.blueprints.length === 0 && one.workers.length === 0 && one.automations.length === 0;
 }
 
 /** The folder in the repo that `one` is about, in one form however it is written, and "." for the whole repo. */
@@ -311,8 +313,8 @@ function placeOf(one: Import): string {
   return JSON.stringify([one.host, one.owner.toLowerCase(), one.repo.toLowerCase(), one.commit, folderOf(one)]);
 }
 
-/** Reads one import file. `found` is there when there are no problems. */
-function readImport(folder: string, file: string, alias: string, reader: Reader): { found?: Import; problems: string[] } {
+/** Reads one import file, that of a routine with `ofRoutine`. `found` is there when there are no problems. */
+function readImport(folder: string, file: string, alias: string, reader: Reader, ofRoutine: boolean): { found?: Import; problems: string[] } {
   const problems: string[] = [];
   if (KEPT.includes(alias)) problems.push(`${file}: an import can't be named ${KEPT.join(" or ")}`);
   if (/\s/.test(alias)) problems.push(`${file}: the name of an import can't have a space in it`);
@@ -336,12 +338,12 @@ function readImport(folder: string, file: string, alias: string, reader: Reader)
     if (ref === null) problems.push(`${file}: its source names no commit, ${only}`);
     else if (!/^[0-9a-f]{40}$/.test(ref)) problems.push(`${file}: its source names ${JSON.stringify(ref)}, ${only}`);
   }
-  for (const kind of UNREAD) if (Object.hasOwn(spec, kind)) problems.push(`${file}: it selects ${kind}, which hive can't read yet`);
+  for (const kind of UNREAD) if (Object.hasOwn(spec, kind) && (kind !== "automations" || ofRoutine)) problems.push(`${file}: it selects ${kind}, which hive can't read yet`);
   if (source === null || problems.length > 0) return { problems };
   const { host, owner, repo, ref } = source;
   const [blueprints, workers, settings] = [selected(spec.blueprints), selected(spec.workers), selected(spec.settings)];
   const bundles = spec.bundles === undefined ? {} : { bundles: { names: spec.bundles as string[], exclude: { blueprints: excluded(spec.blueprints), workers: excluded(spec.workers), settings: excluded(spec.settings) } } };
-  return { found: { alias, file, host, owner, repo, commit: ref!, ...(spec.path === undefined ? {} : { path: spec.path as string }), blueprints, workers, settings, ...bundles }, problems };
+  return { found: { alias, file, host, owner, repo, commit: ref!, ...(spec.path === undefined ? {} : { path: spec.path as string }), blueprints, workers, settings, automations: selected(spec.automations), ...bundles }, problems };
 }
 
 /** The names that one kind of part's selector, once its schema has passed it, excludes. */

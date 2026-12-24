@@ -167,12 +167,14 @@ const SESSIONS: [what: string, went: Went[], step: string, resumed: string | und
   ["of the outer scope's worker in a scope of another's", [["first", "second"], ["second", "probe"], ["probe", "peek"]], "peek", undefined],
   ["after another step of its worker that had the web", [["second", "read"], ["read", "third"]], "third", undefined],
   ["that has the web and runs again", [["second", "read"], ["read", null, { needsHuman: true, answers: ["yes"] }]], "read", "s2"],
+  ["of the scope's own worker after one that hive skipped", [["first", "second"], ["second", "third", { skipped: true }]], "third", "s1"],
+  ["of the scope's own worker after a skipped one that has the web", [["second", "read"], ["read", "third", { skipped: true }]], "third", "s1"],
 ];
 for (const [what, went, step, resumed] of SESSIONS) {
   test(`a step ${what} ${resumed === undefined ? "gets a fresh session" : "carries on a session"}`, async (t) => {
     const its = readFactory(nested(copyOfFactory(t), SCOPES));
     const claude = fakeClaude(t, [answered("new", { status: "done", handoff: "Done.", next: its.steps[step]!.next[0]!.step })]);
-    const handoffs = went.map(([step, next, more], i): Handoff => ({ step, text: "Did it.", next, needsHuman: false, session: `s${i + 1}`, answers: [], ...more }));
+    const handoffs = went.map(([step, next, more], i): Handoff => ({ step, text: "Did it.", next, needsHuman: false, ...(more?.skipped ? {} : { session: `s${i + 1}` }), answers: [], ...more }));
     await runStep(its, its.steps[step]!, { ...newRun("A card", claude.folder), handoffs });
     assert.equal(claude.calls()[0]!.args.find((arg) => arg.startsWith("--resume=")), resumed === undefined ? undefined : `--resume=${resumed}`);
   });

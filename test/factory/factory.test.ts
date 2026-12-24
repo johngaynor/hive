@@ -11,7 +11,7 @@ import { FactoryError, firstStep, graphOf, mermaid, readFactory, readRoutine, sp
 import type { Factory } from "../../src/factory/factory.ts";
 import { readImports } from "../../src/factory/imports.ts";
 import { readOwnRoutine } from "../../src/routine/routine.ts";
-import { DEFAULT, DOCS, FACTORY, copyOfFactory, copyOfFactoryWithNoModels, flatten, swap } from "../fake-claude.ts";
+import { DEFAULT, DOCS, FACTORY, copyOfFactory, copyOfFactoryWithNoModels, flatten, swap, withoutApp } from "../fake-claude.ts";
 import { nested } from "./nested-shared.ts";
 
 /** Each row is a factory that hive ships, the folder in hive-factories of the one that it extends, and the one bundle that it selects by there. */
@@ -27,7 +27,7 @@ test("each factory that hive ships is a factory.yaml and one import of its own f
     assert.deepEqual(problems, []);
     const { commit, ...rest } = imports[0]!;
     const none = { blueprints: [], workers: [], settings: [] };
-    assert.deepEqual(rest, { alias: "base", file: "imports/base.yaml", host: "github.com", owner: "johngaynor", repo: "hive-factories", path: theirs, ...none, bundles: { names: [bundle], exclude: none } });
+    assert.deepEqual(rest, { alias: "base", file: "imports/base.yaml", host: "github.com", owner: "johngaynor", repo: "hive-factories", path: theirs, ...none, automations: [], bundles: { names: [bundle], exclude: none } });
     assert.match(commit, /^[0-9a-f]{40}$/);
     return commit;
   });
@@ -274,6 +274,16 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ["a word for a step's services that isn't one", "factory.yaml", "x-services: none\n", "x-services: database\n", "factory.yaml plan: its x-services must be none, data, all or a list of service names"],
   ["a number for a step's services", "factory.yaml", "x-services: none\n", "x-services: 2\n", "factory.yaml plan: its x-services must be none, data, all or a list of service names"],
   ["a list of a step's services that has more than names", "factory.yaml", "x-services: none\n", 'x-services: [db, 2, ""]\n', "factory.yaml plan: its x-services must be none, data, all or a list of service names"],
+  // On qa, which leads to pr and build and has no gate.
+  ...["x-without-app", "x-hive.without-app"].flatMap((as): [string, string, string, string, string][] => {
+    const written = (value: string) => (as.startsWith("x-hive") ? `x-hive: { without-app: ${value} }` : `x-without-app: ${value}`);
+    const bad = ["2", "null", '""', '" "', "[pr]", "end"].map((value): [string, string] => [value, `its ${as} must be the name of a stage that it leads to`]);
+    const elsewhere = ["plan", "nowhere"].map((value): [string, string] => [value, `its ${as} is "${value}", and the step doesn't lead there`]);
+    return [
+      ...[...bad, ...elsewhere].map(([value, problem]): [string, string, string, string, string] => [`${written(value)} on a step`, "factory.yaml", "prompt: { file: stages/qa.md }", `${written(value)}\n      prompt: { file: stages/qa.md }`, `factory.yaml qa: ${problem}`]),
+      [`${written("build")} on a step with a gate that only a label asks at`, "factory.yaml", "to: build\n", `to: build\n      ${written("build")}\n`, `factory.yaml plan: it has ${as} and a gate, and a step that hive skips can't ask you`],
+    ];
+  }),
   ...[["last", '"last"'], ["true", "true"], ["2", "2"], ["null", "null"]].map(([value, said]): [string, string, string, string, string] => [
     `x-tests: ${value} on a step`,
     "factory.yaml",
@@ -512,6 +522,12 @@ const NO_ROUTINE: [what: string, end: string, problem: string, repos?: string][]
     blueprint(`to: end, ${key}`),
     `factory.yaml look: it has ${key.split(":")[0]}, which does nothing in a routine`,
   ]),
+  // Its one step has no other to lead to, so what the key names is wrong too.
+  ...["x-without-app", "x-hive.without-app"].map((as): [string, string, string] => [
+    `${as}`,
+    blueprint(`to: end, ${as === "x-without-app" ? "x-without-app: tell" : "x-hive: { without-app: tell }"}`),
+    `factory.yaml look: it has ${as}, which does nothing in a routine\nfactory.yaml look: its ${as} is "tell", and the step doesn't lead there`,
+  ]),
   ["x-services that hive can't take", blueprint("to: end, x-services: database"), "factory.yaml look: it has x-services, which does nothing in a routine\nfactory.yaml look: its x-services must be none, data, all or a list of service names"],
   ["x-tests: false", blueprint("to: end, x-tests: false"), "factory.yaml look: it has x-tests, which does nothing in a routine\nfactory.yaml look: its x-tests can only be first, not false"],
   ["x-label on one of two edges of its start", startingAt("{ stage: look, when: Labelled., x-label: Flow/look }, { stage: look, when: Any other. }"), "factory.yaml start: its edge to look has x-label, which does nothing in a routine"],
@@ -703,7 +719,7 @@ const NESTED_WRONG: [what: string, blueprint: string, problems: string[]][] = [
   ],
   ["a worker of the outer step that isn't there", shipping("", "nobody"), ["factory.yaml ship: there is no agent nobody in workers/"]],
   ["gates on the outer step", shipping(", gates: { ok: { prompt: OK?, outputs: A yes. } }"), [`factory.yaml ship: ${ON_INSIDE}: put its gates on a step inside it`]],
-  ...["x-model: opus", "x-model: null", "x-web: false", "x-subagents: true", "x-may: read", "x-card: Bug", "x-services: all", "x-keep-services: true", "x-tests: first", "x-findings: true"].map((key): [string, string, string[]] => [
+  ...["x-model: opus", "x-model: null", "x-web: false", "x-subagents: true", "x-may: read", "x-card: Bug", "x-services: all", "x-keep-services: true", "x-without-app: check", "x-tests: first", "x-findings: true"].map((key): [string, string, string[]] => [
     `${key} on the outer step`,
     shipping(`, ${key}`),
     [`factory.yaml ship: ${ON_INSIDE}: put its ${key.split(":")[0]} on a step inside it`],
@@ -896,7 +912,7 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string][] =
     [`${key} in workerDefaults`, `${SPEC_HEAD}workerDefaults: { model: opus, ${key}: ${value} }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: it has ${key}, which hive can't give an agent yet`],
     [`${key} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `${key}: ${value}\n`, `workers/one: it has ${key}, which hive can't give an agent yet`],
   ]),
-  ["cloudProviders", `${SPEC_HEAD}cloudProviders: { aws: { roleArn: "arn:aws:iam::123456789012:role/worker" } }\n${DEFAULTS}${blueprint("to: end")}`, "", "factory.yaml: it has cloudProviders, which hive can't give an agent yet"],
+  ["cloudProviders", `${SPEC_HEAD}cloudProviders: { aws: { roleArn: "arn:aws:iam::123456789012:role/worker" } }\n${DEFAULTS}${blueprint("to: end")}`, "", "factory.yaml: it has cloudProviders, which hive gives no agent, since hive issues no identity for a cloud to trust"],
   ...["{ source: environment }", "{ source: secret, secretName: CLAUDE_KEY }"].flatMap((auth): [string, string, string, string][] => [
     [`harness.auth: ${auth} in workerDefaults`, `${headWithAuth(auth)}${blueprint("to: end")}`, "", `factory.yaml workerDefaults: ${NO_AUTH}`],
     [`harness.auth: ${auth} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, workerWithAuth(auth), `workers/one: ${NO_AUTH}`],
@@ -953,7 +969,7 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string][] =
     `x-mya: ${value} on a step`,
     `${SPEC_HEAD}${DEFAULTS}${blueprint(`to: end, x-mya: ${value}`)}`,
     "",
-    "factory.yaml look: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-services, x-keep-services, x-tests and x-findings, each flat or under x-hive",
+    "factory.yaml look: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-services, x-keep-services, x-without-app, x-tests and x-findings, each flat or under x-hive",
   ]),
   [
     "x-lable on an edge of the start",
@@ -1167,6 +1183,7 @@ const nestedWithKeys = (t: TestContext) =>
 const MOVED: [keys: string[], what: string, make: (t: TestContext) => string, read: (folder: string) => unknown][] = [
   ...ON_STEPS.map((key): (typeof MOVED)[number] => [[key], "the test factory", flatCopy, readFactory]),
   ...AT_TOP.map((key): (typeof MOVED)[number] => [[key], "a routine", routineWithKeys, readRoutine]),
+  [["x-without-app"], "the test factory with that key on qa", (t) => flatten(withoutApp(t)), readFactory],
   [ON_STEPS, "the test factory", flatCopy, readFactory],
   [ON_STEPS, "a factory with steps inside a step", nestedWithKeys, readFactory],
 ];
