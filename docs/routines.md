@@ -354,6 +354,7 @@ Take out each note in `docs/notes/` that is about something that is gone.
 - **The card starts at the `stage`,** whatever step a card with no labels starts at. When that step has [steps inside it](the-factory-spec.md#steps-inside-a-step), it starts at the one that the step's own start gives a card with no labels.
 - **It can't be started again while its card has its worktree,** as with the same text given to `hive run` twice.
 - **A factory can also take automations from an import,** which [the import file selects](the-factory-spec.md#imports). They start in the same way.
+- **hive's default factory has one, `update-readme`,** which it [takes from its import](the-factory-spec.md#changing-hives-own-factories). `hive do update-readme` starts a card at the plan step that checks each thing that the repo's `README.md` says against the code on the default branch, and changes only what is wrong or missing. It ends in a pull request that changes only `README.md`. When nothing there is wrong, the card's text asks for no change, and for a hand-off that says so.
 - **What is wrong with an automation keeps every card from starting through the factory,** until it is put right. [What hive refuses of 0.2.0](the-factory-spec.md#what-hive-refuses-of-020) lists the problems.
 
 **With no name, `hive do` lists the automations that are on below the routines,** each with its `displayName`:
