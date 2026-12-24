@@ -5,6 +5,7 @@
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { chmodSync, closeSync, cpSync, existsSync, ftruncateSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
@@ -211,8 +212,8 @@ function rulesFor(checkout: string, areas: string[]): { shards: number | null; p
 
 /**
  * Whether `areas` have so many tests that a run of them is to go in shards, by the
- * newest run of them that passed as one, since hive learns how many a run has only
- * once it has started. When hive can't tell, they haven't, and it says why.
+ * newest run of them that passed, as one or as shards, since hive learns how many a
+ * run has only once it has started. When hive can't tell, they haven't, and it says why.
  */
 function hasMany(checkout: string, areas: string[]): boolean {
   let tests: number | null;
@@ -222,7 +223,7 @@ function hasMany(checkout: string, areas: string[]): boolean {
     console.error(plain(`The tests run as one, since hive can't read how many tests these areas had: ${saidBy(error)}`));
     return false;
   }
-  if (tests === null) console.error("The tests run as one, since hive has counted no run of these areas that passed as one and reported its tests, so it can't tell how many they have.");
+  if (tests === null) console.error("The tests run as one, since hive has counted no run of these areas that passed and reported its tests, so it can't tell how many they have.");
   return tests !== null && tests >= TESTS_TO_SPLIT;
 }
 
@@ -318,7 +319,8 @@ async function shardsNow(testShards: number, hasPins: boolean): Promise<Split | 
  * they went as one run: it passed when each part did, it ran from the start of
  * the first to the end of the last, and its tests are those of all of them.
  * Each part is counted in hive compute by itself, with the card and
- * which part it was. What each prints is kept apart until all have ended, and
+ * which part it was, and each shard with an id that only the shards of this run
+ * have. What each prints is kept apart until all have ended, and
  * then printed in their order, followed by the tests that failed in any of them.
  * A part that the dispatcher's hour or the silence of its tests ended ends the
  * run as failed, and cancels the others. So does one that throws, as a pinned one
@@ -329,6 +331,7 @@ async function shardsNow(testShards: number, hasPins: boolean): Promise<Split | 
  */
 async function testInParts(dispatcher: Dispatcher, folder: string, queue: string, parts: Part[], split: Split | null, { areas, first, card }: { areas: string[]; first: boolean; card: Use["card"] }): Promise<Tested | null> {
   const began = Date.now();
+  const id = randomUUID();
   const runs = parts.length === split?.n ? "shards" : "runs";
   const doing = parts.map(() => TO_RUN);
   const counts: Counts[] = parts.map(() => ({ passed: 0, failed: 0, total: 0 }));
@@ -394,7 +397,7 @@ async function testInParts(dispatcher: Dispatcher, folder: string, queue: string
           else {
             ended.push(i);
             if (!ran.stopped) {
-              counted(folder, ran, { card, areas: part.areas, shard: part.shard, without: part.without });
+              counted(folder, ran, { card, areas: part.areas, shard: part.shard, split: part.shard === undefined ? undefined : id, without: part.without });
               console.error(`${name} ${ran.code === 0 ? "passed" : "failed"} on ${ran.on ?? ownNameOrOwn()}.`);
             }
             if (ran.overdue) stopAll.abort();
@@ -554,7 +557,7 @@ async function testKept(checkout: string, { name, kept }: RoutineNote): Promise<
 }
 
 /** Counts a run in hive compute, unless it was stopped, and gives it back. `of` says what it was of. A run that no dispatcher had waited 0 seconds there. */
-function counted(checkout: string, tested: Tested, of: Pick<Use, "card" | "areas" | "shard" | "without"> = {}): Tested {
+function counted(checkout: string, tested: Tested, of: Pick<Use, "card" | "areas" | "shard" | "split" | "without"> = {}): Tested {
   const { code, stopped, on, waited = 0, seconds, cpu } = tested;
   if (!stopped && cpu !== undefined) countUse(checkout, { on, waited, seconds, cpu, passed: code === 0, tests: endedIn(checkout, tested), ...of });
   return tested;
