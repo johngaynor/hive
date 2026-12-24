@@ -60,20 +60,20 @@ function archivingLinear(t: TestContext, issues: Listed[], fails?: RegExp) {
   return linear;
 }
 
-/** A repo in no space whose origin names the Linear team LAB, and a watch on it. `said` is what the watch says of issues, and `later` has its last try be more than an hour ago. */
-function archiveRepo(t: TestContext) {
+/** A repo in no space whose origin has `hiveYaml`, which names the Linear team LAB, and a watch on it. `said` is what the watch says of issues, and `later` has its last try be more than an hour ago. */
+function archiveRepo(t: TestContext, hiveYaml = "issues: LAB\n") {
   fakeClaude(t, []);
   fakeGh(t);
   const { checkout, commitToOrigin } = clonedRepo(t, { space: false });
-  commitToOrigin("hive.yaml", "issues: LAB\n");
+  commitToOrigin("hive.yaml", hiveYaml);
   const said: string[] = [];
   const watch = newWatch(checkout, { chained: (text) => said.push(text) });
   const ofArchive = () => said.filter((line) => line.includes("archive"));
   return { checkout, watch, said: ofArchive, later: () => void (watch.archiveTried! -= HOUR + 1000) };
 }
 
-/** Each row is an issue that Linear lists, and whether the watch archives it. */
-const ROWS: [what: string, issue: Omit<Listed, "number">, archives: boolean][] = [
+/** Each row is an issue that Linear lists, whether the watch archives it, and the repo's archive-done, if its hive.yaml has one. */
+const ROWS: [what: string, issue: Omit<Listed, "number">, archives: boolean, archiveDone?: boolean][] = [
   ["completed a minute ago", { completed: 1 / 60 }, true],
   ["completed at a time that this computer's clock hasn't reached", { completed: -1 / 60 }, true],
   ["canceled more than a day ago", { type: "canceled", canceled: 25 }, true],
@@ -82,11 +82,17 @@ const ROWS: [what: string, issue: Omit<Listed, "number">, archives: boolean][] =
   ["open again, though it was completed", { type: "unstarted", completed: 100 }, false],
   ["a duplicate", { type: "duplicate", canceled: 100 }, false],
   ["of another team", { completed: 100, team: "WEB" }, false],
+  ["completed a minute ago", { completed: 1 / 60 }, true, true],
+  ["completed less than a day ago", { completed: 23 }, false, false],
+  ["completed more than a day ago", { completed: 25 }, true, false],
+  ["canceled less than a day ago, and completed long before", { type: "canceled", canceled: 23, completed: 100 }, false, false],
+  ["canceled more than a day ago", { type: "canceled", canceled: 25 }, true, false],
 ];
 
-for (const [what, issue, archives] of ROWS) {
-  test(`a pass ${archives ? "archives" : "doesn't archive"} an issue that is ${what}`, async (t) => {
-    const { checkout, watch, said } = archiveRepo(t);
+for (const [what, issue, archives, archiveDone] of ROWS) {
+  const key = archiveDone === undefined ? "" : `archive-done: ${archiveDone}`;
+  test(`a pass ${archives ? "archives" : "doesn't archive"} an issue that is ${what}${key && `, with ${key}`}`, async (t) => {
+    const { checkout, watch, said } = archiveRepo(t, `issues: LAB\n${key}\n`);
     const linear = archivingLinear(t, [{ number: 5, ...issue }]);
     await pass(watch);
     assert.deepEqual(linear.archived, archives ? ["id-5"] : []);
@@ -94,7 +100,8 @@ for (const [what, issue, archives] of ROWS) {
     assert.deepEqual(said(), []);
     const [{ query, variables }] = linear.lists as [{ query: string; variables: object }];
     assert.deepEqual(variables, { team: "LAB" });
-    for (const part of ["team: { key: { eq: $team } }", '{ state: { type: { eq: "completed" } } }', '{ state: { type: { eq: "canceled" } }, canceledAt: { lt: "-P1D" } }']) assert.ok(query.includes(part), part);
+    const completed = archiveDone === false ? '{ state: { type: { eq: "completed" } }, completedAt: { lt: "-P1D" } }' : '{ state: { type: { eq: "completed" } } }';
+    for (const part of ["team: { key: { eq: $team } }", completed, '{ state: { type: { eq: "canceled" } }, canceledAt: { lt: "-P1D" } }']) assert.ok(query.includes(part), part);
   });
 }
 
