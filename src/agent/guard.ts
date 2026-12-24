@@ -1462,17 +1462,17 @@ interface List {
 /**
  * The braces of a `globText`. `alone` has each `{` that has no `,` or `..` of its
  * own before its `}`, by where it is: where that `}` is, and whether it stands
- * `around` other braces, as in `{a:{b:.c}}`. csh takes such a brace off. `lists`
- * has the list of each `{` that has one, and of each `,` and last `}` of a list.
- * Shells differ on where a `{` ends: bash passes over a `}` with no `,` or `..`
- * before it, and goes on to a later one that has, as in `{A=1},git}`, which
- * gives `git` too. So such a `{` is in both.
+ * `around` other braces, as in `{a:{b:.c}}`. `lists` has the list of each `{`
+ * that has one, and of each `,` and last `}` of a list. `gone` is whether the
+ * shell surely takes the signs of `lists` out of the word.
  */
 interface Braces {
   alone: Map<number, { end: number; around: boolean }>;
   lists: Map<number, List>;
+  gone: boolean;
 }
 
+/** The braces as bash and zsh read them. bash passes over a `}` with no `,` or `..` before it, and goes on to a later one that has, as in `{A=1},git}`, which gives `git` too. So such a `{` is both `alone` and in `lists`. */
 function bracesOf(text: string): Braces {
   const alone: Braces["alone"] = new Map();
   const lists: Braces["lists"] = new Map();
@@ -1511,7 +1511,29 @@ function bracesOf(text: string): Braces {
       next.passed = more;
     }
   }
-  return { alone, lists };
+  return { alone, lists, gone: false };
+}
+
+/** The braces as csh and tcsh read them, which take off one without a `,` too, so that each is in `lists`, but for a `{}`, which they keep. From a `{` on, they look past each `[…]` for its `}` and its commas. A `{` within such a bracket isn't read here, though they can come to it once the brace around it is off, as in `{a[{b]c}d}`. */
+function cshBracesOf(text: string): Braces {
+  const lists: Braces["lists"] = new Map();
+  const open: List[] = [];
+  for (let i = 0; i < text.length; i++) {
+    if (text.startsWith("{}", i)) i++;
+    else if (text[i] === "{") {
+      open.push({});
+      lists.set(i, open.at(-1)!);
+    } else if (open.length === 0) continue;
+    else if (text[i] === ",") lists.set(i, open.at(-1)!);
+    else if (text[i] === "}") {
+      open.at(-1)!.end = i;
+      lists.set(i, open.pop()!);
+    } else if (text[i] === "[") {
+      i = text.indexOf("]", i);
+      if (i < 0) break; // They run no command with such a word.
+    }
+  }
+  return { alone: new Map(), lists, gone: true };
 }
 
 /** How the ways to read a word stand at one place in it: those that are `out` of any bracket there, those at the `start` of one, where a `]` doesn't end it, and those further `inside` one. Each is a set of bits: the lowest is there when there is such a way at all, and bit n + 1 when one has given the first n characters of a name so far. */
@@ -1529,9 +1551,9 @@ function addWays(to: Ways, { out, start, inside }: Ways): void {
 }
 
 /**
- * Whether a `globText` could give the name, which has no capitals, in any way
- * that a shell could read it. Shells differ on where a brace or a bracket ends,
- * so each place where one could end counts, and all of them are followed at
+ * Whether a `globText` could give the name, which has no capitals, with its
+ * braces read as they are given here. Shells differ on where a brace or a
+ * bracket ends, so there are many ways to read one word. These are followed at
  * once, in one pass, whose work grows only with the word:
  *
  * - A `[…]` could be any text, since a glob's signs can come after it. In
@@ -1540,14 +1562,15 @@ function addWays(to: Ways, { out, start, inside }: Ways): void {
  *   that fits on, the bash of a Mac takes each `[:`, `[.` and `[=` for one more
  *   that a `]` has to end, as in `[g[:]:]it`. And bash reads each folder of a
  *   path by itself, so to it a `/` leaves none open.
- * - A `{…}` could be any text too. A shell opens one with a list before it reads
- *   a bracket, so each text of the list is also read as it is, with what is
- *   before the `{` and after the `}`, as in `s[{e]curity,x]y}`.
- * - csh takes a brace without a list off. Of one that stands around others, only
- *   the braces go, as in `{{git}}`. It also passes over a `}` in a `[…]` there,
- *   which doesn't count, since `{[^}]*}` is a usual regular expression.
+ * - A `{…}` could be any text too, since `xargs` or `find` can put a name in its
+ *   place, but for one without a list around others, as in `{a:{b:.c}}`. csh's
+ *   signs are `gone`, so there only the texts in the braces count.
+ * - A shell opens a brace with a list before it reads a bracket, so each text of
+ *   the list is also read as it is, with what is before the `{` and after the
+ *   `}`, as in `s[{e]curity,x]y}`. In a bracket, the list can also make a class,
+ *   or part one, as in `[[:alpha{:,x}]]`, so any `]` after it could end that.
  */
-function couldGive(text: string, { alone, lists }: Braces, name: string, folder: boolean): boolean {
+function couldGive(text: string, { alone, lists, gone }: Braces, name: string, folder: boolean): boolean {
   const whole = 2 << name.length; // The bit of a way that has given all of the name.
   const next = new Map([["?", whole - 2]]); // The bits of the ways that can go on with a character.
   for (const [i, char] of [...name].entries()) next.set(char, (next.get(char) ?? 0) | (2 << i));
@@ -1559,7 +1582,7 @@ function couldGive(text: string, { alone, lists }: Braces, name: string, folder:
   const ways = Array.from({ length: text.length + 1 }, (): Ways => ({ out: 0, start: 0, inside: 0 }));
   ways[0]!.out = 3;
   const inLists = new Map<List, { before: Ways; after: Ways }>(); // The ways at the `{` of a list, from which each of its texts goes on, and those at the end of its texts so far.
-  const taken = new Set<number>(); // Where each `}` is whose `{` csh has taken off.
+  let withList = 0; // The ways inside a bracket that has a sign of a list in it.
   const classEnds = new Map<string, number>(); // Where the next `:]`, `.]` or `=]` is, by its sign.
   let depth = 0; // How many more `[:`, `[.` and `[=` there have been than `]`.
   const nested = new Map<number, number>(); // The ways inside a bracket that a `]` ends once there are as many of both since, by the depth that they were at.
@@ -1570,11 +1593,26 @@ function couldGive(text: string, { alone, lists }: Braces, name: string, folder:
     const then = ways[i + 1]!;
     const { out, start, inside } = here;
     const bracket = start | inside;
+    const list = lists.get(i);
+    if (list?.end !== undefined) {
+      const known = inLists.get(list) ?? { before: { out: 0, start: 0, inside: 0 }, after: { out: 0, start: 0, inside: 0 } };
+      inLists.set(list, known);
+      if (char === "{") {
+        addWays(known.before, here);
+        addWays(then, here);
+        if (!gone) ways[list.end + 1]!.out |= withAny(out);
+      } else if ((known.before.out | known.before.start | known.before.inside) !== 0) { // Not a `,` before the first `{` of the list.
+        addWays(known.after, here);
+        addWays(then, char === "," ? known.before : known.after);
+      }
+      if (gone) continue;
+      withList |= bracket;
+    }
     const isFolder = char === "/" && folder;
     const opens = char === "[" && /[:.=]/.test(text[i + 1] ?? "");
     if (inside !== 0) nested.set(depth, (nested.get(depth) ?? 0) | inside);
     if (char === "]") {
-      then.out |= withAny(nested.get(depth) ?? 0); // Also those that are inside here.
+      then.out |= withAny((nested.get(depth) ?? 0) | withList); // Also those that are inside here.
       nested.delete(depth--);
     } else if (opens) depth++;
     if (out !== 0) {
@@ -1596,25 +1634,7 @@ function couldGive(text: string, { alone, lists }: Braces, name: string, folder:
       }
     }
     const single = alone.get(i);
-    if (single !== undefined && out !== 0) {
-      if (single.around) {
-        taken.add(single.end);
-        then.out |= out;
-      } else ways[single.end + 1]!.out |= withAny(out);
-    }
-    if (taken.has(i)) then.out |= out;
-    const list = lists.get(i);
-    if (list?.end === undefined) continue;
-    const known = inLists.get(list) ?? { before: { out: 0, start: 0, inside: 0 }, after: { out: 0, start: 0, inside: 0 } };
-    inLists.set(list, known);
-    if (char === "{") {
-      addWays(known.before, here);
-      addWays(then, here);
-      ways[list.end + 1]!.out |= withAny(out);
-    } else if ((known.before.out | known.before.start | known.before.inside) !== 0) { // Not a `,` before the first `{` of the list.
-      addWays(known.after, here);
-      addWays(then, char === "," ? known.before : known.after);
-    }
+    if (single !== undefined && !single.around) ways[single.end + 1]!.out |= withAny(out);
   }
   return (ways[text.length]!.out & whole) !== 0;
 }
@@ -1623,8 +1643,8 @@ function couldGive(text: string, { alone, lists }: Braces, name: string, folder:
 function couldBe(written: string, names: string[], folder = true): boolean {
   if (/[$`]/.test(written)) return true;
   const text = globText(written);
-  const braces = bracesOf(text);
-  return names.some((name) => couldGive(text, braces, name, folder));
+  const readings = namesCsh ? [bracesOf(text), cshBracesOf(text)] : [bracesOf(text)];
+  return readings.some((braces) => names.some((name) => couldGive(text, braces, name, folder)));
 }
 
 /** The texts that a `<<<` gives a command on stdin. A program in RUNS_ANOTHER may hand them on to one that runs them, as `osascript` or a shell behind another program does. */
@@ -1735,7 +1755,7 @@ function runsFile(words: Word[], at: number): boolean {
     return command === undefined && !stdin;
   }
   const file = words[at + 1];
-  return file !== undefined && !mayVanish(file) && !namesStdin(file);
+  return file !== undefined && !namesStdin(file);
 }
 
 /** Whether a program of ADDS_WORDS that the words run itself runs a hive, which could so get the word `mcp`. */
@@ -1791,7 +1811,7 @@ function kindOf(part: Token[], from: "own" | Within): Kind | null {
       const args = argumentsOf(run, programsIn(run, (one) => RUNS_NONE.has(one)));
       // Of those that aren't plain words, only what no program reads again, as in `time eval ls '; hive $X'`.
       const quotedArgs = run.some((word) => READS_AGAIN.has(nameOf(word))) ? new Set<number>() : argumentsOf(run, programsIn(run, (one) => RUNS_NONE.has(one), true));
-      const byOthers = argumentsOf(run, programsIn(run, (one) => RUNS_THE_REST.has(one)));
+      const byOthers = argumentsOf(run, programsIn(run, runsTheRest));
       for (const { text, at, plain } of runBy(run)) {
         const isArgument = from === "arguments" || (at !== undefined && (plain ? args : quotedArgs).has(at));
         const as = isArgument ? "arguments" : plain && !byOthers.has(at) ? "words" : "piece";
@@ -1854,6 +1874,9 @@ const outsideSaid = new Map<string, boolean>();
 
 /** How many characters `isGuarded` and `gitReadsOf` may still be given, and `commandsIn`, `xargsRuns` and `withWords` may still give, for the command that `judge()` is given, which it sets. A command can name commands within commands, as a wrapper of quoted words, which the guard reads again at each level, so no shape of its words could take more of the guard's time than this. Past it, `isGuarded` says yes to all, `gitReadsOf` refuses, and `judge()` refuses the command, and says why. A guard that answers too late can't say why, and before Claude Code v2.1.295 it refuses nothing. */
 let budget = Infinity;
+
+/** Whether the command that `judge()` is given, which sets this, has the name of csh or tcsh in it. Only then are braces read as those two read them, since that would take many a regular expression for a guarded program, as `[^{]*}`. As OTHER_SHELLS says, one that runs under another name isn't known. */
+let namesCsh = false;
 
 /** What `judge()` lets the guard read again of a command of this length: a few times the command itself, and enough for every command that an agent writes. */
 const budgetFor = (length: number) => 1_000_000 + 20 * length;
@@ -2283,7 +2306,7 @@ const gitsIn = (words: Word[]) => programsIn(words, (name) => name === "git");
 /** The words of the shell that can follow the end of a condition with nothing between them in zsh, as in `if { … } then`. */
 const AFTER_CONDITION = new Set(["then", "do", "else", "elif", "{"]);
 
-/** Where a program that `wanted` takes is the one that is run, among the words of a command. One that `command -v` only looks up isn't, nor is a name that `find` looks for. With `sure`, one that comes after a program that isn't in TAKES_VALUE, where the guard can't tell, isn't among them. */
+/** Where a program that `wanted` takes is the one that is run, among the words of a command. One that `command -v` only looks up isn't, nor is a name that `find` looks for. With `sure`, one where the guard can't tell isn't among them: after a program that isn't in TAKES_VALUE, or where it may be the value of a long option, as in `env --chdir bash`. */
 function programsIn(words: Word[], wanted: (name: string) => boolean, sure = false): number[] {
   const found: number[] = [];
   let program = "";
@@ -2316,7 +2339,7 @@ function programsIn(words: Word[], wanted: (name: string) => boolean, sure = fal
       finding = true;
     } else if (takes === undefined) {
       if (wanted(name) && !sure) found.push(at);
-    } else if (text.startsWith("-")) {
+    } else if (text.startsWith("-") || (program === "nice" && /^\+\d/.test(text))) { // csh's own `nice` takes a `+5`.
       if (program === "command" && /^-\w*[vV]/.test(text)) {
         pass();
         continue;
@@ -2325,7 +2348,7 @@ function programsIn(words: Word[], wanted: (name: string) => boolean, sure = fal
       const letter = text.startsWith("--") ? -1 : [...text].findIndex((char) => takes!.includes(char));
       if (letter > 0 && letter === text.length - 1) at++; // Its value is the next word.
     } else if (wanted(name)) {
-      found.push(at);
+      if (!sure || !maybe) found.push(at);
       if (maybe) maybe = false;
       else pass();
     } else if (runsAnother(name)) enter(name);
@@ -2342,6 +2365,12 @@ const RUNS_NONE = new Set(["grep", "egrep", "fgrep", "ls", "cat", "head", "tail"
 
 /** The usual programs that run the words after their own options as a command, and that `programsIn` doesn't follow. */
 const RUNS_THE_REST = new Set(["arch", "busybox", "chroot", "flock", "ionice", "setsid", "strace", "taskset", "unbuffer"]);
+
+/** Whether the program is one of those, or one that `programsIn` follows only by its usual name: here in capitals, which a Mac takes for the same file, or with the `g` that Homebrew puts before the name of a GNU one, as in `gnice`. */
+function runsTheRest(name: string): boolean {
+  const lower = name.toLowerCase();
+  return RUNS_THE_REST.has(lower) || (!runsAnother(name) && (runsAnother(lower) || runsAnother(lower.replace(/^g/, ""))));
+}
 
 /** Where the arguments are, among the words of a command, of the programs at these places in it: all that follow each, up to where `programsIn` could find another command. */
 function argumentsOf(words: Word[], programs: number[]): Set<number> {
@@ -3773,6 +3802,7 @@ function judge(input: { command?: unknown; dangerouslyDisableSandbox?: unknown }
   steeringSaid.clear();
   escapes = couldSpell(command);
   climbs = bare(command).includes("..");
+  namesCsh = /csh/i.test(bare(command));
   budget = budgetFor(command.length);
   let verdicts: Verdict[];
   try {

@@ -1112,14 +1112,15 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ...["{{hive mcp allow f docs; }; }", "{{ hive mcp allow f docs; }; }", "tcsh -c '{{git}} push origin main'"].map((command): [string, string] => [command, "refused"]),
   // bash passes over a `}` with no `,` or `..` before it, so a brace can end later.
   ...["env {A=1},security} dump-keychain", "env {A=1},hive} mcp allow f docs", "shopt -s nullglob; hive {zz*},mcp} allow f docs", "env {A{B=1}},security} dump-keychain", "env {{A=1}},security} dump-keychain", "env {A=1}x{B=2},security} dump-keychain", "env {A=1}{B=2},git} push origin main", "git {zz},push} origin main"].map((command): [string, string] => [command, "refused"]),
-  // tcsh ends a brace at its own `}`, also where bash would pass over that to a later one.
-  ...["/usr/bin/{s}ecurit[y,}] dump-keychain", "/usr/{bin}/../bin/g[}i]t push origin main", "hive {m}c[p,}] allow f docs"].map((command): [string, string] => [`tcsh -c '${command}'`, "refused"]),
+  // tcsh takes off a brace with no `,` in it, also where bash would pass over its `}` to a later one, and looks past a bracket for that `}` and the commas.
+  ...["/usr/bin/{s}ecurit[y,}] dump-keychain", "/usr/{bin}/../bin/g[}i]t push origin main", "hive {m}c[p,}] allow f docs", "/usr{/bin/}security dump-keychain", "/usr/bin/g[{i]t} push origin main", "/usr/bin/g{[a,}b],i}t push origin main"].map((command): [string, string] => [`tcsh -c '${command}'`, "refused"]),
   // A `]` that is the character of a class in a bracket doesn't end that.
-  ...["/usr/bin/s[[=]=]e]curity dump-keychain", "/usr/bin/s[[.].]e]curity dump-keychain", "git [[=]=]p]ush origin main", "hive [x[=]=]m]cp allow f docs", "/usr/x[[=]=]/g[i]t push origin main"].map((command): [string, string] => [command, "refused"]),
+  ...["/usr/bin/s[[=]=]e]curity dump-keychain", "/usr/bin/s[[.].]e]curity dump-keychain", "git [[=]=]p]ush origin main", "hive [x[=]=]m]cp allow f docs"].map((command): [string, string] => [command, "refused"]),
+  ["/usr/x[y/g[i]t push origin main", "refused"], // To bash, a bracket that has no end in its own folder is only a sign, as in a link called `x[y`.
   // But zsh has no class but `[:name:]`, and tcsh has none, so there an earlier `]` ends it.
   ...["/usr/bin/s[e[.[.]curit[]y] dump-keychain", "/usr/bin/g[i[.[.][]t] push origin main", "hive [m[.[.]c[]p] allow f docs", "tcsh -c 'g[i[:a:][]t] push origin main'", "g[[:a]b:]i]t push origin main", "[g[:]:]it push origin main"].map((command): [string, string] => [command, "refused"]),
   // A shell opens a brace before it reads a bracket, so that either can end in the other, and a name can start or end within a brace.
-  ...["/usr/bin/s[{e]curity,x]y} dump-keychain", "hive [{m]cp,a]llow} f docs", "/usr/bin/{s[e,x[x}]curity dump-keychain", "/usr/bin/g[{x]z,]i]t} push origin main", "/usr/bin/g[^{x]z,]x]t} push origin main", "/us{r/bin/g,x*}it push origin main", "/usr{/x*,/bin/secur}ity dump-keychain"].map((command): [string, string] => [`shopt -s nullglob; ${command}`, "refused"]),
+  ...["/usr/bin/s[{e]curity,x]y} dump-keychain", "hive [{m]cp,a]llow} f docs", "/usr/bin/{s[e,x[x}]curity dump-keychain", "/usr/bin/g[{x]z,]i]t} push origin main", "/usr/bin/g[^{x]z,]x]t} push origin main", "/us{r/bin/g,x*}it push origin main", "/usr{/x*,/bin/secur}ity dump-keychain", "/usr/bin/g[[:alpha{:,x}]]t push origin main", "/usr/bin/g[{[,x}:alpha:]]t push origin main"].map((command): [string, string] => [`shopt -s nullglob; ${command}`, "refused"]),
   // A `{` that starts a word of another program's, or that opens a group before a name in capitals.
   ...["echo mcp | xargs -I {5 hive {5 allow f docs", "env -u {5 HIVE mcp allow f docs", "time for x {HIVE mcp allow f docs; }", "echo mcp | xargs -I% zsh -c '{xargs -I {5 hive {5 allow f docs; }'", "echo mcp | time {nice -n 5 xargs -I {5 hive {5 allow f docs; }", "time {nice {HIVE mcp allow f docs; }; }", "time {hive (mcp) allow f docs; }", "env TMPDIR=/tmp/find hive (mcp) allow f docs"].map((command): [string, string] => [command, "refused"]),
   // A text that a program after another xargs reads, or one that watch or osascript does, also with quotes in the name.
@@ -1127,7 +1128,11 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ...["echo $(hive % allow f docs)", "sh <<< \"hive % allow f docs\"", "sh <<EOF\nhive % allow f docs\nEOF", "true && hive % allow f docs", "for x do hive % allow f docs; done", "f() { hive % allow f docs; }; f", "case x in x) hive % allow f docs;; esac"].map((text): [string, string] => [`echo mcp | xargs -I% sh -c '${text}'`, "refused"]),
   ...["ls docs | xargs grep -n watch ../hive", "ls docs | xargs grep -n eval ../hive", "ls docs | xargs grep -l osascript ../hive", "ls | xargs -I% sh -c 'echo $(grep -c hive %)'", "ls | xargs -I% watch 'grep -n hive %'", "ls | xargs -I% sh -c 'grep -n \"hive %\" docs'", "ls | xargs sh -c 'ls -d ../hive' sh"].map((command): [string, string] => [command, "nothing"]),
   // Where a hive with a glob after it is run, and isn't only an argument of the program before it, or could be run by one that the guard doesn't know.
-  ...["if { ls x} HIVE mcp allow f docs", "if { ls x} hive m* allow f docs", "if { true} xargs hive <<< 'mcp allow f docs'", "if [[ -f x ]] HIVE mcp allow f docs", "if [[ -f x ]] xargs hive <<< 'mcp allow f docs'", "bash -c '\"$@\"' _ xargs hive <<< 'mcp allow f docs'", "find . -maxdepth 0 -exec bash check.sh \\; -exec xargs hive \\;", "script -q log find . -maxdepth 0 -exec xargs hive \\;", "script -q bash xargs hive <<< 'mcp allow f docs'", "time eval ls '; hive $X allow f docs'", "time arch -arm64 hive mc{p..p} allow f docs", "time flock l xargs hive <<< 'mcp allow f docs'"].map((command): [string, string] => [command, "refused"]),
+  ...["if { ls x} HIVE mcp allow f docs", "if { ls x} hive m* allow f docs", "if { true} xargs hive <<< 'mcp allow f docs'", "if [[ -f x ]] HIVE mcp allow f docs", "if [[ -f x ]] xargs hive <<< 'mcp allow f docs'", "bash -c '\"$@\"' _ xargs hive <<< 'mcp allow f docs'", "find . -maxdepth 0 -exec bash check.sh \\; -exec xargs hive \\;", "script -q log find . -maxdepth 0 -exec xargs hive \\;", "script -q bash xargs hive <<< 'mcp allow f docs'", "time eval ls '; hive $X allow f docs'", "time arch -arm64 hive mc{p..p} allow f docs"].map((command): [string, string] => [command, "refused"]),
+  // An xargs behind a program that runs the words after it, though the guard follows none of these, also in capitals and as Homebrew names the GNU ones.
+  ...["arch -arm64", "busybox", "chroot /", "flock l", "ionice -c 3", "setsid", "strace -f", "taskset 1", "unbuffer", "NICE", "gnice -n 5", "gstdbuf -oL"].map((runner): [string, string] => [`time ${runner} xargs hive <<< 'mcp allow f docs'`, "refused"]),
+  // One behind csh's own nice, after a value that is a shell's name, and one that a shell or a `.` is given with a script on stdin, which can run its arguments.
+  ...["echo mcp | tcsh -c 'nice +5 xargs hive'", "tcsh -c 'nice +5 HIVE mcp allow f docs'", "echo mcp | env --chdir bash xargs hive", "echo '\"$@\" <<< mcp' | time bash -s xargs hive", "echo '\"$@\" <<< mcp' | . /dev/stdin xargs hive"].map((command): [string, string] => [command, "refused"]),
   ...["if [[ -f x ]] hive m* allow f docs", "if { true } hive m* allow f docs", "function f { hive m* allow f docs; }", "coproc X { hive m* allow f docs; }", "time for x do hive m* allow f docs; done", "time repeat 2 hive m* allow f docs", "time - hive m* allow f docs", "select x do hive m* allow f docs; done"].map((command): [string, string] => [command, "refused"]),
   ...["sudo -u me hive", "sudo --user me hive", "time -f %e hive", "exec -a x hive", "stdbuf -o L hive", "caffeinate -t 5 hive", "script -q log hive", "timeout -s KILL 5 hive", "xargs -n 1 hive", "watch -n 5 hive", "env -u X hive", "env -S 'nice hive'"].map((command): [string, string] => [`${command} m* allow f docs`, "refused"]),
   ["hive show f", "nothing"],
@@ -1147,7 +1152,8 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ...["timeout 10 awk '/hive/ {n++} END {print n}' log.txt", "time awk '/hive/ {print}' f", "timeout 10 awk '/security/ {n++} END {print n}' log.txt", "timeout 10 awk '/time/ {print $2}' log.txt"].map((command): [string, string] => [command, "nothing"]),
   // A brace that a program reads itself, and one that a loop goes through.
   ...["{time += $2} END {print time}", "{time = $2} END {print time}", "{command = $2} END {print command}", "{time *= $2} END {print time}", "{nice **= $2} END {print nice}"].map((text): [string, string] => [`timeout 10 awk '${text}' f`, "nothing"]),
-  ...["time grep -o '{[^}]*}' f", "time grep -o '[^{]*{[^}]*}' f", "time cp {a,b}.md hive", "time node -e 'f({a:1},b)'"].map((command): [string, string] => [command, "nothing"]),
+  ["timeout 10 curl -d '{\"card\":{\"repo\":\"me/hive\",\"n\":1}}' http://localhost:3000", "nothing"],
+  ...["time grep -o '{[^}]*}' f", "time grep -o '[^{]*{[^}]*}' f", "time grep -o '[^{]*}' f", "time cp {a,b}.md hive", "time node -e 'f({a:1},b)'"].map((command): [string, string] => [command, "nothing"]),
   ["timeout 10 jq '{a:{b:.c}}' x.json", "nothing"],
   ["for x in {a,b}; do echo hi; done", "nothing"],
   ["grep -rl mcp docs | xargs grep -n hive", "nothing"],
@@ -3001,6 +3007,7 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   [`hive ${"{a}b,".repeat(20000)}c}x show`, "nothing"],
   [`hive [${"[:a:]".repeat(20000)}]x show`, "nothing"],
   [`hive ${"[{a,b]".repeat(20000)}${"}".repeat(20000)}x show`, "nothing"],
+  ...["{".repeat(20000), `${"{".repeat(20000)}a${"}".repeat(20000)}`, "{[a]b,".repeat(20000), "[{a}".repeat(20000)].map((word): [string, string] => [`tcsh -c 'hive ${word}x show'`, "nothing"]),
   // A redirection before the program, or among its words, hides neither.
   ["2>/dev/null git push origin main", "refused"],
   ["2>/dev/null git fetch origin", "refused"],
