@@ -125,6 +125,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
   if (free === null) throw new HiveError("The tests are running in this checkout already. Wait until they end.");
   let tested: Tested;
   try {
+    noteIfPossible(checkout, TO_RUN, areas); // First of all, or the note and the count of the run before would pass for this one's until its tests start.
     const card = inStep ? headOf(run.card) : undefined;
     const some = areas.length > 0 ? areas : undefined;
     const first = step !== undefined && factory!.steps[step]?.testsFirst === true; // Its runs go out before those of others that wait.
@@ -619,7 +620,6 @@ async function testThrough(dispatcher: Dispatcher, folder: string, queue: string
 /** Does what testThrough says, with what the tests print going to `output`. */
 async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { out, areas = [], shard, without = [], joint, first = false, pinned, load, filesRan }: Own, output: Output): Promise<Ran | null> {
   const since = Date.now();
-  if (out === undefined) noteTests(folder, TO_RUN);
   const files = joint?.files ?? packed(folder);
 
   const stop = new AbortController();
@@ -830,9 +830,9 @@ async function cancelRun(run: string): Promise<void> {
 }
 
 /** Notes it as noteTests does, when that can be. Another run of the same checkout may be noting what it does just then, and the tests count for more than the note. */
-function noteIfPossible(folder: string, doing: string): void {
+function noteIfPossible(folder: string, doing: string, areas: string[] = []): void {
   try {
-    noteTests(folder, doing);
+    noteTests(folder, doing, areas);
   } catch {
     // As above, or such as a disk that is full.
   }

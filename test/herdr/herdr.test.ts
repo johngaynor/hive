@@ -372,7 +372,8 @@ const TESTS_NOTED: [what: string, note: string | null, text: string, tests: Card
   ["some of a reported total have ended", ON_MINI, `review, ${ON_MINI}: 143 of 185, 1 failed`, { ended: 143, failed: 1, all: 185, about: false, line: `review, ${ON_MINI}` }, { report: { passed: 142, failed: 1, total: 185 }, before: 200 }],
   ["some of an estimated total have ended", ON_MINI, `review, ${ON_MINI}: 143 of about 185`, { ended: 143, failed: 0, all: 185, about: true, line: `review, ${ON_MINI}` }, { report: { passed: 143, failed: 0 }, before: 185 }],
   ["some have ended and no total is known", ON_MINI, `review, ${ON_MINI}: 87 so far`, { ended: 87, failed: 0, all: null, about: true, line: `review, ${ON_MINI}` }, { report: { passed: 87, failed: 0 } }],
-  ["none of a reported total has ended for over a minute", ON_MINI, `review, ${ON_MINI}`, { ended: 0, failed: 0, all: 185, about: false, line: `review, ${ON_MINI}` }, { report: { passed: 0, failed: 0, total: 185 }, at: since1412 }],
+  ["more have ended than the total that they report", ON_MINI, `review, ${ON_MINI}: 87 so far`, { ended: 87, failed: 0, all: null, about: false, line: `review, ${ON_MINI}` }, { report: { passed: 87, failed: 0, total: 80 } }],
+  ["none of a reported total has ended for over a minute",ON_MINI, `review, ${ON_MINI}`, { ended: 0, failed: 0, all: 185, about: false, line: `review, ${ON_MINI}` }, { report: { passed: 0, failed: 0, total: 185 }, at: since1412 }],
   ["none has ended and no total is known", ON_MINI, `review, ${ON_MINI}`, { ended: 0, failed: 0, all: null, about: true, line: `review, ${ON_MINI}` }],
   ["they wait for a dispatcher that has stopped", "waiting for the dispatcher", "review, waiting for the dispatcher", { ended: 0, failed: 0, all: 185, about: true, line: "review, waiting for the dispatcher" }, { before: 185 }],
   [

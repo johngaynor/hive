@@ -85,9 +85,9 @@ interface Stand {
 interface TestsOf {
   ended: number;
   failed: number;
-  /** How many there are, or null when that isn't known. */
+  /** How many there are, or null when that isn't known, or more than that have ended. */
   all: number | null;
-  /** Whether `all` is an estimate. It is true too when `all` is null. */
+  /** Whether `all` is an estimate. It says nothing when `all` is null. */
   about: boolean;
   /** The card's `text` without the count, which the bar's row has. */
   line: string;
@@ -152,7 +152,7 @@ export interface Card extends Stand {
   app: AppUrl | null;
   /** How many subagents its agent has open, or 0 when none is, or no hive that is still going says so. */
   subagents: number;
-  /** How far its tests are, or null when it isn't at them, or waits for its turn to run them. */
+  /** How far its tests are, or null when it isn't at them, or its line says that it waits to run them. */
   tests: TestsOf | null;
   /** The name of its repo in its space, when the cards are those of a space with several repos, or else null. */
   repo: string | null;
