@@ -187,6 +187,101 @@ export function cloudAws(t: TestContext, now: number): Cloud {
   };
 }
 
+/** The access key that the aws of accountAws makes. */
+export const KEY = { id: "KEY-MADE-1", secret: "fake/secret+of-hive-rent" };
+
+/** An AWS account and the settings of aws on this computer, as accountAws has them. */
+export interface Account {
+  /** The region of this computer's own sign-in, or null for none. */
+  region: string | null;
+  /** Whether the IAM user hive-rent is there. */
+  hasUser: boolean;
+  /** The user's policy, or null for none. */
+  policy: string | null;
+  /** The IDs of the user's access keys. */
+  keys: string[];
+  /** What the profile hive-rent has on this computer. */
+  saved: Record<string, string>;
+  /** How many times AWS still refuses the user's key. */
+  lag: number;
+  /** Whether aws never answers with the profile hive-rent once AWS takes its key. */
+  hangs: boolean;
+  /** What aws says on stderr, which can be nothing, when it fails at a command, by how that starts, such as "iam create-user". */
+  fails: Record<string, string>;
+}
+
+/** An account where the profile hive-rent works. */
+export const MADE: Partial<Account> = { hasUser: true, policy: "{}", keys: [KEY.id], saved: { aws_access_key_id: KEY.id, aws_secret_access_key: KEY.secret, region: "eu-west-1" } };
+
+/** What the aws of accountAws does, in Node. */
+const ACCOUNT = `import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+const [folder, ...args] = process.argv.slice(2);
+const profile = process.env.AWS_PROFILE ?? "";
+const key = process.env.AWS_ACCESS_KEY_ID;
+appendFileSync(folder + "/calls", JSON.stringify({ args, profile, key }) + "\\n");
+if (process.env.AWS_PAGER !== "") throw new Error("aws may page");
+const account = JSON.parse(readFileSync(folder + "/account", "utf8"));
+const fail = (says, code = 255) => {
+  writeFileSync(folder + "/account", JSON.stringify(account));
+  if (says !== "") console.error(says);
+  process.exit(code);
+};
+const refuse = (code, what) => fail("\\nAn error occurred (" + code + ") when calling the " + what);
+for (const [start, says] of Object.entries(account.fails)) if (args.join(" ").startsWith(start)) fail(says);
+const print = (what) => console.log(JSON.stringify(what));
+const after = (option) => args[args.indexOf(option) + 1];
+const command = args.slice(0, 2).join(" ");
+if (command === "iam create-user") {
+  if (account.hasUser) refuse("EntityAlreadyExists", "CreateUser operation: User with name hive-rent already exists.");
+  account.hasUser = true;
+  print({ User: { UserName: after("--user-name") } });
+} else if (command === "iam put-user-policy") account.policy = after("--policy-document"); // It prints nothing.
+else if (command === "iam list-access-keys") print({ AccessKeyMetadata: (after("--user-name") === "hive-rent" ? account.keys : ["KEY-OF-ADMIN"]).map((AccessKeyId) => ({ AccessKeyId })) }); // With no user, AWS takes the one who asks.
+else if (command === "iam create-access-key") {
+  account.keys.push("${KEY.id}");
+  print({ AccessKey: { AccessKeyId: "${KEY.id}", SecretAccessKey: "${KEY.secret}" } });
+} else if (command === "sts get-caller-identity") print({ Account: "123456789012", Arn: "arn:aws:iam::123456789012:user/admin" });
+else if (command === "configure get") {
+  const isOwn = !args.includes("--profile");
+  if (!isOwn && Object.keys(account.saved).length === 0) fail("\\nThe config profile (" + after("--profile") + ") could not be found");
+  const value = (isOwn ? { region: account.region ?? undefined } : account.saved)[args[2]];
+  value === undefined ? fail("", 1) : console.log(value);
+} else if (command === "configure set" && after("--profile") === "hive-rent") account.saved[args[2]] = args[3];
+else if (command === "ec2 describe-instances") {
+  const { aws_access_key_id: id, aws_secret_access_key: secret, region } = account.saved;
+  if (profile !== "hive-rent" || Object.keys(account.saved).length === 0) fail("\\nThe config profile (" + profile + ") could not be found");
+  if (key === undefined) { // Else aws takes that key, and not the profile's.
+    if (secret === undefined) fail("\\nPartial credentials found in shared-credentials-file, missing: aws_secret_access_key");
+    if (region === undefined) fail("\\nYou must specify a region.");
+    if (!account.keys.includes(id) || secret !== "${KEY.secret}") refuse("AuthFailure", "DescribeInstances operation: AWS was not able to validate the provided access credentials");
+    if (account.policy === null || account.lag-- > 0) refuse("UnauthorizedOperation", "DescribeInstances operation: You are not authorized to perform this operation.");
+    if (account.hangs) {
+      writeFileSync(folder + "/account", JSON.stringify(account));
+      await new Promise((resolve) => setTimeout(resolve, 60_000));
+    }
+  }
+  print({ Reservations: [] });
+} else fail("unknown command", 2);
+writeFileSync(folder + "/account", JSON.stringify(account));
+`;
+
+/** Puts an aws first on the PATH that makes users, policies and access keys, and saves them in the profile hive-rent. It begins with an account that has none, but for what `has` says. `calls` gives each call so far, with the `key` of its environment when that has one, `now` how the account is, and `change` changes it. */
+export function accountAws(t: TestContext, has: Partial<Account> = {}): { calls: () => { args: string[]; profile: string; key?: string }[]; now: () => Account; change: (to: Partial<Account>) => void } {
+  const folder = commands(t, { aws: `exec "${process.execPath}" "$(dirname "$0")/account.mjs" "$(dirname "$0")" "$@"` });
+  const file = path.join(folder, "account");
+  const calls = path.join(folder, "calls");
+  writeFileSync(path.join(folder, "account.mjs"), ACCOUNT);
+  writeFileSync(calls, "");
+  const now = (): Account => JSON.parse(readFileSync(file, "utf8"));
+  const save = (account: Account) => writeFileSync(file, JSON.stringify(account));
+  save({ region: "eu-west-1", hasUser: false, policy: null, keys: [], saved: {}, lag: 0, hangs: false, fails: {}, ...has });
+  return {
+    calls: () => readFileSync(calls, "utf8").split("\n").slice(0, -1).map((line) => JSON.parse(line)),
+    now,
+    change: (to) => save({ ...now(), ...to }),
+  };
+}
+
 /** What an AWS that launches machines has and does. */
 export interface Launching {
   /** The names of the machines that are rented before the test. */

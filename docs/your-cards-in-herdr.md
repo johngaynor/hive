@@ -315,7 +315,7 @@ The newest 100 of the watch's lines are kept, in `hive-watch.jsonl` in git's own
 The dispatcher's lines there are about a card, by its issue's name when it has one, or the checkout whose tests they were, or a machine, and say:
 
 - **A run of the tests that a machine got,** and which machine.
-- **How a run ended:** passed, failed or timed out after 1 hour, and on which machine, if one had it. When there is no result, such as when no machine can run the tests, it says why. Two other ends name no machine: cancelled, since its `hive test` had ended or since the dispatcher's runs were purged, and dropped, since a line of its log can't be read.
+- **How a run ended:** passed, failed or timed out after 1 hour, and on which machine, if one had it. When there is no result, such as when no machine can run the tests, it says why. Two other ends name no machine: cancelled, since its `hive test` had ended, since the dispatcher's runs were purged or by hand, with [`hive dispatcher cancel`](tests.md#taking-turns-with-the-tests), and dropped, since a line of its log can't be read.
 - **A run that went back in the queue,** and why, such as that its machine was lost.
 - **A machine that takes runs.**
 - **A machine that can't run the tests, has vanished or whose worker was stopped,** and why. One that the dispatcher refuses since its token is missing or wrong isn't listed, as anyone on your network can send that. The dispatcher's own terminal has it.

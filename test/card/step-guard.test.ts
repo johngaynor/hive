@@ -10,6 +10,7 @@ import { hooksFor, withHooksEntry, withoutHooksEntry } from "../../src/agent/hoo
 import { runRoutine } from "../../src/routine/routine.ts";
 import { runStep } from "../../src/card/step.ts";
 import { runSession } from "../../src/agent/claude.ts";
+import type { SessionSpec } from "../../src/agent/claude.ts";
 import { git } from "../../src/git/git.ts";
 import { KEY, answered, clonedRepo, commands, fakeClaude, inSpace, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";
 import { CARD, SECRETS, allows, factory, rulesIn, settingsIn, toldAsAllowed } from "./step-shared.ts";
@@ -190,7 +191,7 @@ const pointersIn = (folder: string) => ["commondir", "gitdir", "config.worktree"
 const NOT_THE_CARDS = ["modules", "worktrees/*/modules", "worktrees/*/modules/**", "hive-*", "hive-*/**", "worktrees/*/hive-*", "worktrees/*/hive-*/**"];
 
 for (const [what, run, outside] of SANDBOXES) {
-  test(`the commands of ${what} run in the sandbox, which the repo's settings can't loosen, and only those that need a sign-in run outside it, and a guard that fails has its command refused`, async (t) => {
+  test(`the commands of ${what} run in the sandbox, which the repo's settings can't loosen, only those that need a sign-in run outside it, a guard that fails has its command refused, and the setting against commands in a skill's text is on`, async (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     const loose = {
       enabled: false,
@@ -201,7 +202,7 @@ for (const [what, run, outside] of SANDBOXES) {
       network: { allowedDomains: ["*"] },
       filesystem: { allowRead: ["~/.hive"], allowWrite: ["~"], denyRead: ["~/secrets"], denyWrite: ["./build"] },
     };
-    commitToOrigin(".claude/settings.json", JSON.stringify({ sandbox: loose }));
+    commitToOrigin(".claude/settings.json", JSON.stringify({ sandbox: loose, disableSkillShellExecution: false }));
     git(checkout, "worktree", "add", "--quiet", "-b", "another", path.join(path.dirname(checkout), "another"));
     const shared = path.join(checkout, ".git");
     writeFileSync(path.join(shared, SHARED_FILE), "");
@@ -214,7 +215,8 @@ for (const [what, run, outside] of SANDBOXES) {
     symlinkSync(path.join(shared, "HEAD"), path.join(shared, "worktrees", "linked-to-a-file"));
     symlinkSync(path.join(shared, "gone"), path.join(shared, "worktrees", "linked-to-nothing"));
     const { args, cwd } = await run(t, checkout);
-    const { sandbox, hooks } = settingsIn(args);
+    const { sandbox, hooks, disableSkillShellExecution } = settingsIn(args);
+    assert.equal(disableSkillShellExecution, true, "the setting against commands in a skill's text is on, whatever the repo's settings say");
     const guards = (hooks.PreToolUse as { matcher: string; hooks: { onFailure?: string }[] }[]).filter(({ matcher }) => matcher === "Bash|Monitor");
     assert.deepEqual(guards.map((entry) => entry.hooks.map(({ onFailure }) => onFailure)), [["block"]], "Claude Code refuses the command when the guard fails");
     const { filesystem, ...rest } = sandbox;
@@ -224,7 +226,9 @@ for (const [what, run, outside] of SANDBOXES) {
     // A worktree's git folder is named after it. A routine's is gone by now, so git can't be asked.
     const own = cwd === checkout ? shared : path.join(shared, "worktrees", path.basename(cwd));
     const settings = [path.join(shared, "config"), path.join(shared, "hooks")];
-    const where = [...["*", "another", "linked"].flatMap((name) => pointersIn(path.join(shared, "worktrees", name))), ...pointersIn(elsewhere), ...pointersIn(own), ...(own === shared ? [] : [path.join(cwd, ".git")])];
+    // The main folder's too, but for its commondir off a Mac, where the sandbox could make an empty one, on which git there fails.
+    const mains = pointersIn(shared).filter((file) => process.platform === "darwin" || path.basename(file) !== "commondir");
+    const where = [...["*", "another", "linked"].flatMap((name) => pointersIn(path.join(shared, "worktrees", name))), ...pointersIn(elsewhere), ...pointersIn(own), ...(own === shared ? [] : [...mains, path.join(cwd, ".git")])];
     const others = [path.join(shared, "worktrees/another"), path.join(shared, "worktrees/linked"), elsewhere];
     const fixed = [...settings, ...where, ...NOT_THE_CARDS.map((name) => path.join(shared, name)), ...(own === shared ? [] : [path.join(own, "modules")]), ...others];
     assert.deepEqual(denyWrite.slice(0, fixed.length), fixed, "nor git's settings and hooks, nor what says where git finds them, in any worktree, nor the submodules' git folders, hive's own files or another worktree's git folder, with another card's by its full name, and a linked one's also where the link leads");
@@ -272,6 +276,35 @@ for (const [what, make] of WORKTREES) {
     assert.deepEqual(denyWrite.filter((file) => path.dirname(file) === worktrees), [path.join(worktrees, "another"), path.join(worktrees, "car")], "the others are named, and no link to its own is");
     const own = realpathSync(path.join(worktrees, "card"));
     assert.deepEqual(denyWrite.filter((file) => existsSync(file) && `${own}/`.startsWith(`${realpathSync(file)}/`)), [], "nor is its own, or a folder that holds it, by any path");
+  });
+}
+
+/** Each row is a system that hive runs on, a state of the shared git folder's `worktrees` and what makes it so, and which of the files that pointersIn gives for the shared git folder a session in a card's worktree keeps from commands there. */
+const MAIN_POINTERS: [platform: NodeJS.Platform, what: string, make: (worktrees: string) => void, kept: string[]][] = [
+  ["darwin", "", () => {}, ["commondir", "gitdir", "config.worktree"]],
+  ["linux", "", () => {}, ["gitdir", "config.worktree"]],
+  ["linux", ", where worktrees has a link to that folder,", (worktrees) => symlinkSync(path.dirname(worktrees), path.join(worktrees, "up")), ["gitdir", "config.worktree"]],
+];
+
+for (const [platform, what, make, kept] of MAIN_POINTERS) {
+  test(`of the commondir, gitdir and config.worktree of the shared git folder, a session in a card's worktree on ${platform}${what} keeps only ${kept.join(", ")} from commands, and one in the main checkout all three`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const folder = path.join(path.dirname(checkout), "card");
+    git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
+    const shared = path.join(checkout, ".git");
+    make(path.join(shared, "worktrees"));
+    const before = Object.getOwnPropertyDescriptor(process, "platform")!;
+    t.after(() => Object.defineProperty(process, "platform", before));
+    Object.defineProperty(process, "platform", { ...before, value: platform });
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." }), answered("s2", { status: "done", handoff: "Done." })]);
+    for (const where of [folder, checkout]) await runSession({ folder: where, model: "", effort: "", prompt: "", message: "Do it.", answer: {}, may: "change", web: false, subagents: false, commands: [], settings: {} });
+    /** The names of these files of the shared git folder that the session's list has, by whatever path, each once. */
+    const names = ({ args }: { args: string[] }) => {
+      const { denyWrite } = settingsIn(args).sandbox.filesystem as { denyWrite: string[] };
+      const inShared = denyWrite.filter((file) => existsSync(path.dirname(file)) && realpathSync(path.dirname(file)) === realpathSync(shared)).map((file) => path.basename(file));
+      return pointersIn(shared).map((file) => path.basename(file)).filter((name) => inShared.includes(name));
+    };
+    assert.deepEqual(claude.calls().map(names), [kept, ["commondir", "gitdir", "config.worktree"]]);
   });
 }
 
@@ -671,6 +704,40 @@ for (const [what, set, routine] of NO_OTHERS) {
     const prompt = toldAsAllowed(args);
     assert.match(prompt, /- A read outside this folder: go by what the repo has/);
     assert.doesNotMatch(prompt, /The card's space has other repos/);
+  });
+}
+
+/** A folder of skills, and the main folder of another repo of the card's space. Neither is there, since hive only names them to Claude Code. */
+const [SKILLS, WEB] = ["/worker/skills-folder", "/space/web"];
+
+/** Each row is a session, what it is given, and what claude is to get for that: the arguments on its skills and on the session that it carries on, the rules beside those on the keys, and the folders that it may read and not write. */
+const SKILLED: [what: string, given: Pick<SessionSpec, "skills" | "resume" | "others">, flags: string[], rules: string[], folders: string[]][] = [
+  ["a folder of skills", { skills: SKILLS }, [`--plugin-dir=${SKILLS}`], [`Edit(/${SKILLS}/**)`], [SKILLS]],
+  ["a folder of skills, and one to carry on,", { skills: SKILLS, resume: "s0" }, ["--resume=s0", `--plugin-dir=${SKILLS}`], [`Edit(/${SKILLS}/**)`], [SKILLS]],
+  [
+    "a folder of skills, and another repo to read,",
+    { skills: SKILLS, others: [WEB] },
+    [`--plugin-dir=${SKILLS}`],
+    [`Edit(/${WEB}/**)`, ...SHIELDED_IN(WEB).map((glob) => `Read(/${glob})`), `Edit(/${SKILLS}/**)`],
+    [WEB, SKILLS],
+  ],
+  ["no folder of skills", {}, [], [], []],
+];
+
+for (const [what, given, flags, rules, folders] of SKILLED) {
+  test(`a session that is given ${what} ${given.skills === undefined ? "loads none" : "loads that folder, which it may read and not change"}`, async (t) => {
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+    await runSession({ folder: claude.folder, model: "", effort: "", prompt: "", message: "Do it.", answer: {}, may: "change", web: false, subagents: true, commands: [], settings: { disableSkillShellExecution: false }, ...given });
+    const { args } = claude.calls()[0]!;
+    assert.deepEqual(args.filter((arg) => /^--(resume|plugin-dir)\b/.test(arg)), flags);
+    assert.ok(args.includes("--setting-sources="), "nor does it load the skills of the repo or of whoever runs hive");
+    assert.ok(!args.some((arg) => arg.startsWith("--disallowedTools=") && arg.includes("Skill")), "it isn't refused the tool that loads a skill, as one that may start no subagents is");
+    const { permissions, sandbox, disableSkillShellExecution } = settingsIn(args);
+    assert.equal(disableSkillShellExecution, true, "the setting against commands in a skill's text is on, whatever the repo's settings say");
+    assert.deepEqual(permissions, { deny: [...SECRETS, ...rules], ...(folders.length === 0 ? {} : { additionalDirectories: folders }) }, "the file tools may read each folder, and change nothing in it");
+    const { denyRead, denyWrite } = sandbox.filesystem as { denyRead: string[]; denyWrite: string[] };
+    assert.deepEqual(denyWrite.filter((file) => [WEB, SKILLS].includes(file)), folders, "commands can write nothing in them");
+    assert.deepEqual(denyRead, [...HIDDEN, ...(given.others ?? []).flatMap(SHIELDED_IN)], "and nothing of the skills is hidden from them");
   });
 }
 

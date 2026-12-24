@@ -82,9 +82,9 @@ aws iam create-instance-profile --instance-profile-name hive-rent
 aws iam add-role-to-instance-profile --instance-profile-name hive-rent --role-name hive-rent
 ```
 
-**The tests run as a user of their own there,** `hive-tests`, which [`rent/image.sh`](#the-user-that-the-tests-run-as) makes. That user can't use `sudo`, and can't read the workers' token in `~/.hive/dispatcher/token` or anything else in the home folder of the machine's own user. A firewall rule also keeps it from the address that hands out the machine's role, so the tests can't read these parameters while the rule is there. [After a reboot](#the-user-that-the-tests-run-as), it may not be there yet.
+**The tests run as a user of their own there,** `hive-tests`, which [`rent/image.sh`](#the-user-that-the-tests-run-as) makes. That user can't use `sudo`, and can't read the workers' token in `~/.hive/dispatcher/token` or anything else in the home folder of the machine's own user. A firewall rule also keeps it from the address that hands out the machine's role, so the tests can't read these parameters while the rule is there.
 
-- **On a machine from an image that was made before `rent/boot.sh` set that rule, tests can still read these parameters,** the OAuth client's secret or the auth key among them. Whoever has it can join machines of their own to your Tailscale. So make a new image, as below.
+- **On a machine from an image that was made before `rent/boot.sh` set that rule, the worker of an updated hive sets it,** where the image made that user. Where it can't, such as with no `iptables`, the machine takes no runs. Without the rule, tests can read these parameters, the OAuth client's secret or the auth key among them. Whoever has it can join machines of their own to your Tailscale. So still make a new image, as below.
 - **A machine from an image that was made before `rent/image.sh` made that user** still runs its tests as its own user, who can use `sudo` with no password, so they can do anything on that machine. An update of hive doesn't change that. Make a new image, as below, and [a launch template](#make-an-image) that uses it.
 - **The same goes for a machine that you set up by hand,** without `rent/image.sh`.
 
@@ -119,7 +119,7 @@ aws ec2 wait image-available --image-ids <image>
 aws ec2 terminate-instances --instance-ids <instance>
 ```
 
-**Each kind of processor needs an image of its own:** one made on an arm64 machine, such as a `c8g.2xlarge`, and one made on an x86_64 machine, such as a `c7i.2xlarge`. Each needs a launch template too. An image costs a little for its storage for as long as you keep it. Make a new one when a file in `rent/` has changed: at its first boot, a machine runs the `rent/boot.sh` that the image has, and one that is out of date may fail before it updates hive. The image stays good when anything else in hive changes, since that script updates it before the worker starts. A machine [ends itself](#when-a-machine-ends-itself) also when its image was made before there was a `rent/end.sh`, since the install of the worker sets it up at the first boot. If that boot fails before the install, nothing ends such a machine. Only a new image gives the tests [a user of their own](#the-user-that-the-tests-run-as) when the one that you have was made without it, and keeps them from the machine's role from the first boot on.
+**Each kind of processor needs an image of its own:** one made on an arm64 machine, such as a `c8g.2xlarge`, and one made on an x86_64 machine, such as a `c7i.2xlarge`. Each needs a launch template too. An image costs a little for its storage for as long as you keep it. Make a new one when a file in `rent/` has changed: at its first boot, a machine runs the `rent/boot.sh` that the image has, and one that is out of date may fail before it updates hive. The image stays good when anything else in hive changes, since that script updates it before the worker starts. A machine [ends itself](#when-a-machine-ends-itself) also when its image was made before there was a `rent/end.sh`, since the install of the worker sets it up at the first boot. If that boot fails before the install, nothing ends such a machine. Only a new image gives the tests [a user of their own](#the-user-that-the-tests-run-as) when the one that you have was made without it, and without that user, nothing keeps them from the machine's role.
 
 **Make a launch template,** with a security group that lets nothing in but SSH from your own address:
 
@@ -166,7 +166,7 @@ aws ec2 run-instances --launch-template LaunchTemplateName=hive-rent-arm64 --tag
 - **They get the environment of a login shell that reads only the system's profile,** and none of the worker's. Tests can write a profile in the home folder of `hive-tests`, so the shells that the worker starts as that user don't read it.
 - **When a run ends or is stopped, all that `hive-tests` still runs is stopped,** and the run's folder goes. When something can't be stopped, such as what starts new processes faster than they can be killed, the run says so. The next run stops it first, and when it can't, doesn't start and says why.
 - **A firewall rule keeps the user from `169.254.169.254`,** where AWS hands out [the machine's role](#make-an-image). `rent/boot.sh` sets it at each boot, since a reboot takes it away, and installs no worker when it can't.
-- **After a reboot, tests may run without that rule.** The worker that an earlier boot installed starts by itself, and doesn't wait for the rule. So a run can start in the moment before the rule is set. When the rule can't be set, that worker goes on without it, and tests can reach the role. `~/.hive/rent-boot.log` then says `keeping the tests from this machine's AWS role still fails after 5 minutes`. Give such a machine back, and rent another.
+- **The worker sets that rule too, where it is missing,** before it takes runs and again before each run. After a reboot, the worker that an earlier boot installed starts by itself, and doesn't wait for `rent/boot.sh`. When it can't set the rule, the machine takes no runs, and says `can't run the tests: its tests can't be kept from this machine's AWS role:` with why. Give such a machine back, and rent another.
 - **The rule covers IPv4 alone,** so don't turn on `HttpProtocolIpv6` in the launch template, which offers the same over IPv6.
 - **The user can't use `cron` or `at`, and has no systemd of its own,** also with lingering, so a test can't have one of these start something later.
 - **What tests leave in the home folder of `hive-tests` or in `/tmp` stays,** as on any other computer. So a test can still change how a later run there goes, such as with a config that its tools read.
@@ -286,6 +286,34 @@ It breaks off no run. The dispatcher gives the machine no new runs, as with [`hi
 **`hive rent profile <name>` has hive use an AWS profile instead,** for all that it asks AWS: in each `hive rent` command and in the dispatcher. It first asks AWS with that profile which machines are rented. When AWS answers, it saves the name in `~/.hive/dispatcher/aws-profile` and says `hive asks AWS with the profile <name>.` Otherwise it ends with 1, says why in the words below, and changes nothing. A dispatcher that runs uses the profile the next time that it asks AWS, with no restart.
 
 To make a profile that doesn't expire:
+
+```sh
+hive rent profile --make
+hive rent profile --make --yes
+```
+
+The first makes nothing. It says in which AWS account, with which sign-in and with which region the second would make the profile. The second goes by the sign-in and the region that hold when you run it, and doesn't say them again. It makes the IAM user `hive-rent`, gives it only the policy at the end of this section, which is called `hive-rent` too, and makes an access key for it. It saves the key in the profile `hive-rent` on this computer, and then does what `hive rent profile hive-rent` does. So run it on the dispatcher's computer.
+
+- **It needs a sign-in that may make IAM users.** It uses this computer's own, also when you have named a profile. That sign-in can end afterwards, since hive then asks AWS with the new profile.
+- **The key is kept in `~/.aws/credentials`,** as any key of `aws configure` is. hive never prints the secret key, and keeps it in no file of its own. The key doesn't expire, so anyone who can read that file can rent machines on your account.
+- **The profile gets the region of your own sign-in:** the one in `AWS_REGION`, or else in `AWS_DEFAULT_REGION`, or else the one that `aws configure get region` prints. It has to be the one that has your launch templates. With none, the command makes nothing and says how to set one.
+- **A new key takes some seconds to work,** so hive tries it for up to 30 seconds. When it still doesn't work, the user and the key stay, and the command ends with 1 and says to run `hive rent profile hive-rent` in a minute.
+- **It writes over a profile `hive-rent` that doesn't work,** such as one that you made by hand for an IAM user with another name. The new key and region go in place of the old ones, and AWS doesn't give out the secret of the old key again. Copy that key first if you still need it. Other settings of the profile stay, and some, such as `aws_session_token` or `role_arn`, can keep the new key from working, so remove those first.
+- **You can run it again.** When the profile `hive-rent` works already, it only names it, also without `--yes`. Otherwise it goes on from what is there. It never deletes a user or a key at AWS. A user that has an access key gets no other. When that is the key of this computer's profile, hive tries it for up to 30 seconds with the policy in place, and with the region when the profile had none. When the profile doesn't work with it, or has another key, hive says how to delete the user's key.
+- **A user `hive-rent` that was there before keeps all its rights.** hive only adds the policy, or puts it back as it is below. So look at what else such a user may do, since its new key doesn't expire either.
+- **It checks the profile by its own key.** An access key in `AWS_ACCESS_KEY_ID` is part of your own sign-in, and `aws` takes it before a profile's key, so hive leaves it out of that check. A region in `AWS_REGION` or `AWS_DEFAULT_REGION` still counts there, so a profile that you made by hand needs a region of its own for the dispatcher.
+- **When AWS refuses a step,** such as for want of `iam:CreateUser`, the command ends with 1 and says why, as in `hive couldn't make the IAM user hive-rent: <what aws said, in one line>.` What it made before stays. When `aws` gave no answer in 30 seconds, AWS may have done that step all the same, and a second run goes on from there. With no answer to the first check of the profile, it makes nothing, since the profile may be fine.
+
+To take it all back, delete the key, the policy and the user with a sign-in that may, and have hive use this computer's own sign-in again. The profile `hive-rent` stays in `~/.aws/credentials` and `~/.aws/config` with the deleted key, until you remove it there. `aws iam list-access-keys --user-name hive-rent` says the key's ID:
+
+```sh
+aws iam delete-access-key --user-name hive-rent --access-key-id <id>
+aws iam delete-user-policy --user-name hive-rent --policy-name hive-rent
+aws iam delete-user --user-name hive-rent
+hive rent profile --none
+```
+
+Or make such a profile by hand:
 
 1. At AWS, make an IAM user for hive, and give it only the policy at the end of this section.
 2. Make an access key for that user.

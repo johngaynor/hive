@@ -43,7 +43,7 @@ export interface SessionSpec {
   may: "change" | "edit" | "test" | "read";
   /** Whether it may search the web and read pages. */
   web: boolean;
-  /** Whether it may start subagents. */
+  /** Whether it may start subagents, and load skills, since a skill can start one. */
   subagents: boolean;
   /** More commands that it may run, each exactly as it is here. */
   commands: string[];
@@ -55,6 +55,8 @@ export interface SessionSpec {
   settings: Settings;
   /** The main folders of the other repos of the card's space, which it may read, but for what SHIELDED has, and never change. */
   others?: string[] | undefined;
+  /** A folder of skills for it to load, which it can only with `subagents`, and which it may read and never change: a plugin of Claude Code's, with `.claude-plugin/plugin.json` and `skills/<name>/SKILL.md` in it. Whoever gives it sees to it that it is there and an absolute path with no link in it, since nothing here checks that. Nothing gives a session one yet. */
+  skills?: string | undefined;
   /** Told once the agent's process is there, which it never is when claude can't be started. */
   started?: (() => void) | undefined;
   /** Told what the agent does while it does it, a short line at a time. */
@@ -455,8 +457,11 @@ const SHIELDED = [".env", ".env.*", "*.pem", "*.key", "*.p12", ".npmrc", ".claud
 /** The paths that SHIELDED gives in the folder of another repo, for the sandbox, at any depth. */
 const shieldedIn = (folder: string) => SHIELDED.map((pattern) => `${folder}/**/${pattern}`);
 
-/** The rules that keep the file tools from changing another repo of the card's space, or reading what SHIELDED has there. An absolute path starts with `//` in a rule. */
-const otherRepoRules = (folder: string) => [`Edit(/${folder}/**)`, ...shieldedIn(folder).map((glob) => `Read(/${glob})`)];
+/** The rule that keeps the file tools from changing anything in the folder. An absolute path starts with `//` in a rule. */
+const unchanged = (folder: string) => `Edit(/${folder}/**)`;
+
+/** The rules that keep the file tools from changing another repo of the card's space, or reading what SHIELDED has there. */
+const otherRepoRules = (folder: string) => [unchanged(folder), ...shieldedIn(folder).map((glob) => `Read(/${glob})`)];
 
 /** The paths in a list of the repo's sandbox settings. */
 const pathsIn = (list: unknown) => (Array.isArray(list) ? list.filter((entry): entry is string => typeof entry === "string") : []);
@@ -470,9 +475,9 @@ const pathsIn = (list: unknown) => (Array.isArray(list) ? list.filter((entry): e
  * sign-in run outside it, and only in the forms that the guard takes. The repo's
  * own settings can only add paths that may not be read or written. The other
  * repos of the card's space can't be written, and what SHIELDED has in them
- * can't be read.
+ * can't be read. The session's folder of skills can't be written either.
  */
-function sandboxOf(repo: unknown, { folder, may, push, services, others = [] }: SessionSpec, { own, shared }: GitFolders): Settings {
+function sandboxOf(repo: unknown, { folder, may, push, services, others = [], skills }: SessionSpec, { own, shared }: GitFolders): Settings {
   const { denyRead, denyWrite } = Object((Object(repo) as Settings).filesystem) as Settings;
   // A step that may not push (`edit`) has the tests and the gh commands that only read, and no git that needs a sign-in. Its other commands are refused by Claude Code's rules.
   const tests = may === "change" || may === "edit" ? [TESTS, `${TESTS} *`] : may === "test" ? [TESTS] : [];
@@ -492,29 +497,39 @@ function sandboxOf(repo: unknown, { folder, may, push, services, others = [] }: 
       allowWrite: [shared], // For commits. Claude Code allows the folder itself.
       // What would have git run a program, outside the sandbox when it fetches or pushes, or when hive runs it: its settings and hooks, and what says where git finds them.
       // What is of submodules, of other worktrees and of hive too, such as a card's run.
-      // The other repos too, which Claude Code would let commands write as folders that the session may work in.
-      denyWrite: [path.join(shared, "config"), path.join(shared, "hooks"), ...pointersTo(folder, own, shared, worktrees), ...notOfTheCard(own, shared, worktrees),...pathsIn(denyWrite), ...others],
+      // The other repos and the folder of skills too, which Claude Code would let commands write as folders that the session may work in.
+      denyWrite: [path.join(shared, "config"), path.join(shared, "hooks"), ...pointersTo(folder, own, shared, worktrees), ...notOfTheCard(own, shared, worktrees),...pathsIn(denyWrite), ...others, ...(skills === undefined ? [] : [skills])],
     },
   };
 }
 
-/** The files that a worktree's git folder points at the shared one with, or at its own settings. */
+/** The files that a worktree's git folder points at the shared one with, or at its own settings. The main folder's git folder is the shared one, where git goes by a `commondir` too, though it makes none there. */
 const POINTERS = ["commondir", "gitdir", "config.worktree"];
 
 /**
  * The files that say where git finds a worktree's settings and hooks: those of
- * every worktree of the repo, the other cards' too. And the worktree's `.git`,
- * which names its git folder. Each worktree that is there as the session starts
- * is named in full, since on Linux the sandbox takes only a trailing `/**` as a
- * wildcard in `denyWrite`, though in `denyRead` it takes one anywhere after the
- * first folder name of a path. The `*` covers the worktrees that are made later,
- * on a Mac only. `worktrees` are the git folders of the worktrees that are there.
+ * every worktree of the repo, the other cards' and the main folder's too. And
+ * the worktree's `.git`, which names its git folder. Each worktree that is there
+ * as the session starts is named in full, since on Linux the sandbox takes only a
+ * trailing `/**` as a wildcard in `denyWrite`, though in `denyRead` it takes one
+ * anywhere after the first folder name of a path. The `*` covers the worktrees
+ * that are made later, on a Mac only. `worktrees` are the git folders of the
+ * worktrees that are there. Unless this is a Mac, a session outside the main
+ * folder goes without the main folder's `commondir`: the sandbox may make an
+ * empty file in the place of one that isn't there, and git in the main folder
+ * fails on an empty `commondir`.
  */
 function pointersTo(folder: string, own: string, shared: string, worktrees: string[]): string[] {
-  const others = worktrees.filter((other) => other !== own);
-  const pointers = [path.join(shared, "worktrees", "*"), ...others, own].flatMap((of) => POINTERS.map((file) => path.join(of, file)));
-  return [...pointers, ...(own === shared ? [] : [path.join(folder, ".git")])];
+  const outsideMain = own !== shared;
+  const folders = [path.join(shared, "worktrees", "*"), ...worktrees.filter((other) => other !== own), own, ...(outsideMain ? [shared] : [])];
+  // By its real path, since a link in `worktrees` can lead to the shared folder too.
+  const noCommondir = (of: string) => outsideMain && process.platform !== "darwin" && realOf(of) === realOf(shared);
+  const pointers = folders.flatMap((of) => POINTERS.filter((file) => file !== "commondir" || !noCommondir(of)).map((file) => path.join(of, file)));
+  return [...pointers, ...(outsideMain ? [path.join(folder, ".git")] : [])];
 }
+
+/** Where a git folder really is, or its path as given when nothing is there. */
+const realOf = (folder: string) => ifThere(`where ${folder} leads`, () => realpathSync(folder)) ?? folder;
 
 /**
  * The git folders of the worktrees in `all`, by name. One that is a link to a
@@ -562,8 +577,7 @@ function notOfTheCard(own: string, shared: string, worktrees: string[]): string[
   const wildcards = ["worktrees/*/modules", "worktrees/*/modules/**", "hive-*", "hive-*/**", "worktrees/*/hive-*", "worktrees/*/hive-*/**"];
   const always = [...["modules", ...wildcards].map((name) => path.join(shared, name)), ...(own === shared ? [] : [path.join(own, "modules")])];
   // By their real paths, since a link would make this one's look like another. Nor one that this one's is in, as by a link to the shared folder.
-  const real = (folder: string) => ifThere(`where ${folder} leads`, () => realpathSync(folder)) ?? folder;
-  const others = worktrees.filter((other) => !`${real(own)}${path.sep}`.startsWith(`${real(other)}${path.sep}`));
+  const others = worktrees.filter((other) => !`${realOf(own)}${path.sep}`.startsWith(`${realOf(other)}${path.sep}`));
   const hives = [...new Set([own, shared])].flatMap((folder) => {
     const names = ifThere(`which files are in ${folder}`, () => readdirSync(folder)) ?? [];
     return names.filter((name) => name.startsWith("hive-")).map((name) => path.join(folder, name));
@@ -603,20 +617,30 @@ function rulesFor({ exact, withAny }: typeof ALLOWED): string[] {
  * The settings that a session gets: the repo's own, the sandbox, the guard,
  * and the hook of unlimited for an agent that may run the tests. Of what the
  * repo says on permissions and the sandbox, only what it refuses or asks for is
- * kept. The rest could allow more than hive does. The Read tool may never
- * read what SECRETS names. The other repos of the card's space are folders that
- * the agent may read, but for what SHIELDED has, and change nothing in.
+ * kept. The rest could allow more than hive does. Three more keys are left out:
+ * `allowManagedHooksOnly` and `allowManagedPermissionRulesOnly`, which could
+ * leave out hooks or rules of hive's, and `disableAllHooks`, which as true would
+ * turn off hive's own hooks too, the guard among them. The repo's hooks are left
+ * out in its place then, since they would run outside the sandbox though the
+ * repo has turned them off. The Read tool may never read what SECRETS names. The
+ * other repos of the card's space are folders that the agent may read, but for
+ * what SHIELDED has, and change nothing in. So is the session's folder of
+ * skills, all of which it may read. No command in the text of a skill there runs
+ * as the skill loads, whatever the repo says, since Claude Code would run it
+ * before the agent has read the skill.
  */
 function sessionSettings(repo: Settings, spec: SessionSpec, folders: GitFolders): Settings {
-  const { permissions, sandbox, ...settings } = repo;
+  const { permissions, sandbox, disableAllHooks, allowManagedHooksOnly, allowManagedPermissionRulesOnly, ...settings } = repo;
   const { deny, ask } = Object(permissions) as Settings;
-  const others = spec.others ?? [];
+  const { others = [], skills } = spec;
+  const mayRead = [...others, ...(skills === undefined ? [] : [skills])];
   settings.permissions = {
-    deny: [...(Array.isArray(deny) ? deny : []), ...secrets(), ...others.flatMap(otherRepoRules)],
+    deny: [...(Array.isArray(deny) ? deny : []), ...secrets(), ...others.flatMap(otherRepoRules), ...(skills === undefined ? [] : [unchanged(skills)])],
     ask,
-    ...(others.length > 0 ? { additionalDirectories: others } : {}),
+    ...(mayRead.length > 0 ? { additionalDirectories: mayRead } : {}),
   };
-  const hooks = Object(settings.hooks) as Settings;
+  settings.disableSkillShellExecution = true;
+  const hooks = (disableAllHooks === true ? {} : Object(settings.hooks)) as Settings;
   const before = Array.isArray(hooks.PreToolUse) ? (hooks.PreToolUse as unknown[]) : [];
   const own = spec.may === "read" ? [guard(spec, folders)] : [unlimited(spec.may), guard(spec, folders)];
   return { ...settings, sandbox: sandboxOf(sandbox, spec, folders), hooks: { ...hooks, PreToolUse: [...before, ...own] } };
@@ -628,8 +652,12 @@ const WEB_TOOLS = ["WebSearch", "WebFetch"];
 /** Claude Code's tools that change files. */
 const EDIT_TOOLS = ["Edit", "Write", "NotebookEdit"];
 
-/** Claude Code's tools that start subagents. */
-const SUBAGENT_TOOLS = ["Agent", "Workflow"];
+/**
+ * Claude Code's tools that start subagents. Skill is one of them since, by its
+ * docs, Claude Code runs a skill with `context: fork` in a subagent. It has the
+ * one tool for all skills, so an agent that is refused it can load none.
+ */
+const SUBAGENT_TOOLS = ["Agent", "Workflow", "Skill"];
 
 /**
  * Claude Code's tools that search files, which no agent may use. By its docs, a
@@ -640,7 +668,7 @@ const SUBAGENT_TOOLS = ["Agent", "Workflow"];
 const SEARCH_TOOLS = ["Grep", "Glob"];
 
 function sessionArgs(spec: SessionSpec, folders: GitFolders): string[] {
-  const { resume, model, effort, prompt, answer, may, web, subagents, commands, settings: repo } = spec;
+  const { resume, model, effort, prompt, answer, may, web, subagents, commands, settings: repo, skills } = spec;
   const settings = sessionSettings(repo, spec, folders);
   const always = { change: rulesFor(ALLOWED), edit: rulesFor(ALLOWED_NO_PUSH), test: [TESTS], read: [] };
   const allowed = [...[...always[may], ...commands].map((command) => `Bash(${command})`), ...(web ? WEB_TOOLS : [])];
@@ -660,6 +688,7 @@ function sessionArgs(spec: SessionSpec, folders: GitFolders): string[] {
     // Only the factory and the repo steer an agent, never the settings, skills or connectors of whoever runs it.
     // Nor does Claude Code read the repo's settings itself, since it would take them from the worktree, where a card's agent can add a hook.
     "--setting-sources=",
+    ...(skills === undefined ? [] : [`--plugin-dir=${skills}`]), // Also for a session that is carried on, since it holds only for the claude that it is given to.
     `--settings=${JSON.stringify(settings)}`,
     "--strict-mcp-config",
     // Commands that only read always run. Whatever else isn't allowed here is refused, since there is no one to ask.
