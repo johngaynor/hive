@@ -128,6 +128,10 @@ function lookOf(made: any, cx: any): number {
 }
 /** What fleet-reads.js keeps of the machines. It outlives a tile, and so a test. */
 const kept = async () => ((await import("../../herdr/mods/hive/fleet-reads.js")) as any).fleetHistory();
+/** What the element was given for each of the keys, with null for one that it wasn't given, which the stand-in kit takes for a method. */
+const set = (el: any, ...keys: string[]) => keys.map((key) => (key in el ? el[key] : null));
+/** The keys for how high a row makes what is in it: as high as itself, or as high as each is, halfway down or at the top. */
+const ACROSS = ["stretched", "middled", "fromStart"];
 const words = (tree: any) => drawn(tree).texts.map(({ text, color }) => `${text}:${color}`);
 /** The scripts that were run, by their names. */
 const scripts = (): string[] => world.asked.map(([, [script]]: [string, [string]]) => path.basename(script));
@@ -239,20 +243,21 @@ test("a row of the Fleet tile has a bar and a percentage for its CPU and its mem
 
 /** Each row is how wide the tile is, how much of a row is left for what the machine runs, whether it has Up and Per hour, and how wide the bars are. */
 const WIDTHS: [tile: number, left: number, hasAll: boolean, track: number][] = [
-  [1302, 313, true, 46],
-  [1100, 111, true, 46],
-  [1099, 300, false, 16],
-  [894, 95, false, 16],
+  [956, 313, true, 46],
+  [754, 111, true, 46],
+  [753, 300, false, 16],
+  [548, 95, false, 16],
 ];
 for (const [tile, left, hasAll, track] of WIDTHS) {
-  test(`in a Fleet tile ${tile} wide, a row fits beside the pane with ${left} left for what the machine runs, ${hasAll ? "with" : "without"} Up and Per hour`, async (t) => {
+  test(`in a Fleet tile ${tile} wide, a row has the tile's whole width, with ${left} left for what the machine runs, ${hasAll ? "with" : "without"} Up and Per hour`, async (t) => {
     const { draw, widen } = await fleet(t, says([row("this Mac", "busy", { text: "a-card · build" }), row("rent-8", "idle", rented(0.17))]));
     widen(tile);
     const { ids } = draw();
     const wide = (el: any): number => ("wide" in el ? el.wide : "side" in el ? el.side : 0);
-    const both = ids.get("tile").kids.find(({ kids }: any) => kids?.includes(ids.get("fleet-picked")));
+    const frame = ids.get("tile");
+    assert.ok(frame.stacked === "down" && frame.kids.includes(ids.get("fleet-list")), "nothing is beside the list");
     /** The frame has 12 of padding and 1 of border on each side. */
-    const list = tile - 26 - both.apart - wide(ids.get("fleet-picked")) - ids.get("fleet-list").padRight;
+    const list = tile - 26 - ids.get("fleet-list").padRight;
     for (const id of ["fleet-columns", "fleet-yours-0", "fleet-rented-0"]) {
       const { kids, apart } = ids.get(id);
       const grows = kids.filter((el: any) => "grows" in el);
@@ -529,22 +534,17 @@ test("40 machines in the Fleet tile scroll under the head row, the filters and t
   const rows = [...drawn(list).ids].filter(([id]) => /^fleet-yours-\d+$/.test(id));
   assert.equal(rows.length, 40);
   assert.ok(rows.every(([, { fixed }]) => fixed), "none is squeezed");
-  for (const id of ["fleet-head", "fleet-filters", "fleet-columns"]) assert.deepEqual([ids.get(id).fixed, drawn(list).ids.has(id)], [true, false], id);
-  const holding = (el: any) => el.kids.find((kid: any) => drawn(kid).ids.has("fleet-list"));
-  const both = holding(ids.get("tile"));
-  const left = holding(both);
-  assert.equal(left.stacked, "down");
-  assert.deepEqual(left.kids.map((kid: any) => kid.elementId), ["fleet-filters", "fleet-columns", "fleet-list"], "one under the other");
-  for (const [what, el] of [["the list and the pane", both], ["the left column", left], ["the list", list]]) assert.deepEqual([el.grows, el.leastHigh], [true, 0], `${what} is as high as the room that is left, not as its rows`);
+  for (const id of ["fleet-head", "fleet-filters", "fleet-columns", "fleet-picked"]) assert.deepEqual([ids.get(id).fixed, drawn(list).ids.has(id)], [true, false], id);
+  assert.deepEqual([list.grows, list.leastHigh], [true, 0], "the list is as high as the room that is left, not as its rows");
   assert.ok(!ids.has("fleet-rented"));
   assert.deepEqual(words(ids.get("fleet-head")).slice(-4), ["0:foreground", "in trouble:muted", "$0.00:accent", "an hour for 0 rented:muted"]);
 });
 
-test("a click on a row of the Fleet tile picks its machine: that row alone is marked, and the pane at the right of the list has the machine for as long as it is there, and again once it is back", async (t) => {
+test("a click on a row of the Fleet tile picks its machine: that row alone is marked, and the pane under the list has the machine for as long as it is there, and again once it is back", async (t) => {
   const MINI = row("you@pick-mini", "busy", { text: "d-card · build", since: NOW, tests: { ended: 41, failed: 0, all: 96 } });
   const RENT = row("you@pick-rent", "unreachable", { more: WHY, rented: { price: 0.17, since: NOW - 52 * MINUTE, cost: 0.15 } });
   const MAC = row("this Mac", "idle");
-  const { draw, readAgain } = await fleet(t, says([MAC, MINI, RENT]));
+  const { draw, readAgain, widen } = await fleet(t, says([MAC, MINI, RENT]));
   /** The rows that are marked. */
   const marked = () => [...draw().ids].filter(([id, el]) => /^fleet-(yours|rented)-\d+$/.test(id) && "fill" in el).map(([id, el]) => `${id}:${el.fill}`);
   const pane = () => draw().ids.get("fleet-picked");
@@ -558,14 +558,29 @@ test("a click on a row of the Fleet tile picks its machine: that row alone is ma
   /** What the two cells say before a read. */
   const UNREAD = ["CPU", "Memory"].flatMap((name) => [`${name}:muted`, "–:dim", "30 min ago:dim", "now:dim"]);
   assert.deepEqual([words(pane()), marked()], [NONE, []]);
-  assert.deepEqual([pane().wide, pane().fixed, pane().padLeft, pane().edge], [330, true, 16, "border"]);
-  const { ids } = draw();
-  const both = ids.get("tile").kids.find(({ kids }: any) => kids?.includes(ids.get("fleet-picked")));
-  assert.equal(both.stacked, "across");
-  assert.deepEqual(both.kids.map((kid: any) => ["fleet-head", "fleet-filters", "fleet-columns", "fleet-list", "fleet-picked"].filter((id) => drawn(kid).ids.has(id))), [["fleet-filters", "fleet-columns", "fleet-list"], ["fleet-picked"]], "the pane is at the right of the filters and the list, and doesn't scroll with it");
+  /** That the pane is under the list, as wide as the tile, with a line and room over what it holds, and doesn't scroll with the list. */
+  const isUnder = () => {
+    const { stacked, kids } = draw().ids.get("tile");
+    assert.deepEqual([stacked, kids.map((kid: any) => kid.elementId)], ["down", ["fleet-head", "fleet-filters", "fleet-columns", "fleet-list", "fleet-picked"]]);
+    assert.deepEqual(set(pane(), "spans", "fixed", "edge", "edgeTop", "padTop", "wide", "edgeLeft", "padLeft"), [true, true, "border", 1, 10, null, null, null]);
+  };
+  isUnder();
 
   assert.equal(click("fleet-yours-1"), 1);
   assert.deepEqual(marked(), ["fleet-yours-1:selected"]);
+  isUnder();
+  widen(1000);
+  const [, body, ...more] = pane().kids;
+  assert.deepEqual([pane().apart, more.length, body.stacked, body.high, body.fixed, body.apart], [8, 0, "across", 112, true, 16]);
+  /** Of the 1000, 26 are the frame's and 32 the gaps'. The first column has 1.25 parts of 3.25 of the rest, and the other two share what it leaves. */
+  assert.deepEqual(body.kids.map((kid: any) => set(kid, "wide", "fixed", "grows", "edge", "edgeLeft", "padLeft", "leastWide", "centred")), [
+    [362, true, null, null, null, null, 0, true],
+    [null, null, true, "border", 1, 16, 0, true],
+    [null, null, true, "border", 1, 16, 0, null],
+  ], "none is made wider by what it holds, and the cells and the lines are halfway down");
+  assert.deepEqual(body.kids.map((kid: any) => ["fleet-picked-cells", "fleet-picked-line-0", "fleet-picked-runs"].filter((id) => drawn(kid).ids.has(id))), [["fleet-picked-cells"], ["fleet-picked-line-0"], ["fleet-picked-runs"]]);
+  widen(Infinity); // As before Herdr has said how wide the tile is.
+  assert.deepEqual(pane().kids[1].kids.map((kid: any) => set(kid, "wide", "grows")), Array(3).fill([null, true]));
   assert.deepEqual(words(pane()), ["pick-mini:foreground", "Running:accent", ...UNREAD, "Running:muted", "d-card · build · 41 of 96 tests:foreground", "Kind:muted", "yours:foreground", "Its runs:dim", "Looking…:muted"]);
   const icon = () => {
     const [drawing] = draw().ids.get("fleet-picked-head").kids;
@@ -673,6 +688,8 @@ test("the pane of the Fleet tile has a cell each for the picked machine's CPU an
     bars: [[[12, "20%", "muted", 0.7], [14, "95%", "ansi1", 1]], [[12, "74%", "muted", 0.7], [14, "83%", "blocked", 1]]],
   });
   assert.deepEqual(words(it.draw().ids.get("fleet-yours-1-cpu")), ["95%:ansi1"], "as in its row");
+  const parts = it.draw().ids.get("fleet-picked-head").kids;
+  assert.equal(parts.findIndex((el: any) => "grows" in el), parts.length - 1, "what is high is beside the state, before the room that is left");
 
   for (const seconds of [285, 330, 359]) {
     at(seconds);
@@ -725,9 +742,10 @@ test("the pane of the Fleet tile lists the runs of the picked machine under Its 
   });
   const list = ids.get("fleet-picked-runs");
   assert.deepEqual([list.scrollsY, list.grows, list.leastHigh, list.kids.length], [true, true, 0, RUNS.length], "it is as high as the room that is left");
-  const pane = ids.get("fleet-picked");
-  assert.equal(pane.kids.at(-1), list);
-  assert.ok(pane.kids.slice(0, -1).every((kid: any) => kid.fixed), "what is over it stays");
+  const body = ids.get("fleet-picked-body");
+  const [heading, last, ...more] = body.kids.at(-1).kids;
+  assert.deepEqual([set(body, ...ACROSS), body.kids.at(-1).leastHigh], [[true, null, null], 0], "the column is as high as the row, not as its runs");
+  assert.deepEqual([words(heading), heading.fixed, last === list, more.length], [["Its runs:dim"], true, true, 0], "what is over it stays");
   it.click(1);
   assert.equal(it.list().length, 3 * RUNS.length, "a new read of the same machine leaves them until it ends");
   await it.end(ends({ runs: [] }));
@@ -1076,9 +1094,8 @@ for (const [state, label] of Object.entries(OFFERS)) {
     it.press("name");
     assert.deepEqual(it.buttons(), [state === "idle" ? IDLE_BUTTON : null, [`${label}:foreground`, true, true]]);
     const { ids } = it.draw();
-    const [list, foot] = ids.get("fleet-picked").kids.slice(-2);
-    assert.deepEqual([list.elementId, list.scrollsY, list.grows], ["fleet-picked-runs", true, true]);
-    assert.deepEqual([drawn(foot).ids.has("fleet-picked-back"), foot.fixed], [true, true], "the button stays in place under its runs");
+    const [room, last] = ids.get("fleet-picked-head").kids.slice(-2);
+    assert.deepEqual([room.grows, drawn(last).ids.has("fleet-picked-back"), last.fixed], [true, true, true], "the button is at the right end of the pane's first line");
     const before = it.paneBack();
     assert.equal(before.tip, state === "busy" ? "Give it back to AWS once its run has ended. Herdr has to stay open until then" : "Give it back to AWS, as hive rent down does");
     const click = it.run(before);
@@ -1231,18 +1248,20 @@ for (const [what, ended, why] of FAILED) {
       await it.readAgain(it.saying(state));
       assert.deepEqual([it.buttons(), it.failure()?.at(-1), it.paneFailure()], [[row, pane], why, [shown, false]], state);
     }
-    // However long the reason is, all of it can be scrolled to, and the button stays in place under it.
+    // However long the reason is, all of it can be scrolled to, and the row's height, its runs and the button stay as they are.
     const { ids } = it.draw();
-    const parts = ids.get("fleet-picked").kids;
     const body = ids.get("fleet-picked-body");
-    assert.deepEqual([body.scrollsY, body.grows, body.leastHigh], [true, true, 0], "the body takes the room that is left, and scrolls");
+    assert.deepEqual([body.high, body.fixed], [112, true]);
+    const [, middle, last] = body.kids;
+    assert.deepEqual([set(body, ...ACROSS), middle.leastHigh, last.leastHigh], [[true, null, null], 0, 0], "the columns are as high as the row, not as what they hold");
+    const lines = ids.get("fleet-picked-lines");
+    assert.deepEqual([middle.kids.length, middle.kids[0] === lines, "centred" in middle], [1, true, false], "it begins at the top, so that its start can be scrolled to");
+    assert.deepEqual([lines.scrollsY, lines.grows, lines.leastHigh], [true, true, 0], "the lines and the reason take the height of the column, and scroll");
+    assert.ok(drawn(lines.kids[0]).ids.has("fleet-picked-line-0"));
+    assert.equal(lines.kids.at(-1), ids.get("fleet-picked-failed"), "the reason is under the lines");
     const list = ids.get("fleet-picked-runs");
-    const [lines, failed, heading, last, ...more] = body.kids;
-    assert.ok(drawn(lines).ids.has("fleet-picked-line-0"));
-    assert.deepEqual([failed.elementId, words(heading), last === list, more.length], ["fleet-picked-failed", ["Its runs:dim"], true, 0], "the reason is under the lines and over its runs");
-    assert.deepEqual([list.kids.length, list.scrollsY === true, list.fixed], [RUNS.length, false, true], "its runs scroll with the body, not by themselves");
-    const foot = parts.at(-1);
-    assert.deepEqual([parts.indexOf(body), drawn(foot).ids.has("fleet-picked-back"), foot.fixed], [parts.length - 2, true, true], "the button is under the body, not in it");
+    assert.deepEqual([last.kids.at(-1) === list, list.kids.length, list.scrollsY, list.grows], [true, RUNS.length, true, true], "its runs scroll by themselves");
+    assert.ok(drawn(ids.get("fleet-picked-head").kids.at(-1)).ids.has("fleet-picked-back"), "the button is in the first line, over what scrolls");
     it.run(it.paneBack());
     assert.deepEqual([it.given().length, it.buttons(), it.failure(), it.paneFailure()], [2, [AT_WORK, AT_WORK], null, null], "the next click takes it away");
   });
