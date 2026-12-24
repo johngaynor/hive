@@ -276,7 +276,7 @@ test("a run of all the tests goes as the shards that test-shards says, and no mo
 
 /** Each row is why hive test can't split the tests into shards, or tell whether the one area that it runs is pinned, the repo's hive.yaml, how the dispatcher's machines stand, what hive test prints of the control characters in it, and that area. */
 const CANT_TELL: [why: string, file: string, state: typeof TWO_FREE, says: RegExp, ...area: string[]][] = [
-  ["a hive.yaml with a key that hive doesn't know, for a run of one area", '"a\\e[2Kb": 1\ntest-on: {tests: mini}\n', TWO_FREE, /^The tests run with no area pinned, since hive can't tell which are: .*\n- hive doesn't know the key a␛\[2Kb$/m, "tests"],
+  ["a hive.yaml with a key that hive doesn't know, for a run of one area", '"a\\e[2Kb": 1\ntest-on: {tests: mini}\n', TWO_FREE, /^The tests run as one, since hive can't tell whether to run them in shards: .*\n- hive doesn't know the key a␛\[2Kb\n[^]*^The tests run with no area pinned, since hive can't tell which are: .*\n- hive doesn't know the key a␛\[2Kb$/m, "tests"],
   ["a hive.yaml with a key that hive doesn't know", '"a\\e[2Kb": 1\n', TWO_FREE, /^The tests run as one, since hive can't tell whether to run them in shards: .*\n- hive doesn't know the key a␛\[2Kb\n[^]*^The tests run with no area pinned, since hive can't tell which are: .*\n- hive doesn't know the key a␛\[2Kb$/m],
   ["a dispatcher whose answer isn't JSON", "test-shards: 2\n", (answer) => answer.writeHead(200).end("\u001b[2Kb"), /^The tests run as one, since the dispatcher can't say which machines are free: .*␛\[2Kb/m],
 ];
@@ -343,6 +343,7 @@ const WIDER: [of: string, file: string, areas: string[], runs: string[], says: [
   ["all the tests as one", PINS_ONE, [], [`${PINNED_AREA} on mini`, `all without ${PINNED_AREA}`], [[PINNED_AREA, "mini"]]],
   ["all the tests in 2 shards", `test-shards: 2\n${PINS_ONE}`, [], [`${PINNED_AREA} on mini`, `all without ${PINNED_AREA} shard 1/2`, `all without ${PINNED_AREA} shard 2/2`], [[PINNED_AREA, "mini"]]],
   ["the folder that holds the pinned area", PINS_ONE, ["herdr"], [`${PINNED_AREA} on mini`, `herdr without ${PINNED_AREA}`], [[PINNED_AREA, "mini"]]],
+  ["the folder that holds the pinned area, with test-shards,", `test-shards: 2\n${PINS_ONE}`, ["herdr"], [`${PINNED_AREA} on mini`, `herdr without ${PINNED_AREA}`], `${pinsTo("mini")}The tests go as 2 runs, and what they print shows once all have ended.\n`],
   ["the pinned area and another", PINS_ONE, [PINNED_AREA, "runner"], [`${PINNED_AREA} on mini`, `runner without ${PINNED_AREA}`], [[PINNED_AREA, "mini"]]],
   ["two pinned areas and nothing else", "test-on: {watch: mini, card: this Mac}\n", ["card", "watch"], ["card on this Mac", "watch on mini"], [["watch", "mini"], ["card", "this Mac"]]],
   ["a pinned area that holds another, and a third area", `test-on: {herdr: mini, ${PINNED_AREA}: this Mac}\n`, ["herdr", "runner"], [`herdr on mini without ${PINNED_AREA}`, `${PINNED_AREA} on this Mac`, `runner without herdr ${PINNED_AREA}`], [["herdr", "mini"], [PINNED_AREA, "this Mac"]]],
