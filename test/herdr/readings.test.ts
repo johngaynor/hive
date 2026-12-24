@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readingsOf, upFor, verdictOf } from "../../herdr/mods/hive/readings.js";
+import { lookInto, readingsOf, upFor, verdictOf } from "../../herdr/mods/hive/readings.js";
 
 const GB = 1024 ** 3;
 const ok = (value: unknown) => ({ value });
@@ -61,6 +61,26 @@ for (const [what, data, count, level, text] of VERDICTS) {
     const { update } = (data ?? {}) as { update?: unknown };
     assert.deepEqual(verdictOf(rows, update), { count, level, text });
   });
+}
+
+// Each row is a Mac, what the head says that it is, and the first message of the chat that looks into it.
+const MESSAGES: [what: string, data: object, spec: string, message: string][] = [
+  ["with an update of another program", mac({ update: ok("Safari 27.2") }), "M5 Max · 18 cores",
+    "Look into this Mac, M5 Max · 18 cores: Safari 27.2 is ready to install. Its readings: CPU 31% on 18 cores, GPU 9% on 32 GPU cores, MEM 25.8 GB of 36 GB, SWAP 0 GB none in use, DISK 19% 391 GB free of 483."],
+  ["with an update of macOS that has a name and no version", mac({ update: ok("macOS Tahoe") }), "M5 Max · 18 cores",
+    "Look into this Mac, M5 Max · 18 cores: macOS Tahoe is ready to install. Its readings: CPU 31% on 18 cores, GPU 9% on 32 GPU cores, MEM 25.8 GB of 36 GB, SWAP 0 GB none in use, DISK 19% 391 GB free of 483."],
+  ["with all that can be past a limit, a full swap, which has none, and an update",
+    mac({ cpu: ok(79.6), gpu: ok({ use: 91, cores: 32 }), mem: ok({ used: 27 * GB, total: 36 * GB, pressure: "warning" }), swap: ok({ used: 4 * GB, total: 4 * GB }), disk: ok({ total: 494e9, free: 44e9 }), update: ok("27.3") }), "M5 Max · 18 cores",
+    "Look into this Mac, M5 Max · 18 cores: CPU is at 80%, GPU is at 91%, MEM is at 75%, DISK is at 91%, macOS 27.3 is ready to install. Its readings: CPU 80% on 18 cores, GPU 91% on 32 GPU cores, MEM 27 GB of 36 GB, pressure warning, SWAP 4 GB of 4 GB set aside, DISK 91% 44 GB free of 494."],
+  ["of which the head says nothing", mac({ chip: null, gpu: ok({ use: 80, cores: 32 }) }), "",
+    "Look into this Mac: GPU is at 80%. Its readings: CPU 31% on 18 cores, GPU 80% on 32 GPU cores, MEM 25.8 GB of 36 GB, SWAP 0 GB none in use, DISK 19% 391 GB free of 483."],
+  ["with no known cores", mac({ cores: null, gpu: ok({ use: 80, cores: null }) }), "M5 Max",
+    "Look into this Mac, M5 Max: GPU is at 80%. Its readings: CPU 31%, GPU 80%, MEM 25.8 GB of 36 GB, SWAP 0 GB none in use, DISK 19% 391 GB free of 483."],
+  ["whose memory couldn't be read, nor its updates checked", mac({ cpu: ok(80), mem: { problem: "vm_stat isn't there" }, update: { problem: "no" } }), "M5 Max · 18 cores",
+    "Look into this Mac, M5 Max · 18 cores: CPU is at 80%. Its readings: CPU 80% on 18 cores, GPU 9% on 32 GPU cores, MEM – vm_stat isn't there, SWAP 0 GB none in use, DISK 19% 391 GB free of 483."],
+];
+for (const [what, data, spec, message] of MESSAGES) {
+  test(`the message that has a chat look into a Mac ${what} says what is past its limit or ready, and then each reading`, () => assert.equal(lookInto(data, spec), message));
 }
 
 test("a Mac whose reading failed as a whole has no figure on any row, and no old one", () => {
