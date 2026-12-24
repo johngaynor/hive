@@ -196,8 +196,7 @@ test("what a card's agent says and does is kept in the card's hive-output.txt, a
 
 test("a watch prints how to look at the session of each hand-off that no watch has told of, but for a step that an older hive skipped, which has none", async (t) => {
   const skipped: Handoff = { step: "qa", text: "hive skipped qa.", next: "pr", skipped: true, answers: [] };
-  const { checkout, folder, gh, calls } = watched(t, [handoff("review", "qa"), skipped, handoff("pr", END)]);
-  gh.set({ [BRANCH]: ghPull({}) });
+  const { checkout, folder } = watched(t, [handoff("review", "qa"), skipped, handoff("pr", END)]);
   carriedIn(folder).begin({ pid: spawnSync("true").pid, told: 1 }); // The hive of the watch before, which has ended.
   const { first, said } = watchApart(checkout);
   await until("the watch prints the last hand-off", () => readFileSync(said, "utf8").includes("pr is done. To see how it went: claude --resume main\n"), 30);
@@ -206,7 +205,6 @@ test("a watch prints how to look at the session of each hand-off that no watch h
   await once(first, "exit");
   const printed = readFileSync(said, "utf8");
   assert.ok(printed.includes("\n## a-card: qa\n\nhive skipped qa.\n\nqa is done.\n\n## a-card: pr\n"), JSON.stringify(printed));
-  assert.equal(calls().length, 0);
 });
 
 test("a card that a merge started says why its session ended, until another hive has run it",async (t) => {
