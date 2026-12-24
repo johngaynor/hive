@@ -1,6 +1,7 @@
 // Prints the hive space that you are in, as JSON, for the tiles Space and Factory of V3's
 // view Settings to draw: its name, its folder, its label in Linear, whether it has a CLAUDE.md, the factory
-// that its cards go through, why no card of it starts, each factory that it can
+// that its cards go through, why no card of it starts, which of its repos start
+// none since their factory isn't for them, each factory that it can
 // name, with its folder and its graph, each link in its repos/, with the repo's main folder, its Linear team,
 // whether a watch runs for it and its label, or why it can't be used, and the
 // designs that it names, with when each was saved. It is null when you are in none,
@@ -48,6 +49,8 @@ export interface ShownSpace {
   uses?: string;
   /** Why no card of it starts, when one doesn't. */
   problem?: string;
+  /** Each repo, by its link, that starts no card since its factory isn't for it, with why, when there is any and `problem` doesn't say so. */
+  notFor?: SpaceListing["notFor"];
   /** Its own factories, then hive's, each with its graph, or with what is wrong with it when it can't be used. */
   factories: (Pick<FactoryListing, "name" | "whose" | "folder" | "called" | "used" | "graph" | "problems"> & { shownName?: string })[];
   /** Each link in its repos/, in order, also one that can't be used, but for one whose name starts with a dot and that leads to no repo. */
@@ -108,13 +111,13 @@ function folderOfSpace(folder: string): string | null {
   return spaceOf(checkout); // It says why when there are several.
 }
 
-function shownOf({ name, folder, claudeMd, uses, problem, factories }: SpaceListing): ShownSpace {
+function shownOf({ name, folder, claudeMd, uses, problem, notFor, factories }: SpaceListing): ShownSpace {
   return {
     name,
     ...shownAs("shownName", name),
     folder,
     ...shownAs("shownFolder", folder),
-    ...signs({ label: `Space/${name}`, claudeMd, ...(uses === undefined ? {} : { uses: uses.called }), ...(problem === undefined ? {} : { problem }) }),
+    ...signs({ label: `Space/${name}`, claudeMd, ...(uses === undefined ? {} : { uses: uses.called }), ...(problem === undefined ? {} : { problem }), ...(notFor === undefined ? {} : { notFor }) }),
     factories: factories.map(({ name, whose, folder, called, used, graph, problems }) => ({ name, ...shownAs("shownName", name), folder, ...signs({ whose, called, used, ...(graph === undefined ? {} : { graph }), ...(problems === undefined ? {} : { problems }) }) })),
     ...reposOf(folder),
     ...shownDesigns(folder),
