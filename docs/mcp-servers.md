@@ -76,7 +76,7 @@ Approved docs, for the worker reviewer:
 
 No agent of a card or a routine may run `hive mcp`, not even to list the servers, since only you approve one.
 
-- **[hive's hook](what-an-agent-can-do.md#what-an-agent-can-do) refuses it** before it runs, also after `&&` or inside `sh -c`, and as `HIVE mcp`, which a Mac usually takes for the same. It refuses each `hive` too whose first word the shell fills in, by a variable, a brace or a wildcard, as in `hive $X allow …`, and one that `xargs`, `parallel` or `find` runs by that name, since they could give it the word `mcp`. The refusal says `No agent may run hive mcp, since only the human approves an MCP server. Ask them to run it.`
+- **[hive's hook](what-an-agent-can-do.md#what-an-agent-can-do) refuses it** before it runs, also after `&&` or inside `sh -c`, and as `HIVE mcp`, which a Mac usually takes for the same. It refuses a `hive` too whose first word could be `mcp` once the shell has filled in a variable, a brace or a wildcard, as in `hive $X allow …` or `hive mc* allow …`, and one that `xargs` or `parallel` runs by that name, since they could give it the word `mcp`. The refusal says `No agent may run hive mcp, since only the human approves an MCP server. Ask them to run it.`
 - **The hook doesn't see every command,** as that doc says of git, such as one in a script that a shell reads from a file, or one where `xargs` fills in the word `hive` too. The sandbox holds there: no command in it can read or write `~/.hive`, where the approvals are.
 - **What runs outside the sandbox isn't held by either,** such as the tests that `hive test` runs on a computer without `sandbox-exec`, as that doc says too. So run hive only in repos you trust.
 
