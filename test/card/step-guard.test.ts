@@ -1006,6 +1006,19 @@ const GUARDED: [command: string, says: string][] = [
   ["git diff /etc/hosts", "refused"],
   ["git diff ~/.netrc", "refused"],
   ["git diff --stat outside-link", "refused"],
+  // A word that starts with a `-`, which counts as a path after a `--` or an `--end-of-options`.
+  ["git diff -- -a/../../outside.txt README.md", "refused"],
+  ["git diff -- --a/../../outside.txt README.md", "refused"],
+  ["git diff --end-of-options -a/../../outside.txt README.md", "refused"],
+  // Not only the word right after it.
+  ["git diff -- README.md -a/../../outside.txt", "refused"],
+  ["git diff --end-of-options README.md -a/../../outside.txt", "refused"],
+  ["git diff -- -link README.md", "refused"],
+  ["git diff -- -- README.md", "refused"],
+  ["cd src && git diff -- -a/../../../outside.txt -b", "refused"],
+  ["cd src && git diff -- -a.ts -b.ts", "refused"], // Neither leads outside, so only the `cd` counts.
+  ["git diff -- -a.ts", "nothing"],
+  ["git diff -S -- --output=x", "refused"], // A path in the folder by its name, and still refused as the option that it names.
   ["git blame README.md", "nothing"],
   ["git blame -L 1,5 README.md", "nothing"],
   ["git blame --contents ../outside.txt README.md", "refused"],
@@ -1542,6 +1555,7 @@ const GUARDED: [command: string, says: string][] = [
   ["git hash-object -- ../outside.txt", "refused"],
   ["git hash-object outside-link", "refused"],
   ["git hash-object -- -link", "refused"],
+  ["git hash-object -- README.md -link", "refused"],
   ["git hash-object --end-of-options -link", "refused"],
   // Only the first `--` ends the options, and one after it, or after `--end-of-options`, is a path.
   ["git hash-object -w -- --", "refused"],
