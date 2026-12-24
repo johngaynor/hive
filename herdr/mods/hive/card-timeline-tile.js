@@ -195,9 +195,11 @@ function tile(t, picked, shown, presses, chart = null) {
     .child(h_flex().id("card-timeline-head").flex_none().w_full().gap(10).items_center()
       .child(about(t, card))
       .child(buttons(t, picked, can, presses)))
+    // It is outside what scrolls below, so that it is in view after a press of Stop.
+    .when(why !== null, (el) => el.child(v_flex().id("card-timeline-stop-why").flex_none().w_full().max_h(90).overflow_y_scrollbar()
+      .child(div().w_full().text_color(t.ansi1).child(plain(why)))))
     // Where these don't fit, as in a narrow tile, whose legend and figures take more lines, this scrolls, since the table keeps its least height.
     .child(v_flex().id("card-timeline-body").flex_1().min_h(0).w_full().gap(GAP).overflow_y_scrollbar()
-      .when(why !== null, (el) => el.child(div().id("card-timeline-stop-why").flex_none().w_full().text_color(t.ansi1).child(plain(why))))
       .children(under(t, shown, chart)));
 }
 

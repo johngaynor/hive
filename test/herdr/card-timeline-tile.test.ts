@@ -405,7 +405,8 @@ test("Stop in the Card timeline tile runs hive stop in the card's folder once, a
   await failStop();
   assert.equal(cx.later.notified, 1, "the end of hive stop draws the tile again");
   assert.deepEqual(says(), [...HEAD_A, ["Issue", "foreground"], ["Stop", "foreground"], ["Its agent␛ is still at work.", "ansi1"], ["Looking…", "muted"]]);
-  assert.equal(see().ids.get("card-timeline-body").kids[0].elementId, "card-timeline-stop-why", "a long reason scrolls with what is under it");
+  assert.deepEqual(see().ids.get("tile").kids.map(({ elementId }: any) => elementId), ["card-timeline-head", "card-timeline-stop-why", "card-timeline-body"], "it is in view also when what is under it is scrolled down");
+  assert.deepEqual(its(why(), "fixed", "mostHigh", "scrollsY"), [true, 90, true], "a long one scrolls by itself, and leaves room for what is under it");
   picks("b");
   assert.deepEqual([why(), its(button(), "alpha"), "click" in button()], [undefined, [null], true], "another card has none of it, and can be stopped");
   picks("a");
