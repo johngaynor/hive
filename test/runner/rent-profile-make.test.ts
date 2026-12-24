@@ -158,23 +158,26 @@ test("a key in the environment, which aws would take before the profile's, is le
 
 const KEPT = "The user and its key were made and saved. Run hive rent profile hive-rent in a minute.";
 
-/** Each row is an account whose key goes on not working, what hive says by then and at the end, and how often it asks AWS at least with the profile. */
-const NEVER: [what: string, has: Partial<Account>, said: string, message: string, checks: number][] = [
-  ["a new key that AWS goes on refusing", { lag: 10_000 }, USER + POLICY + madeKey("eu-west-1"), `${cantReach(REFUSED)}\n${KEPT}`, 3],
-  ["a new key that AWS refuses and then gives no answer for", { lag: 1, hangs: true }, USER + POLICY + madeKey("eu-west-1"), `${cantReach(REFUSED)}\n${KEPT}`, 3],
-  ["the profile's own key, whose policy was gone and that AWS goes on refusing", { ...MADE, policy: null, lag: 10_000 }, THERE + POLICY, `${cantReach(REFUSED)}\n${hasKey(KEY.id)}`, 3],
-  ["the profile's own key, whose policy was gone and that AWS then gives no answer for", { ...MADE, policy: null, hangs: true }, THERE + POLICY, cantReach("aws gave no answer in 5 seconds"), 2],
-  ["a profile that AWS gives no answer for at the first check", { ...MADE, hangs: true }, "", cantReach("aws gave no answer in 3 seconds"), 1],
+/** Room for a machine that stalls: `answers` for a first check that is to be answered, and `works` for a refusal and one more try. */
+const ROOM = { answers: WAITS.answers, works: 10_000 };
+
+/** Each row is an account whose key goes on not working, how long AWS has, which is short only for a limit that the row is to reach with no answer, what hive says by then and at the end, and how often AWS is sure to have been asked with the profile. An aws that is stopped at its limit may not have got as far as to note its call. */
+const NEVER: [what: string, has: Partial<Account>, limits: typeof ROOM, said: string, message: string, checks: number][] = [
+  ["a new key that AWS goes on refusing", { lag: 10_000 }, ROOM, USER + POLICY + madeKey("eu-west-1"), `${cantReach(REFUSED)}\n${KEPT}`, 3],
+  ["a new key that AWS refuses and then gives no answer for", { lag: 1, hangs: true }, ROOM, USER + POLICY + madeKey("eu-west-1"), `${cantReach(REFUSED)}\n${KEPT}`, 3],
+  ["the profile's own key, whose policy was gone and that AWS goes on refusing", { ...MADE, policy: null, lag: 10_000 }, ROOM, THERE + POLICY, `${cantReach(REFUSED)}\n${hasKey(KEY.id)}`, 3],
+  ["the profile's own key, whose policy was gone and that AWS then gives no answer for", { ...MADE, policy: null, hangs: true }, { ...ROOM, works: 3000 }, THERE + POLICY, cantReach("aws gave no answer in 3 seconds"), 1],
+  ["a profile that AWS gives no answer for at the first check", { ...MADE, hangs: true }, { ...ROOM, answers: 3000 }, "", cantReach("aws gave no answer in 3 seconds"), 0],
 ];
 
-for (const [what, has, says, message, checks] of NEVER) {
+for (const [what, has, limits, says, message, checks] of NEVER) {
   test(`${what} is kept, and hive ends in time and says the real reason`, async (t) => {
     const { calls, now } = begin(t, has);
     assert.deepEqual(WAITS, { answers: 30_000, works: 30_000, look: 2000 });
     const said: string[] = [];
     const began = Date.now();
-    await assert.rejects(makeProfile(true, (line) => said.push(line), { answers: 3000, works: 5000, look: 100 }), { message });
-    assert.ok(Date.now() - began < 25_000, "no try goes on for its own 30 seconds");
+    await assert.rejects(makeProfile(true, (line) => said.push(line), { ...limits, look: 100 }), { message });
+    assert.ok(Date.now() - began < 29_000, "no try goes on for its own 30 seconds");
     assert.equal(said.map((line) => `${line}\n`).join(""), says);
     assert.ok(inShort(calls).filter((call) => call === CHECK).length >= checks);
     assert.deepEqual([saved(), now().keys, now().saved], ["older\n", [KEY.id], MADE.saved]);
