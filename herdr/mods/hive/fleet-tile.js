@@ -1,7 +1,8 @@
-// The tile Fleet of the layout hive-v3, at the top left of its view Compute: how
-// many machines there are and how they stand, what the rented ones cost for an hour,
-// and a row for each machine, the user's own first and then the rented ones. A click
-// on a row picks its machine, and the pane at the right of the list has more on it.
+// The tile Fleet of the layout hive-v3, at the top right of its view Compute, beside
+// Autoscaler and over Scaling trends: how many machines there are and how they stand,
+// what the rented ones cost for an hour, and a row for each machine, the user's own
+// first and then the rented ones. A click on a row picks its machine, and the pane at
+// the right of the list has more on it.
 //
 // It doesn't read how they stand. The tile Test runs reads tests.ts every two seconds,
 // also while Compute shows, and tests.js shares what it says. That has all of Herdr drawn
@@ -56,7 +57,7 @@ const STATE = 74;
 const LOAD = 80;
 /** The bar in the columns CPU and Memory, beside the figure. */
 const TRACK = 46;
-/** From this wide the tile has all its columns at those widths, as in a window about 2865 wide. Below it, a row has no Up and no Per hour, which the pane has for the picked machine, and shorter bars, to leave more room for what a machine runs. From about 800 down, as in a window less than about 2365 wide, even that doesn't fit beside the pane, and the end of the rows is cut off. */
+/** From this wide the tile has all its columns at those widths, as in a window about 2600 wide. Below it, a row has no Up and no Per hour, which the pane has for the picked machine, and shorter bars, to leave more room for what a machine runs. From about 800 down, as in a window less than about 2100 wide, even that doesn't fit beside the pane, and the end of the rows is cut off. */
 const ALL_COLUMNS = 1100;
 const SHORT_LOAD = 50;
 const SHORT_TRACK = 16;

@@ -597,7 +597,7 @@
                           "children": [
                             {
                               "id": "v3-compute-tiles",
-                              "type": "column",
+                              "type": "row",
                               "size": {
                                 "weight": 1
                               },
@@ -608,8 +608,38 @@
                               },
                               "children": [
                                 {
-                                  "id": "v3-compute-upper",
-                                  "type": "row",
+                                  "id": "v3-autoscaler",
+                                  "type": "column",
+                                  "size": {
+                                    "px": 440
+                                  },
+                                  "resizable": false,
+                                  "background": "background",
+                                  "corners": {
+                                    "radii": [
+                                      8,
+                                      8,
+                                      8,
+                                      8
+                                    ],
+                                    "outside": "chrome"
+                                  },
+                                  "children": [
+                                    {
+                                      "id": "v3-autoscaler-tile",
+                                      "type": "block",
+                                      "content": {
+                                        "mod": "hive",
+                                        "props": {
+                                          "part": "autoscaler"
+                                        }
+                                      }
+                                    }
+                                  ]
+                                },
+                                {
+                                  "id": "v3-compute-side",
+                                  "type": "column",
                                   "size": {
                                     "weight": 1
                                   },
@@ -650,10 +680,10 @@
                                       ]
                                     },
                                     {
-                                      "id": "v3-autoscaler",
+                                      "id": "v3-scaling",
                                       "type": "column",
                                       "size": {
-                                        "px": 600
+                                        "px": 250
                                       },
                                       "resizable": false,
                                       "background": "background",
@@ -668,46 +698,16 @@
                                       },
                                       "children": [
                                         {
-                                          "id": "v3-autoscaler-tile",
+                                          "id": "v3-scaling-tile",
                                           "type": "block",
                                           "content": {
                                             "mod": "hive",
                                             "props": {
-                                              "part": "autoscaler"
+                                              "part": "scaling-trends"
                                             }
                                           }
                                         }
                                       ]
-                                    }
-                                  ]
-                                },
-                                {
-                                  "id": "v3-scaling",
-                                  "type": "column",
-                                  "size": {
-                                    "px": 320
-                                  },
-                                  "resizable": false,
-                                  "background": "background",
-                                  "corners": {
-                                    "radii": [
-                                      8,
-                                      8,
-                                      8,
-                                      8
-                                    ],
-                                    "outside": "chrome"
-                                  },
-                                  "children": [
-                                    {
-                                      "id": "v3-scaling-tile",
-                                      "type": "block",
-                                      "content": {
-                                        "mod": "hive",
-                                        "props": {
-                                          "part": "scaling-trends"
-                                        }
-                                      }
                                     }
                                   ]
                                 }

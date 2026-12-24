@@ -1,7 +1,8 @@
-// The tile Scaling trends of the layout hive-v3, along the bottom of its view
-// Compute: whether the machines were used over the last 24 hours, 7 days or 30 days,
-// and when runs had to wait. Which of these it is you choose at the right of its title.
-// The choice lasts while Herdr runs, also over a visit to another view or layout.
+// The tile Scaling trends of the layout hive-v3, at the bottom right of its view
+// Compute, under Fleet and beside Autoscaler: whether the machines were used over the
+// last 24 hours, 7 days or 30 days, and when runs had to wait. Which of these it is you
+// choose at the right of its title. The choice lasts while Herdr runs, also over a visit
+// to another view or layout.
 //
 // Its chart has a bar for each 10 minutes, hour or 4 hours, by the means over that
 // time. It goes up from the middle for the machines that were up, your own and the
@@ -33,8 +34,8 @@ const MINUTE = 60_000;
 const MONO = "JetBrains Mono";
 /** The room between the rows, and again over the chart's highest line, where half of its mark is. */
 const GAP = 8;
-/** The height of the bars, the width of the marks and the gap after them, and the height of a mark at the left and of one of the time. With the room over the bars and the times under them, the chart is 210 high, as in the design. */
-const PLOT = 184;
+/** The height of the bars, the width of the marks and the gap after them, and the height of a mark at the left and of one of the time. With these bars, all of the tile fits in the 250 that the layout gives it. While the red line shows, the bars are lower by that line and its gap. */
+const PLOT = 136;
 const MARKS = 20;
 const MARKS_GAP = 6;
 const TEXT = 14;
@@ -109,7 +110,7 @@ const UNREAD_COST = { problem: "What the rented machines cost can't be read from
 /** What scaling.ts gives with no line at all, and nothing rented. */
 const NO_LINES = { chart: { "7 days": null }, cost: { "7 days": rentedCost([], SAMPLED, "7 days") }, median: { "7 days": null }, scaled: { "7 days": null } };
 /** One sample, of `data` at that range. */
-const sample = (t, name, data, range) => div().id(`scaling-sample-${name}`).w(1200).h(320).flex_none().child(tile(t, `scaling-sample-${name}-tile`, data, range, () => {}));
+const sample = (t, name, data, range) => div().id(`scaling-sample-${name}`).w(1200).h(250).flex_none().child(tile(t, `scaling-sample-${name}-tile`, data, range, () => {}));
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, a chart with all the figures, no line at all and nothing rented, files that can't be read, and a script that fails. */
 const SAMPLES = [
   undefined,
@@ -134,6 +135,8 @@ export function monthSamples(t) {
 
 /** `data` is what `take` gives, or undefined before the first read. `range` is the one that is picked, and `pick` what a click on another does with that. */
 function tile(t, id, data, range, pick) {
+  const why = unread(t, id, data);
+  const high = why.length === 0 ? PLOT : PLOT - TEXT - GAP;
   return frame(t, id).gap(GAP)
     .child(h_flex().flex_none().w_full().gap(10).items_center()
       .child(div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child("Scaling trends"))
@@ -141,8 +144,8 @@ function tile(t, id, data, range, pick) {
       .child(div().flex_1())
       .child(figures(t, id, data, range))
       .child(choices(t, id, Object.keys(RANGES), range, pick)))
-    .children(unread(t, id, data))
-    .child(v_flex().id(`${id}-machines`).flex_1().min_h(0).w_full().gap(GAP).children(chartPart(t, id, data, range)));
+    .children(why)
+    .child(v_flex().id(`${id}-machines`).flex_1().min_h(0).w_full().gap(GAP).children(chartPart(t, id, data, range, high)));
 }
 
 /** The figures of that range, each over its words. One with nothing to count from, or that isn't read, is a dash. */
@@ -182,13 +185,13 @@ export function choices(t, id, names, range, pick) {
   }));
 }
 
-/** The rows of the chart of that range, or the one that says why there is none. */
-function chartPart(t, id, data, range) {
+/** The rows of the chart of that range, with bars that are `high`, or the one that says why there is none. */
+function chartPart(t, id, data, range, high) {
   if (data === undefined) return [div().child("Looking…")];
   const problem = data.problem ?? data.chart.problem;
   if (problem !== undefined) return [div().text_color(t.ansi1).child(`Couldn't read the last ${range}: ${problem}`)];
   if (data.chart[range] === null) return [div().child(`No dispatcher ran in the last ${range}.`)];
-  return [heading(t, `Machines and waiting runs, ${RANGES[range].each}`).child(keys(t, id, [["with a run", t.accent], ["idle", t.accent, IDLE], ["waiting", t.blocked]])), plot(t, id, data.chart[range])];
+  return [heading(t, `Machines and waiting runs, ${RANGES[range].each}`).child(keys(t, id, [["with a run", t.accent], ["idle", t.accent, IDLE], ["waiting", t.blocked]])), plot(t, id, data.chart[range], high)];
 }
 
 /** What a part of a tile is of, with a line after it, up to what is put in next, if anything. */
@@ -204,18 +207,18 @@ function keys(t, id, list) {
     h_flex().flex_none().gap(5).items_center().child(div().size(9).rounded(2).bg(color).opacity(alpha)).child(words)));
 }
 
-/** The bars over their lines, with the marks at the left and the times below. */
-function plot(t, id, { bars, up, down, ticks }) {
+/** The bars over their lines, `plotHigh` in all, with the marks at the left and the times below. */
+function plot(t, id, { bars, up, down, ticks }, plotHigh) {
   /** Each mark and how far down it is, in percent of the bars' height. The 0 is that of both sides. */
   const marks = [...up.map((mark, i) => [mark, (UP * i) / 2]), ...down.slice(1).map((mark, i) => [mark, UP + ((100 - UP) * (i + 1)) / 2])];
   /** One side of the chart, with a part of each bar for each key, its colour and its opacity, in the order from the middle. */
   const side = (name, top, high, parts) => div().id(`${id}-${name}`).absolute().left(0).top(top).w_full().h(`${high}%`).flex().children(bars.map((bar) => column(bar, name === "up", parts)));
   const layer = (name) => div().id(`${id}-${name}`).absolute().left(0).top(0).size_full();
   return h_flex().flex_none().w_full().pt(GAP).gap(MARKS_GAP).items_start().font_family(MONO).text_size(11).text_color(t.dim)
-    .child(div().id(`${id}-marks`).relative().flex_none().w(MARKS).h(PLOT)
+    .child(div().id(`${id}-marks`).relative().flex_none().w(MARKS).h(plotHigh)
       .children(marks.map(([mark, at]) => h_flex().absolute().right(0).top(`${at}%`).mt(-TEXT / 2).h(TEXT).items_center().child(String(mark)))))
     .child(v_flex().flex_1().min_w(0).gap(4)
-      .child(div().relative().flex_none().w_full().h(PLOT)
+      .child(div().relative().flex_none().w_full().h(plotHigh)
         .child(layer("lines").children(marks.map(([mark, at]) => div().absolute().left(0).top(`${at}%`).w_full().h(1).bg(mark === 0 ? t.input : t.border))))
         .child(layer("tick-lines").children(ticks.map(({ at }) => div().absolute().left(`${at}%`).top(0).w(1).h_full().bg(t.border))))
         .child(side("up", 0, UP, [["running", t.accent], ["idle", t.accent, IDLE]]))

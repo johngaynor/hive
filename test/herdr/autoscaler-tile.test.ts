@@ -359,6 +359,13 @@ test("the Autoscaler tile lists the newest 200 of 250 lines, the newest first wh
   assert.ok(least >= 3 * rows[0].high, "in a low window the list keeps room for a few lines");
 });
 
+test("the samples of the Autoscaler tile are 440 wide, as the layout has it", async () => {
+  await tile(v3("compute")); // main.js goes first, as in Herdr, since its files import each other.
+  const { samples } = await import("../../herdr/mods/hive/autoscaler-tile.js");
+  const all: any[] = samples(THEME);
+  assert.deepEqual(all.map(({ wide }) => wide), all.map(() => 440));
+});
+
 test("the Autoscaler tile is drawn again after the first read, and then only when what it read has changed", async () => {
   const { see, answer, timers } = await tile(v3("compute"));
   const first = context();
