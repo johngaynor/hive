@@ -28,7 +28,8 @@ export default async function* report(events: AsyncIterable<TestEvent>): AsyncGe
     if (type === "test:complete" && isFile) appendFileSync(file, `ended ${data.name.replaceAll("\n", " ")}\n`);
     const { error } = data.details;
     const passed = type === "test:complete" && data.details.passed;
-    // A file counts as a test here only when it crashed, since that says nothing of its tests.
+    if (passed && data.nesting > 0) continue; // A test inside another one, which count.ts doesn't count. One that failed is reported, since only its own error says why.
+    // A file counts as a test here only when it failed by itself, such as when it crashed, since no test of it says so.
     if (isFile && (passed || (error as { failureType?: string } | undefined)?.failureType === "subtestsFailed")) continue;
     // A test is reported as it ends, and a file that crashed only once Node gets to it in the order of the files, since what it said on stderr comes no sooner.
     if (type !== (isFile ? "test:fail" : "test:complete")) continue;
@@ -38,6 +39,7 @@ export default async function* report(events: AsyncIterable<TestEvent>): AsyncGe
       if (data.file !== undefined) about.unshift(`${path.relative("", data.file)}:${data.line}`);
       if (isFile) about.push(endOf(said.get(path.resolve(data.file ?? data.name)) ?? "")); // Node says only that it failed.
       lines.push(...about.join("\n").trimEnd().split("\n").map((line) => `  ${line}`));
+      if (isFile || data.nesting > 0) lines.unshift("total 1"); // count.ts counts neither. Without it, hive could take the run for ended while its last test still goes on.
     }
     appendFileSync(file, `${lines.join("\n")}\n`); // In one go, so that nothing of another test comes in between.
   }
