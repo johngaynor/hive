@@ -608,16 +608,17 @@ function rulesFor({ exact, withAny }: typeof ALLOWED): string[] {
  * The settings that a session gets: the repo's own, the sandbox, the guard,
  * and the hook of unlimited for an agent that may run the tests. Of what the
  * repo says on permissions and the sandbox, only what it refuses or asks for is
- * kept. The rest could allow more than hive does. Nor are the keys kept that
- * could turn off hive's own hooks, the guard among them, or its rules. With a
- * `disableAllHooks` of true, the repo's own hooks are left out in its place,
- * since they would run outside the sandbox though the repo has turned them off.
- * The Read tool may never read what SECRETS names. The other repos of the card's
- * space are folders that the agent may read, but for what SHIELDED has, and
- * change nothing in. So is the session's folder of skills, all of which it may
- * read. No command in the text of a skill there runs as the skill loads,
- * whatever the repo says, since Claude Code would run it before the agent has
- * read the skill.
+ * kept. The rest could allow more than hive does. Three more keys are left out:
+ * `allowManagedHooksOnly` and `allowManagedPermissionRulesOnly`, which could
+ * leave out hooks or rules of hive's, and `disableAllHooks`, which as true would
+ * turn off hive's own hooks too, the guard among them. The repo's hooks are left
+ * out in its place then, since they would run outside the sandbox though the
+ * repo has turned them off. The Read tool may never read what SECRETS names. The
+ * other repos of the card's space are folders that the agent may read, but for
+ * what SHIELDED has, and change nothing in. So is the session's folder of
+ * skills, all of which it may read. No command in the text of a skill there runs
+ * as the skill loads, whatever the repo says, since Claude Code would run it
+ * before the agent has read the skill.
  */
 function sessionSettings(repo: Settings, spec: SessionSpec, folders: GitFolders): Settings {
   const { permissions, sandbox, disableAllHooks, allowManagedHooksOnly, allowManagedPermissionRulesOnly, ...settings } = repo;
