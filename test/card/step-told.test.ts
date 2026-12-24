@@ -61,7 +61,7 @@ test("any other agent may only read, and a step with more than one way on choose
   assert.ok(args.includes("--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup,Grep,Glob,WebSearch,WebFetch"));
   assert.ok(!args.some((arg) => arg.startsWith("--allowedTools")));
   const settings = JSON.parse(args.find((arg) => arg.startsWith("--settings="))!.slice("--settings=".length));
-  assert.deepEqual(Object.keys(settings).sort(), ["hooks", "permissions", "sandbox"], "it has only the sandbox, the guard and the rules that keep the keys from the file tools");
+  assert.deepEqual(Object.keys(settings).sort(), ["disableSkillShellExecution", "hooks", "permissions", "sandbox"], "it has only what keeps a skill's text from running commands, the sandbox, the guard and the rules that keep the keys from the file tools");
   assert.deepEqual(settings.permissions, { deny: SECRETS });
   assert.deepEqual(settings.hooks.PreToolUse.map((entry: { hooks: { if?: string }[] }) => entry.hooks[0]!.if), [undefined]);
 });
