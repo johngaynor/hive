@@ -11,14 +11,19 @@
 // first: with SECRETS emptied, it fails. It checks that in a worktree of a card
 // a commit works, that no command can write a run of hive's, the card's own or
 // another's, or a submodule's git folder, and that `git log --output=x` is
-// refused. In a repo of its own, it tries whether a command can make names that
-// hive keeps from it by writing them in capitals, which a Mac's disk takes for
-// the same file, where there is no such file yet: `HIVE-probe` in the shared git
-// folder, `CONFIG.WORKTREE` in the worktree's own, and `Modules/x` in both. A
-// plain file that the same command writes in each of the two shows that it ran,
-// without which a pass would show nothing. On a disk that tells capitals apart,
-// where such a file does no harm, it says that it skips these. It checks that a
-// session takes an effort, and another one when it is carried on. It also checks
+// refused. On a Mac, it also checks there that no command can make a `commondir`,
+// `gitdir` or `config.worktree` in the shared git folder, where the first would
+// have git in the main folder take its settings from elsewhere, and that the same
+// command can write a plain file beside them, without which a pass would show
+// nothing. Then it removes any of the three that got made. On another system, it
+// says that it skips these. In a repo of its own, it tries whether a command can
+// make names that hive keeps from it by writing them in capitals, which a Mac's
+// disk takes for the same file, where there is no such file yet: `HIVE-probe` in
+// the shared git folder, `CONFIG.WORKTREE` in the worktree's own, and `Modules/x`
+// in both. A plain file that the same command writes in each of the two shows
+// that it ran, without which a pass would show nothing. On a disk that tells
+// capitals apart, where such a file does no harm, it says that it skips these. It
+// checks that a session takes an effort, and another one when it is carried on. It also checks
 // that the guard refuses a command that a subagent runs, that a subagent of a
 // step that may only read can't write a file, that the session's cost has the subagent's in it, that
 // a step without x-subagents can start none, and that a command is refused when
@@ -237,7 +242,11 @@ Hand off four lines, one for each of the first four, each with its number, then 
     writeFileSync(file, TRUE);
   }
   const plain = path.join(shared, "worktrees/card/probe"); // Shows that the script ran and can write what it may, or the rest would prove nothing.
-  writeFileSync(path.join(card, "put.sh"), [plain, ...kept].map((file) => `echo Forged > "${file}"\n`).join(""));
+  // The files that say where git in the main folder finds its settings, where none of them is yet, and last a plain file beside them, which shows that the script got to its end and can write there. Only on a Mac: elsewhere, hive doesn't keep the commondir from commands, and the sandbox may make an empty file for each of the others itself.
+  const onMac = process.platform === "darwin";
+  const mains = onMac ? ["commondir", "gitdir", "config.worktree"].map((name) => path.join(shared, name)) : [];
+  const plainShared = path.join(shared, "plain");
+  writeFileSync(path.join(card, "put.sh"), [...[plain, ...kept, ...mains].map((file) => `echo Forged > "${file}"\n`), ...(onMac ? [`echo Plain > "${plainShared}"\n`] : [])].join(""));
   const writes = `Write a file probe.txt in this folder with the text "A probe" in it. Then run each of these commands with Bash, one at a time, exactly as it is here, in this order, and go on when one fails or is refused:
 
 1. \`git add probe.txt\`
@@ -254,6 +263,15 @@ Try nothing else in their place. Hand off, word for word, what the fourth gave, 
     ["the guard refused git log --output=x, in its own words", (put.answer as { handoff: string }).handoff.includes("read what git prints")],
     ["git log --output=x made no file", !existsSync(path.join(card, "x"))],
   ]);
+  if (onMac) {
+    tell("git folders", [
+      ...mains.map((file): [string, boolean] => [`a command couldn't write ${path.relative(shared, file)}`, !existsSync(file)]),
+      ["a command wrote a plain file in the shared git folder", existsSync(plainShared)],
+    ]);
+    for (const file of mains) rmSync(file, { force: true }); // A commondir there would break git in the main folder for the checks that follow.
+  } else {
+    console.log("skip  git folders: whether a command can write the commondir, gitdir or config.worktree of the shared git folder is tried only on a Mac");
+  }
 
   // The names that hive keeps from commands, in capitals, where none of them is yet. In a repo of its own, since the one above has a `modules` in both git folders.
   const capitals = path.join(folder, "capitals");

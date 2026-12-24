@@ -503,23 +503,33 @@ function sandboxOf(repo: unknown, { folder, may, push, services, others = [], sk
   };
 }
 
-/** The files that a worktree's git folder points at the shared one with, or at its own settings. */
+/** The files that a worktree's git folder points at the shared one with, or at its own settings. The main folder's git folder is the shared one, where git goes by a `commondir` too, though it makes none there. */
 const POINTERS = ["commondir", "gitdir", "config.worktree"];
 
 /**
  * The files that say where git finds a worktree's settings and hooks: those of
- * every worktree of the repo, the other cards' too. And the worktree's `.git`,
- * which names its git folder. Each worktree that is there as the session starts
- * is named in full, since on Linux the sandbox takes only a trailing `/**` as a
- * wildcard in `denyWrite`, though in `denyRead` it takes one anywhere after the
- * first folder name of a path. The `*` covers the worktrees that are made later,
- * on a Mac only. `worktrees` are the git folders of the worktrees that are there.
+ * every worktree of the repo, the other cards' and the main folder's too. And
+ * the worktree's `.git`, which names its git folder. Each worktree that is there
+ * as the session starts is named in full, since on Linux the sandbox takes only a
+ * trailing `/**` as a wildcard in `denyWrite`, though in `denyRead` it takes one
+ * anywhere after the first folder name of a path. The `*` covers the worktrees
+ * that are made later, on a Mac only. `worktrees` are the git folders of the
+ * worktrees that are there. Unless this is a Mac, a session outside the main
+ * folder goes without the main folder's `commondir`: the sandbox may make an
+ * empty file in the place of one that isn't there, and git in the main folder
+ * fails on an empty `commondir`.
  */
 function pointersTo(folder: string, own: string, shared: string, worktrees: string[]): string[] {
-  const others = worktrees.filter((other) => other !== own);
-  const pointers = [path.join(shared, "worktrees", "*"), ...others, own].flatMap((of) => POINTERS.map((file) => path.join(of, file)));
-  return [...pointers, ...(own === shared ? [] : [path.join(folder, ".git")])];
+  const outsideMain = own !== shared;
+  const folders = [path.join(shared, "worktrees", "*"), ...worktrees.filter((other) => other !== own), own, ...(outsideMain ? [shared] : [])];
+  // By its real path, since a link in `worktrees` can lead to the shared folder too.
+  const noCommondir = (of: string) => outsideMain && process.platform !== "darwin" && realOf(of) === realOf(shared);
+  const pointers = folders.flatMap((of) => POINTERS.filter((file) => file !== "commondir" || !noCommondir(of)).map((file) => path.join(of, file)));
+  return [...pointers, ...(outsideMain ? [path.join(folder, ".git")] : [])];
 }
+
+/** Where a git folder really is, or its path as given when nothing is there. */
+const realOf = (folder: string) => ifThere(`where ${folder} leads`, () => realpathSync(folder)) ?? folder;
 
 /**
  * The git folders of the worktrees in `all`, by name. One that is a link to a
@@ -567,8 +577,7 @@ function notOfTheCard(own: string, shared: string, worktrees: string[]): string[
   const wildcards = ["worktrees/*/modules", "worktrees/*/modules/**", "hive-*", "hive-*/**", "worktrees/*/hive-*", "worktrees/*/hive-*/**"];
   const always = [...["modules", ...wildcards].map((name) => path.join(shared, name)), ...(own === shared ? [] : [path.join(own, "modules")])];
   // By their real paths, since a link would make this one's look like another. Nor one that this one's is in, as by a link to the shared folder.
-  const real = (folder: string) => ifThere(`where ${folder} leads`, () => realpathSync(folder)) ?? folder;
-  const others = worktrees.filter((other) => !`${real(own)}${path.sep}`.startsWith(`${real(other)}${path.sep}`));
+  const others = worktrees.filter((other) => !`${realOf(own)}${path.sep}`.startsWith(`${realOf(other)}${path.sep}`));
   const hives = [...new Set([own, shared])].flatMap((folder) => {
     const names = ifThere(`which files are in ${folder}`, () => readdirSync(folder)) ?? [];
     return names.filter((name) => name.startsWith("hive-")).map((name) => path.join(folder, name));
