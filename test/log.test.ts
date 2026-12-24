@@ -13,7 +13,7 @@ import { runCard } from "../src/card/run.ts";
 import { git } from "../src/git/git.ts";
 import { readRun } from "../src/card/run-file.ts";
 import { makeWorktree } from "../src/git/worktree.ts";
-import { FACTORY, answered, clonedRepo, commitAll, event, fakeClaude, modeOf, newRun } from "./fake-claude.ts";
+import { FACTORY, answered, clonedRepo, commitAll, event, fakeClaude, modeOf, newRun, withoutApp } from "./fake-claude.ts";
 
 const factory = readFactory(FACTORY);
 
@@ -206,3 +206,17 @@ for (const [what, answer, line] of FOUND) {
     assert.deepEqual(rest, { step: "review", cost: 0.3, session: "review", ...line });
   });
 }
+
+test("a step that hive skips has a started line and a done line that says so, with no session and no cost, and hive log counts it as a run for no dollars", async (t) => {
+  const claude = fakeClaude(t, []);
+  const { checkout } = clonedRepo(t);
+  const run = newRun("A card", checkout);
+  const its = readFactory(withoutApp(t));
+  const handoff = await logStep(run, "qa", () => runStep(its, its.steps.qa!, run));
+  assert.equal(handoff.text, "hive skipped qa: none of the services that it would bring up runs a command, so there is no app to try.");
+  assert.equal(claude.calls().length, 0);
+  const lines = readLog(path.join(checkout, ".git/hive-log.jsonl"));
+  assert.equal(typeof lines[1]!.seconds, "number");
+  assert.deepEqual(lines.map(({ time, card, run: began, seconds, ...rest }) => rest), [{ step: "qa", event: "started" }, { step: "qa", event: "done", next: "pr", skipped: true }]);
+  assert.ok(logSummary(checkout).startsWith("qa: 1 runs, 0 minutes, $0.00\n"), logSummary(checkout));
+});

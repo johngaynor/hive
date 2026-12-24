@@ -1076,6 +1076,13 @@ export function swap(folder: string, file: string, from: string, to: string): vo
   writeFileSync(path.join(folder, file), text.replace(from, to));
 }
 
+/** A copy of the test factory whose qa step, which has `x-services: all`, runs no agent in a repo with no app, and has the card go on to pr. */
+export function withoutApp(t: TestContext): string {
+  const folder = copyOfFactory(t);
+  swap(folder, "factory.yaml", "prompt: { file: stages/qa.md }", "x-without-app: pr\n      prompt: { file: stages/qa.md }");
+  return folder;
+}
+
 /** Who can read, write and open a file or folder, such as 0o600. */
 export const modeOf = (file: string) => statSync(file).mode & 0o777;
 

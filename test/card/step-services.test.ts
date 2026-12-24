@@ -9,12 +9,15 @@ import { parse } from "yaml";
 import { readLimitWait } from "../../src/agent/limit-wait.ts";
 import type { LimitWait } from "../../src/agent/limit-wait.ts";
 import { clock as resetClock } from "../../src/agent/resets.ts";
+import { readFactory } from "../../src/factory/factory.ts";
 import type { StepServices } from "../../src/factory/factory.ts";
+import type { Handoff } from "../../src/card/run-types.ts";
 import { cardsShown, runStep } from "../../src/card/step.ts";
 import { HiveError } from "../../src/error.ts";
 import { fileOf, git } from "../../src/git/git.ts";
 import { servicesDown, stackDown } from "../../src/services/services.ts";
-import { SERVICES_YAML, answered, clonedRepo, commands, event, fakeClaude, fakeDocker, newRun, until } from "../fake-claude.ts";
+import { SERVICES_YAML, answered, clonedRepo, commands, copyOfFactory, event, fakeClaude, fakeDocker, newRun, until, withoutApp } from "../fake-claude.ts";
+import { BY_LABEL, nested } from "../factory/nested-shared.ts";
 import { contentOf, describeTarget, factory, linkTo, settingsIn, timer } from "./step-shared.ts";
 import type { Target } from "./step-shared.ts";
 
@@ -256,6 +259,46 @@ for (const [what, yaml, step] of NO_DOCKER) {
     const prompt = claude.calls()[0]!.args.find((arg) => arg.startsWith("--append-system-prompt="))!;
     assert.ok(!prompt.includes("The repo's services"), prompt);
     assert.equal("network" in settingsIn(claude.calls()[0]!.args).sandbox, false);
+  });
+}
+
+const SKIPPED: Handoff = { step: "qa", text: "hive skipped qa: none of the services that it would bring up runs a command, so there is no app to try.", next: "pr", needsHuman: false, skipped: true, answers: [] };
+
+/** Each row is what the repo's hive.yaml has, the x-services of qa, which has x-without-app, and what docker is asked to bring up, or null when hive skips the step. */
+const WITHOUT_APP: [what: string, yaml: string | null, wanted: StepServices, ups: string | null][] = [
+  ["a repo with no services", null, "all", null],
+  ["a repo that names only a postgres service", "services:\n  db: { recipe: postgres }\n", "all", null],
+  ["a repo that names an app, at a step that wants only data", SERVICES_YAML, "data", null],
+  ["a repo that names an app, at a step that wants all", SERVICES_YAML, "all", "db cache web"],
+  ["a repo that names an app, at a step that names it", SERVICES_YAML, ["web"], "db web"],
+];
+
+for (const [what, yaml, wanted, ups] of WITHOUT_APP) {
+  test(`in ${what}, a step with x-without-app ${ups === null ? "is skipped: no agent runs and Docker isn't asked" : "runs its agent, which isn't told that the step ran when it was skipped before"}`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    if (yaml !== null) commitToOrigin("hive.yaml", yaml);
+    const docker = fakeDocker(t);
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Tried it.", next: "build" })]);
+    const its = readFactory(withoutApp(t));
+    const handoff = await runStep(its, { ...its.steps.qa!, services: wanted }, { ...newRun("A card", checkout), handoffs: [SKIPPED] });
+    if (ups === null) {
+      assert.deepEqual(handoff, SKIPPED);
+      assert.deepEqual([docker.calls(), claude.calls()], [[], []]);
+      return;
+    }
+    assert.deepEqual([handoff.text, handoff.next, handoff.session, handoff.skipped], ["Tried it.", "build", "s1", undefined]);
+    assert.ok(docker.calls()[0]!.endsWith(` up --wait ${ups}`), docker.calls()[0]);
+    assert.doesNotMatch(claude.calls()[0]!.message, /This step has run/);
+  });
+}
+
+for (const [labels, step] of [[[], "plan"], [["Flow/fast"], "fast"]] as const) {
+  test(`a skipped step whose x-without-app names a step with steps inside it goes to ${step} there, for a card with ${labels.join() || "no labels"}`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const claude = fakeClaude(t, []);
+    const its = readFactory(nested(copyOfFactory(t), BY_LABEL.replace("prompt: Triage it.,", "prompt: Triage it., x-without-app: ship,")));
+    const { next, skipped } = await runStep(its, its.steps.triage!, { ...newRun("A card", checkout), labels: [...labels] });
+    assert.deepEqual([next, skipped, claude.calls().length], [step, true, 0]);
   });
 }
 
