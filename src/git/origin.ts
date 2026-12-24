@@ -132,7 +132,8 @@ function mergedTree(checkout: string, first: string, second: string): string | n
   }
 }
 
-function isHere(checkout: string, commit: string): boolean {
+/** Whether the repo that `checkout` is of has the commit already, by its hash. */
+export function isHere(checkout: string, commit: string): boolean {
   return works(checkout, "cat-file", "-e", `${commit}^{commit}`);
 }
 
