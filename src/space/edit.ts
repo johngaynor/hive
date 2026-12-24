@@ -24,7 +24,7 @@ import { quoted } from "../plain.ts";
 import { FactoryError } from "../factory/factory.ts";
 import { checkoutOf, git } from "../git/git.ts";
 import { readRun } from "../card/run-file.ts";
-import { SpacesUnread, eachLink, factoryOfSpace, followedRepos, linkedCheckout, linkedRepos, listed, ownFactories, repoCalled, resolveFactory, spacesWith, whoseFactory, whyClosed, whyNotFor } from "./space.ts";
+import { SpacesUnread, eachLink, factoryOfSpace, followedRepos, isOfBare, linkedCheckout, linkedRepos, listed, ownFactories, repoCalled, resolveFactory, spacesWith, whoseFactory, whyNotFor } from "./space.ts";
 import { linear, openIssues } from "../trackers/linear.ts";
 import { watchOf } from "../watch/file.ts";
 import { worktreesOf } from "../git/worktree.ts";
@@ -305,7 +305,7 @@ function reposOf(space: string, refuse: (why: string) => HiveError): string[] {
       if (git(main, "rev-parse", "--is-inside-work-tree") !== "true" && checkoutOf(main) === null) return []; // It is a bare repo, or a repo's own .git, and not a repo whose core.worktree is another folder.
       return [real(worktreesOf(main).repo)];
     } catch (error) {
-      if (error instanceof HiveError && whyClosed(main, error) === null) return []; // It is such a one, and has a commondir.
+      if (isOfBare(holds, error)) return []; // It is such a one, and has a commondir.
       throw refused(new Error(`git can't open ${holds}: ${saidBy(error)}`));
     }
   });

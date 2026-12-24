@@ -308,7 +308,7 @@ function missingAt(file: string): string {
 }
 
 /** Why the repo in `main`, where git failed with `error`, can't be opened, or null when there is no repo with a checkout there. Where hive refused to run git, there is one, also when its .git is gone, but not where git would find no checkout anyway. */
-export function whyClosed(main: string, error: unknown): string | null {
+function whyClosed(main: string, error: unknown): string | null {
   if (error instanceof HiveError && !isOfNoCheckout(error)) return error.message;
   try {
     lstatSync(path.join(main, ".git"));
@@ -321,9 +321,10 @@ export function whyClosed(main: string, error: unknown): string | null {
 
 /** Whether the .git of `main`, where git finds no checkout, is or leads to a git folder that git can use, as that of a bare repo. A repo whose .git git can't use may be damaged, and git may have gone past it to a bare repo further up. `error` is how git failed, or hive's refusal to run it. */
 function leadsToBare(main: string, error: unknown): boolean {
-  if (error instanceof NoGitInMain) return error.folder === main && !error.inGitFolder;
+  const dotGit = path.join(main, ".git");
+  if (error instanceof NoGitInMain) return goesBy(error) === dotGit;
   try {
-    git(main, "rev-parse", "--resolve-git-dir", path.join(main, ".git"));
+    git(main, "rev-parse", "--resolve-git-dir", dotGit);
     return git(main, "rev-parse", "--is-inside-work-tree") === "false";
   } catch {
     return false;
@@ -409,16 +410,24 @@ export interface Refused {
 /** Whether git opens `main`. `own` is the main folder of the repo of a checkout in which git has just run, or null with none. That one opens also when hive refuses to run git in it, as while the repo's own git folder has a commondir, since the checkout may be a worktree, where git goes on. */
 function openedAt(main: string, own: string | null): Opened {
   try {
-    const opens = linkedCheckout(main) !== null;
+    const opens = checkoutOf(main) !== null;
     return { opens, why: null, isRepo: opens };
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
-    return main === own ? { opens: true, why: null, isRepo: true } : { opens: false, why: error.message, isRepo: error instanceof NoGitInMain };
+    if (main === own) return { opens: true, why: null, isRepo: true };
+    if (isOfNoCheckout(error)) return { opens: false, why: null, isRepo: false };
+    return { opens: false, why: error.message, isRepo: error instanceof NoGitInMain };
   }
 }
 
 /** Whether `error` is hive's refusal to run git where git would find no checkout anyway, as hasNoCheckout tells. A link to a bare repo counts for nothing in a space, with a commondir in it as without. */
-const isOfNoCheckout = (error: unknown): boolean => error instanceof NoGitInMain && hasNoCheckout(error);
+const isOfNoCheckout = (error: unknown): error is NoGitInMain => error instanceof NoGitInMain && hasNoCheckout(error);
+
+/** What git would go by where hive refused to run it: the .git of the main folder, or the git folder itself. */
+const goesBy = ({ folder, gitDir, inGitFolder }: NoGitInMain) => (inGitFolder ? gitDir : path.join(folder, ".git"));
+
+/** Whether `error` is hive's refusal to run git where git would go by `holds`, a .git or a git folder itself, and find no checkout, as with a bare repo. When git can't use the nearest one, it goes past it, maybe to a bare repo further up, and so by another. */
+export const isOfBare = (holds: string, error: unknown): boolean => isOfNoCheckout(error) && goesBy(error) === holds;
 
 /** The checkout that `folder`, where a link of a space leads, is in, as checkoutOf gives it, or null also where hive runs no git and git would find none anyway. */
 export function linkedCheckout(folder: string): string | null {
@@ -943,7 +952,7 @@ function mainNamed(space: string, name: string): string {
     git(leads, "rev-parse", "--show-toplevel");
     main = mainOf(leads);
   } catch (error) {
-    if (error instanceof HiveError) return leads;
+    if (error instanceof HiveError && !isOfNoCheckout(error)) return leads;
     const closed = whyClosed(leads, error);
     throw closed === null ? new HiveError(noSuchRepo(name)) : new Untold(`hive can't open this repo: ${closed}`);
   }

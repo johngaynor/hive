@@ -10,7 +10,7 @@ import { expanded } from "../../src/factory/expand.ts";
 import { graphOf, readFactory } from "../../src/factory/factory.ts";
 import { readImports } from "../../src/factory/imports.ts";
 import { designsOf } from "../../src/repo/designs-of.ts";
-import { allReposOfSpace, eachLink, factoryOf, hasSeveralRepos, issueLabels, openedRepos, otherReposOf, pickRepo, repoInSpace, repoOfIssue, repoOfSpace, reposOfSpaces, reposToWatch, spaceGuidance, spaceOf, whoseFactory, whyNotHere } from "../../src/space/space.ts";
+import { allReposOfSpace, eachLink, factoryOf, hasSeveralRepos, issueLabels, listSpaces, openedRepos, otherReposOf, pickRepo, repoInSpace, repoOfIssue, repoOfSpace, reposOfSpaces, reposToWatch, spaceGuidance, spaceOf, whoseFactory, whyNotHere } from "../../src/space/space.ts";
 import { startCard } from "../../src/card/start.ts";
 import { HiveError } from "../../src/error.ts";
 import { git } from "../../src/git/git.ts";
@@ -1314,20 +1314,29 @@ const NO_CHECKOUT: [what: string, make: (t: TestContext) => Linked][] = [
       return { folder, gitDir };
     },
   ],
+  [
+    "a git folder whose config names a folder with files but has no version, so that git doesn't go by it",
+    (t) => {
+      const { folder, gitDir } = namingFiles(t);
+      git(gitDir, "config", "--unset", "core.repositoryFormatVersion");
+      return { folder, gitDir };
+    },
+  ],
 ];
 for (const [what, make] of NO_CHECKOUT) {
   test(`a link to ${what} counts for nothing in a space, also while the git folder there has a commondir`, (t) => {
     const { checkout } = clonedRepo(t, { space: false });
-    const space = inSpace(t, checkout);
+    const space = inSpace(t, checkout, { file: "factory: default\nrepo-factories:\n  other: docs\n" });
     writeFileSync(path.join(space, "CLAUDE.md"), "How they relate.");
     const { folder, gitDir } = make(t);
     symlinkSync(folder, path.join(space, "repos/other"));
     const said = () => {
       const left: string[] = [];
       const briefed = reposOfSpaces((line) => left.push(line));
-      return { several: hasSeveralRepos(space), others: otherReposOf(checkout), guidance: spaceGuidance(checkout), all: allReposOfSpace(space), opened: openedRepos(space), watched: reposToWatch(space), repo: repoInSpace(checkout), picked: repoOfSpace(space), links: eachLink(space), briefed, left };
+      return { several: hasSeveralRepos(space), others: otherReposOf(checkout), guidance: spaceGuidance(checkout), all: allReposOfSpace(space), opened: openedRepos(space), watched: reposToWatch(space), repo: repoInSpace(checkout), picked: repoOfSpace(space), links: eachLink(space), factories: listSpaces().find(({ name }) => name === "acme")?.repos, briefed, left };
     };
     const before = said();
+    assert.deepEqual(before.factories, [{ name: "other", problem: "Its hive.yaml names a factory for the repo other, which the space doesn't have" }]);
     assert.deepEqual([before.several, before.others, before.all?.repos, before.opened.repos.map(({ main }) => main), before.opened.closed, before.watched, before.picked, before.briefed, before.left], [false, [], [checkout], [checkout], [], null, checkout, [checkout], []]);
     assert.deepEqual(before.links.filter(({ name }) => name === "other"), [{ name: "other", main: folder, why: `It leads to ${folder}, which is no git checkout`, mayBeRepo: false }]);
     for (const text of [`${clonedRepo(t, { space: false }).checkout}/.git\n`, ""]) {
@@ -1384,8 +1393,26 @@ const STILL_REPO: [what: string, make: (t: TestContext) => Linked, counts: boole
     },
     true,
   ],
+  [
+    "a folder whose .git leads to a git folder that has core.bare on in a config with no version, so that git doesn't go by it",
+    (t) => {
+      const { folder, gitDir } = bareProject(t);
+      git(gitDir, "config", "--unset", "core.repositoryFormatVersion");
+      return { folder, gitDir };
+    },
+    true,
+  ],
   ["a git folder whose config may not be read later", namingFiles, true, (gitDir) => chmodSync(path.join(gitDir, "config"), 0o000)],
   ["a git folder whose config is a folder later", namingFiles, true, (gitDir) => (rmSync(path.join(gitDir, "config")), mkdirSync(path.join(gitDir, "config")))],
+  [
+    "a bare repo with a .git in it that git can't use",
+    (t) => {
+      const { gitDir } = newBare(t, "bare.git");
+      mkdirSync(path.join(gitDir, ".git"));
+      return { folder: gitDir, gitDir };
+    },
+    false,
+  ],
   [
     "a repo whose .git git can't use, in a folder whose .git leads to a bare repo",
     (t) => {
@@ -1507,7 +1534,8 @@ for (const count of [1, 2]) {
     const refuse = [
       () => writeFileSync(commondir, `${clonedRepo(t, { space: false }).checkout}/.git\n`),
       () => writeFileSync(commondir, ""),
-      () => (rmSync(commondir), leaveOldNote(t, checkout)),
+      () => git(folder, "config", "core.bare", "true"), // Git goes on in the worktree, but finds no checkout in the main folder.
+      () => (git(folder, "config", "core.bare", "false"), rmSync(commondir), leaveOldNote(t, checkout)),
     ];
     for (const refused of refuse) {
       refused();

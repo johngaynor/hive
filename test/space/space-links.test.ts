@@ -294,22 +294,24 @@ for (const [what, inProject, add] of BARE) {
   });
 }
 
-test("hive space rename is refused with a link to a repo whose .git git can't use, in a folder whose .git leads to a bare repo, also once that has a commondir", (t) => {
-  const { a, b, space, name } = twoRepos(t);
-  const project = path.join(path.dirname(a), "project");
-  git(path.dirname(a), "init", "--quiet", "--bare", "project/bare.git");
-  writeFileSync(path.join(project, ".git"), "gitdir: ./bare.git\n");
-  mkdirSync(path.join(project, "inner/.git"), { recursive: true });
-  symlinkSync(path.join(project, "inner"), path.join(space, "repos/inner"));
-  const refused = (why: string) => {
-    const { status, stderr } = hive(b, "space", "rename", name, `${name}-now`, "--dry-run");
-    assert.equal(status, 1);
-    assert.ok(stderr.includes(`git can't open ${project}/inner/.git: ${why}`), stderr);
-  };
-  refused("fatal: ");
-  writeFileSync(path.join(project, "bare.git/commondir"), "");
-  refused(`hive runs no git in ${project}, since `);
-});
+for (const [what, linked] of [["a repo", "inner"], ["a folder in a repo", "inner/src"]] as const) {
+  test(`hive space rename is refused with a link to ${what} whose .git git can't use, in a folder whose .git leads to a bare repo, also once that has a commondir`, (t) => {
+    const { a, b, space, name } = twoRepos(t);
+    const project = path.join(path.dirname(a), "project");
+    git(path.dirname(a), "init", "--quiet", "--bare", "project/bare.git");
+    writeFileSync(path.join(project, ".git"), "gitdir: ./bare.git\n");
+    for (const made of ["inner/.git", "inner/src"]) mkdirSync(path.join(project, made), { recursive: true });
+    symlinkSync(path.join(project, linked), path.join(space, "repos/inner"));
+    const refused = (why: string) => {
+      const { status, stderr } = hive(b, "space", "rename", name, `${name}-now`, "--dry-run");
+      assert.equal(status, 1);
+      assert.ok(stderr.includes(`git can't open ${project}/inner/.git: ${why}`), stderr);
+    };
+    refused("fatal: ");
+    writeFileSync(path.join(project, "bare.git/commondir"), "");
+    refused(`hive runs no git in ${project}, since `);
+  });
+}
 
 test("hive space remove isn't held back by a card under way whose factory was expanded from one of the space's own, which goes on", (t) => {
   const { sha } = sharedDefault(t, () => {}, { ownHome: false });

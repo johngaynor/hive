@@ -194,6 +194,7 @@ export function hasNoCheckout({ gitDir, inGitFolder }: NoGitInMain): boolean {
     return settingOf("/", process.env, setting, "--file", file, ...how);
   };
   try {
+    if (valueIn("config", "core.repositoryFormatVersion") === undefined) return inGitFolder; // git goes by none of the settings below then.
     const files = valueIn("config", "extensions.worktreeConfig", "--bool") === "true" ? ["config.worktree", "config"] : ["config"];
     const value = (setting: string, ...how: string[]) => files.map((name) => valueIn(name, setting, ...how)).find((one) => one !== undefined);
     return value("core.bare", "--bool") === "true" || (inGitFolder && value("core.worktree") === undefined);
