@@ -67,8 +67,9 @@ export function skillsOf(folder: string, worker: string): Skill[] {
  * for each skill at any depth, for each folder that can't be read, `at` too, and
  * for each other thing that can't be looked at, such as a link to nothing. A link in
  * the folder of a skill isn't followed. It is a problem by itself, wherever it leads,
- * but passed over when the skill is itself behind a link. Not in `skills` is a skill
- * whose name isn't one that a skill can have, or can't be read, one that is inside
+ * but passed over when the skill is itself behind a link. A SKILL.md right in `at`
+ * makes `at` no such folder, unless `at` is a link. Not in `skills` is a skill that
+ * is right in `at`, one with no name that a skill can have, one that is inside
  * another, one that has a SKILL.md or a folder that is a link, one that a link at
  * `at` or below leads to, and one whose name another of `skills` before it has.
  */
@@ -105,7 +106,8 @@ function walked(folder: string, at: string, { above, outer, isBehindLink }: Way)
   const isSkill = names.includes(SKILL) && !isFolder(path.join(here, SKILL)); // Meant as one, also when it can't be read.
   const own = isSkill ? ownOf(folder, at, { above, outer, isBehindLink }) : { skills: [], problems: [] };
   const found: Found = { ...own, hasAny: isSkill };
-  const way: Way = { above: [...above, real], outer: isSkill && above.length > 0 ? at : outer, isBehindLink };
+  const isSkillsOwn = isSkill && (above.length > 0 || isBehindLink); // The folder of the level is no skill's own, unless it is a link to one.
+  const way: Way = { above: [...above, real], outer: isSkillsOwn ? at : outer, isBehindLink };
   for (const name of names) {
     if (isSkill && name === SKILL) continue;
     const below = `${at}/${name}`;
@@ -179,9 +181,9 @@ function descriptionProblems(description: unknown): string[] {
   return characters <= DESCRIPTION_MOST ? [] : [`its description has ${characters} characters, and a skill's has at most ${DESCRIPTION_MOST}`];
 }
 
-/** The problem of the key `key` for its `value`, which YAML reads as something else than text, as it does a 404 or a true that isn't in quotes. What is in a list or a mapping isn't shown. */
+/** The problem of the key `key` for its `value`, which YAML reads as something else than text, as it does a 404 or a true that isn't in quotes. A list, a mapping and what a tag such as !!timestamp makes aren't shown, and quotes wouldn't put them right. */
 function notText(key: string, value: unknown): string {
-  if (typeof value === "object") return `YAML reads its ${key} as a ${Array.isArray(value) ? "list" : "mapping"}, and not as text`;
+  if (typeof value === "object") return `YAML doesn't read its ${key} as text`;
   return `YAML reads its ${key} as ${String(value)}, and not as text: put it in quotes`;
 }
 

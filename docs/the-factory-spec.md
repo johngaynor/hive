@@ -297,12 +297,12 @@ hive gives no agent a skill yet, and still says what is wrong with each one in t
 | What is wrong | Problem |
 | -- | -- |
 | The `SKILL.md` doesn't start with a line of `---`, has no second one, or has something other than keys between them, such as a list | `<at>/SKILL.md: it has no frontmatter` |
-| No `name` | `<at>/SKILL.md: it has no name` |
+| No `name`, or one that YAML reads as `null`, as it does one with nothing after its colon | `<at>/SKILL.md: it has no name` |
 | A `name` that breaks the format's rules | `<at>/SKILL.md: its name "Tidy" is no skill's name, which has 1 to 64 of a-z, 0-9 and -, with no - first, last or twice in a row` |
 | A `name` that isn't the folder's | `<at>/SKILL.md: its name "look" is not its folder's, "tidy"` |
-| No `description`, or a blank one | `<at>/SKILL.md: it has no description` |
+| No `description`, or one that is blank or that YAML reads as `null` | `<at>/SKILL.md: it has no description` |
 | A `description` that is too long | `<at>/SKILL.md: its description has 1025 characters, and a skill's has at most 1024` |
-| A `name` or a `description` that YAML doesn't read as text, such as a `404` or a `true` that isn't in quotes | `<at>/SKILL.md: YAML reads its name as 404, and not as text: put it in quotes`, or `<at>/SKILL.md: YAML reads its name as a list, and not as text`, and the same for a mapping. hive holds it to none of the rules above |
+| Any other `name` or `description` that YAML doesn't read as text, such as a `404` or a `true` that isn't in quotes, or a list | `<at>/SKILL.md: YAML reads its name as 404, and not as text: put it in quotes`, or for a list, a mapping and the like `<at>/SKILL.md: YAML doesn't read its name as text`. hive holds it to none of the rules above |
 | `allowed-tools` | `<at>/SKILL.md: it has allowed-tools, which would let the agent use tools that hive doesn't allow` |
 | `hooks` | `<at>/SKILL.md: it has hooks, which would run commands outside the sandbox` |
 | `context` or `agent` | `<at>/SKILL.md: it has context, which would start a subagent`, one for each |
@@ -321,7 +321,7 @@ hive gives no agent a skill yet, and still says what is wrong with each one in t
 **The five keys that pass grant an agent nothing.** hive names every other key, so that a misspelt one, or one that Claude Code would pass over, doesn't go unseen. It checks no value of `license`, `compatibility` and `metadata`, nor the text below the frontmatter, nor the files beside the `SKILL.md`, but for links.
 
 - **A worker sees the factory-wide skills and its own,** and its own takes the place of a factory-wide one of the same name, for that worker alone. So the same name in `skills/` and in a worker's is no problem.
-- **Some skills no worker sees:** one that is inside another, one that is a link or behind one, one whose `SKILL.md` is a link or is right in `skills/`, and one with no name, or with one that can't be read or breaks the format's rules. hive compares none of these with another by name, so two `Tidy` in `skills/a/` and `skills/b/` have the problem of their name, and not that they are two. Of two that it does tell as such, a worker sees the first.
+- **Some skills no worker sees:** one that is inside another, one that is a link or behind one, one whose `SKILL.md` is a link or is right in `skills/`, and one with no name, or with one that can't be read, isn't text or breaks the format's rules. hive compares none of these with another by name, so two `Tidy` in `skills/a/` and `skills/b/` have the problem of their name, and not that they are two. Of two that it does tell as such, a worker sees the first.
 - **hive doesn't look behind a link in a skill's folder.** Elsewhere in `skills/` it does, and names the link only when it leads to a skill. That skill has the refusal, and hive checks neither its `SKILL.md` nor the links in its folder.
 - **A worker's own folder can be a link,** and `workers` too. hive reads the skills there as any others, and doesn't name the link.
 - **A `SKILL.md` that [can't be read](#files-that-cant-be-read), or whose frontmatter isn't YAML, has only that problem of its frontmatter.** One that is a link, or is right in `skills/`, has none, since hive doesn't look at what is in it.
