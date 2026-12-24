@@ -397,8 +397,10 @@ choose_tester() {
   sends="sudo -n -u $tester"
   only=$(id -u "$tester" 2>&1) || fail "$cant: $only"
   rule=(OUTPUT --proto tcp --destination 169.254.169.254 --match owner --uid-owner "$tester" --jump REJECT)
-  sudo -n iptables --check "${rule[@]}" > /dev/null 2>&1 || said=$(sudo -n iptables --append "${rule[@]}" 2>&1) ||
+  if ! sudo -n iptables --check "${rule[@]}" > /dev/null 2>&1 && ! said=$(sudo -n iptables --append "${rule[@]}" 2>&1); then
+    while [[ $said == sudo:*$'\n'* ]]; do said=${said#*$'\n'}; done # sudo may have warned of something first.
     fail "its tests can't be kept from this machine's AWS role: ${said%%$'\n'*}"
+  fi
 }
 
 # Says what the tests run with here, in the last line that this prints, since the

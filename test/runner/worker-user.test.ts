@@ -25,7 +25,7 @@ const RUNNING = 'for pid in $(cat "$BOX/started" 2> /dev/null); do ! kill -0 "$p
  * nothing when there is a file $BOX/survives. What it starts as that user gets a
  * home folder of its own and nothing of the environment, as with the real one.
  * The firewall's rules are the lines of $BOX/rules, and none can be added when
- * there is a file $BOX/unruled.
+ * there is a file $BOX/unruled, which has what is said then.
  */
 const SUDO = `echo "$*" | head -n 1 >> "$BOX/calls"
 [ ! -e "$BOX/refuses" ] || { echo "sudo: a password is required" >&2; exit 1; }
@@ -45,7 +45,7 @@ case $1 in
     case $how in
       --check) grep -qxF -- "$*" "$BOX/rules" 2> /dev/null || { echo "iptables: Bad rule (does a matching rule exist in that chain?)." >&2; exit 1; } ;;
       --append)
-        [ ! -e "$BOX/unruled" ] || { printf '%s\\n' "iptables: No chain/target/match by that name." "Try iptables --help for more information." >&2; exit 1; }
+        [ ! -e "$BOX/unruled" ] || { cat "$BOX/unruled" >&2; exit 1; }
         echo "$*" >> "$BOX/rules" ;;
       *) exit 2 ;;
     esac
@@ -335,6 +335,11 @@ test("the tests can add to their report, but not put a link in its place, since 
 const CANT = "mini: its tests can't run as the user that rent/image.sh made for them: ";
 const NO_NAME = (at: Machine["at"]) => `${at("mark")} doesn't have the name of a user`;
 const NO_FOLDER = (at: Machine["at"]) => `there is no folder ${at("runs")} that this user can write`;
+const NO_RULE = "mini: its tests can't be kept from this machine's AWS role: ";
+const NO_MATCH = "iptables: No chain/target/match by that name.";
+/** What sudo says before it runs the command all the same. */
+const WARNS = "sudo: unable to resolve host rent-7: Name or service not known";
+const NOT_THERE = "sudo: iptables: command not found";
 /** Each row is why the tests can't run as their user, what the mark says or null for none, what is done to the machine for that, what the script says after CANT, and what it says in place of that, if anything. */
 const CANTS: [why: string, mark: string | null, spoil: (at: Machine["at"]) => void, says: (at: Machine["at"]) => string, cant?: string][] = [
   ["sudo refuses", "tester\n", (at) => writeFileSync(at("refuses"), ""), () => "sudo: a password is required"],
@@ -343,13 +348,9 @@ const CANTS: [why: string, mark: string | null, spoil: (at: Machine["at"]) => vo
   ["the mark has no name in it", "-u root\n", () => {}, NO_NAME],
   ["the folder of the runs is missing", "tester\n", (at) => rmSync(at("runs"), { recursive: true }), NO_FOLDER],
   ["the folder of the runs can't be written", "tester\n", (at) => chmodSync(at("runs"), 0o555), NO_FOLDER],
-  [
-    "the firewall's rule that keeps them from the machine's AWS role can't be set",
-    "tester\n",
-    (at) => writeFileSync(at("unruled"), ""),
-    () => "iptables: No chain/target/match by that name.",
-    "mini: its tests can't be kept from this machine's AWS role: ",
-  ],
+  ["the firewall's rule that keeps them from the machine's AWS role can't be set", "tester\n", (at) => writeFileSync(at("unruled"), `${NO_MATCH}\nTry iptables --help for more information.\n`), () => NO_MATCH, NO_RULE],
+  ["that rule can't be set, and sudo warned of something else first", "tester\n", (at) => writeFileSync(at("unruled"), `${WARNS}\n${NO_MATCH}\nTry iptables --help for more information.\n`), () => NO_MATCH, NO_RULE],
+  ["there is no iptables to set that rule, and sudo warned of something else first", "tester\n", (at) => writeFileSync(at("unruled"), `${WARNS}\n${NOT_THERE}\n`), () => NOT_THERE, NO_RULE],
 ];
 
 for (const [why, mark, spoil, says, cant = CANT] of CANTS) {
