@@ -168,9 +168,13 @@ export async function doNamed(name?: string, repo?: string): Promise<void> {
   }, picked, repo !== undefined);
 }
 
-/** Starts the card of the automation called `name`, which no routine is called, as hive run starts a card of its text. When there is none, it says so, and lists what there is. */
+/** Starts the card of the automation called `name`, which no routine is called, as hive run starts a card of its text. When there is none, or hive can't tell, it says so, and lists what there is. */
 async function startNamed(name: string, repo?: string): Promise<void> {
   const here = await automationsHere(repo);
+  if (here !== null && "why" in here && !here.unnamed) {
+    fail(`There is no routine ${name}, and hive can't tell whether an automation is called that:\n${here.why}\n`);
+    return complain(listRoutines());
+  }
   if (here === null || "why" in here || cardOfAutomation(here, name) === null) {
     fail(`There is no routine or automation ${name}.`);
     return complain(listWith(here));
@@ -184,27 +188,35 @@ async function startNamed(name: string, repo?: string): Promise<void> {
 }
 
 /** The automations of the factory that the cards of the repo that `checkout` is of go through, or why they can't be told. A routine needs neither a space nor a factory, so nothing of these keeps hive do from going on. */
-function automationsIn(checkout: string): WithAutomations | { why: string } {
+function automationsIn(checkout: string): WithAutomations | Untold {
   try {
     return automationsOf(checkout);
   } catch (error) {
-    return { why: wrongWith(error) };
+    return { why: wrongWith(error), unnamed: false };
   }
 }
 
+/** Why hive can't tell which automations there are, and whether that is only since the space has several repos and none was named. */
+interface Untold {
+  why: string;
+  unnamed: boolean;
+}
+
 /** What automationsIn gives for the repo that hive is run in, or for the one called `repo`, or null in a folder that is in no checkout and is no space's. It throws when no repo here is called `repo`. */
-async function automationsHere(repo?: string): Promise<WithAutomations | { why: string } | null> {
+async function automationsHere(repo?: string): Promise<WithAutomations | Untold | null> {
   if (repo !== undefined) return automationsIn(await pickedRepo(AUTOMATIONS, repo));
+  let unnamed = false;
   try {
     if (checkoutOf(process.cwd()) === null && spaceAt(process.cwd()) === null) return null;
+    unnamed = severalHere() !== null;
     return automationsIn(await pickedRepo(AUTOMATIONS));
   } catch (error) {
-    return { why: wrongWith(error) }; // Such as in the folder of a space with several repos.
+    return { why: wrongWith(error), unnamed };
   }
 }
 
 /** The list of the routines, and below it the automations in `here` that are on, or why there are none to tell of. */
-function listWith(here: WithAutomations | { why: string } | null): string {
+function listWith(here: WithAutomations | Untold | null): string {
   const listed = listRoutines();
   if (here === null) return listed;
   if ("why" in here) return `${listed}\n\n${here.why}`;

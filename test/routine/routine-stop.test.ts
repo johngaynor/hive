@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { routinesOf } from "../../herdr/mods/hive/cards.ts";
@@ -216,7 +217,7 @@ const LISTED: [args: string[], status: number, says: string][] = [
 
 for (const [args, expected, says] of LISTED) {
   test(`hive do ${args.join(" ") || "with no name"} lists the routines`, () => {
-    const { status, stdout, stderr } = hive(import.meta.dirname, "do", ...args);
+    const { status, stdout, stderr } = hive(tmpdir(), "do", ...args); // In no checkout, so that there is nothing to say of automations.
     const [said, other] = expected === 0 ? [stdout, stderr] : [stderr, stdout];
     assert.deepEqual([status, other], [expected, ""]);
     assert.ok(said.startsWith(`${says}The routines, each run with node ${CLI} do <routine>:\n`), said);

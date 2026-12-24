@@ -11,11 +11,12 @@
 // folder and with a record of its own. All of this goes for a routine too, which
 // is written as a factory is. What only a routine may not have, readRoutine
 // refuses in what it expands to, and what only a factory that cards go through may
-// not have, readForCards does. An automation that is on or breaks its schema, a
-// skill, a file such as a runner that breaks its schema, or an override in place of
-// an import's automation, runner, scorer or router, in the own folder of a factory
-// or a routine is refused here, since readFactory reads imports too, where all of
-// these are let be. An override of a worker readWorkers refuses, in an import too.
+// not have, readForCards does. An automation that breaks its schema or is on with
+// another trigger than hive's own, a skill, a file such as a runner that breaks
+// its schema, or an override in place of an import's automation, runner, scorer or
+// router, in the own folder of a factory or a routine is refused here, since
+// readFactory reads imports too, where all of these are let be. An override of a
+// worker readWorkers refuses, in an import too.
 // An automation that is on may only have hive's own trigger, which stands for a
 // start by hand. In a routine it has to name the one step, and nothing in hive
 // starts by reading it. In a factory that cards go through it has to name a stage,
@@ -361,7 +362,7 @@ function triggerProblems({ triggers }: Record<string, unknown>): string[] {
 /** A problem for each automation in the own folder of the factory in `folder` with the name of one that `imports`, those of the factory, select. */
 function ownAndGiven(folder: string, imports: Import[]): string[] {
   const own = imports.some(({ automations }) => automations.length > 0) ? namesIn(path.join(folder, "automations")) : [];
-  if ("why" in own) return []; // It is told already of the factory that cards go through, and an import's is refused as it is read.
+  if ("why" in own) return []; // It is told already of the factory that cards go through, and what an import has there is let be.
   return own.filter((name) => isThere(path.join(folder, automationFile(name)))).flatMap((name) => {
     const from = imports.find(({ automations }) => automations.some((other) => folded(other) === folded(name)));
     return from === undefined ? [] : [`automations/${name}: the import ${from.alias} gives an automation of that name too`];

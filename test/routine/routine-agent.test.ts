@@ -67,11 +67,14 @@ for (const where of ["the folder of a space with two repos", "a checkout in a sp
   });
 }
 
-/** Each row is where hive do is refused, its arguments, and how what hive says starts, by the main folders of web and of api. That is all that it says, unless the routine is none of hive's, when the list of them comes next. */
+/** Where the list of the routines comes in what hive says, in a row of REFUSED. */
+const LIST = "<the routines>\n";
+/** Each row is where hive do is refused, its arguments, and what hive says, by the main folders of web and of api. */
 const REFUSED: [what: string, where: RunFrom, args: string[], says: (web: string, api: string) => string][] = [
   ["no --repo", "the folder of a space with two repos", ["flaky-tests"], (web, api) => `The space acme has several repos, so hive can't tell which one this routine is for:\n  repos/api → ${api}\n  repos/web → ${web}\nName the repo: hive do --repo <name> <routine>\n`],
   ["a name that no repo has", "the folder of a space with two repos", ["--repo", "shop", "flaky-tests"], (web, api) => `The space acme has no repo named shop:\n  repos/api → ${api}\n  repos/web → ${web}\n`],
-  ["no --repo and a routine that there is none of", "the folder of a space with two repos", ["nope"], () => "There is no routine or automation nope.\nThe routines, "],
+  ["no --repo and a routine that there is none of", "the folder of a space with two repos", ["nope"], (web, api) => `There is no routine or automation nope.\n${LIST}\nThe space acme has several repos, so hive can't tell which one the list of automations is for:\n  repos/api → ${api}\n  repos/web → ${web}\nName the repo: hive do --repo <name> <automation>\n`],
+  ["a name that no repo has and one that no routine has", "the folder of a space with two repos", ["--repo", "shop", "nope"], (web, api) => `The space acme has no repo named shop:\n  repos/api → ${api}\n  repos/web → ${web}\n`],
   ["another repo's name", "a checkout in a space with two repos", ["--repo", "api", "flaky-tests"], (_, api) => `This is the repo web, and not api. Run this from ${api}, or from the space's folder.\n`],
   ["a name that no repo has", "a checkout in a space with two repos", ["--repo", "shop", "flaky-tests"], (web, api) => `This is the repo web, and not shop. The space acme has no repo named shop:\n  repos/api → ${api}\n  repos/web → ${web}\n`],
   ["a name that no repo has", "the folder of a space with one repo", ["--repo", "shop", "flaky-tests"], (web) => `This is the repo web, and not shop. The space acme has no repo named shop:\n  repos/web → ${web}\n`],
@@ -85,8 +88,7 @@ for (const [what, where, args, says] of REFUSED) {
     const before = stands();
     const { status, stdout, stderr } = hive(from, "do", ...args);
     assert.deepEqual([status, stdout], [1, ""]);
-    const said = says(checkout, other ?? "");
-    assert.equal(args.includes("nope") ? stderr.slice(0, said.length) : stderr, said);
+    assert.equal(stderr.replace(/^The routines, each run with .*\n(?: {2}.+\n)+/m, LIST), says(checkout, other ?? ""));
     assert.deepEqual(stands(), before);
     assert.deepEqual(claude.calls(), []);
   });
@@ -144,7 +146,7 @@ const LISTS: [what: string, change: (factory: string) => void, where: RunFrom, b
     "a checkout in a space with two repos",
     () => `${HEAD}node ${CLI} do <automation>:\n  look-closely\n  tidy           Tidy the notes\n`,
   ],
-  ["a name with control characters", (factory) => automate(factory, "tidy", `displayName: "Tidy\\n  up"\n${RIGHT}`), "the folder of a space with one repo", () => `${HEAD}node ${CLI} do <automation>:\n  tidy   Tidy␊  up\n`],
+  ["a name and a displayName with a line break", (factory) => automate(factory, "tidy\n  up", `displayName: "Tidy\\n  up"\n${RIGHT}`), "the folder of a space with one repo", () => `${HEAD}node ${CLI} do <automation>:\n  tidy␊  up   Tidy␊  up\n`],
   ["no automation", () => {}, "a checkout in a space with two repos", () => "\n"],
   ["only an automation that is off", (factory) => automate(factory, "off", `enabled: false\n${RIGHT}`), "a checkout in a space with two repos", () => "\n"],
   ["a factory that can't be read", broken, "a checkout in a space with two repos", /^\n\nThe factory ours that the space names is the space's own, [^\n]*\n\S*\/ours can't be used:\n- factory\.yaml: /],
@@ -181,7 +183,8 @@ const NOT_STARTED: [what: string, change: (factory: string) => void, name: strin
   ["an automation that is off", (factory) => automate(factory, "tidy", `enabled: false\n${RIGHT}`), "tidy", "The automation tidy is off: its automation.md has enabled: false.\n"],
   ["an automation with no text", (factory) => automate(factory, "tidy", RIGHT, "\n \n"), "tidy", "The automation tidy has no text below its settings, so there is nothing to do.\n"],
   ["a name that neither has", (factory) => automate(factory, "tidy"), "nope", "There is no routine or automation nope.\nThe routines, "],
-  ["an automation of a factory that can't be read", (factory) => { automate(factory, "tidy"); broken(factory); }, "tidy", "There is no routine or automation tidy.\nThe routines, "],
+  ["an automation of a factory that can't be read", (factory) => { automate(factory, "tidy"); broken(factory); }, "tidy", "There is no routine tidy, and hive can't tell whether an automation is called that:\nThe factory ours that the space names is the space's own, "],
+  ["an automation with a stage that the factory hasn't", (factory) => automate(factory, "tidy", RIGHT.replace("build", "biuld")), "tidy", "There is no routine tidy, and hive can't tell whether an automation is called that:\nThe factory ours that the space names is the space's own, "],
 ];
 for (const [what, change, name, says] of NOT_STARTED) {
   test(`hive do with ${what} is refused, and nothing is made`, (t) => {
@@ -192,12 +195,21 @@ for (const [what, change, name, says] of NOT_STARTED) {
     assert.deepEqual([status, stdout], [1, ""]);
     if (says.endsWith("\n")) assert.equal(stderr, says);
     else assert.ok(stderr.startsWith(says), stderr);
-    if (what.endsWith("can't be read")) assert.match(stderr, /\n\nThe factory ours that the space names is the space's own, /);
+    if (says.includes("can't tell")) assert.match(stderr, /\/ours can't be used:\n- (factory\.yaml: |automations\/tidy: its stage is "biuld", and the blueprint has no such stage)[^]*\n\nThe routines, each run with [^\n]*(\n {2}[^\n]+)+\n$/);
     else if (name === "nope") assert.ok(stderr.endsWith(`${HEAD}node ${CLI} do <automation>:\n  tidy\n`), stderr);
     assert.deepEqual(leftIn(checkout), before);
     assert.deepEqual(claude.calls(), []);
   });
 }
+
+test("hive do with a name that no routine has, in a repo that no space has, says why it can't tell of an automation, and then lists the routines", (t) => {
+  const { checkout } = clonedRepo(t, { space: false });
+  const before = leftIn(checkout);
+  const { status, stdout, stderr } = hive(checkout, "do", "tidy");
+  assert.deepEqual([status, stdout], [1, ""]);
+  assert.match(stderr, /^There is no routine tidy, and hive can't tell whether an automation is called that:\n[^\n]*space[^]*\n\nThe routines, each run with [^\n]*(\n {2}[^\n]+)+\n$/);
+  assert.deepEqual(leftIn(checkout), before);
+});
 
 test("hive do does a routine in a repo whose space's factory can't be read", (t) => {
   commands(t, { just: "exit 0", claude: `${testing(1)}; printf '%s' '${answered("s1", { report: "Nothing is flaky.", card: null })}'` });

@@ -350,7 +350,7 @@ Take out each note in `docs/notes/` that is about something that is gone.
 `hive do tidy-notes` starts a card from it, in a repo whose [space names the factory](spaces.md#spaces). In the folder of a space with several repos, name the repo, as in `hive do --repo web tidy-notes`.
 
 - **It is a card, and no routine.** It gets a branch and a worktree, goes through the factory's steps from its `stage` on, and has no report. `hive do` prints what `hive run "<text>"` prints of a card, and ends as that does.
-- **The text of the card is all that is below the settings,** as it is written. Its first line names the card, its branch and its worktree. The card has no issue, and hive makes none.
+- **The text of the card is all that is below the settings,** as it is written. Its first line names the card, its branch and its worktree. hive makes no issue for the card. As with a text given to `hive run`, one that starts as the card of an issue does, with its name and title and then a line `Link: ` to it, is taken for that issue's card.
 - **The card starts at the `stage`,** whatever step a card with no labels starts at. When that step has [steps inside it](the-factory-spec.md#steps-inside-a-step), it starts at the one that the step's own start gives a card with no labels.
 - **It can't be started again while its card has its worktree,** as with the same text given to `hive run` twice.
 - **A factory can also take automations from an import,** which [the import file selects](the-factory-spec.md#imports). They start in the same way.
@@ -369,7 +369,8 @@ hive starts nothing, and exits with 1, when:
 
 | When | What it says |
 | -- | -- |
-| Neither a routine nor an automation has the name | `There is no routine or automation nope.`, and then the list |
+| Neither a routine nor an automation has the name | `There is no routine or automation nope.`, and then the list. In the folder of a space with several repos, with no `--repo`, it says this of any name that no routine has, and below the list that the repo has to be named |
+| No routine has the name, and hive can't tell which automations there are, since the factory can't be used or the repo is in no space | `There is no routine nope, and hive can't tell whether an automation is called that:`, then why, and then the list of the routines |
 | Both have it, also when the automation is off | `flaky-tests is both a routine and an automation of the factory small. Rename one of them.` |
 | The automation is off | `The automation tidy-notes is off: its automation.md has enabled: false.` |
 | It has nothing below its settings | `The automation tidy-notes has no text below its settings, so there is nothing to do.` |

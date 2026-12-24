@@ -253,7 +253,7 @@ for (const [what, make, settings, step, problem] of STAGES) {
 const taking = (selector: string) => (folder: string) => appendFileSync(path.join(folder, "imports/base.yaml"), `automations: ${selector}\n`);
 const RIGHT_ONE = `stage: build\ntriggers: [${DO}]`;
 const AT_BASE = "imports/base.yaml";
-/** Each row is the automations that a factory imports: how the shared factory gets them, what the own folder has, and the names of the factory's automations or its problems. */
+/** Each row is the automations that a factory imports: how the shared factory gets them, what the own folder has, and the names of the factory's automations or its problems, with <own> for that folder. */
 const TAKEN: [what: string, shared: (factory: string) => void, local: (folder: string, sha: string) => void, gives: string[] | { problems: string[] }][] = [
   ["that its import file selects", automation("nightly", RIGHT_ONE), taking("{ include: [nightly] }"), ["nightly"]],
   ["that its import file selects, beside its own", automation("nightly", RIGHT_ONE), (folder) => { taking("{ include: [nightly] }")(folder); automation("early", RIGHT_ONE)(folder); }, ["early", "nightly"]],
@@ -261,6 +261,13 @@ const TAKEN: [what: string, shared: (factory: string) => void, local: (folder: s
   ["that aren't selected, with a schedule", automation("nightly", SCHEDULE), () => {}, []],
   ["that its import doesn't have", automation("Nightly", RIGHT_ONE), taking("{ include: [nightly] }"), { problems: [`${AT_BASE}: it selects the automation nightly, and factories/default has no ${NIGHTLY}`] }],
   ["of which its import has only the folder", (factory) => overriding("automations/nightly")(factory), taking("{ include: [nightly] }"), { problems: [`${AT_BASE}: it selects the automation nightly, and factories/default has no ${NIGHTLY}`] }],
+  ["of which its import has a folder in the place of the file", overriding(NIGHTLY), taking("{ include: [nightly] }"), { problems: [`${AT_BASE}: ${NIGHTLY}: it can't be read: EISDIR: illegal operation on a directory, read`] }],
+  [
+    "while a file is in the place of its own",
+    automation("nightly", RIGHT_ONE),
+    (folder) => { taking("{ include: [nightly] }")(folder); writeFileSync(path.join(folder, "automations"), ""); },
+    { problems: ["automations: it can't be read: ENOTDIR: not a directory, scandir '<own>/automations'"] },
+  ],
   [
     "that are a link in its import",
     (factory) => { automation("nightly", RIGHT_ONE)(factory); renameSync(path.join(factory, "automations/nightly"), path.join(factory, "../nightly")); symlinkSync("../../nightly", path.join(factory, "automations/nightly")); },
@@ -293,7 +300,7 @@ for (const [what, shared, local, gives] of TAKEN) {
     local(folder, sha);
     // Twice, so that what is on record by then is read too.
     for (const time of ["first", "second"]) {
-      if (!Array.isArray(gives)) assert.deepEqual(problemsIn(() => readForCards(folder)), gives.problems, time);
+      if (!Array.isArray(gives)) assert.deepEqual(problemsIn(() => readForCards(folder)).map((problem) => problem.replace(folder, "<own>")), gives.problems, time);
       else assert.deepEqual(readForCards(folder).automations.map(({ name, step, text }) => [name, step, text]), gives.map((name) => [name, "build", "Look for what broke.\n"]), time);
     }
   });
@@ -317,6 +324,23 @@ test("a factory takes an automation that its import takes from another, and not 
   writeFileSync(path.join(folder, "imports/base.yaml"), alone);
   taking("{ include: [plan] }")(folder);
   assert.deepEqual(problemsIn(() => readForCards(folder)), [`${AT_BASE}: it selects the automation plan, and factories/strict has no automations/plan/automation.md`]);
+});
+
+test("a factory can't take the blueprint of an import that has an automation of the name of one that it selects, though the factory takes neither", (t) => {
+  const { sha: first, ...shared } = sharedDefault(t, automation("nightly", RIGHT_ONE));
+  const inner = (work: string) => path.join(work, "factories/strict");
+  const right = shared.commit((work) => taking("{ include: [nightly] }")(strict(inner(work), first)));
+  const wrong = shared.commit((work) => automation("nightly", RIGHT_ONE)(inner(work)));
+  assert.deepEqual(readForCards(over(path.join(tempFolder(t), "outer"), right, "strict")).automations, []);
+  assert.deepEqual(problemsIn(() => readForCards(over(path.join(tempFolder(t), "outer"), wrong, "strict"))), [`${AT_BASE}: acme/parts at ${wrong}: automations/nightly: the import base gives an automation of that name too`]);
+});
+
+test("what is wrong with the stage of an automation is told beside a key that only a routine has and what is wrong with an imported automation", (t) => {
+  const { folder } = strictOf(t, automation("nightly", SCHEDULE));
+  taking("{ include: [nightly] }")(folder);
+  automation("early", `stage: look\ntriggers: [${DO}]`)(folder);
+  swap(folder, "factory.yaml", "repositories: []", "repositories: []\nx-pulls: 5");
+  assert.deepEqual(problemsIn(() => readForCards(folder)), ["factory.yaml: it has x-pulls, and only a routine has that key", `automations/early: ${NO_SUCH_STAGE}`, `${AT_BASE}: ${SCHEDULED}`]);
 });
 
 /** Each row is a routine's automation nightly, as the settings at its top, and what is told of it, with nothing when the routine can be used. */
