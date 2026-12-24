@@ -8,7 +8,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { HiveError } from "../error.ts";
 import { read } from "../files.ts";
-import { checkListing, checkPlace } from "./place.ts";
+import { checkListing, checkPlace, signed } from "./place.ts";
 import type { NoGitInMain } from "./place.ts";
 
 /** The checkout that `folder` is in, or null when it isn't in one. Throws, as git does, when it is in a worktree whose .git was replaced, or in a main folder whose git folder has a commondir. */
@@ -181,14 +181,25 @@ export function settingOf(folder: string, env: NodeJS.ProcessEnv, setting: strin
  * commondir in the git folder counts for nothing here. The settings there say it,
  * as they do to git: there is none with core.bare on, and else there is one where
  * core.worktree names it, or where git comes to a .git before the git folder
- * itself. But a git folder with an index is of a repo with files, so core.bare
- * doesn't count there, though git finds no checkout then either: something has
- * set it. A bare repo has no index, since each of its worktrees has one in its own
- * git folder. When the settings can't be read, this says no, since git can't open
- * the repo then, and says why. The git that reads them is given them as files and
- * starts in /, so it obeys none of them.
+ * itself. But core.bare doesn't count where the git folder has an index, though
+ * git finds no checkout then either. Such a repo is taken for one with files, in
+ * which something has set it, since git makes no index in a bare repo: each of
+ * its worktrees has one in its own git folder. When the settings can't be read,
+ * this says no, since git can't open the repo then, and says why.
  */
 export function hasNoCheckout({ gitDir, inGitFolder }: Pick<NoGitInMain, "gitDir" | "inGitFolder">): boolean {
+  try {
+    const value = settingsIn(gitDir);
+    if (value === null) return inGitFolder;
+    const isBare = value("core.bare", "--bool") === "true" && !existsSync(path.join(gitDir, "index"));
+    return isBare || (inGitFolder && value("core.worktree") === undefined);
+  } catch {
+    return false;
+  }
+}
+
+/** What gives the value of a setting in the git folder `gitDir`, or undefined when it isn't set there, or null when git goes by none of the settings there, since they have no version. `how` is as settingOf takes it. It throws when they can't be read. The git that reads them is given them as files and starts in /, so it obeys none of them. */
+function settingsIn(gitDir: string): ((setting: string, ...how: string[]) => string | undefined) | null {
   const valueIn = (name: string, setting: string, ...how: string[]) => {
     const file = path.join(gitDir, name);
     const found = statSync(file, { throwIfNoEntry: false });
@@ -197,24 +208,21 @@ export function hasNoCheckout({ gitDir, inGitFolder }: Pick<NoGitInMain, "gitDir
     accessSync(file, constants.R_OK); // git config says of a file that it may not read that it sets nothing.
     return settingOf("/", process.env, setting, "--file", file, ...how);
   };
-  try {
-    if (valueIn("config", "core.repositoryFormatVersion") === undefined) return inGitFolder; // git goes by none of the settings below then.
-    const files = valueIn("config", "extensions.worktreeConfig", "--bool") === "true" ? ["config.worktree", "config"] : ["config"];
-    const value = (setting: string, ...how: string[]) => files.map((name) => valueIn(name, setting, ...how)).find((one) => one !== undefined);
-    const isBare = value("core.bare", "--bool") === "true" && !existsSync(path.join(gitDir, "index"));
-    return isBare || (inGitFolder && value("core.worktree") === undefined);
-  } catch {
-    return false;
-  }
+  if (valueIn("config", "core.repositoryFormatVersion") === undefined) return null;
+  const files = valueIn("config", "extensions.worktreeConfig", "--bool") === "true" ? ["config.worktree", "config"] : ["config"];
+  return (setting, ...how) => files.map((name) => valueIn(name, setting, ...how)).find((one) => one !== undefined);
 }
 
-/** Whether the repo that git finds in `folder`, where it finds no checkout, has one all the same, as hasNoCheckout tells: core.bare is on, though the repo has files. Git goes on in the repo's worktrees then. This says no where git finds no repo or fails, and where hive runs none. */
-export function hidesCheckout(folder: string): boolean {
+/** Why git finds no checkout in `folder`, on one line and with how to put it right, when that is since core.bare is on for a repo that hasNoCheckout takes for one with files. Git goes on in the repo's worktrees then. It is null when git finds none for any other reason, as in a bare repo or where it fails, and where hive runs no git. */
+export function whyHidden(folder: string): string | null {
   try {
-    const [inGitFolder, ...gitDir] = git(folder, "rev-parse", "--is-inside-git-dir", "--absolute-git-dir").split("\n");
-    return !hasNoCheckout({ gitDir: gitDir.join("\n"), inGitFolder: inGitFolder === "true" });
+    const [inGitFolder, ...rest] = git(folder, "rev-parse", "--is-inside-git-dir", "--absolute-git-dir").split("\n");
+    const gitDir = rest.join("\n");
+    if (hasNoCheckout({ gitDir, inGitFolder: inGitFolder === "true" }) || settingsIn(gitDir)?.("core.bare", "--bool") !== "true") return null;
+    const own = signed(gitDir);
+    return `git finds no checkout in ${signed(folder)}, since core.bare is on for its repo, as for a bare one. hive takes it for a repo with files, since its git folder, ${own}, has an index. If that is right, set core.bare to false in the settings there. If it is to be bare, remove ${own}/index instead.`;
   } catch {
-    return false;
+    return null;
   }
 }
 

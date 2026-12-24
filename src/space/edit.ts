@@ -22,9 +22,9 @@ import { HiveError, saidBy } from "../error.ts";
 import { readForCards } from "../factory/expand.ts";
 import { quoted } from "../plain.ts";
 import { FactoryError } from "../factory/factory.ts";
-import { checkoutOf, git, hidesCheckout } from "../git/git.ts";
+import { checkoutOf, git, whyHidden } from "../git/git.ts";
 import { readRun } from "../card/run-file.ts";
-import { SpacesUnread, eachLink, factoryOfSpace, followedRepos, isOfBare, linkedCheckout, linkedRepos, listed, ownFactories, repoCalled, resolveFactory, spacesWith, whoseFactory, whyNotFor } from "./space.ts";
+import { SpacesUnread, eachLink, factoryOfSpace, followedRepos, isOfBare, linkedCheckout, linkedRepos, listed, ownFactories, repoCalled, resolveFactory, spacesWith, whoseFactory, whyNotFor, whyUnopened } from "./space.ts";
 import { linear, openIssues } from "../trackers/linear.ts";
 import { watchOf } from "../watch/file.ts";
 import { worktreesOf } from "../git/worktree.ts";
@@ -302,7 +302,7 @@ function reposOf(space: string, refuse: (why: string) => HiveError): string[] {
     if (holds === null) return []; // It is in no checkout.
     try {
       git(main, "rev-parse", "--resolve-git-dir", holds); // Git passes over a .git that it can't open, and may take a repo further up in its place.
-      if (git(main, "rev-parse", "--is-inside-work-tree") !== "true" && checkoutOf(main) === null && !hidesCheckout(main)) return []; // It is a bare repo, or a repo's own .git, and not a repo whose core.worktree is another folder or that has files with core.bare on.
+      if (git(main, "rev-parse", "--is-inside-work-tree") !== "true" && checkoutOf(main) === null && whyHidden(main) === null) return []; // It is a bare repo, or a repo's own .git, and not a repo whose core.worktree is another folder or that has files with core.bare on.
       return [real(worktreesOf(main).repo)];
     } catch (error) {
       if (isOfBare(holds, error)) return []; // It is such a one, and has a commondir.
@@ -378,7 +378,7 @@ export interface SpaceRemoval {
   untouched: string[];
 }
 
-/** Deletes the space `name` in ~/.hive/spaces: its folder, the links in its repos and its own factories, and never a repo that a link leads to. It refuses a space that isn't there, one whose repos holds anything but links, and one whose own factory a card under way in its repo goes through. */
+/** Deletes the space `name` in ~/.hive/spaces: its folder, the links in its repos and its own factories, and never a repo that a link leads to. It refuses a space that isn't there, one whose repos holds anything but links, one whose own factory a card under way in its repo goes through, and one with a factory of its own while git can't open one of its repos. */
 export function removeSpace({ name, dryRun = false }: { name: string; dryRun?: boolean }): SpaceRemoval {
   const all = path.join(homedir(), ".hive/spaces");
   const folder = path.join(all, name);
@@ -395,12 +395,15 @@ export function removeSpace({ name, dryRun = false }: { name: string; dryRun?: b
   const entries = lstatIn(repos)?.isDirectory() ? readdirSync(repos).sort() : [];
   const notLinks = entries.filter((entry) => !lstatSync(path.join(repos, entry)).isSymbolicLink()).map((entry) => `  ${path.join(repos, entry)}`);
   if (notLinks.length > 0) throw refuse(`what is in its repos has to be links to repos, and this is no link, which hive doesn't delete:\n${notLinks.join("\n")}\nMove it out of the space first.`);
+  const own = ownFactories(folder);
   const links = entries.map((entry) => {
     const to = readlinkSync(path.join(repos, entry));
     let repo: string | null = null;
     try {
       const real = realpathSync.native(path.join(repos, entry));
-      if (linkedCheckout(real) !== null || hidesCheckout(real)) repo = worktreesOf(real).repo; // In the second, git goes on in the worktrees, so a card may be under way.
+      if (linkedCheckout(real) !== null || whyHidden(real) !== null) repo = worktreesOf(real).repo; // In the second, git goes on in the worktrees, so a card may be under way.
+      const why = repo === null && own.length > 0 ? whyUnopened(real) : null; // Git may go on in the worktrees of such a repo too, but hive can't list them.
+      if (why !== null) throw refuse(`hive can't open the repo that repos/${entry} leads to, so it can't tell whether a card is under way there through the space's own factories, which would go with it: ${why}\nPut that right, or take that link out first: ${removeCommand(name, entry)}`);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; // A link that leads nowhere is removed all the same.
     }
@@ -419,7 +422,7 @@ export function removeSpace({ name, dryRun = false }: { name: string; dryRun?: b
     if (watchOf(repo) !== null) untouched.push(`A hive watch runs for ${repo}, and starts no card until the repo is in a space again.`);
   }
   untouched.push(`The label Space/${name} is left in Linear, on the issues that have it.`);
-  const removal: SpaceRemoval = { space: name, folder, removed: !dryRun, links: { removed: links.map(({ link, to }) => ({ link, to })) }, factories: ownFactories(folder), untouched };
+  const removal: SpaceRemoval = { space: name, folder, removed: !dryRun, links: { removed: links.map(({ link, to }) => ({ link, to })) }, factories: own, untouched };
   if (dryRun) return removal;
 
   // Taken out of the listings first, under a name that every listing skips, so that no half-removed space is ever seen. rmSync removes a link and never follows it.
@@ -481,7 +484,7 @@ function checkoutAt(link: string): string | null {
   for (let folder = real; ; folder = path.dirname(folder)) {
     const dotGit = path.join(folder, ".git");
     if (lstatSync(dotGit, { throwIfNoEntry: false }) !== undefined) {
-      if (top === null) throw new Error(`git finds no checkout there, though there is a ${dotGit}`);
+      if (top === null) throw new Error(whyHidden(real) ?? `git finds no checkout there, though there is a ${dotGit}`);
       if (realpathSync.native(top) !== folder) throw new Error(`git finds the checkout ${top} there, and not one of ${dotGit}`); // It passes over a .git that it can't use.
       return real;
     }

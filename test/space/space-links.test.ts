@@ -12,7 +12,7 @@ import { git } from "../../src/git/git.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { DEFAULT, clonedRepo, inSpace, newRun } from "../fake-claude.ts";
+import { DEFAULT, clonedRepo, inSpace, newRun, whyBare } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
 import "../leftovers.ts";
@@ -85,6 +85,14 @@ const LEADS_UNREAD: [what: string, make: (t: TestContext, space: string) => { sh
     (t, space) => {
       const dotGit = shutGit(t, space);
       return { shut: path.join(dotGit, "HEAD"), why: noUse(dotGit) };
+    },
+  ],
+  [
+    "to a repo with files whose config has core.bare on",
+    (t, space) => {
+      const checkout = path.dirname(shutGit(t, space));
+      git(checkout, "config", "core.bare", "true");
+      return { shut: null, why: whyBare(checkout) };
     },
   ],
   [
@@ -313,9 +321,10 @@ for (const [what, linked] of [["a repo", "inner"], ["a folder in a repo", "inner
   });
 }
 
-/** Each row is what has become of a repo with files, what makes it so, and how what hive says of a card that is under way there through the space's own factory goes on, given the repo's main folder and the card's worktree. */
+/** Each row is what has become of a repo with files, what makes it so, and what hive says of a card that is under way there through the space's own factory, given the repo's main folder and the card's worktree. */
 const UNDER_WAY: [what: string, spoil: (checkout: string) => void, says: (checkout: string, folder: string) => string][] = [
   ["core.bare is on in the repo's config", (checkout) => git(checkout, "config", "core.bare", "true"), (_, folder) => `:\n  ${folder}\n`],
+  ["git can't open the repo's main folder", (checkout) => rmSync(path.join(checkout, ".git/HEAD")), () => "fatal: not a git"],
   ["the repo's git folder has a commondir", (checkout) => writeFileSync(path.join(checkout, ".git/commondir"), ""), (checkout) => `hive runs no git in ${checkout}, since `],
   [
     "core.bare is on in the repo's config and its git folder has a commondir",
@@ -341,6 +350,24 @@ for (const [what, spoil, says] of UNDER_WAY) {
     }
   });
 }
+
+test("hive space remove refuses a space with a factory of its own while git can't open its repo, until that link is taken out, and removes one with no factory of its own", (t) => {
+  const { checkout, space, name, link } = spaced(t);
+  rmSync(path.join(checkout, ".git/HEAD"));
+  const { status, stdout, stderr } = hive(path.dirname(checkout), "space", "remove", name);
+  assert.deepEqual([status, stdout], [1, ""]);
+  assert.ok(stderr.includes(`The space ${name} can't be removed, since hive can't open the repo that repos/${link} leads to, so it can't tell whether a card is under way there through the space's own factories, which would go with it: fatal: not a git repository`), stderr);
+  assert.ok(stderr.trimEnd().endsWith(`\nPut that right, or take that link out first: hive space repo '${name}' --remove '${link}'`), stderr);
+  assert.equal(hive(path.dirname(checkout), "space", "repo", name, "--remove", link).status, 0);
+  assert.equal(hive(path.dirname(checkout), "space", "remove", name).status, 0);
+  assert.equal(existsSync(space), false);
+
+  const none = newRepo(t);
+  const plain = inSpace(t, none.checkout, { name: none.name });
+  rmSync(path.join(none.checkout, ".git/HEAD"));
+  assert.equal(hive(path.dirname(checkout), "space", "remove", none.name).status, 0);
+  assert.equal(existsSync(plain), false);
+});
 
 test("hive space remove isn't held back by a card under way whose factory was expanded from one of the space's own, which goes on", (t) => {
   const { sha } = sharedDefault(t, () => {}, { ownHome: false });

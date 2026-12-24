@@ -1007,6 +1007,10 @@ export function whyRefused(folder: string): string {
   throw new Error(`hive runs git in ${folder}`);
 }
 
+/** What hive says of `folder`, which is in a repo with files whose git folder is `gitDir`, while core.bare is on in the repo's config. */
+export const whyBare = (folder: string, gitDir = `${folder}/.git`) =>
+  `git finds no checkout in ${folder}, since core.bare is on for its repo, as for a bare one. hive takes it for a repo with files, since its git folder, ${gitDir}, has an index. If that is right, set core.bare to false in the settings there. If it is to be bare, remove ${gitDir}/index instead.`;
+
 /** A clonedRepo that is hive's own: it has a copy of this hive in it, which can be run from the checkout. */
 export function clonedHive(t: TestContext): ReturnType<typeof clonedRepo> {
   const repo = clonedRepo(t);

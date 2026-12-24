@@ -24,7 +24,7 @@ export function design(): string {
   return [`The designs named for ${repo}:`, ...designLines(designs), designNote()].join("\n");
 }
 
-/** What severalHere gives, but also for a space that has more than one repo only with one in whose main folder hive runs no git, which `repos` then leaves out. Such a repo counts for which design wins, so here too no one repo is meant. */
+/** What severalHere gives, but also for a space that has more than one repo only with one that hive can't use, which `repos` then leaves out. Such a repo counts for which design wins, so here too no one repo is meant. */
 function severalCounted(): SpaceOfRepos | null {
   const several = severalHere();
   if (several !== null) return several;

@@ -58,7 +58,7 @@ In the folder of a [space](spaces.md#spaces) with several repos, such as `~/.hiv
 
 - **Each line says which repo it is of.** It starts with the name of the repo's link in the space's `repos/` and a colon, as in `web: LAB-12 has started, since it is in Todo and nothing blocks it.` A repo that is linked twice, beside another repo, gets one watch, by the first of its links in order. A space whose only links are two or more to the same repo is [refused](spaces.md#spaces), so remove all but one.
 - **A link that leads nowhere, or to a folder in no git checkout, is left out,** and the other repos are watched. But when a link can't be followed, as when it leads to itself or through a folder that you can't open, `hive watch` starts none, exits with 1 and says which link, and why.
-- **A repo that can't be opened is not left out.** When you can't open its main folder, or git fails there, as when it refuses a repo that another user owns, or the link leads to a worktree or a main folder in which [hive runs no git](what-an-agent-can-do.md#what-an-agent-can-do), such as a worktree whose `.git` is gone, `hive watch` starts none, exits with 1 and names each such repo, and why. That is so whatever the name of its link, as `.dotfiles`. A stray file in `repos/`, such as `.DS_Store`, counts for nothing.
+- **A repo that can't be opened is not left out.** When you can't open its main folder, or git fails there, as when it refuses a repo that another user owns or finds no checkout in [a repo with files whose `core.bare` is on](spaces.md#spaces), or the link leads to a worktree or a main folder in which [hive runs no git](what-an-agent-can-do.md#what-an-agent-can-do), such as a worktree whose `.git` is gone, `hive watch` starts none, exits with 1 and names each such repo, and why. That is so whatever the name of its link, as `.dotfiles`. A stray file in `repos/`, such as `.DS_Store`, counts for nothing.
 - **It starts for all of the repos, or for none.** When a watch runs already for any of them, it starts none, exits with 1 and names each of those, with the process to stop:
 
   ```
@@ -99,7 +99,7 @@ It takes the folder of a [space](spaces.md#spaces) too, which stands for every r
 hive install watch ~/.hive/spaces/acme ~/projects/web
 ```
 
-A repo that is added to the space later gets no watch by this, so run it again then. For a space with no repo, it installs nothing, also for the other folders that you name, and says so. A link of the space to where [hive runs no git](what-an-agent-can-do.md#what-an-agent-can-do) is passed over: the space's other repos get their watches, and hive names the link and says why. Put that right and run the command again. When the space has no other repo, it installs nothing.
+A repo that is added to the space later gets no watch by this, so run it again then. For a space with no repo, it installs nothing, also for the other folders that you name, and says so. A link of the space that [hive can't use](spaces.md#spaces), such as one to where it runs no git, is passed over: the space's other repos get their watches, and hive names the link and says why. Put that right and run the command again. When the space has no other repo, it installs nothing.
 
 Each watch runs in its repo's main folder. None starts until the next login, so start one now as above if you want it before that. Another command has them start no more, for the repos that you name, by their own folders or by the folder of their space, or for all when you name none:
 
@@ -109,7 +109,7 @@ hive uninstall watch ~/.hive/spaces/acme
 hive uninstall watch
 ```
 
-A repo of the space that has no watch is passed over. For a space with no repo, or with no watch for any of its repos, it removes nothing, also for the other folders that you name, and says so. A link of the space to where hive runs no git is passed over here too, and hive names it and says why. Once that is put right, run the command again if its repo still has a watch.
+A repo of the space that has no watch is passed over. For a space with no repo, or with no watch for any of its repos, it removes nothing, also for the other folders that you name, and says so. A link of the space that hive can't use is passed over here too, and hive names it and says why. Once that is put right, run the command again if its repo still has a watch.
 
 A watch that runs goes on after either command.
 

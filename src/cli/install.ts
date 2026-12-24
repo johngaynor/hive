@@ -243,7 +243,7 @@ export async function removeKind(kind: Kind): Promise<void> {
   say(goesOn ? `The ${kind} doesn't start by itself any more. One that launchd didn't start still runs, and goes on.` : `The ${kind} has stopped, and doesn't start by itself any more.`);
 }
 
-/** Has a watch start at login for the repo of each folder, and for every repo of the space of each that is a space's folder, or for none when one of them can't have it. A repo of a space that hive refuses to run git in is passed over, and it says why. */
+/** Has a watch start at login for the repo of each folder, and for every repo of the space of each that is a space's folder, or for none when one of them can't have it. A link of a space that hive can't use is passed over, and it says why. */
 export function addWatches(folders: string[]): void {
   const spaces = new Map<string, Refused[]>();
   const named = folders.flatMap((folder) => {
@@ -277,7 +277,7 @@ function spaceIn(folder: string, so: string): ReturnType<typeof allReposOfSpace>
   }
 }
 
-/** Has no watch start at login any more for the repo of each folder, and for every repo that has one of the space of each that is a space's folder, or for any when there is no folder. A repo of a space that hive refuses to run git in is passed over, and it says why. */
+/** Has no watch start at login any more for the repo of each folder, and for every repo that has one of the space of each that is a space's folder, or for any when there is no folder. A link of a space that hive can't use is passed over, and it says why. */
 export function removeWatches(folders: string[]): void {
   const found = folders.map(watchedBy);
   const repos = [...new Set(found.flatMap(({ watched }) => watched))];
@@ -290,7 +290,7 @@ export function removeWatches(folders: string[]): void {
   ].join("\n"));
 }
 
-/** What hive uninstall watch removes for `folder`: in `watched` the main folders of the repos whose watches go, which are never none: its repo's, or for a space's folder those of the space's repos that have a watch. `passed` says of each link of the space to where hive refuses to run git that it is passed over. It throws when the space has no repo with a watch that it can remove. */
+/** What hive uninstall watch removes for `folder`: in `watched` the main folders of the repos whose watches go, which are never none: its repo's, or for a space's folder those of the space's repos that have a watch. `passed` says of each link of the space that hive can't use that it is passed over. It throws when the space has no repo with a watch that it can remove. */
 function watchedBy(folder: string): { watched: string[]; passed: string[] } {
   const repo = mainFolderOf(folder);
   if (repo !== null) return { watched: [repo], passed: [] };

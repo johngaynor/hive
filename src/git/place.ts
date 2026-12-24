@@ -314,7 +314,7 @@ function shown(to: string): string {
 }
 
 /** The text on one line, with a sign for each control character and line break. */
-function signed(text: string): string {
+export function signed(text: string): string {
   return plain(text.replace(/[\t\n\r]/g, (mark) => String.fromCharCode(0x2400 + mark.charCodeAt(0))).replace(/[\u2028\u2029]/g, "�")); // plain leaves these.
 }
 

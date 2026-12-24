@@ -6,7 +6,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { git } from "../../src/git/git.ts";
 import { lockWatch } from "../../src/watch/file.ts";
-import { clonedRepo, inSpace, linkLost, linkSecondRepo } from "../fake-claude.ts";
+import { clonedRepo, inSpace, linkLost, linkSecondRepo, whyBare } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
 import "../leftovers.ts";
 
@@ -63,7 +63,7 @@ const CLOSED: [what: string, close: (t: TestContext, link: string, first: string
   ["the git folder of the first has a commondir", (_, __, first) => writeFileSync(path.join(first, ".git/commondir"), ""), (folder) => `hive runs no git in ${folder}, since the git folder of its repo, ${folder}/.git, has a commondir, `],
   ["the link to the first leads to a worktree whose .git is gone", (t, link) => linkLost(t, link), (folder) => `hive runs no git in the worktree ${folder}, since its .git leads to no git folder, `],
   ["git can't use the first's .git", (_, __, first) => rmSync(path.join(first, ".git/HEAD")), () => "fatal: not a git repository"],
-  ["the first has files, and core.bare is on in its config", (_, __, first) => git(first, "config", "core.bare", "true"), () => "fatal: "],
+  ["the first has files, and core.bare is on in its config", (_, __, first) => git(first, "config", "core.bare", "true"), (folder) => whyBare(folder)],
 ];
 for (const [what, close, why] of CLOSED) {
   test(`hive watching in the folder of a space with two repos says why it can't open the first, and what it says of the second in its main folder, when ${what}`, (t) => {
