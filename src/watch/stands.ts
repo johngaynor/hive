@@ -147,7 +147,7 @@ function noteSeen(folder: string, run: Run, { pull, needsYou, url, text }: Pick<
     before = null; // A note that can't be read is as none.
   }
   if (pull === "merged") {
-    if (before?.pull !== "merged") noteCardEvent("merged", run, () => ({ summary: `Merged, ${url}`, ...(url !== null && url !== undefined && { pull: url }) }));
+    if (before?.pull !== "merged") noteCardEvent("merged", run, () => ({ summary: `Merged, ${url}`, factory: run.from ?? run.factory, ...(url !== null && url !== undefined && { pull: url }) }));
     return;
   }
   if (pull !== "open" || !needsYou || (before?.needsYou === true && before.pull === "open")) return;
