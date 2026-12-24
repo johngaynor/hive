@@ -251,6 +251,14 @@ interface Main {
 /** Has the git folder name that of the other repo as its common one. */
 const nameOther = ({ gitDir, otherRepo }: Main) => writeFileSync(path.join(gitDir, "commondir"), `${otherRepo}\n`);
 
+/** Moves the git folder to `gitDir`, has .git name it there, as git init --separate-git-dir makes it, and says so in `main`. */
+function moveGitDir(main: Pick<Main, "folder" | "gitDir">, gitDir: string): void {
+  mkdirSync(path.dirname(gitDir), { recursive: true });
+  renameSync(main.gitDir, gitDir);
+  writeFileSync(path.join(main.folder, ".git"), `gitdir: ${gitDir}\n`);
+  main.gitDir = gitDir;
+}
+
 /** Each row is a repo whose git folder has a commondir, and what makes it so, which also says in `main` where it moved a folder to. */
 const MAINS: [what: string, put: (main: Main) => void][] = [
   ["names the git folder of another repo", nameOther],
@@ -264,28 +272,51 @@ const MAINS: [what: string, put: (main: Main) => void][] = [
     (main) => {
       nameOther(main);
       const parent = path.dirname(main.folder);
-      const gitDir = path.join(parent, "a\nb\u2028c");
-      renameSync(main.gitDir, gitDir);
-      writeFileSync(path.join(main.folder, ".git"), `gitdir: ${gitDir}\n`);
-      Object.assign(main, { gitDir, shown: path.join(parent, "a␊b�c") });
+      moveGitDir(main, path.join(parent, "a\nb\u2028c"));
+      main.shown = path.join(parent, "a␊b�c");
     },
   ],
   [
     "is in a git folder elsewhere, right in a folder called worktrees, and which .git names",
     (main) => {
       nameOther(main);
-      const gitDir = path.join(path.dirname(main.folder), "worktrees/repo");
-      mkdirSync(path.dirname(gitDir));
-      renameSync(main.gitDir, gitDir);
-      writeFileSync(path.join(main.folder, ".git"), `gitdir: ${gitDir}\n`);
-      Object.assign(main, { gitDir });
+      moveGitDir(main, path.join(path.dirname(main.folder), "worktrees/repo"));
     },
   ],
   [
-    "is in the .git of a main folder that is called worktrees",
+    "is in a git folder elsewhere, which .git is a link to",
     (main) => {
       nameOther(main);
-      const folder = path.join(path.dirname(main.folder), "worktrees");
+      const dotGit = path.join(main.folder, ".git");
+      moveGitDir(main, path.join(path.dirname(main.folder), "repo.git"));
+      rmSync(dotGit);
+      symlinkSync(main.gitDir, dotGit);
+    },
+  ],
+  // git lists such a git folder as the repo's main folder, and so hive works there.
+  [
+    "names the git folder of another repo, and the git folder is itself the main folder",
+    (main) => {
+      nameOther(main);
+      moveGitDir(main, path.join(path.dirname(main.folder), "repo.git"));
+      main.folder = main.gitDir;
+    },
+  ],
+  [
+    "is an empty file, and the git folder is itself the main folder",
+    (main) => {
+      moveGitDir(main, path.join(path.dirname(main.folder), "repo.git"));
+      writeFileSync(path.join(main.gitDir, "commondir"), "");
+      main.folder = main.gitDir;
+    },
+  ],
+  [
+    "is in the .git of a main folder that is called worktrees, beside a file called HEAD",
+    (main) => {
+      nameOther(main);
+      const parent = path.dirname(main.folder);
+      writeFileSync(path.join(parent, "HEAD"), ""); // By it, the parent passes for a git folder that has worktrees.
+      const folder = path.join(parent, "worktrees");
       renameSync(main.folder, folder);
       Object.assign(main, { folder, gitDir: path.join(folder, ".git") });
     },
@@ -303,6 +334,7 @@ for (const [what, put] of MAINS) {
     const { folder, gitDir, shown } = main;
     const below = path.join(folder, "src");
     mkdirSync(path.join(below, ".git"), { recursive: true }); // Git passes by one that is no git folder.
+    writeFileSync(path.join(below, "HEAD"), ""); // Nor does this make the folder itself one.
     const linked = path.join(path.dirname(folder), "linked");
     symlinkSync(folder, linked);
     const gits = notesGit(t, folder);
@@ -374,7 +406,10 @@ for (const [what, make, noted] of GOES_ON) {
     assert.equal(notes().length - had, noted ? 1 : 0);
     const below = path.join(folder, "below");
     mkdirSync(below);
-    const says = () => [folder, below].map((at) => [git(at, "status", "--porcelain"), gitDirIn(at), commonDirIn(at)]);
+    /** Of a list of the worktrees only the folders, since git reads the main folder's HEAD by the commondir. Only another repo here has no origin. */
+    const listedIn = (at: string) => git(at, "worktree", "list", "--porcelain").split("\n").filter((line) => line.startsWith("worktree "));
+    const fetches = (at: string) => git(at, "remote") !== "" && git(at, "fetch", "--quiet", "origin");
+    const says = () => [folder, below].map((at) => [git(at, "status", "--porcelain"), gitDirIn(at), commonDirIn(at), listedIn(at), fetches(at)]);
     const before = says();
     writeFileSync(path.join(checkout, ".git/commondir"), `${path.join(clonedRepo(t).checkout, ".git")}\n`);
     assert.throws(() => git(checkout, "status"), new HiveError(refusedIn(checkout)));
@@ -408,6 +443,23 @@ for (const [what, put] of NAMELESS) {
     git(folder, "fetch", "--quiet", "origin");
   });
 }
+
+test("in a git folder elsewhere that hive takes for the repo's main folder, hive starts no git that would go through the worktrees while the commondir of one is empty", (t) => {
+  const { checkout } = clonedRepo(t);
+  const main = { folder: checkout, gitDir: path.join(checkout, ".git") };
+  moveGitDir(main, path.join(path.dirname(checkout), "repo.git"));
+  const { gitDir } = main;
+  byHand(checkout, path.join(path.dirname(checkout), "by-hand"));
+  assert.equal(worktreesOf(checkout).repo, gitDir);
+  const file = path.join(gitDir, "worktrees/by-hand/commondir");
+  const line = readFileSync(file);
+  writeFileSync(file, "");
+  const gits = notesGit(t, gitDir);
+  for (const at of [gitDir, path.join(gitDir, "refs")]) assert.throws(() => git(at, "fetch", "--quiet", "origin"), (error) => error instanceof NoListing && error.shared === gitDir);
+  assert.deepEqual(gits(), []);
+  writeFileSync(file, line);
+  git(gitDir, "fetch", "--quiet", "origin");
+});
 
 /** Each row is how a worktree is made and removed, and whether its note goes with it. */
 const REMOVED: [what: string, make: (checkout: string, folder: string) => unknown, remove: (checkout: string, folder: string) => unknown, goes: boolean][] = [

@@ -8,7 +8,7 @@
 // only reads files, and starts no git.
 
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { HiveError, saidBy } from "../error.ts";
@@ -91,9 +91,9 @@ export function forgetPlace(folder: string): void {
  * can't be entered, where no git can start either.
  *
  * Throws a NoGitInMain when `folder` is in a repo's main folder whose git folder
- * has a commondir. For this it goes by the nearest .git upwards that leads to a
- * git folder, as usedIn says, and by none above that, nor by one in or above a
- * folder with a note.
+ * has a commondir. For this it goes by the nearest folder upwards that has a git
+ * folder or is one, as usedIn says, and by none above that, nor by one in or
+ * above a folder with a note.
  */
 export function checkPlace(folder: string): void {
   let at: string;
@@ -119,28 +119,47 @@ export function checkPlace(folder: string): void {
   }
 }
 
-/** The git folder that a .git is or leads to, as its real path, and whether it is a repo's own, and not that of a worktree. */
+/** The git folder that git goes by in a folder, as its real path, and whether it is a repo's own, and not that of a worktree. */
 interface Used {
   gitDir: string;
   isOwn: boolean;
 }
 
 /**
- * The git folder of `folder`, or null when its .git leads to none with a HEAD, or
- * that can't be looked into. Git passes by such a .git, or fails at it, but for
- * one that names a path that isn't UTF-8 or has a NUL in it, which git goes by.
- * HEAD may be a link to a branch that has no file, which git takes too, so where
- * it leads doesn't count. A .git that is itself a folder is the repo's own,
- * whatever `folder` is called. The folder with the worktrees' git folders may be a
- * link to elsewhere, so both the path that .git names and the real one count.
+ * The git folder of `folder`, a real path, or null when it has none. That is
+ * `folder` itself when isItsMain says so and its .git leads to none. A .git leads
+ * to none when that has no HEAD or can't be looked into. Git passes by such a
+ * .git, or fails at it, but for one that names a path that isn't UTF-8 or has a
+ * NUL in it, which git goes by. HEAD may be a link to a branch that has no file,
+ * which git takes too, so where it leads doesn't count. A .git that is itself a
+ * folder is the repo's own, whatever `folder` is called. The folder with the
+ * worktrees' git folders may be a link to elsewhere, so both the path that .git
+ * names and the real one count.
  */
 function usedIn(folder: string): Used | null {
-  return tried(() => {
+  const led = tried(() => {
     const named = gitDirOf(folder);
     const gitDir = real(named);
     lstatSync(path.join(gitDir, "HEAD"));
     return { gitDir, isOwn: lstatSync(path.join(folder, ".git")).isDirectory() || !(isOfWorktree(named) || isOfWorktree(gitDir)) };
   });
+  return led ?? (isItsMain(folder) ? { gitDir: folder, isOwn: true } : null);
+}
+
+/**
+ * Whether `folder`, a real path, is itself a repo's own git folder under another
+ * name than .git, as git init --separate-git-dir makes one. Git takes such a
+ * folder for the repo's main folder. It knows it by a HEAD, and by an objects and
+ * a refs, which it looks for in the folder that a commondir names. At a commondir
+ * that names none, git fails, and looks no further up. A bare repo is one too,
+ * since only its settings tell it from another. One called .git counts as the
+ * folder that it is in, and that of a worktree as the one that it is in.
+ */
+function isItsMain(folder: string): boolean {
+  if (path.basename(folder) === ".git" || isOfWorktree(folder)) return false;
+  if (tried(() => lstatSync(path.join(folder, "HEAD"))) === null) return false;
+  const common = tried(() => real(commonDirOf(folder)));
+  return common === null || ["objects", "refs"].every((name) => existsSync(path.join(common, name)));
 }
 
 /** Whether the path `gitDir` is right in the `worktrees` of a git folder, where git makes the git folders of a repo's worktrees. That folder has a HEAD, which another folder with a `worktrees` in it has not. */
@@ -208,6 +227,7 @@ function sharedBy(folder: string): string | null {
   return tried(() => {
     let at = real(folder);
     while (lstatSync(path.join(at, ".git"), { throwIfNoEntry: false }) === undefined) {
+      if (isItsMain(at)) return at;
       if (path.dirname(at) === at) throw new NamesNone(`${folder} is in no repo`);
       at = path.dirname(at);
     }
