@@ -2,6 +2,8 @@
 // process left behind can hold the output of its test file open, and Node's test
 // runner waits for that file forever. A test file that imports this has it done
 // after each of its tests, before the test's own cleanup takes the folders away.
+// It is also done when a signal stops the file's process partway through a test,
+// as Ctrl-C does, since that signal doesn't reach a hive in a session of its own.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -54,18 +56,43 @@ function send(signal: NodeJS.Signals, { pid }: Process): void {
   } catch {} // It has ended by itself. One that can't be stopped is told of at the end.
 }
 
-afterEach(async (t) => {
+/** Kills all that tests have started and that still runs, and gives it back by its id. It waits for nothing, so one that it killed can be there for a moment more. */
+function killStarted(): Map<number, Process> {
   // They are paused first, until a look finds no new one, so that none can start another while they are killed.
   const left = new Map<number, Process>();
-  for (let more = started(); more.length > 0; more = started().filter(({ pid }) => !left.has(pid))) {
-    for (const one of more) {
-      send("SIGSTOP", one);
-      left.set(one.pid, one);
+  try {
+    for (let more = started(); more.length > 0; more = started().filter(({ pid }) => !left.has(pid))) {
+      for (const one of more) {
+        send("SIGSTOP", one);
+        left.set(one.pid, one);
+      }
     }
+  } finally {
+    for (const one of [...left.values()].reverse()) send("SIGKILL", one); // Children first, since the system can wake a paused one whose parent goes.
   }
+  return left;
+}
+
+/** The signals that stop a run of the tests: a kill, Ctrl-C, and a terminal that closes. */
+const STOPS = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
+
+/** Has a signal that stops this process first stop what its tests have started. It waits for nothing, so that no test goes on meanwhile and starts more. */
+function stop(signal: NodeJS.Signals): void {
+  try {
+    killStarted();
+  } finally {
+    // Also those of hive's own code, such as runRoutine's, when a test runs it in this process. They would only hear the signal again, and the next test would start.
+    for (const one of STOPS) process.removeAllListeners(one);
+    process.kill(process.pid, signal);
+  }
+}
+
+for (const signal of STOPS) process.on(signal, stop);
+
+afterEach(async (t) => {
+  const left = killStarted();
   remembered.clear();
   if (left.size === 0) return;
-  for (const one of [...left.values()].reverse()) send("SIGKILL", one); // Children first, since the system can wake a paused one whose parent goes.
 
   const still = () => processes().filter(({ pid, started }) => left.get(pid)?.started === started);
   const end = Date.now() + 10_000;
