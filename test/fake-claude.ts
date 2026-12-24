@@ -182,14 +182,14 @@ export interface Told {
 export interface Edit {
   /** When its entry was made, in minutes after the issue's first move. The moves come a minute apart, and an edit at the minute of one is in that move's own entry, by whoever moved it. */
   at: number;
-  /** When its entry was last updated, in the same minutes, when that is later. */
-  until?: number;
+  /** When its entry was last updated, in the same minutes, when that is later, or null when Linear doesn't say. */
+  until?: number | null;
   /** Whose the entry is, or no one's that Linear names when that is null or left out. */
   by?: string | null;
   /** Whether it changed the title. */
   title?: true;
-  /** Who changed the description, or null when Linear doesn't list them. Left out, no one did. */
-  text?: string[] | null;
+  /** Who changed the description, or null when Linear doesn't list them. With false, Linear says that no one did, and left out, it says nothing of the description. */
+  text?: string[] | null | false;
 }
 
 /** The user that hive's Linear key belongs to, which is also the account that gh is signed in as, and another one. */
@@ -242,12 +242,12 @@ export function linearHistory(moves: NonNullable<Told["moves"]>, edits: Edit[] =
   const time = (minute: number) => new Date(Date.UTC(2026, 0, 1) + minute * 60_000).toISOString();
   const entry = (at: number, by: string | null, to: string | null, edit?: Edit) => ({
     createdAt: time(at),
-    updatedAt: time(edit?.until ?? at),
+    updatedAt: edit?.until === null ? null : time(edit?.until ?? at),
     actor: by === null ? null : { id: by },
     toState: to === null ? null : { type: to },
     toTitle: edit?.title ? "Another title" : null,
-    updatedDescription: edit?.text === undefined ? null : true,
-    descriptionUpdatedBy: edit?.text?.map((id) => ({ id })) ?? null,
+    updatedDescription: edit?.text === undefined ? null : edit.text !== false,
+    descriptionUpdatedBy: edit?.text ? edit.text.map((id) => ({ id })) : null,
   });
   const own = edits.filter(({ at }) => moves[at] === undefined);
   return [...moves.map(([to, by], i) => entry(i, by, to, edits.find(({ at }) => at === i))), ...own.map((edit) => entry(edit.at, edit.by ?? null, null, edit))];
