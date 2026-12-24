@@ -39,6 +39,9 @@ all:
 commands:
   show: [src/cli/factories.ts, src/factory/expand.ts, src/factory/factory.ts]
   expand: [src/cli/factories.ts, src/factory/expand.ts]
+  mcp: [src/cli/mcp.ts, src/factory/mcp-allowed.ts, src/factory/expand.ts, src/factory/factory.ts]
+  mcp allow: [src/cli/mcp.ts, src/factory/mcp-allowed.ts, src/factory/expand.ts, src/factory/factory.ts]
+  mcp forget: [src/cli/mcp.ts, src/factory/mcp-allowed.ts, src/factory/expand.ts, src/factory/factory.ts]
   factories: [src/cli/factories.ts, src/space/space.ts]
   imports: [src/cli/factories.ts, src/factory/imports.ts]
   space new: [src/cli/space.ts, src/space/edit.ts]

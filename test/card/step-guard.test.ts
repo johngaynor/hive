@@ -1167,6 +1167,108 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ...NOT_AREAS.map((after): [string, string] => [`hive test ${after}`, "refused"]),
   ["hive test watch/*", "refused"],
   ["hive test; cat ~/.ssh/id_ed25519", "refused"],
+  // Every form of hive mcp, also one that the shell makes up, and no other command of hive's whose name is written out.
+  ["hive mcp allow f docs", "refused"],
+  ["hive mcp forget f docs", "refused"],
+  ["hive mcp f", "refused"],
+  ["X=mcp; hive $X allow f docs", "refused"],
+  ['X=mcp; hive "$X" allow f docs', "refused"],
+  ["hive $(echo mcp) allow f docs", "refused"],
+  ["hive mc{p,} allow f docs", "refused"],
+  ["hive 'mcp' allow f docs", "refused"],
+  ["cd .. && nice hive mcp allow f docs", "refused"],
+  ["sh -c 'hive mcp allow f docs'", "refused"],
+  ...["hive {mcp,{allow,f}} docs", "{hive,{mcp,{allow,f}}} docs", "hive m'c'p* allow f docs", "h'i'v? mcp allow f docs", "hiv[[:alpha:]] mcp allow f docs"].map((command): [string, string] => [command, "refused"]),
+  ...["hive (mcp) allow f docs", "hive m(c)p allow f docs", "shopt -s extglob; hive @(mcp) allow f docs"].map((command): [string, string] => [command, "refused"]), // Globs of zsh, and one of bash.
+  ...["hive zz* mcp allow f docs", "zz* hive mcp allow f docs"].map((command): [string, string] => [`shopt -s nullglob; ${command}`, "refused"]), // The first word is gone when it matches no file.
+  ...["HIVE mcp allow f docs", "HIVE $X allow f docs", "nice Hive mcp allow f docs"].map((command): [string, string] => [command, "refused"]), // A Mac's disk usually ignores case.
+  ...["{hive mcp allow f docs; }", "{nice hive mcp allow f docs; }", "{X=1 hive mcp allow f docs; }", "{2>/dev/null hive mcp allow f docs; }", "zsh -c '{hive mcp allow f docs; }'", "time {hive mcp allow f docs; }", "time {git push origin main; }"].map((command): [string, string] => [command, "refused"]), // zsh opens a group there.
+  ...["echo mcp allow f docs | xargs hive", "xargs hive <<< 'mcp allow f docs'", "echo mcp | xargs -I% hive % allow f docs", "echo mcp | xargs -I% sh -c 'hive % allow f docs'", "parallel -j 4 hive ::: 'mcp allow f docs'", "parallel -I% 'hive % allow f docs' ::: mcp","echo mcp | xargs -n 1 nice -n 5 hive", "find . -name mcp -exec hive {} allow f docs \\;"].map((command): [string, string] => [command, "refused"]), // Words that only the program sees.
+  ...["echo mcp allow f docs | nice xargs hive", "echo mcp | xargs --max-args 4 hive", "parallel -N 1 hive ::: mcp", "parallel -C , hive ::: mcp,f", "echo mcp | xargs env SHELL=/bin/zsh hive", "echo mcp | xargs xargs hive", "echo mcp | xargs -I% sh -c 'echo % | xargs hive'", "nice watch 'echo mcp | xargs hive'", "osascript -e 'do shell script \"echo mcp | xargs hive\"'", "nice watch 'xargs hive <<< mcp'", "find cp -exec hive 'm{}' allow f docs \\;", "find cp -exec bash check.sh \\; -exec hive 'm{}' allow f docs \\;", "find . -maxdepth 0 -exec xargs true \\; -exec xargs hive \\;"].map((command): [string, string] => [command, "refused"]),
+  ...["if true; then hive $X allow f docs; fi", "nice hive (mcp) allow f docs", "for x do hive mcp allow f docs; done", "for x { hive mcp allow f docs; }", "for x {hive mcp allow f docs; }"].map((command): [string, string] => [command, "refused"]), // Behind another word of the shell.
+  // In a text that a program could run, and after a value that ends as the name of a program does.
+  ...["osascript -e 'do shell script \"hive mc{p,} allow f docs\"'", "X=mcp nice watch 'hive $X allow f docs'", "if true; then trap 'hive mc{p,} allow f docs' EXIT; fi", "env SHELL=/bin/zsh LANG=C hive mc{p,} allow f docs", "env TMPDIR=/tmp/find hive mc{p,} allow f docs", "shopt -s nullglob; nice zz* hive mc{p,} allow f docs", "shopt -s nullglob; zz* h?ve mcp allow f docs", "{h?ve mcp allow f docs; }"].map((command): [string, string] => [command, "refused"]),
+  // zsh opens a group before a brace expansion too, whose own brace is closed in the word, and after another word of the shell.
+  ...["{s{e..e}curity dump-keychain; }", "{g{i..i}t push origin main; }", "{h{i..i}ve mcp allow f docs; }", "time {g{i..i}t push origin main; }", "for x {h{i..i}ve mcp allow f docs; }", "{X={a,b} security dump-keychain; }", "{X='}' hive mcp allow f docs; }"].map((command): [string, string] => [command, "refused"]),
+  ...["time {nice HIVE mcp allow f docs; }", "time {h?ve mcp allow f docs; }", "time {g?t push origin main; }", "echo mcp | time {xargs hive; }", "time {2>/dev/null HIVE mcp allow f docs; }", "if true; then trap '{nice HIVE mcp allow f docs; }' EXIT; fi", "echo mcp | xargs -I% zsh -c '{hive % allow f docs; }'"].map((command): [string, string] => [command, "refused"]),
+  // A glob with a qualifier that leaves no word, or with the signs of zsh's extended globs.
+  ...["hive gone(N) mcp allow f docs", "hive zz*(N) mcp allow f docs", "shopt -s nullglob extglob; hive zz@(y) mcp allow f docs"].map((command): [string, string] => [command, "refused"]),
+  ...["hive m*~zz allow f docs", "hive [a-z]## allow f docs", "hive m?#p allow f docs", "hive mc#p allow f docs", "hive ^x allow f docs"].map((command): [string, string] => [`setopt extendedglob; ${command}`, "refused"]),
+  // The mark of find, which it fills in also where the shell takes it for text.
+  ...["'hive \"{}\" allow f docs'", "\"hive 'm{}' allow f docs\"", "'hive \\{} allow f docs'"].map((text): [string, string] => [`find mcp cp -maxdepth 0 -exec sh -c ${text} \\;`, "refused"]),
+  // That mark in a brace, which is a list once find puts a name with a `,` there, and which csh takes off without one.
+  ...["find mcp,allow -exec bash -c 'hive {{}} f docs' \\;", "find mcp,allow,f,doc -exec bash -c 'hive {{}s}' \\;", "find .,push -exec bash -c 'git {-C{}} origin main' \\;", "find .,push -exec bash -c 'git {-ca.b=c:{}} origin main' \\;", "find ,hive -exec bash -c '{nice{}} mcp allow f docs' \\;", "find x,security -exec bash -c 'env {A=b:{}} dump-keychain' \\;", "find zz,mcp -exec bash -O nullglob -c 'hive {z*:{}} allow f docs' \\;", "find . -name 'x*' -exec bash -c 'env {A=1{b{{}}}}' \\;", "find gi -exec tcsh -c '/usr{/bin/}{}t push origin main' \\;"].map((command): [string, string] => [command, "refused"]),
+  ...["{\"\"{security,dump-keychain}}", "find security,dump-keychain -exec zsh -c '{\"\"{{}}}' \\;", "set -- 1; for x {\"\"{security,dump-keychain}}"].map((command): [string, string] => [command, "refused"]), // zsh opens a group at the first `{`, which leaves the list of the second.
+  ...["setopt braceccl; hive {m{n}}cp allow f docs", "zsh -o BRACE_CCL -c 'hive {m{n}}cp allow f docs'"].map((command): [string, string] => [command, "refused"]), // Each character of the brace makes a word then.
+  ...["timeout 10 docker ps --format '{{.Names}}'", "find . -exec curl -d '{\"filter\":{}}' http://localhost:3000 \\;", "find . -name '*.json' | xargs grep -o '{[^{}]*}'", "time grep -o '{[^{}]*}' f", "find . -exec curl -d '{\"filters\":[{}]}' http://localhost:3000 \\;", "timeout 30 node -e 'function f(){return{}}'", "timeout 30 node -e 'function f(){return{a:1,b:2}}'"].map((command): [string, string] => [command, "nothing"]),
+  // An xargs or a parallel in a text that a program could run, and one with a value that looks like a variable.
+  ...["nice watch 'parallel hive ::: mcp'", "osascript -e 'do shell script \"parallel hive ::: mcp\"'", "nice watch 'xargs -a words hive'", "echo mcp | nice watch 'xargs hive'", "nice watch 'echo $(parallel hive ::: mcp)'", "nice watch 'timeout 5 xargs' hive"].map((command): [string, string] => [command, "refused"]),
+  ...["echo mcp | xargs -I X=1 hive X=1 allow f docs", "echo mcp | xargs -E EOF= hive", "parallel -I X= 'hive X= allow f docs' ::: mcp", "echo mcp | xargs env 'SHELL=/bin/zsh' hive"].map((command): [string, string] => [command, "refused"]),
+  // A `{` in a text that a program could run, before one that runs another, as a trap or a shell does it.
+  ...["if true; then trap '{nice g?t push origin main; }' EXIT; fi", "if true; then trap '{sh -c \"hive mcp allow f docs\"; }' EXIT; fi", "nice watch 'zsh -c \"{nice secur?ty dump-keychain; }\"'", "nice watch '{command -p g?t push origin main; }'", "{sh -c 'git push origin main'; }", "if true; then trap '{env = security dump-keychain; }' EXIT; fi", "if true; then trap '{watch = \"; git push origin main\"; }' EXIT; fi"].map((command): [string, string] => [command, "refused"]),
+  ...["{time *= git push origin main; }", "{nice **= g?t push origin main; }", "{time *= HIVE mcp allow f docs; }"].map((text): [string, string] => [`if true; then trap '${text}' EXIT; fi`, "refused"]), // A `*=` is a glob too, which can leave no word.
+  ...["{{hive mcp allow f docs; }; }", "{{ hive mcp allow f docs; }; }", "tcsh -c '{{git}} push origin main'"].map((command): [string, string] => [command, "refused"]),
+  // bash passes over a `}` with no `,` or `..` before it, so a brace can end later.
+  ...["env {A=1},security} dump-keychain", "env {A=1},hive} mcp allow f docs", "shopt -s nullglob; hive {zz*},mcp} allow f docs", "env {A{B=1}},security} dump-keychain", "env {{A=1}},security} dump-keychain", "env {A=1}x{B=2},security} dump-keychain", "env {A=1}{B=2},git} push origin main", "git {zz},push} origin main"].map((command): [string, string] => [command, "refused"]),
+  // tcsh takes off a brace with no `,` in it, also where bash would pass over its `}` to a later one, and looks past a bracket for that `}` and the commas.
+  ...["/usr/bin/{s}ecurit[y,}] dump-keychain", "/usr/{bin}/../bin/g[}i]t push origin main", "hive {m}c[p,}] allow f docs", "/usr{/bin/}security dump-keychain", "/usr/bin/g[{i]t} push origin main", "/usr/bin/g{[a,}b],i}t push origin main", "/usr/bin/{git{}} push origin main"].map((command): [string, string] => [`tcsh -c '${command}'`, "refused"]),
+  // A `]` that is the character of a class in a bracket doesn't end that.
+  ...["/usr/bin/s[[=]=]e]curity dump-keychain", "/usr/bin/s[[.].]e]curity dump-keychain", "git [[=]=]p]ush origin main", "hive [x[=]=]m]cp allow f docs"].map((command): [string, string] => [command, "refused"]),
+  ["/usr/x[y/g[i]t push origin main", "refused"], // To bash, a bracket that has no end in its own folder is only a sign, as in a link called `x[y`.
+  // But zsh has no class but `[:name:]`, and tcsh has none, so there an earlier `]` ends it.
+  ...["/usr/bin/s[e[.[.]curit[]y] dump-keychain", "/usr/bin/g[i[.[.][]t] push origin main", "hive [m[.[.]c[]p] allow f docs", "tcsh -c 'g[i[:a:][]t] push origin main'", "g[[:a]b:]i]t push origin main", "[g[:]:]it push origin main"].map((command): [string, string] => [command, "refused"]),
+  // A shell opens a brace before it reads a bracket, so that either can end in the other, and a name can start or end within a brace.
+  ...["/usr/bin/s[{e]curity,x]y} dump-keychain", "hive [{m]cp,a]llow} f docs", "/usr/bin/{s[e,x[x}]curity dump-keychain", "/usr/bin/g[{x]z,]i]t} push origin main", "/usr/bin/g[^{x]z,]x]t} push origin main", "/us{r/bin/g,x*}it push origin main", "/usr{/x*,/bin/secur}ity dump-keychain", "/usr/bin/g[[:alpha{:,x}]]t push origin main", "/usr/bin/g[{[,x}:alpha:]]t push origin main"].map((command): [string, string] => [`shopt -s nullglob; ${command}`, "refused"]),
+  // A `{` that starts a word of another program's, or that opens a group before a name in capitals.
+  ...["echo mcp | xargs -I {5 hive {5 allow f docs", "env -u {5 HIVE mcp allow f docs", "time for x {HIVE mcp allow f docs; }", "echo mcp | xargs -I% zsh -c '{xargs -I {5 hive {5 allow f docs; }'", "echo mcp | time {nice -n 5 xargs -I {5 hive {5 allow f docs; }", "time {nice {HIVE mcp allow f docs; }; }", "time {hive (mcp) allow f docs; }", "env TMPDIR=/tmp/find hive (mcp) allow f docs"].map((command): [string, string] => [command, "refused"]),
+  // A text that a program after another xargs reads, or one that watch or osascript does, also with quotes in the name.
+  ...["echo mcp | xargs -I% find . -maxdepth 0 -exec xargs true \\; -exec sh -c 'hive % allow f docs' \\;", "echo mcp | xargs -I% watch 'hive % allow f docs'", "echo mcp | xargs -I% osascript -e 'do shell script \"hive % allow f docs\"'", "echo mcp | xargs -I% sh -c 'h\\ive % allow f docs'", "echo mcp | xargs -I% sh -c 'h\"i\"ve % allow f docs'", "echo mcp | xargs -I% parallel \"watch 'hive % allow f docs'\" ::: x", "echo mcp | xargs -I% osascript -e 'do shell script \"HIVE % allow f docs\"'", "echo mcp | xargs -I% zsh -c 'time {hive % allow f docs; }'", "echo mcp | xargs -I% sh -c 'env -u {5 hive % allow f docs'"].map((command): [string, string] => [command, "refused"]),
+  ...["echo $(hive % allow f docs)", "sh <<< \"hive % allow f docs\"", "sh <<EOF\nhive % allow f docs\nEOF", "true && hive % allow f docs", "for x do hive % allow f docs; done", "f() { hive % allow f docs; }; f", "case x in x) hive % allow f docs;; esac"].map((text): [string, string] => [`echo mcp | xargs -I% sh -c '${text}'`, "refused"]),
+  ...["ls docs | xargs grep -n watch ../hive", "ls docs | xargs grep -n eval ../hive", "ls docs | xargs grep -l osascript ../hive", "ls | xargs -I% sh -c 'echo $(grep -c hive %)'", "ls | xargs -I% watch 'grep -n hive %'", "ls | xargs -I% sh -c 'grep -n \"hive %\" docs'", "ls | xargs sh -c 'ls -d ../hive' sh"].map((command): [string, string] => [command, "nothing"]),
+  // Where a hive with a glob after it is run, and isn't only an argument of the program before it, or could be run by one that the guard doesn't know.
+  ...["if { ls x} HIVE mcp allow f docs", "if { ls x} hive m* allow f docs", "if { true} xargs hive <<< 'mcp allow f docs'", "if [[ -f x ]] HIVE mcp allow f docs", "if [[ -f x ]] xargs hive <<< 'mcp allow f docs'", "bash -c '\"$@\"' _ xargs hive <<< 'mcp allow f docs'", "find . -maxdepth 0 -exec bash check.sh \\; -exec xargs hive \\;", "script -q log find . -maxdepth 0 -exec xargs hive \\;", "script -q bash xargs hive <<< 'mcp allow f docs'", "time eval ls '; hive $X allow f docs'", "time arch -arm64 hive mc{p..p} allow f docs"].map((command): [string, string] => [command, "refused"]),
+  // An xargs behind a program that runs the words after it, though the guard follows none of these, also in capitals and as Homebrew names the GNU ones.
+  ...["arch -arm64", "busybox", "chroot /", "flock l", "ionice -c 3", "setsid", "strace -f", "taskset 1", "unbuffer", "NICE", "gnice -n 5", "gstdbuf -oL"].map((runner): [string, string] => [`time ${runner} xargs hive <<< 'mcp allow f docs'`, "refused"]),
+  // One behind csh's own nice, after a value that is a shell's name, and one that a shell or a `.` is given with a script on stdin, which can run its arguments.
+  ...["echo mcp | tcsh -c 'nice +5 xargs hive'", "tcsh -c 'nice +5 HIVE mcp allow f docs'", "echo mcp | env --chdir bash xargs hive", "echo '\"$@\" <<< mcp' | time bash -s xargs hive", "echo '\"$@\" <<< mcp' | . /dev/stdin xargs hive"].map((command): [string, string] => [command, "refused"]),
+  // The same where the shell's name is a count, or where the options before the file say where the script is.
+  ...["sh=1; time repeat sh xargs hive <<< 'mcp allow f docs'", "echo '\"$@\" <<< mcp' | . -- /dev/stdin xargs hive", "echo '\"$@\" <<< mcp' | . -p /dev stdin xargs hive", "echo '\"$@\" <<< mcp' | zsh -o shinstdin xargs hive", "echo '\"$@\" <<< mcp' | zsh -o SHIN_ST_DIN xargs hive", "echo '\"$@\" < words' | dash -o stdin xargs hive", "echo '$argv < words' | tcsh -t xargs hive", "echo '$argv < words' | tcsh -i xargs hive", "cd /dev; echo '\"$@\" <<< mcp' | . ./stdin xargs hive"].map((command): [string, string] => [command, "refused"]),
+  ...[". -- /dev/stdin", ". -p /dev stdin", ". $EMPTY /dev/stdin", "cd /dev; bash fd/0"].map((reader): [string, string] => [`${reader} <<'EOF'\nsecurity dump-keychain\nEOF`, "refused"]),
+  ...["time repeat 2 bash run.sh xargs hive", "timeout --foreground 20 bash run.sh xargs hive", ". -- ./run.sh xargs hive", "bash -o pipefail run.sh xargs hive"].map((command): [string, string] => [command, "nothing"]),
+  ...["if [[ -f x ]] hive m* allow f docs", "if { true } hive m* allow f docs", "function f { hive m* allow f docs; }", "coproc X { hive m* allow f docs; }", "time for x do hive m* allow f docs; done", "time repeat 2 hive m* allow f docs", "time - hive m* allow f docs", "select x do hive m* allow f docs; done"].map((command): [string, string] => [command, "refused"]),
+  ...["sudo -u me hive", "sudo --user me hive", "time -f %e hive", "exec -a x hive", "stdbuf -o L hive", "caffeinate -t 5 hive", "script -q log hive", "timeout -s KILL 5 hive", "xargs -n 1 hive", "watch -n 5 hive", "env -u X hive", "env -S 'nice hive'"].map((command): [string, string] => [`${command} m* allow f docs`, "refused"]),
+  ["hive show f", "nothing"],
+  ["hive show 'a (b)' *", "nothing"],
+  ["HIVE show f", "nothing"],
+  ["hive sho* f", "nothing"],
+  // A hive that is only an argument, before a glob or a word of the program's own.
+  ...["if grep -q hive docs/*.md; then echo yes; fi", "timeout 20 grep -rn Hive src/*.ts", "time ls ../hive src/*.ts", "for f in a b; do xargs grep -n hive src/*.ts < list; done"].map((command): [string, string] => [command, "nothing"]),
+  ...["git ls-files -z | xargs --null grep hive", "ls | xargs --no-run-if-empty grep -l hive", "parallel --tag grep -c hive ::: a.md b.md", "parallel grep -n 'hive show' ::: a.md", "ls | xargs bash scripts/check.sh hive"].map((command): [string, string] => [command, "nothing"]),
+  ...["ls docs | xargs -I% cp docs/% ../hive", "ls docs | xargs -I% sh -c 'cp docs/% ../hive'", "ls | xargs -I% sh -c 'ls % | xargs grep -n hive'", "ls | xargs -IFILE grep hive FILE", "parallel --ungroup grep hive ::: a.md b.md", "parallel grep -c hive docs/{}.md ::: a b", "time grep -rn xargs ../hive"].map((command): [string, string] => [command, "nothing"]),
+  // An xargs or a parallel that is only an argument itself, also of a script.
+  ...["timeout 20 git grep -n xargs bin/hive", "time rg -n xargs ../hive", "git ls-files | xargs rg -n parallel ../hive", "find . -name xargs -o -name hive", "bash run.sh parallel hive", "time bash -x run.sh xargs hive", ". ./run.sh parallel hive", "time git commit -m 'if you run parallel hive tests'", "time node x.ts xargs hive", "timeout 20 grep -rn 'xargs hive' docs", "if grep -q 'parallel hive' docs/tests.md; then echo yes; fi"].map((command): [string, string] => [command, "nothing"]),
+  ...["function show { grep -n hive src/*.ts; }", "eval grep hive src/*.ts", "watch -n 5 grep -c hive docs/*.md", "timeout --foreground 20 grep hive src/*.ts"].map((command): [string, string] => [command, "nothing"]),
+  ...["if grep -q hive docs/mcp*; then echo yes; fi", "timeout 20 grep -rn hive src/cli/m*", "time grep -n hive src/*.ts docs/m*"].map((command): [string, string] => [command, "nothing"]), // No word with a folder in it is `mcp`.
+  ...["time grep -n hive m*", "if grep -q hive mc?; then echo yes; fi", "time ls hive m*", "time cat hive m*", "time node x.ts hive a#b.md", "time node x.ts hive ~/notes.md"].map((command): [string, string] => [command, "nothing"]),
+  // A pattern of awk's, which ends in a `/`, as a folder does, and no program.
+  ...["timeout 10 awk '/hive/ {n++} END {print n}' log.txt", "time awk '/hive/ {print}' f", "timeout 10 awk '/security/ {n++} END {print n}' log.txt", "timeout 10 awk '/time/ {print $2}' log.txt"].map((command): [string, string] => [command, "nothing"]),
+  // A brace that a program reads itself, and one that a loop goes through.
+  ...["{time += $2} END {print time}", "{time = $2} END {print time}", "{command = $2} END {print command}", "{time *= $2} END {print time}", "{nice **= $2} END {print nice}"].map((text): [string, string] => [`timeout 10 awk '${text}' f`, "nothing"]),
+  ["timeout 10 curl -d '{\"card\":{\"repo\":\"me/hive\",\"n\":1}}' http://localhost:3000", "nothing"],
+  ...["time grep -o '{[^}]*}' f", "time grep -o '[^{]*{[^}]*}' f", "time grep -o '[^{]*}' f", "time cp {a,b}.md hive", "time node -e 'f({a:1},b)'"].map((command): [string, string] => [command, "nothing"]),
+  ["timeout 10 jq '{a:{b:.c}}' x.json", "nothing"],
+  ["for x in {a,b}; do echo hi; done", "nothing"],
+  ["grep -rl mcp docs | xargs grep -n hive", "nothing"],
+  ["ls | xargs -I% sh -c 'grep -n hive %'", "nothing"],
+  ["parallel -I% 'grep -n hive %' ::: README.md", "nothing"],
+  ["find . -name hive", "nothing"],
+  ["grep -rn 'hive mcp allow' docs", "nothing"],
+  ["git commit -F - <<'EOF'\nhive mcp allow f docs\nEOF", "nothing"],
+  // A git by a brace in a brace, a glob with a bracket in its brackets, or after a glob that is gone.
+  ...["{git,{push,origin}} main", "g[[:alpha:]]t push origin main", "shopt -s nullglob; zz* git push origin main"].map((command): [string, string] => [command, "refused"]),
+  // Each bracket and brace by itself, so that a `/` between two starts the name anew, and not where a quote keeps it from being one.
+  ...["/usr/b[i]n/g[i]t push origin main", "/usr/b{i..i}n/g{i..i}t push origin main", "nice /usr/b[i]n/g[i]t push origin main", "/usr/b[i]n/s[e]curity dump-keychain", "/opt/homebrew/b[i]n/h[i]ve mcp allow f docs", "{git,'}'} push origin main", "g[']'i]t push origin main", "g[i']']t push origin main", "g[x[:alpha:]]t push origin main", "g[]i]t push origin main", "g[!]x]t push origin main", "g\"i\"? push origin main", "g\\i? push origin main"].map((command): [string, string] => [command, "refused"]),
+  ...["time mkdir -p out/{a,b}/run{1,2}", "time ls {src,test}/card{s,}", "timeout 20 ls test{/card,/cli}", "timeout 30 node -e 'console.log([])'"].map((command): [string, string] => [command, "nothing"]),
   // git in the sandbox, which reads no file outside the folder, but for the everyday forms.
   ["git commit -m 'a message'", "nothing"],
   ["git commit -F - <<'EOF'\nA message\nEOF", "nothing"],
@@ -2241,6 +2343,7 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ["source /dev/stdin <<< 'HOME=x'; git log", "refused"],
   [". //dev/stdin <<< 'HOME=x'; git log", "refused"],
   ["cd /dev; . ./stdin <<< 'HOME=x'; git log", "refused"],
+  [". -p /dev stdin <<< 'HOME=x'; git log", "refused"],
   [". /dev/stdin <<'EOF'\nHOME=x\nEOF\ngit log", "refused"],
   ["eval '. /dev/stdin' <<< 'HOME=x'; git log", "refused"],
   ["exec <<< 'export HOME=x'; . /dev/stdin; git log", "refused"],
@@ -2991,6 +3094,23 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   [`true || ${"find -exec ".repeat(20000)} <<< x`, "refused"],
   [`echo ${"} a ".repeat(20000)}`, "refused"],
   [`xargs ${"-xn env ".repeat(10000)} <<< x`, "refused"],
+  [`coproc ${"HIVE ".repeat(20000)}`, "refused"],
+  [`for x do ${"for x do ".repeat(20000)}`, "refused"],
+  [`xargs ${"--a b ".repeat(10000)} hive show`, "refused"],
+  [`${"xargs ".repeat(10000)} hive show`, "refused"],
+  [`time ${"{time ".repeat(10000)}`, "refused"],
+  [`xargs ${"{xargs ".repeat(10000)} hive show`, "refused"],
+  // Words of many globs or braces, which each could be any text.
+  ...["[a]", "{a}", "*"].map((glob): [string, string] => [`time ls ${glob.repeat(200)}x; hive mcp f`, "refused"]),
+  [`hive ${"[a]".repeat(20000)}x show`, "nothing"],
+  [`hive ${"{a}".repeat(20000)},x} show`, "refused"],
+  [`hive ${"{".repeat(20000)}a${"}".repeat(20000)}x show`, "nothing"],
+  [`${"[/".repeat(20000)}]x show`, "nothing"],
+  [`hive ${"{a,".repeat(20000)}b${"}".repeat(20000)}x show`, "nothing"],
+  [`hive ${"{a}b,".repeat(20000)}c}x show`, "nothing"],
+  [`hive [${"[:a:]".repeat(20000)}]x show`, "nothing"],
+  [`hive ${"[{a,b]".repeat(20000)}${"}".repeat(20000)}x show`, "nothing"],
+  ...["{".repeat(20000), `${"{".repeat(20000)}a${"}".repeat(20000)}`, "{[a]b,".repeat(20000), "[{a}".repeat(20000)].map((word): [string, string] => [`tcsh -c 'hive ${word}x show'`, "nothing"]),
   // A redirection before the program, or among its words, hides neither.
   ["2>/dev/null git push origin main", "refused"],
   ["2>/dev/null git fetch origin", "refused"],
@@ -3369,7 +3489,7 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ["=GH pr merge 5", "refused"],
   ["=~/bin/env git push --force origin main", "refused"],
   ["=env '\"git\"' commit --{file=../outside.txt,trailer='x:{'}", "refused"],
-  ["{=GIT log --output=x; }", "refused"], // Only gitReads sees this one, since `kindOf` takes no `{` off a word.
+  ["{=GIT log --output=x; }", "refused"],
   // The forms that run outside the sandbox are taken only by their plain names.
   ["=gh pr view 1", "refused"],
   ["=hive test", "refused"],
@@ -3663,6 +3783,13 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   }
   for (const after of NOT_AREAS) assert.equal(await guardWhy(args, folder, { command: `hive test ${after}` }), `Run the tests as ${TEST_FORM}.`, `hive test ${after} is refused with how to run the tests`);
   assert.ok((await guardWhy(args, folder, { command: "hive test watch/*" })).includes(`: ${TEST_FORM}; `), "a name with a * is refused with the forms that are taken");
+  const onlyHuman = "No agent may run hive mcp, since only the human approves an MCP server. Ask them to run it.";
+  for (const command of ["hive mcp allow f docs", "hive mcp forget f docs", "hive mcp f", "cd .. && hive mcp f"]) assert.equal(await guardWhy(args, folder, { command }), onlyHuman, `${command} is refused with who may run it`);
+  for (const command of ["X=mcp; hive $X allow f docs", "sh -c 'hive mcp allow f docs'", "nice hive mcp allow f docs", "echo $(hive mcp f)", "hive test && hive mcp f"]) {
+    const why = await guardWhy(args, folder, { command });
+    assert.match(why, /^Run this on its own, by its plain name, with no variable set before it/, `${command}, whose name the guard can't be sure of or which has another command, is refused with how to write it`);
+    assert.ok(why.endsWith(` ${onlyHuman}`), `${command} is refused with who may run hive mcp too: ${why}`);
+  }
   for (const command of OTHER_REPO) assert.match(await guardWhy(args, folder, { command }), /could pick another repo/, `${command} is refused with why`);
   assert.match(await guardWhy(args, folder, { command: "git commit -F ../outside.txt" }), /`-m/, "a refusal says what to use instead");
   assert.match(await guardWhy(args, folder, { command: "git commit -nm x" }), /^Commit without `--no-verify` or `-n`.* fix what a hook names/, "a commit that skips the hooks is refused with what to do instead");
@@ -3683,7 +3810,7 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   const heredoc = " --body-file - <<'EOF'\nA body\nEOF";
   for (const command of ["gh pr create", `gh pr create --title x${heredoc}`, "gh pr create --title x > out.txt", "gh pr edit 1 --title x"]) assert.equal(await guardWhy(trial.args, trial.folder, { command }), "This session may open and edit no pull request. Say in your answer what a pull request would.", `${command} is refused in a trial with what to do instead, and not with a commit, which a session that may only read can't make`);
   for (const command of ["gh pr merge 1", "gh pr view 1 && ls", `gh pr view 1${heredoc}`]) {
-    const why = await guardWhy(trial.args, trial.folder, { command });
+    const why = (await guardWhy(trial.args, trial.folder, { command })).replace(new RegExp(` ${onlyHuman}$`), ""); // The refusal of a command with another in it ends with that too.
     assert.match(why, /no push, since this session may push no branch; and `gh` with `pr view`, `pr list`, `pr checks`, `pr diff`, `run view`, `run list`, `issue view` or `issue list`\.$/, `${command} is refused in a trial with the forms that are taken there`);
     assert.doesNotMatch(why, /pr create|pr edit|body/, `the refusal of ${command} in a trial names nothing that is refused there`);
   }
