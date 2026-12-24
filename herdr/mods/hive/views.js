@@ -17,8 +17,8 @@
 // them. It reads which one shows from the layout each time it is drawn, since a
 // click elsewhere can change that too.
 //
-// The layout hive-v3 has none of these views, but its own, Overview, Cards, Compute and Settings, as v3-view.js
-// has them. They are at the right, and the tile Needs you and Chat are at the left of every
+// The layout hive-v3 has its own views in place of these, Overview, Cards, Compute, Settings and Routines, as v3-view.js
+// has them. Of Vibe's, only the Routines tab is there too, as that last one, and it isn't asked for with `show`. They are at the right, and the tile Needs you and Chat are at the left of every
 // one, so the switch between them changes only the right side. Its row, which is over the whole window, has at the left the word hive with the
 // version of hive beside it, the space selector, which space-menu.js draws, and a switch
 // between those views, and at the right the layout buttons, with V3 lit, and no gear. Before
@@ -62,7 +62,7 @@ export const shown = () => find(layout(), STACK)?.active;
 /** How often a view was asked for, so that one can tell that it was opened again. */
 export let asked = 0;
 
-/** Has the stack show `view`. V3 has none of these views, so it asks for none there. */
+/** Has Vibe's stack show `view`. V3 doesn't have that stack, and pickV3View picks its views, so it asks for none there. */
 export function show(view) {
   if (isV3()) return;
   asked += 1;
@@ -96,7 +96,7 @@ export function samples(t) {
   const cards = ["Asking", "Stuck", "Working"].map((status, i) => ({ name: `card-${i}`, folder: `/code/card-${i}`, status, since: 0, asks: null, resume: null }));
   const known = { at: { repo: "/code/api", cards }, answers: {}, rows: ["busy", "idle", "off"].map((state) => ({ state })), waits: 1, account: { limits: { weekly: { used: 56, resets: "Mon 6am", resetsAt: Infinity } } }, rented: { count: 3, hour: 0.68, today: 4.2 } };
   const unknown = { at: {}, answers: {}, rows: [], waits: 0, account: undefined, rented: null };
-  const v3 = [["10.23.456789", "api", "overview", known, 1200], [null, "a-space-with-a-name-that-is-too-long-for-the-selector", "compute", known, 760], [null, null, "overview", unknown, 1200], [null, "api", "settings", known, 1200], [null, "api", "cards", known, 1200]];
+  const v3 = [["10.23.456789", "api", "overview", known, 1200], [null, "a-space-with-a-name-that-is-too-long-for-the-selector", "compute", known, 760], [null, null, "overview", unknown, 1200], [null, "api", "settings", known, 1200], [null, "api", "cards", known, 1200], [null, "api", "routines", known, 1200]];
   return [
     ...states.map(([view, waiting]) => div().id(`views-sample-${view}`).h(40).flex_none().child(head(t, view, waiting, "vibe"))),
     ...v3.map(([version, space, view, read, width], i) => div().id(`views-sample-v3-layout-${i}`).w(width).h(40).flex_none().child(bareHead(t, "v3", version, space, view, countsOf(t, read)))),
