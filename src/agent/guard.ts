@@ -1514,13 +1514,12 @@ function bracesOf(text: string): Braces {
   return { alone, lists, gone: false };
 }
 
-/** The braces as csh and tcsh read them, which take off one without a `,` too, so that each is in `lists`, but for a `{}`, which they keep. From a `{` on, they look past each `[…]` for its `}` and its commas. A `{` within such a bracket isn't read here, though they can come to it once the brace around it is off, as in `{a[{b]c}d}`. */
+/** The braces as csh and tcsh read them, which take off one without a `,` too, so that each is in `lists`, also the `{}` of `{git{}}`. From a `{` on, they look past each `[…]` for its `}` and its commas. A `{` within such a bracket isn't read here, though they can come to it once the brace around it is off, as in `{a[{b]c}d}`. */
 function cshBracesOf(text: string): Braces {
   const lists: Braces["lists"] = new Map();
   const open: List[] = [];
   for (let i = 0; i < text.length; i++) {
-    if (text.startsWith("{}", i)) i++;
-    else if (text[i] === "{") {
+    if (text[i] === "{") {
       open.push({});
       lists.set(i, open.at(-1)!);
     } else if (open.length === 0) continue;
