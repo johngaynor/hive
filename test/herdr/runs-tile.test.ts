@@ -317,9 +317,10 @@ test("a click on the X of a row cancels the run of that row alone, once, and the
   const next = busy("mini-1", "c-card · build", { run: 16 });
   await it.read().ends(says({ rows: [next, b] }));
   assert.deepEqual(it.looks(), atEach(LIT, DIMMED), "the next run on the same machine");
-  await second.ends!({ code: 0, stdout: "Cancelled run 15, of b-card.\n", stderr: "" });
   it.click(it.xOf(0));
-  assert.deepEqual(it.cancels(), [cancelOf("12"), cancelOf("15"), cancelOf("16")]);
+  assert.deepEqual(it.cancels(), [cancelOf("12"), cancelOf("15"), cancelOf("16")], "while cancel-run.ts still runs for the run 15");
+  await second.ends!({ code: 0, stdout: "Cancelled run 15, of b-card.\n", stderr: "" });
+  assert.deepEqual(it.looks(), atEach(DIMMED, DIMMED));
 });
 
 test("a press on the X of a run cancels no other run that a read has put in that place by the time it is let go, and it cancels its own run also when the X was drawn anew meanwhile", async (t) => {
@@ -346,34 +347,36 @@ const FAILED: [what: string, ended: () => unknown, why: string][] = [
   ["can't be started", () => Promise.reject(new Error("No such program: node")), "No such program: node"],
 ];
 for (const [what, ended, why] of FAILED) {
-  test(`when cancel-run.ts ${what}, the row says in red why in place of its text, until the first read that starts after that has its text back and the X takes a click again`, async (t) => {
-    const rows = [busy("mini-1", "a-card · build", { run: 12 }), busy("mini-2", "b-card · build", { run: 15 })];
+  test(`when cancel-run.ts ${what}, the row says in red why in place of its text, until the first read that starts after that has its text back and the X takes a click again, while another run is still being cancelled`, async (t) => {
+    const rows = [busy("mini-1", "a-card · build", { run: 12 }), busy("mini-2", "b-card · build", { run: 15 }), busy("mini-3", "c-card · build", { run: 18 })];
     const same = says({ rows });
     const it = await cancelling(t, rows);
-    const texts = () => WIDTHS.map(([width]) => [0, 1].map((i) => {
+    const texts = () => WIDTHS.map(([width]) => rows.map((_, i) => {
       const text = it.draw(width).ids.get(`run-${i}-text`);
       return [...said(drawn(text)), text.tip, text.cut];
     }));
-    const USUAL = [["a-card · build:foreground", "a-card · build", true], ["b-card · build:foreground", "b-card · build", true]];
+    const USUAL = ["a", "b", "c"].map((card) => [`${card}-card · build:foreground`, `${card}-card · build`, true]);
     const { cx, ends } = it.click(it.xOf(0));
+    it.click(it.xOf(1)); // Its cancel-run.ts runs until the end of the test, and the X of the third row isn't clicked.
+    assert.deepEqual(it.cancels(), [cancelOf("12"), cancelOf("15")], "both run at once");
     const old = it.read();
-    assert.deepEqual(texts(), atEach(...USUAL), "cancel-run.ts still runs");
+    assert.deepEqual([texts(), it.looks()], [atEach(...USUAL), atEach(DIMMED, DIMMED, LIT)], "neither has ended");
     await ends!(ended());
     assert.equal(cx.later.notified, 1, "it is drawn anew");
-    const failed = atEach([`${why.replace("\n", " ")}:ansi1`, why, true], USUAL[1]);
-    assert.deepEqual([texts(), it.looks()], [failed, atEach(DIMMED, LIT)]);
+    const failed = atEach([`${why.replace("\n", " ")}:ansi1`, why, true], ...USUAL.slice(1));
+    assert.deepEqual([texts(), it.looks()], [failed, atEach(DIMMED, DIMMED, LIT)]);
     await old.ends(same);
-    assert.deepEqual([texts(), it.looks()], [failed, atEach(DIMMED, LIT)], "a read that began before cancel-run.ts ended");
+    assert.deepEqual([texts(), it.looks()], [failed, atEach(DIMMED, DIMMED, LIT)], "a read that began before cancel-run.ts ended");
 
     const next = it.read();
     await next.ends(same);
     assert.equal(next.cx.later.notified, 1, "it is drawn anew, though it read the same");
-    assert.deepEqual([texts(), it.looks()], [atEach(...USUAL), atEach(LIT, LIT)]);
+    assert.deepEqual([texts(), it.looks()], [atEach(...USUAL), atEach(LIT, DIMMED, LIT)]);
     const later = it.read();
     await later.ends(same);
     assert.equal(later.cx.later.notified, 0, "and then only when what it read has changed");
     it.click(it.xOf(0));
-    assert.deepEqual(it.cancels(), [cancelOf("12"), cancelOf("12")]);
+    assert.deepEqual(it.cancels(), [cancelOf("12"), cancelOf("15"), cancelOf("12")]);
   });
 }
 
