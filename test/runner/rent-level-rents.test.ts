@@ -174,7 +174,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
   ]),
   ...([
     ["the human's own", "mini", ["a"]],
-    ["a rented one", "ubuntu@rent-1", ["a", "b"]], // As one that is about to ask for a run, it takes one of the two in any case.
+    ["a rented one", "ubuntu@rent-1", ["a", "b"]], // While it is about to ask for a run, for a minute at most, it takes one of the two in any case.
   ] as [string, string, string[]][]).flatMap(([what, name, waiting]): (typeof SCENES)[number][] => {
     /** Has that machine take a run, and the others wait for it. */
     const busy = async ({ cloud, works, handsIn }: Scene) => {
@@ -209,7 +209,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
           for (const ms of [LOOK, MINUTE - LOOK - SECOND]) await scene.look(ms);
           assert.deepEqual(scene.cloud.launched(), []);
           await scene.look();
-          assert.deepEqual(scene.cloud.launched(), drawn(1));
+          assert.deepEqual(scene.cloud.launched(), drawn(waiting.length));
         },
       ],
     ];

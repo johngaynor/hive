@@ -58,7 +58,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     async ({ cloud, look, works }) => {
       cloud.add("rent-1");
       for (const name of ["#x@rent-1", "ubuntu@rent-1"]) await works(name);
-      assert.deepEqual(await look(3 * MINUTE), ["rent-1"]);
+      assert.deepEqual(await look(MINUTE), ["rent-1"]);
       await until("it is terminated", () => cloud.terminated().length > 0);
     },
   ],
@@ -69,7 +69,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       cloud.add("rent-1");
       const machine = await works("ubuntu@rent-1");
       const goesOn = cloud.holdsLists();
-      assert.deepEqual(await look(3 * MINUTE), ["rent-1"]);
+      assert.deepEqual(await look(MINUTE), ["rent-1"]);
       const run = await handsIn("a"); // It isn't switched off yet, since that waits for AWS.
       await until("it has a run", () => machine.has() !== null);
       goesOn();
@@ -80,7 +80,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       machine.passAll();
       await allEnded([run]);
       await until("it has no run", isFree("ubuntu@rent-1"));
-      assert.deepEqual([await look(3 * MINUTE), cloud.terminated()], [["rent-1"], []]);
+      assert.deepEqual([await look(MINUTE), cloud.terminated()], [["rent-1"], []]);
       await until("it is terminated", () => cloud.terminated().length > 0);
     },
   ],
@@ -176,7 +176,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     },
   ]),
   [
-    "a machine whose waiting run another one took while AWS couldn't be reached is given back 3 minutes after that, and not at the first look that works",
+    "a machine whose waiting run another one took while AWS couldn't be reached is given back a minute after that, and not at the first look that works",
     "low",
     async (scene) => {
       const { cloud, look, connects, handsIn } = scene;
@@ -185,17 +185,19 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       await connects("ubuntu@rent-1");
       await handsIn("a");
       cloud.fails("Unable to locate credentials");
-      for (const ms of [LOOK, 4 * MINUTE]) assert.deepEqual(await look(ms), []);
+      for (const ms of [LOOK, 5 * MINUTE - 2 * LOOK]) assert.deepEqual(await look(ms), []);
       mini.ends({ code: 0 });
       await until("mini has the run", () => mini.has() === "/a");
       cloud.fails(null);
-      assert.deepEqual(await look(MINUTE), [], "the first look that AWS answers");
-      assert.deepEqual(await look(2 * MINUTE - LOOK), []);
+      const calls = cloud.calls();
+      assert.deepEqual(await look(2 * LOOK), [], "the first look that AWS answers");
+      assert.ok(cloud.calls() > calls, "AWS is asked again 5 minutes after it failed");
+      assert.deepEqual(await look(), []);
       assert.deepEqual(await look(), ["rent-1"]);
     },
   ],
   [
-    "a machine that a run waited for is given back 3 minutes after another one took that run",
+    "a machine that a run waited for is given back a minute after another one took that run",
     "low",
     async (scene) => {
       const { cloud, look, connects, handsIn } = scene;
@@ -206,12 +208,12 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       assert.deepEqual(await look(5 * MINUTE), []);
       mini.ends({ code: 0 });
       await until("mini has the run", () => mini.has() === "/a");
-      assert.deepEqual(await look(3 * MINUTE - LOOK), []);
+      assert.deepEqual(await look(MINUTE - LOOK), []);
       assert.deepEqual(await look(), ["rent-1"]);
     },
   ],
   [
-    "a spiked machine is given back once it has been connected with no run for 3 minutes, and not at 2 minutes 59 seconds, and its line says why",
+    "a spiked machine is given back once it has been connected with no run for a minute, and not at 59 seconds, and its line says why",
     "low",
     async (scene) => {
       const { cloud, look, pass, works } = scene;
@@ -219,16 +221,16 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       const first = await works("ubuntu@rent-10001");
       pass(SECOND);
       await works("ubuntu@rent-10002");
-      assert.deepEqual(await look(3 * MINUTE - SECOND), ["rent-10001"]);
+      assert.deepEqual(await look(MINUTE - SECOND), ["rent-10001"]);
       await until("it is terminated", () => cloud.terminated().length > 0);
       await first.leave();
       const lines = () => readScaled().filter(({ did }) => did === "gave-back") as GaveBack[];
       await until("there is a line", () => lines().length > 0);
-      assert.deepEqual(lines().map(({ machines, why }) => [machines, why]), [[["rent-10001"], "idle for 3 min, with no run waiting"]]);
+      assert.deepEqual(lines().map(({ machines, why }) => [machines, why]), [[["rent-10001"], "idle for 1 min, with no run waiting"]]);
     },
   ],
   [
-    "a spiked machine isn't given back while a run waits that it could take, and is 3 minutes after another one took that run",
+    "a spiked machine isn't given back while a run waits that it could take, and is a minute after another one took that run",
     "low",
     async (scene) => {
       const { look, connects, handsIn } = scene;
@@ -239,7 +241,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       assert.deepEqual(await look(5 * MINUTE), []);
       mini.ends({ code: 0 });
       await until("mini has the run", () => mini.has() === "/a");
-      assert.deepEqual(await look(3 * MINUTE - LOOK), []);
+      assert.deepEqual(await look(MINUTE - LOOK), []);
       assert.deepEqual(await look(), ["rent-10001"]);
     },
   ],

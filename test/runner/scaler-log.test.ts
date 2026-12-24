@@ -191,7 +191,7 @@ const notAllowed = (name: string) => `No machine was rented as ${name}. AWS said
 const NO_SIGN_IN = "Unable to locate credentials";
 
 const gaveBack = (time: number, name: string, why: string) => ({ time, did: "gave-back" as const, machines: [name], why });
-const IDLE_AT_LOW = "idle for 3 min, with no run waiting";
+const IDLE_AT_LOW = "idle for 1 min, with no run waiting";
 const SILENT = "no worker was connected for 10 min";
 
 /** Has the worker of rent-1 go once its instance is terminated, and waits until there is a line. */
@@ -205,14 +205,14 @@ async function goes({ cloud, pass }: Scene, machine: Working): Promise<void> {
 /** Each row is how things stand, the level, and what happens then. */
 const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void>][] = [
   ...([
-    ["is idle for 3 minutes at low", "low", IDLE_AT_LOW, async ({ look }) => {
-      assert.deepEqual(await look(3 * MINUTE), ["rent-1"]);
+    ["is idle for a minute at low", "low", IDLE_AT_LOW, async ({ look }) => {
+      assert.deepEqual(await look(MINUTE), ["rent-1"]);
     }],
-    ["is idle for 3 minutes at moderate", "moderate", "idle for 3 min, with no run waiting", async ({ look }) => {
-      assert.deepEqual(await look(3 * MINUTE), ["rent-1"]);
+    ["is idle for a minute at moderate", "moderate", "idle for 1 min, with no run waiting", async ({ look }) => {
+      assert.deepEqual(await look(MINUTE), ["rent-1"]);
     }],
-    ["is idle for 3 minutes at low, and whose worker goes only once the level is off,", "low", IDLE_AT_LOW, async ({ cloud, look }) => {
-      assert.deepEqual(await look(3 * MINUTE), ["rent-1"]);
+    ["is idle for a minute at low, and whose worker goes only once the level is off,", "low", IDLE_AT_LOW, async ({ cloud, look }) => {
+      assert.deepEqual(await look(MINUTE), ["rent-1"]);
       await until("it is terminated", () => cloud.terminated().length > 0);
       await setLevel("off");
       assert.deepEqual(await look(), ["rent-1"], "its worker is still there, and the dispatcher has read the new level");
@@ -224,8 +224,8 @@ const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void
       await setLevel("low");
       assert.deepEqual(await look(), ["rent-1"]);
     }],
-    ["was idle for a minute at low when the level went to off", "low", "the level went to off, and it had no run", async ({ look }) => {
-      assert.deepEqual(await look(MINUTE), []);
+    ["was idle for 30 seconds at low when the level went to off", "low", "the level went to off, and it had no run", async ({ look }) => {
+      assert.deepEqual(await look(2 * LOOK), []);
       await setLevel("off");
       assert.deepEqual(await look(), ["rent-1"]);
     }],
@@ -276,7 +276,7 @@ const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void
       cloud.add("rent-1");
       const machine = await works("ubuntu@rent-1");
       const goesOn = cloud.holdsLists();
-      assert.deepEqual(await look(3 * MINUTE), ["rent-1"]);
+      assert.deepEqual(await look(MINUTE), ["rent-1"]);
       const run = await handsIn("a"); // It isn't switched off yet, since that waits for AWS.
       await until("it has a run", () => machine.has() !== null);
       goesOn();
@@ -288,7 +288,7 @@ const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void
       machine.passAll();
       await allEnded([run]);
       await until("it has no run", isFree("ubuntu@rent-1"));
-      assert.deepEqual(await look(3 * MINUTE), ["rent-1"]);
+      assert.deepEqual(await look(MINUTE), ["rent-1"]);
       await goes(scene, machine);
       assert.deepEqual(kept(), [gaveBack(Date.now(), "rent-1", IDLE_AT_LOW)]);
     },
@@ -300,7 +300,7 @@ const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void
       const { cloud, here, look, works } = scene;
       cloud.add("rent-1");
       const machine = await works("ubuntu@rent-1");
-      assert.deepEqual(await look(3 * MINUTE), ["rent-1"]);
+      assert.deepEqual(await look(MINUTE), ["rent-1"]);
       await until("it is terminated", () => cloud.terminated().length > 0);
       mkdirSync(dispatcherFile("held")); // Which can't be read then.
       await goes(scene, machine);

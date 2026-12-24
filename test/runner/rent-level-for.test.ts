@@ -202,7 +202,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       cloud.fails("You are not authorized", "terminate-instances");
       const why = `${cantReach("You are not authorized")}rent-1 wasn't given back. It gets test runs again.\n`;
       const said = () => here.said().split(why).length - 1;
-      await look(3 * MINUTE);
+      await look(MINUTE);
       await until("it says why", () => said() > 0);
       assert.deepEqual([await look(4 * MINUTE), await look()], [[], []]);
       assert.deepEqual([cloud.calls("terminate-instances"), said()], [1, 1]);

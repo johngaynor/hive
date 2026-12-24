@@ -47,9 +47,9 @@ type Row = [level: string, rents: string, most: string, idle: string];
 /** What each level does, as the table is to say it. */
 const TABLE: Row[] = [
   ["off", "nothing", "0", "at once"],
-  ["low", "each run that waits 10 min", "5", "3 min"],
-  ["moderate", "each run that waits 5 min, or at once when 5 wait", "8", "3 min"],
-  ["aggressive", "each waiting run, plus 1 spare", "32", "3 min"],
+  ["low", "each run that waits 10 min", "5", "1 min"],
+  ["moderate", "each run that waits 5 min, or at once when 5 wait", "8", "1 min"],
+  ["aggressive", "each waiting run, plus 1 spare", "32", "1 min"],
   ["max", "nothing: all at once, for a set time", "32", "never"],
 ];
 /** The same as autoscaler.ts prints it. */
@@ -100,12 +100,12 @@ const KINDS = asFile([
   { time: "2026-12-22T14:05:41.000Z", did: "level", from: "low", to: "moderate", why: "you set it, from now on" },
   { time: "2026-12-22T14:21:02.000Z", did: "rented", machines: ["rent-15", "rent-16"], why: "2 runs waited, with 6 of 8 rented" },
   { time: "2026-12-22T14:22:00.000Z", did: "kept", machines: ["rent-4"], why: "a run waits" },
-  { time: "2026-12-22T15:02:17.000Z", did: "gave-back", machines: ["rent-15"], why: "idle for 3 min, with no run waiting" },
+  { time: "2026-12-22T15:02:17.000Z", did: "gave-back", machines: ["rent-15"], why: "idle for 1 min, with no run waiting" },
   { time: "2026-12-22T17:05:47.000Z", did: "refused", machines: [], why: "AWS said:\n  \u001bno" },
 ]);
 const KINDS_SAID = [
   { time: "2026-12-22T17:05:47.000Z", did: "refused", what: "", why: "AWS said:\n  ␛no" },
-  { time: "2026-12-22T15:02:17.000Z", did: "gave-back", what: "rent-15", why: "idle for 3 min, with no run waiting" },
+  { time: "2026-12-22T15:02:17.000Z", did: "gave-back", what: "rent-15", why: "idle for 1 min, with no run waiting" },
   { time: "2026-12-22T14:21:02.000Z", did: "rented", what: "rent-15, rent-16", why: "2 runs waited, with 6 of 8 rented" },
   { time: "2026-12-22T14:05:41.000Z", did: "level", what: "low → moderate", why: "you set it, from now on" },
 ];
@@ -143,7 +143,7 @@ for (const [what, file, dispatcher, prints, scaler] of PRINTS) {
 
 /** What hive says that a level does, by its name. */
 const DOES: Record<string, string> = {
-  low: ": the dispatcher rents a machine for each run that has waited 10 minutes, 5 at most, and gives each back after 3 minutes with no run. A run that no busy machine could take doesn't wait.",
+  low: ": the dispatcher rents a machine for each run that has waited 10 minutes, 5 at most, and gives each back after 1 minute with no run. A run that no busy machine could take doesn't wait.",
   max: ": the dispatcher rents 32 machines at once, on spot only, and gives none back for being idle.",
 };
 /** Each row is what level.ts is given while moderate holds, and for how long that level then holds, with null for no end, or why it is refused. */
@@ -188,7 +188,7 @@ for (const [args, gives] of SETS) {
 
 /** Each row is what the level's file has, how spike.ts then ends, and what it says, with ~ for the test's home folder, whose name has a control character: on stdout when it asks for a spike, and else on stderr. rent-spike.test.ts has every way in which hive refuses one. */
 const SPIKES: [level: string, code: number, says: string][] = [
-  ["low", 0, "Asked the dispatcher to rent up to 32 machines. The level stays low, which gives each back after 3 minutes with no run.\n"],
+  ["low", 0, "Asked the dispatcher to rent up to 32 machines. The level stays low, which gives each back after 1 minute with no run.\n"],
   ["off", 1, "The level is off, which gives each machine back as soon as it has no run, so a spike would rent for nothing. Set another level with hive rent level, then spike again.\n"],
   ["fast", 1, `${NO_LEVEL}\n`],
 ];
@@ -317,7 +317,7 @@ test("each line of the Autoscaler tile's list has its time, what was done in its
   await answer(says({ level: MODERATE, dispatcher: running(0), did: { lines: [
     { time: at(14, 21, 2), did: "rented", what: "rent-15, rent-16", why: "2 runs waited, with 6 of 8 rented" },
     { time: at(14, 12, 11), did: "refused", what: "", why: REFUSED },
-    { time: at(9, 2, 48), did: "gave-back", what: "rent-2", why: "idle for 3 min, with no run waiting" },
+    { time: at(9, 2, 48), did: "gave-back", what: "rent-2", why: "idle for 1 min, with no run waiting" },
     { time: new Date(2025, 11, 30, 23, 58, 20).toISOString(), did: "level", what: "low → moderate", why: "you set it, for 2h" },
   ] } }));
   const { ids } = see();
@@ -325,7 +325,7 @@ test("each line of the Autoscaler tile's list has its time, what was done in its
   assert.deepEqual(rows, [
     [["14:21:02", "dim"], ["Rented", "accent"], ["rent-15, rent-16", "foreground"], ["2 runs waited, with 6 of 8 rented", "muted"]],
     [["14:12:11", "dim"], ["Refused", "ansi1"], ["hive can't reach AWS: Unable to locate credentials.", "muted"]],
-    [["09:02:48", "dim"], ["Gave back", "foreground"], ["rent-2", "foreground"], ["idle for 3 min, with no run waiting", "muted"]],
+    [["09:02:48", "dim"], ["Gave back", "foreground"], ["rent-2", "foreground"], ["idle for 1 min, with no run waiting", "muted"]],
     [["23:58:20", "dim"], ["Level", "accent"], ["low → moderate", "foreground"], ["you set it, for 2h", "muted"]],
   ]);
   const cutOf = (id: string) => [ids.get(id).cut, ids.get(id).tip];

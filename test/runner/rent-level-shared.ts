@@ -204,10 +204,10 @@ export const allEnded = (runs: HandedIn[]) => until("every run has ended", () =>
 export const standOf = async (name: string) => (await standsHere())!.machines.find((one) => one.name === name);
 export const isFree = (name: string) => async () => (await standsHere())!.machines.some((one) => one.name === name && one.state === "idle");
 
-/** Waits until the machine, which has no run any more, is given back by the rules of off: within a minute by the test's clock, where low takes 3. The first look can come before its worker has asked for another run. */
+/** Waits until the machine, which has no run any more, is given back by the rules of off: within 45 seconds by the test's clock, where low takes a minute. The first look can come before its worker has asked for another run. */
 export async function givenBackAtOnce({ cloud, look }: Scene, name: string): Promise<void> {
   let leaving: string[] = [];
-  for (let looks = 0; looks < 4 && leaving.length === 0; looks++) leaving = await look();
-  assert.deepEqual(leaving, [name], "it is given back within a minute");
+  for (let looks = 0; looks < 3 && leaving.length === 0; looks++) leaving = await look();
+  assert.deepEqual(leaving, [name], "it is given back within 45 seconds");
   await until("it is terminated", () => cloud.terminated().length > 0);
 }
