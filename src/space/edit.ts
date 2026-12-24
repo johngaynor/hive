@@ -22,7 +22,7 @@ import { HiveError, saidBy } from "../error.ts";
 import { readForCards } from "../factory/expand.ts";
 import { quoted } from "../plain.ts";
 import { FactoryError } from "../factory/factory.ts";
-import { checkoutOf, git } from "../git/git.ts";
+import { checkoutOf, git, hidesCheckout } from "../git/git.ts";
 import { readRun } from "../card/run-file.ts";
 import { SpacesUnread, eachLink, factoryOfSpace, followedRepos, isOfBare, linkedCheckout, linkedRepos, listed, ownFactories, repoCalled, resolveFactory, spacesWith, whoseFactory, whyNotFor } from "./space.ts";
 import { linear, openIssues } from "../trackers/linear.ts";
@@ -302,7 +302,7 @@ function reposOf(space: string, refuse: (why: string) => HiveError): string[] {
     if (holds === null) return []; // It is in no checkout.
     try {
       git(main, "rev-parse", "--resolve-git-dir", holds); // Git passes over a .git that it can't open, and may take a repo further up in its place.
-      if (git(main, "rev-parse", "--is-inside-work-tree") !== "true" && checkoutOf(main) === null) return []; // It is a bare repo, or a repo's own .git, and not a repo whose core.worktree is another folder.
+      if (git(main, "rev-parse", "--is-inside-work-tree") !== "true" && checkoutOf(main) === null && !hidesCheckout(main)) return []; // It is a bare repo, or a repo's own .git, and not a repo whose core.worktree is another folder or that has files with core.bare on.
       return [real(worktreesOf(main).repo)];
     } catch (error) {
       if (isOfBare(holds, error)) return []; // It is such a one, and has a commondir.
@@ -400,7 +400,7 @@ export function removeSpace({ name, dryRun = false }: { name: string; dryRun?: b
     let repo: string | null = null;
     try {
       const real = realpathSync.native(path.join(repos, entry));
-      if (linkedCheckout(real) !== null) repo = worktreesOf(real).repo;
+      if (linkedCheckout(real) !== null || hidesCheckout(real)) repo = worktreesOf(real).repo; // In the second, git goes on in the worktrees, so a card may be under way.
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; // A link that leads nowhere is removed all the same.
     }

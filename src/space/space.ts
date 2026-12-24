@@ -26,7 +26,7 @@ import type { Designs } from "../repo/design.ts";
 import { readForCards } from "../factory/expand.ts";
 import { FactoryError, graphOf } from "../factory/factory.ts";
 import type { FactoryGraph } from "../factory/factory.ts";
-import { checkoutOf, git, hasNoCheckout } from "../git/git.ts";
+import { checkoutOf, git, hasNoCheckout, hidesCheckout } from "../git/git.ts";
 import { githubRepoOf } from "../git/github-repo.ts";
 import { NoGitInMain, NoGitThere, namesWorktree } from "../git/place.ts";
 import { worktreesOf } from "../git/worktree.ts";
@@ -307,7 +307,7 @@ function missingAt(file: string): string {
   return real;
 }
 
-/** Why the repo in `main`, where git failed with `error`, can't be opened, or null when there is no repo with a checkout there. Where hive refused to run git, there is one, also when its .git is gone, but not where git would find no checkout anyway. */
+/** Why the repo in `main`, where git failed with `error`, can't be opened, or null when there is no repo with a checkout there. Where hive refused to run git, there is one, also when its .git is gone, but not when the repo there has none, as a bare one. */
 function whyClosed(main: string, error: unknown): string | null {
   if (error instanceof HiveError && !isOfNoCheckout(error)) return error.message;
   try {
@@ -319,13 +319,13 @@ function whyClosed(main: string, error: unknown): string | null {
   return leadsToBare(main, error) ? null : saidBy(error);
 }
 
-/** Whether the .git of `main`, where git finds no checkout, is or leads to a git folder that git can use, as that of a bare repo. A repo whose .git git can't use may be damaged, and git may have gone past it to a bare repo further up. `error` is how git failed, or hive's refusal to run it. */
+/** Whether the .git of `main`, where git finds no checkout, is or leads to the git folder of a bare repo, which git can use. A repo whose .git git can't use may be damaged, and git may have gone past it to a bare repo further up. One with files isn't bare, also with core.bare on. `error` is how git failed, or hive's refusal to run it in a repo that has no checkout, as isOfNoCheckout tells. */
 function leadsToBare(main: string, error: unknown): boolean {
   const dotGit = path.join(main, ".git");
   if (error instanceof NoGitInMain) return goesBy(error) === dotGit;
   try {
     git(main, "rev-parse", "--resolve-git-dir", dotGit);
-    return git(main, "rev-parse", "--is-inside-work-tree") === "false";
+    return git(main, "rev-parse", "--is-inside-work-tree") === "false" && !hidesCheckout(main);
   } catch {
     return false;
   }
@@ -420,16 +420,16 @@ function openedAt(main: string, own: string | null): Opened {
   }
 }
 
-/** Whether `error` is hive's refusal to run git where git would find no checkout anyway, as hasNoCheckout tells. A link to a bare repo counts for nothing in a space, with a commondir in it as without. */
+/** Whether `error` is hive's refusal to run git in a repo that has no checkout there, as hasNoCheckout tells. A link to a bare repo counts for nothing in a space, with a commondir in it as without. */
 const isOfNoCheckout = (error: unknown): error is NoGitInMain => error instanceof NoGitInMain && hasNoCheckout(error);
 
 /** What git would go by where hive refused to run it: the .git of the main folder, or the git folder itself. */
 const goesBy = ({ folder, gitDir, inGitFolder }: NoGitInMain) => (inGitFolder ? gitDir : path.join(folder, ".git"));
 
-/** Whether `error` is hive's refusal to run git where git would go by `holds`, a .git or a git folder itself, and find no checkout, as with a bare repo. When git can't use the nearest one, it goes past it, maybe to a bare repo further up, and so by another. */
+/** Whether `error` is hive's refusal to run git where git would go by `holds`, a .git or a git folder itself, and the repo has no checkout, as a bare one. When git can't use the nearest one, it goes past it, maybe to a bare repo further up, and so by another. */
 export const isOfBare = (holds: string, error: unknown): boolean => isOfNoCheckout(error) && goesBy(error) === holds;
 
-/** The checkout that `folder`, where a link of a space leads, is in, as checkoutOf gives it, or null also where hive runs no git and git would find none anyway. */
+/** The checkout that `folder`, where a link of a space leads, is in, as checkoutOf gives it, or null also where hive runs no git and the repo has none, as a bare one. */
 export function linkedCheckout(folder: string): string | null {
   try {
     return checkoutOf(folder);

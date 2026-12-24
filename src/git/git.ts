@@ -3,7 +3,7 @@
 // card in the folder that all of the repo's worktrees share.
 
 import { execFile, execFileSync } from "node:child_process";
-import { accessSync, appendFileSync, constants, mkdirSync, statSync } from "node:fs";
+import { accessSync, appendFileSync, constants, existsSync, mkdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { HiveError } from "../error.ts";
@@ -176,15 +176,19 @@ export function settingOf(folder: string, env: NodeJS.ProcessEnv, setting: strin
 }
 
 /**
- * Whether git would find no checkout where hive ran none, as `refusal` says, if
- * the repo's git folder had no commondir, as in a bare repo. The settings in the
- * git folder say so, as they do to git: there is none with core.bare on, and else
- * there is one where core.worktree names it, or where git comes to a .git before
- * the git folder itself. When they can't be read, this says no, since git can't
- * open the repo then, and says why. The git that reads them is given them as
- * files and starts in /, so it obeys none of them.
+ * Whether the repo with the git folder `gitDir` has no checkout where git goes by
+ * that folder, as a bare repo has none. `inGitFolder` is as NoGitInMain has it. A
+ * commondir in the git folder counts for nothing here. The settings there say it,
+ * as they do to git: there is none with core.bare on, and else there is one where
+ * core.worktree names it, or where git comes to a .git before the git folder
+ * itself. But a git folder with an index is of a repo with files, so core.bare
+ * doesn't count there, though git finds no checkout then either: something has
+ * set it. A bare repo has no index, since each of its worktrees has one in its own
+ * git folder. When the settings can't be read, this says no, since git can't open
+ * the repo then, and says why. The git that reads them is given them as files and
+ * starts in /, so it obeys none of them.
  */
-export function hasNoCheckout({ gitDir, inGitFolder }: NoGitInMain): boolean {
+export function hasNoCheckout({ gitDir, inGitFolder }: Pick<NoGitInMain, "gitDir" | "inGitFolder">): boolean {
   const valueIn = (name: string, setting: string, ...how: string[]) => {
     const file = path.join(gitDir, name);
     const found = statSync(file, { throwIfNoEntry: false });
@@ -197,7 +201,18 @@ export function hasNoCheckout({ gitDir, inGitFolder }: NoGitInMain): boolean {
     if (valueIn("config", "core.repositoryFormatVersion") === undefined) return inGitFolder; // git goes by none of the settings below then.
     const files = valueIn("config", "extensions.worktreeConfig", "--bool") === "true" ? ["config.worktree", "config"] : ["config"];
     const value = (setting: string, ...how: string[]) => files.map((name) => valueIn(name, setting, ...how)).find((one) => one !== undefined);
-    return value("core.bare", "--bool") === "true" || (inGitFolder && value("core.worktree") === undefined);
+    const isBare = value("core.bare", "--bool") === "true" && !existsSync(path.join(gitDir, "index"));
+    return isBare || (inGitFolder && value("core.worktree") === undefined);
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the repo that git finds in `folder`, where it finds no checkout, has one all the same, as hasNoCheckout tells: core.bare is on, though the repo has files. Git goes on in the repo's worktrees then. This says no where git finds no repo or fails, and where hive runs none. */
+export function hidesCheckout(folder: string): boolean {
+  try {
+    const [inGitFolder, ...gitDir] = git(folder, "rev-parse", "--is-inside-git-dir", "--absolute-git-dir").split("\n");
+    return !hasNoCheckout({ gitDir: gitDir.join("\n"), inGitFolder: inGitFolder === "true" });
   } catch {
     return false;
   }

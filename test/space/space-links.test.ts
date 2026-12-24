@@ -313,6 +313,35 @@ for (const [what, linked] of [["a repo", "inner"], ["a folder in a repo", "inner
   });
 }
 
+/** Each row is what has become of a repo with files, what makes it so, and how what hive says of a card that is under way there through the space's own factory goes on, given the repo's main folder and the card's worktree. */
+const UNDER_WAY: [what: string, spoil: (checkout: string) => void, says: (checkout: string, folder: string) => string][] = [
+  ["core.bare is on in the repo's config", (checkout) => git(checkout, "config", "core.bare", "true"), (_, folder) => `:\n  ${folder}\n`],
+  ["the repo's git folder has a commondir", (checkout) => writeFileSync(path.join(checkout, ".git/commondir"), ""), (checkout) => `hive runs no git in ${checkout}, since `],
+  [
+    "core.bare is on in the repo's config and its git folder has a commondir",
+    (checkout) => {
+      git(checkout, "config", "core.bare", "true");
+      writeFileSync(path.join(checkout, ".git/commondir"), "");
+    },
+    (checkout) => `hive runs no git in ${checkout}, since `,
+  ],
+];
+for (const [what, spoil, says] of UNDER_WAY) {
+  test(`hive space remove and hive space rename leave the space of a card that is under way through its own factory as it is, also when ${what}`, (t) => {
+    const { checkout, space, name } = spaced(t);
+    const { folder } = makeWorktree(checkout, "A card");
+    saveRun({ ...newRun("A card", folder), factory: path.join(space, "factories/small") });
+    spoil(checkout);
+    const before = spaces();
+    for (const args of [["remove", name], ["rename", name, `${name}-now`]]) {
+      const { status, stdout, stderr } = hive(path.dirname(checkout), "space", ...args);
+      assert.deepEqual([status, stdout], [1, ""], args[0]);
+      assert.ok(stderr.includes(says(checkout, folder)), stderr);
+      assert.deepEqual(spaces(), before);
+    }
+  });
+}
+
 test("hive space remove isn't held back by a card under way whose factory was expanded from one of the space's own, which goes on", (t) => {
   const { sha } = sharedDefault(t, () => {}, { ownHome: false });
   const { checkout, space, name } = spaced(t);

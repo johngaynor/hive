@@ -9,6 +9,8 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
+import { saidBy } from "../../src/error.ts";
+import { git } from "../../src/git/git.ts";
 import { cardName, worktreesOf } from "../../src/git/worktree.ts";
 import { lockWatch, watchOf } from "../../src/watch/file.ts";
 import { KEY, ME, STATES, clonedRepo, commands, fakeClaude, fakeGh, inSpace, linearIssue, linkLost, setEnv, until, whyRefused } from "../fake-claude.ts";
@@ -149,6 +151,16 @@ function gitIn(t: TestContext, { checkout }: Repo, instead: string): void {
   commands(t, { git: `case "$(pwd -P) $*" in "${checkout} "*--show-toplevel*) ${instead} ;; esac\nPATH="${PATH}" exec git "$@"` });
 }
 
+/** What git itself says when it finds no checkout in the main folder of `repo`. */
+function whyNoCheckout({ checkout }: Repo): string {
+  try {
+    return assert.fail(`git finds the checkout ${git(checkout, "rev-parse", "--show-toplevel")}`);
+  } catch (error) {
+    if (error instanceof assert.AssertionError) throw error;
+    return saidBy(error);
+  }
+}
+
 /** Each row is what keeps hive from telling whether it may start a watch for each repo, what makes it so, which may give back a function that undoes it, what hive says, and its exit code. */
 const UNTOLD: [why: string, set: (t: TestContext, space: string, repos: Repo[]) => (() => void) | void, says: (space: string, repos: Repo[]) => string, code: number][] = [
   [
@@ -215,6 +227,12 @@ const UNTOLD: [why: string, set: (t: TestContext, space: string, repos: Repo[]) 
     "the git folder of one repo has a commondir",
     (_, __, [, one]) => writeFileSync(path.join(one!.checkout, ".git/commondir"), ""),
     (_, [, one]) => `hive can't open these repos of the space acme, so it starts a watch for none:\n  ${one!.name}: hive runs no git in ${one!.checkout}, since the git folder of its repo, ${one!.checkout}/.git, has a commondir, and git would obey the settings of the folder that this names. Only the git folder of a worktree is to have one. Look at what made it, and then remove ${one!.checkout}/.git/commondir.\n`,
+    1,
+  ],
+  [
+    "core.bare is on in the config of one repo, which has files",
+    (_, __, [, one]) => void git(one!.checkout, "config", "core.bare", "true"),
+    (_, [, one]) => `hive can't open these repos of the space acme, so it starts a watch for none:\n  ${one!.name}: ${whyNoCheckout(one!)}\n`,
     1,
   ],
   [

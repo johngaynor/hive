@@ -1315,6 +1315,15 @@ const NO_CHECKOUT: [what: string, make: (t: TestContext) => Linked][] = [
     },
   ],
   [
+    "a folder whose .git leads to a bare repo with a worktree, which alone has an index",
+    (t) => {
+      const { folder, gitDir } = bareProject(t);
+      git(gitDir, "fetch", "--quiet", clonedRepo(t, { space: false }).checkout, "HEAD");
+      git(gitDir, "worktree", "add", "--quiet", "--detach", path.join(folder, "a-worktree"), "FETCH_HEAD");
+      return { folder, gitDir };
+    },
+  ],
+  [
     "a git folder whose config names a folder with files but has no version, so that git doesn't go by it",
     (t) => {
       const { folder, gitDir } = namingFiles(t);
@@ -1402,6 +1411,15 @@ const STILL_REPO: [what: string, make: (t: TestContext) => Linked, counts: boole
     },
     true,
   ],
+  [
+    "a repo with files whose config has core.bare on",
+    (t) => {
+      const { checkout } = clonedRepo(t, { space: false });
+      git(checkout, "config", "core.bare", "true");
+      return { folder: checkout, gitDir: path.join(checkout, ".git") };
+    },
+    true,
+  ],
   ["a git folder whose config may not be read later", namingFiles, true, (gitDir) => chmodSync(path.join(gitDir, "config"), 0o000)],
   ["a git folder whose config is a folder later", namingFiles, true, (gitDir) => (rmSync(path.join(gitDir, "config")), mkdirSync(path.join(gitDir, "config")))],
   [
@@ -1427,16 +1445,29 @@ const STILL_REPO: [what: string, make: (t: TestContext) => Linked, counts: boole
 for (const [what, make, counts, spoil = () => {}] of STILL_REPO) {
   test(`a link to ${what} isn't passed over in a space, also while the git folder that git goes by there has a commondir`, (t) => {
     const { checkout } = clonedRepo(t, { space: false });
-    const space = inSpace(t, checkout);
+    const space = inSpace(t, checkout, { file: "factory: default\nrepo-factories:\n  other: docs\n" });
     const { folder, gitDir } = make(t);
     symlinkSync(folder, path.join(space, "repos/other"));
     const { repos, closed } = openedRepos(space);
-    assert.deepEqual([...repos, ...closed].map(({ name }) => name).sort(), [path.basename(path.dirname(checkout)), "other"]);
     spoil(gitDir);
     writeFileSync(path.join(gitDir, "commondir"), "");
-    assert.deepEqual(openedRepos(space).closed, [{ name: "other", why: whyRefused(folder) }]);
-    assert.equal(hasSeveralRepos(space), counts);
-    assert.deepEqual(otherReposOf(checkout), counts ? [{ name: "other", folder }] : []);
+    const why = whyRefused(folder);
+    const said = {
+      before: [...repos, ...closed].map(({ name }) => name).sort(),
+      closed: openedRepos(space).closed,
+      several: hasSeveralRepos(space),
+      others: otherReposOf(checkout),
+      refused: allReposOfSpace(space)?.refused,
+      problems: listSpaces().find(({ name }) => name === "acme")?.repos?.map(({ problem }) => problem),
+    };
+    assert.deepEqual(said, {
+      before: [path.basename(path.dirname(checkout)), "other"],
+      closed: [{ name: "other", why }],
+      several: counts,
+      others: counts ? [{ name: "other", folder }] : [],
+      refused: counts ? [{ link: "other", why }] : [],
+      problems: [counts ? undefined : `hive can't open this repo: ${why}`],
+    });
   });
 }
 
