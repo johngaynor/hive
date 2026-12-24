@@ -98,7 +98,7 @@ test("each scorer of a step has a judge of its own grade it before the next step
     assert.equal(given(args, "permission-mode"), "manual");
     for (const flag of ["resume", "allowedTools", "effort"]) assert.equal(given(args, flag), undefined, flag);
     const refused = given(args, "disallowedTools")!.split(",");
-    for (const tool of ["Edit", "Write", "NotebookEdit", "WebSearch", "WebFetch", "Agent", "Workflow"]) assert.ok(refused.includes(tool), tool);
+    for (const tool of ["Edit", "Write", "NotebookEdit", "WebSearch", "WebFetch", "Agent", "Workflow", "Skill"]) assert.ok(refused.includes(tool), tool);
     for (const part of [`Is the ${slug} right?`, "- `good`: It says who it is for.", "- `bad`\n", "A card", "The plan of it.", `The commits since then are ${from}..${to}, with any that it merged in from another branch.`, '"tests":222']) assert.ok(message.includes(part), `${part} is in:\n${message}`);
     assert.ok(!message.includes('"tests":111'), "a line of an earlier time that the step ran is left out");
     assert.doesNotMatch(message, /0\.5|0\.8/, "it isn't told the scores");
