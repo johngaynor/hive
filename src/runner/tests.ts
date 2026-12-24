@@ -18,7 +18,7 @@ import { setTimeout } from "node:timers/promises";
 import { headOf } from "../card/card.ts";
 import { fileFlaky } from "../card/flaky.ts";
 import { HIVE } from "../git/code.ts";
-import { countUse, testsBefore } from "./compute.ts";
+import { countUse, secondsBefore } from "./compute.ts";
 import type { Use } from "./compute.ts";
 import { HiveError, saidBy } from "../error.ts";
 import { factoryFor } from "../card/run-factory.ts";
@@ -59,11 +59,8 @@ const LOOK = 1000;
 /** What is said of a run that the dispatcher has no worker free for. */
 const WAITING = "Waiting for this run's turn.";
 
-/** Into how many shards a run goes at most while the dispatcher rents at the level max, in a repo whose test-shards is lower. docs/tests.md names it too. */
-const SHARDS_AT_MAX = 8;
-
-/** How many tests a run of some areas has at least to go in shards. One with fewer ends soon on one machine. docs/tests.md names it too. */
-const TESTS_TO_SPLIT = 500;
+/** How many seconds of tests each shard of a run is to have, by how long the tests took before. docs/tests.md names it too. */
+const SECONDS_A_SHARD = 100;
 
 /** The file in git's own folder that has what the tests print while an agent's run goes on. */
 const OUTPUT = "hive-tests-output.txt";
@@ -87,9 +84,9 @@ exit $code`;
  * have ended when an agent runs them, and gives back the exit code. After a run
  * that failed, the tests that did come last. While a dispatcher runs on this
  * computer, they go through that, and as shards, as testInParts says, when the
- * repo's hive.yaml on origin's default branch has test-shards, the run is of
- * all of them, or of areas with many tests, as hasMany says, and the
- * dispatcher's machines are free for them, as shardsNow says. Each area of the
+ * repo's hive.yaml on origin's default branch has test-shards, they took long
+ * enough before, as shardsWanted says, and the dispatcher's machines are free
+ * for them, as shardsNow says. Each area of the
  * run that test-on there pins goes as a run of its own, only to the machine that it is pinned to, and the rest leaves it out, as
  * partsOf says. Otherwise they run here at once, on a Mac in
  * hive's sandbox, as on a worker, and in the checkout of hive that runs this
@@ -142,7 +139,8 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
         const { shards, pins } = rulesFor(checkout, areas);
         for (const { area, machine } of pins) console.error(plain(`${area} runs on ${machine}, where the repo's hive.yaml pins it.`));
         const rest = restOf(areas, pins);
-        const split = shards === null || rest === null || (rest.areas.length > 0 && !hasMany(checkout, rest)) ? null : await shardsNow(shards, pins.length > 0);
+        const wanted = shards === null || rest === null ? 1 : shardsWanted(checkout, rest);
+        const split = shards === null || wanted === 1 ? null : await shardsNow(wanted, shards, pins.length > 0);
         const parts = partsOf(rest, pins, split);
         if (parts.length > 1) {
           const joined = await testInParts(dispatcher, checkout, queue, parts, split, { areas, first, card });
@@ -181,10 +179,10 @@ const holds = (outer: string, inner: string) => outer === inner || inner.startsW
 /**
  * How the repo's hive.yaml on origin's default branch has a run of `areas` of
  * `checkout` go, or of all the tests with none: into how many shards it can be
- * split, or null for none, and the pinned areas that it runs, by themselves or in
- * a folder that holds them.
- * When hive can't tell, or the repo's just test takes no areas, so that a pinned
- * one can't be a run of its own, there are none, and it says why.
+ * split at most, or null when it can't be, and the pinned areas that it runs, by
+ * themselves or in a folder that holds them. When hive can't tell, or the repo's
+ * just test takes no areas, so that a pinned one can't be a run of its own, there
+ * are none, and it says why.
  */
 function rulesFor(checkout: string, areas: string[]): { shards: number | null; pins: Pin[] } {
   const isAll = areas.length === 0;
@@ -229,22 +227,25 @@ function restOf(areas: string[], pins: Pin[]): Rest | null {
 const asOne = (hasPins: boolean) => `The ${hasPins ? "other " : ""}tests run as one, since`;
 
 /**
- * Whether the areas of a rest have so many tests that it is to go in shards, by the
- * newest run of them that left the same areas out and passed, as one or as shards,
- * since hive learns how many a run has only once it has started. When hive can't
- * tell, they haven't, and it says why.
+ * Into how many shards a rest is best split, by how long its tests took before, as
+ * secondsBefore says: one for each SECONDS_A_SHARD, to the nearest whole number, and
+ * at least 1, for a run that is better left whole. When hive can't tell how long
+ * they take, it is 1 too, and it says why.
  */
-function hasMany(checkout: string, { areas, without }: Rest): boolean {
-  const hasPins = without.length > 0;
-  let tests: number | null;
+function shardsWanted(checkout: string, { areas, without }: Rest): number {
+  const why = asOne(without.length > 0);
+  let seconds: number | null;
   try {
-    tests = testsBefore(checkout, areas, without);
+    seconds = secondsBefore(checkout, areas, without);
   } catch (error) {
-    console.error(plain(`${asOne(hasPins)} hive can't read how many tests these areas had: ${saidBy(error)}`));
-    return false;
+    console.error(plain(`${why} hive can't read how long these tests took: ${saidBy(error)}`));
+    return 1;
   }
-  if (tests === null) console.error(`${asOne(hasPins)} hive has counted no run of these areas that left out ${hasPins ? "exactly the pinned ones" : "no area"}, passed and reported its tests, so it can't tell how many they have.`);
-  return tests !== null && tests >= TESTS_TO_SPLIT;
+  if (seconds === null) {
+    console.error(`${why} hive has counted no run of these tests that passed, so it can't tell how long they take.`);
+    return 1;
+  }
+  return Math.max(1, Math.round(seconds / SECONDS_A_SHARD)); // It rounds a half up.
 }
 
 /** A run that hive test hands in to the dispatcher, by itself or as one of several that make up the run that was asked for. */
@@ -288,20 +289,21 @@ interface Split {
 }
 
 /**
- * Into how many shards a run of all the tests, or of areas with many, goes now,
- * when `testShards` is the test-shards of the repo's hive.yaml, or null for one run. It asks the dispatcher
- * how its machines stand, just before the run is handed in. The run goes as one,
- * and it says why, when a run waits for a machine, when fewer than 2 machines are
- * idle, or when the dispatcher can't say. Otherwise it goes as one shard for each
- * idle machine, and no more than `testShards`, or than SHARDS_AT_MAX when that is
- * higher and the dispatcher rents at the level max. A machine that the dispatcher
- * keeps as a spare doesn't count as idle, and a run that waits for the one machine
- * that it is pinned to doesn't count as one that waits. When the dispatcher has just ended, it
- * goes as one, and says nothing, since handing it in says that none runs. With
- * `hasPins`, all of this is of the rest of the run, beside its pinned areas. Those
- * aren't counted here, so one of them or a shard may wait for a machine.
+ * Into how many shards a run goes now that is best split into `wanted`, 2 or more,
+ * as shardsWanted has it, when `testShards` is the test-shards of the repo's
+ * hive.yaml. It asks the dispatcher how its machines stand, just before the run is
+ * handed in. The run goes as one, and it says why, when a run waits for a machine,
+ * when fewer than 2 machines are idle, or when the dispatcher can't say. Otherwise
+ * it goes as the smallest of `wanted`, `testShards` and the number of idle machines,
+ * and the first of those that is the smallest is why. The level that the dispatcher
+ * rents at changes nothing of it. A machine that the dispatcher keeps as a spare
+ * doesn't count as idle, and a run that waits for the one machine that it is pinned
+ * to doesn't count as one that waits. When the dispatcher has just ended, it goes as
+ * one, and says nothing, since handing it in says that none runs. With `hasPins`,
+ * all of this is of the rest of the run, beside its pinned areas. Those aren't
+ * counted here, so one of them or a shard may wait for a machine.
  */
-async function shardsNow(testShards: number, hasPins: boolean): Promise<Split | null> {
+async function shardsNow(wanted: number, testShards: number, hasPins: boolean): Promise<Split | null> {
   const why = asOne(hasPins);
   let stands: Stands | null;
   try {
@@ -321,9 +323,9 @@ async function shardsNow(testShards: number, hasPins: boolean): Promise<Split | 
     console.error(`${why} fewer than 2 machines are free.`);
     return null;
   }
-  const most = stands.level === "max" ? Math.max(testShards, SHARDS_AT_MAX) : testShards;
-  if (free < most) return { n: free, why: "one for each machine that is free" };
-  return { n: most, why: most === testShards ? "as the repo's hive.yaml says" : "the most at the level max" };
+  const n = Math.min(wanted, testShards, free);
+  if (n === wanted) return { n, why: "by how long they took before" };
+  return { n, why: n === testShards ? "as the repo's hive.yaml says" : "one for each machine that is free" };
 }
 
 /**

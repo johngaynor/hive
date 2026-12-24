@@ -118,26 +118,45 @@ export function usesOn(machine: string, most: number): Use[] {
     .slice(0, most);
 }
 
+/** How many of the newest runs secondsBefore goes by. docs/tests.md names it too. */
+const NEWEST = 5;
+
 /**
- * How many tests `areas` had in the newest run of them that passed and left out the
- * areas `without`, in the repo that `checkout` is of, or null when there is none.
- * Both can be in any order. That of a split run is the sum of its shards, and it
- * ended when the last of them did. One with a shard that failed or has no line
- * didn't pass, and a shard with no id is part of no run. A run of the areas that
- * left out none of those, or others, is another run, and one that didn't report its
- * tests is passed over. It throws when the runs can't be read.
+ * How many seconds a run of `areas`, or of all the tests with none, that leaves out
+ * the areas `without` took before as one, in the repo that `checkout` is of: the
+ * median of the newest runs that count, as runsBefore has them, or null when none
+ * does. One run alone would swing it, since machines differ in speed. A split run
+ * took the sum of what its shards took. It throws when the runs can't be read.
  */
-export function testsBefore(checkout: string, areas: string[], without: string[] = []): number | null {
+export function secondsBefore(checkout: string, areas: string[], without: string[] = []): number | null {
+  const took = runsBefore(checkout, areas, without)
+    .slice(0, NEWEST)
+    .map((run) => run.reduce((sum, { seconds }) => sum + seconds, 0))
+    .sort((a, b) => a - b);
+  if (took.length === 0) return null;
+  const half = took.length / 2;
+  return (took[Math.ceil(half) - 1]! + took[Math.floor(half)]!) / 2; // The same one twice, when their number is odd.
+}
+
+/**
+ * The runs of `areas`, or of all the tests with none, that passed and left out the
+ * areas `without`, in the repo that `checkout` is of, the newest first, each as its
+ * lines: one for a run that went as one, and one for each shard of a split run. Both
+ * lists of areas can be in any order. A split run ended when the last of its shards
+ * did. One with a shard that failed or has no line didn't pass, and a shard with no
+ * id is part of no run. A run of the areas that left out none of those, or others,
+ * is another run. It throws when the runs can't be read.
+ */
+function runsBefore(checkout: string, areas: string[], without: string[]): Use[][] {
   const repo = repoOf(checkout);
   const [asked, leftOut] = [setOf(areas), setOf(without)];
   const lines = readUses().filter((use) => use.repo === repo && setOf(use.areas) === asked && setOf(use.without) === leftOut);
   const asOne = lines.filter(({ shard }) => shard === undefined).map((use) => [use]);
   const split = Map.groupBy(lines.filter((use) => use.shard !== undefined && use.split !== undefined), (use) => use.split);
-  const before = [...asOne, ...[...split.values()].filter(hasEachShard)]
+  const ended = (run: Use[]) => Math.max(...run.map(({ time }) => Date.parse(time)));
+  return [...asOne, ...[...split.values()].filter(hasEachShard)]
     .filter((run) => run.every(({ passed }) => passed === true))
-    .map((run) => ({ ended: Math.max(...run.map(({ time }) => Date.parse(time))), tests: run.reduce((sum, { tests = 0 }) => sum + tests, 0) }))
-    .filter(({ tests }) => tests > 0);
-  return before.sort((a, b) => b.ended - a.ended)[0]?.tests ?? null;
+    .sort((a, b) => ended(b) - ended(a));
 }
 
 /** Whether the lines of a split run are all of its shards, from 1/n to n/n, each once. */

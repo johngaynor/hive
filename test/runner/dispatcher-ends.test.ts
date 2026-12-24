@@ -243,6 +243,7 @@ test("hive test cancels its shards and says why when a dispatcher of an older hi
     answer.end();
   };
   await standIn(t, asText({ waiting: true }), answers, () => ({ "x-run": "7", "x-areas": "yes" }));
+  countedBefore(600);
   const { said, ended } = startTest(t, repoWithFile(t, 2).checkout);
   assert.equal(await ended, 1);
   assert.match(said(), /The dispatcher runs an older hive, which can't run the tests in shards\. Start the dispatcher again, then run the tests again\.\n$/);
@@ -256,24 +257,56 @@ test("with test-shards, a run of all the tests goes as one when the dispatcher c
     answer.end();
   };
   await standIn(t, `${asText({ running: true })}${asText({ code: 0 })}`, answers, () => ({ "x-run": "7" }), (answer) => answer.writeHead(500).end());
+  countedBefore(600);
   const { said, ended } = startTest(t, repoWithFile(t, 2).checkout);
   assert.equal(await ended, 0, said());
   assert.deepEqual(said().match(/^The tests run as .*$/gm), ["The tests run as one, since the dispatcher can't say which machines are free: The dispatcher didn't say how its machines stand. It answered with 500."]);
   assert.deepEqual(asked.map(({ pathname, searchParams }) => [pathname, searchParams.get("shard")]), [["/runs", null]], "one run reached the queue, and it is no shard");
 });
 
-test("a run of all the tests goes as the shards that test-shards says, and no more, with a dispatcher of an older hive that doesn't say its level", async (t) => {
-  const shards: (string | null)[] = [];
-  const answers = (answer: ServerResponse, { method, url }: IncomingMessage) => {
-    if (method === "POST") shards.push(new URL(url!, "http://dispatcher").searchParams.get("shard"));
-    answer.end();
-  };
-  const workers = Array.from({ length: 8 }, (_, i) => ({ name: `mini-${i + 1}`, state: "idle", why: null, since: 5, checkout: null }));
-  await standIn(t, `${asText({ running: true })}${asText({ code: 0 })}`, answers, () => ({ "x-run": "7", "x-shards": "yes" }), (answer) => answer.writeHead(200).end(JSON.stringify({ workers, waiting: [] })));
-  const { said, ended } = startTest(t, repoWithFile(t, 2).checkout);
-  assert.equal(await ended, 0, said());
-  assert.deepEqual(shards.sort(), ["1/2", "2/2"]);
-});
+const BY_TIME = "by how long they took before";
+const BY_FILE = "as the repo's hive.yaml says";
+const BY_MACHINES = "one for each machine that is free";
+
+/** Each row is how many seconds the tests took before, as countedBefore takes them, the repo's test-shards, how many machines are free, how many shards the run goes as, and what decided that, or null when nothing is said of it. Then the level that the dispatcher says that it rents at, when it isn't of an older hive, and the areas that the run is of and how many tests they had, when it isn't of all the tests. */
+const SMALLEST: [seconds: number | number[], testShards: number, free: number, shards: number, why: string | null, given?: { level?: string; areas?: string[]; tests?: number }][] = [
+  [149, 32, 8, 1, null, { level: "low" }],
+  [150, 32, 8, 2, BY_TIME, { level: "low" }],
+  [630, 32, 8, 6, BY_TIME, { level: "low" }],
+  [[1100, 630, 640, 620, 650, 5000], 32, 8, 6, BY_TIME, { level: "low" }],
+  [630, 32, 3, 3, BY_MACHINES, { level: "low" }],
+  [630, 4, 8, 4, BY_FILE, { level: "low" }],
+  [630, 4, 8, 4, BY_FILE, { level: "max" }],
+  [630, 4, 8, 4, BY_FILE],
+  [400, 4, 4, 4, BY_TIME, { level: "low" }],
+  [630, 4, 4, 4, BY_FILE, { level: "low" }],
+  [300, 32, 8, 3, BY_TIME, { level: "low", areas: ["runner", "card"], tests: 300 }],
+  [90, 32, 8, 1, null, { level: "low", areas: ["runner", "card"], tests: 600 }],
+];
+
+for (const [seconds, testShards, free, n, why, { level, areas = [], tests } = {}] of SMALLEST) {
+  const of = areas.length === 0 ? "all the tests" : `areas that had ${tests} tests and`;
+  test(`a run of ${of} that took ${[seconds].flat().join(", ")} seconds before goes as ${n === 1 ? "one" : `${n} shards`}, with test-shards: ${testShards}, ${free} machines free and a dispatcher that ${level === undefined ? "doesn't say its level" : `is at the level ${level}`}`, async (t) => {
+    const shards: string[] = [];
+    let looks = 0;
+    const answers = (answer: ServerResponse, { method, url }: IncomingMessage) => {
+      if (method === "POST") shards.push(new URL(url!, "http://dispatcher").searchParams.get("shard") ?? "none");
+      answer.end();
+    };
+    const workers = Array.from({ length: free - 1 }, (_, i) => ({ name: `mini-${i + 1}`, state: "idle", why: null, since: 5, checkout: null })); // The dispatcher's own is free too, as in TWO_FREE.
+    const state = (answer: ServerResponse) => {
+      looks++;
+      return answer.writeHead(200).end(JSON.stringify({ workers, waiting: [], level }));
+    };
+    await standIn(t, `${asText({ running: true })}${asText({ code: 0 })}`, answers, () => ({ "x-run": "7", "x-areas": "yes", "x-shards": "yes" }), state);
+    countedBefore(seconds, areas, [], tests);
+    const { said, ended } = startTest(t, repoWithFile(t, testShards).checkout, ...areas);
+    assert.equal(await ended, 0, said());
+    assert.deepEqual(shards.sort(), n === 1 ? ["none"] : Array.from({ length: n }, (_, i) => `${i + 1}/${n}`));
+    assert.deepEqual(said().match(/^The tests run as .*$/gm) ?? [], why === null ? [] : [`The tests run as ${n} shards, ${why}, and what they print shows once all have ended.`]);
+    assert.equal(looks, n === 1 ? 0 : 1, "it asks how the machines stand only when it could split the run");
+  });
+}
 
 /** Each row is why hive test can't split the tests into shards, or tell whether the one area that it runs is pinned, the repo's hive.yaml, how the dispatcher's machines stand, what hive test prints of the control characters in it, and that area. */
 const CANT_TELL: [why: string, file: string, state: typeof TWO_FREE, says: RegExp, ...area: string[]][] = [
@@ -290,6 +323,7 @@ for (const [why, file, state, says, ...area] of CANT_TELL) {
       answer.end();
     };
     await standIn(t, `${asText({ running: true })}${asText({ code: 0 })}`, answers, () => ({ "x-run": "7", "x-areas": "yes" }), state);
+    countedBefore(600);
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("justfile");
     commitToOrigin("hive.yaml", file);
@@ -342,15 +376,19 @@ const HERDR_AS_ONE = [`${PINNED_AREA} on mini`, `herdr without ${PINNED_AREA}`];
 /** What hive test says when it hands either in, and could have split the rest, but for this. */
 const restAsOne = (why: string) => `${pinsTo("mini")}The other tests run as one, since ${why}\nThe tests go as 2 runs, and what they print shows once all have ended.\n`;
 
+/** Has the history say that all the tests but PINNED_AREA took long enough before to be split. */
+const ALL_BEFORE = () => countedBefore(600, [], [PINNED_AREA]);
+
 /** Each row is what a run is of, the repo's hive.yaml, the areas that hive test is given, each run that it hands in, in no order, and what it says first: the area and machine of each pin, or the whole of it. Then the just that it finds, when that isn't the usual one, and how the dispatcher's machines stand, when that isn't TWO_FREE. Then what makes the history that hive has of earlier runs, when it has one. */
 const WIDER: [of: string, file: string, areas: string[], runs: string[], says: [area: string, machine: string][] | string, given?: { just?: string; state?: typeof TWO_FREE; history?: () => void }][] = [
   ["all the tests as one", PINS_ONE, [], [`${PINNED_AREA} on mini`, `all without ${PINNED_AREA}`], [[PINNED_AREA, "mini"]]],
-  ["all the tests in 2 shards", `test-shards: 2\n${PINS_ONE}`, [], [`${PINNED_AREA} on mini`, `all without ${PINNED_AREA} shard 1/2`, `all without ${PINNED_AREA} shard 2/2`], [[PINNED_AREA, "mini"]]],
+  ["all the tests in 2 shards", `test-shards: 2\n${PINS_ONE}`, [], [`${PINNED_AREA} on mini`, `all without ${PINNED_AREA} shard 1/2`, `all without ${PINNED_AREA} shard 2/2`], [[PINNED_AREA, "mini"]], { history: ALL_BEFORE }],
+  ["all the tests, with test-shards and no earlier run,", `test-shards: 2\n${PINS_ONE}`, [], REST_AS_ONE, restAsOne("hive has counted no run of these tests that passed, so it can't tell how long they take.")],
   ["the folder that holds the pinned area", PINS_ONE, ["herdr"], [`${PINNED_AREA} on mini`, `herdr without ${PINNED_AREA}`], [[PINNED_AREA, "mini"]]],
-  ["the folder that holds the pinned area, with test-shards and no earlier run,", `test-shards: 2\n${PINS_ONE}`, ["herdr"], HERDR_AS_ONE, restAsOne("hive has counted no run of these areas that left out exactly the pinned ones, passed and reported its tests, so it can't tell how many they have.")],
-  ["the folder that holds the pinned area, with test-shards and a history that can't be read,", `test-shards: 2\n${PINS_ONE}`, ["herdr"], HERDR_AS_ONE, restAsOne("hive can't read how many tests these areas had: EISDIR: illegal operation on a directory, read"), { history: () => mkdirSync(path.join(hiveFolder(), "compute.jsonl")) }],
-  ["the folder that holds the pinned area, with test-shards and 500 tests before, while 1 machine is free", `test-shards: 2\n${PINS_ONE}`, ["herdr"], HERDR_AS_ONE, restAsOne("fewer than 2 machines are free."), { state: ONE_FREE(0), history: () => countedBefore(["herdr"], 500, [PINNED_AREA]) }],
-  ["the pinned area and two others that had 500 tests before, with test-shards,", `test-shards: 2\n${PINS_ONE}`, [PINNED_AREA, "runner", "card"], [`${PINNED_AREA} on mini`, `runner card without ${PINNED_AREA} shard 1/2`, `runner card without ${PINNED_AREA} shard 2/2`], `${pinsTo("mini")}The tests run as 2 shards, as the repo's hive.yaml says, and`, { history: () => countedBefore(["runner", "card"], 500, [PINNED_AREA]) }],
+  ["the folder that holds the pinned area, with test-shards and no earlier run,", `test-shards: 2\n${PINS_ONE}`, ["herdr"], HERDR_AS_ONE, restAsOne("hive has counted no run of these tests that passed, so it can't tell how long they take.")],
+  ["the folder that holds the pinned area, with test-shards and a history that can't be read,", `test-shards: 2\n${PINS_ONE}`, ["herdr"], HERDR_AS_ONE, restAsOne("hive can't read how long these tests took: EISDIR: illegal operation on a directory, read"), { history: () => mkdirSync(path.join(hiveFolder(), "compute.jsonl")) }],
+  ["the folder that holds the pinned area, with test-shards and 600 seconds before, while 1 machine is free", `test-shards: 2\n${PINS_ONE}`, ["herdr"], HERDR_AS_ONE, restAsOne("fewer than 2 machines are free."), { state: ONE_FREE(0), history: () => countedBefore(600, ["herdr"], [PINNED_AREA]) }],
+  ["the pinned area and two others that took 600 seconds before, with test-shards,", `test-shards: 2\n${PINS_ONE}`, [PINNED_AREA, "runner", "card"], [`${PINNED_AREA} on mini`, `runner card without ${PINNED_AREA} shard 1/2`, `runner card without ${PINNED_AREA} shard 2/2`], `${pinsTo("mini")}The tests run as 2 shards, as the repo's hive.yaml says, and`, { history: () => countedBefore(600, ["runner", "card"], [PINNED_AREA]) }],
   ["the pinned area and another", PINS_ONE, [PINNED_AREA, "runner"], [`${PINNED_AREA} on mini`, `runner without ${PINNED_AREA}`], [[PINNED_AREA, "mini"]]],
   ["two pinned areas and nothing else", "test-on: {watch: mini, card: this Mac}\n", ["card", "watch"], ["card on this Mac", "watch on mini"], [["watch", "mini"], ["card", "this Mac"]]],
   ["a pinned area that holds another, and a third area", `test-on: {herdr: mini, ${PINNED_AREA}: this Mac}\n`, ["herdr", "runner"], [`herdr on mini without ${PINNED_AREA}`, `${PINNED_AREA} on this Mac`, `runner without herdr ${PINNED_AREA}`], [["herdr", "mini"], [PINNED_AREA, "this Mac"]]],
@@ -360,9 +398,9 @@ const WIDER: [of: string, file: string, areas: string[], runs: string[], says: [
   ["an area whose name only starts as the pinned one's folder does", PINS_ONE, ["herd", "herdr/mod"], ["herd herdr/mod"], []],
   ["all the tests of a repo whose just test takes no areas", PINS_ONE, [], ["all"], "The tests run with no area pinned, since hive can't tell which are: this repo's just test takes no areas.\n", { just: NO_AREAS }],
   ["all the tests of a repo where just can't say whether it takes areas", PINS_ONE, [], ["all"], "The tests run with no area pinned, since hive can't tell which are: just can't say whether this repo's just test takes areas: ", { just: BROKEN }],
-  ["all the tests with test-shards while 1 machine is free", `test-shards: 2\n${PINS_ONE}`, [], REST_AS_ONE, restAsOne("fewer than 2 machines are free."), { state: ONE_FREE(0) }],
-  ["all the tests with test-shards while a run waits", `test-shards: 2\n${PINS_ONE}`, [], REST_AS_ONE, restAsOne("1 run waits for a machine."), { state: ONE_FREE(1) }],
-  ["all the tests with test-shards while the dispatcher can't say how its machines stand", `test-shards: 2\n${PINS_ONE}`, [], REST_AS_ONE, restAsOne("the dispatcher can't say which machines are free: The dispatcher didn't say how its machines stand. It answered with 500."), { state: (answer) => answer.writeHead(500).end() }],
+  ["all the tests with test-shards while 1 machine is free", `test-shards: 2\n${PINS_ONE}`, [], REST_AS_ONE, restAsOne("fewer than 2 machines are free."), { state: ONE_FREE(0), history: ALL_BEFORE }],
+  ["all the tests with test-shards while a run waits", `test-shards: 2\n${PINS_ONE}`, [], REST_AS_ONE, restAsOne("1 run waits for a machine."), { state: ONE_FREE(1), history: ALL_BEFORE }],
+  ["all the tests with test-shards while the dispatcher can't say how its machines stand", `test-shards: 2\n${PINS_ONE}`, [], REST_AS_ONE, restAsOne("the dispatcher can't say which machines are free: The dispatcher didn't say how its machines stand. It answered with 500."), { state: (answer) => answer.writeHead(500).end(), history: ALL_BEFORE }],
 ];
 
 for (const [of, file, areas, runs, says, { just, state, history } = {}] of WIDER) {

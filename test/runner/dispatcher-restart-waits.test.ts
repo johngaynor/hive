@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
-import { AGAIN, HERE, LOST, NAMED, RESTARTED, SAYS_SHARD, WAITS, cardAt, dispatcherIn, hasBegun, letEnd, portOf, runsOn, shardsIn, startDispatcher, startTest, startUnfit, statuses, uses } from "../dispatching.ts";
+import { AGAIN, HERE, LOST, NAMED, RESTARTED, SAYS_SHARD, WAITS, cardAt, countedBefore, dispatcherIn, hasBegun, letEnd, portOf, runsOn, shardsIn, startDispatcher, startTest, startUnfit, statuses, uses } from "../dispatching.ts";
 import { remember } from "../leftovers.ts";
 import { finish, keepAllBusy, test, until } from "./dispatcher-restart-shared.ts";
 
@@ -81,6 +81,7 @@ test("when the dispatcher is started again, a shard that ran starts again as the
   const port = portOf(home);
   await startUnfit(t, home, port, said);
   const { folder } = cardAt(t, "a", 2);
+  countedBefore(600);
   const run = startTest(t, folder);
   await until("a shard runs, and the other waits", () => hasBegun(home, "a") && statuses(home).length === 2 && statuses(home).includes("waiting"));
   const [ran] = shardsIn(home);

@@ -5,7 +5,8 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { compute, testsBefore, usesOf } from "../../src/runner/compute.ts";
+import type { TestContext } from "node:test";
+import { compute, secondsBefore, usesOf } from "../../src/runner/compute.ts";
 import type { Use } from "../../src/runner/compute.ts";
 import { clonedRepo } from "../fake-claude.ts"; // Which also gives this file a home folder of its own.
 
@@ -93,58 +94,77 @@ test("the runs of a repo leave out each damaged line, also one that is JSON, and
   assert.deepEqual(usesOf("api", 5).map((use) => JSON.parse(JSON.stringify(use))), [used(30), used(1, ended)]);
 });
 
-/** A run of the areas runner and card that passed as one. Each row below has a second one, a day later unless it says when. */
-const PASSED = { time: "2026-12-20T10:00:00.000Z", repo: "repo", seconds: 60, cpu: 90, passed: true, tests: 510, areas: ["runner", "card"] };
-const LATER = { ...PASSED, time: "2026-12-21T10:00:00.000Z", tests: 7 };
+/** A run of the areas runner and card that passed as one, in 500 seconds. Each row below has a second one, of 100 seconds in all, a day later unless it says when. */
+const PASSED = { time: "2026-12-20T10:00:00.000Z", repo: "repo", seconds: 500, cpu: 900, passed: true, tests: 510, areas: ["runner", "card"] };
+const LATER = { ...PASSED, time: "2026-12-21T10:00:00.000Z", seconds: 100 };
 
 /** The areas that a run leaves out in the rows below that end with this, as PASSED does there. */
 const LEFT_OUT = ["card/deep", "runner/deep"];
 
 /** A shard of the split run `split` of the same areas, a day later at that minute unless `more` says when. */
-const shardOf = (split: string | undefined, shard: string, tests: number | undefined, minute = 0, more: object = {}) => ({ ...LATER, time: `2026-12-21T10:0${minute}:00.000Z`, tests, shard, split, ...more });
+const shardOf = (split: string | undefined, shard: string, seconds: number, minute = 0, more: object = {}) => ({ ...LATER, time: `2026-12-21T10:0${minute}:00.000Z`, seconds, shard, split, ...more });
 
-/** Each row is the second run of the history, by its line or lines, whether it counts for a run of the areas card and runner, and whether that goes by it when it is the only one. Then the areas that the run leaves out, when it does any. */
-const BEFORE: [what: string, run: object | object[], counts: boolean, alone: boolean, without?: string[]][] = [
-  ["a later run of the same areas", LATER, true, true],
-  ["a later run of the same areas in another order, one with a / at its end and one twice", { ...LATER, areas: ["card/", "runner", "card"] }, true, true],
-  ["an earlier run that stands later in the file", { ...LATER, time: "2026-12-19T10:00:00.000Z" }, false, true],
-  ["a shard", { ...LATER, shard: "1/2" }, false, false],
-  ["a run that failed", { ...LATER, passed: false }, false, false],
-  ["a run that reported no number of tests", { ...LATER, tests: undefined }, false, false],
-  ["a run of another repo", { ...LATER, repo: "api" }, false, false],
-  ["a run of one of the areas", { ...LATER, areas: ["card"] }, false, false],
-  ["a run of the areas and another", { ...LATER, areas: ["card", "runner", "watch"] }, false, false],
-  ["a run of as many areas, one of them another", { ...LATER, areas: ["card", "watch"] }, false, false],
-  ["a run of all the tests", { ...LATER, areas: undefined }, false, false],
-  ["a run that left an area out", { ...LATER, without: ["card/deep"] }, false, false],
-  ["a later run that left the same areas out", { ...LATER, without: LEFT_OUT }, true, true, LEFT_OUT],
-  ["a later run that left the same areas out in another order", { ...LATER, without: LEFT_OUT.toReversed() }, true, true, LEFT_OUT],
-  ["a run that left no area out", LATER, false, false, LEFT_OUT],
-  ["a run that left out only one of the areas", { ...LATER, without: ["card/deep"] }, false, false, LEFT_OUT],
-  ["a run that left out as many areas, one of them another", { ...LATER, without: ["card/deep", "runner/other"] }, false, false, LEFT_OUT],
-  ["a shard that left the same areas out", { ...LATER, without: LEFT_OUT, shard: "1/2" }, false, false, LEFT_OUT],
-  ["the sum of a split run that left the same areas out", [shardOf("a", "1/2", 3, 0, { without: LEFT_OUT }), shardOf("a", "2/2", 4, 0, { without: LEFT_OUT })], true, true, LEFT_OUT],
-  ["a split run that left no area out", [shardOf("a", "1/2", 3), shardOf("a", "2/2", 4)], false, false, LEFT_OUT],
-  ["the sum of a split run", [shardOf("a", "2/2", 4), shardOf("a", "1/2", 3, 1)], true, true],
-  ["the sum of a split run with a shard that had no test", [shardOf("a", "1/2", 7), shardOf("a", "2/2", undefined)], true, true],
-  ["the sum of a split run with one shard that ended before the other run and one after it", [shardOf("a", "1/2", 3, 0, { time: "2026-12-19T10:00:00.000Z" }), shardOf("a", "2/2", 4)], true, true],
-  ["the sum of the split run that ended last, of two that overlap", [shardOf("a", "1/2", 100), shardOf("b", "1/2", 3, 1), shardOf("a", "2/2", 100, 2), shardOf("b", "2/2", 4, 3)], true, true],
-  ["a split run with a shard that failed", [shardOf("a", "1/2", 3), shardOf("a", "2/2", 4, 0, { passed: false })], false, false],
-  ["a split run with a shard that has no line", [shardOf("a", "1/3", 3), shardOf("a", "3/3", 4)], false, false],
-  ["shards with no id, though all are there", [shardOf(undefined, "1/2", 3), shardOf(undefined, "2/2", 4)], false, false],
-  ["a split run with no shard that had a test", [shardOf("a", "1/2", undefined), shardOf("a", "2/2", undefined)], false, false],
+/** How long the areas card and runner took before, for a run that leaves out `without`, by a history of these lines. */
+function tookBefore(t: TestContext, lines: object[], without?: string[]): number | null {
+  const { checkout } = clonedRepo(t);
+  mkdirSync(path.dirname(FILE), { recursive: true });
+  writeFileSync(FILE, lines.map((one) => `${JSON.stringify(one)}\n`).join(""));
+  return secondsBefore(checkout, ["card", "runner"], without);
+}
+
+/** Each row is the second run of the history, by its line or lines, and whether it counts for a run of the areas card and runner. Then the areas that the run leaves out, when it does any. */
+const BEFORE: [what: string, run: object | object[], counts: boolean, without?: string[]][] = [
+  ["a run of the same areas", LATER, true],
+  ["a run of the same areas in another order, one with a / at its end and one twice", { ...LATER, areas: ["card/", "runner", "card"] }, true],
+  ["an earlier run that stands later in the file", { ...LATER, time: "2026-12-19T10:00:00.000Z" }, true],
+  ["a shard", { ...LATER, shard: "1/2" }, false],
+  ["a run that failed", { ...LATER, passed: false }, false],
+  ["a run that reported no number of tests", { ...LATER, tests: undefined }, true],
+  ["a run of another repo", { ...LATER, repo: "api" }, false],
+  ["a run of one of the areas", { ...LATER, areas: ["card"] }, false],
+  ["a run of the areas and another", { ...LATER, areas: ["card", "runner", "watch"] }, false],
+  ["a run of as many areas, one of them another", { ...LATER, areas: ["card", "watch"] }, false],
+  ["a run of all the tests", { ...LATER, areas: undefined }, false],
+  ["a run that left an area out", { ...LATER, without: ["card/deep"] }, false],
+  ["a run that left the same areas out", { ...LATER, without: LEFT_OUT }, true, LEFT_OUT],
+  ["a run that left the same areas out in another order", { ...LATER, without: LEFT_OUT.toReversed() }, true, LEFT_OUT],
+  ["a run that left no area out", LATER, false, LEFT_OUT],
+  ["a run that left out only one of the areas", { ...LATER, without: ["card/deep"] }, false, LEFT_OUT],
+  ["a run that left out as many areas, one of them another", { ...LATER, without: ["card/deep", "runner/other"] }, false, LEFT_OUT],
+  ["a shard that left the same areas out", { ...LATER, without: LEFT_OUT, shard: "1/2" }, false, LEFT_OUT],
+  ["the sum of a split run that left the same areas out", [shardOf("a", "1/2", 40, 0, { without: LEFT_OUT }), shardOf("a", "2/2", 60, 0, { without: LEFT_OUT })], true, LEFT_OUT],
+  ["a split run that left no area out", [shardOf("a", "1/2", 40), shardOf("a", "2/2", 60)], false, LEFT_OUT],
+  ["the sum of a split run", [shardOf("a", "2/2", 60), shardOf("a", "1/2", 40, 1)], true],
+  ["a split run with a shard that failed", [shardOf("a", "1/2", 40), shardOf("a", "2/2", 60, 0, { passed: false })], false],
+  ["a split run with a shard that has no line", [shardOf("a", "1/3", 40), shardOf("a", "3/3", 60)], false],
+  ["shards with no id, though all are there", [shardOf(undefined, "1/2", 40), shardOf(undefined, "2/2", 60)], false],
+  ["the sum of a split run that reported no number of tests", [shardOf("a", "1/2", 40, 0, { tests: undefined }), shardOf("a", "2/2", 60, 0, { tests: undefined })], true],
 ];
 
-for (const [what, run, counts, alone, without] of BEFORE) {
-  test(`how many tests some areas had last${without === undefined ? "" : ", for a run that leaves areas out,"} goes by ${counts ? "" : "the other run, and not by "}${what}`, (t) => {
-    const { checkout } = clonedRepo(t);
-    mkdirSync(path.dirname(FILE), { recursive: true });
-    const has = (...lines: object[]) => {
-      writeFileSync(FILE, lines.map((one) => `${JSON.stringify(one)}\n`).join(""));
-      return testsBefore(checkout, ["card", "runner"], without);
-    };
+for (const [what, run, counts, without] of BEFORE) {
+  test(`how long some areas took before${without === undefined ? "" : ", for a run that leaves areas out,"} goes by the other run${counts ? " and " : ", and not by "}${what}`, (t) => {
     const lines = [run].flat();
-    assert.equal(has({ ...PASSED, without }, ...lines), counts ? 7 : 510);
-    assert.equal(has(...lines), alone ? 7 : null, "as the only run");
+    assert.equal(tookBefore(t, [{ ...PASSED, without }, ...lines], without), counts ? 300 : 500);
+    assert.equal(tookBefore(t, lines, without), counts ? 100 : null, "as the only run");
+  });
+}
+
+/** A run that went as one and ended on that day of the month. */
+const onDay = (day: number, seconds: number) => ({ ...PASSED, time: `2026-12-${day}T10:00:00.000Z`, seconds });
+
+const FIVE = [onDay(15, 1100), onDay(14, 630), onDay(13, 640), onDay(12, 620), onDay(11, 650)];
+
+/** Each row is the lines of the history, and the seconds that a run goes by then. */
+const MEDIANS: [what: string, lines: object[], seconds: number][] = [
+  ["5 runs is the one in the middle", FIVE, 640],
+  ["6 runs is that of the newest 5, wherever the oldest stands in the file", [...FIVE.slice(0, 2), onDay(10, 5000), ...FIVE.slice(2)], 640],
+  ["4 runs is the mean of the two in the middle", [onDay(14, 900), onDay(13, 100), onDay(12, 401), onDay(11, 200)], 300.5],
+  ["two split runs that overlap has each with its own shards", [shardOf("a", "1/2", 40), shardOf("b", "1/2", 140, 1), shardOf("a", "2/2", 60, 2), shardOf("b", "2/2", 160, 3)], 200],
+  ["6 runs has a split one among the newest by its last shard, though its first ended before all the others", [shardOf("a", "1/2", 40, 0, { time: "2026-12-09T10:00:00.000Z" }), shardOf("a", "2/2", 60), onDay(14, 200), onDay(13, 300), onDay(12, 400), onDay(11, 500), onDay(10, 600)], 300],
+];
+
+for (const [what, lines, seconds] of MEDIANS) {
+  test(`how long some areas took before by ${what}`, (t) => {
+    assert.equal(tookBefore(t, lines), seconds);
   });
 }
