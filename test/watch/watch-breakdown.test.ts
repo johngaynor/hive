@@ -8,13 +8,13 @@ import { git, ignoreFolder } from "../../src/git/git.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { cardName, worktreesOf } from "../../src/git/worktree.ts";
-import { SOMEONE, all, besidesStatuses, clonedRepo, inSpace, leaveSpace, ownSpaceFolder } from "../fake-claude.ts";
+import { ME, SOMEONE, all, besidesStatuses, clonedRepo, inSpace, leaveSpace, linearHistory, ownSpaceFolder } from "../fake-claude.ts";
 import { FIRST, GITHUB, LINEAR, LOGIN, NEXT, asks, chain, didFor, folderOf, idle, madeOf, sliced, slicedIn, slicing, slicingApart } from "../fake-watch.ts";
 import type { Chained } from "../fake-watch.ts";
 
 /** Each row is a card that a merge started, its tracker, whether its issue is blocked by another one by the time that it is broken down, and the folder of the merged card's own factory when that was expanded. */
 const BREAKS: [what: string, tracker: Chained, blocked: boolean, from?: string][] = [
-  ["a card that a merge started through the factory of the merged card, which was expanded, keeps whose factory that is, and so does its sub-issue", LINEAR, false, "/acme/factories/small"],
+  ["a card that a merge started through the factory of the merged card, which was expanded, keeps whose factory that is and the SHAs that this imported, and so does its sub-issue", LINEAR, false, "/acme/factories/small"],
   ["a Linear card that a merge started is broken down into its sub-issues and cleared away, and the one that nothing blocks is started", LINEAR, false],
   ["a GitHub card that a merge started is broken down into its sub-issues and cleared away, and the one that nothing blocks is started", GITHUB, false],
   ["a card whose issue is blocked since is broken down all the same, and none of its sub-issues is started", LINEAR, true],
@@ -24,7 +24,8 @@ for (const [what, tracker, blocked, from] of BREAKS) {
   test(what, async (t) => {
     const next = { ...NEXT };
     const { checkout, folder: merged, factory, watch, said, calls, changes, go } = chain(t, [next], { claude: [slicing, asks], tracker });
-    if (from !== undefined) saveRun({ ...readRun(merged)!, from });
+    const imports = from === undefined ? undefined : { base: "b".repeat(40) };
+    if (from !== undefined) saveRun({ ...readRun(merged)!, from, imports: imports! });
     const { name, link } = tracker;
     const told: [card: string, stands: string, kept: string | null][] = [];
     watch.on.sliced = ({ folder }, stands, kept) => told.push([path.basename(folder), stands, kept]);
@@ -46,7 +47,7 @@ for (const [what, tracker, blocked, from] of BREAKS) {
     assert.equal(git(checkout, "branch", "--format=%(refname:short)"), [...started.map(({ branch }) => branch), "main"].join("\n"));
     if (!blocked) {
       const run = readRun(own)!;
-      assert.deepEqual([run.factory, run.from, run.byWatch, run.card.split("\n")[0]], [factory, from, true, `${name(14)} Download a CSV`]);
+      assert.deepEqual([run.factory, run.from, run.imports, run.byWatch, run.card.split("\n")[0]], [factory, from, imports, true, `${name(14)} Download a CSV`]);
       assert.equal(readFileSync(path.join(own, ".hive-design/project/A.dc.html"), "utf8"), "<html>project/A.dc.html</html>", "it has the files that were saved for the card it is a part of");
       assert.equal(existsSync(path.join(own, ".hive-design/prototypes")), false, "and not the repo's designs");
       assert.equal(git(own, "status", "--porcelain", "--untracked-files=all"), "");
@@ -111,10 +112,12 @@ test("when a sub-issue can't be started, the watch says why, starts the others, 
 });
 
 const OTHERS = "someone other than the owner of hive's Linear key moved it to Todo or made it there";
+const CHANGED = "someone other than the owner of hive's Linear key changed its title or description after it was moved to Todo or made there";
 const NO_START = "after LAB-13 was broken down, since it is in no status that the watch starts an issue in, so start it with hive run";
 /** Each row is what Linear says of a sub-issue when it is asked who put it in its status, and what the watch then says of it in the terminal, before the link, and in Herdr's Services tile. */
 const UNSTARTED: [what: string, differs: object, line: string, did: string][] = [
   ["someone other than the owner of hive's key made", { history: all([]), creator: { id: SOMEONE } }, `hive didn't start LAB-14, since ${OTHERS}. Only that owner starts it: move it to Todo with that account, or start it with hive run`, `Not started, since ${OTHERS}`],
+  ["someone other than the owner of hive's key changed after that owner made it", { history: all(linearHistory([], [{ at: 1, by: SOMEONE, title: true }])), creator: { id: ME } }, `hive didn't start LAB-14, since ${CHANGED}. Once you trust its text, move it to Todo anew with that account, or start it with hive run`, `Not started, since ${CHANGED}`],
   ["is in the backlog, as in a team with no status of the type unstarted,", { state: { name: "Backlog", type: "backlog" } }, `hive didn't start LAB-14 ${NO_START}`, `Not started ${NO_START}`],
 ];
 

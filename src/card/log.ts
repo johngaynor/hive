@@ -1,5 +1,6 @@
-// Keeps a log of the steps that the repo's cards run, and of each time a step
-// or a routine runs the tests, with a line as each one starts and as it ends.
+// Keeps a log of the steps that the repo's cards run, of each time a step or a
+// routine runs the tests, and of each judge that grades a step or a card for a scorer, with
+// a line as each one starts and as it ends.
 // It is one file for the whole repo, inside git's own folder, so it stays when
 // a card's worktree or a routine's checkout goes. A second file beside it has
 // what the repo's watches did, for the Services tile of hive-v3 in Herdr, which
@@ -11,12 +12,13 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { SessionError } from "../agent/claude.ts";
+import type { Scorer } from "../factory/factory.ts";
 import { dispatcherFile, ownName } from "../runner/reach.ts";
 import type { Finding, Handoff } from "./run-types.ts";
-import { whenKilled } from "./stop.ts";
+import { hearInterrupt, whenKilled } from "./stop.ts";
 import { read, save, writeOwn } from "../files.ts";
 import { fileOf, git, gitIndexed, sharedFile } from "../git/git.ts";
-import { holdOf } from "./run-file.ts";
+import { holdOf, lockedAt } from "./run-file.ts";
 import type { Run } from "./run-types.ts";
 import { countTests, failedTests } from "../runner/tests-report.ts";
 
@@ -28,10 +30,10 @@ export interface Entry {
   card?: string;
   /** When the card's run began, which tells it from another card of the same name. */
   run?: string | undefined;
-  /** The step's name, with /tests after it when the line is about the tests it ran. No step has a / in its own name. Of a routine it is the routine's name, always with /tests. */
+  /** The step's name, with /tests after it when the line is about the tests it ran, and /score when it is about a judge that grades it, or the whole card once this step led to its end. No step has a / in its own name. Of a routine it is the routine's name, always with /tests. */
   step: string;
-  /** A step crashed when its session gave no answer, and was killed when its hive was. One that only started was stopped, or is still running, or its hive ended with no chance to say so. Tests pass or fail. */
-  event: "started" | "done" | "needs-human" | "failed" | "crashed" | "killed" | "passed";
+  /** A step crashed when its session gave no answer, and was killed when its hive was. One that only started was stopped, or is still running, or its hive ended with no chance to say so. Tests pass or fail. A judge scored the step or the card, crashed when it gave none of its scorer's labels, or was killed when its hive was or the human stopped it. */
+  event: "started" | "done" | "needs-human" | "failed" | "crashed" | "killed" | "passed" | "scored";
   /** Where the card goes next, when the step is done. */
   next?: string | undefined;
   /** How long it took. */
@@ -68,6 +70,24 @@ export interface Entry {
   failedTests?: FailedTest[] | undefined;
   /** The areas of the tests that ran, when that wasn't all of them. */
   areas?: string[] | undefined;
+  /** The name of the scorer whose judge the line is about, on each line of a judge. */
+  scorer?: string;
+  /** What that judge grades, beside the scorer's name: a run of the step, or the whole card, which the step led to its end. */
+  scope?: "stage" | "task";
+  /** Which round that is, from 1: how many hand-offs the step has by then, or how many times the card has gone to its end. */
+  round?: number;
+  /** The name of the factory's own folder. */
+  factory?: string;
+  /** The full SHA that each import file of the factory named as the card started, by the file's alias. With none, it had no import file, or the card is from before hive kept them. */
+  imports?: Record<string, string> | undefined;
+  /** The label that the judge gave, on a scored line only, as are the rest. */
+  label?: string;
+  /** That label's score, from 0 to 1. */
+  score?: number;
+  /** The least score that passes, by the scorer. */
+  passing?: number;
+  /** Whether the score passes. */
+  passed?: boolean;
 }
 
 /** A test that failed in a run, as the log has it. */
@@ -93,12 +113,58 @@ export async function logStep(run: Run, step: string, work: () => Promise<Handof
     return handoff;
   } catch (error) {
     if (hold.isOn()) throw error; // The human stopped it, so it didn't crash.
-    const { message, session, limit } = error as SessionError;
-    write({ event: "crashed", seconds: seconds(), cost: stepCost(file, session?.id, session?.cost), session: session?.id, why: message, limit: limit?.kind, resets: limit?.resets?.toISOString() });
+    write({ event: "crashed", seconds: seconds(), ...crashOf(file, error as SessionError) });
     throw error;
   } finally {
     ended();
   }
+}
+
+/** What a judge grades, as its lines have it. */
+export type Graded = Required<Pick<Entry, "step" | "scope" | "round">>;
+
+/** The label that a judge gave, with its score and why, and the judge's session with what it cost. */
+export interface Scored {
+  label: string;
+  score: number;
+  why: string;
+  session: string;
+  cost: number;
+}
+
+/**
+ * Does `work`, in which a judge of `scorer` grades what `graded` says of `run`:
+ * the step that it has just done, or the whole card, which that step led to its
+ * end. Logs when it starts and how it ends. Gives back what `work` does, or
+ * null when it threw, since a judge that fails stops no card. A judge that was
+ * stopped is logged as killed, also when the human stopped it. Ctrl-C and hive
+ * stop have hive exit while the judge is at work, so that line is written then.
+ */
+export async function logScore(run: Run, { step, scope, round }: Graded, { name, passingScore }: Pick<Scorer, "name" | "passingScore">, work: () => Promise<Scored>): Promise<Scored | null> {
+  const hold = holdOf(run.folder);
+  const { file, write, seconds } = begin(run.folder, run, `${step}${JUDGED}`, { scorer: name, scope, round, factory: path.basename(run.from ?? run.factory), imports: run.imports });
+  const killed = () => write({ event: "killed", seconds: seconds() });
+  const ended = whenKilled(killed);
+  process.once("exit", killed); // No exit comes after a signal that whenKilled hears, so only one of the two writes it.
+  try {
+    const scored = await work();
+    const { label, score, session, cost } = scored;
+    write({ event: "scored", label, score, passing: passingScore, passed: score >= passingScore, seconds: seconds(), cost: stepCost(file, session, cost), session });
+    return scored;
+  } catch (error) {
+    await hearInterrupt(); // An interrupt ends the judge too, and maybe before this hive has heard it.
+    if (hold.isOn()) killed();
+    else write({ event: "crashed", seconds: seconds(), ...crashOf(file, error as SessionError) });
+    return null;
+  } finally {
+    ended();
+    process.off("exit", killed);
+  }
+}
+
+/** What the line of a session that crashed with `error` has of why. */
+function crashOf(file: string, { message, session, limit }: SessionError): Partial<Entry> {
+  return { cost: stepCost(file, session?.id, session?.cost), session: session?.id, why: message, limit: limit?.kind, resets: limit?.resets?.toISOString() };
 }
 
 /** How a run of the tests ended. */
@@ -215,9 +281,27 @@ export function readLog(file: string): Entry[] {
   return readLines<Entry>(file);
 }
 
-/** The log's lines on steps, for every card of the repo that `checkout` is of, without those on the tests a step ran. */
-export function stepsLogged(checkout: string): Entry[] {
-  return readLog(logOf(checkout)).filter(({ step }) => !step.includes("/"));
+/** Those of `log` that are on steps, without those on the tests a step ran and on the judges that graded a step or a whole card. */
+export function stepsIn(log: Entry[]): Entry[] {
+  return log.filter(({ step }) => !step.includes("/"));
+}
+
+/** What the log's lines on the judges have after the step's name. */
+const JUDGED = "/score";
+
+/**
+ * The judge that is at work on `run`, whose lines of the log are `lines`, as
+ * `the judge of plan` or `the judge of the card`, and since when, or null when
+ * none is. Ask only of a run that is locked. A judge that started before it was
+ * is one whose hive ended with no chance to log that.
+ */
+export function judgeAtWork({ folder }: Run, lines: Entry[]): { who: string; since: Date } | null {
+  const last = lines.at(-1);
+  if (last?.event !== "started" || !last.step.endsWith(JUDGED)) return null;
+  const since = new Date(last.time);
+  const locked = lockedAt(folder);
+  if (locked !== null && since < locked) return null;
+  return { who: `the judge of ${last.scope === "task" ? "the card" : last.step.slice(0, -JUDGED.length)}`, since };
 }
 
 /** Those of `log` that are of `run`, and not of another card of the same name. */

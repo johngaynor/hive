@@ -1,4 +1,6 @@
 1.0 test/agent/subagents.test.ts
+30.8 test/bench/add.test.ts
+13.3 test/bench/trial-repo.test.ts
 5.3 test/card/card.test.ts
 23.1 test/card/cli-breakdown.test.ts
 43.5 test/card/cli-chat.test.ts
@@ -20,6 +22,7 @@
 1.7 test/card/run-factory.test.ts
 1.8 test/card/run-file.test.ts
 62.2 test/card/run.test.ts
+31.6 test/card/score.test.ts
 17.2 test/card/step-accounts.test.ts
 6.0 test/card/step-card-design.test.ts
 11.8 test/card/step-guard.test.ts
@@ -113,7 +116,7 @@
 0.2 test/herdr/wordmark.test.ts
 0.4 test/imports.test.ts
 77.2 test/install.test.ts
-7.0 test/leftovers.test.ts
+11.9 test/leftovers.test.ts
 1.8 test/lock.test.ts
 7.8 test/log.test.ts
 0.1 test/node.test.ts

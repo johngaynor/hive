@@ -1,6 +1,6 @@
 # The log
 
-hive adds a line to a log each time a step starts or ends, and each time the tests that a step or a routine runs do. The repo's cards share one, `hive-log.jsonl` in git's own folder, which only you can read, and it stays after a card has merged.
+hive adds a line to a log each time a step starts or ends, each time the tests that a step or a routine runs do, and each time [a judge that grades a step](#the-score-of-a-step) does. The repo's cards share one, `hive-log.jsonl` in git's own folder, which only you can read, and it stays after a card has merged.
 Each line has the time, the card, when its run began, the step and what happened:
 
 | Event | Meaning |
@@ -96,6 +96,35 @@ To list the tests that failed in runs of all the tests whose `tree` also passed 
 ```sh
 jq -rs 'map(select(.tree and (.areas | not) and (.event == "failed" or .event == "passed"))) | group_by(.tree)[] | select(any(.event == "passed")) | .[] | select(.event == "failed") | .failedTests[]? | "\(.file // "?") \(.name)"' "$(git rev-parse --git-common-dir)/hive-log.jsonl" | sort | uniq -c | sort -rn
 ```
+
+## The score of a step
+
+When [a scorer of the factory](the-factory-spec.md#scorers) names a step in its `stages`, or the step's worker in its `workers`, a judge grades the step each time that it ends `done`. For one with `scopeMode: task`, a judge grades the whole card each time that it reaches its end. The judge has two lines, whose step is the step's name with `/score` after it, such as `plan/score`. For a whole card, that is the step that led to the end, such as `pr/score`:
+
+```json
+{"time":"2026-12-24T09:20:11.000Z","card":"lab-12-a-card","run":"2026-12-24T09:01:40.000Z","step":"plan/score","scorer":"Plan quality","scope":"stage","round":1,"factory":"default","imports":{"base":"2431b934c0de5f7a8b9e1d3c6a4f2b0e7d5c9a81"},"event":"started"}
+{"time":"2026-12-24T09:20:59.000Z","card":"lab-12-a-card","run":"2026-12-24T09:01:40.000Z","step":"plan/score","scorer":"Plan quality","scope":"stage","round":1,"factory":"default","imports":{"base":"2431b934c0de5f7a8b9e1d3c6a4f2b0e7d5c9a81"},"event":"scored","label":"approve","score":1,"passing":0.8,"passed":true,"seconds":48,"cost":0.09,"session":"0b7e4c1d-52aa-4f0e-8c37-d9a6f1e2b345"}
+```
+
+Each line has these:
+
+- **`scorer`** is the scorer's `name`.
+- **`scope`** is `stage` when the judge grades a run of a step, also for a scorer with `workers`, and `task` when it grades the whole card.
+- **`round`** counts from 1. For a step, it is how many times the step has handed off on this card, also when it asked you something or failed. So a step that was sent back and ran again has 1 and then 2. For a whole card, it is how many times the card has reached its end.
+- **`factory`** is the name of the factory's own folder.
+- **`imports`** has the full SHA of the commit that each of the factory's import files named as the card started, by the file's name without its ending. The card stays with those, also when a file names another commit since, so the scores before and after such a change can be told apart. A sub-issue, and what a merge starts, has those of the card that led to it. There is no `imports` when the factory had no import file, or when the card, or the one that led to it, started before hive kept them.
+
+The second line ends in one of these ways:
+
+| Event | Meaning |
+|---|---|
+| `scored` | The judge gave `label`, one of the scorer's labels, whose score is `score`. `passing` is the scorer's `passingScore`, and `passed` says whether the score is at or above it |
+| `crashed` | The judge's session failed, gave no answer, or gave a label that the scorer doesn't have, and `why` says which. It has `limit` and `resets` as a step's line does. The line has no label and no score, the judge isn't tried again, and the card goes on |
+| `killed` | The judge was stopped, by `hive stop`, by Ctrl-C, or as hive was killed. Unlike a step, a judge has this line also when you stopped it. It isn't run again when the card goes on, since its step stays done |
+
+The line doesn't say why the judge chose its label. `hive run` prints that as the judge ends, as in `Plan quality gives plan the label approve: It names who it is for.`
+
+`hive log` sums up the judges of a step in a line of their own, such as `plan/score: 12 runs, 9 minutes, $1.08`, with those that crashed or were stopped. The judges of whole cards count in the line of the step that led to the end. Their time and cost aren't in the line of the step. What Herdr shows of a card, such as its cost and its timeline, leaves its judges out too.
 
 ## Judging the review's readers
 

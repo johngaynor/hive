@@ -248,9 +248,9 @@ function stillBlocks({ repo }: Watch, name: string): boolean {
 /**
  * Starts the card of an issue that nothing should block any more, in the
  * factory in the folder `factory`, whose own folder is `from` when it was
- * expanded already, and doesn't wait for it. Says what became of
- * it, also when it can't be started. Gives back whether it has a card then, or
- * "halted" when `halted` said that the watch is to start none now, which may
+ * expanded already, with the SHAs of its import files in `imports`, and doesn't
+ * wait for it. Says what became of it, also when it can't be started. Gives back
+ * whether it has a card then, or "halted" when `halted` said that the watch is to start none now, which may
  * also be why something went wrong. Nothing is said or done then. One that a
  * merge freed, which is one with `readsLabels`, is left alone when its labels
  * say that it is for no one repo or not for this one, as repoOfIssue has it.
@@ -259,15 +259,16 @@ function stillBlocks({ repo }: Watch, name: string): boolean {
  * is still blocked, say, gives that reason. One that turns out to be in no status
  * that the watch starts an issue in is left alone with that reason, or with none
  * when it came from Todo. Any other starts only when the owner
- * of hive's key put it in its status, by a move or by making it there, or on
+ * of hive's key put it in its status, by a move or by making it there, and no one
+ * else changed its title or description since, or on
  * GitHub, when the account that gh is signed in as wrote it and no other was the
  * last to edit its text. Why one
  * isn't started for that is said once, whatever led to it, and one that someone
- * else put there is noted, by when it was last changed, `updatedAt`, so that
+ * else put there or changed is noted, by when it was last changed, `updatedAt`, so that
  * startTodo doesn't read it again until it changes. It is here with carryOn,
  * since each calls the other.
  */
-async function startIssue(watch: Watch, { factory, from }: Pick<Run, "factory" | "from">, issue: IssueName & { parked?: string | null; readsLabels?: boolean; updatedAt?: string }, cause: Cause, halted: () => Promise<boolean>, stop?: AbortSignal): Promise<"started" | "left" | "halted"> {
+async function startIssue(watch: Watch, { factory, from, imports }: Pick<Run, "factory" | "from" | "imports">, issue: IssueName & { parked?: string | null; readsLabels?: boolean; updatedAt?: string }, cause: Cause, halted: () => Promise<boolean>, stop?: AbortSignal): Promise<"started" | "left" | "halted"> {
   const { since, after, free, once } = cause;
   try {
     const card = await readCard(issue.link, ({ name }) => stillBlocks(watch, name));
@@ -291,7 +292,7 @@ async function startIssue(watch: Watch, { factory, from }: Pick<Run, "factory" |
         if (await halted()) return "halted";
         const why = wrongWith(error);
         const byText = asked.goesBy === "text";
-        const did = (it: string) => (byText ? `wrote ${it} and who edited it last` : `moved ${it} to its status or made it there`);
+        const did = (it: string) => (byText ? `wrote ${it} and who edited it last` : `moved ${it} to its status or made it there and who changed its text since`);
         const text = `Who ${did("it")} couldn't be read, so it wasn't started: ${firstLine(why)}`;
         // Only Todo finds an issue again on the next pass. What else leads to one tries once.
         const then = once ? ", and tries again on the next pass:" : `. Once you have checked who did, start it with${byText ? ": hive run" : " hive run:"} ${issue.link}`;
@@ -322,7 +323,7 @@ async function startIssue(watch: Watch, { factory, from }: Pick<Run, "factory" |
       notOwners(watch, issue, put);
       return "left";
     }
-    const started = startCard(watch.repo, factory, card, true, from);
+    const started = startCard(watch.repo, factory, card, true, from, imports);
     const { folder } = started.run;
     watch.todoSaid.delete(issue.name);
     watch.othersPut.delete(issue.name);
@@ -347,11 +348,12 @@ async function startIssue(watch: Watch, { factory, from }: Pick<Run, "factory" |
 
 /**
  * Says once that an issue isn't started, since someone other than the owner of
- * hive's key put it in its status, or Linear doesn't say who did, and how to
+ * hive's key put it in its status, or changed its title or description after the
+ * owner did, or Linear doesn't say who did, and how to
  * start it. On GitHub, that is since another account than gh's wrote it or was
  * the last to edit it, or GitHub doesn't say which did. The line is the same
  * whatever led to the issue, so that a merge and Todo don't both say it. One that
- * someone else put there is noted, as startIssue says.
+ * someone else put there or changed is noted, as startIssue says.
  */
 function notOwners(watch: Watch, { name, link, updatedAt }: IssueName & { updatedAt?: string }, put: PutThere): void {
   const { by } = put;
@@ -361,10 +363,11 @@ function notOwners(watch: Watch, { name, link, updatedAt }: IssueName & { update
     tell(watch, name, `Not started, since ${why}`, `hive didn't start ${name}, since ${why}. Once you trust its text, start it with: hive run ${link}`, true);
     return;
   }
-  const { status } = put;
-  const who = by === "other" ? "someone other than the owner of hive's Linear key moved it" : "Linear doesn't say who moved it";
-  const why = `${who} to ${status} or made it there`;
-  tell(watch, name, `Not started, since ${why}`, `hive didn't start ${name}, since ${why}. Only that owner starts it: move it to Todo with that account, or start it with hive run: ${link}`, true);
+  const { status, changed } = put;
+  const who = by === "other" ? "someone other than the owner of hive's Linear key" : "Linear doesn't say who";
+  const why = `${who} ${changed ? `changed its title or description after it was moved to ${status} or made there` : `moved it to ${status} or made it there`}`;
+  const then = changed ? "Once you trust its text, move it to Todo anew" : "Only that owner starts it: move it to Todo";
+  tell(watch, name, `Not started, since ${why}`, `hive didn't start ${name}, since ${why}. ${then} with that account, or start it with hive run: ${link}`, true);
   if (by === "other" && updatedAt !== undefined) watch.othersPut.set(name, updatedAt);
 }
 

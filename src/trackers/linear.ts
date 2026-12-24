@@ -112,11 +112,11 @@ export const linear: Tracker = {
     const at = partsOf(link);
     return at && readIssue(at.id, at.workspace);
   },
-  readNamed(name) {
+  readNamed(name, isIssue = false) {
     if (!/^[a-z]\w*-\d+$/i.test(name)) return null;
     return readIssue(name.toUpperCase()).catch((error) => {
       // Not all that looks like a name is one, such as UTF-8.
-      throw error instanceof HiveError ? new HiveError(`${error.message}\nIf ${name} isn't an issue but what you want done, say it in a few more words.`) : error;
+      throw error instanceof HiveError && !isIssue ? new HiveError(`${error.message}\nIf ${name} isn't an issue but what you want done, say it in a few more words.`) : error;
     });
   },
   /** It is made in the team's to do, so that the board shows it as about to start, with those of `labels` that the team has, as addIssue gives them. */
@@ -323,19 +323,43 @@ const STARTS_IN = ["unstarted", "started"];
  * quick moves. Who made the issue doesn't count either.
  */
 async function moverOf(id: string): Promise<Mover> {
-  const read = await historyOf(id, "Todo", ["unstarted"]);
+  const read = await historyOf(id, `say who moved ${id} to Todo`, ["unstarted"]);
   if (read === null) return null;
   const [newest] = read.moves;
   return newest?.toState?.type !== "unstarted" ? "unnamed" : whoIs(newest.actor, read.owner);
 }
 
-/** Who put the issue `id` in its status, as whoPutThere gives it. An issue made in that status has no move in its history, so whoever made it counts then. */
+/**
+ * Who put the issue `id` in its status, as whoPutThere gives it. An issue made in
+ * that status has no move in its history, so whoever made it counts then. When
+ * that was the owner, it is who changed the text since, if anyone else did. The
+ * newest move's own entry counts for that too, since Linear can put several
+ * changes in one.
+ */
 async function putterOf(id: string): Promise<PutThere | null> {
-  const read = await historyOf(id, "its status", STARTS_IN);
+  const read = await historyOf(id, `say who moved ${id} to its status and who changed its text since`, STARTS_IN);
   if (read === null) return null;
+  const { owner, entries } = read;
+  const status = read.state.name ?? "its status";
   const [newest] = read.moves;
-  const by = newest === undefined ? whoIs(read.creator, read.owner) : newest.toState?.type !== read.state.type ? "unnamed" : whoIs(newest.actor, read.owner);
-  return { by, status: read.state.name ?? "its status" };
+  const by = newest === undefined ? whoIs(read.creator, owner) : newest.toState?.type !== read.state.type ? "unnamed" : whoIs(newest.actor, owner);
+  if (by !== "owner") return { by, status };
+  // One whose time can't be read counts, so that no change is missed.
+  const since = newest === undefined ? entries : entries.filter(({ updatedAt }) => !(Date.parse(updatedAt) < Date.parse(newest.createdAt)));
+  const changers = since.flatMap((entry) => changersOf(entry, owner));
+  const changer = (["other", "unnamed"] as const).find((one) => changers.includes(one));
+  return changer === undefined ? { by, status } : { by: changer, status, changed: true };
+}
+
+/** Who changed the issue's title or description in the entry `entry` of its history, each as whoIs says it with `owner`, or none when it changed neither. */
+function changersOf({ actor, toTitle, updatedDescription, descriptionUpdatedBy }: Entry, owner: string): Exclude<Mover, null>[] {
+  const users: ({ id: string } | null)[] = [];
+  if (typeof toTitle === "string") users.push(actor);
+  if (updatedDescription) {
+    const writers = [...(descriptionUpdatedBy ?? []), ...(actor ? [actor] : [])];
+    users.push(...(writers.length === 0 ? [null] : writers));
+  }
+  return users.map((user) => whoIs(user, owner));
 }
 
 /** Whether `user` is the owner of hive's key, whose id is `owner`, someone else, or no one that Linear names, as when an integration did it. */
@@ -343,37 +367,46 @@ function whoIs(user: { id: string } | null | undefined, owner: string): Exclude<
   return !user ? "unnamed" : user.id === owner ? "owner" : "other";
 }
 
-/** A change of an issue's status in its history. */
-type Move = { createdAt: string; actor: { id: string } | null; toState: { type: string } | null };
+/** An entry of an issue's history, which can hold several changes of it. `updatedAt` is when the last of them came, as far as Linear says. */
+type Entry = {
+  createdAt: string;
+  updatedAt: string;
+  actor: { id: string } | null;
+  toState: { type: string } | null;
+  toTitle: string | null;
+  updatedDescription: boolean | null;
+  descriptionUpdatedBy: { id: string }[] | null;
+};
 
 /**
- * The moves of the issue `id`, the newest first, its status, who made it and
- * who owns hive's key, or null when its status isn't of one of `types`.
- * `status` names where it is for a message.
+ * The history of the issue `id`, with all its entries and those that are moves,
+ * each the newest first, its status, who made it and who owns hive's key, or null
+ * when its status isn't of one of `types`. `what` is what it is read for, for a
+ * message.
  */
-async function historyOf(id: string, status: string, types: string[]): Promise<{ owner: string; state: { name?: string; type: string }; creator: { id: string } | null | undefined; moves: Move[] } | null> {
-  type Page = { viewer: { id: string }; issue: { state: { name?: string; type: string }; creator?: { id: string } | null; history: { nodes: Move[]; pageInfo: { hasNextPage: boolean; endCursor: string } } } };
-  const moves: Move[] = [];
+async function historyOf(id: string, what: string, types: string[]): Promise<{ owner: string; state: { name?: string; type: string }; creator: { id: string } | null | undefined; entries: Entry[]; moves: Entry[] } | null> {
+  type Page = { viewer: { id: string }; issue: { state: { name?: string; type: string }; creator?: { id: string } | null; history: { nodes: Entry[]; pageInfo: { hasNextPage: boolean; endCursor: string } } } };
+  const entries: Entry[] = [];
   let found: Page;
   let after: string | undefined; // The first page has no cursor.
   do {
-    found = await ask<Page>(`say who moved ${id} to ${status}`, canSee, HISTORY, { id, after });
+    found = await ask<Page>(what, canSee, HISTORY, { id, after });
     if (!types.includes(found.issue.state.type)) return null;
-    moves.push(...found.issue.history.nodes.filter(({ toState }) => toState));
+    entries.push(...found.issue.history.nodes);
     after = found.issue.history.pageInfo.hasNextPage ? found.issue.history.pageInfo.endCursor : undefined;
   } while (after !== undefined);
-  moves.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-  return { owner: found.viewer.id, state: found.issue.state, creator: found.issue.creator, moves };
+  entries.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  return { owner: found.viewer.id, state: found.issue.state, creator: found.issue.creator, entries, moves: entries.filter(({ toState }) => toState) };
 }
 
-/** Who hive's key belongs to, who made the issue `id`, and one page of what was changed in it: the first page, or the one after the cursor `after`. A change of its status has the new one as `toState`, and one that no user made has no `actor`, as an issue that an integration made has no `creator`. */
+/** Who hive's key belongs to, who made the issue `id`, and one page of what was changed in it: the first page, or the one after the cursor `after`. A change of its status has the new one as `toState`, one of its title the new one as `toTitle`, and one of its description says so in `updatedDescription`, with who made it in `descriptionUpdatedBy`, which can be null. One that no user made has no `actor`, as an issue that an integration made has no `creator`. */
 const HISTORY = `query ($id: String!, $after: String) {
   viewer { id }
   issue(id: $id) {
     state { name type }
     creator { id }
     history(first: 50, after: $after) {
-      nodes { createdAt actor { id } toState { type } }
+      nodes { createdAt updatedAt actor { id } toState { type } toTitle updatedDescription descriptionUpdatedBy { id } }
       pageInfo { hasNextPage endCursor }
     }
   }
@@ -717,7 +750,7 @@ function canceledOf<T extends Pick<Name, "state">>({ inverseRelations: { nodes }
 
 /** An issue's relations in full. When there are more than were read, it is refused, since an open blocker may be in the rest. */
 function allRelations({ identifier, inverseRelations: { nodes, pageInfo } }: Blocked): Blocked["inverseRelations"]["nodes"] {
-  if (pageInfo.hasNextPage) throw new HiveError(`${identifier} has more relations than hive can read. Paste the card's text in place of the link.`);
+  if (pageInfo.hasNextPage) throw new HiveError(`${identifier} has more relations than hive can read. Take those off it that aren't needed, and try again. hive run can also take the card's text in place of the issue.`);
   return nodes;
 }
 

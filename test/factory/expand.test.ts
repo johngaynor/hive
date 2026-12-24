@@ -12,6 +12,7 @@ import { expanded, readForCards } from "../../src/factory/expand.ts";
 import { FactoryError, readFactory, stagesIn } from "../../src/factory/factory.ts";
 import type { Factory } from "../../src/factory/factory.ts";
 import { fetchImport, readImports } from "../../src/factory/imports.ts";
+import { skillsOf } from "../../src/factory/skills.ts";
 import { readOwnRoutine } from "../../src/routine/routine.ts";
 import { copyOfFactory, flatten, setEnv, swap } from "../fake-claude.ts";
 import { FACTORY, hive } from "../fake-cli.ts";
@@ -89,13 +90,19 @@ test("a factory can take its blueprint and its workers from two imports", (t) =>
   assert.deepEqual([agents.foreman, agents.reviewer!.prompt], [theirs.agents.foreman, "Another."]);
 });
 
-/** Puts a skill in each of the folders `at` of a factory or a routine. */
-const withSkills = (...at: string[]) => (folder: string) => {
-  for (const each of at) {
-    mkdirSync(path.join(folder, each), { recursive: true });
-    writeFileSync(path.join(folder, each, "SKILL.md"), "---\nname: tidy\ndescription: Tidies.\n---\nTidy it.\n");
-  }
+/** Writes `text` as the SKILL.md in the folder `at` of a factory or a routine. */
+const skillFile = (at: string, text: string) => (folder: string) => {
+  mkdirSync(path.join(folder, at), { recursive: true });
+  writeFileSync(path.join(folder, at, "SKILL.md"), text);
 };
+/** Puts a skill in the folder `at` of a factory or a routine, with `lines` as its frontmatter. */
+const skillWith = (at: string, ...lines: string[]) => skillFile(at, ["---", ...lines, "---", "Tidy it.", ""].join("\n"));
+const DESCRIBED = "description: Tidies.";
+/** Puts a skill with nothing wrong in it in each of the folders `at` of a factory or a routine, with the name of its folder and the lines `more` in its frontmatter. */
+const skillsWith = (at: string[], ...more: string[]) => (folder: string) => {
+  for (const each of at) skillWith(each, `name: ${path.basename(each)}`, DESCRIBED, ...more)(folder);
+};
+const withSkills = (...at: string[]) => skillsWith(at);
 
 /** Writes the automation called `name` of a factory or a routine, with `settings` at its top, or none of them when that is null. */
 const automation = (name: string, settings: string | null) => (folder: string) => {
@@ -118,6 +125,7 @@ const noOverride = (name: string, alias = "base"): [string] => [`workers/@${alia
 /** Each row is something in the shared factory that hive doesn't read. */
 const UNUSED: [what: string, change: (factory: string) => void][] = [
   ["a skill of the shared factory, or of a worker of it,", withSkills("skills/tidy", "workers/reviewer/skills/look")],
+  ["a skill of the shared factory with a key that hive refuses", skillsWith(["skills/tidy"], "hooks: {}")],
   ["an automation of the shared factory that is on", automation("nightly", SCHEDULE)],
   ["an automation of the shared factory with an unknown key", automation("nightly", `enabled: false\n${SCHEDULE}\nshift: night`)],
   ["an @more folder in the shared automations, runners, scorers and routers", overriding("automations/@more/nightly", "runners/@more/big", "scorers/@more/tidy", "routers/@more/cheap")],
@@ -239,13 +247,13 @@ const STAGES: [what: string, make: (t: TestContext) => string, settings: string,
 for (const [what, make, settings, step, problem] of STAGES) {
   test(`${what} ${problem === undefined ? `gives cards that start at ${step}` : "can't be used for cards"}`, (t) => {
     const folder = make(t);
-    const { plain, factory, automations: none } = readForCards(folder);
+    const { plain, factory, automations: none, imports } = readForCards(folder);
     assert.deepEqual(none, []);
     automation("nightly", settings)(folder);
     assert.equal(expanded(folder), plain, "a card under way goes on");
     if (problem !== undefined) return assert.deepEqual(problemsIn(() => readForCards(folder)), [`automations/nightly: ${problem}`]);
     const displayName = settings.startsWith("displayName") ? "Nightly" : "";
-    assert.deepEqual(readForCards(folder), { plain, factory, automations: [{ name: "nightly", displayName, isOn: true, step, text: "Look for what broke.\n" }] });
+    assert.deepEqual(readForCards(folder), { plain, factory, automations: [{ name: "nightly", displayName, isOn: true, step, text: "Look for what broke.\n" }], imports });
   });
 }
 
@@ -404,7 +412,13 @@ const RUNNER = "platform: { linux: { dockerImage: ubuntu } }";
 const TASK = "title: Tidy\nprompt: Tidy it.\nsuccessCriteria: It is tidy.";
 const SCORER_FILE = "scorers/tone/scorer.md";
 const SCORER = "name: Tone\nscopeMode: task\nlabels: [{ value: good, score: 1 }, { value: bad, score: 0 }]\npassingScore: 0.5";
-/** Each row is a scorer's file, or one of a kind that hive only checks against its schema, settings that pass that, and a line with a key that the schema doesn't have. */
+const SUITE_FILE = "benchmarks/speed/suite.yaml";
+const SUITE = "name: Speed\nscopeMode: task";
+const TASK_FILE = "benchmarks/speed/tasks/tidy.yaml";
+const COMMIT = "0a1b".repeat(10);
+/** TASK with what a suite's task needs besides its schema. */
+const WHOLE_TASK = `${TASK}\nstartingRepoRefs: [github.com:acme/api@${COMMIT}]`;
+/** Each row is a scorer's or a suite's file, or one of a kind that hive only checks against its schema, settings that pass that, and a line with a key that the schema doesn't have. */
 const CHECKED: [file: string, settings: string, unknown: string][] = [
   [SCORER_FILE, SCORER, "grade: high"],
   ["runners/big.yaml", RUNNER, "cpu: 4"],
@@ -413,8 +427,8 @@ const CHECKED: [file: string, settings: string, unknown: string][] = [
   ["webhooks/deploys.yml", "secretName: DEPLOYS", "url: here"],
   ["settings/house.yaml", "description: Ours.\nworkerDefaults: { model: opus }", "blueprint: none"],
   ["settings/house.yml", "description: Ours.\nworkerDefaults: { model: opus }", "blueprint: none"],
-  ["benchmarks/speed/suite.yaml", "name: Speed\nscopeMode: task", "seconds: 9"],
-  ["benchmarks/speed/tasks/tidy.yaml", TASK, "seconds: 9"],
+  [SUITE_FILE, SUITE, "seconds: 9"],
+  [TASK_FILE, TASK, "seconds: 9"],
   ["benchmarks/speed/tasks/tidy.yml", TASK, "seconds: 9"],
   ["warp-factory-component-exports.yaml", 'schemaVersion: "0.2.0"', "parts: all"],
 ];
@@ -425,8 +439,8 @@ for (const [file, settings, unknown] of CHECKED) {
       const plain = expanded(folder);
       withSettings(file, settings)(folder);
       read(folder);
-      // An expanded factory has its own scorers, which are the only ones of these that hive reads.
-      const isKept = file === SCORER_FILE && plain !== folder;
+      // An expanded factory has its own scorers and suites, which are the only ones of these that hive reads. A task in a folder with no suite.yaml is in no suite.
+      const isKept = [SCORER_FILE, SUITE_FILE].includes(file) && plain !== folder;
       if (isKept) assert.deepEqual(filesIn(expanded(folder)), [...filesIn(plain), file].sort());
       else assert.equal(expanded(folder), plain, "the same as without it");
       withSettings(file, `${settings}\n${unknown}`)(folder);
@@ -456,6 +470,49 @@ test("an expanded factory has its own scorers and scorerDefaults, and none of it
   assert.deepEqual(readForCards(folder).factory.scorers[0]!.target, { scopeMode: "task" });
 });
 
+test("an expanded factory has its own suites with their tasks, and none of its import's", (t) => {
+  const { folder } = strictOf(t, withSettings("benchmarks/theirs/suite.yaml", "name: Theirs\nscopeMode: task\ntasks: [nosuch]\ncorrectnessScorer: { runner: big }"));
+  assert.deepEqual(readForCards(folder).factory.suites, []);
+  withSettings(SUITE_FILE, `${SUITE}\ntasks: [tidy]\nx-hive: { stop-before: [plan] }`)(folder);
+  withSettings(TASK_FILE, WHOLE_TASK)(folder);
+  const { plain, factory } = readForCards(folder);
+  assert.notEqual(plain, folder);
+  const task = { slug: "tidy", title: "Tidy", prompt: "Tidy it.", successCriteria: "It is tidy.", tags: [], repo: { owner: "acme", repo: "api", commit: COMMIT }, card: "", run: "", merged: "", labels: [] };
+  assert.deepEqual(factory.suites, [{ slug: "speed", name: "Speed", target: { scopeMode: "task" }, scorerModel: "", configurations: [], stopBefore: ["plan"], tasks: [task] }]);
+  withSettings(TASK_FILE, `${WHOLE_TASK}\nx-hive: { card: LAB-1 }`)(folder);
+  assert.deepEqual(readForCards(folder).factory.suites[0]!.tasks, [{ ...task, card: "LAB-1" }], "a change to a task counts, though the factory is on record");
+});
+
+/** Each row is the files of a suite that a factory is refused for, though their schemas pass them, and the problem. */
+const WRONG_SUITES: [what: string, files: Record<string, string>, problem: string][] = [
+  ["a suite that names a runner", { [SUITE_FILE]: `${SUITE}\ncorrectnessScorer: { runner: big }` }, "benchmarks/speed correctnessScorer: it names a runner, and hive runs every agent on this computer"],
+  ["a suite whose task isn't there", { [SUITE_FILE]: `${SUITE}\ntasks: [nosuch]` }, "benchmarks/speed: its task nosuch has no file tasks/nosuch.yaml"],
+  ["a file in a suite's tasks that the suite doesn't name", { [SUITE_FILE]: SUITE, "benchmarks/speed/tasks/more.yml": TASK }, "benchmarks/speed: tasks/more.yml isn't in its tasks"],
+];
+const writeAll = (files: Record<string, string>) => (folder: string) => Object.entries(files).forEach(([file, settings]) => withSettings(file, settings)(folder));
+for (const [what, files, problem] of WRONG_SUITES) {
+  for (const [owner, own] of ROUTINES) {
+    test(`${owner} can have ${what}, and as a factory it is refused, also when it is on record`, (t) => {
+      const folder = own(t);
+      writeAll(files)(folder);
+      const asFactory = () => problemsIn(() => readForCards(folder));
+      assert.deepEqual(asFactory(), [problem]);
+      readOwnRoutine(folder);
+      assert.deepEqual(asFactory(), [problem]);
+    });
+  }
+  for (const [owner, own] of FACTORIES) {
+    test(`a card under way through ${owner} goes on with no suites when it has ${what}`, (t) => {
+      const folder = own(t);
+      const underWay = () => readFactory(expanded(folder, { anyForeman: true }), { anyForeman: true }).suites.map(({ name }) => name);
+      withSettings(SUITE_FILE, SUITE)(folder);
+      assert.deepEqual(underWay(), ["Speed"]);
+      writeAll(files)(folder);
+      assert.deepEqual(underWay(), []);
+    });
+  }
+}
+
 /** The settings of a scorer that its schema passes, and that breaks a rule of a factory's scorers and asks for what hive can't give. */
 const WRONG_SCORER = `${SCORER.replace("scopeMode: task", "stages: [nosuch]")}\nrunner: big`;
 for (const [owner, own] of ROUTINES) {
@@ -472,17 +529,24 @@ for (const [owner, own] of ROUTINES) {
   });
 }
 
-for (const [owner, own] of FACTORIES) {
-  test(`hive show refuses ${owner} and has a scorer of a step that it hasn't, and shows it as before with one of a step that it has`, (t) => {
-    const folder = own(t);
-    const show = () => { const { status, stdout, stderr } = hive(folder, "show", folder); return { status, stdout, stderr }; };
-    const without = show();
-    assert.equal(without.status, 0);
-    withSettings(SCORER_FILE, SCORER.replace("scopeMode: task", "stages: [nosuch]"))(folder);
-    assert.deepEqual(show(), { status: 1, stdout: "", stderr: `${folder} can't be used:\n- scorers/tone: its stages has nosuch, which isn't a step\n` });
-    withSettings(SCORER_FILE, SCORER.replace("scopeMode: task", "stages: [plan]"))(folder);
-    assert.deepEqual(show(), without);
-  });
+/** Each row is a file with settings that hive show refuses a factory for, the problem, and settings that it takes. */
+const SHOWN_WITH: [what: string, file: string, wrong: string, problem: string, right: string][] = [
+  ["a scorer of a step that it hasn't", SCORER_FILE, SCORER.replace("scopeMode: task", "stages: [nosuch]"), "scorers/tone: its stages has nosuch, which isn't a step", SCORER.replace("scopeMode: task", "stages: [plan]")],
+  ["a suite with a task that isn't there", SUITE_FILE, `${SUITE}\ntasks: [nosuch]`, "benchmarks/speed: its task nosuch has no file tasks/nosuch.yaml", `${SUITE}\ntasks: []`],
+];
+for (const [what, file, wrong, problem, right] of SHOWN_WITH) {
+  for (const [owner, own] of FACTORIES) {
+    test(`hive show refuses ${owner} and has ${what}, and shows it as before once that is right`, (t) => {
+      const folder = own(t);
+      const show = () => { const { status, stdout, stderr } = hive(folder, "show", folder); return { status, stdout, stderr }; };
+      const without = show();
+      assert.equal(without.status, 0);
+      withSettings(file, wrong)(folder);
+      assert.deepEqual(show(), { status: 1, stdout: "", stderr: `${folder} can't be used:\n- ${problem}\n` });
+      withSettings(file, right)(folder);
+      assert.deepEqual(show(), without);
+    });
+  }
 }
 
 for (const [owner, own] of FACTORIES) {
@@ -497,6 +561,125 @@ for (const [owner, own] of FACTORIES) {
     }
   });
 }
+
+/** Writes the scorer called `name` in the folder scorers/<slug> of a factory, with `more` in place of its scopeMode. */
+const scorer = (slug: string, name: string, more = "scopeMode: task") => withSettings(`scorers/${slug}/scorer.md`, SCORER.replace("Tone", name).replace("scopeMode: task", more));
+/** Has imports/base.yaml of a factory select scorers too, as `selector` says. */
+const scoredBy = (selector: string) => (folder: string) => appendFileSync(path.join(folder, AT_BASE), `scorers: ${selector}\n`);
+const TONE = scoredBy("{ include: [Tone] }");
+const inTurn = (...changes: ((folder: string, sha: string) => void)[]) => (folder: string, sha = "") => { for (const change of changes) change(folder, sha); };
+/** Makes a copy of the test factory in factories/other of the shared repo, as `change` changes it. */
+const besideIt = (change: (factory: string) => void) => (factory: string) => { const other = path.join(factory, "../other"); cpSync(FACTORY, other, { recursive: true }); change(other); };
+/** Has a factory take from that copy what `selects` says. */
+const fromOther = (selects: string) => (folder: string, sha: string) => void withImports(folder, { "other.yaml": `source: acme/parts@${sha}\npath: factories/other\n${selects}\n` });
+/** Gives a factory a blueprint of its own, whose one step is no step of the test factory, and only the foreman of its import. */
+const oneStep = (folder: string, sha: string) => {
+  writeFileSync(path.join(folder, "factory.yaml"), extending().replace("{ extends: base/default }", "{ worker: foreman, start: { to: only }, stages: { only: { worker: foreman, prompt: Do it., to: end } } }"));
+  withImports(folder, { "base.yaml": importing(sha, "default", "foreman") });
+};
+/** Each row is the scorers that a factory imports: how the shared factory gets them, what the own folder has, and the name and the model of each scorer of the factory, with its folder in the expanded one, or its problems. */
+const SCORED: [what: string, shared: (factory: string) => void, local: (folder: string, sha: string) => void, gives: [name: string, model: string, slug: string][] | { problems: string[] }][] = [
+  ["that its import file selects by a name that isn't its folder's", scorer("kindness", "Tone of voice"), scoredBy("{ include: [Tone of voice] }"), [["Tone of voice", "", "kindness"]]],
+  ["of which its import file excludes one", inTurn(scorer("tone", "Tone"), scorer("tests", "Tests")), scoredBy("{ include: [Tone, Tests], exclude: [Tests] }"), [["Tone", "", "tone"]]],
+  ["beside its own", scorer("tone", "Tone"), inTurn(TONE, scorer("own", "Own")), [["Own", "", "own"], ["Tone", "", "tone"]]],
+  ["beside its own of that name in other capitals", scorer("shared", "Tone"), inTurn(TONE, scorer("own", "tone")), [["Tone", "", "shared"], ["tone", "", "own"]]],
+  ["with a model of their own and with none, beside a scorerDefaults", inTurn(scorer("tone", "Tone"), scorer("tests", "Tests", "scopeMode: task\nmodel: sonnet"), withKeys("scorerDefaults: { model: opus }")), inTurn(scoredBy("{ include: [Tone, Tests] }"), withKeys("scorerDefaults: { model: haiku }")), [["Tests", "sonnet", "tests"], ["Tone", "haiku", "tone"]]],
+  ["whose folder is called as that of its own, in other capitals", scorer("tone", "Tone"), inTurn(TONE, scorer("Tone", "Own")), [["Own", "", "Tone"], ["Tone", "", "tone-2"]]],
+  ["from two imports, in folders of one name", inTurn(scorer("tone", "Tone"), besideIt(scorer("tone", "Theirs"))), inTurn(TONE, fromOther("scorers: { include: [Theirs] }")), [["Tone", "", "tone"], ["Theirs", "", "tone-2"]]],
+  ["whose names differ only in their capitals", inTurn(scorer("a", "Tone"), scorer("b", "tone")), scoredBy("{ include: [Tone, tone] }"), [["Tone", "", "a"], ["tone", "", "b"]]],
+  ["whose folder is where a step has its prompt", inTurn(besideIt(scorer("tone", "Tone")), (factory) => { mkdirSync(path.join(factory, "scorers")); write("scorers/tone", "Plan it.\n")(factory); planIs("scorers/tone")(factory); }), fromOther("scorers: { include: [Tone] }"), [["Tone", "", "tone-2"]]],
+  ["from an import of which it takes only that and settings", besideIt(inTurn(scorer("tone", "Tone"), withSettings("settings/house.yaml", "workerDefaults: { model: opus }"))), fromOther("settings: { include: [house] }\nscorers: { include: [Tone] }"), [["Tone", "", "tone"]]],
+  ["beside one that isn't selected and can't be used", inTurn(scorer("tone", "Tone"), withSettings("scorers/bad/scorer.md", "labels: [good")), TONE, [["Tone", "", "tone"]]],
+  ["while a step has its prompt in a file in the place of their folder", inTurn(besideIt(scorer("tone", "Tone")), (factory) => { write("scorers", "Plan it.\n")(factory); planIs("scorers")(factory); }), fromOther("scorers: { include: [Tone] }"), { problems: ["factory.yaml plan: its prompt scorers is where the expanded factory keeps a file of its own"] }],
+  ["that its import doesn't have, with a file in the place of their folder", (factory) => write("scorers", "")(factory), TONE, { problems: [`${AT_BASE}: it selects the scorer Tone, and factories/default has no scorer of that name`] }],
+  ["that its import has under another name, in a folder of that name", scorer("Tone", "Other"), TONE, { problems: [`${AT_BASE}: it selects the scorer Tone, and factories/default has no scorer of that name`] }],
+  ["that its import doesn't have, beside one that can't be read", overriding("scorers/bad/scorer.md"), scoredBy("{ include: [Tone, Tests] }"), { problems: [...["Tone", "Tests"].map((name) => `${AT_BASE}: it selects the scorer ${name}, and factories/default has no scorer of that name`), `${AT_BASE}: scorers/bad/scorer.md: it can't be read: EISDIR: illegal operation on a directory, read`] }],
+  ["of a name that its import has twice", inTurn(scorer("a", "Tone"), scorer("b", "Tone")), TONE, { problems: [`${AT_BASE}: it selects the scorer Tone, and factories/default has it in scorers/a and scorers/b`] }],
+  ["of a name that it has itself", scorer("tone", "Tone"), inTurn(TONE, scorer("mine", "Tone")), { problems: [`scorers/mine: ${AT_BASE} selects a scorer of its name, Tone, too`] }],
+  ["of a name that two import files select", inTurn(scorer("tone", "Tone"), besideIt(scorer("kindness", "Tone"))), inTurn(TONE, fromOther("scorers: { include: [Tone] }")), { problems: [`imports/other.yaml: it selects the scorer Tone, which ${AT_BASE} selects too`] }],
+  ["beside one that is a link in its import", inTurn(scorer("tone", "Tone"), scorer("other", "Other"), (factory) => linked(factory, "scorers/other")), TONE, { problems: [`${AT_BASE}: scorers/other in factories/default is a link, and hive takes only files`] }],
+  ["from a folder that is a link in its import, to one with no scorer in it", inTurn(overriding("scorers/tone"), (factory) => linked(factory, "scorers")), TONE, { problems: [`${AT_BASE}: scorers in factories/default is a link, and hive takes only files`] }],
+  ["at a step that only its import has", scorer("tone", "Tone", "stages: [plan]"), inTurn(oneStep, TONE), { problems: [`${AT_BASE}: its scorer Tone: its stages has plan, which isn't a step`] }],
+  ["of a worker that only its import has", scorer("tone", "Tone", "workers: [reviewer]"), inTurn(oneStep, TONE), { problems: [`${AT_BASE}: its scorer Tone: its workers has reviewer, and there is no agent reviewer in workers/`] }],
+  ["with a runner, in a folder called as that of its own", scorer("tone", "Tone", "scopeMode: task\nrunner: big"), inTurn(TONE, scorer("tone", "Own")), { problems: [`${AT_BASE}: its scorer Tone: it names a runner, and hive runs every agent on this computer`] }],
+  ["with a key that the spec hasn't", scorer("tone", "Tone", "scopeMode: task\ngrade: high"), TONE, { problems: [`${AT_BASE}: its scorer Tone: must NOT have additional properties: grade`] }],
+  ["with a wrong value of a key", withSettings("scorers/tone/scorer.md", SCORER.replace("passingScore: 0.5", "passingScore: high")), TONE, { problems: [`${AT_BASE}: its scorer Tone passingScore: must be number`] }],
+  ["with a runner, in a folder with a line break in its name", scorer("to\nne", "Tone", "scopeMode: task\nrunner: big"), TONE, { problems: [`${AT_BASE}: its scorer Tone: it names a runner, and hive runs every agent on this computer`] }],
+  ["with a runner, in a folder with a carriage return at the end of its name", scorer("tone\r", "Tone", "scopeMode: task\nrunner: big"), TONE, { problems: [`${AT_BASE}: its scorer Tone: it names a runner, and hive runs every agent on this computer`] }],
+  ["with a key that the spec hasn't, in a folder with a carriage return at the end of its name", scorer("tone\r", "Tone", "scopeMode: task\ngrade: high"), TONE, { problems: [`${AT_BASE}: its scorer Tone: must NOT have additional properties: grade`] }],
+  ["from two imports, with a runner in that of the second", inTurn(scorer("tone", "Tone"), besideIt(scorer("theirs", "Theirs", "scopeMode: task\nrunner: big"))), inTurn(TONE, fromOther("scorers: { include: [Theirs] }")), { problems: ["imports/other.yaml: its scorer Theirs: it names a runner, and hive runs every agent on this computer"] }],
+  ["beside its own at a step that isn't there", scorer("tone", "Tone"), inTurn(TONE, scorer("own", "Own", "stages: [nosuch]")), { problems: ["scorers/own: its stages has nosuch, which isn't a step"] }],
+  ["that extend another", withSettings("scorers/tone/scorer.md", "name: Tone\nextends: more/tone"), TONE, { problems: [`${AT_BASE}: its scorer Tone: it extends a shared scorer, which hive can't read yet`] }],
+];
+for (const [what, shared, local, gives] of SCORED) {
+  test(`a factory that imports scorers ${what} ${Array.isArray(gives) ? "has those that it takes" : "can't be used for cards"}`, (t) => {
+    const { folder, sha } = strictOf(t, shared);
+    assert.deepEqual(readForCards(folder).factory.scorers, []); // Without them it can be used.
+    local(folder, sha);
+    // Twice, so that what is on record by then is read too.
+    for (const time of ["first", "second"]) {
+      if (!Array.isArray(gives)) assert.deepEqual(problemsIn(() => readForCards(folder)), gives.problems, time);
+      else {
+        const { plain, factory } = readForCards(folder);
+        assert.deepEqual(factory.scorers.map(({ name, model }) => [name, model]).sort(), gives.map(([name, model]) => [name, model]).sort(), time);
+        const files = filesIn(plain).filter((file) => file.endsWith("/scorer.md"));
+        assert.deepEqual(files.map((file) => [file, /^name: (.*)$/m.exec(readFileSync(path.join(plain, file), "utf8"))![1]]), gives.map(([name, , slug]) => [`scorers/${slug}/scorer.md`, name]).sort(), time);
+      }
+    }
+  });
+}
+
+/** Each row is what an imported scorer has in place of its scopeMode, and what is wrong with it. */
+const ON_RECORD: [what: string, more: string, problem: string][] = [
+  ["breaks a rule", "stages: [nosuch]", ": its stages has nosuch, which isn't a step"],
+  ["fails its schema", "scopeMode: task\ngrade: high", ": must NOT have additional properties: grade"],
+];
+for (const [what, more, problem] of ON_RECORD) {
+  test(`a card under way goes on with no scorers when an imported one ${what}, and a new card is told of it by its import file, with neither the repo nor what was fetched there any more`, (t) => {
+    const { folder, repo, sources } = strictOf(t, scorer("tone", "Tone", more));
+    TONE(folder);
+    assert.deepEqual(readFactory(expanded(folder, { anyForeman: true }), { anyForeman: true }).scorers, []);
+    for (const gone of [repo, sources]) rmSync(gone, { recursive: true });
+    assert.deepEqual(problemsIn(() => readForCards(folder)), [`${AT_BASE}: its scorer Tone${problem}`]);
+  });
+}
+
+test("a factory takes a scorer that its import takes from another, and its import's own, unless the import has one of that name itself", (t) => {
+  const { sha: first, ...shared } = sharedDefault(t, scorer("tone", "Tone"));
+  const inner = (work: string) => path.join(work, "factories/strict");
+  const right = shared.commit((work) => { TONE(strict(inner(work), first)); scorer("tone", "Own")(inner(work)); });
+  const wrong = shared.commit((work) => scorer("mine", "Tone")(inner(work)));
+  const outer = (sha: string, selector?: string) => {
+    const folder = over(path.join(tempFolder(t), "outer"), sha, "strict");
+    if (selector !== undefined) scoredBy(selector)(folder);
+    return () => readForCards(folder).factory.scorers.map(({ name }) => name).sort();
+  };
+  assert.deepEqual(outer(right, "{ include: [Tone, Own] }")(), ["Own", "Tone"]);
+  assert.deepEqual(outer(wrong)(), [], "it takes neither");
+  assert.deepEqual(outer(wrong, "{ include: [Own] }")(), ["Own"]);
+  assert.deepEqual(problemsIn(outer(wrong, "{ include: [Tone] }")), [`${AT_BASE}: acme/parts at ${wrong}: scorers/mine: ${AT_BASE} selects a scorer of its name, Tone, too`]);
+});
+
+test("a factory can't use an import whose own import file selects a scorer that isn't there, and is told of it once", (t) => {
+  const { folder, first, second } = chainOf(t, TONE);
+  assert.notEqual(first, second);
+  TONE(folder);
+  assert.deepEqual(problemsIn(() => readForCards(folder)), [`${AT_BASE}: acme/parts at ${second}: ${AT_BASE}: it selects the scorer Tone, and factories/default has no scorer of that name`]);
+});
+
+test("hive expand prints the folder that has the scorer that an import file selects, and the problem once it names one that the import doesn't have", (t) => {
+  const { folder } = strictOf(t, inTurn(scorer("tone", "Tone of voice"), scorer("a\nb\tc", "Tests")));
+  const alone = readFileSync(path.join(folder, AT_BASE), "utf8");
+  scoredBy("{ include: [Tone of voice, Tests] }")(folder);
+  const { status, stdout, stderr } = hive(folder, "expand", folder);
+  assert.deepEqual([status, stderr], [0, ""]);
+  assert.match(stdout, /^  scorers\/tone\/scorer\.md$/m);
+  assert.match(stdout, /^  scorers\/a␊b␉c\/scorer\.md$/m, "a line break in a shared name starts no line of its own");
+  writeFileSync(path.join(folder, AT_BASE), alone);
+  scoredBy("{ include: [tone] }")(folder);
+  const wrong = hive(folder, "expand", folder);
+  assert.deepEqual([wrong.status, wrong.stdout, wrong.stderr], [1, "", `${folder} can't be used:\n- ${AT_BASE}: it selects the scorer tone, and factories/default has no scorer of that name\n`]);
+});
 
 test("a routine with an automation that hive do starts and two with a wrong stage is told of both of those", (t) => {
   const folder = ROUTINES[0]![1](t);
@@ -554,6 +737,14 @@ const CHECKED_FOLDERS: typeof AUTOMATIONS = [
   ["a benchmarks that is a link to nothing", (folder) => symlinkSync("nowhere", path.join(folder, "benchmarks")), "benchmarks: it can't be read: ENOENT"],
   ["a suite whose tasks is closed", closing("benchmarks/speed/tasks/tidy.yaml", "benchmarks/speed/tasks"), "benchmarks/speed/tasks: it can't be read: EACCES"],
   ["a suite whose folder is closed", closing("benchmarks/speed/suite.yaml", "benchmarks/speed"), "benchmarks/speed/suite.yaml: it can't be read: EACCES", "benchmarks/speed/tasks: it can't be read: EACCES"],
+  ["a benchmarks that is a file", (folder) => writeFileSync(path.join(folder, "benchmarks"), ""), "benchmarks: it can't be read: ENOTDIR"],
+  ["a suite whose tasks is a file", (folder) => { withSettings(SUITE_FILE, SUITE)(folder); writeFileSync(path.join(folder, "benchmarks/speed/tasks"), ""); }, "benchmarks/speed/tasks: it can't be read: ENOTDIR"],
+  [
+    "a suite whose tasks is closed, which isn't told of each task",
+    (folder) => { withSettings(SUITE_FILE, `${SUITE}\ntasks: [tidy]`)(folder); return closing(TASK_FILE, "benchmarks/speed/tasks")(folder); },
+    "benchmarks/speed/tasks: it can't be read: EACCES",
+  ],
+  ["a task that is closed", (folder) => { withSettings(SUITE_FILE, `${SUITE}\ntasks: [tidy]`)(folder); return closing(TASK_FILE, TASK_FILE)(folder); }, `${TASK_FILE}: it can't be read: EACCES`],
   ["a README.md in its runners", withSettings("runners/README.md", "cpu: 4")],
   ["a README.md in its benchmarks", withSettings("benchmarks/README.md", "seconds: 9")],
   ["a suite.yml, which isn't a suite.yaml,", withSettings("benchmarks/speed/suite.yml", "seconds: 9")],
@@ -562,7 +753,7 @@ const CHECKED_FOLDERS: typeof AUTOMATIONS = [
 ];
 for (const row of CHECKED_FOLDERS) triedWith(...row);
 
-for (const file of [NIGHTLY, "automations", "runners", "scorers", "scorers/notes.md", "scorers/@more/scorer.md"]) {
+for (const file of [NIGHTLY, "automations", "runners", "scorers", "scorers/notes.md", "scorers/@more/scorer.md", "benchmarks", "benchmarks/speed", "benchmarks/speed/tasks/plan.md"]) {
   test(`an expanded factory with a prompt of its import's in ${file} is read as it is, as when a card's sub-issues start with it`, (t) => {
     const { folder } = strictOf(t, (factory) => {
       mkdirSync(path.dirname(path.join(factory, file)), { recursive: true });
@@ -1703,6 +1894,39 @@ const WRONG: [what: string, wrong: Wrong][] = [
       problems: (sha) => inner(sha, `imports/more.yaml: it can't be read: EACCES: permission denied, open '${importedAt(sha)}/imports/more.yaml'`),
     },
   ],
+  ...([["scorer", TONE], ["automation", taking("{ include: [nightly] }")]] as const).map(([kind, select]): [string, Wrong] => [
+    // What more.yaml selects can't be told, so neither can whether the import has it.
+    `selects ${kind === "scorer" ? "a scorer" : "an automation"} of an import that has none, and that has an import file with a problem`,
+    {
+      shared: (factory) => { withImports(factory, { "more.yaml": `source: acme/parts@main\nscorers: { include: [Tone] }\nautomations: { include: [nightly] }\n` }); overriding("scorers/bad/scorer.md")(factory); },
+      local: select,
+      problems: (sha) => inner(sha, 'imports/more.yaml: its source names "main", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>'),
+    },
+  ]),
+  ...([["scorer", TONE, "scorer of that name"], ["automation", taking("{ include: [nightly] }"), "automations/nightly/automation.md"]] as const).map(([kind, select, missing]): [string, Wrong] => [
+    `selects ${kind === "scorer" ? "a scorer" : "an automation"} of an import that has none, and that can't be used for something else than its import files`,
+    {
+      shared: swapped("name: Default\n", "name: Default\nextends: more/settings\n"),
+      local: select,
+      problems: (sha) => [...inner(sha, "factory.yaml: it extends more/settings, and there is no imports/more.yaml"), `${BASE}: it selects the ${kind} ${kind === "scorer" ? "Tone" : "nightly"}, and ${IN} has no ${missing}`],
+    },
+  ]),
+  ...([["is closed", "scorers", 0o000, "scandir", "scorers"], ["can only be listed", "scorers", 0o400, "lstat", "scorers/tone"]] as const).map(([what, file, mode, call, at]): [string, Wrong] => [
+    `selects a scorer of an import whose scorers ${what} once it is fetched`,
+    {
+      shared: scorer("tone", "Tone"),
+      local: (folder, sha) => { TONE(folder); return closedOnceFetched(file, mode)(folder, sha); },
+      problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be read: EACCES: permission denied, ${call} '${importedAt(sha)}/${at}'`],
+    },
+  ]),
+  [
+    "selects a scorer whose scorer.md is closed once it is fetched",
+    {
+      shared: scorer("tone", "Tone"),
+      local: (folder, sha) => { TONE(folder); return closedOnceFetched(SCORER_FILE)(folder, sha); },
+      problems: (sha) => [`${BASE}: it selects the scorer Tone, and ${IN} has no scorer of that name`, `${BASE}: ${SCORER_FILE}: it can't be read: EACCES: permission denied, open '${importedAt(sha)}/${SCORER_FILE}'`],
+    },
+  ],
   ["imports a factory whose blueprint extends what isn't there", { shared: blueprint("more/default"), problems: (sha) => inner(sha, "factory.yaml blueprint: it extends more/default, and there is no imports/more.yaml") }],
   [
     "imports a factory that names one that is no worker as its blueprint's own, and whose blueprint extends what isn't there",
@@ -2108,7 +2332,13 @@ const WRONG: [what: string, wrong: Wrong][] = [
     "imports a prompt in a folder called scorer.md",
     { shared: (factory) => { withSettings(`${SCORER_FILE}/plan.md`, "")(factory); planIs(`${SCORER_FILE}/plan.md`)(factory); }, problems: () => inPlace(`${SCORER_FILE}/plan.md`) },
   ],
+  ...[SUITE_FILE, TASK_FILE, "benchmarks/speed/tasks/tidy.yml", `${SUITE_FILE}/plan.md`, `${TASK_FILE}/plan.md`].map((file): [string, Wrong] => [
+    `imports a prompt that is ${file}`,
+    { shared: (factory) => { withSettings(file, "Plan it.")(factory); planIs(file)(factory); }, problems: () => inPlace(file) },
+  ]),
   ...([
+    ["benchmarks", "a suite", withSettings(SUITE_FILE, SUITE)],
+    ["benchmarks/speed/tasks", "a suite with a task", (folder) => { withSettings(SUITE_FILE, `${SUITE}\ntasks: [tidy]`)(folder); withSettings(TASK_FILE, WHOLE_TASK)(folder); }],
     ["scorers", "a scorer", withSettings(SCORER_FILE, SCORER)],
     ["Scorers", "a scorer", withSettings(SCORER_FILE, SCORER)],
     ["scorers/tone", "a scorer of that name", withSettings(SCORER_FILE, SCORER)],
@@ -2461,6 +2691,14 @@ for (const [owner, make, at, , agents] of EXTENDERS) {
 }
 
 const noSkill = (...at: string[]) => at.map((each) => `${each}: hive gives no agent a skill yet`);
+/** What is told of a skill's `name`, as it is shown, that breaks the rules for one. */
+const badName = (name: string) => `its name ${name} is no skill's name, which has 1 to 64 of a-z, 0-9 and -, with no - first, last or twice in a row`;
+/** What is told of a skill's `key`, such as its name, that YAML reads as `value`, a number or the like. */
+const notText = (key: string, value: string) => `YAML reads its ${key} as ${value}, and not as text: put it in quotes`;
+const LETS_TOOLS = "it has allowed-tools, which would let the agent use tools that hive doesn't allow";
+const RUNS_HOOKS = "it has hooks, which would run commands outside the sandbox";
+/** A name for a skill that is as long as one can be. */
+const LONGEST = "a".repeat(64);
 /** Closes the folder `at`, once it is made with a folder in it, as far as `mode` says, and gives it back. */
 const closingMade = (at: string, mode: number) => (folder: string) => {
   overriding(`${at}/reviewer`)(folder);
@@ -2479,12 +2717,160 @@ const BESIDE: [what: string, change: (folder: string) => string | void, problems
   ["a skill and an automation that is on", (folder) => { withSkills("skills/tidy")(folder); automation("nightly", SCHEDULE)(folder); }, () => [isOn("nightly"), ...noSkill("skills/tidy")]],
   ["a skill of a worker", withSkills("workers/foreman/skills/tidy"), () => noSkill("workers/foreman/skills/tidy")],
   ["a skill some folders down", withSkills("skills/code/web/tidy"), () => noSkill("skills/code/web/tidy")],
-  ["a SKILL.md right in its skills", withSkills("skills"), () => noSkill("skills")],
   ["two skills and one of a worker", withSkills("workers/foreman/skills/look", "skills/tidy", "skills/look"), () => noSkill("skills/look", "skills/tidy", "workers/foreman/skills/look")],
   [
-    "a skill that is a link to a folder elsewhere",
-    (folder) => { withSkills("more/tidy")(folder); mkdirSync(path.join(folder, "skills")); symlinkSync("../more/tidy", path.join(folder, "skills/tidy")); },
-    () => noSkill("skills/tidy"),
+    "a skill with the longest name and description, and with each key that hive takes",
+    skillWith(`skills/${LONGEST}`, `name: ${LONGEST}`, `description: ${"é".repeat(1023)}🐝`, "license: MIT", "compatibility: Any.", "metadata: { author: us }"),
+    () => noSkill(`skills/${LONGEST}`),
+  ],
+  // Each has its own SKILL.md, in skills/tidy, and what is told of that file.
+  ...([
+    ["no frontmatter", skillFile("skills/tidy", "Tidy it.\n"), "it has no frontmatter"],
+    ["a list as its frontmatter", skillWith("skills/tidy", "- name: tidy"), "it has no frontmatter"],
+    ["an empty frontmatter", skillWith("skills/tidy"), "it has no name", "it has no description"],
+    ["a frontmatter that isn't YAML", skillWith("skills/tidy", "name: tidy", "description: 'Tidies."), "Missing closing 'quote at line 4, column 1:"],
+    ["no name", skillWith("skills/tidy", DESCRIBED), "it has no name"],
+    ["a name of null", skillWith("skills/tidy", "name: null", DESCRIBED), "it has no name"],
+    ["a name that is a number", skillWith("skills/tidy", "name: 7", DESCRIBED), notText("name", "7")],
+    ["a name that is a list with itself in it", skillWith("skills/tidy", "name: &a [*a]", DESCRIBED), "YAML doesn't read its name as text"],
+    ["a name that is a mapping", skillWith("skills/tidy", "name: { first: tidy }", DESCRIBED), "YAML doesn't read its name as text"],
+    ["a name that is a date, as its tag says", skillWith("skills/tidy", "name: !!timestamp 2026-12-23", DESCRIBED), "YAML doesn't read its name as text"],
+    ["the name of another folder", skillWith("skills/tidy", "name: look", DESCRIBED), 'its name "look" is not its folder\'s, "tidy"'],
+    ["a name that is neither right nor its folder's", skillWith("skills/tidy", "name: Look", DESCRIBED), badName('"Look"'), 'its name "Look" is not its folder\'s, "tidy"'],
+    ["no description", skillWith("skills/tidy", "name: tidy"), "it has no description"],
+    ["an empty description", skillWith("skills/tidy", "name: tidy", 'description: ""'), "it has no description"],
+    ["a blank description", skillWith("skills/tidy", "name: tidy", 'description: " "'), "it has no description"],
+    ["a description of null", skillWith("skills/tidy", "name: tidy", "description:"), "it has no description"],
+    ["a description that is a number", skillWith("skills/tidy", "name: tidy", "description: 2024"), notText("description", "2024")],
+    ["a description that is a list", skillWith("skills/tidy", "name: tidy", "description: [Tidies.]"), "YAML doesn't read its description as text"],
+    ["a description of 1025 characters", skillWith("skills/tidy", "name: tidy", `description: ${"a".repeat(1025)}`), "its description has 1025 characters, and a skill's has at most 1024"],
+    ["allowed-tools", skillsWith(["skills/tidy"], "allowed-tools: Bash"), LETS_TOOLS],
+    ["an allowed-tools of null", skillsWith(["skills/tidy"], "allowed-tools:"), LETS_TOOLS],
+    ["hooks", skillsWith(["skills/tidy"], "hooks: { PreToolUse: [] }"), RUNS_HOOKS],
+    ["context", skillsWith(["skills/tidy"], "context: fork"), "it has context, which would start a subagent"],
+    ["agent", skillsWith(["skills/tidy"], "agent: Explore"), "it has agent, which would start a subagent"],
+    ["a key that hive doesn't know", skillsWith(["skills/tidy"], "model: opus"), "it has model, which hive takes in no skill"],
+    [
+      "all kinds of problem in its frontmatter",
+      skillWith("skills/tidy", "shift: night", "hooks: {}", 'description: ""', "name: Look"),
+      badName('"Look"'), 'its name "Look" is not its folder\'s, "tidy"', "it has no description", "it has shift, which hive takes in no skill", RUNS_HOOKS,
+    ],
+  ] as [what: string, change: (folder: string) => void, ...problems: string[]][]).map(([what, change, ...problems]): (typeof BESIDE)[number] => [
+    `a skill with ${what}`,
+    change,
+    () => [...noSkill("skills/tidy"), ...problems.map((problem) => `skills/tidy/SKILL.md: ${problem}`)],
+  ]),
+  ...["Tidy", "-tidy", "tidy-", "ti--dy", `${LONGEST}a`].map((name): (typeof BESIDE)[number] => [
+    `a skill called ${name}, as its folder is`,
+    withSkills(`skills/${name}`),
+    () => [...noSkill(`skills/${name}`), `skills/${name}/SKILL.md: ${badName(`"${name}"`)}`],
+  ]),
+  // Each is a name that a skill can have, and that YAML reads as something else than text when it isn't in quotes.
+  ...["404", "true"].flatMap((name): typeof BESIDE => [
+    [`a skill called ${name} with no quotes, as its folder is`, withSkills(`skills/${name}`), () => [...noSkill(`skills/${name}`), `skills/${name}/SKILL.md: ${notText("name", name)}`]],
+    [`a skill called ${name} in quotes, as its folder is`, skillWith(`skills/${name}`, `name: "${name}"`, DESCRIBED), () => noSkill(`skills/${name}`)],
+  ]),
+  [
+    "a skill whose SKILL.md is closed",
+    (folder) => { withSkills("skills/tidy")(folder); chmodSync(path.join(folder, "skills/tidy/SKILL.md"), 0o000); },
+    (folder) => [...noSkill("skills/tidy"), `skills/tidy/SKILL.md: it can't be read: EACCES: permission denied, open '${folder}/skills/tidy/SKILL.md'`],
+  ],
+  [
+    "a SKILL.md with hooks right in its skills, beside a skill",
+    (folder) => { skillsWith(["skills"], "hooks: {}")(folder); withSkills("skills/tidy")(folder); },
+    () => [...noSkill("skills"), "skills/SKILL.md: a skill is a folder in skills/", ...noSkill("skills/tidy")],
+  ],
+  [
+    "a SKILL.md with hooks right in the skills of a worker",
+    skillsWith(["workers/foreman/skills"], "hooks: {}"),
+    () => [...noSkill("workers/foreman/skills"), "workers/foreman/skills/SKILL.md: a skill is a folder in workers/foreman/skills/"],
+  ],
+  [
+    "skills inside a skill, each with the nearest one around it",
+    (folder) => { withSkills("skills/tidy", "skills/tidy/more/look")(folder); skillWith("skills/tidy/more/look/tidy", "name: tidy")(folder); },
+    () => [
+      ...noSkill("skills/tidy"),
+      ...noSkill("skills/tidy/more/look"),
+      "skills/tidy/more/look/SKILL.md: it is inside the skill skills/tidy",
+      ...noSkill("skills/tidy/more/look/tidy"),
+      "skills/tidy/more/look/tidy/SKILL.md: it is inside the skill skills/tidy/more/look",
+      "skills/tidy/more/look/tidy/SKILL.md: it has no description",
+    ],
+  ],
+  [
+    "three skills of one name, one of them in a folder of the same name as another's, and one of that name of a worker",
+    (folder) => { withSkills("skills/a/tidy", "skills/b/tidy", "skills/more/look", "workers/foreman/skills/tidy")(folder); skillWith("skills/look", "name: tidy", DESCRIBED)(folder); },
+    () => [
+      ...noSkill("skills/a/tidy", "skills/b/tidy", "skills/look"),
+      'skills/look/SKILL.md: its name "tidy" is not its folder\'s, "look"',
+      ...noSkill("skills/more/look"),
+      "skills/a/tidy and skills/b/tidy: two skills have the name tidy",
+      "skills/a/tidy and skills/look: two skills have the name tidy",
+      ...noSkill("workers/foreman/skills/tidy"),
+    ],
+  ],
+  [
+    "two skills of one name that is no skill's name",
+    withSkills("skills/a/Tidy", "skills/b/Tidy"),
+    () => ["skills/a/Tidy", "skills/b/Tidy"].flatMap((at) => [...noSkill(at), `${at}/SKILL.md: ${badName('"Tidy"')}`]),
+  ],
+  [
+    "a skill that is a link to a folder elsewhere, with problems, and links to a file, to nothing and to another skill, of its own",
+    (folder) => {
+      skillWith("more/tidy", "hooks: {}")(folder);
+      withSkills("more/look")(folder);
+      for (const [to, at] of [["SKILL.md", "same.md"], ["nowhere", "gone"], ["../look", "look"]] as const) symlinkSync(to, path.join(folder, "more/tidy", at));
+      mkdirSync(path.join(folder, "skills"));
+      symlinkSync("../more/tidy", path.join(folder, "skills/tidy"));
+    },
+    () => ["skills/tidy: it is a link", ...noSkill("skills/tidy")],
+  ],
+  [
+    "a skill with hooks of a worker whose own folder is a link, which is no problem",
+    (folder) => { skillsWith(["more/other/skills/tidy"], "hooks: {}")(folder); mkdirSync(path.join(folder, "workers"), { recursive: true }); symlinkSync("../more/other", path.join(folder, "workers/other")); },
+    () => [...noSkill("workers/other/skills/tidy"), `workers/other/skills/tidy/SKILL.md: ${RUNS_HOOKS}`],
+  ],
+  [
+    "a skill with hooks of a worker in a workers that is a link, which is no problem",
+    (folder) => { skillsWith(["workers/other/skills/tidy"], "hooks: {}")(folder); renameSync(path.join(folder, "workers"), path.join(folder, "more")); symlinkSync("more", path.join(folder, "workers")); },
+    () => [...noSkill("workers/other/skills/tidy"), `workers/other/skills/tidy/SKILL.md: ${RUNS_HOOKS}`],
+  ],
+  [
+    "a SKILL.md right in its skills that is a link",
+    (folder) => { mkdirSync(path.join(folder, "skills")); symlinkSync("nowhere", path.join(folder, "skills/SKILL.md")); },
+    () => [...noSkill("skills"), "skills/SKILL.md: a skill is a folder in skills/"],
+  ],
+  [
+    "a link on the way to a skill with hooks",
+    (folder) => { skillsWith(["more/web/tidy"], "hooks: {}")(folder); mkdirSync(path.join(folder, "skills")); symlinkSync("../more", path.join(folder, "skills/code")); },
+    () => ["skills/code: it is a link", ...noSkill("skills/code/web/tidy")],
+  ],
+  [
+    "a skills that is a link to a folder that has a skill with hooks",
+    (folder) => { skillsWith(["more/tidy"], "hooks: {}")(folder); symlinkSync("more", path.join(folder, "skills")); },
+    () => ["skills: it is a link", ...noSkill("skills/tidy")],
+  ],
+  [
+    "a skills that is a link to the folder of a skill, with hooks, and links to nothing and to another skill, of its own",
+    (folder) => { skillsWith(["more/tidy"], "hooks: {}")(folder); withSkills("more/look")(folder); for (const [to, at] of [["nowhere", "more/tidy/gone"], ["../look", "more/tidy/look"], ["more/tidy", "skills"]] as const) symlinkSync(to, path.join(folder, at)); },
+    () => ["skills: it is a link", ...noSkill("skills")],
+  ],
+  ["a link to a folder with no skill in its skills", (folder) => { for (const each of ["more", "skills"]) mkdirSync(path.join(folder, each)); symlinkSync("../more", path.join(folder, "skills/notes")); }, () => []],
+  [
+    "a link to a closed folder in its skills",
+    (folder) => { const shut = path.join(folder, "more"); for (const each of ["more", "skills"]) mkdirSync(path.join(folder, each)); chmodSync(shut, 0o000); symlinkSync("../more", path.join(folder, "skills/notes")); return shut; },
+    (folder) => [`skills/notes: it can't be read: EACCES: permission denied, scandir '${folder}/skills/notes'`],
+  ],
+  ["a link to a file in its skills", (folder) => { mkdirSync(path.join(folder, "skills")); write("notes.md", "")(folder); symlinkSync("../notes.md", path.join(folder, "skills/README.md")); }, () => []],
+  [
+    "a SKILL.md that is a link to a folder with no skill",
+    (folder) => { for (const each of ["more", "skills/tidy"]) mkdirSync(path.join(folder, each), { recursive: true }); symlinkSync("../../more", path.join(folder, "skills/tidy/SKILL.md")); },
+    () => [],
+  ],
+  [
+    "a skill with links in its folder, to a file, to nothing and to another skill",
+    (folder) => { withSkills("skills/tidy", "more/look")(folder); write("skills/tidy/notes.md", "")(folder); mkdirSync(path.join(folder, "skills/tidy/more/deep"), { recursive: true }); for (const [to, at] of [["../../notes.md", "more/deep/file"], ["nowhere", "more/nothing"], ["../../more/look", "look"]] as const) symlinkSync(to, path.join(folder, "skills/tidy", at)); },
+    () => [...noSkill("skills/tidy"), ...["look", "more/deep/file", "more/nothing"].map((at) => `skills/tidy/${at}: it is a link`)],
   ],
   ["a skill beside a link back to its skills", (folder) => { withSkills("skills/tidy")(folder); symlinkSync(".", path.join(folder, "skills/again")); }, () => noSkill("skills/tidy")],
   [
@@ -2507,8 +2893,8 @@ const BESIDE: [what: string, change: (folder: string) => string | void, problems
     (folder) => { const shut = path.join(folder, "skills/tidy"); mkdirSync(shut, { recursive: true }); chmodSync(shut, 0o000); return shut; },
     (folder) => [`skills/tidy: it can't be read: EACCES: permission denied, scandir '${folder}/skills/tidy'`],
   ],
-  ["a SKILL.md that is a link to nothing", (folder) => { mkdirSync(path.join(folder, "skills/tidy"), { recursive: true }); symlinkSync("nowhere", path.join(folder, "skills/tidy/SKILL.md")); }, () => noSkill("skills/tidy")],
-  ["a skill in a folder called SKILL.md, which is none itself", withSkills("skills/SKILL.md"), () => noSkill("skills/SKILL.md")],
+  ["a SKILL.md that is a link to nothing", (folder) => { mkdirSync(path.join(folder, "skills/tidy"), { recursive: true }); symlinkSync("nowhere", path.join(folder, "skills/tidy/SKILL.md")); }, () => [...noSkill("skills/tidy"), "skills/tidy/SKILL.md: it is a link"]],
+  ["a skill in a folder called SKILL.md, which is none itself", withSkills("skills/SKILL.md"), () => [...noSkill("skills/SKILL.md"), `skills/SKILL.md/SKILL.md: ${badName('"SKILL.md"')}`]],
   [
     "a skill of a worker whose worker.md can't be read",
     (folder) => { withSkills("workers/other/skills/tidy")(folder); mkdirSync(path.join(folder, "workers/other/worker.md")); },
@@ -2601,13 +2987,37 @@ test("a routine with a skill can't be used, whether it imports something or not,
   const own = path.join(tempFolder(t), "dead-code");
   cpSync(DEAD_CODE, own, { recursive: true });
   for (const each of [folder, own]) {
-    withSkills("skills/tidy", "workers/finder/skills/look")(each);
+    withSkills("skills/tidy")(each);
+    skillsWith(["workers/finder/skills/look"], "allowed-tools: Bash")(each);
     assert.throws(() => readOwnRoutine(each), (error) => {
       assert.ok(error instanceof FactoryError, String(error));
-      assert.deepEqual(error.problems, noSkill("skills/tidy", "workers/finder/skills/look"));
+      assert.deepEqual(error.problems, [...noSkill("skills/tidy", "workers/finder/skills/look"), `workers/finder/skills/look/SKILL.md: ${LETS_TOOLS}`]);
       return true;
     });
   }
+});
+
+test("a worker's own skill stands in place of the factory-wide one of its name for that worker alone, also with a key that hive refuses", (t) => {
+  const folder = copyOfFactory(t);
+  const has = (worker: string) => skillsOf(folder, worker).map(({ name, at }) => [name, at]);
+  assert.deepEqual(has("foreman"), [], "with no skills");
+  withSkills("skills/tidy", "skills/code/look", "workers/foreman/skills/ask")(folder);
+  skillWith("workers/foreman/skills/web", "name: tidy", DESCRIBED, "hooks: {}")(folder); // In a folder of another name, since a set goes by the name in the frontmatter.
+  assert.deepEqual(has("foreman"), [["ask", "workers/foreman/skills/ask"], ["look", "skills/code/look"], ["tidy", "workers/foreman/skills/web"]]);
+  for (const worker of ["reviewer", "imported"]) assert.deepEqual(has(worker), [["look", "skills/code/look"], ["tidy", "skills/tidy"]], worker);
+});
+
+test("a worker's set has no skill that has no right name, is a link or behind one, is inside another or is the second of its name", (t) => {
+  const folder = copyOfFactory(t);
+  withSkills("skills/a/tidy", "skills/b/tidy", "skills/a/tidy/inner", "skills/Upper", "skills/linked", "more/elsewhere", "far/web/behind", "skills")(folder);
+  symlinkSync("../far", path.join(folder, "skills/far"));
+  skillWith("skills/other", "name: look", DESCRIBED)(folder);
+  skillWith("skills/nameless", DESCRIBED)(folder);
+  skillFile("skills/bare", "Tidy it.\n")(folder);
+  symlinkSync("../more/elsewhere", path.join(folder, "skills/elsewhere"));
+  renameSync(path.join(folder, "skills/linked/SKILL.md"), path.join(folder, "skills/linked/other.md"));
+  symlinkSync("other.md", path.join(folder, "skills/linked/SKILL.md"));
+  assert.deepEqual(skillsOf(folder, "foreman"), [{ name: "look", at: "skills/other" }, { name: "tidy", at: "skills/a/tidy" }]);
 });
 
 test("a routine that overrides an imported worker or automation in place can't be used, whether it imports something or not", (t) => {

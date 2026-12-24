@@ -30,9 +30,51 @@ export interface Factory {
   steps: Record<string, Step>;
   /** Its scorers, in the order of their folders. There are none for a routine or an import, whose scorers hive doesn't read here, nor for a card under way when something is wrong with one. */
   scorers: Scorer[];
+  /** Its benchmark suites, in the order of their folders. There are none where there are no scorers for what they are in, nor for a card under way when something is wrong with a suite. */
+  suites: Suite[];
 }
 
-/** A scorer, which is to grade finished work by its rubric. hive runs none yet. */
+/** A benchmark suite: past cards to run through a factory again, and to grade. hive runs none yet. */
+export interface Suite {
+  /** The name of its folder. */
+  slug: string;
+  name: string;
+  /** What it measures: one agent, one step, which may have steps inside it, or a whole card. */
+  target: { worker: string } | { stage: string } | { scopeMode: "task" };
+  /** The model that judges whether a trial, one run of a task, is right. Empty when the suite doesn't say. */
+  scorerModel: string;
+  configurations: Configuration[];
+  /** The steps that a trial stops before, or null when the suite doesn't say. */
+  stopBefore: string[] | null;
+  /** In the order that the suite lists them. */
+  tasks: Task[];
+}
+
+/** One way to run a suite's tasks, to compare with the others: the factory with other models for some of its agents. */
+export interface Configuration {
+  name: string;
+  workers: { worker: string; harness: string; model: string }[];
+}
+
+/** One past card, as a suite has it. */
+export interface Task {
+  /** The name of its file, without the `.yaml`. */
+  slug: string;
+  title: string;
+  prompt: string;
+  successCriteria: string;
+  tags: string[];
+  /** The repo on GitHub that a trial starts from, at the commit it starts from. */
+  repo: { owner: string; repo: string; commit: string };
+  /** The issue of the card, when its run began, in ISO 8601, and the commit that it was merged as. Each is empty when the task doesn't say. */
+  card: string;
+  run: string;
+  merged: string;
+  /** The labels that the card had. */
+  labels: string[];
+}
+
+/** A scorer, which grades finished work by its rubric, as src/card/score.ts has a judge do. */
 export interface Scorer {
   /** Its own name, which needn't be that of its folder. */
   name: string;
@@ -180,20 +222,23 @@ export class FactoryError extends HiveError {
   }
 }
 
-/** Reads the factory in `folder`, or throws a FactoryError that lists every problem it has. It refuses every `extends`, and doesn't look at import files, so a factory that may import something is read from the folder that `expanded` gives for it. With `ofRoutine`, for the spec of a routine, it leaves out what is wrong with a step for having steps inside it, since readWork refuses each such step, and advice on what goes on a step inside would be wrong there. With `anyForeman`, it leaves out what is wrong with its foreman, with the secrets and the MCP servers that each worker comes to, and with its scorers, and gives no scorers when something is wrong with those. That is for a factory that another one imports, since the rules on its foreman and its workers hold for what the other one expands to, which can have a foreman of its own, or a secret that a worker's server uses, and for the factory of a card under way, which may have started before hive checked these and can't be given another. With `ofRoutine`, and with `noScorers`, for an import, it doesn't read the scorers at all: a routine has none that hive would run, and one in a shared repo can be a link to a file of the user's. */
-export function readFactory(folder: string, { ofRoutine = false, anyForeman = false, noScorers = false }: { ofRoutine?: boolean; anyForeman?: boolean; noScorers?: boolean } = {}): Factory {
+/** Reads the factory in `folder`, or throws a FactoryError that lists every problem it has. It refuses every `extends`, and doesn't look at import files, so a factory that may import something is read from the folder that `expanded` gives for it. With `ofRoutine`, for the spec of a routine, it leaves out what is wrong with a step for having steps inside it, since readWork refuses each such step, and advice on what goes on a step inside would be wrong there. With `anyForeman`, it leaves out what is wrong with its foreman, with the secrets and the MCP servers that each worker comes to, and with its scorers and its suites, and gives no scorers when something is wrong with one, and no suites when something is with one of those. That is for a factory that another one imports, since the rules on its foreman and its workers hold for what the other one expands to, which can have a foreman of its own, or a secret that a worker's server uses, and for the factory of a card under way, which may have started before hive checked these and can't be given another. With `ofRoutine`, and with `ofImport`, it doesn't read the scorers and the suites at all: a routine has none that hive would run, and one in a shared repo can be a link to a file of the user's. */
+export function readFactory(folder: string, { ofRoutine = false, anyForeman = false, ofImport = false }: { ofRoutine?: boolean; anyForeman?: boolean; ofImport?: boolean } = {}): Factory {
   const spec = readSpec(folder);
   const { workers: read, problems: ofWorkers } = readWorkers(folder);
   const workers = read ?? [];
-  const { scorers: ownScorers, problems: ofScorers } = ofRoutine || noScorers ? { scorers: [], problems: [] } : readScorers(folder);
-  const scorersNotYet = ofRoutine || noScorers ? [] : notYetOfScorers(spec.data, ownScorers);
+  const isGraded = !ofRoutine && !ofImport;
+  const { scorers: ownScorers, problems: ofScorers } = isGraded ? readScorers(folder) : { scorers: [], problems: [] };
+  const { suites: ownSuites, problems: ofSuites } = isGraded ? readSuites(folder) : { suites: [], problems: [] };
+  const scorersNotYet = isGraded ? notYetOfScorers(spec.data, ownScorers) : [];
+  const suitesNotYet = notYetOfSuites(ownSuites);
   const levelsOf = (worker: unknown) => ({ top: spec.data, defaults: mapping(spec.data)?.workerDefaults, worker });
   const isAsShaped = spec.problems.length === 0 && ofWorkers.length === 0;
   const problems = [
     ...spec.problems,
     ...ofWorkers,
     ...notYet(spec.data, workers),
-    ...(anyForeman ? [] : scorersNotYet),
+    ...(anyForeman ? [] : [...scorersNotYet, ...suitesNotYet]),
     ...(isAsShaped && !anyForeman ? workers.flatMap(({ name, settings }) => settledProblems(`workers/${name}`, levelsOf(settings))) : []),
   ];
   // The checks below read the files as OFS shapes them, so they wait until that is so. A factory that OFS lets go without workerDefaults, or a blueprint without its worker, start and stages, has a problem above.
@@ -398,8 +443,10 @@ export function readFactory(folder: string, { ofRoutine = false, anyForeman = fa
   // One that its schema refuses isn't as OFS shapes it, so only its own problems are told. Nor may one that extends another be, which gets as far as this only for a card under way.
   const whole = scorersNotYet.length > 0 ? [] : ownScorers.filter((scorer) => scorer.problems.length === 0);
   const scorerProblems = [...ofScorers, ...wrongScorers(whole, blueprint, Object.keys(agents))];
-  if (!anyForeman) problems.push(...scorerProblems);
+  const suiteProblems = [...ofSuites, ...wrongSuites(ownSuites, blueprint, Object.keys(agents))];
+  if (!anyForeman) problems.push(...scorerProblems, ...suiteProblems);
   const areScorersRight = scorersNotYet.length === 0 && scorerProblems.length === 0;
+  const areSuitesRight = suitesNotYet.length === 0 && suiteProblems.length === 0;
 
   if (problems.length > 0) throw new FactoryError(folder, problems);
   // With no problem, each edge leads to a step beside it, and each start has one edge without a label, but for a start inside a routine's step, which readWork refuses.
@@ -420,7 +467,113 @@ export function readFactory(folder: string, { ofRoutine = false, anyForeman = fa
     innerLabels: [...innerLabels],
     steps,
     scorers: areScorersRight ? whole.map((one) => scorerOf(one, (spec.data as OfsFactory).scorerDefaults?.model)) : [],
+    suites: areSuitesRight ? ownSuites.map(suiteOf) : [],
   };
+}
+
+/** The suite that `file` has, once nothing is wrong with it. */
+function suiteOf({ slug, settings, tasks: files }: SuiteFile): Suite {
+  const suite = settings as OfsSuite;
+  const { name, worker, stage, correctnessScorer, configurations = [], tasks = [] } = suite;
+  return {
+    slug,
+    name,
+    target: worker !== undefined ? { worker } : stage !== undefined ? { stage } : { scopeMode: "task" },
+    scorerModel: correctnessScorer?.model ?? "",
+    configurations: configurations.map(({ name, workers = [] }) => ({
+      name,
+      workers: workers.map(({ worker, model, harness }) => ({ worker, harness: harness?.type ?? HARNESS, model: harness?.model ?? model! })),
+    })),
+    stopBefore: (oursOf(suite, STOP_BEFORE) as string[] | undefined) ?? null,
+    tasks: tasks.map((task) => taskOf(task, files!.find(({ file }) => file === `${task}.yaml`)!.settings as OfsTask)),
+  };
+}
+
+function taskOf(slug: string, settings: OfsTask): Task {
+  const { title, prompt, successCriteria, tags = [], startingRepoRefs } = settings;
+  const { owner, repo, commit } = startingFrom(startingRepoRefs![0]!);
+  const text = (key: string) => (oursOf(settings, key) as string | undefined) ?? "";
+  return { slug, title, prompt, successCriteria, tags, repo: { owner, repo, commit }, card: text("card"), run: text("run"), merged: text("merged"), labels: (oursOf(settings, "labels") as string[] | undefined) ?? [] };
+}
+
+/** What `ref`, an entry of a task's `startingRepoRefs`, names. `on` is the host of the short form, `<host>:<owner>/<repo>@<commit>`, and the `codeForge` of the other one. */
+function startingFrom(ref: OfsRepoRef): { on: string; owner: string; repo: string; commit: string } {
+  if (typeof ref !== "string") return { on: ref.codeForge, owner: ref.owner, repo: ref.repo, commit: ref.ref };
+  const [, on, owner, repo, commit] = /^([^:]+):(.+)\/([^/]+)@([^@]+)$/.exec(ref)!; // Its schema has passed it.
+  return { on: on!, owner: owner!, repo: repo!, commit: commit! };
+}
+
+/** What `from`, a suite or a task whose OURS has nothing wrong, has there for `key`. */
+function oursOf(from: { [OURS]?: unknown }, key: string): unknown {
+  return mapping(from[OURS])?.[key];
+}
+
+/** What is wrong with `suites` by the rules of OFS that no schema checks, and with hive's own keys in them. A file that its schema refuses isn't as OFS shapes it, so nothing more is told of what is in it. `agents` are the names of the factory's workers. */
+function wrongSuites(suites: SuiteFile[], blueprint: NonNullable<OfsFactory["blueprint"]>, agents: string[]): string[] {
+  const steps = stagesIn(blueprint).map(({ name }) => name);
+  const firstOf = new Map<string, string>();
+  return suites.flatMap(({ slug, settings, problems: ofSchema, tasks }) => {
+    const at = `benchmarks/${slug}`;
+    const ofTasks = (tasks ?? []).flatMap((task) => (isChecked(task) ? wrongKeys(task.settings as OfsTask, TASK_KEYS, `${at}/tasks/${slugOf(task)}`) : []));
+    if (ofSchema.length > 0) return ofTasks;
+    const suite = settings as OfsSuite;
+    const { name, worker, stage, configurations = [], tasks: named = [] } = suite;
+    const problems: string[] = [];
+    const first = firstOf.get(name);
+    if (first === undefined) firstOf.set(name, slug);
+    else problems.push(`its name ${name} is that of benchmarks/${first} too`);
+    if (worker !== undefined && !agents.includes(worker)) problems.push(`its worker ${worker} isn't there`);
+    if (stage !== undefined && !steps.includes(stage)) problems.push(`its stage ${stage} is no step of the blueprint`);
+    const names = configurations.map(({ name }) => name);
+    for (const name of new Set(names.filter((name, index) => names.indexOf(name) !== index))) problems.push(`its configuration ${name} is there twice`);
+    for (const { name, workers = [] } of configurations) {
+      for (const { worker } of workers) if (!agents.includes(worker)) problems.push(`its configuration ${name} names the worker ${worker}, which isn't there`);
+    }
+    if (tasks !== null) {
+      // Against the names that are there, and not by a path, since a slug can hold `../`.
+      const files = tasks.map(({ file }) => file);
+      const wanted = named.map((task) => `${task}.yaml`);
+      for (const task of named) if (!files.includes(`${task}.yaml`)) problems.push(`its task ${task} has no file tasks/${task}.yaml`);
+      for (const file of files) if (!wanted.includes(file)) problems.push(`tasks/${file} isn't in its tasks`);
+    }
+    const ofKeys = wrongKeys(suite, SUITE_KEYS, at);
+    const before = ofKeys.length > 0 ? [] : ((oursOf(suite, STOP_BEFORE) as string[] | undefined) ?? []);
+    const lost = before.filter((step) => !steps.includes(step)).map((step) => `x-hive.${STOP_BEFORE} names ${step}, which is no step of the blueprint`);
+    return [...[...new Set([...problems, ...lost])].map((problem) => `${at}: ${problem}`), ...ofKeys, ...ofTasks];
+  });
+}
+
+/** One of hive's own keys in the OURS of a suite or a task, which has no flat form: what it has to be, for a problem to say, and whether a value is that. */
+type OwnKeys = Record<string, { what: string; is: (value: unknown) => boolean }>;
+
+const isString = (value: unknown): value is string => typeof value === "string";
+const areStrings = (value: unknown): boolean => Array.isArray(value) && value.every(isString);
+
+const STOP_BEFORE = "stop-before";
+const SUITE_KEYS: OwnKeys = { [STOP_BEFORE]: { what: "a list of step names", is: areStrings } };
+const TASK_KEYS: OwnKeys = {
+  card: { what: "an issue's name, such as LAB-123", is: (value) => isString(value) && /^[a-z]\w*-\d+$/i.test(value) },
+  run: { what: "a time in ISO 8601, such as 2026-12-01T09:30:00Z", is: isTime },
+  merged: { what: "a 40-character commit", is: (value) => isString(value) && /^[0-9a-f]{40}$/i.test(value) },
+  labels: { what: "a list of strings", is: areStrings },
+};
+
+/** Whether `value` is a time in ISO 8601 that means the same on any computer: a day that there is, a time, and `Z` or an offset. */
+function isTime(value: unknown): boolean {
+  const [, day] = (isString(value) && /^(\d{4}-\d\d-\d\d)T\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.exec(value)) || [];
+  if (day === undefined || Number.isNaN(Date.parse(value as string))) return false;
+  return new Date(`${day}T00:00:00Z`).toISOString().startsWith(day); // Date.parse takes February 30 for March 2.
+}
+
+/** A problem for the OURS of `from`, a suite or a task called `at`, when it is no mapping, for each key in it that isn't one of `keys`, and for each that has the wrong form. */
+function wrongKeys(from: { [OURS]?: unknown }, keys: OwnKeys, at: string): string[] {
+  if (!Object.hasOwn(from, OURS)) return [];
+  const ours = mapping(from[OURS]);
+  if (ours === null) return [`${at}: its ${OURS} must be a mapping`];
+  return Object.entries(ours).flatMap(([key, value]) => {
+    if (!Object.hasOwn(keys, key)) return [`${at}: ${OURS} has ${key}, which hive doesn't know`];
+    return keys[key]!.is(value) ? [] : [`${at}: ${OURS}.${key} isn't ${keys[key]!.what}`];
+  });
 }
 
 /** The scorer that `file` has, once nothing is wrong with it. It runs on `byDefault`, the model of scorerDefaults, when it has none of its own. */
@@ -824,16 +977,21 @@ interface ScorerFile {
   problems: string[];
 }
 
-/** Each scorer is a folder in scorers/, in the order of their names, whose scorer.md, read once, with `reader`, has OFS's settings at the top and its rubric below them. `problems` has why scorers/ can't be read, or those of every scorer, which are of reading it and of its schema alone. A folder of overrides, called `@<alias>`, is left to what refuses those, which also tells of a file in the place of scorers/ in a factory's own folder. In an expanded one, such a file is a prompt of an import's. */
-export function readScorers(folder: string, reader: Reader = readFile): { scorers: ScorerFile[]; problems: string[] } {
-  const all = path.join(folder, "scorers");
-  let names: string[];
+/** The names in the folder `at` of the factory in `folder`, in order, or null with the problem that it can't be read. A file in its place has none and no problem: in an expanded factory it is a prompt of an import's, and in a factory's own folder expand.ts tells of it. */
+function listedIn(folder: string, at: string): { names: string[] | null; problems: string[] } {
+  const all = path.join(folder, at);
   try {
-    names = readdirSync(all).sort();
+    return { names: readdirSync(all).sort(), problems: [] };
   } catch (error) {
     const isNone = (error as NodeJS.ErrnoException).code === "ENOTDIR" || isMissing(all, error);
-    return { scorers: [], problems: isNone ? [] : [`scorers: it can't be read: ${(error as Error).message}`] };
+    return isNone ? { names: [], problems: [] } : { names: null, problems: [`${at}: it can't be read: ${(error as Error).message}`] };
   }
+}
+
+/** Each scorer is a folder in scorers/, in the order of their names, whose scorer.md, read once, with `reader`, has OFS's settings at the top and its rubric below them. `problems` has why scorers/ can't be read, or those of every scorer, which are of reading it and of its schema alone. A folder of overrides, called `@<alias>`, is left to what refuses those. */
+export function readScorers(folder: string, reader: Reader = readFile): { scorers: ScorerFile[]; problems: string[] } {
+  const { names, problems: ofFolder } = listedIn(folder, "scorers");
+  if (names === null) return { scorers: [], problems: ofFolder };
   const scorers = names.filter((name) => !isAlias(name)).flatMap((slug): ScorerFile[] => {
     const file = `scorers/${slug}/scorer.md`;
     const bytes = reader(path.join(folder, file));
@@ -844,6 +1002,58 @@ export function readScorers(folder: string, reader: Reader = readFile): { scorer
     return [{ slug, settings: data, rubric: prompt.trim(), problems }];
   });
   return { scorers, problems: scorers.flatMap(({ problems }) => problems) };
+}
+
+/** A benchmark suite of a factory, as its suite.yaml has it, with the files of its tasks. */
+interface SuiteFile {
+  /** The name of its folder. */
+  slug: string;
+  /** An OfsSuite when there are no problems, and undefined when the file can't be read or isn't YAML. */
+  settings: unknown;
+  /** Each file in its tasks/ that ends in .yaml or .yml, whether the suite names it or not, or null when tasks/ can't be read. */
+  tasks: TaskFile[] | null;
+  /** Those of the suite.yaml alone. */
+  problems: string[];
+}
+
+interface TaskFile {
+  /** Its name in tasks/. */
+  file: string;
+  /** An OfsTask when there are no problems, and undefined as for a suite. */
+  settings: unknown;
+  problems: string[];
+}
+
+/** The slug that a suite names `task` by. */
+const slugOf = ({ file }: TaskFile): string => file.slice(0, -".yaml".length);
+
+/** Whether what is in `task` is held to more than its schema, which has passed it. In OFS a task's file ends in .yaml, so one in .yml is no task, and is told as a file that its suite doesn't name. */
+const isChecked = ({ file, problems }: TaskFile): boolean => problems.length === 0 && file.endsWith(".yaml");
+
+/** Each suite is a folder in benchmarks/ that has a suite.yaml, in the order of their names. That file and those of its tasks are read once, with `reader`, also a task's that the suite doesn't name, so that an expanded factory has it too and is refused for it. `problems` has why a folder can't be read, and those of every file, which are of reading it and of its schema alone. */
+export function readSuites(folder: string, reader: Reader = readFile): { suites: SuiteFile[]; problems: string[] } {
+  /** The file at `at`, or null when it isn't there. */
+  const read = (at: string, schema: string): { settings: unknown; problems: string[] } | null => {
+    const bytes = reader(path.join(folder, at));
+    if (bytes === null) return null;
+    if ("why" in bytes) return { settings: undefined, problems: [`${at}: it can't be read: ${bytes.why}`] };
+    const { data, problems } = readYaml(bytes.toString(), at, schema);
+    return { settings: data, problems };
+  };
+  const { names, problems } = listedIn(folder, "benchmarks");
+  const suites = (names ?? []).flatMap((slug): SuiteFile[] => {
+    const at = `benchmarks/${slug}`;
+    const suite = read(`${at}/suite.yaml`, "benchmark-suite.schema.json");
+    if (suite === null) return [];
+    const inTasks = listedIn(folder, `${at}/tasks`);
+    const tasks = inTasks.names?.filter((name) => /.\.ya?ml$/s.test(name)).flatMap((file): TaskFile[] => {
+      const task = read(`${at}/tasks/${file}`, "benchmark-task.schema.json");
+      return task === null ? [] : [{ file, ...task }];
+    });
+    problems.push(...suite.problems, ...inTasks.problems, ...(tasks ?? []).flatMap((task) => task.problems));
+    return [{ slug, ...suite, tasks: tasks ?? null }];
+  });
+  return { suites, problems };
 }
 
 /** A problem for each folder in `at`, such as `workers/@base`, and for what can't be read there. With `isTold`, its worker.md has the problem that it can't be read, most likely for the same reason, so what can't be read has none here. */
@@ -935,6 +1145,30 @@ interface OfsScorer {
   model?: string;
 }
 
+/** A suite.yaml, of which the schema has exactly one of `worker`, `stage` and `scopeMode`. */
+interface OfsSuite {
+  name: string;
+  worker?: string;
+  stage?: string;
+  correctnessScorer?: { runner?: string; model?: string };
+  /** Each worker in one has exactly one of `model` and `harness`. */
+  configurations?: { name: string; workers?: { worker: string; model?: string; harness?: { type: string; model: string } }[] }[];
+  tasks?: string[];
+  [OURS]?: unknown;
+}
+
+/** A file in a suite's tasks/. */
+interface OfsTask {
+  title: string;
+  prompt: string;
+  successCriteria: string;
+  tags?: string[];
+  startingRepoRefs?: OfsRepoRef[];
+  [OURS]?: unknown;
+}
+
+type OfsRepoRef = string | { codeForge: string; owner: string; repo: string; ref: string };
+
 /** Which model to run on: by its name alone, or with the harness to run it in, which can also say how hard it thinks. */
 interface OfsModel {
   model?: string | null;
@@ -1024,6 +1258,8 @@ export function settingOf(from: object, key: string): Setting | undefined {
 
 /** The one code forge that hive works with, as OFS names it. */
 const FORGE = "github";
+/** Its host. */
+const GITHUB = "github.com";
 
 /** The one value that `x-tests` can be. */
 const TESTS_FIRST = "first";
@@ -1122,7 +1358,7 @@ function only<T extends object, K extends keyof T>(from: T, ...keys: K[]): Pick<
   return Object.fromEntries(keys.filter((key) => key in from).map((key) => [key, from[key]])) as Pick<T, K>;
 }
 
-// The words and the checks that notYet, notYetAtTop and notYetOfScorers share.
+// The words and the checks that notYet, notYetAtTop, notYetOfScorers and notYetOfSuites share.
 const HOOKS = "it has hooks, which hive can't run yet";
 const AUTH = "its harness has auth, which hive can't carry out yet";
 const POLICY = "it has a networkPolicy, which hive can't carry out yet";
@@ -1185,6 +1421,35 @@ export function notYetOfScorers(spec: unknown, scorers: { slug: string; settings
       return [...asked(own, `scorers/${slug}`), ...(has(own, "extends") ? [`scorers/${slug}: it extends a shared scorer, which hive can't read yet`] : [])];
     }),
   ];
+}
+
+/** What notYet is for, of `suites`: a runner, a router, a harness with `auth`, and a task that doesn't start from exactly one repo on GitHub. It is apart from notYet for the reason that notYetOfScorers is. A file that its schema refuses has only that problem. */
+export function notYetOfSuites(suites: SuiteFile[]): string[] {
+  return suites.flatMap(({ slug, settings, tasks, problems }) => {
+    const at = `benchmarks/${slug}`;
+    const { correctnessScorer, configurations = [] } = problems.length > 0 ? ({} as Partial<OfsSuite>) : (settings as OfsSuite);
+    const ofSuite = [
+      ...(correctnessScorer?.runner !== undefined ? [`${at} correctnessScorer: ${RUNNER}`] : []),
+      ...(isRouter(correctnessScorer?.model) ? [`${at} correctnessScorer: its model ${ROUTER}`] : []),
+      ...configurations.flatMap(({ name, workers = [] }) =>
+        workers.map(mapping).flatMap((worker) => [
+          ...(hasRouter(worker) ? [`${at} configuration ${name}: its model ${ROUTER}`] : []),
+          ...(hasAuth(worker) ? [`${at} configuration ${name}: ${AUTH}`] : []),
+        ]),
+      ),
+    ];
+    const ofTasks = (tasks ?? []).filter(isChecked).flatMap((task) => {
+      const its = `${at}/tasks/${slugOf(task)}`;
+      const refs = (task.settings as OfsTask).startingRepoRefs ?? [];
+      // The schema's example of a `codeForge` is `github`, while the short form has a host.
+      const elsewhere = refs.filter((ref) => startingFrom(ref).on !== GITHUB && (typeof ref === "string" || ref.codeForge !== FORGE));
+      return [
+        ...(refs.length === 1 ? [] : [`${its}: it has ${refs.length} startingRepoRefs, and hive starts a trial from exactly one`]),
+        ...elsewhere.map((ref) => `${its}: its repo is on ${startingFrom(ref).on}, and hive starts a trial only from ${GITHUB}`),
+      ];
+    });
+    return [...new Set([...ofSuite, ...ofTasks])]; // Two workers of one configuration can have the same problem, and so can two repos of one task.
+  });
 }
 
 /**

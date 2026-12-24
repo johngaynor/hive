@@ -1000,6 +1000,19 @@ const GUARDED: [command: string, says: string][] = [
   ["git diff /etc/hosts", "refused"],
   ["git diff ~/.netrc", "refused"],
   ["git diff --stat outside-link", "refused"],
+  // A word that starts with a `-`, which counts as a path after a `--` or an `--end-of-options`.
+  ["git diff -- -a/../../outside.txt README.md", "refused"],
+  ["git diff -- --a/../../outside.txt README.md", "refused"],
+  ["git diff --end-of-options -a/../../outside.txt README.md", "refused"],
+  // Not only the word right after it.
+  ["git diff -- README.md -a/../../outside.txt", "refused"],
+  ["git diff --end-of-options README.md -a/../../outside.txt", "refused"],
+  ["git diff -- -link README.md", "refused"],
+  ["git diff -- -- README.md", "refused"],
+  ["cd src && git diff -- -a/../../../outside.txt -b", "refused"],
+  ["cd src && git diff -- -a.ts -b.ts", "refused"], // Neither leads outside, so only the `cd` counts.
+  ["git diff -- -a.ts", "nothing"],
+  ["git diff -S -- --output=x", "refused"], // A path in the folder by its name, and still refused as the option that it names.
   ["git blame README.md", "nothing"],
   ["git blame -L 1,5 README.md", "nothing"],
   ["git blame --contents ../outside.txt README.md", "refused"],
@@ -1124,6 +1137,39 @@ const GUARDED: [command: string, says: string][] = [
   ['git grep -e "${X[*]}"', "nothing"],
   ["git add src/$X", "nothing"],
   ["git commit -m $MESSAGE", "nothing"],
+  // A glob as the value of an option of commit, merge, checkout or restore. With files named `+m` and `-F`, or `+m` and `--no-verify`, it becomes a value and an option.
+  ["git commit --allow-empty --trailer [+-]* ../outside.txt", "refused"],
+  ["git commit --trailer [+-]* ../outside.txt", "refused"],
+  ["git commit -m [+-]*", "refused"],
+  ["git merge --no-ff -m [+-]* ../outside.txt main", "refused"],
+  ["git checkout -b [+-]* ../outside.txt", "refused"],
+  ["git restore -s [+-]* ../outside.txt", "refused"],
+  ["git commit -m -*", "refused"],
+  ["git commit --message *", "refused"],
+  ["git merge -m ?m main", "refused"],
+  ['git checkout -b "$X"*', "refused"],
+  ['git restore --source "`echo -s`"*', "refused"],
+  ["git commit -m fix*", "nothing"],
+  ["git commit -m 'fix *'", "nothing"],
+  ["git commit -m '* fix'", "nothing"],
+  // Before git's command, where the glob can also make another word the command, or hold the command itself, as with files named `commi` and `commit`.
+  ["git --namespace [+-]* commit -m x", "refused"],
+  ["git --namespace [+-]* x commit -n -m x", "refused"],
+  ["git --namespace commi* -F ../outside.txt", "refused"],
+  // What the hook misses, as docs/what-an-agent-can-do.md says: a value that a variable, a substitution or a list makes several words of,
+  ["git commit -m $MESSAGE", "nothing"],
+  ["git commit -m $(echo x -n)", "nothing"],
+  ['set -- x -n; git commit -m "$@"', "nothing"],
+  ["git --namespace $X -m x", "nothing"],
+  // what comes from a bracket on for add and rm, a bracket right after git or in the name of its command,
+  ["git add --chmod (+x|--pathspec-from-file) ../outside.txt", "nothing"],
+  ["git rm (--pathspec-from-file|x) ../outside.txt", "nothing"],
+  ["git add gone(N) --pathspec-from-file=../outside.txt", "nothing"],
+  ["git (commit|x) -F ../outside.txt", "nothing"],
+  ["git --no-pager commi(t|x) -F ../outside.txt", "nothing"],
+  // and the name of an option before git's command that the shell makes up.
+  ["git -* core.hooksPath=x commit -m x", "nothing"],
+  ["git -$X core.hooksPath=x commit -m x", "nothing"],
   // What the shell makes several words of inside quotes too: a list, and in zsh `=`.
   ['X=(foo -f../outside.txt); git grep -e "${X[@]}"', "refused"],
   ['set -- foo -f../outside.txt; git grep -e"$@"', "refused"],
@@ -1536,6 +1582,7 @@ const GUARDED: [command: string, says: string][] = [
   ["git hash-object -- ../outside.txt", "refused"],
   ["git hash-object outside-link", "refused"],
   ["git hash-object -- -link", "refused"],
+  ["git hash-object -- README.md -link", "refused"],
   ["git hash-object --end-of-options -link", "refused"],
   // Only the first `--` ends the options, and one after it, or after `--end-of-options`, is a path.
   ["git hash-object -w -- --", "refused"],
@@ -2994,6 +3041,12 @@ const GUARDED: [command: string, says: string][] = [
   ["if ((1)) then git log --oneline -- src; fi", "nothing"],
   ["sh -c 'git log -p -Ol' README*(e:'mv a l':)", "refused"],
   ["{ echo \"see git log (all)\"; }", "nothing"],
+  // A glob in brackets as the value of an option, of which zsh can make an option too.
+  ["git commit --allow-empty -m (+m|-F) ../outside.txt", "refused"],
+  ["git merge --no-ff -m (+m|-F) ../outside.txt main", "refused"],
+  ["git checkout -b (+m|--pathspec-from-file) ../outside.txt", "refused"],
+  ["git restore -s (+m|--pathspec-from-file) ../outside.txt", "refused"],
+  ["git --namespace (+m|commit) --allow-empty -F ../outside.txt", "refused"], // Before git's command, which the bracket hides.
   // What zsh's `=(…)` runs, and the words after it, also where a `)` inside it isn't its end.
   [": =(case x in x) git log --output=../x;; esac)", "refused"],
   [": =(case x in x) git push origin main;; esac)", "refused"],
@@ -3409,7 +3462,8 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   assert.match(await guardWhy(args, folder, { command: "git grep --no-index -h . -- ../outside.txt" }), /plain `git grep`.*`grep -r`/, "git grep --no-index is refused with what to search with instead");
   assert.match(await guardWhy(args, folder, { command: "git hash-object --stdin-paths" }), /name them as words, as in `git hash-object src\/a\.ts`/, "and so does that of --stdin-paths");
   for (const command of ["! git fetch origin", "! hive test", "! gh pr view 1", 'until git grep -q -e "$X"; do git status; done']) assert.match(await guardWhy(args, folder, { command }), /^Run this on its own/, `${command} is refused as a command to run on its own`);
-  for (const command of ['git grep -n"$X"', "git blame -L $A,$B README.md", 'git blame -L "$A,$B" README.md', 'git grep "$X"']) assert.match(await guardWhy(args, folder, { command }), /Write each option of git out.*`git blame -L"\$FROM,\$TO"`/, `${command} is refused with how to write it`);
+  for (const command of ['git grep -n"$X"', "git blame -L $A,$B README.md", 'git blame -L "$A,$B" README.md', 'git grep "$X"', "git commit -m [+-]*", "git commit --message *", "git --namespace commi* -F x"]) assert.match(await guardWhy(args, folder, { command }), /Write each option of git out.* such as another option or command\. .*`git commit --message="\$MESSAGE"`.*`git blame -L"\$FROM,\$TO"`.* Give no list, such as `"\$@"`/, `${command} is refused with how to write it`);
+  for (const command of ["git commit -m (+m|-F) x", "git --namespace (+m|commit) x"]) assert.match(await guardWhy(args, folder, { command }), /^Write each word of this git out, with no `\(` right after one, .* make other words of it, such as an option or git's command/, `${command} is refused with what zsh can do with the bracket`);
   for (const command of ["cat <<EOF\n$(date # now)\nEOF", "sh -c 'cat <<EOF\n$(git log # x)\nEOF'"]) assert.match(await guardWhy(args, folder, { command }), /can't read this command.*`<<'EOF'`/, `${command} is refused with how to write its heredoc`);
   for (const command of ['echo "$\\\nx"', `sh -c 'git log; echo "$\\\nx"'`]) assert.match(await guardWhy(args, folder, { command }), /Write what follows the `\$` on the same line/, `${command} is refused with how to write its lines`);
   assert.match(await guardWhy(args, folder, { command: "{ trap \"git blame \\\\`echo -s` --contents ../secret README.md\" EXIT; }" }), /Leave out that `\\`/, "a `\\` before a substitution in a text is refused with what to leave out");

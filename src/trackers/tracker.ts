@@ -12,8 +12,8 @@ export interface Tracker {
   readsLabels: boolean;
   /** Reads the issue that `link` leads to, or gives null when it isn't a link to one of this tracker's. Throws a HiveError that says what to do when the issue can't be read. */
   read(link: URL): Promise<Issue> | null;
-  /** Reads the issue that this tracker calls `name`, or gives null when that isn't what it calls one. Throws as read does. */
-  readNamed(name: string): Promise<Issue> | null;
+  /** Reads the issue that this tracker calls `name`, or gives null when that isn't what it calls one. Throws as read does. Without `isIssue`, `name` can also be a card's own text that only looks like a name, and the error may say what to do then. */
+  readNamed(name: string, isIssue?: boolean): Promise<Issue> | null;
   /** Makes a sub-issue of `parent`. Where the tracker reads labels, as readsLabels says, it gets each of `labels`, such as `Space/hive` and `Repo/hive`, that there is. */
   addSubIssue(parent: Issue, title: string, text: string, labels: string[]): Promise<IssueName>;
   /** Whether `name` can be what a repo calls one of its places, such as the key of a team. It asks no one whether there is such a place. */
@@ -109,7 +109,9 @@ export interface Tracker {
    * Asks who had the issue that `link` leads to come to where a watch starts it,
    * since it starts one by itself only when that was the owner. By its status,
    * that is whoever put it in the present one: whoever made the newest move of
-   * it, or whoever made it when it was never moved. It is null when that isn't a
+   * it, or whoever made it when it was never moved. When that was the owner and
+   * the title or description was changed since, by someone else or by no one that
+   * the tracker names, it is whoever changed it. It is null when that isn't a
    * status that a watch starts an issue in, which is one that is to do, as Todo
    * is, or one for work in hand, as In Progress is. By its text, it is whoever
    * wrote it, and then whoever was the last to edit it. Gives null in place of a
@@ -130,8 +132,8 @@ export type ClosedAs = "done" | "dropped";
 /** Who moved an issue to Todo: the owner of hive's key, someone else, or someone that the tracker doesn't name. Null when the issue isn't in Todo any more. */
 export type Mover = "owner" | "other" | "unnamed" | null;
 
-/** Who put an issue in its present status, as Mover says it, and that status's name, such as Todo. Or who wrote an issue's text, or was the last to edit it, whichever of the two `did` says. The owner is then the account that hive goes to the tracker with. */
-export type PutThere = { by: Exclude<Mover, null> } & ({ status: string } | { did: "wrote" | "edited" });
+/** Who put an issue in its present status, as Mover says it, and that status's name, such as Todo. With `changed`, the owner put it there, and `by` is who changed its title or description since. Or who wrote an issue's text, or was the last to edit it, whichever of the two `did` says. The owner is then the account that hive goes to the tracker with. */
+export type PutThere = { by: Exclude<Mover, null> } & ({ status: string; changed?: true } | { did: "wrote" | "edited" });
 
 /** Whether `text` has `line` as a whole line, with any spaces around it. */
 export function hasLine(text: string, line: string): boolean {

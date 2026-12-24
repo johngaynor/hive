@@ -147,8 +147,8 @@ interface Raw {
   timeout?: number;
   /** How much git may print, in bytes, when that is more than Node takes by itself. */
   maxBuffer?: number;
-  /** What git's environment has besides hive's own. */
-  env?: Record<string, string>;
+  /** What git's environment has besides hive's own. One that is undefined is left out of hive's own too. */
+  env?: NodeJS.ProcessEnv;
 }
 
 /** Runs git as git does, but gives back all that it printed, with the space at its ends. */

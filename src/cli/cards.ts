@@ -11,7 +11,7 @@ import { headOf, readCard, readLabelled, settleQuestion } from "../card/card.ts"
 import type { Card } from "../card/card.ts";
 import { isInChat, startApart, takeHanded } from "../card/detach.ts";
 import type { Apart } from "../card/detach.ts";
-import { STUCK, afterwards, goOn, runSteps, runsOn } from "../card/go-on.ts";
+import { STUCK, TO_ANSWER, afterwards, goOn, repliesTo, runSteps, runsOn } from "../card/go-on.ts";
 import type { Tell } from "../card/go-on.ts";
 import { stopCard } from "../card/hold.ts";
 import { begin } from "../card/issue-start.ts";
@@ -21,7 +21,7 @@ import { ChangedRun, carriedIn, holdOf, readRun, saveEnding, saveRun } from "../
 import { moveRun } from "../card/run-factory.ts";
 import type { Handoff, Run } from "../card/run-types.ts";
 import { answerGate, resumeRun } from "../card/run.ts";
-import { holdRun } from "../card/start.ts";
+import { holdRun, importsIn } from "../card/start.ts";
 import { hearInterrupt } from "../card/stop.ts";
 import { HiveError } from "../error.ts";
 import { startAgain } from "../git/code.ts";
@@ -78,14 +78,15 @@ export async function run(text: string, name?: string): Promise<void> {
   }, repo, name !== undefined);
 }
 
-/** Starts the card in the repo that `from` is of, through the factory in `folder`. `own` is that factory's own folder when `folder` is what it was expanded into, as the hive that starts a sub-issue says. `card` is what `text` leads to, when that was read already. */
-export async function start(folder: string, text: string, from?: string, own?: string, card: Card | null = null): Promise<void> {
+/** Starts the card in the repo that `from` is of, through the factory in `folder`. `own` is that factory's own folder when `folder` is what it was expanded into, as the hive that starts a sub-issue says. `card` is what `text` leads to, when that was read already. `imports` is what that hive says of the SHAs that the factory's import files named. */
+export async function start(folder: string, text: string, from?: string, own?: string, card: Card | null = null, imports?: string): Promise<void> {
+  const pins = imports === undefined ? undefined : importsIn(imports);
   const { repos } = readForCards(folder).factory; // As startCard does, but before the card is read, and so are spaceOf and whyNotFor below, so that what is said is the same whatever its tracker says.
   from ??= checkout();
   spaceOf(from);
   const why = whyNotFor(own ?? folder, repos, from);
   if (why !== null) throw new HiveError(why);
-  await begin(from, folder, card ?? (await readCard(text)), (run) => goOn(moveRun(run), run, tell), say, own);
+  await begin(from, folder, card ?? (await readCard(text)), (run) => goOn(moveRun(run), run, tell), say, own, pins);
 }
 
 export async function answer(text: string): Promise<void> {
@@ -143,9 +144,10 @@ export async function stop(): Promise<void> {
   } catch (error) {
     if (!(error instanceof ChangedRun)) throw error; // What runs such a card is stopped all the same.
   }
-  const { atEnd, changed, mayMerge } = await stopCard(folder);
+  const { atEnd, asks, changed, mayMerge } = await stopCard(folder);
   if (atEnd) say(`The card is held. No hive watch sends it back to a step or has GitHub merge it until you go on with it:\n${commands(folder, "resume")}`);
   else if (changed !== null) say(`The card has stopped. ${changed}`);
+  else if (asks) say(`The card has stopped, and waits for your answer. ${TO_ANSWER}:\n${commands(folder, "resume", ...repliesTo(readRun(folder)!))}`);
   else say(`The card has stopped. No hive watch runs it again until you go on with it, as it was or with what to do differently:\n${commands(folder, ...STUCK)}`);
   if (mayMerge !== null) fail(`GitHub may still merge its pull request by itself, since ${mayMerge}\nOnce that is put right, run this again:\n${commands(folder, "stop")}`);
 }

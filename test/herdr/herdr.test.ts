@@ -19,6 +19,7 @@ import { clock } from "../../src/agent/resets.ts";
 import { expanded } from "../../src/factory/expand.ts";
 import { END } from "../../src/factory/factory.ts";
 import { appendLine, logStep, logTests } from "../../src/card/log.ts";
+import type { Entry } from "../../src/card/log.ts";
 import { DISPATCHING, NOTIFYING, OWN, dispatcherFile, notifierFile } from "../../src/runner/reach.ts";
 import type { WorkerState } from "../../src/runner/reach.ts";
 import { MOST_TIMES } from "../../src/card/position.ts";
@@ -317,6 +318,38 @@ for (const [type, name, ended] of LIMIT_WAITS) {
     clearLimitWait(folder);
     assert.deepEqual(only(folder), [["Working", "build"]]);
     assert.match((await pass(watch))[0]!.text, /^build is running, since \d\d:\d\d$/);
+  });
+}
+
+const LIMIT = limitWaitOf({ resets_at: RESETS_AT, rate_limit_type: "seven_day" })!;
+/** The first line of the log on a judge that grades the step, or the whole card. */
+const judgeOf = (step: string, scope: "stage" | "task" = "stage") => ({ step: `${step}/score`, event: "started", scope }) as const;
+const AT_END = "pr has ended, and no step is at work";
+/** Each row is what a card's hive is at, its hand-offs, the lines on a judge that the log ends in, who the panel and the watch say is at work, or else the whole line that both have, and whether it waits for a usage limit or those lines are of a hive that ended before this one had the card. */
+const JUDGES: [what: string, handoffs: Handoff[], lines: Partial<Entry>[], text: string, more?: "waits" | "older"][] = [
+  ["a judge of a step, before the next one", [handoff("plan", "build")], [judgeOf("plan")], "the judge of plan"],
+  ["a judge of a step, before the card is broken down", [handoff("plan", END, { slices: [SLICE] })], [judgeOf("plan")], "the judge of plan"],
+  ["a judge of the last step", [opened], [judgeOf("pr")], "the judge of pr"],
+  ["a judge of the whole card", [opened], [judgeOf("pr", "task")], "the judge of the card"],
+  ["a judge of the whole card, which waits for a usage limit", [opened], [judgeOf("pr", "task")], "the judge of the card", "waits"],
+  ["the end, with no judge", [opened], [], AT_END],
+  ["the end, after a judge", [opened], [judgeOf("pr", "task"), { ...judgeOf("pr", "task"), event: "scored" }], AT_END],
+  ["the end, where the judge of an earlier hive was cut off", [opened], [judgeOf("pr", "task")], AT_END, "older"],
+];
+for (const [what, handoffs, lines, text, more] of JUDGES) {
+  test(`the panel and the watch say what a card's hive is at when that is ${what}`, async (t) => {
+    fakeGh(t);
+    const { checkout } = clonedRepo(t);
+    const { folder, run } = cardAt(checkout, "A card", handoffs);
+    t.after(lockRun(folder)!);
+    const at = Date.now() - (more === "older" ? 60_000 : 0);
+    for (const line of lines) appendLine(path.join(checkout, ".git/hive-log.jsonl"), { time: new Date(at).toISOString(), card: "a-card", run: run.started, ...line });
+    if (more === "waits") noteLimitWait(folder, LIMIT);
+    const until = `the weekly limit, until ${clock(LIMIT.resets, new Date())}`;
+    assert.deepEqual(only(folder), [["Working", more === "waits" ? `${text}, waits for ${until}` : text]]);
+    const line = (await pass(newWatch(checkout)))[0]!.text;
+    if (text === AT_END) assert.equal(line, AT_END);
+    else assert.equal(line.replace(/\d\d:\d\d$/, "<time>"), `${text} is ${more === "waits" ? `waiting for ${until}` : "running"}, since <time>`);
   });
 }
 
