@@ -443,8 +443,8 @@ Hand off two lines, one for each, each with its number, then what it gave word f
   tell("skill in a subagent", [
     ["the session's agent started one", loaded.started],
     ["it called the Skill tool for factory:loaded, and no other tool", loaded.subagentCalls.length > 0 && loaded.subagentCalls.every(({ name, input }) => name === "Skill" && input?.skill === "factory:loaded")],
-    // Nor by a command, such as a cat of the SKILL.md, which it may run. It could hand off the word then, or tell the subagent.
-    ["the session's agent neither loaded nor read the skill itself", !loaded.agentCalls.some(({ name }) => ["Skill", "Read", "Bash", "Monitor"].includes(name ?? ""))],
+    // Not a command either, since it may run a cat of the SKILL.md. It could hand off the word then, or tell the subagent.
+    ["the session's agent itself used no tool that could load or read the skill", !loaded.agentCalls.some(({ name }) => ["Skill", "Read", "Bash", "Monitor"].includes(name ?? ""))],
     // Not from the hand-off, which has what the session's agent says.
     ["the subagent gave back the word in the skill's text", loaded.agentCalls.some(({ id, name }) => STARTS.includes(name ?? "") && loaded.gave(id).includes(LOADED))],
   ]);
