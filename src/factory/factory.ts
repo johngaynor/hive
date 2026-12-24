@@ -785,14 +785,15 @@ interface ScorerFile {
   problems: string[];
 }
 
-/** Each scorer is a folder in scorers/, in the order of their names, whose scorer.md, read once, with `reader`, has OFS's settings at the top and its rubric below them. `problems` has why scorers/ can't be read, or those of every scorer, which are of reading it and of its schema alone. A folder of overrides, called `@<alias>`, is left to what refuses those. */
+/** Each scorer is a folder in scorers/, in the order of their names, whose scorer.md, read once, with `reader`, has OFS's settings at the top and its rubric below them. `problems` has why scorers/ can't be read, or those of every scorer, which are of reading it and of its schema alone. A folder of overrides, called `@<alias>`, is left to what refuses those, which also tells of a file in the place of scorers/ in a factory's own folder. In an expanded one, such a file is a prompt of an import's. */
 export function readScorers(folder: string, reader: Reader = readFile): { scorers: ScorerFile[]; problems: string[] } {
   const all = path.join(folder, "scorers");
   let names: string[];
   try {
     names = readdirSync(all).sort();
   } catch (error) {
-    return { scorers: [], problems: isMissing(all, error) ? [] : [`scorers: it can't be read: ${(error as Error).message}`] };
+    const isNone = (error as NodeJS.ErrnoException).code === "ENOTDIR" || isMissing(all, error);
+    return { scorers: [], problems: isNone ? [] : [`scorers: it can't be read: ${(error as Error).message}`] };
   }
   const scorers = names.filter((name) => !isAlias(name)).flatMap((slug): ScorerFile[] => {
     const file = `scorers/${slug}/scorer.md`;

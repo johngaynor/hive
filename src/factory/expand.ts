@@ -259,6 +259,8 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading:
   const workerDefaults = Object.hasOwn(spec, "workerDefaults") ? spec.workerDefaults : fromSettings.findLast((given) => given != null); // The spec doesn't say how several blocks combine, so that a later one's take the place of an earlier one's is hive's own reading.
   if (workerDefaults === undefined) throw new FactoryError(folder, [`${SPEC}: neither it nor the settings that it extends has workerDefaults`]);
   const plain = result(own, workerDefaults, changed, whole?.theirs.keys ?? new Map(), merging, shared);
+  const inTheWay = promptsInTheWay(folder, changed?.blueprint ?? {}, plain);
+  if (inTheWay.length > 0) throw new FactoryError(folder, inTheWay);
   try {
     return keep(plain, folder, record, reading);
   } catch (error) {
@@ -853,8 +855,8 @@ function readPrompts(root: string, blueprint: Record<string, unknown>, { reader 
   const problems: string[] = [];
   for (const { stage, written, file } of promptsOf(root, blueprint)) {
     const its = `${SPEC} ${stage}: its prompt ${written}`;
-    // Or it would be a worker or a scorer that no one selected, or an import.
-    if (!apart && /^(factory\.yaml|imports\/.*|workers\/[^/]+\/worker\.md|scorers\/[^/]+\/scorer\.md)$/s.test(folded(file))) {
+    // Or it would be a worker or a scorer that no one selected, or an import. hive reads no scorer in a folder called `@<alias>`, and one whose scorer.md is a folder can't be read.
+    if (!apart && /^(factory\.yaml|imports\/.*|workers\/[^/]+\/worker\.md|scorers\/[^/@][^/]*\/scorer\.md(\/.*)?)$/s.test(folded(file))) {
       problems.push(`${its} is where the expanded factory keeps a file of its own`);
       continue;
     }
@@ -864,6 +866,14 @@ function readPrompts(root: string, blueprint: Record<string, unknown>, { reader 
     else files.set(file, bytes);
   }
   return { files, problems };
+}
+
+/** A problem for each step of `blueprint`, that of the expanded factory with `files`, whose prompt is a file where another of these needs a folder, such as an import's prompt called `scorers` beside a scorer of the factory's own. `root` is as for promptsOf. */
+function promptsInTheWay(root: string, blueprint: Record<string, unknown>, files: Files): string[] {
+  const names = [...files.keys()].map(folded);
+  return promptsOf(root, blueprint)
+    .filter(({ file }) => names.some((name) => name.startsWith(`${folded(file)}/`)))
+    .map(({ stage, written }) => `${SPEC} ${stage}: its prompt ${written} is where the expanded factory keeps a file of its own`);
 }
 
 /**

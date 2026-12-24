@@ -1221,7 +1221,9 @@ test("a card under way reads its factory's scorers, and goes on with none when o
   const folder = deepFactory(t);
   writeScorer(folder, "tone", SCORER);
   assert.deepEqual(readFactory(folder, { anyForeman: true }).scorers.map(({ name }) => name), ["Tone"]);
-  for (const top of [`${SCORER}runner: big\n`, "name: Tone\nextends: base/tone\n"]) {
+  // A right one beside it doesn't stay either, also when its schema refuses the wrong one.
+  writeScorer(folder, "right", SCORER.replace("Tone", "Right"));
+  for (const top of [`${SCORER}runner: big\n`, "name: Tone\nextends: base/tone\n", `${SCORER}grade: high\n`]) {
     writeScorer(folder, "tone", top);
     assert.deepEqual(readFactory(folder, { anyForeman: true }).scorers, []);
   }
