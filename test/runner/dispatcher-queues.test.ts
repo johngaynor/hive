@@ -204,7 +204,8 @@ test("two failed runs that a routine has at once from its one checkout each end 
 
 test("a process that the tests leave with their output open keeps no other run waiting", async (t) => {
   // It ends by itself after a while, so that the test fails then, and doesn't hang, if the worker waits for it.
-  const leaver = 'const left = require("node:child_process").spawn("sleep", ["30"], { detached: true, stdio: "inherit" }); left.unref(); console.log(left.pid)';
+  // Its environment is made from nothing, so the worker doesn't find it by the run's mark, and doesn't stop it.
+  const leaver = 'const left = require("node:child_process").spawn("/bin/sleep", ["30"], { detached: true, stdio: "inherit", env: {} }); left.unref(); console.log(left.pid)';
   const { home } = await startDispatcher(t, `"${process.execPath}" -e '${leaver}'`);
   const { said, ended } = startTest(t);
   assert.equal(await ended, 0);
@@ -221,23 +222,71 @@ const LEFT_AT_END: [code: number, report: string, status: string, says: RegExp][
   [1, "failed a test\\n  a.test.ts:1\\n", "failed", /The tests that failed:\n {2}a test\n {4}a\.test\.ts:1\n$/],
 ];
 
+/** What node runs for a process that only goes on, far longer than any test. */
+const GOES_ON = "setTimeout(() => {}, 300000)";
+
 for (const [code, report, status, says] of LEFT_AT_END) {
-  test(`when the tests exit with ${code} by themselves, what they left running in a group of its own is stopped, the run ends as ${status}, and a process that the run didn't start goes on`, async (t) => {
+  test(`when the tests exit with ${code} by themselves, what they left running in a group of its own is stopped, also what lost its parent at once, the run ends as ${status}, and a process that the run didn't start goes on, also with the mark of another run`, async (t) => {
+    // Its parent ends at once, before the worker's first look, so the worker knows it only by the run's mark, which comes after a variable of two lines.
+    const loser = `const left = require("node:child_process").spawn(process.execPath, ["-e", "${GOES_ON}"], { detached: true, stdio: "ignore", env: { TWO_LINES: "one\\ntwo", ...process.env } }); left.unref(); require("node:fs").writeFileSync(process.env.HOME + "/orphan", String(left.pid))`;
     // Its parent stays 2 seconds, so the worker has seen the process as the run's by then.
     const leaver = 'const left = require("node:child_process").spawn("sleep", ["300"], { detached: true, stdio: "ignore" }); left.unref(); require("node:fs").writeFileSync(process.env.HOME + "/left", String(left.pid)); setTimeout(() => {}, 2000)';
-    const { home } = await startDispatcher(t, `"${process.execPath}" -e '${leaver}'; printf "${report}" >> "$HIVE_TESTS_REPORT"; exit ${code}`);
-    const other = spawn("sleep", ["300"], { detached: true, stdio: "ignore" });
+    const { home } = await startDispatcher(t, `"${process.execPath}" -e '${loser}'; "${process.execPath}" -e '${leaver}'; printf "${report}" >> "$HIVE_TESTS_REPORT"; exit ${code}`);
+    // No other test file has a run of this name, since they run side by side.
+    const other = spawn(process.execPath, ["-e", GOES_ON], { detached: true, stdio: "ignore", env: { ...process.env, HIVE_TEST_RUN_1000000002_0: "1" } });
     other.unref();
     remember(other.pid!);
     t.after(() => spawnSync("kill", ["-KILL", String(other.pid)]));
     const { said, ended } = startTest(t);
     assert.equal(await ended, code, said());
-    const left = startedBy(home, "left");
-    remember(Number(left));
-    await until("what the tests left has stopped", () => !isGoing(left));
+    const left = ["orphan", "left"].map((name) => startedBy(home, name));
+    for (const pid of left) assert.match(pid, /^\d+$/);
+    remember(...left.map(Number));
+    await until("what the tests left has stopped", () => !left.some(isGoing));
     assert.ok(isGoing(other.pid!), "what the run didn't start goes on");
     assert.match(said(), says);
     assert.deepEqual(rowsIn(home).map(([, how]) => how), [status]);
+  });
+}
+
+/** Each row is where the process is that starts another one once it gets the TERM, and how just starts it. */
+const STARTS_AT_TERM: [where: string, just: string][] = [
+  ["in the tests' own group", `exec "${process.execPath}" "$HOME/starts.cjs"`],
+  ["in a session of its own", `"${process.execPath}" -e 'require("node:child_process").spawn(process.execPath, [process.env.HOME + "/starts.cjs"], { detached: true, stdio: "ignore" })'`],
+];
+
+/** Notes each TERM in the file "terms". Half a second after the first, it starts a process in a session of its own, notes that in the file "left", and ends at once. */
+const STARTS = `const { spawn } = require("node:child_process");
+const { appendFileSync, renameSync, writeFileSync } = require("node:fs");
+process.chdir(process.env.HOME);
+process.on("SIGTERM", () => appendFileSync("terms", "TERM\\n"));
+process.once("SIGTERM", () => setTimeout(() => {
+  const left = spawn(process.execPath, ["-e", "${GOES_ON}"], { detached: true, stdio: "ignore" });
+  writeFileSync("left.new", String(left.pid));
+  renameSync("left.new", "left");
+  process.exit();
+}, 500));
+${GOES_ON};
+writeFileSync("waits", "");
+`;
+
+for (const [where, just] of STARTS_AT_TERM) {
+  test(`when a run is stopped, what a process ${where} starts only once it got the TERM, and leaves in a session of its own, gets a TERM too, and no process gets two`, async (t) => {
+    const { home } = await startDispatcher(t, just);
+    writeFileSync(path.join(home, "starts.cjs"), STARTS);
+    const { process: running, said, ended } = startTest(t);
+    await until("it waits for the TERM", () => existsSync(path.join(home, "waits")));
+    remember();
+    running.kill("SIGTERM");
+    assert.equal(await ended, 1, said());
+    await until("it has started the other one", () => existsSync(path.join(home, "left")));
+    const since = Date.now();
+    const left = startedBy(home, "left");
+    assert.match(left, /^\d+$/);
+    remember(Number(left));
+    await until("what it started has stopped", () => !isGoing(left));
+    assert.ok(Date.now() - since < 5000, "by a TERM, as the KILL comes only 10 seconds after the first TERM");
+    assert.equal(readFileSync(path.join(home, "terms"), "utf8"), "TERM\n");
   });
 }
 

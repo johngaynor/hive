@@ -25,9 +25,13 @@
 # At every end of a run, whether its tests passed, failed, were overdue or were
 # stopped, it stops what they left running, before it removes the run's folders:
 # their own process group, and what of theirs left for a group of its own, with
-# TERM, and KILL for what is still there 10 seconds later. It looks for the
-# latter once a second, and once more at the end, so one that left less than a
-# second before the end, and whose parent had ended by then, may be missed.
+# TERM, and KILL for what is still there 10 seconds later. It knows the latter by
+# their parent, for which it looks once a second, and by the mark that the tests
+# and all that they start have in their environment, HIVE_TEST_RUN_ and the name
+# of the run. At the end it looks for both until it finds none. So what may still
+# be missed, once its parent has ended, is a process that was started with an
+# environment made from nothing, and on a Mac a program of macOS's own, such as
+# /bin/sleep, since ps doesn't tell the environment of those.
 #
 # It exits as the tests did. 255 says they didn't run, and 254 that it ended them
 # itself, as above. Tests that exit with either have failed, and it exits with 1.
@@ -78,6 +82,10 @@ runs=$HOME/hive-tests
 # the same name, by which they sort in the order that the runs came.
 books=$HOME/.hive/test-runs
 this_run=$(date +%s)-$$
+# The variable that the tests get, and with them all that they start, unless it is given
+# an environment without it. finish finds by it what no longer has its parent. A run that
+# the tests of another start has one of its own, so its tests have both.
+mark=HIVE_TEST_RUN_${this_run//-/_}
 own=$runs/$this_run
 book=$books/$this_run
 name=$1
@@ -127,15 +135,30 @@ run() {
   wait $!
 }
 
-# The ids of those in ours that aren't in the tests' own group, which gets its
-# signal as a whole. Two would be one too many for tests that take the second to
-# mean that they are to end at once.
+# Those of the lines $1, which are as in ours, whose processes aren't in the tests'
+# own group, which gets its signal as a whole. Two would be one too many for tests
+# that take the second to mean that they are to end at once.
 elsewhere() {
-  [ -n "$ours" ] || return 0
-  { echo "$ours"; echo =; processes; } | LC_ALL=C awk -v own="$group" '
+  [ -n "$1" ] || return 0
+  { echo "$1"; echo =; processes; } | LC_ALL=C awk -v own="$group" '
     $1 == "=" { all = 1; next }
-    !all { ours[$1]; next }
-    $1 in ours && $3 != own { print $1 }'
+    !all { given[$0]; next }
+    { key = $1 " " $5 " " $6 " " $7 " " $8 " " $9 }
+    key in given && $3 != own { print key }'
+}
+
+# The processes that have this run's mark in their environment, each in a line as in ours.
+# For this, ps tells the environment of all of the user's processes, with the keys in it.
+# So that goes to awk alone, which prints only ids and when they started, also where a
+# variable has several lines. awk gets the mark on stdin, or it would find itself by it.
+# Where ps tells no environment, as of some programs on a Mac, there are none.
+marked() {
+  local -a all=(e -ww -A)
+  [ ! -e "$sandbox" ] || all=(-E -ww -A)
+  { echo "$mark=1"; LC_ALL=C TZ=UTC ps "${all[@]}" -o pid= -o lstart= -o args=; } | LC_ALL=C awk '
+    NR == 1 { mark = " " $0 " "; next }
+    /^ *[0-9]+ +[A-Z][a-z][a-z] +[A-Z][a-z][a-z] +[0-9]+ +[0-9]+:[0-9]+:[0-9]+ +[0-9]+( |$)/ { key = $1 " " $2 " " $3 " " $4 " " $5 " " $6 }
+    key != "" && index(" " $0 " ", mark) { print key; key = "" }'
 }
 
 # Runs the command $1 in the login shell that the tests get. sudo gives them none of
@@ -205,21 +228,38 @@ finish() {
   elif [ -n "$testing" ]; then
     # At every end of the run, whether the tests passed, failed, were overdue or
     # were stopped, what has left for a group of its own goes too. The counter
-    # has seen it, or its parent is still there, and this one more look finds
-    # what came since, and drops what has ended, whose id may be used again.
+    # has seen it, its parent is still there, or it has the run's mark. Each look
+    # also drops what has ended, whose id may be used again.
     shell=$job
     group=$job
     ours=$(cat "$book/ours" 2> /dev/null)
-    look
     # Tests get 10 seconds to stop. What they left running goes too, since their folder does.
-    kill -TERM -- "-$job" $(elsewhere)
-    for _ in {1..100}; do
+    # The seconds are whole ones, so the first may be a short one.
+    end=$((SECONDS + 11))
+    told=none # The lines of those that have had their TERM, below one that is like none of them.
+    while true; do
+      # What still runs may start more until it has ended, so this looks until it finds
+      # none, and once more after the tests' own group has gone. It goes by found too,
+      # since what marked saw can start another and end before look asks ps anew.
+      gone=
+      kill -0 -- "-$job" || gone=yes
+      found=$(marked)
+      [ -z "$found" ] || ours=${ours:+$ours$nl}$found
       look
-      kill -0 -- "-$job" || [ -n "$ours" ] || break
+      if [ "$told" = none ]; then
+        kill -TERM -- "-$job" $(elsewhere "$ours" | ids)
+        told=$told$nl${ours:-none}
+      else
+        new=$(elsewhere "$(printf '%s\n' "$ours" | grep -vxF "$told")")
+        [ -z "$new" ] || kill -TERM $(printf '%s\n' "$new" | ids)
+        told=$told${new:+$nl$new}
+      fi
+      [ -z "$gone" ] || [ -n "$found$ours" ] || break
+      [ "$SECONDS" -lt "$end" ] || break
       sleep 0.1
     done
   fi
-  [ -z "$job" ] || kill -KILL -- "-$job" $(elsewhere)
+  [ -z "$job" ] || kill -KILL -- "-$job" $(elsewhere "$ours" | ids)
   clear_run "$this_run"
 }
 
@@ -336,7 +376,7 @@ keep() {
 # env takes out hive's keys, which the shell's profile may have set. The worker
 # says which in keyless, but for one from before an update. unset isn't in fish.
 just_test() {
-  export HIVE_TESTS_REPORT=$report
+  export HIVE_TESTS_REPORT=$report "$mark=1"
   # Nor does it give the tests what reaches GitHub, which a profile may set again.
   local part="-u TEST_SHARD -u TEST_WITHOUT"
   if [ -n "$shard" ]; then
