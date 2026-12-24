@@ -8,6 +8,8 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { promisify } from "node:util";
 import type { Event } from "../../src/card/events.ts";
+import { goOn } from "../../src/card/go-on.ts";
+import type { Tell } from "../../src/card/go-on.ts";
 import { readLines, readLog } from "../../src/card/log.ts";
 import type { Entry } from "../../src/card/log.ts";
 import { logSummary } from "../../src/card/log-summary.ts";
@@ -280,6 +282,43 @@ test("a card that is held before its judge starts is scored once it is gone on w
   assert.deepEqual(claude.calls().map(isJudge), [false, true]);
 });
 
+/** Each row is what becomes of a benchmark's trial, the steps that it ends before, its card's hand-offs, what the step that runs then prints, and how many judges grade the card as a whole. */
+const TRIALS: [what: string, stopBefore: string[], handoffs: Handoff[], output: string, judges: number][] = [
+  ["comes to the factory's end is scored before it ends", [], TO_PR, done("It is open.", END), 1],
+  ["ends before a step in its list isn't scored, since its card isn't at its end", ["pr"], TO_PR.slice(0, -1), done("It works.", "pr"), 0],
+];
+
+for (const [what, stopBefore, handoffs, output, judges] of TRIALS) {
+  test(`a trial that ${what}`, async (t) => {
+    const claude = fakeClaude(t, [output, event("assistant", { type: "text", text: "Judging." }) + judged("good")]);
+    const { checkout, worktree, run, factory } = cardIn(t, withTarget(copyOfFactory(t), "whole", TASK), ...handoffs);
+    const ended = () => readRun(worktree)!.trial!.ended;
+    const asJudged: unknown[] = [];
+    assert.equal(await runCard(factory, { ...run, trial: { stopBefore, repo: "/repo" } }, { doing: (text) => text === "Judging." && asJudged.push(ended()) }), "end");
+    assert.deepEqual(asJudged, Array(judges).fill(undefined), "it hasn't ended while the judge is at work");
+    assert.equal(ended(), "done");
+    assert.equal(claude.calls().filter(isJudge).length, judges);
+    assert.equal(scoresIn(checkout).filter(({ event, scope }) => event === "scored" && scope === "task").length, judges);
+  });
+}
+
+test("a trial that is held at the factory's end before its judge starts hasn't ended, and is scored and ends once it is gone on with", async (t) => {
+  const claude = fakeClaude(t, [event("assistant", { type: "text", text: "Opening." }) + done("It is open.", END), judged("good")]);
+  const { worktree, run, factory } = cardIn(t, withTarget(copyOfFactory(t), "whole", TASK), ...TO_PR);
+  const hold = holdOf(worktree);
+  const failed: string[] = [];
+  const nothing = () => {};
+  const tell: Tell = { say: nothing, complain: nothing, fail: (message) => failed.push(message), commands: (_folder, ...own) => own.join("\n"), doing: (text) => text === "Opening." && hold.put(), handoff: nothing, apart: () => 0, hive: "hive" };
+  await goOn(factory, { ...run, trial: { stopBefore: [], repo: "/repo" } }, tell); // The interrupt that comes with a hold is late here, as on a Mac that stalls, so hive gets to say why it ends.
+  assert.deepEqual(failed, ["\nThe run stops here. To go on with it:\nresume"]);
+  assert.equal(readRun(worktree)!.trial!.ended, undefined);
+  assert.deepEqual(claude.calls().map(isJudge), [false]);
+  hold.lift();
+  assert.equal(await runCard(factory, readRun(worktree)!), "end");
+  assert.equal(readRun(worktree)!.trial!.ended, "done");
+  assert.deepEqual(claude.calls().map(isJudge), [false, true]);
+});
+
 const ISSUE = { id: "id-9", name: "LAB-9", title: "Fix the timer test", link: "https://linear.app/acme/issue/LAB-9" };
 
 /** Each row is a card that no judge grades as a whole, its hand-offs, what claude prints, and why its run stops. The one that waits has the mark of a card to be scored, which hive gives no such hand-off, so that the row shows that the wait alone keeps the judge away. */
@@ -501,6 +540,7 @@ const interrupt = (pid: number) => process.kill(-pid, "SIGINT");
 const ways = (...own: string[]) => own.map((one) => `  node ${CLI} ${one}\n`).join("");
 const CHANGE = 'answer "<what to change>"';
 const NEXT = `\nStopped after plan was done, before the next step, build, started. To go on with build, as it is or with what to do differently:\n${ways("resume", CHANGE)}`;
+const TRIAL_ENDS = `\nStopped after plan was done. To go on with it:\n${ways("resume")}`;
 const ASKED = `\nStopped after plan handed off, and the card waits for your answer. To see what it asks, or to answer it:\n${ways("resume", "answer approve", CHANGE)}`;
 
 interface StoppedJudge {
@@ -517,6 +557,8 @@ interface StoppedJudge {
   more?: object;
   /** Whether a gate of plan asks every card. */
   asksFirst?: boolean;
+  /** The steps that it ends before, when it is a benchmark's trial. */
+  stopBefore?: string[];
   /** Whether the judge grades the whole card, and not the step. */
   isTask?: boolean;
   /** How hive ends, and all that it says as it does. */
@@ -529,14 +571,19 @@ const STOPPED: StoppedJudge[] = [
   { how: "hive stop", stop: stopCard, step: "plan", then: "a next step", next: "build", says: NEXT, stopSays: `The card has stopped. No hive watch runs it again until you go on with it, as it was or with what to do differently:\n${ways("resume", CHANGE)}` },
   { how: "hive stop", stop: stopCard, step: "plan", then: "a gate that asks", next: "build", asksFirst: true, says: ASKED, stopSays: `The card has stopped, and waits for your answer. To see what it asks, or to answer it:\n${ways("resume", "answer approve", CHANGE)}` },
   { how: "hive stop", stop: stopCard, step: "pr", before: [handedOff("qa", "pr")], then: "the end", next: END, says: `\nStopped after pr was done. To go on with it:\n${ways("resume")}`, stopSays: `The card is held. No hive watch sends it back to a step or has GitHub merge it until you go on with it:\n${ways("resume")}` },
+  { how: "hive stop", stop: stopCard, step: "plan", then: "the step that its trial ends before", next: "build", stopBefore: ["build"], says: TRIAL_ENDS, stopSays: `The card has stopped. To go on with it:\n${ways("resume")}` },
+  { how: "hive stop", stop: stopCard, step: "pr", before: [handedOff("qa", "pr")], then: "the end of its trial", next: END, stopBefore: [], says: `\nStopped after pr was done. To go on with it:\n${ways("resume")}`, stopSays: `The card has stopped. To go on with it:\n${ways("resume")}` },
   { how: "hive stop", stop: stopCard, step: "pr", before: [handedOff("qa", "pr")], then: "the end", next: END, isTask: true, says: `\nStopped after pr was done. To go on with it:\n${ways("resume")}`, stopSays: `The card is held. No hive watch sends it back to a step or has GitHub merge it until you go on with it:\n${ways("resume")}` },
+  { how: "hive stop", stop: stopCard, step: "pr", before: [handedOff("qa", "pr")], then: "the end of its trial", next: END, isTask: true, stopBefore: [], says: `\nStopped after pr was done. To go on with it:\n${ways("resume")}`, stopSays: `The card has stopped. To go on with it:\n${ways("resume")}` },
   { how: "Ctrl-C", stop: interrupt, step: "plan", then: "a next step", next: "build", says: NEXT },
+  { how: "Ctrl-C", stop: interrupt, step: "plan", then: "the step that its trial ends before", next: "build", stopBefore: ["build"], says: TRIAL_ENDS },
   { how: "Ctrl-C", stop: interrupt, step: "plan", then: "a gate that asks", next: "build", asksFirst: true, says: ASKED },
   { how: "Ctrl-C", stop: interrupt, step: "plan", then: "a breakdown", next: END, more: { slices }, says: `\nStopped before its sub-issues were made. To go on with it, as it was or with what to do differently:\n${ways("resume", CHANGE)}` },
+  { how: "Ctrl-C", stop: interrupt, step: "plan", then: "a breakdown, which its trial makes none of", next: END, more: { slices }, stopBefore: ["build"], says: TRIAL_ENDS },
   { how: "SIGTERM", stop: (pid) => process.kill(pid, "SIGTERM"), step: "plan", then: "a next step", next: "build", ends: [null, "SIGTERM"], says: "" },
 ];
 
-for (const { how, stop, step, before = [], then, next, more = {}, asksFirst = false, isTask = false, ends = [130, null], says, stopSays } of STOPPED) {
+for (const { how, stop, step, before = [], then, next, more = {}, asksFirst = false, stopBefore, isTask = false, ends = [130, null], says, stopSays } of STOPPED) {
   test(`a judge of ${isTask ? "a whole card" : step}, before ${then}, that ${how} stops is logged as killed, the step stays done, and hive says how to go on`, async (t) => {
     fakeGh(t); // hive stop asks it whether GitHub may still merge a card at its end.
     const claude = fakeClaude(t, [answered("main", { status: "done", handoff: "It is done.", ...more })]);
@@ -548,7 +595,7 @@ for (const { how, stop, step, before = [], then, next, more = {}, asksFirst = fa
     const folder = withTarget(copyOfFactory(t), step, isTask ? TASK : `stages: [${step}]`);
     if (asksFirst) swap(folder, "factory.yaml", PLAN_GATE, ASKS_ALL);
     const { checkout, worktree, run } = cardIn(t, folder, ...before);
-    saveRun(run);
+    saveRun({ ...run, ...(stopBefore === undefined ? {} : { trial: { stopBefore, repo: "/repo" } }) });
 
     // It has a process group of its own, as in a terminal, or the interrupt would reach these tests.
     const running = spawn(process.execPath, [CLI, "resume"], { cwd: worktree, stdio: ["ignore", "ignore", "pipe"], detached: true });
