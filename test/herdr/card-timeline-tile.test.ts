@@ -1,7 +1,8 @@
 // Starts hive: none
 // The tile Card timeline of hive-v3's Cards: what it draws of the picked card and of what
-// card-timeline-log.ts prints, and when it reads. card-timeline.test.ts has what the
-// figures and the rows of its table are, and card-timeline-log.test.ts what is read.
+// card-timeline-log.ts prints, and when it reads. card-timeline.test.ts has what the figures,
+// the rows of its table and the places in its chart are, and card-timeline-log.test.ts what
+// is read.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -45,10 +46,14 @@ const LINES = [
   line(at(14, 0), "build", "started"),
 ];
 
-/** The tile as the layout hive-v3 has it, in a world of its own, with `view` showing, `seen` what the panel has read and the card in the folder `pick` picked, if any. */
-async function timeline(t: TestContext, { view = "cards", seen = API as object, pick = null as string | null } = {}) {
+/** The width at which the chart from the first of LINES to NOW is 1020 wide, which is 10 for each minute. */
+const WIDE = 1124;
+
+/** The tile as the layout hive-v3 has it, in a world of its own, with `view` showing, `seen` what the panel has read and the card in the folder `pick` picked, if any. It is as wide as `width`, or without that as before Herdr has said how wide it is, when it has no chart. */
+async function timeline(t: TestContext, { view = "cards", seen = API as object, pick = null as string | null, width = null as number | null } = {}) {
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
   fakeHerdr();
+  (globalThis as any).window = { paint_path: (path: object, color: string) => ({ kids: [], painted: color, path, whole: false, size_full() { return { ...this, whole: true }; } }) }; // Herdr's own.
   newWorld({ layout: layoutOf("hive-v3", view), kept: { "hive-seen": seen, "hive-answers": ANSWERS } });
   const Hive = (await import("../../herdr/mods/hive/main.js")).default;
   const { lookAtPick, pickCard, pickedCard }: any = await import("../../herdr/mods/hive/card-pick.js");
@@ -64,6 +69,7 @@ async function timeline(t: TestContext, { view = "cards", seen = API as object, 
     const cx = context();
     const block: any = new Hive();
     block.init({}, cx);
+    if (width !== null) block.width = width;
     return { cx, see: () => drawn(block.render(context())) };
   };
   const { cx: start, see } = make("card-timeline");
@@ -135,13 +141,156 @@ test("the Card timeline tile says to pick a card, and after a click on one in Pi
   assert.deepEqual(its(behind.kids[0], "fill", "alpha", "apartFromFlow", "whole"), ["foreground", 0.2, true, true], "one behind it is filled");
 });
 
-test("a table of 60 rows in the Card timeline tile has them all, and scrolls", async (t) => {
-  const { see, answer } = await timeline(t, { pick: "a" });
+/** The parts of the tile that have figures, a chart and a table, from the top down. */
+const PARTS = ["card-timeline-head", "card-timeline-figures","card-timeline-title-of-chart", "card-timeline-chart", "card-timeline-columns", "card-timeline-rows"];
+/** Those of them that are there, in the order they are drawn. */
+const partsOf = (ids: Map<string, any>) => ids.get("tile").kids.flatMap((kid: any) => (PARTS.includes(kid.elementId) ? [kid.elementId] : []));
+
+test("a table of 60 rows in the Card timeline tile has them all, and scrolls, under the chart", async (t) => {
+  const { see, answer } = await timeline(t, { pick: "a", width: WIDE });
   see();
   await answer(prints({ lines: Array.from({ length: 60 }, (_, i) => line(at(9, i), "plan", "started")) }));
-  const rows = see().ids.get("card-timeline-rows");
+  const { ids } = see();
+  assert.deepEqual(partsOf(ids), PARTS);
+  assert.deepEqual(its(ids.get("card-timeline-chart"), "fixed"), [true]);
+  const rows = ids.get("card-timeline-rows");
   assert.deepEqual([rows.kids.length, ...its(rows, "scrollsY", "grows", "leastHigh")], [60, true, true, 0]);
   assert.ok(rows.kids.every((one: any) => its(one, "fixed")[0]), "no row gives up its height");
+});
+
+/** The words in an element, and the elements of a kind in the chart, the first first. */
+const wordsIn = (el: any) => drawn(el).texts.map(({ text }) => text);
+const allOf = (ids: Map<string, any>, kind: string) => [...ids].filter(([id]) => new RegExp(`^card-timeline-${kind}-\\d+$`).test(id)).map(([, el]) => el);
+
+/** What is drawn of LINES at that width. */
+async function charted(t: TestContext) {
+  const { see, answer } = await timeline(t, { pick: "a", width: WIDE });
+  see();
+  await answer(prints({ lines: LINES }));
+  return see().ids;
+}
+
+/** The line that is painted in an element, as its colour, its dashes and its points in pixels, once it is over the whole of the element. */
+function lineIn(el: any) {
+  const [{ painted, path, whole }] = el.kids;
+  assert.deepEqual([whole, ...its(el, "apartFromFlow", "atLeft", "atTop")], [true, true, 0, 0]);
+  const part = (share: string, of: number) => Math.round((Number(share.replace(/%$/, "")) * of) / 100);
+  return [painted, ...its(path, "dashes"), path.through.map(([x, y]: [string, string]) => [part(x, el.wide), part(y, el.high)])];
+}
+
+test("the legend of the chart in the Card timeline tile has each kind of bar and of line as the chart draws it", async (t) => {
+  const ids = await charted(t);
+  assert.deepEqual(wordsIn(ids.get("card-timeline-title-of-chart")), ["Its steps over time", "a step worked", "working now", "waited for you", "sent back"]);
+  const [worked, working, waited, back] = ids.get("card-timeline-legend").kids.map(({ kids: [key] }: any) => key);
+  const looks = (el: any) => its(el, "fill", "alpha", "edge", "edgeDashed");
+  assert.deepEqual([worked, working, waited].map(looks), [["accent", 0.5, null, null], ["accent", null, null, null], [null, null, "blocked", true]]);
+  assert.deepEqual([looks(back), lineIn(back.kids[0])], [[null, null, null, null], ["ansi1", [3, 3], [[0, 4], [12, 4]]]]);
+});
+
+test("the lines between the bars in the Card timeline tile go from the end of each to the start of the next, dashed and red where the card was sent back", async (t) => {
+  const joins = allOf(await charted(t), "join");
+  assert.deepEqual(joins.map((el) => its(el, "wide", "high")), Array(3).fill([1020, 72]), "each over all the lanes");
+  assert.deepEqual(joins.map(lineIn), [["dim", null, [[240, 22], [240, 42]]], ["dim", null, [[250, 42], [270, 42]]], ["ansi1", [3, 3], [[290, 42], [800, 42]]]]);
+});
+
+test("the names of the lanes and the words in the chart of the Card timeline tile are as in the design", async (t) => {
+  const ids = await charted(t);
+  assert.deepEqual(allOf(ids, "lane").map((lane) => its(lane, "color", "bold")), [["foreground", true], ["foreground", true], ["dim", true]], "a step that the run hasn't reached is fainter");
+  const [bars, [wait]] = [allOf(ids, "bar"), allOf(ids, "wait")];
+  const words = [bars[0], bars[4], wait].map((el) => its(el.kids.at(-1), "color", "heavy", "bold", "padLeft"));
+  assert.deepEqual(words, [["foreground", true, null, 7], ["background", true, null, 7], ["blocked", null, true, 4]], "those of a wait start 5 from its edge, with its border of 1");
+  assert.deepEqual(its(ids.get("card-timeline-now"), "color", "heavy", "bold"), ["accent", true, null]);
+});
+
+test("the Card timeline tile draws the steps of the picked card over time, over its table, with a line at now", async (t) => {
+  const ids = await charted(t);
+  assert.deepEqual(partsOf(ids), PARTS);
+  assert.deepEqual(allOf(ids, "lane").map((lane) => [wordsIn(lane), ...its(lane, "tip"), ...its(lane.kids[0], "cut"), ...its(lane, "atTop")]), [[["plan"], "plan", true, 12], [["build"], "build", true, 32], [["review"], "review", true, 52]]);
+  const placed = (kind: string) => allOf(ids, kind).map((el) => [...its(el, "atLeft", "atTop", "wide", "high"), wordsIn(el).join()]);
+  assert.deepEqual(placed("bar"), [[0, 13, 89, 18, "9m"], [210, 13, 29, 18, ""], [240, 33, 9, 18, ""], [270, 33, 19, 18, ""], [800, 33, 219, 18, "22m · now"]]);
+  const bars = allOf(ids, "bar");
+  const fills = bars.map(({ kids: [fill] }) => its(fill, "whole", "fill", "alpha"));
+  assert.deepEqual(fills, [...Array(4).fill([true, "accent", 0.5]), [true, "accent", 1]], "the one that runs is in the full accent");
+  assert.deepEqual(placed("wait"), [[90, 13, 119, 18, "12m"]]);
+  assert.deepEqual(its(allOf(ids, "wait")[0], "edge", "edgeWide", "edgeDashed", "fill"), ["blocked", 1, true, null], "it is hollow");
+  const stops = allOf(ids, "stop");
+  assert.deepEqual(stops.map((el) => its(el, "atLeft", "fill")), [[260, "muted"]]);
+  assert.deepEqual([wordsIn(ids.get("card-timeline-now")), ...its(ids.get("card-timeline-now-line"), "atLeft", "fill")], [["now 14:22"], 1020, "accent"]);
+  const marks = allOf(ids, "mark");
+  assert.deepEqual([marks.length, wordsIn(marks[0]), wordsIn(marks[8]), ...its(marks[8], "atRight")], [9, ["12:40"], ["14:22"], 0], "the last one's words end at the chart's edge");
+});
+
+test("the names of the steps in the chart of the Card timeline tile have signs for their control characters", async (t) => {
+  const { see, answer } = await timeline(t, { pick: "a", width: WIDE });
+  see();
+  await answer(prints({ lines: [line(at(14, 0), "sh\u001bip", "started")] }));
+  const lane = allOf(see().ids, "lane")[3];
+  assert.deepEqual([wordsIn(lane), ...its(lane, "tip", "color")], [["sh␛ip"], "sh␛ip", "foreground"]);
+});
+
+/** Each row is what is picked, how wide the tile is, what card-timeline-log.ts says, or null before it has, and whether the tile then has the chart. */
+const CHARTED: [what: string, pick: string | null, width: number | null, said: object | null, isThere: boolean][] = [
+  ["with lines", "a", WIDE, prints({ lines: LINES }), true],
+  ["with no card picked", null, WIDE, null, false],
+  ["before the first read", "a", WIDE, null, false],
+  ["with no line of the card", "a", WIDE, prints({ lines: [] }), false],
+  ["when the log can't be read", "a", WIDE, prints({ problem: "EISDIR" }), false],
+  ["before Herdr has said how wide it is", "a", null, prints({ lines: LINES }), false],
+  ["in a tile with no room for it", "a", 120, prints({ lines: LINES }), false],
+];
+for (const [what, pick, width, said, isThere] of CHARTED) {
+  test(`the Card timeline tile ${what} has ${isThere ? "its" : "no"} chart`, async (t) => {
+    const { see, answer } = await timeline(t, { pick, width });
+    see();
+    if (said !== null) await answer(said);
+    const { ids, texts } = see();
+    assert.deepEqual([ids.has("card-timeline-chart"), texts.some(({ text }) => text === "Its steps over time")], [isThere, isThere]);
+  });
+}
+
+test("the chart of the Card timeline tile moves on with the time, with the same lines and after a later read", async (t) => {
+  const { see, answer, tick } = await timeline(t, { pick: "a", width: WIDE });
+  const last = () => {
+    const { ids } = see();
+    const bar = allOf(ids, "bar").at(-1);
+    return { wide: bar.wide, says: [...wordsIn(bar), ...wordsIn(ids.get("card-timeline-now"))], high: bar.atTop };
+  };
+  see();
+  await answer(prints({ lines: LINES }));
+  const first = last();
+  assert.deepEqual(first.says, ["22m · now", "now 14:22"]);
+
+  t.mock.timers.setTime(NOW + MINUTE);
+  const later = last();
+  assert.deepEqual(later.says, ["23m · now", "now 14:23"], "with no read");
+  assert.ok(later.wide > first.wide, `${later.wide} is longer than ${first.wide}`);
+
+  t.mock.timers.setTime(NOW + 2 * MINUTE);
+  const cx = context();
+  tick(cx);
+  await answer(prints({ lines: LINES }));
+  assert.equal(cx.later.notified, 1, "a read asks for a redraw when now has a new time");
+  const read = last();
+  assert.deepEqual(read.says, ["24m · now", "now 14:24"]);
+  assert.ok(read.wide > later.wide);
+
+  t.mock.timers.setTime(NOW + 10 * MINUTE);
+  tick();
+  await answer(prints({ lines: [...LINES, line(at(14, 23), "build", "done", { seconds: 1380, next: "review" }), line(at(14, 23), "review", "started")] }));
+  assert.deepEqual([last().says, last().high], [["9m · now", "now 14:32"], 53], "in the lane of the next step");
+});
+
+test("the Card timeline tile is drawn again for the time of now also when no row or figure changes with it", async (t) => {
+  const { see, answer, tick } = await timeline(t, { pick: "a", width: WIDE });
+  const lines = [line(at(-12, 1), "plan", "started"), line(at(-12, 4), "plan", "done", { seconds: 180, next: "build" })]; // From 12:01 the day before, so that "in all" is 1d 2h both now and a minute later.
+  see();
+  await answer(prints({ pid: null, lines }));
+  see();
+  t.mock.timers.setTime(NOW + MINUTE);
+  const cx = context();
+  tick(cx);
+  await answer(prints({ pid: null, lines }));
+  assert.equal(cx.later.notified, 1);
 });
 
 /** Each row is what the panel has read, what card-timeline-log.ts then says of the card, or null before it has, and what the tile says. */
