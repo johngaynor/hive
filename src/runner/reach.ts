@@ -371,6 +371,8 @@ export interface WorkerState {
   areas?: string[] | undefined;
   /** The shard of `areas`, or of all the tests with none, that its run is, such as 2/4, or "" when it is no shard. It is left out as `areas` is. */
   shard?: string | undefined;
+  /** The number of its run, which is the run's id in runs.db, and by which `POST /cancel` cancels it. It is left out as `areas` is. */
+  run?: number | undefined;
 }
 
 /** How many tests of a run have ended, how many of those failed, and how many there are in all, or null when they don't say. */

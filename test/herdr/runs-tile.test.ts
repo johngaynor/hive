@@ -1,11 +1,15 @@
 // Starts hive: none
-// The tile Test runs of the layout hive-v3, drawn from what tests.ts prints. What
-// it reads beside the bar is in bar.test.ts.
+// The tile Test runs of the layout hive-v3, drawn from what tests.ts prints, and the
+// X on its rows, with what cancel-run.ts prints, which a click on one runs. What it
+// reads beside the bar is in bar.test.ts.
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { promisify } from "node:util";
+import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
 
 const V3 = JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", "herdr/layouts/hive-v3.json"), "utf8"));
@@ -24,7 +28,7 @@ function propsOf(node: any, id: string): any {
   return node.id === id ? node.content.props : (node.children ?? []).map((kid: any) => propsOf(kid, id)).find(Boolean);
 }
 
-/** The tile, as the layout has Herdr make it, once tests.ts has ended with `said`, or before that with null. `draw` gives what it draws at a width. */
+/** The tile, as the layout has Herdr make it, once tests.ts has ended with `said`, or before that with null. `draw` gives what it draws at a width, and `timers` are those that it started. */
 async function tile(t: TestContext, said: object | null) {
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
   fakeHerdr();
@@ -32,10 +36,12 @@ async function tile(t: TestContext, said: object | null) {
   (globalThis as any).window = { paint_path: (shape: any, color: string) => ({ size_full: () => ({ kids: [], elementId: "stripes", color, through: shape.through }) }) }; // Herdr's own.
   const Hive = (await import("../../herdr/mods/hive/main.js")).default;
   const view: any = new Hive();
-  view.init({}, context());
+  const start = context();
+  view.init({}, start);
   if (said !== null) world.reads[0](said);
   await new Promise(setImmediate);
   return {
+    timers: start.timers,
     draw(width: number) {
       view.width = width;
       return drawn(view.render(context()));
@@ -201,3 +207,204 @@ test("the rows of the Test runs tile scroll, wide or narrow, and the head row an
     for (const id of ["runs-head", "runs-waiting"]) assert.deepEqual([ids.get(id).fixed, drawn(list).ids.has(id)], [true, false], id);
   }
 });
+
+/** How wide the X is, and the room that a row on one line keeps for one. */
+const ROOM = 16;
+/** Each row is the number of the run of each of two rows, or undefined for none, and how wide what each row ends in is on one line, or null for the time, which has no width of its own. */
+const NUMBERED: [what: string, numbers: (number | undefined)[], ends: (number | null)[]][] = [
+  ["each run has a number", [12, 13], [ROOM, ROOM]],
+  ["only the first run has a number, so the other keeps the room for an X on one line", [12, undefined], [ROOM, ROOM]],
+  ["no run has a number, as with a dispatcher of an older hive or none, so none keeps room", [undefined, undefined], [null, null]],
+];
+for (const [what, numbers, ends] of NUMBERED) {
+  test(`the first line of a row of the Test runs tile ends in an X only when its run has a number: ${what}`, async (t) => {
+    const { draw } = await tile(t, says({ rows: numbers.map((run, i) => busy(`mini-${i}`, `card-${i} · build`, run === undefined ? {} : { run })) }));
+    for (const [width, lines] of WIDTHS) {
+      const { ids } = draw(width);
+      const all = rowsOf(ids).map(linesOf);
+      assert.deepEqual(all.map(([first]) => said(drawn(first)).at(-1)), numbers.map((run) => (run === undefined ? "0m 35s:foreground" : "×:muted")), `at ${width}`);
+      if (lines === 2) assert.ok(all.every(([, second]) => !said(drawn(second)).includes("×:muted")), "the second line has none");
+      const last = all.map(([first]) => first.kids.at(-1));
+      assert.deepEqual(last.map((end) => ("wide" in end ? end.wide : null)), lines === 1 ? ends : numbers.map((run) => (run === undefined ? null : ROOM)), `at ${width}`);
+      numbers.forEach((run, i) => {
+        const x = ids.get(`run-${i}-cancel`);
+        assert.equal(x?.tip, run === undefined ? undefined : "Cancel this run");
+        if (run !== undefined) assert.ok(!("textSize" in x) && !("textSize" in ids.get(`run-${i}-text`)), "it is as big as the row's text");
+      });
+    }
+  });
+}
+
+/** How an X is drawn that takes a click, and one that is dimmed: its colour, its tooltip, whether it takes a click and has a hand over it, and its colour under the pointer, or null when that is no other. */
+const LIT = ["muted", "Cancel this run", true, true, "foreground"];
+const DIMMED = ["dim", "Cancel this run", false, false, null];
+
+/** The tile once it has read those rows, with what a click on an X does and a read by its timer. */
+async function cancelling(t: TestContext, rows: object[]) {
+  const { draw, timers } = await tile(t, says({ rows }));
+  const xOf = (i: number, width = WIDE) => draw(width).ids.get(`run-${i}-cancel`);
+  /** Ends what was started last, once the test calls it. */
+  const ending = () => {
+    const end = world.reads.pop();
+    return async (ended: unknown) => {
+      end(ended);
+      await new Promise(setImmediate);
+    };
+  };
+  return {
+    draw,
+    xOf,
+    /** How the X of each row is drawn, at each width. */
+    looks: () => WIDTHS.map(([width]) => rowsOf(draw(width).ids).map((_, i) => {
+      const x = xOf(i, width);
+      return [x.color, x.tip, "click" in x, "pointer" in x, "hovered" in x ? x.hovered({ text_color: (color: string) => color }) : null];
+    })),
+    /** Clicks an X, as it was drawn then: a press on it, or on `pressed`, and the click that Herdr makes of that once it is let go on `x`. */
+    click(x: any, pressed: any = x) {
+      const cx = context();
+      const before = world.asked.length;
+      pressed.press({}, context());
+      x.click({}, cx);
+      cx.open = false; // The call has returned, as it does before cancel-run.ts ends.
+      return { cx, ends: world.asked.length > before ? ending() : null };
+    },
+    /** Has the timer start a read. */
+    read() {
+      const cx = context();
+      timers[0]!.tick(cx);
+      cx.open = false;
+      return { cx, ends: ending() };
+    },
+    /** What was run to cancel a run, each time. */
+    cancels: () => world.asked.filter(([, [script]]: [string, string[]]) => !script!.endsWith("/tests.ts")),
+  };
+}
+/** How cancel-run.ts is run for the run of that number. */
+const cancelOf = (number: string) => ["node", ["/home/herdr/mods/hive/cancel-run.ts", number]];
+/** The same looks at each width. */
+const atEach = (...looks: unknown[]) => WIDTHS.map(() => looks);
+
+test("a click on the X of a row cancels the run of that row alone, once, and the X is dimmed until a read no longer has the run, wherever its row then is, while that of another run takes a click", async (t) => {
+  const [a, b] = [busy("mini-1", "a-card · build", { run: 12 }), busy("mini-2", "b-card · build", { run: 15 })];
+  const it = await cancelling(t, [a, b]);
+  assert.deepEqual(it.looks(), atEach(LIT, LIT));
+  const before = it.xOf(0);
+  const first = it.click(before);
+  assert.equal(first.cx.notified, 1, "it is drawn anew");
+  assert.deepEqual(it.cancels(), [cancelOf("12")]);
+  assert.deepEqual(it.looks(), atEach(DIMMED, LIT));
+  for (const i of [0, 1]) {
+    const [x, cx] = [it.xOf(i), context()];
+    x.press({}, cx);
+    assert.deepEqual([x.pressButton, cx.stopped], ["left", true], "a press on it is kept from what is around it, dimmed or not");
+  }
+  assert.equal(it.click(before).ends, null, "a click that comes before the X is drawn anew");
+
+  await it.read().ends(says({ rows: [a, b] }));
+  assert.deepEqual(it.looks(), atEach(DIMMED, LIT), "a read that has the run while cancel-run.ts runs");
+  await first.ends!({ code: 0, stdout: "Cancelled run 12, of a-card.\n", stderr: "" });
+  assert.deepEqual(it.looks(), atEach(DIMMED, LIT), "the run was cancelled, and no read has said so yet");
+  await it.read().ends(says({ rows: [b, a] }));
+  assert.deepEqual(it.looks(), atEach(LIT, DIMMED), "the rows have moved");
+  await it.read().ends({ code: 0, stdout: JSON.stringify({ name: null, problem: "The dispatcher gave no answer in 5 seconds." }), stderr: "" });
+  await it.read().ends(says({ rows: [a, b] }));
+  assert.deepEqual(it.looks(), atEach(DIMMED, LIT), "a read with no rows says nothing of the run");
+  assert.equal(it.click(before).ends, null, "nor does a click on it do anything by then");
+
+  const second = it.click(it.xOf(1));
+  assert.deepEqual(it.cancels(), [cancelOf("12"), cancelOf("15")]);
+  assert.deepEqual(it.looks(), atEach(DIMMED, DIMMED));
+  const next = busy("mini-1", "c-card · build", { run: 16 });
+  await it.read().ends(says({ rows: [next, b] }));
+  assert.deepEqual(it.looks(), atEach(LIT, DIMMED), "the next run on the same machine");
+  it.click(it.xOf(0));
+  assert.deepEqual(it.cancels(), [cancelOf("12"), cancelOf("15"), cancelOf("16")], "while cancel-run.ts still runs for the run 15");
+  await second.ends!({ code: 0, stdout: "Cancelled run 15, of b-card.\n", stderr: "" });
+  assert.deepEqual(it.looks(), atEach(DIMMED, DIMMED));
+});
+
+test("a press on the X of a run cancels no other run that a read has put in that place by the time it is let go, and it cancels its own run also when the X was drawn anew meanwhile", async (t) => {
+  const it = await cancelling(t, [busy("mini-1", "a-card · build", { run: 12 })]);
+  const pressed = it.xOf(0);
+  await it.read().ends(says({ rows: [busy("mini-1", "c-card · build", { run: 16 })] }));
+  // Herdr goes by the id of what was pressed, which the X of the run 16 now has.
+  assert.equal(it.click(it.xOf(0), pressed).ends, null);
+  assert.deepEqual([it.cancels(), it.looks()], [[], atEach(LIT)]);
+
+  const again = it.xOf(0);
+  await it.read().ends(says({ rows: [busy("mini-1", "c-card · build", { run: 16, tests: { ended: 50, failed: 0, all: 92 } })] }));
+  it.click(it.xOf(0), again);
+  assert.deepEqual([it.cancels(), it.looks()], [[cancelOf("16")], atEach(DIMMED)]);
+});
+
+const GONE = "The dispatcher has no run 12. It may have ended already.";
+const HUNG_UP = "The dispatcher can't be reached: it broke\nand said why";
+/** Each row is how cancel-run.ts ended, and why the row then says that the run couldn't be cancelled. */
+const FAILED: [what: string, ended: () => unknown, why: string][] = [
+  ["says why", () => ({ code: 1, stdout: "", stderr: `${GONE}\n` }), GONE],
+  ["says why on two lines", () => ({ code: 1, stdout: "", stderr: `${HUNG_UP}\n` }), HUNG_UP],
+  ["is killed", () => ({ code: 137, stdout: "", stderr: "" }), "node ended with 137"],
+  ["can't be started", () => Promise.reject(new Error("No such program: node")), "No such program: node"],
+];
+for (const [what, ended, why] of FAILED) {
+  test(`when cancel-run.ts ${what}, the row says in red why in place of its text, until the first read that starts after that has its text back and the X takes a click again, while another run is still being cancelled`, async (t) => {
+    const rows = [busy("mini-1", "a-card · build", { run: 12 }), busy("mini-2", "b-card · build", { run: 15 }), busy("mini-3", "c-card · build", { run: 18 })];
+    const same = says({ rows });
+    const it = await cancelling(t, rows);
+    const texts = () => WIDTHS.map(([width]) => rows.map((_, i) => {
+      const text = it.draw(width).ids.get(`run-${i}-text`);
+      return [...said(drawn(text)), text.tip, text.cut];
+    }));
+    const USUAL = ["a", "b", "c"].map((card) => [`${card}-card · build:foreground`, `${card}-card · build`, true]);
+    const { cx, ends } = it.click(it.xOf(0));
+    it.click(it.xOf(1)); // Its cancel-run.ts runs until the end of the test, and the X of the third row isn't clicked.
+    assert.deepEqual(it.cancels(), [cancelOf("12"), cancelOf("15")], "both run at once");
+    const old = it.read();
+    assert.deepEqual([texts(), it.looks()], [atEach(...USUAL), atEach(DIMMED, DIMMED, LIT)], "neither has ended");
+    await ends!(ended());
+    assert.equal(cx.later.notified, 1, "it is drawn anew");
+    const failed = atEach([`${why.replace("\n", " ")}:ansi1`, why, true], ...USUAL.slice(1));
+    assert.deepEqual([texts(), it.looks()], [failed, atEach(DIMMED, DIMMED, LIT)]);
+    await old.ends(same);
+    assert.deepEqual([texts(), it.looks()], [failed, atEach(DIMMED, DIMMED, LIT)], "a read that began before cancel-run.ts ended");
+
+    const next = it.read();
+    await next.ends(same);
+    assert.equal(next.cx.later.notified, 1, "it is drawn anew, though it read the same");
+    assert.deepEqual([texts(), it.looks()], [atEach(...USUAL), atEach(LIT, DIMMED, LIT)]);
+    const later = it.read();
+    await later.ends(same);
+    assert.equal(later.cx.later.notified, 0, "and then only when what it read has changed");
+    it.click(it.xOf(0));
+    assert.deepEqual(it.cancels(), [cancelOf("12"), cancelOf("15"), cancelOf("12")]);
+  });
+}
+
+test("a run that a read no longer has leaves no reason behind when cancel-run.ts then says that it couldn't be cancelled", async (t) => {
+  const it = await cancelling(t, [busy("mini-1", "a-card · build", { run: 12 })]);
+  const { cx, ends } = it.click(it.xOf(0));
+  await it.read().ends(says({ rows: [row("mini-1", "idle")] }));
+  const back = it.read(); // The run went back in the queue, and this read has it again.
+  await ends!({ code: 1, stdout: "", stderr: `${GONE}\n` });
+  assert.equal(cx.later.notified, 0, "nothing of it shows");
+  await back.ends(says({ rows: [busy("mini-1", "a-card · build", { run: 12 })] }));
+  assert.deepEqual([said(drawn(it.draw(WIDE).ids.get("run-0-text"))), it.looks()], [["a-card · build:foreground"], atEach(LIT)]);
+});
+
+/** Each row is how the dispatcher answers, and how cancel-run.ts then ends for the run 12 and what it says, on stdout and on stderr, which is what hive dispatcher cancel does. The name of the run has a control character. */
+const CANCELS: [what: string, status: number, code: number, stdout: string, stderr: string][] = [
+  ["cancels the run", 200, 0, "Cancelled run 12, of a␛card.\n", ""],
+  ["says why it can't", 410, 1, "", `${GONE}\n`],
+];
+for (const [what, status, code, stdout, stderr] of CANCELS) {
+  test(`cancel-run.ts ${what}, as hive dispatcher cancel, when the dispatcher answers with ${status}`, async (t) => {
+    const asked: unknown[] = [];
+    await fakeDispatcher(t, (to) => {
+      asked.push([to.req.method, to.req.url]);
+      to.writeHead(status).end(status === 200 ? JSON.stringify({ name: "a\u001bcard" }) : "");
+    });
+    const { code: ended = 0, stdout: out, stderr: err } = await promisify(execFile)(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/cancel-run.ts"), "12"], { timeout: 60_000, killSignal: "SIGKILL" }).catch((error) => error);
+    assert.deepEqual([ended, out, err], [code, stdout, stderr]);
+    assert.deepEqual(asked, [["POST", "/cancel?run=12"]]);
+  });
+}

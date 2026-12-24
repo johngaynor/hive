@@ -146,20 +146,22 @@ for (const [what, worker, prices, rented, isRented] of RENTED) {
   });
 }
 
-/** Each row is what the dispatcher says of the areas and the shard of a busy machine's run, which one of an older hive doesn't, and what hovering its row says then, with the areas and the shard that the row has. */
-const OF_RUN: [what: string, says: Pick<WorkerState, "areas" | "shard">, more: string, has: [areas?: string[], shard?: string]][] = [
-  ["a shard", { areas: [], shard: "2/4" }, "mini, shard 2 of 4 of all the tests, in /code/mini", [[], "2/4"]],
-  ["a shard of some areas", { areas: ["runner", "card"], shard: "2/4" }, "mini, shard 2 of 4 of the areas runner card, in /code/mini", [["runner", "card"], "2/4"]],
-  ["a run of some areas", { areas: ["tests", "herdr", "card", "watch"], shard: "" },"mini, the areas tests herdr card watch, in /code/mini", [["tests", "herdr", "card", "watch"], ""]],
-  ["a run of all the tests as one", { areas: [], shard: "" }, "mini, all the tests, in /code/mini", [[], ""]],
-  ["a run that a dispatcher of an older hive has", {}, "mini, in /code/mini", []],
+/** Each row is what the dispatcher says of the areas, the shard and the number of a busy machine's run, which one of an older hive doesn't, and what hovering its row says then. The row has what the dispatcher says of the three, and nothing of what it doesn't. */
+const OF_RUN: [what: string, says: Pick<WorkerState, "areas" | "shard" | "run">, more: string][] = [
+  ["a shard", { areas: [], shard: "2/4", run: 12 }, "mini, shard 2 of 4 of all the tests, in /code/mini"],
+  ["a shard of some areas", { areas: ["runner", "card"], shard: "2/4", run: 13 }, "mini, shard 2 of 4 of the areas runner card, in /code/mini"],
+  ["a run of some areas", { areas: ["tests", "herdr", "card", "watch"], shard: "", run: 14 }, "mini, the areas tests herdr card watch, in /code/mini"],
+  ["a run of all the tests as one", { areas: [], shard: "", run: 15 }, "mini, all the tests, in /code/mini"],
+  ["a run that a dispatcher of an older hive has, which doesn't say its number,", { areas: [], shard: "2/4" }, "mini, shard 2 of 4 of all the tests, in /code/mini"],
+  ["a run that a dispatcher of a still older hive has, which says nothing of it,", {}, "mini, in /code/mini"],
 ];
 
-for (const [what, says, more, has] of OF_RUN) {
-  test(`hovering the row of ${what} says ${JSON.stringify(more)}`, async (t) => {
+for (const [what, says, more] of OF_RUN) {
+  test(`hovering the row of ${what} says ${JSON.stringify(more)}, and the row has ${"run" in says ? `the number ${says.run}` : "no number"}`, async (t) => {
     await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [idle(OWN), { ...busy("mini"), ...says }], waiting: [] })));
     const row = (await lineNow()).rows.find(({ name }) => name === "mini")!;
-    assert.deepEqual([row.more, ...("areas" in row || "shard" in row ? [row.areas, row.shard] : [])], [more, ...has]);
+    const has = Object.fromEntries(Object.entries(row).filter(([key]) => ["areas", "shard", "run"].includes(key)));
+    assert.deepEqual([row.more, has], [more, says]);
   });
 }
 
@@ -233,12 +235,13 @@ for (const [whose, set, worker, says, has] of COUNTED) {
   });
 }
 
-test("while the dispatcher's own worker is idle, this computer's row is busy with the tests of a routine that began before the dispatcher did and run here", async (t) => {
+test("while the dispatcher's own worker is idle, this computer's row is busy with the tests of a routine that began before the dispatcher did and run here, with no number", async (t) => {
   await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [idle(OWN)], waiting: [] })));
   const { checkout } = clonedRepo(t);
   const shows = async () => (await lineNow()).rows.map(({ name, state, more, since }) => [name, state, more, since === 5]);
   const free = noteInUse(checkout)!;
   assert.deepEqual(await shows(), [[OWN, "busy", `${path.basename(checkout)}, in ${checkout}`, false]]);
+  assert.ok(!("run" in (await lineNow()).rows[0]!), "the dispatcher can't cancel it");
   nameIt("john-ms-m5m");
   assert.deepEqual(await shows(), [["john-ms-m5m", "busy", `${path.basename(checkout)}, in ${checkout}`, false]]);
   rmSync(path.join(process.env.HOME!, ".hive/name"));
