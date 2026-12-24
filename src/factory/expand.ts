@@ -27,7 +27,7 @@ import { stringify } from "yaml";
 import { hiveFolder, writeOwn } from "../files.ts";
 import { FactoryError, LABEL, LEADS, OURS, ROUTINE_KEYS, SPEC, isAlias, nameOf, notYet, notYetAtTop, overridesInPlace, readFactory, readSpec, readWorkers, settingOf, splitTop, stagesIn, wrongEffort } from "./factory.ts";
 import type { Factory, Setting, Worker } from "./factory.ts";
-import { fetchImport, folderOf, importLinks, isOnlySettings, leadTo, linkProblems, linkTo, loopsOf, readImports, unreadable, whereOf } from "./imports.ts";
+import { MANIFEST, fetchImport, folderOf, importLinks, isBundled, isOnlySettings, leadTo, linkProblems, linkTo, listed, loopsOf, readImports, unreadable, whereOf, withBundles } from "./imports.ts";
 import type { Import } from "./imports.ts";
 import { filledWith, readParameters, tagIn } from "./parameters.ts";
 import type { Given, Piece } from "./parameters.ts";
@@ -39,7 +39,7 @@ import { mapping, readYaml } from "./schema.ts";
 const EXPANDED = "expanded";
 
 /** What the records go by. It has to change with what hive makes of the same files, or refuses in them, so that no record of an older hive is taken for this one's. */
-const RECORDS = "31";
+const RECORDS = "32";
 
 /** The folder of an expanded factory for the prompts of the steps that extend, unless one of its own prompts is in a folder of that name. */
 const STEP_PROMPTS = "extended";
@@ -107,7 +107,7 @@ interface Changes {
   params: unknown;
 }
 
-/** What an `extends`, or a name as `<alias>/<name>`, names: a part that an import selects, or why it names none. It is null when its import file has a problem, or `imports` can't be read, which is told already. */
+/** What an `extends`, or a name as `<alias>/<name>`, names: a part that an import selects, or why it names none. It is null when its import file has a problem, or `imports` can't be read, which is told already, or when the import's bundles aren't taken. */
 type Extended = { from: Import; name: string } | { problem: string } | null;
 
 /**
@@ -165,22 +165,28 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading:
   const stepsThatExtend = stagesIn(blueprint).filter(({ stage }) => Object.hasOwn(stage, "extends"));
   const extendsSettings = Object.hasOwn(spec, "extends");
   const extendsWorker = ({ settings }: Worker) => Object.hasOwn(mapping(settings) ?? {}, "extends");
-  const read = readImports(folder, reader);
+  const ofFiles = readImports(folder, reader);
   // The automations, the files of ONLY_CHECKED and the skills of an import are let be, and so is what it overrides in place but for a worker, since only the blueprint, the workers and settings blocks come from it. An expanded factory has none, and what is in their place there is a prompt.
   const unused = chain.length === 0 && !isExpanded(folder) ? unusedProblems(folder, ofWorkers, ownTrigger) : [];
-  if (read.imports.length === 0 && read.problems.length === 0 && !extendsSettings && !extendsBlueprint && stepsThatExtend.length === 0 && !workers.some(extendsWorker)) {
+  if (ofFiles.imports.length === 0 && ofFiles.problems.length === 0 && !extendsSettings && !extendsBlueprint && stepsThatExtend.length === 0 && !workers.some(extendsWorker)) {
     if (unused.length > 0) throw new FactoryError(folder, [...problemsOf(folder, reading), ...unused]);
     return folder;
   }
 
   const prompts = readPrompts(folder, extendsBlueprint ? {} : (blueprint ?? {}), { reader });
+  const loops = loopsOf(ofFiles.imports, chain);
+  // Before the bundles of an import are taken, since that needs what is fetched, and what is on record needs none of it. Only files with nothing wrong are ever put on record, so what is checked below can't be wrong for them either.
+  const record = recordOf(files);
+  const known = [ofSpec, ofWorkers, prompts.problems, ofFiles.problems, unused, loops].some((each) => each.length > 0) ? null : folderIn(record);
+  if (known !== null) return checked(known, folder, reading);
+
+  const read = loops.length > 0 ? ofFiles : withBundles(ofFiles, fetch); // Nothing more is fetched for a chain that has no end.
   const settings = extendsSettings ? followSettings(spec.extends, read) : [];
   const taken = extendsBlueprint ? follow(blueprint.extends, "blueprint", read) : null;
   const changesOf = (written: Record<string, unknown>, name: string, at: string) => readChanges(written, { where: `${SPEC} ${name}`, at: `${SPEC} ${at}` }, ofSpec, found, read);
   const changing = extendsBlueprint ? changesOf(blueprint, "blueprint", "blueprint") : null;
   const steps = stepsThatExtend.map(({ name, at, stage }) => ({ name, at, extended: follow(stage.extends, "blueprint", read), ...changesOf(stage, name, `blueprint.${at}`) }));
   const extending = new Map(workers.filter(extendsWorker).map((worker) => [worker.name, follow((worker.settings as { extends?: unknown }).extends, "worker", read)]));
-  const loops = loopsOf(read.imports, chain);
   const problems = [
     ...steps.reduce((left, { at, extended }) => without(left, `${SPEC} blueprint.${at}.extends`, extended), without(settings.reduce((left, extended) => without(left, `${SPEC} extends`, extended), ofSpec), `${SPEC} blueprint.extends`, taken)),
     ...[...extending].reduce((left, [name, extended]) => without(left, `workers/${name}/worker.md extends`, extended), ofWorkers),
@@ -200,10 +206,6 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading:
   if (loops.length > 0) throw new FactoryError(folder, problems); // Before anything more is fetched for a chain that has no end.
 
   const own: Own = { folder, spec, workers, files };
-  const record = problems.length > 0 ? null : recordOf(files);
-  const known = record === null ? null : folderIn(record);
-  if (known !== null) return checked(known, folder, reading);
-
   const shared = new Map<Import, Shared>();
   for (const one of read.imports) {
     const blocks = settings.flatMap((extended) => (extended !== null && "from" in extended && extended.from === one ? [extended.name] : []));
@@ -250,7 +252,7 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading:
   if (workerDefaults === undefined) throw new FactoryError(folder, [`${SPEC}: neither it nor the settings that it extends has workerDefaults`]);
   const plain = result(own, workerDefaults, changed, whole?.theirs.keys ?? new Map(), merging, shared);
   try {
-    return keep(plain, folder, record!, reading);
+    return keep(plain, folder, record, reading);
   } catch (error) {
     if (!isOfFiles(error)) throw error;
     throw new FactoryError(folder, [`hive can't keep the expanded factory in ~/.hive/${EXPANDED}: ${error.message}`]);
@@ -308,7 +310,7 @@ const ONLY_CHECKED: [at: string, schema: string][] = [
   ["settings/*.yaml", "settings.schema.json"],
   ["benchmarks/*/suite.yaml", "benchmark-suite.schema.json"],
   ["benchmarks/*/tasks/*.yaml", "benchmark-task.schema.json"],
-  ["warp-factory-component-exports.yaml", "component-exports.schema.json"],
+  [MANIFEST, "component-exports.schema.json"],
 ];
 
 /** What breaks the spec's schemas in the files of ONLY_CHECKED that the factory or routine in `folder` has. Each file is checked by itself. */
@@ -482,7 +484,7 @@ const SELECTED = { blueprint: "blueprints", worker: "workers", settings: "settin
 
 type Kind = keyof typeof SELECTED;
 
-/** The part that `written` names as `<alias>/<name>`, or the end of a problem that says why there is none. It is null when the import file has a problem, or `imports` can't be read, which is told already, and undefined when `written` isn't in that form. */
+/** The part that `written` names as `<alias>/<name>`, or the end of a problem that says why there is none. It is null when the import file has a problem, or `imports` can't be read, which is told already, or when the import's bundles aren't taken, as in a chain that has no end, and undefined when `written` isn't in that form. */
 function inImport(written: string, kind: Kind, { imports, problems }: ReturnType<typeof readImports>): Extended | undefined {
   const [, alias, name] = /^([^/]+)\/([^/]+)$/.exec(written) ?? [];
   if (alias === undefined || name === undefined) return undefined;
@@ -491,7 +493,7 @@ function inImport(written: string, kind: Kind, { imports, problems }: ReturnType
     const isTold = ["imports: ", `imports/${alias}.yaml: `, `imports/${alias}.yml: `].some((file) => problems.some((problem) => problem.startsWith(file)));
     return isTold ? null : { problem: `there is no imports/${alias}.yaml` };
   }
-  if (!from[SELECTED[kind]].includes(name)) return { problem: `${from.file} doesn't select the ${kind} ${name}` };
+  if (!from[SELECTED[kind]].includes(name)) return isBundled(from) ? null : { problem: `${from.file} doesn't select the ${kind} ${name}` };
   return { from, name };
 }
 
@@ -576,7 +578,7 @@ function workerNamed(written: string, workers: Worker[] | null, read: ReturnType
   const named = inImport(written, "worker", read);
   if (named !== undefined) return named;
   if (workers?.some(({ name }) => name === written) || read.imports.some((one) => one.workers.includes(written))) return { name: written };
-  return workers === null || read.problems.length > 0 ? null : { problem: `there is no worker ${written}` };
+  return workers === null || read.problems.length > 0 || read.imports.some(isBundled) ? null : { problem: `there is no worker ${written}` };
 }
 
 /** The schema's `problems` less those at `where`, an `extends`, when `extended` says in one line what is wrong with that. */
@@ -1019,11 +1021,6 @@ function valuesOf(written: unknown): Map<string, Given> {
     const gives = givenBy(value);
     return gives === null ? [] : [[parameter, gives]];
   }));
-}
-
-/** `names`, of which there is at least one, as a problem lists them: `a`, `a and b`, or `a, b and c`. */
-function listed(names: string[]): string {
-  return names.length === 1 ? names[0]! : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
 /** What is wrong with `values`, given to the prompt that `pieces` make, each as the end of a problem that starts with `its params`. `of` comes after the name of a parameter, and `undeclared` says why there is none of that name. */

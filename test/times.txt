@@ -32,7 +32,7 @@
 0.4 test/docs.test.ts
 37.2 test/factory/expand.test.ts
 6.5 test/factory/factory.test.ts
-11.2 test/factory/imports.test.ts
+34.4 test/factory/imports.test.ts
 0.9 test/factory/parameters.test.ts
 10.2 test/fake-gh.test.ts
 0.5 test/fixture.test.ts

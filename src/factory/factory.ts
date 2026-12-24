@@ -5,6 +5,7 @@
 import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { HiveError } from "../error.ts";
+import { inOneLine } from "../plain.ts";
 import { filledWith, readParameters } from "./parameters.ts";
 import { isMissing, namesIn, readFile } from "./read.ts";
 import type { Reader } from "./read.ts";
@@ -137,13 +138,14 @@ const FOREMAN_ROLE = "foreman";
 /** How a problem ends that only leads to those after it, which are what is wrong with a factory that this one imports. */
 export const LEADS = "can't be used:";
 
-/** A factory that can't be used, with everything found wrong with it. */
+/** A factory that can't be used, with everything found wrong with it, each in one line, since a name in it can be from a shared repo and have a line break. */
 export class FactoryError extends HiveError {
   readonly problems: string[];
   /** The folder and the first problem that says what is wrong, for where there is room for one line, since the first line of the message names no problem. */
   readonly inOneLine: string;
 
-  constructor(folder: string, problems: string[]) {
+  constructor(folder: string, found: string[]) {
+    const problems = found.map(inOneLine);
     super(`${folder} can't be used:\n${problems.map((problem) => `- ${problem}`).join("\n")}`);
     this.problems = problems;
     const first = problems.find((problem) => !problem.endsWith(LEADS)) ?? "";
