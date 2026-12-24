@@ -21,7 +21,6 @@ import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, window } from "herdr";
 import { BLINK_MS, WAITING, button } from "./dropdown.js";
 import { MONO } from "./issues.js";
-import { isV3 } from "./layout.js";
 import { diamond } from "./tests.js";
 import { frame } from "./tile.js";
 import { v3View } from "./v3-view.js";
@@ -95,7 +94,7 @@ export class AutoscalerTile {
 
   /** Turns the square of Set faint or back, only while level.ts runs and the tile can be seen, since a redraw draws the whole window again. */
   blink(cx) {
-    if (!this.set.busy || !isV3() || v3View() !== "compute" || window()?.visible === false) return;
+    if (!this.set.busy || !shows() || window()?.visible === false) return;
     this.set = { ...this.set, faint: !this.set.faint };
     cx.notify();
   }
@@ -155,7 +154,7 @@ export class AutoscalerTile {
 }
 
 /** Whether Compute shows. */
-const shows = () => isV3() && v3View() === "compute";
+const shows = () => v3View() === "compute";
 
 /** `data` is what `take` gives, or null before the first read. `set` is how setting a level stands, `on` what a click on a row, a time and Set does, and `ago` how long ago the data was read. */
 function tile(t, data, set, on, ago) {
@@ -253,7 +252,7 @@ const columns = (level, rents, most, idle) => h_flex().flex_none().w_full().px(9
   .child(h_flex().flex_none().w(26).justify_end().child(most))
   .child(h_flex().flex_none().w(50).justify_end().child(idle));
 
-/** A level's row or a time, filled when it is `marked`, as a pill of agents.js is. Only one that isn't takes a click, and none while level.ts runs, when all are dimmed. */
+/** A level's row or a time, filled when it is `marked`, as a pill of boxes.js is. Only one that isn't takes a click, and none while level.ts runs, when all are dimmed. */
 const choice = (t, el, marked, busy, click) => el
   .when(marked, (el) => el.bg(t.foreground))
   .when(busy, (el) => el.opacity(WAITING))

@@ -1,6 +1,5 @@
-// The Chat section: Claude Code chats of the space you are in, alone in the
-// middle column, between the sidebar and the side that its terminals are on. The
-// Agents panel is in a column at the far right.
+// The Chat section: Claude Code chats of the space you are in, under the tile Needs
+// you, at the left of every view.
 // Each chat is plain Claude Code in the space's folder, in auto mode, with a
 // short prompt from hive, chat.md, added to its own. It runs on the account that
 // is chosen for hive's agents in the settings.
@@ -14,7 +13,7 @@
 // you have there. So the label is also all that says which chats there are.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { appHome, exec, focused, hc, home, layout, run, setShared, settings, shared, spaces, terminals, window } from "herdr";
+import { appHome, exec, focused, hc, home, layout, run, setShared, shared, spaces, terminals } from "herdr";
 import { LABEL, aboutSpace, besideOf, chatsOf, claudeWith, nameOf } from "./chats.js";
 
 const PICKED = "hive-chats"; // The address of the chat that each folder shows.
@@ -222,15 +221,8 @@ export function samples(t) {
   ].map((sample, i) => div().id(`chat-sample-${i}`).h(120).flex_none().child(sample));
 }
 
-/** Where the head can start. With the sidebar hidden, the window's own buttons are over its left end. */
-function besideLights() {
-  const { platform, fullscreen } = window() ?? {};
-  const covered = platform === "macos" && !fullscreen && find(layout(), "sidebar")?.hidden;
-  return covered ? 76 / settings().zoom : 12;
-}
-
 function head(t, { folder, chats, chat }, problem, on) {
-  return h_flex().size_full().pl(besideLights()).pr(12).gap(14).items_center().bg(t.background).border_b(1).border_color(t.border).text_size(12)
+  return h_flex().size_full().pl(12).pr(12).gap(14).items_center().bg(t.background).border_b(1).border_color(t.border).text_size(12)
     .child(div().flex_none().px(10).py(3).rounded(6).bg(t.foreground).font_semibold().text_color(t.background).child("Chat"))
     .child(h_flex().id("chats").min_w(0).h_full().gap(16).items_center().overflow_x_scroll().children(chats.map((each) => tab(t, each, each === chat, on))))
     .when(folder !== null && chats.length > 0, (el) => el.child(div().id("chat-add").flex_none().px(4).text_size(16).text_color(t.dim).cursor_pointer()
@@ -239,7 +231,7 @@ function head(t, { folder, chats, chat }, problem, on) {
 }
 
 /** A tab with nothing in it yet, as high as its row. The one that shows is underlined and bright. */
-export function tabBox(t, id, shows) {
+function tabBox(t, id, shows) {
   return h_flex().id(id).flex_none().h_full().items_center().cursor_pointer().font_medium()
     .pt(2).border_b(2).border_color(shows ? t.foreground : "#00000000").text_color(shows ? t.foreground : t.muted).hover((s) => s.text_color(t.foreground));
 }

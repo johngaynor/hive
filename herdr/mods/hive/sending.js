@@ -1,5 +1,5 @@
-// Sends an answer to a card, or a resume of one, for the Dashboard, and for the
-// dialogs of hive-v3, which ask-dialog.js and stuck-dialog.js draw.
+// Sends an answer to a card, or a resume of one, for the dialogs that ask-dialog.js
+// and stuck-dialog.js draw.
 //
 // An answer is `hive answer`, and a resume `hive resume`, each run in a tab of
 // its own in the card's folder, as openAnswer in tabs.js does. The panel can't
@@ -9,16 +9,14 @@
 // Each goes in two parts. `take` marks an answer to a question as on its way, at the
 // click, so that no second one is sent, and `takeOn` does so for a stuck card, with a
 // resume or with what to do differently. `go` of a Sending does the rest, which takes
-// over 20 seconds, with the `cx` of a view that lasts that long. The Dashboard does
-// both. A dialog may be closed right after a click, so it only takes, and the
-// tile Needs you, which stays, does the rest: needs.js looks for what toSend in
-// seen.js has.
+// over 20 seconds, with the `cx` of a view that lasts that long. A dialog may be
+// closed right after a click, so it only takes, and the tile Needs you, which stays,
+// does the rest: needs.js looks for what toSend in seen.js has.
 //
-// The view can still go before it has looked again: Herdr restarts, or you switch
-// the layout. The card would then count as Working for good, with no way to answer
-// it. So underWay in seen.js has all that hive hasn't been seen to take, and a new
-// tile Needs you looks at those, whichever view sent them. The Agents section of
-// Vibe lets go of them instead.
+// The tile can still go before it has looked again, as when Herdr restarts. The card
+// would then count as Working for good, with no way to answer it. So underWay in
+// seen.js has all that hive hasn't been seen to take, and a new tile Needs you looks
+// at those.
 import { appHome, exec } from "herdr";
 import { mayResume, maySend, mayTell, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken } from "./answers.js";
 import { seen, sent, tellSent, tellUnderWay, tellUnsent, underWay, unsent } from "./seen.js";
@@ -84,24 +82,7 @@ export class Sending {
     this.failures = failures;
   }
 
-  /** Answers the card, once a fresh look has shown that it still asks the same. */
-  send(card, text, cx) {
-    this.start(take(card, text, this.failures), cx);
-  }
-
-  /** Resumes the stuck card, or with a `text` tells it that, as what to do differently, once a fresh look has shown that it is stuck the same. */
-  carryOn(card, text, cx) {
-    this.start(takeOn(card, text, this.failures), cx);
-  }
-
-  /** Sends what `take` or `takeOn` gave, unless that is null. */
-  start(taken, cx) {
-    if (taken === null) return;
-    cx.notify();
-    this.go(taken, cx);
-  }
-
-  /** Sends an answer or a resume that `take` or `takeOn` gave. Just after an update of the panel, it can be one of the version before, which had only answers and no `of`. */
+  /** Sends an answer or a resume that `take` or `takeOn` gave, once a fresh look has shown that the card still asks the same, or is stuck the same. Just after an update of the panel, it can be one of the version before, which had only answers and no `of`. */
   go({ card, of = "asks", text, place, space }, cx) {
     const { key, command } = card[of];
     cx.spawn(async (cx) => {

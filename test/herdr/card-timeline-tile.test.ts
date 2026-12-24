@@ -416,7 +416,7 @@ test("the Card timeline tile reads at once when a card is picked, and then every
   assert.equal(asked().length, 2, "15 seconds later");
   await answer(prints({ lines: LINES }));
   const cards = { layout: world.layout, visible: true };
-  for (const [i, away] of [{ layout: layoutOf("hive-v3", "overview") }, { layout: layoutOf("hive") }, { visible: false }].entries()) {
+  for (const [i, away] of [{ layout: layoutOf("hive-v3", "overview") }, { visible: false }].entries()) {
     Object.assign(world, away);
     tick();
     see();
@@ -428,15 +428,15 @@ test("the Card timeline tile reads at once when a card is picked, and then every
     await answer(prints({ lines: LINES }));
   }
   tick();
-  assert.equal(asked().length, 6);
+  assert.equal(asked().length, 5);
   lookAtPick({ ...API, cards: [B] }, context());
   assert.deepEqual(says(), NOTHING_PICKED);
   await answer(prints({ lines: LINES }));
   tick();
-  assert.deepEqual([says(), asked().length], [NOTHING_PICKED, 6], "the pick has ended, while a read went on");
+  assert.deepEqual([says(), asked().length], [NOTHING_PICKED, 5], "the pick has ended, while a read went on");
   picks("b");
   see();
-  assert.deepEqual(asked().slice(6), [asks("b")], "and it still reads");
+  assert.deepEqual(asked().slice(5), [asks("b")], "and it still reads");
 });
 
 test("the Card timeline tile reads at once when the panel finds that a hive has let go of the card or taken it up, and says that a step was stopped only by a read of the log that knows it", async (t) => {

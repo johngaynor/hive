@@ -12,7 +12,7 @@
 // it when they can't be read.
 //
 // main.js reads the cards. This draws them, and says why there are none in the words of
-// the Agents section. The factories and their steps it reads itself, with factories.ts, as
+// card-list.js. The factories and their steps it reads itself, with factories.ts, as
 // Cards comes on, every 60 seconds and as you go to another space, only while Cards shows
 // and the window can be seen. Until they are read, and when they can't be, the columns are
 // the steps that the cards have.
@@ -43,7 +43,9 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, window } from "herdr";
-import { AGE_MS, COLORS, noCardsNote, pill, unreadRepos } from "./agents.js";
+import { pill } from "./boxes.js";
+import { AGE_MS, COLORS } from "./card-look.js";
+import { noCardsNote, unreadRepos } from "./card-list.js";
 import { take as run } from "./balance.js";
 import { pickCard, pickedCard } from "./card-pick.js";
 import { timeOf } from "./chart.js";

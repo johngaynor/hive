@@ -10,7 +10,7 @@ export class Reads {
   readOnce = false;
   reading = false;
 
-  /** Reads while `reads` says that this part is the one to: on the timer, or else at once when that has just become its job, as when a layout comes on. */
+  /** Reads while `reads` says that this part is the one to: on the timer, or else at once when that has just become its job, as when its view comes on. */
   look(cx, reads, timed) {
     const now = reads && (timed || !this.reading);
     this.reading = reads;

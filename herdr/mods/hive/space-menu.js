@@ -1,5 +1,5 @@
-// The space selector of the head row of hive-v3, which has no sidebar to change the
-// space in, and the menu that a click on it opens, with a tick on the active space.
+// The space selector of the head row of hive-v3, and the menu that a click on it
+// opens, with a tick on the active space.
 // The button has the look of the design system's Dropdown, and dropdown.js draws the
 // menu.
 //

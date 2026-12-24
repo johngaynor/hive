@@ -247,38 +247,18 @@ for (const bar of [false, true]) {
   });
 }
 
-test("nothing is read while hive is on, and once hive-v3 is back, the tile reads at once and starts its charts anew", async (t) => {
-  const { answer, round, redrawn, asked, draw } = await start(t);
+test("after more than a minute with no round, as when the Mac slept, the charts start anew, and a read that began before that and ends after it counts for nothing", async (t) => {
+  const { answer, round, asked, draw } = await start(t);
   await answer(mac({ cpu: ok(50) }));
   round();
-  const old = world.reads.at(-1);
-  world.layout = layoutOf("hive");
-  for (let i = 0; i < 7; i++) round();
-  assert.equal(asked(), 2);
-
-  world.layout = layoutOf("hive-v3");
-  assert.deepEqual(words(draw(), "mac-tile-cpu-share"), ["–"], "no old figure passes for the one now");
-  assert.equal(asked(), 3, "it doesn't wait for the timer");
-  old({ code: 0, stdout: JSON.stringify(mac({ cpu: ok(60) })), stderr: "" });
-  await new Promise(setImmediate);
-  assert.deepEqual([words(draw(), "mac-tile-cpu-share"), bars(draw(), "cpu")], [["–"], []], "the read from before the switch counts for nothing");
-  const before = redrawn();
-  await answer(mac());
-  assert.deepEqual([words(draw(), "mac-tile-cpu-share"), bars(draw(), "cpu")], [["34%"], [["34%", "foreground", 1]]]);
-  assert.equal(redrawn(), before + 1, "also after a read that a drawing started");
-});
-
-test("a tile that starts while another layout is on reads nothing", async (t) => {
-  const { round, asked } = await start(t, { layout: layoutOf("hive") });
-  round();
-  assert.equal(asked(), 0);
-});
-
-test("after more than a minute with no round, as when the Mac slept, the charts start anew", async (t) => {
-  const { answer, round, draw } = await start(t);
-  await answer(mac({ cpu: ok(50) }));
+  const [before] = world.reads.slice(-1);
   round(61_000);
-  assert.deepEqual([words(draw(), "mac-tile-cpu-share"), bars(draw(), "cpu")], [["–"], []]);
+  assert.equal(asked(), 3, "it reads at once, though the read before still runs");
+  const stands = () => [words(draw(), "mac-tile-cpu-share"), bars(draw(), "cpu")];
+  assert.deepEqual(stands(), [["–"], []]);
+  before({ code: 0, stdout: JSON.stringify(mac({ cpu: ok(70) })), stderr: "" });
+  await new Promise(setImmediate);
+  assert.deepEqual(stands(), [["–"], []]);
   await answer(mac());
   assert.deepEqual(bars(draw(), "cpu"), [["34%", "foreground", 1]]);
 });

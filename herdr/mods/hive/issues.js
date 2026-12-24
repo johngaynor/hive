@@ -1,5 +1,5 @@
-// The two lists of the section under Agents, in the column at the far right, which
-// issues-section.js draws, with a pill for each and a search box for both.
+// The two lists of issues of the section that issues-section.js draws, with a pill for
+// each and a search box for both.
 //
 // Issues has the open issues of the Linear team that
 // the space you are in has, by status, with the sub-issues under their parents.
@@ -31,7 +31,7 @@
 // has their count: when the section starts, every minute, which issues-section.js times,
 // and when you go to a space with another team, or set another one in the
 // settings. A click on either pill reads them too. Nothing is read while the
-// window can't be seen, or for a space with no team, or in hive-v3 before main.js has
+// window can't be seen, or for a space with no team, or before main.js has
 // read the space, which says of which teams its repos are. This also keeps each
 // space's team. The tile Pipeline shows those in Todo from the same read, by issuesHere.
 //
@@ -45,11 +45,10 @@
 import { PathBuilder, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, spaces, window } from "herdr";
-import { COLORS, smallBar, stepBars, stepsTip } from "./agents.js";
+import { COLORS, smallBar, stepBars, stepsTip } from "./card-look.js";
 import { foundIssues } from "./find.js";
 import { graphOf, subIssueCounts, subIssueKinds } from "./graph.js";
 import { groupsOf, ownIssues, repoNameOf } from "./groups.js";
-import { isV3 } from "./layout.js";
 import { seen } from "./seen.js";
 import { tag } from "./switch.js";
 import { issuesNote, noMatch, teamOf, teamsOf, withTeam } from "./teams.js";
@@ -95,12 +94,12 @@ function teamsHere() {
 }
 
 /**
- * Whether the panel has yet to read the space you are in, in hive-v3, so that its repos' teams aren't known: before the first look,
- * as after main.js has cleared what Herdr kept, and just after you go to another space. Vibe goes by the team in the settings meanwhile.
+ * Whether the panel has yet to read the space you are in, so that its repos' teams aren't known: before the first look,
+ * as after main.js has cleared what Herdr kept, and just after you go to another space.
  */
 function looking() {
   const { repo, space } = seen();
-  return isV3() && (repo === undefined || space !== activeSpace()?.id);
+  return repo === undefined || space !== activeSpace()?.id;
 }
 
 /** The repos of the space you are in whose team can't be told, each with why, when it has several. */

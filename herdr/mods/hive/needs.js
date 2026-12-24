@@ -13,27 +13,27 @@
 // which has Herdr draw its whole window again, but only while the tile can be seen.
 //
 // main.js reads the cards, and the tile Test runs reads the machines, which tests.js
-// shares. This draws them, and says why there are no cards in the words of the Agents
-// section. A card whose answer or resume is on its way counts as Working, as it does
-// there.
+// shares. This draws them, and says why there are no cards in the words of card-list.js.
+// A card whose answer or resume is on its way counts as Working, as it does in the
+// list there.
 //
 // This also sends the answers and resumes that the dialogs took, as sending.js says,
 // since a dialog can be closed by then. Why one wasn't sent is over the rows, until
 // you clear it or try again, but only while the cards of the place that it was sent
 // from show, and not in another space that you go to. A tile made anew, as when
-// Herdr restarts or you come from Vibe, looks at what became of the answers and
-// resumes still under way then.
+// Herdr restarts, looks at what became of the answers and resumes still under way
+// then.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, run, window } from "herdr";
-import { AGE_MS, COLORS, noCardsNote, stepBars, stepsTip, unreadRepos } from "./agents.js";
+import { AGE_MS, COLORS, stepBars, stepsTip } from "./card-look.js";
+import { noCardsNote, unreadRepos } from "./card-list.js";
 import { NEEDS, shownAs } from "./answers.js";
 import { openAsk } from "./ask-dialog.js";
 import { LAYOUTS, cloudsOf, combsOf, rentedCount, stripOf } from "./combs.js";
 import { DARK } from "./hive-art.js";
 import { SAMPLED, SCENE_MS, paintScene } from "./hive-scene.js";
 import { MONO } from "./issues.js";
-import { isV3 } from "./layout.js";
 import { CLOUDS, Scene, risen } from "./moving.js";
 import { seen, sent, tellToSend, tellUnsent, toSend, unsent } from "./seen.js";
 import { Sending, letGo, placeOf, sharedFailures, unsentLine } from "./sending.js";
@@ -75,7 +75,7 @@ export class NeedsSection {
       for (const answer of answers) this.sending.go(answer, cx);
     });
     cx.timer.every(SCENE_MS, (cx) => {
-      if (window()?.visible !== false && isV3()) cx.notify();
+      if (window()?.visible !== false) cx.notify();
     });
   }
 
@@ -188,7 +188,7 @@ function scene({ combs, now }, width) {
   const room = div().id("needs-hive").relative().flex_none().w_full().overflow_hidden().bg(DARK);
   if (!Number.isFinite(width)) return room.h(LAYOUTS.strip.height);
   const { size, left } = stripOf(width);
-  return room.h(LAYOUTS.strip.height * size).child(paintScene(combs, now, size, "strip").absolute().left(left).top(0));
+  return room.h(LAYOUTS.strip.height * size).child(paintScene(combs, now, size).absolute().left(left).top(0));
 }
 
 /** A line in place of the rows, or above them. */

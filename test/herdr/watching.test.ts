@@ -1,15 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dispatcherTip, heightOf, notifierLine, notifierTip, spaceWatch, tipOf, watchLine, whenOf } from "../../herdr/mods/hive/watching.js";
-import { THEME, context, fakeHerdr, newWorld, read } from "../fake-herdr.ts";
+import { dispatcherTip, notifierLine, notifierTip, spaceWatch, tipOf, watchLine, whenOf } from "../../herdr/mods/hive/watching.js";
 
 const API = "/code/api";
 const SINCE = new Date(2026, 0, 5, 14, 2).getTime();
 const running = { since: SINCE };
-
-test("the Services row is 36px high, and 84px in the folded sidebar, where its three icons are one above the other", () => {
-  assert.deepEqual([heightOf(false), heightOf(true)], [36, 84]);
-});
 
 /** How a dispatcher can stand, and what hovering its icon says in each. */
 const UNTIL = "hive test runs the tests at once on this Mac until it runs.";
@@ -193,22 +188,3 @@ for (const [what, at, presses, words, color, button, can, below = null, fault = 
     assert.deepEqual(watchLine(at, { starts: {}, stops: {}, ...presses }, NOW), { words, color, button, can, below, fault });
   });
 }
-
-/** What the watch did. */
-const DID = [
-  { time: new Date(2026, 0, 5, 14, 31).toISOString(), name: "LAB-2", text: "Merged, #29. Its worktree and branch are gone.", pull: "#29" },
-  { time: new Date(2026, 0, 5, 14, 2).toISOString(), name: "api", text: "The watch started" },
-];
-
-test("the Dashboard has what the watch says needs you, and counts it, and nothing else of the watch", async (t) => {
-  const needs = [{ kind: "repo", name: "api", text: "main is on mine" }, { kind: "machine", name: "mini-3", text: "timed out" }];
-  t.mock.timers.enable({ apis: ["Date"], now: NOW });
-  fakeHerdr();
-  newWorld({ kept: { "hive-seen": { repo: API, cards: [], watch: { running: PID, looked: ago(20), needs, did: DID } } } });
-  const { Dashboard } = await import("../../herdr/mods/hive/dashboard.js");
-  const { texts } = read((new Dashboard(context()) as any).draw(THEME));
-  assert.deepEqual(texts.map(({ text }) => text), ["Also needs you", "api", "Can't be brought up to date", "Stuck", "main is on mine", "mini-3", "Can't run the tests", "Unreachable", "timed out"]);
-
-  const { ViewsHead } = await import("../../herdr/mods/hive/views.js");
-  assert.deepEqual(read(read((new ViewsHead() as any).draw(THEME)).ids.get("view-dashboard")).texts.map(({ text }) => text), ["Dashboard", "2"]);
-});

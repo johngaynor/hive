@@ -12,23 +12,8 @@ afterEach(async () => {
   }
 });
 
-const layoutOf = (name: string) => JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", `herdr/layouts/${name}.json`), "utf8"));
-
-/** The block of the bar, as both layouts have it. */
-const BAR = { id: "hive-bar", type: "block", size: { px: 30 }, hidden: true, content: { mod: "hive", props: { part: "bar" } } };
-
-test("in hive, the bar is a hidden block 30 pixels high along the bottom of the whole window, under the row of the sidebar and the body", () => {
-  const layout = layoutOf("hive");
-  assert.equal(layout.id, "root");
-  assert.equal(layout.type, "column");
-  for (const key of ["titlebar", "traffic_lights", "theme", "colors", "background", "terminal_padding"]) assert.ok(key in layout, `${key} stays on the root`);
-  const [window, bar] = layout.children;
-  assert.equal(layout.children.length, 2);
-  assert.equal(window.id, "window");
-  assert.equal(window.type, "row");
-  assert.deepEqual(window.children.map(({ id }: { id: string }) => id), ["sidebar", "sheet-left-margin", "body"]);
-  assert.deepEqual(bar, BAR);
-});
+/** The layout hive-v3, as Herdr has it when it loads it. hive-v3.test.ts has where the bar is in it. */
+const layoutOf = () => JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", "herdr/layouts/hive-v3.json"), "utf8"));
 
 /** What Herdr was asked to do with the bar's block. */
 const barRuns = () => world.runs.filter(([, asked]: [string, { id?: string }]) => asked?.id === "hive-bar");
@@ -36,7 +21,7 @@ const barRuns = () => world.runs.filter(([, asked]: [string, { id?: string }]) =
 const ELSEWHERE = [{ id: "s1", name: "api", active: false, tabs: [] }, { id: "s2", name: "web", active: true, tabs: [] }];
 const SHOW = ["layout.show", { id: "hive-bar" }];
 const HIDE = ["layout.hide", { id: "hive-bar" }];
-/** Each row is what Herdr kept over a restart, the spaces, what the word's view then asks Herdr to do with the bar, and the size that the settings mark. */
+/** Each row is what Herdr kept over a restart, the spaces, what the head row's reader then asks Herdr to do with the bar, and the size that the settings mark. */
 const STARTS: [what: string, kept: object, spaces: object[] | null, runs: unknown[][], size: "thin" | "regular"][] = [
   ["nothing kept, as it is the first time", {}, null, [HIDE], "thin"],
   ["the bar kept off", { "hive-bar": false }, null, [HIDE], "thin"],
@@ -46,7 +31,7 @@ const STARTS: [what: string, kept: object, spaces: object[] | null, runs: unknow
   ["the bar kept off at Regular", { "hive-bar": false, "hive-bar-size": "regular" }, null, [HIDE], "regular"],
 ];
 for (const [what, kept, spaces, runs, size] of STARTS) {
-  test(`as Herdr starts with ${what}, the word's view applies it, and the settings mark it`, async () => {
+  test(`as Herdr starts with ${what}, the head row's reader applies it, and the settings mark it`, async () => {
     newWorld({ kept, spaces });
     fakeHerdr();
     const Hive = (await import("../../herdr/mods/hive/main.js")).default;
@@ -159,27 +144,43 @@ const BUTTONS: [what: string, seen: object, word: "Start" | "Stop", does: unknow
   ["only the dispatcher is off", all(WATCHING, null, NOTIFYING), "Start", ["hive dispatcher"]],
 ];
 for (const [what, seen, word, does] of BUTTONS) {
-  test(`at Regular, while ${what}, the Services widget's button is ${word}, as the sidebar's is, and a click on it does what a click on the sidebar's does`, async () => {
+  test(`at Regular, while ${what}, the Services widget's button is ${word}, with the tip and the click of a ServicesSwitch`, async () => {
     // Machines is off, since a click here forgets the reads that run, and one of macs.ts that never ends would hold up the tests after this one.
     newWorld({ kept: { "hive-bar": true, "hive-bar-size": "regular", "hive-bar-off": ["machines"], "hive-seen": seen } });
     fakeHerdr();
     const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
-    const { ServicesSection }: any = await import("../../herdr/mods/hive/services.js");
-    const id = word.toLowerCase();
-    const bar = drawn(new BarSection(context()).draw(THEME)).ids.get(`bar-services-${id}`);
-    const sidebar = drawn(new ServicesSection().draw(THEME, false)).ids.get(`services-${id}`);
-    assert.ok(bar !== undefined && sidebar !== undefined, `both say ${word}`);
-    assert.deepEqual(["click" in bar, bar.tip], ["click" in sidebar, sidebar.tip]);
-    assert.ok("click" in bar);
-    /** What a click on `button` did: the names of the tabs it opened and the processes it interrupted. */
-    const click = (button: any) => {
-      Object.assign(world, { runs: [], asked: [], reads: [] });
-      button.click({}, context());
-      return [...world.runs.filter(([name]: string[]) => name === "tab.new").map(([, { name }]: any[]) => name), ...world.asked.map(([, [, pid]]: any[]) => Number(pid))];
-    };
-    const byBar = click(bar);
-    assert.deepEqual(byBar, does);
-    assert.deepEqual(click(sidebar), byBar);
+    const { ServicesSwitch }: any = await import("../../herdr/mods/hive/services.js");
+    const bar = drawn(new BarSection(context()).draw(THEME)).ids.get(`bar-services-${word.toLowerCase()}`);
+    assert.ok(bar !== undefined, `it says ${word}`);
+    assert.deepEqual(["click" in bar, bar.tip], [true, new ServicesSwitch().button().tip]);
+    Object.assign(world, { runs: [], asked: [], reads: [] });
+    bar.click({}, context());
+    // The names of the tabs that it opened and the processes that it interrupted.
+    assert.deepEqual([...world.runs.filter(([name]: string[]) => name === "tab.new").map(([, { name }]: any[]) => name), ...world.asked.map(([, [, pid]]: any[]) => Number(pid))], does);
+  });
+}
+
+/** Each row is the button, whether the watches of both repos run before the press, and for how long the press counts. */
+const PRESSED: [word: "Start" | "Stop", on: boolean, counts: number][] = [
+  ["Start", false, 10_000],
+  ["Stop", true, 20_000],
+];
+for (const [word, on, counts] of PRESSED) {
+  test(`at Regular, in the folder of a space with several repos, a ${word} for their watches also dims the button of a bar that Herdr makes anew, for ${counts / 1000} seconds`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: NOW });
+    newWorld({ kept: { "hive-bar": true, "hive-bar-size": "regular", "hive-bar-off": ["machines", "wifi"], "hive-seen": inSpace(on, on) } });
+    fakeHerdr();
+    const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
+    const buttonOf = (bar: any) => drawn(bar.draw(THEME)).ids.get(`bar-services-${word.toLowerCase()}`);
+    const pressed = new BarSection(context());
+    assert.ok("click" in buttonOf(new BarSection(context())), "before the press");
+    buttonOf(pressed).click({}, context());
+    const anew = new BarSection(context());
+    assert.deepEqual([pressed, anew].map((bar) => "click" in buttonOf(bar)), [false, false]);
+    t.mock.timers.setTime(NOW + counts - 1);
+    assert.equal("click" in buttonOf(anew), false);
+    t.mock.timers.setTime(NOW + counts);
+    assert.deepEqual([pressed, anew].map((bar) => "click" in buttonOf(bar)), [false, true], "the one that was pressed goes by its own click for longer");
   });
 }
 
@@ -333,7 +334,7 @@ for (const [what, kept, visible, reads] of WIFI_READS) {
     const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
     const cx = context();
     const section = new BarSection(cx);
-    assert.deepEqual(cx.timers.map(({ ms }: any) => ms), [120_000, 2000, 5000, 5000], "the timers of the limits, this computer, the other machines, which read nothing here, and then the Wi-Fi's, which reads the latency too");
+    assert.deepEqual(cx.timers.map(({ ms }: any) => ms), [2000, 5000, 5000], "the timers of this computer and of the other machines, which read nothing here, and then the Wi-Fi's, which reads the latency too");
     assert.deepEqual([readsAsked().length, latencyAsked().length], reads ? [1, 1] : [0, 0]);
     tickAll(cx);
     assert.deepEqual([readsAsked().length, latencyAsked().length], reads ? [1, 1] : [0, 0], "not while one still runs");
@@ -612,53 +613,49 @@ const scripts = (): string[] => world.asked.map(([, [script]]: [string, [string]
 /** Answers the script called `name`, the last time it was asked for. */
 const answer = (name: string, data: unknown) => world.reads[scripts().lastIndexOf(name)](says(data));
 
-test("in Vibe, the Machines widget shows the figures that the bar reads of each machine, and the count and queue that the Tests section shows, from what that reads and shares", async (t) => {
+test("the Machines widget shows the figures that the bar reads of each machine, and the count and queue that the Test runs tile shows, from what that reads and shares", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: NOW_MS });
-  newWorld({ kept: { "hive-bar": true, "hive-bar-size": "regular", "hive-bar-off": ["services", "wifi", "usage"] }, layout: layoutOf("hive") });
+  newWorld({ kept: { "hive-bar": true, "hive-bar-size": "regular", "hive-bar-off": ["services", "wifi", "usage"] }, layout: layoutOf() });
   fakeHerdr();
-  const { TestsSection }: any = await import("../../herdr/mods/hive/tests.js");
+  const { RunsTile }: any = await import("../../herdr/mods/hive/runs-tile.js");
   const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
-  const tests = new TestsSection(context());
+  const tests = new RunsTile(context());
   assert.deepEqual(scripts(), ["tests.ts"]);
   const bar = new BarSection(context());
-  assert.deepEqual(scripts(), ["tests.ts", "reading.ts", "macs.ts"], "the bar reads nothing that the section reads");
+  assert.deepEqual(scripts(), ["tests.ts", "reading.ts", "macs.ts"], "the bar reads nothing that the tile reads");
   const busy = { name: "you@mini-1", state: "busy", text: "a-card · build", more: null, since: NOW_MS - 106_000, tests: { ended: 143, failed: 1, all: 185 } };
   answer("tests.ts", { name: null, dispatcher: true, waiting: 2, rows: [{ ...row("this Mac"), more: null }, busy] });
   answer("macs.ts", [{ name: "you@mini-1", reading: reading(77, 76) }]);
   answer("reading.ts", reading(9, 57));
   await new Promise(setImmediate);
 
-  const inTests = drawn(tests.draw(THEME, false)).texts.map(({ text }) => text);
+  const inTests = drawn(tests.draw(THEME, false, 640)).texts.map(({ text }) => text);
   const { ids } = drawn(bar.draw(THEME));
   const said = (id: string) => drawn(ids.get(id)).texts.map(({ text }) => text);
   assert.deepEqual(said("bar-machine-0").slice(0, 4), ["this Mac", "9%", " / ", "57%"]);
   assert.deepEqual(said("bar-machine-1").slice(0, 4), ["mini-1", "77%", " / ", "76%"]);
   assert.deepEqual(said("bar-machine-1").slice(4), ["143/185", "1m 46s"]);
-  assert.ok(inTests.includes("143 of 185"), "the Tests section has the same count");
-  assert.ok(inTests.some((text) => text.includes("2 in queue")) && said("bar-waits").join("") === "2 runs wait", "and the same queue");
+  assert.ok(inTests.includes("143/185"), "the tile has the same count");
+  assert.ok(inTests.includes("2 waiting") && said("bar-waits").join("") === "2 runs wait", "and the same queue");
 });
 
-/** Each row is the layout, what else is kept, whether the window can be seen, and the scripts that the bar then runs by itself. */
-const MACHINE_READS: [what: string, name: string, kept: object, visible: boolean, scripts: string[]][] = [
-  ["in Vibe", "hive", {}, true, ["reading.ts", "macs.ts"]],
-  ["in Vibe with the bar off", "hive", { "hive-bar": false }, true, []],
-  ["in Vibe with the Machines widget off", "hive", { "hive-bar-off": ["machines", "usage", "wifi"] }, true, []],
-  ["in Vibe while the window can't be seen", "hive", {}, false, []],
-  ["in hive-v3, where the Test runs tile reads how the machines stand", "hive-v3", {}, true, ["reading.ts", "macs.ts"]],
-  ["in hive-v3 with the bar off", "hive-v3", { "hive-bar": false }, true, []],
-  ["in hive-v3 with the Machines widget off", "hive-v3", { "hive-bar-off": ["machines", "usage", "wifi"] }, true, []],
-  ["in hive-v3 while the window can't be seen", "hive-v3", {}, false, []],
+/** Each row is what else is kept, whether the window can be seen, and the scripts that the bar then runs by itself. */
+const MACHINE_READS: [what: string, kept: object, visible: boolean, scripts: string[]][] = [
+  ["in hive-v3, where the Test runs tile reads how the machines stand", {}, true, ["reading.ts", "macs.ts"]],
+  ["in hive-v3 with the bar off", { "hive-bar": false }, true, []],
+  ["in hive-v3 with the Machines widget off", { "hive-bar-off": ["machines", "usage", "wifi"] }, true, []],
+  ["in hive-v3 while the window can't be seen", {}, false, []],
 ];
-for (const [what, name, kept, visible, runs] of MACHINE_READS) {
+for (const [what, kept, visible, runs] of MACHINE_READS) {
   test(`${what}, the bar ${runs.length === 0 ? "reads nothing itself" : `runs ${runs.join(" and ")} itself`}, and not tests.ts`, async () => {
     // Wi-Fi is off, so that the bar starts no read of wifi.ts among the scripts that are counted here.
-    newWorld({ kept: { "hive-bar": true, "hive-bar-off": ["usage", "wifi"], ...kept }, layout: layoutOf(name), visible });
+    newWorld({ kept: { "hive-bar": true, "hive-bar-off": ["usage", "wifi"], ...kept }, layout: layoutOf(), visible });
     fakeHerdr();
     const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
     const cx = context();
     const bar = new BarSection(cx);
     assert.deepEqual(scripts(), runs);
-    assert.deepEqual(cx.timers.map(({ ms }: { ms: number }) => ms), [120_000, 2000, 5000, 5000], "the limits', this computer's, the other machines' and the Wi-Fi's");
+    assert.deepEqual(cx.timers.map(({ ms }: { ms: number }) => ms), [2000, 5000, 5000], "this computer's, the other machines' and the Wi-Fi's");
     for (const { tick } of cx.timers) tick(context());
     assert.deepEqual(scripts(), runs, "the next ticks start no second read while one runs");
     const says: Record<string, unknown> = { "reading.ts": reading(9, 57), "macs.ts": [{ name: "mini-1", reading: reading(20, 30) }] };
@@ -674,37 +671,34 @@ for (const [what, name, kept, visible, runs] of MACHINE_READS) {
 }
 
 const MACHINES_ON = { "hive-bar": true, "hive-bar-size": "regular", "hive-bar-off": ["services", "wifi", "usage"] };
-/** Each row is what is kept while hive-v3 is on, whether the bar shows Machines, and whether the Tests section of the layout before is still there. */
-const TILE_READS: [what: string, kept: object, shows: boolean, leftover: boolean][] = [
-  ["the bar off, as it is at first", {}, false, false],
-  ["the bar on", MACHINES_ON, true, false],
-  ["the bar on and its Machines off", { ...MACHINES_ON, "hive-bar-off": ["services", "machines", "wifi", "usage"] }, false, false],
-  ["the bar on and Vibe's Tests section still there", MACHINES_ON, true, true],
+/** Each row is what is kept, and whether the bar shows Machines. */
+const TILE_READS: [what: string, kept: object, shows: boolean][] = [
+  ["the bar off, as it is at first", {}, false],
+  ["the bar on", MACHINES_ON, true],
+  ["the bar on and its Machines off", { ...MACHINES_ON, "hive-bar-off": ["services", "machines", "wifi", "usage"] }, false],
 ];
-for (const [what, kept, shows, leftover] of TILE_READS) {
+for (const [what, kept, shows] of TILE_READS) {
   test(`in hive-v3, with ${what}, the Test runs tile alone reads tests.ts, one read at a time, and it${shows ? " and the bar have" : " has"} the figures of each read`, async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: NOW_MS });
-    newWorld({ kept, layout: layoutOf("hive-v3") });
+    newWorld({ kept, layout: layoutOf() });
     fakeHerdr();
-    const { TestsSection }: any = await import("../../herdr/mods/hive/tests.js");
     const { RunsTile }: any = await import("../../herdr/mods/hive/runs-tile.js");
     const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
-    const cxs = [context(), context(), context()];
-    if (leftover) new TestsSection(cxs[0]);
-    const tile = new RunsTile(cxs[1]);
-    const bar = new BarSection(cxs[2]);
+    const cxs = [context(), context()];
+    const tile = new RunsTile(cxs[0]);
+    const bar = new BarSection(cxs[1]);
     const tick = () => cxs.forEach((cx) => cx.timers.forEach(({ tick }: any) => tick(cx))); // Each with its own, which counts how often it is drawn again.
     const reads = () => scripts().filter((script) => script === "tests.ts").length;
-    assert.ok(cxs[1].timers.some(({ ms }: { ms: number }) => ms === 2000), "as often as the Tests section");
+    assert.deepEqual(cxs[0].timers.map(({ ms }: { ms: number }) => ms), [2000]);
     for (const [i, ended] of [40, 80].entries()) {
       if (i > 0) tick();
       assert.equal(reads(), i + 1);
       tick();
       assert.equal(reads(), i + 1, "not again while that read runs");
-      const notified = cxs[1].later.notified;
+      const notified = cxs[0].later.notified;
       answer("tests.ts", { name: null, dispatcher: true, waiting: i + 1, rows: [row("this Mac"), row("mini-1", "busy", { text: "a-card · build", since: NOW_MS - 35_000, tests: { ended, failed: 0, all: 160 } })] });
       await settle();
-      assert.equal(cxs[1].later.notified, notified + 1, "the tile is drawn again");
+      assert.equal(cxs[0].later.notified, notified + 1, "the tile is drawn again");
       const texts = drawn(tile.draw(THEME, false, 640)).texts.map(({ text }) => text);
       assert.ok([`${ended}/160`, `${i + 1} waiting`].every((figure) => texts.includes(figure)), texts.join(" "));
       if (!shows) continue;
@@ -715,9 +709,9 @@ for (const [what, kept, shows, leftover] of TILE_READS) {
   });
 }
 
-/** The Test runs tile in a new world with the layout `name`. `tick` ticks its timers, `ends` ends its read with `data`, `redraws` says how often it has asked to be drawn again, and `says` is what it draws. */
-async function runsTile(name: string) {
-  newWorld({ layout: layoutOf(name) });
+/** The Test runs tile in a new world, whose window can be seen or not. `tick` ticks its timers, `ends` ends its read with `data`, `redraws` says how often it has asked to be drawn again, and `says` is what it draws. */
+async function runsTile(visible = true) {
+  newWorld({ layout: layoutOf(), visible });
   fakeHerdr();
   (globalThis as any).window = { paint_path: () => ({ size_full: () => ({ kids: [] }) }) }; // Herdr's own, for the stripes.
   const { RunsTile }: any = await import("../../herdr/mods/hive/runs-tile.js");
@@ -733,21 +727,16 @@ async function runsTile(name: string) {
     says: () => drawn(tile.draw(THEME, false, 640)).texts.map(({ text }) => text),
   };
 }
-const LOOKING = ["Test runs", "Looking…"];
 
 /** Each row is what tests.ts says each time, which stays the same, and some of what the tile then says. */
-const RETURNS: [what: string, line: object, words: string][] = [
-  ["the same figures", { name: null, dispatcher: true, waiting: 7, rows: [row("this Mac")] }, "7 waiting"],
-  ["the same problem", { name: null, problem: "The dispatcher gave no answer." }, "The dispatcher gave no answer."],
+const HIDDEN: [what: string, line: object, words: string][] = [
+  ["figures", { name: null, dispatcher: true, waiting: 7, rows: [row("this Mac")] }, "7 waiting"],
+  ["a problem", { name: null, problem: "The dispatcher gave no answer." }, "The dispatcher gave no answer."],
 ];
-for (const [what, line, words] of RETURNS) {
-  test(`the Test runs tile reads nothing in another layout, nor while the window can't be seen but for its first read, and once hive-v3 is on again it shows nothing old, and then ${what} as before`, async () => {
-    const { tick, ends, redraws, says } = await runsTile("hive");
-    tick();
-    assert.deepEqual(scripts(), []);
-    world.layout = layoutOf("hive-v3");
-    world.visible = false;
-    tick();
+for (const [what, line, words] of HIDDEN) {
+  test(`the Test runs tile reads nothing while the window can't be seen but for its first read, which gives ${what}, and reads again once it can`, async () => {
+    const { tick, ends, says } = await runsTile(false);
+    assert.deepEqual(says(), ["Test runs", "Looking…"]);
     assert.deepEqual(scripts(), ["tests.ts"], "the first look is never put off");
     await ends(line);
     tick();
@@ -755,28 +744,12 @@ for (const [what, line, words] of RETURNS) {
     assert.ok(says().includes(words));
 
     world.visible = true;
-    world.layout = layoutOf("hive");
-    tick();
-    world.layout = layoutOf("hive-v3");
-    assert.deepEqual(says(), LOOKING);
     tick();
     assert.deepEqual(scripts(), ["tests.ts", "tests.ts"]);
-    const before = redraws();
     await ends(line);
-    assert.equal(redraws(), before + 1, "it is drawn again, though the read says what the last one said");
     assert.ok(says().includes(words));
   });
 }
-
-test("a read of the Test runs tile that ends once another layout is on shows nothing once hive-v3 is on again", async () => {
-  const { tick, ends, redraws, says } = await runsTile("hive-v3");
-  world.layout = layoutOf("hive");
-  tick();
-  await ends({ name: null, dispatcher: true, waiting: 7, rows: [row("this Mac")] });
-  assert.equal(redraws(), 0);
-  world.layout = layoutOf("hive-v3");
-  assert.deepEqual(says(), LOOKING);
-});
 
 /** Each row is the machine's row, which stays the same, how long after the first read the next one ends, how often the tile is then drawn again, and a time that it shows. */
 const REDRAWS: [what: string, machine: object, later: number, redraws: number, time: string | null][] = [
@@ -787,7 +760,7 @@ const REDRAWS: [what: string, machine: object, later: number, redraws: number, t
 for (const [what, machine, later, times, time] of REDRAWS) {
   test(`when tests.ts says the same of ${what}, the Test runs tile is ${times === 0 ? "not drawn again" : "drawn again, with the new time"}`, async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: NOW_MS });
-    const { tick, ends, redraws, says } = await runsTile("hive-v3");
+    const { tick, ends, redraws, says } = await runsTile();
     const line = { name: null, dispatcher: true, waiting: 0, rows: [machine] };
     await ends(line);
     const before = redraws();
@@ -817,7 +790,7 @@ const MACHINE_PAUSES: [what: string, pause: () => void, resume: () => void][] = 
 ];
 for (const [what, pause, resume] of MACHINE_PAUSES) {
   test(`after a pause while ${what}, no machine shows what was read before as the figure now, and the reads start again`, async () => {
-    newWorld({ kept: ONLY_MACHINES(), layout: layoutOf("hive") });
+    newWorld({ kept: ONLY_MACHINES(), layout: layoutOf() });
     fakeHerdr();
     const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
     const cx = context();
@@ -846,7 +819,7 @@ for (const [what, pause, resume] of MACHINE_PAUSES) {
 }
 
 test("as Herdr starts, the bar shows no machine's figure that Herdr kept from its last run", async () => {
-  newWorld({ kept: ONLY_MACHINES({ ...mine(reading(9, 57)), "hive-readings": theirs("mini-1", reading(20, 30)) }), layout: layoutOf("hive") });
+  newWorld({ kept: ONLY_MACHINES({ ...mine(reading(9, 57)), "hive-readings": theirs("mini-1", reading(20, 30)) }), layout: layoutOf() });
   fakeHerdr();
   const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
   assert.deepEqual(figuresOf(new BarSection(context())), [NONE, NONE]);
@@ -858,7 +831,7 @@ for (const [script, figures] of [
   ["macs.ts", [["21%", "30%"], NONE]],
 ] as const) {
   test(`when ${script} fails after it read, the bar shows dashes for what it reads and not the figure before, and reads again`, async () => {
-    newWorld({ kept: ONLY_MACHINES(), layout: layoutOf("hive") });
+    newWorld({ kept: ONLY_MACHINES(), layout: layoutOf() });
     fakeHerdr();
     const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
     const cx = context();
@@ -882,7 +855,7 @@ for (const [script, figures] of [
 }
 
 test("as this Mac gets, changes or loses its name, the bar has the new one at the next look, also while the dispatcher can't say, and keeps its readings", async () => {
-  newWorld({ kept: ONLY_MACHINES({ "hive-bar-size": "regular", "hive-machines": [] }), layout: layoutOf("hive") });
+  newWorld({ kept: ONLY_MACHINES({ "hive-bar-size": "regular", "hive-machines": [] }), layout: layoutOf() });
   fakeHerdr();
   const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
   const { readTests }: any = await import("../../herdr/mods/hive/tests.js"); // TypeScript takes it for tests.ts, which is beside it.
@@ -1067,7 +1040,7 @@ const NOTES: [size: "thin" | "regular", account: object, said: string, color: st
   ["regular", account("me@acme.test", null, "Claude Code can't say how much is used: no answer"), "Claude Code can't say how much is used: no answer", "ansi1"],
 ];
 for (const [size, shown, said, color] of NOTES) {
-  test(`at ${size}, with an account that has no figures, the Usage widget says what the Usage section says: ${said}`, async () => {
+  test(`at ${size}, with an account that has no figures, the Usage widget says why: ${said}`, async () => {
     newWorld({ kept: { "hive-bar": true, "hive-bar-size": size, "hive-usage": [shown] } });
     fakeHerdr();
     const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
@@ -1078,74 +1051,14 @@ for (const [size, shown, said, color] of NOTES) {
   });
 }
 
-/** The layouts, by the blocks of the Usage section that they have. */
-const VIBE = { id: "root", children: [{ id: "hive-limits", hidden: false }] };
-const NO_USAGE = { id: "root", children: [{ id: "hive-bar", hidden: false }] };
-const OLD = [account("old@acme.test", WEEKLY)];
-/** What limits.ts prints of the accounts. JSON has no Infinity, so they start again in 2100. */
-const LATER = new Date(2100, 0, 1).getTime();
-const PRINTED = [account("me@acme.test", { asOf: LATER, weekly: limit(9, "Mon 6am", LATER) })];
-/** How often the bar has run limits.ts. */
-const limitsRuns = () => world.asked.filter(([, [script]]: [string, string[]]) => script!.endsWith("/limits.ts")).length;
-/** Each row is what is kept of the bar, the layout, whether the window can be seen, whether the bar first clears what Herdr kept of the usage, and how often it has run limits.ts as it starts and after its timer's next tick. */
-const USAGE_READS: [what: string, bar: object, layout: object | null, visible: boolean, clears: boolean, runs: [number, number]][] = [
-  ["in a layout with no Usage section", {}, NO_USAGE, true, true, [1, 2]],
-  ["with no layout read", {}, null, true, true, [1, 2]],
-  ["in a layout with no Usage section, with the window hidden", {}, NO_USAGE, false, true, [1, 1]],
-  ["in Vibe, where the Usage section reads", {}, VIBE, true, false, [0, 0]],
-  ["in hive-v3, where the head row's reader reads", {}, layoutOf("hive-v3"), true, false, [0, 0]],
-  ["in a layout with no Usage section, with the bar off", { "hive-bar": false }, NO_USAGE, true, true, [0, 0]],
-  ["in a layout with no Usage section, with Usage switched off", { "hive-bar-off": ["usage", "machines", "wifi"] }, NO_USAGE, true, true, [0, 0]],
-];
-for (const [what, bar, layout, visible, clears, [first, then]] of USAGE_READS) {
-  test(`${what}, the bar runs limits.ts ${first === 0 ? "never" : `as it starts${then === 2 ? " and every 2 minutes" : ", and not again while the window is hidden"}, and shares the accounts`}`, async () => {
-    // Wi-Fi is off, so that the bar starts no read of wifi.ts, which the test would have to answer.
-    newWorld({ kept: { "hive-bar": true, "hive-bar-off": ["machines", "wifi"], "hive-usage": OLD, ...bar }, layout, visible });
-    fakeHerdr();
-    const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
-    const start = context();
-    new BarSection(start);
-    assert.deepEqual(world.sets.filter(([key]: [string]) => key === "hive-usage"), clears ? [["hive-usage", null]] : [], "what Herdr kept from its last run is cleared where no Usage section clears it");
-    assert.equal(limitsRuns(), first);
-    if (first > 0) {
-      world.reads.shift()({ code: 0, stdout: JSON.stringify({ billing: "subscription", account: null, apiKey: null, accounts: PRINTED }), stderr: "" });
-      await Promise.all(start.spawned);
-      assert.deepEqual(world.kept["hive-usage"], PRINTED);
-      assert.equal(world.kept["hive-billing"], undefined, "it shares only the accounts");
-    }
-    const [timer] = start.timers;
-    assert.equal(timer.ms, 120_000);
-    timer.tick(context());
-    assert.equal(limitsRuns(), then);
-  });
-}
-
-test("when limits.ts fails, the bar shares an account with why, as the Usage section does, and the widget says it", async () => {
-  newWorld({ kept: { "hive-bar": true, "hive-bar-off": ["machines", "wifi"] }, layout: NO_USAGE }); // Wi-Fi is off, as above.
+test("the bar runs no limits.ts, which the head row's reader does, and leaves what that shared of the usage", async () => {
+  const shared = [account("me@acme.test", WEEKLY)];
+  // Wi-Fi and Machines are off, so that the bar starts no read of its own.
+  newWorld({ kept: { "hive-bar": true, "hive-bar-off": ["machines", "wifi"], "hive-usage": shared }, layout: layoutOf() });
   fakeHerdr();
   const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
-  const start = context();
-  const bar = new BarSection(start);
-  world.reads.shift()({ code: 1, stdout: "", stderr: "file:///x\nError: claude isn't installed\n" });
-  await Promise.all(start.spawned);
-  assert.deepEqual(world.kept["hive-usage"], [{ name: null, limits: null, problem: "claude isn't installed" }]);
-  assert.deepEqual(usageOf(bar.draw(THEME)).said, [["claude isn't installed", "ansi1"]]);
-});
-
-test("once a layout with no Usage section is on, the bar reads the limits at once as it is drawn, and only once", async () => {
-  newWorld({ kept: { "hive-bar": true, "hive-bar-off": ["machines", "wifi"] }, layout: VIBE }); // Wi-Fi is off so that its read isn't the first that the test answers.
-  fakeHerdr();
-  const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
-  const bar = new BarSection(context());
-  bar.draw(THEME, false, 0, 0, context());
-  assert.equal(limitsRuns(), 0, "not while Vibe shows the Usage section");
-  world.layout = NO_USAGE;
   const cx = context();
-  bar.draw(THEME, false, 0, 0, cx);
-  assert.equal(limitsRuns(), 1);
-  world.reads.shift()({ code: 0, stdout: JSON.stringify({ accounts: PRINTED }), stderr: "" });
-  await Promise.all(cx.spawned);
-  bar.draw(THEME, false, 0, 0, context());
-  assert.equal(limitsRuns(), 1, "the next is on the timer");
-  assert.deepEqual(world.kept["hive-usage"], PRINTED);
+  new BarSection(cx);
+  tickAll(cx);
+  assert.deepEqual([world.asked, world.kept["hive-usage"]], [[], shared]);
 });

@@ -4,14 +4,13 @@
 // machine when hive.yaml pins them to one. A machine that
 // can't be reached, or that is switched off and has no run, is in none of it.
 //
-// It draws what tests.ts prints. The tile is always there in hive-v3, whether or not
-// the bar along the bottom shows, so there it alone reads tests.ts, every two
-// seconds, as the Tests section does in Vibe. The bar, the head row and the tile Fleet go by what that
-// read shares, so as the tile starts, it clears what Herdr kept of it from its last run.
+// It draws what tests.ts prints. The tile is always there, whether or not the bar
+// along the bottom shows, so it alone reads tests.ts, every two seconds. The bar, the
+// head row and the tile Fleet go by what that read shares, so as the tile starts, it
+// clears what Herdr kept of it from its last run.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
-import { isV3 } from "./layout.js";
 import { short } from "./readings.js";
 import { bar, forgetMachines, readTests } from "./tests.js";
 import { frame } from "./tile.js";
@@ -31,24 +30,18 @@ export class RunsTile {
 
   constructor(cx) {
     if (checking()) return;
-    if (isV3()) forgetMachines(); // In Vibe the Tests section has them.
+    forgetMachines();
     cx.timer.every(READ_MS, (cx) => this.read(cx));
     this.read(cx);
   }
 
   read(cx) {
-    if (!isV3()) {
-      this.at = null; // Old figures would pass for the ones now once hive-v3 is on again.
-      this.drawn = ""; // So that the next read is drawn, also when it says what the last one said.
-      return;
-    }
     const hidden = this.drawn !== "" && window()?.visible === false; // The first look is never put off.
     if (this.busy || hidden) return;
     this.busy = true;
     cx.spawn(async (cx) => {
       const at = await readTests();
       this.busy = false;
-      if (!isV3()) return;
       this.at = at;
       const now = JSON.stringify([at, busyOf(at.rows ?? []).map(({ since }) => ranFor(since, Date.now()))]); // Only a busy machine's time shows.
       if (now === this.drawn) return;
@@ -123,7 +116,7 @@ function partsOf(t, { name, text, since, tests, shard = "" }, i, nameWidth, now)
     text: div().id(`run-${i}-text`).truncate().font_semibold().text_color(t.foreground).tooltip(text).child(text),
     shard: shard === "" ? null : div().id(`run-${i}-shard`).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).tooltip(`Shard ${shard.replace("/", " of ")}`).child(shard),
     name: div().id(`run-${i}-name`).flex_none().w(nameWidth).truncate().text_size(11).text_color(t.muted).tooltip(name).child(short(name)),
-    bar: h_flex().id(`run-${i}-bar`).flex_1().min_w(24).child(bar(t, "busy", tests)),
+    bar: h_flex().id(`run-${i}-bar`).flex_1().min_w(24).child(bar(t, tests)),
     failed: failed === 0 ? null : div().flex_none().font_semibold().text_color(t.ansi1).child(`${failed} failed`),
     count: h_flex().flex_none().min_w(50).justify_end().font_family(MONO).text_size(11).text_color(t.muted).child(count),
     time: h_flex().flex_none().min_w(48).justify_end().font_family(MONO).text_size(11).text_color(t.foreground).child(ranFor(since, now)),

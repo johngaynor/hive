@@ -80,7 +80,6 @@ async function tiles(more: object = {}) {
   world.answer = (what: string, asked: { child: string }) => {
     if (what === "layout.select") find(world.layout, "v3-views").active = asked.child;
   };
-  await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it, since it and dashboard.js import each other.
   const { SettingsSpaceTile }: any = await import("../../herdr/mods/hive/settings-space-tile.js");
   const { FactoryTile }: any = await import("../../herdr/mods/hive/factory-tile.js");
   const { pickV3View }: any = await import("../../herdr/mods/hive/v3-view.js");

@@ -1,7 +1,6 @@
 // The settings, which are the view Settings of the layout hive-v3, beside its tile Space,
 // which settings-space-tile.js draws, and over its tile Factory, of factory-tile.js. They are three columns of tiles: Linear over
-// Bottom bar, then Claude, then Notifications, each with its section. The gear of
-// Vibe's row of tabs comes here.
+// Bottom bar, then Claude, then Notifications, each with its section.
 //
 // Each time the view comes to show, it starts anew: it reads all that it shows from
 // scripts, and what was typed and said before is gone, but for what still runs. While
@@ -17,7 +16,7 @@
 // reads and writes that. What the view marks is always what billing.ts said last.
 // Below that is the account that they work on in Subscription mode, which is one
 // choice for this computer too. ~/.hive/account has it, and account.ts reads and
-// writes that. The choices are the accounts that the Usage section last read.
+// writes that. The choices are the accounts that main.js last read.
 // Below that is the Anthropic API key that they are billed to in API mode, by its
 // name, one choice for this computer too. ~/.hive/api-key has it, and api-key.ts
 // reads and writes that, and says whether the keychain has no item for it. The
@@ -26,12 +25,11 @@
 // are the boxes for the name and the key of one to add or replace. Neither a save
 // nor a removal changes the pick.
 // Claude's also shows the usage of every account, with its figures or why it has
-// none, as the Usage section on the left last read it and shared it through
-// usage.js, or in the layout hive-v3, which has no such section, the block at the
-// left of its head row. Until the first read in this run of Herdr, it says that
-// the usage is being read. With two accounts or more, a click on one has the
-// Usage section show it at once, and the one it shows is marked. usage.js keeps
-// the pick, by the account's name.
+// none, as the block at the left of the head row last read it and shared it through
+// usage.js. Until the first read in this run of Herdr, it says that the usage is
+// being read. With two accounts or more, a click on one has the head row show it at
+// once, and the one it shows is marked. usage.js keeps the pick, by the account's
+// name.
 //
 // Linear's also has whether its API key is in the macOS keychain, as keys.ts says
 // when the view comes to show, and Claude's has that of the Admin key. A key that is set
@@ -157,12 +155,12 @@ const BILLING = "hive-billing";
 /** The ways to bill, as ~/.hive/billing has them, and what the view calls each. */
 const MODES = { subscription: "Subscription", api: "API" };
 
-/** How hive's agents were billed when the view last read or set it, or the Usage section last read it, as api or subscription, or null when that isn't known. ~/.hive/billing is what counts, and can have changed since. */
-export function billing() {
+/** How hive's agents were billed when the view last read or set it, as api or subscription, or null when that isn't known. ~/.hive/billing is what counts, and can have changed since. */
+function billing() {
   return shared(BILLING) ?? null;
 }
 
-export function tellBilling(mode) {
+function tellBilling(mode) {
   if (mode !== billing()) setShared(BILLING, mode); // It has every part of Herdr drawn again.
 }
 
@@ -171,32 +169,32 @@ const ACCOUNT = "hive-account";
 const UNNAMED = "The account claude is signed in to";
 
 /** The account that hive's agents work on in Subscription mode, shared as the billing is, and as account.ts gives it: `folder` is the name of its folder in ~/.hive/accounts, or null for the one that claude is signed in to, and `signIn` the command that signs in to it when that folder is missing, or null. It is null when that isn't known. */
-export function agentsAccount() {
+function agentsAccount() {
   return shared(ACCOUNT) ?? null;
 }
 
-export function tellAccount(account) {
+function tellAccount(account) {
   if (JSON.stringify(account) !== JSON.stringify(agentsAccount())) setShared(ACCOUNT, account); // It has every part of Herdr drawn again.
 }
 
-/** What is said of an agents' account whose folder is missing. The Usage section says it too. */
-export function missing({ folder, signIn }) {
+/** What is said of an agents' account whose folder is missing. */
+function missing({ folder, signIn }) {
   return `The folder of the agents' account, ${folder}, is missing, so no agent of hive's starts in Subscription mode. Pick another account in the settings, under Claude, or sign in to it again with: ${signIn}`;
 }
 
 const API_KEY = "hive-api-key";
 
 /** The Anthropic API key that hive's agents are billed to in API mode, shared as the account is, and as api-key.ts gives it: `name` is its name, default for the one in the keychain item hive-anthropic, and `missing` whether the keychain has no item for it. It is null when that isn't known. */
-export function pickedKey() {
+function pickedKey() {
   return shared(API_KEY) ?? null;
 }
 
-export function tellApiKey(pick) {
+function tellApiKey(pick) {
   if (JSON.stringify(pick) !== JSON.stringify(pickedKey())) setShared(API_KEY, pick); // It has every part of Herdr drawn again.
 }
 
 /** The keychain item of the API key called `name`. */
-export const keyItem = (name) => (name === "default" ? "hive-anthropic" : `hive-anthropic/${name}`);
+const keyItem = (name) => (name === "default" ? "hive-anthropic" : `hive-anthropic/${name}`);
 
 /** Why `name` can't be that of an API key, or null when it can, by the rule of isKeyName in src/agent/billing.ts. It quotes none of `name`, which could be a key. */
 function wrongName(name) {
@@ -208,8 +206,8 @@ function wrongName(name) {
 /** The command that puts the key called `name` in the keychain, which asks for it. */
 const addKey = (name) => `security add-generic-password -U -s ${keyItem(name)} -a "$USER" -w`;
 
-/** What is said of an API key that is picked and missing from the keychain. The Usage section says it too. */
-export function missingKey(name) {
+/** What is said of an API key that is picked and missing from the keychain. */
+function missingKey(name) {
   return `The API key that hive's agents are billed to, ${name}, isn't in the macOS keychain, so no agent of hive's starts in API mode. Pick another key in the settings, under Claude, or add it with: ${addKey(name)}`;
 }
 
@@ -222,7 +220,7 @@ const UNREAD_API_KEY = { on: null, busy: true, say: { text: "Reading which API k
 /** The same of the switches of the notifier's events. `on` has the names of those that are on. */
 const UNREAD_SWITCHES = { on: [], busy: true, say: { text: "Reading which events are sent…", bad: false } };
 
-/** Accounts as the Usage section shares them, for STATES. The folder of each is called as it is. */
+/** Accounts as usage.js shares them, for STATES. The folder of each is called as it is. */
 const limit = (used, resets) => ({ used, resets, resetsAt: Infinity });
 const account = (name, limits, problem = null) => ({ name, folders: [name], limits, problem });
 const ONE = [account("you@example.com", { asOf: Infinity, weekly: limit(56, "Mon 6am") })];
@@ -495,7 +493,7 @@ export class Settings {
     cx.notify();
   }
 
-  /** Has the Usage section show the account named `name`, at once. */
+  /** Has the head row show the account named `name`, at once. */
   pickAccount(name, cx) {
     pick(name);
     cx.notify();
@@ -627,7 +625,7 @@ export class Settings {
     });
   }
 
-  /** Once the API key called `name` was saved or removed, reads again whether the one that is picked is missing, once any read or save of the pick that goes on has ended. The sidebar's figure goes at once when it is that key's, as it may be of the one before, and another view can show before the spend is read again. */
+  /** Once the API key called `name` was saved or removed, reads again whether the one that is picked is missing, once any read or save of the pick that goes on has ended. The shared figure goes at once when it is that key's, as it may be of the one before, and another view can show before the spend is read again. */
   askAgain(name, cx) {
     this.changedKeys.add(name);
     if (spend()?.key === name) tellSpend(null);
@@ -908,7 +906,7 @@ async function runAccount(folder) {
   return JSON.parse(stdout);
 }
 
-/** The accounts to choose from for hive's agents, of those that the Usage section read: what each is called, the folder that a pick of it sets, and whether it is the one that is on. `on` is as agentsAccount has it. */
+/** The accounts to choose from for hive's agents, of those that usage.js shares: what each is called, the folder that a pick of it sets, and whether it is the one that is on. `on` is as agentsAccount has it. */
 function accountChoices(accounts, on) {
   const here = on !== null && on.signIn === null; // One whose folder is missing isn't marked, and its folder isn't set again.
   const choices = accounts.filter(({ folders }) => folders !== undefined).map(({ name, folders }) => {
@@ -945,15 +943,15 @@ async function runKeys(...args) {
   return stdout;
 }
 
-/** What spend.ts prints. It throws an Error that says why when it couldn't run. The Usage section runs it too. */
-export async function runSpend() {
+/** What spend.ts prints. It throws an Error that says why when it couldn't run. */
+async function runSpend() {
   const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/spend.ts`], { timeout: SPEND_MS });
   if (code !== 0) throw new Error(reason(code, stderr));
   return stdout;
 }
 
-/** What spend.ts said in `text`, as `{ spend }` or `{ problem }`, each with `credit` when it said one, or a problem when that can't be read. The Usage section reads it too. */
-export function readable(text) {
+/** What spend.ts said in `text`, as `{ spend }` or `{ problem }`, each with `credit` when it said one, or a problem when that can't be read. */
+function readable(text) {
   let answer = null;
   try {
     answer = JSON.parse(text);
@@ -1030,7 +1028,7 @@ function unknown(problem) {
 }
 
 /** What is said of the API spend this month, as `spend` is in Settings, or null for no line. That is the spend of the API key that hive's agents are billed to when spend.ts names one, and else the organization's. */
-export function spendLine(spend) {
+function spendLine(spend) {
   if (spend === null) return null;
   if (spend.reading) return { text: "Reading the API spend this month…", bad: false };
   if (spend.problem !== undefined) return { text: `hive can't show the API spend this month: ${spend.problem}`, bad: true };
@@ -1051,8 +1049,8 @@ export function spendLine(spend) {
   return { text: `API credit: about ${money(used)} of ${whole} used${age}`, bad: false };
 }
 
-/** `cents` as dollars, such as $1,234.56, and with `short`, as $200 when it is whole dollars. The Usage section uses it for its figure. */
-export function money(cents, short = false) {
+/** `cents` as dollars, such as $1,234.56, and with `short`, as $200 when it is whole dollars. */
+function money(cents, short = false) {
   const [whole, part] = (cents / 100).toFixed(2).split(".");
   return `$${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${short && part === "00" ? "" : `.${part}`}`;
 }
@@ -1226,7 +1224,7 @@ function tokenStanding(token) {
   return { text: token.set ? "The bot's token is set, in the keychain item hive-telegram." : "No bot's token is set yet.", bad: false };
 }
 
-/** An account in the Usage part: its name, when it has one, and its figures, or why it has none. `on` is the account that the Usage section shows, which is marked as a choice that is on, or undefined when there is nothing to pick. One with a name can then be picked, with a click. */
+/** An account in the Usage part: its name, when it has one, and its figures, or why it has none. `on` is the account that the head row shows, which is marked as a choice that is on, or undefined when there is nothing to pick. One with a name can then be picked, with a click. */
 function usageRow(t, account, i, on, pickAccount) {
   const { name = null, limits = null, problem = null } = account;
   const note = noteOf({ limits, problem });

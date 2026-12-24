@@ -13,7 +13,7 @@ const ONE = { routines: { running: [running()] } };
 const WORDS = "since 14:02 · 4 runs ended · 2 wait";
 const ago = (seconds: number) => NOW - seconds * 1000;
 
-/** Each row is what the panel read, then of each row of the Routines tab its name, its words, whether Stop can be pressed, what is below and whether that is a fault, and last each Stop that was pressed. */
+/** Each row is what the panel read, then of each row of the tile Routines its name, its words, whether Stop can be pressed, what is below and whether that is a fault, and last each Stop that was pressed. */
 const ROWS: [what: string, at: object, rows: [name: string, words: string, can?: boolean, below?: string, fault?: boolean][], stops?: object][] = [
   ["a routine runs", { routines: { running: [running()] } }, [["flaky-tests", "since 14:02 · 4 runs ended · 2 wait"]]],
   ["one of its runs has ended and one waits", { routines: { running: [running({ ended: 1, waiting: 1 })] } }, [["flaky-tests", "since 14:02 · 1 run ended · 1 waits"]]],
@@ -34,7 +34,7 @@ const ROWS: [what: string, at: object, rows: [name: string, words: string, can?:
   ["an earlier one with its pid was told to stop", ONE, [["flaky-tests", WORDS]], { [`7 ${SINCE - 1}`]: { at: ago(1) } }],
 ];
 for (const [what, at, rows, stops = {}] of ROWS) {
-  test(`the Routines tab has ${rows.length === 0 ? "no row" : rows.map(([, words]) => `"${words}"`).join(" and ")} when ${what}`, () => {
+  test(`the tile Routines has ${rows.length === 0 ? "no row" : rows.map(([, words]) => `"${words}"`).join(" and ")} when ${what}`, () => {
     const found = routineRows(at, { starts: {}, stops }, NOW);
     assert.deepEqual(found.map(({ name, words, can, below, fault }: any) => [name, words, can, below, fault]), rows.map(([name, words, can = true, below = null, fault = false]) => [name, words, can, below, fault]));
     assert.equal(new Set(found.map(({ key }: { key: string }) => key)).size, rows.length, "each has a key of its own");
@@ -120,13 +120,13 @@ const SEEN = { repo: "/code/api", cards: [], space: "s1", routines: { running: [
 /** The same in the folder of a space with two repos, of which only web's hive.yaml names a place for a routine's card. */
 const SEEN_ACROSS = { ...SEVERAL, routines: { running: [], ended: [], can: [["api", null], ["web", "LAB"]].flatMap(([repo, issues]) => CAN.map((routine) => ({ ...routine, repo, issues }))), start: START, issues: null, unread: [] } };
 
-/** The Routines tab of a fresh view over what the panel read as `seen`, and what a person does to it. */
-async function routinesTab(seen: object = SEEN) {
+/** The tile Routines of a fresh view over what the panel read as `seen`, and what a person does to it. */
+async function routinesTile(seen: object = SEEN) {
   fakeHerdr();
   newWorld({ kept: { "hive-seen": seen } });
   const { RoutinesView } = await import("../../herdr/mods/hive/routineview.js");
-  const tab = new RoutinesView();
-  const draw = () => read((tab as any).draw(THEME));
+  const tile: any = new RoutinesView();
+  const draw = () => read(read(tile.draw(THEME)).ids.get("routines")); // What is under its title.
   return {
     draw,
     /** Whether the routine's Start can be clicked, or null when it has none. */
@@ -152,8 +152,8 @@ const START_ROWS: [issues: string | null | undefined, texts: string[]][] = [
   ["LAB", ["flaky-tests", "Runs the tests many times.", "Can make a card in LAB and start it, or add to its open issue.", "Start", "security", "Looks for vulnerabilities.", "Start"]],
 ];
 for (const [issues, rows] of START_ROWS) {
-  test(`the Routines tab has a row with Start for each routine that hive do lists, in its order, over those that run, with issues ${issues}`, async () => {
-    const { draw, can } = await routinesTab({ ...SEEN, routines: { ...SEEN.routines, running: [running()], ...(issues === undefined ? {} : { issues }) } });
+  test(`the tile Routines has a row with Start for each routine that hive do lists, in its order, over those that run, with issues ${issues}`, async () => {
+    const { draw, can } = await routinesTile({ ...SEEN, routines: { ...SEEN.routines, running: [running()], ...(issues === undefined ? {} : { issues }) } });
     const { ids, texts } = draw();
     assert.deepEqual([can("flaky-tests"), can("security")], [true, true]);
     assert.deepEqual(texts.slice(0, rows.length).map(({ text }) => text), rows);
@@ -161,8 +161,8 @@ for (const [issues, rows] of START_ROWS) {
   });
 }
 
-test("in the folder of a space with two repos, the Routines tab has a row with Start for each routine of each, by repo and then by name, with its repo's name in a Tag, and where its card goes by its own repo's hive.yaml", async () => {
-  const { draw } = await routinesTab(SEEN_ACROSS);
+test("in the folder of a space with two repos, the tile Routines has a row with Start for each routine of each, by repo and then by name, with its repo's name in a Tag, and where its card goes by its own repo's hive.yaml", async () => {
+  const { draw } = await routinesTile(SEEN_ACROSS);
   const { ids, texts } = draw();
   assert.deepEqual(texts.slice(0, -1).map(({ text }) => text), [
     "api", "flaky-tests", "Runs the tests many times.", "Start",
@@ -186,7 +186,7 @@ const START_ON: [where: string, seen: object, clicked: string, args: string[], f
 ];
 for (const [where, seen, clicked, args, folder, others, on, elsewhere] of START_ON) {
   test(`Start on a routine of ${where} runs hive do ${args.join(" ")} once in ${folder}, however often it is clicked, and can be pressed again once that has ended, or says why in red when it failed`, async () => {
-    const { draw, can, says } = await routinesTab(seen);
+    const { draw, can, says } = await routinesTile(seen);
     const before = draw();
     assert.equal(before.ids.get(`routine-start-${clicked}`).tip, `Run hive do for it ${on}, as a chat does, so that it runs on by itself`);
     const cxs = [context(), context()];
@@ -221,7 +221,7 @@ const UNSEEN: [what: string, ends: () => object, says: string][] = [
 ];
 for (const [what, ends, why] of UNSEEN) {
   test(`a routine's row says why in red when hive do ${what}`, async () => {
-    const { draw, can, says } = await routinesTab();
+    const { draw, can, says } = await routinesTile();
     draw().ids.get("routine-start-flaky-tests").click({}, context());
     world.reads.shift()(ends());
     await settled();
@@ -229,7 +229,7 @@ for (const [what, ends, why] of UNSEEN) {
   });
 }
 
-/** Each row is what the panel read, whether each routine's Start can be pressed, or null when it has none, what the tab says, and the rows of the two routines, when they aren't by name alone. */
+/** Each row is what the panel read, whether each routine's Start can be pressed, or null when it has none, what the tile says, and the rows of the two routines, when they aren't by name alone. */
 const CANT: [what: string, seen: object, can: (boolean | null)[], note: string, rows?: string[]][] = [
   ["the two repos of the space before", { ...SEEN_ACROSS, space: "s2" }, [false, false], "No routine runs or has ended on any repo of this space.", ["api flaky-tests", "web flaky-tests"]],
   ["no repo", { repo: null, cards: [], space: "s1", routines: { running: [], ended: [], can: [], start: null } }, [null, null], "Open a terminal in a repo to see its cards."],
@@ -238,8 +238,8 @@ const CANT: [what: string, seen: object, can: (boolean | null)[], note: string, 
   ["an older cards.ts", { ...SEEN, routines: { running: [], ended: [] } }, [null, null], "No routine runs or has ended on this repo."],
 ];
 for (const [what, seen, stands, note, rows = ["flaky-tests", "security"]] of CANT) {
-  test(`with ${what}, no routine can be started from the Routines tab, which says why`, async () => {
-    const { draw, can } = await routinesTab(seen);
+  test(`with ${what}, no routine can be started from the tile Routines, which says why`, async () => {
+    const { draw, can } = await routinesTile(seen);
     assert.deepEqual(rows.map((row) => can(row)), stands);
     assert.ok(draw().texts.some(({ text }) => text === note), JSON.stringify(draw().texts));
   });

@@ -27,9 +27,10 @@
 import { PathBuilder, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
-import { COLORS, stopCard } from "./agents.js";
 import { shownAs, stopOf } from "./answers.js";
 import { take as run } from "./balance.js";
+import { stopCard } from "./card-list.js";
+import { COLORS } from "./card-look.js";
 import { pickedCard } from "./card-pick.js";
 import { chartOf, figuresOf, rowsOf } from "./card-timeline.js";
 import { timeOf } from "./chart.js";

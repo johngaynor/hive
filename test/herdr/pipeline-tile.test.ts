@@ -242,7 +242,7 @@ for (const [what, seen, said, counts, notes, columns] of NOTES) {
   });
 }
 
-test("the Pipeline tile reads the factories, and the medians and what merged, as Cards comes on, every 60 seconds and on going to another space, but not in another view, in Vibe or while the window is hidden, nor while a read goes on", async (t) => {
+test("the Pipeline tile reads the factories, and the medians and what merged, as Cards comes on, every 60 seconds and on going to another space, but not in another view or while the window is hidden, nor while a read goes on", async (t) => {
   const its = await pipeline(t, { repo: "/code/api", cards: [] }, null, { view: "overview" });
   /** How often each of the two scripts was run. */
   const reads = () => ["factories.ts", "pipeline-reads.ts"].map((script) => scripts().filter((one) => one === script).length);
@@ -290,9 +290,7 @@ test("the Pipeline tile reads the factories, and the medians and what merged, as
     tick();
     its.draw();
   }
-  world.layout = layoutOf("hive");
-  tick();
-  assert.deepEqual(reads(), [4, 4], "another view or Vibe shows");
+  assert.deepEqual(reads(), [4, 4], "another view shows");
 });
 
 test("the Pipeline tile made while the window is hidden reads nothing until it can be seen", async (t) => {
