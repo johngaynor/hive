@@ -78,8 +78,8 @@ processes() {
 # another one, outside the group that just test is in. So a process there with
 # such a parent is the run's too, unless it was there before. One that left for
 # a group of its own is only known when a look saw it, or its group, before its
-# parent ended, so this has to look often. When ps tells of no process at all, as
-# when no more can start, this fails and leaves ours as it is.
+# parent ended, so this has to look often. When ps fails, so that it tells of no
+# process, this fails too and leaves ours as it is.
 look() {
   seen=$({ printf '%s\n' "$ours" = "$there" =; processes; } | LC_ALL=C awk -v shell="$shell" -v own="$group" '
     $1 == "=" { part++; next }

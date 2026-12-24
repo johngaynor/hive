@@ -29,10 +29,11 @@
 # their parent, for which it looks once a second, and by the mark that the tests
 # and all that they start have in their environment, HIVE_TEST_RUN_ and the name
 # of the run. At the end it goes on looking for both until it finds none, for 5
-# seconds after the first KILL at most. Of what starts after the first TERM, only what
-# is in a group of its own gets a TERM too, and only once its parent has ended. It says
-# so when ps can't tell what runs, and when something can't be stopped, such as what
-# runs as another user. Two ends go another way:
+# seconds after the KILL at most. Of what starts after the first TERM, only what is in
+# a group of its own gets a TERM too, and only once its parent has ended. When ps fails,
+# so that it can't tell what runs, it looks again, until 20 looks in a row have failed.
+# It says so when ps failed at the last look, and when something can't be stopped, such
+# as what runs as another user. Two ends go another way:
 # - When the tests are overdue, stop_run of overdue.sh first stops all that is known by
 #   its parent, with a TERM at once, also for what starts meanwhile, and a KILL 2 seconds
 #   later.
@@ -150,20 +151,18 @@ run() {
 # Those of ours that are to get a signal by their own ids, as lines like in ours. It
 # leaves out those in the tests' own group, which gets its signal as a whole, and those
 # in told. Two would be one too many for tests that take the second to mean that they are
-# to end at once. One that isn't in ran, so that it may have started since the first TERM,
-# is there only once its parent has ended. Before that, its parent has had its TERM, and
-# may have started it to clean up, as a server that drops its database does. This fails
-# when ps tells of no process at all.
+# to end at once. In the phase late, after the first TERM, it has only those whose parent
+# has ended. One that is there has had its TERM, and may have started the process to clean
+# up, as a server that drops its database does. This fails when ps tells of no process.
 elsewhere() {
   [ -n "$ours" ] || return 0
-  { printf '%s\n' "$ours" = "$ran" = "$told" =; processes; } | LC_ALL=C awk -v own="$group" -v shell="$shell" '
+  { printf '%s\n' "$ours" = "$told" =; processes; } | LC_ALL=C awk -v own="$group" -v shell="$shell" -v phase="$phase" '
     BEGIN { parents[shell] }
     $1 == "=" { part++; next }
     part == 0 { given[$0]; parents[$1]; next }
-    part == 1 { ran[$0]; next }
-    part == 2 { told[$0]; next }
+    part == 1 { told[$0]; next }
     { any = 1; key = $1 " " $5 " " $6 " " $7 " " $8 " " $9 }
-    key in given && !(key in told) && $3 != own && (key in ran || !($2 in parents)) { print key }
+    key in given && !(key in told) && $3 != own && (phase != "late" || !($2 in parents)) { print key }
     END { exit !any }'
 }
 
@@ -268,10 +267,9 @@ finish() {
     # Tests get 10 seconds to stop. What they left running goes too, since their folder does.
     # Both of these are by SECONDS, which counts whole ones, so the first may be a short one.
     end= # When the KILL comes, which is known once the first TERM has gone out, however long the look before it took.
-    last= # When this gives up, which is known once the first KILL has gone out.
-    ran= # The lines of ours at the first TERM.
-    told= # The lines of those outside the tests' own group that have had their TERM.
-    blind=0 # How many looks in a row weren't told of any process, as when ps can't start.
+    last= # When this gives up, which is known once a KILL has gone to all that a look has found.
+    told= # The lines of those that have had their TERM.
+    blind=0 # How many looks in a row ps has failed in, so that they don't tell what runs.
     while true; do
       # What this look is for, by the time before it, so that what the last one finds still runs then.
       if [ -z "$end" ]; then phase=first
@@ -288,7 +286,7 @@ finish() {
       found=$(marked) || sees=
       [ -z "$found" ] || ours=${ours:+$ours$nl}$found
       look || sees=
-      [ "$phase" = late ] || ran=$ours told= # The first TERM and each KILL go to all of them.
+      case $phase in kill | over) told= ;; esac # Each KILL goes to all of them.
       new=$(elsewhere) || sees=
       if [ -n "$sees" ]; then blind=0; else blind=$((blind + 1)); fi
       # A look that wasn't told what runs hasn't found that none is left, so it is tried 20 times, over 2 seconds or more.
@@ -298,7 +296,8 @@ finish() {
           # What has no mark is known only while its parent is there, so no parent gets its TERM before a look, or 20 that failed.
           if [ "$blind" = 0 ] || [ "$blind" -ge 20 ]; then
             signal TERM "$new" "$job"
-            told=$new
+            # Those in the tests' own group have had it too, also when they leave it later. Without a look, who that is isn't known.
+            if [ "$blind" = 0 ]; then told=$ours; else told=$new; fi
             end=$((SECONDS + 11))
           fi ;;
         late)
@@ -306,8 +305,11 @@ finish() {
           told=$told$nl$new ;;
         kill)
           signal KILL "$new" "$job" # At each look from now on, since one may have started another meanwhile.
-          last=${last:-$((SECONDS + 5))} ;;
-        over) break ;;
+          # While ps fails, the KILL doesn't go to all of them, so this goes on until it does, or for 20 looks.
+          if [ "$blind" = 0 ]; then last=${last:-$((SECONDS + 5))}; elif [ "$blind" -ge 20 ]; then break; fi ;;
+        over)
+          signal KILL "$new" "$job" # One that this look is the first to find gets it too.
+          break ;;
       esac
       sleep 0.1
     done

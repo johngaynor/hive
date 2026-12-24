@@ -250,13 +250,26 @@ for (const [code, report, status, says] of LEFT_AT_END) {
   });
 }
 
-/** Each row is where the process is that starts another one once it gets the TERM, and how just starts it. */
-const STARTS_AT_TERM: [where: string, just: string][] = [
-  ["in the tests' own group", `exec "${process.execPath}" "$HOME/starts.cjs"`],
-  ["in a session of its own", `"${process.execPath}" -e 'require("node:child_process").spawn(process.execPath, [process.env.HOME + "/starts.cjs"], { detached: true, stdio: "ignore" })'`],
+/** Puts a ps first on the PATH that does `first` in the home folder, and then what the real one does. */
+const putPs = (t: TestContext, first: string) => commands(t, { ps: `cd "$HOME"\n${first}\nPATH="${process.env.PATH}" exec ps "$@"` });
+
+/** What a call of ps has, in a pattern of sh, when worker.sh looks with it for the mark of the run, as it does first in each look at the end of a run, and when it looks for the parent and the group of each process. */
+const FOR_MARK = '*"-o lstart= -o args="*';
+const FOR_PARENTS = '*"-o ppid= -o pgid= -o stat="*';
+
+/** What a ps does that fails. */
+const FAILS = 'echo "ps: it failed" >&2; exit 1';
+
+const IN_GROUP = `exec "${process.execPath}" "$HOME/starts.cjs"`;
+
+/** Each row is where the process is that starts another one once it gets the TERM, how just starts it, and whether it leaves the tests' own group then. Node can't do that by itself, so ps says so of it. */
+const STARTS_AT_TERM: [where: string, just: string, leaves: boolean][] = [
+  ["in the tests' own group", IN_GROUP, false],
+  ["in the tests' own group, which it then leaves for one of its own,", IN_GROUP, true],
+  ["in a session of its own", `"${process.execPath}" -e 'require("node:child_process").spawn(process.execPath, [process.env.HOME + "/starts.cjs"], { detached: true, stdio: "ignore" })'`, false],
 ];
 
-/** Notes each TERM in the file "terms". Half a second after the first, it starts LATE in a session of its own, and ends once that waits for a TERM. */
+/** Notes itself in the file "waits" once it waits for a TERM, and each TERM in the file "terms". Half a second after the first, it starts LATE in a session of its own, and ends once that waits for a TERM. */
 const STARTS = `const { spawn } = require("node:child_process");
 const { appendFileSync, existsSync, writeFileSync } = require("node:fs");
 process.chdir(process.env.HOME);
@@ -266,7 +279,7 @@ process.once("SIGTERM", () => setTimeout(() => {
   setInterval(() => existsSync("left") && process.exit(), 20);
 }, 500));
 ${GOES_ON};
-writeFileSync("waits", "");
+writeFileSync("waits", String(process.pid));
 `;
 
 /** Notes itself in the file "left" and each TERM in the file "terms", and takes a second to end after the first, as one that cleans up does. */
@@ -278,8 +291,9 @@ writeFileSync("left.new", String(process.pid));
 renameSync("left.new", "left");
 `;
 
-for (const [where, just] of STARTS_AT_TERM) {
+for (const [where, just, leaves] of STARTS_AT_TERM) {
   test(`when a run is stopped, what a process ${where} starts only once it got the TERM, and leaves in a session of its own, gets a TERM too, and no process gets two`, async (t) => {
+    if (leaves) putPs(t, `case "$*" in ${FOR_PARENTS}) [ ! -e terms ] || { PATH="${process.env.PATH}" ps "$@" | awk -v pid="$(cat waits)" '$1 == pid { $3 = pid } 1'; exit; } ;; esac`);
     const { home } = await startDispatcher(t, just);
     writeFileSync(path.join(home, "starts.cjs"), STARTS);
     writeFileSync(path.join(home, "late.cjs"), LATE);
@@ -297,12 +311,6 @@ for (const [where, just] of STARTS_AT_TERM) {
   });
 }
 
-/** Puts a ps first on the PATH that does `first` in the home folder, and then what the real one does. */
-const putPs = (t: TestContext, first: string) => commands(t, { ps: `cd "$HOME"\n${first}\nPATH="${process.env.PATH}" exec ps "$@"` });
-
-/** What a call of ps has, in a pattern of sh, when worker.sh looks with it for the mark of the run, as it does first in each look at the end of a run. */
-const FOR_MARK = '*"-o lstart= -o args="*';
-
 /** Notes its id in the file "keeper", and goes on after a TERM, of which it notes the time in the file "termed". It starts another process, which it notes in the file "kept", and again one in place of each that ends. */
 const KEEPER = `const { spawn } = require("node:child_process");
 const { appendFileSync, writeFileSync } = require("node:fs");
@@ -318,8 +326,30 @@ start();
 writeFileSync("keeper", String(process.pid));
 `;
 
-test("what the tests left that goes on after its TERM gets a KILL 10 seconds after that, also when the look before the TERM took long, with what it has started since, which gets no TERM while its parent runs", async (t) => {
-  putPs(t, `case "$*" in ${FOR_MARK}) [ -e slowed ] || { : > slowed; sleep 6; } ;; esac`);
+/**
+ * A ps for the end of a run that has a KEEPER. The first look takes 6 seconds.
+ * One that begins 8 seconds or more after the TERM lasts until the KILL is due.
+ * The two looks after that one fail, the second only after 6 seconds, which is
+ * longer than the worker goes on after a KILL.
+ */
+const SLOW_AND_FAILS = `case "$*" in
+  ${FOR_MARK})
+    rm -f failing
+    if [ ! -e slowed ]; then
+      : > slowed
+      sleep 6
+    elif [ ! -e due ]; then
+      if [ -s termed ] && [ $(($(date +%s) - $(cat termed) / 1000)) -ge 9 ]; then : > due; sleep 4; fi
+    elif [ ! -e failed-twice ]; then
+      : > failing
+      if [ -e failed ]; then : > failed-twice; sleep 6; else : > failed; fi
+      ${FAILS}
+    fi ;;
+  ${FOR_PARENTS}) [ ! -e failing ] || { ${FAILS}; } ;;
+esac`;
+
+test("what the tests left that goes on after its TERM gets a KILL 10 seconds after that, also when the look before the TERM took long, or when ps fails as the KILL is due, with what it has started since, which gets no TERM while its parent runs", async (t) => {
+  putPs(t, SLOW_AND_FAILS);
   const { home } = await startDispatcher(t, `"${process.execPath}" -e 'require("node:child_process").spawn(process.execPath, [process.env.HOME + "/keeper.cjs"], { detached: true, stdio: "ignore" }).unref()'; until [ -s "$HOME/keeper" ]; do sleep 0.05; done`);
   writeFileSync(path.join(home, "keeper.cjs"), KEEPER);
   const { said, ended } = startTest(t);
@@ -327,7 +357,9 @@ test("what the tests left that goes on after its TERM gets a KILL 10 seconds aft
   const keeper = startedBy(home, "keeper");
   remember(Number(keeper));
   assert.equal(await ended, 0, said());
-  await until("it has stopped", () => !isGoing(keeper));
+  await until("it has stopped", () => !isGoing(keeper), 5);
+  assert.equal(butTurns(said()), "");
+  assert.ok(existsSync(path.join(home, "failed-twice")), "ps failed as the KILL was due");
   assert.ok(existsSync(path.join(home, "termed")), "it got a TERM first");
   // It would be 5 seconds if they counted from before the slow look. A busy machine may note the TERM late.
   const had = Date.now() - Number(startedBy(home, "termed"));
@@ -367,11 +399,12 @@ const CANT_TELL = "this Mac: ps can't tell what the tests left running, so some 
  */
 const PS_FAILS: [when: string, calls: string, by: keyof typeof KNOWN_BY, says: string][] = [
   ["once while the tests run, after the parent of what they left has ended", "before", "parent", ""],
-  ["at the first two looks as a run ends", "1 2 3 4 5 6", "parent", ""],
+  ["at the first 20 looks as a run ends, after which the tests' own group gets its TERM anyway", Array.from({ length: 60 }, (_, i) => i + 1).join(" "), "parent", ""],
   ["only as the worker first looks for the run's mark", "1", "mark", ""],
   ["only as the worker first looks for the children of what it knows", "2", "parent", ""],
   ["only as the worker first looks what is outside the tests' own group", "3", "parent", ""],
-  ["each time as a run ends", "each", "mark", CANT_TELL],
+  ["each time as a run ends, and the worker knows of nothing that they left", "each", "mark", CANT_TELL],
+  ["each time as a run ends, and the worker has seen what they left", "each", "parent", CANT_TELL],
 ];
 
 /** What the worker noted at its last look at the one run in that home folder: the processes, and a sign of when that was. */
@@ -385,16 +418,15 @@ function notedIn(home: string): { processes: string; at: string } {
 
 for (const [when, calls, by, says] of PS_FAILS) {
   test(`when ps fails ${when}, what the tests left ${says === "" ? "gets its TERM all the same" : "may go on, and hive test says so"}, and the run ends as they did`, async (t) => {
-    const fails = 'echo "ps: no more processes" >&2; exit 1';
     putPs(t, `case "$*" in
   ${FOR_MARK}) [ -e calls ] || echo 0 > calls ;;
-  *"-o ppid= -o pgid= -o stat="*) [ ! -e before ] || { rm before; ${fails}; } ;;
+  ${FOR_PARENTS}) [ ! -e before ] || { rm before; ${FAILS}; } ;;
   *) PATH="${process.env.PATH}" exec ps "$@" ;;
 esac
 if [ -e calls ]; then
   call=$(($(cat calls) + 1))
   echo $call > calls
-  case " ${calls} " in " each " | *" $call "*) ${fails} ;; esac
+  case " ${calls} " in " each " | *" $call "*) ${FAILS} ;; esac
 fi`);
     const { home } = await startDispatcher(t, `cd "$HOME"; "${process.execPath}" -e '${KNOWN_BY[by]}'; : > parted; until [ -e end ]; do sleep 0.05; done; exit 3`);
     const make = (name: string) => writeFileSync(path.join(home, name), "");
