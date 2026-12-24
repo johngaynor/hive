@@ -1,0 +1,86 @@
+// How Ctrl-C and hive stop end a hive bench that is under way.
+// Starts hive: bench, stop, test
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, readdirSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { readServicesWait } from "../../src/services/wait.ts";
+import { SERVICES_YAML, TAKES_AREAS, commands, fakeClaude, fakeDocker, until } from "../fake-claude.ts";
+import { CLI, hive, workingClaude } from "../fake-cli.ts";
+import { remember } from "../leftovers.ts";
+import { BENCHES, benchRepo, done, inBenches, keptIn, linesIn, oneTask } from "./suite-shared.ts";
+
+interface Stopping {
+  what: string;
+  /** Sets what is at work, and gives back whether the trial that is to be stopped has got to it, by its worktree. */
+  set: (t: TestContext, box: string) => (worktree: string) => boolean;
+  stop: (pid: number, worktree: string) => void;
+  /** The files that the task's commit has. */
+  files?: Record<string, string>;
+  /** Which of the 3 trials is stopped, from 1. Those before it have ended. */
+  nth: number;
+}
+const CTRL_C = (pid: number) => process.kill(-pid, "SIGINT"); // As a terminal does, to all that runs in it.
+const AT_AGENT: Stopping["set"] = (t) => {
+  const { started } = workingClaude(t);
+  return () => existsSync(started);
+};
+const STOPPING: Stopping[] = [
+  { what: "Ctrl-C while a trial's agent is at work", set: AT_AGENT, stop: CTRL_C, nth: 1 },
+  { what: "hive stop in the worktree of a trial whose agent is at work", set: AT_AGENT, stop: (_, worktree) => void hive(worktree, "stop"), nth: 1 },
+  {
+    what: "Ctrl-C while a later trial's tests run",
+    set: (t, box) => {
+      fakeClaude(t, [done(1)]);
+      commands(t, { just: `${TAKES_AREAS}[ -e "${box}/ran" ] || { touch "${box}/ran"; exit; }\ntrap 'exit 1' INT\ntouch "${box}/testing"\nwhile [ -d "${box}" ]; do sleep 0.05; done` });
+      return () => existsSync(path.join(box, "testing"));
+    },
+    stop: CTRL_C,
+    nth: 2,
+  },
+  {
+    what: "Ctrl-C while a trial waits for a slot for its services",
+    set: (t) => {
+      fakeClaude(t, [done(1)]);
+      fakeDocker(t).memory({ pressure: 4 });
+      return (worktree) => existsSync(worktree) && readServicesWait(worktree) !== null;
+    },
+    stop: CTRL_C,
+    files: { "hive.yaml": SERVICES_YAML },
+    nth: 1,
+  },
+];
+for (const { what, set, stop, files = {}, nth } of STOPPING) {
+  test(`${what} stops the whole benchmark: no other trial starts, the one under way gets no line, and no trial's repo is left`, async (t) => {
+    const repo = benchRepo(t);
+    const { checkout, commitToOrigin } = repo;
+    for (const [name, text] of Object.entries(files)) commitToOrigin(name, text);
+    const suite = oneTask(repo);
+    commands(t, { just: TAKES_AREAS });
+    const isThere = set(t, path.dirname(checkout));
+    // It has a process group of its own, as in a terminal, or the interrupt would reach these tests.
+    const running = spawn(process.execPath, [CLI, "bench", suite, "--runs", "3"], { cwd: checkout, stdio: ["ignore", "ignore", "pipe"], detached: true });
+    let said = "";
+    running.stderr.setEncoding("utf8").on("data", (text) => (said += text));
+    const worktree = () => path.join(BENCHES, keptIn(checkout)[0] ?? "none", `one-as-is-${nth}`, "repo-worktrees/lab-1-the-card-one");
+    await until("the trial has got there", () => isThere(worktree()), 60);
+    remember();
+    const closed = once(running, "close", { signal: AbortSignal.timeout(60_000) });
+    closed.catch(() => {}); // What fails before it is awaited is what there is to say.
+    stop(running.pid!, worktree());
+    const [code] = (await closed) as [number | null];
+    assert.equal(code, 130, said);
+    const [id, ...others] = keptIn(checkout);
+    assert.deepEqual(others, []);
+    const ended = Array.from({ length: nth - 1 }, (_, i) => i + 1);
+    assert.deepEqual(linesIn(checkout, "hive-bench", id!, "trials.jsonl").map(({ n, ended }) => [n, ended]), ended.map((n) => [n, "done"]));
+    const names = readdirSync(path.join(checkout, ".git/hive-bench", id!)).filter((name) => name !== "trials.jsonl");
+    assert.deepEqual(names, ended.map((n) => `one-as-is-${n}`), "nothing is kept of the one that was stopped");
+    assert.deepEqual(linesIn(checkout, "hive-bench.jsonl").map(({ ended }) => ended), [undefined, "stopped"]);
+    assert.equal(said, `${id} was stopped, when ${nth - 1} of its 3 trials had ended.\n`);
+    assert.deepEqual(inBenches(), []);
+  });
+}

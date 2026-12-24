@@ -156,6 +156,7 @@ hive looks for the other trials as each session starts. The session doesn't star
 - **A [`command` service](local-services.md#local-services) of the repo is in none of hive's sandboxes,** and runs the code in the trial's worktree, which an agent that may change files can have changed. It reaches the network, so it can fetch the real repo when that is public.
 - **Another clone of the real repo can be read,** and so can a worktree of it that is anywhere else than in the folder `<repo>-worktrees` beside its main folder, and its git folder when that is kept outside the main folder.
 - **A trial that is made while a session goes on** is kept only from the sessions that start after it.
+- **A trial of another [benchmark](benchmarks.md#running-a-suite) that runs at the same time can be read,** since each benchmark has a folder of its own in `~/hive-bench`, so that one's trials aren't beside this one's.
 - **The Read tool can read the session's own Claude Code folder,** as in any session, and that may have what Claude Code kept of the real repo's cards.
 - **An agent at a step with [`x-web: true`](step-keys.md#letting-a-step-use-the-web) can read the real repo's pages** when the repo is public.
 - **A `GH_REPO` in the environment that hive starts with** has `gh` read the repo that it names, such as the real one.

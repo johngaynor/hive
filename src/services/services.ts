@@ -13,6 +13,7 @@ import { homedir, networkInterfaces, totalmem } from "node:os";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { stringify } from "yaml";
+import { trialAt } from "../bench/folder.ts";
 import { HiveError } from "../error.ts";
 import { HOST, addressFile } from "../runner/reach.ts";
 import type { StepServices } from "../factory/factory.ts";
@@ -321,9 +322,16 @@ interface ServiceUp {
   url?: string;
 }
 
-/** The Compose project of the card in `folder`, named by its worktree's folder, so that no two cards share one. */
+/**
+ * The Compose project of the card in `folder`, named by its worktree's folder,
+ * so that no two cards share one. All trials of a task have worktrees of the
+ * same name, so that of a benchmark's trial is named by the trial and its
+ * benchmark, with only what Compose takes in a name.
+ */
 function projectOf(folder: string): string {
-  return `hive-${path.basename(folder)}`;
+  const trial = trialAt(folder);
+  if (trial === null) return `hive-${path.basename(folder)}`;
+  return `hive-bench-${trial.id}-${trial.name}`.toLowerCase().replace(/[^a-z0-9_-]/g, "-");
 }
 
 /**
