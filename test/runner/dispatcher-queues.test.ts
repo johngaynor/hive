@@ -340,36 +340,104 @@ const SLOW_AND_FAILS = `case "$*" in
       sleep 6
     elif [ ! -e due ]; then
       if [ -s termed ] && [ $(($(date +%s) - $(cat termed) / 1000)) -ge 9 ]; then : > due; sleep 4; fi
-    elif [ ! -e failed-twice ]; then
+    elif [ ! -e failed ]; then
       : > failing
-      if [ -e failed ]; then : > failed-twice; sleep 6; else : > failed; fi
+      if [ -e failed-once ]; then : > failed; sleep 6; else : > failed-once; fi
       ${FAILS}
     fi ;;
   ${FOR_PARENTS}) [ ! -e failing ] || { ${FAILS}; } ;;
 esac`;
 
-test("what the tests left that goes on after its TERM gets a KILL 10 seconds after that, also when the look before the TERM took long, or when ps fails as the KILL is due, with what it has started since, which gets no TERM while its parent runs", async (t) => {
-  putPs(t, SLOW_AND_FAILS);
-  const { home } = await startDispatcher(t, `"${process.execPath}" -e 'require("node:child_process").spawn(process.execPath, [process.env.HOME + "/keeper.cjs"], { detached: true, stdio: "ignore" }).unref()'; until [ -s "$HOME/keeper" ]; do sleep 0.05; done`);
-  writeFileSync(path.join(home, "keeper.cjs"), KEEPER);
-  const { said, ended } = startTest(t);
-  await until("it runs", () => existsSync(path.join(home, "keeper")) && startedBy(home, "keeper") !== "");
-  const keeper = startedBy(home, "keeper");
-  remember(Number(keeper));
-  assert.equal(await ended, 0, said());
-  await until("it has stopped", () => !isGoing(keeper), 5);
-  assert.equal(butTurns(said()), "");
-  assert.ok(existsSync(path.join(home, "failed-twice")), "ps failed as the KILL was due");
-  assert.ok(existsSync(path.join(home, "termed")), "it got a TERM first");
-  // It would be 5 seconds if they counted from before the slow look. A busy machine may note the TERM late.
-  const had = Date.now() - Number(startedBy(home, "termed"));
-  assert.ok(had > 7000, `it had ${had} milliseconds after its TERM`);
-  const kept = startedBy(home, "kept").split("\n");
-  remember(...kept.map(Number));
-  await until("all that it started has stopped", () => !kept.some(isGoing), 5);
-  assert.ok(kept.length > 1, "the first of them got the TERM too, as it ran by then");
-  assert.ok(kept.length < 5, `it started ${kept.length}, so what it started got a TERM, and not only the KILL`);
-});
+/**
+ * A ps for the end of a run that has a KEEPER, which fails from the TERM until
+ * 14 seconds or more after it, so also for a while once the KILL is due. In the
+ * first 8 of those it fails at once, so that far more than 20 looks do. After
+ * that, a look takes about a second, so that far fewer than 20 do from when the
+ * KILL is due.
+ */
+const FAILS_FROM_TERM = `case "$*" in ${FOR_MARK} | ${FOR_PARENTS})
+  if [ -s termed ]; then
+    since=$(($(date +%s) - $(cat termed) / 1000))
+    if [ "$since" -lt 15 ]; then
+      : > failed
+      [ "$since" -lt 8 ] || sleep 0.3
+      ${FAILS}
+    fi
+  fi ;;
+esac`;
+
+/** A ps for the end of a run that has a KEEPER, which fails at the look after the first KILL, and only after 6 seconds, which is longer than the worker goes on after a KILL. */
+const FAILS_AFTER_KILL = `case "$*" in
+  ${FOR_MARK})
+    rm -f failing
+    if [ -e killed ] && [ ! -e failed ]; then
+      : > failed
+      : > failing
+      sleep 6
+      ${FAILS}
+    fi ;;
+  ${FOR_PARENTS}) [ ! -e failing ] || { ${FAILS}; } ;;
+esac`;
+
+/** A kill for the worker's bash, which has a KEEPER start another process just before the first KILL goes to that one, so after the look that the KILL goes by. */
+const STARTS_BEFORE_KILL = `kill() {
+  local kept tries IFS=" "
+  if [ "$1" = -KILL ] && [ ! -e "$HOME/killed" ] && [ -s "$HOME/keeper" ] && [[ " $* " = *" $(cat "$HOME/keeper") "* ]]; then
+    kept=$(wc -l < "$HOME/kept")
+    builtin kill -KILL "$(tail -n 1 "$HOME/kept")"
+    for tries in {1..200}; do
+      [ "$(wc -l < "$HOME/kept")" = "$kept" ] || break
+      sleep 0.05
+    done
+    : > "$HOME/killed"
+  fi
+  builtin kill "$@"
+}
+`;
+
+/** Has the worker's bash read that script before its own, such as for a kill of the test's. */
+function putInBash(t: TestContext, home: string, script: string): void {
+  writeFileSync(path.join(home, "before.sh"), script);
+  setEnv(t, "BASH_ENV", path.join(home, "before.sh"));
+}
+
+/** Starts a process that the tests leave at once, in a session of its own, from the script of that name in the home folder. */
+const leaves = (script: string) => `"${process.execPath}" -e 'require("node:child_process").spawn(process.execPath, [process.env.HOME + "/${script}"], { detached: true, stdio: "ignore" }).unref()'`;
+
+/** Each row is what goes wrong before the KILL has reached all that the tests left, the ps that does it, which makes the file "failed" as it fails, and a kill for the worker's bash. */
+const GETS_KILL: [when: string, ps: string, kill: string][] = [
+  ["the look before the TERM took long, and ps fails twice as the KILL is due", SLOW_AND_FAILS, ""],
+  ["ps has failed at more than 20 looks before the KILL is due, and still fails then", FAILS_FROM_TERM, ""],
+  ["one of them starts another just before its KILL, and ps then fails for longer than the worker goes on after a KILL", FAILS_AFTER_KILL, STARTS_BEFORE_KILL],
+];
+
+for (const [when, ps, kill] of GETS_KILL) {
+  test(`what the tests left that goes on after its TERM gets a KILL 10 seconds after that, with what it has started since, which gets no TERM while its parent runs, also when ${when}`, async (t) => {
+    putPs(t, ps);
+    const home = ownHome(t, `${leaves("keeper.cjs")}; until [ -s "$HOME/keeper" ]; do sleep 0.05; done`);
+    putInBash(t, home, kill);
+    await dispatcherIn(home);
+    writeFileSync(path.join(home, "keeper.cjs"), KEEPER);
+    const { said, ended } = startTest(t);
+    await until("it runs", () => existsSync(path.join(home, "keeper")) && startedBy(home, "keeper") !== "");
+    const keeper = startedBy(home, "keeper");
+    remember(Number(keeper));
+    assert.equal(await ended, 0, said());
+    const kept = startedBy(home, "kept").split("\n");
+    remember(...kept.map(Number));
+    await until("it has stopped", () => !isGoing(keeper), 5);
+    await until("all that it started has stopped", () => !kept.some(isGoing), 5);
+    assert.equal(butTurns(said()), "");
+    assert.ok(existsSync(path.join(home, "failed")), "ps failed");
+    assert.equal(existsSync(path.join(home, "killed")), kill !== "", "it started another before its KILL");
+    assert.ok(existsSync(path.join(home, "termed")), "it got a TERM first");
+    // It would be 5 seconds if they counted from before a slow look. A busy machine may note the TERM late.
+    const had = Date.now() - Number(startedBy(home, "termed"));
+    assert.ok(had > 7000, `it had ${had} milliseconds after its TERM`);
+    assert.ok(kept.length > 1, "the first of them got the TERM too, as it ran by then");
+    assert.ok(kept.length < 5, `it started ${kept.length}, so what it started got a TERM, and not only the KILL`);
+  });
+}
 
 /** Notes itself in the file "left" of the folder that it is given, and each TERM in the file "terms" there, with which it ends. */
 const SERVER = `const { appendFileSync, writeFileSync } = require("node:fs");
@@ -454,21 +522,28 @@ fi`);
   });
 }
 
-test("what the tests left that can't be stopped, such as a process of another user, goes on, and hive test says which it is", async (t) => {
-  const leaver = `const left = require("node:child_process").spawn(process.execPath, ["-e", "${GOES_ON}"], { detached: true, stdio: "ignore" }); left.unref(); require("node:fs").writeFileSync(process.env.HOME + "/left", String(left.pid))`;
-  const home = ownHome(t, `"${process.execPath}" -e '${leaver}'; exit 3`);
-  // The tests can't start one of another user, so the worker's bash reads a kill here that sends nothing to the one in the file "left".
-  writeFileSync(path.join(home, "kill.sh"), 'kill() { local one; local -a to=(); for one in "$@"; do [ "$one" = "$(cat "$HOME/left" 2> /dev/null)" ] || to+=("$one"); done; builtin kill "${to[@]}"; }\n');
-  setEnv(t, "BASH_ENV", path.join(home, "kill.sh"));
-  await dispatcherIn(home);
-  const { said, ended } = startTest(t);
-  assert.equal(await ended, 3, said());
-  const left = startedBy(home, "left");
-  assert.match(left, /^\d+$/);
-  remember(Number(left));
-  assert.ok(isGoing(left));
-  assert.equal(butTurns(said()), `this Mac: what the tests left running can't be stopped, which is process ${left}\n`);
-});
+/** Each row is what the process does that can't be stopped, its script, which notes its id in the file "keeper", and what hive test then says, which can have that id. */
+const CANT_STOP: [does: string, script: string, says: (id: string) => string][] = [
+  ["only goes on", `require("node:fs").writeFileSync(process.env.HOME + "/keeper", String(process.pid)); ${GOES_ON}`, (id) => `this Mac: what the tests left running can't be stopped, which is process ${id}\n`],
+  ["starts another in place of each that is stopped", KEEPER, () => "this Mac: what the tests left running starts new processes faster than they can be stopped, so some of it may go on\n"],
+];
+
+for (const [does, script, says] of CANT_STOP) {
+  test(`a process that the tests left and that can't be stopped, such as one of another user, and that ${does}, goes on, and hive test says so`, async (t) => {
+    const home = ownHome(t, `${leaves("keeper.cjs")}; until [ -s "$HOME/keeper" ]; do sleep 0.05; done; exit 3`);
+    writeFileSync(path.join(home, "keeper.cjs"), script);
+    // The tests can't start one of another user, so this kill sends nothing to the one in the file "keeper".
+    putInBash(t, home, 'kill() { local one; local -a to=(); for one in "$@"; do [ "$one" = "$(cat "$HOME/keeper" 2> /dev/null)" ] || to+=("$one"); done; builtin kill "${to[@]}"; }\n');
+    await dispatcherIn(home);
+    const { said, ended } = startTest(t);
+    assert.equal(await ended, 3, said());
+    const keeper = startedBy(home, "keeper");
+    assert.match(keeper, /^\d+$/);
+    remember(Number(keeper));
+    assert.ok(isGoing(keeper));
+    assert.equal(butTurns(said()), says(keeper));
+  });
+}
 
 test("tests that exit with 255, with which the worker's script says that it couldn't run them, have failed, and run only once", async (t) => {
   const { home } = await startDispatcher(t, 'echo run >> "$HOME/runs"; exit 255');

@@ -79,7 +79,8 @@ processes() {
 # such a parent is the run's too, unless it was there before. One that left for
 # a group of its own is only known when a look saw it, or its group, before its
 # parent ended, so this has to look often. When ps fails, so that it tells of no
-# process, this fails too and leaves ours as it is.
+# process, this fails too and leaves ours as it is. Then an id in it may be another
+# process's by now, so it gets no signal before a look that worked.
 look() {
   seen=$({ printf '%s\n' "$ours" = "$there" =; processes; } | LC_ALL=C awk -v shell="$shell" -v own="$group" '
     $1 == "=" { part++; next }
@@ -133,27 +134,35 @@ is_overdue() {
 
 # Stops all that is the run's, which reports in $1, and says why and what that is,
 # and when a test hung, in which files that may be. The shell that runs just test
-# ends by itself after that. It fails when the run has just ended.
+# ends by itself after that. It fails, and has done nothing, when the run has just
+# ended, and when ps fails, so that whoever runs this has to try it again.
+#
+# It says and signals only what a look has just found, since an id of an earlier one
+# may be another process's by now. So while ps fails, it does neither. Once the KILL is
+# due, it gives up after 20 looks in a row that failed, and blind is 20 then.
 stop_run() {
+  look && kill -0 "$shell" && [ -n "$ours" ] || return 1
   trap "" TERM # Whoever runs this stops it once the run has ended, which is now partway.
-  look
-  kill -0 "$shell" && [ -n "$ours" ] || return 1
   files=
   [ -z "$hung" ] || files=$(unended "$1") # Before it stops any, since a file that is stopped may be reported as ended.
   echo "$why" >&5
   told=none
-  tries=0
-  while [ -n "$ours" ] && [ "$tries" -lt 25 ]; do
-    new=$(printf '%s\n' "$ours" | grep -vxF "$told" | ids)
-    if [ -n "$new" ]; then
-      ps -ww -o pid= -o ruid= -o args= -p "$(echo $new | tr ' ' ,)" | LC_ALL=C awk -v only="$only" 'only == "" || $2 == only { pid = $1; sub(/^ *[0-9]+ +[0-9]+ +/, ""); print "  " pid " " substr($0, 1, 200) }' >&5
-      $sends kill -TERM $new
+  tries=0 # The looks for the TERM, which take 2 seconds, and then 5 that worked for the KILL.
+  sees=yes
+  blind=0
+  while [ -n "$ours" ] && [ "$tries" -lt 25 ] && [ "$blind" -lt 20 ]; do
+    if [ -n "$sees" ]; then
+      new=$(printf '%s\n' "$ours" | grep -vxF "$told" | ids)
+      if [ -n "$new" ]; then
+        ps -ww -o pid= -o ruid= -o args= -p "$(echo $new | tr ' ' ,)" | LC_ALL=C awk -v only="$only" 'only == "" || $2 == only { pid = $1; sub(/^ *[0-9]+ +[0-9]+ +/, ""); print "  " pid " " substr($0, 1, 200) }' >&5
+        $sends kill -TERM $new
+      fi
+      told=$ours
+      [ "$tries" -lt 20 ] || $sends kill -KILL $(printf '%s\n' "$ours" | ids) # They have had 2 seconds.
     fi
-    told=$ours
-    [ "$tries" -lt 20 ] || $sends kill -KILL $(printf '%s\n' "$ours" | ids) # They have had 2 seconds.
     sleep 0.1
-    tries=$((tries + 1))
-    look
+    if look; then sees=yes blind=0; else sees=; fi
+    if [ -n "$sees" ] || [ "$tries" -lt 20 ]; then tries=$((tries + 1)); else blind=$((blind + 1)); fi
   done
   [ -z "$files" ] || printf 'These test files were still running:\n%s\n' "$files" >&5
   return 0
@@ -309,15 +318,14 @@ watch_run() {
     trap 'sample end; note_files "$report_file"; { load_mark; files_mark; } > "$load_file"; exit 0' TERM
   fi
   while sleep 1 && kill -0 "$PPID"; do
-    if is_overdue "$(counts "$1")"; then
-      [ -z "$load_file" ] || { sample; note_files "$1"; }
-      stop_run "$1" # It takes the trap away, so the marks are written here either way.
-      ended_it=$?
-      [ -z "$load_file" ] || { sample end; note_files "$1"; { load_mark; files_mark; } > "$load_file"; }
-      [ "$ended_it" != 0 ] || exit 1
-      exit 0
-    fi
+    is_overdue "$(counts "$1")"
+    overdue=$?
     [ -z "$load_file" ] || { sample; note_files "$1"; }
+    [ "$overdue" = 0 ] && stop_run "$1" || continue
+    [ "$blind" -lt 20 ] || echo "ps can't tell what the tests left running, so some of it may go on" >&5
+    # It has taken the trap away, so the marks are written here.
+    [ -z "$load_file" ] || { sample end; note_files "$1"; { load_mark; files_mark; } > "$load_file"; }
+    exit 1
   done
   exit 0
 }

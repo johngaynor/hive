@@ -28,12 +28,15 @@
 # TERM, and KILL for what is still there 10 seconds later. It knows the latter by
 # their parent, for which it looks once a second, and by the mark that the tests
 # and all that they start have in their environment, HIVE_TEST_RUN_ and the name
-# of the run. At the end it goes on looking for both until it finds none, for 5
-# seconds after the KILL at most. Of what starts after the first TERM, only what is in
-# a group of its own gets a TERM too, and only once its parent has ended. When ps fails,
-# so that it can't tell what runs, it looks again, until 20 looks in a row have failed.
-# It says so when ps failed at the last look, and when something can't be stopped, such
-# as what runs as another user. Two ends go another way:
+# of the run. At the end it goes on looking for both until it finds none. Of what
+# starts after the first TERM, only what is in a group of its own gets a TERM too, and
+# only once its parent has ended. From when the KILL is due, all that a look finds gets
+# one. It gives up, and says so, in three cases:
+# - Something still runs 5 seconds after its KILL, such as what runs as another user.
+# - 20 looks have found something that had no KILL yet, so that more starts all the time.
+# - ps fails, so that it can't tell what runs, at 20 looks in a row. While it knows of
+#   something that may still run, only the looks from when the KILL is due count.
+# Two ends go another way:
 # - When the tests are overdue, stop_run of overdue.sh first stops all that is known by
 #   its parent, with a TERM at once, also for what starts meanwhile, and a KILL 2 seconds
 #   later.
@@ -268,30 +271,33 @@ finish() {
     # Tests get 10 seconds to stop. What they left running goes too, since their folder does.
     # Both of these are by SECONDS, which counts whole ones, so the first may be a short one.
     end= # When the KILL comes, which is known once the first TERM has gone out, however long the look before it took.
-    last= # When this gives up, which is known once a KILL has gone to all that a look has found.
+    last= # When this gives up on what still runs then, which is 5 seconds after a KILL last went to one that had none yet.
     told= # The lines of those that have had their TERM.
+    killed= # The lines of those that have had a KILL.
+    more=0 # How many looks have found one that had no KILL yet, from when that is due.
     blind=0 # How many looks in a row ps has failed in, so that they don't tell what runs.
+    phase=
     while true; do
-      # What this look is for, by the time before it, so that what the last one finds still runs then.
       if [ -z "$end" ]; then phase=first
       elif [ "$SECONDS" -lt "$end" ]; then phase=late
-      elif [ -z "$last" ] || [ "$SECONDS" -lt "$last" ]; then phase=kill
-      else phase=over
+      elif [ "$phase" != kill ]; then
+        phase=kill
+        told= # Each KILL goes to all of them.
+        blind=0 # The KILL has 20 looks of its own to go out in, however many have failed before it was due.
       fi
       # What still runs may start more until it has ended, so this looks until it finds
       # none, and once more after the tests' own group has gone. It goes by found too,
-      # since what marked saw can start another and end before look asks ps anew.
-      gone=
-      kill -0 -- "-$job" || gone=yes
+      # since what marked saw can start another and end before look asks ps anew. A group
+      # that has gone gets no signal any more, since its id may be used again.
+      [ -z "$job" ] || kill -0 -- "-$job" || job=
       sees=yes
       found=$(marked) || sees=
       [ -z "$found" ] || ours=${ours:+$ours$nl}$found
       look || sees=
-      case $phase in kill | over) told= ;; esac # Each KILL goes to all of them.
       new=$(elsewhere) || sees=
       if [ -n "$sees" ]; then blind=0; else blind=$((blind + 1)); fi
       # A look that wasn't told what runs hasn't found that none is left, so it is tried 20 times, over 2 seconds or more.
-      [ -z "$gone" ] || [ -n "$found$ours" ] || { [ "$blind" -gt 0 ] && [ "$blind" -lt 20 ]; } || break
+      [ -n "$job$found$ours" ] || { [ "$blind" -gt 0 ] && [ "$blind" -lt 20 ]; } || break
       case $phase in
         first)
           # What has no mark is known only while its parent is there, so no parent gets its TERM before a look, or 20 that failed.
@@ -306,19 +312,30 @@ finish() {
           told=$told$nl$new ;;
         kill)
           signal KILL "$new" "$job" # At each look from now on, since one may have started another meanwhile.
-          # While ps fails, the KILL doesn't go to all of them, so this goes on until it does, or for 20 looks.
-          if [ "$blind" = 0 ]; then last=${last:-$((SECONDS + 5))}; elif [ "$blind" -ge 20 ]; then break; fi ;;
-        over)
-          signal KILL "$new" "$job" # One that this look is the first to find gets it too.
-          break ;;
+          if [ "$blind" = 0 ]; then
+            # One that had no KILL before this look gets the same 5 seconds to end as those before it.
+            others=$(printf '%s\n' "$ours" | grep -vxF "${killed:-none}")
+            if [ -z "$last" ] || [ -n "$others" ]; then
+              more=$((more + 1))
+              [ "$more" -lt 20 ] || break
+              killed=$ours
+              last=$((SECONDS + 5))
+            elif [ "$SECONDS" -ge "$last" ]; then
+              break
+            fi
+          elif [ "$blind" -ge 20 ]; then
+            break # While ps fails, the KILL doesn't go to all of them, so this gives up only now.
+          fi ;;
       esac
       sleep 0.1
     done
     trap "" PIPE # Or a message with no one left to read it would end this here.
     if [ "$blind" != 0 ]; then
       echo "$name: ps can't tell what the tests left running, so some of it may go on" >&6
+    elif [ "$more" -ge 20 ]; then
+      echo "$name: what the tests left running starts new processes faster than they can be stopped, so some of it may go on" >&6
     elif [ -n "$ours" ]; then
-      # As when it runs as another user, or starts new processes faster than each look finds them.
+      # As when it runs as another user. Each has had 5 seconds to end since its first KILL.
       echo "$name: what the tests left running can't be stopped, which is process" $(printf '%s\n' "$ours" | ids) >&6
     fi
   fi
@@ -415,11 +432,12 @@ keep_counting() {
     keep "$load" load
     note_files "$report"
     keep "$timed_read$nl$timed" timed # In one file, so that the two agree when this is killed partway.
-    if [ "$overdue" = 0 ]; then
-      ! stop_run "$report" || : > "$book/overdue"
+    keep "$ours" ours # For finish, which may kill this partway.
+    if [ "$overdue" = 0 ] && stop_run "$report"; then
+      : > "$book/overdue"
+      keep "$ours" ours # What this has found since, which finish stops when this couldn't.
       return
     fi
-    keep "$ours" ours # For finish, which may kill this partway.
   done
 }
 
