@@ -6,6 +6,7 @@
 import { SessionError } from "../agent/claude.ts";
 import { HiveError } from "../error.ts";
 import { dropWorktree, worktreesOf, wrongWith } from "../git/worktree.ts";
+import { END } from "../factory/factory.ts";
 import type { Factory } from "../factory/factory.ts";
 import { servicesDown } from "../services/services.ts";
 import type { IssueName } from "../trackers/tracker.ts";
@@ -43,6 +44,12 @@ export type Tell = {
 /** What carries on a run that is stuck at a step: as it was, or with what to do differently. */
 export const STUCK = ["resume", 'answer "<what to change>"'];
 
+/** What answers `run`, which waits for the human: at a step's question, or at a gate. */
+export const repliesTo = ({ handoffs }: Run): string[] => (handoffs.at(-1)!.needsHuman ? ["answer yes", 'answer "<your answer>"'] : ["answer approve", 'answer "<what to change>"']);
+
+/** What the commands are for that go with a card that was stopped as it was to ask the human. Its resume only shows the question. */
+export const TO_ANSWER = "To see what it asks, or to answer it";
+
 /** Says that a card or a routine that was started apart goes on, and where to read how. */
 export function runsOn({ file, after, routine }: Kept): string {
   if (routine !== undefined) return `The routine runs on by itself from here, also once this chat is closed. What it prints is kept in ${file}\nIt isn't done yet. To stop it before it is:\n  kill ${routine}`;
@@ -53,10 +60,18 @@ export function runsOn({ file, after, routine }: Kept): string {
 /** Runs the card's steps on from where it is, printing each hand-off, and gives back why they stopped. */
 export async function runSteps(factory: Factory, run: Run, tell: Tell): Promise<Stop> {
   // Ctrl-C and hive stop reach the agent too, which ends by itself. The run is left as it was when its step began.
+  let startedAfter = -1; // How many hand-offs there were as the last step started, or -1 when none has here.
   const interrupted = () => {
-    const { next, slices } = position(factory, run);
-    const before = slices === undefined ? `${next} was done. To run it again` : "its sub-issues were made. To go on with it";
-    tell.complain(`\nStopped before ${before}, as it was or with what to do differently:\n${tell.commands(run.folder, ...STUCK)}`);
+    const { next, gate, slices } = position(factory, run);
+    const last = run.handoffs.at(-1);
+    // Between two steps, as while a judge grades the one that is done, the next hasn't started.
+    const between = last !== undefined && last.note === undefined && last.next === next && startedAfter !== run.handoffs.length;
+    if (gate !== undefined) tell.complain(`\nStopped after ${last!.step} handed off, and the card waits for your answer. ${TO_ANSWER}:\n${tell.commands(run.folder, "resume", ...repliesTo(run))}`);
+    else if (slices !== undefined) tell.complain(`\nStopped before its sub-issues were made. To go on with it, as it was or with what to do differently:\n${tell.commands(run.folder, ...STUCK)}`);
+    // At its end, it has no step left to take an answer.
+    else if (next === END) tell.complain(`\nStopped after ${last!.step} was done. To go on with it:\n${tell.commands(run.folder, "resume")}`);
+    else if (between) tell.complain(`\nStopped after ${last.step} was done, before the next step, ${next}, started. To go on with ${next}, as it is or with what to do differently:\n${tell.commands(run.folder, ...STUCK)}`);
+    else tell.complain(`\nStopped before ${next} was done. To run it again, as it was or with what to do differently:\n${tell.commands(run.folder, ...STUCK)}`);
     servicesDown(run.folder); // runCard's own finally doesn't run, since hive ends here.
     process.exit(130);
   };
@@ -64,6 +79,7 @@ export async function runSteps(factory: Factory, run: Run, tell: Tell): Promise<
   try {
     const stop = await runCard(factory, run, {
       start: ({ name, agent }) => {
+        startedAfter = run.handoffs.length;
         tell.say(`Running ${name}, with ${agent}. This can take a few minutes.`);
         underWay(run);
       },
@@ -95,8 +111,7 @@ export async function goOn(factory: Factory, run: Run, tell: Tell): Promise<void
   const { next, gate } = position(factory, run);
   if (stop === "gate") {
     tell.say(`\n${gate!.prompt}${gate!.when === undefined ? "" : `\nThis is asked when: ${gate!.when}`}`);
-    const replies = run.handoffs.at(-1)!.needsHuman ? ["answer yes", 'answer "<your answer>"'] : ["answer approve", 'answer "<what to change>"'];
-    tell.say(tell.commands(run.folder, ...replies));
+    tell.say(tell.commands(run.folder, ...repliesTo(run)));
   } else if (stop === "end") {
     const waits = waitsFor(run);
     tell.say(
