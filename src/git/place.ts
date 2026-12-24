@@ -2,11 +2,13 @@
 // go on there once the worktree leads to others. Whoever can write the
 // worktree's .git could otherwise have hive's git, which runs outside every
 // sandbox, obey the settings of a git folder of their own. The notes are in
-// ~/.hive, where nothing in a sandbox can write. This only reads files, and
-// starts no git.
+// ~/.hive, where nothing in a sandbox can write. A commondir in a repo's own git
+// folder has git obey other settings too. None is to be there, so this refuses
+// to go on in the repo's main folder while there is one, with no note of it. This
+// only reads files, and starts no git.
 
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { accessSync, constants, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { HiveError, saidBy } from "../error.ts";
@@ -43,7 +45,24 @@ export class NoGitThere extends HiveError {
   }
 }
 
-/** That git can't go through the worktrees of a repo, since the commondir of one of them can't be read or names no folder. git fails at such a one, or waits for good when it is a named pipe, whichever worktree it is asked about. */
+/** That hive runs no git in a repo's main folder, since the repo's own git folder has a commondir. */
+export class NoGitInMain extends HiveError {
+  /** The main folder. */
+  folder: string;
+  /** The repo's own git folder. */
+  gitDir: string;
+  /** Whether git, on its way up from the folder where it was to start, comes to the git folder itself, and not to a .git that is that folder or leads to it. Git then takes no folder on that way for the checkout. */
+  inGitFolder: boolean;
+
+  constructor(message: string, folder: string, gitDir: string, inGitFolder: boolean) {
+    super(message);
+    this.folder = folder;
+    this.gitDir = gitDir;
+    this.inGitFolder = inGitFolder;
+  }
+}
+
+/** That git can't go through the worktrees of a repo, since the commondir of one of them, or one in the repo's own git folder, can't be read or names no folder. git fails at such a one, or waits for good when it is a named pipe, whichever worktree it is asked about. */
 export class NoListing extends HiveError {
   /** The shared git folder of the repo. */
   shared: string;
@@ -76,6 +95,11 @@ export function forgetPlace(folder: string): void {
  * note, whatever .git is on the way there, since git passes by one that it can't
  * use. A worktree with no note is let be, and gets none. So is a folder that
  * can't be entered, where no git can start either.
+ *
+ * Throws a NoGitInMain when `folder` is in a repo's main folder whose git folder
+ * has a commondir. For this it goes by the nearest folder upwards that has a git
+ * folder or is one, as usedIn says, and by none above that, nor by one in or
+ * above a folder with a note.
  */
 export function checkPlace(folder: string): void {
   let at: string;
@@ -85,21 +109,104 @@ export function checkPlace(folder: string): void {
   } catch {
     return;
   }
-  for (; ; at = path.dirname(at)) {
+  const passed: string[] = [];
+  let used: Used | null = null;
+  for (; ; passed.push(at), at = path.dirname(at)) {
     const place = notedIn(at);
     if (place !== null) {
       const astray = leadsAstray(place);
       if (astray !== null) throw new NoGitThere(refusal(place, astray), at);
       return;
     }
+    if (used === null) {
+      used = usedIn(at);
+      if (used !== null && used.isOwn && hasCommonDir(used.gitDir)) {
+        throw new NoGitInMain(commonDirRefusal(at, used.gitDir), at, used.gitDir, used.isItself || passed.includes(used.gitDir));
+      }
+    }
     if (path.dirname(at) === at) return;
   }
 }
 
-/** Throws a NoListing when git can't go through the worktrees of the repo that `folder` is in, as it does to list them, to make or remove one, to delete a branch and to fetch. It looks at each of them, with a note or without. */
+/** The git folder that git goes by in a folder, as its real path, whether it is a repo's own, and not that of a worktree, and whether it is that folder itself, with no .git that leads to it. */
+interface Used {
+  gitDir: string;
+  isOwn: boolean;
+  isItself: boolean;
+}
+
+/**
+ * The git folder of `folder`, a real path, or null when it has none. That is
+ * `folder` itself when isItsMain says so and its .git leads to none. A .git leads
+ * to none when that has no HEAD or can't be looked into. Git passes by such a
+ * .git, or fails at it, but for one that names a path that isn't UTF-8 or has a
+ * NUL in it, which git goes by. HEAD may be a link to a branch that has no file,
+ * which git takes too, so where it leads doesn't count. A .git that is itself a
+ * folder is the repo's own, whatever `folder` is called. The folder with the
+ * worktrees' git folders may be a link to elsewhere, so both the path that .git
+ * names and the real one count.
+ */
+function usedIn(folder: string): Used | null {
+  const led = tried(() => {
+    const named = gitDirOf(folder);
+    const gitDir = real(named);
+    lstatSync(path.join(gitDir, "HEAD"));
+    return { gitDir, isOwn: lstatSync(path.join(folder, ".git")).isDirectory() || !(isOfWorktree(named) || isOfWorktree(gitDir)), isItself: false };
+  });
+  return led ?? (isItsMain(folder) ? { gitDir: folder, isOwn: true, isItself: true } : null);
+}
+
+/**
+ * Whether `folder`, a real path, is itself a repo's own git folder under another
+ * name than .git, as git init --separate-git-dir makes one. Git takes such a
+ * folder for the repo's main folder. It knows it by its HEAD, and by an objects
+ * and a refs that it can enter, which it looks for in the folder that a commondir
+ * names. At a commondir that names none, git fails, and looks no further up. A
+ * bare repo is one too. One called .git counts as the folder that it is in, and
+ * that of a worktree as the one that it is in.
+ */
+function isItsMain(folder: string): boolean {
+  if (path.basename(folder) === ".git" || isOfWorktree(folder) || !hasHead(folder)) return false;
+  const common = tried(() => real(commonDirOf(folder)));
+  return common === null || ["objects", "refs"].every((name) => tried(() => (accessSync(path.join(common, name), constants.X_OK), name)) !== null);
+}
+
+/** Whether git takes the HEAD in `folder` for that of a git folder, so that a folder that only looks like one doesn't end the way up: a link to a path that starts with refs/, which needn't be there, or a file that names such a ref or starts with a commit's hash. Its bytes are read as latin1, since a branch's name needn't be UTF-8. */
+function hasHead(folder: string): boolean {
+  const head = path.join(folder, "HEAD");
+  const names = tried(() => {
+    if (lstatSync(head).isSymbolicLink()) return readlinkSync(head).startsWith("refs/");
+    return lstatSync(head).isFile() && /^(ref:[ \t\r\n]*refs\/|[0-9a-fA-F]{40})/.test(readFileSync(head, "latin1"));
+  });
+  return names === true;
+}
+
+/** Whether the path `gitDir` is right in the `worktrees` of a git folder, where git makes the git folders of a repo's worktrees. That folder has a HEAD, which another folder with a `worktrees` in it has not. */
+function isOfWorktree(gitDir: string): boolean {
+  const worktrees = path.dirname(gitDir);
+  return path.basename(worktrees) === "worktrees" && tried(() => lstatSync(path.join(path.dirname(worktrees), "HEAD"))) !== null;
+}
+
+/** Whether the git folder `gitDir` has anything called commondir, also a link that leads nowhere. It isn't opened, since a read of a pipe may never end. */
+function hasCommonDir(gitDir: string): boolean {
+  return lstatSync(path.join(gitDir, "commondir"), { throwIfNoEntry: false }) !== undefined;
+}
+
+/** What to say of a repo's main folder whose git folder has a commondir, on one line, and with nothing of what that holds. A .git that is a file can name a folder of any name. */
+function commonDirRefusal(folder: string, gitDir: string): string {
+  const shared = signed(gitDir);
+  return `hive runs no git in ${signed(folder)}, since the git folder of its repo, ${shared}, has a commondir, and git would obey the settings of the folder that this names. Only the git folder of a worktree is to have one. Look at what made it, and then remove ${shared}/commondir.`;
+}
+
+/** Throws a NoListing when git can't go through the worktrees of the repo that `folder` is in, as it does to list them, to make or remove one, to delete a branch and to fetch. It looks at each of them, with a note or without, and at the repo's own git folder, which git goes through for the main folder. In that folder itself, checkPlace refuses first. */
 export function checkListing(folder: string): void {
   const shared = sharedBy(folder);
   if (shared === null) return;
+  const named = namedBy(() => commonDirOf(shared));
+  if (named.to === null || realOf(named.to) === null) {
+    const own = signed(shared);
+    throw new NoListing(`git can't go through the worktrees of the repo, since its git folder, ${own}, has a commondir that names no folder or can't be read. Only the git folder of a worktree is to have one. Look at what made it, and then remove ${own}/commondir.`, shared);
+  }
   for (const { gitDir } of worktreesIn(shared)) {
     const common = namedBy(() => commonDirOf(gitDir));
     if (common.to !== null && realOf(common.to) !== null) continue;
@@ -134,11 +241,48 @@ function canBeBranch(name: string): boolean {
   return !NO_BRANCH.some((rule) => rule.test(name));
 }
 
+/**
+ * The git folders that `folder` goes by, each by its real path, whatever they are
+ * called: the nearest one upwards that git may use, as usedIn says, and each one
+ * with a config that a nearer .git leads to, which git can't use. For a worktree's
+ * it gives the one that it is in, which all the repo's worktrees share. It
+ * follows no commondir, since that may name any folder.
+ */
+export function gitFoldersOf(folder: string): string[] {
+  const found: string[] = [];
+  for (const at of upFrom(folder)) {
+    const used = usedIn(at);
+    if (used !== null) return [...found, used.isOwn || !isOfWorktree(used.gitDir) ? used.gitDir : path.dirname(path.dirname(used.gitDir))];
+    const left = tried(() => real(gitDirOf(at)));
+    if (left !== null && tried(() => lstatSync(path.join(left, "config"))) !== null) found.push(left);
+  }
+  return found;
+}
+
+/** Whether git, which goes by the git folder `gitDir` in `folder`, went past a .git to come to it, since it can't use that one. */
+export function wentPast(folder: string, gitDir: string): boolean {
+  const to = realOf(gitDir);
+  for (const at of upFrom(folder)) {
+    if (at === to) return false;
+    if (tried(() => lstatSync(path.join(at, ".git"))) !== null) return tried(() => real(gitDirOf(at))) !== to;
+  }
+  return false;
+}
+
+/** The real path of `folder`, and of each folder above it, from the nearest up. None when it can't be had. */
+function upFrom(folder: string): string[] {
+  const at = realOf(folder);
+  if (at === null) return [];
+  const above = path.dirname(at);
+  return above === at ? [at] : [at, ...upFrom(above)];
+}
+
 /** The shared git folder of the repo that `folder` is in, or null when it is in none, or its files don't say. */
 function sharedBy(folder: string): string | null {
   return tried(() => {
     let at = real(folder);
     while (lstatSync(path.join(at, ".git"), { throwIfNoEntry: false }) === undefined) {
+      if (isItsMain(at)) return at;
       if (path.dirname(at) === at) throw new NamesNone(`${folder} is in no repo`);
       at = path.dirname(at);
     }
@@ -202,8 +346,12 @@ const LONGEST = 300;
 function shown(to: string): string {
   const whole = [...to];
   const cut = whole.length > LONGEST ? `${whole.slice(0, LONGEST).join("")}…` : to;
-  const signs = cut.replace(/[\t\n\r]/g, (mark) => String.fromCharCode(0x2400 + mark.charCodeAt(0))).replace(/[\u2028\u2029]/g, "�"); // plain leaves these.
-  return `"${plain(signs).replace(/["\\]/g, "\\$&")}"`; // Without a \ before each \ too, one before a quote would seem to end the path there.
+  return `"${signed(cut).replace(/["\\]/g, "\\$&")}"`; // Without a \ before each \ too, one before a quote would seem to end the path there.
+}
+
+/** The text on one line, with a sign for each control character and line break. */
+export function signed(text: string): string {
+  return plain(text.replace(/[\t\n\r]/g, (mark) => String.fromCharCode(0x2400 + mark.charCodeAt(0))).replace(/[\u2028\u2029]/g, "�")); // plain leaves these.
 }
 
 /**
@@ -236,7 +384,7 @@ function gitDirOf(folder: string): string {
   return from(folder, lineOf(dotGit, "gitdir: "));
 }
 
-/** Whether the .git of `folder` leads to the git folder of a worktree, which has a commondir where a repo's own has none. False when that can't be told, as when that git folder is gone. */
+/** Whether the .git of `folder` leads to a git folder that has a commondir, as that of a worktree does. A repo's own is to have none, and while it has one, this takes the repo's main folder for a worktree too. False when that can't be told, as when that git folder is gone. */
 export function namesWorktree(folder: string): boolean {
   return tried(() => (lstatSync(path.join(gitDirOf(folder), "commondir")), folder)) !== null;
 }
@@ -279,7 +427,7 @@ function realOrGone(folder: string): string {
 }
 
 /** What `find` gives, or null when it fails. */
-function tried(find: () => string): string | null {
+function tried<T>(find: () => T): T | null {
   try {
     return find();
   } catch {

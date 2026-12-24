@@ -78,7 +78,7 @@ export function factoriesText(spaces: SpaceListing[]): string {
       }
       for (const { name, why } of notFor) lines.push(...noCard(name, why));
       lines.push(claudeMd ? "  Has a CLAUDE.md, which each step of its cards is given" : "  Has no CLAUDE.md");
-      const some = repos.some((repo) => repo.problem === undefined && !notFor.some(({ name }) => name === repo.name)); // The space's own factory keeps no card of such a repo from starting, though something else may, such as a link to where hive refuses to run git.
+      const some = repos.some((repo) => repo.problem === undefined && !notFor.some(({ name }) => name === repo.name)); // The space's own factory keeps no card of such a repo from starting, though something else may, such as a link that hive can't use.
       if (problem !== undefined) lines.push(some ? "  No card of its other repos starts:" : "  No card of it starts:", indent(problem, "    "));
       for (const [whose, title] of [["space", "Its own factories:"], ["hive", "hive's factories:"]] as const) {
         const listed = factories.filter((factory) => factory.whose === whose);

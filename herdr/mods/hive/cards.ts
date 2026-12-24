@@ -27,7 +27,7 @@ import { factoryFor } from "../../../src/card/run-factory.ts";
 import { judgeAtWork, linesOf, logOf, readDidOrThrow, readDispatched, readLog, stepsIn } from "../../../src/card/log.ts";
 import type { Did, Entry } from "../../../src/card/log.ts";
 import { hasOrigin, readAt } from "../../../src/git/origin.ts";
-import { NoGitThere } from "../../../src/git/place.ts";
+import { NoGitInMain, NoGitThere } from "../../../src/git/place.ts";
 import { countOf, saidOf } from "../../../src/runner/progress.ts";
 import { dispatcherOf, notifierOf } from "../../../src/runner/reach.ts";
 import { MOST_TIMES, atEnd, isFinished, issuesShown, nextOf, position, ranTooOften, sentFor, waitsFor } from "../../../src/card/position.ts";
@@ -275,7 +275,7 @@ export interface Dispatcher {
 /**
  * The repo's main folder, the label in Linear of its space, its cards, those that need the human first, and its watch.
  * The last of the folders is the Herdr space's own, or "" when it has none, and those before it are its terminals', the nearest first. When the last is the folder of a space with several repos, of which git opens at least two, all is as for that folder alone, wherever the terminals are. That isn't so when that folder is in a checkout itself, or when hive can't use the space, since a link in it can't be followed or its repos/ can't be read.
- * Otherwise the repo is decided by the first of the folders that is in a checkout or is a space's folder. A space's folder stands for the space's one repo. With no one repo, there is none of these but the cards and the label of a space with several, and `noRepo` says why when the folder that decided is that of a space with several repos or none. A folder in a worktree in which hive runs no git, since its .git was replaced, is passed over, and when no other decides, `noRepo` says why the first such one was.
+ * Otherwise the repo is decided by the first of the folders that is in a checkout or is a space's folder. A space's folder stands for the space's one repo. With no one repo, there is none of these but the cards and the label of a space with several, and `noRepo` says why when the folder that decided is that of a space with several repos or none. A folder in a worktree in which hive runs no git, since its .git was replaced, or in a main folder in which it runs none, since the git folder has a commondir, is passed over, and when no other decides, `noRepo` says why the first such one was.
  * In the folder of a space with several repos, `cards` are those of all of them, each with its repo's name, `repos` has each that git opens by name and main folder, for a chat to be told too, and `across` has the space's folder, with what its issues are listed by and the command that starts its watches there. Everywhere else, and when git opens fewer than two of them, `repos` and `across` are null. The rest is as with no repo there, since it is for one.
  * In a space's folder, `unread` has the space's repos that git can't open, and of several also those whose cards can't be read, each with why. Their cards are missing from `cards`. A link that can't be followed is in neither: hive then can't use the space, so there are no cards at all, and `noRepo` says why.
  * `closed` has the folder of each worktree that can't be opened, of the repos whose cards were read. If it is a card's, the card is missing from `cards` though it may still be under way.
@@ -284,9 +284,9 @@ export interface Dispatcher {
  * The label is null when the repo is in no space or in several, so that the panel can't tell which issues are its own. `space` is the first of the folders that is a space's folder, by the name that it has on the disk, as the labels have it, or null when none is. When hive can't tell whether a folder is one, since it can't open ~/.hive, say, that counts as one too, and `spaceUnsure` is true.
  * `reposIn` has the names of the repos that git opens of each space whose folder is among the folders, by that folder, named as `space` is, whichever folder decides. One that hive can't use isn't there, so a repo is surely gone from a space only when the space is there without it. When the last folder decides for all, only its space is there.
  * `labels` has the labels of the spaces that the cards are or may be of, in order: with one repo, of each space that it is in, and of each where hive can't tell, since it can't list its links or follow one of them, and with those of a space with several, of that space. `allLabels` says whether these are all of them. It is false with several repos, as each may be in other spaces too, with none, and while hive can't list its spaces, when only the spaces among the folders are looked at. `namesIn` has, with one repo, by each of these labels, the names that the repo has in that space, those of the links that lead to it, or null when hive can't tell them all. With several repos each card has its repo's name itself, so it is empty, as with none.
- * `noGitIn` is the worktree that `noRepo` says hive runs no git in, and whether that has no .git at all, as while hive clears it away. It is null when `noRepo` says anything else.
+ * `noGitIn` is the worktree or the main folder that `noRepo` says hive runs no git in, as `folder`, with `main` true for a main folder, and as `gone` whether a worktree has no .git at all, as while hive clears it away. It is null when `noRepo` says anything else.
  */
-export function cardsOf(folders: string[]): { repo: string | null; label: string | null; labels: string[]; allLabels: boolean; namesIn: Record<string, string[] | null>; cards: Card[]; closed: string[]; watch: Watch | null; space: string | null; spaceUnsure: boolean; reposIn: Record<string, string[]>; noRepo: string | null; noGitIn: { folder: string; gone: boolean } | null; repos: OtherRepo[] | null; across: Across | null; unread: UnreadRepo[]; watches: RepoWatch[] | null; did: RepoDid[] | null; didUnread: UnreadRepo[] | null } {
+export function cardsOf(folders: string[]): { repo: string | null; label: string | null; labels: string[]; allLabels: boolean; namesIn: Record<string, string[] | null>; cards: Card[]; closed: string[]; watch: Watch | null; space: string | null; spaceUnsure: boolean; reposIn: Record<string, string[]>; noRepo: string | null; noGitIn: NoGitIn | null; repos: OtherRepo[] | null; across: Across | null; unread: UnreadRepo[]; watches: RepoWatch[] | null; did: RepoDid[] | null; didUnread: UnreadRepo[] | null } {
   const own = folders.at(-1) ?? "";
   folders = folders.filter((folder) => folder !== "");
   const spaces = folders.map(oneRepoOf);
@@ -323,7 +323,20 @@ export function cardsOf(folders: string[]): { repo: string | null; label: string
   }
   const [first] = refused;
   if (first === undefined) return { ...none, noRepo: null };
-  return { ...none, noRepo: plain(first.message), noGitIn: first instanceof NoGitThere ? { folder: first.folder, gone: first.gone } : null };
+  return { ...none, noRepo: plain(first.message), noGitIn: noGitInOf(first) };
+}
+
+/** The folder that hive runs no git in, as cardsOf gives it. */
+interface NoGitIn {
+  folder: string;
+  gone: boolean;
+  main?: true;
+}
+
+/** The folder that `error` says hive runs no git in, or null when it says anything else. */
+function noGitInOf(error: HiveError): NoGitIn | null {
+  if (error instanceof NoGitThere) return { folder: error.folder, gone: error.gone };
+  return error instanceof NoGitInMain ? { folder: error.folder, gone: false, main: true } : null;
 }
 
 /** Whether hive can tell if `folder` is a space's folder. */
