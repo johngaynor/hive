@@ -1,6 +1,6 @@
 # Benchmarks
 
-A benchmark suite says how to measure a factory: by running past cards through it again, and judging what comes out. **hive checks the suites of a factory whenever it reads the factory for cards, so a suite that is wrong is refused then, and [`hive bench`](#running-a-suite) runs the tasks of one that measures whole cards.** It keeps what each run did, cost and took. It doesn't judge yet whether what came out is right.
+A benchmark suite says how to measure a factory: by running past cards through it again, and judging what comes out. **hive checks the suites of a factory whenever it reads the factory for cards, so a suite that is wrong is refused then, and [`hive bench`](#running-a-suite) runs the tasks of one that measures whole cards.** It keeps what each run did, cost and took, and [`hive bench show`](#reading-the-comparison) compares two factories by that. It doesn't judge yet whether what came out is right.
 
 Two words are the Open Factory Spec's. A **task** is one past card as a file. A **trial** is one run of one task through one factory. The trial that [the log](the-log.md#judging-the-reviews-readers) tells of is another thing: that of the readers of the review step.
 
@@ -120,7 +120,7 @@ lab-123, candidate, run 1 of 2: asked, $4.05, 18 minutes, tests failed
 - **The factory as it is** is the one that the repo's space names, as for [`hive run <card>`](spaces.md#spaces). The suite can be in that one, in the candidate or in any other. The candidate needs no space.
 - **The order** is run by run, then task by task as the suite has them, and as it is before the candidate.
 - **Change neither factory until it has ended.** Each trial reads its factory anew as it starts, so the later ones would go through the changed one. The suite is read only once.
-- **It ends with the benchmark's id,** which is the time of its start in UTC and the suite's folder, as in `20261224T041500Z-speed`, and with the folder of [what it kept](#what-hive-keeps-of-a-benchmark). It also names `hive bench show <id>` for the comparison. hive has no such command yet, so read what is in the folder. It exits with 0 also when trials failed.
+- **It ends with the benchmark's id,** which is the time of its start in UTC and the suite's folder, as in `20261224T041500Z-speed`, and with the folder of [what it kept](#what-hive-keeps-of-a-benchmark). It also names the command that prints [the comparison](#reading-the-comparison), with the id in quotes, as in `hive bench show '20261224T041500Z-speed'`. When the folder's name has a control character, such as a line break, which hive prints as a sign, it names `hive bench show` with no id, which prints that of the newest benchmark. When not one trial has its line in `trials.jsonl`, since hive couldn't write there, it names no command, as there is nothing to show. It exits with 0 also when trials failed.
 
 Each trial works in [a repo of its own](#a-trials-repo), in `~/hive-bench/<id>/<task>-<side>-<n>`, at the commit that its task starts from, and ends before the steps in the suite's `stop-before`. [How a trial's card runs](#how-a-trials-card-runs) says what it does there. Then:
 
@@ -162,7 +162,7 @@ The cost and the time of the factory's scorers aren't in these.
 | `change.patch` | All that it changed since the task's commit, committed or not, but what git ignores. `git apply` makes the same change in a checkout of that commit |
 | `tests.txt` | What the tests printed |
 
-When hive can't keep one of these or the line, it says so and goes on.
+When hive can't keep one of these or the line, it says so and goes on. When it can't read the trial's log, the line has no `steps`, and 0 for `cost`, `seconds`, `sentBack` and `asks`.
 
 ### Stopping a benchmark
 
@@ -185,6 +185,67 @@ It makes these checks first, and a refusal starts no trial, makes nothing and ex
 - a factory, as it is or the candidate, that has none of the steps in `stop-before`. One that has some of them is enough
 
 It exits with 1 too when it can't make its folders, as when one of the same id is there. A command line that isn't as the usage says prints the usage and exits with 2.
+
+## Reading the comparison
+
+`hive bench show` prints how the candidate did against the factory as it is, in the newest benchmark of the repo you are in. `hive bench show <id>` does so for another one, by the id that `hive bench` ended with. It only reads [what hive kept](#what-hive-keeps-of-a-benchmark), so it costs nothing, and while a benchmark still runs, it shows the trials that have ended by then:
+
+```
+Suite hive-cards: 20 tasks, 2 runs of each, through 2 factories. 80 trials.
+As it is:   hive:default
+Candidate:  ~/projects/hive-factories/factories/default
+
+                        As it is   Candidate   Difference, by task
+Dollars a trial          $10.80      $9.10     -16% (-27% to -3%)
+  review                  $3.90      $2.60     -33% (-45% to -18%)
+Minutes a trial              41         36     -12% (-25% to +4%)
+Sent back by review        0.70       0.45     -0.25 a trial (-0.45 to -0.05)
+Asked you                   30%        25%     2 tasks better, 1 worse, 17 the same, p = 1.00
+Tests passed at the end     90%        88%     1 better, 2 worse, 17 the same, p = 1.00
+
+A difference shows where its range leaves out 0. With 20 tasks run twice, a change in a rate under about 31 points can't show.
+$796 for the trials. 51 hours of steps, 15 hours from start to end.
+```
+
+Here the candidate is cheaper, and review sends it back less often. Whether it is quicker can't be told, since that range goes from 25% less to 4% more. Nor can it be told whether it asks less or passes the tests less often.
+
+| Row | What it is of a trial |
+| -- | -- |
+| `Dollars a trial` | What all its steps cost |
+| `review` | What its step `review` cost, over the trials that have one. With none, the row isn't there |
+| `Minutes a trial` | How long its steps took |
+| `Sent back by review` | How often its step `review` sent it back to an earlier step, by the log that hive kept of the trial. `sentBack` in `trials.jsonl` counts what other steps sent back too, such as `qa`. A trial whose card couldn't start counts as 0 |
+| `Asked you` | Whether one of its steps asked, also when hive answered, or it ended as `asked`. A gate that hive approved doesn't count |
+| `Tests passed at the end` | Whether the tests passed on what it left |
+
+- **Each task counts as much as any other.** The runs of a task on one side are averaged first, and then the tasks.
+- **The difference is over the tasks that hive finds a trial of on both sides,** and a line under the table says how many are left out. It doesn't find one that hasn't ended, or whose line in `trials.jsonl` it couldn't write or can't read. Each column is over all the tasks of its own side, so with some left out the two columns can differ by something else than the difference says. For dollars and minutes, it is the candidate's mean against the other's, in percent. For send-backs, it is how many more or fewer a trial has.
+- **The range after it says how far to trust it.** hive draws as many tasks from the same ones 2,000 times, where a task can come up twice or not at all, and takes the middle 95% of the differences that come out. When all of the range is on one side of 0, the difference is more than chance. The draws are the same each time, so the same trials always give the same range.
+- **A row of yes or no has counts in place of a range:** on how many tasks the candidate did better, worse and the same, by the share of each task's runs. Asking less is better, and so is passing the tests more. `p` is how likely chance alone would give a split of the better and the worse that is as uneven, by a two-sided sign test. The usual limit for more than chance is 0.05.
+- **The line on what can't show** is for a rate, such as how many trials ask. It is a guide to whether the benchmark is large enough, and no hard limit. Its points are `2.802 × sqrt(0.5 / (runs × tasks))`: how large a change in a rate of about a half has to be for about 4 in 5 benchmarks to show it, by a test that takes every trial as independent. `p` goes by task instead, so it can miss a change of that size more often, most of all with few tasks: with 6, it is under 0.05 only when all of them go the same way. A smaller change can show too, and a small `p` still counts. More tasks or more runs make the points smaller. The runs are the fewest that one of those tasks has on a side, so the points can be larger while some trials haven't ended.
+- **With fewer than 6 tasks on both sides, it says that these are too few to show a difference,** whatever the ranges are. With 5, chance alone has all of them go the same way in 1 of 16 benchmarks. When only one row is over so few, as when few trials have a step `review`, that row says so itself, as in `, over 3 tasks, too few to show a difference`.
+- **A trial that failed or that ended at a question counts in the rows too.** It can have ended early, and then it is cheap, quick and seldom sent back. A line under the table for each of the two says how many there are on each side. When that is more on one side, don't read its lower dollars and minutes as better.
+- **A trial is left out of only the row that it has no figure for:** the tests, when they weren't run, and the send-backs, when hive finds no log of it that agrees with its line in `trials.jsonl`, on its `steps` and its `sentBack`. That is so when the log is gone, can't be read, is empty or was cut off, or when hive couldn't keep it. When it couldn't even read it then, as `hive bench` said, the trial still counts as $0, 0 minutes and not asked in the other rows. A line under the table says how many trials the send-backs are without. A row whose difference is then over fewer tasks than the others says so, as in `, over 12 tasks`.
+- **`-` is for a side with no figure at all.** There is `no percentage` when the tasks on both sides have 0 as it is.
+- **With no candidate,** the table has one column and no difference.
+- **A line of `hive-bench.jsonl` or `trials.jsonl` that hive can't read is skipped,** such as one that was cut off when the disk was full, and a note at the end says how many were. One of `hive-bench.jsonl` can be of a newer benchmark than the one it shows.
+
+It exits with 1, and says why, when it finds no benchmark in the repo, none with that id, or no trial of it that ended, and when `hive-bench.jsonl` or the benchmark's `trials.jsonl` is there and can't be read.
+
+**`hive bench show --json` prints the same figures for a program,** with or without an id. Shares and percents are fractions there, so -16% is about `-0.16`, and what the table has as `-` or in words is `null`:
+
+| Key | What it is |
+| -- | -- |
+| `id`, `suite`, `factories`, `tasks`, `runs` | As in [`hive-bench.jsonl`](#what-hive-keeps-of-a-benchmark) |
+| `trials`, `failed`, `endedAsked` | How many trials ended, how many of those failed, and how many ended at a question, each with `as-is` and, with a candidate, `candidate` |
+| `withoutLog` | How many of the trials `sentBackByReview` is without, in the same form |
+| `planned` | How many trials there were to run in all |
+| `leftOut` | How many tasks hive finds no trial of on one side or both. It is 0 with no candidate |
+| `skipped` | How many lines hive couldn't read, as `benchmarks` for `hive-bench.jsonl` and `trials` for `trials.jsonl` |
+| `rows` | `dollars`, `reviewDollars`, `minutes`, `sentBackByReview`, `asked` and `testsPassed`, but no `reviewDollars` when no trial has a step `review`. Each has `as-is`, and with a candidate also `candidate`, `difference`, `tasks`, which is how many tasks that is over, and `range`, which is the low and the high end. The last two rows have `better`, `worse`, `same` and `p` in place of `range`, and their `difference` is that of the two shares |
+| `couldShow` | The `tasks` on both sides, the `runs` of each, the `points` that the line on what can't show has, and `enough`, which is `false` with fewer than 6 of those tasks. A row can be over fewer, by its own `tasks`. It is `null` with no candidate, or when hive finds no task with a trial on both sides |
+| `cost`, `stepHours` | The dollars of all the trials, and the hours of their steps |
+| `ended`, `hours` | `done` or `stopped`, and the hours from the start until then. Both are `null` when hive finds no line of its end |
 
 ## hive's own keys
 
