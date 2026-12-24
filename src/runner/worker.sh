@@ -228,18 +228,19 @@ sort_killed() {
 # marks on stdin, or it would find itself by them. ps has each process on one line, also
 # where a variable has several. It leaves out the environment of some, as of macOS's own
 # programs on a Mac. Linux, told by its /proc as in measure, has another option for the
-# environment than a Mac. This fails when ps tells of no process at all.
+# environment than a Mac. This fails when ps tells of no process at all, and when ps fails,
+# also after it has told of some: the last = comes only when it didn't.
 marked() {
   local -a all=(-E -ww -A)
   [ ! -r /proc/self/stat ] || all=(e -ww -A)
-  { printf '%s=1\n' "$@"; echo =; LC_ALL=C TZ=UTC ps "${all[@]}" -o pid= -o lstart= -o args=; } | LC_ALL=C awk '
-    !given && $0 == "=" { given = 1; next }
-    !given { marks[" " $0 " "]; next }
+  { printf '%s=1\n' "$@"; echo =; LC_ALL=C TZ=UTC ps "${all[@]}" -o pid= -o lstart= -o args= && echo =; } | LC_ALL=C awk '
+    $0 == "=" { part++; next }
+    !part { marks[" " $0 " "]; next }
     { any = 1 }
     /^ *[0-9]+ +[A-Z][a-z][a-z] +[A-Z][a-z][a-z] +[0-9]+ +[0-9]+:[0-9]+:[0-9]+ +[0-9]+ / {
       for (mark in marks) if (index($0 " ", mark)) { print $1, $2, $3, $4, $5, $6; next }
     }
-    END { exit !any }'
+    END { exit !(any && part == 2) }'
 }
 
 # Runs the command $1 in the login shell that the tests get. sudo gives them none of
@@ -406,11 +407,11 @@ holder() {
 }
 
 # Stops what the tests of the runs called "$@" have left running, whose scripts have gone
-# and so didn't do it. Only the runs' marks still tell what that is. The first look that
-# finds any sends a TERM to all that it found, and what starts later gets none. From 10
-# seconds after that, each look sends a KILL to all that it finds. It does this for all of
-# these runs at once, since a check of the machine has 30 seconds in all. This takes about
-# 20 of them at most while ps is quick.
+# and so didn't do it. It goes by the runs' marks alone, and not by what the counter of each
+# noted in ours. The first look that finds any sends a TERM to all that it found, and what
+# starts later gets none. From 10 seconds after that, each look sends a KILL to all that it
+# finds. It does this for all of these runs at once, since a check of the machine has 30
+# seconds in all. This takes about 20 of them at most while ps is quick.
 #
 # It ends once two looks in a row have found none, since a process can start another and
 # end in the middle of one. It gives up, and says nothing of it, 5 seconds after the first
@@ -426,8 +427,9 @@ stop_gone() {
       blind=0
       if [ -n "$found" ]; then none=0; else none=$((none + 1)); fi
       [ "$none" -lt 2 ] || return 0
-    elif [ -z "$end" ] || [ "$looked" -ge "$end" ]; then
-      blind=$((blind + 1))
+    else
+      found= # A ps that failed partway may have told of some, but the TERM is to go to all.
+      if [ -z "$end" ] || [ "$looked" -ge "$end" ]; then blind=$((blind + 1)); fi
       [ "$blind" -lt 20 ] || return 0
     fi
     if [ -n "$found" ] && [ -z "$end" ]; then
@@ -472,10 +474,17 @@ ahead() {
       END { if (any) for (n in id) if (!(id[n] in started) || (since[n] != "" && since[n] != started[id[n]])) print n }')
   fi
   if [ -n "$gone" ]; then
-    for n in $gone; do cleared+=("${names[n]}"); done
+    for n in $gone; do
+      cleared+=("${names[n]}")
+      unset "names[n]"
+    done
     [ -n "$tester" ] || stop_gone "${cleared[@]}" > /dev/null 2>&1
     for run in "${cleared[@]}"; do clear_run "$run"; done
-    count=$((count - ${#cleared[@]}))
+    # That can take a while, in which one that went on may have ended and removed its folder.
+    count=0
+    for run in ${names[@]+"${names[@]}"}; do # An empty array counts as unset in the bash of a Mac.
+      [ ! -s "$books/$run/holder" ] || count=$((count + 1))
+    done
   fi
   echo "$count"
 }
