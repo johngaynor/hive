@@ -27,9 +27,10 @@ export class ChangedRun extends HiveError {}
  * vouch for what was there before. The record also says which folder the run is
  * of, and that only once the run is there, so a run that isn't there though the
  * record names its folder was removed. It says of a benchmark's trial that it is
- * one, for when the run can't be gone by. Throws a HiveError when the record
- * can't be read or written, and leaves the run as it was then. So the new record
- * is written beside its place before the run is, and only put there afterwards.
+ * one, and of which repo, for when the run can't be gone by. Throws a HiveError
+ * when the record can't be read or written, and leaves the run as it was then. So
+ * the new record is written beside its place before the run is, and only put there
+ * afterwards.
  */
 export function saveRun(run: Run): void {
   const file = fileOf(run.folder);
@@ -41,7 +42,7 @@ export function saveRun(run: Run): void {
     hiveFolder(RECORDS);
     if (before !== null) save(record, [...before, hashOf(text)].join("\n"));
     rmSync(newOf(record), { force: true }); // One that a save left which was cut off could be written also in a folder where nothing can be renamed.
-    writeOwn(newOf(record), [hashOf(text), identity, ...(run.trial === undefined ? [] : [TRIAL])].join("\n"));
+    writeOwn(newOf(record), [hashOf(text), identity, ...(run.trial === undefined ? [] : [`${TRIAL}${JSON.stringify(run.trial.repo)}`])].join("\n"));
   });
   save(file, text);
   keeping(file, record, () => renameSync(newOf(record), record));
@@ -86,10 +87,10 @@ function recordFile(file: string): string {
   return path.join(homedir(), ".hive", RECORDS, hashOf(realpathSync.native(path.dirname(file))));
 }
 
-/** The line of a record that says that the run is of a benchmark's trial. */
-const TRIAL = "trial";
+/** How the line of a record begins that says that the run is of a benchmark's trial. The main folder of the real repo follows, as JSON, so that a line break in its path ends no line. */
+const TRIAL = "trial ";
 
-/** The lines of `record`, or null when there is no record: the hashes of the texts that hive may have saved last, the identity of the folder that it saved one in, and TRIAL when that one is of a trial. */
+/** The lines of `record`, or null when there is no record: the hashes of the texts that hive may have saved last, the identity of the folder that it saved one in, and the line that TRIAL begins when that one is of a trial. */
 function recorded(record: string): string[] | null {
   return read(record)?.split("\n") ?? null;
 }
@@ -135,12 +136,18 @@ export function readRun(checkout: string): Run | null {
   return readRunIn(fileOf(checkout), checkout);
 }
 
-/** Whether the run that hive last saved in `checkout` is of a benchmark's trial. It goes by hive's record, so it holds also once something else changed or removed the run. With no record, or one that can't be read, hive can't tell, and it says no. */
+/** Whether the run that hive last saved in `checkout` is of a benchmark's trial, as trialRepoOf tells it. */
 export function isTrialByRecord(checkout: string): boolean {
+  return trialRepoOf(checkout) !== null;
+}
+
+/** The main folder of the real repo, when the run that hive last saved in `checkout` is of a benchmark's trial, or null when it is of none. It goes by hive's record, so it holds also once something else changed or removed the run. With no record, or one that can't be read, hive can't tell, and it says null. */
+export function trialRepoOf(checkout: string): string | null {
   try {
-    return recordedOf(fileOf(checkout))?.includes(TRIAL) ?? false;
+    const line = recordedOf(fileOf(checkout))?.find((line) => line.startsWith(TRIAL));
+    return line === undefined ? null : (JSON.parse(line.slice(TRIAL.length)) as string);
   } catch (error) {
-    if (error instanceof ChangedRun) return false;
+    if (error instanceof ChangedRun) return null;
     throw error;
   }
 }
@@ -150,16 +157,6 @@ export function unprovenRun(checkout: string): Pick<Run, "card" | "started" | "h
   try {
     const { card, started, handoffs } = JSON.parse(textOf(fileOf(checkout))) as Run;
     return typeof card === "string" && typeof started === "string" && Array.isArray(handoffs) ? { card, started, handoffs } : null;
-  } catch {
-    return null;
-  }
-}
-
-/** The main folder of the real repo that the benchmark's trial in `checkout` is of, as its run says, whether hive saved it so or not, or null when there is no run, it can't be read or it is of no trial. It is only for the name that the trial's runs of the tests are counted under. */
-export function trialRepoOf(checkout: string): string | null {
-  try {
-    const { trial } = JSON.parse(textOf(fileOf(checkout))) as Run;
-    return typeof trial?.repo === "string" ? trial.repo : null;
   } catch {
     return null;
   }

@@ -125,7 +125,7 @@ lab-123, candidate, run 1 of 2: asked, $4.05, 18 minutes, tests failed
 Each trial works in [a repo of its own](#a-trials-repo), in `~/hive-bench/<id>/<task>-<side>-<n>`, at the commit that its task starts from, and ends before the steps in the suite's `stop-before`. [How a trial's card runs](#how-a-trials-card-runs) says what it does there. Then:
 
 1. hive keeps what it did, as below, and brings down its services.
-2. **It runs all the tests once on what the trial left,** committed or not, as `hive test` does with no areas. They are no part of the trial's cost or time. This run and those of the trial's steps count in [`hive compute`](tests.md#what-the-tests-use) under the real repo's name. The repo's services aren't up for them, so in a repo whose tests need its services they fail, whatever the trial did.
+2. **It runs all the tests once on what the trial left,** committed or not, as `hive test` does with no areas. They are no part of the trial's cost or time. The repo's services aren't up for them, so in a repo whose tests need its services they fail, whatever the trial did. [`hive compute`](tests.md#what-the-tests-use) counts each run of the tests in a trial, also those of its steps, in the real repo's row.
 3. It adds the trial's line and removes its repo. What it can't remove, it names as the benchmark ends, and that is yours to remove.
 
 **A trial that can't start, or that stops with no end, counts as `failed`, and the others go on.** So does one at a step that crashed. The line says why.

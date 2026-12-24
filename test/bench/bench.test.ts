@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { readLog } from "../../src/card/log.ts";
 import { git, works } from "../../src/git/git.ts";
 import { holder } from "../../src/lock.ts";
+import { readUses } from "../../src/runner/compute.ts";
 import { SERVICES_YAML, TAKES_AREAS, commands, copyOfFactory, fakeClaude, fakeDocker, setEnv } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
 import { BENCHES, benchRepo, claudeThat, done, inBenches, keptIn, linesIn, oneTask, promptOf, secondsIn, textIn, writeSuite } from "./suite-shared.ts";
@@ -80,6 +81,7 @@ printf 'a\\000\\377b' > new.bin`,
   const worktreeOf = ({ task, name }: { task: string; name: string }) => path.join(BENCHES, id, name, "repo-worktrees", `lab-1-the-card-${task}`);
   assert.deepEqual(textIn(path.join(box, "claude.log")).trim().split("\n"), trials.flatMap((trial) => [`start ${worktreeOf(trial)} of ${trial.task}`, `end ${worktreeOf(trial)}`]), "each has a folder of its own at its task's commit, and one ends before the next starts");
   assert.deepEqual(textIn(path.join(box, "just.log")).trim().split("\n"), trials.map((trial) => `test in ${worktreeOf(trial)}: changed`));
+  assert.deepEqual(readUses().map(({ repo, trial }) => [repo, trial]), trials.map(() => [path.basename(checkout), true]), "hive compute has each run of the tests as a trial's");
   const calls = claude.calls();
   assert.equal(calls.length, 8, "each trial runs one step, that of its label");
   for (const [i, { message }] of calls.entries()) {

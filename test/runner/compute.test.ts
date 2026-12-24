@@ -1,7 +1,7 @@
 // Starts hive: compute
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -11,7 +11,7 @@ import { fileOf } from "../../src/git/git.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { compute, countUse, readUses, secondsBefore, unevenBefore, usesOf } from "../../src/runner/compute.ts";
 import type { Use } from "../../src/runner/compute.ts";
-import { clonedRepo, newRun } from "../fake-claude.ts"; // Which also gives this file a home folder of its own.
+import { clonedRepo, newRun, spoilRecords } from "../fake-claude.ts"; // Which also gives this file a home folder of its own.
 
 const CLI = path.join(import.meta.dirname, "../../src/cli.ts");
 const FILE = path.join(homedir(), ".hive/compute.jsonl");
@@ -78,19 +78,30 @@ for (const [what, text, rows] of NAMES) {
   });
 }
 
-test("the runs of a repo leave out each damaged line, also one that is JSON, and are the oldest first, wherever their lines are", () => {
+test("hive compute has the runs of a repo's benchmark trials in the repo's row, and shows a line break in the name of a repo or a machine as a sign", () => {
+  const now = new Date(2026, 11, 14, 9, 0);
+  const used = (repo: string, cpu: number, more: object = {}) => ({ time: now.toISOString(), repo, seconds: 60, cpu: cpu * HOUR, ...more });
+  mkdirSync(path.dirname(FILE), { recursive: true });
+  writeFileSync(FILE, [used("shop", 4), used("shop", 2, { trial: true }), used("web\nAll 0.00", 1, { on: "mini-1\nAll 0.00" })].map((use) => `${JSON.stringify(use)}\n`).join(""));
+  const [, byMachine, byRepo] = compute(now).split("\n\n").map((part) => part.split("\n").map((line) => line.split(/ {2,}/).slice(0, 2)));
+  assert.deepEqual(byMachine!.slice(1), [["here", "6.00"], ["mini-1␊All 0.00", "1.00"]]);
+  assert.deepEqual(byRepo, [["shop", "6.00"], ["web␊All 0.00", "1.00"]]);
+});
+
+test("the runs of a repo leave out those of its benchmark trials and each damaged line, also one that is JSON, and are the oldest first, wherever their lines are", () => {
   const now = Date.now(); // usesOf goes by the clock.
   const at = (hoursAgo: number) => new Date(now - hoursAgo * HOUR * 1000).toISOString();
   const used = (hoursAgo: number, more: object = {}) => ({ time: at(hoursAgo), repo: "api", seconds: 60, cpu: HOUR, ...more });
   const ended = { on: "you@mini-1", waited: 3, passed: false, tests: 12, areas: ["step"], shard: "1/2", split: "a" };
   const card = { id: "LAB-1", title: "A title" };
-  const damaged = [{ time: "yesterday" }, { repo: undefined }, { seconds: undefined }, { cpu: "60" }, { on: 1 }, { areas: "step" }, { areas: ["step", 1] }, { shard: 2 }, { split: 2 }, { without: "step" }, { without: ["step", 1] }, { waited: "3" }, { waited: null }, { passed: "yes" }, { tests: "12" }, { card: null }, { card: { id: 1, title: "A title" } }, { card: { id: null } }];
+  const damaged = [{ time: "yesterday" }, { repo: undefined }, { seconds: undefined }, { cpu: "60" }, { on: 1 }, { areas: "step" }, { areas: ["step", 1] }, { shard: 2 }, { split: 2 }, { without: "step" }, { without: ["step", 1] }, { waited: "3" }, { waited: null }, { passed: "yes" }, { trial: "yes" }, { tests: "12" }, { card: null }, { card: { id: 1, title: "A title" } }, { card: { id: null } }];
   mkdirSync(path.dirname(FILE), { recursive: true });
   writeFileSync(FILE, [
     JSON.stringify(used(1, { ...ended, card })),
     "null",
     "{}",
     ...damaged.map((more) => JSON.stringify(used(2, { ...ended, card, ...more }))),
+    JSON.stringify(used(3, { ...ended, card, trial: true })),
     JSON.stringify(used(30)), // As a line from before hive kept the rest.
     '{"time":"2026-12-1',
   ].join("\n"));
@@ -152,23 +163,40 @@ for (const [what, run, counts, without] of BEFORE) {
   });
 }
 
-/** Each row is what a benchmark's trial has for its run, and the name of the repo that its runs of the tests count under. The trial's own repo is called repo. */
-const TRIALS: [what: string, spoil: (file: string) => void, repo: string][] = [
-  ["by its run", () => {}, "shop"],
-  ["also when something else changed its run", (file) => writeFileSync(file, readFileSync(file, "utf8").replace("A card", "Another card")), "shop"],
-  ["and those of one whose run is gone under its own repo", (file) => rmSync(file), "repo"],
+/** Writes a run into `file` that says that it is of a trial of the repo in `repo`, as something other than hive could. */
+const forge = (file: string, repo: string) => writeFileSync(file, JSON.stringify({ ...newRun("A card", "/code/repo"), trial: { stopBefore: [], repo } }));
+
+/** Each row is where the tests run, in a trial of the repo shop, or in a card's worktree or the main folder of the repo called repo, what is done to the run there, and whether they then count as a trial's of shop, or else as repo's. The trial's own repo is called repo too. */
+const COUNTED: [what: string, where: "trial" | "card" | "main folder", act: (file: string, t: TestContext) => void, isTrial: boolean][] = [
+  ["a benchmark's trial", "trial", () => {}, true],
+  ["a trial whose run something else changed to be of another repo", "trial", (file) => forge(file, "/code/web"), true],
+  ["a trial whose run something else changed to no JSON", "trial", (file) => writeFileSync(file, "{"), true],
+  ["a trial whose run something else removed", "trial", (file) => rmSync(file), true],
+  ["a trial, while the folder of hive's records can't be read", "trial", (_, t) => spoilRecords(t), false],
+  ["a card", "card", () => {}, false],
+  ["a card whose run something else changed to be a trial's", "card", (file) => forge(file, "/code/shop"), false],
+  ["a repo's main folder that something else put a trial's run in", "main folder", (file) => forge(file, "/code/shop"), false],
 ];
 
-for (const [what, spoil, repo] of TRIALS) {
-  test(`the runs of a benchmark's trial count under the real repo's name, ${what}`, (t) => {
-    const { folder } = makeWorktree(clonedRepo(t).checkout, "A card");
-    saveRun({ ...newRun("A card", folder), trial: { stopBefore: [], repo: "/code/shop" } });
-    spoil(fileOf(folder));
+for (const [what, where, act, isTrial] of COUNTED) {
+  test(`the tests of ${what} count ${isTrial ? "as a trial's under the real repo's name" : "under the name of the repo that they ran in, and as no trial's"}, and hive goes by runs of the same kind for how long they take, and by the others only when there are none`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const folder = where === "main folder" ? checkout : makeWorktree(checkout, "A card").folder;
+    if (where !== "main folder") saveRun({ ...newRun("A card", folder), ...(where === "trial" && { trial: { stopBefore: [], repo: "/code/shop" } }) });
+    act(fileOf(folder), t);
+    const kind = isTrial ? { repo: "shop", trial: true } : { repo: "repo" };
+    const history = [{ repo: "shop", seconds: 100 }, { repo: "shop", trial: true, seconds: 200 }, { repo: "repo", seconds: 400 }, { repo: "repo", trial: true, seconds: 800 }];
+    const has = (lines: typeof history) => writeFileSync(FILE, lines.map((line) => `${JSON.stringify({ ...PASSED, areas: undefined, ...line })}\n`).join(""));
     mkdirSync(path.dirname(FILE), { recursive: true });
-    writeFileSync(FILE, ["shop", "repo"].map((name, i) => `${JSON.stringify({ ...PASSED, areas: undefined, repo: name, seconds: 100 + i })}\n`).join(""));
-    assert.equal(secondsBefore(folder, []), repo === "shop" ? 100 : 101);
+
+    has(history);
+    assert.equal(secondsBefore(folder, []), isTrial ? 200 : 400);
+    has(history.filter(({ trial = false }) => trial !== isTrial));
+    assert.equal(secondsBefore(folder, []), isTrial ? 100 : 800, "with none of the same kind");
+
+    has([]);
     countUse(folder, { seconds: 5, cpu: 9 });
-    assert.deepEqual(readUses().map((use) => use.repo), ["shop", "repo", repo]);
+    assert.deepEqual(readUses().map(({ time: _time, ...use }) => use), [{ ...kind, seconds: 5, cpu: 9 }]);
   });
 }
 
@@ -216,6 +244,7 @@ const SLOWEST: [what: string, lines: object[], slowest: [shard: number, of: numb
   ["an even run and a newer uneven one with a shard that failed", [...splitOn(20, EVEN), ...splitOn(21, UNEVEN).map((line, i) => (i === 3 ? { ...line, passed: false } : line))], null],
   ["an even run and a newer uneven one with a shard that has no line", [...splitOn(20, EVEN), ...splitOn(21, UNEVEN).toSpliced(3, 1)], null],
   ["an even run and a newer uneven one of some areas", [...splitOn(20, EVEN), ...splitOn(21, UNEVEN, { areas: ["card"] })], null],
+  ["an even run and a newer uneven one of a benchmark's trial", [...splitOn(20, EVEN), ...splitOn(21, UNEVEN, { trial: true })], null],
   ["only a run that went as one", [{ ...PASSED, areas: undefined }], null],
   ["no run", [], null],
 ];

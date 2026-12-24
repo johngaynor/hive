@@ -10,6 +10,7 @@ import { trialRepoOf } from "../card/run-file.ts";
 import { OWN, bare, isOwnName, ownName } from "./reach.ts";
 import { hiveFolder } from "../files.ts";
 import { worktreesOf } from "../git/worktree.ts";
+import { inOneLine } from "../plain.ts";
 
 /** One run of the tests that ended by itself. */
 export interface Use {
@@ -17,6 +18,8 @@ export interface Use {
   time: string;
   /** The name of the repo's main folder. For a benchmark's trial, that is the real repo's. */
   repo: string;
+  /** Whether it ran in a benchmark's trial. Any other run has none. */
+  trial?: boolean | undefined;
   /** The other machine that it ran on. With none, it ran here. */
   on?: string | undefined;
   /** How long it took, without its wait in line. */
@@ -50,8 +53,8 @@ const HOUR = 3600;
 const PERIODS: [name: string, days: number][] = [["today", 1], ["7 days", 7], ["30 days", 30]];
 
 /** Counts a run of the tests of `checkout`. */
-export function countUse(checkout: string, run: Omit<Use, "time" | "repo">): void {
-  const use: Use = { time: new Date().toISOString(), repo: repoOf(checkout), ...run };
+export function countUse(checkout: string, run: Omit<Use, "time" | "repo" | "trial">): void {
+  const use: Use = { time: new Date().toISOString(), ...whoseTests(checkout), ...run };
   try {
     hiveFolder();
   } catch {
@@ -77,7 +80,7 @@ export function compute(now = new Date()): string {
   const by = (nameOf: (use: Use) => string) => {
     const used = (name: string) => hours(longest.filter((use) => nameOf(use) === name));
     const names = [...new Set(longest.map(nameOf))].sort((a, b) => used(b) - used(a));
-    return names.map((name) => hoursOf(name, (use) => nameOf(use) === name));
+    return names.map((name) => hoursOf(inOneLine(name), (use) => nameOf(use) === name)); // A folder can have a line break in its name.
   };
   const rows = [
     ["", ...PERIODS.map(([name]) => name)],
@@ -97,12 +100,12 @@ Rent is what Linux VMs on AWS would cost, at $${RENT} for each vCPU-hour. That i
 could be, since you also pay for a VM while it starts and while its tests wait.`;
 }
 
-/** The runs of the tests of the repo whose main folder is called `repo` that ended in the last `days` × 24 hours, the oldest first, each without its card, with the machine as in Use. A line that isn't a run is left out. It throws when they can't be read, so that this isn't taken for no runs. */
+/** The runs of the tests of the repo whose main folder is called `repo` that ended in the last `days` × 24 hours, the oldest first, each without its card, with the machine as in Use. Those in a benchmark's trial are left out, since they are of an older commit, and so is a line that isn't a run. It throws when they can't be read, so that this isn't taken for no runs. */
 export function usesOf(repo: string, days: number): Omit<Use, "card">[] {
   const now = Date.now();
   const name = ownName();
   return readUses()
-    .filter((use) => use.repo === repo && now - Date.parse(use.time) < days * 24 * HOUR * 1000)
+    .filter((use) => use.repo === repo && use.trial !== true && now - Date.parse(use.time) < days * 24 * HOUR * 1000)
     .sort((a, b) => Date.parse(a.time) - Date.parse(b.time))
     .map(({ card: _card, ...use }) => ({ ...use, on: otherThan(name, use.on) }));
 }
@@ -145,13 +148,22 @@ export function secondsBefore(checkout: string, areas: string[], without: string
  * in any order. Each run is its lines: one, or one for each shard of a split run,
  * which ended when the last of them did. One with a shard that failed or has no line
  * didn't pass, and a shard with no id is part of no run. A run of the areas that
- * left out none of those, or others, is another run. It throws when the runs can't
- * be read.
+ * left out none of those, or others, is another run. A benchmark's trial starts from
+ * an older commit, whose tests can take much longer or shorter than those of now. So
+ * the runs in the repo's trials count only for a trial, and the others only for a
+ * checkout that is none, unless there are only runs of the other kind. It throws when
+ * the runs can't be read.
  */
 function runsBefore(checkout: string, areas: string[], without: string[]): Use[][] {
-  const repo = repoOf(checkout);
+  const { repo, trial = false } = whoseTests(checkout);
   const [asked, leftOut] = [setOf(areas), setOf(without)];
   const lines = readUses().filter((use) => use.repo === repo && setOf(use.areas) === asked && setOf(use.without) === leftOut);
+  const same = passedIn(lines.filter((use) => (use.trial ?? false) === trial));
+  return same.length > 0 ? same : passedIn(lines);
+}
+
+/** The runs in `lines` that passed, as runsBefore gives them. */
+function passedIn(lines: Use[]): Use[][] {
   const asOne = lines.filter(({ shard }) => shard === undefined).map((use) => [use]);
   const split = Map.groupBy(lines.filter((use) => use.shard !== undefined && use.split !== undefined), (use) => use.split);
   const ended = (run: Use[]) => Math.max(...run.map(({ time }) => Date.parse(time)));
@@ -194,9 +206,10 @@ function setOf(areas: string[] = []): string {
   return [...new Set(areas.map((area) => area.replace(/\/+$/, "")))].sort().join(" ");
 }
 
-/** The name of the main folder of the repo that `checkout` is of, as in Use. A benchmark's trial is in a repo of its own, whose main folder is called the same in every trial, so it goes by the real repo that its run names. */
-function repoOf(checkout: string): string {
-  return path.basename(trialRepoOf(checkout) ?? worktreesOf(checkout).repo);
+/** The repo that `checkout` is of, and whether it is a benchmark's trial, both as in Use. A trial is in a repo of its own, whose main folder is called the same in every trial, so it goes by the real repo that hive's record of the trial names. While hive can't read that record, the trial counts as any other checkout of its own repo. */
+function whoseTests(checkout: string): Pick<Use, "repo" | "trial"> {
+  const real = trialRepoOf(checkout);
+  return real === null ? { repo: path.basename(worktreesOf(checkout).repo) } : { repo: path.basename(real), trial: true };
 }
 
 /** The machine that a run was on, as in Use, or nothing when that is this computer, also when the run is stored under the name that it has now, which is `own`. */
@@ -218,9 +231,9 @@ export function readUses(): Use[] {
 
 /** Whether a line has all that a run has, each of the right kind. A damaged one can still be JSON. */
 function isUse(line: unknown): line is Use {
-  const { time, repo, on, waited, seconds, cpu, passed, tests, card, areas, shard, split, without } = (line ?? {}) as Partial<Record<keyof Use, unknown>>;
+  const { time, repo, trial, on, waited, seconds, cpu, passed, tests, card, areas, shard, split, without } = (line ?? {}) as Partial<Record<keyof Use, unknown>>;
   return typeof time === "string" && !Number.isNaN(Date.parse(time)) && typeof repo === "string" && (on === undefined || typeof on === "string") && Number.isFinite(seconds) && Number.isFinite(cpu)
-    && (waited === undefined || Number.isFinite(waited)) && (passed === undefined || typeof passed === "boolean") && (tests === undefined || Number.isFinite(tests)) && (card === undefined || isCard(card))
+    && (waited === undefined || Number.isFinite(waited)) && [trial, passed].every((is) => is === undefined || typeof is === "boolean") && (tests === undefined || Number.isFinite(tests)) && (card === undefined || isCard(card))
     && [areas, without].every((names) => names === undefined || (Array.isArray(names) && names.every((area) => typeof area === "string"))) && [shard, split].every((text) => text === undefined || typeof text === "string");
 }
 
