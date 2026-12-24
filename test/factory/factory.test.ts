@@ -7,9 +7,10 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { parse, stringify } from "yaml";
-import { FactoryError, firstStep, graphOf, mermaid, readFactory, readRoutine } from "../../src/factory/factory.ts";
+import { FactoryError, firstStep, graphOf, mermaid, readFactory, readRoutine, splitTop } from "../../src/factory/factory.ts";
 import type { Factory } from "../../src/factory/factory.ts";
 import { readImports } from "../../src/factory/imports.ts";
+import { readOwnRoutine } from "../../src/routine/routine.ts";
 import { DEFAULT, DOCS, FACTORY, copyOfFactory, copyOfFactoryWithNoModels, swap } from "../fake-claude.ts";
 import { nested } from "./nested-shared.ts";
 
@@ -324,7 +325,7 @@ const ROUTINES: [routine: string, step: string, agent: string, runs: RegExp, nev
 ];
 
 for (const [routine, step, agent, runs, never, pulls, uses, mayStart] of ROUTINES) {
-  test(`the ${routine} routine has one step, with a prompt for it, which says how many runs to make, and for its agent`, () => {
+  test(`the ${routine} routine has one step, with a prompt for it, which says how many runs to make, and for its agent, and one automation, which names that step and hive do`, () => {
     const folder = path.join(import.meta.dirname, "../../routines", routine);
     assert.deepEqual([readRoutine(folder).name, readRoutine(folder).pulls, readRoutine(folder).uses], [routine, pulls, uses]);
     const { steps, agents } = readFactory(folder);
@@ -334,6 +335,11 @@ for (const [routine, step, agent, runs, never, pulls, uses, mayStart] of ROUTINE
       assert.notEqual(prompt, "", `${name} has a prompt`);
       if (never !== null) assert.doesNotMatch(prompt, never, `the prompt of ${name} works in any repo`);
     }
+    assert.deepEqual(readdirSync(path.join(folder, "automations"), { recursive: true }).sort(), [routine, `${routine}/automation.md`]);
+    const { top } = splitTop(readFileSync(path.join(folder, "automations", routine, "automation.md"), "utf8"))!;
+    const { name: displayName } = parse(readFileSync(path.join(folder, "factory.yaml"), "utf8"));
+    assert.deepEqual(parse(top), { displayName, stage: step, triggers: [{ provider: "hive", event: "do" }] });
+    assert.deepEqual(readOwnRoutine(folder), readRoutine(folder), "hive do takes it, and reads what it would with no automation");
   });
 }
 
