@@ -12,7 +12,7 @@ import { isDeepStrictEqual, promisify } from "node:util";
 import { rentedCost, scalingChart } from "../../herdr/mods/hive/scaling-chart.js";
 import { dispatcherFile } from "../../src/runner/reach.ts";
 import { setEnv } from "../fake-claude.ts";
-import { context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
+import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
 
 const ROOT = path.join(import.meta.dirname, "../..");
 const MINUTE = 60_000;
@@ -20,11 +20,16 @@ const MINUTE = 60_000;
 const RANGES = ["24 hours", "7 days", "30 days"] as const;
 type Range = (typeof RANGES)[number];
 
+/** The node of the layout with that id. */
+function nodeOf(layout: any, id: string): any {
+  const nodes = (node: any): any[] => [node, ...(node.children ?? []).flatMap(nodes)];
+  return nodes(layout).find((node) => node.id === id);
+}
+
 /** The layout `name`, with `view` of hive-v3 active when that is given. */
 function layoutOf(name: string, view?: string) {
   const layout = JSON.parse(readFileSync(path.join(ROOT, `herdr/layouts/${name}.json`), "utf8"));
-  const nodes = (node: any): any[] => [node, ...(node.children ?? []).flatMap(nodes)];
-  if (view !== undefined) nodes(layout).find(({ id }) => id === "v3-views").active = `v3-${view}`;
+  if (view !== undefined) nodeOf(layout, "v3-views").active = `v3-${view}`;
   return layout;
 }
 
@@ -422,6 +427,83 @@ test("the Scaling trends tile has 5 parts of 9 above its middle line, a mark and
   assert.deepEqual(ids.get("scaling-lines").kids.map((line: any) => [ninths(line.atTop), line.fill]), [[0, "border"], [2.5, "border"], [5, "input"], [7, "border"], [9, "border"]]);
   assert.deepEqual(ids.get("scaling-tick-lines").kids.map((line: any) => its(line, "atLeft", "fill")), [["0%", "border"], ["50%", "border"], ["99%", "border"]]);
   assert.deepEqual(ids.get("scaling-ticks").kids.map((tick: any) => its(tick,"atLeft", "padLeft", "atRight")), [["0%", 4, null], ["50%", 4, null], [null, null, 0]], "each is 4 right of its line, as in the design, but for the last, which would be cut off there");
+});
+
+/** How high the tile is in the layout. */
+const TILE = nodeOf(layoutOf("hive-v3"), "v3-scaling").size.px;
+/** What the frame takes: 10 of padding and 1 of border, above and below. */
+const FRAME = 22;
+/** How high the chart's heading is: its text of 11 at the kit's own line height, which is taken to be about 1.618, since the stand-in doesn't have it. */
+const HEADING = Math.ceil(11 * 1.618);
+/** Each row is what scaling.ts prints and how high the bars are then. */
+const HEIGHTS: [what: string, said: object, bars: number][] = [
+  ["with no red line", CHARTS, 136],
+  ["with the red line under its title", { ...CHARTS, median: NO_LOAD }, 114],
+];
+for (const [what, said, high] of HEIGHTS) {
+  test(`the Scaling trends tile ${what} has bars ${high} high, and all of its chart fits in the 250 that the layout gives it`, async () => {
+    const { see, answer } = await tile();
+    await answer(says(said));
+    const { ids } = see();
+    const { apart, kids: rows } = ids.get("scaling");
+    const [value, words] = ids.get("scaling-figures").kids[0].kids;
+    const head = value.textSize + ids.get("scaling-figures").kids[0].apart + words.high; // The highest in the title's row. The figure's line is as high as its text.
+    const machines = ids.get("scaling-machines");
+    const [, plot] = machines.kids;
+    const [bars, ticks] = plot.kids[1].kids;
+    assert.deepEqual([ids.get("scaling-marks").high, bars.high], [high, high], "the marks are beside their lines");
+    const unread = ids.get("scaling-unread")?.high ?? 0;
+    const all = FRAME + head + unread + apart * (rows.length - 1) + HEADING + machines.apart + plot.padTop + bars.high + plot.kids[1].apart + ticks.high;
+    assert.equal(TILE, 250);
+    assert.ok(all <= TILE, `its parts are ${all} high together`);
+  });
+}
+
+/** How wide a part of the title's row is with nothing cut: its texts, at 0.6 of their size for a character, which is more than most take, with the gaps between what is side by side. The stand-in doesn't have padding. */
+function wideOf(el: any, size = 12): number {
+  if (typeof el === "string") return el.length * size * 0.6;
+  const [own, stacked, apart] = its(el, "textSize", "stacked", "apart");
+  const each: number[] = el.kids.map((kid: any) => wideOf(kid, own ?? size));
+  return stacked === "across" ? each.reduce((sum, wide) => sum + wide, 0) + (apart ?? 0) * (each.length - 1) : Math.max(0, ...each);
+}
+/** The padding and the border of the choice of range: 9 at both sides of each of the three, and 2 and 1 around them. */
+const CHOICES_PAD = 3 * 18 + 6;
+/** Each row is how wide the window is, how wide the tile is in it, which is 0.6 of all but 12 less 452, and whether all of the title's row fits. */
+const ROOMS: [window: number, tile: number, fits: boolean][] = [
+  [2600, 1100, true],
+  [1920, 692, false],
+  [1728, 577, false],
+  [1512, 448, false],
+];
+for (const [window, wide, fits] of ROOMS) {
+  test(`in a window ${window} wide, the Scaling trends tile has the whole choice of range in its title's row, ${fits ? "with all the figures" : "and leaves out the figures that don't fit"}`, async () => {
+    const { see, answer } = await tile();
+    await answer(says(CHARTS));
+    const { ids } = see();
+    const { apart, kids } = ids.get("scaling").kids[0];
+    const figures = ids.get("scaling-figures");
+    assert.equal(kids.at(-1), ids.get("scaling-ranges"), "the choice is the last of the row");
+    /** How much of the row a part takes when there is no room to spare. */
+    const least = (part: any): number => {
+      const [fixed, grows, leastWide] = its(part, "fixed", "grows", "leastWide");
+      return fixed ? wideOf(part) : grows ? 0 : (leastWide ?? wideOf(part));
+    };
+    const total = (width: (part: any) => number) => 26 + CHOICES_PAD + apart * (kids.length - 1) + kids.reduce((sum: number, part: any) => sum + width(part), 0); // The frame has 12 of padding and 1 of border on each side.
+    const taken = total(least);
+    assert.ok(taken <= wide, `the row takes at least ${Math.round(taken)} of ${wide}`);
+    assert.equal(total(wideOf) <= wide, fits, `all of it takes ${Math.round(total(wideOf))} of ${wide}`);
+    // A figure that doesn't fit goes to a second line, which isn't seen, so that none is cut to another number.
+    const [value, words] = figures.kids[0].kids;
+    assert.deepEqual(its(figures, "wraps", "clips", "high"), [true, true, value.textSize + figures.kids[0].apart + words.high]);
+    assert.ok(figures.kids.every((one: any) => one.fixed === true), "a figure keeps its width");
+  });
+}
+
+test("the samples of the Scaling trends tile are as high as the layout has it", async () => {
+  await tile(); // main.js goes first, as in Herdr, since its files import each other.
+  const { samples, daySamples, monthSamples } = await import("../../herdr/mods/hive/scaling-tile.js");
+  const all: any[] = [samples, daySamples, monthSamples].flatMap((draw) => draw(THEME));
+  assert.deepEqual(all.map(({ high }) => high), all.map(() => TILE));
 });
 
 test("the Scaling trends tile reads once a minute only while Compute shows, and at once when that comes on, also after Vibe", async () => {
