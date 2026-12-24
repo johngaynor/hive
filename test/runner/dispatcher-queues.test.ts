@@ -571,28 +571,53 @@ const waits = setInterval(() => {
 }, 10);
 `;
 
-/** Notes its id in the file "keeper", and goes on after a TERM. Once there is a file "killed", it starts another in a session of its own, which adds its id there and only goes on. */
+/** Notes its id in the file "keeper", and goes on after a TERM. Two seconds after there is a file "killed", it starts a process that only goes on, in a session of its own, and adds its id there. Until it has done that, there is a file "starting". */
 const STARTS_ONE = `const { spawn } = require("node:child_process");
-const { appendFileSync, existsSync } = require("node:fs");
+const { appendFileSync, existsSync, rmSync, writeFileSync } = require("node:fs");
 process.chdir(process.env.HOME);
 process.on("SIGTERM", () => {});
+writeFileSync("starting", "");
 appendFileSync("keeper", process.pid + "\\n");
 ${GOES_ON};
-const waits = process.argv[2] ? undefined : setInterval(() => {
+const waits = setInterval(() => {
   if (!existsSync("killed")) return;
   clearInterval(waits);
-  spawn(process.execPath, [__filename, "the second"], { detached: true, stdio: "ignore" });
+  setTimeout(() => {
+    const second = spawn(process.execPath, ["-e", "${GOES_ON}"], { detached: true, stdio: "ignore" });
+    appendFileSync("keeper", second.pid + "\\n");
+    rmSync("starting");
+  }, 2000);
 }, 10);
 `;
 
-/** A kill for the worker's bash that sends nothing to the processes in the file "keeper", as if they were another user's, which the tests can't start. It makes the file "killed" at the first KILL that would go to one. */
+/**
+ * A kill for the worker's bash that sends nothing to the processes in the file
+ * "keeper", as if they were another user's, which the tests can't start. It makes
+ * the file "killed" at the first KILL that would go to one. So that no row goes by
+ * how fast the machine is, each KILL after that waits until STARTS_ONE has noted
+ * the one that it starts, and one that goes to what a KEEPER started last lasts
+ * until that has started the next.
+ */
 const SPARES = `kill() {
-  local one
+  local one last tries IFS=" "
   local -a to=()
+  if [ "$1" = -KILL ] && [ -e "$HOME/killed" ]; then
+    for tries in {1..200}; do
+      [ -e "$HOME/starting" ] || break
+      sleep 0.05
+    done
+  fi
   for one in "$@"; do
     if ! grep -qxF -e "$one" "$HOME/keeper"; then to+=("$one"); elif [ "$1" = -KILL ]; then : > "$HOME/killed"; fi
   done
-  builtin kill "\${to[@]}"
+  last=$(tail -n 1 "$HOME/kept" 2> /dev/null)
+  builtin kill "\${to[@]}" || return
+  if [ "$1" = -KILL ] && [ -n "$last" ] && [[ " \${to[*]} " = *" $last "* ]]; then
+    for tries in {1..200}; do
+      [ "$(tail -n 1 "$HOME/kept")" = "$last" ] || break
+      sleep 0.05
+    done
+  fi
 }
 `;
 
@@ -617,7 +642,7 @@ const STARTS_MORE = "this Mac: what the tests left running still starts new proc
 /** Each row is which process that the tests left goes on, its script, which notes the id in the file "keeper", with those of others that go on, a kill for the worker's bash, and what hive test then says. ID stands there for each of the ids in that file, and N for one or more that aren't. */
 const CANT_STOP: [which: string, script: string, kill: string, says: string][] = [
   ["that can't be stopped, such as one of another user,", `require("node:fs").writeFileSync(process.env.HOME + "/keeper", String(process.pid)); ${GOES_ON}`, SPARES, `${CANT_BE_STOPPED} ID\n`],
-  ["that can't be stopped, with another that it starts after its KILL and that can't be either,", STARTS_ONE, SPARES, `${CANT_BE_STOPPED} ID ID\n`],
+  ["that can't be stopped, with another that it starts 2 seconds after its KILL and that can't be either,", STARTS_ONE, SPARES, `${CANT_BE_STOPPED} ID ID\n`],
   ["that can't be stopped, and starts another in place of each that is,", KEEPER, SPARES, `${CANT_BE_STOPPED} ID\n${STARTS_MORE} N\n`],
   ["that starts another each time before it is stopped", NEXT, OUTRUNS, `${STARTS_MORE} N\n`],
 ];
