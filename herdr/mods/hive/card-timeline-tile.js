@@ -63,6 +63,8 @@ const ENDED = 92;
 const ROW = 25;
 const STATUS = 20;
 const CHIP = 18;
+/** The least height of the table's rows, which is room for 3. */
+const LEAST = 3 * ROW;
 /** How strong the fill of a step behind the card is, as in the design. */
 const FILL = 0.2;
 /** How strong the accent is behind the row of a step that runs, as in the design. */
@@ -193,8 +195,10 @@ function tile(t, picked, shown, presses, chart = null) {
     .child(h_flex().id("card-timeline-head").flex_none().w_full().gap(10).items_center()
       .child(about(t, card))
       .child(buttons(t, picked, can, presses)))
-    .when(why !== null, (el) => el.child(div().id("card-timeline-stop-why").flex_none().w_full().text_color(t.ansi1).child(plain(why))))
-    .children(under(t, shown, chart));
+    // Where these don't fit, as in a narrow tile, whose legend and figures take more lines, this scrolls, since the table keeps its least height.
+    .child(v_flex().id("card-timeline-body").flex_1().min_h(0).w_full().gap(GAP).overflow_y_scrollbar()
+      .when(why !== null, (el) => el.child(div().id("card-timeline-stop-why").flex_none().w_full().text_color(t.ansi1).child(plain(why))))
+      .children(under(t, shown, chart)));
 }
 
 /** Issue, for a card whose issue has a web page, and Stop, for one that can be stopped, dimmed unless it `can` be pressed now. A card that isn't fresh has no Stop: it may have ended its steps since, and `hive stop` would then hold it back from merging. */
@@ -320,7 +324,7 @@ function table(t, rows) {
       .child(figure().child("Cost"))
       .child(cell(ENDED).child("Ended"))
       .child(rest().child("Then")),
-    v_flex().id("card-timeline-rows").flex_1().min_h(0).w_full().pr(8).overflow_y_scrollbar()
+    v_flex().id("card-timeline-rows").flex_1().min_h(LEAST).w_full().pr(8).overflow_y_scrollbar()
       .children(rows.map(({ at, took, cost, ended, ...its }, i) => {
         const [step, then] = [its.step, its.then].map(plain);
         return line().id(`card-timeline-row-${i}`).relative().h(ROW).border_t(1).border_color(t.border).text_size(11)

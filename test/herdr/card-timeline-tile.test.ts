@@ -143,10 +143,12 @@ test("the Card timeline tile says to pick a card, and after a click on one in Pi
 
 /** The parts of the tile that have figures, a chart and a table, from the top down. */
 const PARTS = ["card-timeline-head", "card-timeline-figures","card-timeline-title-of-chart", "card-timeline-chart", "card-timeline-columns", "card-timeline-rows"];
-/** Those of them that are there, in the order they are drawn. */
-const partsOf = (ids: Map<string, any>) => ids.get("tile").kids.flatMap((kid: any) => (PARTS.includes(kid.elementId) ? [kid.elementId] : []));
+/** What is in the tile, with what is in its body in place of that, in the order they are drawn. */
+const partsIn = (ids: Map<string, any>) => ids.get("tile").kids.flatMap((kid: any) => (kid.elementId === "card-timeline-body" ? kid.kids : [kid]));
+/** Those of PARTS that are there, in that order. */
+const partsOf = (ids: Map<string, any>) => partsIn(ids).flatMap((kid: any) => (PARTS.includes(kid.elementId) ? [kid.elementId] : []));
 
-test("a table of 60 rows in the Card timeline tile has them all, and scrolls, under the chart", async (t) => {
+test("a table of 60 rows in the Card timeline tile has them all, and scrolls, under the chart, and keeps room for 3 where the tile is too low, whose parts under the head row then scroll together", async (t) => {
   const { see, answer } = await timeline(t, { pick: "a", width: WIDE });
   see();
   await answer(prints({ lines: Array.from({ length: 60 }, (_, i) => line(at(9, i), "plan", "started")) }));
@@ -154,8 +156,12 @@ test("a table of 60 rows in the Card timeline tile has them all, and scrolls, un
   assert.deepEqual(partsOf(ids), PARTS);
   assert.deepEqual(its(ids.get("card-timeline-chart"), "fixed"), [true]);
   const rows = ids.get("card-timeline-rows");
-  assert.deepEqual([rows.kids.length, ...its(rows, "scrollsY", "grows", "leastHigh")], [60, true, true, 0]);
+  assert.deepEqual([rows.kids.length, ...its(rows, "scrollsY", "grows", "leastHigh")], [60, true, true, 3 * rows.kids[0].high]);
   assert.ok(rows.kids.every((one: any) => its(one, "fixed")[0]), "no row gives up its height");
+  const body = ids.get("card-timeline-body");
+  assert.deepEqual(its(body, "scrollsY", "grows", "leastHigh"), [true, true, 0], "it is as high as the tile has room for, and not as what it holds");
+  assert.deepEqual([body.kids.at(-1).elementId, ids.get("tile").kids.map(({ elementId }: any) => elementId)], ["card-timeline-rows", ["card-timeline-head", "card-timeline-body"]]);
+  assert.ok(body.kids.slice(0, -1).every((one: any) => its(one, "fixed")[0]), "no other part gives up its height");
 });
 
 /** The words in an element, and the elements of a kind in the chart, the first first. */
@@ -399,6 +405,7 @@ test("Stop in the Card timeline tile runs hive stop in the card's folder once, a
   await failStop();
   assert.equal(cx.later.notified, 1, "the end of hive stop draws the tile again");
   assert.deepEqual(says(), [...HEAD_A, ["Issue", "foreground"], ["Stop", "foreground"], ["Its agent␛ is still at work.", "ansi1"], ["Looking…", "muted"]]);
+  assert.equal(see().ids.get("card-timeline-body").kids[0].elementId, "card-timeline-stop-why", "a long reason scrolls with what is under it");
   picks("b");
   assert.deepEqual([why(), its(button(), "alpha"), "click" in button()], [undefined, [null], true], "another card has none of it, and can be stopped");
   picks("a");
