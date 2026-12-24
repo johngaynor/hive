@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { readDid } from "../../src/card/log.ts";
 import { git } from "../../src/git/git.ts";
 import { isOutOfDate, newWatch, pass } from "../../src/watch/watch.ts";
@@ -30,36 +31,63 @@ test("the checkout's main follows origin's, whoever merged what, and keeps edits
   assert.deepEqual(didOf(checkout), ["repo: Has the latest main"]);
 });
 
-/** Each row is a change to a repo with hive's code in it, whether the watch runs that code, and whether it is out of date once it has looked. */
-const CHANGES: [what: string, change: (repo: ReturnType<typeof clonedRepo>) => void, own: boolean, outOfDate: boolean][] = [
+type Cloned = ReturnType<typeof clonedRepo>;
+
+const pull = ({ checkout }: Cloned) => git(checkout, "pull", "--quiet", "--ff-only");
+
+/** Each row is a change to the repo of the hive that runs a watch, or to the one that it watches, whether these are the same, and whether the watch is out of date once it has looked. The watch pulls only the repo that it watches. */
+const CHANGES: [what: string, change: (hives: Cloned, watched: Cloned) => void, own: boolean, outOfDate: boolean][] = [
   ["a merge that changes src", ({ commitToOrigin }) => commitToOrigin("src/a.ts"), true, true],
   ["a merge that changes schemas", ({ commitToOrigin }) => commitToOrigin("schemas/a.json"), true, true],
-  ["a merge that changes src, which the human pulled", ({ checkout, commitToOrigin }) => (commitToOrigin("src/a.ts"), git(checkout, "pull", "--quiet", "--ff-only")), true, true],
+  ["a merge that changes src, which the human pulled", (hives) => (hives.commitToOrigin("src/a.ts"), pull(hives)), true, true],
   ["a merge that changes only the README", ({ commitToOrigin }) => commitToOrigin("README.md"), true, false],
   ["an edit in src that isn't committed", ({ checkout }) => writeFileSync(path.join(checkout, "src/a.ts"), "Mine"), true, false],
-  ["a merge that changes src, in a repo that its code isn't from,", ({ commitToOrigin }) => commitToOrigin("src/a.ts"), false, false],
+  ["a commit that changes src has reached its hive's checkout", (hives) => (hives.commitToOrigin("src/a.ts"), pull(hives)), false, true],
+  ["a commit that changes schemas has reached its hive's checkout", (hives) => (hives.commitToOrigin("schemas/a.json"), pull(hives)), false, true],
+  ["a commit that changes only the README has reached its hive's checkout", (hives) => (hives.commitToOrigin("README.md"), pull(hives)), false, false],
+  ["an edit in src of its hive's checkout that isn't committed", ({ checkout }) => writeFileSync(path.join(checkout, "src/a.ts"), "Mine"), false, false],
+  ["a merge that changes src in the watched repo alone", (_, { commitToOrigin }) => commitToOrigin("src/a.ts"), false, false],
 ];
 
 for (const [what, change, own, outOfDate] of CHANGES) {
-  test(`a watch is ${outOfDate ? "" : "not "}out of date after ${what}`, async (t) => {
-    const repo = clonedRepo(t);
-    repo.commitToOrigin("src/a.ts", "Before");
-    git(repo.checkout, "pull", "--quiet", "--ff-only");
-    const watch = own ? newWatch(repo.checkout, {}, repo.checkout) : newWatch(repo.checkout);
+  test(`a watch of ${own ? "hive's own repo" : "another repo"} is ${outOfDate ? "" : "not "}out of date after ${what}`, async (t) => {
+    const cloned = () => {
+      const repo = clonedRepo(t);
+      repo.commitToOrigin("src/a.ts", "Before");
+      pull(repo);
+      return repo;
+    };
+    const hives = cloned();
+    const watched = own ? hives : cloned();
+    const watch = newWatch(watched.checkout, {}, hives.checkout);
     assert.equal(isOutOfDate(watch), false);
-    change(repo);
+    change(hives, watched);
     assert.deepEqual(await pass(watch), []);
     assert.equal(isOutOfDate(watch), outOfDate);
   });
 }
 
-test("a watch of another repo starts and goes on while hive runs no git in the checkout of its own code", async (t) => {
-  const [{ checkout }, own] = [clonedRepo(t), clonedRepo(t).checkout];
-  writeFileSync(path.join(own, ".git/commondir"), "");
-  const watch = newWatch(checkout, {}, own);
-  assert.deepEqual(await pass(watch), []);
-  assert.equal(isOutOfDate(watch), false);
-});
+/** Each row is why hive can't tell which commit its own code is from, and a folder for its code in which that is so. */
+const UNTOLD: [why: string, hiveIn: (t: TestContext) => string][] = [
+  [
+    "hive runs no git in the checkout of its own code",
+    (t) => {
+      const { checkout } = clonedRepo(t);
+      writeFileSync(path.join(checkout, ".git/commondir"), "");
+      return checkout;
+    },
+  ],
+  ["hive's own code is in no checkout", (t) => path.dirname(clonedRepo(t).checkout)],
+];
+
+for (const [why, hiveIn] of UNTOLD) {
+  test(`a watch of another repo starts and goes on while ${why}`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const watch = newWatch(checkout, {}, hiveIn(t));
+    assert.deepEqual(await pass(watch), []);
+    assert.equal(isOutOfDate(watch), false);
+  });
+}
 
 /** Each row is a git command that asks whether main is up to date, where a failure means no. */
 for (const command of ["cat-file -e", "merge-base --is-ancestor"]) {

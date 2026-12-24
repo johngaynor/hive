@@ -14,9 +14,9 @@ import { answered, clonedHive, clonedRepo, commands, didOf, fakeClaude, fakeGh, 
 import { CLI, STOPS, hive } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";
 
-/** Starts the watch of the hive that is in `checkout`, over that same repo. `printed` is all that it has printed so far, and `complained` what went to its stderr. */
-function watchItself(checkout: string) {
-  const watching = spawn(process.execPath, [path.join(checkout, "src/cli.ts"), "watch"], { cwd: checkout, stdio: ["ignore", "pipe", "pipe"], detached: true });
+/** Starts the watch of the hive that is in `checkout`, over that same repo unless `repo` is another one's main folder. `printed` is all that it has printed so far, and `complained` what went to its stderr. */
+function watchItself(checkout: string, repo = checkout) {
+  const watching = spawn(process.execPath, [path.join(checkout, "src/cli.ts"), "watch"], { cwd: repo, stdio: ["ignore", "pipe", "pipe"], detached: true });
   let [printed, complained] = ["", ""];
   watching.stdout.setEncoding("utf8").on("data", (text) => (printed += text));
   watching.stderr.setEncoding("utf8").on("data", (text) => (complained += text));
@@ -27,27 +27,39 @@ function watchItself(checkout: string) {
 
 const STARTS = "Watching every card of ";
 
-test("a watch over hive's own repo starts itself again when a merge changes hive, and reads what only the new code can", async (t) => {
-  fakeGh(t).set({ "card/a-card": ghPull() });
-  const { checkout, commitToOrigin } = clonedHive(t);
-  const { folder } = makeWorktree(checkout, "A card");
-  const factory = path.join(checkout, "test/fixture/factory");
-  saveRun({ ...newRun("A card", folder), factory, handoffs: [{ step: "pr", text: "The link.", next: END, session: "main", answers: [] }] });
-  const [schema, spec] = ["schemas/ofs-0.2.0/factory.schema.json", "test/fixture/factory/factory.yaml"];
-  commitToOrigin(schema, readFileSync(path.join(checkout, schema), "utf8").replace('"properties": {', '"properties": { "color": {},'));
-  commitToOrigin(spec, `color: blue\n${readFileSync(path.join(checkout, spec), "utf8")}`);
+/** Each row is the repo that a watch is over, whether that is hive's own, and what the watch notes of the merge that changes hive. */
+const OVER: [repo: string, own: boolean, notes: string[]][] = [
+  ["hive's own repo", true, ["Has the latest main"]],
+  ["another repo", false, []],
+];
 
-  const { pid, printed, ended } = watchItself(checkout);
-  const again = () => printed().split(STARTS)[2] ?? "";
-  await until("the watch has started again and looked at the card", () => again().includes("- a-card: "));
-  assert.match(again(), /\n- a-card: ready to merge, /);
-  assert.ok(printed().includes("\nhive itself has changed, so the watch starts again.\n"), printed());
-  assert.equal(watchOf(checkout)?.pid, pid);
-  assert.deepEqual(didOf(checkout), ["The watch started", "Has the latest main", "hive itself has changed, so the watch starts again", "The watch stopped", "The watch started"].map((text) => `repo: ${text}`));
-  remember();
-  process.kill(pid, "SIGINT");
-  assert.equal(await ended(), 130);
-});
+for (const [repo, own, notes] of OVER) {
+  test(`a watch over ${repo} starts itself again when a merge changes hive, and reads what only the new code can`, async (t) => {
+    fakeGh(t).set({ "card/a-card": ghPull() });
+    const { checkout: hives, commitToOrigin } = clonedHive(t);
+    const checkout = own ? hives : clonedRepo(t).checkout;
+    const { folder } = makeWorktree(checkout, "A card");
+    const factory = path.join(hives, "test/fixture/factory");
+    saveRun({ ...newRun("A card", folder), factory, handoffs: [{ step: "pr", text: "The link.", next: END, session: "main", answers: [] }] });
+    const [schema, spec] = ["schemas/ofs-0.2.0/factory.schema.json", "test/fixture/factory/factory.yaml"];
+    commitToOrigin("src/new.ts", "");
+    commitToOrigin(schema, readFileSync(path.join(hives, schema), "utf8").replace('"properties": {', '"properties": { "color": {},'));
+    commitToOrigin(spec, `color: blue\n${readFileSync(path.join(hives, spec), "utf8")}`);
+    // The watch pulls only the repo that it is over. So that of another repo has hive's checkout pulled in the middle of its first look, since the next one comes a minute later.
+    if (!own) commands(t, { gh: `case "$*" in "pr view "*) git -C "${hives}" pull --quiet --ff-only ;; esac\nPATH="${process.env.PATH}" exec gh "$@"` });
+
+    const { pid, printed, ended } = watchItself(hives, checkout);
+    const again = () => printed().split(STARTS)[2] ?? "";
+    await until("the watch has started again and looked at the card", () => again().includes("- a-card: "));
+    assert.match(again(), /\n- a-card: ready to merge, /);
+    assert.ok(printed().includes("\nhive itself has changed, so the watch starts again.\n"), printed());
+    assert.equal(watchOf(checkout)?.pid, pid);
+    assert.deepEqual(didOf(checkout), ["The watch started", ...notes, "hive itself has changed, so the watch starts again", "The watch stopped", "The watch started"].map((text) => `repo: ${text}`));
+    remember();
+    process.kill(pid, "SIGINT");
+    assert.equal(await ended(), 130);
+  });
+}
 
 /**
  * A watch over hive's own repo that has started itself again, since a merge has

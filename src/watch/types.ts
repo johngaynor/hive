@@ -25,7 +25,7 @@ export interface Status {
 export interface Watch {
   /** The repo's main folder. */
   repo: string;
-  /** The hive that runs the watch, and the commit its code is from, or null when that isn't in the repo's main folder, so that no merge there changes it. */
+  /** The hive that runs the watch, and the commit its code is from, whichever repo it watches. It is null when hive runs no git there or git can't say which commit that is, and then the watch never counts as out of date. */
   code: Code | null;
   /** The cards this watch has started or sent back to a step, or that one before it had, by folder, until each stops again. It never fails. */
   working: Map<string, Promise<void>>;
