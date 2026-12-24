@@ -203,6 +203,12 @@ export function runnerOf(checkout: string): number | null {
   return heldBy(fileOf(checkout, RUN_LOCK), RUNNING);
 }
 
+/** When the hive that last had the run in `checkout` got it, or null when none has it noted. */
+export function lockedAt(checkout: string): Date | null {
+  const stat = statSync(fileOf(checkout, RUN_LOCK), { throwIfNoEntry: false });
+  return stat === undefined ? null : new Date(Math.floor(stat.mtimeMs)); // Rounded down, as the times in the log are, so that the two compare.
+}
+
 /** Hands the run in `checkout`, which this process has locked, to the process `pid`, so that nobody else can take it in between. When that one has ended already, the run is free. */
 export function handRun(checkout: string, pid: number): void {
   save(fileOf(checkout, RUN_LOCK), asked("Couldn't hand this card to its own hive", pid));

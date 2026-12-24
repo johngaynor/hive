@@ -183,5 +183,5 @@ async function startSubIssue(repo: string, run: Run, { name, link }: IssueName, 
 /** What became of the worktree of a card that was broken down, which is gone unless `kept` says why not, and how to start those of its sub-issues that `yours` says, or null when none is the human's to start, with `hive` as hive is run. */
 export function afterwards(run: Run, repo: string, kept: string | null, yours: string | null, hive: string): string {
   const own = `This card's own ${kept === null ? "worktree and branch are gone" : `worktree is still there, since ${kept}. Once that is settled, hive resume there clears it away`}.`;
-  return yours === null ? own : `${own} Start ${yours} from the repo:\n  cd "${repo}"\n  ${hive} run "${run.factory}" <link>${startedFrom(run).map((arg) => (arg.startsWith("--") ? ` ${arg}` : ` "${arg}"`)).join("")}`;
+  return yours === null ? own : `${own} Start ${yours} from the repo:\n  cd "${repo}"\n  ${hive} run "${run.factory}" <link>${startedFrom(run).map((arg, i) => (i % 2 === 0 ? ` ${arg}` : ` "${arg}"`)).join("")}`; // Each flag has its value after it, which may start with -- too.
 }

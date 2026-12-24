@@ -18,7 +18,7 @@ import type { Finding, Handoff } from "./run-types.ts";
 import { hearInterrupt, whenKilled } from "./stop.ts";
 import { read, save, writeOwn } from "../files.ts";
 import { fileOf, git, gitIndexed, sharedFile } from "../git/git.ts";
-import { holdOf } from "./run-file.ts";
+import { holdOf, lockedAt } from "./run-file.ts";
 import type { Run } from "./run-types.ts";
 import { countTests, failedTests } from "../runner/tests-report.ts";
 
@@ -142,7 +142,7 @@ export interface Scored {
  */
 export async function logScore(run: Run, { step, scope, round }: Graded, { name, passingScore }: Pick<Scorer, "name" | "passingScore">, work: () => Promise<Scored>): Promise<Scored | null> {
   const hold = holdOf(run.folder);
-  const { file, write, seconds } = begin(run.folder, run, `${step}/score`, { scorer: name, scope, round, factory: path.basename(run.from ?? run.factory), imports: run.imports });
+  const { file, write, seconds } = begin(run.folder, run, `${step}${JUDGED}`, { scorer: name, scope, round, factory: path.basename(run.from ?? run.factory), imports: run.imports });
   const killed = () => write({ event: "killed", seconds: seconds() });
   const ended = whenKilled(killed);
   process.once("exit", killed); // No exit comes after a signal that whenKilled hears, so only one of the two writes it.
@@ -281,9 +281,27 @@ export function readLog(file: string): Entry[] {
   return readLines<Entry>(file);
 }
 
-/** The log's lines on steps, for every card of the repo that `checkout` is of, without those on the tests a step ran and on the judges that graded it. */
-export function stepsLogged(checkout: string): Entry[] {
-  return readLog(logOf(checkout)).filter(({ step }) => !step.includes("/"));
+/** Those of `log` that are on steps, without those on the tests a step ran and on the judges that graded a step or a whole card. */
+export function stepsIn(log: Entry[]): Entry[] {
+  return log.filter(({ step }) => !step.includes("/"));
+}
+
+/** What the log's lines on the judges have after the step's name. */
+const JUDGED = "/score";
+
+/**
+ * The judge that is at work on `run`, whose lines of the log are `lines`, as
+ * `the judge of plan` or `the judge of the card`, and since when, or null when
+ * none is. Ask only of a run that is locked. A judge that started before it was
+ * is one whose hive ended with no chance to log that.
+ */
+export function judgeAtWork({ folder }: Run, lines: Entry[]): { who: string; since: Date } | null {
+  const last = lines.at(-1);
+  if (last?.event !== "started" || !last.step.endsWith(JUDGED)) return null;
+  const since = new Date(last.time);
+  const locked = lockedAt(folder);
+  if (locked !== null && since < locked) return null;
+  return { who: `the judge of ${last.scope === "task" ? "the card" : last.step.slice(0, -JUDGED.length)}`, since };
 }
 
 /** Those of `log` that are of `run`, and not of another card of the same name. */

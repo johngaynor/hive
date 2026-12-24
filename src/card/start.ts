@@ -11,7 +11,6 @@ import { noteCardEvent } from "./events.ts";
 import { designsOf } from "../repo/designs-of.ts";
 import { readForCards } from "../factory/expand.ts";
 import { firstStep, keptLabels } from "../factory/factory.ts";
-import { readImports } from "../factory/imports.ts";
 import { repoInSpace, repoOfIssue, whyNotFor } from "../space/space.ts";
 import type { RepoInSpace } from "../space/space.ts";
 import { agentLeft } from "./stop.ts";
@@ -58,10 +57,10 @@ export function isStartedElsewhere(error: unknown, repo: string, name: string): 
  */
 export function startCard(checkout: string, factory: string, { card, labels, issue, start: named }: Card, byWatch = false, from?: string, imports?: Run["imports"]): Started {
   refuseOthers(repoInSpace(checkout), card, labels); // Every start comes through here, so this is what keeps a repo with no space, and one that the issue isn't for, from getting a card.
-  const { plain, factory: read } = readForCards(factory); // When the factory can't be used, nothing is made.
+  const { plain, factory: read, imports: files } = readForCards(factory); // When the factory can't be used, nothing is made.
   const why = whyNotFor(from ?? factory, read.repos, checkout);
   if (why !== null) throw new HiveError(why);
-  const pins = from === undefined ? Object.fromEntries(readImports(factory).imports.map(({ alias, commit }) => [alias, commit])) : (imports ?? {});
+  const pins = from === undefined ? Object.fromEntries(files.map(({ alias, commit }) => [alias, commit])) : (imports ?? {});
   const own = from ?? (plain === factory ? undefined : factory);
   if (named !== undefined && !Object.hasOwn(read.steps, named)) throw new HiveError(`${path.resolve(from ?? factory)} has no step ${named} for the card to start at.`);
   const start = named ?? firstStep(read, labels);

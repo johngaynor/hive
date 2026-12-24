@@ -54,7 +54,7 @@ function pidOf(worktree: string): number | null {
   }
 }
 
-/** Whether `line` is one on a card's run with all that the rows and the chart go by. A routine's has no card. One on a judge that grades a step, which has /score after the step's name, is in neither the rows nor the chart. */
+/** Whether `line` is one on a card's run with all that the rows and the chart go by. A routine's has no card. One on a judge that grades a step or a whole card, which has /score after the step's name, is in neither the rows nor the chart. */
 function isWhole(line: unknown): line is Entry & { card: string; run: string } {
   if (typeof line !== "object" || line === null) return false;
   const { time, card, run, step, event } = line as Partial<Entry>;

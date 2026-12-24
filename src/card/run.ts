@@ -16,7 +16,7 @@ import { servicesDown, splitAppLine } from "../services/services.ts";
 import { commitIn, scoreStep, scoreTask, scorersOf, taskScorersOf } from "./score.ts";
 import { cardsShown, isSeenTo, runStep } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
-import { MOST_TIMES, QUESTION, isFinished, keepsServices, position, ranTooOften, waitsFor, wentToEnd } from "./position.ts";
+import { MOST_TIMES, QUESTION, isFinished, isUnscored, keepsServices, position, ranTooOften, waitsFor } from "./position.ts";
 import { holdOf, saveRun } from "./run-file.ts";
 import type { CardPut, CardStart, CaseCard, Handoff, Run } from "./run-types.ts";
 import type { IssueName } from "../trackers/tracker.ts";
@@ -91,10 +91,9 @@ async function goOn(factory: Factory, run: Run, on: NonNullable<Parameters<typeo
     }
     if (next === END) {
       await blockByWaits(run);
-      const last = run.handoffs.at(-1);
-      // Not told by whether a step ran here, since a gate that asks after the last step is approved in a hive of its own. One that is held is scored once it is gone on with.
-      if (last?.unscored && wentToEnd(run) && !hold.isOn()) {
-        delete last.unscored;
+      // Not told by whether a step ran here, since a gate that asks after the last step is approved in a hive of its own. One that is held, or whose hive ends before this, is scored once hive resume or the watch goes on with it.
+      if (isUnscored(run) && !hold.isOn()) {
+        delete run.handoffs.at(-1)!.unscored;
         saveRun(run); // First, so that a judge that is stopped isn't run again, as one of a step isn't.
         await scoreTask(factory, run, { doing: on.doing, waiting: waitingAs("the judge of the card") });
       }
