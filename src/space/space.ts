@@ -26,7 +26,7 @@ import type { Designs } from "../repo/design.ts";
 import { readForCards } from "../factory/expand.ts";
 import { FactoryError, graphOf } from "../factory/factory.ts";
 import type { FactoryGraph } from "../factory/factory.ts";
-import { checkoutOf, git } from "../git/git.ts";
+import { checkoutOf, git, hasNoCheckout } from "../git/git.ts";
 import { githubRepoOf } from "../git/github-repo.ts";
 import { NoGitInMain, NoGitThere, namesWorktree } from "../git/place.ts";
 import { worktreesOf } from "../git/worktree.ts";
@@ -307,22 +307,32 @@ function missingAt(file: string): string {
   return real;
 }
 
-/** Why the repo in `main`, where git failed with `error`, can't be opened, or null when there is no repo there. Where hive refused to run git, there is one, also when its .git is gone, but not in a git folder itself. */
-function whyClosed(main: string, error: unknown): string | null {
-  if (isInGitFolder(error)) return null;
-  if (error instanceof HiveError) return error.message;
+/** Why the repo in `main`, where git failed with `error`, can't be opened, or null when there is no repo with a checkout there. Where hive refused to run git, there is one, also when its .git is gone, but not where git would find no checkout anyway. */
+export function whyClosed(main: string, error: unknown): string | null {
+  if (error instanceof HiveError && !isOfNoCheckout(error)) return error.message;
   try {
     lstatSync(path.join(main, ".git"));
   } catch (unread) {
     const { code, message } = unread as NodeJS.ErrnoException;
     return code === "ENOENT" || code === "ENOTDIR" ? null : message; // ENOTDIR is of a stray file, such as .DS_Store.
   }
-  return saidBy(error);
+  return leadsToBare(main, error) ? null : saidBy(error);
 }
 
-/** Whether the space in `space` has more than one repo. One in whose main folder hive runs no git counts too. A link that can't be followed doesn't, so that a card under way never fails on it. */
-export function hasSeveralRepos(space: string): boolean {
-  return reposOf(thereOf(followedLinks(space))).length > 1;
+/** Whether the .git of `main`, where git finds no checkout, is or leads to a git folder that git can use, as that of a bare repo. A repo whose .git git can't use may be damaged, and git may have gone past it to a bare repo further up. `error` is how git failed, or hive's refusal to run it. */
+function leadsToBare(main: string, error: unknown): boolean {
+  if (error instanceof NoGitInMain) return error.folder === main && !error.inGitFolder;
+  try {
+    git(main, "rev-parse", "--resolve-git-dir", path.join(main, ".git"));
+    return git(main, "rev-parse", "--is-inside-work-tree") === "false";
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the space in `space` has more than one repo. One whose own git folder has a commondir, so that hive runs no git in its main folder, counts too. So does the repo that `checkout` is of, when it is given, whatever keeps hive's git from its main folder. A link that can't be followed doesn't, so that a card under way never fails on it. */
+export function hasSeveralRepos(space: string, checkout?: string): boolean {
+  return reposOf(thereOf(followedLinks(space, [], checkout === undefined ? null : realpathSync.native(worktreesOf(checkout).repo)))).length > 1;
 }
 
 /** The repos of the space in `space`, as linkedRepos gives them, but for a link that followedLinks leaves out. */
@@ -330,8 +340,8 @@ export function followedRepos(space: string, without: string[]): LinkedRepo[] {
   return reposOf(checkoutsOf(followedLinks(space, without)));
 }
 
-/** The links of the space in `space`, but for one whose real path can't be had, such as one that leads to itself, which linksOf throws on. Those named in `without` are passed over, as if they were gone. */
-function followedLinks(space: string, without: string[] = []): Link[] {
+/** The links of the space in `space`, but for one whose real path can't be had, such as one that leads to itself, which linksOf throws on. Those named in `without` are passed over, as if they were gone. `own` is as openedAt takes it. */
+function followedLinks(space: string, without: string[] = [], own: string | null = null): Link[] {
   return linkNames(space).filter((link) => !without.includes(link)).flatMap((link): Link[] => {
     let main: string;
     try {
@@ -339,7 +349,7 @@ function followedLinks(space: string, without: string[] = []): Link[] {
     } catch {
       return [];
     }
-    return [{ link, main, ...openedAt(main) }];
+    return [{ link, main, ...openedAt(main, own) }];
   });
 }
 
@@ -397,7 +407,7 @@ export interface Refused {
 }
 
 /** Whether git opens `main`. `own` is the main folder of the repo of a checkout in which git has just run, or null with none. That one opens also when hive refuses to run git in it, as while the repo's own git folder has a commondir, since the checkout may be a worktree, where git goes on. */
-function openedAt(main: string, own: string | null = null): Opened {
+function openedAt(main: string, own: string | null): Opened {
   try {
     const opens = linkedCheckout(main) !== null;
     return { opens, why: null, isRepo: opens };
@@ -407,15 +417,15 @@ function openedAt(main: string, own: string | null = null): Opened {
   }
 }
 
-/** Whether `error` is hive's refusal to run git in a repo's git folder itself, as in a bare repo. A link to one counts for nothing in a space, with a commondir in it as without, since git finds no checkout there. */
-export const isInGitFolder = (error: unknown): boolean => error instanceof NoGitInMain && error.inGitFolder;
+/** Whether `error` is hive's refusal to run git where git would find no checkout anyway, as hasNoCheckout tells. A link to a bare repo counts for nothing in a space, with a commondir in it as without. */
+const isOfNoCheckout = (error: unknown): boolean => error instanceof NoGitInMain && hasNoCheckout(error);
 
-/** The checkout that `folder`, where a link of a space leads, is in, as checkoutOf gives it, or null also in a git folder in which hive runs no git. */
+/** The checkout that `folder`, where a link of a space leads, is in, as checkoutOf gives it, or null also where hive runs no git and git would find none anyway. */
 export function linkedCheckout(folder: string): string | null {
   try {
     return checkoutOf(folder);
   } catch (error) {
-    if (isInGitFolder(error)) return null;
+    if (isOfNoCheckout(error)) return null;
     throw error;
   }
 }
@@ -493,7 +503,7 @@ export function spaceGuidance(checkout: string): SpaceGuidance | null {
   let repos: SpaceGuidance["repos"];
   try {
     const own = realpathSync.native(worktreesOf(checkout).repo);
-    repos = thereOf(linksOf(folder)).map(({ link, main }) => ({ name: link, main: main!, own: main === own }));
+    repos = thereOf(linksOf(folder, own)).map(({ link, main }) => ({ name: link, main: main!, own: main === own }));
   } catch (error) {
     if (error instanceof HiveError) return null;
     throw error;

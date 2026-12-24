@@ -49,12 +49,15 @@ export class NoGitThere extends HiveError {
 export class NoGitInMain extends HiveError {
   /** The main folder. */
   folder: string;
-  /** Whether git was to start in the git folder itself, as in a bare repo, where it finds no checkout, with a commondir or without. */
+  /** The repo's own git folder. */
+  gitDir: string;
+  /** Whether git, on its way up from the folder where it was to start, comes to the git folder itself, and not to a .git that is that folder or leads to it. Git then takes no folder on that way for the checkout. */
   inGitFolder: boolean;
 
-  constructor(message: string, folder: string, inGitFolder: boolean) {
+  constructor(message: string, folder: string, gitDir: string, inGitFolder: boolean) {
     super(message);
     this.folder = folder;
+    this.gitDir = gitDir;
     this.inGitFolder = inGitFolder;
   }
 }
@@ -106,9 +109,9 @@ export function checkPlace(folder: string): void {
   } catch {
     return;
   }
-  const start = at;
+  const passed: string[] = [];
   let used: Used | null = null;
-  for (; ; at = path.dirname(at)) {
+  for (; ; passed.push(at), at = path.dirname(at)) {
     const place = notedIn(at);
     if (place !== null) {
       const astray = leadsAstray(place);
@@ -118,18 +121,18 @@ export function checkPlace(folder: string): void {
     if (used === null) {
       used = usedIn(at);
       if (used !== null && used.isOwn && hasCommonDir(used.gitDir)) {
-        const inGitFolder = `${start}/`.startsWith(`${used.gitDir}/`) && !namesFiles(used.gitDir);
-        throw new NoGitInMain(commonDirRefusal(at, used.gitDir), at, inGitFolder);
+        throw new NoGitInMain(commonDirRefusal(at, used.gitDir), at, used.gitDir, used.isItself || passed.includes(used.gitDir));
       }
     }
     if (path.dirname(at) === at) return;
   }
 }
 
-/** The git folder that git goes by in a folder, as its real path, and whether it is a repo's own, and not that of a worktree. */
+/** The git folder that git goes by in a folder, as its real path, whether it is a repo's own, and not that of a worktree, and whether it is that folder itself, with no .git that leads to it. */
 interface Used {
   gitDir: string;
   isOwn: boolean;
+  isItself: boolean;
 }
 
 /**
@@ -148,9 +151,9 @@ function usedIn(folder: string): Used | null {
     const named = gitDirOf(folder);
     const gitDir = real(named);
     lstatSync(path.join(gitDir, "HEAD"));
-    return { gitDir, isOwn: lstatSync(path.join(folder, ".git")).isDirectory() || !(isOfWorktree(named) || isOfWorktree(gitDir)) };
+    return { gitDir, isOwn: lstatSync(path.join(folder, ".git")).isDirectory() || !(isOfWorktree(named) || isOfWorktree(gitDir)), isItself: false };
   });
-  return led ?? (isItsMain(folder) ? { gitDir: folder, isOwn: true } : null);
+  return led ?? (isItsMain(folder) ? { gitDir: folder, isOwn: true, isItself: true } : null);
 }
 
 /**
@@ -176,12 +179,6 @@ function hasHead(folder: string): boolean {
     return lstatSync(head).isFile() && /^(ref:[ \t\r\n]*refs\/|[0-9a-fA-F]{40})/.test(readFileSync(head, "latin1"));
   });
   return names === true;
-}
-
-/** Whether the settings in the git folder `gitDir` name the folder with the repo's files, as core.worktree. Git then finds that checkout from inside the git folder too. This goes by their text, and is true when the config can't be read, since that may name one. */
-function namesFiles(gitDir: string): boolean {
-  const names = (file: string) => tried(() => statSync(path.join(gitDir, file)).isFile() && /^\s*(\[[^\]]*\]\s*)?worktree\s*=/im.test(readFileSync(path.join(gitDir, file), "utf8")));
-  return names("config") !== false || names("config.worktree") === true;
 }
 
 /** Whether the path `gitDir` is right in the `worktrees` of a git folder, where git makes the git folders of a repo's worktrees. That folder has a HEAD, which another folder with a `worktrees` in it has not. */

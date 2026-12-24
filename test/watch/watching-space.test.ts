@@ -4,6 +4,7 @@ import { chmodSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "nod
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { git } from "../../src/git/git.ts";
 import { lockWatch } from "../../src/watch/file.ts";
 import { clonedRepo, inSpace, linkLost, linkSecondRepo } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
@@ -14,6 +15,14 @@ const RUNS = "A hive watch runs for <repo>, and starts each issue in Todo of the
 const NONE = "No hive watch runs for <repo>, ";
 const UNUSABLE = "hive.yaml on origin's default branch can't be used:\n";
 
+/** Makes a folder in `folder` whose .git leads to a new bare repo in it, and gives it back. */
+function bareProject(folder: string): string {
+  const project = path.join(folder, "project");
+  git(folder, "init", "--quiet", "--bare", "project/.bare");
+  writeFileSync(path.join(project, ".git"), "gitdir: ./.bare\n");
+  return project;
+}
+
 /** Each row is a space of two repos: what its first repo by name, api, and its second have, as whether a watch runs for it and what its hive.yaml says, where a third link, web, leads, given the first's main folder, or null when there is none, how each one's paragraph starts, and the exit code. */
 const SPACES: [what: string, api: [runs: boolean, yaml: string], own: [runs: boolean, yaml: string], web: ((first: string) => string) | null, says: [string, string], code: number][] = [
   ["a watch runs for both", [true, "issues: LAB\n"], [true, "issues: LAB\n"], null, [RUNS, RUNS], 0],
@@ -21,6 +30,7 @@ const SPACES: [what: string, api: [runs: boolean, yaml: string], own: [runs: boo
   ["a watch runs for both and the first is linked again after the second", [true, "issues: LAB\n"], [true, "issues: LAB\n"], (first) => first, [RUNS, RUNS], 0],
   ["a third link leads to a folder that is gone", [true, "issues: LAB\n"], [false, "issues: LAB\n"], (first) => path.join(first, "gone"), [RUNS, NONE], 0],
   ["a third link leads to a folder that is no checkout", [true, "issues: LAB\n"], [false, "issues: LAB\n"], (first) => path.dirname(first), [RUNS, NONE], 0],
+  ["a third link leads to a folder whose .git leads to a bare repo", [true, "issues: LAB\n"], [false, "issues: LAB\n"], (first) => bareProject(path.dirname(first)), [RUNS, NONE], 0],
   ["the hive.yaml of the first can't be used", [true, "issues: [\n"], [true, "issues: LAB\n"], null, [UNUSABLE, RUNS], 1],
 ];
 for (const [what, api, own, web, says, code] of SPACES) {

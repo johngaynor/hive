@@ -267,22 +267,48 @@ test("hive space remove deletes the space, its links and its own factories, and 
   assert.equal(listed.spaces.find((one) => one.name === name), undefined);
 });
 
-test("hive space repo, hive space remove and hive space rename go on as before with a link to a bare repo that has a commondir", (t) => {
-  const { a, b, space, name, old } = twoRepos(t);
-  const bare = path.join(path.dirname(a), "bare.git");
-  git(a, "init", "--quiet", "--bare", bare);
-  symlinkSync(bare, path.join(space, "repos/bare"));
-  const says = () =>
-    [["repo", name, b, "--add"], ["repo", name, "--remove", path.basename(old)], ["remove", name], ["rename", name, `${name}-now`]].map((args) => {
-      const { status, stdout, stderr } = hive(b, "space", ...args, "--dry-run");
-      return { status, stdout, stderr };
-    });
-  const before = says();
-  assert.deepEqual(before.map(({ status }) => status), [0, 0, 0, 0]);
-  for (const text of [`${b}/.git\n`, ""]) {
-    writeFileSync(path.join(bare, "commondir"), text);
-    assert.deepEqual(says(), before);
-  }
+/** Each row is what a link leads to, whether that is a folder whose .git leads to the bare repo or the bare repo itself, and the exit code of adding a repo beside it, which hive refuses at a .git where git finds no checkout. */
+const BARE: [what: string, inProject: boolean, add: number][] = [
+  ["a bare repo", false, 0],
+  ["a folder whose .git leads to a bare repo", true, 1],
+];
+for (const [what, inProject, add] of BARE) {
+  test(`hive space repo, hive space remove and hive space rename go on as before with a link to ${what}, once that repo has a commondir`, (t) => {
+    const { a, b, space, name, old } = twoRepos(t);
+    const project = path.join(path.dirname(a), "project");
+    const bare = path.join(project, "bare.git");
+    git(path.dirname(a), "init", "--quiet", "--bare", bare);
+    if (inProject) writeFileSync(path.join(project, ".git"), "gitdir: ./bare.git\n");
+    symlinkSync(inProject ? project : bare, path.join(space, "repos/bare"));
+    const says = () =>
+      [["repo", name, b, "--add"], ["repo", name, "--remove", path.basename(old)], ["remove", name], ["rename", name, `${name}-now`]].map((args) => {
+        const { status, stdout, stderr } = hive(b, "space", ...args, "--dry-run");
+        return { status, stdout, stderr };
+      });
+    const before = says();
+    assert.deepEqual(before.map(({ status }) => status), [add, 0, 0, 0]);
+    for (const text of [`${b}/.git\n`, ""]) {
+      writeFileSync(path.join(bare, "commondir"), text);
+      assert.deepEqual(says(), before);
+    }
+  });
+}
+
+test("hive space rename is refused with a link to a repo whose .git git can't use, in a folder whose .git leads to a bare repo, also once that has a commondir", (t) => {
+  const { a, b, space, name } = twoRepos(t);
+  const project = path.join(path.dirname(a), "project");
+  git(path.dirname(a), "init", "--quiet", "--bare", "project/bare.git");
+  writeFileSync(path.join(project, ".git"), "gitdir: ./bare.git\n");
+  mkdirSync(path.join(project, "inner/.git"), { recursive: true });
+  symlinkSync(path.join(project, "inner"), path.join(space, "repos/inner"));
+  const refused = (why: string) => {
+    const { status, stderr } = hive(b, "space", "rename", name, `${name}-now`, "--dry-run");
+    assert.equal(status, 1);
+    assert.ok(stderr.includes(`git can't open ${project}/inner/.git: ${why}`), stderr);
+  };
+  refused("fatal: ");
+  writeFileSync(path.join(project, "bare.git/commondir"), "");
+  refused(`hive runs no git in ${project}, since `);
 });
 
 test("hive space remove isn't held back by a card under way whose factory was expanded from one of the space's own, which goes on", (t) => {

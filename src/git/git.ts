@@ -3,12 +3,13 @@
 // card in the folder that all of the repo's worktrees share.
 
 import { execFile, execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { accessSync, appendFileSync, constants, mkdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { HiveError } from "../error.ts";
 import { read } from "../files.ts";
 import { checkListing, checkPlace } from "./place.ts";
+import type { NoGitInMain } from "./place.ts";
 
 /** The checkout that `folder` is in, or null when it isn't in one. Throws, as git does, when it is in a worktree whose .git was replaced, or in a main folder whose git folder has a commondir. */
 export function checkoutOf(folder: string): string | null {
@@ -171,6 +172,33 @@ export function settingOf(folder: string, env: NodeJS.ProcessEnv, setting: strin
   } catch (error) {
     if ((error as { status?: number | null }).status === 1) return undefined; // It isn't set, or git has no path for it. Any other status is a failure.
     throw error;
+  }
+}
+
+/**
+ * Whether git would find no checkout where hive ran none, as `refusal` says, if
+ * the repo's git folder had no commondir, as in a bare repo. The settings in the
+ * git folder say so, as they do to git: there is none with core.bare on, and else
+ * there is one where core.worktree names it, or where git comes to a .git before
+ * the git folder itself. When they can't be read, this says no, since git can't
+ * open the repo then, and says why. The git that reads them is given them as
+ * files and starts in /, so it obeys none of them.
+ */
+export function hasNoCheckout({ gitDir, inGitFolder }: NoGitInMain): boolean {
+  const valueIn = (name: string, setting: string, ...how: string[]) => {
+    const file = path.join(gitDir, name);
+    const found = statSync(file, { throwIfNoEntry: false });
+    if (found === undefined) return undefined;
+    if (!found.isFile()) throw new Error(`${file} is no regular file`);
+    accessSync(file, constants.R_OK); // git config says of a file that it may not read that it sets nothing.
+    return settingOf("/", process.env, setting, "--file", file, ...how);
+  };
+  try {
+    const files = valueIn("config", "extensions.worktreeConfig", "--bool") === "true" ? ["config.worktree", "config"] : ["config"];
+    const value = (setting: string, ...how: string[]) => files.map((name) => valueIn(name, setting, ...how)).find((one) => one !== undefined);
+    return value("core.bare", "--bool") === "true" || (inGitFolder && value("core.worktree") === undefined);
+  } catch {
+    return false;
   }
 }
 
