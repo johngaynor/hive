@@ -7,6 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
+import { API, endReads, lookOf } from "./chat-icon.ts";
 
 const layoutOf = (name: string) => JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", `herdr/layouts/${name}.json`), "utf8"));
 
@@ -150,9 +151,6 @@ for (const [share, ink, faint] of [[74, "foreground", "muted"], [75, "blocked", 
   });
 }
 
-/** How the chat icon is drawn: its colour, that under the pointer, or null when that is no other, whether it has a hand over it and takes a click, and its tooltip. */
-const lookOf = (icon: any) => [icon.color, "hovered" in icon ? icon.hovered({ text_color: (color: string) => color }) : null, "pointer" in icon, "click" in icon, icon.tip];
-
 // Each row is a Mac, or null before it was read, the verdict, its colour, that of the light, and what the chat icon says in place of the verdict, or null when the verdict is words.
 const VERDICTS: [what: string, data: object | null, text: string, color: string, light: string, tip: string | null][] = [
   ["that is fine", mac(), "all fine", "dim", "done", null],
@@ -183,15 +181,6 @@ for (const [what, data, text, color, light, tip] of VERDICTS) {
     }
     if (data === null) assert.deepEqual(["cpu", "memory", "disk"].map((cell) => [words(found, `mac-tile-${cell}-share`)[0], "tip" in found.ids.get(`mac-tile-${cell}`)]), Array(3).fill(["–", false]));
   });
-}
-
-/** The Herdr space that the chats below start in. */
-const API = { id: "s1", name: "api", active: true, folder: "/code/api", tabs: [] };
-
-/** Has what a chat reads before it starts end, for each read from the one numbered `from` on: that of its hive space with none, and that of its account with claude's own. */
-async function endReads(from: number) {
-  for (const [i, [, [file]]] of world.asked.slice(from).entries()) world.reads[from + i](file.endsWith("/cards.ts") ? { code: 1, stdout: "", stderr: "" } : { code: 0, stdout: "null\n", stderr: "" });
-  await new Promise(setImmediate);
 }
 
 // Each row is a Mac, and the first message of the chat that a click on the icon then starts.
