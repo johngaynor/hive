@@ -33,7 +33,7 @@
 // settings. A click on either pill reads them too. Nothing is read while the
 // window can't be seen, or for a space with no team, or in hive-v3 before main.js has
 // read the space, which says of which teams its repos are. This also keeps each
-// space's team.
+// space's team. The tile Pipeline shows those in Todo from the same read, by issuesHere.
 //
 // In the folder of a space with several repos, the issues are those of every team
 // that a repo of the space names in its hive.yaml, in one list, and only when none
@@ -125,9 +125,9 @@ const ISSUES = [
   { id: "i1", identifier: "LAB-131", title: "Sort the orders by date", state: { name: "In Progress", type: "started", position: 1.5 }, parent: { id: "i2" }, labels: ["Space/api"], blockers: [{ id: "i2" }] },
   { id: "i2", identifier: "LAB-130", title: "A title that is so long that it can't fit on one row of the panel, however wide that is", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, labels: ["Space/api"], blockers: [], subIssues: [{ type: "completed", trashed: false }, { type: "started", trashed: false }, { type: "backlog", trashed: false }, { type: "canceled", trashed: false }, { type: "backlog", trashed: true }] },
 ].map((issue) => ({ url: `https://linear.app/acme/issue/${issue.identifier}`, subIssues: [], ...issue }));
-/** A team's issues as they were read, in the space api, and the same when a later read failed. */
-const READ = { teams: ["LAB"], list: ownIssues(ISSUES, "Space/api"), all: ISSUES, label: "Space/api", repos: null, problem: null };
-const STALE = { ...READ, problem: "Couldn't reach Linear. Check your connection, and try again." };
+/** A team's issues as they were read, in the space api, and the same when a later read failed. The samples of the tile Pipeline have them too. */
+export const READ = { teams: ["LAB"], list: ownIssues(ISSUES, "Space/api"), all: ISSUES, label: "Space/api", repos: null, problem: null };
+export const STALE = { ...READ, problem: "Couldn't reach Linear. Check your connection, and try again." };
 /**
  * What `herdr-app check` draws, so that a mistake in any of the states fails it: the list, the issues, and the search.
  * Herdr's check gives all the samples together little time, so only what the lists draw differently is here for each of
@@ -148,7 +148,7 @@ export const SAMPLES = [
 ];
 /** The same issues in the folder of a space with several repos, of two teams: i7 has no repo, i9 the name of none of them, and the others one of the two. */
 const ACROSS = ISSUES.map((issue, i) => ({ ...issue, labels: [...issue.labels, ...({ i7: [], i9: ["Repo/docs"] }[issue.id] ?? [["Repo/web", "Repo/orders-api"][i % 2]])] }));
-const READ_ACROSS = { ...READ, teams: ["LAB", "WEB"], list: ownIssues(ACROSS, READ.label), all: ACROSS, repos: [{ name: "orders", links: ["orders", "orders-api"] }, { name: "web", links: ["web"] }] };
+export const READ_ACROSS = { ...READ, teams: ["LAB", "WEB"], list: ownIssues(ACROSS, READ.label), all: ACROSS, repos: [{ name: "orders", links: ["orders", "orders-api"] }, { name: "web", links: ["web"] }] };
 /** What `herdr-app check` draws of such a space, as SAMPLES has it. */
 export const ACROSS_SAMPLES = [
   ["issues", { ...READ_ACROSS, problem: `WEB: ${STALE.problem}` }, ""],
@@ -156,7 +156,25 @@ export const ACROSS_SAMPLES = [
   ["issues", { ...READ_ACROSS, teams: ["LAB"], list: null, unread: [{ name: "web", why: "hive.yaml can't be used, since it isn't YAML." }, { name: "docs", why: "fatal: not a git repository" }] }, ""],
 ];
 
+/** The issues of the newest section there has been, which other tiles go by, so that Linear is asked only once. Null before there is one. */
+let newest = null;
+
+/** The label of the space you are in, or null when it can't be told. Just after you go to another space, what was read is still of the one before, whose label isn't this one's. */
+export function labelHere() {
+  const { space, label } = seen();
+  return space === activeSpace()?.id ? label ?? null : null;
+}
+
+/** What the section of Dependencies and Issues has of the space's issues, as `state` gives it, for another tile to show. It reads nothing. Before there is a section, it is as while the space's team is looked for. */
+export function issuesHere() {
+  return newest?.state(labelHere()) ?? { teams: [], list: null, problem: null, looking: true };
+}
+
 export class Issues {
+  constructor() {
+    newest = this;
+  }
+
   /** The keys of the teams that `list` and `problem` are of, as one text, and the open issues read, or null before the first. */
   of = null;
   /** The folder of the space with several repos that they were read in, or null when it was elsewhere. */

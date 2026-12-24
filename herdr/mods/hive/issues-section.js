@@ -18,7 +18,7 @@ import { InputState, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
 import { AGE_MS, CARDS as AGENTS, PRESSES, cardsBody, head, pill, stopCard } from "./agents.js";
 import { shownAs } from "./answers.js";
-import { ACROSS_SAMPLES, Issues, SAMPLES, activeSpace, body as issuesBody, dependenciesBody } from "./issues.js";
+import { ACROSS_SAMPLES, Issues, SAMPLES, body as issuesBody, dependenciesBody, labelHere } from "./issues.js";
 import { isV3 } from "./layout.js";
 import { seen, sent } from "./seen.js";
 
@@ -63,8 +63,7 @@ export class IssuesSection {
       v3,
       shows: this.shows,
       width,
-      // Just after you go to another space, what was read is still of the one before, whose label isn't this one's.
-      issues: this.issues.state(at.space === activeSpace()?.id ? at.label ?? null : null),
+      issues: this.issues.state(labelHere()),
       pick: (list, cx) => {
         this.shows = list;
         if (list !== "agents") this.issues.open(cx);
