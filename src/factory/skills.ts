@@ -54,7 +54,7 @@ const REFUSED = new Map([
   ["agent", SUBAGENT],
 ]);
 
-/** The skills that the worker called `worker` would see of those in the factory or routine in `folder`, by name: its own, and each factory-wide one that has none of its own in its place. A worker with no folder there, such as one from an import, has the factory-wide ones. */
+/** The skills that the worker called `worker` would see of those in the factory or routine in `folder`, by name: its own, and each factory-wide one that has none of its own in its place, but for those that readSkills leaves out. A worker with no folder there, such as one from an import, has the factory-wide ones. */
 export function skillsOf(folder: string, worker: string): Skill[] {
   const all = ["skills", `workers/${worker}/skills`].flatMap((at) => readSkills(folder, at).skills);
   const set = new Map(all.map((skill) => [skill.name, skill])); // The worker's own come last, so they win.
@@ -65,9 +65,12 @@ export function skillsOf(folder: string, worker: string): Skill[] {
  * The skills of one level of the factory or routine in `folder`, where `at` is
  * `skills` or `workers/<name>/skills`, and what is wrong there. There is a problem
  * for each skill at any depth, for each folder that can't be read, `at` too, and
- * for each other thing that can't be looked at, such as a link to nothing. Not in
- * `skills` is one that is inside another, that has a SKILL.md or a folder that is a
- * link, that a link at `at` or below leads to, or whose name one before it has.
+ * for each other thing that can't be looked at, such as a link to nothing. A link in
+ * the folder of a skill isn't followed. It is a problem by itself, wherever it leads,
+ * but passed over when the skill is itself behind a link. Not in `skills` is a skill
+ * whose name isn't one that a skill can have, or can't be read, one that is inside
+ * another, one that has a SKILL.md or a folder that is a link, one that a link at
+ * `at` or below leads to, and one whose name another of `skills` before it has.
  */
 export function readSkills(folder: string, at: string): { skills: Skill[]; problems: string[] } {
   const found = isLink(path.join(folder, at)) ? followed(folder, at, []) : walked(folder, at, { above: [], outer: null, isBehindLink: false });
@@ -147,7 +150,7 @@ function readTop(folder: string, file: string): { name: string | null; problems:
   if (ofYaml.length > 0) return { name: null, problems: ofYaml };
   const top = mapping(data);
   if (top === null) return { name: null, problems: [`${file}: it has no frontmatter`] };
-  const { name = null, description } = top;
+  const { name = null, description = null } = top;
   const isName = typeof name === "string" && name.length <= NAME_MOST && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(name);
   const problems = [
     ...nameProblems(name, isName, path.basename(path.dirname(file))),
@@ -160,18 +163,26 @@ function readTop(folder: string, file: string): { name: string | null; problems:
 /** What is wrong with `name`, that of the skill in a folder called `folder`. `isName` is whether it keeps the rules for one. */
 function nameProblems(name: unknown, isName: boolean, folder: string): string[] {
   if (name === null) return ["it has no name"];
-  // As JSON, so that a number isn't told as the text that it looks like. What is in a list or a mapping isn't shown, since YAML lets one hold itself, which JSON can't.
-  const its = `its name ${typeof name === "object" ? (Array.isArray(name) ? "[…]" : "{…}") : JSON.stringify(name)}`;
+  if (typeof name !== "string") return [notText("name", name)];
+  const its = `its name ${JSON.stringify(name)}`;
   return [
     ...(isName ? [] : [`${its} is no skill's name, which has 1 to ${NAME_MOST} of a-z, 0-9 and -, with no - first, last or twice in a row`]),
-    ...(typeof name !== "string" || name === folder ? [] : [`${its} is not its folder's, ${JSON.stringify(folder)}`]),
+    ...(name === folder ? [] : [`${its} is not its folder's, ${JSON.stringify(folder)}`]),
   ];
 }
 
 function descriptionProblems(description: unknown): string[] {
-  if (typeof description !== "string" || description.trim() === "") return ["it has no description"];
+  if (description === null) return ["it has no description"];
+  if (typeof description !== "string") return [notText("description", description)];
+  if (description.trim() === "") return ["it has no description"];
   const characters = [...description].length;
   return characters <= DESCRIPTION_MOST ? [] : [`its description has ${characters} characters, and a skill's has at most ${DESCRIPTION_MOST}`];
+}
+
+/** The problem of the key `key` for its `value`, which YAML reads as something else than text, as it does a 404 or a true that isn't in quotes. What is in a list or a mapping isn't shown. */
+function notText(key: string, value: unknown): string {
+  if (typeof value === "object") return `YAML reads its ${key} as a ${Array.isArray(value) ? "list" : "mapping"}, and not as text`;
+  return `YAML reads its ${key} as ${String(value)}, and not as text: put it in quotes`;
 }
 
 /** The problem of `file`, a path from `folder`, that `error` keeps hive from looking at, or none when there is no such thing. */

@@ -2290,7 +2290,10 @@ for (const [owner, make, at, , agents] of EXTENDERS) {
 const noSkill = (...at: string[]) => at.map((each) => `${each}: hive gives no agent a skill yet`);
 /** What is told of a skill's `name`, as it is shown, that breaks the rules for one. */
 const badName = (name: string) => `its name ${name} is no skill's name, which has 1 to 64 of a-z, 0-9 and -, with no - first, last or twice in a row`;
+/** What is told of a skill's `key`, such as its name, that YAML reads as `value`, a number or the like. */
+const notText = (key: string, value: string) => `YAML reads its ${key} as ${value}, and not as text: put it in quotes`;
 const LETS_TOOLS = "it has allowed-tools, which would let the agent use tools that hive doesn't allow";
+const RUNS_HOOKS = "it has hooks, which would run commands outside the sandbox";
 /** A name for a skill that is as long as one can be. */
 const LONGEST = "a".repeat(64);
 /** Closes the folder `at`, once it is made with a folder in it, as far as `mode` says, and gives it back. */
@@ -2325,26 +2328,28 @@ const BESIDE: [what: string, change: (folder: string) => string | void, problems
     ["a frontmatter that isn't YAML", skillWith("skills/tidy", "name: tidy", "description: 'Tidies."), "Missing closing 'quote at line 4, column 1:"],
     ["no name", skillWith("skills/tidy", DESCRIBED), "it has no name"],
     ["a name of null", skillWith("skills/tidy", "name: null", DESCRIBED), "it has no name"],
-    ["a name that is a number", skillWith("skills/tidy", "name: 7", DESCRIBED), badName("7")],
-    ["a name that is a list with itself in it", skillWith("skills/tidy", "name: &a [*a]", DESCRIBED), badName("[…]")],
-    ["a name that is a mapping", skillWith("skills/tidy", "name: { first: tidy }", DESCRIBED), badName("{…}")],
+    ["a name that is a number", skillWith("skills/tidy", "name: 7", DESCRIBED), notText("name", "7")],
+    ["a name that is a list with itself in it", skillWith("skills/tidy", "name: &a [*a]", DESCRIBED), "YAML reads its name as a list, and not as text"],
+    ["a name that is a mapping", skillWith("skills/tidy", "name: { first: tidy }", DESCRIBED), "YAML reads its name as a mapping, and not as text"],
     ["the name of another folder", skillWith("skills/tidy", "name: look", DESCRIBED), 'its name "look" is not its folder\'s, "tidy"'],
     ["a name that is neither right nor its folder's", skillWith("skills/tidy", "name: Look", DESCRIBED), badName('"Look"'), 'its name "Look" is not its folder\'s, "tidy"'],
     ["no description", skillWith("skills/tidy", "name: tidy"), "it has no description"],
     ["an empty description", skillWith("skills/tidy", "name: tidy", 'description: ""'), "it has no description"],
     ["a blank description", skillWith("skills/tidy", "name: tidy", 'description: " "'), "it has no description"],
-    ["a description that is a list", skillWith("skills/tidy", "name: tidy", "description: [Tidies.]"), "it has no description"],
+    ["a description of null", skillWith("skills/tidy", "name: tidy", "description:"), "it has no description"],
+    ["a description that is a number", skillWith("skills/tidy", "name: tidy", "description: 2024"), notText("description", "2024")],
+    ["a description that is a list", skillWith("skills/tidy", "name: tidy", "description: [Tidies.]"), "YAML reads its description as a list, and not as text"],
     ["a description of 1025 characters", skillWith("skills/tidy", "name: tidy", `description: ${"a".repeat(1025)}`), "its description has 1025 characters, and a skill's has at most 1024"],
     ["allowed-tools", skillsWith(["skills/tidy"], "allowed-tools: Bash"), LETS_TOOLS],
     ["an allowed-tools of null", skillsWith(["skills/tidy"], "allowed-tools:"), LETS_TOOLS],
-    ["hooks", skillsWith(["skills/tidy"], "hooks: { PreToolUse: [] }"), "it has hooks, which would run commands outside the sandbox"],
+    ["hooks", skillsWith(["skills/tidy"], "hooks: { PreToolUse: [] }"), RUNS_HOOKS],
     ["context", skillsWith(["skills/tidy"], "context: fork"), "it has context, which would start a subagent"],
     ["agent", skillsWith(["skills/tidy"], "agent: Explore"), "it has agent, which would start a subagent"],
     ["a key that hive doesn't know", skillsWith(["skills/tidy"], "model: opus"), "it has model, which hive takes in no skill"],
     [
       "all kinds of problem in its frontmatter",
       skillWith("skills/tidy", "shift: night", "hooks: {}", 'description: ""', "name: Look"),
-      badName('"Look"'), 'its name "Look" is not its folder\'s, "tidy"', "it has no description", "it has shift, which hive takes in no skill", "it has hooks, which would run commands outside the sandbox",
+      badName('"Look"'), 'its name "Look" is not its folder\'s, "tidy"', "it has no description", "it has shift, which hive takes in no skill", RUNS_HOOKS,
     ],
   ] as [what: string, change: (folder: string) => void, ...problems: string[]][]).map(([what, change, ...problems]): (typeof BESIDE)[number] => [
     `a skill with ${what}`,
@@ -2356,15 +2361,24 @@ const BESIDE: [what: string, change: (folder: string) => string | void, problems
     withSkills(`skills/${name}`),
     () => [...noSkill(`skills/${name}`), `skills/${name}/SKILL.md: ${badName(`"${name}"`)}`],
   ]),
+  // Each is a name that a skill can have, and that YAML reads as something else than text when it isn't in quotes.
+  ...["404", "true"].flatMap((name): typeof BESIDE => [
+    [`a skill called ${name} with no quotes, as its folder is`, withSkills(`skills/${name}`), () => [...noSkill(`skills/${name}`), `skills/${name}/SKILL.md: ${notText("name", name)}`]],
+    [`a skill called ${name} in quotes, as its folder is`, skillWith(`skills/${name}`, `name: "${name}"`, DESCRIBED), () => noSkill(`skills/${name}`)],
+  ]),
   [
     "a skill whose SKILL.md is closed",
     (folder) => { withSkills("skills/tidy")(folder); chmodSync(path.join(folder, "skills/tidy/SKILL.md"), 0o000); },
     (folder) => [...noSkill("skills/tidy"), `skills/tidy/SKILL.md: it can't be read: EACCES: permission denied, open '${folder}/skills/tidy/SKILL.md'`],
   ],
-  ["a SKILL.md right in its skills, beside a skill", withSkills("skills", "skills/tidy"), () => [...noSkill("skills"), "skills/SKILL.md: a skill is a folder in skills/", ...noSkill("skills/tidy")]],
   [
-    "a SKILL.md right in the skills of a worker",
-    withSkills("workers/foreman/skills"),
+    "a SKILL.md with hooks right in its skills, beside a skill",
+    (folder) => { skillsWith(["skills"], "hooks: {}")(folder); withSkills("skills/tidy")(folder); },
+    () => [...noSkill("skills"), "skills/SKILL.md: a skill is a folder in skills/", ...noSkill("skills/tidy")],
+  ],
+  [
+    "a SKILL.md with hooks right in the skills of a worker",
+    skillsWith(["workers/foreman/skills"], "hooks: {}"),
     () => [...noSkill("workers/foreman/skills"), "workers/foreman/skills/SKILL.md: a skill is a folder in workers/foreman/skills/"],
   ],
   [
@@ -2380,14 +2394,21 @@ const BESIDE: [what: string, change: (folder: string) => string | void, problems
     ],
   ],
   [
-    "three skills of one name, and one of that name of a worker",
-    withSkills("skills/a/tidy", "skills/b/tidy", "skills/c/tidy", "workers/foreman/skills/tidy"),
+    "three skills of one name, one of them in a folder of the same name as another's, and one of that name of a worker",
+    (folder) => { withSkills("skills/a/tidy", "skills/b/tidy", "skills/more/look", "workers/foreman/skills/tidy")(folder); skillWith("skills/look", "name: tidy", DESCRIBED)(folder); },
     () => [
-      ...noSkill("skills/a/tidy", "skills/b/tidy", "skills/c/tidy"),
+      ...noSkill("skills/a/tidy", "skills/b/tidy", "skills/look"),
+      'skills/look/SKILL.md: its name "tidy" is not its folder\'s, "look"',
+      ...noSkill("skills/more/look"),
       "skills/a/tidy and skills/b/tidy: two skills have the name tidy",
-      "skills/a/tidy and skills/c/tidy: two skills have the name tidy",
+      "skills/a/tidy and skills/look: two skills have the name tidy",
       ...noSkill("workers/foreman/skills/tidy"),
     ],
+  ],
+  [
+    "two skills of one name that is no skill's name",
+    withSkills("skills/a/Tidy", "skills/b/Tidy"),
+    () => ["skills/a/Tidy", "skills/b/Tidy"].flatMap((at) => [...noSkill(at), `${at}/SKILL.md: ${badName('"Tidy"')}`]),
   ],
   [
     "a skill that is a link to a folder elsewhere, with problems, and links to a file, to nothing and to another skill, of its own",
@@ -2401,9 +2422,14 @@ const BESIDE: [what: string, change: (folder: string) => string | void, problems
     () => ["skills/tidy: it is a link", ...noSkill("skills/tidy")],
   ],
   [
-    "a skill of a worker whose own folder is a link, which is no problem",
-    (folder) => { withSkills("more/other/skills/tidy")(folder); mkdirSync(path.join(folder, "workers"), { recursive: true }); symlinkSync("../more/other", path.join(folder, "workers/other")); },
-    () => noSkill("workers/other/skills/tidy"),
+    "a skill with hooks of a worker whose own folder is a link, which is no problem",
+    (folder) => { skillsWith(["more/other/skills/tidy"], "hooks: {}")(folder); mkdirSync(path.join(folder, "workers"), { recursive: true }); symlinkSync("../more/other", path.join(folder, "workers/other")); },
+    () => [...noSkill("workers/other/skills/tidy"), `workers/other/skills/tidy/SKILL.md: ${RUNS_HOOKS}`],
+  ],
+  [
+    "a skill with hooks of a worker in a workers that is a link, which is no problem",
+    (folder) => { skillsWith(["workers/other/skills/tidy"], "hooks: {}")(folder); renameSync(path.join(folder, "workers"), path.join(folder, "more")); symlinkSync("more", path.join(folder, "workers")); },
+    () => [...noSkill("workers/other/skills/tidy"), `workers/other/skills/tidy/SKILL.md: ${RUNS_HOOKS}`],
   ],
   [
     "a SKILL.md right in its skills that is a link",
@@ -2411,12 +2437,32 @@ const BESIDE: [what: string, change: (folder: string) => string | void, problems
     () => [...noSkill("skills"), "skills/SKILL.md: a skill is a folder in skills/"],
   ],
   [
-    "a link on the way to a skill",
-    (folder) => { withSkills("more/web/tidy")(folder); mkdirSync(path.join(folder, "skills")); symlinkSync("../more", path.join(folder, "skills/code")); },
+    "a link on the way to a skill with hooks",
+    (folder) => { skillsWith(["more/web/tidy"], "hooks: {}")(folder); mkdirSync(path.join(folder, "skills")); symlinkSync("../more", path.join(folder, "skills/code")); },
     () => ["skills/code: it is a link", ...noSkill("skills/code/web/tidy")],
   ],
-  ["a skills that is a link to a folder with a skill", (folder) => { withSkills("more/tidy")(folder); symlinkSync("more", path.join(folder, "skills")); }, () => ["skills: it is a link", ...noSkill("skills/tidy")]],
+  [
+    "a skills that is a link to a folder that has a skill with hooks",
+    (folder) => { skillsWith(["more/tidy"], "hooks: {}")(folder); symlinkSync("more", path.join(folder, "skills")); },
+    () => ["skills: it is a link", ...noSkill("skills/tidy")],
+  ],
+  [
+    "a skills that is a link to the folder of a skill with hooks",
+    (folder) => { skillsWith(["more/tidy"], "hooks: {}")(folder); symlinkSync("more/tidy", path.join(folder, "skills")); },
+    () => ["skills: it is a link", ...noSkill("skills")],
+  ],
   ["a link to a folder with no skill in its skills", (folder) => { for (const each of ["more", "skills"]) mkdirSync(path.join(folder, each)); symlinkSync("../more", path.join(folder, "skills/notes")); }, () => []],
+  [
+    "a link to a closed folder in its skills",
+    (folder) => { const shut = path.join(folder, "more"); for (const each of ["more", "skills"]) mkdirSync(path.join(folder, each)); chmodSync(shut, 0o000); symlinkSync("../more", path.join(folder, "skills/notes")); return shut; },
+    (folder) => [`skills/notes: it can't be read: EACCES: permission denied, scandir '${folder}/skills/notes'`],
+  ],
+  ["a link to a file in its skills", (folder) => { mkdirSync(path.join(folder, "skills")); write("notes.md", "")(folder); symlinkSync("../notes.md", path.join(folder, "skills/README.md")); }, () => []],
+  [
+    "a SKILL.md that is a link to a folder with no skill",
+    (folder) => { for (const each of ["more", "skills/tidy"]) mkdirSync(path.join(folder, each), { recursive: true }); symlinkSync("../../more", path.join(folder, "skills/tidy/SKILL.md")); },
+    () => [],
+  ],
   [
     "a skill with links in its folder, to a file, to nothing and to another skill",
     (folder) => { withSkills("skills/tidy", "more/look")(folder); write("skills/tidy/notes.md", "")(folder); mkdirSync(path.join(folder, "skills/tidy/more/deep"), { recursive: true }); for (const [to, at] of [["../../notes.md", "more/deep/file"], ["nowhere", "more/nothing"], ["../../more/look", "look"]] as const) symlinkSync(to, path.join(folder, "skills/tidy", at)); },
@@ -2552,14 +2598,15 @@ test("a worker's own skill stands in place of the factory-wide one of its name f
   const has = (worker: string) => skillsOf(folder, worker).map(({ name, at }) => [name, at]);
   assert.deepEqual(has("foreman"), [], "with no skills");
   withSkills("skills/tidy", "skills/code/look", "workers/foreman/skills/ask")(folder);
-  skillsWith(["workers/foreman/skills/web/tidy"], "hooks: {}")(folder);
-  assert.deepEqual(has("foreman"), [["ask", "workers/foreman/skills/ask"], ["look", "skills/code/look"], ["tidy", "workers/foreman/skills/web/tidy"]]);
+  skillWith("workers/foreman/skills/web", "name: tidy", DESCRIBED, "hooks: {}")(folder); // In a folder of another name, since a set goes by the name in the frontmatter.
+  assert.deepEqual(has("foreman"), [["ask", "workers/foreman/skills/ask"], ["look", "skills/code/look"], ["tidy", "workers/foreman/skills/web"]]);
   for (const worker of ["reviewer", "imported"]) assert.deepEqual(has(worker), [["look", "skills/code/look"], ["tidy", "skills/tidy"]], worker);
 });
 
-test("a worker's set has no skill that has no right name, is a link, is inside another or is the second of its name", (t) => {
+test("a worker's set has no skill that has no right name, is a link or behind one, is inside another or is the second of its name", (t) => {
   const folder = copyOfFactory(t);
-  withSkills("skills/a/tidy", "skills/b/tidy", "skills/a/tidy/inner", "skills/Upper", "skills/linked", "more/elsewhere", "skills")(folder);
+  withSkills("skills/a/tidy", "skills/b/tidy", "skills/a/tidy/inner", "skills/Upper", "skills/linked", "more/elsewhere", "far/web/behind", "skills")(folder);
+  symlinkSync("../far", path.join(folder, "skills/far"));
   skillWith("skills/other", "name: look", DESCRIBED)(folder);
   skillWith("skills/nameless", DESCRIBED)(folder);
   skillFile("skills/bare", "Tidy it.\n")(folder);
