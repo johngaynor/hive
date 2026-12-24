@@ -40,7 +40,7 @@ const filled = (box: any): string => (read(box).ids.has("stripes") ? "stripes" :
 /** The same of the one bar of a card, which its row starts with. */
 const barIn = (row: any) => filled(row.kids[0]);
 /** The column of a card's row that has its line, and under it how far its tests are. */
-const columnOf = (ids: Map<string, any>) => ids.get(`card-${FOLDER}`).kids.find((kid: any) => read(kid).ids.has(`text-${FOLDER}`)).kids;
+const columnOf = (ids: Map<string, any>) => ids.get(`card-${FOLDER}`).kids.find((kid: any) => read(kid).ids.has(`text-${FOLDER}`));
 
 const LINE = "build, running the tests on mini · 2 subagents";
 const HALF = `${(100 * 143) / 185}%`;
@@ -68,10 +68,10 @@ for (const [what, tests, inText, bar, failed, count] of BARS) {
     const its = row.kids.at(-1);
     assert.deepEqual([its.font, its.textSize], ["JetBrains Mono", 11]);
     if (failed !== null) assert.equal(row.kids[1].bold, true);
-    assert.deepEqual([row.spans, row.wraps, row.kids[0].grows], [true, true, true], "the bar takes the room that is left, and what doesn't fit wraps");
+    assert.deepEqual([row.stacked, row.spans, row.wraps, row.kids[0].grows], ["across", true, true, true], "the bar takes the room that is left, and what doesn't fit wraps");
 
-    const column = ids.get(`card-${FOLDER}`).kids.find(({ kids }: any) => kids.includes(row)).kids;
-    assert.equal(column.indexOf(row), 2);
+    const { stacked, kids: column } = columnOf(ids);
+    assert.deepEqual([stacked, column.indexOf(row)], ["down", 2]);
     assert.ok(column[1].kids.includes(line), "right under the line");
     assert.deepEqual(said(column[3]), ["Its agent is still at work.:ansi1"]);
   });
@@ -81,12 +81,12 @@ for (const [what, tests, inText, bar, failed, count] of BARS) {
 const at = (name: string, shard: string, tests: object | null, more: object = {}) => ({ name, state: "busy", text: "export · build", more: null, since: 1000, checkout: FOLDER, areas: [], shard, tests, ...more });
 const idle = (name: string) => ({ name, state: "idle", text: "idle", more: null, since: 1000, tests: null });
 const OTHERS = { checkout: "/code/other" };
-/** That many machines, each at a shard of the card's tests. */
-const shards = (of: number) => Array.from({ length: of }, (_, i) => at(`rent-${i + 1}`, `${i + 1}/${of}`, { ended: i + 1, failed: 0, all: 100 }));
+/** That many machines, each at a shard of the card's tests, the last shard first, so that the first machines aren't those of the first shards. */
+const shards = (of: number) => Array.from({ length: of }, (_, i) => at(`rent-${i + 1}`, `${i + 1}/${of}`, { ended: i + 1, failed: 0, all: 100 })).reverse();
 
 /** A machine's row under a card: its tag, or null for none, the name that it has and the whole one, how its bar is filled, what failed, or null for none, and the count. */
 type Part = [tag: string | null, name: string, whole: string, bar: string, failed: string | null, count: string];
-/** The rows of the first 8 of `shards(of)`. */
+/** The rows of the first 8 shards of `shards(of)`. */
 const first8 = (of: number) => Array.from({ length: 8 }, (_, i): Part => [`${i + 1}/${of}`, `rent-${i + 1}`, `rent-${i + 1}`, `${i + 1}%`, null, `${i + 1}/100`]);
 /** Each row is the machines that tests.ts prints, the rows that the card then has, the last line under those, or null for none, and how wide the columns of the tags and of the names are. */
 const PARTS: [what: string, rows: object[], parts: Part[], last: string | null, tags: number, names: number][] = [
@@ -126,6 +126,7 @@ for (const [what, rows, parts, last, tags, names] of PARTS) {
     const stack = ids.get(`tests-${FOLDER}`);
     const drawn = parts.map((_, i) => ids.get(`tests-${FOLDER}-${i}`));
     assert.deepEqual(stack.kids.slice(0, parts.length).map((row: any) => row.elementId), drawn.map((row) => row.elementId));
+    assert.equal(stack.stacked, "down", "the rows are under each other");
     assert.deepEqual(stack.kids.slice(parts.length).map((line: any) => [...said(line), line.textSize]), last === null ? [] : [[`${last}:muted`, 11]]);
 
     parts.forEach(([tag, name, whole, bar, failed, count], i) => {
@@ -135,13 +136,13 @@ for (const [what, rows, parts, last, tags, names] of PARTS) {
       assert.deepEqual([itsName.elementId, itsBar.elementId, filled(itsBar)], [`${id}-name`, `${id}-bar`, bar], "the bar is after the name");
       assert.deepEqual([ids.get(`${id}-shard`)?.tip, itsName.tip], [tag === null ? undefined : `Shard ${tag.replace("/", " of ")}`, whole]);
       assert.deepEqual([tagBox.fixed, tagBox.wide, itsName.fixed, itsName.wide], [true, tags, true, names], "so that the bars start in line");
-      assert.deepEqual([row.spans, row.wraps, itsBar.grows], [true, true, true], "the bar takes the room that is left, and what doesn't fit wraps");
+      assert.deepEqual([row.stacked, row.spans, row.wraps, itsBar.grows], ["across", true, true, true], "the bar takes the room that is left, and what doesn't fit wraps");
       const its = row.kids.at(-1);
       assert.deepEqual([its.font, its.textSize], ["JetBrains Mono", 11]);
     });
 
-    const column = columnOf(ids);
-    assert.equal(column.indexOf(stack), 2, "right under the line");
+    const { stacked, kids: column } = columnOf(ids);
+    assert.deepEqual([stacked, column.indexOf(stack)], ["down", 2], "right under the line");
     assert.deepEqual(said(column[3]), ["Its agent is still at work.:ansi1"]);
     assert.ok(!said(ids.get(`card-${FOLDER}`)).includes("143/555:muted"), "the count of all the parts together isn't there");
   });
@@ -200,6 +201,7 @@ test("the samples that Herdr's check draws have a card with a reported total and
   const bars = idsOf(ids, "tests-").filter((id) => /^tests-bar-|-bar$/.test(id)).map((id) => filled(ids.get(id)));
   const share = (ended: number, all: number) => `${(100 * ended) / all}%`;
   assert.deepEqual(bars, [HALF, share(41, 96), "stripes", share(96, 185), share(71, 185), share(47, 185)]);
+  assert.equal(ids.get("tests-/code/api-worktrees/refund-the-orders").stacked, "down", "the rows of the 3 machines are under each other");
   const rows = ["add-a-json-flag", "import-the-orders", "archive-old-orders", "refund-the-orders"].map((name) => said(ids.get(`tests-/code/api-worktrees/${name}`)));
   assert.deepEqual(rows, [
     ["1 failed:ansi1", "143/185:muted"],
