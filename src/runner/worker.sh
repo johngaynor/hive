@@ -58,7 +58,9 @@
 # On a rented machine whose image has a user for the tests, as rent/image.sh made
 # it and left a mark of, they run as that user, by sudo, in a folder outside the
 # home folder of this one, which they can't enter. When they can't run so, the
-# machine can't take runs, and says why: they never run as this user instead. The
+# machine can't take runs, and says why: they never run as this user instead. Before
+# anything of theirs starts, this also sees to it that the firewall keeps that user from
+# the machine's AWS role, and when it can't, the machine can't take runs either. The
 # tests of hive itself start workers, which are that user already, and need no sudo.
 # They never get GH_TOKEN, GITHUB_TOKEN or SSH_AUTH_SOCK, not even from a profile.
 # Nor, in the sandbox, can they connect to the ssh-agent's socket, though they find it,
@@ -376,8 +378,11 @@ choose_sandbox() {
 
 # Has the tests run as the user that rent/image.sh made for them, where its mark is and
 # this is another user, or fails with why they can't. A Mac has its sandbox instead.
+# It also sets the firewall's rule that keeps that user from the machine's AWS role, where
+# it is missing, or fails with why it can't. It is the rule of refuse_role in rent/boot.sh,
+# which a reboot takes away, and the worker may be there before that script has set it again.
 choose_tester() {
-  local said cant="its tests can't run as the user that rent/image.sh made for them"
+  local said rule cant="its tests can't run as the user that rent/image.sh made for them"
   [ ! -e "$sandbox" ] && [ -e "$tester_mark" ] || return 0
   said=$(cat "$tester_mark" 2>&1) || fail "$cant: $said"
   [[ $said =~ ^[a-z_][a-z0-9_-]*$ ]] || fail "$cant: $tester_mark doesn't have the name of a user"
@@ -391,6 +396,11 @@ choose_tester() {
   own=$runs/$this_run
   sends="sudo -n -u $tester"
   only=$(id -u "$tester" 2>&1) || fail "$cant: $only"
+  rule=(OUTPUT --proto tcp --destination 169.254.169.254 --match owner --uid-owner "$tester" --jump REJECT)
+  if ! sudo -n iptables --check "${rule[@]}" > /dev/null 2>&1 && ! said=$(sudo -n iptables --append "${rule[@]}" 2>&1); then
+    while [[ $said == sudo:*$'\n'* ]]; do said=${said#*$'\n'}; done # sudo may have warned of something first.
+    fail "its tests can't be kept from this machine's AWS role: ${said%%$'\n'*}"
+  fi
 }
 
 # Says what the tests run with here, in the last line that this prints, since the
