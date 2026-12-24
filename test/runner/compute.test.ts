@@ -78,9 +78,9 @@ test("the runs of a repo leave out each damaged line, also one that is JSON, and
   const now = Date.now(); // usesOf goes by the clock.
   const at = (hoursAgo: number) => new Date(now - hoursAgo * HOUR * 1000).toISOString();
   const used = (hoursAgo: number, more: object = {}) => ({ time: at(hoursAgo), repo: "api", seconds: 60, cpu: HOUR, ...more });
-  const ended = { on: "you@mini-1", waited: 3, passed: false, tests: 12, areas: ["step"], shard: "1/2" };
+  const ended = { on: "you@mini-1", waited: 3, passed: false, tests: 12, areas: ["step"], shard: "1/2", split: "a" };
   const card = { id: "LAB-1", title: "A title" };
-  const damaged = [{ time: "yesterday" }, { repo: undefined }, { seconds: undefined }, { cpu: "60" }, { on: 1 }, { areas: "step" }, { areas: ["step", 1] }, { shard: 2 }, { without: "step" }, { without: ["step", 1] }, { waited: "3" }, { waited: null }, { passed: "yes" }, { tests: "12" }, { card: null }, { card: { id: 1, title: "A title" } }, { card: { id: null } }];
+  const damaged = [{ time: "yesterday" }, { repo: undefined }, { seconds: undefined }, { cpu: "60" }, { on: 1 }, { areas: "step" }, { areas: ["step", 1] }, { shard: 2 }, { split: 2 }, { without: "step" }, { without: ["step", 1] }, { waited: "3" }, { waited: null }, { passed: "yes" }, { tests: "12" }, { card: null }, { card: { id: 1, title: "A title" } }, { card: { id: null } }];
   mkdirSync(path.dirname(FILE), { recursive: true });
   writeFileSync(FILE, [
     JSON.stringify(used(1, { ...ended, card })),
@@ -97,8 +97,11 @@ test("the runs of a repo leave out each damaged line, also one that is JSON, and
 const PASSED = { time: "2026-12-20T10:00:00.000Z", repo: "repo", seconds: 60, cpu: 90, passed: true, tests: 510, areas: ["runner", "card"] };
 const LATER = { ...PASSED, time: "2026-12-21T10:00:00.000Z", tests: 7 };
 
-/** Each row is the second line of the history, whether it counts for a run of the areas card and runner, and whether that goes by it when it is the only line. */
-const BEFORE: [what: string, line: object, counts: boolean, alone: boolean][] = [
+/** A shard of the split run `split` of the same areas, a day later at that minute unless `more` says when. */
+const shardOf = (split: string | undefined, shard: string, tests: number | undefined, minute = 0, more: object = {}) => ({ ...LATER, time: `2026-12-21T10:0${minute}:00.000Z`, tests, shard, split, ...more });
+
+/** Each row is the second run of the history, by its line or lines, whether it counts for a run of the areas card and runner, and whether that goes by it when it is the only one. */
+const BEFORE: [what: string, run: object | object[], counts: boolean, alone: boolean][] = [
   ["a later run of the same areas", LATER, true, true],
   ["a later run of the same areas in another order, one with a / at its end and one twice", { ...LATER, areas: ["card/", "runner", "card"] }, true, true],
   ["an earlier run that stands later in the file", { ...LATER, time: "2026-12-19T10:00:00.000Z" }, false, true],
@@ -111,9 +114,17 @@ const BEFORE: [what: string, line: object, counts: boolean, alone: boolean][] = 
   ["a run of as many areas, one of them another", { ...LATER, areas: ["card", "watch"] }, false, false],
   ["a run of all the tests", { ...LATER, areas: undefined }, false, false],
   ["a run that left an area out", { ...LATER, without: ["card/deep"] }, false, false],
+  ["the sum of a split run", [shardOf("a", "2/2", 4), shardOf("a", "1/2", 3, 1)], true, true],
+  ["the sum of a split run with a shard that had no test", [shardOf("a", "1/2", 7), shardOf("a", "2/2", undefined)], true, true],
+  ["the sum of a split run with one shard that ended before the other run and one after it", [shardOf("a", "1/2", 3, 0, { time: "2026-12-19T10:00:00.000Z" }), shardOf("a", "2/2", 4)], true, true],
+  ["the sum of the split run that ended last, of two that overlap", [shardOf("a", "1/2", 100), shardOf("b", "1/2", 3, 1), shardOf("a", "2/2", 100, 2), shardOf("b", "2/2", 4, 3)], true, true],
+  ["a split run with a shard that failed", [shardOf("a", "1/2", 3), shardOf("a", "2/2", 4, 0, { passed: false })], false, false],
+  ["a split run with a shard that has no line", [shardOf("a", "1/3", 3), shardOf("a", "3/3", 4)], false, false],
+  ["shards with no id, though all are there", [shardOf(undefined, "1/2", 3), shardOf(undefined, "2/2", 4)], false, false],
+  ["a split run with no shard that had a test", [shardOf("a", "1/2", undefined), shardOf("a", "2/2", undefined)], false, false],
 ];
 
-for (const [what, line, counts, alone] of BEFORE) {
+for (const [what, run, counts, alone] of BEFORE) {
   test(`how many tests some areas had last goes by ${counts ? "" : "the other run, and not by "}${what}`, (t) => {
     const { checkout } = clonedRepo(t);
     mkdirSync(path.dirname(FILE), { recursive: true });
@@ -121,7 +132,8 @@ for (const [what, line, counts, alone] of BEFORE) {
       writeFileSync(FILE, lines.map((one) => `${JSON.stringify(one)}\n`).join(""));
       return testsBefore(checkout, ["card", "runner"]);
     };
-    assert.equal(has(PASSED, line), counts ? 7 : 510);
-    assert.equal(has(line), alone ? 7 : null, "as the only line");
+    const lines = [run].flat();
+    assert.equal(has(PASSED, ...lines), counts ? 7 : 510);
+    assert.equal(has(...lines), alone ? 7 : null, "as the only run");
   });
 }
