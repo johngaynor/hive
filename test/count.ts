@@ -16,7 +16,7 @@ if (file !== undefined) {
   // Before any import of node:test, which would give the files the real one for good.
   Object.assign(process.getBuiltinModule("node:test"), { test: () => void total++ });
   for (const name of ownShard(globSync(process.argv.slice(2)))) {
-    await import(pathToFileURL(name).href).catch(() => total++); // A file that crashes is one that fails, as in report.ts.
+    await import(pathToFileURL(name).href).catch(() => {}); // A file that crashes isn't a test, and report.ts adds it to the total when it fails.
   }
   appendFileSync(file, `total ${total}\n`);
   process.exit(); // Whatever the files have left open.
