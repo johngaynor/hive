@@ -181,6 +181,11 @@ export const USAGE = `Usage:
   hive design card --repo <name> <issue>
                               The same in the repo of that name, from the folder of a space with several repos.
                               The name is that of the repo's link in the space's repos
+  hive bench add <suite folder> <issue>
+                              Make a task of the benchmark suite in that folder from a merged card of the repo you are in: the text of its
+                              Linear issue, LAB-123 or a link, the commit that its newest run started from and the one that it was merged as.
+                              It adds the task to the suite's suite.yaml, whose comments and other keys stay as they were, and says what
+                              to check by hand. Each check is made first, and a refusal changes no file
   hive services               List the local services that the repo's hive.yaml names, each with its recipe, port and what it depends on,
                               then print the Compose file that hive would run for them in this checkout, where Docker picks each host port
   hive install watch <repo or space folder>...
