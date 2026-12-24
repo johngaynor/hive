@@ -37,7 +37,7 @@
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { HIVE, codeIn, hasChanged } from "../git/code.ts";
-import { checkoutOf } from "../git/git.ts";
+import { checkoutOf, whyHidden } from "../git/git.ts";
 import { noteDid } from "../card/log.ts";
 import { tryAgain } from "../card/run-factory.ts";
 import type { Status, Watch } from "./types.ts";
@@ -69,14 +69,21 @@ export function isOutOfDate({ code }: Watch): boolean {
   return code !== null && hasChanged(code);
 }
 
-/** Whether the watch is to end and start again, since it is out of date. The new code starts in the repo's main folder. Where git finds no checkout there, as in a bare repo, it would end at once, so the watch says that once and goes on. That is looked at each time, since core.bare can come on while the watch runs. */
+/** Whether the watch is to end and start again, since it is out of date. The new code starts in the repo's main folder. Where git finds no checkout there, as in a bare repo, it would end at once, so the watch says that once and goes on. That is looked at each time, since core.bare can come on, or be put right, while the watch runs. */
 async function isToStartAgain(watch: Watch, stop: AbortSignal): Promise<boolean> {
   if (!isOutOfDate(watch)) return false;
   if (checkoutOf(watch.repo) !== null) return true;
-  if (watch.staysSaid || (await isStopped(stop))) return false; // A Ctrl-C ends that git too, and then it finds none either.
+  if (watch.staysSaid) return false;
+  const hidden = whyHidden(watch.repo);
+  if (await isStopped(stop)) return false; // A Ctrl-C ends those gits too, and then they find no checkout and no cause either.
   watch.staysSaid = true;
-  watch.on.chained?.(`hive itself has changed, but the watch can't start itself again, since the new code would start in ${watch.repo}, where git finds no checkout. It goes on with the code that it has. To have the new code, stop it and start it again from a checkout of the repo.`);
-  noteDid(watch.repo, { name: path.basename(watch.repo), text: "hive itself has changed, but the watch can't start itself again, since git finds no checkout in the repo's main folder" });
+  const cant = "hive itself has changed, but the watch can't start itself again, since";
+  watch.on.chained?.(
+    hidden === null
+      ? `${cant} the new code would start in ${watch.repo}, where git finds no checkout. It goes on with the code that it has. To have the new code, stop it and start it again from a checkout of the repo.`
+      : `${cant} the new code would start in the repo's main folder: ${hidden} The watch goes on with the code that it has, and starts itself again once core.bare is off.`,
+  );
+  noteDid(watch.repo, { name: path.basename(watch.repo), text: `${cant} git finds no checkout in the repo's main folder${hidden === null ? "" : ", where core.bare is on"}` });
   return false;
 }
 
