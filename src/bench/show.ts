@@ -117,8 +117,8 @@ export function figuresOf(kept: Kept): Figures {
   const trials = good.sort((a, b) => (a.task < b.task ? -1 : a.task > b.task ? 1 : a.n - b.n));
   const skips = { benchmarks: kept.skipped, trials: skipped };
   if (trials.length === 0) throw new HiveError([`hive finds no trial of ${inOneLine(id)} that ended, so there is nothing to show.`, ...skipsShown(skips)].join(" "));
-  // By the log also when no step sent the trial back. Otherwise, only trials that were sent back would be missing where logs are gone or damaged, and the mean would be too low. One with no step that ended may have no log, as when its card couldn't start.
-  const byReview = new Map(trials.map((trial) => [trial, Object.keys(trial.steps).length === 0 ? 0 : kept.sentBackByReview(trial)]));
+  // By the log also when no step sent the trial back. Otherwise, only trials that were sent back would be missing where logs are gone or damaged, and the mean would be too low.
+  const byReview = new Map(trials.map((trial) => [trial, kept.sentBackByReview(trial)]));
   const compares = factories.candidate !== undefined;
   const bySide = (among: TrialLine[]): BySide => {
     const on = (side: Side) => among.filter((trial) => trial.side === side).length;

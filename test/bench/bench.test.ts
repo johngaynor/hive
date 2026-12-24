@@ -145,25 +145,36 @@ echo "$(ls "${box}/at-work" | wc -l) $(ls ../../.. | wc -l)" >> "${box}/seen"`,
   assert.match(stdout, /^3 tasks, 1 run each, 1 factory: 3 trials\. /);
 });
 
+/** Writes the suite with one task, whose name has a tab in it. No trial can run with a line break there, since git takes none in the path of a repo's origin. */
+function tabbedTask({ suite, commitToOrigin }: ReturnType<typeof benchRepo>): string {
+  writeSuite(suite, { "on\te": { commit: commitToOrigin(), prompt: promptOf("one") } });
+  return suite;
+}
+
 /** Each row is what an agent does as it ends, as a shell script with the folder of what hive keeps in $kept, what hive says that it couldn't do, the files that it keeps of the trial all the same, how the trial's line ends, and a line of tests.txt, or null when there is none. */
 const SPOILT: [what: string, script: string, says: RegExp, kept: string[], line: RegExp, tests: RegExp | null][] = [
-  ["left a file that can't be read", "echo made > made.txt && chmod 000 made.txt", /^hive couldn't keep the change of one-as-is-1 \([^]*made\.txt[^]*Permission denied/, ["hive-log.jsonl", "hive-run.json", "tests.txt"], /: done, \$1\.00, under 1 minute, tests passed$/, /^all is well$/m],
-  ["took its worktree away", 'rm -rf "$PWD"', /^hive couldn't keep the change of one-as-is-1 \(/, ["hive-log.jsonl", "hive-run.json"], /: failed, \$1\.00, under 1 minute, tests not run\. \S/, null],
-  ["put a folder in the way of trials.jsonl", 'mkdir "$kept/trials.jsonl"', /^hive couldn't add this line to \S+\/trials\.jsonl: EISDIR[^\n]*\n\{"task":"one",.*\}\n$/, ["change.patch", "hive-log.jsonl", "hive-run.json", "tests.txt"], /: done, \$1\.00, under 1 minute, tests passed$/, /^all is well$/m],
-  ["left a lock that has hive test refuse to run", `printf %s '${holder(process.pid)}' > "$(git rev-parse --git-path hive-tests.lock)"`, /^hive couldn't run the tests of one-as-is-1\. Why is in \S+\/one-as-is-1\/tests\.txt\n$/, ["change.patch", "hive-log.jsonl", "hive-run.json", "tests.txt"], /: done, \$1\.00, under 1 minute, tests not run$/, /^The tests are running in this checkout already\./m],
+  ["left a file that can't be read", "echo made > made.txt && chmod 000 made.txt", /^hive couldn't keep the change of on␉e-as-is-1 \([^\n]*made\.txt[^\n]*Permission denied[^\n]*\)\n$/, ["hive-log.jsonl", "hive-run.json", "tests.txt"], /: done, \$1\.00, under 1 minute, tests passed$/, /^all is well$/m],
+  ["took its worktree away", 'rm -rf "$PWD"', /^hive couldn't keep the change of on␉e-as-is-1 \(/, ["hive-log.jsonl", "hive-run.json"], /: failed, \$1\.00, under 1 minute, tests not run\. \S/, null],
+  ["put a folder in place of the trial's log", 'log=$(git rev-parse --path-format=absolute --git-common-dir)/hive-log.jsonl\nrm "$log" && mkdir "$log"', /^hive couldn't keep the log of on␉e-as-is-1 \(EISDIR[^\n]*\)\n$/, ["change.patch", "hive-run.json", "tests.txt"], /: done, \$0\.00, under 1 minute, tests passed$/, /^all is well$/m],
+  ["put a folder in the way of trials.jsonl", 'mkdir "$kept/trials.jsonl"', /^hive couldn't add this line to \S+\/trials\.jsonl: EISDIR[^\n]*\n\{"task":"on\\te",.*\}\n$/, ["change.patch", "hive-log.jsonl", "hive-run.json", "tests.txt"], /: done, \$1\.00, under 1 minute, tests passed$/, /^all is well$/m],
+  ["left a lock that has hive test refuse to run", `printf %s '${holder(process.pid)}' > "$(git rev-parse --git-path hive-tests.lock)"`, /^hive couldn't run the tests of on␉e-as-is-1\. Why is in \S+\/on␉e-as-is-1\/tests\.txt\n$/, ["change.patch", "hive-log.jsonl", "hive-run.json", "tests.txt"], /: done, \$1\.00, under 1 minute, tests not run$/, /^The tests are running in this checkout already\./m],
 ];
 for (const [what, script, says, files, line, tests] of SPOILT) {
-  test(`when an agent ${what}, hive bench says what it couldn't do, and keeps the rest`, (t) => {
+  test(`when an agent ${what}, hive bench says what it couldn't do, keeps the rest, and names hive bench show only when that has a trial to show`, (t) => {
     const repo = benchRepo(t);
     const { checkout } = repo;
     claudeThat(t, [done(1)], "", `kept=$(echo "${checkout}/.git/hive-bench/"*)\n${script}`);
     commands(t, { just: `${TAKES_AREAS}echo "all is well"` });
-    const { status, stdout, stderr } = hive(checkout, "bench", oneTask(repo));
+    const { status, stdout, stderr } = hive(checkout, "bench", tabbedTask(repo));
     assert.match(stderr, says);
     assert.equal(status, 0);
-    assert.match(stdout.split("\n")[1]!, line);
+    const [, trial, last] = stdout.split("\n");
+    assert.match(trial!, line);
     const [id] = keptIn(checkout);
-    const kept = path.join(checkout, ".git/hive-bench", id!, "one-as-is-1");
+    const { status: isRefused } = hive(checkout, "bench", "show", id!);
+    assert.equal(isRefused, says.source.includes("trials") ? 1 : 0);
+    assert.equal(last, isRefused === 1 ? lastLine(checkout, id!).replace(/ hive bench show .*/, "") : lastLine(checkout, id!));
+    const kept = path.join(checkout, ".git/hive-bench", id!, "on\te-as-is-1");
     assert.deepEqual(readdirSync(kept).sort(), files);
     if (tests !== null) assert.match(textIn(path.join(kept, "tests.txt")), tests);
     assert.deepEqual(inBenches(), []);
@@ -235,10 +246,10 @@ test("the services of a trial that Docker can't bring down are told of, with the
   fakeClaude(t, [done(1)]);
   fakeDocker(t, { when: " down ", says: "Docker is busy." });
   commands(t, { just: TAKES_AREAS });
-  const { status, stdout, stderr } = hive(checkout, "bench", oneTask(repo));
+  const { status, stdout, stderr } = hive(checkout, "bench", tabbedTask(repo));
   const [id] = keptIn(checkout);
-  assert.equal(stderr, `hive couldn't bring down the services of one-as-is-1: Docker is busy.\nThey take up a service slot until they are gone. To bring them down:\n  docker compose -p hive-bench-${id!.toLowerCase()}-one-as-is-1 down -v\n`);
+  assert.equal(stderr, `hive couldn't bring down the services of on␉e-as-is-1: Docker is busy.\nThey take up a service slot until they are gone. To bring them down:\n  docker compose -p hive-bench-${id!.toLowerCase()}-on-e-as-is-1 down -v\n`);
   assert.equal(status, 0);
-  assert.match(stdout, /\none, as it is, run 1 of 1: done, /);
+  assert.match(stdout, /\non␉e, as it is, run 1 of 1: done, /);
   assert.deepEqual(inBenches(), []);
 });

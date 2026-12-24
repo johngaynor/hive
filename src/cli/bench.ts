@@ -49,8 +49,8 @@ export async function benchRun(args: string[]): Promise<void> {
   const real = worktreesOf(checkout()).repo;
   const ready = readyToRun(real, asked.folder, asked.tasks, asked.candidate);
   say(ahead(real, ready, asked.runs));
-  const { id, folder, ended, of } = await runBench(real, ready, asked, { ended: (line) => say(trialShown(line, asked.runs)), trouble: complain });
-  if (ended === of) return say(`${inOneLine(id)} has ended. What it kept is in ${inOneLine(folder)}. ${showing(id)}`);
+  const { id, folder, ended, noted, of } = await runBench(real, ready, asked, { ended: (line) => say(trialShown(line, asked.runs)), trouble: complain });
+  if (ended === of) return say(`${inOneLine(id)} has ended. What it kept is in ${inOneLine(folder)}.${noted === 0 ? "" : ` ${showing(id)}`}`); // With no line of a trial, hive bench show has nothing to show.
   complain(`${inOneLine(id)} was stopped, when ${ended} of its ${count(of, "trial")} had ended.`);
   process.exit(130); // At once, since a trial that was stopped can still be waiting for something.
 }

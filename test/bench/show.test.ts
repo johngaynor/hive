@@ -81,11 +81,6 @@ test("a trial whose tests weren't run, or whose log can't be read, is left out o
   assert.equal(under(one)[0], "Sent back by review is without 1 trial, since hive finds no log of it that agrees with trials.jsonl.");
 });
 
-test("a trial with no step that ended was sent back by none, though hive has no log of it", () => {
-  const { rows, withoutLog } = figures([trialOf("one", "as-is", 1, { ended: "failed", steps: {} })], ["one"], { ...NO_CANDIDATE, sentBackByReview: () => null });
-  assert.deepEqual([rows.sentBackByReview, withoutLog], [{ "as-is": 0 }, { "as-is": 0 }]);
-});
-
 /** Each row is on how many of 7 tasks both sides had a review, where only the factory as it is had one on the others, and what the row's difference says. */
 const REVIEWED: [n: number, says: RegExp][] = [
   [7, /-50% \(-50% to -50%\)$/],

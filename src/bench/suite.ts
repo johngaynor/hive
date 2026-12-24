@@ -44,14 +44,14 @@ export function readyToRun(real: string, folder: string, only: string[], candida
   const own = path.resolve(folder);
   const [slug, benchmarks] = [path.basename(own), path.dirname(own)];
   const suite = path.basename(benchmarks) === "benchmarks" ? readForCards(path.dirname(benchmarks)).factory.suites.find((one) => one.slug === slug) : undefined;
-  if (suite === undefined) throw new HiveError(`${own} is no suite. hive bench takes the folder of a suite in the benchmarks/ of a factory.`);
+  if (suite === undefined) throw new HiveError(`${inOneLine(own)} is no suite. hive bench takes the folder of a suite in the benchmarks/ of a factory.`);
   if (!("scopeMode" in suite.target) || suite.configurations.length > 0) throw new HiveError("hive bench runs only a suite with scopeMode: task and no configurations yet");
   const stopBefore = suite.stopBefore ?? [];
   if (stopBefore.length === 0) throw new HiveError(`the suite has no x-hive.stop-before, and ${ON_PULL}`);
 
-  if (suite.tasks.length === 0) throw new HiveError(`The suite ${slug} has no tasks.`);
+  if (suite.tasks.length === 0) throw new HiveError(`The suite ${inOneLine(slug)} has no tasks.`);
   const unknown = only.find((task) => !suite.tasks.some((one) => one.slug === task));
-  if (unknown !== undefined) throw new HiveError(`The suite ${slug} has no task ${unknown}. It has ${listed(suite.tasks.map((task) => inOneLine(task.slug)))}.`);
+  if (unknown !== undefined) throw new HiveError(`The suite ${inOneLine(slug)} has no task ${inOneLine(unknown)}. It has ${listed(suite.tasks.map((task) => inOneLine(task.slug)))}.`);
   const tasks = suite.tasks.filter((task) => only.length === 0 || only.includes(task.slug));
   for (const task of tasks) refuseOther(real, task);
 
@@ -61,7 +61,7 @@ export function readyToRun(real: string, folder: string, only: string[], candida
   if (other !== undefined) {
     const { factory } = readForCards(other);
     const why = whyNotFor(other, factory.repos, real);
-    if (why !== null) throw new HiveError(why);
+    if (why !== null) throw new HiveError(inOneLine(why));
     refuseEndless(other, factory, stopBefore);
   }
   const latest = latestOf(real); // Last, with what follows, since these ask GitHub.
@@ -85,7 +85,7 @@ function refuseOther(real: string, { slug, repo: { owner, repo } }: Task): void 
 function refuseEndless(folder: string, { steps }: Factory, stopBefore: string[]): void {
   const has = Object.values(steps).flatMap(({ name, within }) => [name, ...within.map((outer) => outer.name)]);
   if (stopBefore.some((step) => has.includes(step))) return;
-  throw new HiveError(`${folder} has none of the steps that the suite's x-hive.stop-before names, ${listed(stopBefore.map(inOneLine))}, and ${ON_PULL}.`);
+  throw new HiveError(`${inOneLine(folder)} has none of the steps that the suite's x-hive.stop-before names, ${listed(stopBefore.map(inOneLine))}, and ${ON_PULL}.`);
 }
 
 /** Has the commit that the task starts from in the real repo, or throws a HiveError. */

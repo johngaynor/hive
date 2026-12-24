@@ -56,8 +56,10 @@ export interface Ended {
   id: string;
   /** The folder of what hive kept of its trials. */
   folder: string;
-  /** How many of its trials ended, each with its line. */
+  /** How many of its trials ended. */
   ended: number;
+  /** How many of those have their line, without which hive bench show doesn't find one. */
+  noted: number;
   /** How many trials there were to run. */
   of: number;
 }
@@ -100,7 +102,7 @@ export async function runBench(real: string, ready: Ready, { runs, atOnce }: { r
     const trials = Array.from({ length: runs }, (_, i) => i + 1).flatMap((n) => tasks.flatMap((task) => (Object.keys(factories) as Side[]).map((side): Trial => ({ task, side, factory: factories[side]!, n, name: nameOf({ task: task.slug, side, n }) }))));
     const left = [...trials];
     const underWay = new Set<UnderWay>();
-    let ended = 0;
+    let [ended, noted] = [0, 0];
     const work = async () => {
       for (let trial = stop.signal.aborted ? undefined : left.shift(); trial !== undefined; trial = stop.signal.aborted ? undefined : left.shift()) {
         const here: UnderWay = { folder: path.join(repos, trial.name), isTested: false };
@@ -109,7 +111,10 @@ export async function runBench(real: string, ready: Ready, { runs, atOnce }: { r
         clear(here, on.trouble);
         underWay.delete(here);
         if (line === null) break;
-        attempt(on.trouble, () => record.trial(line));
+        attempt(on.trouble, () => {
+          record.trial(line);
+          noted++;
+        });
         ended++;
         on.ended(line);
       }
@@ -127,7 +132,7 @@ export async function runBench(real: string, ready: Ready, { runs, atOnce }: { r
       on.trouble(inOneLine(`hive couldn't remove all of ${repos}, so remove it yourself: ${saidBy(error)}`));
     }
     attempt(on.trouble, () => record.ended(ended === trials.length ? "done" : "stopped"));
-    return { id, folder: record.folder, ended, of: trials.length };
+    return { id, folder: record.folder, ended, noted, of: trials.length };
   } finally {
     process.off("SIGINT", interrupted);
   }
@@ -193,7 +198,7 @@ async function runTrial(real: string, { task, side, factory, n, name }: Trial, s
     const troubles: string[] = [];
     const { run } = card;
     card.free(); // First, so that the tests are no step's, and hive test logs nothing of them.
-    text = keep(kept, run, log!, task.repo.commit, (what, error) => troubles.push(`hive couldn't keep ${what} of ${name} (${saidBy(error)})`));
+    text = keep(kept, run, log!, task.repo.commit, (what, error) => troubles.push(inOneLine(`hive couldn't keep ${what} of ${name} (${saidBy(error)})`)));
     servicesDown(run.folder);
     if (await isStopped()) return dropped(kept); // An interrupt can be all that went wrong until here.
     for (const one of troubles) trouble(one);
@@ -202,7 +207,7 @@ async function runTrial(real: string, { task, side, factory, n, name }: Trial, s
       here.isTested = true;
       if (existsSync(run.folder)) testsPassed = await testsPass(run.folder, path.join(kept, "tests.txt"));
     } catch (error) {
-      untested = `hive couldn't run the tests of ${name}${error instanceof HiveError ? `. ${error.message}` : `: ${saidBy(error)}`}`;
+      untested = inOneLine(`hive couldn't run the tests of ${name}${error instanceof HiveError ? `. ${error.message}` : `: ${saidBy(error)}`}`);
     } finally {
       here.isTested = false;
     }
@@ -278,7 +283,7 @@ async function testsPass(folder: string, output: string): Promise<boolean> {
  */
 function clear({ folder, card }: UnderWay, trouble: (text: string) => void): void {
   const left = card === undefined ? null : servicesDown(card.run.folder);
-  if (left !== null) trouble(`hive couldn't bring down the services of ${path.basename(folder)}: ${left.why}\nThey take up a service slot until they are gone. To bring them down:\n  ${left.command}`);
+  if (left !== null) trouble(`hive couldn't bring down the services of ${inOneLine(path.basename(folder))}: ${left.why}\nThey take up a service slot until they are gone. To bring them down:\n  ${left.command}`);
   const attempts = [
     () => card && renameSync(card.run.folder, `${card.run.folder}.removed`), // Beside it, where it is still kept from the agents of other trials.
     () => card?.free(),

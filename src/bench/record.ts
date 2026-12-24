@@ -5,6 +5,7 @@
 // what the trial did. It writes these, and reads them for hive bench show. It
 // also reads what the repo's log says of steps and costs.
 
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { asksIn, entryIn, sendBacks } from "../card/log-summary.ts";
@@ -79,7 +80,7 @@ export interface Kept extends Benchmark {
   skipped: number;
   /** The text of its trials.jsonl, which is empty when it has none. */
   trials: string;
-  /** How often the step review sent that trial back to an earlier one, by the log that hive kept of the trial, or null when that is gone, can't be read, or doesn't agree with the trial's line on what each step took and how often one sent it back. */
+  /** How often the step review sent that trial back to an earlier one, by the log that hive kept of the trial, or null when that is gone, can't be read, or doesn't agree with the trial's line on what each step took and how often one sent it back. It is 0 for a trial whose card couldn't start, which has no log. */
   sentBackByReview: (trial: TrialLine) => number | null;
 }
 
@@ -128,9 +129,11 @@ export function keptBench(checkout: string, id?: string): Kept {
   const { time, suite, factories, tasks, runs } = start;
   const folder = folderOf(list, start.id);
   const sentBackByReview: Kept["sentBackByReview"] = (trial) => {
+    const kept = path.join(folder, nameOf(trial));
     try {
-      const log = read(path.join(folder, nameOf(trial), "hive-log.jsonl"));
-      if (log === null) return null;
+      const log = read(path.join(kept, "hive-log.jsonl"));
+      // With no step in its line, its card couldn't start, and then hive keeps no folder of it either. With one, hive couldn't keep the log, and the line has no steps because of that.
+      if (log === null) return Object.keys(trial.steps).length === 0 && !existsSync(kept) ? 0 : null;
       const { steps, sentBack } = wentBy(log);
       // By the steps too, since a log that is empty or was cut off can have as many send-backs as the line, such as none.
       if (sentBack !== trial.sentBack || !isDeepStrictEqual(steps, trial.steps)) return null;
