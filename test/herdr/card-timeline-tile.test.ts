@@ -282,7 +282,7 @@ test("the chart of the Card timeline tile moves on with the time, with the same 
 
 test("the Card timeline tile is drawn again for the time of now also when no row or figure changes with it", async (t) => {
   const { see, answer, tick } = await timeline(t, { pick: "a", width: WIDE });
-  const lines = [line(at(-12, 1), "plan", "started"), line(at(-12, 4), "plan", "done", { seconds: 180, next: "build" })]; // Over a day ago, so that "in all" says 1d for hours.
+  const lines = [line(at(-12, 1), "plan", "started"), line(at(-12, 4), "plan", "done", { seconds: 180, next: "build" })]; // From 12:01 the day before, so that "in all" is 1d 2h both now and a minute later.
   see();
   await answer(prints({ pid: null, lines }));
   see();
