@@ -1,4 +1,5 @@
 1.0 test/agent/subagents.test.ts
+13.3 test/bench/trial-repo.test.ts
 5.3 test/card/card.test.ts
 23.1 test/card/cli-breakdown.test.ts
 43.5 test/card/cli-chat.test.ts

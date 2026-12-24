@@ -37,6 +37,8 @@ export interface Row {
   areas?: string[];
   /** The shard of `areas`, or of all the tests with none, that its run is, such as 2/4, or "" when it is no shard. Left out as `areas` is. */
   shard?: string;
+  /** The number of its run, by which hive dispatcher cancel cancels it. Left out when the dispatcher gives none: one of an older hive, and on this computer's row for tests that run without the dispatcher. */
+  run?: number;
   /** The ID of the card whose tests it runs, such as LAB-718. Left out when there is none: the card didn't come from an issue, or it is a run by hand. */
   id?: string;
   /** Whether it is switched off for test runs, also while it still has a run. Only a row of the dispatcher's has it. */
@@ -94,8 +96,8 @@ function rowIn(stand: Stand): Row {
 }
 
 /** What a machine that the dispatcher has does. */
-function stateIn({ name, state, why, since, checkout, tests, isOwn, areas, shard }: Stand): Row {
-  if (checkout !== null) return { name, state, since, ...runIn(checkout, isOwn, tests, areas === undefined || shard === undefined ? undefined : { areas, shard }) };
+function stateIn({ name, state, why, since, checkout, tests, isOwn, areas, shard, run }: Stand): Row {
+  if (checkout !== null) return { name, state, since, ...(run === undefined ? {} : { run }), ...runIn(checkout, isOwn, tests, areas === undefined || shard === undefined ? undefined : { areas, shard }) };
   if (state === "unreachable") return { name, state, text: "unreachable", more: `can't run the tests: ${why}`, since, tests: null };
   if (state === "off") return { name, state, text: "off", more: "switched off for test runs", since, tests: null };
   // The tests of a routine that began before the dispatcher did run here without it.

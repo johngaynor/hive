@@ -47,8 +47,9 @@ test("with no dispatcher, the panel has this computer alone, in use while tests 
 
   const first = startTest(t);
   await until("this computer is in use", async () => (await here()).state === "busy");
-  const { text, more, since } = await here();
+  const { text, more, since, ...others } = await here();
   assert.deepEqual([text, more], [path.basename(first.checkout), `${path.basename(first.checkout)}, in ${first.checkout}`]);
+  assert.ok(!("run" in others), "the run has no number, since no dispatcher has it");
   assert.ok(since! > Date.now() - 60_000);
   await until("the first runs", () => began(first));
   assert.deepEqual(await pass(newWatch(first.checkout)), []);

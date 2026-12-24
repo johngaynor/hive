@@ -13,6 +13,7 @@ import type { Factory, Scorer } from "../factory/factory.ts";
 import { git, works } from "../git/git.ts";
 import { hasOrigin, latestOf } from "../git/origin.ts";
 import type { Latest } from "../git/origin.ts";
+import { inOneLine } from "../plain.ts";
 import { readRepo } from "../repo/commands.ts";
 import { linesOf, logOf, logScore, readLog } from "./log.ts";
 import type { Entry, Graded } from "./log.ts";
@@ -91,7 +92,7 @@ async function score(scorers: Scorer[], run: Run, graded: Graded, called: string
         if (found === undefined) throw new SessionError(`the judge gave ${JSON.stringify(label)}, which is none of the scorer's labels: ${labels.map(({ value }) => value).join(", ")}`, { id, cost });
         return { label, score: found.score, session: id, cost, why };
       });
-      if (given !== null) on.doing?.(`${name} gives ${called} the label ${given.label}: ${given.why.replace(/\s+/g, " ")}`); // The log has no why of a label, so it is only here.
+      if (given !== null) on.doing?.(inOneLine(`${name} gives ${called} the label ${given.label}: ${given.why.replace(/\s+/g, " ")}`)); // The log has no why of a label, so it is only here. The name and the label can be from a shared repo.
     } catch {
       // Such as when git can't say where the log is. The card goes on without the score.
     }

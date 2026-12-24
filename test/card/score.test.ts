@@ -380,6 +380,17 @@ for (const [label, score, passed] of [["good", 1, true], ["fair", 0.8, true], ["
   });
 }
 
+test("a line break or a tab in a scorer's name or label, which a shared repo can have, starts no line of its own when hive says what a judge gives", async (t) => {
+  fakeClaude(t, [done("The plan."), judged("good\nor\tso"), asks]);
+  const folder = withScorer(copyOfFactory(t), "plan", "plan");
+  swap(folder, "scorers/plan/scorer.md", "name: The plan", 'name: "The\\nplan"');
+  swap(folder, "scorers/plan/scorer.md", "value: good", 'value: "good\\nor\\tso"');
+  const { run, factory } = cardIn(t, folder);
+  const said: string[] = [];
+  assert.equal(await runCard(factory, run, { doing: (text) => void said.push(text) }), "gate");
+  assert.deepEqual(said.filter((text) => text.includes("gives plan the label")), ["The␊plan gives plan the label good␊or␉so: It says so."]);
+});
+
 /** Each row is how a judge gives no score, what claude prints then, and what the line has beside why. */
 const CRASHES: [how: string, output: string | Error, line: Partial<Entry>, why: RegExp][] = [
   ["fails", new Error("Overloaded"), {}, /^the session ended with no answer: Overloaded/],
