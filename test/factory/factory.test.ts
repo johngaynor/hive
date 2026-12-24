@@ -108,14 +108,14 @@ test("without x-may, a step of the main agent may change and a step of any other
 });
 
 test("a step of the main agent can have x-may: read", (t) => {
-  const folder = copyOfFactory(t);
-  swap(folder, "factory.yaml", "may: edit ", "may: read ");
+  const folder = flatten(copyOfFactory(t));
+  swap(folder, "factory.yaml", "x-may: edit ", "x-may: read ");
   assert.equal(readFactory(folder).steps.research!.may, "read");
 });
 
 test("a step with x-subagents: false may start no subagents", (t) => {
-  const folder = copyOfFactory(t);
-  swap(folder, "factory.yaml", "subagents: true ", "subagents: false ");
+  const folder = flatten(copyOfFactory(t));
+  swap(folder, "factory.yaml", "x-subagents: true ", "x-subagents: false ");
   assert.equal(readFactory(folder).steps.research!.subagents, false);
 });
 
