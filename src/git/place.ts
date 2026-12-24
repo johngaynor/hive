@@ -241,6 +241,42 @@ function canBeBranch(name: string): boolean {
   return !NO_BRANCH.some((rule) => rule.test(name));
 }
 
+/**
+ * The git folders that `folder` goes by, each by its real path, whatever they are
+ * called: the nearest one upwards that git may use, as usedIn says, and each one
+ * with a config that a nearer .git leads to, which git can't use. For a worktree's
+ * it gives the one that it is in, which all the repo's worktrees share. It
+ * follows no commondir, since that may name any folder.
+ */
+export function gitFoldersOf(folder: string): string[] {
+  const found: string[] = [];
+  for (const at of upFrom(folder)) {
+    const used = usedIn(at);
+    if (used !== null) return [...found, used.isOwn || !isOfWorktree(used.gitDir) ? used.gitDir : path.dirname(path.dirname(used.gitDir))];
+    const left = tried(() => real(gitDirOf(at)));
+    if (left !== null && tried(() => lstatSync(path.join(left, "config"))) !== null) found.push(left);
+  }
+  return found;
+}
+
+/** Whether git, which goes by the git folder `gitDir` in `folder`, went past a .git to come to it, since it can't use that one. */
+export function wentPast(folder: string, gitDir: string): boolean {
+  const to = realOf(gitDir);
+  for (const at of upFrom(folder)) {
+    if (at === to) return false;
+    if (tried(() => lstatSync(path.join(at, ".git"))) !== null) return tried(() => real(gitDirOf(at))) !== to;
+  }
+  return false;
+}
+
+/** The real path of `folder`, and of each folder above it, from the nearest up. None when it can't be had. */
+function upFrom(folder: string): string[] {
+  const at = realOf(folder);
+  if (at === null) return [];
+  const above = path.dirname(at);
+  return above === at ? [at] : [at, ...upFrom(above)];
+}
+
 /** The shared git folder of the repo that `folder` is in, or null when it is in none, or its files don't say. */
 function sharedBy(folder: string): string | null {
   return tried(() => {

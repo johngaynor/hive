@@ -1463,6 +1463,16 @@ const STILL_REPO: [what: string, make: (t: TestContext) => Linked, now: "opens" 
     },
     "damaged",
   ],
+  [
+    "a repo whose .git git can't use, in a repo with files whose config has core.bare on",
+    (t) => {
+      const checkout = bareByConfig(t);
+      const inner = path.join(checkout, "inner");
+      mkdirSync(path.join(inner, ".git"), { recursive: true });
+      return { folder: inner, gitDir: path.join(checkout, ".git") };
+    },
+    "damaged",
+  ],
 ];
 for (const [what, make, now, spoil = () => {}] of STILL_REPO) {
   test(`a link to ${what} isn't passed over in a space, also while the git folder that git goes by there has a commondir`, (t) => {

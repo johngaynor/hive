@@ -312,7 +312,7 @@ function missingAt(file: string): string {
 
 /** Why the repo in `main`, where git failed with `error`, can't be opened, or null when there is no repo with a checkout there. Where hive refused to run git, there is one, also when its .git is gone, but not when the repo there has none, as a bare one. There is one too where core.bare hides it, as whyHidden tells. */
 function whyClosed(main: string, error: unknown): string | null {
-  if (error instanceof HiveError && !isOfNoCheckout(error)) return error.message;
+  if (error instanceof HiveError && !isOfNoCheckout(main, error)) return error.message;
   const hidden = whyHidden(main);
   if (hidden !== null) return hidden;
   try {
@@ -424,26 +424,26 @@ function openedAt(main: string, own: string | null): Opened {
     return why === null ? NO_REPO : { opens: false, why, isRepo: true };
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
-    if (isOfNoCheckout(error)) return NO_REPO;
+    if (isOfNoCheckout(main, error)) return NO_REPO;
     return { opens: false, why: error.message, isRepo: error instanceof NoGitInMain };
   }
 }
 
-/** Whether `error` is hive's refusal to run git in a repo that has no checkout there, as hasNoCheckout tells. A link to a bare repo counts for nothing in a space, with a commondir in it as without. */
-const isOfNoCheckout = (error: unknown): error is NoGitInMain => error instanceof NoGitInMain && hasNoCheckout(error);
+/** Whether `error` is hive's refusal to run git in `folder`, in a repo that has no checkout there, as hasNoCheckout tells. A link to a bare repo makes that no repo of the space, but for the repo's own cards, with a commondir in it as without. */
+export const isOfNoCheckout = (folder: string, error: unknown): error is NoGitInMain => error instanceof NoGitInMain && hasNoCheckout(folder, error);
 
 /** What git would go by where hive refused to run it: the .git of the main folder, or the git folder itself. */
 const goesBy = ({ folder, gitDir, inGitFolder }: NoGitInMain) => (inGitFolder ? gitDir : path.join(folder, ".git"));
 
-/** Whether `error` is hive's refusal to run git where git would go by `holds`, a .git or a git folder itself, and the repo has no checkout, as a bare one. When git can't use the nearest one, it goes past it, maybe to a bare repo further up, and so by another. */
-export const isOfBare = (holds: string, error: unknown): boolean => isOfNoCheckout(error) && goesBy(error) === holds;
+/** Whether `error` is hive's refusal to run git in `folder`, where git would go by `holds`, a .git or a git folder itself, and the repo has no checkout, as a bare one. When git can't use the nearest one, it goes past it, maybe to a bare repo further up, and so by another. */
+export const isOfBare = (folder: string, holds: string, error: unknown): boolean => isOfNoCheckout(folder, error) && goesBy(error) === holds;
 
 /** The checkout that `folder`, where a link of a space leads, is in, as checkoutOf gives it, or null also where hive runs no git and the repo has none, as a bare one. */
 export function linkedCheckout(folder: string): string | null {
   try {
     return checkoutOf(folder);
   } catch (error) {
-    if (isOfNoCheckout(error)) return null;
+    if (isOfNoCheckout(folder, error)) return null;
     throw error;
   }
 }
@@ -961,7 +961,7 @@ function mainNamed(space: string, name: string): string {
     git(leads, "rev-parse", "--show-toplevel");
     main = mainOf(leads);
   } catch (error) {
-    if (error instanceof HiveError && !isOfNoCheckout(error)) return leads;
+    if (error instanceof HiveError && !isOfNoCheckout(leads, error)) return leads;
     const closed = whyClosed(leads, error);
     throw closed === null ? new HiveError(noSuchRepo(name)) : new Untold(`hive can't open this repo: ${closed}`);
   }

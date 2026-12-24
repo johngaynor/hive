@@ -22,12 +22,13 @@ import { HiveError, saidBy } from "../error.ts";
 import { readForCards } from "../factory/expand.ts";
 import { quoted } from "../plain.ts";
 import { FactoryError } from "../factory/factory.ts";
-import { checkoutOf, git, whyHidden } from "../git/git.ts";
+import { checkoutOf, git, whyHidden, works } from "../git/git.ts";
+import { worktreesIn } from "../git/place.ts";
 import { readRun } from "../card/run-file.ts";
-import { SpacesUnread, eachLink, factoryOfSpace, followedRepos, isOfBare, linkedCheckout, linkedRepos, listed, ownFactories, repoCalled, resolveFactory, spacesWith, whoseFactory, whyNotFor, whyUnopened } from "./space.ts";
+import { SpacesUnread, eachLink, factoryOfSpace, followedRepos, isOfBare, isOfNoCheckout, linkedCheckout, linkedRepos, listed, ownFactories, repoCalled, resolveFactory, spacesWith, whoseFactory, whyNotFor, whyUnopened } from "./space.ts";
 import { linear, openIssues } from "../trackers/linear.ts";
 import { watchOf } from "../watch/file.ts";
-import { worktreesOf } from "../git/worktree.ts";
+import { isWorktree, worktreesOf } from "../git/worktree.ts";
 
 /** What a hive space command changed, or would change with dryRun. */
 export interface SpaceChange {
@@ -154,8 +155,8 @@ export async function renameSpace({ space, to, dryRun = false, label = false }: 
   const refuse = (why: string) => new HiveError(`The space ${space === "" ? "with no name" : space} can't be renamed${to === "" ? "" : ` to ${to}`}, since ${why}`);
   if (space === "" || space.includes("/") || space.includes("\0") || space.startsWith(".") || !isFolder(from)) throw refuse(`there is no space ${space === "" ? "with no name" : space} in ${all}.\n${spacesList(all)}`);
   checkName(to, all, refuse);
-  const repos = reposOf(from, refuse);
-  const cards = cardsUnderWay(from, repos);
+  const { repos, bare } = reposOf(from, refuse);
+  const cards = cardsUnderWay(from, [...repos, ...bare]);
   if (cards.length > 0) {
     throw refuse(`these cards are under way through the space's own factories, and would lose them:\n${cards.map((one) => `  ${one}`).join("\n")}\nFinish or stop those cards first.`);
   }
@@ -244,21 +245,40 @@ async function linearOrRefuse<T>(asked: () => Promise<T>, refuse: (why: string) 
 
 /**
  * The worktree of each card under way through one of the factories of the
- * space whose folder is `space`, in any of its `repos`: those whose run names a
- * factory in the space's `factories/`, whatever step it is at, since the watch
- * may send back a card that has reached the end.
+ * space whose folder is `space`, in any of the repos at `folders`: those whose run
+ * names a factory in the space's `factories/`, whatever step it is at, since the
+ * watch may send back a card that has reached the end.
  */
-function cardsUnderWay(space: string, repos: string[]): string[] {
+function cardsUnderWay(space: string, folders: string[]): string[] {
   const factories = real(path.join(real(space), "factories"));
-  return repos.flatMap((repo) =>
-    worktreesOf(repo).worktrees.flatMap(({ folder }) => {
-      const run = readRun(folder);
-      if (run === null) return [];
-      // Only the folder that holds the factory is resolved, since a factory of the space's may be a link to one outside it, and the run names it by the link.
-      const inside = path.relative(factories, path.join(real(path.dirname(run.factory)), path.basename(run.factory)));
-      return inside !== "" && !inside.startsWith("..") && !path.isAbsolute(inside) ? [folder] : [];
-    }),
-  );
+  const worktrees = new Set(folders.flatMap(worktreesAt)); // Two links may lead to one bare repo by two folders.
+  return [...worktrees].filter((folder) => {
+    const run = readRun(folder);
+    if (run === null) return false;
+    // Only the folder that holds the factory is resolved, since a factory of the space's may be a link to one outside it, and the run names it by the link.
+    const inside = path.relative(factories, path.join(real(path.dirname(run.factory)), path.basename(run.factory)));
+    return inside !== "" && !inside.startsWith("..") && !path.isAbsolute(inside);
+  });
+}
+
+/** The folder of each worktree of the repo that `folder` is in. Where that has no checkout, as a bare repo, hive reads them from its git folder while hive runs no git there, since that has a commondir. */
+function worktreesAt(folder: string): string[] {
+  try {
+    return worktreesOf(folder).worktrees.map((worktree) => worktree.folder);
+  } catch (error) {
+    if (!isOfNoCheckout(folder, error)) throw error;
+    return worktreesIn(error.gitDir).map((worktree) => worktree.folder).filter(isWorktree);
+  }
+}
+
+/** Whether `folder` is in a repo, or in the git folder of one. Where hive runs no git, it is when that has no checkout there, as worktreesAt takes it. */
+function isInRepo(folder: string): boolean {
+  try {
+    return works(folder, "rev-parse", "--git-dir");
+  } catch (error) {
+    if (isOfNoCheckout(folder, error)) return true;
+    throw error;
+  }
 }
 
 /** Refuses `name` with what `refuse` makes of why, when it is empty, isn't the name of one folder in `all`, starts with a dot, or is taken there. */
@@ -276,9 +296,10 @@ function spacesList(all: string): string {
   return names.length === 0 ? "There are no spaces." : `The spaces are: ${names.join(", ")}`;
 }
 
-/** The main folder of each repo that the space whose folder is `space` links to in its `repos`, once each, in order, also when it has none or more than one. What leads to no git checkout is left out, such as a stray .DS_Store, a bare repo or a link that leads nowhere or to itself, but not a repo whose link starts with a dot, as .dotfiles. It refuses, as `refuse` makes it, when it may not read the `repos` or what a link leads to, and when git can't open the git folder of a repo that is there. */
-function reposOf(space: string, refuse: (why: string) => HiveError): string[] {
+/** The main folder of each repo that the space whose folder is `space` links to in its `repos`, once each, in order, also when it has none or more than one. What leads to no git checkout is left out, such as a stray .DS_Store, a bare repo or a link that leads nowhere or to itself, but not a repo whose link starts with a dot, as .dotfiles. `bare` has each folder where a link leads to a repo that is left out so, a bare one or the .git of another, since a card may be under way in a worktree of it. It refuses, as `refuse` makes it, when it may not read the `repos` or what a link leads to, and when git can't open the git folder of a repo that is there. */
+function reposOf(space: string, refuse: (why: string) => HiveError): { repos: string[]; bare: string[] } {
   const repos = path.join(space, "repos");
+  const bare: string[] = [];
   const unread = (file: string, what: string, error: unknown) => refuse(`${file} can't be read, so hive can't tell ${what}: ${error instanceof Error ? error.message : String(error)}`);
   let links: string[];
   try {
@@ -302,14 +323,20 @@ function reposOf(space: string, refuse: (why: string) => HiveError): string[] {
     if (holds === null) return []; // It is in no checkout.
     try {
       git(main, "rev-parse", "--resolve-git-dir", holds); // Git passes over a .git that it can't open, and may take a repo further up in its place.
-      if (git(main, "rev-parse", "--is-inside-work-tree") !== "true" && checkoutOf(main) === null && whyHidden(main) === null) return []; // It is a bare repo, or a repo's own .git, and not a repo whose core.worktree is another folder or that has files with core.bare on.
+      if (git(main, "rev-parse", "--is-inside-work-tree") !== "true" && checkoutOf(main) === null && whyHidden(main) === null) {
+        bare.push(main); // It is a bare repo, or a repo's own .git, and not a repo whose core.worktree is another folder or that has files with core.bare on.
+        return [];
+      }
       return [real(worktreesOf(main).repo)];
     } catch (error) {
-      if (isOfBare(holds, error)) return []; // It is such a one, and has a commondir.
+      if (isOfBare(main, holds, error)) {
+        bare.push(main); // It is such a one, and has a commondir.
+        return [];
+      }
       throw refused(new Error(`git can't open ${holds}: ${saidBy(error)}`));
     }
   });
-  return [...new Set(mains)].sort();
+  return { repos: [...new Set(mains)].sort(), bare };
 }
 
 /** The git folder nearest to `folder`, whether or not git can open it, or null when there is none: a .git in it or in a folder above it, or one of those folders itself, which git knows by what it holds, as with a bare repo or a repo whose files are in another folder. */
@@ -399,18 +426,20 @@ export function removeSpace({ name, dryRun = false }: { name: string; dryRun?: b
   const links = entries.map((entry) => {
     const to = readlinkSync(path.join(repos, entry));
     let repo: string | null = null;
+    let bare: string | null = null; // Where the link leads when that is a repo with no checkout there, whose cards may be under way all the same.
     try {
       const real = realpathSync.native(path.join(repos, entry));
       if (linkedCheckout(real) !== null || whyHidden(real) !== null) repo = worktreesOf(real).repo; // In the second, git goes on in the worktrees, so a card may be under way.
       const why = repo === null && own.length > 0 ? whyUnopened(real) : null; // Git may go on in the worktrees of such a repo too, but hive can't list them.
       if (why !== null) throw refuse(`hive can't open the repo that repos/${entry} leads to, so it can't tell whether a card is under way there through the space's own factories, which would go with it: ${why}\nPut that right, or take that link out first: ${removeCommand(name, entry)}`);
+      if (repo === null && own.length > 0 && isInRepo(real)) bare = real;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; // A link that leads nowhere is removed all the same.
     }
-    return { link: path.join("repos", entry), to, repo };
+    return { link: path.join("repos", entry), to, repo, at: repo ?? bare };
   });
 
-  const underWay = links.flatMap(({ repo }) => (repo === null ? [] : underWayThrough(repo, folder)));
+  const underWay = [...new Set(links.flatMap(({ at }) => (at === null ? [] : underWayThrough(at, folder))))];
   if (underWay.length > 0) {
     throw refuse(`each of these cards is under way through the space's own factories, which would go with it:\n${underWay.map((one) => `  ${one}`).join("\n")}\nFinish each card first, or stop it with hive stop in its worktree.`);
   }
@@ -432,13 +461,13 @@ export function removeSpace({ name, dryRun = false }: { name: string; dryRun?: b
   return removal;
 }
 
-/** The worktree of each card of `repo` that is under way through one of the own factories of the space in `space`. */
-export function underWayThrough(repo: string, space: string): string[] {
+/** The worktree of each card of the repo that `at` is in that is under way through one of the own factories of the space in `space`. */
+export function underWayThrough(at: string, space: string): string[] {
   const own = [space, ifReal(space)].map((one) => path.join(one, "factories") + path.sep);
-  return worktreesOf(repo).worktrees.filter(({ folder }) => {
+  return worktreesAt(at).filter((folder) => {
     const run = readRun(folder);
     return run !== null && own.some((factories) => path.resolve(run.factory).startsWith(factories));
-  }).map(({ folder }) => folder);
+  });
 }
 
 /** The real path of `folder`, or `folder` as it is when it can't be had. */

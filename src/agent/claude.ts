@@ -16,6 +16,7 @@ import { hooksFor, withHooksEntry, withoutHooksEntry } from "./hooks.ts";
 import { ANTHROPIC_KEY, keylessEnv } from "./keys.ts";
 import { hearInterrupt, whenKilled } from "../card/stop.ts";
 import { git } from "../git/git.ts";
+import { gitFoldersOf } from "../git/place.ts";
 import { agentNote } from "../card/run-file.ts";
 import { clearLimitWait, limitWaitOf, limitWaitText, noteLimitWait } from "./limit-wait.ts";
 import type { LimitWait } from "./limit-wait.ts";
@@ -53,7 +54,7 @@ export interface SessionSpec {
   services?: boolean | undefined;
   /** The repo's own settings for Claude Code, from its default branch. */
   settings: Settings;
-  /** The main folders of the other repos of the card's space, which it may read, but for what SHIELDED has, and never change. */
+  /** The main folders of the other repos of the card's space, which it may read, but for what shieldedIn has, and never change. */
   others?: string[] | undefined;
   /** A folder of skills for it to load, which it can only with `subagents`, and which it may read and never change: a plugin of Claude Code's, with `.claude-plugin/plugin.json` and `skills/<name>/SKILL.md` in it. Whoever gives it sees to it that it is there and an absolute path with no link in it, since nothing here checks that. Nothing gives a session one yet. */
   skills?: string | undefined;
@@ -451,17 +452,41 @@ const SECRETS = [
   "Read(~/.claude/.credentials.json*)",
 ];
 
-/** What no agent may read in another repo of the card's space, at any depth: where its keys and sign-ins may be, and its git folder, whose settings can hold a token in a remote's URL. */
+/** What no agent may read in another repo of the card's space, at any depth: where its keys and sign-ins may be, and a git folder, whose settings can hold a token in a remote's URL. */
 const SHIELDED = [".env", ".env.*", "*.pem", "*.key", "*.p12", ".npmrc", ".claude/settings.local.json", ".git/**"];
 
-/** The paths that SHIELDED gives in the folder of another repo, for the sandbox, at any depth. */
-const shieldedIn = (folder: string) => SHIELDED.map((pattern) => `${folder}/**/${pattern}`);
+/** The folder that a session works in, and its git folders. */
+type Place = GitFolders & { folder: string };
+
+/** What an agent that works in `place` may not read of another repo of the card's space, as paths for the sandbox: what SHIELDED has in the repo's folder, and the git folders that gitFoldersKept gives. */
+const shieldedIn = (folder: string, place: Place) => [...SHIELDED.map((pattern) => `${folder}/**/${pattern}`), ...gitFoldersKept(folder, place).map((gitDir) => `${gitDir}/**`)];
+
+/**
+ * The git folders of the other repo in `folder` that SHIELDED doesn't have, since
+ * they aren't called .git or aren't in `folder`. A .git may lead to one of any
+ * name, and `folder` may be one itself. One that holds `folder` is left out, since
+ * all of the repo's files would be kept from the agent with it, which reads
+ * nothing beside `folder` there. So is one that the session's own git goes by, as
+ * where `folder` is another worktree of the card's repo.
+ */
+function gitFoldersKept(folder: string, place: Place): string[] {
+  const [works, own, shared] = [place.folder, place.own, place.shared].map(realOf) as [string, string, string];
+  return gitFoldersOf(folder).filter((gitDir) => {
+    const isShielded = path.basename(gitDir) === ".git" && isIn(gitDir, folder);
+    const holdsFiles = gitDir !== folder && isIn(folder, gitDir);
+    const isNeeded = [works, own, shared].some((needed) => isIn(needed, gitDir)) || isIn(gitDir, shared);
+    return !isShielded && !holdsFiles && !isNeeded;
+  });
+}
+
+/** Whether `inner` is the folder `outer`, or in it. */
+const isIn = (inner: string, outer: string) => `${inner}${path.sep}`.startsWith(`${outer}${path.sep}`);
 
 /** The rule that keeps the file tools from changing anything in the folder. An absolute path starts with `//` in a rule. */
 const unchanged = (folder: string) => `Edit(/${folder}/**)`;
 
-/** The rules that keep the file tools from changing another repo of the card's space, or reading what SHIELDED has there. */
-const otherRepoRules = (folder: string) => [unchanged(folder), ...shieldedIn(folder).map((glob) => `Read(/${glob})`)];
+/** The rules that keep the file tools from changing another repo of the card's space, or reading what shieldedIn has there. */
+const otherRepoRules = (folder: string, place: Place) => [unchanged(folder), ...shieldedIn(folder, place).map((glob) => `Read(/${glob})`)];
 
 /** The paths in a list of the repo's sandbox settings. */
 const pathsIn = (list: unknown) => (Array.isArray(list) ? list.filter((entry): entry is string => typeof entry === "string") : []);
@@ -474,7 +499,7 @@ const pathsIn = (list: unknown) => (Array.isArray(list) ? list.filter((entry): e
  * it start what it likes outside the sandbox. Only the commands that need a
  * sign-in run outside it, and only in the forms that the guard takes. The repo's
  * own settings can only add paths that may not be read or written. The other
- * repos of the card's space can't be written, and what SHIELDED has in them
+ * repos of the card's space can't be written, and what shieldedIn has in them
  * can't be read. The session's folder of skills can't be written either.
  */
 function sandboxOf(repo: unknown, { folder, may, push, services, others = [], skills }: SessionSpec, { own, shared }: GitFolders): Settings {
@@ -493,7 +518,7 @@ function sandboxOf(repo: unknown, { folder, may, push, services, others = [], sk
     excludedCommands: [...tests, ...git, ...gh],
     ...(services === true ? { network: { allowLocalBinding: true } } : {}),
     filesystem: {
-      denyRead: [...hidden(), ...pathsIn(denyRead), ...others.flatMap(shieldedIn)],
+      denyRead: [...hidden(), ...pathsIn(denyRead), ...others.flatMap((other) => shieldedIn(other, { folder, own, shared }))],
       allowWrite: [shared], // For commits. Claude Code allows the folder itself.
       // What would have git run a program, outside the sandbox when it fetches or pushes, or when hive runs it: its settings and hooks, and what says where git finds them.
       // What is of submodules, of other worktrees and of hive too, such as a card's run.
@@ -577,7 +602,7 @@ function notOfTheCard(own: string, shared: string, worktrees: string[]): string[
   const wildcards = ["worktrees/*/modules", "worktrees/*/modules/**", "hive-*", "hive-*/**", "worktrees/*/hive-*", "worktrees/*/hive-*/**"];
   const always = [...["modules", ...wildcards].map((name) => path.join(shared, name)), ...(own === shared ? [] : [path.join(own, "modules")])];
   // By their real paths, since a link would make this one's look like another. Nor one that this one's is in, as by a link to the shared folder.
-  const others = worktrees.filter((other) => !`${realOf(own)}${path.sep}`.startsWith(`${realOf(other)}${path.sep}`));
+  const others = worktrees.filter((other) => !isIn(realOf(own), realOf(other)));
   const hives = [...new Set([own, shared])].flatMap((folder) => {
     const names = ifThere(`which files are in ${folder}`, () => readdirSync(folder)) ?? [];
     return names.filter((name) => name.startsWith("hive-")).map((name) => path.join(folder, name));
@@ -624,7 +649,7 @@ function rulesFor({ exact, withAny }: typeof ALLOWED): string[] {
  * out in its place then, since they would run outside the sandbox though the
  * repo has turned them off. The Read tool may never read what SECRETS names. The
  * other repos of the card's space are folders that the agent may read, but for
- * what SHIELDED has, and change nothing in. So is the session's folder of
+ * what shieldedIn has, and change nothing in. So is the session's folder of
  * skills, all of which it may read. No command in the text of a skill there runs
  * as the skill loads, whatever the repo says, since Claude Code would run it
  * before the agent has read the skill.
@@ -635,7 +660,7 @@ function sessionSettings(repo: Settings, spec: SessionSpec, folders: GitFolders)
   const { others = [], skills } = spec;
   const mayRead = [...others, ...(skills === undefined ? [] : [skills])];
   settings.permissions = {
-    deny: [...(Array.isArray(deny) ? deny : []), ...secrets(), ...others.flatMap(otherRepoRules), ...(skills === undefined ? [] : [unchanged(skills)])],
+    deny: [...(Array.isArray(deny) ? deny : []), ...secrets(), ...others.flatMap((other) => otherRepoRules(other, { ...folders, folder: spec.folder })), ...(skills === undefined ? [] : [unchanged(skills)])],
     ask,
     ...(mayRead.length > 0 ? { additionalDirectories: mayRead } : {}),
   };
