@@ -22,7 +22,7 @@ import { moveRun } from "../card/run-factory.ts";
 import type { Handoff, Run } from "../card/run-types.ts";
 import { answerGate, resumeRun } from "../card/run.ts";
 import { holdRun, importsIn } from "../card/start.ts";
-import { hearInterrupt } from "../card/stop.ts";
+import { hearInterrupt, trialOver } from "../card/stop.ts";
 import { HiveError } from "../error.ts";
 import { startAgain } from "../git/code.ts";
 import { checkoutOf } from "../git/git.ts";
@@ -44,7 +44,7 @@ import { keepWatch, newWatch } from "../watch/watch.ts";
 import { HIVE, cardCheckout, checkout, commands, complain, fail, goToPicked, pickedRepo, say, setTellWatch, severalHere, tellWatch } from "./out.ts";
 
 /** How what runs a card's steps prints. */
-const tell: Tell = { say, complain, fail, commands, doing: showDoing, handoff: (handoff) => printHandoff(handoff), apart: tellApart, hive: HIVE };
+const tell: Tell = { say, complain, fail, commands, doing: showDoing, handoff: (handoff, isTrial) => printHandoff(handoff, "", isTrial), apart: tellApart, hive: HIVE };
 
 /** Does `work` on a card or a routine here, or in a chat, has a hive do it that goes on when the chat is closed. That one is run in the repo that `repo` gives, or with `named`, when --repo named the repo, in the folder that this one is run in. There it picks the repo by the same rules, and goes there itself. */
 export async function outliving(work: () => Promise<void>, repo: () => string | Promise<string> = checkout, named = false): Promise<void> {
@@ -140,16 +140,17 @@ export async function carryOn(): Promise<void> {
 export async function stop(): Promise<void> {
   const folder = cardCheckout();
   try {
-    if (runHere().trial?.ended !== undefined) throw new HiveError("This trial has ended, so there is nothing to stop.");
+    if (runHere().trial?.ended !== undefined) throw trialOver();
   } catch (error) {
     if (!(error instanceof ChangedRun)) throw error; // What runs such a card is stopped all the same.
   }
-  const { atEnd, asks, endsNext, ended, changed, mayMerge } = await stopCard(folder);
-  if (atEnd) say(`The card is held. No hive watch sends it back to a step or has GitHub merge it until you go on with it:\n${commands(folder, "resume")}`);
+  const { atEnd, asks, onlyResumes, ended, changed, mayMerge, isGone } = await stopCard(folder);
+  if (isGone) say("The whole benchmark that this trial is of was stopped with it. Its hive bench removes the trials' repos, and says so when it can't.");
+  else if (atEnd) say(`The card is held. No hive watch sends it back to a step or has GitHub merge it until you go on with it:\n${commands(folder, "resume")}`);
   else if (changed !== null) say(`The card has stopped. ${changed}`);
   else if (ended !== null) say(trialEnded(ended)); // It did so after the look above.
   else if (asks) say(`The card has stopped, and waits for your answer. ${TO_ANSWER}:\n${commands(folder, "resume", ...repliesTo(readRun(folder)!))}`);
-  else if (endsNext) say(`The card has stopped. To go on with it:\n${commands(folder, "resume")}`);
+  else if (onlyResumes) say(`The card has stopped. To go on with it:\n${commands(folder, "resume")}`);
   else say(`The card has stopped. No hive watch runs it again until you go on with it, as it was or with what to do differently:\n${commands(folder, ...STUCK)}`);
   if (mayMerge !== null) fail(`GitHub may still merge its pull request by itself, since ${mayMerge}\nOnce that is put right, run this again:\n${commands(folder, "stop")}`);
 }
@@ -385,8 +386,9 @@ function keptRun(): Run {
   return run;
 }
 
-function printHandoff({ step, text, next, needsHuman, skipped, session }: Handoff, card = ""): void {
+/** Prints a step's hand-off, with `card` before the step's name, and how the step ended. A step of a benchmark's trial that asks needs no one, since hive answers it or ends the trial. */
+function printHandoff({ step, text, next, needsHuman, skipped, session }: Handoff, card = "", isTrial = false): void {
   say(`\n## ${card}${step}\n\n${text}\n`);
   // A step that hive skipped has no session to look at.
-  say(`${step} ${needsHuman ? "needs you" : next === null ? "failed" : "is done"}.${skipped ? "" : ` To see how it went: claude --resume ${session}`}`);
+  say(`${step} ${needsHuman ? (isTrial ? "asks something" : "needs you") : next === null ? "failed" : "is done"}.${skipped ? "" : ` To see how it went: claude --resume ${session}`}`);
 }

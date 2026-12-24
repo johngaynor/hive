@@ -52,7 +52,7 @@ export function summary(text: string): string {
   }
   const note = skipped === 0 ? [] : ["", `${skipped} ${skipped === 1 ? "line" : "lines"} of the log couldn't be read, and ${skipped === 1 ? "was" : "were"} skipped.`];
   if (entries.length === 0) return [NOTHING_LOGGED, ...note].join("\n");
-  const asked = entries.filter(({ step, event }) => !step.includes("/") && event === "needs-human");
+  const asked = asksIn(entries);
   const failedTests = entries.filter(({ step, event }) => step.endsWith("/tests") && event === "failed");
   return [
     ...stepLines(entries),
@@ -65,6 +65,11 @@ export function summary(text: string): string {
     flakyLine(flaky(entries)),
     ...note,
   ].join("\n");
+}
+
+/** The lines of `entries` with which a step stopped to ask the human, in the log's order. */
+export function asksIn(entries: Entry[]): Entry[] {
+  return entries.filter(({ step, event }) => !step.includes("/") && event === "needs-human");
 }
 
 /**
@@ -305,7 +310,7 @@ function cards(entries: Entry[]): string {
 }
 
 /** The entry on `line`, or null when it is no JSON object with a step and an event. */
-function entryIn(line: string): Entry | null {
+export function entryIn(line: string): Entry | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(line);

@@ -162,6 +162,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
   }
   // Once the tests are free again, since the trackers can take a while. It never throws.
   if (step !== undefined && tested.code === 0 && !tested.stopped && areas.length === 0) await fileFlaky(checkout, run!);
+  if (process.connected && !tested.stopped) process.send!("ran"); // For a hive bench that started this, since tests that couldn't run have the exit code of tests that failed.
   return tested.code;
 }
 

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -11,7 +12,7 @@ import { cardsOf } from "../../herdr/mods/hive/cards.ts";
 import { END } from "../../src/factory/factory.ts";
 import { readLog } from "../../src/card/log.ts";
 import { fileOf, git } from "../../src/git/git.ts";
-import { ChangedRun, holdOf, isLocked, lockRun, outputOf, readRun, runnerOf, saveRun } from "../../src/card/run-file.ts";
+import { ChangedRun, handRun, holdOf, isLocked, lockRun, outputOf, readRun, runnerOf, saveRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
@@ -90,15 +91,16 @@ async function runningIn(folder: string, started: string): Promise<void> {
   remember();
 }
 
-/** Each row is how the last step of a trial ends, what claude prints then, whether the trial has services up, which its hive is still bringing down as hive stop goes on, or none, so that its hive has gone by then, and what hive stop says. */
-const ENDS_MEANWHILE: [how: "done" | "failed", handoff: string, hasServices: boolean, says: string][] = [
-  ["done", "The plan.", true, "This trial has ended, so none of its steps runs again.\n"],
-  ["failed", "It can't be planned.", true, "This trial has ended as failed, so none of its steps runs again.\n"],
-  ["done", "The plan.", false, "This trial has ended, so none of its steps runs again.\n"],
+/** Each row is how a trial ends at its last step, the status that the step hands off with, and its hand-off, whether the trial has services up, which its hive is still bringing down as hive stop goes on, or none, so that its hive has gone by then, and what hive stop says. */
+const ENDS_MEANWHILE: [how: "done" | "failed" | "asked", status: "done" | "failed" | "needs-human", handoff: string, hasServices: boolean, says: string][] = [
+  ["done", "done", "The plan.", true, "This trial has ended, so none of its steps runs again.\n"],
+  ["failed", "failed", "It can't be planned.", true, "This trial has ended as failed, so none of its steps runs again.\n"],
+  ["asked", "needs-human", "Text or a number?", true, "This trial has ended as asked, so none of its steps runs again.\n"],
+  ["done", "done", "The plan.", false, "This trial has ended, so none of its steps runs again.\n"],
 ];
-for (const [how, handoff, hasServices, says] of ENDS_MEANWHILE) {
+for (const [how, status, handoff, hasServices, says] of ENDS_MEANWHILE) {
   test(`hive stop says that a trial has ended when it ends as ${how} once hive stop has looked at it, and its hive ${hasServices ? "is still bringing its services down" : "has gone"}`, async (t) => {
-    const { started, finish } = workingClaude(t, [answered("main", { status: how, handoff })]);
+    const { started, finish } = workingClaude(t, [answered("main", { status, handoff })]);
     const folder = newTrial(t);
     // hive stop looks for the hold once it has looked at the run, and waits there until something makes the file down. With services, the trial's hive does so as it runs docker, after it saved how the trial ended, and that docker goes on until it is interrupted.
     const here = commands(t, {
@@ -119,6 +121,30 @@ for (const [how, handoff, hasServices, says] of ENDS_MEANWHILE) {
     assert.deepEqual(await stopping, { stdout: says, stderr: "" });
     assert.equal(readRun(folder)!.trial!.ended, how);
     assert.equal(isLocked(folder), false);
+  });
+}
+
+/** Each row is what the hive that ran a card has done with it, as a shell script given the card's folder and the file that says who runs it, once hive stop has found that hive and asks for its process group, and what hive stop then says. The hive goes on with others, as a hive bench does. */
+const LET_GO: [what: string, script: (folder: string, lock: string) => string, says: string][] = [
+  ["let go of the card", (_, lock) => `rm -f "${lock}"`, "This card isn't running, so there is nothing to stop.\n"],
+  ["let go of a benchmark's trial and moved its worktree away", (folder) => `mv "${folder}" "${folder}.removed"`, "This trial's worktree has gone meanwhile, since the trial has ended or its whole benchmark was stopped, so there is nothing left to stop.\n"],
+];
+for (const [what, script, says] of LET_GO) {
+  test(`hive stop interrupts nothing when the hive that it found has ${what} by then`, async (t) => {
+    const folder = path.join(homedir(), "hive-bench/20261224T041500Z-try-it/one-as-is-1/repo-worktrees/a-card");
+    t.after(() => rmSync(path.join(homedir(), "hive-bench"), { recursive: true, force: true }));
+    git(clonedRepo(t).checkout, "worktree", "add", "--quiet", "-b", "card/a-card", folder);
+    saveRun(newRun("A card", folder));
+    const other = spawn("sleep", ["1000"], { stdio: "ignore", detached: true }); // In a process group of its own, as in a terminal.
+    t.after(() => other.kill("SIGKILL"));
+    const over = once(other, "exit");
+    handRun(folder, other.pid!);
+    commands(t, { ps: `case "$*" in *pgid*) ${script(folder, fileOf(folder, "hive-run.lock"))} ;; esac\nPATH="${process.env.PATH}" exec ps "$@"` });
+    const { status, stdout, stderr } = hive(folder, "stop");
+    assert.deepEqual([status, stdout, stderr], [1, "", says]);
+    if (existsSync(folder)) assert.equal(holdOf(folder).isOn(), false);
+    other.kill("SIGTERM");
+    assert.deepEqual(await over, [null, "SIGTERM"], "it had no interrupt before");
   });
 }
 

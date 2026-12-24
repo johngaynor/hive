@@ -9,6 +9,7 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { SessionError, runSession } from "../agent/claude.ts";
 import type { SessionSpec } from "../agent/claude.ts";
+import { hiddenFrom } from "../bench/trial-repo.ts";
 import type { Factory, Scorer } from "../factory/factory.ts";
 import { git, works } from "../git/git.ts";
 import { hasOrigin, latestOf } from "../git/origin.ts";
@@ -101,7 +102,7 @@ async function score(scorers: Scorer[], run: Run, graded: Graded, called: string
 
 /** Runs the session of the scorer's judge, and gives back what it answered. */
 async function judge({ rubric, labels, model }: Scorer, run: Run, scope: Graded["scope"], workOf: (latest: Latest | undefined) => Work, { doing, waiting }: On) {
-  const { folder } = run;
+  const { folder, trial } = run;
   const latest = hasOrigin(folder) ? latestOf(folder) : undefined;
   const { settings } = readRepo(folder, latest);
   return await runSession({
@@ -115,6 +116,7 @@ async function judge({ rubric, labels, model }: Scorer, run: Run, scope: Graded[
     web: false,
     subagents: false,
     commands: [], // One that hive.yaml names may change files.
+    trial: trial && { hidden: hiddenFrom(folder, trial.repo) },
     settings,
     doing,
     waiting,

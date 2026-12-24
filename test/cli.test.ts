@@ -1,4 +1,4 @@
-// Starts hive: show, run, answer, resume, stop, design, services
+// Starts hive: show, run, answer, resume, stop, design, bench, services
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -16,6 +16,7 @@ import { expanded } from "../src/factory/expand.ts";
 import { readFactory } from "../src/factory/factory.ts";
 import { readImports } from "../src/factory/imports.ts";
 import { worktreesOf } from "../src/git/worktree.ts";
+import { benchRepo, writeSuite } from "./bench/suite-shared.ts";
 import { DEFAULT, DOCS, KEY, answered, clonedRepo, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, flatten, ghIssue, inSpace, linearIssue, linkSecondRepo, modeOf, setEnv, standInForLinear, swap, withoutApp } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import { importing, sharedDefault, strict, withImports } from "./factory/imports-shared.ts";
@@ -984,9 +985,10 @@ test("two cards started from one checkout are carried on apart", (t) => {
   assert.match(hive(checkout, "answer", "approve").stderr, /This checkout has no run/);
 });
 
-test("hive with no command lists hive stop, hive run with and without a factory and with --repo, hive do and hive log with and without --repo, hive design, hive design saved, hive design card with and without --repo and hive services", () => {
+test("hive with no command lists hive stop, hive run with and without a factory and with --repo, hive do and hive log with and without --repo, hive design, hive design saved, hive design card with and without --repo, hive bench with its flags and hive services", () => {
   const { status, stderr } = hive(import.meta.dirname);
   assert.equal(status, 2);
+  assert.ok(stderr.includes("\n  hive bench <suite folder> [--candidate <factory>] [--runs <n>] [--task <slug>]... [--at-once <n>]\n"), stderr);
   for (const form of [/\n  hive stop +\S/, /\n  hive run <card> +\S/, /\n  hive run <factory> <card> +\S/, /\n  hive run --repo <name> <card>\s+\S/, /\n  hive do <routine> +\S/, /\n  hive do --repo <name> <routine>\s+\S/, /\n  hive log +[^\s-]/, /\n  hive log --repo <name>\s+\S/, /\n  hive design +\S/, /\n  hive design saved <system\|prototypes>\s+\S/, /\n  hive design card <issue> +\S/, /\n  hive design card --repo <name> <issue>\s+\S/, /\n  hive services +\S/]) assert.match(stderr, form);
 });
 
@@ -996,6 +998,44 @@ for (const command of [["web"], ["install", "web"], ["uninstall", "web"]]) {
     assert.deepEqual([status, stdout], [2, ""]);
     assert.match(stderr, /^Usage:\n/);
     assert.doesNotMatch(stderr, /hive (install |uninstall )?web/);
+  });
+}
+
+/** The lines of a log of two runs of cards that cost something, 5.7 and 9.9 dollars with what their judges did, a third that only started, a routine's run of the tests, and a line that is no entry. */
+const PAST: (Partial<Entry> | string)[] = [
+  { card: "one", run: "2026-12-01T10:00:00.000Z", step: "plan", event: "started" },
+  { card: "one", run: "2026-12-01T10:00:00.000Z", step: "plan", event: "done", cost: 3.2 },
+  { card: "one", run: "2026-12-01T10:00:00.000Z", step: "plan/score", event: "scored", cost: 0.5 },
+  { card: "one", run: "2026-12-01T10:00:00.000Z", step: "build", event: "done", cost: 2 },
+  { card: "one", run: "2026-12-02T10:00:00.000Z", step: "plan", event: "crashed", cost: 9.9 },
+  { card: "two", run: "2026-12-03T10:00:00.000Z", step: "plan", event: "started" },
+  { step: "nightly/tests", event: "passed", seconds: 5 },
+  "cut off",
+];
+
+/** Each row is what hive's log has of past cards, or what is in its place, the flags that hive bench is given for a suite with the tasks one and two, and the first line that it prints. */
+const AHEAD: [what: string, log: typeof PAST | "nothing" | "a folder", flags: string[], first: string | RegExp][] = [
+  ["two runs of cards that cost something", PAST, ["--runs", "3"], "2 tasks, 3 runs each, 1 factory: 6 trials, about $46.80 by the mean of this repo's 2 runs of cards."],
+  ["one run of a card that cost something", PAST.slice(4), ["--task", "two"], "1 task, 1 run, 1 factory: 1 trial, about $9.90 by the mean of this repo's 1 run of a card."],
+  ["no run of a card with a cost", PAST.slice(5), ["--task", "one", "--runs", "2"], "1 task, 2 runs, 1 factory: 2 trials. This repo's log has no run of a card with a cost, so hive can't say what they cost."],
+  ["no log", "nothing", [], "2 tasks, 1 run each, 1 factory: 2 trials. This repo's log has no run of a card with a cost, so hive can't say what they cost."],
+  ["a log that can't be read", "a folder", ["--candidate"], /^2 tasks, 1 run each, 2 factories: 4 trials\. This repo's log can't be read, so hive can't say what they cost: EISDIR/],
+];
+for (const [what, log, flags, first] of AHEAD) {
+  test(`hive bench first prints how many trials there are, and about what they cost by the repo's log, with ${what}`, (t) => {
+    const { checkout, commitToOrigin, factory, suite } = benchRepo(t);
+    const commit = commitToOrigin("hive.yaml", "commands: 5\n"); // hive starts no card there, so that each trial ends at once.
+    writeSuite(suite, { one: { commit }, two: { commit } });
+    const file = path.join(checkout, ".git/hive-log.jsonl");
+    if (log === "a folder") mkdirSync(file);
+    else if (log !== "nothing") writeFileSync(file, log.map((line) => `${typeof line === "string" ? line : JSON.stringify(line)}\n`).join(""));
+    const { status, stdout, stderr } = hive(checkout, "bench", suite, ...flags, ...(flags.at(-1) === "--candidate" ? [factory] : []));
+    assert.equal(stderr, "");
+    assert.equal(status, 0);
+    const [said, ...trials] = stdout.trimEnd().split("\n");
+    if (typeof first === "string") assert.equal(said, first);
+    else assert.match(said!, first);
+    assert.equal(trials.length, Number(/: (\d+) trial/.exec(said!)![1]) + 1, "and then a line for each of them, and the last one");
   });
 }
 
