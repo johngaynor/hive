@@ -14,6 +14,7 @@ import { saidBy } from "../error.ts";
 import { hiveFolder } from "../files.ts";
 import { git, gitUnasked } from "../git/git.ts";
 import { patiently } from "../git/origin.ts";
+import { inOneLine } from "../plain.ts";
 import { isMissing, readFile } from "./read.ts";
 import type { Reader } from "./read.ts";
 import { mapping, readYaml } from "./schema.ts";
@@ -250,7 +251,8 @@ export function unreadable(one: Import, error: Error): string {
  * yet, and those of the factories that they lead to, at any depth. An import that
  * selects only settings leads to none. `lines` says where each is, by which bundles
  * it selects and which settings, with those of an inner factory right after the
- * import that leads to it, and `problems` is all that is wrong. It fetches none of
+ * import that leads to it, and `problems` is all that is wrong. Each of both is one
+ * line, whatever is in a name from a shared repo. It fetches none of
  * the imports of a factory with a problem in its own import files, or with one that
  * comes back to a factory of `chain`, the imports that led to `folder`, from the
  * outermost on. It reads nothing but import files, and the manifest of an import
@@ -260,7 +262,7 @@ export function fetchAll(folder: string, chain: Import[] = []): { lines: string[
   const { imports, problems: ofFiles } = readImports(folder);
   const problems = [...ofFiles, ...loopsOf(imports, chain)];
   const lines: string[] = [];
-  if (problems.length > 0) return { lines, problems };
+  if (problems.length > 0) return { lines, problems: problems.map(inOneLine) };
   for (const read of imports) {
     const fetched = fetchImport(read);
     if ("problem" in fetched) {
@@ -291,12 +293,7 @@ export function fetchAll(folder: string, chain: Import[] = []): { lines: string[
     lines.push(...inner.lines.map((line) => `${leadTo(one)}${line}`));
     problems.push(...inner.problems.map((problem) => `${leadTo(one)}${problem}`));
   }
-  return { lines, problems };
-}
-
-/** The text with a visible sign in place of each line break and tab, which plain leaves. The schemas let a path and the name of a part have them, and what follows one would pass for a line of hive's own. */
-function inOneLine(text: string): string {
-  return text.replaceAll("\n", "␊").replaceAll("\t", "␉");
+  return { lines, problems: problems.map(inOneLine) };
 }
 
 /** Whether `one` selects settings and neither blueprints nor workers, so that hive reads no factory in its folder. */

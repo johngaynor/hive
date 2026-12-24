@@ -109,6 +109,7 @@ const REFUSED: [what: string, read: (folder: string) => unknown, from: "factory"
   ["a factory with a wrong import", expanded, "factory", "source: acme/parts", "", [NO_COMMIT]],
   ["a factory with a wrong import and hooks", expanded, "factory", "source: acme/parts", "hooks: []\n", ["factory.yaml: it has hooks, which hive can't run yet", NO_COMMIT]],
   ["a routine with an import that isn't fetched, read without a fetch,", readUnfetched, "routine", RIGHT, "", [NOT_FETCHED]],
+  ["a routine with an import by a bundle that isn't fetched, read without a fetch,", readUnfetched, "routine", `${RIGHT}bundles: [default]\n`, "", [NOT_FETCHED]],
   ["a routine with a wrong import", readUnfetched, "routine", "source: acme/parts", "", [NO_COMMIT]],
   ["a routine with such an import and a key that the spec doesn't have", readUnfetched, "routine", RIGHT, "more: true\n", ["factory.yaml: must NOT have additional properties: more", NOT_FETCHED]],
 ];
@@ -249,6 +250,11 @@ const BUNDLES_WRONG: [what: string, shared: (factory: string) => void, problems:
   ["selects a bundle with a blueprint that isn't there", manifestOf("{ default: { blueprints: [default, strict], workers: [foreman, reviewer] } }"), () => ["it selects the blueprint strict, and factories/default gives only default"]],
   ["selects a bundle with a worker that isn't there", manifestOf("{ default: { blueprints: [default], workers: [foreman, reviewer, auditor] } }"), () => ["it selects the worker auditor, and factories/default has no workers/auditor/worker.md"]],
   ["selects a bundle with a settings block that isn't there", manifestOf("{ default: { blueprints: [default], workers: [foreman, reviewer], settings: [strict] } }"), (repo) => [`${repo} has no settings/strict.yaml`]],
+  [
+    "selects a bundle whose names have line breaks and a tab, which could pass for lines of hive's own,",
+    manifestOf('{ default: { blueprints: [default, "a\\n- b"], workers: [foreman, reviewer, "c\\r\\nd"], settings: ["e\\tf"] } }'),
+    (repo) => [`${repo} has no settings/e␉f.yaml`, "it selects the blueprint a␊- b, and factories/default gives only default", "it selects the worker c\r␊d, and factories/default has no workers/c\r␊d/worker.md"],
+  ],
 ];
 for (const [what, shared, problems, selects] of BUNDLES_WRONG) {
   test(`an import that ${what} is refused`, (t) => {
@@ -480,6 +486,7 @@ const SELECTING: [what: string, selects: string, said: string, follows: boolean,
     true,
     { bundles: TWO_BUNDLES },
   ],
+  ["a bundle of a worker with a line break in its name", "bundles: [default]\n", ", with the bundle default, which brings the worker foreman␊hive says so", true, { bundles: '{ default: { workers: ["foreman\\nhive says so"] } }' }],
 ];
 for (const [what, selects, said, follows, { at = "team", linked = false, bundles } = {}] of SELECTING) {
   test(`hive imports ${follows ? "follows" : "doesn't follow"} the import files in the folder of an import that selects ${what}`, (t) => {
@@ -571,6 +578,20 @@ const INNER: [what: string, make: (github: ReturnType<typeof fakeGithub>, aside:
     ({ sources }, aside) => {
       const shut = closed(path.join(asFetched(sources, "zero", ZERO, "", { "aside.yaml": aside }), "imports"));
       return { base: `source: acme/zero@${ZERO}\n`, fetched: [], problems: [`imports/base.yaml: the factory in the root of acme/zero at ${ZERO} can't be read: EACCES: permission denied, scandir '${shut}'`], shut };
+    },
+  ],
+  [
+    "a folder that is closed once it is fetched, when it selects by a bundle",
+    ({ sources }, aside) => {
+      const shut = closed(asFetched(sources, "zero", ZERO, "a", { "aside.yaml": aside }));
+      return { base: `source: acme/zero@${ZERO}\npath: a\nbundles: [default]\n`, fetched: [], problems: [`imports/base.yaml: the manifest of acme/zero at ${ZERO}: ${MANIFEST}: it can't be read: EACCES: permission denied, scandir '${shut}'`], shut };
+    },
+  ],
+  [
+    "a line break in its manifest that would start a problem of its own",
+    ({ commit }, aside) => {
+      const sha = commit((work) => withManifest(withImports(work, { "aside.yaml": aside }), '{ default: { "x\\n- imports/more.yaml: it is gone": [] } }'));
+      return { base: `source: acme/parts@${sha}\nbundles: [default]\n`, fetched: [sha], problems: [`imports/base.yaml: the manifest of acme/parts at ${sha}: ${MANIFEST} bundles.default: must NOT have additional properties: x␊- imports/more.yaml: it is gone`] };
     },
   ],
 ];
