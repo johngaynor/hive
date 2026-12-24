@@ -15,8 +15,8 @@ import { answer, carryOn, doNamed, log, outliving, resume, run, start, stop, wat
 import { design, designCard, designSaved } from "./cli/design.ts";
 import { expandedText, factoriesText, fetchImports, show } from "./cli/factories.ts";
 import { cardCheckout, checkout, complain, fail, say, tellWatch } from "./cli/out.ts";
-import { addDispatcher, addNotifier, addWatches, addWorker, dispatcher, dispatcherPurge, machinePrice, machinePrices, machineSwitch, machineTier, paired, removeKind, removeWatches, runNotifier, unpaired, worker } from "./cli/install.ts";
-import { rent, rentDown, rentIdle, rentLevel, rentProfile, rentSpike, rentUp, rentUsage } from "./cli/rent.ts";
+import { addDispatcher, addNotifier, addWatches, addWorker, dispatcher, dispatcherCancel, dispatcherPurge, machinePrice, machinePrices, machineSwitch, machineTier, paired, removeKind, removeWatches, runNotifier, unpaired, worker } from "./cli/install.ts";
+import { rent, rentDown, rentIdle, rentLevel, rentProfile, rentProfileMake, rentSpike, rentUp, rentUsage } from "./cli/rent.ts";
 import { services } from "./cli/services.ts";
 import { spaceFactory, spaceNew, spaceRemove, spaceRename, spaceRepo, spaceSetDesign } from "./cli/space.ts";
 import { compute, runTests, testChanged } from "./cli/tests.ts";
@@ -57,6 +57,7 @@ try {
   else if (command === "test" && args[0] === "--changed") process.exitCode = await testChanged(checkout());
   else if (command === "test") process.exitCode = await runTests(checkout(), [...new Set(args)]);
   else if (command === "dispatcher" && args[0] === "purge" && (args.length === 1 || (args.length === 2 && args[1] === "--waiting"))) await dispatcherPurge(args[1] === "--waiting");
+  else if (command === "dispatcher" && args[0] === "cancel" && args.length === 2 && /^\d+$/.test(args[1]!)) await dispatcherCancel(args[1]!);
   else if (command === "dispatcher" && args.length === 0) await dispatcher();
   else if (command === "worker" && (args.length === 1 || args.length === 2)) await worker(args[0]!, args[1]);
   else if (command === "install" && args[0] === "worker" && (args.length === 2 || args.length === 3)) await addWorker(args[1]!, args[2]);
@@ -74,6 +75,7 @@ try {
   else if (command === "rent" && args[0] === "level" && args.length === 4 && args[2] === "--for") await rentLevel(args[1], args[3]);
   else if (command === "rent" && args[0] === "idle" && args.length <= 2) await rentIdle(args[1]);
   else if (command === "rent" && args[0] === "spike") await (args.length === 1 ? rentSpike() : fail(USAGE));
+  else if (command === "rent" && args[0] === "profile" && (args.includes("--make") || args.includes("--yes"))) await (["--make", "--make --yes"].includes(args.slice(1).sort().join(" ")) ? rentProfileMake(args.includes("--yes")) : fail(USAGE, 2)); // Before the next one, which would take either for a profile's name.
   else if (command === "rent" && args[0] === "profile" && args.length <= 2) await rentProfile(args[1]);
   else if (command === "rent" && args[0] === "usage" && args.length === 1) rentUsage();
   else if (command === "notifier" && args.length === 0) await runNotifier();
