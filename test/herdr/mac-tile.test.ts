@@ -257,10 +257,11 @@ for (const [what, known, spec] of [
 ] as [string, object, string | null][]) {
   test(`when the chat of a Mac ${what} can't start, the head says why in red in place of what the Mac is, whatever is read of it since, until a chat starts`, async (t) => {
     const { answer, round, rounds, draw } = await start(t, { spaces: [API], hcEnds: { code: 1, stdout: "", stderr: "no room\nend a chat first\n" } });
-    const click = async () => {
-      const before = world.asked.length;
+    /** Clicks the icon, and gives the number of the first read of the chat that this starts, for endReads. */
+    const click = () => {
+      const from = world.asked.length;
       draw().ids.get("mac-tile-chat").click({}, context());
-      await endReads(before);
+      return from;
     };
     const says = () => {
       const box = draw().ids.get("mac-tile-spec");
@@ -269,7 +270,7 @@ for (const [what, known, spec] of [
     const usual = [spec === null ? [] : [{ text: spec, color: undefined }], spec, true];
     await answer(mac({ ...known, cpu: ok(80) }));
     assert.deepEqual(says(), usual);
-    await click();
+    await endReads(click());
     const failed = [[{ text: "Couldn't start a chat: no room end a chat first", color: "ansi1" }], "Couldn't start a chat: no room\nend a chat first", true];
     assert.deepEqual(says(), failed, "on one line, and as it is in its tooltip");
 
@@ -284,7 +285,9 @@ for (const [what, known, spec] of [
 
     await answer(mac({ ...known, cpu: ok(80) }));
     world.hcEnds = null;
-    await click();
+    const from = click();
+    assert.deepEqual(says(), failed, "after a click whose chat hasn't started yet");
+    await endReads(from);
     assert.equal(world.hcs.length, 2);
     assert.deepEqual(says(), usual);
   });
