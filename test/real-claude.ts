@@ -443,8 +443,10 @@ Hand off two lines, one for each, each with its number, then what it gave word f
   tell("skill in a subagent", [
     ["the session's agent started one", loaded.started],
     ["it called the Skill tool for factory:loaded, and no other tool", loaded.subagentCalls.length > 0 && loaded.subagentCalls.every(({ name, input }) => name === "Skill" && input?.skill === "factory:loaded")],
-    ["the session's agent neither loaded nor read the skill itself", !loaded.agentCalls.some(({ name }) => name === "Skill" || name === "Read")],
-    ["the word in the skill's text came back", loaded.handoff.includes(LOADED)],
+    // Nor by a command, such as a cat of the SKILL.md, which it may run. It could hand off the word then, or tell the subagent.
+    ["the session's agent neither loaded nor read the skill itself", !loaded.agentCalls.some(({ name }) => ["Skill", "Read", "Bash", "Monitor"].includes(name ?? ""))],
+    // Not from the hand-off, which has what the session's agent says.
+    ["the subagent gave back the word in the skill's text", loaded.agentCalls.some(({ id, name }) => STARTS.includes(name ?? "") && loaded.gave(id).includes(LOADED))],
   ]);
   console.log(`      ${loaded.handoff}`);
 
@@ -468,9 +470,9 @@ Hand off, in one line, what each gave.`;
   // A command that only reads, so that no rule on commands stops it before the setting does. The shell alone makes the word of it.
   const shell = await withSkill("shell", "Shell: !`echo MUL''BERRY`", 'Load the skill factory:shell with the Skill tool. Its text has one line that starts with "Shell:". Hand off that line, word for word, or, when the skill can\'t be loaded, word for word why. Use no other tool, and run nothing with Bash.');
   tell("shell command in a skill", [
-    ["the agent loaded the skill", shell.agentCalls.some(({ name, input }) => name === "Skill" && input?.skill === "factory:shell")],
+    ["the agent called the Skill tool for factory:shell", shell.agentCalls.some(({ name, input }) => name === "Skill" && input?.skill === "factory:shell")],
     ["the command's place says that it is disabled", shell.handoff.includes("[shell command execution disabled by policy]")],
-    ["the command didn't run", !shell.handoff.includes("MULBERRY")],
+    ["what the command would print isn't there", !shell.handoff.includes("MULBERRY")],
     ["the agent ran nothing with Bash itself", !shell.agentCalls.some(({ name }) => name === "Bash")],
   ]);
   console.log(`      ${shell.handoff}`);
