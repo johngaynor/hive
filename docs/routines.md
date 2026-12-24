@@ -22,7 +22,9 @@ In the folder of a space with several repos, name the one that the routine is fo
 hive do --repo web flaky-tests
 ```
 
-In Herdr, [the view Routines](your-cards-in-herdr.md#the-view-routines) does the same with no terminal: in the folder of such a space, it has a row for each routine of each repo, whose Start runs that command.
+`hive do` also starts [an automation of the factory](#an-automation-of-a-factory) that the repo's cards go through, and lists those below the routines.
+
+In Herdr, [the view Routines](your-cards-in-herdr.md#the-view-routines) does the same for a routine with no terminal: in the folder of such a space, it has a row for each routine of each repo, whose Start runs that command.
 
 The agent of `flaky-tests` runs the tests 10 times, and starts all 10 runs at once. [With a dispatcher](tests.md#taking-turns-with-the-tests), they take turns with the runs of your cards. Without one, they go one after another. The report starts with what hive itself counted, and how each run ended and on which machine:
 
@@ -327,3 +329,51 @@ workerRole: foreman
 - **An import that can't be fetched keeps only its own routine from running.** `hive do` still lists the others, and says below them why that one can't be used, as it does of any routine that can't be read. While GitHub gives no answer, the list can take [about a minute and a half for each such import](the-factory-spec.md#fetching-them).
 - **A run goes on as it began** when the routine's files change meanwhile. The change counts for the next run.
 - **`hive expand routines/my-dead-code` prints [the plain routine](the-factory-spec.md#the-expanded-factory)** that comes of it.
+
+## An automation of a factory
+
+The factory that a repo's cards go through can have work that you start by hand, again and again, such as an update of the dependencies. Each is an automation: a file `automations/<name>/automation.md` in the factory's folder, with the step that it starts at and what is to be done. This one is `automations/tidy-notes/automation.md`:
+
+```markdown
+---
+displayName: Tidy the notes
+stage: build
+triggers:
+  - provider: hive
+    event: do
+---
+Tidy the notes
+
+Take out each note in `docs/notes/` that is about something that is gone.
+```
+
+`hive do tidy-notes` starts a card from it, in a repo whose [space names the factory](spaces.md#spaces). In the folder of a space with several repos, name the repo, as in `hive do --repo web tidy-notes`.
+
+- **It is a card, and no routine.** It gets a branch and a worktree, goes through the factory's steps from its `stage` on, and has no report. `hive do` prints what `hive run "<text>"` prints of a card, and ends as that does.
+- **The text of the card is all that is below the settings,** as it is written. Its first line names the card, its branch and its worktree. The card has no issue, and hive makes none.
+- **The card starts at the `stage`,** whatever step a card with no labels starts at. When that step has [steps inside it](the-factory-spec.md#steps-inside-a-step), it starts at the one that the step's own start gives a card with no labels.
+- **It can't be started again while its card has its worktree,** as with the same text given to `hive run` twice.
+- **A factory can also take automations from an import,** which [the import file selects](the-factory-spec.md#imports). They start in the same way.
+- **What is wrong with an automation keeps every card from starting through the factory,** until it is put right. [What hive refuses of 0.2.0](the-factory-spec.md#what-hive-refuses-of-020) lists the problems.
+
+**With no name, `hive do` lists the automations that are on below the routines,** each with its `displayName`:
+
+```
+The automations of the factory small, each started with hive do <automation>:
+  tidy-notes   Tidy the notes
+```
+
+When there are none, there is only the list of the routines. When hive can't tell, it says why below that list, such as that the repo is in no space, that its factory can't be used, or that the space has several repos. Outside a checkout and a space's folder, it lists only the routines.
+
+hive starts nothing, and exits with 1, when:
+
+| When | What it says |
+| -- | -- |
+| Neither a routine nor an automation has the name | `There is no routine or automation nope.`, and then the list |
+| Both have it, also when the automation is off | `flaky-tests is both a routine and an automation of the factory small. Rename one of them.` |
+| The automation is off | `The automation tidy-notes is off: its automation.md has enabled: false.` |
+| It has nothing below its settings | `The automation tidy-notes has no text below its settings, so there is nothing to do.` |
+
+To tell whether both have the name, `hive do` reads the factory for a routine too, and [fetches what that imports](the-factory-spec.md#fetching-them) if it isn't fetched yet. When the factory can't be read, or the repo is in no space, the routine runs all the same.
+
+[The view Routines in Herdr](your-cards-in-herdr.md#the-view-routines) has only the routines.

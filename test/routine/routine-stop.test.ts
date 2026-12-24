@@ -210,8 +210,8 @@ for (const [what, isThere, ends] of IMPORTING) {
 /** Each row is what hive do is given that is no routine, how it ends, and what it says before the list. */
 const LISTED: [args: string[], status: number, says: string][] = [
   [[], 0, ""],
-  [["nope"], 1, "There is no routine nope.\n"],
-  [["../../factories/default"], 1, "There is no routine ../../factories/default.\n"],
+  [["nope"], 1, "There is no routine or automation nope.\n"],
+  [["../../factories/default"], 1, "There is no routine or automation ../../factories/default.\n"],
 ];
 
 for (const [args, expected, says] of LISTED) {

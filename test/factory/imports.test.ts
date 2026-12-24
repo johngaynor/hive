@@ -34,7 +34,7 @@ const WRONG: [what: string, files: Record<string, string>, problems: string[]][]
   ["with a SHA in capitals", { "base.yaml": `source: acme/parts@${SHA.toUpperCase()}` }, [`imports/base.yaml: its source names "${SHA.toUpperCase()}", ${ONLY_A_COMMIT}`]],
   ["on another host", { "base.yaml": `source: gitlab.com:acme/group/parts@${SHA}` }, ["imports/base.yaml: its source is on gitlab.com, and hive can only fetch from github.com"]],
   ["with a codeForge", { "base.yaml": `source: { owner: acme, repo: parts, ref: ${SHA}, codeForge: github }` }, ["imports/base.yaml: its source names a codeForge, which hive can't read yet"]],
-  ...["runners","automations", "scorers", "routers", "skills"].map((kind): [string, Record<string, string>, string[]] => [`with ${kind}`, { "base.yaml": `${RIGHT}${kind}: { include: [one] }\n` }, [`imports/base.yaml: it selects ${kind}, which hive can't read yet`]]),
+  ...["runners", "scorers", "routers", "skills"].map((kind): [string, Record<string, string>, string[]] => [`with ${kind}`, { "base.yaml": `${RIGHT}${kind}: { include: [one] }\n` }, [`imports/base.yaml: it selects ${kind}, which hive can't read yet`]]),
   ["with .. in its owner", { "base.yaml": `source: a/../../../x/parts@${SHA}` }, ['imports/base.yaml: its source names "a/../../../x/parts", which can\'t be a repo of github.com']],
   ["with an owner in an owner", { "base.yaml": `source: { owner: acme/group, repo: parts, ref: ${SHA} }` }, ['imports/base.yaml: its source names "acme/group/parts", which can\'t be a repo of github.com']],
   ["with .. as its repo", { "base.yaml": `source: acme/..@${SHA}` }, ['imports/base.yaml: its source names "acme/..", which can\'t be a repo of github.com']],
@@ -84,14 +84,14 @@ for (const [what, make, start] of UNREADABLE) {
 test("each way to write a source gives its import, in the order of the aliases", (t) => {
   const folder = withImports(tempFolder(t), {
     "base-2.yaml": `source: { owner: acme, repo: parts, ref: ${SHA}, codeForge: null }\npath: shared/one\n`,
-    "base.yaml": `${RIGHT}blueprints: { include: [default] }\nworkers: { include: [foreman, reviewer, foreman], exclude: [reviewer] }\nsettings: { include: [strict, loose], exclude: [loose] }\n`,
+    "base.yaml": `${RIGHT}blueprints: { include: [default] }\nworkers: { include: [foreman, reviewer, foreman], exclude: [reviewer] }\nsettings: { include: [strict, loose], exclude: [loose] }\nautomations: { include: [nightly, weekly], exclude: [weekly] }\n`,
     "with-host.yml": `source: "github.com : acme/parts.x@${SHA}"\n`,
     "notes.md": "Not an import.",
   });
-  const from = { host: "github.com", owner: "acme", repo: "parts", commit: SHA, blueprints: [], workers: [], settings: [] };
+  const from = { host: "github.com", owner: "acme", repo: "parts", commit: SHA, blueprints: [], workers: [], settings: [], automations: [] };
   assert.deepEqual(readImports(folder), {
     imports: [
-      { alias: "base", file: "imports/base.yaml", ...from, blueprints: ["default"], workers: ["foreman"], settings: ["strict"] },
+      { alias: "base", file: "imports/base.yaml", ...from, blueprints: ["default"], workers: ["foreman"], settings: ["strict"], automations: ["nightly"] },
       { alias: "base-2", file: "imports/base-2.yaml", ...from, path: "shared/one" },
       { alias: "with-host", file: "imports/with-host.yml", ...from, repo: "parts.x" },
     ],
@@ -111,6 +111,7 @@ const REFUSED: [what: string, read: (folder: string) => unknown, from: "factory"
   ["a routine with an import that isn't fetched, read without a fetch,", readUnfetched, "routine", RIGHT, "", [NOT_FETCHED]],
   ["a routine with an import by a bundle that isn't fetched, read without a fetch,", readUnfetched, "routine", `${RIGHT}bundles: [default]\n`, "", [NOT_FETCHED]],
   ["a routine with a wrong import", readUnfetched, "routine", "source: acme/parts", "", [NO_COMMIT]],
+  ["a routine with an import that selects automations", readUnfetched, "routine", `${RIGHT}automations: { include: [one] }\n`, "", ["imports/base.yaml: it selects automations, which hive can't read yet"]],
   ["a routine with such an import and a key that the spec doesn't have", readUnfetched, "routine", RIGHT, "more: true\n", ["factory.yaml: must NOT have additional properties: more", NOT_FETCHED]],
 ];
 
@@ -299,7 +300,7 @@ function fakeGithub(t: TestContext) {
   return { ...shared, old, tip };
 }
 
-const importOf = (commit: string, folder?: string): Import => ({ alias: "base", file: "imports/base.yaml", host: "github.com", owner: "acme", repo: "parts", commit, blueprints: [], workers: [], settings: [], ...(folder === undefined ? {} : { path: folder }) });
+const importOf = (commit: string, folder?: string): Import => ({ alias: "base", file: "imports/base.yaml", host: "github.com", owner: "acme", repo: "parts", commit, blueprints: [], workers: [], settings: [], automations: [], ...(folder === undefined ? {} : { path: folder }) });
 
 test("a fetch keeps the files of its commit, which no branch ends at, and the next one needs no repo", (t) => {
   const { repo, old, fetched, kept } = fakeGithub(t);

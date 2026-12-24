@@ -166,6 +166,13 @@ test("a card that hive starts itself, as the watch does, doesn't start through a
   assert.ok(!existsSync(`${checkout}-worktrees`));
 });
 
+test("a card that is to start at a step that its factory doesn't have doesn't start, and nothing is made", (t) => {
+  const { checkout } = clonedRepo(t);
+  assert.throws(() => startCard(checkout, FACTORY, { card: "A card", labels: [], start: "look" }), { message: `${FACTORY} has no step look for the card to start at.` });
+  assert.equal(git(checkout, "branch", "--format=%(refname:short)"), "main");
+  assert.ok(!existsSync(`${checkout}-worktrees`));
+});
+
 test("a card is broken down only after the gates of its step, and until that is finished an answer sends it back", async (t) => {
   const gate = { name: "approval", prompt: "Approve the plan, or say what to change.", outputs: "Approved." };
   const gated: Factory = { ...factory, steps: { ...factory.steps, plan: { ...factory.steps.plan!, gates: [gate] } } };
