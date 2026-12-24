@@ -19,6 +19,7 @@ import { MOST_TIMES, isFinished, issuesShown, position, waitsFor } from "./posit
 import { runCard } from "./run.ts";
 import type { Stop } from "./run.ts";
 import type { Handoff, Run } from "./run-types.ts";
+import { startedFrom } from "./start.ts";
 import { hearInterrupt } from "./stop.ts";
 
 /** How what runs a card's steps prints, as the command line has it: each line made safe for the terminal, and the commands to copy as it writes them. */
@@ -162,7 +163,7 @@ async function startSubIssue(repo: string, run: Run, { name, link }: IssueName, 
       tell.say(hadCard);
       return "started";
     }
-    const apart = await startApart(repo, ["run", run.factory, link, ...(run.from === undefined ? [] : ["--from", run.from])]);
+    const apart = await startApart(repo, ["run", run.factory, link, ...startedFrom(run)]);
     if ("kept" in apart) {
       tell.say(`\n${name} has started, since ${parent} was broken down and nothing blocks it.\n${apart.said}\n${runsOn(apart.kept)}`);
       return "started";
@@ -180,7 +181,7 @@ async function startSubIssue(repo: string, run: Run, { name, link }: IssueName, 
 }
 
 /** What became of the worktree of a card that was broken down, which is gone unless `kept` says why not, and how to start those of its sub-issues that `yours` says, or null when none is the human's to start, with `hive` as hive is run. */
-export function afterwards({ factory, from }: Run,repo: string, kept: string | null, yours: string | null, hive: string): string {
+export function afterwards(run: Run, repo: string, kept: string | null, yours: string | null, hive: string): string {
   const own = `This card's own ${kept === null ? "worktree and branch are gone" : `worktree is still there, since ${kept}. Once that is settled, hive resume there clears it away`}.`;
-  return yours === null ? own : `${own} Start ${yours} from the repo:\n  cd "${repo}"\n  ${hive} run "${factory}" <link>${from === undefined ? "" : ` --from "${from}"`}`;
+  return yours === null ? own : `${own} Start ${yours} from the repo:\n  cd "${repo}"\n  ${hive} run "${run.factory}" <link>${startedFrom(run).map((arg, i) => (i % 2 === 0 ? ` ${arg}` : ` "${arg}"`)).join("")}`; // Each flag has its value after it, which may start with -- too.
 }

@@ -1,4 +1,6 @@
 1.0 test/agent/subagents.test.ts
+30.8 test/bench/add.test.ts
+13.3 test/bench/trial-repo.test.ts
 5.3 test/card/card.test.ts
 23.1 test/card/cli-breakdown.test.ts
 43.5 test/card/cli-chat.test.ts
@@ -52,6 +54,7 @@
 0.1 test/herdr/balance-chart.test.ts
 0.6 test/herdr/balance-tile.test.ts
 0.4 test/herdr/bar.test.ts
+0.1 test/herdr/card-list.test.ts
 0.1 test/herdr/card-pick.test.ts
 0.6 test/herdr/card-timeline-log.test.ts
 0.1 test/herdr/card-timeline-tile.test.ts
@@ -114,7 +117,7 @@
 0.2 test/herdr/wordmark.test.ts
 0.4 test/imports.test.ts
 77.2 test/install.test.ts
-7.0 test/leftovers.test.ts
+11.9 test/leftovers.test.ts
 1.8 test/lock.test.ts
 7.8 test/log.test.ts
 0.1 test/node.test.ts

@@ -13,8 +13,8 @@ import type { Pull } from "../git/pulls.ts";
 import { hasOrigin, latestOf, readAt } from "../git/origin.ts";
 import type { Latest } from "../git/origin.ts";
 import { progressOf } from "../runner/progress.ts";
-import { linesOf, stepsLogged } from "../card/log.ts";
-import { MOST_TIMES, isFinished, position, ranTooOften, sentFor } from "../card/position.ts";
+import { judgeAtWork, linesOf, logOf, readLog, stepsIn } from "../card/log.ts";
+import { MOST_TIMES, atEnd, isFinished, position, ranTooOften, sentFor } from "../card/position.ts";
 import { factoryFor } from "../card/run-factory.ts";
 import { holdOf, lockRun, readRun, savedAt, saveRun } from "../card/run-file.ts";
 import type { StoppedBy } from "../card/run-file.ts";
@@ -123,10 +123,17 @@ function limitWaitIn(folder: string): { doing: string; since: Date } | null {
   return wait === null ? null : { doing: `waiting for ${limitWaitText(wait)}`, since: wait.since };
 }
 
+/** What the hive that has the card is at. While a judge grades the step that is done, or the card, the next step hasn't started, and at the card's end there is none. */
 function running({ folder }: Worktree | OffBranch): string {
   const run = readRun(folder)!;
   const { next, slices } = position(factoryFor(run), run);
+  const judge = judgeAtWork(run, linesOf(run, readLog(logOf(folder))));
+  if (judge !== null) {
+    const { doing, since } = limitWaitIn(folder) ?? { doing: "running", since: judge.since };
+    return `${judge.who} is ${doing}, since ${since.toTimeString().slice(0, 5)}`;
+  }
   if (slices !== undefined) return "its sub-issues are being made";
+  if (next === END) return atEnd(run);
   const note = sentFor(run);
   const tests = readTests(folder);
   const other = tests ?? readServicesWait(folder) ?? limitWaitIn(folder);
@@ -174,7 +181,7 @@ function stopOf(watch: Watch, card: Worktree | OffBranch, run: Run) {
     return ranTooOften(run, next) ? stuck(`stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`) : null;
   };
   const failed = last?.next === null && !last.needsHuman && last.note === undefined ? `${last.step} failed: ${firstLine(last.text)}` : null;
-  const logged = linesOf(run, stepsLogged(card.folder)).at(-1);
+  const logged = stepsIn(linesOf(run, readLog(logOf(card.folder)))).at(-1);
   const killed = logged?.event === "killed" ? `hive was killed during ${next}` : null;
   /** How the watch says that its step stopped, once it has the step's ending. */
   const stopped = (why: string) => (logged?.event === "crashed" && logged.limit !== undefined ? stoppedText(next, logged.why!) : `${next} stopped: ${why}`);

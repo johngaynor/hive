@@ -247,13 +247,13 @@ const STAGES: [what: string, make: (t: TestContext) => string, settings: string,
 for (const [what, make, settings, step, problem] of STAGES) {
   test(`${what} ${problem === undefined ? `gives cards that start at ${step}` : "can't be used for cards"}`, (t) => {
     const folder = make(t);
-    const { plain, factory, automations: none } = readForCards(folder);
+    const { plain, factory, automations: none, imports } = readForCards(folder);
     assert.deepEqual(none, []);
     automation("nightly", settings)(folder);
     assert.equal(expanded(folder), plain, "a card under way goes on");
     if (problem !== undefined) return assert.deepEqual(problemsIn(() => readForCards(folder)), [`automations/nightly: ${problem}`]);
     const displayName = settings.startsWith("displayName") ? "Nightly" : "";
-    assert.deepEqual(readForCards(folder), { plain, factory, automations: [{ name: "nightly", displayName, isOn: true, step, text: "Look for what broke.\n" }] });
+    assert.deepEqual(readForCards(folder), { plain, factory, automations: [{ name: "nightly", displayName, isOn: true, step, text: "Look for what broke.\n" }], imports });
   });
 }
 
@@ -561,6 +561,125 @@ for (const [owner, own] of FACTORIES) {
     }
   });
 }
+
+/** Writes the scorer called `name` in the folder scorers/<slug> of a factory, with `more` in place of its scopeMode. */
+const scorer = (slug: string, name: string, more = "scopeMode: task") => withSettings(`scorers/${slug}/scorer.md`, SCORER.replace("Tone", name).replace("scopeMode: task", more));
+/** Has imports/base.yaml of a factory select scorers too, as `selector` says. */
+const scoredBy = (selector: string) => (folder: string) => appendFileSync(path.join(folder, AT_BASE), `scorers: ${selector}\n`);
+const TONE = scoredBy("{ include: [Tone] }");
+const inTurn = (...changes: ((folder: string, sha: string) => void)[]) => (folder: string, sha = "") => { for (const change of changes) change(folder, sha); };
+/** Makes a copy of the test factory in factories/other of the shared repo, as `change` changes it. */
+const besideIt = (change: (factory: string) => void) => (factory: string) => { const other = path.join(factory, "../other"); cpSync(FACTORY, other, { recursive: true }); change(other); };
+/** Has a factory take from that copy what `selects` says. */
+const fromOther = (selects: string) => (folder: string, sha: string) => void withImports(folder, { "other.yaml": `source: acme/parts@${sha}\npath: factories/other\n${selects}\n` });
+/** Gives a factory a blueprint of its own, whose one step is no step of the test factory, and only the foreman of its import. */
+const oneStep = (folder: string, sha: string) => {
+  writeFileSync(path.join(folder, "factory.yaml"), extending().replace("{ extends: base/default }", "{ worker: foreman, start: { to: only }, stages: { only: { worker: foreman, prompt: Do it., to: end } } }"));
+  withImports(folder, { "base.yaml": importing(sha, "default", "foreman") });
+};
+/** Each row is the scorers that a factory imports: how the shared factory gets them, what the own folder has, and the name and the model of each scorer of the factory, with its folder in the expanded one, or its problems. */
+const SCORED: [what: string, shared: (factory: string) => void, local: (folder: string, sha: string) => void, gives: [name: string, model: string, slug: string][] | { problems: string[] }][] = [
+  ["that its import file selects by a name that isn't its folder's", scorer("kindness", "Tone of voice"), scoredBy("{ include: [Tone of voice] }"), [["Tone of voice", "", "kindness"]]],
+  ["of which its import file excludes one", inTurn(scorer("tone", "Tone"), scorer("tests", "Tests")), scoredBy("{ include: [Tone, Tests], exclude: [Tests] }"), [["Tone", "", "tone"]]],
+  ["beside its own", scorer("tone", "Tone"), inTurn(TONE, scorer("own", "Own")), [["Own", "", "own"], ["Tone", "", "tone"]]],
+  ["beside its own of that name in other capitals", scorer("shared", "Tone"), inTurn(TONE, scorer("own", "tone")), [["Tone", "", "shared"], ["tone", "", "own"]]],
+  ["with a model of their own and with none, beside a scorerDefaults", inTurn(scorer("tone", "Tone"), scorer("tests", "Tests", "scopeMode: task\nmodel: sonnet"), withKeys("scorerDefaults: { model: opus }")), inTurn(scoredBy("{ include: [Tone, Tests] }"), withKeys("scorerDefaults: { model: haiku }")), [["Tests", "sonnet", "tests"], ["Tone", "haiku", "tone"]]],
+  ["whose folder is called as that of its own, in other capitals", scorer("tone", "Tone"), inTurn(TONE, scorer("Tone", "Own")), [["Own", "", "Tone"], ["Tone", "", "tone-2"]]],
+  ["from two imports, in folders of one name", inTurn(scorer("tone", "Tone"), besideIt(scorer("tone", "Theirs"))), inTurn(TONE, fromOther("scorers: { include: [Theirs] }")), [["Tone", "", "tone"], ["Theirs", "", "tone-2"]]],
+  ["whose names differ only in their capitals", inTurn(scorer("a", "Tone"), scorer("b", "tone")), scoredBy("{ include: [Tone, tone] }"), [["Tone", "", "a"], ["tone", "", "b"]]],
+  ["whose folder is where a step has its prompt", inTurn(besideIt(scorer("tone", "Tone")), (factory) => { mkdirSync(path.join(factory, "scorers")); write("scorers/tone", "Plan it.\n")(factory); planIs("scorers/tone")(factory); }), fromOther("scorers: { include: [Tone] }"), [["Tone", "", "tone-2"]]],
+  ["from an import of which it takes only that and settings", besideIt(inTurn(scorer("tone", "Tone"), withSettings("settings/house.yaml", "workerDefaults: { model: opus }"))), fromOther("settings: { include: [house] }\nscorers: { include: [Tone] }"), [["Tone", "", "tone"]]],
+  ["beside one that isn't selected and can't be used", inTurn(scorer("tone", "Tone"), withSettings("scorers/bad/scorer.md", "labels: [good")), TONE, [["Tone", "", "tone"]]],
+  ["while a step has its prompt in a file in the place of their folder", inTurn(besideIt(scorer("tone", "Tone")), (factory) => { write("scorers", "Plan it.\n")(factory); planIs("scorers")(factory); }), fromOther("scorers: { include: [Tone] }"), { problems: ["factory.yaml plan: its prompt scorers is where the expanded factory keeps a file of its own"] }],
+  ["that its import doesn't have, with a file in the place of their folder", (factory) => write("scorers", "")(factory), TONE, { problems: [`${AT_BASE}: it selects the scorer Tone, and factories/default has no scorer of that name`] }],
+  ["that its import has under another name, in a folder of that name", scorer("Tone", "Other"), TONE, { problems: [`${AT_BASE}: it selects the scorer Tone, and factories/default has no scorer of that name`] }],
+  ["that its import doesn't have, beside one that can't be read", overriding("scorers/bad/scorer.md"), scoredBy("{ include: [Tone, Tests] }"), { problems: [...["Tone", "Tests"].map((name) => `${AT_BASE}: it selects the scorer ${name}, and factories/default has no scorer of that name`), `${AT_BASE}: scorers/bad/scorer.md: it can't be read: EISDIR: illegal operation on a directory, read`] }],
+  ["of a name that its import has twice", inTurn(scorer("a", "Tone"), scorer("b", "Tone")), TONE, { problems: [`${AT_BASE}: it selects the scorer Tone, and factories/default has it in scorers/a and scorers/b`] }],
+  ["of a name that it has itself", scorer("tone", "Tone"), inTurn(TONE, scorer("mine", "Tone")), { problems: [`scorers/mine: ${AT_BASE} selects a scorer of its name, Tone, too`] }],
+  ["of a name that two import files select", inTurn(scorer("tone", "Tone"), besideIt(scorer("kindness", "Tone"))), inTurn(TONE, fromOther("scorers: { include: [Tone] }")), { problems: [`imports/other.yaml: it selects the scorer Tone, which ${AT_BASE} selects too`] }],
+  ["beside one that is a link in its import", inTurn(scorer("tone", "Tone"), scorer("other", "Other"), (factory) => linked(factory, "scorers/other")), TONE, { problems: [`${AT_BASE}: scorers/other in factories/default is a link, and hive takes only files`] }],
+  ["from a folder that is a link in its import, to one with no scorer in it", inTurn(overriding("scorers/tone"), (factory) => linked(factory, "scorers")), TONE, { problems: [`${AT_BASE}: scorers in factories/default is a link, and hive takes only files`] }],
+  ["at a step that only its import has", scorer("tone", "Tone", "stages: [plan]"), inTurn(oneStep, TONE), { problems: [`${AT_BASE}: its scorer Tone: its stages has plan, which isn't a step`] }],
+  ["of a worker that only its import has", scorer("tone", "Tone", "workers: [reviewer]"), inTurn(oneStep, TONE), { problems: [`${AT_BASE}: its scorer Tone: its workers has reviewer, and there is no agent reviewer in workers/`] }],
+  ["with a runner, in a folder called as that of its own", scorer("tone", "Tone", "scopeMode: task\nrunner: big"), inTurn(TONE, scorer("tone", "Own")), { problems: [`${AT_BASE}: its scorer Tone: it names a runner, and hive runs every agent on this computer`] }],
+  ["with a key that the spec hasn't", scorer("tone", "Tone", "scopeMode: task\ngrade: high"), TONE, { problems: [`${AT_BASE}: its scorer Tone: must NOT have additional properties: grade`] }],
+  ["with a wrong value of a key", withSettings("scorers/tone/scorer.md", SCORER.replace("passingScore: 0.5", "passingScore: high")), TONE, { problems: [`${AT_BASE}: its scorer Tone passingScore: must be number`] }],
+  ["with a runner, in a folder with a line break in its name", scorer("to\nne", "Tone", "scopeMode: task\nrunner: big"), TONE, { problems: [`${AT_BASE}: its scorer Tone: it names a runner, and hive runs every agent on this computer`] }],
+  ["with a runner, in a folder with a carriage return at the end of its name", scorer("tone\r", "Tone", "scopeMode: task\nrunner: big"), TONE, { problems: [`${AT_BASE}: its scorer Tone: it names a runner, and hive runs every agent on this computer`] }],
+  ["with a key that the spec hasn't, in a folder with a carriage return at the end of its name", scorer("tone\r", "Tone", "scopeMode: task\ngrade: high"), TONE, { problems: [`${AT_BASE}: its scorer Tone: must NOT have additional properties: grade`] }],
+  ["from two imports, with a runner in that of the second", inTurn(scorer("tone", "Tone"), besideIt(scorer("theirs", "Theirs", "scopeMode: task\nrunner: big"))), inTurn(TONE, fromOther("scorers: { include: [Theirs] }")), { problems: ["imports/other.yaml: its scorer Theirs: it names a runner, and hive runs every agent on this computer"] }],
+  ["beside its own at a step that isn't there", scorer("tone", "Tone"), inTurn(TONE, scorer("own", "Own", "stages: [nosuch]")), { problems: ["scorers/own: its stages has nosuch, which isn't a step"] }],
+  ["that extend another", withSettings("scorers/tone/scorer.md", "name: Tone\nextends: more/tone"), TONE, { problems: [`${AT_BASE}: its scorer Tone: it extends a shared scorer, which hive can't read yet`] }],
+];
+for (const [what, shared, local, gives] of SCORED) {
+  test(`a factory that imports scorers ${what} ${Array.isArray(gives) ? "has those that it takes" : "can't be used for cards"}`, (t) => {
+    const { folder, sha } = strictOf(t, shared);
+    assert.deepEqual(readForCards(folder).factory.scorers, []); // Without them it can be used.
+    local(folder, sha);
+    // Twice, so that what is on record by then is read too.
+    for (const time of ["first", "second"]) {
+      if (!Array.isArray(gives)) assert.deepEqual(problemsIn(() => readForCards(folder)), gives.problems, time);
+      else {
+        const { plain, factory } = readForCards(folder);
+        assert.deepEqual(factory.scorers.map(({ name, model }) => [name, model]).sort(), gives.map(([name, model]) => [name, model]).sort(), time);
+        const files = filesIn(plain).filter((file) => file.endsWith("/scorer.md"));
+        assert.deepEqual(files.map((file) => [file, /^name: (.*)$/m.exec(readFileSync(path.join(plain, file), "utf8"))![1]]), gives.map(([name, , slug]) => [`scorers/${slug}/scorer.md`, name]).sort(), time);
+      }
+    }
+  });
+}
+
+/** Each row is what an imported scorer has in place of its scopeMode, and what is wrong with it. */
+const ON_RECORD: [what: string, more: string, problem: string][] = [
+  ["breaks a rule", "stages: [nosuch]", ": its stages has nosuch, which isn't a step"],
+  ["fails its schema", "scopeMode: task\ngrade: high", ": must NOT have additional properties: grade"],
+];
+for (const [what, more, problem] of ON_RECORD) {
+  test(`a card under way goes on with no scorers when an imported one ${what}, and a new card is told of it by its import file, with neither the repo nor what was fetched there any more`, (t) => {
+    const { folder, repo, sources } = strictOf(t, scorer("tone", "Tone", more));
+    TONE(folder);
+    assert.deepEqual(readFactory(expanded(folder, { anyForeman: true }), { anyForeman: true }).scorers, []);
+    for (const gone of [repo, sources]) rmSync(gone, { recursive: true });
+    assert.deepEqual(problemsIn(() => readForCards(folder)), [`${AT_BASE}: its scorer Tone${problem}`]);
+  });
+}
+
+test("a factory takes a scorer that its import takes from another, and its import's own, unless the import has one of that name itself", (t) => {
+  const { sha: first, ...shared } = sharedDefault(t, scorer("tone", "Tone"));
+  const inner = (work: string) => path.join(work, "factories/strict");
+  const right = shared.commit((work) => { TONE(strict(inner(work), first)); scorer("tone", "Own")(inner(work)); });
+  const wrong = shared.commit((work) => scorer("mine", "Tone")(inner(work)));
+  const outer = (sha: string, selector?: string) => {
+    const folder = over(path.join(tempFolder(t), "outer"), sha, "strict");
+    if (selector !== undefined) scoredBy(selector)(folder);
+    return () => readForCards(folder).factory.scorers.map(({ name }) => name).sort();
+  };
+  assert.deepEqual(outer(right, "{ include: [Tone, Own] }")(), ["Own", "Tone"]);
+  assert.deepEqual(outer(wrong)(), [], "it takes neither");
+  assert.deepEqual(outer(wrong, "{ include: [Own] }")(), ["Own"]);
+  assert.deepEqual(problemsIn(outer(wrong, "{ include: [Tone] }")), [`${AT_BASE}: acme/parts at ${wrong}: scorers/mine: ${AT_BASE} selects a scorer of its name, Tone, too`]);
+});
+
+test("a factory can't use an import whose own import file selects a scorer that isn't there, and is told of it once", (t) => {
+  const { folder, first, second } = chainOf(t, TONE);
+  assert.notEqual(first, second);
+  TONE(folder);
+  assert.deepEqual(problemsIn(() => readForCards(folder)), [`${AT_BASE}: acme/parts at ${second}: ${AT_BASE}: it selects the scorer Tone, and factories/default has no scorer of that name`]);
+});
+
+test("hive expand prints the folder that has the scorer that an import file selects, and the problem once it names one that the import doesn't have", (t) => {
+  const { folder } = strictOf(t, inTurn(scorer("tone", "Tone of voice"), scorer("a\nb\tc", "Tests")));
+  const alone = readFileSync(path.join(folder, AT_BASE), "utf8");
+  scoredBy("{ include: [Tone of voice, Tests] }")(folder);
+  const { status, stdout, stderr } = hive(folder, "expand", folder);
+  assert.deepEqual([status, stderr], [0, ""]);
+  assert.match(stdout, /^  scorers\/tone\/scorer\.md$/m);
+  assert.match(stdout, /^  scorers\/a␊b␉c\/scorer\.md$/m, "a line break in a shared name starts no line of its own");
+  writeFileSync(path.join(folder, AT_BASE), alone);
+  scoredBy("{ include: [tone] }")(folder);
+  const wrong = hive(folder, "expand", folder);
+  assert.deepEqual([wrong.status, wrong.stdout, wrong.stderr], [1, "", `${folder} can't be used:\n- ${AT_BASE}: it selects the scorer tone, and factories/default has no scorer of that name\n`]);
+});
 
 test("a routine with an automation that hive do starts and two with a wrong stage is told of both of those", (t) => {
   const folder = ROUTINES[0]![1](t);
@@ -1773,6 +1892,39 @@ const WRONG: [what: string, wrong: Wrong][] = [
       shared: (factory) => void withImports(factory, { "more.yaml": importing("main") }),
       local: closedOnceFetched("imports/more.yaml"),
       problems: (sha) => inner(sha, `imports/more.yaml: it can't be read: EACCES: permission denied, open '${importedAt(sha)}/imports/more.yaml'`),
+    },
+  ],
+  ...([["scorer", TONE], ["automation", taking("{ include: [nightly] }")]] as const).map(([kind, select]): [string, Wrong] => [
+    // What more.yaml selects can't be told, so neither can whether the import has it.
+    `selects ${kind === "scorer" ? "a scorer" : "an automation"} of an import that has none, and that has an import file with a problem`,
+    {
+      shared: (factory) => { withImports(factory, { "more.yaml": `source: acme/parts@main\nscorers: { include: [Tone] }\nautomations: { include: [nightly] }\n` }); overriding("scorers/bad/scorer.md")(factory); },
+      local: select,
+      problems: (sha) => inner(sha, 'imports/more.yaml: its source names "main", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>'),
+    },
+  ]),
+  ...([["scorer", TONE, "scorer of that name"], ["automation", taking("{ include: [nightly] }"), "automations/nightly/automation.md"]] as const).map(([kind, select, missing]): [string, Wrong] => [
+    `selects ${kind === "scorer" ? "a scorer" : "an automation"} of an import that has none, and that can't be used for something else than its import files`,
+    {
+      shared: swapped("name: Default\n", "name: Default\nextends: more/settings\n"),
+      local: select,
+      problems: (sha) => [...inner(sha, "factory.yaml: it extends more/settings, and there is no imports/more.yaml"), `${BASE}: it selects the ${kind} ${kind === "scorer" ? "Tone" : "nightly"}, and ${IN} has no ${missing}`],
+    },
+  ]),
+  ...([["is closed", "scorers", 0o000, "scandir", "scorers"], ["can only be listed", "scorers", 0o400, "lstat", "scorers/tone"]] as const).map(([what, file, mode, call, at]): [string, Wrong] => [
+    `selects a scorer of an import whose scorers ${what} once it is fetched`,
+    {
+      shared: scorer("tone", "Tone"),
+      local: (folder, sha) => { TONE(folder); return closedOnceFetched(file, mode)(folder, sha); },
+      problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be read: EACCES: permission denied, ${call} '${importedAt(sha)}/${at}'`],
+    },
+  ]),
+  [
+    "selects a scorer whose scorer.md is closed once it is fetched",
+    {
+      shared: scorer("tone", "Tone"),
+      local: (folder, sha) => { TONE(folder); return closedOnceFetched(SCORER_FILE)(folder, sha); },
+      problems: (sha) => [`${BASE}: it selects the scorer Tone, and ${IN} has no scorer of that name`, `${BASE}: ${SCORER_FILE}: it can't be read: EACCES: permission denied, open '${importedAt(sha)}/${SCORER_FILE}'`],
     },
   ],
   ["imports a factory whose blueprint extends what isn't there", { shared: blueprint("more/default"), problems: (sha) => inner(sha, "factory.yaml blueprint: it extends more/default, and there is no imports/more.yaml") }],

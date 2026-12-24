@@ -24,13 +24,13 @@ import { orderedAt, readEnded } from "../../../src/routine/ended.ts";
 import type { EndedRoutine } from "../../../src/routine/ended.ts";
 import { END, FactoryError } from "../../../src/factory/factory.ts";
 import { factoryFor } from "../../../src/card/run-factory.ts";
-import { linesOf, readDidOrThrow, readDispatched, stepsLogged } from "../../../src/card/log.ts";
+import { judgeAtWork, linesOf, logOf, readDidOrThrow, readDispatched, readLog, stepsIn } from "../../../src/card/log.ts";
 import type { Did, Entry } from "../../../src/card/log.ts";
 import { hasOrigin, readAt } from "../../../src/git/origin.ts";
 import { NoGitThere } from "../../../src/git/place.ts";
-import { progressOf } from "../../../src/runner/progress.ts";
+import { countOf, saidOf } from "../../../src/runner/progress.ts";
 import { dispatcherOf, notifierOf } from "../../../src/runner/reach.ts";
-import { MOST_TIMES, isFinished, issuesShown, nextOf, position, ranTooOften, sentFor, waitsFor } from "../../../src/card/position.ts";
+import { MOST_TIMES, atEnd, isFinished, issuesShown, nextOf, position, ranTooOften, sentFor, waitsFor } from "../../../src/card/position.ts";
 import { readOwnRoutine, routines } from "../../../src/routine/routine.ts";
 import { readRuns } from "../../../src/runner/runs.ts";
 import { standsHere } from "../../../src/runner/stands.ts";
@@ -48,7 +48,7 @@ import { readSubagents, subagentsCount, subagentsText } from "../../../src/agent
 import type { OpenSubagents } from "../../../src/agent/subagents.ts";
 import { readApp } from "../../../src/services/app.ts";
 import type { AppUrl } from "../../../src/services/app.ts";
-import { isTesting, readTests, testersIn } from "../../../src/runner/tests-report.ts";
+import { TO_RUN, isTesting, readTests, testersIn } from "../../../src/runner/tests-report.ts";
 import { readLook, readSeen, watchOf } from "../../../src/watch/file.ts";
 import type { Need } from "../../../src/watch/file.ts";
 import { cutOffStart, hasGone, offBranch, worktreesOf } from "../../../src/git/worktree.ts";
@@ -77,6 +77,20 @@ interface Stand {
   stop?: Way | null;
   /** What the last step to say anything said, when the card is stuck. */
   said?: Said | null;
+  /** How far its tests are, when hive runs them. */
+  tests?: TestsOf | null;
+}
+
+/** How far the tests of a working card are, as countOf counts them, for the bar in its row. */
+interface TestsOf {
+  ended: number;
+  failed: number;
+  /** How many there are, or null when that isn't known, or more than that have ended. */
+  all: number | null;
+  /** Whether `all` is an estimate. It says nothing when `all` is null. */
+  about: boolean;
+  /** The card's `text` without the count, which the bar's row has. */
+  line: string;
 }
 
 /** A way to go on with a stuck card, or to stop one that is running. */
@@ -138,6 +152,8 @@ export interface Card extends Stand {
   app: AppUrl | null;
   /** How many subagents its agent has open, or 0 when none is, or no hive that is still going says so. */
   subagents: number;
+  /** How far its tests are, or null when it isn't at them, or its line says that it waits to run them. */
+  tests: TestsOf | null;
   /** The name of its repo in its space, when the cards are those of a space with several repos, or else null. */
   repo: string | null;
 }
@@ -440,7 +456,7 @@ function cardsIn(checkout: string, folders: string[] = []) {
   const closed: string[] = []; // Those that can't be opened.
   const gone: string[] = []; // Those that have lost their .git.
   const { repo, worktrees } = worktreesOf(checkout, ({ folder }) => closed.push(folder), (folder) => gone.push(folder));
-  const log = stepsLogged(repo);
+  const log = readLog(logOf(repo));
   const watch = readWatch(repo);
   const cards = worktrees.flatMap((worktree) => look(repo, worktree, log, watch.running) ?? []);
   // A space may still link to one that is closed or gone.
@@ -633,7 +649,7 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
   const { folder, branch } = worktree;
   const name = path.basename(folder);
   // What isn't known yet when something can't be read stays as it is here, and the card is stuck on that.
-  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, factory: null, model: "", cost: null, pid: null, asks: null, link: null, issue: null, resume: null, answer: null, stop: null, said: null, clear: null, app: null, subagents: 0, repo: null };
+  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, factory: null, model: "", cost: null, pid: null, asks: null, link: null, issue: null, resume: null, answer: null, stop: null, said: null, clear: null, app: null, subagents: 0, tests: null, repo: null };
   // With no hive, it is an agent whose hive was killed, and hive stop says how to end that.
   const stop = { key: folder, command: [...HIVE, "stop"] };
   let running = false;
@@ -649,7 +665,8 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
       return cut && { ...card, ...cut, since: statSync(path.join(folder, ".git")).mtimeMs };
     }
     Object.assign(card, headOf(run.card), { issue: sourceOf(run.card)?.link ?? null, factory: run.from ?? run.factory });
-    const entries = linesOf(run, log);
+    const lines = linesOf(run, log);
+    const entries = stepsIn(lines);
     const entry = entries.at(-1);
     card.since = entry === undefined ? savedAt(folder).getTime() : Date.parse(entry.time);
     const costs = entries.flatMap(({ cost }) => cost ?? []);
@@ -672,7 +689,7 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
     const merged = next === END || !running ? mergedStand(run, watch) : null;
     // One that has merged or was broken down stands on no step any more.
     if (merged === null && slices === undefined) card.model = factory.steps[on]?.model ?? "";
-    const stand: Stand = merged ?? (running ? { status: "Working", text: doing(run, next, slices !== undefined, subagents), stop } : whyStopped(run, entry, { next, gate, slices }, watch, card.since));
+    const stand: Stand = merged ?? (running ? { status: "Working", ...doing(run, lines, next, slices !== undefined, subagents), stop } : whyStopped(run, entry, { next, gate, slices }, watch, card.since));
     return { ...card, ...(branch === null && stand.status !== "Working" ? leftOff(stand, folder) : stand) };
   } catch (error) {
     const made = statSync(path.join(folder, ".git"), { throwIfNoEntry: false });
@@ -688,22 +705,36 @@ function leftOff(stand: Stand, folder: string): Stand {
   return ["No PR", "See PR", "On PR"].includes(stand.status) ? { status: "Stuck", text: note } : { ...stand, text: `${stand.text} (${note})` };
 }
 
-/** What the hive that has the card is at. `subagents` are those that its agent has open, or null when none is. */
-function doing(run: Run, step: string, slicing: boolean, subagents: OpenSubagents | null): string {
-  if (slicing) return "its sub-issues are being made";
+/** What the hive that has the card is at, whose lines of the log are `lines`, and how far its tests are, while hive runs them. `subagents` are those that its agent has open, or null when none is. */
+function doing(run: Run, lines: Entry[], step: string, slicing: boolean, subagents: OpenSubagents | null): { text: string; tests: TestsOf | null } {
+  const only = (text: string) => ({ text, tests: null });
+  // While a judge grades the step that is done, or the card, the next step hasn't started, and at the card's end there is none.
+  const judge = judgeAtWork(run, lines);
+  if (judge !== null) {
+    const limit = readLimitWait(run.folder);
+    return only(`${judge.who}${limit === null ? "" : `, waits for ${limitWaitText(limit)}`}`);
+  }
+  if (slicing) return only("its sub-issues are being made");
+  if (step === END) return only(atEnd(run));
   const note = sentFor(run);
   const why = note === undefined ? "" : `, as its pull request ${note.problem}`;
   const also = subagents === null ? "" : ` · ${subagentsCount(subagents)}`;
   const tests = readTests(run.folder);
   if (tests === null) {
     const wait = readServicesWait(run.folder);
-    if (wait !== null) return `${step}, ${wait.doing}${why}${also}`;
+    if (wait !== null) return only(`${step}, ${wait.doing}${why}${also}`);
     const limit = readLimitWait(run.folder);
-    if (limit !== null) return `${step}, waits for ${limitWaitText(limit)}${why}${also}`;
-    return subagents === null ? `${step}${why}` : `${step}, ${subagentsText(subagents)}${why}`;
+    if (limit !== null) return only(`${step}, waits for ${limitWaitText(limit)}${why}${also}`);
+    return only(subagents === null ? `${step}${why}` : `${step}, ${subagentsText(subagents)}${why}`);
   }
-  const progress = progressOf(run.folder);
-  return `${step}, ${tests.doing}${why}${progress === null ? "" : `: ${progress}`}${also}`;
+  const count = countOf(run.folder);
+  const said = saidOf(count);
+  const start = `${step}, ${tests.doing}${why}`;
+  const end = `${said === null || said.quiet === null ? "" : `, ${said.quiet}`}${also}`;
+  const text = `${start}${said === null ? "" : `: ${said.count}`}${end}`;
+  if (tests.doing.startsWith(TO_RUN)) return only(text);
+  const { ended, failed, all, about } = count;
+  return { text, tests: { ended, failed, all, about, line: `${start}${end}` } };
 }
 
 /** What a watch last saw of the card, or null when it has run since. `now` says whether the watch that runs now saw it. */

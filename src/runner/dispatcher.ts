@@ -107,8 +107,8 @@ const TIMED_OUT = "The run went on for 1 hour. So hive ended it as failed, with 
 /** What the hive test of each run that `hive dispatcher purge` cancelled says. */
 export const PURGED = "The dispatcher's runs were purged, so this run was cancelled. Run the tests again.";
 
-/** What the hive test of a run that `hive dispatcher cancel` cancelled says. */
-export const BY_HAND = "This run was cancelled by hand, with hive dispatcher cancel. Don't run the tests again. In a step, end the step as needs-human, and say that the run of the tests was cancelled.";
+/** What the hive test of a run says that was cancelled by its number, with `hive dispatcher cancel` or the X on its row in Herdr's tile Test runs, which asks for the same. */
+export const BY_HAND = "This run was cancelled by hand, with hive dispatcher cancel or the X in Herdr. Don't run the tests again. In a step, end the step as needs-human, and say that the run of the tests was cancelled.";
 
 /** How often the dispatcher looks for such a run, in milliseconds. */
 const LOOK = 1000;
@@ -953,7 +953,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     const take = [...takes.values()].find(({ worker }) => worker === name);
     if (take !== undefined) {
       const run = runs.get(take.run);
-      return { name, state: "busy", why: null, isOff: isOff(name), ...place, since: take.since, checkout: run?.checkout ?? null, tests: run?.kept.tests(), ...(run === undefined ? {} : { areas: run.areas, shard: run.shard }) };
+      return { name, state: "busy", why: null, isOff: isOff(name), ...place, since: take.since, checkout: run?.checkout ?? null, tests: run?.kept.tests(), ...(run === undefined ? {} : { areas: run.areas, shard: run.shard, run: take.run }) };
     }
     if (isOff(name)) return { name, state: "off", why: null, isOff: true, ...place, since, checkout: null };
     const cant = whyOf(name, why);

@@ -203,7 +203,8 @@ async function mayGoOn(watch: Watch, run: Run, statuses: () => Promise<Statuses>
  * Goes on with a card that Linear stopped from where that was, as hive resume
  * does, and moves its issue to In Progress. Gives back how the card stands then,
  * and doesn't wait for it, or null when it has no step to run and nothing to
- * break down, so that it only isn't held any more.
+ * break down, so that it only isn't held any more. A judge of the whole card that
+ * is still to run is then for seeTo to start.
  */
 async function goOnFromTodo(watch: Watch, card: Worktree, run: Run, stop?: AbortSignal): Promise<string | null> {
   const free = takeRun(card, run, "Linear");

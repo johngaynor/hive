@@ -112,11 +112,11 @@ export const linear: Tracker = {
     const at = partsOf(link);
     return at && readIssue(at.id, at.workspace);
   },
-  readNamed(name) {
+  readNamed(name, isIssue = false) {
     if (!/^[a-z]\w*-\d+$/i.test(name)) return null;
     return readIssue(name.toUpperCase()).catch((error) => {
       // Not all that looks like a name is one, such as UTF-8.
-      throw error instanceof HiveError ? new HiveError(`${error.message}\nIf ${name} isn't an issue but what you want done, say it in a few more words.`) : error;
+      throw error instanceof HiveError && !isIssue ? new HiveError(`${error.message}\nIf ${name} isn't an issue but what you want done, say it in a few more words.`) : error;
     });
   },
   /** It is made in the team's to do, so that the board shows it as about to start, with those of `labels` that the team has, as addIssue gives them. */
@@ -750,7 +750,7 @@ function canceledOf<T extends Pick<Name, "state">>({ inverseRelations: { nodes }
 
 /** An issue's relations in full. When there are more than were read, it is refused, since an open blocker may be in the rest. */
 function allRelations({ identifier, inverseRelations: { nodes, pageInfo } }: Blocked): Blocked["inverseRelations"]["nodes"] {
-  if (pageInfo.hasNextPage) throw new HiveError(`${identifier} has more relations than hive can read. Paste the card's text in place of the link.`);
+  if (pageInfo.hasNextPage) throw new HiveError(`${identifier} has more relations than hive can read. Take those off it that aren't needed, and try again. hive run can also take the card's text in place of the issue.`);
   return nodes;
 }
 

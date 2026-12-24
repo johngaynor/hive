@@ -499,6 +499,15 @@ for (const [what, remotes, repos, through, refusal] of FOR_REPOS) {
   });
 }
 
+for (const imports of ["base", `base=${"a".repeat(39)}`, `base=${"a".repeat(40)}&=${"b".repeat(40)}`]) {
+  test(`hive run refuses --imports ${imports}, which isn't the name of each import file with a full SHA, and makes nothing`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const { status, stdout, stderr } = hive(checkout, "run", FACTORY, "A card", "--from", FACTORY, "--imports", imports);
+    assert.deepEqual([status, stdout, stderr], [1, "", `--imports takes the name of each import file with the full SHA that it names, as in "base=<sha>&more=<sha>", and not ${JSON.stringify(imports)}.\n`]);
+    assert.ok(!existsSync(`${checkout}-worktrees`));
+  });
+}
+
 for (const required of [false, true]) {
   test(`a card under way ${required ? "goes on with resume only once its factory can be used again, when a worker requires the repo that the factory is no longer for" : "goes on with resume when its factory has come to be for another repo"}`, (t) => {
     const claude = fakeClaude(t, [answered("main", { status: "failed", handoff: "It can't be planned." }), asks]);
