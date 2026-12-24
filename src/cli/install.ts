@@ -1,6 +1,6 @@
 // The commands that run hive in the background, or install it to run there:
-// hive dispatcher, hive dispatcher purge, hive worker, hive notifier, hive machine, and hive install
-// and hive uninstall for each of them and for the watch.
+// hive dispatcher, hive dispatcher purge, hive dispatcher cancel, hive worker, hive notifier,
+// hive machine, and hive install and hive uninstall for each of them and for the watch.
 
 import { isIPv6 } from "node:net";
 import { homedir, hostname, userInfo } from "node:os";
@@ -16,7 +16,7 @@ import { notify } from "../notify/run.ts";
 import { AlreadyRuns, dispatch, portIn } from "../runner/dispatcher.ts";
 import { switchMachine } from "../runner/off.ts";
 import { pricesNow, setPrice } from "../runner/prices.ts";
-import { purgeRuns } from "../runner/purge.ts";
+import { cancelOne, purgeRuns } from "../runner/purge.ts";
 import { HOST, addressFile, addressIn, dispatcherOf, isName, mayNotEncrypt, notifierOf, tokenHere, unsafeAddressOf } from "../runner/reach.ts";
 import { setTier } from "../runner/tiers.ts";
 import { keepAwake, sandboxNote, work } from "../runner/worker.ts";
@@ -47,6 +47,11 @@ export async function machinePrices(): Promise<void> {
 /** hive dispatcher purge: has the dispatcher cancel every run that it has, or with `waiting` only those that wait, and says how many of each name. */
 export async function dispatcherPurge(waiting: boolean): Promise<void> {
   say(await purgeRuns(waiting));
+}
+
+/** hive dispatcher cancel: has the dispatcher cancel the run of that number alone, waiting or running, and says whose it was. */
+export async function dispatcherCancel(number: string): Promise<void> {
+  say(await cancelOne(number));
 }
 
 /** Runs the dispatcher until it is stopped or its own code has changed, and then until its tests have stopped. With new code it then starts again. One that launchd started ends with 0 after a stop, and also when another one runs already, since launchd would start it again after any other code. */
