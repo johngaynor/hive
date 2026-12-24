@@ -10,14 +10,14 @@
 //
 // It draws what tests.ts prints. The tile is always there, whether or not the bar
 // along the bottom shows, so it alone reads tests.ts, every two seconds. The bar, the
-// head row and the tile Fleet go by what that read shares, so as the tile starts, it
-// clears what Herdr kept of it from its last run.
+// head row, the tiles Fleet and Needs you and the list Agents go by what that read
+// shares, so as the tile starts, it clears what Herdr kept of it from its last run.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
 import { have } from "./balance.js";
 import { short } from "./readings.js";
-import { forgetMachines, progressParts, readTests } from "./tests.js";
+import { forgetMachines, machineName, namesWidth, progressParts, readTests, shardTag } from "./tests.js";
 import { frame } from "./tile.js";
 
 const READ_MS = 2000;
@@ -108,8 +108,7 @@ function tile(t, at, width, now, cancels, onCross) {
   if (at.problem !== undefined) return box.child(title).child(div().id("runs-problem").flex_none().truncate().text_color(t.ansi1).tooltip(at.problem).child(at.problem));
   const runs = busyOf(at.rows);
   const idle = at.rows.filter(({ state }) => state === "idle").length;
-  // The names share a column that the longest one fits in, up to a limit.
-  const nameWidth = Math.min(84, Math.max(54, ...runs.map(({ name }) => 7 * short(name).length)));
+  const nameWidth = namesWidth(runs.map(({ name }) => name));
   const row = width < ONE_LINE ? twoLines : oneLine;
   const hasCross = runs.some(({ run }) => run !== undefined);
   return box
@@ -150,8 +149,8 @@ function partsOf(t, { name, text, since, tests, shard = "", run }, i, nameWidth,
   const says = why ?? text;
   return {
     text: div().id(`run-${i}-text`).truncate().font_semibold().text_color(why === null ? t.foreground : t.ansi1).tooltip(says).child(says.replaceAll("\n", " ")),
-    shard: shard === "" ? null : div().id(`run-${i}-shard`).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).tooltip(`Shard ${shard.replace("/", " of ")}`).child(shard),
-    name: div().id(`run-${i}-name`).flex_none().w(nameWidth).truncate().text_size(11).text_color(t.muted).tooltip(name).child(short(name)),
+    shard: shardTag(t, `run-${i}-shard`, shard),
+    name: machineName(t, `run-${i}-name`, name, nameWidth),
     ...progressParts(t, `run-${i}-bar`, tests, count),
     time: h_flex().flex_none().min_w(48).justify_end().font_family(MONO).text_size(11).text_color(t.foreground).child(ranFor(since, now)),
     cross: run === undefined ? null : crossOf(t, `run-${i}-cancel`, run, cancels.has(run), onCross),
