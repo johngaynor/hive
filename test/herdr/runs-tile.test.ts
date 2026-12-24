@@ -397,9 +397,9 @@ test("a run that a read no longer has leaves no reason behind when cancel-run.ts
   assert.deepEqual([said(drawn(it.draw(WIDE).ids.get("run-0-text"))), it.looks()], [["a-card · build:foreground"], atEach(LIT)]);
 });
 
-/** The Herdr space that you are in, and what main.js tells of the space `of`, whose repo's space has `label`. */
+/** The Herdr space that you are in, and what main.js tells of the space `of`, whose repo's space has `label`, with `more`, such as why its last look failed. */
 const HERDR_SPACE = { id: "s1", name: "api", active: true, folder: "/code/s1", tabs: [] };
-const told = (label: string | null, of = "s1") => ({ "hive-seen": { space: of, label, cards: [] } });
+const told = (label: string | null, of = "s1", more: object = {}) => ({ "hive-seen": { space: of, label, cards: [], ...more } });
 const IN_ACME = { space: { name: "acme", folder: "/spaces/acme" } };
 const prints = (said: object | null) => ({ code: 0, stdout: `${JSON.stringify(said)}\n`, stderr: "" });
 
@@ -410,7 +410,7 @@ async function chatting(t: TestContext, rows: object[]) {
   const settle = () => new Promise(setImmediate);
   /** What ends the last run of that script. */
   const lastOf = (script: string) => world.reads[world.asked.findLastIndex(([, [file]]: [string, string[]]) => file!.endsWith(`/${script}`))];
-  const end = async (script: string, ended: object) => {
+  const end = async (script: string, ended: unknown) => {
     lastOf(script)(ended);
     await settle();
   };
@@ -472,10 +472,13 @@ for (const [what, more, message] of MESSAGES) {
   });
 }
 
-/** Each row is the Herdr space that main.js looked at last and the label of its repo's space, what space.ts says, the name that it is given, and the folder that the chat starts in. */
+/** Each row is what main.js tells of its last look, such as the Herdr space that it was at and the label of its repo's space, what space.ts says, the name that it is given, and the folder that the chat starts in. */
 const FOLDERS: [what: string, seen: object, space: object, name: string, folder: string][] = [
   ["the hive space of the repo you are in", told("Space/acme"), IN_ACME, "acme", "/spaces/acme"],
+  ["the hive space of the repo you are in, which main.js knew before its last look failed", told("Space/acme", "s1", { problem: "node ended with 1" }), IN_ACME, "acme", "/spaces/acme"],
   ["the hive space that only the Herdr space's folder tells", told(null), IN_ACME, "", "/spaces/acme"],
+  ["the hive space of the folder, while each look of main.js has failed", told(null, "s1", { problem: "node ended with 1" }), IN_ACME, "", "/spaces/acme"],
+  ["the hive space of the folder, while main.js hasn't looked at all yet", { "hive-seen": {} }, IN_ACME, "", "/spaces/acme"],
   ["the hive space of the folder, while main.js has only looked at the Herdr space before", told("Space/shop", "s0"), IN_ACME, "", "/spaces/acme"],
   ["the Herdr space's own folder, which is in no hive space", told(null), { space: null }, "", "/code/s1"],
 ];
@@ -508,11 +511,15 @@ test("a click on a chat icon does nothing while a chat starts, nor once another 
   await it.end("space.ts", prints(IN_ACME));
   it.click(it.iconOf(1));
   assert.deepEqual(it.asked(), ["space.ts", "cards.ts", "chat-account.ts"]);
+  world.hcEnds = { code: 1, stdout: "", stderr: "no room\n" };
   await it.end("cards.ts", { code: 1, stdout: "", stderr: "" });
   await it.end("chat-account.ts", prints(null));
+  const why = "Couldn't start a chat: no room";
+  assert.deepEqual(it.texts(), atEach([`${why}:ansi1`, why, true], ["b-card · build:foreground", "b-card · build", true]), "the chat that failed is still the run 12's, though the icon of the run 15 was clicked last");
+  world.hcEnds = null;
   it.click(it.iconOf(1));
   await it.starts();
-  assert.deepEqual(firsts().map((first: string) => first.slice(0, 16)), ["Look into run 12", "Look into run 15"], "once the first chat has started, another can");
+  assert.deepEqual(firsts().map((first: string) => first.slice(0, 16)), ["Look into run 12", "Look into run 15"], "once the start of the first chat has ended, another can start");
 
   const pressed = it.iconOf(0);
   await it.read().ends(says({ rows: [busy("mini-1", "c-card · build", { run: 16 }), b] }));
@@ -528,10 +535,11 @@ test("a click on a chat icon does nothing while a chat starts, nor once another 
 
 const TWO_SPACES = "The repo in /code/s1 is in more than one space:\n  /spaces/acme\n  /spaces/shop";
 /** Each row is how space.ts ends, how hc does, and why the row then says that no chat started. */
-const UNSTARTED: [what: string, space: object, hc: object | null, why: string][] = [
-  ["hc can't start it", prints(IN_ACME), { code: 1, stdout: "", stderr: "no room\n" }, "no room"],
-  ["hive can't tell which space you are in", prints({ problem: TWO_SPACES }), null, TWO_SPACES],
-  ["space.ts fails", { code: 1, stdout: "", stderr: "file:///x\nError: it broke\n" }, null, "it broke"],
+const UNSTARTED: [what: string, space: () => unknown, hc: object | null, why: string][] = [
+  ["hc can't start it", () => prints(IN_ACME), { code: 1, stdout: "", stderr: "no room\n" }, "no room"],
+  ["hive can't tell which space you are in", () => prints({ problem: TWO_SPACES }), null, TWO_SPACES],
+  ["space.ts fails", () => ({ code: 1, stdout: "", stderr: "file:///x\nError: it broke\n" }), null, "it broke"],
+  ["space.ts can't be started", () => Promise.reject(new Error("No such program: node")), null, "No such program: node"],
 ];
 for (const [what, space, hc, why] of UNSTARTED) {
   test(`when no chat about a run starts since ${what}, the row says in red why in place of its text, until the first read that starts after that or another click`, async (t) => {
@@ -544,7 +552,7 @@ for (const [what, space, hc, why] of UNSTARTED) {
     const failed = atEach([`${problem.replaceAll("\n", " ")}:ansi1`, problem, true], USUAL[1]);
     /** Ends what the click started. */
     const fails = async () => {
-      await it.end("space.ts", space);
+      await it.end("space.ts", space());
       if (hc === null) return;
       await it.end("cards.ts", { code: 1, stdout: "", stderr: "" });
       await it.end("chat-account.ts", prints(null));
@@ -559,7 +567,7 @@ for (const [what, space, hc, why] of UNSTARTED) {
     assert.deepEqual(it.texts(), failed, "a read that began before it failed");
 
     const during = it.read();
-    it.click(it.iconOf(0));
+    assert.equal(it.click(it.iconOf(0)).notified, 1, "the click has it drawn anew at once, without the reason");
     assert.deepEqual(it.texts(), atEach(...USUAL), "another chat starts");
     await fails();
     await during.ends(same);
@@ -579,7 +587,9 @@ for (const [what, space, hc, why] of UNSTARTED) {
 test("a row whose run could neither be cancelled nor be looked into in a chat says why it couldn't be cancelled", async (t) => {
   const it = await chatting(t, [busy("mini-1", "a-card · build", { run: 12 })]);
   it.click(it.iconOf(0));
-  await it.end("space.ts", prints({ problem: TWO_SPACES }));
+  await it.end("space.ts", prints({ problem: "it broke" }));
+  const unstarted = "Couldn't start a chat: it broke";
+  assert.deepEqual(it.texts(), atEach([`${unstarted}:ansi1`, unstarted, true]));
   it.click(it.draw(WIDE).ids.get("run-0-cancel"));
   await it.end("cancel-run.ts", { code: 1, stdout: "", stderr: `${GONE}\n` });
   assert.deepEqual(it.texts(), atEach([`${GONE}:ansi1`, GONE, true]));
