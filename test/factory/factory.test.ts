@@ -855,6 +855,8 @@ const NOT_ELSEWHERE = "it names a runner, and hive runs every agent on this comp
 const NO_ROUTER = "is a router, which hive can't read yet";
 const MCP_SERVERS = "{ tickets: { command: tickets-mcp } }";
 const SECRETS = "[NPM_TOKEN]";
+/** The top of a scorer.md that a one-step factory can have. */
+const SCORER = "name: Tone\nscopeMode: task\nlabels: [{ value: good, score: 1 }, { value: bad, score: 0 }]\npassingScore: 0.5\n";
 
 /** A factory.yaml down to its blueprint, whose workerDefaults have a harness with `auth`. */
 function headWithAuth(auth: string): string {
@@ -874,9 +876,11 @@ function workerWithAuth(auth: string): string {
  * no forge but GitHub, holds each `requiredRepos` to the factory's
  * `repositories`, and refuses an `x-` key that it doesn't know where it reads its
  * own, one of its own where it doesn't read that one, and a `spawnableBy`, which
- * only the spec's text rules out beside a blueprint.
+ * only the spec's text rules out beside a blueprint. A row with `scorer` is of what
+ * only a factory's scorers can't have, and a routine takes it: the top of its
+ * scorer tone's scorer.md, or null for none.
  */
-const NOT_YET: [what: string, spec: string, worker: string, problem: string][] = [
+const NOT_YET: [what: string, spec: string, worker: string, problem: string, scorer?: string | null][] = [
   ['schemaVersion "0.1"', `${SPEC_HEAD.replace('"0.2.0"', '"0.1"')}${DEFAULTS}${blueprint("to: end")}`, "", 'factory.yaml: its schemaVersion is "0.1", and hive reads only "0.2.0", so change it to "0.2.0"'],
   ["schemaVersion 0.1, a number", `${SPEC_HEAD.replace('"0.2.0"', "0.1")}${DEFAULTS}${blueprint("to: end")}`, "", 'factory.yaml: its schemaVersion is 0.1, and hive reads only "0.2.0", so change it to "0.2.0"'],
   ...[HOOKS, "[]"].flatMap((hooks): [string, string, string, string][] => [
@@ -1023,6 +1027,16 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string][] =
   ["x-label and x-hive.label on a gate", `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end, gates: { ok: { prompt: OK?, outputs: A yes., x-label: Bug, x-hive: { label: Bug } } }")}`, "", "factory.yaml look: its gate ok has both x-label and x-hive.label, so keep only x-hive.label"],
   ["x-pulls and x-hive.pulls at its top", `${SPEC_HEAD}x-pulls: 3\nx-hive: { pulls: 3 }\n${DEFAULTS}${blueprint("to: end")}`, "", "factory.yaml: it has both x-pulls and x-hive.pulls, so keep only x-hive.pulls"],
   ["a router as a step's x-hive.model", `${SPEC_HEAD}${DEFAULTS}${blueprint("x-hive: { model: router:base/cheap }, to: end")}`, "", `factory.yaml look: its x-hive.model ${NO_ROUTER}`],
+  ...[
+    ["a runner", "runner: big", NOT_ELSEWHERE],
+    ["a router as model", "model: router:base/cheap", `its model ${NO_ROUTER}`],
+    ["mcpServers", `mcpServers: ${MCP_SERVERS}`, "it has mcpServers, which hive can't give an agent yet"],
+    ["secrets", `secrets: ${SECRETS}`, "it has secrets, which hive can't give an agent yet"],
+  ].flatMap(([what, key, problem]): (typeof NOT_YET)[number][] => [
+    [`${what} in scorerDefaults`, `${SPEC_HEAD}${DEFAULTS}scorerDefaults: { ${key} }\n${blueprint("to: end")}`, "", `factory.yaml scorerDefaults: ${problem}`, null],
+    [`${what} in a scorer`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, "", `scorers/tone: ${problem}`, `${SCORER}${key}\n`],
+  ]),
+  ["a scorer that extends", `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, "", "scorers/tone: it extends a shared scorer, which hive can't read yet", "name: Tone\nextends: base/tone\n"],
 ];
 
 /** SPEC_HEAD with `repos`, in YAML, as its repositories. */
@@ -1038,6 +1052,12 @@ function oneStep(t: TestContext, spec: string, worker = ""): string {
   mkdirSync(path.join(folder, "workers/one"), { recursive: true });
   writeFileSync(path.join(folder, "workers/one/worker.md"), `---\nworkerRole: foreman\n${worker}---\nYou look.`);
   return folder;
+}
+
+/** Writes the scorer.md of the scorer called `slug` of a factory, with `top` as its settings. */
+function writeScorer(folder: string, slug: string, top: string, rubric = "\nIs it kind?\n"): void {
+  mkdirSync(path.join(folder, "scorers", slug), { recursive: true });
+  writeFileSync(path.join(folder, "scorers", slug, "scorer.md"), `---\n${top}---\n${rubric}`);
 }
 
 /** Each row is the settings of each worker of a one-step factory whose blueprint's worker is judge, by their names, and the one problem that it has. */
@@ -1065,10 +1085,12 @@ for (const [what, workers, problem] of FOREMEN) {
   }
 }
 
-for (const [what, spec, worker, problem] of NOT_YET) {
-  test(`a factory or a routine with ${what} is refused`, (t) => {
+for (const [what, spec, worker, problem, scorer] of NOT_YET) {
+  test(`a factory ${scorer === undefined ? "or a routine with" : "with"} ${what} is refused${scorer === undefined ? "" : ", and a routine isn't"}`, (t) => {
     const folder = oneStep(t, spec, worker);
-    for (const read of [readFactory, readRoutine]) {
+    if (scorer != null) writeScorer(folder, "tone", scorer);
+    if (scorer !== undefined) assert.equal(readRoutine(folder).agent.model, "opus");
+    for (const read of scorer === undefined ? [readFactory, readRoutine] : [readFactory]) {
       assert.throws(() => read(folder), (error) => {
         assert.ok(error instanceof FactoryError, String(error));
         assert.deepEqual(error.problems, problem.split("\n"));
@@ -1090,16 +1112,18 @@ test("a factory or a routine with a router as the x-model of a step inside a ste
   }
 });
 
-/** Each row is a factory.yaml down to its blueprint, and the top of worker one's worker.md where it has one, with something that hive lets pass, and runs on opus. It is read as a routine too, but for one with `only`, which a routine can't have. */
-const TAKEN: [what: string, head: string, worker?: string, only?: "factory"][] = [
+/** Each row is a factory.yaml down to its blueprint, and the top of worker one's worker.md where it has one, with something that hive lets pass, and runs on opus. It is read as a routine too, but for one with `only`, which a routine can't have. `scorer` is the top of its scorer tone's scorer.md, where it has one. */
+const TAKEN: [what: string, head: string, worker?: string, only?: "factory", scorer?: string][] = [
   ["a repo on github", `${withRepos("{ owner: acme, name: api, codeForge: github }")}${DEFAULTS}`, "", "factory"],
   ["requiredRepos that its repositories has", `${withRepos("{ owner: acme, name: api }, { owner: acme, name: web }, { owner: acme, name: app }")}${DEFAULTS}`, "requiredRepos: [{ owner: acme, name: web }, { owner: acme, name: api }]\n", "factory"],
   ["codeForges: [github]", `${SPEC_HEAD}codeForges: [github]\n${DEFAULTS}`],
   ["codeForges: []", `${SPEC_HEAD}codeForges: []\n${DEFAULTS}`],
   ["runner: null in workerDefaults", `${SPEC_HEAD}workerDefaults: { model: opus, runner: null }\n`],
   ["runner: null in a worker", `${SPEC_HEAD}${DEFAULTS}`, "runner: null\n"],
-  ["a runner in scorerDefaults", `${SPEC_HEAD}${DEFAULTS}scorerDefaults: { runner: big }\n`],
-  ["a router as model in scorerDefaults", `${SPEC_HEAD}${DEFAULTS}scorerDefaults: { model: router:base/cheap }\n`],
+  ...["runner: null", "mcpServers: {}", "secrets: []"].flatMap((key): (typeof TAKEN)[number][] => [
+    [`${key} in scorerDefaults`, `${SPEC_HEAD}${DEFAULTS}scorerDefaults: { ${key} }\n`],
+    [`${key} in a scorer`, `${SPEC_HEAD}${DEFAULTS}`, "", undefined, `${SCORER}${key}\n`],
+  ]),
   ["harness.auth: null in workerDefaults", headWithAuth("null")],
   ["harness.auth: null in a worker", `${SPEC_HEAD}${DEFAULTS}`, workerWithAuth("null")],
   ["networkPolicy: null", `${SPEC_HEAD}networkPolicy: null\n${DEFAULTS}`],
@@ -1110,18 +1134,97 @@ const TAKEN: [what: string, head: string, worker?: string, only?: "factory"][] =
     [`${key}: ${empty} in a worker`, `${SPEC_HEAD}${DEFAULTS}`, `${key}: ${empty}\n`],
   ]),
   ["cloudProviders: {}", `${SPEC_HEAD}cloudProviders: {}\n${DEFAULTS}`],
-  ["mcpServers in scorerDefaults", `${SPEC_HEAD}${DEFAULTS}scorerDefaults: { mcpServers: ${MCP_SERVERS} }\n`],
-  ["secrets in scorerDefaults", `${SPEC_HEAD}${DEFAULTS}scorerDefaults: { secrets: ${SECRETS} }\n`],
   ["another tool's settings at its top", `${SPEC_HEAD}x-warp: { team: ours }\n${DEFAULTS}`],
 ];
 
-for (const [what, head, worker, only] of TAKEN) {
+for (const [what, head, worker, only, scorer] of TAKEN) {
   test(`a factory ${only === undefined ? "or a routine " : ""}with ${what} can be used`, (t) => {
     const folder = oneStep(t, `${head}${blueprint("to: end")}`, worker);
+    if (scorer !== undefined) writeScorer(folder, "tone", scorer);
     assert.equal(readFactory(folder).agents.one!.model, "opus");
     if (only === undefined) assert.equal(readRoutine(folder).agent.model, "opus");
   });
 }
+
+/** Each row is the scorerDefaults of a factory whose workers run on opus, the rest of the top of its scorer.md, and what the scorer then has. */
+const SCORERS: [what: string, defaults: string, more: string, has: Partial<Factory["scorers"][number]>][] = [
+  ["no model of its own, and none in scorerDefaults", "", "", { name: "Tone", target: { scopeMode: "task" }, labels: [{ value: "good", score: 1 }, { value: "bad", score: 0 }], passingScore: 0.5, samplingRate: 100, model: "", rubric: "Is it kind?" }],
+  ["no model of its own, and one in scorerDefaults", "scorerDefaults: { model: haiku }\n", "samplingRate: 0\n", { model: "haiku", samplingRate: 0 }],
+  ["a model of its own, and one in scorerDefaults", "scorerDefaults: { model: haiku }\n", "model: sonnet\n", { model: "sonnet" }],
+];
+for (const [what, defaults, more, has] of SCORERS) {
+  test(`readFactory gives a scorer with ${what}`, (t) => {
+    const folder = oneStep(t, `${SPEC_HEAD}${DEFAULTS}${defaults}${blueprint("to: end")}`);
+    writeScorer(folder, "tone", `${SCORER}${more}`);
+    const whole = { ...SCORERS[0]![3], ...has };
+    assert.deepEqual(readFactory(folder).scorers, [whole]);
+  });
+}
+
+test("readFactory gives the stages and the workers that a scorer names, and a label's description, in the order of the scorers' folders", (t) => {
+  const folder = oneStep(t, `${SPEC_HEAD}${DEFAULTS}${withInside({ worker: "other" })}`);
+  mkdirSync(path.join(folder, "workers/other"));
+  writeFileSync(path.join(folder, "workers/other/worker.md"), "---\n---\nYou help.");
+  writeScorer(folder, "b", SCORER.replace("scopeMode: task", "workers: [one, other]"));
+  writeScorer(folder, "a", SCORER.replace("Tone", "Other").replace("scopeMode: task", "stages: [read]").replace("score: 1 }", "score: 1, description: Kind. }"));
+  const { scorers } = readFactory(folder);
+  assert.deepEqual(scorers.map(({ name, target }) => [name, target]), [["Other", { stages: ["read"] }], ["Tone", { workers: ["one", "other"] }]]);
+  assert.deepEqual(scorers[0]!.labels, [{ value: "good", score: 1, description: "Kind." }, { value: "bad", score: 0 }]);
+});
+
+/** Each row is what is swapped in the top of the scorer.md of tone, whose schema passes it, in a factory whose step look has read inside it, and the problem of it. `rubric` is what is below that. */
+const SCORED_WRONG: [what: string, from: string, to: string, problem: string, rubric?: string][] = [
+  ["a label's value twice", "value: bad", "value: good", "more than one of its labels has the value good"],
+  ["no label at or above its passingScore", "score: 1 ", "score: 0.4 ", "none of its labels has a score at or above its passingScore, 0.5"],
+  ["no label below its passingScore", "score: 0 ", "score: 0.5 ", "none of its labels has a score below its passingScore, 0.5"],
+  ["an empty body", "", "", "it has no rubric below its settings", " \n"],
+  ["a stage that is no step", "scopeMode: task", "stages: [read, nosuch]", "its stages has nosuch, which isn't a step"],
+  ["a stage that is an outer step", "scopeMode: task", "stages: [look]", "its stages has look, which has steps inside it, so no agent runs at it: name the steps inside it, read, deep and last"],
+  ["a worker that is none", "scopeMode: task", "workers: [one, auditor]", "its workers has auditor, and there is no agent auditor in workers/"],
+  ["a shared worker by its alias", "scopeMode: task", "workers: [base/one]", "its workers has base/one, and there is no agent base/one in workers/"],
+];
+/** A factory whose step look has read, mid and last inside it, and mid has deep. */
+const deepFactory = (t: TestContext) => {
+  const inside = "read: { worker: one, prompt: Read., to: mid }, mid: { worker: third, start: { to: deep }, stages: { deep: { worker: one, prompt: Dig., to: end } }, to: last }, last: { worker: one, prompt: Tell., to: end }";
+  const folder = oneStep(t, `${SPEC_HEAD}${DEFAULTS}blueprint: { worker: one, start: { to: look }, stages: { look: { worker: other, start: { to: read }, stages: { ${inside} }, to: end } } }`);
+  for (const name of ["other", "third"]) {
+    mkdirSync(path.join(folder, "workers", name));
+    writeFileSync(path.join(folder, "workers", name, "worker.md"), "---\n---\nYou help.");
+  }
+  return folder;
+};
+for (const [what, from, to, problem, rubric] of SCORED_WRONG) {
+  test(`a factory whose scorer has ${what} is refused, but for a card under way, which then has no scorers`, (t) => {
+    const folder = deepFactory(t);
+    writeScorer(folder, "tone", SCORER.replace(from, to), rubric);
+    assert.throws(() => readFactory(folder), (error) => {
+      assert.ok(error instanceof FactoryError, String(error));
+      assert.deepEqual(error.problems, [`scorers/tone: ${problem}`]);
+      return true;
+    });
+    assert.deepEqual(readFactory(folder, { anyForeman: true }).scorers, []);
+  });
+}
+
+test("a factory with two scorers of one name is refused", (t) => {
+  const folder = deepFactory(t);
+  for (const slug of ["tone", "again"]) writeScorer(folder, slug, SCORER);
+  assert.throws(() => readFactory(folder), (error) => {
+    assert.ok(error instanceof FactoryError, String(error));
+    assert.deepEqual(error.problems, ["scorers/tone: its name Tone is that of scorers/again too, and each scorer needs one of its own"]);
+    return true;
+  });
+});
+
+test("a card under way reads its factory's scorers, and goes on with none when one asks for what hive can't give", (t) => {
+  const folder = deepFactory(t);
+  writeScorer(folder, "tone", SCORER);
+  assert.deepEqual(readFactory(folder, { anyForeman: true }).scorers.map(({ name }) => name), ["Tone"]);
+  for (const top of [`${SCORER}runner: big\n`, "name: Tone\nextends: base/tone\n"]) {
+    writeScorer(folder, "tone", top);
+    assert.deepEqual(readFactory(folder, { anyForeman: true }).scorers, []);
+  }
+});
 
 /** Each row puts an `x-` key that hive reads nothing from into a copy of the test factory: the file, and what to swap for what. */
 const PASSED_OVER: [what: string, file: string, from: string, to: string][] = [

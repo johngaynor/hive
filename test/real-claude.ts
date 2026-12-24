@@ -71,6 +71,7 @@ const factory: Factory = {
   labelled: [],
   innerLabels: [],
   steps: { build: step("build", "main"), review: step("review", "reviewer") },
+  scorers: [],
 };
 
 /** What the checks on subagents read of an event that Claude Code prints. */
